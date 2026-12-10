@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT percent_bp FROM app.default_margin WHERE deleted_at IS NULL AND effective_from <= now() ORDER BY effective_from DESC LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "percent_bp",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "default_margin",
+            "name": "percent_bp"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "6cb8cc98078ef11489e69fe77d076f9804ac0771287c1983abe1a81271f30114"
+}

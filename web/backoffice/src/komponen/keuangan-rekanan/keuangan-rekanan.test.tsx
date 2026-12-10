@@ -22,10 +22,13 @@ import {
   idSettlementSah,
   kodeBankSah,
   kodeMetode,
+  labelMargin,
   namaSama,
+  nominalRupiah,
   nomorRekeningSah,
   npwpSah,
   persenKeBp,
+  persenMarginKeBp,
   ringkasTarif,
 } from "../../lib/keuangan-rekanan/model.ts";
 import { BiayaPembayaran } from "./BiayaPembayaran.tsx";
@@ -80,6 +83,8 @@ const detail = (o: Partial<KeuanganRekanan> = {}): KeuanganRekanan => ({
   settlement_accounts: [],
   corporate_agreements: [],
   tax_profiles: [],
+  margin_rules: [],
+  default_margin_percent_bp: 500,
   ...o,
 });
 
@@ -92,6 +97,7 @@ function klien(o: Partial<KlienKeuanganRekanan> = {}): KlienKeuanganRekanan {
     bukaDokumen: tolak,
     putuskan: tolak,
     tandaiPerjanjian: tolak,
+    aturMargin: tolak,
     profilPajakKlinik: tolak,
     pengaturanPajak: tolak,
     profilPajakRuangSehat: tolak,
@@ -274,6 +280,75 @@ describe("DetailKeuanganRekanan", () => {
     await waitFor(() => {
       expect(simpan).toHaveBeenCalledWith(REKANAN, true, "0123456789012345", null);
     });
+  });
+});
+
+describe("margin rekanan (US-809)", () => {
+  // trace: US-809 AC1 (persen 0-100 dengan dua desimal, nominal Rp0 ke atas)
+  test("model: persen ke basis poin, nominal Rupiah, dan label", () => {
+    expect(persenMarginKeBp("15")).toBe(1500);
+    expect(persenMarginKeBp("12,5")).toBe(1250);
+    expect(persenMarginKeBp("0")).toBe(0);
+    expect(persenMarginKeBp("100")).toBe(10_000);
+    for (const salah of ["100,01", "-1", "abc", "1,234", ""]) expect(persenMarginKeBp(salah)).toBeNull();
+    expect(nominalRupiah("25.000")).toBe(25_000);
+    expect(nominalRupiah("0")).toBe(0);
+    for (const salah of ["-5", "1,5", "1000000000000", ""]) expect(nominalRupiah(salah)).toBeNull();
+    expect(labelMargin({ margin_type: "percent", percent_bp: 1250 })).toBe("12,5% dari harga rekanan");
+    expect(labelMargin({ margin_type: "fixed", fixed_idr: 25_000 })).toBe("Rp25.000 per peserta");
+  });
+
+  // trace: US-809 AC1, KEPUTUSAN-1310 (tanpa margin khusus memakai default)
+  test("riwayat: mendatang, berlaku, tergantikan; tanpa margin khusus menampilkan default", async () => {
+    const d = detail({
+      margin_rules: [
+        { margin_rule_id: "m3", margin_type: "percent", percent_bp: 0, fixed_idr: null, effective_from: "2090-01-01T00:00:00Z", state: "scheduled" },
+        { margin_rule_id: "m2", margin_type: "fixed", percent_bp: null, fixed_idr: 25_000, effective_from: LAMPAU, state: "in_effect" },
+        { margin_rule_id: "m1", margin_type: "percent", percent_bp: 1500, fixed_idr: null, effective_from: "2026-11-01T03:00:00Z", state: "superseded" },
+      ],
+    });
+    const { container } = render(<DetailKeuanganRekanan csrfToken="c" partnerId={REKANAN} subPeran={["Verifikator"]} klien={klien({ detail: () => ok(d) })} />);
+    expect(await screen.findByText("Rp25.000 per peserta")).toBeTruthy();
+    expect(screen.getByText("0% dari harga rekanan")).toBeTruthy();
+    expect(screen.getByText("15% dari harga rekanan")).toBeTruthy();
+    expect(screen.queryByText(/margin default/)).toBeNull();
+    // Verifikator hanya membaca (AC4).
+    expect(screen.queryByRole("form", { name: "Atur margin" })).toBeNull();
+    expect(await pelanggaranA11y(container)).toEqual([]);
+    cleanup();
+    render(<DetailKeuanganRekanan csrfToken="c" partnerId={REKANAN} subPeran={["Keuangan"]} klien={klien()} />);
+    expect(await screen.findByText(/memakai margin default 5% dari harga rekanan/)).toBeTruthy();
+  });
+
+  // trace: US-809 AC1 (validasi lokal tanpa memanggil server; kirim basis poin atau Rupiah)
+  test("Keuangan menyimpan margin persen dan nominal; isian salah tidak dikirim; galat server tampil", async () => {
+    const aturMargin = vi.fn(() => ok({}));
+    const detailFn = vi.fn(() => ok(detail()));
+    render(<DetailKeuanganRekanan csrfToken="c" partnerId={REKANAN} subPeran={["Keuangan"]} klien={klien({ aturMargin, detail: detailFn })} />);
+    const form = await screen.findByRole("form", { name: "Atur margin" });
+    fireEvent.change(within(form).getByLabelText("Margin (%)"), { target: { value: "120" } });
+    fireEvent.click(within(form).getByRole("button", { name: "Simpan margin" }));
+    expect(within(form).getByText(/Isi persen 0 sampai 100/)).toBeTruthy();
+    expect(aturMargin).not.toHaveBeenCalled();
+    fireEvent.change(within(form).getByLabelText("Margin (%)"), { target: { value: "12,5" } });
+    fireEvent.click(within(form).getByRole("button", { name: "Simpan margin" }));
+    await waitFor(() => {
+      expect(aturMargin).toHaveBeenCalledWith(REKANAN, "percent", 1250, null);
+    });
+    expect(await screen.findByText("Margin baru berlaku sekarang.")).toBeTruthy();
+    fireEvent.change(within(form).getByLabelText("Jenis margin"), { target: { value: "fixed" } });
+    fireEvent.change(within(form).getByLabelText("Margin (Rp)"), { target: { value: "25.000" } });
+    fireEvent.change(within(form).getByLabelText("Berlaku mulai (opsional)"), { target: { value: "2090-01-01T08:00" } });
+    fireEvent.click(within(form).getByRole("button", { name: "Simpan margin" }));
+    await waitFor(() => {
+      expect(aturMargin).toHaveBeenLastCalledWith(REKANAN, "fixed", 25_000, "2090-01-01T08:00:00+07:00");
+    });
+    aturMargin.mockImplementationOnce(() =>
+      gagal(409, RC.konflikStatus),
+    );
+    fireEvent.change(within(form).getByLabelText("Margin (Rp)"), { target: { value: "0" } });
+    fireEvent.click(within(form).getByRole("button", { name: "Simpan margin" }));
+    expect(await within(form).findByText("Margin belum tersimpan")).toBeTruthy();
   });
 });
 

@@ -217,6 +217,8 @@ services:
       RS_KC_IDP_WORKER_KORPORAT_SECRET: ${RS_KC_IDP_WORKER_KORPORAT_SECRET:?isi di infra/local/.env}
       # Klien layanan worker IdP realm pasien (ADR-030, F1-T50): manage-users, rahasia di KV OpenBao worker.
       RS_KC_IDP_WORKER_PASIEN_SECRET: ${RS_KC_IDP_WORKER_PASIEN_SECRET:?isi di infra/local/.env}
+      # Klien layanan worker IdP realm admin (ADR-030 langkah 5, US-208 TD-102): manage-users, rahasia di KV OpenBao worker.
+      RS_KC_IDP_WORKER_ADMIN_SECRET: ${RS_KC_IDP_WORKER_ADMIN_SECRET:?isi di infra/local/.env}
     volumes:
       - ../keycloak/realms:/config:ro
 

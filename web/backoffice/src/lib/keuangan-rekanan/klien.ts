@@ -14,6 +14,8 @@ export type PerlakuanBiaya = S["FeeTreatmentDto"];
 export type TarifPembayaran = S["PaymentMethodFeeDto"];
 /** Isian tarif biaya layanan pembayaran korporat (US-1927); waktu berlaku terpisah. */
 export type IsianTarif = Omit<S["CorporatePaymentMethodFeeRequest"], "effective_from">;
+export type BarisMargin = S["MarginRuleDto"];
+export type JenisMargin = S["MarginTypeDto"];
 
 export interface GalatIsian {
   readonly field: string;
@@ -75,6 +77,8 @@ export interface KlienKeuanganRekanan {
   bukaDokumen(accountId: string): Promise<Hasil<{ readonly url: string }>>;
   putuskan(accountId: string, k: KeputusanRekening): Promise<Hasil<{ readonly status: string }>>;
   tandaiPerjanjian(partnerId: string, berlaku: boolean, berlakuMulai: string | null): Promise<Hasil<unknown>>;
+  /** Margin rekanan (US-809 AC1): `nilai` basis poin untuk persen, Rupiah untuk nominal. */
+  aturMargin(partnerId: string, jenis: JenisMargin, nilai: number, berlakuMulai: string | null): Promise<Hasil<unknown>>;
   profilPajakKlinik(partnerId: string, pkp: boolean, npwp: string | null, berlakuMulai: string | null): Promise<Hasil<unknown>>;
   pengaturanPajak(): Promise<Hasil<PengaturanPajak>>;
   profilPajakRuangSehat(pkp: boolean, npwp: string | null, berlakuMulai: string | null): Promise<Hasil<unknown>>;
@@ -171,6 +175,14 @@ export function buatKlienKeuanganRekanan(csrfToken: string, opsi: OpsiKlien = {}
     tandaiPerjanjian: (id, berlaku, b) =>
       kerjakan(c.POST("/backoffice/v1/partners/{partner_id}/corporate-agreements", { ...rekanan(id), body: { in_effect: berlaku, ...mulai(b) } }), (r) =>
         bacaData(r.data),
+      ),
+    aturMargin: (id, jenis, nilai, b) =>
+      kerjakan(
+        c.POST("/backoffice/v1/partners/{partner_id}/margin-rules", {
+          ...rekanan(id),
+          body: { margin_type: jenis, ...(jenis === "percent" ? { percent_bp: nilai } : { fixed_idr: nilai }), ...mulai(b) },
+        }),
+        (r) => bacaData(r.data),
       ),
     profilPajakKlinik: (id, pkp, npwp, b) =>
       kerjakan(

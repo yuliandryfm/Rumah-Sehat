@@ -12,7 +12,7 @@ const PESAN_KODE: Record<string, string> = {
   [RC.aksiAkunSendiri]: "Anda tidak dapat mengubah sub-peran akun Anda sendiri.",
   [RC.superAdminTerakhir]: "Super Admin aktif terakhir tidak dapat dicabut.",
   [RC.auditorTerakhir]: "Auditor aktif terakhir tidak dapat dicabut.",
-  [RC.konflikStatus]: "Akun ini sudah nonaktif, sub-perannya tidak dapat diubah.",
+  [RC.konflikStatus]: "Status akun ini tidak mengizinkan aksi tersebut (sudah nonaktif atau undangannya masih diproses).",
   [KODE_CSRF_DITOLAK]: "Permintaan tidak dapat diverifikasi. Muat ulang halaman lalu coba lagi.",
 };
 
@@ -20,7 +20,7 @@ const PESAN_STATUS: Record<number, string> = {
   401: "Sesi Anda berakhir. Masuk lagi untuk melanjutkan.",
   403: "Akun Anda bukan Super Admin, jadi tidak dapat mengelola akun admin.",
   404: "Akun admin tidak ditemukan.",
-  422: "Isian tidak valid. Periksa sub-peran dan NIK staf lalu coba lagi.",
+  422: "Isian tidak valid. Periksa isian lalu coba lagi.",
   503: "Layanan sedang tidak tersedia. Coba lagi nanti.",
 };
 
@@ -31,7 +31,10 @@ const PESAN_STATUS: Record<number, string> = {
 export function galatAdmin(status: number, badan: unknown): Gagal {
   const g = bacaGalat(badan);
   const kode = g.kode;
-  const pesan = (kode === null ? undefined : PESAN_KODE[kode]) ?? PESAN_STATUS[status] ?? "Permintaan gagal. Coba lagi.";
+  const emailDipakai = status === 422 && g.errors.some((e) => e.field === "email" && e.code === "already_registered");
+  const pesan = emailDipakai
+    ? "Email ini sudah dipakai akun admin lain."
+    : ((kode === null ? undefined : PESAN_KODE[kode]) ?? PESAN_STATUS[status] ?? "Permintaan gagal. Coba lagi.");
   return { ok: false, status, kode, pesan };
 }
 
@@ -40,7 +43,24 @@ export interface PerubahanSubPeran {
   readonly revoked: readonly KodeSubPeran[];
 }
 
+export interface AkunAdminBaru {
+  readonly email: string;
+  readonly namaLengkap: string;
+  readonly subPeran: readonly KodeSubPeran[];
+  /** Hanya bila Verifikator dipilih. */
+  readonly nikStaf?: string;
+}
+
+export interface HasilAkun {
+  readonly account_id: string;
+  readonly status: string;
+}
+
 export interface KlienAdmin {
+  /** Mengundang admin baru (US-208 AC1); pengguna Keycloak dan email undangan dikerjakan worker IdP. */
+  buat(akun: AkunAdminBaru): Promise<Hasil<HasilAkun>>;
+  /** Menonaktifkan akun admin lain dengan alasan (US-208 AC2, AC5). */
+  nonaktifkan(id: string, alasan: string): Promise<Hasil<HasilAkun>>;
   daftar(): Promise<Hasil<readonly AkunAdmin[]>>;
   /** Mengganti seluruh sub-peran akun; `nikStaf` hanya dikirim bila Verifikator baru diberikan. */
   ubahSubPeran(id: string, subPeran: readonly KodeSubPeran[], nikStaf?: string): Promise<Hasil<PerubahanSubPeran>>;
@@ -71,6 +91,26 @@ export function buatKlienAdmin(csrfToken: string, opsi: OpsiKlien = {}): KlienAd
     return { ok: true, data: ambil(r.data) };
   };
   return {
+    buat: (a) =>
+      kerjakan(
+        c.POST("/backoffice/v1/admin-accounts", {
+          body: {
+            email: a.email.trim(),
+            full_name: a.namaLengkap.trim(),
+            sub_roles: [...a.subPeran],
+            ...(a.nikStaf === undefined ? {} : { staff_nik: a.nikStaf }),
+          },
+        }),
+        (b) => bacaData(b) as HasilAkun,
+      ),
+    nonaktifkan: (id, alasan) =>
+      kerjakan(
+        c.POST("/backoffice/v1/admin-accounts/{account_id}/deactivate", {
+          params: { path: { account_id: id } },
+          body: { reason: alasan.trim() },
+        }),
+        (b) => bacaData(b) as HasilAkun,
+      ),
     daftar: () => kerjakan(c.GET("/backoffice/v1/admin-accounts"), (b) => bacaItems(b) as readonly AkunAdmin[]),
     ubahSubPeran: (id, subPeran, nikStaf) =>
       kerjakan(

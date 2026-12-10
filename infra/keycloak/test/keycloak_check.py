@@ -2541,8 +2541,9 @@ def cek_pekerja_idp(realm):
     print(f"== [{realm}] klien worker IdP rs-backend (ADR-030)")
     klien = {c["clientId"]: c for c in ADMIN.get(f"{realm}/clients")}
     c = klien.get(PEKERJA_IDP)
-    if realm not in ("korporat", "pasien"):
-        periksa(c is None, f"[{realm}] klien {PEKERJA_IDP} hanya ada di realm korporat dan pasien (langkah ini)")
+    # US-208 TD-102 (ADR-030 langkah 5): realm admin ikut disediakan worker (undangan dan penonaktifan admin).
+    if realm not in ("korporat", "pasien", "admin"):
+        periksa(c is None, f"[{realm}] klien {PEKERJA_IDP} hanya ada di realm korporat, pasien, dan admin")
         return
     if not periksa(c is not None, f"[{realm}] klien {PEKERJA_IDP} ada"):
         return
@@ -2633,11 +2634,12 @@ def cek_pekerja_idp(realm):
 
         sebelum = daftar_email()
         # CR-048 B48-T3: aktivasi pasien sama dengan HR (Verify Email, Update Password, rs-wa-enroll), sama dengan
-        # PATIENT_ACTIVATION_ACTIONS backend.
-        r = panggil("PUT", f"{realm}/users/{uid}/execute-actions-email?lifespan=86400", AKSI_AKTIVASI_HR)
-        periksa(r.status == 204, f"[{realm}] worker: execute-actions-email lifespan 86400 diterima (204)", f"HTTP {r.status}")
+        # PATIENT_ACTIVATION_ACTIONS backend. Realm admin: ADMIN_ACTIVATION_ACTIONS (TOTP, US-208 TD-102).
+        aksi = AKSI_AKTIVASI_ADMIN if realm == "admin" else AKSI_AKTIVASI_HR
+        r = panggil("PUT", f"{realm}/users/{uid}/execute-actions-email?lifespan=86400", aksi)
+        periksa(r.status == 204, f"[{realm}] worker: execute-actions-email lifespan 86400 {aksi} diterima (204)", f"HTTP {r.status}")
         nama, raw = baca_email(sebelum)
-        periksa(raw is not None and tautan_atur_ulang(raw) is not None, f"[{realm}] email aktivasi HR terkirim dengan tautan token aksi")
+        periksa(raw is not None and tautan_atur_ulang(raw) is not None, f"[{realm}] email aktivasi terkirim dengan tautan token aksi")
 
         # Atribut tidak masuk token pengguna: pengguna yang sama diaktifkan oleh admin uji lalu masuk.
         rep = ADMIN.get(f"{realm}/users/{uid}")
@@ -3763,6 +3765,8 @@ def cek_wa_enroll(realm):
 
 # Sama dengan HR_ACTIVATION_ACTIONS apps/rs-backend (idp_domain.rs); dicocokkan teks sumbernya di cek_alur_wa.
 AKSI_AKTIVASI_HR = ["VERIFY_EMAIL", "UPDATE_PASSWORD", "rs-wa-enroll"]
+# US-208 TD-102: undangan admin lewat worker IdP = ADMIN_ACTIVATION_ACTIONS backend (= keycloak::ACTIVATION_ACTIONS).
+AKSI_AKTIVASI_ADMIN = ["VERIFY_EMAIL", "UPDATE_PASSWORD", "CONFIGURE_TOTP"]
 ALUR_TERIKAT = ("browserFlow", "resetCredentialsFlow", "directGrantFlow")
 # Kunci pesan Keycloak 26.8.2 halaman 400 subalur faktor REQUIRED tanpa faktor (Messages.CREDENTIAL_SETUP_REQUIRED).
 TEKS_SETUP_400 = ("credentialSetupRequired", "Cannot login, credential setup required")

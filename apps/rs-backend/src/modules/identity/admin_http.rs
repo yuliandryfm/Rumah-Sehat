@@ -4,12 +4,13 @@
 //! dalam transaksi berkunci (M-13). Handler hanya mengurai DTO, memanggil satu fungsi use case, dan memetakan
 //! hasil ke envelope ADR-034.
 //!
-//! Cakupan: daftar akun dan ganti sub-peran. Pembuatan akun dan penonaktifan lewat HTTP menunggu langkah 5
-//! ADR-030 (TD-26: `api` tidak boleh memegang klien `manage-users`); `AdminAccounts` untuk `api` dipasang
-//! dengan `IdpNotConfigured`. NIK staf (Verifikator, US-201 AC8) hanya diterima di badan permintaan, dibungkus
+//! Cakupan: daftar akun, ganti sub-peran, buat akun, dan nonaktifkan akun. Sejak US-208 TD-102 (ADR-030 langkah
+//! 5) pembuatan dan penonaktifan hanya mencatat niat dan job worker IdP di transaksi beraudit; `api` tetap tidak
+//! memegang klien `manage-users` (TD-26) dan `AdminAccounts` untuk `api` dipasang dengan `IdpNotConfigured`.
+//! NIK staf (Verifikator, US-201 AC8) hanya diterima di badan permintaan, dibungkus
 //! `Sensitive`, tidak masuk `Debug`, log, atau audit (E-11 hanya mencatat nama field).
 
-use super::admin_service::{AdminAccounts, AdminActor, AdminListRow};
+use super::admin_service::{AdminAccounts, AdminActor, AdminListRow, NewAdminInput};
 use super::error::IdentityError;
 use super::policy;
 use crate::app::AppState;
@@ -33,11 +34,17 @@ use utoipa_axum::routes;
 
 /// Pola rute untuk log (bukan URL berisi ID).
 const SUB_ROLES_ROUTE: &str = "/backoffice/v1/admin-accounts/{account_id}/sub-roles";
+const CREATE_ROUTE: &str = "/backoffice/v1/admin-accounts";
+const DEACTIVATE_ROUTE: &str = "/backoffice/v1/admin-accounts/{account_id}/deactivate";
 
 pub(super) fn router() -> PolicyRouter<AppState> {
     PolicyRouter::new()
-        .routes(policy::manage_admins(), routes!(list_admin_accounts))
+        .routes(
+            policy::manage_admins(),
+            routes!(list_admin_accounts, create_admin_account),
+        )
         .routes(policy::manage_admins(), routes!(change_sub_roles))
+        .routes(policy::manage_admins(), routes!(deactivate_admin_account))
 }
 
 /// Sub-peran admin Ruang Sehat (PRD §3.1).
@@ -92,6 +99,9 @@ impl From<SubRoleDto> for AdminSubRole {
 #[derive(Debug, Clone, Copy, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum AdminStatusDto {
+    /// Undangan diproses: worker IdP belum membuat pengguna Keycloak dan belum mengirim email undangan (ADR-030,
+    /// US-208 TD-102). Biasanya hanya beberapa detik.
+    PendingProvisioning,
     /// Menunggu aktivasi (undangan belum dipakai).
     PendingActivation,
     /// Aktif.
@@ -131,7 +141,11 @@ fn account_dto(r: AdminListRow, caller: Uuid) -> AdminAccountDto {
         account_id: r.id.hyphenated().to_string(),
         email: r.email,
         full_name: r.full_name,
-        status: r.status.into(),
+        status: if r.provisioning {
+            AdminStatusDto::PendingProvisioning
+        } else {
+            r.status.into()
+        },
         sub_roles: r.sub_roles.into_iter().map(SubRoleDto::from).collect(),
         is_self: r.id == caller,
     }
@@ -163,6 +177,71 @@ impl fmt::Debug for ChangeSubRolesRequest {
     }
 }
 
+/// Permintaan buat akun admin (US-208 AC1). Akun dibuat berstatus "undangan diproses"; worker IdP membuat pengguna
+/// Keycloak dan mengirim undangan aktivasi sekali pakai 24 jam (verifikasi email, password, TOTP).
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct CreateAdminAccountRequest {
+    /// Email kerja (username Keycloak), ASCII, 3-254 karakter; disimpan huruf kecil.
+    #[schema(
+        example = "staf.baru@ruangsehat.example",
+        min_length = 3,
+        max_length = 254
+    )]
+    email: String,
+    /// Nama lengkap, 1-200 karakter.
+    #[schema(example = "Staf Baru Sintetis", min_length = 1, max_length = 200)]
+    full_name: String,
+    /// Sub-peran (minimal satu). Auditor tidak boleh digabung dengan sub-peran lain (pemisahan tugas, AC6).
+    #[schema(min_items = 1, max_items = 7)]
+    sub_roles: Vec<SubRoleDto>,
+    /// NIK staf 16 digit; wajib hanya bila Verifikator dipilih (US-201 AC8). Hanya blind index yang disimpan;
+    /// nilainya tidak pernah dicatat.
+    #[schema(
+        example = "3201010101010001",
+        min_length = 16,
+        max_length = 16,
+        pattern = "^[0-9]{16}$"
+    )]
+    staff_nik: Option<String>,
+}
+
+impl fmt::Debug for CreateAdminAccountRequest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CreateAdminAccountRequest")
+            .finish_non_exhaustive()
+    }
+}
+
+/// Akun admin yang baru dibuat.
+#[derive(Debug, Serialize, ToSchema)]
+pub(super) struct AdminAccountCreatedDto {
+    #[schema(example = "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b")]
+    account_id: String,
+    /// Selalu `pending_provisioning` saat dibuat; berpindah ke `pending_activation` setelah worker IdP
+    /// mengirim undangan, lalu `active` setelah login pertama berhasil.
+    status: AdminStatusDto,
+}
+
+/// Permintaan nonaktifkan akun admin (US-208 AC2, AC5, AC7).
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct DeactivateAdminAccountRequest {
+    /// Alasan penonaktifan, 1-500 karakter. Disimpan di akun; audit hanya mencatat nama field-nya.
+    #[schema(example = "Kontrak kerja berakhir", min_length = 1, max_length = 500)]
+    reason: String,
+}
+
+/// Akun admin yang dinonaktifkan.
+#[derive(Debug, Serialize, ToSchema)]
+pub(super) struct AdminAccountDeactivatedDto {
+    #[schema(example = "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b")]
+    account_id: String,
+    /// Selalu `inactive`. Akses ke backend tertutup seketika; pengguna Keycloak dinonaktifkan dan sesinya diakhiri
+    /// oleh worker IdP sesaat kemudian.
+    status: AdminStatusDto,
+}
+
 /// Hasil ganti sub-peran.
 #[derive(Debug, Serialize, ToSchema)]
 pub(super) struct SubRolesChangedDto {
@@ -187,6 +266,43 @@ envelope_schema!(
         data: SubRolesChangedDto
     }
 );
+
+envelope_schema!(
+    /// Bentuk dokumentasi respons buat akun admin.
+    AdminAccountCreatedEnvelope {
+        data: AdminAccountCreatedDto
+    }
+);
+
+envelope_schema!(
+    /// Bentuk dokumentasi respons nonaktifkan akun admin.
+    AdminAccountDeactivatedEnvelope {
+        data: AdminAccountDeactivatedDto
+    }
+);
+
+fn created<T: Serialize>(cid: CorrelationId, d: T) -> Response {
+    let mut r = ApiSuccess(Success::created(d).with_correlation_id(cid)).into_response();
+    r.headers_mut()
+        .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    r
+}
+
+/// Pelaku Super Admin beserta konteks audit backoffice; IP klien wajib (TD-22, PRD §7.2 "Sumber").
+fn actor_of(principal: &Principal, route: &'static str) -> Result<AdminActor, IdentityError> {
+    let Some(ip) = principal.client_ip() else {
+        tracing::error!(route, "client_ip_missing");
+        return Err(IdentityError::Audit);
+    };
+    Ok(AdminActor {
+        account_id: principal.account_id(),
+        correlation_id: principal.correlation_id(),
+        context: AuditContext::new(
+            principal.correlation_id(),
+            Source::component(SourceComponent::Backoffice).ip(ip),
+        ),
+    })
+}
 
 fn fail(state: &AppState, cid: CorrelationId, e: IdentityError) -> Response {
     if matches!(e, IdentityError::Database | IdentityError::Audit) {
@@ -312,16 +428,9 @@ async fn change_sub_roles(
         Err(e) => return fail(&state, cid, e),
     };
     // IP klien wajib (TD-22, PRD §7.2 "Sumber"): tanpa IP event audit tidak dapat ditulis.
-    let Some(ip) = principal.client_ip() else {
-        tracing::error!(route = SUB_ROLES_ROUTE, "client_ip_missing");
-        return fail(&state, cid, IdentityError::Audit);
-    };
-    let actor = AdminActor {
-        account_id: principal.account_id(),
-        context: AuditContext::new(
-            principal.correlation_id(),
-            Source::component(SourceComponent::Backoffice).ip(ip),
-        ),
+    let actor = match actor_of(&principal, SUB_ROLES_ROUTE) {
+        Ok(a) => a,
+        Err(e) => return fail(&state, cid, e),
     };
     let wanted: BTreeSet<AdminSubRole> = req.sub_roles.iter().copied().map(Into::into).collect();
     let staff_nik = req.staff_nik.map(Sensitive::new);
@@ -341,6 +450,123 @@ async fn change_sub_roles(
     }
 }
 
+/// Membuat akun admin Ruang Sehat (US-208 AC1, TD-102). Akun berstatus "undangan diproses"; worker IdP membuat
+/// pengguna Keycloak tanpa kredensial lalu mengirim undangan aktivasi sekali pakai 24 jam (verifikasi email,
+/// password, TOTP; MFA wajib saat pertama masuk). Proses `api` tidak memanggil Keycloak (ADR-030).
+#[utoipa::path(
+    post,
+    path = "/backoffice/v1/admin-accounts",
+    tag = "admin-accounts",
+    operation_id = "admin_account_create",
+    security(("bearer" = [])),
+    request_body(content = CreateAdminAccountRequest, content_type = "application/json"),
+    responses(
+        (status = 201, description = "Akun dibuat; undangan diproses worker IdP.", body = AdminAccountCreatedEnvelope, content_type = "application/json"),
+        (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 403, description = "Akun bukan Super Admin.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 413, description = "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 415, description = "Badan bukan application/json.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 422, description = "Email atau nama tidak valid, email sudah terdaftar di realm admin (`email`/`already_registered`), sub-peran kosong, Auditor digabung sub-peran lain, atau NIK staf Verifikator tidak valid atau kurang.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 500, description = "Galat internal, termasuk pencatatan audit gagal (aksi dibatalkan).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
+    )
+)]
+async fn create_admin_account(
+    State(state): State<AppState>,
+    Extension(cid): Extension<CorrelationId>,
+    principal: Principal,
+    body: Result<Json<CreateAdminAccountRequest>, JsonRejection>,
+) -> Response {
+    let Json(req) = match body {
+        Ok(b) => b,
+        Err(e) => return fail(&state, cid, body_error(&e)),
+    };
+    let svc = match accounts(&state) {
+        Ok(s) => s,
+        Err(e) => return fail(&state, cid, e),
+    };
+    let actor = match actor_of(&principal, CREATE_ROUTE) {
+        Ok(a) => a,
+        Err(e) => return fail(&state, cid, e),
+    };
+    let input = NewAdminInput {
+        email: req.email,
+        full_name: req.full_name,
+        sub_roles: req.sub_roles.iter().copied().map(Into::into).collect(),
+        staff_nik: req.staff_nik.map(Sensitive::new),
+    };
+    match svc.create_admin(&actor, input).await {
+        Ok(v) => created(
+            cid,
+            AdminAccountCreatedDto {
+                account_id: v.account_id.hyphenated().to_string(),
+                status: AdminStatusDto::PendingProvisioning,
+            },
+        ),
+        Err(e) => fail(&state, cid, e),
+    }
+}
+
+/// Menonaktifkan akun admin lain (US-208 AC2, AC5, AC7, TD-102). Aturan: bukan akun sendiri, bukan Super Admin
+/// atau Auditor aktif terakhir, akun belum nonaktif, dan undangannya sudah selesai diproses. Akses ke backend
+/// tertutup seketika; worker IdP menonaktifkan pengguna Keycloak dan mengakhiri sesinya.
+#[utoipa::path(
+    post,
+    path = "/backoffice/v1/admin-accounts/{account_id}/deactivate",
+    tag = "admin-accounts",
+    operation_id = "admin_account_deactivate",
+    security(("bearer" = [])),
+    params(("account_id" = String, Path, description = "ID akun admin (UUID).")),
+    request_body(content = DeactivateAdminAccountRequest, content_type = "application/json"),
+    responses(
+        (status = 200, description = "Akun dinonaktifkan.", body = AdminAccountDeactivatedEnvelope, content_type = "application/json"),
+        (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 403, description = "Akun bukan Super Admin.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 404, description = "Akun admin tidak ada.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 409, description = "3101: menonaktifkan akun sendiri. 3102: Super Admin aktif terakhir. 3103: Auditor aktif terakhir. 3005: akun sudah nonaktif atau undangannya masih diproses (coba sesaat lagi).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 413, description = "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 415, description = "Badan bukan application/json.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 422, description = "Alasan kosong atau lebih dari 500 karakter.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 500, description = "Galat internal, termasuk pencatatan audit gagal (aksi dibatalkan).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
+    )
+)]
+async fn deactivate_admin_account(
+    State(state): State<AppState>,
+    Extension(cid): Extension<CorrelationId>,
+    principal: Principal,
+    Path(raw): Path<String>,
+    body: Result<Json<DeactivateAdminAccountRequest>, JsonRejection>,
+) -> Response {
+    let Ok(target) = Uuid::parse_str(&raw) else {
+        return fail(&state, cid, IdentityError::NotFound);
+    };
+    let Json(req) = match body {
+        Ok(b) => b,
+        Err(e) => return fail(&state, cid, body_error(&e)),
+    };
+    let svc = match accounts(&state) {
+        Ok(s) => s,
+        Err(e) => return fail(&state, cid, e),
+    };
+    let actor = match actor_of(&principal, DEACTIVATE_ROUTE) {
+        Ok(a) => a,
+        Err(e) => return fail(&state, cid, e),
+    };
+    match svc.deactivate_admin(&actor, target, &req.reason).await {
+        Ok(_) => ok(
+            cid,
+            AdminAccountDeactivatedDto {
+                account_id: target.hyphenated().to_string(),
+                status: AdminStatusDto::Inactive,
+            },
+        ),
+        Err(e) => fail(&state, cid, e),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -350,8 +576,18 @@ mod tests {
     fn route_constant_matches_registered_path_and_every_route_is_super_admin_only() {
         let router = router();
         let entries: Vec<_> = router.registry().iter().collect();
-        assert_eq!(entries.len(), 2);
+        assert_eq!(entries.len(), 4);
         assert!(entries.iter().any(|((_, p), _)| p == SUB_ROLES_ROUTE));
+        assert!(
+            entries
+                .iter()
+                .any(|((m, p), _)| m == "POST" && p == CREATE_ROUTE)
+        );
+        assert!(
+            entries
+                .iter()
+                .any(|((m, p), _)| m == "POST" && p == DEACTIVATE_ROUTE)
+        );
         for ((_, path), policy) in entries {
             assert!(path.starts_with("/backoffice/v1/admin-accounts"), "{path}");
             assert_eq!(
@@ -378,5 +614,13 @@ mod tests {
             staff_nik: Some("3201010101010001".into()),
         };
         assert!(!format!("{req:?}").contains("3201"));
+        let create = CreateAdminAccountRequest {
+            email: "staf.baru@ruangsehat.example".into(),
+            full_name: "Staf Baru".into(),
+            sub_roles: vec![SubRoleDto::Verifier],
+            staff_nik: Some("3201010101010001".into()),
+        };
+        let dump = format!("{create:?}");
+        assert!(!dump.contains("3201") && !dump.contains("staf.baru") && !dump.contains("Staf"));
     }
 }

@@ -524,7 +524,9 @@ mod tests {
         //   perjanjian korporat, profil pajak klinik, pengaturan pajak, profil pajak Ruang Sehat, perlakuan PPN biaya)
         // + 1 daftar perusahaan khusus Verifikator (US-1916 K1, TD-39)
         // + 2 tarif biaya layanan pembayaran korporat khusus Keuangan (CR-057 Paket 1C, US-1927: daftar, simpan)
-        assert_eq!(entries.len(), 99);
+        // + 2 buat dan nonaktifkan akun admin khusus Super Admin (US-208 AC1, AC2, AC5, TD-102)
+        // + 1 margin per rekanan khusus Keuangan (US-809 AC1, AC4)
+        assert_eq!(entries.len(), 102);
         for ((method, path), policy) in entries {
             assert!(path.starts_with("/backoffice/v1/"), "{path}");
             if path == "/backoffice/v1/me" {
@@ -618,6 +620,8 @@ mod tests {
                     || path == "/backoffice/v1/partners/{partner_id}/settlement-accounts"
                     || path == "/backoffice/v1/partners/{partner_id}/corporate-agreements"
                     || path == "/backoffice/v1/partners/{partner_id}/tax-profiles"
+                    // US-809 AC4: margin per rekanan hanya Keuangan
+                    || path == "/backoffice/v1/partners/{partner_id}/margin-rules"
                     || path == "/backoffice/v1/tax-settings"
                     || path == "/backoffice/v1/platform-tax-profiles"
                     || path == "/backoffice/v1/corporate-fee-tax-treatments"

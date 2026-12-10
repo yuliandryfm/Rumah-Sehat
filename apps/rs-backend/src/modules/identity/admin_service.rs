@@ -2,8 +2,15 @@
 //! ADR-012 butir 7). Semua perubahan lewat `audit::in_audited_tx` (E-10, E-11) setelah kunci tabel
 //! `rs_admin_role` ([`admin_repo::lock_admin_roles`]).
 //!
+//! Sejak US-208 TD-102 (ADR-030 langkah 5) jalur Super Admin dari backoffice tidak memanggil Keycloak sama sekali:
+//! [`AdminAccounts::create_admin`] mencatat akun `pending_provisioning` + niat `create_user` (tujuan
+//! `admin_invitation`) dan [`AdminAccounts::deactivate_admin`] mencatat niat `disable_user`, masing-masing di
+//! transaksi beraudit yang sama dengan perubahan bisnisnya; worker IdP (klien `rs-backend-idp-worker` realm `admin`)
+//! menjalankan efek Keycloak. Jalur di bawah dengan [`AdminIdentityProvider`] hanya untuk perintah bootstrap (AC4)
+//! dan undangan ulangnya.
+//!
 //! Urutan dengan Keycloak (tidak ada panggilan HTTP selama transaksi terbuka, KEPUTUSAN-125):
-//! - **Buat akun** (Super Admin atau bootstrap): (1) pemeriksaan awal tanpa kunci supaya permintaan yang
+//! - **Buat akun bootstrap**: (1) pemeriksaan awal tanpa kunci supaya permintaan yang
 //!   pasti ditolak tidak menyentuh Keycloak; (2) pengguna Keycloak dibuat (aktif, tanpa kredensial: tidak
 //!   dapat masuk sebelum undangan dijalankan); (3) transaksi berkunci memeriksa ulang aturan, menyisipkan
 //!   akun `pending_activation` + sub-peran, dan menulis E-10/E-11; bila ditolak atau gagal, pengguna
@@ -11,10 +18,9 @@
 //!   E-10 `activation_invite_sent` dicatat. Undangan yang gagal terkirim dilaporkan di hasil
 //!   ([`InviteDelivery::Failed`]) dan dikirim ulang lewat [`AdminAccounts::resend_invite`] atau, untuk
 //!   bootstrap, [`AdminAccounts::bootstrap_reissue`].
-//! - **Nonaktifkan / ubah sub-peran**: transaksi berkunci (aturan + perubahan + audit), lalu setelah commit
-//!   cache akun disegarkan dan (penonaktifan) pengguna Keycloak dinonaktifkan beserta sesinya. Akses backend
-//!   sudah tertutup oleh status di PostgreSQL (resolver akun, KU-10); kegagalan Keycloak dilaporkan di hasil
-//!   untuk dicoba ulang dan dicatat di log galat.
+//! - **Nonaktifkan / ubah sub-peran**: transaksi berkunci (aturan + perubahan + audit, penonaktifan juga niat
+//!   `disable_user`), lalu setelah commit cache akun disegarkan. Akses backend sudah tertutup oleh status di
+//!   PostgreSQL (resolver akun, KU-10) walaupun worker IdP belum menonaktifkan pengguna Keycloak.
 //!
 //! Aktor bootstrap = "sistem (bootstrap)": `Actor::system()`, aksi `admin_account_bootstrapped`, ditambah
 //! ID entitas OpenBao operator dan penyetuju dari Control Group (US-208 AC4). Pemberian sub-peran sensitif
@@ -35,6 +41,11 @@ pub use super::admin_repo::AdminListRow;
 use super::admin_repo::{self, NewAdmin};
 use super::domain::IdpRealm;
 use super::error::IdentityError;
+use super::idp_domain::{IdpJobKind, IntentPurpose};
+use super::idp_service::{
+    IntentActor, IntentError, IntentRequest, PendingAccountRequest, record_intent,
+    register_pending_account,
+};
 use super::keycloak::{KeycloakClient, KeycloakError};
 use super::service::AccountDirectory;
 use audit::{
@@ -44,7 +55,7 @@ use audit::{
 use authn::Realm;
 use authz::{AccountStatus, AdminSubRole};
 use crypto::{Nik, NikBlindIndexKeyring};
-use foundation::{Clock, Sensitive, Uuid, new_id};
+use foundation::{Clock, CorrelationId, Sensitive, Uuid, new_id};
 use observability::security::{self, AccessDenial};
 use sqlx::{PgConnection, PgPool};
 use std::collections::BTreeSet;
@@ -163,8 +174,8 @@ impl AccountChangeListener for AccountDirectory {
 
 /// Penyedia identitas realm `admin` untuk proses `api` (ADR-030 butir 1, TD-26): `api` tidak memegang klien
 /// `rs-backend-admin-manager`, sehingga semua operasi Keycloak gagal-tertutup (`Unavailable`). Rute `api` hanya
-/// memakai use case yang tidak menyentuh Keycloak (daftar dan ubah sub-peran); pembuatan akun dan penonaktifan
-/// menunggu langkah 5 ADR-030 (niat dan job worker untuk realm `admin`).
+/// memakai use case yang tidak menyentuh Keycloak: daftar, ubah sub-peran, serta buat dan nonaktifkan akun lewat
+/// niat dan job worker IdP (US-208 TD-102, ADR-030 langkah 5).
 pub struct IdpNotConfigured;
 
 impl AdminIdentityProvider for IdpNotConfigured {
@@ -217,6 +228,9 @@ pub struct BootstrapApproval {
 pub struct AdminActor {
     /// `account.id` pelaku.
     pub account_id: Uuid,
+    /// ID korelasi permintaan (sama dengan yang ada di `context`); diteruskan ke niat penyediaan identitas
+    /// supaya audit hasil worker IdP dapat dirangkai dengan permintaan ini.
+    pub correlation_id: CorrelationId,
     /// Konteks audit (korelasi, sumber).
     pub context: AuditContext,
 }
@@ -282,11 +296,22 @@ pub struct CreatedAdmin {
     pub invite: InviteDelivery,
 }
 
-/// Hasil penonaktifan.
+/// Hasil undangan akun admin oleh Super Admin (US-208 AC1, TD-102): akun `pending_provisioning`; pengguna
+/// Keycloak dan email undangan dibuat worker IdP sesudah commit (ADR-030 butir 5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InvitedAdmin {
+    /// `account.id`.
+    pub account_id: Uuid,
+    /// ID niat `create_user` (nilai atribut `rs_intent_id` di Keycloak).
+    pub intent_id: Uuid,
+}
+
+/// Hasil penonaktifan (US-208 AC2, AC5, AC7, TD-102): akun `inactive` di PostgreSQL (akses backend tertutup
+/// seketika, KU-10); penonaktifan pengguna Keycloak dan pengakhiran sesinya dijalankan worker IdP lewat niat ini.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Deactivated {
-    /// Pengguna Keycloak sudah dinonaktifkan dan sesinya diakhiri.
-    pub identity_provider_synced: bool,
+    /// ID niat `disable_user`.
+    pub intent_id: Uuid,
 }
 
 /// Kebijakan audit objek akun admin (E-10, E-11). Email dan nama tidak dicatat; alasan penonaktifan hanya
@@ -311,6 +336,12 @@ static ADMIN_ACCOUNT_POLICY: ObjectPolicy = ObjectPolicy::non_clinical(
 /// Pola rute untuk security log (bukan URL berisi ID).
 const LIST_ROUTE: &str = "/backoffice/v1/admin-accounts";
 const CHANGE_ROUTE: &str = "/backoffice/v1/admin-accounts/{account_id}/sub-roles";
+const DEACTIVATE_ROUTE: &str = "/backoffice/v1/admin-accounts/{account_id}/deactivate";
+
+/// `account.account_type` akun admin Ruang Sehat (juga `actor_type` niat dan kode audit).
+const ADMIN_ACCOUNT_TYPE: &str = "rs_admin";
+/// Status akun undangan yang belum dibuat worker IdP (ADR-030 butir 5).
+const PENDING_PROVISIONING: &str = "pending_provisioning";
 /// Nama aksi E-11 untuk penolakan perubahan sub-peran.
 const ROLE_CHANGE_REJECTED: &str = "sub_role_change_rejected";
 
@@ -330,8 +361,30 @@ enum Work {
     Rule(AdminRuleViolation),
     StaffNikRequired,
     NotFound,
+    /// Sudah ada akun belum terhapus dengan email itu di realm `admin` (akun admin Ruang Sehat atau admin mitra).
+    EmailInUse,
     Db,
     Audit,
+}
+
+impl From<IntentError> for Work {
+    fn from(e: IntentError) -> Self {
+        match e {
+            IntentError::EmailInUse => Self::EmailInUse,
+            IntentError::InvalidIntent | IntentError::Repo(_) | IntentError::Queue => {
+                tracing::error!(error = %e, "admin_idp_intent_failed");
+                Self::Db
+            }
+        }
+    }
+}
+
+fn email_in_use() -> IdentityError {
+    IdentityError::field(
+        "email",
+        "already_registered",
+        "Email sudah terdaftar di realm admin",
+    )
 }
 
 impl From<sqlx::Error> for Work {
@@ -345,6 +398,7 @@ fn map_tx(e: AuditedTxError<Work>) -> IdentityError {
         AuditedTxError::Work(Work::Rule(v)) => v.into(),
         AuditedTxError::Work(Work::NotFound) => IdentityError::NotFound,
         AuditedTxError::Work(Work::StaffNikRequired) => staff_nik_required(),
+        AuditedTxError::Work(Work::EmailInUse) => email_in_use(),
         AuditedTxError::Work(Work::Db) | AuditedTxError::Database { .. } => IdentityError::Database,
         AuditedTxError::Work(Work::Audit) | AuditedTxError::Audit(_) => IdentityError::Audit,
     }
@@ -582,16 +636,31 @@ impl AdminAccounts {
         }
     }
 
-    /// US-208 AC1: Super Admin membuat akun admin dengan satu atau lebih sub-peran; akun menunggu aktivasi
-    /// (password + TOTP lewat undangan, MFA wajib di realm `admin`).
+    /// US-208 AC1 (TD-102, ADR-030 langkah 5): Super Admin membuat akun admin dengan satu atau lebih sub-peran.
+    ///
+    /// Satu transaksi beraudit tanpa panggilan Keycloak (KEPUTUSAN-125): kunci advisory (realm `admin`, email) lebih
+    /// dulu lewat `register_pending_account` (akun `pending_provisioning` + niat `create_user` tujuan
+    /// `admin_invitation` + job), lalu kunci tabel `rs_admin_role`, pemeriksaan ulang aturan di bawah kunci,
+    /// sub-peran, NIK staf (Verifikator), dan E-10/E-11. Worker IdP kemudian membuat pengguna Keycloak tanpa
+    /// kredensial, mengadopsinya (`pending_activation`), dan mengirim undangan sekali pakai 24 jam (verifikasi email,
+    /// password, TOTP; MFA wajib saat pertama masuk). Proses `api` tidak pernah memegang klien `manage-users`.
     pub async fn create_admin(
         &self,
         actor: &AdminActor,
         input: NewAdminInput,
-    ) -> Result<CreatedAdmin, IdentityError> {
+    ) -> Result<InvitedAdmin, IdentityError> {
         let (email, full_name) = validate_identity(&input.email, &input.full_name)?;
         let pre = self.census_unlocked().await?;
-        admin_domain::check_creation(&pre, actor.account_id, &input.sub_roles)?;
+        if let Err(v) = admin_domain::check_creation(&pre, actor.account_id, &input.sub_roles) {
+            if v == AdminRuleViolation::ActorNotSuperAdmin {
+                security::access_denied(
+                    Some(actor.account_id),
+                    LIST_ROUTE,
+                    AccessDenial::RoleNotAllowed,
+                );
+            }
+            return Err(v.into());
+        }
         let staff_nik = if input.sub_roles.contains(&AdminSubRole::Verifier) {
             Some(
                 self.prepare_staff_nik(input.staff_nik.as_ref())?
@@ -600,15 +669,83 @@ impl AdminAccounts {
         } else {
             None
         };
-        self.create(
-            Creator::Admin(actor.account_id),
-            &email,
-            &full_name,
-            input.sub_roles,
-            staff_nik,
-            &actor.context,
-        )
+        let actor_id = actor.account_id;
+        let correlation_id = actor.correlation_id;
+        let ctx = actor.context.clone();
+        let roles = input.sub_roles;
+        let clock = Arc::clone(&self.clock);
+        in_audited_tx(&self.pool, self.clock.as_ref(), move |conn| {
+            Box::pin(async move {
+                let now = clock.now();
+                // Kunci advisory email WAJIB kunci pertama transaksi (kewajiban register_pending_account).
+                let pending = register_pending_account(
+                    conn,
+                    &PendingAccountRequest {
+                        account_type: ADMIN_ACCOUNT_TYPE,
+                        realm: IdpRealm::Admin,
+                        email: &email,
+                        full_name: Some(&full_name),
+                        purpose: IntentPurpose::AdminInvitation,
+                        actor: IntentActor {
+                            actor_type: ADMIN_ACCOUNT_TYPE,
+                            account_id: Some(actor_id),
+                        },
+                        correlation_id,
+                    },
+                    clock.as_ref(),
+                )
+                .await?;
+                admin_repo::lock_admin_roles(conn).await?;
+                let census = census(conn).await?;
+                admin_domain::check_creation(&census, actor_id, &roles).map_err(Work::Rule)?;
+                let actor = admin_actor(&census, actor_id)?;
+                let account_id = pending.account_id;
+                let mut events = vec![
+                    event(
+                        EventCode::E10,
+                        "admin_account_created",
+                        &actor,
+                        account_id,
+                        &ctx,
+                    )?
+                    .change(FieldChange::new(
+                        "account_type",
+                        None,
+                        Some(Value::code(ADMIN_ACCOUNT_TYPE).map_err(|_| Work::Audit)?),
+                    ))
+                    .change(FieldChange::new(
+                        "status",
+                        None,
+                        Some(Value::code(PENDING_PROVISIONING).map_err(|_| Work::Audit)?),
+                    )),
+                ];
+                if roles.contains(&AdminSubRole::Verifier) {
+                    let n = staff_nik.as_ref().ok_or(Work::StaffNikRequired)?;
+                    admin_repo::set_staff_nik(
+                        conn,
+                        account_id,
+                        Some((&n.bidx, n.key_version)),
+                        Some(actor_id),
+                        now,
+                    )
+                    .await?;
+                }
+                for role in &roles {
+                    admin_repo::grant_role(conn, new_id(), account_id, *role, Some(actor_id), now)
+                        .await?;
+                    events.push(grant_event(&actor, account_id, *role, &ctx)?);
+                }
+                Ok((
+                    InvitedAdmin {
+                        account_id,
+                        intent_id: pending.intent_id,
+                    },
+                    events,
+                ))
+            })
+        })
         .await
+        .map_err(map_tx)
     }
 
     /// US-208 AC4: bootstrap Super Admin pertama (perintah satu kali, persetujuan orang kedua sudah
@@ -646,13 +783,7 @@ impl AdminAccounts {
     ) -> Result<CreatedAdmin, IdentityError> {
         let subject = match self.idp.create_user(email).await {
             Ok(s) => s,
-            Err(IdpFailure::Conflict) => {
-                return Err(IdentityError::field(
-                    "email",
-                    "already_registered",
-                    "Email sudah terdaftar di realm admin",
-                ));
-            }
+            Err(IdpFailure::Conflict) => return Err(email_in_use()),
             Err(IdpFailure::Unavailable) => return Err(IdentityError::IdentityProvider),
         };
         let account_id = new_id();
@@ -1014,7 +1145,13 @@ impl AdminAccounts {
         }
     }
 
-    /// US-208 AC2, AC5, AC7: Super Admin menonaktifkan akun admin lain dengan alasan.
+    /// US-208 AC2, AC5, AC7 (TD-102, ADR-030 langkah 5): Super Admin menonaktifkan akun admin lain dengan alasan.
+    ///
+    /// Satu transaksi beraudit: kunci tabel `rs_admin_role`, aturan (bukan diri sendiri, bukan Super Admin/Auditor
+    /// aktif terakhir, bukan akun yang masih disediakan worker), status `inactive` + alasan, E-10, dan niat
+    /// `disable_user` (tujuan `account_deactivation`) beserta job-nya. Akses backend tertutup seketika lewat status
+    /// di PostgreSQL dan penyegaran cache akun (KU-10); worker IdP menonaktifkan pengguna Keycloak dan mengakhiri
+    /// sesinya sesudah commit, tanpa klien `manage-users` di `api`.
     pub async fn deactivate_admin(
         &self,
         actor: &AdminActor,
@@ -1029,9 +1166,11 @@ impl AdminAccounts {
             )
         })?;
         let actor_id = actor.account_id;
+        let correlation_id = actor.correlation_id;
         let ctx = actor.context.clone();
         let now = self.clock.now();
-        let subject = in_audited_tx(&self.pool, self.clock.as_ref(), move |conn| {
+        let clock = Arc::clone(&self.clock);
+        let result = in_audited_tx(&self.pool, self.clock.as_ref(), move |conn| {
             Box::pin(async move {
                 admin_repo::lock_admin_roles(conn).await?;
                 let census = census(conn).await?;
@@ -1039,9 +1178,31 @@ impl AdminAccounts {
                 let account = census.get(target).cloned().ok_or(Work::NotFound)?;
                 admin_domain::check_deactivation(&census, actor_id, &account)
                     .map_err(Work::Rule)?;
+                // Pengguna Keycloak sasaran wajib sudah ada (akun bukan `pending_provisioning`, dijaga aturan di atas
+                // dan CHECK `ck_account_idp_subject`).
+                let subject = admin_repo::admin_subject(conn, target)
+                    .await?
+                    .ok_or(Work::Rule(AdminRuleViolation::TargetProvisioning))?;
                 if !admin_repo::deactivate(conn, target, actor_id, &reason, now).await? {
                     return Err(Work::Rule(AdminRuleViolation::TargetInactive));
                 }
+                let intent_id = record_intent(
+                    conn,
+                    &IntentRequest {
+                        account_id: target,
+                        realm: IdpRealm::Admin,
+                        kind: IdpJobKind::DisableUser,
+                        purpose: IntentPurpose::AccountDeactivation,
+                        origin_intent_id: None,
+                        actor: IntentActor {
+                            actor_type: ADMIN_ACCOUNT_TYPE,
+                            account_id: Some(actor_id),
+                        },
+                        correlation_id,
+                    },
+                    clock.as_ref(),
+                )
+                .await?;
                 let actor = admin_actor(&census, actor_id)?;
                 let e = event(
                     EventCode::E10,
@@ -1056,24 +1217,26 @@ impl AdminAccounts {
                     Some(status_value(AccountStatus::Inactive)?),
                 ))
                 .change(FieldChange::changed("status_reason"));
-                let subject = admin_repo::admin_subject(conn, target)
-                    .await?
-                    .ok_or(Work::NotFound)?;
-                Ok((subject, vec![e]))
+                Ok(((subject, intent_id), vec![e]))
             })
         })
-        .await
-        .map_err(map_tx)?;
+        .await;
+        let (subject, intent_id) = match result {
+            Ok(v) => v,
+            Err(AuditedTxError::Work(Work::Rule(AdminRuleViolation::ActorNotSuperAdmin))) => {
+                security::access_denied(
+                    Some(actor_id),
+                    DEACTIVATE_ROUTE,
+                    AccessDenial::RoleNotAllowed,
+                );
+                return Err(AdminRuleViolation::ActorNotSuperAdmin.into());
+            }
+            Err(e) => return Err(map_tx(e)),
+        };
         if !self.cache.account_changed(&subject).await {
             tracing::error!(account_id = %target, "admin_account_cache_refresh_failed");
         }
-        let synced = self.idp.disable_user(&subject).await.is_ok();
-        if !synced {
-            tracing::error!(account_id = %target, "admin_idp_disable_failed");
-        }
-        Ok(Deactivated {
-            identity_provider_synced: synced,
-        })
+        Ok(Deactivated { intent_id })
     }
 }
 

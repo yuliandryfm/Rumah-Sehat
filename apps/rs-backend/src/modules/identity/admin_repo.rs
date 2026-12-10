@@ -24,6 +24,18 @@ pub async fn lock_admin_roles(conn: &mut PgConnection) -> Result<(), sqlx::Error
     Ok(())
 }
 
+/// Nilai `account.status` akun yang menunggu penyediaan identitas (ADR-030 butir 5).
+const PENDING_PROVISIONING: &str = "pending_provisioning";
+
+/// Status akun admin: `pending_provisioning` (akun undangan yang belum dibuat worker IdP, US-208 TD-102) dibaca
+/// sebagai menunggu aktivasi beserta penandanya; status lain lewat [`AccountStatus::parse`].
+fn admin_status(raw: &str) -> Option<(AccountStatus, bool)> {
+    if raw == PENDING_PROVISIONING {
+        return Some((AccountStatus::PendingActivation, true));
+    }
+    AccountStatus::parse(raw).map(|s| (s, false))
+}
+
 /// Semua akun admin Ruang Sehat yang belum dihapus beserta sub-peran aktifnya. Status atau sub-peran yang
 /// tidak dikenal membuat baris diabaikan untuk sub-peran (tidak memberi hak), dan status tidak dikenal =
 /// galat (CHECK constraint menjamin tidak terjadi).
@@ -41,12 +53,13 @@ pub async fn load_census(conn: &mut PgConnection) -> Result<Option<AdminCensus>,
     .await?;
     let mut accounts = Vec::with_capacity(rows.len());
     for r in rows {
-        let Some(status) = AccountStatus::parse(&r.status) else {
+        let Some((status, provisioning)) = admin_status(&r.status) else {
             return Ok(None);
         };
         accounts.push(AdminAccount {
             id: r.id,
             status,
+            provisioning,
             sub_roles: r
                 .sub_roles
                 .iter()
@@ -69,7 +82,7 @@ pub async fn admin_subject(
     )
     .fetch_optional(conn)
     .await?;
-    // `idp_subject` kosong hanya pada `pending_provisioning` (ADR-030), yang tidak dipakai realm admin.
+    // `idp_subject` kosong hanya pada `pending_provisioning` (ADR-030): akun undangan yang belum dibuat worker IdP.
     Ok(row.and_then(|r| r.idp_subject))
 }
 
@@ -248,8 +261,10 @@ pub struct AdminListRow {
     pub email: String,
     /// Nama lengkap (wajib untuk akun admin).
     pub full_name: String,
-    /// Status akun.
+    /// Status akun (`pending_provisioning` dibaca sebagai menunggu aktivasi dengan `provisioning`).
     pub status: AccountStatus,
+    /// Undangan masih diproses worker IdP (pengguna Keycloak belum dibuat, email undangan belum dikirim).
+    pub provisioning: bool,
     /// Sub-peran aktif.
     pub sub_roles: std::collections::BTreeSet<AdminSubRole>,
 }
@@ -273,7 +288,7 @@ pub async fn list_admins(
     .await?;
     let mut out = Vec::with_capacity(rows.len());
     for r in rows {
-        let Some(status) = AccountStatus::parse(&r.status) else {
+        let Some((status, provisioning)) = admin_status(&r.status) else {
             return Ok(None);
         };
         out.push(AdminListRow {
@@ -281,6 +296,7 @@ pub async fn list_admins(
             email: r.email,
             full_name: r.full_name.unwrap_or_default(),
             status,
+            provisioning,
             sub_roles: r
                 .sub_roles
                 .iter()

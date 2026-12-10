@@ -161,11 +161,14 @@ pub enum IntentPurpose {
     HrAccessRecovery,
     /// Ubah email pasien (US-105 AC4, F1-T57; migrasi 20261207900000, realm `pasien` saja).
     EmailChange,
+    /// Undangan akun admin Ruang Sehat oleh Super Admin lewat backoffice (US-208 AC1, TD-102; ADR-030 langkah 5;
+    /// migrasi 20261210600000, realm `admin` saja). Bootstrap Super Admin pertama (AC4) tetap lewat perintah CLI.
+    AdminInvitation,
 }
 
 impl IntentPurpose {
     /// Semua tujuan.
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::HrSelfRegistration,
         Self::HrInvitation,
         Self::AccountDeactivation,
@@ -176,6 +179,7 @@ impl IntentPurpose {
         Self::RegistrationExpiry,
         Self::HrAccessRecovery,
         Self::EmailChange,
+        Self::AdminInvitation,
     ];
 
     /// Nilai kolom `purpose`.
@@ -191,6 +195,7 @@ impl IntentPurpose {
             Self::RegistrationExpiry => "registration_expiry",
             Self::HrAccessRecovery => "hr_access_recovery",
             Self::EmailChange => "email_change",
+            Self::AdminInvitation => "admin_invitation",
         }
     }
 
@@ -208,7 +213,10 @@ pub fn valid_combination(kind: IdpJobKind, purpose: IntentPurpose, realm: IdpRea
     let pair = match kind {
         K::CreateUser | K::SendActivation => matches!(
             purpose,
-            P::HrSelfRegistration | P::HrInvitation | P::PatientSelfRegistration
+            P::HrSelfRegistration
+                | P::HrInvitation
+                | P::PatientSelfRegistration
+                | P::AdminInvitation
         ),
         K::DisableUser => purpose == P::AccountDeactivation,
         K::LogoutUser => purpose == P::SessionRevocation,
@@ -225,7 +233,10 @@ pub fn valid_combination(kind: IdpJobKind, purpose: IntentPurpose, realm: IdpRea
         purpose,
         P::PatientSelfRegistration | P::RegistrationExpiry | P::EmailChange
     );
-    pair && (!hr || realm == IdpRealm::Korporat) && (!patient || realm == IdpRealm::Pasien)
+    let admin = purpose == P::AdminInvitation;
+    pair && (!hr || realm == IdpRealm::Korporat)
+        && (!patient || realm == IdpRealm::Pasien)
+        && (!admin || realm == IdpRealm::Admin)
 }
 
 /// Susunan email aksi per realm dan tujuan (ADR-030 butir 3 dan butir 4 R1, KEPUTUSAN-303).
@@ -262,6 +273,16 @@ pub const PATIENT_ACTIVATION_ACTIONS: &[&str] =
 /// Masa berlaku tautan verifikasi pasien: 24 jam (US-101 AC2, KEPUTUSAN-187).
 pub const PATIENT_ACTIVATION_LIFESPAN_SECONDS: u32 = 86_400;
 
+/// Required action tautan undangan admin Ruang Sehat (US-208 AC1: MFA wajib saat pertama masuk): sama persis dengan
+/// undangan F1-T65 ([`super::keycloak::ACTIVATION_ACTIONS`]); realm `admin` masih memakai TOTP (ADR-011,
+/// `infra/keycloak/realms/admin.json`).
+pub const ADMIN_ACTIVATION_ACTIONS: &[&str] = super::keycloak::ACTIVATION_ACTIONS;
+
+/// Masa berlaku tautan undangan admin: 24 jam (US-208 AC4, sama dengan
+/// [`super::admin_domain::ACTIVATION_INVITE_LIFESPAN_SECONDS`]).
+pub const ADMIN_ACTIVATION_LIFESPAN_SECONDS: u32 =
+    super::admin_domain::ACTIVATION_INVITE_LIFESPAN_SECONDS;
+
 /// Rencana email aksi; `None` = realm/tujuan tidak punya email aktivasi (job ditolak).
 pub fn activation_plan(realm: IdpRealm, purpose: IntentPurpose) -> Option<ActivationPlan> {
     match (realm, purpose) {
@@ -274,6 +295,10 @@ pub fn activation_plan(realm: IdpRealm, purpose: IntentPurpose) -> Option<Activa
         (IdpRealm::Pasien, IntentPurpose::PatientSelfRegistration) => Some(ActivationPlan {
             actions: PATIENT_ACTIVATION_ACTIONS,
             lifespan_seconds: PATIENT_ACTIVATION_LIFESPAN_SECONDS,
+        }),
+        (IdpRealm::Admin, IntentPurpose::AdminInvitation) => Some(ActivationPlan {
+            actions: ADMIN_ACTIVATION_ACTIONS,
+            lifespan_seconds: ADMIN_ACTIVATION_LIFESPAN_SECONDS,
         }),
         _ => None,
     }
@@ -932,6 +957,64 @@ mod tests {
             activation_plan(IdpRealm::Korporat, IntentPurpose::PatientSelfRegistration).is_none()
         );
         assert!(activation_plan(IdpRealm::Korporat, IntentPurpose::AccountDeactivation).is_none());
+        // US-208 AC1 (TD-102): undangan admin = password + TOTP + verifikasi email, 24 jam, realm admin saja.
+        let admin = activation_plan(IdpRealm::Admin, IntentPurpose::AdminInvitation).unwrap();
+        assert_eq!(
+            admin.actions,
+            &["VERIFY_EMAIL", "UPDATE_PASSWORD", "CONFIGURE_TOTP"]
+        );
+        assert_eq!(admin.lifespan_seconds, 86_400);
+        for realm in [IdpRealm::Korporat, IdpRealm::Pasien, IdpRealm::Nakes] {
+            assert!(
+                activation_plan(realm, IntentPurpose::AdminInvitation).is_none(),
+                "{realm:?}"
+            );
+        }
+        for p in IntentPurpose::ALL {
+            if p != IntentPurpose::AdminInvitation {
+                assert!(activation_plan(IdpRealm::Admin, p).is_none(), "{p:?}");
+            }
+        }
+    }
+
+    // trace: US-208 AC1, TD-102, ADR-030 langkah 5 (tujuan undangan admin hanya realm admin, hanya buat dan email)
+    #[test]
+    fn admin_invitation_is_admin_realm_create_or_activation_only() {
+        use IdpJobKind as K;
+        for k in IdpJobKind::ALL {
+            let expected = matches!(k, K::CreateUser | K::SendActivation);
+            assert_eq!(
+                valid_combination(k, IntentPurpose::AdminInvitation, IdpRealm::Admin),
+                expected,
+                "{k:?}"
+            );
+            for realm in [IdpRealm::Korporat, IdpRealm::Pasien, IdpRealm::Nakes] {
+                assert!(
+                    !valid_combination(k, IntentPurpose::AdminInvitation, realm),
+                    "{k:?} {realm:?}"
+                );
+            }
+        }
+        // Tujuan HR dan pasien tetap tidak dapat dipakai di realm admin; penonaktifan boleh (tanpa batas realm).
+        for p in [
+            IntentPurpose::HrInvitation,
+            IntentPurpose::HrSelfRegistration,
+            IntentPurpose::PatientSelfRegistration,
+        ] {
+            assert!(
+                !valid_combination(K::CreateUser, p, IdpRealm::Admin),
+                "{p:?}"
+            );
+        }
+        assert!(valid_combination(
+            K::DisableUser,
+            IntentPurpose::AccountDeactivation,
+            IdpRealm::Admin
+        ));
+        assert_eq!(
+            IntentPurpose::parse("admin_invitation"),
+            Some(IntentPurpose::AdminInvitation)
+        );
     }
 
     #[test]

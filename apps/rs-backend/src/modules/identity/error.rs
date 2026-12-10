@@ -159,6 +159,7 @@ impl ApiError for IdentityError {
                 AdminRuleViolation::LastAuditor => codes::LAST_AUDITOR,
                 AdminRuleViolation::ActorNotSuperAdmin => codes::FORBIDDEN,
                 AdminRuleViolation::TargetInactive
+                | AdminRuleViolation::TargetProvisioning
                 | AdminRuleViolation::SuperAdminExists
                 | AdminRuleViolation::NoPendingBootstrapAccount => codes::STATUS_CONFLICT,
                 // Dipetakan ke Invalid lewat From; bila dibangun langsung tetap 422.
@@ -347,6 +348,7 @@ mod tests {
         assert_eq!(code(AdminRuleViolation::LastAuditor), "3103");
         assert_eq!(code(AdminRuleViolation::ActorNotSuperAdmin), "2003");
         assert_eq!(code(AdminRuleViolation::TargetInactive), "3005");
+        assert_eq!(code(AdminRuleViolation::TargetProvisioning), "3005");
         assert_eq!(code(AdminRuleViolation::AuditorNotExclusive), "1001");
         assert_eq!(IdentityError::NotFound.response_code().as_str(), "3001");
         let hr = |v: HrRuleViolation| IdentityError::HrRule(v).response_code().as_str();

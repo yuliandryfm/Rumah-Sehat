@@ -1,0 +1,34 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.margin_rule (id, created_by, updated_by, partner_id, margin_type, percent_bp, fixed_idr, effective_from) VALUES ($1, $2, $2, $3, $4, $5, $6, coalesce($7, clock_timestamp())) RETURNING effective_from",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "effective_from",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "margin_rule",
+            "name": "effective_from"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Int4",
+        "Int8",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "129271ab4ec047b3bea6379dde078ecd2f12b36784dc5630ba5a207494ed3b1b"
+}

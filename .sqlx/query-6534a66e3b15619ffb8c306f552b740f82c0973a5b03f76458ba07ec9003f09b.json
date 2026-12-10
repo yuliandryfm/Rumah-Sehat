@@ -1,0 +1,76 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT m.id, m.margin_type, m.percent_bp, m.fixed_idr, m.effective_from FROM app.margin_rule m WHERE m.partner_id = $1 AND m.deleted_at IS NULL AND m.effective_from <= now() ORDER BY m.effective_from DESC LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "margin_rule",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "margin_type",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "margin_rule",
+            "name": "margin_type"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "percent_bp",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "margin_rule",
+            "name": "percent_bp"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "fixed_idr",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "margin_rule",
+            "name": "fixed_idr"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "effective_from",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "margin_rule",
+            "name": "effective_from"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      true,
+      false
+    ]
+  },
+  "hash": "6534a66e3b15619ffb8c306f552b740f82c0973a5b03f76458ba07ec9003f09b"
+}

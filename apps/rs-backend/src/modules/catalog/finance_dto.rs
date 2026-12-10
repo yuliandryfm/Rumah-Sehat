@@ -4,7 +4,7 @@
 use super::domain::TaxTreatment;
 use super::finance::{EffectiveSaved, PartnerFinance, TaxSettings};
 use super::finance_repo::{
-    AgreementRow, BankAccountRow, FeeTreatmentRow, PartnerFinanceRow, TaxProfileRow,
+    AgreementRow, BankAccountRow, FeeTreatmentRow, MarginRuleRow, PartnerFinanceRow, TaxProfileRow,
 };
 use crate::modules::platform::api::{DownloadTicket, UploadInstruction, UploadTicket};
 use crate::openapi::envelope_schema;
@@ -103,6 +103,52 @@ pub(super) struct SettlementDecisionRequest {
 #[serde(deny_unknown_fields)]
 pub(super) struct CorporateAgreementRequest {
     pub(super) in_effect: bool,
+    /// Kosong = berlaku segera; diisi wajib setelah sekarang.
+    #[serde(default)]
+    #[schema(format = DateTime)]
+    pub(super) effective_from: Option<String>,
+}
+
+/// Jenis margin (US-809 AC1, DD A6.1 `margin_type`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum MarginTypeDto {
+    /// Persentase dari harga rekanan.
+    Percent,
+    /// Nominal Rupiah per peserta.
+    Fixed,
+}
+
+impl MarginTypeDto {
+    pub(super) fn code(self) -> &'static str {
+        match self {
+            Self::Percent => "percent",
+            Self::Fixed => "fixed",
+        }
+    }
+
+    fn from_code(raw: &str) -> Option<Self> {
+        match raw {
+            "percent" => Some(Self::Percent),
+            "fixed" => Some(Self::Fixed),
+            _ => None,
+        }
+    }
+}
+
+/// Pengaturan margin rekanan (US-809 AC1). Isi tepat satu nilai sesuai jenisnya.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct MarginRuleRequest {
+    pub(super) margin_type: MarginTypeDto,
+    /// Persen dalam basis poin (0-10000 = 0-100%); hanya untuk `percent`.
+    #[serde(default)]
+    #[schema(example = 1500, minimum = 0, maximum = 10000)]
+    pub(super) percent_bp: Option<i64>,
+    /// Nominal Rupiah per peserta (0 atau lebih); hanya untuk `fixed`.
+    #[serde(default)]
+    #[schema(example = 25000, minimum = 0, maximum = 999_999_999_999_i64)]
+    pub(super) fixed_idr: Option<i64>,
     /// Kosong = berlaku segera; diisi wajib setelah sekarang.
     #[serde(default)]
     #[schema(format = DateTime)]
@@ -301,6 +347,62 @@ impl CorporateAgreementDto {
     }
 }
 
+/// Satu baris riwayat margin rekanan (US-809 AC1).
+#[derive(Debug, Serialize, ToSchema)]
+pub(super) struct MarginRuleDto {
+    margin_rule_id: String,
+    margin_type: MarginTypeDto,
+    /// Basis poin bila `percent`.
+    percent_bp: Option<i32>,
+    /// Rupiah per peserta bila `fixed`.
+    fixed_idr: Option<i64>,
+    #[schema(format = DateTime)]
+    effective_from: String,
+    /// `scheduled` = belum berlaku; `in_effect` = berlaku sekarang; `superseded` = sudah tergantikan.
+    state: MarginRuleStateDto,
+}
+
+/// Keadaan baris margin terhadap waktu server saat dibaca.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum MarginRuleStateDto {
+    Scheduled,
+    InEffect,
+    Superseded,
+}
+
+/// Baris riwayat (terbaru dulu) beserta keadaannya: baris lewat pertama yang tidak lebih baru dari `now` berlaku,
+/// yang lebih lama tergantikan. Baris berjenis tidak dikenal (di luar CHECK database) dilewati, tidak ditebak.
+fn margin_history(
+    rows: Vec<MarginRuleRow>,
+    now: OffsetDateTime,
+) -> Result<Vec<MarginRuleDto>, DtoError> {
+    let mut seen_effective = false;
+    let mut out = Vec::with_capacity(rows.len());
+    for r in rows {
+        let state = if r.effective_from > now {
+            MarginRuleStateDto::Scheduled
+        } else if seen_effective {
+            MarginRuleStateDto::Superseded
+        } else {
+            seen_effective = true;
+            MarginRuleStateDto::InEffect
+        };
+        let Some(margin_type) = MarginTypeDto::from_code(&r.margin_type) else {
+            continue;
+        };
+        out.push(MarginRuleDto {
+            margin_rule_id: id(r.id),
+            margin_type,
+            percent_bp: r.percent_bp,
+            fixed_idr: r.fixed_idr,
+            effective_from: ts(r.effective_from)?,
+            state,
+        });
+    }
+    Ok(out)
+}
+
 /// Satu baris profil pajak (berlaku atau mendatang). NPWP hanya 4 digit terakhir.
 #[derive(Debug, Serialize, ToSchema)]
 pub(super) struct TaxProfileDto {
@@ -336,10 +438,18 @@ pub(super) struct PartnerFinanceDetailDto {
     settlement_accounts: Vec<SettlementAccountDto>,
     corporate_agreements: Vec<CorporateAgreementDto>,
     tax_profiles: Vec<TaxProfileDto>,
+    /// Riwayat margin rekanan, terbaru dulu (maks. 50 baris; US-809 AC1).
+    margin_rules: Vec<MarginRuleDto>,
+    /// Margin default berlaku (basis poin, KEPUTUSAN-1311): dipakai bila tidak ada margin rekanan yang berlaku.
+    default_margin_percent_bp: Option<i32>,
 }
 
 impl PartnerFinanceDetailDto {
-    pub(super) fn from_view(v: PartnerFinance, me: foundation::Uuid) -> Result<Self, DtoError> {
+    pub(super) fn from_view(
+        v: PartnerFinance,
+        me: foundation::Uuid,
+        now: OffsetDateTime,
+    ) -> Result<Self, DtoError> {
         Ok(Self {
             partner_id: id(v.partner.id),
             display_name: v.partner.display_name,
@@ -361,6 +471,8 @@ impl PartnerFinanceDetailDto {
                 .into_iter()
                 .map(TaxProfileDto::from_row)
                 .collect::<Result<_, _>>()?,
+            margin_rules: margin_history(v.margin_rules, now)?,
+            default_margin_percent_bp: v.default_margin_percent_bp,
         })
     }
 }

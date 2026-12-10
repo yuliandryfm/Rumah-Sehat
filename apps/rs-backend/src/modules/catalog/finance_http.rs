@@ -7,11 +7,11 @@ use super::domain::TaxTreatment;
 use super::error::CatalogError;
 use super::finance::{
     self, AccountDecision, FeeKind, FinanceDeps, RejectReason, account_input, decision_input,
-    effective_from_input, tax_profile_input,
+    effective_from_input, margin_input, tax_profile_input,
 };
 use super::finance_dto::{
     CorporateAgreementRequest, EffectiveSavedDto, EffectiveSavedEnvelope, FeeKindDto,
-    FeeTreatmentRequest, PartnerDocumentSlotRequest, PartnerDocumentUrlDto,
+    FeeTreatmentRequest, MarginRuleRequest, PartnerDocumentSlotRequest, PartnerDocumentUrlDto,
     PartnerDocumentUrlEnvelope, PartnerFinanceDetailDto, PartnerFinanceDetailEnvelope,
     PartnerFinanceListEnvelope, PartnerFinanceSummaryDto, PartnerUploadSlotDto,
     PartnerUploadSlotEnvelope, SettlementAccountCreateRequest, SettlementAccountCreatedDto,
@@ -47,6 +47,7 @@ pub(super) fn router() -> PolicyRouter<AppState> {
         .routes(policy::partner_finance_read(), routes!(document_download))
         .routes(policy::settlement_decision(), routes!(decide_account))
         .routes(policy::partner_finance_write(), routes!(set_agreement))
+        .routes(policy::partner_finance_write(), routes!(set_margin_rule))
         .routes(
             policy::partner_finance_write(),
             routes!(set_partner_tax_profile),
@@ -169,7 +170,8 @@ async fn partner_finance(
     let r = async {
         let id = path_id(&raw)?;
         let v = finance::partner_finance(state.pool(), &principal, id).await?;
-        PartnerFinanceDetailDto::from_view(v, principal.account_id()).map_err(dto_error)
+        PartnerFinanceDetailDto::from_view(v, principal.account_id(), state.clock().now())
+            .map_err(dto_error)
     }
     .await;
     match r {
@@ -420,6 +422,59 @@ async fn set_agreement(
             &principal,
             partner_id,
             req.in_effect,
+            from,
+        )
+        .await?;
+        EffectiveSavedDto::from_saved(s).map_err(dto_error)
+    }
+    .await;
+    match r {
+        Ok(d) => created(cid, d),
+        Err(e) => fail(&state, cid, e),
+    }
+}
+
+/// Mengatur margin rekanan (US-809 AC1, AC4), berlaku-mulai (segera atau tanggal mendatang); riwayat tetap; E-14.
+#[utoipa::path(
+    post,
+    path = "/backoffice/v1/partners/{partner_id}/margin-rules",
+    tag = "partner-finance",
+    operation_id = "margin_rule_set",
+    security(("bearer" = [])),
+    params(("partner_id" = String, Path, description = "ID rekanan (UUID).")),
+    request_body(content = MarginRuleRequest, content_type = "application/json"),
+    responses(
+        (status = 201, description = "Margin tersimpan.", body = EffectiveSavedEnvelope, content_type = "application/json"),
+        (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 401, description = READ_401, body = ErrorEnvelope, content_type = "application/json"),
+        (status = 403, description = "Bukan Keuangan.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 404, description = "Rekanan tidak ditemukan.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 409, description = "3005: waktu berlaku sama dengan margin lain rekanan ini.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 422, description = "Isian tidak valid (nilai di luar batas, nilai tidak sesuai jenis, tanggal lampau).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
+    )
+)]
+async fn set_margin_rule(
+    State(state): State<AppState>,
+    Extension(cid): Extension<CorrelationId>,
+    principal: Principal,
+    Path(raw): Path<String>,
+    body: Result<Json<MarginRuleRequest>, JsonRejection>,
+) -> Response {
+    let Json(req) = match body {
+        Ok(b) => b,
+        Err(e) => return fail(&state, cid, body_error(&e)),
+    };
+    let r = async {
+        let partner_id = path_id(&raw)?;
+        let margin = margin_input(req.margin_type.code(), req.percent_bp, req.fixed_idr)?;
+        let from = effective_from_input(req.effective_from.as_deref(), state.clock().now())?;
+        let s = finance::set_margin_rule(
+            state.pool(),
+            state.clock(),
+            &principal,
+            partner_id,
+            margin,
             from,
         )
         .await?;

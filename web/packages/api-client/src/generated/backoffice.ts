@@ -14,7 +14,33 @@ export interface paths {
         /** Daftar akun admin Ruang Sehat beserta status dan sub-perannya (US-208). */
         get: operations["admin_account_list"];
         put?: never;
-        post?: never;
+        /**
+         * Membuat akun admin Ruang Sehat (US-208 AC1, TD-102). Akun berstatus "undangan diproses"; worker IdP membuat
+         *     pengguna Keycloak tanpa kredensial lalu mengirim undangan aktivasi sekali pakai 24 jam (verifikasi email,
+         *     password, TOTP; MFA wajib saat pertama masuk). Proses `api` tidak memanggil Keycloak (ADR-030).
+         */
+        post: operations["admin_account_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backoffice/v1/admin-accounts/{account_id}/deactivate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Menonaktifkan akun admin lain (US-208 AC2, AC5, AC7, TD-102). Aturan: bukan akun sendiri, bukan Super Admin
+         *     atau Auditor aktif terakhir, akun belum nonaktif, dan undangannya sudah selesai diproses. Akses ke backend
+         *     tertutup seketika; worker IdP menonaktifkan pengguna Keycloak dan mengakhiri sesinya.
+         */
+        post: operations["admin_account_deactivate"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1384,6 +1410,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/backoffice/v1/partners/{partner_id}/margin-rules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Mengatur margin rekanan (US-809 AC1, AC4), berlaku-mulai (segera atau tanggal mendatang); riwayat tetap; E-14. */
+        post: operations["margin_rule_set"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/backoffice/v1/partners/{partner_id}/services": {
         parameters: {
             query?: never;
@@ -1707,6 +1750,36 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** @description Akun admin yang baru dibuat. */
+        AdminAccountCreatedDto: {
+            /** @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b */
+            account_id: string;
+            /**
+             * @description Selalu `pending_provisioning` saat dibuat; berpindah ke `pending_activation` setelah worker IdP
+             *     mengirim undangan, lalu `active` setelah login pertama berhasil.
+             */
+            status: components["schemas"]["AdminStatusDto"];
+        };
+        /** @description Bentuk dokumentasi respons buat akun admin. */
+        AdminAccountCreatedEnvelope: {
+            data: components["schemas"]["AdminAccountCreatedDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /** @description Akun admin yang dinonaktifkan. */
+        AdminAccountDeactivatedDto: {
+            /** @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b */
+            account_id: string;
+            /**
+             * @description Selalu `inactive`. Akses ke backend tertutup seketika; pengguna Keycloak dinonaktifkan dan sesinya diakhiri
+             *     oleh worker IdP sesaat kemudian.
+             */
+            status: components["schemas"]["AdminStatusDto"];
+        };
+        /** @description Bentuk dokumentasi respons nonaktifkan akun admin. */
+        AdminAccountDeactivatedEnvelope: {
+            data: components["schemas"]["AdminAccountDeactivatedDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
         /** @description Satu akun admin Ruang Sehat. */
         AdminAccountDto: {
             /** @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b */
@@ -1754,7 +1827,7 @@ export interface components {
          * @description Status akun admin.
          * @enum {string}
          */
-        AdminStatusDto: "pending_activation" | "active" | "inactive";
+        AdminStatusDto: "pending_provisioning" | "pending_activation" | "active" | "inactive";
         /** @description Invoice Terbit yang dapat menerima alokasi. */
         AllocatableInvoiceDto: {
             /** @example 01890a5d-ac96-774b-bcce-b302099a8058 */
@@ -2620,6 +2693,38 @@ export interface components {
              */
             previous_value: string;
         };
+        /**
+         * @description Permintaan buat akun admin (US-208 AC1). Akun dibuat berstatus "undangan diproses"; worker IdP membuat pengguna
+         *     Keycloak dan mengirim undangan aktivasi sekali pakai 24 jam (verifikasi email, password, TOTP).
+         */
+        CreateAdminAccountRequest: {
+            /**
+             * @description Email kerja (username Keycloak), ASCII, 3-254 karakter; disimpan huruf kecil.
+             * @example staf.baru@ruangsehat.example
+             */
+            email: string;
+            /**
+             * @description Nama lengkap, 1-200 karakter.
+             * @example Staf Baru Sintetis
+             */
+            full_name: string;
+            /**
+             * @description NIK staf 16 digit; wajib hanya bila Verifikator dipilih (US-201 AC8). Hanya blind index yang disimpan;
+             *     nilainya tidak pernah dicatat.
+             * @example 3201010101010001
+             */
+            staff_nik?: string | null;
+            /** @description Sub-peran (minimal satu). Auditor tidak boleh digabung dengan sub-peran lain (pemisahan tugas, AC6). */
+            sub_roles: components["schemas"]["SubRoleDto"][];
+        };
+        /** @description Permintaan nonaktifkan akun admin (US-208 AC2, AC5, AC7). */
+        DeactivateAdminAccountRequest: {
+            /**
+             * @description Alasan penonaktifan, 1-500 karakter. Disimpan di akun; audit hanya mencatat nama field-nya.
+             * @example Kontrak kerja berakhir
+             */
+            reason: string;
+        };
         /** @description Hasil keputusan. */
         DecisionDto: {
             /** @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b */
@@ -3190,6 +3295,56 @@ export interface components {
          * @enum {string}
          */
         LinkTargetType: "article" | "service" | "partner" | "product";
+        /** @description Satu baris riwayat margin rekanan (US-809 AC1). */
+        MarginRuleDto: {
+            /** Format: date-time */
+            effective_from: string;
+            /**
+             * Format: int64
+             * @description Rupiah per peserta bila `fixed`.
+             */
+            fixed_idr?: number | null;
+            margin_rule_id: string;
+            margin_type: components["schemas"]["MarginTypeDto"];
+            /**
+             * Format: int32
+             * @description Basis poin bila `percent`.
+             */
+            percent_bp?: number | null;
+            /** @description `scheduled` = belum berlaku; `in_effect` = berlaku sekarang; `superseded` = sudah tergantikan. */
+            state: components["schemas"]["MarginRuleStateDto"];
+        };
+        /** @description Pengaturan margin rekanan (US-809 AC1). Isi tepat satu nilai sesuai jenisnya. */
+        MarginRuleRequest: {
+            /**
+             * Format: date-time
+             * @description Kosong = berlaku segera; diisi wajib setelah sekarang.
+             */
+            effective_from?: string | null;
+            /**
+             * Format: int64
+             * @description Nominal Rupiah per peserta (0 atau lebih); hanya untuk `fixed`.
+             * @example 25000
+             */
+            fixed_idr?: number | null;
+            margin_type: components["schemas"]["MarginTypeDto"];
+            /**
+             * Format: int64
+             * @description Persen dalam basis poin (0-10000 = 0-100%); hanya untuk `percent`.
+             * @example 1500
+             */
+            percent_bp?: number | null;
+        };
+        /**
+         * @description Keadaan baris margin terhadap waktu server saat dibaca.
+         * @enum {string}
+         */
+        MarginRuleStateDto: "scheduled" | "in_effect" | "superseded";
+        /**
+         * @description Jenis margin (US-809 AC1, DD A6.1 `margin_type`).
+         * @enum {string}
+         */
+        MarginTypeDto: "percent" | "fixed";
         /** @description Pesan yang baru dicatat (balasan staf, catatan penerusan, atau catatan tanggapan rekanan). */
         MessageCreatedDto: {
             /** @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b */
@@ -3323,10 +3478,17 @@ export interface components {
          */
         PartnerFinanceDetailDto: {
             corporate_agreements: components["schemas"]["CorporateAgreementDto"][];
+            /**
+             * Format: int32
+             * @description Margin default berlaku (basis poin, KEPUTUSAN-1311): dipakai bila tidak ada margin rekanan yang berlaku.
+             */
+            default_margin_percent_bp?: number | null;
             display_name: string;
             /** @description Nama badan (acuan nama pemilik rekening dan penerbit invoice). */
             legal_name: string;
             lifecycle_status: string;
+            /** @description Riwayat margin rekanan, terbaru dulu (maks. 50 baris; US-809 AC1). */
+            margin_rules: components["schemas"]["MarginRuleDto"][];
             partner_id: string;
             partner_type: string;
             settlement_accounts: components["schemas"]["SettlementAccountDto"][];
@@ -4560,6 +4722,219 @@ export interface operations {
             };
             /** @description Akun bukan Super Admin. */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    admin_account_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateAdminAccountRequest"];
+            };
+        };
+        responses: {
+            /** @description Akun dibuat; undangan diproses worker IdP. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminAccountCreatedEnvelope"];
+                };
+            };
+            /** @description Badan permintaan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Akun bukan Super Admin. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789). */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan bukan application/json. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Email atau nama tidak valid, email sudah terdaftar di realm admin (`email`/`already_registered`), sub-peran kosong, Auditor digabung sub-peran lain, atau NIK staf Verifikator tidak valid atau kurang. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Galat internal, termasuk pencatatan audit gagal (aksi dibatalkan). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    admin_account_deactivate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID akun admin (UUID). */
+                account_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeactivateAdminAccountRequest"];
+            };
+        };
+        responses: {
+            /** @description Akun dinonaktifkan. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminAccountDeactivatedEnvelope"];
+                };
+            };
+            /** @description Badan permintaan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Akun bukan Super Admin. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Akun admin tidak ada. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3101: menonaktifkan akun sendiri. 3102: Super Admin aktif terakhir. 3103: Auditor aktif terakhir. 3005: akun sudah nonaktif atau undangannya masih diproses (coba sesaat lagi). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789). */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan bukan application/json. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Alasan kosong atau lebih dari 500 karakter. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Galat internal, termasuk pencatatan audit gagal (aksi dibatalkan). */
+            500: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -10820,6 +11195,96 @@ export interface operations {
             };
             /** @description Rekanan tidak ditemukan. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    margin_rule_set: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID rekanan (UUID). */
+                partner_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MarginRuleRequest"];
+            };
+        };
+        responses: {
+            /** @description Margin tersimpan. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EffectiveSavedEnvelope"];
+                };
+            };
+            /** @description Badan permintaan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan Keuangan. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Rekanan tidak ditemukan. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3005: waktu berlaku sama dengan margin lain rekanan ini. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Isian tidak valid (nilai di luar batas, nilai tidak sesuai jenis, tanggal lampau). */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

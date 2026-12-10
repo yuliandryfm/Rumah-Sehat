@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT count(*) AS \"n!\" FROM app.idp_provisioning_intent i JOIN app.account a ON a.id = i.account_id\n           WHERE a.account_type = 'rs_admin' AND a.deleted_at IS NULL",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "n!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "fedc76421fbcdaf1f9aecf0dfc711ff266f94e937fa6ef5c232cc1854901ca57"
+}

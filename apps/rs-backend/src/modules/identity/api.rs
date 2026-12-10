@@ -36,7 +36,7 @@ pub use super::admin_domain::{
 pub use super::admin_service::{
     AccountChangeListener, AdminAccounts, AdminActor, AdminIdentityProvider, AdminListRow,
     BootstrapApproval, CreatedAdmin, Deactivated, IdpFailure, IdpFuture, IdpNotConfigured,
-    InviteDelivery, KeycloakAdminUsers, NewAdminInput, NoAccountCache, StaffNikIndex,
+    InviteDelivery, InvitedAdmin, KeycloakAdminUsers, NewAdminInput, NoAccountCache, StaffNikIndex,
     staff_nik_index,
 };
 pub use super::corporate_hr_domain::HrRuleViolation;
@@ -54,12 +54,12 @@ pub use super::idp_config::{
     IdpSecretError, IdpWorkerConfig, load_idp_credentials,
 };
 pub use super::idp_domain::{
-    EMAIL_CHANGE_RETENTION, EMAIL_CHANGE_SESSIONS_PER_JOB, HR_ACTIVATION_ACTIONS,
-    HR_ACTIVATION_LIFESPAN_SECONDS, INTENT_ATTRIBUTE, IdpJobKind, IntentPurpose, IntentStatus,
-    KcUserFacts, PAYLOAD_INTENT_KEY, RECOVERY_CODES_CREDENTIAL, Refusal, ResetPending,
-    WA_PHONE_ATTRIBUTE, WA_PHONE_PENDING_ATTRIBUTE, WA_RECOVERY_EMAIL_COOL_OFF,
-    WA_REENROLL_ACTIONS, WA_REENROLL_LIFESPAN_SECONDS, WA_RESET_PENDING_ATTRIBUTE,
-    wa_recovery_cooling_off,
+    ADMIN_ACTIVATION_ACTIONS, EMAIL_CHANGE_RETENTION, EMAIL_CHANGE_SESSIONS_PER_JOB,
+    HR_ACTIVATION_ACTIONS, HR_ACTIVATION_LIFESPAN_SECONDS, INTENT_ATTRIBUTE, IdpJobKind,
+    IntentPurpose, IntentStatus, KcUserFacts, PAYLOAD_INTENT_KEY, RECOVERY_CODES_CREDENTIAL,
+    Refusal, ResetPending, WA_PHONE_ATTRIBUTE, WA_PHONE_PENDING_ATTRIBUTE,
+    WA_RECOVERY_EMAIL_COOL_OFF, WA_REENROLL_ACTIONS, WA_REENROLL_LIFESPAN_SECONDS,
+    WA_RESET_PENDING_ATTRIBUTE, wa_recovery_cooling_off,
 };
 pub use super::idp_repo::RepoError as IntentRepoError;
 pub use super::idp_service::{

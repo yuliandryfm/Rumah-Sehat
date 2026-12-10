@@ -9,6 +9,9 @@
 //! - AC5: admin tidak dapat menonaktifkan akunnya sendiri.
 //! - AC6: Auditor eksklusif (tidak digabung dengan sub-peran lain).
 //! - AC7: Auditor aktif terakhir tidak dapat dicabut sub-perannya maupun dinonaktifkan.
+//! - Akun yang masih menunggu penyediaan identitas oleh worker IdP (`pending_provisioning`, US-208 TD-102) dihitung
+//!   sebagai "menunggu aktivasi" untuk semua aturan di atas (termasuk bootstrap), tetapi belum dapat dinonaktifkan
+//!   karena pengguna Keycloak-nya belum ada (`TargetProvisioning`, sama dengan HR korporat).
 
 use authz::{AccountStatus, AdminSubRole};
 use foundation::Uuid;
@@ -36,6 +39,8 @@ pub enum AdminRuleViolation {
     ActorNotSuperAdmin,
     /// Akun sasaran sudah nonaktif.
     TargetInactive,
+    /// Akun sasaran masih disediakan worker IdP (belum ada pengguna Keycloak untuk dinonaktifkan; coba sesaat lagi).
+    TargetProvisioning,
     /// Sub-peran yang diminta sama dengan yang sudah dipegang.
     NoChange,
     /// Bootstrap ditolak: sudah ada Super Admin aktif atau menunggu aktivasi (AC4).
@@ -56,6 +61,7 @@ impl AdminRuleViolation {
             Self::LastAuditor => "last_auditor",
             Self::ActorNotSuperAdmin => "actor_not_super_admin",
             Self::TargetInactive => "target_inactive",
+            Self::TargetProvisioning => "target_provisioning",
             Self::NoChange => "no_change",
             Self::SuperAdminExists => "super_admin_exists",
             Self::NoPendingBootstrapAccount => "no_pending_bootstrap_account",
@@ -68,8 +74,10 @@ impl AdminRuleViolation {
 pub struct AdminAccount {
     /// `account.id`.
     pub id: Uuid,
-    /// Status akun.
+    /// Status akun (`pending_provisioning` dibaca sebagai [`AccountStatus::PendingActivation`]).
     pub status: AccountStatus,
+    /// Akun masih `pending_provisioning` (worker IdP belum membuat pengguna Keycloak).
+    pub provisioning: bool,
     /// Sub-peran aktif (`rs_admin_role` tanpa `deleted_at`).
     pub sub_roles: BTreeSet<AdminSubRole>,
 }
@@ -194,6 +202,9 @@ pub fn check_deactivation(
     if target.status == AccountStatus::Inactive {
         return Err(AdminRuleViolation::TargetInactive);
     }
+    if target.provisioning {
+        return Err(AdminRuleViolation::TargetProvisioning);
+    }
     guard_last_holder(census, target, &target.sub_roles)
 }
 
@@ -299,6 +310,7 @@ mod tests {
         AdminAccount {
             id: id(n),
             status,
+            provisioning: false,
             sub_roles: roles.iter().copied().collect(),
         }
     }
@@ -480,6 +492,28 @@ mod tests {
         let d = plan_role_change(&c, id(1), &verifier, &set(&[Auditor])).unwrap();
         assert_eq!(d.granted, set(&[Auditor]));
         assert_eq!(d.revoked, set(&[Verifier]));
+    }
+
+    // trace: US-208 AC5, TD-102 (akun yang masih disediakan worker belum dapat dinonaktifkan; tetap menghalangi
+    // bootstrap dan boleh diganti sub-perannya)
+    #[test]
+    fn provisioning_account_counts_as_pending_but_cannot_be_deactivated_yet() {
+        let mut fresh = acc(2, P, &[SuperAdmin]);
+        fresh.provisioning = true;
+        let c = census(vec![acc(1, A, &[SuperAdmin]), fresh.clone()]);
+        assert_eq!(
+            check_deactivation(&c, id(1), &fresh),
+            Err(AdminRuleViolation::TargetProvisioning)
+        );
+        assert_eq!(
+            check_deactivation(&c, id(2), &fresh),
+            Err(AdminRuleViolation::ActorNotSuperAdmin)
+        );
+        assert!(plan_role_change(&c, id(1), &fresh, &set(&[Content])).is_ok());
+        assert_eq!(
+            check_bootstrap(&census(vec![fresh])),
+            Err(AdminRuleViolation::SuperAdminExists)
+        );
     }
 
     #[test]

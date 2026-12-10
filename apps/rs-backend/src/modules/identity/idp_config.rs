@@ -26,9 +26,11 @@ pub const DEFAULT_IDP_WORKER_CLIENT_ID: &str = "rs-backend-idp-worker";
 /// Nama field rahasia di entri KV.
 pub const IDP_WORKER_KV_FIELD: &str = "client_secret";
 
-/// Realm yang boleh disediakan worker pada langkah ini: `korporat` (CR-026) dan `pasien` (F1-T50/F1-T51,
-/// KEPUTUSAN-495). Realm `admin` tetap memakai alur F1-T65 sampai dipindahkan (TD-26).
-pub const IDP_WORKER_ALLOWED_REALMS: &[IdpRealm] = &[IdpRealm::Korporat, IdpRealm::Pasien];
+/// Realm yang boleh disediakan worker: `korporat` (CR-026), `pasien` (F1-T50/F1-T51, KEPUTUSAN-495), dan `admin`
+/// (US-208 TD-102, ADR-030 langkah 5: undangan dan penonaktifan admin dari backoffice). Bootstrap Super Admin
+/// pertama (AC4) tetap lewat perintah CLI dengan klien `rs-backend-admin-manager` (persetujuan orang kedua).
+pub const IDP_WORKER_ALLOWED_REALMS: &[IdpRealm] =
+    &[IdpRealm::Korporat, IdpRealm::Pasien, IdpRealm::Admin];
 
 /// Daftar realm worker IdP (boleh kosong).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -386,11 +388,24 @@ mod tests {
 
     #[test]
     fn only_allowed_realms_are_accepted() {
-        for bad in ["admin", "korporat,korporat", "rme", "Korporat", "nakes"] {
+        for bad in [
+            "admin,admin",
+            "korporat,korporat",
+            "rme",
+            "Korporat",
+            "Admin",
+            "nakes",
+        ] {
             assert!(bad.parse::<IdpRealms>().is_err(), "{bad}");
         }
         let both = "korporat, pasien".parse::<IdpRealms>().unwrap();
         assert_eq!(both.realms(), &[IdpRealm::Korporat, IdpRealm::Pasien]);
+        // US-208 TD-102 (ADR-030 langkah 5): realm admin disediakan worker.
+        let all = "korporat,pasien,admin".parse::<IdpRealms>().unwrap();
+        assert_eq!(
+            all.realms(),
+            &[IdpRealm::Korporat, IdpRealm::Pasien, IdpRealm::Admin]
+        );
         assert!("".parse::<IdpRealms>().unwrap().realms().is_empty());
     }
 
@@ -412,6 +427,25 @@ mod tests {
         both.push(("IDP_WORKER_KV_PATH_PASIEN", "rs/keycloak/pasien/idp-worker"));
         let c = IdpWorkerConfig::load(&EnvSource::from_pairs(both)).unwrap();
         assert_eq!(c.realms.realms(), &[IdpRealm::Korporat, IdpRealm::Pasien]);
+    }
+
+    // trace: US-208 TD-102, ADR-030 langkah 3 (realm admin wajib punya path KV sendiri, gagal-tertutup)
+    #[test]
+    fn admin_realm_requires_its_own_kv_path() {
+        let mut pairs = vec![
+            ("KEYCLOAK_ADMIN_URL", "http://127.0.0.1:18080"),
+            ("OPENBAO_ADDR", "http://127.0.0.1:18200"),
+            ("OPENBAO_TOKEN", "token-uji-sintetis-worker"),
+            ("IDP_WORKER_REALMS", "admin"),
+            (
+                "IDP_WORKER_KV_PATH_KORPORAT",
+                "rs/keycloak/korporat/idp-worker",
+            ),
+        ];
+        assert!(IdpWorkerConfig::load(&EnvSource::from_pairs(pairs.clone())).is_err());
+        pairs.push(("IDP_WORKER_KV_PATH_ADMIN", "rs/keycloak/admin/idp-worker"));
+        let c = IdpWorkerConfig::load(&EnvSource::from_pairs(pairs)).unwrap();
+        assert_eq!(c.realms.realms(), &[IdpRealm::Admin]);
     }
 
     #[tokio::test]

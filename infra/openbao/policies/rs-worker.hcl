@@ -5,8 +5,8 @@
 # `client_secret`; path = IDP_WORKER_KV_PATH_<REALM>). Tidak ada hak tulis, daftar, hapus, atau metadata:
 # rotasi rahasia dilakukan operator lewat skrip deploy, bukan proses ini.
 #
-# Realm `korporat` (CR-026) dan `pasien` (F1-T50/F1-T51, KEPUTUSAN-495). Realm `admin` ditambahkan saat alurnya
-# dipindahkan ke worker (ADR-030 "Perubahan implementasi" langkah 5), dengan path yang sama polanya.
+# Realm `korporat` (CR-026), `pasien` (F1-T50/F1-T51, KEPUTUSAN-495), dan `admin` (ADR-030 "Perubahan implementasi"
+# langkah 5, US-208 TD-102: undangan dan penonaktifan admin dari backoffice), dengan pola path yang sama.
 #
 # Policy `rs-api.hcl` TIDAK boleh memuat path ini (diuji apps/rs-backend/tests/identity_idp_openbao_policy.rs).
 # Penerapan ke OpenBao staging/production lewat skrip deploy bastion (ADR-021, ADR-025); belum diotomatiskan di
@@ -17,6 +17,10 @@ path "secret/data/rs/keycloak/korporat/idp-worker" {
 }
 
 path "secret/data/rs/keycloak/pasien/idp-worker" {
+  capabilities = ["read"]
+}
+
+path "secret/data/rs/keycloak/admin/idp-worker" {
   capabilities = ["read"]
 }
 

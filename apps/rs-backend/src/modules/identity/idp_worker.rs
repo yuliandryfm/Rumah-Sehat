@@ -1713,6 +1713,7 @@ async fn write_result(
                     IntentPurpose::HrSelfRegistration
                         | IntentPurpose::HrInvitation
                         | IntentPurpose::PatientSelfRegistration
+                        | IntentPurpose::AdminInvitation
                 ) {
                     record_intent(
                         conn,

@@ -168,7 +168,7 @@ tests = [
   "apps/rs-backend/tests/identity_admin_accounts.rs::bootstrap_reissue_only_for_single_pending_super_admin",
   "apps/rs-backend/tests/identity_admin_accounts.rs::super_admin_creates_admin_with_sub_roles_and_audit",
   "apps/rs-backend/tests/identity_admin_accounts.rs::sub_role_change_rules_and_audit",
-  "apps/rs-backend/tests/identity_admin_accounts.rs::deactivation_rules_audit_and_keycloak_sync",
+  "apps/rs-backend/tests/identity_admin_accounts.rs::deactivation_rules_audit_and_idp_intent",
   "apps/rs-backend/tests/identity_admin_accounts.rs::resend_invite_only_for_pending_accounts_by_super_admin",
   "apps/rs-backend/tests/identity_keycloak_events.rs::first_admin_login_activates_pending_admin_account",
 ]

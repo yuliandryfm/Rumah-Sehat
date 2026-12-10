@@ -2,8 +2,12 @@
 //! sub-peran admin Ruang Sehat terhadap PostgreSQL 18 sekali pakai (`scripts/db-ephemeral.sh`, role runtime
 //! `rs_api`). Tanpa variabel `RS_TEST_DB_*` test GAGAL.
 //!
+//! Sejak US-208 TD-102 (ADR-030 langkah 5) pembuatan akun oleh Super Admin dan penonaktifan hanya mencatat niat dan
+//! job worker IdP; test di sini memastikan tiruan Keycloak TIDAK dipanggil di jalur itu. Efek Keycloak-nya diuji
+//! `identity_admin_provisioning.rs` (worker IdP realm admin terhadap tiruan Admin REST).
+//!
 //! Keycloak di test ini adalah tiruan dalam proses dari [`AdminIdentityProvider`] yang mencatat panggilan
-//! (buat, undang, nonaktifkan, hapus) dan dapat disetel gagal; perilaku Admin REST Keycloak sungguhan untuk
+//! (buat, undang, nonaktifkan, hapus) dan dapat disetel gagal (dipakai jalur bootstrap); perilaku Admin REST Keycloak sungguhan untuk
 //! klien `rs-backend-admin-manager` diuji `scripts/keycloak-check.sh` dan klien HTTP-nya di
 //! `identity_admin_keycloak_http.rs`. Persetujuan Control Group OpenBao sungguhan diuji di
 //! `crates/crypto/tests/crypto_openbao_control_group.rs`; di sini persetujuan yang sudah diverifikasi
@@ -224,10 +228,30 @@ fn ctx() -> AuditContext {
 }
 
 fn actor(id: Uuid) -> AdminActor {
+    let correlation_id = CorrelationId::new();
     AdminActor {
         account_id: id,
-        context: ctx(),
+        correlation_id,
+        context: AuditContext::new(
+            correlation_id,
+            Source::component(SourceComponent::Backoffice).ip(IpAddr::from([198, 51, 100, 7])),
+        ),
     }
+}
+
+/// Niat penyediaan identitas akun `id`: (operasi, tujuan, realm, status proyeksi, job_type dan status job).
+async fn intents(app: &PgPool, id: Uuid) -> Vec<(String, String, String, String, String, String)> {
+    sqlx::query_as::<_, (String, String, String, String, String, String)>(
+        "SELECT i.operation, i.purpose, i.idp_realm, s.status, j.job_type, j.status \
+         FROM app.idp_provisioning_intent i \
+         JOIN app.idp_provisioning_intent_state s ON s.idp_provisioning_intent_id = i.id \
+         JOIN app.job j ON j.dedupe_key = 'idp_intent:' || i.id::text \
+         WHERE i.account_id = $1 ORDER BY i.created_at, i.id",
+    )
+    .bind(id)
+    .fetch_all(app)
+    .await
+    .unwrap()
 }
 
 fn roles(r: &[AdminSubRole]) -> BTreeSet<AdminSubRole> {
@@ -577,10 +601,39 @@ async fn super_admin_creates_admin_with_sub_roles_and_audit() {
         )
         .await
         .unwrap();
+    // US-208 TD-102 (ADR-030 langkah 5): akun menunggu penyediaan worker IdP; proses ini tidak memanggil Keycloak.
     assert_eq!(
         status(&e.app, created.account_id).await,
-        "pending_activation"
+        "pending_provisioning"
     );
+    assert!(e.idp.calls().is_empty(), "jalur Super Admin tanpa Keycloak");
+    let subject: Option<String> = sqlx::query_scalar!(
+        "SELECT idp_subject FROM app.account WHERE id = $1",
+        created.account_id
+    )
+    .fetch_one(&e.app)
+    .await
+    .unwrap();
+    assert_eq!(subject, None);
+    assert_eq!(
+        intents(&e.app, created.account_id).await,
+        [(
+            "create_user".into(),
+            "admin_invitation".into(),
+            "admin".into(),
+            "pending".into(),
+            "idp_create_user".into(),
+            "queued".into()
+        )]
+    );
+    let intent_id: Uuid = sqlx::query_scalar!(
+        "SELECT id FROM app.idp_provisioning_intent WHERE account_id = $1",
+        created.account_id
+    )
+    .fetch_one(&e.app)
+    .await
+    .unwrap();
+    assert_eq!(intent_id, created.intent_id);
     assert_eq!(
         active_roles(&e.app, created.account_id).await,
         ["customer_service", "verifier"]
@@ -593,9 +646,9 @@ async fn super_admin_creates_admin_with_sub_roles_and_audit() {
             ("e_10".into(), "admin_account_created".into()),
             ("e_11".into(), "sub_role_granted".into()),
             ("e_11".into(), "sub_role_granted".into()),
-            ("e_10".into(), "activation_invite_requested".into()),
         ]
     );
+    assert_eq!(evs[0]["after_values"]["status"], "pending_provisioning");
     for ev in &evs {
         assert_eq!(ev["actor_account_id"], sa.to_string());
         assert_eq!(ev["actor_roles"], serde_json::json!(["super_admin"]));
@@ -810,42 +863,109 @@ async fn creation_is_rejected_for_non_super_admin_auditor_combination_and_duplic
         .unwrap_err();
     assert_eq!(field_code(&err).as_deref(), Some("required"));
     assert!(e.idp.calls().is_empty(), "ditolak sebelum Keycloak");
+    // Super Admin + tiga akun pelaku yang ditolak; tidak ada akun baru dan tidak ada niat.
+    assert_eq!(admin_count(&e.app).await, 4);
+    let intents_before: i64 = sqlx::query_scalar!(
+        r#"SELECT count(*) AS "n!" FROM app.idp_provisioning_intent i JOIN app.account a ON a.id = i.account_id
+           WHERE a.account_type = 'rs_admin' AND a.deleted_at IS NULL"#
+    )
+    .fetch_one(&e.app)
+    .await
+    .unwrap();
+    assert_eq!(intents_before, 0);
 
-    e.idp.conflict.store(true, Ordering::SeqCst);
-    let err = e
-        .svc
+    // Email sudah dipakai akun belum terhapus di realm admin (dibandingkan huruf kecil): 422 tanpa akun atau niat baru.
+    e.svc
         .create_admin(&actor(sa), input(&[Content]))
         .await
-        .unwrap_err();
-    assert_eq!(field_code(&err).as_deref(), Some("already_registered"));
-    // Super Admin + tiga akun pelaku yang ditolak; tidak ada akun baru.
-    assert_eq!(admin_count(&e.app).await, 4);
+        .unwrap();
+    for email in ["baru@example.com", " BARU@Example.com "] {
+        let err = e
+            .svc
+            .create_admin(
+                &actor(sa),
+                NewAdminInput {
+                    email: email.into(),
+                    ..input(&[Finance])
+                },
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(
+            field_code(&err).as_deref(),
+            Some("already_registered"),
+            "{email}"
+        );
+    }
+    assert_eq!(admin_count(&e.app).await, 5);
+    assert!(
+        e.idp.calls().is_empty(),
+        "jalur Super Admin tidak pernah memanggil Keycloak"
+    );
 }
 
+// trace: US-208 AC1, TD-102, ADR-030 butir 5 (kunci advisory per realm dan email: dua undangan bersamaan untuk email
+// yang sama menghasilkan tepat satu akun dan satu niat)
 #[tokio::test(flavor = "multi_thread")]
-async fn rejection_after_keycloak_user_creation_compensates_and_changes_nothing() {
+async fn concurrent_invitations_for_the_same_email_create_exactly_one_account() {
+    let _g = SERIAL.lock().await;
+    for _ in 0..5 {
+        let e = env().await;
+        let sa = seed(&e.app, "active", &[SuperAdmin]).await;
+        let mail = format!(
+            "kembar-{}@example.com",
+            &new_id().simple().to_string()[24..]
+        );
+        let input = |r: &[AdminSubRole]| NewAdminInput {
+            email: mail.clone(),
+            full_name: "Kembar".into(),
+            sub_roles: roles(r),
+            staff_nik: None,
+        };
+        let (a1, a2) = (actor(sa), actor(sa));
+        let (r1, r2) = tokio::join!(
+            e.svc.create_admin(&a1, input(&[Content])),
+            e.svc.create_admin(&a2, input(&[Finance])),
+        );
+        assert_eq!([r1.is_ok(), r2.is_ok()].iter().filter(|x| **x).count(), 1);
+        let err = r1.err().or(r2.err()).unwrap();
+        assert_eq!(field_code(&err).as_deref(), Some("already_registered"));
+        let n: i64 = sqlx::query_scalar!(
+            r#"SELECT count(*) AS "n!" FROM app.account WHERE lower(email) = $1 AND deleted_at IS NULL"#,
+            mail
+        )
+        .fetch_one(&e.app)
+        .await
+        .unwrap();
+        assert_eq!(n, 1);
+    }
+}
+
+// trace: US-208 AC1, TD-102 (Super Admin pelaku yang diturunkan di antara pemeriksaan awal dan transaksi: aturan
+// dibaca ulang di bawah kunci, tidak ada akun, sub-peran, atau niat yang tertinggal)
+#[tokio::test(flavor = "multi_thread")]
+async fn invitation_rechecks_the_actor_under_lock_and_leaves_nothing_behind() {
     let _g = SERIAL.lock().await;
     let e = env().await;
     let sa = seed(&e.app, "active", &[SuperAdmin]).await;
-    seed(&e.app, "active", &[SuperAdmin]).await;
-    // Saat pengguna Keycloak dibuat, Super Admin pelaku dinonaktifkan orang lain.
-    let app = e.app.clone();
-    *e.idp.on_create.lock().unwrap() = Some(Box::new(move || {
-        let app = app.clone();
-        Box::pin(async move {
-            sqlx::query!(
-                "UPDATE app.account SET status = 'inactive' WHERE id = $1",
-                sa
-            )
-            .execute(&app)
-            .await
-            .unwrap();
-        })
-    }));
-    let before = admin_count(&e.app).await;
-    let err = e
-        .svc
-        .create_admin(
+    let other = seed(&e.app, "active", &[SuperAdmin]).await;
+    // Penurunan dipegang di transaksi terbuka yang mengunci tabel rs_admin_role: undangan menunggu kunci, lalu
+    // membaca keadaan sesudah commit.
+    let mut tx = e.app.begin().await.unwrap();
+    sqlx::query!("LOCK TABLE app.rs_admin_role IN SHARE ROW EXCLUSIVE MODE")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    sqlx::query!(
+        "UPDATE app.account SET status = 'inactive', status_changed_at = now() WHERE id = $1",
+        sa
+    )
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    let svc = Arc::clone(&e.svc);
+    let task = tokio::spawn(async move {
+        svc.create_admin(
             &actor(sa),
             NewAdminInput {
                 email: "telat@example.com".into(),
@@ -855,14 +975,23 @@ async fn rejection_after_keycloak_user_creation_compensates_and_changes_nothing(
             },
         )
         .await
-        .unwrap_err();
+    });
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    tx.commit().await.unwrap();
+    let err = task.await.unwrap().unwrap_err();
     assert_eq!(rule(&err), Some(AdminRuleViolation::ActorNotSuperAdmin));
-    assert_eq!(admin_count(&e.app).await, before);
-    let calls = e.idp.calls();
-    assert!(
-        matches!(calls.as_slice(), [Call::Create(_), Call::Delete(_)]),
-        "{calls:?}"
+    let leftovers: i64 = sqlx::query_scalar!(
+        r#"SELECT count(*) AS "n!" FROM app.account WHERE email = 'telat@example.com'"#
+    )
+    .fetch_one(&e.app)
+    .await
+    .unwrap();
+    assert_eq!(
+        leftovers, 0,
+        "akun, niat, dan job ikut batal (satu transaksi)"
     );
+    assert!(e.idp.calls().is_empty());
+    assert_eq!(status(&e.app, other).await, "active");
 }
 
 // ---------------------------------------------------------------- AC2, AC3, AC6, AC7 sub-peran
@@ -978,8 +1107,9 @@ async fn sub_role_change_rules_and_audit() {
 
 // ---------------------------------------------------------------- AC2, AC5, AC7 penonaktifan
 
+// trace: US-208 AC2, AC5, AC7, TD-102 (penonaktifan mencatat niat disable_user untuk worker IdP; api tanpa Keycloak)
 #[tokio::test(flavor = "multi_thread")]
-async fn deactivation_rules_audit_and_keycloak_sync() {
+async fn deactivation_rules_audit_and_idp_intent() {
     let _g = SERIAL.lock().await;
     let e = env().await;
     let sa = seed(&e.app, "active", &[SuperAdmin]).await;
@@ -1007,13 +1137,44 @@ async fn deactivation_rules_audit_and_keycloak_sync() {
     assert_eq!(status(&e.app, sa).await, "active");
     assert_eq!(status(&e.app, auditor).await, "active");
 
+    assert!(
+        intents(&e.app, staff).await.is_empty(),
+        "penolakan tanpa niat"
+    );
     let out = e
         .svc
         .deactivate_admin(&actor(sa), staff, "Kontrak berakhir")
         .await
         .unwrap();
-    assert!(out.identity_provider_synced);
     assert_eq!(status(&e.app, staff).await, "inactive");
+    assert_eq!(
+        intents(&e.app, staff).await,
+        [(
+            "disable_user".into(),
+            "account_deactivation".into(),
+            "admin".into(),
+            "pending".into(),
+            "idp_disable_user".into(),
+            "queued".into()
+        )]
+    );
+    let intent_id: Uuid = sqlx::query_scalar!(
+        "SELECT id FROM app.idp_provisioning_intent WHERE account_id = $1",
+        staff
+    )
+    .fetch_one(&e.app)
+    .await
+    .unwrap();
+    assert_eq!(out.intent_id, intent_id);
+    assert!(
+        e.idp.calls().is_empty(),
+        "Keycloak dinonaktifkan worker IdP, bukan api"
+    );
+    assert_eq!(
+        e.cache.0.lock().unwrap().len(),
+        1,
+        "cache akun disegarkan (KU-10)"
+    );
     let reason: Option<String> =
         sqlx::query_scalar!("SELECT status_reason FROM app.account WHERE id = $1", staff)
             .fetch_one(&e.app)
@@ -1032,25 +1193,57 @@ async fn deactivation_rules_audit_and_keycloak_sync() {
         !serde_json::to_string(&evs).unwrap().contains("Kontrak"),
         "alasan hanya nama field"
     );
-    assert!(matches!(e.idp.calls().last(), Some(Call::Disable(_))));
-    // Sudah nonaktif.
+    // Sudah nonaktif: ditolak tanpa niat kedua.
     let err = e
         .svc
         .deactivate_admin(&actor(sa), staff, "lagi")
         .await
         .unwrap_err();
     assert_eq!(rule(&err), Some(AdminRuleViolation::TargetInactive));
+    assert_eq!(intents(&e.app, staff).await.len(), 1);
 
-    // Keycloak gagal: status di PostgreSQL tetap nonaktif (akses backend tertutup), hasil melaporkan.
+    // Bukan Super Admin; sasaran tidak ada.
     let other = seed(&e.app, "active", &[Finance]).await;
-    e.idp.fail_disable.store(true, Ordering::SeqCst);
-    let out = e
+    let err = e
         .svc
-        .deactivate_admin(&actor(sa), other, "Uji Keycloak gagal")
+        .deactivate_admin(&actor(other), sa, "bukan hak")
+        .await
+        .unwrap_err();
+    assert_eq!(rule(&err), Some(AdminRuleViolation::ActorNotSuperAdmin));
+    let err = e
+        .svc
+        .deactivate_admin(&actor(sa), new_id(), "tidak ada")
+        .await
+        .unwrap_err();
+    assert_eq!(err, IdentityError::NotFound);
+
+    // Undangan yang masih diproses worker (pending_provisioning, belum ada pengguna Keycloak) belum dapat
+    // dinonaktifkan; tidak ada perubahan atau niat baru.
+    let invited = e
+        .svc
+        .create_admin(
+            &actor(sa),
+            NewAdminInput {
+                email: "masih-diproses@example.com".into(),
+                full_name: "Masih Diproses".into(),
+                sub_roles: roles(&[Content]),
+                staff_nik: None,
+            },
+        )
         .await
         .unwrap();
-    assert!(!out.identity_provider_synced);
-    assert_eq!(status(&e.app, other).await, "inactive");
+    let err = e
+        .svc
+        .deactivate_admin(&actor(sa), invited.account_id, "batal")
+        .await
+        .unwrap_err();
+    assert_eq!(rule(&err), Some(AdminRuleViolation::TargetProvisioning));
+    assert_eq!(
+        status(&e.app, invited.account_id).await,
+        "pending_provisioning"
+    );
+    assert_eq!(intents(&e.app, invited.account_id).await.len(), 1);
+    assert!(e.idp.calls().is_empty());
 }
 
 #[tokio::test(flavor = "multi_thread")]

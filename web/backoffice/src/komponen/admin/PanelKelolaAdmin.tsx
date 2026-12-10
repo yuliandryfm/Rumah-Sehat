@@ -15,6 +15,7 @@ import {
   type KodeSubPeran,
 } from "../../lib/admin/model.ts";
 import { Halaman } from "../Halaman.tsx";
+import { DialogNonaktifkanAdmin, DialogTambahAdmin } from "./DialogAkunAdmin.tsx";
 
 export interface PanelKelolaAdminProps {
   readonly csrfToken: string;
@@ -24,7 +25,7 @@ export interface PanelKelolaAdminProps {
 
 type Muat = { readonly s: "memuat" } | { readonly s: "siap"; readonly akun: readonly AkunAdmin[] } | { readonly s: "gagal"; readonly g: Gagal };
 
-const NADA_STATUS = { pending_activation: "warning", active: "success", inactive: "neutral" } as const;
+const NADA_STATUS = { pending_provisioning: "info", pending_activation: "warning", active: "success", inactive: "neutral" } as const;
 
 /** Layar tanpa data saat API menjawab 403 (bukan Super Admin, US-208): tidak ada daftar yang tampil. */
 function TanpaAkses() {
@@ -139,13 +140,16 @@ function FormUbah({
 /**
  * Layar kelola admin (US-208, F1-T67), hanya Super Admin: daftar akun admin Ruang Sehat dan ganti sub-peran.
  * Aturan (akun sendiri, Super Admin/Auditor terakhir, pemisahan tugas Auditor) ditegakkan API; layar menampilkan
- * pesannya. Pembuatan akun admin baru belum ada di layar ini (menunggu ADR-030 langkah 5, TD-26).
+ * pesannya. Tambah admin dan nonaktifkan akun (US-208 AC1, AC2, AC5) mencatat niat untuk worker IdP (TD-102): akun
+ * baru tampil "Undangan diproses" sampai pengguna Keycloak dan email undangannya siap.
  */
 export function PanelKelolaAdmin({ csrfToken, klien }: PanelKelolaAdminProps) {
   const api = useMemo(() => klien ?? buatKlienAdmin(csrfToken), [klien, csrfToken]);
   const [muat, setMuat] = useState<Muat>({ s: "memuat" });
   const [ubah, setUbah] = useState<string | null>(null);
   const [pesan, setPesan] = useState<string | null>(null);
+  const [tambah, setTambah] = useState(false);
+  const [nonaktif, setNonaktif] = useState<AkunAdmin | null>(null);
 
   const ambil = useCallback(async () => {
     const r = await api.daftar();
@@ -156,6 +160,14 @@ export function PanelKelolaAdmin({ csrfToken, klien }: PanelKelolaAdminProps) {
     void ambil();
   }, [ambil]);
 
+  const selesai = (p: string) => {
+    setTambah(false);
+    setNonaktif(null);
+    setUbah(null);
+    setPesan(p);
+    void ambil();
+  };
+
   if (muat.s === "gagal" && muat.g.status === 403 && muat.g.kode !== RC.csrfDitolak) return <TanpaAkses />;
 
   return (
@@ -163,9 +175,21 @@ export function PanelKelolaAdmin({ csrfToken, klien }: PanelKelolaAdminProps) {
       judul="Kelola admin"
       bantu={
         <>
-          Atur sub-peran akun admin Ruang Sehat. Perubahan langsung berlaku dan dicatat di audit log. Anda tidak dapat
-          mengubah sub-peran akun Anda sendiri.
+          Undang admin baru, atur sub-perannya, atau nonaktifkan akunnya. Perubahan langsung berlaku dan dicatat di
+          audit log. Anda tidak dapat mengubah atau menonaktifkan akun Anda sendiri.
         </>
+      }
+      samping={
+        muat.s === "siap" ? (
+          <Button
+            onClick={() => {
+              setPesan(null);
+              setTambah(true);
+            }}
+          >
+            Tambah admin
+          </Button>
+        ) : null
       }
     >
       {pesan === null ? null : (
@@ -215,8 +239,10 @@ export function PanelKelolaAdmin({ csrfToken, klien }: PanelKelolaAdminProps) {
                     </td>
                     <td>{a.sub_roles.length === 0 ? "-" : a.sub_roles.map(labelSubPeran).join(", ")}</td>
                     <td>
-                      {a.is_self || a.status === "inactive" ? (
-                        <span className="bo-kecil">{a.is_self ? "Akun Anda" : "Nonaktif"}</span>
+                      {a.is_self || a.status === "inactive" || a.status === "pending_provisioning" ? (
+                        <span className="bo-kecil">
+                          {a.is_self ? "Akun Anda" : a.status === "inactive" ? "Nonaktif" : "Menunggu undangan terkirim"}
+                        </span>
                       ) : ubah === a.account_id ? (
                         <FormUbah
                           akun={a}
@@ -224,23 +250,31 @@ export function PanelKelolaAdmin({ csrfToken, klien }: PanelKelolaAdminProps) {
                           onBatal={() => {
                             setUbah(null);
                           }}
-                          onSelesai={(p) => {
-                            setUbah(null);
-                            setPesan(p);
-                            void ambil();
-                          }}
+                          onSelesai={selesai}
                         />
                       ) : (
-                        <Button
-                          variant="secondary"
-                          onClick={() => {
-                            setPesan(null);
-                            setUbah(a.account_id);
-                          }}
-                          aria-label={`Ubah sub-peran ${a.full_name}`}
-                        >
-                          Ubah sub-peran
-                        </Button>
+                        <div className="bo-aksi">
+                          <Button
+                            variant="secondary"
+                            onClick={() => {
+                              setPesan(null);
+                              setUbah(a.account_id);
+                            }}
+                            aria-label={`Ubah sub-peran ${a.full_name}`}
+                          >
+                            Ubah sub-peran
+                          </Button>
+                          <Button
+                            variant="text"
+                            onClick={() => {
+                              setPesan(null);
+                              setNonaktif(a);
+                            }}
+                            aria-label={`Nonaktifkan ${a.full_name}`}
+                          >
+                            Nonaktifkan
+                          </Button>
+                        </div>
                       )}
                     </td>
                   </tr>
@@ -250,6 +284,25 @@ export function PanelKelolaAdmin({ csrfToken, klien }: PanelKelolaAdminProps) {
           </div>
         </Card>
       ) : null}
+      {tambah ? (
+        <DialogTambahAdmin
+          klien={api}
+          onSelesai={selesai}
+          onBatal={() => {
+            setTambah(false);
+          }}
+        />
+      ) : null}
+      {nonaktif === null ? null : (
+        <DialogNonaktifkanAdmin
+          akun={nonaktif}
+          klien={api}
+          onSelesai={selesai}
+          onBatal={() => {
+            setNonaktif(null);
+          }}
+        />
+      )}
     </Halaman>
   );
 }

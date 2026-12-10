@@ -62,7 +62,7 @@ Story yang terblokir pertanyaan terbuka: US-1605 dan US-1606 (PT-24, L-06). Stor
 | US-205 | Onboarding rekanan | BR-006, BR-031 | Must | 2 (PT-47; status integrasi penuh dari US-1405 di Fase 3) | Backlog |
 | US-206 | Akun admin mitra | BR-006 | Must | 2 | Backlog |
 | US-207 | Menonaktifkan dan mengaktifkan akun | BR-060 | Must | 2 (kaskade ke produk dan home visit di AC2 diverifikasi di Fase 4; AC5 reset MFA pasien oleh Layanan Pelanggan dari CR-018) | Backlog |
-| US-208 | Akun dan sub-peran admin Ruang Sehat | BR-060, BR-080 | Must | 1 (DoR AC terpenuhi, PRD v1.2 final; AC8 pemberitahuan sub-peran sensitif di Fase 2 bersama US-1003; bootstrap AC4 production menunggu PT-52). **v0.3:** layar kelola admin backoffice (F1-T67) di Fase 2; AC1–AC3 lewat API di Fase 1 `[USER] C21-P4`. **F1-T67 (2026-11-30):** layar Kelola admin (daftar dan ganti sub-peran, AC2, AC3, AC6, AC7) selesai; pembuatan dan penonaktifan akun lewat layar menunggu TD-102 | Berjalan (audit CR-053 2026-12-07): merge `61e1086` (F1-T67), menu per peran `452a997`; sisa TD-102, AC8, E2E |
+| US-208 | Akun dan sub-peran admin Ruang Sehat | BR-060, BR-080 | Must | 1 (DoR AC terpenuhi, PRD v1.2 final; AC8 pemberitahuan sub-peran sensitif di Fase 2 bersama US-1003; bootstrap AC4 production menunggu PT-52). **v0.3:** layar kelola admin backoffice (F1-T67) di Fase 2; AC1–AC3 lewat API di Fase 1 `[USER] C21-P4`. **F1-T67 (2026-11-30):** layar Kelola admin (daftar dan ganti sub-peran, AC2, AC3, AC6, AC7) selesai; pembuatan dan penonaktifan akun lewat layar menunggu TD-102 | Selesai Fase 1 (2026-12-10, KEPUTUSAN-1691): AC1 undangan admin lewat worker IdP (VERIFY_EMAIL, UPDATE_PASSWORD, CONFIGURE_TOTP), AC2, AC3, AC5 nonaktif + logout, AC6, AC7 terbukti test + E2E KA-1..KA-3; AC4 bootstrap production PT-52, AC8 menunggu US-1003. Sebelumnya: Berjalan (audit CR-053 2026-12-07): merge `61e1086` (F1-T67), menu per peran `452a997`; sisa TD-102, AC8, E2E |
 
 ### [EP-03] Konsultasi online
 
@@ -130,7 +130,7 @@ Story yang terblokir pertanyaan terbuka: US-1605 dan US-1606 (PT-24, L-06). Stor
 | US-806 | Refund otomatis | BR-045 | Must | 2 (kejadian produk RF-08/RF-09/RF-15 diverifikasi di Fase 4) | Backlog |
 | US-807 | Klaim refund | BR-045 | Must | 3 (klaim produk dan home visit diverifikasi di Fase 4) | Backlog |
 | US-808 | Eksekusi dan status refund | BR-045 | Must | 2 | Backlog |
-| US-809 | Pengaturan margin per rekanan | BR-042, BR-063 | Must | 2 | Backlog. **AC3 direvisi KEPUTUSAN-1310 (`[USER]` 2026-12-06 "1B")**: rekanan tanpa `margin_rule` berlaku memakai margin default 5% (`default_margin`, KEPUTUSAN-1311) di semua kanal, bukan disembunyikan; `margin_rule` per rekanan yang diatur Keuangan tetap menang. Halaman pengaturan default TD-430 |
+| US-809 | Pengaturan margin per rekanan | BR-042, BR-063 | Must | 2 | Selesai Fase 1 (2026-12-10, KEPUTUSAN-1693): AC1 aturan margin persen/nominal berlaku-mulai + riwayat, AC3, AC4 terbukti test + E2E MG-1..MG-3; AC2 bertahap (alur pembayaran pasien). Sebelumnya: Backlog. **AC3 direvisi KEPUTUSAN-1310 (`[USER]` 2026-12-06 "1B")**: rekanan tanpa `margin_rule` berlaku memakai margin default 5% (`default_margin`, KEPUTUSAN-1311) di semua kanal, bukan disembunyikan; `margin_rule` per rekanan yang diatur Keuangan tetap menang. Halaman pengaturan default TD-430 |
 | US-810 | Pengaturan biaya rekanan | BR-043, BR-063 | Must | 3 | Backlog |
 | US-811 | Laporan transaksi dan rekonsiliasi pembagian dana | BR-046 | Must | 3 | Backlog |
 | US-812 | Pengaturan parameter bisnis | BR-045, BR-063 | Must | 2 | Backlog |
@@ -1483,6 +1483,10 @@ Keputusan: **Diterima** `[USER]` Telegram 2026-12-07 (disetujui user, diteruskan
 | TD-649 | Form penerusan keluhan ke rekanan tetap tampil walau `COMPLAINT_PARTNER_FORWARDING_ENABLED=false`; API sebaiknya mengirim flag agar form disembunyikan | Laporan agent penuntasan Back Office | Terbuka |
 | TD-650 | Bila pemeriksaan hak ekspor audit gagal (429/503), tombol Ekspor CSV hilang tanpa pesan; tampilkan pesan status. E2E AL-5 sebaiknya menunggu respons `audit-export/access` sebelum menegaskan tombol tidak ada | Laporan agent + review kode penuntasan Back Office | Terbuka |
 | TD-651 | Tabel audit desktop hanya memakai ±60% lebar saat detail tertutup; KL-4 menghitung pembukaan tiket (>= 3) bergantung KL-1/KL-2 | Laporan agent + review kode penuntasan Back Office | Terbuka |
+| TD-652 | Kirim ulang undangan admin, bootstrap, dan bootstrap_reissue masih memakai klien langsung `rs-backend-admin-manager`, belum lewat worker IdP; sesudah dipindah, persempit hak klien itu | Laporan agent US-208 | Terbuka |
+| TD-653 | Akun undangan admin yang ditinggalkan (worker gagal permanen) tetap menyimpan sub-peran dan `staff_nik_bidx`; perlu jalur batal undangan (pertanyaan pemilik: batal dari layar?) | Laporan agent US-208 | Terbuka |
+| TD-654 | Risiko sisa ADR-030 langkah 5: worker IdP memegang `manage-users` realm admin; bila dibobol, penyerang dapat reset password/TOTP Super Admin. Catat di risk register dan pantau admin event klien `rs-backend-idp-worker`; path KV e2e berbeda dari policy production, pastikan skrip deploy memakai path policy | Review keamanan US-208 | Terbuka |
+| TD-655 | Riwayat margin rekanan dibatasi 50 baris tanpa paginasi; halaman margin default (TD-430) belum dibuat | Laporan agent US-809 | Terbuka |
 
 _Belum ada._
 

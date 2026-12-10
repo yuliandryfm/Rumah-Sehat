@@ -804,3 +804,184 @@ async fn settlement_id_active_at_another_clinic_is_refused_on_entry() {
     assert_eq!((r.status, rc(&r).as_str()), (409, "3158"), "{}", r.body);
     assert_eq!(w.account_count(p2).await, 0);
 }
+
+// ------------------------------------------------------------------------------- US-809 margin per rekanan (T1)
+
+// trace: US-809 AC1 (persen atau nominal, segera atau mendatang, riwayat tetap), AC4 (hanya Keuangan), E-14
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn finance_sets_effective_dated_margin_with_history_and_audit() {
+    let w = world(true).await;
+    let (_, finance) = w.admin(&["finance"]).await;
+    let (partner, _) = w.clinic().await;
+    let path = format!("/backoffice/v1/partners/{partner}/margin-rules");
+    let detail = format!("/backoffice/v1/partners/{partner}/finance");
+
+    // Belum diatur: riwayat kosong, margin default ditampilkan sebagai acuan (KEPUTUSAN-1310/1311).
+    let r = w.get(&finance, &detail).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(r.json()["data"]["margin_rules"], json!([]));
+    assert!(r.json()["data"]["default_margin_percent_bp"].is_i64());
+
+    // Segera: persen 15%.
+    let r = w
+        .post(
+            &finance,
+            &path,
+            &json!({"margin_type": "percent", "percent_bp": 1500}),
+        )
+        .await;
+    assert_eq!(r.status, 201, "{}", r.body);
+    common::assert_sukses("POST", "/backoffice/v1/partners/{partner_id}/margin-rules");
+    let first = uuid(&r.json()["data"]["id"]);
+    let ev = w.events_of(first).await;
+    assert_events_complete(&ev, &["e_14"]);
+    assert_eq!(ev[0]["action_name"], "margin_rule_set");
+    assert_eq!(ev[0]["after_values"]["margin_type"], "percent");
+    assert_eq!(ev[0]["after_values"]["percent_bp"], 1500);
+    assert!(ev[0]["before_values"]["margin_type"].is_null());
+
+    // Segera lagi: nominal Rp25.000 (yang lama menjadi riwayat; E-14 mencatat nilai lama).
+    let r = w
+        .post(
+            &finance,
+            &path,
+            &json!({"margin_type": "fixed", "fixed_idr": 25_000}),
+        )
+        .await;
+    assert_eq!(r.status, 201, "{}", r.body);
+    let second = uuid(&r.json()["data"]["id"]);
+    let ev = w.events_of(second).await;
+    assert_eq!(ev[0]["before_values"]["margin_type"], "percent");
+    assert_eq!(ev[0]["before_values"]["percent_bp"], 1500);
+    assert_eq!(ev[0]["after_values"]["fixed_idr"], 25_000);
+
+    // Mendatang: 0% diperbolehkan (US-205 AC2).
+    let future = far_future();
+    let r = w
+        .post(
+            &finance,
+            &path,
+            &json!({"margin_type": "percent", "percent_bp": 0, "effective_from": future}),
+        )
+        .await;
+    assert_eq!(r.status, 201, "{}", r.body);
+    // Waktu berlaku yang sama untuk rekanan yang sama: 409 3005, tanpa baris baru.
+    let r = w
+        .post(
+            &finance,
+            &path,
+            &json!({"margin_type": "percent", "percent_bp": 100, "effective_from": future}),
+        )
+        .await;
+    assert_eq!((r.status, rc(&r).as_str()), (409, "3005"), "{}", r.body);
+
+    let r = w.get(&finance, &detail).await;
+    let rules = r.json()["data"]["margin_rules"].as_array().unwrap().clone();
+    let states: Vec<(String, String)> = rules
+        .iter()
+        .map(|m| {
+            (
+                m["margin_type"].as_str().unwrap().to_string(),
+                m["state"].as_str().unwrap().to_string(),
+            )
+        })
+        .collect();
+    let expected = [
+        ("percent", "scheduled"),
+        ("fixed", "in_effect"),
+        ("percent", "superseded"),
+    ]
+    .map(|(a, b)| (a.to_string(), b.to_string()));
+    assert_eq!(states, expected);
+    assert_eq!(rules[1]["fixed_idr"], 25_000);
+    assert!(rules[1]["percent_bp"].is_null());
+    assert_eq!(rules[2]["percent_bp"], 1500);
+}
+
+// trace: US-809 AC1 batas nilai, AC4 (KU-03 bukan Keuangan ditolak), negatif tanpa efek
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn margin_rejects_non_finance_and_invalid_values_without_effect() {
+    let w = world(true).await;
+    let (_, finance) = w.admin(&["finance"]).await;
+    let (partner, _) = w.clinic().await;
+    let path = format!("/backoffice/v1/partners/{partner}/margin-rules");
+    let ok = json!({"margin_type": "percent", "percent_bp": 1000});
+    for role in [
+        "verifier",
+        "super_admin",
+        "content",
+        "customer_service",
+        "auditor",
+        "privacy_officer",
+    ] {
+        let (_, sub) = w.admin(&[role]).await;
+        let r = w.post(&sub, &path, &ok).await;
+        assert_eq!(r.status, 403, "{role} {}", r.body);
+    }
+    let hr = format!(
+        "Authorization: Bearer {}",
+        token(&w.keys.korporat, KORPORAT_ISS, KORPORAT_AUD, "hr-uji")
+    );
+    let r = common::request_json(w.addr, "POST", &path, &[&hr], &ok).await;
+    assert_eq!(r.status, 401);
+    let cases = [
+        (
+            json!({"margin_type": "percent", "percent_bp": 10_001}),
+            "percent_bp",
+        ),
+        (
+            json!({"margin_type": "percent", "percent_bp": -1}),
+            "percent_bp",
+        ),
+        (json!({"margin_type": "percent"}), "percent_bp"),
+        (
+            json!({"margin_type": "percent", "percent_bp": 10, "fixed_idr": 10}),
+            "fixed_idr",
+        ),
+        (
+            json!({"margin_type": "fixed", "fixed_idr": -5}),
+            "fixed_idr",
+        ),
+        (
+            json!({"margin_type": "fixed", "fixed_idr": 1_000_000_000_000_i64}),
+            "fixed_idr",
+        ),
+        (json!({"margin_type": "fixed"}), "fixed_idr"),
+        (
+            json!({"margin_type": "percent", "percent_bp": 10, "effective_from": "2020-01-01T00:00:00Z"}),
+            "effective_from",
+        ),
+        (
+            json!({"margin_type": "percent", "percent_bp": 10, "effective_from": "besok"}),
+            "effective_from",
+        ),
+    ];
+    for (body, field) in cases {
+        let r = w.post(&finance, &path, &body).await;
+        assert_eq!(r.status, 422, "{body} {}", r.body);
+        assert_eq!(r.json()["metadata"]["errors"][0]["field"], field, "{body}");
+    }
+    for body in [
+        json!({"margin_type": "markup", "percent_bp": 10}),
+        json!({"margin_type": "percent", "percent_bp": 10, "partner_id": "x"}),
+    ] {
+        let r = w.post(&finance, &path, &body).await;
+        assert_eq!(r.status, 422, "{body} {}", r.body);
+    }
+    let r = w
+        .post(
+            &finance,
+            &format!("/backoffice/v1/partners/{}/margin-rules", new_id()),
+            &ok,
+        )
+        .await;
+    assert_eq!(r.status, 404, "{}", r.body);
+    let n: i64 = sqlx::query_scalar!(
+        r#"SELECT count(*) AS "n!" FROM app.margin_rule WHERE partner_id = $1"#,
+        partner
+    )
+    .fetch_one(&w.app)
+    .await
+    .unwrap();
+    assert_eq!(n, 0, "penolakan tanpa baris margin");
+}

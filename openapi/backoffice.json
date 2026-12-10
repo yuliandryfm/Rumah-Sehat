@@ -60,6 +60,267 @@
             "bearer": []
           }
         ]
+      },
+      "post": {
+        "tags": [
+          "admin-accounts"
+        ],
+        "summary": "Membuat akun admin Ruang Sehat (US-208 AC1, TD-102). Akun berstatus \"undangan diproses\"; worker IdP membuat\npengguna Keycloak tanpa kredensial lalu mengirim undangan aktivasi sekali pakai 24 jam (verifikasi email,\npassword, TOTP; MFA wajib saat pertama masuk). Proses `api` tidak memanggil Keycloak (ADR-030).",
+        "operationId": "admin_account_create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateAdminAccountRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Akun dibuat; undangan diproses worker IdP.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminAccountCreatedEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Akun bukan Super Admin.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Badan bukan application/json.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Email atau nama tidak valid, email sudah terdaftar di realm admin (`email`/`already_registered`), sub-peran kosong, Auditor digabung sub-peran lain, atau NIK staf Verifikator tidak valid atau kurang.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Galat internal, termasuk pencatatan audit gagal (aksi dibatalkan).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/backoffice/v1/admin-accounts/{account_id}/deactivate": {
+      "post": {
+        "tags": [
+          "admin-accounts"
+        ],
+        "summary": "Menonaktifkan akun admin lain (US-208 AC2, AC5, AC7, TD-102). Aturan: bukan akun sendiri, bukan Super Admin\natau Auditor aktif terakhir, akun belum nonaktif, dan undangannya sudah selesai diproses. Akses ke backend\ntertutup seketika; worker IdP menonaktifkan pengguna Keycloak dan mengakhiri sesinya.",
+        "operationId": "admin_account_deactivate",
+        "parameters": [
+          {
+            "name": "account_id",
+            "in": "path",
+            "description": "ID akun admin (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeactivateAdminAccountRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Akun dinonaktifkan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminAccountDeactivatedEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Akun bukan Super Admin.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Akun admin tidak ada.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "3101: menonaktifkan akun sendiri. 3102: Super Admin aktif terakhir. 3103: Auditor aktif terakhir. 3005: akun sudah nonaktif atau undangannya masih diproses (coba sesaat lagi).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Badan bukan application/json.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Alasan kosong atau lebih dari 500 karakter.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Galat internal, termasuk pencatatan audit gagal (aksi dibatalkan).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
       }
     },
     "/backoffice/v1/admin-accounts/{account_id}/sub-roles": {
@@ -8301,6 +8562,123 @@
         ]
       }
     },
+    "/backoffice/v1/partners/{partner_id}/margin-rules": {
+      "post": {
+        "tags": [
+          "partner-finance"
+        ],
+        "summary": "Mengatur margin rekanan (US-809 AC1, AC4), berlaku-mulai (segera atau tanggal mendatang); riwayat tetap; E-14.",
+        "operationId": "margin_rule_set",
+        "parameters": [
+          {
+            "name": "partner_id",
+            "in": "path",
+            "description": "ID rekanan (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MarginRuleRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Margin tersimpan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EffectiveSavedEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan Keuangan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Rekanan tidak ditemukan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "3005: waktu berlaku sama dengan margin lain rekanan ini.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Isian tidak valid (nilai di luar batas, nilai tidak sesuai jenis, tanggal lampau).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/backoffice/v1/partners/{partner_id}/services": {
       "get": {
         "tags": [
@@ -10250,6 +10628,74 @@
   },
   "components": {
     "schemas": {
+      "AdminAccountCreatedDto": {
+        "type": "object",
+        "description": "Akun admin yang baru dibuat.",
+        "required": [
+          "account_id",
+          "status"
+        ],
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "example": "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b"
+          },
+          "status": {
+            "$ref": "#/components/schemas/AdminStatusDto",
+            "description": "Selalu `pending_provisioning` saat dibuat; berpindah ke `pending_activation` setelah worker IdP\nmengirim undangan, lalu `active` setelah login pertama berhasil."
+          }
+        }
+      },
+      "AdminAccountCreatedEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons buat akun admin.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/AdminAccountCreatedDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "AdminAccountDeactivatedDto": {
+        "type": "object",
+        "description": "Akun admin yang dinonaktifkan.",
+        "required": [
+          "account_id",
+          "status"
+        ],
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "example": "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b"
+          },
+          "status": {
+            "$ref": "#/components/schemas/AdminStatusDto",
+            "description": "Selalu `inactive`. Akses ke backend tertutup seketika; pengguna Keycloak dinonaktifkan dan sesinya diakhiri\noleh worker IdP sesaat kemudian."
+          }
+        }
+      },
+      "AdminAccountDeactivatedEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons nonaktifkan akun admin.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/AdminAccountDeactivatedDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
       "AdminAccountDto": {
         "type": "object",
         "description": "Satu akun admin Ruang Sehat.",
@@ -10376,6 +10822,7 @@
         "type": "string",
         "description": "Status akun admin.",
         "enum": [
+          "pending_provisioning",
           "pending_activation",
           "active",
           "inactive"
@@ -12408,6 +12855,69 @@
           }
         }
       },
+      "CreateAdminAccountRequest": {
+        "type": "object",
+        "description": "Permintaan buat akun admin (US-208 AC1). Akun dibuat berstatus \"undangan diproses\"; worker IdP membuat pengguna\nKeycloak dan mengirim undangan aktivasi sekali pakai 24 jam (verifikasi email, password, TOTP).",
+        "required": [
+          "email",
+          "full_name",
+          "sub_roles"
+        ],
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Email kerja (username Keycloak), ASCII, 3-254 karakter; disimpan huruf kecil.",
+            "example": "staf.baru@ruangsehat.example",
+            "maxLength": 254,
+            "minLength": 3
+          },
+          "full_name": {
+            "type": "string",
+            "description": "Nama lengkap, 1-200 karakter.",
+            "example": "Staf Baru Sintetis",
+            "maxLength": 200,
+            "minLength": 1
+          },
+          "staff_nik": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "NIK staf 16 digit; wajib hanya bila Verifikator dipilih (US-201 AC8). Hanya blind index yang disimpan;\nnilainya tidak pernah dicatat.",
+            "example": "3201010101010001",
+            "maxLength": 16,
+            "minLength": 16,
+            "pattern": "^[0-9]{16}$"
+          },
+          "sub_roles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SubRoleDto"
+            },
+            "description": "Sub-peran (minimal satu). Auditor tidak boleh digabung dengan sub-peran lain (pemisahan tugas, AC6).",
+            "maxItems": 7,
+            "minItems": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "DeactivateAdminAccountRequest": {
+        "type": "object",
+        "description": "Permintaan nonaktifkan akun admin (US-208 AC2, AC5, AC7).",
+        "required": [
+          "reason"
+        ],
+        "properties": {
+          "reason": {
+            "type": "string",
+            "description": "Alasan penonaktifan, 1-500 karakter. Disimpan di akun; audit hanya mencatat nama field-nya.",
+            "example": "Kontrak kerja berakhir",
+            "maxLength": 500,
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      },
       "DecisionDto": {
         "type": "object",
         "description": "Hasil keputusan.",
@@ -13677,6 +14187,108 @@
           "product"
         ]
       },
+      "MarginRuleDto": {
+        "type": "object",
+        "description": "Satu baris riwayat margin rekanan (US-809 AC1).",
+        "required": [
+          "margin_rule_id",
+          "margin_type",
+          "effective_from",
+          "state"
+        ],
+        "properties": {
+          "effective_from": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "fixed_idr": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Rupiah per peserta bila `fixed`."
+          },
+          "margin_rule_id": {
+            "type": "string"
+          },
+          "margin_type": {
+            "$ref": "#/components/schemas/MarginTypeDto"
+          },
+          "percent_bp": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Basis poin bila `percent`."
+          },
+          "state": {
+            "$ref": "#/components/schemas/MarginRuleStateDto",
+            "description": "`scheduled` = belum berlaku; `in_effect` = berlaku sekarang; `superseded` = sudah tergantikan."
+          }
+        }
+      },
+      "MarginRuleRequest": {
+        "type": "object",
+        "description": "Pengaturan margin rekanan (US-809 AC1). Isi tepat satu nilai sesuai jenisnya.",
+        "required": [
+          "margin_type"
+        ],
+        "properties": {
+          "effective_from": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Kosong = berlaku segera; diisi wajib setelah sekarang."
+          },
+          "fixed_idr": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Nominal Rupiah per peserta (0 atau lebih); hanya untuk `fixed`.",
+            "example": 25000,
+            "maximum": 999999999999,
+            "minimum": 0
+          },
+          "margin_type": {
+            "$ref": "#/components/schemas/MarginTypeDto"
+          },
+          "percent_bp": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Persen dalam basis poin (0-10000 = 0-100%); hanya untuk `percent`.",
+            "example": 1500,
+            "maximum": 10000,
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
+      "MarginRuleStateDto": {
+        "type": "string",
+        "description": "Keadaan baris margin terhadap waktu server saat dibaca.",
+        "enum": [
+          "scheduled",
+          "in_effect",
+          "superseded"
+        ]
+      },
+      "MarginTypeDto": {
+        "type": "string",
+        "description": "Jenis margin (US-809 AC1, DD A6.1 `margin_type`).",
+        "enum": [
+          "percent",
+          "fixed"
+        ]
+      },
       "MessageCreatedDto": {
         "type": "object",
         "description": "Pesan yang baru dicatat (balasan staf, catatan penerusan, atau catatan tanggapan rekanan).",
@@ -13958,7 +14570,8 @@
           "lifecycle_status",
           "settlement_accounts",
           "corporate_agreements",
-          "tax_profiles"
+          "tax_profiles",
+          "margin_rules"
         ],
         "properties": {
           "corporate_agreements": {
@@ -13966,6 +14579,14 @@
             "items": {
               "$ref": "#/components/schemas/CorporateAgreementDto"
             }
+          },
+          "default_margin_percent_bp": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Margin default berlaku (basis poin, KEPUTUSAN-1311): dipakai bila tidak ada margin rekanan yang berlaku."
           },
           "display_name": {
             "type": "string"
@@ -13976,6 +14597,13 @@
           },
           "lifecycle_status": {
             "type": "string"
+          },
+          "margin_rules": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MarginRuleDto"
+            },
+            "description": "Riwayat margin rekanan, terbaru dulu (maks. 50 baris; US-809 AC1)."
           },
           "partner_id": {
             "type": "string"

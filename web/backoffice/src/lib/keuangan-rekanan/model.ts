@@ -185,3 +185,38 @@ export function berlakuMulaiKeIso(v: string): string | null | undefined {
   if (m === null) return undefined;
   return `${m[1] ?? ""}T${m[2] ?? ""}:00+07:00`;
 }
+
+/** Batas margin nominal = batas Rupiah API (`fixed_idr`, DD A6.1). */
+export const MARGIN_NOMINAL_MAKS = 999_999_999_999;
+
+/**
+ * Persen margin dari isian ("15", "12,5", "12.75") ke basis poin (US-809 AC1: 0-100%, paling banyak dua desimal).
+ * `null` bila bukan angka sah atau di luar batas; pemeriksaan sebenarnya di API.
+ */
+export function persenMarginKeBp(teks: string): number | null {
+  const t = teks.trim().replace(",", ".");
+  const m = /^(\d{1,3})(?:\.(\d{1,2}))?$/.exec(t);
+  if (m === null) return null;
+  const bp = Number(m[1]) * 100 + Number((m[2] ?? "").padEnd(2, "0"));
+  return bp <= 10_000 ? bp : null;
+}
+
+/** Nominal Rupiah dari isian (titik pemisah ribuan diabaikan). `null` bila bukan bilangan bulat sah. */
+export function nominalRupiah(teks: string): number | null {
+  const t = teks.trim().replace(/[.\s]/g, "");
+  if (!/^\d{1,12}$/.test(t)) return null;
+  const n = Number(t);
+  return n <= MARGIN_NOMINAL_MAKS ? n : null;
+}
+
+/** Basis poin ke teks persen Indonesia: 1500 -> "15%", 1250 -> "12,5%". */
+export function teksPersen(bp: number): string {
+  return `${(bp / 100).toLocaleString("id-ID", { maximumFractionDigits: 2 })}%`;
+}
+
+/** Label satu baris margin: "15% dari harga rekanan" atau "Rp25.000 per peserta". */
+export function labelMargin(m: { readonly margin_type: string; readonly percent_bp?: number | null; readonly fixed_idr?: number | null }): string {
+  if (m.margin_type === "percent" && typeof m.percent_bp === "number") return `${teksPersen(m.percent_bp)} dari harga rekanan`;
+  if (m.margin_type === "fixed" && typeof m.fixed_idr === "number") return `Rp${m.fixed_idr.toLocaleString("id-ID")} per peserta`;
+  return "Margin tidak dikenal";
+}

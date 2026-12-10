@@ -729,6 +729,20 @@ SELECT pg_temp.uji_boleh('F1-T57 rs_worker mencatat pencabutan sesi alasan email
   'INSERT INTO app.session_revocation (id, account_id, idp_session_id, reason_code, expires_at) VALUES (''00000000-0000-7000-8000-0000000ec501'', ''00000000-0000-7000-8000-00000000a002'', ''sid-ec-1'', ''email_changed'', now() + interval ''6 minutes'')', 1);
 SELECT pg_temp.uji_tolak('F1-T57 NEG pekerja privasi membaca pengajuan (belum diberi hak)', 'rs_privacy_worker_login',
   $q$SELECT count(*) FROM app.email_change_request$q$, '42501', 'permission denied');
+
+-- US-208 TD-102 (migrasi 20261210600000; ADR-030 langkah 5): undangan admin lewat worker IdP, realm `admin` saja.
+SELECT pg_temp.uji_boleh('US-208 akun admin pending_provisioning tanpa idp_subject', 'rs_api',
+  'INSERT INTO app.account (id, account_type, idp_realm, idp_subject, email, status, status_changed_at, full_name) VALUES (''00000000-0000-7000-8000-00000000a020'', ''rs_admin'', ''admin'', NULL, ''admin-baru@contoh.invalid'', ''pending_provisioning'', now(), ''Admin Baru Sintetis'')', 1);
+SELECT pg_temp.uji_boleh('US-208 rs_api INSERT niat create_user (admin_invitation, admin)', 'rs_api',
+  'INSERT INTO app.idp_provisioning_intent (id, account_id, idp_realm, operation, purpose, correlation_id) VALUES (''00000000-0000-7000-8000-00000000b020'', ''00000000-0000-7000-8000-00000000a020'', ''admin'', ''create_user'', ''admin_invitation'', ''00000000-0000-7000-8000-00000000c001'')', 1);
+SELECT pg_temp.uji_boleh('US-208 rs_api INSERT niat send_activation (admin_invitation, admin) dengan niat asal', 'rs_api',
+  'INSERT INTO app.idp_provisioning_intent (id, account_id, idp_realm, operation, purpose, origin_intent_id, correlation_id) VALUES (''00000000-0000-7000-8000-00000000b021'', ''00000000-0000-7000-8000-00000000a020'', ''admin'', ''send_activation'', ''admin_invitation'', ''00000000-0000-7000-8000-00000000b020'', ''00000000-0000-7000-8000-00000000c001'')', 1);
+SELECT pg_temp.uji_tolak('US-208 NEG admin_invitation di realm korporat', 'rs_api',
+  'INSERT INTO app.idp_provisioning_intent (id, account_id, idp_realm, operation, purpose, correlation_id) VALUES (''00000000-0000-7000-8000-00000000b022'', ''00000000-0000-7000-8000-00000000a011'', ''korporat'', ''create_user'', ''admin_invitation'', ''00000000-0000-7000-8000-00000000c001'')',
+  '23514', 'ck_idp_provisioning_intent_purpose_realm');
+SELECT pg_temp.uji_tolak('US-208 NEG admin_invitation untuk operasi selain create_user/send_activation', 'rs_api',
+  'INSERT INTO app.idp_provisioning_intent (id, account_id, idp_realm, operation, purpose, correlation_id) VALUES (''00000000-0000-7000-8000-00000000b023'', ''00000000-0000-7000-8000-00000000a020'', ''admin'', ''disable_user'', ''admin_invitation'', ''00000000-0000-7000-8000-00000000c001'')',
+  '23514', 'ck_idp_provisioning_intent_purpose');
 ROLLBACK;
 
 DO $$

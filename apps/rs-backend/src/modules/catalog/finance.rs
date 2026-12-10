@@ -17,11 +17,11 @@
 //! tidak lampau; E-14 dengan nilai lama dan baru, NPWP hanya 4 digit terakhir. Tanpa nilai awal: pengaturan yang belum
 //! diisi menolak ringkasan pesanan `3122` (KEPUTUSAN-1628).
 
-use super::domain::TaxTreatment;
+use super::domain::{Margin, PRICE_MAX_IDR, TaxTreatment};
 use super::error::CatalogError;
 use super::finance_repo::{
-    self as repo, AgreementRow, BankAccountRow, FeeTreatmentRow, NewBankAccount, NewDecision,
-    PartnerFinanceRow, PartnerIdentityRow, TaxProfileRow,
+    self as repo, AgreementRow, BankAccountRow, FeeTreatmentRow, MarginRuleRow, NewBankAccount,
+    NewDecision, PartnerFinanceRow, PartnerIdentityRow, TaxProfileRow,
 };
 use crate::modules::platform::api::{
     self as files, DownloadRequest, DownloadTicket, FileAccess, FileError, FileStorage,
@@ -47,6 +47,7 @@ pub(super) const DECISION_ROUTE: &str = "/backoffice/v1/settlement-accounts/{acc
 pub(super) const DOCUMENT_ROUTE: &str =
     "/backoffice/v1/settlement-accounts/{account_id}/document-download-url";
 const FINANCE_ROUTE: &str = "/backoffice/v1/partner-finance";
+pub(super) const MARGIN_ROUTE: &str = "/backoffice/v1/partners/{partner_id}/margin-rules";
 const TAX_ROUTE: &str = "/backoffice/v1/tax-settings";
 
 /// Slot unggah dokumen rekening per akun per jam (angka teknis, pola slot bukti transfer US-1910).
@@ -76,6 +77,18 @@ static AGREEMENT_POLICY: ObjectPolicy = ObjectPolicy::non_clinical(
     &[
         FieldRule::value("partner_id"),
         FieldRule::value("in_effect"),
+        FieldRule::value("effective_from"),
+    ],
+);
+
+/// Margin per rekanan (US-809, E-14): jenis, nilai, dan waktu berlaku dicatat apa adanya (bukan data pribadi).
+static MARGIN_POLICY: ObjectPolicy = ObjectPolicy::non_clinical(
+    "margin_rule",
+    &[
+        FieldRule::value("partner_id"),
+        FieldRule::value("margin_type"),
+        FieldRule::value("percent_bp"),
+        FieldRule::value("fixed_idr"),
         FieldRule::value("effective_from"),
     ],
 );
@@ -386,6 +399,54 @@ pub(super) fn effective_from_input(
     Ok(Some(t))
 }
 
+/// Isian margin (US-809 AC1): persen 0-100 dalam basis poin (0-10000) atau nominal Rupiah 0 sampai batas Rupiah.
+/// Nilai yang tidak sesuai jenisnya ditolak (bukan diabaikan) agar maksud Keuangan tidak tertebak.
+pub(super) fn margin_input(
+    margin_type: &str,
+    percent_bp: Option<i64>,
+    fixed_idr: Option<i64>,
+) -> Result<Margin, CatalogError> {
+    let bad = |name: &str, code: &str, message: &str| {
+        CatalogError::Validation(vec![field(name, code, message)])
+    };
+    match (margin_type, percent_bp, fixed_idr) {
+        ("percent", Some(bp), None) => i32::try_from(bp)
+            .ok()
+            .filter(|bp| (0..=10_000).contains(bp))
+            .map(Margin::PercentBp)
+            .ok_or_else(|| {
+                bad(
+                    "percent_bp",
+                    "out_of_range",
+                    "Margin persen harus 0 sampai 100% (0-10000 basis poin)",
+                )
+            }),
+        ("fixed", None, Some(v)) if (0..=PRICE_MAX_IDR).contains(&v) => Ok(Margin::FixedIdr(v)),
+        ("fixed", None, Some(_)) => Err(bad(
+            "fixed_idr",
+            "out_of_range",
+            "Margin nominal harus Rp0 atau lebih dan tidak melebihi Rp999.999.999.999",
+        )),
+        ("percent", None, _) => Err(bad("percent_bp", "required", "Isi margin persen")),
+        ("fixed", _, None) => Err(bad("fixed_idr", "required", "Isi margin nominal Rupiah")),
+        ("percent", Some(_), Some(_)) => Err(bad(
+            "fixed_idr",
+            "not_allowed",
+            "Margin persen tidak memakai nominal Rupiah",
+        )),
+        ("fixed", Some(_), Some(_)) => Err(bad(
+            "percent_bp",
+            "not_allowed",
+            "Margin nominal tidak memakai persen",
+        )),
+        _ => Err(bad(
+            "margin_type",
+            "invalid",
+            "Jenis margin harus persen atau nominal",
+        )),
+    }
+}
+
 // ---------------------------------------------------------------- penjaga dan audit
 
 fn gate(principal: &Principal, roles: &[AdminSubRole], route: &str) -> Result<(), CatalogError> {
@@ -495,6 +556,10 @@ pub(super) struct PartnerFinance {
     pub(super) accounts: Vec<BankAccountRow>,
     pub(super) agreements: Vec<AgreementRow>,
     pub(super) tax_profiles: Vec<TaxProfileRow>,
+    /// Riwayat margin rekanan (US-809 AC1), terbaru dulu.
+    pub(super) margin_rules: Vec<MarginRuleRow>,
+    /// Margin default berlaku (KEPUTUSAN-1311), dipakai bila rekanan belum punya margin berlaku.
+    pub(super) default_margin_percent_bp: Option<i32>,
 }
 
 pub(super) async fn partner_finance(
@@ -515,6 +580,8 @@ pub(super) async fn partner_finance(
         accounts: repo::bank_accounts(&mut conn, partner_id).await?,
         agreements: repo::agreements(&mut conn, partner_id).await?,
         tax_profiles: repo::partner_tax_profiles(&mut conn, partner_id).await?,
+        margin_rules: repo::margin_rules(&mut conn, partner_id).await?,
+        default_margin_percent_bp: repo::current_default_margin_bp(&mut conn).await?,
         partner,
     })
 }
@@ -988,6 +1055,99 @@ pub(super) async fn set_agreement(
     )
 }
 
+fn margin_columns(m: Margin) -> (&'static str, Option<i32>, Option<i64>) {
+    match m {
+        Margin::PercentBp(bp) => ("percent", Some(bp), None),
+        Margin::FixedIdr(v) => ("fixed", None, Some(v)),
+    }
+}
+
+fn margin_values(
+    margin_type: &str,
+    percent_bp: Option<i32>,
+    fixed_idr: Option<i64>,
+) -> Result<[Option<Value>; 3], CatalogError> {
+    let code = Code::new(margin_type).map_err(|_| CatalogError::Internal("audit_margin_type"))?;
+    Ok([
+        Some(Value::Code(code)),
+        percent_bp.map(|bp| Value::Int(i64::from(bp))),
+        fixed_idr.map(|v| Value::Idr(foundation::Idr::new(v))),
+    ])
+}
+
+/// Mengatur margin rekanan (US-809 AC1, AC4): baris berlaku-mulai baru (segera atau tanggal mendatang), baris lama
+/// tetap sebagai riwayat. Hanya Keuangan. E-14 dengan margin berlaku sebelumnya. Pesanan yang harganya sudah terkunci
+/// tidak berubah (AB-17, AB-81): harga dihitung dari margin yang berlaku saat dikunci.
+pub(super) async fn set_margin_rule(
+    pool: &PgPool,
+    clock: &dyn Clock,
+    principal: &Principal,
+    partner_id: Uuid,
+    margin: Margin,
+    effective_from: Option<OffsetDateTime>,
+) -> Result<EffectiveSaved, CatalogError> {
+    gate(principal, &[AdminSubRole::Finance], MARGIN_ROUTE)?;
+    let ctx = context(principal)?;
+    let tx_actor = actor(principal)?;
+    let me = principal.account_id();
+    let (kind, bp, idr) = margin_columns(margin);
+    let after = margin_values(kind, bp, idr)?;
+    audited(
+        in_audited_tx(pool, clock, move |conn| {
+            Box::pin(async move {
+                if repo::lock_partner_legal_name(conn, partner_id)
+                    .await?
+                    .is_none()
+                {
+                    return Err(CatalogError::NotFound);
+                }
+                let before = match repo::current_margin_rule(conn, partner_id).await? {
+                    Some(b) => margin_values(&b.margin_type, b.percent_bp, b.fixed_idr)?,
+                    None => [None, None, None],
+                };
+                let id = new_id();
+                let at = repo::insert_margin_rule(
+                    conn,
+                    id,
+                    me,
+                    partner_id,
+                    kind,
+                    bp,
+                    idr,
+                    effective_from,
+                )
+                .await?;
+                let [b_type, b_bp, b_idr] = before;
+                let [a_type, a_bp, a_idr] = after;
+                let ev = event(
+                    EventCode::E14,
+                    "margin_rule_set",
+                    &tx_actor,
+                    &MARGIN_POLICY,
+                    id,
+                    Some(partner_id),
+                    vec![
+                        FieldChange::new("partner_id", None, Some(Value::Uuid(partner_id))),
+                        FieldChange::new("margin_type", b_type, a_type),
+                        FieldChange::new("percent_bp", b_bp, a_bp),
+                        FieldChange::new("fixed_idr", b_idr, a_idr),
+                        FieldChange::new("effective_from", None, ts_value(Some(at))),
+                    ],
+                    &ctx,
+                )?;
+                Ok((
+                    EffectiveSaved {
+                        id,
+                        effective_from: at,
+                    },
+                    vec![ev],
+                ))
+            })
+        })
+        .await,
+    )
+}
+
 /// Mengisi profil pajak klinik (US-1926 AC1). E-14 dengan nilai berlaku sebelumnya; NPWP hanya 4 digit terakhir.
 #[allow(clippy::too_many_arguments)] // satu use case dengan isian yang sudah divalidasi
 pub(super) async fn set_partner_tax_profile(
@@ -1196,6 +1356,54 @@ mod tests {
         match e {
             CatalogError::Validation(v) => v.into_iter().map(|f| (f.field, f.code)).collect(),
             other => panic!("bukan validasi: {other}"),
+        }
+    }
+
+    // trace: US-809 AC1 (persen 0-100, nominal Rp0 ke atas, nilai harus sesuai jenis)
+    #[test]
+    fn margin_input_accepts_bounds_and_rejects_mismatched_values() {
+        assert_eq!(
+            margin_input("percent", Some(0), None).unwrap(),
+            Margin::PercentBp(0)
+        );
+        assert_eq!(
+            margin_input("percent", Some(10_000), None).unwrap(),
+            Margin::PercentBp(10_000)
+        );
+        assert_eq!(
+            margin_input("fixed", None, Some(PRICE_MAX_IDR)).unwrap(),
+            Margin::FixedIdr(PRICE_MAX_IDR)
+        );
+        let bad = [
+            ("percent", Some(10_001), None, "percent_bp", "out_of_range"),
+            ("percent", Some(-1), None, "percent_bp", "out_of_range"),
+            (
+                "percent",
+                Some(i64::MAX),
+                None,
+                "percent_bp",
+                "out_of_range",
+            ),
+            ("percent", None, None, "percent_bp", "required"),
+            ("percent", Some(1), Some(1), "fixed_idr", "not_allowed"),
+            ("fixed", None, Some(-1), "fixed_idr", "out_of_range"),
+            (
+                "fixed",
+                None,
+                Some(PRICE_MAX_IDR + 1),
+                "fixed_idr",
+                "out_of_range",
+            ),
+            ("fixed", None, None, "fixed_idr", "required"),
+            ("fixed", Some(1), Some(1), "percent_bp", "not_allowed"),
+            ("markup", Some(1), None, "margin_type", "invalid"),
+        ];
+        for (kind, bp, idr, f, c) in bad {
+            assert_eq!(
+                codes(margin_input(kind, bp, idr).unwrap_err()),
+                [(f.to_string(), c.to_string())],
+                "{kind} {bp:?} {idr:?}"
+            );
         }
     }
 

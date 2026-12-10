@@ -22,9 +22,11 @@ export const SUB_PERAN_ADMIN: readonly { readonly kode: KodeSubPeran; readonly l
 
 export const labelSubPeran = (kode: string): string => SUB_PERAN_ADMIN.find((s) => s.kode === kode)?.label ?? kode;
 
-export type StatusAdmin = "pending_activation" | "active" | "inactive";
+/** `pending_provisioning`: akun baru dicatat, pengguna Keycloak dan email undangan sedang disiapkan worker IdP (TD-102). */
+export type StatusAdmin = "pending_provisioning" | "pending_activation" | "active" | "inactive";
 
 export const LABEL_STATUS_ADMIN: Record<StatusAdmin, string> = {
+  pending_provisioning: "Undangan diproses",
   pending_activation: "Menunggu aktivasi",
   active: "Aktif",
   inactive: "Nonaktif",
@@ -73,3 +75,31 @@ export function periksaPerubahan(
   }
   return g;
 }
+
+/** Format email sederhana untuk umpan balik cepat; validasi sebenarnya di API (422 `invalid_format`). */
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+/** Galat per isian form tambah admin; `undefined` = isian itu tidak galat (dikosongkan saat pengguna mengetik). */
+export interface GalatAkunBaru {
+  readonly email?: string | undefined;
+  readonly nama?: string | undefined;
+  readonly subPeran?: string | undefined;
+  readonly nik?: string | undefined;
+}
+
+/** Pemeriksaan sisi klien form tambah admin (US-208 AC1, AC6; US-201 AC8). Aturan sebenarnya ditegakkan API. */
+export function periksaAkunBaru(email: string, nama: string, dipilih: readonly KodeSubPeran[], nik: string): GalatAkunBaru {
+  const g: { email?: string; nama?: string; subPeran?: string; nik?: string } = {};
+  if (!EMAIL.test(email.trim())) g.email = "Masukkan alamat email kerja yang valid.";
+  if (nama.trim() === "") g.nama = "Nama lengkap wajib diisi.";
+  if (dipilih.length === 0) {
+    g.subPeran = "Pilih minimal satu sub-peran.";
+  } else if (dipilih.includes("auditor") && dipilih.length > 1) {
+    g.subPeran = "Pemisahan tugas: Auditor tidak dapat digabung dengan sub-peran lain.";
+  }
+  if (dipilih.includes("verifier") && !NIK_STAF.test(nik)) g.nik = "NIK staf harus 16 digit angka.";
+  return g;
+}
+
+/** Ada galat di form? */
+export const adaGalat = (g: object): boolean => Object.values(g).some((v) => v !== undefined);

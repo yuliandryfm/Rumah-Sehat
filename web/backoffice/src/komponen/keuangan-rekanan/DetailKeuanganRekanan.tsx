@@ -8,6 +8,7 @@ import {
   buatKlienKeuanganRekanan,
   type Gagal,
   type KeuanganRekanan,
+  type JenisMargin,
   type KlienKeuanganRekanan,
   type Rekening,
 } from "../../lib/keuangan-rekanan/klien.ts";
@@ -18,11 +19,15 @@ import {
   hanyaAngka,
   idSettlementSah,
   labelAlasanTolak,
+  labelMargin,
   labelPerjanjian,
   labelPkp,
   namaSama,
+  nominalRupiah,
   nomorRekeningSah,
   npwpSah,
+  persenMarginKeBp,
+  teksPersen,
   type AlasanTolakRekening,
 } from "../../lib/keuangan-rekanan/model.ts";
 import { formatWib } from "../../lib/verifikasi/model.ts";
@@ -224,6 +229,27 @@ export function DetailKeuanganRekanan({ csrfToken, partnerId, subPeran, klien }:
           kosong="Belum pernah ditandai."
         />
         {keuangan ? <FormPerjanjian partnerId={d.partner_id} api={api} onSelesai={selesai} /> : null}
+      </section>
+
+      <section className="bo-bagian" aria-labelledby="judul-margin">
+        <h2 id="judul-margin">Margin</h2>
+        <p className="bo-bantu">
+          Harga untuk pasien dan perusahaan = harga rekanan + margin. Perubahan berlaku sejak waktu yang dipilih; pesanan yang harganya sudah terkunci tetap
+          memakai margin lama. Riwayat perubahan tetap tersimpan.
+        </p>
+        {d.margin_rules.some((m) => m.state === "in_effect") ? null : (
+          <Alert variant="info" title="Belum ada margin khusus yang berlaku">
+            {d.default_margin_percent_bp === null || d.default_margin_percent_bp === undefined
+              ? "Margin default belum diatur, jadi layanan rekanan ini belum dapat ditampilkan."
+              : `Rekanan ini memakai margin default ${teksPersen(d.default_margin_percent_bp)} dari harga rekanan sampai margin khusus diatur.`}
+          </Alert>
+        )}
+        <Riwayat
+          baris={d.margin_rules.map((m) => ({ id: m.margin_rule_id, label: labelMargin(m), mulai: m.effective_from }))}
+          kini={kini}
+          kosong="Belum ada riwayat margin khusus."
+        />
+        {keuangan ? <FormMargin partnerId={d.partner_id} api={api} onSelesai={selesai} /> : null}
       </section>
 
       <section className="bo-bagian" aria-labelledby="judul-pajak">
@@ -650,6 +676,94 @@ function FormPerjanjian({ partnerId, api, onSelesai }: { readonly partnerId: str
       <div className="bo-tombol-baris">
         <Button type="submit" variant="secondary" loading={sibuk} loadingLabel="Menyimpan...">
           Simpan penanda perjanjian
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+/** Formulir margin rekanan (US-809 AC1): jenis persen atau nominal, nilai, berlaku mulai. Hanya untuk Keuangan. */
+function FormMargin({ partnerId, api, onSelesai }: { readonly partnerId: string; readonly api: KlienKeuanganRekanan; readonly onSelesai: (t: string) => void }) {
+  const idJenis = useId();
+  const [jenis, setJenis] = useState<JenisMargin>("percent");
+  const [nilai, setNilai] = useState("");
+  const [mulai, setMulai] = useState("");
+  const [gNilai, setGNilai] = useState<string | undefined>(undefined);
+  const [gMulai, setGMulai] = useState<string | undefined>(undefined);
+  const [galat, setGalat] = useState<Gagal | null>(null);
+  const [sibuk, setSibuk] = useState(false);
+  const kirim = async () => {
+    const angka = jenis === "percent" ? persenMarginKeBp(nilai) : nominalRupiah(nilai);
+    const iso = berlakuMulaiKeIso(mulai);
+    setGNilai(
+      angka === null
+        ? jenis === "percent"
+          ? "Isi persen 0 sampai 100, paling banyak dua angka di belakang koma."
+          : "Isi nominal Rupiah tanpa desimal, Rp0 atau lebih."
+        : undefined,
+    );
+    setGMulai(iso === undefined ? "Tanggal mulai berlaku tidak valid." : undefined);
+    if (angka === null || iso === undefined) return;
+    setSibuk(true);
+    const h = await api.aturMargin(partnerId, jenis, angka, iso);
+    setSibuk(false);
+    if (!h.ok) {
+      setGNilai(h.isian.find((e) => e.field === "percent_bp" || e.field === "fixed_idr")?.message);
+      setGMulai(h.isian.find((e) => e.field === "effective_from")?.message);
+      setGalat(h);
+      return;
+    }
+    setGalat(null);
+    setNilai("");
+    setMulai("");
+    onSelesai(iso === null ? "Margin baru berlaku sekarang." : "Margin baru tersimpan dan berlaku pada waktu yang dipilih.");
+  };
+  return (
+    <form
+      className="bo-form bo-form-sempit"
+      noValidate
+      aria-label="Atur margin"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void kirim();
+      }}
+    >
+      <GalatAlert galat={galat} judul="Margin belum tersimpan" />
+      <div className="bo-grid-2">
+        <div className="rs-field">
+          <label className="rs-field__label" htmlFor={idJenis}>
+            Jenis margin
+          </label>
+          <select
+            id={idJenis}
+            className="rs-field__input"
+            value={jenis}
+            onChange={(e) => {
+              setJenis(e.target.value === "fixed" ? "fixed" : "percent");
+              setGNilai(undefined);
+            }}
+          >
+            <option value="percent">Persen dari harga rekanan</option>
+            <option value="fixed">Nominal Rupiah per peserta</option>
+          </select>
+        </div>
+        <TextField
+          label={jenis === "percent" ? "Margin (%)" : "Margin (Rp)"}
+          inputMode="decimal"
+          autoComplete="off"
+          value={nilai}
+          onChange={(e) => {
+            setNilai(e.target.value);
+            setGNilai(undefined);
+          }}
+          hint={jenis === "percent" ? "Contoh 15 atau 12,5. Boleh 0." : "Contoh 25000. Boleh 0."}
+          {...(gNilai === undefined ? {} : { error: gNilai })}
+        />
+      </div>
+      <BerlakuMulai nilai={mulai} onUbah={setMulai} galat={gMulai} />
+      <div className="bo-tombol-baris">
+        <Button type="submit" variant="secondary" loading={sibuk} loadingLabel="Menyimpan...">
+          Simpan margin
         </Button>
       </div>
     </form>

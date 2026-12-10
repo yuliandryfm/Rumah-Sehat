@@ -555,3 +555,94 @@ pub(super) async fn current_tax_rate(
     .await?;
     Ok(row.map(|r| (r.rate_bp, r.effective_from)))
 }
+
+// ---------------------------------------------------------------- margin per rekanan (US-809)
+
+/// Satu baris `margin_rule` (DD A6.1). Kolom nilai sesuai `margin_type` (CHECK `ck_margin_rule_type_value`).
+pub(super) struct MarginRuleRow {
+    pub(super) id: Uuid,
+    pub(super) margin_type: String,
+    pub(super) percent_bp: Option<i32>,
+    pub(super) fixed_idr: Option<i64>,
+    pub(super) effective_from: OffsetDateTime,
+}
+
+/// Batas riwayat margin yang ditampilkan per rekanan (riwayat lengkap tetap tersimpan, US-809 AC1).
+pub(super) const MARGIN_HISTORY_LIMIT: i64 = 50;
+
+/// Riwayat margin rekanan: baris mendatang, berlaku, dan yang sudah tergantikan; terbaru dulu.
+pub(super) async fn margin_rules(
+    conn: &mut PgConnection,
+    partner_id: Uuid,
+) -> Result<Vec<MarginRuleRow>, sqlx::Error> {
+    sqlx::query_as!(
+        MarginRuleRow,
+        "SELECT m.id, m.margin_type, m.percent_bp, m.fixed_idr, m.effective_from \
+           FROM app.margin_rule m \
+          WHERE m.partner_id = $1 AND m.deleted_at IS NULL \
+          ORDER BY m.effective_from DESC LIMIT $2",
+        partner_id,
+        MARGIN_HISTORY_LIMIT,
+    )
+    .fetch_all(conn)
+    .await
+}
+
+/// Margin rekanan yang berlaku sekarang (`None` = belum pernah diatur; margin default yang dipakai).
+pub(super) async fn current_margin_rule(
+    conn: &mut PgConnection,
+    partner_id: Uuid,
+) -> Result<Option<MarginRuleRow>, sqlx::Error> {
+    sqlx::query_as!(
+        MarginRuleRow,
+        "SELECT m.id, m.margin_type, m.percent_bp, m.fixed_idr, m.effective_from \
+           FROM app.margin_rule m \
+          WHERE m.partner_id = $1 AND m.deleted_at IS NULL AND m.effective_from <= now() \
+          ORDER BY m.effective_from DESC LIMIT 1",
+        partner_id,
+    )
+    .fetch_optional(conn)
+    .await
+}
+
+/// Baris margin baru. Waktu berlaku `None` = sekarang (`clock_timestamp()`); selain itu sudah diperiksa tidak lampau
+/// oleh service (trigger `fn_effective_row_no_backdate` lapis kedua).
+#[allow(clippy::too_many_arguments)] // satu baris tabel dengan kolom yang sudah divalidasi
+pub(super) async fn insert_margin_rule(
+    conn: &mut PgConnection,
+    id: Uuid,
+    actor: Uuid,
+    partner_id: Uuid,
+    margin_type: &str,
+    percent_bp: Option<i32>,
+    fixed_idr: Option<i64>,
+    effective_from: Option<OffsetDateTime>,
+) -> Result<OffsetDateTime, sqlx::Error> {
+    sqlx::query_scalar!(
+        "INSERT INTO app.margin_rule \
+           (id, created_by, updated_by, partner_id, margin_type, percent_bp, fixed_idr, effective_from) \
+         VALUES ($1, $2, $2, $3, $4, $5, $6, coalesce($7, clock_timestamp())) RETURNING effective_from",
+        id,
+        actor,
+        partner_id,
+        margin_type,
+        percent_bp,
+        fixed_idr,
+        effective_from,
+    )
+    .fetch_one(conn)
+    .await
+}
+
+/// Margin default berlaku sekarang (KEPUTUSAN-1311): dipakai rekanan tanpa `margin_rule` berlaku.
+pub(super) async fn current_default_margin_bp(
+    conn: &mut PgConnection,
+) -> Result<Option<i32>, sqlx::Error> {
+    sqlx::query_scalar!(
+        "SELECT percent_bp FROM app.default_margin \
+          WHERE deleted_at IS NULL AND effective_from <= now() \
+          ORDER BY effective_from DESC LIMIT 1",
+    )
+    .fetch_optional(conn)
+    .await
+}

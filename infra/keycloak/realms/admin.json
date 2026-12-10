@@ -112,6 +112,29 @@
           ]
         },
         "multivalued": false
+      },
+      {
+        "name": "rs_intent_id",
+        "displayName": "rs_intent_id",
+        "validations": {
+          "length": {
+            "min": 36,
+            "max": 36
+          },
+          "pattern": {
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+            "error-message": "rs_intent_id harus UUID huruf kecil"
+          }
+        },
+        "permissions": {
+          "view": [
+            "admin"
+          ],
+          "edit": [
+            "admin"
+          ]
+        },
+        "multivalued": false
       }
     ],
     "groups": [
@@ -631,6 +654,33 @@
       "optionalClientScopes": []
     },
     {
+      "clientId": "rs-backend-idp-worker",
+      "name": "Worker IdP (rs-backend worker)",
+      "description": "Klien worker IdP: client credentials saja, manage-users + kc-admin-api untuk job IdP daftar tertutup (undangan dan penonaktifan admin); rahasia hanya di KV OpenBao worker (ADR-030 langkah 5, TD-102)",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "$(env:RS_KC_IDP_WORKER_ADMIN_SECRET)",
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": true,
+      "frontchannelLogout": false,
+      "consentRequired": false,
+      "fullScopeAllowed": false,
+      "redirectUris": [],
+      "webOrigins": [],
+      "attributes": {
+        "oauth2.device.authorization.grant.enabled": "false",
+        "oidc.ciba.grant.enabled": "false"
+      },
+      "defaultClientScopes": [
+        "kc-admin-api"
+      ],
+      "optionalClientScopes": []
+    },
+    {
       "clientId": "admin-cli",
       "directAccessGrantsEnabled": false
     },
@@ -652,6 +702,12 @@
         "roles": [
           "manage-users"
         ]
+      },
+      {
+        "client": "rs-backend-idp-worker",
+        "roles": [
+          "manage-users"
+        ]
       }
     ]
   },
@@ -670,6 +726,16 @@
       "username": "service-account-rs-backend-admin-manager",
       "enabled": true,
       "serviceAccountClientId": "rs-backend-admin-manager",
+      "clientRoles": {
+        "realm-management": [
+          "manage-users"
+        ]
+      }
+    },
+    {
+      "username": "service-account-rs-backend-idp-worker",
+      "enabled": true,
+      "serviceAccountClientId": "rs-backend-idp-worker",
       "clientRoles": {
         "realm-management": [
           "manage-users"

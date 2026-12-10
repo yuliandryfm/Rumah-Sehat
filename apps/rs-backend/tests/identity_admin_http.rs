@@ -152,6 +152,35 @@ impl Fixture {
         .await
     }
 
+    async fn create(&self, token: &str, body: &Value) -> Resp {
+        request_json(
+            self.addr,
+            "POST",
+            LIST,
+            &[&format!("Authorization: Bearer {token}")],
+            body,
+        )
+        .await
+    }
+
+    async fn deactivate(&self, target: &str, token: &str, body: &Value) -> Resp {
+        request_json(
+            self.addr,
+            "POST",
+            &format!("{LIST}/{target}/deactivate"),
+            &[&format!("Authorization: Bearer {token}")],
+            body,
+        )
+        .await
+    }
+
+    async fn status(&self, id: Uuid) -> String {
+        sqlx::query_scalar!("SELECT status FROM app.account WHERE id = $1", id)
+            .fetch_one(&self.pool)
+            .await
+            .unwrap()
+    }
+
     async fn put(&self, target: &str, token: &str, body: &Value) -> Resp {
         request_json(
             self.addr,
@@ -556,4 +585,285 @@ async fn demoted_super_admin_is_rejected_even_with_a_still_valid_token() {
     assert_eq!(active_roles(&f.pool, target).await, ["content"]);
     let r = f.get(&token).await;
     assert_eq!(r.status, DEMOTED_STATUS, "{}", r.body);
+}
+
+// ------------------------------------------------------------- US-208 AC1, AC2, AC5, AC7 (TD-102): buat dan nonaktifkan
+
+fn unique_email(tag: &str) -> String {
+    format!("{tag}-{}@example.com", &new_id().simple().to_string()[24..])
+}
+
+// trace: US-208 AC1, TD-102, ADR-030 langkah 5 (buat akun lewat HTTP: 201, undangan diproses worker, tanpa Keycloak di
+// api; audit E-10/E-11 bersih dari email, nama, dan NIK)
+#[tokio::test]
+async fn super_admin_creates_an_admin_account_that_waits_for_the_idp_worker() {
+    let f = Fixture::new(true).await;
+    let (sa, token) = f.admin(&[AdminSubRole::SuperAdmin]).await;
+    let mail = unique_email("staf-baru");
+    let r = f
+        .create(
+            &token,
+            &json!({"email": mail.to_uppercase(), "full_name": "Staf Baru Sintetis",
+                    "sub_roles": ["verifier", "customer_service"], "staff_nik": STAFF_NIK}),
+        )
+        .await;
+    assert_eq!(r.status, 201, "{}", r.body);
+    assert_eq!(r.header("cache-control"), Some("no-store"));
+    let d = &r.json()["data"];
+    assert_eq!(d["status"], "pending_provisioning");
+    let id: Uuid = d["account_id"].as_str().unwrap().parse().unwrap();
+    assert!(!r.body.contains(STAFF_NIK));
+    common::assert_sukses("POST", "/backoffice/v1/admin-accounts");
+    assert_eq!(f.status(id).await, "pending_provisioning");
+    let stored: String = sqlx::query_scalar!("SELECT email FROM app.account WHERE id = $1", id)
+        .fetch_one(&f.pool)
+        .await
+        .unwrap();
+    assert_eq!(stored, mail, "email disimpan huruf kecil");
+    assert_eq!(
+        active_roles(&f.pool, id).await,
+        ["customer_service", "verifier"]
+    );
+    let intent: (String, String, String) = sqlx::query_as(
+        "SELECT operation, purpose, idp_realm FROM app.idp_provisioning_intent WHERE account_id = $1",
+    )
+    .bind(id)
+    .fetch_one(&f.pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        intent,
+        (
+            "create_user".into(),
+            "admin_invitation".into(),
+            "admin".into()
+        )
+    );
+    // Daftar menampilkan status "undangan diproses".
+    let list = f.get(&token).await;
+    let row = list.json()["data"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["account_id"] == id.hyphenated().to_string())
+        .cloned()
+        .unwrap();
+    assert_eq!(row["status"], "pending_provisioning");
+    let evs = events(&f.relay, id).await;
+    audit_support::assert_events_complete(&evs, &["e_10", "e_11"]);
+    let text = serde_json::to_string(&evs).unwrap();
+    assert!(!text.contains(&mail) && !text.contains("Staf Baru") && !text.contains(STAFF_NIK));
+    assert!(
+        evs.iter()
+            .all(|e| e["actor_account_id"] == sa.hyphenated().to_string())
+    );
+
+    // Email yang sama ditolak 422 tanpa akun kedua.
+    let r = f
+        .create(
+            &token,
+            &json!({"email": mail, "full_name": "Kembar", "sub_roles": ["content"]}),
+        )
+        .await;
+    assert_eq!(r.status, 422, "{}", r.body);
+    assert_eq!(code(&r), "1001");
+    assert_eq!(field_codes(&r), ["already_registered"]);
+}
+
+// trace: US-208 AC1, AC6, US-201 AC8 (negatif buat akun: bukan Super Admin, isian salah, Auditor digabung, NIK kurang,
+// badan rusak, use case tidak terpasang)
+#[tokio::test]
+async fn admin_account_creation_rejects_non_super_admins_and_invalid_input_without_side_effects() {
+    let f = Fixture::new(true).await;
+    let (_sa, token) = f.admin(&[AdminSubRole::SuperAdmin]).await;
+    let mail = unique_email("ditolak");
+    let ok_body = json!({"email": mail, "full_name": "Ditolak", "sub_roles": ["content"]});
+    for role in AdminSubRole::ALL
+        .into_iter()
+        .filter(|r| *r != AdminSubRole::SuperAdmin)
+    {
+        let (_, t) = f.admin(&[role]).await;
+        let r = f.create(&t, &ok_body).await;
+        assert_eq!(r.status, 403, "{role}");
+        assert_eq!(code(&r), "2003");
+    }
+    let cases = [
+        (
+            json!({"email": "bukan-email", "full_name": "X", "sub_roles": ["content"]}),
+            "invalid_format",
+        ),
+        (
+            json!({"email": mail, "full_name": "  ", "sub_roles": ["content"]}),
+            "invalid",
+        ),
+        (
+            json!({"email": mail, "full_name": "X", "sub_roles": []}),
+            "required",
+        ),
+        (
+            json!({"email": mail, "full_name": "X", "sub_roles": ["auditor", "content"]}),
+            "auditor_exclusive",
+        ),
+        (
+            json!({"email": mail, "full_name": "X", "sub_roles": ["verifier"]}),
+            "required",
+        ),
+        (
+            json!({"email": mail, "full_name": "X", "sub_roles": ["verifier"], "staff_nik": "123"}),
+            "invalid_format",
+        ),
+        (
+            json!({"email": mail, "full_name": "X", "sub_roles": ["content"], "role": "x"}),
+            "invalid_format",
+        ),
+        (
+            json!({"email": mail, "full_name": "X", "sub_roles": ["root"]}),
+            "invalid_format",
+        ),
+    ];
+    for (body, field_code) in cases {
+        let r = f.create(&token, &body).await;
+        assert_eq!(r.status, 422, "{body} {}", r.body);
+        assert!(
+            field_codes(&r).iter().any(|c| c == field_code),
+            "{body} {}",
+            r.body
+        );
+    }
+    let raw = request_with_body(
+        f.addr,
+        "POST",
+        LIST,
+        &[
+            &format!("Authorization: Bearer {token}"),
+            "Content-Type: application/json",
+        ],
+        Some(b"{rusak"),
+    )
+    .await;
+    assert_eq!(raw.status, 400);
+    let n: i64 = sqlx::query_scalar!(
+        r#"SELECT count(*) AS "n!" FROM app.account WHERE email = $1"#,
+        mail
+    )
+    .fetch_one(&f.pool)
+    .await
+    .unwrap();
+    assert_eq!(n, 0, "penolakan tanpa akun");
+    let off = Fixture::new(false).await;
+    let (_, t) = off.admin(&[AdminSubRole::SuperAdmin]).await;
+    assert_eq!(off.create(&t, &ok_body).await.status, 503);
+}
+
+// trace: US-208 AC2, AC5, TD-102 (nonaktifkan lewat HTTP: 200 + niat disable_user; negatif 3101, 3005 akun nonaktif
+// atau undangan masih diproses, 403 bukan Super Admin, 404, 422 alasan kosong)
+#[tokio::test]
+async fn super_admin_deactivates_other_admins_with_registered_rejections() {
+    let f = Fixture::new(true).await;
+    let (sa, token) = f.admin(&[AdminSubRole::SuperAdmin]).await;
+    let (staff, staff_token) = f.admin(&[AdminSubRole::Content]).await;
+    let target = staff.hyphenated().to_string();
+    let reason = json!({"reason": "Kontrak kerja berakhir"});
+
+    let r = f.deactivate(&target, &staff_token, &reason).await;
+    assert_eq!(r.status, 403, "{}", r.body);
+    let r = f
+        .deactivate(&sa.hyphenated().to_string(), &token, &reason)
+        .await;
+    assert_eq!(r.status, 409, "{}", r.body);
+    assert_eq!(code(&r), "3101");
+    let r = f
+        .deactivate(&target, &token, &json!({"reason": "   "}))
+        .await;
+    assert_eq!(r.status, 422, "{}", r.body);
+    let r = f
+        .deactivate(&target, &token, &json!({"reason": "x", "extra": 1}))
+        .await;
+    assert_eq!(r.status, 422, "{}", r.body);
+    assert_eq!(f.status(staff).await, "active");
+
+    let r = f.deactivate(&target, &token, &reason).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(r.header("cache-control"), Some("no-store"));
+    assert_eq!(r.json()["data"]["status"], "inactive");
+    common::assert_sukses(
+        "POST",
+        "/backoffice/v1/admin-accounts/{account_id}/deactivate",
+    );
+    assert_eq!(f.status(staff).await, "inactive");
+    let intent: (String, String, String) = sqlx::query_as(
+        "SELECT operation, purpose, idp_realm FROM app.idp_provisioning_intent WHERE account_id = $1",
+    )
+    .bind(staff)
+    .fetch_one(&f.pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        intent,
+        (
+            "disable_user".into(),
+            "account_deactivation".into(),
+            "admin".into()
+        )
+    );
+    let evs = events(&f.relay, staff).await;
+    audit_support::assert_events_complete(&evs, &["e_10"]);
+    assert!(!serde_json::to_string(&evs).unwrap().contains("Kontrak"));
+
+    let r = f.deactivate(&target, &token, &reason).await;
+    assert_eq!(r.status, 409);
+    assert_eq!(code(&r), "3005");
+    let r = f
+        .deactivate(&new_id().hyphenated().to_string(), &token, &reason)
+        .await;
+    assert_eq!(r.status, 404);
+    let r = f.deactivate("bukan-uuid", &token, &reason).await;
+    assert_eq!(r.status, 404);
+
+    // Undangan yang masih diproses worker belum dapat dinonaktifkan (3005).
+    let created = f
+        .create(
+            &token,
+            &json!({"email": unique_email("diproses"), "full_name": "Diproses", "sub_roles": ["content"]}),
+        )
+        .await;
+    assert_eq!(created.status, 201, "{}", created.body);
+    let fresh = created.json()["data"]["account_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let r = f.deactivate(&fresh, &token, &reason).await;
+    assert_eq!(r.status, 409, "{}", r.body);
+    assert_eq!(code(&r), "3005");
+    assert_eq!(
+        f.status(fresh.parse().unwrap()).await,
+        "pending_provisioning"
+    );
+}
+
+// trace: US-208 AC7 (Auditor aktif terakhir tidak dapat dinonaktifkan lewat HTTP, 3103)
+#[tokio::test]
+async fn last_active_auditor_cannot_be_deactivated_over_http() {
+    let _serial = AUDITORS.lock().await;
+    let f = Fixture::new(true).await;
+    let (_sa, token) = f.admin(&[AdminSubRole::SuperAdmin]).await;
+    sqlx::query!(
+        "UPDATE app.account SET status = 'inactive', status_reason = 'uji', status_changed_at = now() \
+         WHERE id IN (SELECT account_id FROM app.rs_admin_role \
+                      WHERE sub_role = 'auditor' AND deleted_at IS NULL)"
+    )
+    .execute(&f.pool)
+    .await
+    .unwrap();
+    let (auditor, _) = f.admin(&[AdminSubRole::Auditor]).await;
+    let r = f
+        .deactivate(
+            &auditor.hyphenated().to_string(),
+            &token,
+            &json!({"reason": "Pindah tugas"}),
+        )
+        .await;
+    assert_eq!(r.status, 409, "{}", r.body);
+    assert_eq!(code(&r), "3103");
+    assert_eq!(f.status(auditor).await, "active");
 }
