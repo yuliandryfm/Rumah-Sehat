@@ -4856,6 +4856,122 @@
         ]
       }
     },
+    "/backoffice/v1/corporate-client-summaries": {
+      "get": {
+        "tags": [
+          "corporate-verification"
+        ],
+        "summary": "Daftar semua perusahaan untuk Verifikator, terbaru dulu (US-1916 AC1): nama badan usaha, NIB tersamar, status\nverifikasi, asal, waktu, dan jumlah keanggotaan HR. Dapat disaring status dan dicari nama badan usaha atau NIB persis.\nTanpa NPWP, alamat, telepon, data HR, pesanan, invoice, ringkasan, atau hasil peserta. Perusahaan terhapus tidak\ntampil. Anggota HR satu perusahaan: `GET /backoffice/v1/corporate-clients/{corporate_client_id}/hr-members`.",
+        "operationId": "corporate_client_summary_list",
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Cursor dari `data.next_cursor` halaman sebelumnya (opaque). Pakai saringan yang sama di setiap halaman.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Jumlah item (1-100, bawaan 20).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "maximum": 100,
+              "minimum": 1
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "description": "Hanya perusahaan berstatus ini. Kosong = semua status.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "Saringan status perusahaan.",
+              "enum": [
+                "pending_verification",
+                "active",
+                "rejected",
+                "inactive"
+              ]
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Cari nama badan usaha (memuat teks ini, tanpa membedakan huruf besar/kecil) atau NIB persis. Spasi tepi\ndiabaikan; kosong = tanpa pencarian.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 100
+            },
+            "example": "Sinar"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Daftar perusahaan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CorporateClientSummaryListEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah (termasuk token HR realm korporat), sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Akun tanpa sub-peran Verifikator.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Parameter tidak valid (cursor, limit, status, atau teks pencarian lebih dari 100 karakter).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/backoffice/v1/corporate-clients": {
       "get": {
         "tags": [
@@ -11723,6 +11839,105 @@
           },
           "metadata": {
             "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "CorporateClientSummaryDto": {
+        "type": "object",
+        "description": "Satu perusahaan di daftar Verifikator.",
+        "required": [
+          "corporate_client_id",
+          "legal_name",
+          "nib_masked",
+          "status",
+          "origin",
+          "submitted_at",
+          "created_at",
+          "hr_member_count"
+        ],
+        "properties": {
+          "corporate_client_id": {
+            "type": "string",
+            "description": "ID perusahaan (UUID); dipakai untuk membuka daftar HR\n(`/backoffice/v1/corporate-clients/{corporate_client_id}/hr-members`)."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Waktu perusahaan tercatat (mendaftar atau dibuatkan); urutan daftar terbaru dulu menurut nilai ini.",
+            "example": "2026-11-18T03:00:00Z"
+          },
+          "hr_member_count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Jumlah keanggotaan HR yang belum dicabut, termasuk akun yang belum aktivasi.",
+            "example": 2,
+            "minimum": 0
+          },
+          "legal_name": {
+            "type": "string",
+            "description": "Nama badan usaha.",
+            "example": "PT Sinar Contoh Nusantara"
+          },
+          "nib_masked": {
+            "type": "string",
+            "description": "NIB tersamar: `************` + 4 karakter terakhir.",
+            "example": "************0001"
+          },
+          "origin": {
+            "$ref": "#/components/schemas/OriginDto"
+          },
+          "status": {
+            "$ref": "#/components/schemas/CorporateStatusDto"
+          },
+          "submitted_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Waktu pengajuan verifikasi terakhir (berubah saat diajukan ulang).",
+            "example": "2026-11-18T03:00:00Z"
+          }
+        }
+      },
+      "CorporateClientSummaryListEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons daftar perusahaan Verifikator.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/CorporateClientSummaryPageData"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "CorporateClientSummaryPageData": {
+        "type": "object",
+        "description": "`data` daftar berpaginasi kursor, sama dengan `envelope::ItemPage`.",
+        "required": [
+          "items",
+          "next_cursor",
+          "has_more"
+        ],
+        "properties": {
+          "has_more": {
+            "type": "boolean",
+            "description": "Apakah masih ada data setelah halaman ini."
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CorporateClientSummaryDto"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Cursor halaman berikutnya; `null` bila tidak ada."
           }
         }
       },

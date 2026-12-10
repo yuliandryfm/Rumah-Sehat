@@ -81,13 +81,13 @@ async function bukaPanel(k: KlienPerusahaan) {
 }
 
 describe("antrean", () => {
-  test("NIB termasking, jam WIB, tanpa NIB/NPWP lengkap sebelum dibuka; daftar perusahaan ditandai belum tersedia", async () => {
+  test("NIB termasking, jam WIB, tanpa NIB/NPWP lengkap sebelum dibuka; tautan ke Daftar perusahaan (US-1916 K1)", async () => {
     render(<PanelPerusahaan csrfToken="csrf" klien={klienUji()} />);
     expect(await screen.findByText("************0099")).toBeTruthy();
     expect(screen.getByText(/1 Mar 2027, 08.01 WIB/)).toBeTruthy();
     expect(document.body.textContent).not.toContain(NIB);
     expect(document.body.textContent).not.toContain(NPWP);
-    expect(screen.getByTestId("belum-tersedia").textContent).toContain("belum tersedia");
+    expect(screen.getByRole("link", { name: "Daftar perusahaan" }).getAttribute("href")).toBe("/perusahaan");
   });
 
   test("antrean kosong dan muat lebih banyak", async () => {

@@ -28,6 +28,7 @@
 //! CR-054 paket 1: submodul `company_profile/` Profil perusahaan hanya baca (`/v1/corporate/company-profile`).
 //! CR-054 paket 2 Bagian B: submodul `legal_change/` pengajuan perubahan data legal dan penetapan Super Admin HR.
 //! US-1908: submodul `invitation/` undangan peserta pesanan, kirim ulang HR, jawaban peserta (realm `pasien`), pekerja email.
+//! US-1916 K1 (TD-39): submodul `directory/` daftar perusahaan untuk Verifikator (`/backoffice/v1/corporate-client-summaries`).
 
 mod admin_create;
 mod admin_create_http;
@@ -35,6 +36,7 @@ pub mod api;
 mod billing;
 mod company_profile;
 mod correction;
+mod directory;
 mod documents;
 mod documents_http;
 mod domain;
@@ -103,4 +105,5 @@ pub(crate) fn backoffice_router() -> PolicyRouter<AppState> {
         .merge(recovery_staff_http::router())
         .merge(billing::backoffice_router())
         .merge(legal_change::backoffice_router())
+        .merge(directory::backoffice_router())
 }

@@ -2,6 +2,7 @@
 
 import { RC } from "@rs/api-client";
 import { Alert, Badge, Button, Card } from "@rs/ui";
+import Link from "next/link";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { buatKlienPerusahaan, KODE_CSRF_DITOLAK, type Gagal, type KlienPerusahaan } from "../../lib/perusahaan/klien.ts";
 import {
@@ -252,8 +253,12 @@ export function PanelPerusahaan({ csrfToken, klien }: PanelPerusahaanProps) {
         </>
       }
     >
-      <p className="bo-bantu" data-testid="belum-tersedia">
-        Daftar perusahaan dan anggota HR belum tersedia (menunggu endpoint backoffice untuk daftar).
+      <p className="bo-bantu" data-testid="tautan-daftar">
+        Perusahaan yang sudah diputuskan beserta anggota HR-nya ada di{" "}
+        <Link href="/perusahaan" prefetch={false}>
+          Daftar perusahaan
+        </Link>
+        .
       </p>
       {formBuat ? (
         <Card>

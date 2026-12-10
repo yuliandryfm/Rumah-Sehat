@@ -733,6 +733,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/backoffice/v1/corporate-client-summaries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Daftar semua perusahaan untuk Verifikator, terbaru dulu (US-1916 AC1): nama badan usaha, NIB tersamar, status
+         *     verifikasi, asal, waktu, dan jumlah keanggotaan HR. Dapat disaring status dan dicari nama badan usaha atau NIB persis.
+         *     Tanpa NPWP, alamat, telepon, data HR, pesanan, invoice, ringkasan, atau hasil peserta. Perusahaan terhapus tidak
+         *     tampil. Anggota HR satu perusahaan: `GET /backoffice/v1/corporate-clients/{corporate_client_id}/hr-members`.
+         */
+        get: operations["corporate_client_summary_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/backoffice/v1/corporate-clients": {
         parameters: {
             query?: never;
@@ -2383,6 +2405,57 @@ export interface components {
         CorporateClientRefListEnvelope: {
             data: components["schemas"]["CorporateClientRefList"];
             metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /** @description Satu perusahaan di daftar Verifikator. */
+        CorporateClientSummaryDto: {
+            /**
+             * @description ID perusahaan (UUID); dipakai untuk membuka daftar HR
+             *     (`/backoffice/v1/corporate-clients/{corporate_client_id}/hr-members`).
+             */
+            corporate_client_id: string;
+            /**
+             * Format: date-time
+             * @description Waktu perusahaan tercatat (mendaftar atau dibuatkan); urutan daftar terbaru dulu menurut nilai ini.
+             * @example 2026-11-18T03:00:00Z
+             */
+            created_at: string;
+            /**
+             * Format: int64
+             * @description Jumlah keanggotaan HR yang belum dicabut, termasuk akun yang belum aktivasi.
+             * @example 2
+             */
+            hr_member_count: number;
+            /**
+             * @description Nama badan usaha.
+             * @example PT Sinar Contoh Nusantara
+             */
+            legal_name: string;
+            /**
+             * @description NIB tersamar: `************` + 4 karakter terakhir.
+             * @example ************0001
+             */
+            nib_masked: string;
+            origin: components["schemas"]["OriginDto"];
+            status: components["schemas"]["CorporateStatusDto"];
+            /**
+             * Format: date-time
+             * @description Waktu pengajuan verifikasi terakhir (berubah saat diajukan ulang).
+             * @example 2026-11-18T03:00:00Z
+             */
+            submitted_at: string;
+        };
+        /** @description Bentuk dokumentasi respons daftar perusahaan Verifikator. */
+        CorporateClientSummaryListEnvelope: {
+            data: components["schemas"]["CorporateClientSummaryPageData"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /** @description `data` daftar berpaginasi kursor, sama dengan `envelope::ItemPage`. */
+        CorporateClientSummaryPageData: {
+            /** @description Apakah masih ada data setelah halaman ini. */
+            has_more: boolean;
+            items: components["schemas"]["CorporateClientSummaryDto"][];
+            /** @description Cursor halaman berikutnya; `null` bila tidak ada. */
+            next_cursor: string | null;
         };
         /** @description Satu HR perusahaan untuk Verifikator (email tersamar). */
         CorporateHrMemberDto: {
@@ -7996,6 +8069,75 @@ export interface operations {
             };
             /** @description Terlalu banyak permintaan dari akun Anda. */
             429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    corporate_client_summary_list: {
+        parameters: {
+            query?: {
+                /** @description Cursor dari `data.next_cursor` halaman sebelumnya (opaque). Pakai saringan yang sama di setiap halaman. */
+                cursor?: string;
+                /** @description Jumlah item (1-100, bawaan 20). */
+                limit?: number;
+                /** @description Hanya perusahaan berstatus ini. Kosong = semua status. */
+                status?: "pending_verification" | "active" | "rejected" | "inactive";
+                /**
+                 * @description Cari nama badan usaha (memuat teks ini, tanpa membedakan huruf besar/kecil) atau NIB persis. Spasi tepi
+                 *     diabaikan; kosong = tanpa pencarian.
+                 * @example Sinar
+                 */
+                q?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Daftar perusahaan. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CorporateClientSummaryListEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah (termasuk token HR realm korporat), sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Akun tanpa sub-peran Verifikator. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Parameter tidak valid (cursor, limit, status, atau teks pencarian lebih dari 100 karakter). */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

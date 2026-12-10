@@ -521,7 +521,8 @@ mod tests {
         //   URL dokumen, setujui, tolak, cari perusahaan per NIB, daftar HR, slot bukti, tetapkan)
         // + 11 keuangan rekanan dan pajak (CR-057 Paket 1: daftar, detail, slot dokumen, rekening, URL dokumen, keputusan,
         //   perjanjian korporat, profil pajak klinik, pengaturan pajak, profil pajak Ruang Sehat, perlakuan PPN biaya)
-        assert_eq!(entries.len(), 96);
+        // + 1 daftar perusahaan khusus Verifikator (US-1916 K1, TD-39)
+        assert_eq!(entries.len(), 97);
         for ((method, path), policy) in entries {
             assert!(path.starts_with("/backoffice/v1/"), "{path}");
             if path == "/backoffice/v1/me" {
@@ -720,6 +721,7 @@ mod tests {
             } else if path.starts_with("/backoffice/v1/identity-verification")
                 || path.starts_with("/backoffice/v1/corporate-verification")
                 || path.starts_with("/backoffice/v1/corporate-clients")
+                || path == "/backoffice/v1/corporate-client-summaries"
                 || path.starts_with("/backoffice/v1/corporate-legal-change-requests")
                 || path.starts_with("/backoffice/v1/corporate-super-admin-")
             {

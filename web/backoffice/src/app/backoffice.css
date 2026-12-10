@@ -524,3 +524,17 @@ button.bo-antre-item:focus-visible { outline: none; box-shadow: var(--focus-ring
 .bo-bagian > h2 { margin: 0; font-size: 1.125rem; }
 .bo-bagian > .bo-bantu { margin: 0; }
 .bo-bagian h3 { margin: 0 0 var(--s2); font-size: 1rem; }
+/* US-1916 K1: daftar perusahaan. Ponsel (< 600 px): kolom Sumber/Anggota HR/Terdaftar disembunyikan dan isinya pindah ke
+   baris kecil di sel nama, sehingga tabel tiga kolom tanpa gulir horizontal (pola KEPUTUSAN-1607). */
+.bo-filter--lebar { flex: 1 1 280px; }
+.bo-dp-ponsel { display: none; }
+/* Nilai tersamar (NIB, email) tidak dipotong di tengah; nama badan usaha tetap boleh dipatahkan. */
+.bo-dp-utuh { overflow-wrap: normal; white-space: nowrap; }
+.bo-tabel--perusahaan th[scope="row"], .bo-tabel--hr th[scope="row"] { overflow-wrap: anywhere; }
+@media (max-width: 599px) {
+  .bo-dp-opsional { display: none; }
+  .bo-dp-ponsel { display: block; }
+  .bo-tabel--perusahaan th, .bo-tabel--perusahaan td, .bo-tabel--hr th, .bo-tabel--hr td { padding: 10px 8px; }
+  /* Lencana yang terlipat dua baris tetap berbentuk kotak membulat, bukan lingkaran. */
+  .bo-tabel--perusahaan .rs-badge, .bo-tabel--hr .rs-badge { border-radius: 8px; }
+}

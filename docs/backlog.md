@@ -249,7 +249,7 @@ Sumber: PRD v1.3 EP-19; fase dari phase plan v0.3 (skenario S3 `[USER] C21-P4`).
 | US-1913 | Persetujuan berbagi ringkasan oleh peserta | BR-144, BR-145 | Must | 3 (teks L-18) | Backlog |
 | US-1914 | Ringkasan hasil untuk HR dengan persetujuan | BR-144 | Must | 3 (PT-65) | Backlog |
 | US-1915 | Hasil lengkap untuk peserta | BR-143 | Must | 3 (setelah US-901) | Backlog |
-| US-1916 | Pengelolaan perusahaan di backoffice | BR-136, BR-060 | Must | 1 (bagian K1, F1-T106); pesanan dan invoice di Fase 3 | Sebagian: antrean verifikasi di F1-T106; daftar perusahaan/anggota HR menunggu endpoint backoffice |
+| US-1916 | Pengelolaan perusahaan di backoffice | BR-136, BR-060 | Must | 1 (bagian K1, F1-T106); pesanan dan invoice di Fase 3 | Sebagian (2026-12-10): AC1 K1 daftar perusahaan + detail anggota HR (`GET /backoffice/v1/corporate-client-summaries`, layar `/perusahaan`, E2E `backoffice-perusahaan.spec.ts` DP-1..DP-4), AC3 terbukti; KEPUTUSAN-1678–1682; sisa AC2 penonaktifan (TD-642), pesanan/invoice per perusahaan Fase 3 (TD-643) |
 | US-1917 | Penerusan pesanan korporat ke rekanan pelaksana | BR-134, BR-070 | Must | 3 (setelah EN-21; PT-74) | Backlog |
 | US-1918 | Kelola peserta perusahaan | BR-139, BR-145 | Must | 1 (CR-051; sesudah US-1909, sebelum US-1910) | Selesai (2026-12-09): P1 backend, P2/P3 web menu Peserta, P5 impor (`3a03dec`), AC10 jumlah pesanan aktif di dialog hapus (field `active_order_count`, KEPUTUSAN-1611; E2E PE-9, cuplikan docs/design/korporat-2026-12/us1918-ac10/); review kode LULUS. AC bertahap: NIK menunggu PT-66. Riwayat: TD-510..512, KEPUTUSAN-1480..1489 |
 | US-1919 | Kelola grup peserta | BR-139, BR-145 | Must | 1 (CR-051; sesudah US-1918) | Selesai (2026-12-09): backend + layar (CR-051 P3), wizard pesanan memakai grup (`5b3c064`), E2E GR-1..GR-9 + PS-2..PS-3b, test konkurensi TD-530 lulus tanpa bug; review kode LULUS. Riwayat: KEPUTUSAN-1500..1506, 1512..1519, TD-540..543 |
@@ -1473,6 +1473,9 @@ Keputusan: **Diterima** `[USER]` Telegram 2026-12-07 (disetujui user, diteruskan
 | TD-639 | CR-057 P2: Field DOKU yang menjadi referensi transaksi unik belum dipastikan (lanjutan TD-125) | Laporan agent CR-057 P2 | Terbuka |
 | TD-640 | CR-057 P2: Snippet Caddy untuk rute webhook: POST saja, path persis, query dibuang, batas badan 64 KiB (ADR-033 butir 3), `TRUSTED_PROXY_CIDRS` terisi | Review keamanan CR-057 P2 | Terbuka |
 | TD-641 | CR-057 P2: Badan lambat: semaphore 32 global dapat ditahan sedikit IP; pertimbangkan batas konkurensi per sumber | Review keamanan CR-057 P2 | Terbuka |
+| TD-642 | US-1916 AC2: penonaktifan perusahaan beserta kode alasan belum dibangun (terkait TD-51 reaktivasi); alasan penonaktifan ditanyakan ke pemilik | Laporan agent US-1916 | Terbuka |
+| TD-643 | US-1916: pesanan dan invoice per perusahaan di panel detail Back Office (Fase 3) | PRD US-1916 | Terbuka |
+| TD-644 | Indeks `(created_at, id)` pada `corporate_client` bila data membesar; field cursor bernama `submitted_at` padahal berisi `created_at` (penamaan) | Laporan agent + review keamanan US-1916 | Terbuka |
 
 _Belum ada._
 
