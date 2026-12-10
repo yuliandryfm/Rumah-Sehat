@@ -203,7 +203,7 @@ test("E2E-3: pendaftaran perusahaan A sampai Menunggu verifikasi (US-1901 AC1-AC
   await expect(p.getByText("Dokumen sedang diperiksa")).toBeVisible();
 });
 
-test("E2E-4: Verifikator membuka dokumen lalu menolak; HR melihat alasan, mengganti dokumen, mengoreksi alamat, mengajukan ulang; Verifikator menyetujui; HR melihat Aktif (US-1902 AC1-AC3)", async ({ browser }) => {
+test("E2E-4: Verifikator membuka dokumen lalu menolak; HR melihat alasan, mengganti dokumen, mengoreksi alamat, mengajukan ulang; Verifikator menyetujui; HR melihat Aktif; katalog tertutup saat Ditolak (US-1902 AC1-AC3, US-1905 AC4)", async ({ browser }) => {
   const v = await konteksBaru(browser, true);
   await masuk(v, E2E.backoffice(), verifikator.akun);
   await v.goto(`${E2E.backoffice()}/verifikasi-perusahaan`);
@@ -232,6 +232,13 @@ test("E2E-4: Verifikator membuka dokumen lalu menolak; HR melihat alasan, mengga
   await masuk(hr, E2E.korporat(), perusahaanA.hr);
   expect(await statusVerifikasi(hr)).toContain("Ditolak");
   await expect(hr.getByTestId("alasan-tolak")).toHaveText(alasan);
+  // Perusahaan Ditolak tidak dapat membuka katalog layanan (US-1905 AC4): layar akses, API 403 tanpa data katalog.
+  const katalogDitolak = await bff(hr, "GET", "/v1/corporate/catalog");
+  expect(katalogDitolak.status, katalogDitolak.teks).toBe(403);
+  expect(katalogDitolak.teks).not.toContain("catalog_item_id");
+  await hr.goto(`${E2E.korporat()}/katalog`);
+  await expect(hr.getByRole("heading", { level: 1, name: "Menu ini belum dapat dipakai" })).toBeVisible();
+  await hr.goto(`${E2E.korporat()}/verifikasi`);
   await unggahDokumen(hr, "Dokumen NIB", 200);
   const alamatBaru = `Jl. Koreksi Sintetis No. ${angka(3)}, Jakarta`;
   await hr.getByRole("group", { name: "Koreksi data perusahaan" }).getByLabel("Alamat kantor").fill(alamatBaru);

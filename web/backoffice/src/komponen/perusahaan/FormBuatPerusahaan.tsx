@@ -22,13 +22,15 @@ const KOLOM: readonly { readonly nama: KolomForm; readonly label: string; readon
   { nama: "npwp", label: "NPWP", hint: "Tanpa spasi." },
   { nama: "office_address", label: "Alamat kantor" },
   { nama: "office_phone", label: "Telepon kantor" },
-  { nama: "hr_email", label: "Email HR pertama", type: "email", hint: "Penerima tautan aktivasi (password dan TOTP) yang berlaku 24 jam dan sekali pakai." },
+  { nama: "hr_email", label: "Email HR pertama", type: "email", hint: "Penerima tautan aktivasi (atur password dan nomor WhatsApp untuk kode masuk) yang berlaku 24 jam dan sekali pakai." },
 ];
 
 /**
  * Formulir "Buat perusahaan" Verifikator (wireframe C13, US-1903 AC1/AC4). Perusahaan langsung Aktif dan HR
- * pertama menerima undangan yang diproses beberapa saat kemudian. Lampiran dokumen perusahaan belum ada:
- * menunggu F1-T102, ditandai jujur di layar. Isian (NIB, NPWP, email) tidak pernah dicatat ke console.
+ * pertama menerima undangan yang diproses beberapa saat kemudian. Lampiran dokumen perusahaan oleh Verifikator belum
+ * ada (US-1903 AC1 sisa): unggah dokumen F1-T102 hanya untuk HR perusahaan yang Menunggu verifikasi atau Ditolak,
+ * dan jalur unggah untuk perusahaan buatan Verifikator belum diputuskan; ditandai jujur di layar. Isian (NIB, NPWP,
+ * email) tidak pernah dicatat ke console. Faktor kedua realm korporat: kode WhatsApp (ADR-032), bukan TOTP.
  */
 export function FormBuatPerusahaan({ api, onGalatAkses, onSelesai, onBatal }: FormBuatPerusahaanProps) {
   const [isian, setIsian] = useState<PermintaanBuatPerusahaan>(KOSONG);
@@ -75,8 +77,8 @@ export function FormBuatPerusahaan({ api, onGalatAkses, onSelesai, onBatal }: Fo
         Perusahaan langsung berstatus Aktif tanpa antrean verifikasi, dan HR pertama menerima undangan aktivasi.
       </p>
       <p className="bo-bantu" data-testid="dokumen-menyusul">
-        Unggah dokumen perusahaan (NIB, NPWP, bukti kewenangan) menyusul: menunggu fitur unggah dokumen (F1-T102).
-        Perusahaan dapat dibuat tanpa lampiran untuk saat ini.
+        Lampiran dokumen perusahaan (NIB, NPWP, bukti kewenangan) dari formulir ini menyusul. Perusahaan dapat dibuat
+        tanpa lampiran untuk saat ini.
       </p>
       {KOLOM.map((k) => {
         const pesan = galatKolom[k.nama];

@@ -247,7 +247,7 @@ export function PanelLayananRekanan({ csrfToken, klien }: PanelLayananRekananPro
               maxLength={16}
               required
               value={harga}
-              hint="Satu harga untuk satu paket (satu kegiatan), bilangan bulat tanpa desimal, misalnya 250000. Berlaku segera setelah disimpan."
+              hint="Harga untuk satu peserta, bukan untuk seluruh kegiatan; bilangan bulat tanpa desimal, misalnya 250000. Berlaku segera setelah disimpan."
               {...(galatHarga === null ? {} : { error: galatHarga })}
               onChange={(e) => {
                 setHarga(e.target.value);

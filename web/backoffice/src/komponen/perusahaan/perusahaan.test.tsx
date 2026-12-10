@@ -378,11 +378,14 @@ describe("Buat perusahaan (US-1903)", () => {
     expect(document.body.textContent).not.toContain(ISIAN["Email HR pertama"]);
   });
 
-  test("catatan jujur: unggah dokumen menyusul (F1-T102), tidak ada kontrol unggah palsu", async () => {
+  test("catatan jujur: lampiran dokumen menyusul (US-1903 AC1 sisa), tidak ada kontrol unggah palsu; aktivasi memakai nomor WhatsApp, bukan TOTP (ADR-032)", async () => {
     render(<PanelPerusahaan csrfToken="csrf" klien={klienUji()} />);
     await isiForm({});
     expect(screen.getByTestId("dokumen-menyusul").textContent).toMatch(/menyusul/);
+    expect(screen.getByTestId("dokumen-menyusul").textContent).not.toMatch(/F1-T102/);
     expect(document.querySelector('input[type="file"]')).toBeNull();
+    expect(deskripsi(screen.getByLabelText("Email HR pertama"))).toContain("nomor WhatsApp");
+    expect(document.body.textContent).not.toContain("TOTP");
   });
 
   test("validasi klien: isian salah → galat per kolom terhubung aria-describedby; API tidak dipanggil", async () => {

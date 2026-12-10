@@ -19,7 +19,8 @@ import {
 } from "./lib/alur.ts";
 import { RC } from "../packages/api-client/src/amplop.ts";
 import { bff } from "./lib/bff.ts";
-import { buatAdmin, passwordAcak } from "./lib/fixture.ts";
+import { emailUntuk, tautanAksi } from "./lib/email.ts";
+import { buatAdmin, emailAcak, passwordAcak } from "./lib/fixture.ts";
 import { E2E } from "./lib/lingkungan.ts";
 import { akunBaru } from "./lib/mfa.ts";
 
@@ -123,7 +124,24 @@ test("PR-1: menu Profil perusahaan terbuka saat Menunggu verifikasi; NPWP tersam
   await foto(halamanA, "31-profil-menunggu");
 });
 
-test("PR-2: setelah disetujui: status Aktif, Aktif sejak terisi, tautan Kelola Tim HR; HR pendaftar (Super Admin) hanya punya tombol ubah kontak, tanpa unduh", async () => {
+test("PR-1b: katalog layanan tertutup saat Menunggu verifikasi: layar akses dengan tautan Status verifikasi, API 403 tanpa data katalog (US-1905 AC4, US-1901 AC6)", async () => {
+  await halamanA.goto(`${E2E.korporat()}/katalog`);
+  await expect(halamanA.getByRole("heading", { level: 1, name: "Menu ini belum dapat dipakai" })).toBeVisible();
+  await expect(halamanA.getByText("Perusahaan Anda belum aktif")).toBeVisible();
+  await expect(halamanA.getByRole("link", { name: "Lihat status verifikasi dan dokumen perusahaan" })).toHaveAttribute("href", "/verifikasi");
+  await expect(halamanA.getByRole("heading", { level: 1, name: "Katalog layanan" })).toHaveCount(0);
+  await expect(halamanA.getByRole("article")).toHaveCount(0);
+  const r = await bff(halamanA, "GET", "/v1/corporate/catalog");
+  expect(r.status, r.teks).toBe(403);
+  expect(r.teks).not.toContain("unit_price_idr");
+  expect(r.teks).not.toContain("catalog_item_id");
+  // Perusahaan B (Aktif) membuka katalog yang sama tanpa layar akses.
+  await halamanB.goto(`${E2E.korporat()}/katalog`);
+  await expect(halamanB.getByRole("heading", { level: 1, name: "Katalog layanan" })).toBeVisible();
+  expect((await bff(halamanB, "GET", "/v1/corporate/catalog")).status).toBe(200);
+});
+
+test("PR-2: setelah disetujui: status Aktif, Aktif sejak terisi, tautan Kelola Tim HR; HR pendaftar (Super Admin) hanya punya tombol ubah kontak dan ajukan perubahan data legal, tanpa unduh", async () => {
   await setujui(dataA);
   await halamanA.goto(`${E2E.korporat()}/profil-perusahaan`);
   const status = halamanA.getByRole("region", { name: "Status perusahaan" });
@@ -132,9 +150,11 @@ test("PR-2: setelah disetujui: status Aktif, Aktif sejak terisi, tautan Kelola T
   await expect(halamanA.getByText("Perusahaan Anda belum aktif")).toHaveCount(0);
   const tim = halamanA.getByRole("region", { name: "Tim HR" });
   await expect(tim.getByRole("link", { name: "Kelola Tim HR" })).toHaveAttribute("href", "/kelola-hr");
-  // CR-054 P2: pendaftar = Super Admin HR pertama (KEPUTUSAN-1586); satu-satunya tombol adalah ubah kontak kantor.
-  await expect(halamanA.getByRole("main").getByRole("button")).toHaveCount(1);
+  // CR-054 P2: pendaftar = Super Admin HR pertama (KEPUTUSAN-1586); tombolnya hanya ubah kontak kantor (Bagian A) dan
+  // ajukan perubahan nama/NIB/NPWP ke Verifikator (Bagian B, 5f91745; diuji penuh di korporat-data-legal.spec.ts).
+  await expect(halamanA.getByRole("main").getByRole("button")).toHaveCount(2);
   await expect(halamanA.getByRole("button", { name: "Ubah kontak kantor" })).toBeVisible();
+  await expect(halamanA.getByRole("button", { name: "Ajukan perubahan nama, NIB, atau NPWP" })).toBeVisible();
   await expect(halamanA.getByRole("main").getByText(/Unduh|Ubah data/)).toHaveCount(0);
   await foto(halamanA, "30-profil-aktif");
 });
@@ -218,4 +238,67 @@ test("SA-3: HR biasa yang diundang hanya melihat Tim HR dan profil; API menolak 
   await foto(p, "45-profil-hr-biasa");
   const tolak = await bff(p, "POST", "/v1/corporate/member-invitations", { email: "x@uji.invalid" });
   expect(tolak.status, tolak.teks).toBe(403);
+});
+
+// US-1903 sisi web korporat (penuntasan 2026-12-09): perusahaan yang dibuatkan Verifikator di Backoffice langsung Aktif,
+// HR pertama (Super Admin HR) mengaktifkan akun dari email undangan lalu masuk tanpa antrean verifikasi. Lampiran
+// dokumen perusahaan oleh Verifikator belum ada (US-1903 AC1 sisa), sehingga profil menyatakan belum ada dokumen.
+test("AD-1: Verifikator membuat perusahaan; HR pertama aktivasi dari email dan masuk ke perusahaan Aktif (katalog terbuka, profil tanpa dokumen); tautan aktivasi yang sama tidak membuka aktivasi lagi; NIB yang sama ditolak per isian (US-1903 AC1, AC2, AC4)", async ({ browser }) => {
+  const d = dataPerusahaan("R");
+  const hr = akunBaru(d.emailHr, passwordAcak());
+  await verifikator.goto(`${E2E.backoffice()}/verifikasi-perusahaan`);
+  await verifikator.getByRole("button", { name: "Buat perusahaan" }).click();
+  const form = verifikator.getByRole("form", { name: "Buat perusahaan" });
+  const isi = async (nib: string, email: string): Promise<void> => {
+    await form.getByLabel("Nama badan usaha").fill(d.namaBadan);
+    await form.getByLabel("NIB", { exact: true }).fill(nib);
+    await form.getByLabel("NPWP", { exact: true }).fill(d.npwp);
+    await form.getByLabel("Alamat kantor").fill(d.alamat);
+    await form.getByLabel("Telepon kantor").fill(d.telepon);
+    await form.getByLabel("Email HR pertama").fill(email);
+    await form.getByRole("button", { name: "Buat perusahaan" }).click();
+  };
+  await isi(d.nib, d.emailHr);
+  await expect(
+    verifikator.getByText("Perusahaan dibuat dan berstatus Aktif. Undangan aktivasi untuk HR pertama sedang diproses."),
+  ).toBeVisible();
+  // Tidak masuk antrean verifikasi (langsung Aktif).
+  await expect(verifikator.getByRole("button", { name: `Buka pengajuan ${d.namaBadan}` })).toHaveCount(0);
+
+  const p = await konteksBaru(browser);
+  await aktivasiDariEmail(p, hr, emailTerpakai);
+  await masukPertama(p, E2E.korporat(), hr);
+  await expect(p.getByText("Perusahaan Anda sudah terverifikasi", { exact: true })).toBeVisible();
+  await p.goto(`${E2E.korporat()}/katalog`);
+  await expect(p.getByRole("heading", { level: 1, name: "Katalog layanan" })).toBeVisible();
+  await expect(p.getByRole("heading", { level: 1, name: "Menu ini belum dapat dipakai" })).toHaveCount(0);
+  await p.goto(`${E2E.korporat()}/profil-perusahaan`);
+  await expect(p.getByRole("region", { name: "Data perusahaan" }).getByText(d.namaBadan)).toBeVisible();
+  await expect(p.getByRole("region", { name: "Status perusahaan" }).getByText("Aktif", { exact: true })).toBeVisible();
+  await expect(p.getByText("Belum ada dokumen verifikasi yang tersimpan di Ruang Sehat.")).toBeVisible();
+  // HR pertama perusahaan buatan Verifikator adalah Super Admin HR: dapat mengundang rekan.
+  await p.goto(`${E2E.korporat()}/kelola-hr`);
+  await expect(p.getByRole("button", { name: "Undang rekan HR" })).toBeVisible();
+  await foto(p, "46-tim-hr-dibuat-verifikator");
+
+  // AC2 (negatif): tautan aktivasi yang sudah dipakai tidak membuka langkah aktivasi apa pun di peramban lain. Kotak
+  // masuk HR dapat memuat email lain; setiap email bertautan aksi diperiksa (tidak ada yang boleh membuka aktivasi lagi).
+  const undangan = emailUntuk(d.emailHr).filter((e) => e.teks.includes("/login-actions/action-token?"));
+  expect(undangan.length).toBeGreaterThan(0);
+  const lain = await konteksBaru(browser);
+  for (const email of undangan) {
+    await lain.goto(tautanAksi(email));
+    await lain.waitForLoadState("load");
+    await jeda();
+    for (const formulir of ["#kc-passwd-update-form", "#kc-rs-wa-enroll-form", "#kc-recovery-codes-settings-form"]) {
+      await expect(lain.locator(formulir)).toHaveCount(0);
+    }
+    expect(new URL(lain.url()).origin).not.toBe(new URL(E2E.korporat()).origin);
+  }
+
+  // AC4 (negatif): NIB yang sama ditolak per isian dengan pesan generik, tanpa perusahaan kedua.
+  await verifikator.getByRole("button", { name: "Buat perusahaan" }).click();
+  await isi(d.nib, emailAcak("hr-r2"));
+  await expect(form.getByText("NIB sudah terdaftar. Hubungi Layanan Pelanggan bila perusahaan ini belum pernah didaftarkan.")).toBeVisible();
+  await expect(verifikator.getByText("Perusahaan dibuat dan berstatus Aktif.", { exact: false })).toHaveCount(0);
 });

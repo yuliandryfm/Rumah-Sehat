@@ -224,6 +224,64 @@ test("PS-1: katalog menampilkan dua paket dengan harga hitungan server; margin d
   await expect(barisKatalog(halamanB, paketDefault)).toContainText(rupiah(hargaDefault));
 });
 
+test("PS-1b: Super Admin mengubah harga dan mencabut layanan lewat Backoffice, rekanan dinonaktifkan: katalog HR langsung mengikuti, paket tercabut dan rekanan nonaktif tidak tampil di layar maupun API (US-1905 AC3, AC5 revisi KEPUTUSAN-547, KU-04)", async ({ browser }) => {
+  // Paket khusus skenario ini; paket PS-1 (paketDefault, paketAturan) tidak disentuh karena dipakai skenario sesudahnya.
+  const paketUbah = buatPaket({ awalan: "Ubah", hargaRekanan: HARGA_REKANAN, marginBp: null, min: 1, maks: 50, onsite: false });
+  const paketCabut = buatPaket({ awalan: "Cabut", hargaRekanan: HARGA_REKANAN, marginBp: null, min: 1, maks: 50, onsite: false });
+  const hargaAwal = HARGA_REKANAN + bulatSetengahKeAtas(HARGA_REKANAN * MARGIN_DEFAULT_BP, 10_000);
+  await halamanA.goto(`${E2E.korporat()}/katalog`);
+  await expect(barisKatalog(halamanA, paketUbah)).toContainText(rupiah(hargaAwal));
+  await expect(barisKatalog(halamanA, paketCabut)).toBeVisible();
+
+  const superAdmin = await buatAdmin("super-admin-katalog", ["super_admin"]);
+  const bo = await konteksBaru(browser);
+  await masuk(bo, E2E.backoffice(), superAdmin.akun);
+  await bo.goto(`${E2E.backoffice()}/rekanan-layanan`);
+
+  // Harga rekanan baru per peserta (AC5 revisi: diisi staf lewat Backoffice): HR melihat harga hitungan server baru.
+  const hargaRekananBaru = 20_000;
+  const hargaBaru = hargaRekananBaru + bulatSetengahKeAtas(hargaRekananBaru * MARGIN_DEFAULT_BP, 10_000);
+  expect(hargaBaru).toBe(21_000);
+  await bo.getByLabel("Rekanan", { exact: true }).selectOption({ label: `${paketUbah.namaRekanan} (Jakarta Selatan)` });
+  await expect(bo.getByRole("table", { name: `Layanan ${paketUbah.namaRekanan}` })).toBeVisible();
+  await bo.getByRole("button", { name: `Ubah harga ${paketUbah.namaLayanan}` }).click();
+  await bo.getByLabel("Harga rekanan per peserta (Rupiah)").fill(String(hargaRekananBaru));
+  await bo.getByRole("button", { name: "Simpan layanan" }).click();
+  await expect(bo.getByText("Layanan tersimpan dengan harga rekanan Rp20.000.")).toBeVisible();
+  await halamanA.goto(`${E2E.korporat()}/katalog`);
+  await expect(barisKatalog(halamanA, paketUbah)).toContainText(rupiah(hargaBaru));
+  await expect(barisKatalog(halamanA, paketUbah)).not.toContainText(rupiah(hargaAwal));
+  await expect(barisKatalog(halamanA, paketUbah)).not.toContainText(rupiah(hargaRekananBaru));
+
+  // Cabut layanan (hapus lunak pilihan layanan rekanan) wajib beralasan; sesudahnya paket hilang dari katalog HR.
+  await bo.getByLabel("Rekanan", { exact: true }).selectOption({ label: `${paketCabut.namaRekanan} (Jakarta Selatan)` });
+  await expect(bo.getByRole("table", { name: `Layanan ${paketCabut.namaRekanan}` })).toBeVisible();
+  await bo.getByRole("button", { name: `Cabut ${paketCabut.namaLayanan}` }).click();
+  const dialog = bo.getByRole("alertdialog");
+  await dialog.getByLabel(/Alasan/).fill("Rekanan berhenti melayani paket ini (uji E2E)");
+  await dialog.getByRole("button", { name: "Cabut layanan" }).click();
+  await expect(bo.getByText("Layanan dicabut dan tidak lagi tampil di katalog.")).toBeVisible();
+
+  // Rekanan nonaktif (pengelolaan status rekanan bukan cakupan uji ini; diubah lewat superuser database uji).
+  sql(
+    E2E.dbSuperuser(),
+    `UPDATE app.partner SET lifecycle_status = 'inactive'
+       WHERE id = (SELECT partner_id FROM app.partner_service_offer WHERE id = :'penawaran');`,
+    { penawaran: paketUbah.idPaket },
+  );
+
+  await halamanA.goto(`${E2E.korporat()}/katalog`);
+  await expect(barisKatalog(halamanA, paketDefault)).toBeVisible();
+  await expect(barisKatalog(halamanA, paketCabut)).toHaveCount(0);
+  await expect(barisKatalog(halamanA, paketUbah)).toHaveCount(0);
+  const r = await bff(halamanA, "GET", "/v1/corporate/catalog");
+  expect(r.status, r.teks).toBe(200);
+  for (const hilang of [paketCabut.namaLayanan, paketCabut.namaRekanan, paketUbah.namaLayanan, paketUbah.namaRekanan]) {
+    expect(r.teks).not.toContain(hilang);
+  }
+  expect(r.teks).toContain(paketDefault.namaLayanan);
+});
+
 test("PS-2: 'Pilih layanan' membuka wizard di langkah 2; grup di atas maksimal paket ditandai dan tidak dapat lanjut ke ringkasan, tanpa pesanan (US-1906 AC1a, AC1e, CR-051 U-8a)", async () => {
   await halamanA.goto(`${E2E.korporat()}/katalog`);
   await halamanA.getByRole("link", { name: `Pilih layanan ${paketDefault.namaLayanan} di ${paketDefault.namaRekanan}` }).click();

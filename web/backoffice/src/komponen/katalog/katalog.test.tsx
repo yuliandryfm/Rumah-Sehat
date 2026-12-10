@@ -241,6 +241,9 @@ describe("PanelLayananRekanan", () => {
     render(<PanelLayananRekanan csrfToken="c" klien={klien({ isiLayanan: isi })} />);
     fireEvent.change(await screen.findByLabelText("Rekanan"), { target: { value: ID_P } });
     await screen.findByRole("table", { name: "Layanan Lab Uji" });
+    // Satuan harga per peserta (KEPUTUSAN-736 mengganti KEPUTUSAN-575 per paket): petunjuk tidak boleh menyebut per paket.
+    expect(screen.getByText(/Harga untuk satu peserta/)).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/satu harga untuk satu paket/i);
     fireEvent.change(screen.getByLabelText("Jenis layanan"), { target: { value: ID_J } });
     fireEvent.change(screen.getByLabelText(/Harga rekanan per peserta \(Rupiah\)/), { target: { value: "275.000" } });
     fireEvent.change(screen.getByLabelText("Peserta minimum per paket"), { target: { value: "5" } });
