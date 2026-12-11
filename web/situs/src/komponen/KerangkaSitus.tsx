@@ -1,6 +1,6 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
-import { NAV_KEBIJAKAN, NAV_UNDUH } from "../navigasi.ts";
+import { NAV_KEBIJAKAN, NAV_PROMO, NAV_UNDUH } from "../navigasi.ts";
 import { ambilUrlKorporat } from "../konten/tautan-korporat.ts";
 import type { TeksSitus } from "../konten/teks-situs.ts";
 import { BandUnduh } from "./BandUnduh.tsx";
@@ -79,6 +79,11 @@ export function KerangkaSitus({ children, teksBand }: { children: ReactNode; tek
                 <li>
                   <Link href="/artikel" prefetch={false}>
                     Artikel
+                  </Link>
+                </li>
+                <li>
+                  <Link href={NAV_PROMO.href} prefetch={false}>
+                    {NAV_PROMO.label}
                   </Link>
                 </li>
               </ul>

@@ -1494,10 +1494,12 @@ Keputusan: **Diterima** `[USER]` Telegram 2026-12-07 (disetujui user, diteruskan
 | TD-660 | PB-05, PB-16, PB-20 (hari kerja) butuh tabel `workday_calendar` (DD A6.5); PB-14 dan PB-21 belum punya jalur tulis; riwayat di layar dibatasi 10 baris | Laporan agent US-812 | Terbuka |
 | TD-661 | Cek tanggal "tidak lampau" parameter bisnis memakai jam aplikasi sedangkan trigger memakai `now()` database: tanggal di antara kedua jam menjadi 500 alih-alih 422 (peluang sangat kecil) | Review kode US-812 | Terbuka |
 | TD-662 | Pratinjau CMS Back Office tampil dengan gaya bawaan peramban, bukan gaya situs: CSP `style-src` yang diwarisi `srcdoc` memblokir style inline; coba stylesheet same-origin atau nonce. `react-dom/server` kini ikut bundle klien Back Office | Laporan agent + review keamanan US-1802 | Terbuka |
-| TD-663 | Promo kanal situs belum punya tempat tayang di situs (pemilik 2026-12-11: "perlu"; lokasi ditanyakan) | Laporan agent US-1802; `[USER]` Telegram 2026-12-11 04:57 | Terbuka |
+| TD-663 | Promo kanal situs belum punya tempat tayang di situs (pemilik 2026-12-11: "perlu"; lokasi ditanyakan) | Laporan agent US-1802; `[USER]` Telegram 2026-12-11 04:57 | Selesai 2026-12-11 (CR-058) |
 | TD-664 | Belum ada batas jumlah permintaan hak subjek data per pasien (tiap pengajuan memanggil Transit dan menambah antrean petugas PDP 72 jam); pasang batas laju pola keluhan (complaint_service). Angka bisnis [TIDAK DIKETAHUI] | Laporan agent + review keamanan US-1602 | Terbuka |
 | TD-665 | Helper re-autentikasi `require_recent_authentication` masih di `corporate::api` padahal dipakai tiga modul; pindahkan ke lokasi bersama. Re-autentikasi hanya memeriksa kebaruan `auth_time` (ADR-011 butir 9), aman selama realm pasien tanpa login tanpa password | Laporan agent + review keamanan US-1602 | Terbuka |
 | TD-666 | Pengajuan untuk anggota keluarga milik akun lain hanya tercatat di security log (bukan E-05, sesuai PRD §3.1); pemilik akun membuka permintaan anggota keluarga tanpa E-05 (wakil sah) — tinjau ulang setelah L-08 | Review keamanan US-1602 | Terbuka |
+| TD-667 | Beranda situs kini memanggil API publik 6 kali per render (sebelumnya 5), menambah beban batas laju per IP proxy (TD-25) | Laporan agent CR-058 | Terbuka |
+| TD-668 | Promo kanal situs: `link_target_*` belum dipakai, `publish_end_at` (berlaku sampai) tidak diekspos endpoint publik, `site_page` tetap wajib di form padahal tidak dipakai tampilan promo; detail promo tanpa `generateMetadata` (sama dengan artikel) — menunggu jawaban pemilik | Laporan agent + review keamanan CR-058 | Terbuka |
 
 _Belum ada._
 
@@ -1528,7 +1530,7 @@ Isi: label UI "Paket" menjadi "Layanan" di wizard, ringkasan, daftar/detail pesa
 Dampak: web saja, T2; tanpa backend. Dokumen PRD US-1905/US-1906 perlu penyesuaian istilah (TD-597).
 ### CR-058: Tempat tayang promo di situs
 
-Diajukan: 2026-12-11 `[USER]` Telegram 04:57 UTC ("perlu", atas pertanyaan apakah promo kanal situs perlu tempat tayang) dan 05:01 UTC ("A"). Status: Diterima (KEPUTUSAN-1702), belum dikerjakan.
+Diajukan: 2026-12-11 `[USER]` Telegram 04:57 UTC ("perlu", atas pertanyaan apakah promo kanal situs perlu tempat tayang) dan 05:01 UTC ("A"). Status: Selesai (2026-12-11, KEPUTUSAN-1705): bagian Promo Beranda, `/promo`, detail, menu Promo; review keamanan LULUS.
 
 Isi (opsi A): bagian "Promo" di Beranda situs (maksimal 3 kartu promo kanal situs terbaru yang sedang tayang), halaman daftar `/promo`, halaman detail per promo, dan menu "Promo" di navigasi situs. Isi tetap dari CMS (US-1802) dengan renderer `@rs/konten-aman`; promo hanya informasi dan tidak mengubah harga (US-1802 AC3).
 

@@ -6,7 +6,7 @@ import type { NamaIkonLayanan } from "../konten/struktur.ts";
  * membulat, warna `currentColor` (warna dari kelas CSS, bukan atribut). Tanpa set ikon pihak ketiga, tanpa
  * berkas eksternal. Selalu dekoratif (`aria-hidden`): makna dibawa teks di sebelahnya (DG §3.5).
  */
-export type NamaIkon = NamaIkonLayanan | "cek" | "panah" | "video" | "struk" | "unduh" | "perisai";
+export type NamaIkon = NamaIkonLayanan | "cek" | "panah" | "video" | "struk" | "unduh" | "perisai" | "promo";
 
 const JALUR: Readonly<Record<NamaIkon, ReactNode>> = {
   konsultasi: (
@@ -85,6 +85,13 @@ const JALUR: Readonly<Record<NamaIkon, ReactNode>> = {
     </>
   ),
   unduh: <path d="M12 4v11M7 11l5 5 5-5M5 20h14" />,
+  // Label harga bergantung (CR-058, kartu promo tanpa gambar); hanya bentuk, tanpa angka atau simbol mata uang.
+  promo: (
+    <>
+      <path d="M3 12.2V4.5A1.5 1.5 0 0 1 4.5 3h7.7a1.5 1.5 0 0 1 1.06.44l7.3 7.3a1.5 1.5 0 0 1 0 2.12l-7.7 7.7a1.5 1.5 0 0 1-2.12 0l-7.3-7.3A1.5 1.5 0 0 1 3 12.2z" />
+      <circle cx="8" cy="8" r="1.5" />
+    </>
+  ),
   struk: (
     <>
       <path d="M6 3h12v18l-3-2-3 2-3-2-3 2V3z" />

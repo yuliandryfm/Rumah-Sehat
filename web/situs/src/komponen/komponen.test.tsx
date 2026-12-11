@@ -72,6 +72,7 @@ describe("KerangkaSitus: landmark dan navigasi", () => {
       "Untuk Perusahaan",
       "Rekanan",
       "Artikel",
+      "Promo",
       "Kontak",
     ]);
   });

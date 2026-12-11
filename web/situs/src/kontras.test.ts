@@ -45,6 +45,13 @@ const PASANGAN_TEKS: [string, string, string][] = [
   ["tombol toko di header dan pita (putih di atas primary)", "on-primary", "primary"],
   ["hover tombol toko (putih di atas primary-strong)", "on-primary", "primary-strong"],
   ["tanda cek butir nilai hero (putih di atas primary-strong)", "on-primary", "primary-strong"],
+  // CR-058 (promo): kartu promo berlatar bg.app di seksi putih Beranda, chip garis, catatan, keadaan kosong.
+  ["judul kartu promo di seksi putih (kartu bg.app)", "text-primary", "bg-app"],
+  ["tanggal kartu promo di seksi putih (kartu bg.app)", "text-secondary", "bg-app"],
+  ["tautan 'Lihat promo' di kartu bg.app", "primary-strong", "bg-app"],
+  ["chip garis kategori promo (bg.app dan putih)", "text-primary", "bg-surface"],
+  ["catatan promo hanya informasi (mint)", "text-primary", "mint"],
+  ["keadaan kosong daftar promo (putih)", "text-secondary", "bg-surface"],
 ];
 
 /** Elemen non-teks yang diperlukan untuk memahami isi (ikon kartu, tanda cek, cincin fokus): ≥ 3:1. */
@@ -54,6 +61,8 @@ const PASANGAN_NON_TEKS: [string, string, string][] = [
   ["batas tombol menu", "border-control", "bg-surface"],
   ["cincin fokus di seksi gelap (cincin putih)", "on-primary", "primary-strong"],
   ["cincin fokus kartu korporat (cincin luar) di latar halaman", "primary-strong", "bg-app"],
+  ["ikon label promo dalam lingkaran putih di panel mint (CR-058)", "primary-strong", "bg-surface"],
+  ["ikon catatan promo di atas mint (CR-058)", "primary-strong", "mint"],
 ];
 
 /** Campuran sRGB `atas` dengan opasitas `alfa` di atas `bawah` (pembulatan per kanal, seperti peramban). */

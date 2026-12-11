@@ -9,6 +9,7 @@ import { adaGambar, GambarKonten } from "./HalamanKonten.tsx";
 import { Ikon, IkonLingkar, type NamaIkon } from "./Ikon.tsx";
 import { BlokMarkdown } from "@rs/konten-aman";
 import { OrnamenGelap, OrnamenHero } from "./Ornamen.tsx";
+import { BagianPromoBeranda } from "./Promo.tsx";
 import { SliderLayanan } from "./SliderLayanan.tsx";
 import { TidakDiketahui } from "./TidakDiketahui.tsx";
 
@@ -18,6 +19,8 @@ export interface DataBeranda {
   layanan: Konten | null;
   untukPerusahaan: Konten | null;
   artikelTerbaru: Konten[];
+  /** Promo kanal situs yang sedang tayang, terbaru dulu (CR-058); kosong atau tidak diisi = bagian Promo tidak tampil. */
+  promoTerbaru?: Konten[];
   /** Teks pemasaran dari CMS (CR-043); tanpa nilai dipakai teks bawaan (`TEKS_BAWAAN`). */
   teks?: TeksSitus;
 }
@@ -100,7 +103,10 @@ function VisualHero({ beranda, kartu }: { beranda: Konten | null; kartu: TeksSit
   );
 }
 
-/** Isi Beranda (wireframe s01 bagian 1, konsep A brief §7): hero, Layanan, Untuk Perusahaan, artikel terbaru. */
+/**
+ * Isi Beranda (wireframe s01 bagian 1, konsep A brief §7): hero, Layanan, Promo (CR-058, hanya bila ada promo
+ * tayang), Untuk Perusahaan, artikel terbaru.
+ */
 export function Beranda({ data }: { data: DataBeranda }) {
   const { beranda, layanan, untukPerusahaan, artikelTerbaru } = data;
   const teks = data.teks ?? TEKS_BAWAAN;
@@ -185,6 +191,7 @@ export function Beranda({ data }: { data: DataBeranda }) {
           </p>
         </div>
       </section>
+      <BagianPromoBeranda promo={data.promoTerbaru ?? []} />
       <section className="situs-sec situs-sec--gelap" aria-labelledby="b-korporat">
         <div className="situs-wadah situs-korporat">
           <OrnamenGelap />

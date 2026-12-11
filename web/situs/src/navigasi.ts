@@ -8,6 +8,12 @@ export interface ItemNavigasi {
   label: string;
 }
 
+/**
+ * Halaman Promo (CR-058, KEPUTUSAN-1702): daftar promo kanal situs yang sedang tayang. Di luar sembilan
+ * halaman BR-130, tetapi tampil di navigasi utama atas keputusan pemilik.
+ */
+export const NAV_PROMO: ItemNavigasi = { href: "/promo", label: "Promo" };
+
 export const NAV_UTAMA: readonly ItemNavigasi[] = [
   { href: "/", label: "Beranda" },
   { href: "/tentang-kami", label: "Tentang Kami" },
@@ -15,6 +21,7 @@ export const NAV_UTAMA: readonly ItemNavigasi[] = [
   { href: "/untuk-perusahaan", label: "Untuk Perusahaan" },
   { href: "/rekanan", label: "Rekanan" },
   { href: "/artikel", label: "Artikel" },
+  NAV_PROMO,
   { href: "/kontak", label: "Kontak" },
 ];
 
@@ -24,4 +31,5 @@ export const NAV_UNDUH: ItemNavigasi = { href: "/unduh", label: "Unduh aplikasi"
 /** Halaman kesembilan, ditautkan dari footer. */
 export const NAV_KEBIJAKAN: ItemNavigasi = { href: "/kebijakan", label: "Kebijakan privasi & syarat" };
 
-export const SEMBILAN_HALAMAN: readonly ItemNavigasi[] = [...NAV_UTAMA, NAV_UNDUH, NAV_KEBIJAKAN];
+/** Sembilan halaman BR-130 (tanpa Promo, yang ditambahkan CR-058). */
+export const SEMBILAN_HALAMAN: readonly ItemNavigasi[] = [...NAV_UTAMA.filter((n) => n.href !== NAV_PROMO.href), NAV_UNDUH, NAV_KEBIJAKAN];

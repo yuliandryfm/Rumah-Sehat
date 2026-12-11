@@ -346,6 +346,139 @@ async fn site_list_follows_channel_page_and_new_fixed_page_version_replaces_old(
     );
 }
 
+// trace: US-1801 AC3, US-1802 AC1, US-1802 AC3 (CR-058: daftar dan detail promo kanal situs)
+#[tokio::test(flavor = "multi_thread")]
+async fn site_promo_list_and_detail_show_only_live_site_promos_without_price_fields() {
+    let f = Fixture::new(ROOMY).await;
+    let h = time::Duration::hours(1);
+    let promo = |title: &str, channel: &str| {
+        let mut b = json!({"content_type": "promo", "title": title,
+            "body": "Informasi promo sintetis.", "channel": channel});
+        if channel != "app" {
+            b["site_page"] = json!("home");
+        }
+        b
+    };
+    let live_site = f.draft(promo("Promo situs tayang", "site")).await;
+    f.schedule(&live_site, json!({})).await;
+    let live_both = f
+        .draft(promo("Promo aplikasi dan situs tayang", "app_and_site"))
+        .await;
+    f.schedule(&live_both, json!({})).await;
+    let draft = f.draft(promo("Promo draf", "site")).await;
+    let future = f.draft(promo("Promo terjadwal", "site")).await;
+    f.schedule(&future, json!({"publish_start_at": rfc(T0 + h)}))
+        .await;
+    let ended = f.draft(promo("Promo berakhir", "site")).await;
+    f.schedule(
+        &ended,
+        json!({"publish_end_at": rfc(T0 + time::Duration::minutes(1))}),
+    )
+    .await;
+    let archived = f.draft(promo("Promo diarsipkan", "site")).await;
+    let r = f
+        .admin(
+            "POST",
+            &format!("/backoffice/v1/contents/{archived}/archive"),
+            &json!({}),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let deleted = f.draft(promo("Promo terhapus", "site")).await;
+    f.schedule(&deleted, json!({})).await;
+    let r = f
+        .admin(
+            "POST",
+            &format!("/backoffice/v1/contents/{deleted}/delete"),
+            &json!({"delete_reason": "uji"}),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let app_only = f.draft(promo("Promo aplikasi saja", "app")).await;
+    f.schedule(&app_only, json!({})).await;
+    let article = f
+        .draft(json!({"content_type": "article", "title": "Artikel tayang", "channel": "site", "site_page": "home"}))
+        .await;
+    f.schedule(&article, json!({})).await;
+    f.clock.set(T0 + time::Duration::minutes(5));
+
+    // Daftar promo situs: hanya promo tayang kanal situs, tanpa jenis lain; cache dan cookie sama dengan artikel.
+    let list = f
+        .public("/v1/public/content/items?content_type=promo&limit=100")
+        .await;
+    assert_eq!(list.status, 200, "{}", list.body);
+    assert_eq!(list.header("cache-control"), Some("no-store"));
+    assert_eq!(list.header("set-cookie"), None);
+    let items = list.json()["data"]["items"].as_array().unwrap().clone();
+    assert!(
+        items.iter().all(|i| i["content_type"] == "promo"),
+        "{items:?}"
+    );
+    let ids: Vec<&str> = items
+        .iter()
+        .map(|i| i["content_id"].as_str().unwrap())
+        .collect();
+    assert!(ids.contains(&live_site.as_str()));
+    assert!(ids.contains(&live_both.as_str()));
+    for (label, id) in [
+        ("draf", &draft),
+        ("terjadwal", &future),
+        ("berakhir", &ended),
+        ("diarsipkan", &archived),
+        ("terhapus", &deleted),
+        ("kanal aplikasi", &app_only),
+        ("artikel", &article),
+    ] {
+        assert!(
+            !list.body.contains(id.as_str()),
+            "{label} bocor ke daftar promo"
+        );
+    }
+    // Batas Beranda (3) dihormati.
+    let three = f
+        .public("/v1/public/content/items?content_type=promo&limit=3")
+        .await;
+    assert!(three.json()["data"]["items"].as_array().unwrap().len() <= 3);
+
+    // Detail: promo tayang 200 tanpa field harga, potongan, atau voucher; selain itu 404 identik dengan ID acak.
+    let random = Uuid::from_u128(0x0193_6f8e_9c01_7e02_8f03_1a2b_3c4d_5e78);
+    let baseline = without_cid(
+        &f.public(&format!("/v1/public/content/items/{random}"))
+            .await,
+    );
+    for id in [&live_site, &live_both] {
+        let r = f.public(&format!("/v1/public/content/items/{id}")).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        assert_eq!(r.header("cache-control"), Some("no-store"));
+        let d = r.json()["data"].clone();
+        assert_eq!(d["content_type"], "promo");
+        for k in d.as_object().unwrap().keys() {
+            assert!(
+                !["price", "discount", "voucher", "margin", "amount", "fee"]
+                    .iter()
+                    .any(|p| k.contains(p)),
+                "field harga di respons publik: {k}"
+            );
+        }
+    }
+    for (label, id) in [
+        ("draf", &draft),
+        ("terjadwal", &future),
+        ("berakhir", &ended),
+        ("diarsipkan", &archived),
+        ("terhapus", &deleted),
+        ("kanal aplikasi", &app_only),
+    ] {
+        let r = f.public(&format!("/v1/public/content/items/{id}")).await;
+        assert_eq!(r.status, 404, "{label}");
+        assert_eq!(
+            without_cid(&r),
+            baseline,
+            "{label}: isi 404 berbeda dari ID acak"
+        );
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn invalid_page_and_filters_are_rejected_without_details() {
     let f = Fixture::new(ROOMY).await;

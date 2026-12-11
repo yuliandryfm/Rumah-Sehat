@@ -9,6 +9,7 @@ import { DaftarArtikel, DetailArtikel } from "./Artikel.tsx";
 import { Beranda, type DataBeranda } from "./Beranda.tsx";
 import { HalamanKonten } from "./HalamanKonten.tsx";
 import { KerangkaSitus } from "./KerangkaSitus.tsx";
+import { DaftarPromo, DetailPromo } from "./Promo.tsx";
 import { HalamanLayanan } from "./Layanan.tsx";
 
 vi.mock("next/navigation", () => ({ usePathname: () => "/" }));
@@ -32,6 +33,7 @@ const KOSONG: DataBeranda = { beranda: null, layanan: null, untukPerusahaan: nul
 // Konvensi kartu CR-033: pengantar + satu `##` per layanan (paragraf pertama = ringkasan).
 const KARTU_MD = "Pengantar.\n\n## Konsultasi dokter\n\nChat dan video.\n\n- Resep digital\n\n## Layanan korporat\n\nUntuk perusahaan.\n";
 const KARTU: Konten = { ...KONTEN, body: KARTU_MD };
+const PROMO: Konten = { ...KONTEN, content_type: "promo", title: "Promo sintetis", category: "Konsultasi" };
 const PENUH: DataBeranda = { beranda: KONTEN, layanan: KONTEN, untukPerusahaan: KONTEN, artikelTerbaru: [{ ...KONTEN, content_type: "article" }] };
 
 /**
@@ -64,6 +66,11 @@ describe("aksesibilitas otomatis (axe-core)", () => {
     ["Daftar artikel, ada kursor", <DaftarArtikel key="g" pengantar={KONTEN} artikel={[{ ...KONTEN, content_type: "article" }]} kursorBerikut={KONTEN.content_id} />],
     ["Daftar artikel kosong", <DaftarArtikel key="h" pengantar={null} artikel={[]} kursorBerikut={null} />],
     ["Detail artikel", <DetailArtikel key="i" artikel={{ ...KONTEN, content_type: "article", category: "Kesehatan" }} />],
+    // CR-058: tempat tayang promo (Beranda, daftar, kosong, detail), dengan dan tanpa gambar.
+    ["Beranda dengan bagian Promo (CR-058)", <Beranda key="n" data={{ ...PENUH, promoTerbaru: [PROMO, { ...PROMO, content_id: "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2c", image: null }] }} />],
+    ["Daftar promo, ada kursor (CR-058)", <DaftarPromo key="o" promo={[PROMO, { ...PROMO, content_id: "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2c", image: null }]} kursorBerikut={KONTEN.content_id} />],
+    ["Daftar promo kosong (CR-058)", <DaftarPromo key="p" promo={[]} kursorBerikut={null} />],
+    ["Detail promo (CR-058)", <DetailPromo key="q" promo={PROMO} />],
     ["Halaman tidak ditemukan", <TidakDitemukan key="d" />],
     ["Galat umum", <Galat key="e" error={new Error("x")} reset={() => undefined} />],
   ])("%s dalam kerangka situs: tanpa pelanggaran", async (_nama, isi) => {

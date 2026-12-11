@@ -124,7 +124,8 @@ try {
 
   // Sembilan halaman BR-130 (US-1801 AC5): 200, header keamanan, tanpa Set-Cookie (periksaHeader), tanpa
   // atribut event/style inline. Detail artikel dengan ID bukan UUID atau tidak tayang, dan detail layanan dengan ID di luar pola atau tak ada: 404 yang sama.
-  for (const jalur of ["/tentang-kami", "/layanan", "/layanan/layanan-1", "/untuk-perusahaan", "/rekanan", "/artikel", "/kontak", "/unduh", "/kebijakan"]) {
+  // Halaman Promo (CR-058) ikut diperiksa dengan aturan yang sama.
+  for (const jalur of ["/tentang-kami", "/layanan", "/layanan/layanan-1", "/untuk-perusahaan", "/rekanan", "/artikel", "/promo", "/kontak", "/unduh", "/kebijakan"]) {
     const res = await fetch(`${dasar}${jalur}`);
     periksa(res.status === 200, `${jalur}: status ${res.status}, seharusnya 200`);
     periksaHeader(jalur, res);
@@ -135,7 +136,9 @@ try {
   }
   const kebijakan = await (await fetch(`${dasar}/kebijakan`)).text();
   periksa(kebijakan.includes("Draf."), "/kebijakan: penanda draf tidak tampil");
-  for (const jalur of ["/artikel/bukan-uuid", "/artikel/0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b", "/layanan/layanan-999", "/layanan/xyz"]) {
+  // Bagian Promo Beranda tidak dirender bila tidak ada promo tayang (klien contoh tanpa promo, CR-058).
+  periksa(!html.includes('id="b-promo"'), "/: bagian Promo tampil padahal tidak ada promo tayang");
+  for (const jalur of ["/artikel/bukan-uuid", "/artikel/0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b", "/promo/bukan-uuid", "/promo/0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b", "/layanan/layanan-999", "/layanan/xyz"]) {
     const res = await fetch(`${dasar}${jalur}`);
     periksa(res.status === 404, `${jalur}: status ${res.status}, seharusnya 404`);
     periksaHeader(jalur, res);
