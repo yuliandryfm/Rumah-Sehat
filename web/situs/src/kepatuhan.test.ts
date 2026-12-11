@@ -14,7 +14,10 @@ function berkas(dir: string): string[] {
   });
 }
 
-const kode = berkas(join(sini)).filter((p) => /\.(ts|tsx|css)$/.test(p) && !/\.test\.tsx?$/.test(p));
+// Renderer aman isi CMS ada di paket bersama `@rs/konten-aman` (US-1802 AC7) dan ikut dipindai sebagai kode situs.
+const kode = [...berkas(join(sini)), ...berkas(join(akar, "..", "packages", "konten-aman", "src"))].filter(
+  (p) => /\.(ts|tsx|css)$/.test(p) && !/\.test\.tsx?$/.test(p) && !p.endsWith("payload-uji.ts"),
+);
 
 describe("batas keamanan situs (ADR-027 butir 1 dan 5)", () => {
   test("sumber ada dan dipindai", () => {
@@ -41,7 +44,11 @@ describe("batas keamanan situs (ADR-027 butir 1 dan 5)", () => {
 
   test("package.json: tanpa dependensi di luar daftar yang disetujui", () => {
     const pkg = JSON.parse(readFileSync(join(akar, "package.json"), "utf8")) as { dependencies: Record<string, string> };
-    expect(Object.keys(pkg.dependencies).sort()).toEqual(["@rs/api-client", "@rs/ui", "commonmark", "next", "react", "react-dom"]);
+    expect(Object.keys(pkg.dependencies).sort()).toEqual(["@rs/api-client", "@rs/konten-aman", "@rs/ui", "commonmark", "next", "react", "react-dom"]);
     expect(pkg.dependencies["next"]).toBe("16.4.6");
+    // Paket bersama renderer aman: hanya commonmark dan react, tanpa dependensi lain (ADR-027 butir 5).
+    const bersama = JSON.parse(readFileSync(join(akar, "..", "packages", "konten-aman", "package.json"), "utf8")) as { dependencies: Record<string, string> };
+    expect(Object.keys(bersama.dependencies).sort()).toEqual(["commonmark", "react"]);
+    expect(bersama.dependencies["commonmark"]).toBe(pkg.dependencies["commonmark"]);
   });
 });

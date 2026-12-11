@@ -1,10 +1,9 @@
 import type { ReactNode } from "react";
-import { gambarDiizinkan } from "../konten/aturan-aman.ts";
+import { BlokMarkdown, gambarDiizinkan, Markdown } from "@rs/konten-aman";
 import { type GambarKartu, pisahPembuka } from "../konten/struktur.ts";
 import type { Konten } from "../konten/tipe.ts";
 import { BagianHalaman } from "./BagianHalaman.tsx";
 import { FotoStatis, fotoLayak } from "./FotoStatis.tsx";
-import { BlokMarkdown, Markdown } from "./Markdown.tsx";
 import { OrnamenHalaman } from "./Ornamen.tsx";
 import { TidakDiketahui } from "./TidakDiketahui.tsx";
 

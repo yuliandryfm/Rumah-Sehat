@@ -7,7 +7,7 @@ import { KartuArtikel } from "./Artikel.tsx";
 import { FotoStatis, fotoLayak } from "./FotoStatis.tsx";
 import { adaGambar, GambarKonten } from "./HalamanKonten.tsx";
 import { Ikon, IkonLingkar, type NamaIkon } from "./Ikon.tsx";
-import { BlokMarkdown } from "./Markdown.tsx";
+import { BlokMarkdown } from "@rs/konten-aman";
 import { OrnamenGelap, OrnamenHero } from "./Ornamen.tsx";
 import { SliderLayanan } from "./SliderLayanan.tsx";
 import { TidakDiketahui } from "./TidakDiketahui.tsx";

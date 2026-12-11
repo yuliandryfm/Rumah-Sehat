@@ -16,7 +16,8 @@ mod common;
 
 use common::{ADMIN_AUD, ADMIN_ISS, PASIEN_ISS, Resp, TestKeys, request, request_json, token};
 use foundation::{FixedClock, SystemClock, Uuid, new_id};
-use observability::EnvSource;
+use observability::log::{Component, JsonLogLayer, LogSink, MemorySink, set_default_for_test};
+use observability::{EnvSource, LogLevel};
 use rs_backend::app::{AppServices, AppState};
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -1059,4 +1060,213 @@ async fn restore_that_clashes_with_an_open_version_is_409_for_site_text_and_info
         "nama constraint bocor: {}",
         r.body
     );
+}
+
+fn capture_security_log() -> (MemorySink, tracing::subscriber::DefaultGuard) {
+    let sec = MemorySink::default();
+    let layer = JsonLogLayer::new(Component::Api, LogLevel::Info, Arc::new(SystemClock))
+        .with_sinks(
+            Arc::new(MemorySink::default()) as Arc<dyn LogSink>,
+            Arc::new(sec.clone()) as Arc<dyn LogSink>,
+        );
+    (sec, set_default_for_test(layer))
+}
+
+// trace: US-1802 AC4 ("ditolak (403) dan percobaan tercatat")
+// Runtime satu thread: server uji berjalan di thread yang sama dengan subscriber penangkap log.
+#[tokio::test(flavor = "current_thread")]
+async fn denied_create_update_and_publish_of_site_content_are_403_and_recorded_in_the_security_log()
+{
+    let f = Fixture::new().await;
+    let id = f.draft(article("site", Some("articles"))).await;
+    let verifier = admin(&f.pool, "active", &["verifier"]).await;
+    let super_admin = admin(&f.pool, "active", &["super_admin", "auditor"]).await;
+    let mut body = article("site", Some("articles"));
+    body["title"] = json!("Judul rahasia percobaan ditolak");
+    let attempts: [(&str, String, Value); 3] = [
+        ("POST", "/backoffice/v1/contents".into(), body.clone()),
+        ("PUT", format!("/backoffice/v1/contents/{id}"), body.clone()),
+        (
+            "POST",
+            format!("/backoffice/v1/contents/{id}/schedule"),
+            json!({}),
+        ),
+    ];
+    let (sec, guard) = capture_security_log();
+    for sub in [&verifier, &super_admin] {
+        for (m, p, b) in &attempts {
+            let r = request_json(f.addr, m, p, &[&f.bearer(sub)], b).await;
+            assert_eq!(r.status, 403, "{m} {p}: {}", r.body);
+            assert_eq!(r.json()["metadata"]["rc"], "2003", "{m} {p}");
+        }
+    }
+    drop(guard);
+    let log = sec.text();
+    let denied: Vec<&str> = log
+        .lines()
+        .filter(|l| {
+            l.contains("\"event_type\":\"access_denied\"") && l.contains("role_not_allowed")
+        })
+        .collect();
+    // Satu catatan per percobaan (2 akun x 3 aksi), masing-masing dengan ID akun pelaku dan pola rute.
+    assert_eq!(denied.len(), 6, "{log}");
+    assert!(
+        denied.iter().all(|l| !l.contains("\"account_id\":\"\"")),
+        "{log}"
+    );
+    for route in [
+        "/backoffice/v1/contents",
+        "/backoffice/v1/contents/{content_id}",
+        "/backoffice/v1/contents/{content_id}/schedule",
+    ] {
+        assert!(
+            denied.iter().any(|l| l.contains(&format!("\"{route}\""))),
+            "rute {route} tidak tercatat: {log}"
+        );
+    }
+    // Tanpa isi permintaan, ID konten dari URL, atau subjek token di security log.
+    for leak in [
+        "Judul rahasia percobaan ditolak",
+        id.as_str(),
+        verifier.as_str(),
+        super_admin.as_str(),
+    ] {
+        assert!(!log.contains(leak), "bocor ke security log: {leak}");
+    }
+    // Ditolak = tidak ada perubahan: draf tetap draf dengan judul semula, tidak ada konten baru berjudul percobaan.
+    let still = f.get(&format!("/backoffice/v1/contents/{id}")).await.json();
+    assert_eq!(still["data"]["display_status"], "draft");
+    assert_eq!(still["data"]["title"], "Tips sehat sintetis");
+    let list = f.get("/backoffice/v1/contents?limit=100").await;
+    assert_eq!(list.status, 200, "{}", list.body);
+    assert!(!list.body.contains("Judul rahasia percobaan ditolak"));
+}
+
+/// Sidik seluruh data yang menentukan harga di aplikasi dan katalog korporat: harga rekanan, penawaran layanan,
+/// margin, margin default, tarif pajak, biaya metode pembayaran, profil pajak rekanan dan platform, perlakuan pajak
+/// biaya korporat, perjanjian korporat rekanan, dan harga terkunci pesanan korporat; beserta jumlah baris margin
+/// default.
+async fn price_digest(pool: &PgPool) -> (String, i64) {
+    let r = sqlx::query!(
+        r#"SELECT md5(concat_ws('|',
+                (SELECT string_agg(t::text, ',' ORDER BY t.id) FROM app.partner_service_price t),
+                (SELECT string_agg(t::text, ',' ORDER BY t.id) FROM app.partner_service_offer t),
+                (SELECT string_agg(t::text, ',' ORDER BY t.id) FROM app.margin_rule t),
+                (SELECT string_agg(t::text, ',' ORDER BY t.id) FROM app.default_margin t),
+                (SELECT string_agg(t::text, ',' ORDER BY t.id) FROM app.tax_rate t),
+                (SELECT string_agg(t::text, ',' ORDER BY t.id) FROM app.payment_method_fee t),
+                (SELECT string_agg(t::text, ',' ORDER BY t.id) FROM app.partner_tax_profile t),
+                (SELECT string_agg(t::text, ',' ORDER BY t.id) FROM app.platform_tax_profile t),
+                (SELECT string_agg(t::text, ',' ORDER BY t.id) FROM app.corporate_fee_tax_treatment t),
+                (SELECT string_agg(t::text, ',' ORDER BY t.id) FROM app.partner_corporate_agreement t),
+                (SELECT string_agg(t::text, ',' ORDER BY t.id) FROM app.corporate_order_price_lock t)
+            )) AS "digest!",
+            (SELECT count(*) FROM app.default_margin) AS "default_margins!""#
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    (r.digest, r.default_margins)
+}
+
+// trace: US-1802 AC3, US-1101 AC4
+#[tokio::test(flavor = "multi_thread")]
+async fn site_promo_is_information_only_and_never_changes_prices() {
+    let f = Fixture::new().await;
+    let before = price_digest(&f.pool).await;
+    assert!(
+        before.1 > 0,
+        "margin default dari migrasi harus ada agar sidik bermakna"
+    );
+    let promo = json!({"content_type": "promo", "title": "Promo informasi sintetis",
+        "body": "Informasi promo. Harga mengikuti aplikasi.", "channel": "app_and_site", "site_page": "home"});
+
+    // Model konten tidak punya field harga, potongan, atau voucher: field semacam itu ditolak, tidak diabaikan.
+    for field in [
+        "price",
+        "discount",
+        "discount_percent",
+        "voucher_code",
+        "margin",
+        "service_price_id",
+    ] {
+        let mut b = promo.clone();
+        b[field] = json!(10);
+        let r = f.send("POST", "/backoffice/v1/contents", &b).await;
+        assert_eq!(r.status, 422, "{field}: {}", r.body);
+        assert_eq!(r.json()["metadata"]["rc"], "1001", "{field}");
+    }
+
+    // Promo dibuat, ditayangkan, diarsipkan, dihapus, dan dipulihkan: data harga tidak berubah sama sekali.
+    let id = f.draft(promo.clone()).await;
+    let r = f
+        .send(
+            "POST",
+            &format!("/backoffice/v1/contents/{id}/schedule"),
+            &json!({}),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(r.json()["data"]["display_status"], "live");
+    assert_eq!(price_digest(&f.pool).await, before);
+
+    // Yang tayang di situs hanya isi informasi: tanpa field harga apa pun di respons publik.
+    let public = request(
+        f.addr,
+        "GET",
+        &format!("/v1/public/content/items/{id}"),
+        &[],
+    )
+    .await;
+    assert_eq!(public.status, 200, "{}", public.body);
+    let data = public.json()["data"].clone();
+    assert_eq!(data["content_type"], "promo");
+    let mut keys: Vec<&str> = data
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    keys.sort_unstable();
+    assert_eq!(
+        keys,
+        [
+            "body",
+            "category",
+            "content_id",
+            "content_type",
+            "image",
+            "link_target_ref",
+            "link_target_type",
+            "published_at",
+            "site_page",
+            "title"
+        ]
+    );
+
+    let r = f
+        .send(
+            "POST",
+            &format!("/backoffice/v1/contents/{id}/archive"),
+            &json!({}),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let r = f
+        .send(
+            "POST",
+            &format!("/backoffice/v1/contents/{id}/delete"),
+            &json!({"delete_reason": "Promo selesai"}),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let r = f
+        .send(
+            "POST",
+            &format!("/backoffice/v1/contents/{id}/restore"),
+            &json!({}),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(price_digest(&f.pool).await, before);
 }

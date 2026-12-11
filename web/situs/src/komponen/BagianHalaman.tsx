@@ -1,7 +1,7 @@
 import type { Node } from "commonmark";
 import { ikonUntukJudul, teksPolos } from "../konten/struktur.ts";
 import { IkonLingkar } from "./Ikon.tsx";
-import { BlokMarkdown } from "./Markdown.tsx";
+import { BlokMarkdown } from "@rs/konten-aman";
 
 /**
  * Tata letak bagian halaman gaya desain Stitch (CR-042 lanjutan, KEPUTUSAN-492) yang digerakkan oleh struktur

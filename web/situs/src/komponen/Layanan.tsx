@@ -8,7 +8,7 @@ import { FotoStatis, fotoLayak } from "./FotoStatis.tsx";
 import { DaftarLayanan } from "./DaftarLayanan.tsx";
 import { HalamanKonten, HeroHalaman } from "./HalamanKonten.tsx";
 import { Ikon } from "./Ikon.tsx";
-import { BlokMarkdown } from "./Markdown.tsx";
+import { BlokMarkdown } from "@rs/konten-aman";
 
 /**
  * Halaman Layanan (SP-03). Isi `services` yang cocok konvensi `##` menjadi daftar kartu berfilter (urutan dari CMS,

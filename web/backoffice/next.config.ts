@@ -17,7 +17,7 @@ const konfigurasi: NextConfig = {
   poweredByHeader: false,
   reactStrictMode: true,
   images: { unoptimized: true },
-  transpilePackages: ["@rs/ui", "@rs/bff-auth"],
+  transpilePackages: ["@rs/ui", "@rs/bff-auth", "@rs/konten-aman"],
   headers() {
     return Promise.resolve([
       {

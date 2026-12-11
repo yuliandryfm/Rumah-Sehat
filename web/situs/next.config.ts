@@ -20,7 +20,7 @@ const konfigurasi: NextConfig = {
   poweredByHeader: false,
   reactStrictMode: true,
   images: { unoptimized: true },
-  transpilePackages: ["@rs/ui", "@rs/api-client"],
+  transpilePackages: ["@rs/ui", "@rs/api-client", "@rs/konten-aman"],
   headers() {
     return Promise.resolve([
       {

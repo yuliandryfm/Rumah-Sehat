@@ -1,0 +1,18 @@
+{
+  "name": "@rs/konten-aman",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Render aman isi CMS (SIT-01, ADR-027 butir 5, US-1802 AC6-AC7): daftar izin tautan/gambar dan renderer Markdown yang sama untuk web/situs dan pratinjau backoffice.",
+  "exports": {
+    ".": "./src/index.ts",
+    "./uji": "./src/payload-uji.ts"
+  },
+  "dependencies": {
+    "commonmark": "0.31.2",
+    "react": "19.3.1"
+  },
+  "devDependencies": {
+    "@types/commonmark": "0.27.10"
+  }
+}

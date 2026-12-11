@@ -1,7 +1,16 @@
 import { Parser, type Node } from "commonmark";
 import type { ReactNode } from "react";
-import { gambarDiizinkan, tautanDiizinkan } from "../konten/aturan-aman.ts";
-import { teksPolos } from "../konten/struktur.ts";
+import { gambarDiizinkan, tautanDiizinkan } from "./aturan-aman.ts";
+import { teksPolos } from "./teks-polos.ts";
+
+/**
+ * Penyaji gambar yang SUDAH lolos daftar izin (`gambarDiizinkan`) dan punya teks alternatif. Hanya bentuk tampilan
+ * yang boleh berbeda antar-pemakai (situs memuat gambar publik; pratinjau backoffice menampilkan penanda karena
+ * gambar draf belum publik); aturan saringnya tetap satu (US-1802 AC7).
+ */
+export type GambarMarkdown = (gambar: { src: string; alt: string }) => ReactNode;
+
+const GAMBAR_BAWAAN: GambarMarkdown = ({ src, alt }) => <img src={src} alt={alt} loading="lazy" decoding="async" />;
 
 /**
  * Render Markdown CMS ke elemen React (SIT-01, ADR-027 butir 5, TD-25). Aman karena rancangannya:
@@ -16,9 +25,9 @@ import { teksPolos } from "../konten/struktur.ts";
  *   tingkat lain bergeser sama, sehingga urutan judul tidak melompat (`##` saja → h2, `#` + `##` → h2 + h3;
  *   DG §7.2 judul bertingkat; CR-033 KEPUTUSAN-357).
  */
-export function Markdown({ teks }: { teks: string }) {
+export function Markdown({ teks, gambar = GAMBAR_BAWAAN }: { teks: string; gambar?: GambarMarkdown }) {
   const dokumen = new Parser().parse(teks);
-  return <div className="situs-md">{anak(dokumen, false, 2 - judulTerdangkal([dokumen]))}</div>;
+  return <div className="situs-md">{anak(dokumen, { ketat: false, geser: 2 - judulTerdangkal([dokumen]), gambar })}</div>;
 }
 
 /** Tingkat judul terdangkal (1–6) di seluruh node; 1 bila tidak ada judul (geser bawaan satu tingkat). */
@@ -40,22 +49,29 @@ function judulTerdangkal(nodes: readonly Node[]): number {
  */
 export function BlokMarkdown({ nodes, kelas = "situs-md", judulMulai = 2 }: { nodes: readonly Node[]; kelas?: string; judulMulai?: 2 | 3 }) {
   if (nodes.length === 0) return null;
-  const geser = judulMulai - judulTerdangkal(nodes);
+  const o: Opsi = { ketat: false, geser: judulMulai - judulTerdangkal(nodes), gambar: GAMBAR_BAWAAN };
   return (
     <div className={kelas}>
       {nodes.map((n, i) => (
-        <NodeMd key={i} node={n} ketat={false} geser={geser} />
+        <NodeMd key={i} node={n} o={o} />
       ))}
     </div>
   );
 }
 
-function anak(node: Node, ketat: boolean, geser: number): ReactNode[] {
+/** Opsi render yang diteruskan ke seluruh pohon: paragraf ketat (item daftar rapat), geser judul, penyaji gambar. */
+interface Opsi {
+  readonly ketat: boolean;
+  readonly geser: number;
+  readonly gambar: GambarMarkdown;
+}
+
+function anak(node: Node, o: Opsi): ReactNode[] {
   const hasil: ReactNode[] = [];
   let n = node.firstChild;
   let i = 0;
   while (n !== null) {
-    hasil.push(<NodeMd key={i} node={n} ketat={ketat} geser={geser} />);
+    hasil.push(<NodeMd key={i} node={n} o={o} />);
     n = n.next;
     i += 1;
   }
@@ -64,7 +80,7 @@ function anak(node: Node, ketat: boolean, geser: number): ReactNode[] {
 
 const JUDUL = ["h2", "h3", "h4", "h5", "h6"] as const;
 
-function NodeMd({ node, ketat, geser }: { node: Node; ketat: boolean; geser: number }): ReactNode {
+function NodeMd({ node, o }: { node: Node; o: Opsi }): ReactNode {
   switch (node.type) {
     case "text":
       return node.literal;
@@ -75,16 +91,16 @@ function NodeMd({ node, ketat, geser }: { node: Node; ketat: boolean; geser: num
     case "code":
       return <code>{node.literal}</code>;
     case "emph":
-      return <em>{anak(node, ketat, geser)}</em>;
+      return <em>{anak(node, o)}</em>;
     case "strong":
-      return <strong>{anak(node, ketat, geser)}</strong>;
+      return <strong>{anak(node, o)}</strong>;
     case "link": {
       const tujuan = node.destination ?? "";
-      if (!tautanDiizinkan(tujuan)) return <>{anak(node, ketat, geser)}</>;
+      if (!tautanDiizinkan(tujuan)) return <>{anak(node, o)}</>;
       const keluar = /^(?:https|mailto):/i.test(tujuan);
       return (
         <a href={tujuan} {...(keluar ? { rel: "noopener noreferrer" } : {})}>
-          {anak(node, ketat, geser)}
+          {anak(node, o)}
         </a>
       );
     }
@@ -92,27 +108,27 @@ function NodeMd({ node, ketat, geser }: { node: Node; ketat: boolean; geser: num
       const tujuan = node.destination ?? "";
       const alt = teksPolos(node).trim();
       if (!gambarDiizinkan(tujuan) || alt === "") return null;
-      return <img src={tujuan} alt={alt} loading="lazy" decoding="async" />;
+      return o.gambar({ src: tujuan, alt });
     }
     case "paragraph":
-      return ketat ? <>{anak(node, ketat, geser)}</> : <p>{anak(node, ketat, geser)}</p>;
+      return o.ketat ? <>{anak(node, o)}</> : <p>{anak(node, o)}</p>;
     case "heading": {
       // Tidak pernah h1 (minimal h2) dan maksimal h6.
-      const Tag = JUDUL[Math.min(Math.max(node.level + geser, 2), 6) - 2] ?? "h6";
-      return <Tag>{anak(node, ketat, geser)}</Tag>;
+      const Tag = JUDUL[Math.min(Math.max(node.level + o.geser, 2), 6) - 2] ?? "h6";
+      return <Tag>{anak(node, o)}</Tag>;
     }
     case "block_quote":
-      return <blockquote>{anak(node, false, geser)}</blockquote>;
+      return <blockquote>{anak(node, { ...o, ketat: false })}</blockquote>;
     case "list": {
-      const tight = node.listTight;
+      const rapat: Opsi = { ...o, ketat: node.listTight };
       if (node.listType === "ordered") {
         const mulai = node.listStart;
-        return <ol {...(mulai !== 1 ? { start: mulai } : {})}>{anak(node, tight, geser)}</ol>;
+        return <ol {...(mulai !== 1 ? { start: mulai } : {})}>{anak(node, rapat)}</ol>;
       }
-      return <ul>{anak(node, tight, geser)}</ul>;
+      return <ul>{anak(node, rapat)}</ul>;
     }
     case "item":
-      return <li>{anak(node, ketat, geser)}</li>;
+      return <li>{anak(node, o)}</li>;
     case "code_block":
       return (
         <pre>

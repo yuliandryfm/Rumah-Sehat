@@ -157,6 +157,8 @@ test("E2E-2: muatan XSS tidak tereksekusi di pratinjau dan ditolak saat disimpan
   await bo.getByLabel("Jenis").selectOption({ label: "Artikel" });
   await bo.getByLabel("Kanal").selectOption({ label: "Situs" });
   const muatan = [
+    "## Subjudul pratinjau",
+    "Teks **tebal** dan [tautan aman](https://example.com/aman).",
     "<script>window.__xss = 1; alert(1)</script>",
     "[klik](javascript:alert(1))",
     '<iframe src="https://example.com"></iframe>',
@@ -170,6 +172,14 @@ test("E2E-2: muatan XSS tidak tereksekusi di pratinjau dan ditolak saat disimpan
   const sandbox = (await iframe.getAttribute("sandbox")) ?? "";
   expect(sandbox.split(/\s+/)).not.toContain("allow-same-origin");
   expect(sandbox.split(/\s+/)).not.toContain("allow-scripts");
+  // US-1802 AC7: isi dirender renderer situs yang sama (Markdown menjadi elemen aman), muatan tetap teks.
+  const pratinjau = bo.frameLocator('iframe[title="Pratinjau konten"]');
+  await expect(pratinjau.getByRole("heading", { level: 2, name: "Subjudul pratinjau" })).toBeVisible();
+  await expect(pratinjau.locator("strong")).toHaveText("tebal");
+  await expect(pratinjau.getByRole("link", { name: "tautan aman" })).toHaveAttribute("href", "https://example.com/aman");
+  await expect(pratinjau.getByRole("link", { name: "klik" })).toHaveCount(0);
+  await expect(pratinjau.locator("script, iframe, img, [onerror]")).toHaveCount(0);
+  await expect(pratinjau.locator("body")).toContainText("<script>window.__xss = 1; alert(1)</script>");
   await jeda(1_000);
   expect(dialog).toBe(false);
   expect(await bo.evaluate(() => (window as unknown as { __xss?: number }).__xss)).toBeUndefined();

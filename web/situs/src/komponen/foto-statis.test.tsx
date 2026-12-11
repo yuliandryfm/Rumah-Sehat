@@ -3,7 +3,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { fotoLokalDiizinkan } from "../konten/aturan-aman.ts";
+import { fotoLokalDiizinkan } from "@rs/konten-aman";
 import { FOTO, FOTO_BERANDA_LAYANAN, FOTO_LAYANAN, FOTO_REKANAN } from "../konten/foto.ts";
 import { uraiLayanan } from "../konten/struktur.ts";
 import type { Konten } from "../konten/tipe.ts";

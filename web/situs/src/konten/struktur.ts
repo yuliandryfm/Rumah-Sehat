@@ -1,9 +1,13 @@
 import { Parser, type Node } from "commonmark";
+import { teksPolos } from "@rs/konten-aman";
 import { FOTO_LAYANAN } from "./foto.ts";
+
+/** Teks polos node (dipakai juga oleh komponen situs); sumbernya renderer aman bersama `@rs/konten-aman`. */
+export { teksPolos };
 
 /**
  * Konvensi struktur Markdown CMS untuk tampilan situs (CR-033 C-02, KEPUTUSAN-354). Pengurai yang sama dengan
- * `Markdown.tsx` (commonmark.js tanpa ekstensi); keluarannya node pohon, tidak pernah string HTML, sehingga
+ * `Markdown` di `@rs/konten-aman` (commonmark.js tanpa ekstensi); keluarannya node pohon, tidak pernah string HTML, sehingga
  * render tetap lewat `NodeMd` yang aman. Bila struktur tidak cocok, fungsi mengembalikan `null` dan pemanggil
  * memakai render Markdown biasa (fallback aman, tidak ada isi yang hilang atau dikarang).
  */
@@ -62,17 +66,6 @@ export function kategoriLayanan(ikon: NamaIkonLayanan): KategoriLayanan | null {
     default:
       return null;
   }
-}
-
-/** Teks polos seluruh isi node (judul kartu, ringkasan, teks alternatif gambar). */
-export function teksPolos(node: Node): string {
-  let s = "";
-  const jalan = node.walker();
-  for (let e = jalan.next(); e !== null; e = jalan.next()) {
-    if (e.entering && (e.node.type === "text" || e.node.type === "code")) s += e.node.literal ?? "";
-    if (e.entering && (e.node.type === "softbreak" || e.node.type === "linebreak")) s += " ";
-  }
-  return s;
 }
 
 function anakTingkatAtas(teks: string): Node[] {

@@ -1,4 +1,4 @@
-import { fotoLokalDiizinkan } from "../konten/aturan-aman.ts";
+import { fotoLokalDiizinkan } from "@rs/konten-aman";
 import type { GambarKartu } from "../konten/struktur.ts";
 
 /** Foto statis situs layak tampil: jalur lokal yang lolos `fotoLokalDiizinkan` dan teks alternatif terisi. */

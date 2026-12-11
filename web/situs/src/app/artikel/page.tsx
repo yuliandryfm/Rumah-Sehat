@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { DaftarArtikel } from "../../komponen/Artikel.tsx";
 import { ambilKlienKonten } from "../../konten/index.ts";
-import { adalahUuid } from "../../konten/aturan-aman.ts";
+import { adalahUuid } from "@rs/konten-aman";
 
 export const metadata: Metadata = { title: "Artikel" };
 

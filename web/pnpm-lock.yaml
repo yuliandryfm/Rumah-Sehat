@@ -232,6 +232,9 @@ importers:
       '@rs/bff-auth':
         specifier: workspace:*
         version: link:../packages/bff-auth
+      '@rs/konten-aman':
+        specifier: workspace:*
+        version: link:../packages/konten-aman
       '@rs/ui':
         specifier: workspace:*
         version: link:../packages/ui
@@ -302,6 +305,19 @@ importers:
         specifier: 19.3.1
         version: 19.3.1
 
+  packages/konten-aman:
+    dependencies:
+      commonmark:
+        specifier: 0.31.2
+        version: 0.31.2
+      react:
+        specifier: 19.3.1
+        version: 19.3.1
+    devDependencies:
+      '@types/commonmark':
+        specifier: 0.27.10
+        version: 0.27.10
+
   packages/ui:
     dependencies:
       react:
@@ -320,6 +336,9 @@ importers:
       '@rs/api-client':
         specifier: workspace:*
         version: link:../packages/api-client
+      '@rs/konten-aman':
+        specifier: workspace:*
+        version: link:../packages/konten-aman
       '@rs/ui':
         specifier: workspace:*
         version: link:../packages/ui

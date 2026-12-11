@@ -17,11 +17,19 @@ const PAYLOAD_XSS = [
 ];
 
 describe("dokumen pratinjau", () => {
-  test.each(PAYLOAD_XSS)("payload XSS dalam isi menjadi teks, bukan markup: %s", (p) => {
+  test.each(PAYLOAD_XSS)("payload XSS dalam isi tidak menjadi markup aktif (renderer situs): %s", (p) => {
     const doc = dokumenPratinjau("Judul", p);
-    // Satu-satunya tag di dokumen adalah milik kerangka; tidak ada tag dari payload.
+    // Tidak ada tag aktif dari payload; HTML mentah tampil sebagai teks ter-escape, tautan javascript: bukan <a>.
     expect(doc.match(/<script|<img|<iframe|<a /gi)).toBeNull();
-    expect(doc).toContain(escapeHtml(p));
+    expect(doc).not.toMatch(/javascript:alert\(1\)"/);
+  });
+
+  test("isi dirender sebagai Markdown oleh renderer yang sama dengan situs (US-1802 AC7)", () => {
+    const doc = dokumenPratinjau("Judul", "## Bagian\n\nTeks **tebal** dan [tautan](https://example.com).");
+    expect(doc).toContain("<h2>Bagian</h2>");
+    expect(doc).toContain("<strong>tebal</strong>");
+    expect(doc).toContain('<a href="https://example.com" rel="noopener noreferrer">tautan</a>');
+    expect(doc).not.toContain("<pre>");
   });
 
   test("payload di judul di-escape juga", () => {

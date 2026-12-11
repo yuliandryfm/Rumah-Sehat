@@ -73,7 +73,8 @@ describe("PratinjauAman (e2e jsdom: payload XSS)", () => {
     // Parse srcdoc seperti browser: tidak boleh ada elemen berbahaya dari payload.
     const doc = new DOMParser().parseFromString(f.getAttribute("srcdoc") ?? "", "text/html");
     expect(doc.querySelectorAll("script, img, iframe, a, object, embed").length).toBe(0);
-    expect(doc.querySelector("pre")?.textContent).toBe(PAYLOAD);
+    // Renderer situs (US-1802 AC7): HTML mentah tampil sebagai teks, tidak pernah menjadi elemen.
+    expect(doc.querySelector(".situs-md")?.textContent.trim()).toBe(PAYLOAD);
     expect(doc.querySelector("h1")?.textContent).toBe(PAYLOAD);
     expect((window as unknown as { __xss?: number }).__xss).toBeUndefined();
   });

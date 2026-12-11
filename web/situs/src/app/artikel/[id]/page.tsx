@@ -1,6 +1,6 @@
 import { notFound } from "next/navigation";
 import { DetailArtikel } from "../../../komponen/Artikel.tsx";
-import { adalahUuid } from "../../../konten/aturan-aman.ts";
+import { adalahUuid } from "@rs/konten-aman";
 import { ambilKlienKonten } from "../../../konten/index.ts";
 
 /**

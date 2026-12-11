@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { fotoLokalDiizinkan } from "../konten/aturan-aman.ts";
+import { fotoLokalDiizinkan } from "@rs/konten-aman";
 import { uraiLayanan } from "../konten/struktur.ts";
 import type { Konten } from "../konten/tipe.ts";
 import { BannerKeamanan } from "./BannerKeamanan.tsx";

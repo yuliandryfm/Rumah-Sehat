@@ -10,6 +10,7 @@
   },
   "dependencies": {
     "@rs/api-client": "workspace:*",
+    "@rs/konten-aman": "workspace:*",
     "@rs/ui": "workspace:*",
     "commonmark": "0.31.2",
     "next": "16.4.6",
