@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT capability FROM app.partner_capability WHERE partner_id = $1 AND deleted_at IS NULL ORDER BY capability",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "capability",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "partner_capability",
+            "name": "capability"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "7e8cce6af2d81c1fd9fc95592138402a6e9d5ef285a2aff0087213dd5be5d5c9"
+}

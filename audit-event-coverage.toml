@@ -212,6 +212,16 @@ tests = [
   "apps/rs-backend/tests/payment_method_fee.rs::finance_sets_effective_dated_corporate_fees_with_audit",
 ]
 
+# US-205 AC1: E-10 rekanan didaftarkan Verifikator beserta setiap dokumen izin usaha (nama, alamat, nomor dokumen hanya
+# nama field); E-16 hapus lunak pendaftaran yang masih Menunggu verifikasi.
+[[emitter]]
+file = "apps/rs-backend/src/modules/catalog/onboarding.rs"
+codes = ["E10", "E16"]
+tests = [
+  "apps/rs-backend/tests/catalog_partner_onboarding.rs::verifier_registers_clinic_outlet_with_license_documents_and_audit",
+  "apps/rs-backend/tests/catalog_partner_onboarding.rs::pending_registration_is_soft_deleted_and_hidden_with_audit",
+]
+
 # E-10 pengajuan dan pembatalan dokumen identitas (F1-T60, US-106), termasuk pembatalan yang kalah.
 [[emitter]]
 file = "apps/rs-backend/src/modules/profile/service.rs"

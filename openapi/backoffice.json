@@ -8312,6 +8312,583 @@
         ]
       }
     },
+    "/backoffice/v1/partner-license-document-upload-slots": {
+      "post": {
+        "tags": [
+          "partner-onboarding"
+        ],
+        "summary": "Slot unggah dokumen izin usaha rekanan (JPG/PNG ≤ 5 MiB atau PDF ≤ 10 MiB; isi diperiksa saat pendaftaran disimpan).",
+        "operationId": "partner_license_document_upload_slot",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PartnerDocumentSlotRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Slot unggah.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PartnerUploadSlotEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan Verifikator.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Ukuran yang dinyatakan melebihi batas.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Jenis berkas tidak didukung.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Isian tidak valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Terlalu banyak slot unggah dalam satu jam.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/backoffice/v1/partner-license-documents/{license_document_id}/document-download-url": {
+      "post": {
+        "tags": [
+          "partner-onboarding"
+        ],
+        "summary": "URL unduh dokumen izin usaha rekanan (Verifikator). E-05 dicatat sebelum URL terbit.",
+        "operationId": "partner_license_document_download_url",
+        "parameters": [
+          {
+            "name": "license_document_id",
+            "in": "path",
+            "description": "ID dokumen izin (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "URL unduh berumur pendek.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PartnerDocumentUrlEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan Verifikator.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Dokumen, rekanan, atau berkas tidak ditemukan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/backoffice/v1/partner-onboarding": {
+      "get": {
+        "tags": [
+          "partner-onboarding"
+        ],
+        "summary": "Daftar rekanan untuk Verifikator (terbaru dulu) dengan status dan tiga syarat tampil (US-205 AC1, AC2 ditampilkan).",
+        "operationId": "partner_onboarding_list",
+        "responses": {
+          "200": {
+            "description": "Daftar rekanan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PartnerOnboardingListEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan Verifikator.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "partner-onboarding"
+        ],
+        "summary": "Mendaftarkan rekanan beserta dokumen izin usaha (US-205 AC1): status Menunggu verifikasi, integrasi Belum dimulai.\nBerkas diperiksa isinya (jenis dari isi, PDF berkonten aktif ditolak). Dicatat E-10.",
+        "operationId": "partner_onboarding_register",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PartnerRegistrationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Rekanan terdaftar, menunggu verifikasi.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PartnerRegisteredEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan Verifikator.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Slot unggah tidak ditemukan, sudah dipakai, atau kedaluwarsa.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Badan permintaan atau berkas terlalu besar.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Badan bukan application/json, atau jenis isi berkas tidak didukung.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Isian tidak valid (galat per isian).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/backoffice/v1/partner-onboarding/{partner_id}": {
+      "get": {
+        "tags": [
+          "partner-onboarding"
+        ],
+        "summary": "Detail pendaftaran satu rekanan: data, kemampuan, dokumen izin, ringkasan rekening settlement (4 digit terakhir),\ndan tiga syarat tampil.",
+        "operationId": "partner_onboarding_detail",
+        "parameters": [
+          {
+            "name": "partner_id",
+            "in": "path",
+            "description": "ID rekanan (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Detail pendaftaran.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PartnerOnboardingDetailEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan Verifikator.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Rekanan tidak ada atau sudah dihapus.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/backoffice/v1/partner-onboarding/{partner_id}/delete": {
+      "post": {
+        "tags": [
+          "partner-onboarding"
+        ],
+        "summary": "Menghapus pendaftaran yang masih Menunggu verifikasi (hapus lunak dengan alasan, ADR-003). Rekanan berstatus lain\ndinonaktifkan lewat US-207. Dicatat E-16.",
+        "operationId": "partner_onboarding_delete",
+        "parameters": [
+          {
+            "name": "partner_id",
+            "in": "path",
+            "description": "ID rekanan (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeleteRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Pendaftaran dihapus.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RemovedEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan Verifikator.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Rekanan tidak ada atau sudah dihapus.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "3005: rekanan tidak lagi Menunggu verifikasi.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Badan bukan application/json.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Alasan tidak valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/backoffice/v1/partners": {
       "get": {
         "tags": [
@@ -11866,6 +12443,15 @@
         },
         "additionalProperties": false
       },
+      "CapabilityDto": {
+        "type": "string",
+        "description": "Kemampuan rekanan (DD A5.2).",
+        "enum": [
+          "clinic",
+          "lab",
+          "outlet"
+        ]
+      },
       "Category": {
         "type": "string",
         "description": "Kategori keluhan (US-1103 AC1; CHECK `ck_complaint_ticket_category`).",
@@ -13131,6 +13717,26 @@
           }
         }
       },
+      "DisplayConditionsDto": {
+        "type": "object",
+        "description": "Tiga syarat rekanan tampil untuk pasien (US-205 AC2), hanya ditampilkan. `documents_approved`: ada dokumen izin\ndan semuanya disetujui; `margin_configured`: margin rekanan atau margin default berlaku (KEPUTUSAN-1310);\n`integration_active`: status integrasi Aktif (US-1405).",
+        "required": [
+          "documents_approved",
+          "margin_configured",
+          "integration_active"
+        ],
+        "properties": {
+          "documents_approved": {
+            "type": "boolean"
+          },
+          "integration_active": {
+            "type": "boolean"
+          },
+          "margin_configured": {
+            "type": "boolean"
+          }
+        }
+      },
       "DisplayStatus": {
         "type": "string",
         "description": "Status tampilan yang dihitung (wireframe C14: Draf, Tayang (terjadwal), Tayang, Selesai, Diarsipkan,\nTerhapus).",
@@ -13838,6 +14444,17 @@
         },
         "additionalProperties": false
       },
+      "IntegrationStatusDto": {
+        "type": "string",
+        "description": "Status integrasi rekanan (DD A5.1, US-1405 AC1).",
+        "enum": [
+          "not_started",
+          "testing",
+          "active",
+          "disrupted",
+          "inactive"
+        ]
+      },
       "InvoiceCancelReasonDto": {
         "type": "string",
         "description": "Alasan pembatalan invoice (KEPUTUSAN-1326).",
@@ -14177,6 +14794,115 @@
         },
         "additionalProperties": false
       },
+      "LicenseDocumentDto": {
+        "type": "object",
+        "description": "Satu dokumen izin usaha rekanan.",
+        "required": [
+          "license_document_id",
+          "document_type_code",
+          "review_status",
+          "added_at"
+        ],
+        "properties": {
+          "added_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "document_number": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "document_type_code": {
+            "$ref": "#/components/schemas/LicenseDocumentType"
+          },
+          "expires_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "issued_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "license_document_id": {
+            "type": "string"
+          },
+          "review_status": {
+            "$ref": "#/components/schemas/ReviewStatusDto"
+          }
+        }
+      },
+      "LicenseDocumentRequest": {
+        "type": "object",
+        "description": "Satu dokumen izin usaha yang berkasnya sudah diunggah lewat slot.",
+        "required": [
+          "document_type_code",
+          "upload_slot_id"
+        ],
+        "properties": {
+          "document_number": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Nomor dokumen (opsional, paling banyak 100 karakter).",
+            "example": "IZIN-SINTETIS-0001",
+            "maxLength": 100
+          },
+          "document_type_code": {
+            "$ref": "#/components/schemas/LicenseDocumentType",
+            "description": "Jenis dokumen. Daftar dokumen wajib per jenis rekanan belum ditetapkan (US-205 AC4), sehingga hanya\n`business_license` (dokumen izin usaha)."
+          },
+          "expires_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "Tanggal berakhir (opsional, `YYYY-MM-DD`, tidak sebelum tanggal terbit).",
+            "example": "2031-01-02"
+          },
+          "issued_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "Tanggal terbit (opsional, `YYYY-MM-DD`).",
+            "example": "2026-01-02"
+          },
+          "upload_slot_id": {
+            "type": "string",
+            "description": "Slot unggah yang berkasnya sudah diunggah (`POST /backoffice/v1/partner-license-document-upload-slots`).",
+            "example": "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b"
+          }
+        },
+        "additionalProperties": false
+      },
+      "LicenseDocumentType": {
+        "type": "string",
+        "description": "Jenis dokumen izin yang diterima. Daftar dokumen wajib per jenis rekanan `[TIDAK DIKETAHUI]` (L-02, L-03;\nUS-205 AC4); sampai ditetapkan hanya kode umum \"dokumen izin usaha\" (kata US-205 AC1).",
+        "enum": [
+          "business_license"
+        ]
+      },
+      "LifecycleStatusDto": {
+        "type": "string",
+        "description": "Status siklus hidup rekanan (DD A5.1).",
+        "enum": [
+          "pending_verification",
+          "active",
+          "inactive",
+          "rejected"
+        ]
+      },
       "LinkTargetType": {
         "type": "string",
         "description": "Tujuan tautan banner (`ck_cms_content_link_target_type`).",
@@ -14462,7 +15188,7 @@
       },
       "PartnerDocumentSlotRequest": {
         "type": "object",
-        "description": "Slot unggah dokumen kepemilikan rekening.",
+        "description": "Slot unggah dokumen rekanan (kepemilikan rekening settlement atau izin usaha).",
         "required": [
           "content_type",
           "size_bytes"
@@ -14470,7 +15196,7 @@
         "properties": {
           "content_type": {
             "type": "string",
-            "description": "`image/jpeg`, `image/png`, atau `application/pdf` (isi diperiksa saat rekening disimpan).",
+            "description": "`image/jpeg`, `image/png`, atau `application/pdf` (isi diperiksa saat rekening atau pendaftaran rekanan disimpan).",
             "example": "application/pdf"
           },
           "size_bytes": {
@@ -14787,6 +15513,315 @@
           }
         }
       },
+      "PartnerOnboardingDetailDto": {
+        "type": "object",
+        "description": "Detail pendaftaran satu rekanan.",
+        "required": [
+          "partner_id",
+          "legal_name",
+          "display_name",
+          "partner_type",
+          "capabilities",
+          "address_line",
+          "province_name",
+          "city_name",
+          "time_zone",
+          "system_source",
+          "lifecycle_status",
+          "integration_status",
+          "registered_at",
+          "license_documents",
+          "settlement",
+          "conditions"
+        ],
+        "properties": {
+          "address_line": {
+            "type": "string"
+          },
+          "capabilities": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CapabilityDto"
+            }
+          },
+          "city_name": {
+            "type": "string"
+          },
+          "conditions": {
+            "$ref": "#/components/schemas/DisplayConditionsDto"
+          },
+          "display_name": {
+            "type": "string"
+          },
+          "integration_status": {
+            "$ref": "#/components/schemas/IntegrationStatusDto"
+          },
+          "legal_name": {
+            "type": "string"
+          },
+          "license_documents": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LicenseDocumentDto"
+            }
+          },
+          "lifecycle_status": {
+            "$ref": "#/components/schemas/LifecycleStatusDto"
+          },
+          "partner_id": {
+            "type": "string"
+          },
+          "partner_type": {
+            "$ref": "#/components/schemas/PartnerType"
+          },
+          "postal_code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "province_name": {
+            "type": "string"
+          },
+          "registered_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "settlement": {
+            "$ref": "#/components/schemas/SettlementSummaryDto"
+          },
+          "system_source": {
+            "$ref": "#/components/schemas/SystemSource"
+          },
+          "time_zone": {
+            "type": "string",
+            "example": "Asia/Jakarta"
+          }
+        }
+      },
+      "PartnerOnboardingDetailEnvelope": {
+        "type": "object",
+        "description": "Respons detail pendaftaran rekanan.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/PartnerOnboardingDetailDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "PartnerOnboardingListData": {
+        "type": "object",
+        "description": "`data` daftar tanpa paginasi, sama dengan `envelope::ItemList`.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PartnerOnboardingSummaryDto"
+            }
+          }
+        }
+      },
+      "PartnerOnboardingListEnvelope": {
+        "type": "object",
+        "description": "Respons daftar pendaftaran rekanan.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/PartnerOnboardingListData"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "PartnerOnboardingSummaryDto": {
+        "type": "object",
+        "description": "Satu rekanan di daftar pendaftaran.",
+        "required": [
+          "partner_id",
+          "legal_name",
+          "display_name",
+          "partner_type",
+          "also_outlet",
+          "city_name",
+          "province_name",
+          "system_source",
+          "lifecycle_status",
+          "integration_status",
+          "registered_at",
+          "license_document_count",
+          "conditions"
+        ],
+        "properties": {
+          "also_outlet": {
+            "type": "boolean"
+          },
+          "city_name": {
+            "type": "string"
+          },
+          "conditions": {
+            "$ref": "#/components/schemas/DisplayConditionsDto"
+          },
+          "display_name": {
+            "type": "string"
+          },
+          "integration_status": {
+            "$ref": "#/components/schemas/IntegrationStatusDto"
+          },
+          "legal_name": {
+            "type": "string"
+          },
+          "license_document_count": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "lifecycle_status": {
+            "$ref": "#/components/schemas/LifecycleStatusDto"
+          },
+          "partner_id": {
+            "type": "string"
+          },
+          "partner_type": {
+            "$ref": "#/components/schemas/PartnerType"
+          },
+          "province_name": {
+            "type": "string"
+          },
+          "registered_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "system_source": {
+            "$ref": "#/components/schemas/SystemSource"
+          }
+        }
+      },
+      "PartnerRegisteredDto": {
+        "type": "object",
+        "description": "Rekanan yang baru didaftarkan.",
+        "required": [
+          "partner_id",
+          "lifecycle_status",
+          "registered_at"
+        ],
+        "properties": {
+          "lifecycle_status": {
+            "$ref": "#/components/schemas/LifecycleStatusDto"
+          },
+          "partner_id": {
+            "type": "string"
+          },
+          "registered_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "PartnerRegisteredEnvelope": {
+        "type": "object",
+        "description": "Respons rekanan yang baru didaftarkan.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/PartnerRegisteredDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "PartnerRegistrationRequest": {
+        "type": "object",
+        "description": "Pendaftaran rekanan (US-205 AC1). Rekening penerima dimasukkan Keuangan di halaman Keuangan rekanan (US-1923).",
+        "required": [
+          "legal_name",
+          "display_name",
+          "partner_type",
+          "address_line",
+          "province_name",
+          "city_name",
+          "time_zone",
+          "system_source",
+          "license_documents"
+        ],
+        "properties": {
+          "address_line": {
+            "type": "string",
+            "description": "Alamat usaha (1-500 karakter).",
+            "example": "Jl. Contoh Sehat No. 1",
+            "maxLength": 500
+          },
+          "also_outlet": {
+            "type": "boolean",
+            "description": "Hanya klinik: klinik juga menjual produk (outlet), AB-65."
+          },
+          "city_name": {
+            "type": "string",
+            "example": "Jakarta Selatan",
+            "maxLength": 100
+          },
+          "display_name": {
+            "type": "string",
+            "description": "Nama yang tampil ke pengguna (1-200 karakter).",
+            "example": "Klinik Sehat Sintetis",
+            "maxLength": 200
+          },
+          "legal_name": {
+            "type": "string",
+            "description": "Nama badan usaha (1-200 karakter).",
+            "example": "PT Klinik Sehat Sintetis",
+            "maxLength": 200
+          },
+          "license_documents": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LicenseDocumentRequest"
+            },
+            "description": "1-5 dokumen izin usaha."
+          },
+          "partner_type": {
+            "$ref": "#/components/schemas/PartnerType"
+          },
+          "postal_code": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Kode pos (opsional, angka).",
+            "example": "12345",
+            "maxLength": 16
+          },
+          "province_name": {
+            "type": "string",
+            "example": "DKI Jakarta",
+            "maxLength": 100
+          },
+          "system_source": {
+            "$ref": "#/components/schemas/SystemSource"
+          },
+          "time_zone": {
+            "type": "string",
+            "description": "`Asia/Jakarta` (WIB), `Asia/Makassar` (WITA), atau `Asia/Jayapura` (WIT).",
+            "example": "Asia/Jakarta"
+          }
+        },
+        "additionalProperties": false
+      },
       "PartnerServiceDto": {
         "type": "object",
         "description": "Satu layanan yang dipilih rekanan beserta harga rekanan yang berlaku (hanya untuk staf).",
@@ -14943,6 +15978,17 @@
           }
         },
         "additionalProperties": false
+      },
+      "PartnerType": {
+        "type": "string",
+        "description": "Jenis rekanan (DD A5.1 `partner_type`; kode sama dengan CHECK `ck_partner_partner_type`).",
+        "enum": [
+          "clinic",
+          "lab",
+          "beauty_store",
+          "medical_device_store",
+          "pharmacy"
+        ]
       },
       "PartnerUploadMethodDto": {
         "type": "string",
@@ -16135,6 +17181,16 @@
           "cancelled"
         ]
       },
+      "ReviewStatusDto": {
+        "type": "string",
+        "description": "Status pemeriksaan dokumen izin (DD A5.3).",
+        "enum": [
+          "pending",
+          "approved",
+          "rejected",
+          "superseded"
+        ]
+      },
       "RouteDto": {
         "type": "string",
         "description": "Rute verifikasi.",
@@ -16589,6 +17645,26 @@
           "rejected",
           "superseded"
         ]
+      },
+      "SettlementSummaryDto": {
+        "type": "object",
+        "description": "Ringkasan rekening settlement rekanan (diisi Keuangan, diputuskan Verifikator lain; US-1923). Tanpa nomor lengkap.",
+        "required": [
+          "has_pending_account"
+        ],
+        "properties": {
+          "active_account_last4": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "4 digit terakhir rekening Aktif; `null` bila belum ada."
+          },
+          "has_pending_account": {
+            "type": "boolean",
+            "description": "Ada rekening Menunggu persetujuan."
+          }
+        }
       },
       "SitePage": {
         "type": "string",
@@ -17139,6 +18215,14 @@
           }
         },
         "additionalProperties": false
+      },
+      "SystemSource": {
+        "type": "string",
+        "description": "Sumber sistem rekanan (DD A5.1 `system_source`, US-205 AC1).",
+        "enum": [
+          "own_system",
+          "rme_minimal"
+        ]
       },
       "TaxProfileDto": {
         "type": "object",

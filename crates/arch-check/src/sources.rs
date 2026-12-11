@@ -220,6 +220,12 @@ const EXEMPT_OBJECT_TYPES: &[(&str, &str, &str, &str)] = &[
         "partner_bank_document_file",
         "jenis objek audit dokumen rekening settlement klinik hanya di crate audit dan platform/service.rs (CR-057)",
     ),
+    (
+        "partner-license-document-object",
+        "PARTNER_LICENSE_DOCUMENT_OBJECT_TYPE",
+        "partner_license_document_file",
+        "jenis objek audit dokumen izin usaha rekanan hanya di crate audit dan platform/service.rs (US-205)",
+    ),
 ];
 /// Satu-satunya pemakai di luar crate `audit`.
 const EXEMPT_OBJECT_FILE: &str = "apps/rs-backend/src/modules/platform/service.rs";

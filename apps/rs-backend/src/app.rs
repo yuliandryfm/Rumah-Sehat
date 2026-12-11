@@ -526,7 +526,9 @@ mod tests {
         // + 2 tarif biaya layanan pembayaran korporat khusus Keuangan (CR-057 Paket 1C, US-1927: daftar, simpan)
         // + 2 buat dan nonaktifkan akun admin khusus Super Admin (US-208 AC1, AC2, AC5, TD-102)
         // + 1 margin per rekanan khusus Keuangan (US-809 AC1, AC4)
-        assert_eq!(entries.len(), 102);
+        // + 6 pendaftaran rekanan khusus Verifikator (US-205 AC1: daftar, daftarkan, detail, hapus, slot dokumen izin,
+        //   URL dokumen izin)
+        assert_eq!(entries.len(), 108);
         for ((method, path), policy) in entries {
             assert!(path.starts_with("/backoffice/v1/"), "{path}");
             if path == "/backoffice/v1/me" {
@@ -640,6 +642,18 @@ mod tests {
                     assert_eq!(policy, &expected, "{method} {path}");
                     continue;
                 }
+            }
+            // trace: US-205 AC1 (TD-90): pendaftaran rekanan beserta slot dan URL unduh dokumen izin hanya Verifikator;
+            // Super Admin dan sub-peran lain ditolak.
+            if path.starts_with("/backoffice/v1/partner-onboarding")
+                || path.starts_with("/backoffice/v1/partner-license-document")
+            {
+                assert_eq!(
+                    policy,
+                    &Policy::rs_admin(&[authz::AdminSubRole::Verifier]),
+                    "{method} {path}"
+                );
+                continue;
             }
             // KEPUTUSAN-578: pilihan layanan, harga, dan kapasitas paket rekanan hanya Super Admin.
             if path.starts_with("/backoffice/v1/partners") {

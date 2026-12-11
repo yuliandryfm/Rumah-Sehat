@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE app.partner SET deleted_at = $3, deleted_by = $2, delete_reason = $4, updated_at = $3, updated_by = $2 WHERE id = $1 AND deleted_at IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Timestamptz",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "ee73de202f5c61b1ba824a1edab245aeb0f9063a24ff636ee18fd165ab04a5dd"
+}

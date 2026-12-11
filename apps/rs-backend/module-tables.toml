@@ -136,6 +136,9 @@ tables = [
   "partner_tax_profile",
   "platform_tax_profile",
   "corporate_fee_tax_treatment",
+  # US-205 AC1: pendaftaran rekanan oleh Verifikator; kemampuan rekanan (DD A5.2) dan dokumen izin usaha (DD A5.3).
+  "partner_capability",
+  "partner_license_document",
 ]
 
 # A12 notifikasi payment gateway (US-802 slice 1, CR-047): modul Pembayaran (kode modul 08). Tabel jurnal A13 TIDAK

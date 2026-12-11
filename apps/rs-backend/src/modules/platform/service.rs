@@ -858,6 +858,8 @@ static BANK_TRANSFER_PROOF_FILE_POLICY: ObjectPolicy =
 /// Kebijakan objek audit dokumen kepemilikan rekening settlement klinik (US-1923; E-05 tanpa subjek, tenant = rekanan).
 static PARTNER_BANK_DOCUMENT_FILE_POLICY: ObjectPolicy =
     ObjectPolicy::clinical_or_document(audit::PARTNER_BANK_DOCUMENT_OBJECT_TYPE, &[]);
+static PARTNER_LICENSE_DOCUMENT_FILE_POLICY: ObjectPolicy =
+    ObjectPolicy::clinical_or_document(audit::PARTNER_LICENSE_DOCUMENT_OBJECT_TYPE, &[]);
 /// Nama aksi E-05 membuka berkas.
 const FILE_OPENED_ACTION: &str = "stored_file_opened";
 /// Nama aksi E-12 mengunduh berkas dokumen perusahaan oleh HR perusahaan itu (F1-T102).
@@ -900,7 +902,8 @@ fn audit_scope(access: FileAccess) -> (Option<Subject>, Option<Uuid>) {
             ..
         } => (None, Some(corporate_client_id)),
         FileAccess::StaffFinance { .. } => (None, None),
-        FileAccess::StaffPartner { partner_id, .. } => (None, Some(partner_id)),
+        FileAccess::StaffPartner { partner_id, .. }
+        | FileAccess::StaffPartnerLicense { partner_id, .. } => (None, Some(partner_id)),
     }
 }
 
@@ -918,6 +921,7 @@ fn file_event(
         }
         FileAccess::StaffFinance { .. } => &BANK_TRANSFER_PROOF_FILE_POLICY,
         FileAccess::StaffPartner { .. } => &PARTNER_BANK_DOCUMENT_FILE_POLICY,
+        FileAccess::StaffPartnerLicense { .. } => &PARTNER_LICENSE_DOCUMENT_FILE_POLICY,
         FileAccess::Owner | FileAccess::Staff { .. } => &STORED_FILE_POLICY,
     };
     // E-05: dibuka pihak selain subjek data; E-12: unduhan HR atas dokumen perusahaannya sendiri (PRD §7.1).
@@ -1003,7 +1007,8 @@ fn may_access(principal: &Principal, access: FileAccess, file: &repo::FileForDow
         FileAccess::Staff { roles, .. }
         | FileAccess::StaffCorporate { roles, .. }
         | FileAccess::StaffFinance { roles }
-        | FileAccess::StaffPartner { roles, .. } => {
+        | FileAccess::StaffPartner { roles, .. }
+        | FileAccess::StaffPartnerLicense { roles, .. } => {
             principal.account_type() == AccountType::RsAdmin
                 && roles.iter().any(|r| principal.has_sub_role(*r))
         }
@@ -1063,6 +1068,7 @@ pub(super) async fn issue_download_url_with(
             | FileAccess::StaffCorporate { .. }
             | FileAccess::StaffFinance { .. }
             | FileAccess::StaffPartner { .. }
+            | FileAccess::StaffPartnerLicense { .. }
             | FileAccess::CorporateHr { .. }
     ) {
         let event = file_event(
@@ -1283,6 +1289,11 @@ mod tests {
             "bank_transfer_proof_file"
         );
         assert!(PARTNER_BANK_DOCUMENT_FILE_POLICY.validate().is_ok());
+        assert!(PARTNER_LICENSE_DOCUMENT_FILE_POLICY.validate().is_ok());
+        assert_eq!(
+            PARTNER_LICENSE_DOCUMENT_FILE_POLICY.object_type(),
+            "partner_license_document_file"
+        );
         assert_eq!(
             PARTNER_BANK_DOCUMENT_FILE_POLICY.object_type(),
             "partner_bank_document_file"

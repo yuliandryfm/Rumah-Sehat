@@ -1,0 +1,88 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT lifecycle_status, integration_status, system_source, time_zone, created_by, deleted_at FROM app.partner WHERE id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "lifecycle_status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "partner",
+            "name": "lifecycle_status"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "integration_status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "partner",
+            "name": "integration_status"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "system_source",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "partner",
+            "name": "system_source"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "time_zone",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "partner",
+            "name": "time_zone"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "created_by",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "partner",
+            "name": "created_by"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "deleted_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "partner",
+            "name": "deleted_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      true,
+      true
+    ]
+  },
+  "hash": "77a9a5fce22ceedda32f1ab8834c744be2366cba9526dacf3116b03979b20106"
+}

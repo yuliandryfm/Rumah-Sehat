@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.partner_capability (id, created_by, updated_by, partner_id, capability) VALUES ($1, $2, $2, $3, $4)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "f8015584f5c0820aca0a3b30f01c048b7b0effa13fc8d66614dd344fd0acff8f"
+}

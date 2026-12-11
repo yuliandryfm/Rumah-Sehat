@@ -59,7 +59,7 @@ Story yang terblokir pertanyaan terbuka: US-1605 dan US-1606 (PT-24, L-06). Stor
 | US-202 | Pendaftaran tenaga kesehatan | BR-005, BR-102 | Must | 2 | Backlog |
 | US-203 | Verifikasi tenaga kesehatan | BR-005, BR-102 | Must | 2 | Backlog |
 | US-204 | Pemantauan masa berlaku SIP | BR-102 | Must | 2 | Backlog |
-| US-205 | Onboarding rekanan | BR-006, BR-031 | Must | 2 (PT-47; status integrasi penuh dari US-1405 di Fase 3) | Backlog |
+| US-205 | Onboarding rekanan | BR-006, BR-031 | Must | 2 (PT-47; status integrasi penuh dari US-1405 di Fase 3) | Sebagian (2026-12-10, KEPUTUSAN-1695): AC1 Verifikator mendaftarkan rekanan (data badan usaha, jenis klinik/outlet, zona waktu, 1–5 dokumen izin ADR-018) terbukti test + E2E; AC2 hanya tampilan syarat aktif (persetujuan dokumen US-1405); AC3 di US-702; AC4/AC5 menunggu L-02/L-03. Sebelumnya: Backlog |
 | US-206 | Akun admin mitra | BR-006 | Must | 2 | Backlog |
 | US-207 | Menonaktifkan dan mengaktifkan akun | BR-060 | Must | 2 (kaskade ke produk dan home visit di AC2 diverifikasi di Fase 4; AC5 reset MFA pasien oleh Layanan Pelanggan dari CR-018) | Backlog |
 | US-208 | Akun dan sub-peran admin Ruang Sehat | BR-060, BR-080 | Must | 1 (DoR AC terpenuhi, PRD v1.2 final; AC8 pemberitahuan sub-peran sensitif di Fase 2 bersama US-1003; bootstrap AC4 production menunggu PT-52). **v0.3:** layar kelola admin backoffice (F1-T67) di Fase 2; AC1–AC3 lewat API di Fase 1 `[USER] C21-P4`. **F1-T67 (2026-11-30):** layar Kelola admin (daftar dan ganti sub-peran, AC2, AC3, AC6, AC7) selesai; pembuatan dan penonaktifan akun lewat layar menunggu TD-102 | Selesai Fase 1 (2026-12-10, KEPUTUSAN-1691): AC1 undangan admin lewat worker IdP (VERIFY_EMAIL, UPDATE_PASSWORD, CONFIGURE_TOTP), AC2, AC3, AC5 nonaktif + logout, AC6, AC7 terbukti test + E2E KA-1..KA-3; AC4 bootstrap production PT-52, AC8 menunggu US-1003. Sebelumnya: Berjalan (audit CR-053 2026-12-07): merge `61e1086` (F1-T67), menu per peran `452a997`; sisa TD-102, AC8, E2E |
@@ -1487,6 +1487,9 @@ Keputusan: **Diterima** `[USER]` Telegram 2026-12-07 (disetujui user, diteruskan
 | TD-653 | Akun undangan admin yang ditinggalkan (worker gagal permanen) tetap menyimpan sub-peran dan `staff_nik_bidx`; perlu jalur batal undangan (pertanyaan pemilik: batal dari layar?) | Laporan agent US-208 | Terbuka |
 | TD-654 | Risiko sisa ADR-030 langkah 5: worker IdP memegang `manage-users` realm admin; bila dibobol, penyerang dapat reset password/TOTP Super Admin. Catat di risk register dan pantau admin event klien `rs-backend-idp-worker`; path KV e2e berbeda dari policy production, pastikan skrip deploy memakai path policy | Review keamanan US-208 | Terbuka |
 | TD-655 | Riwayat margin rekanan dibatasi 50 baris tanpa paginasi; halaman margin default (TD-430) belum dibuat | Laporan agent US-809 | Terbuka |
+| TD-656 | Belum ada endpoint ubah data rekanan hasil pendaftaran, dan rekanan berstatus Ditolak belum bisa dihapus | Laporan agent US-205 | Terbuka |
+| TD-657 | Tabel dokumen wajib per jenis rekanan dan aturan dokumen kedaluwarsa (US-205 AC4/AC5) menunggu L-02/L-03; sementara hanya `business_license` diterima | Laporan agent US-205 | Terbuka |
+| TD-658 | Menu Verifikator kini 8 tab; di desktop 1280 px tab terakhir terpotong ("Reka"). Kuota slot unggah 30/jam dihitung per bucket `license_document`, dipakai bersama dokumen rekening dan perusahaan | Laporan agent + review keamanan US-205 | Terbuka |
 
 _Belum ada._
 

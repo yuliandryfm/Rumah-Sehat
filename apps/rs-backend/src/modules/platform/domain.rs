@@ -167,6 +167,11 @@ pub enum UploadPurpose {
     /// rekanan dan perusahaan, kategori `partner_bank_document`. Foto JPG/PNG atau PDF dengan pemeriksaan konten aktif.
     /// Jenis dokumen yang diterima klinik `[TIDAK DIKETAHUI]` sampai perjanjian klinik (PT-82).
     PartnerBankDocument,
+    /// Dokumen izin usaha rekanan yang dilampirkan Verifikator saat pendaftaran rekanan (US-205 AC1, DD A5.3
+    /// `partner_license_document`; ADR-018). Bucket `license_document`, kategori `partner_license_document`. Foto
+    /// JPG/PNG atau PDF dengan pemeriksaan konten aktif. Jenis dokumen wajib per jenis rekanan `[TIDAK DIKETAHUI]`
+    /// (L-02, L-03; US-205 AC4).
+    PartnerLicenseDocument,
 }
 
 impl UploadPurpose {
@@ -178,6 +183,7 @@ impl UploadPurpose {
             Self::CorporateDocument => LogicalBucket::LicenseDocument,
             Self::BankTransferProof => LogicalBucket::ClaimEvidence,
             Self::PartnerBankDocument => LogicalBucket::LicenseDocument,
+            Self::PartnerLicenseDocument => LogicalBucket::LicenseDocument,
         }
     }
 
@@ -189,6 +195,7 @@ impl UploadPurpose {
             Self::CorporateDocument => "corporate_document",
             Self::BankTransferProof => "bank_transfer_proof",
             Self::PartnerBankDocument => "partner_bank_document",
+            Self::PartnerLicenseDocument => "partner_license_document",
         }
     }
 
@@ -204,7 +211,10 @@ impl UploadPurpose {
             Self::KtpPhoto | Self::ContentImage => {
                 matches!(format, FileFormat::Jpeg | FileFormat::Png)
             }
-            Self::CorporateDocument | Self::BankTransferProof | Self::PartnerBankDocument => true,
+            Self::CorporateDocument
+            | Self::BankTransferProof
+            | Self::PartnerBankDocument
+            | Self::PartnerLicenseDocument => true,
         }
     }
 }
@@ -513,6 +523,17 @@ mod tests {
             UploadPurpose::CorporateDocument.category(),
             "corporate_document"
         );
+        // trace: US-205 AC1 (dokumen izin usaha rekanan, ADR-018): bucket dokumen, kategori sendiri, PDF diterima.
+        assert_eq!(
+            UploadPurpose::PartnerLicenseDocument.bucket(),
+            LogicalBucket::LicenseDocument
+        );
+        assert_eq!(
+            UploadPurpose::PartnerLicenseDocument.category(),
+            "partner_license_document"
+        );
+        assert!(UploadPurpose::PartnerLicenseDocument.allows(FileFormat::Pdf));
+        assert!(UploadPurpose::PartnerLicenseDocument.allows(FileFormat::Jpeg));
         for b in LogicalBucket::ALL {
             assert_eq!(LogicalBucket::parse(b.as_str()), Some(b));
         }

@@ -1,0 +1,100 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id, document_type_code, document_number, issued_on, expires_on, review_status, created_at FROM app.partner_license_document WHERE partner_id = $1 AND deleted_at IS NULL ORDER BY created_at, id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "partner_license_document",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "document_type_code",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "partner_license_document",
+            "name": "document_type_code"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "document_number",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "partner_license_document",
+            "name": "document_number"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "issued_on",
+        "type_info": "Date",
+        "origin": {
+          "Table": {
+            "table": "partner_license_document",
+            "name": "issued_on"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "expires_on",
+        "type_info": "Date",
+        "origin": {
+          "Table": {
+            "table": "partner_license_document",
+            "name": "expires_on"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "review_status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "partner_license_document",
+            "name": "review_status"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "partner_license_document",
+            "name": "created_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      true,
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "1edae6bda6f57dc96ffef5660d32d13bd0ef7ed69352646fad05aa72e946647f"
+}

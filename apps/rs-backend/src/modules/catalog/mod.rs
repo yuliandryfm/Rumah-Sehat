@@ -5,8 +5,9 @@
 //!
 //! Tabel milik modul: `partner` (A5.1), `margin_rule` (A6.1), `service_type`, `partner_service_offer`,
 //! `partner_service_price` (A7.8-A7.10), `tax_rate` (A6.8, EN-24: tarif pajak PB-21, dibaca `pricing`;
-//! endpoint tulis milik US-812 AC4). Pendaftaran rekanan (US-205) dan pengaturan margin (US-809) menulis `partner`
-//! dan `margin_rule` di task masing-masing; modul ini hanya membacanya.
+//! endpoint tulis milik US-812 AC4). Pendaftaran rekanan oleh Verifikator (US-205 AC1, `onboarding`) menulis `partner`,
+//! `partner_capability` (A5.2), dan `partner_license_document` (A5.3); pengaturan margin (US-809) menulis
+//! `margin_rule` di task-nya.
 //! Rancangan: master hanya ditulis Super Admin (KEPUTUSAN-577); besaran margin masih belum diputuskan (gagal-tertutup):
 //! `docs/cr/CR-047-bo-korporat-fase-1.md` §18. Submodul privat; hanya `api` yang terlihat dari luar.
 
@@ -19,6 +20,10 @@ mod finance_dto;
 mod finance_http;
 mod finance_repo;
 mod http;
+mod onboarding;
+mod onboarding_dto;
+mod onboarding_http;
+mod onboarding_repo;
 mod policy;
 mod pricing;
 mod repo;
@@ -32,6 +37,7 @@ pub(crate) fn backoffice_router() -> PolicyRouter<AppState> {
     PolicyRouter::new()
         .merge(http::backoffice_router())
         .merge(finance_http::router())
+        .merge(onboarding_http::router())
 }
 
 /// Rute katalog paket korporat untuk HR (`/v1/corporate/catalog`, `openapi/korporat.json`).

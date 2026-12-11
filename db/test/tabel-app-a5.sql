@@ -1,5 +1,6 @@
 -- db/test/tabel-app-a5.sql: test tabel katalog C8 (CR-047, KEPUTUSAN-548) di database ruang_sehat: partner (A5.1),
 -- margin_rule (A6.1), service_type (A7.8), partner_service_offer (A7.9), partner_service_price (A7.10), semuanya kelas M.
+-- Bagian 3 (US-205 AC1): partner_capability (M) dan partner_license_document (M).
 -- Didahului db/test/lib.sql; dijalankan superuser setelah migrasi. Aturan kelas generik (T-06/T-07/T-08) di
 -- db/test/kelas-app.sql bagian A, T-01/T-20 generik di db/test/katalog.sql. Berkas ini memeriksa struktur khusus
 -- (komentar kelas, hak tabel persis tanpa DELETE, kolom anonymize, trigger, CHECK) dan perilaku dengan role sungguhan
@@ -220,4 +221,133 @@ BEGIN
     RAISE EXCEPTION 'GAGAL pembersihan tabel-app-a5: data uji tersisa';
   END IF;
   RAISE NOTICE 'LULUS pembersihan tabel-app-a5: tidak ada data uji tersisa (ROLLBACK)';
+END $$;
+
+-- 3. US-205 AC1 onboarding rekanan (migrasi 20261210750000): partner_capability (M), partner_license_document (M).
+SELECT pg_temp.uji_nol('US-205 komentar kelas: partner_capability dan partner_license_document kelas M modul katalog',
+  ARRAY(SELECT format('%s: %s', t, coalesce(obj_description(to_regclass('app.' || t), 'pg_class'), '<tidak ada>'))
+          FROM (VALUES ('partner_capability'), ('partner_license_document')) v(t)
+         WHERE obj_description(to_regclass('app.' || t), 'pg_class') IS DISTINCT FROM 'class:M module:katalog'));
+SELECT pg_temp.uji_nol('US-205 hak tabel persis (M: rs_app S,I,U + pekerja privasi S); tanpa DELETE, relay, rotasi kunci, PUBLIC; tanpa hak kolom',
+  ARRAY(SELECT format('%s: %s', v.t, coalesce(a.k, '<kosong>'))
+          FROM (VALUES ('partner_capability'), ('partner_license_document')) v(t)
+          LEFT JOIN LATERAL (
+            SELECT string_agg(CASE WHEN x.grantee = 0 THEN 'PUBLIC' ELSE pg_get_userbyid(x.grantee) END || ':' || x.privilege_type,
+                              ',' ORDER BY 1) AS k
+              FROM pg_class c, aclexplode(c.relacl) x
+             WHERE c.oid = to_regclass('app.' || v.t) AND x.grantee <> c.relowner) a ON true
+         WHERE a.k IS DISTINCT FROM 'rs_app:INSERT,rs_app:SELECT,rs_app:UPDATE,rs_privacy_worker:SELECT'
+        UNION ALL
+        SELECT format('%s.%s: %s', att.attrelid::regclass, att.attname, att.attacl::text) FROM pg_attribute att
+         WHERE att.attrelid IN ('app.partner_capability'::regclass, 'app.partner_license_document'::regclass)
+           AND att.attnum > 0 AND att.attacl IS NOT NULL));
+SELECT pg_temp.uji_nol('US-205 tanpa kolom anonymize/*_enc/*_bidx dan tanpa trigger',
+  ARRAY(SELECT format('%s.%s', attrelid::regclass, attname) FROM pg_attribute
+         WHERE attrelid IN ('app.partner_capability'::regclass, 'app.partner_license_document'::regclass)
+           AND attnum > 0 AND NOT attisdropped
+           AND (col_description(attrelid, attnum) IS NOT NULL OR attname ~ '(_enc|_bidx|_bidx_key_version)$')
+        UNION ALL
+        SELECT tgrelid::regclass || '.' || tgname FROM pg_trigger
+         WHERE tgrelid IN ('app.partner_capability'::regclass, 'app.partner_license_document'::regclass) AND NOT tgisinternal));
+SELECT pg_temp.uji_nol('US-205 index dan unik: layanan unik per rekanan (belum dihapus), berkas dipakai sekali',
+  ARRAY(SELECT x FROM (VALUES
+      ('uqp_partner_capability_partner_id_capability',
+       'CREATE UNIQUE INDEX uqp_partner_capability_partner_id_capability ON app.partner_capability USING btree (partner_id, capability) WHERE (deleted_at IS NULL)'),
+      ('ix_partner_capability_partner_id',
+       'CREATE INDEX ix_partner_capability_partner_id ON app.partner_capability USING btree (partner_id)'),
+      ('uq_partner_license_document_file_id',
+       'CREATE UNIQUE INDEX uq_partner_license_document_file_id ON app.partner_license_document USING btree (file_id)'),
+      ('ix_partner_license_document_partner_id_created_at',
+       'CREATE INDEX ix_partner_license_document_partner_id_created_at ON app.partner_license_document USING btree (partner_id, created_at)')) v(n, def),
+        LATERAL (SELECT format('%s: %s', v.n, coalesce(pg_get_indexdef(to_regclass('app.' || v.n)), '<tidak ada>')) AS x) z
+         WHERE x IS DISTINCT FROM format('%s: %s', v.n, v.def)));
+
+SELECT pg_temp.uji_nol('US-205 CHECK status pemeriksaan dokumen persis (urutan evaluasi CHECK tidak dijamin, jadi definisinya diperiksa di sini)',
+  ARRAY(SELECT x FROM (VALUES
+      ('ck_partner_license_document_review_status',
+       'CHECK ((review_status = ANY (ARRAY[''pending''::text, ''approved''::text, ''rejected''::text, ''superseded''::text])))'),
+      ('ck_partner_capability_capability',
+       'CHECK ((capability = ANY (ARRAY[''clinic''::text, ''lab''::text, ''outlet''::text])))')) v(n, def),
+        LATERAL (SELECT format('%s: %s', v.n, coalesce((SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = v.n), '<tidak ada>')) AS x) z
+         WHERE x IS DISTINCT FROM format('%s: %s', v.n, v.def)));
+
+BEGIN;
+SET LOCAL ROLE rs_migration;
+INSERT INTO app.account (id, account_type, idp_realm, idp_subject, email, status, status_changed_at, full_name)
+  VALUES ('00000000-0000-7000-8000-0000000a5201', 'rs_admin', 'admin', 'sub-a5-205', 'a5-205@contoh.invalid', 'active', now(), 'Verifikator Sintetis');
+INSERT INTO app.stored_file (id, bucket, object_key, category, mime_type, size_bytes, sha256, validated_at) VALUES
+  ('00000000-0000-7000-8000-0000000a5211', 'license_document', 'a5-205-objek-1', 'partner_license_document', 'application/pdf', 10, decode(repeat('ab', 32), 'hex'), now()),
+  ('00000000-0000-7000-8000-0000000a5212', 'license_document', 'a5-205-objek-2', 'partner_license_document', 'image/png', 10, decode(repeat('cd', 32), 'hex'), now());
+RESET ROLE;
+SELECT pg_temp.uji_boleh('US-205 rs_api mendaftarkan klinik sekaligus outlet dengan dokumen izin menunggu pemeriksaan', 'rs_api',
+  'INSERT INTO app.partner (id, legal_name, display_name, partner_type, address_line, province_name, city_name, time_zone, system_source, lifecycle_status, integration_status, integration_status_changed_at) VALUES '
+  || '(''00000000-0000-7000-8000-0000000a5202'', ''PT Klinik Uji'', ''Klinik Uji'', ''clinic'', ''Jl. Uji 3'', ''DKI Jakarta'', ''Jakarta Barat'', ''Asia/Jakarta'', ''own_system'', ''pending_verification'', ''not_started'', now()); '
+  || 'INSERT INTO app.partner_capability (id, partner_id, capability) VALUES '
+  || '(''00000000-0000-7000-8000-0000000a5221'', ''00000000-0000-7000-8000-0000000a5202'', ''clinic''), '
+  || '(''00000000-0000-7000-8000-0000000a5222'', ''00000000-0000-7000-8000-0000000a5202'', ''outlet''); '
+  || 'INSERT INTO app.partner_license_document (id, partner_id, document_type_code, document_number, issued_on, expires_on, file_id, review_status) VALUES '
+  || '(''00000000-0000-7000-8000-0000000a5231'', ''00000000-0000-7000-8000-0000000a5202'', ''business_license'', ''NIB-UJI'', ''2026-01-01'', ''2031-01-01'', ''00000000-0000-7000-8000-0000000a5211'', ''pending'')', 1);
+SELECT pg_temp.uji_boleh('US-205 keputusan dokumen disetujui dengan pemutus dan waktunya', 'rs_api',
+  'UPDATE app.partner_license_document SET review_status = ''approved'', reviewed_at = now(), reviewed_by = ''00000000-0000-7000-8000-0000000a5201'', updated_at = now() WHERE id = ''00000000-0000-7000-8000-0000000a5231''', 1);
+SELECT pg_temp.uji_boleh('US-205 layanan dihapus lunak dengan alasan lalu boleh didaftarkan ulang', 'rs_api',
+  'UPDATE app.partner_capability SET deleted_at = now(), delete_reason = ''salah'' WHERE id = ''00000000-0000-7000-8000-0000000a5222''; '
+  || 'INSERT INTO app.partner_capability (id, partner_id, capability) VALUES (''00000000-0000-7000-8000-0000000a5223'', ''00000000-0000-7000-8000-0000000a5202'', ''outlet'')', 1);
+SELECT pg_temp.uji_tolak('US-205 NEG layanan di luar daftar', 'rs_api',
+  'INSERT INTO app.partner_capability (id, partner_id, capability) VALUES (''00000000-0000-7000-8000-0000000a5224'', ''00000000-0000-7000-8000-0000000a5202'', ''pharmacy'')',
+  '23514', 'ck_partner_capability_capability');
+SELECT pg_temp.uji_tolak('US-205 NEG layanan ganda yang belum dihapus', 'rs_api',
+  'INSERT INTO app.partner_capability (id, partner_id, capability) VALUES (''00000000-0000-7000-8000-0000000a5224'', ''00000000-0000-7000-8000-0000000a5202'', ''clinic'')',
+  '23505', 'uqp_partner_capability_partner_id_capability');
+SELECT pg_temp.uji_tolak('US-205 NEG layanan untuk rekanan yang tidak ada', 'rs_api',
+  'INSERT INTO app.partner_capability (id, partner_id, capability) VALUES (''00000000-0000-7000-8000-0000000a5224'', ''00000000-0000-7000-8000-0000000a5299'', ''lab'')',
+  '23503', 'fk_partner_capability_partner_id');
+SELECT pg_temp.uji_tolak('US-205 NEG hapus lunak layanan tanpa alasan', 'rs_api',
+  'UPDATE app.partner_capability SET deleted_at = now() WHERE id = ''00000000-0000-7000-8000-0000000a5221''',
+  '23514', 'ck_partner_capability_soft_delete');
+SELECT pg_temp.uji_tolak('US-205 NEG berkas yang sama dipakai dua dokumen', 'rs_api',
+  'INSERT INTO app.partner_license_document (id, partner_id, document_type_code, file_id, review_status) VALUES (''00000000-0000-7000-8000-0000000a5232'', ''00000000-0000-7000-8000-0000000a5202'', ''business_license'', ''00000000-0000-7000-8000-0000000a5211'', ''pending'')',
+  '23505', 'uq_partner_license_document_file_id');
+SELECT pg_temp.uji_tolak('US-205 NEG dokumen dengan berkas yang tidak ada', 'rs_api',
+  'INSERT INTO app.partner_license_document (id, partner_id, document_type_code, file_id, review_status) VALUES (''00000000-0000-7000-8000-0000000a5232'', ''00000000-0000-7000-8000-0000000a5202'', ''business_license'', ''00000000-0000-7000-8000-0000000a5299'', ''pending'')',
+  '23503', 'fk_partner_license_document_file_id');
+SELECT pg_temp.uji_tolak('US-205 NEG kode jenis dokumen salah format', 'rs_api',
+  'INSERT INTO app.partner_license_document (id, partner_id, document_type_code, file_id, review_status) VALUES (''00000000-0000-7000-8000-0000000a5232'', ''00000000-0000-7000-8000-0000000a5202'', ''Izin-Usaha'', ''00000000-0000-7000-8000-0000000a5212'', ''pending'')',
+  '23514', 'ck_partner_license_document_document_type_code');
+SELECT pg_temp.uji_tolak('US-205 NEG nomor dokumen hanya spasi', 'rs_api',
+  'INSERT INTO app.partner_license_document (id, partner_id, document_type_code, document_number, file_id, review_status) VALUES (''00000000-0000-7000-8000-0000000a5232'', ''00000000-0000-7000-8000-0000000a5202'', ''business_license'', ''   '', ''00000000-0000-7000-8000-0000000a5212'', ''pending'')',
+  '23514', 'ck_partner_license_document_document_number_length');
+SELECT pg_temp.uji_tolak('US-205 NEG berlaku sampai sebelum tanggal terbit', 'rs_api',
+  'INSERT INTO app.partner_license_document (id, partner_id, document_type_code, issued_on, expires_on, file_id, review_status) VALUES (''00000000-0000-7000-8000-0000000a5232'', ''00000000-0000-7000-8000-0000000a5202'', ''business_license'', ''2027-01-02'', ''2027-01-01'', ''00000000-0000-7000-8000-0000000a5212'', ''pending'')',
+  '23514', 'ck_partner_license_document_dates');
+SELECT pg_temp.uji_tolak('US-205 NEG status pemeriksaan di luar daftar', 'rs_api',
+  'INSERT INTO app.partner_license_document (id, partner_id, document_type_code, file_id, review_status) VALUES (''00000000-0000-7000-8000-0000000a5232'', ''00000000-0000-7000-8000-0000000a5202'', ''business_license'', ''00000000-0000-7000-8000-0000000a5212'', ''expired'')',
+  '23514', 'ck_partner_license_document_review_(status|decision)');
+SELECT pg_temp.uji_tolak('US-205 NEG dokumen menunggu dengan pemutus terisi', 'rs_api',
+  'INSERT INTO app.partner_license_document (id, partner_id, document_type_code, file_id, review_status, reviewed_at, reviewed_by) VALUES (''00000000-0000-7000-8000-0000000a5232'', ''00000000-0000-7000-8000-0000000a5202'', ''business_license'', ''00000000-0000-7000-8000-0000000a5212'', ''pending'', now(), ''00000000-0000-7000-8000-0000000a5201'')',
+  '23514', 'ck_partner_license_document_review_decision');
+SELECT pg_temp.uji_tolak('US-205 NEG penolakan tanpa alasan', 'rs_api',
+  'UPDATE app.partner_license_document SET review_status = ''rejected'', reviewed_at = now(), reviewed_by = ''00000000-0000-7000-8000-0000000a5201'', rejection_reason = NULL WHERE id = ''00000000-0000-7000-8000-0000000a5231''',
+  '23514', 'ck_partner_license_document_review_decision');
+SELECT pg_temp.uji_tolak('US-205 NEG persetujuan tanpa pemutus', 'rs_api',
+  'UPDATE app.partner_license_document SET reviewed_by = NULL WHERE id = ''00000000-0000-7000-8000-0000000a5231''',
+  '23514', 'ck_partner_license_document_review_decision');
+SELECT pg_temp.uji_tolak('US-205 NEG DELETE dokumen izin untuk rs_api', 'rs_api',
+  'DELETE FROM app.partner_license_document WHERE id = ''00000000-0000-7000-8000-0000000a5231''', '42501', 'permission denied for table partner_license_document');
+SELECT pg_temp.uji_tolak('US-205 NEG DELETE layanan untuk rs_api', 'rs_api',
+  'DELETE FROM app.partner_capability WHERE id = ''00000000-0000-7000-8000-0000000a5221''', '42501', 'permission denied for table partner_capability');
+SELECT pg_temp.uji_tolak('US-205 NEG pekerja privasi mengubah dokumen izin', 'rs_privacy_worker_login',
+  'UPDATE app.partner_license_document SET document_number = ''x'' WHERE id = ''00000000-0000-7000-8000-0000000a5231''', '42501', 'permission denied for table partner_license_document');
+SELECT pg_temp.uji_tolak('US-205 NEG relay audit membaca dokumen izin', 'rs_audit_relay_login',
+  'SELECT id FROM app.partner_license_document', '42501', 'permission denied for table partner_license_document');
+SELECT pg_temp.uji_tolak('US-205 NEG rotasi kunci membaca layanan rekanan', 'rs_key_rotation',
+  'SELECT id FROM app.partner_capability', '42501', 'permission denied for table partner_capability');
+ROLLBACK;
+
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM app.partner_capability) OR EXISTS (SELECT 1 FROM app.partner_license_document)
+     OR EXISTS (SELECT 1 FROM app.partner) THEN
+    RAISE EXCEPTION 'GAGAL pembersihan tabel-app-a5 US-205: data uji tersisa';
+  END IF;
+  RAISE NOTICE 'LULUS pembersihan tabel-app-a5 US-205: tidak ada data uji tersisa (ROLLBACK)';
 END $$;

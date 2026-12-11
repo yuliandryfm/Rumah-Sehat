@@ -635,6 +635,16 @@ pub enum FileAccess {
         /// Rekanan pemilik rekening.
         partner_id: Uuid,
     },
+    /// Admin Ruang Sehat dengan salah satu sub-peran `roles` (Verifikator) membuka dokumen izin usaha rekanan (US-205
+    /// AC1, DD A5.3) yang relasinya ke rekanan sudah diperiksa modul pemanggil. Seperti [`FileAccess::StaffPartner`]:
+    /// E-05 tanpa subjek dengan `tenant_id` = `partner_id`, atas jenis objek `partner_license_document_file`; dicatat dan
+    /// di-commit sebelum URL diterbitkan.
+    StaffPartnerLicense {
+        /// Sub-peran yang diizinkan (minimal satu harus dipegang).
+        roles: &'static [AdminSubRole],
+        /// Rekanan pemilik dokumen.
+        partner_id: Uuid,
+    },
 }
 
 /// Permintaan URL unduh.

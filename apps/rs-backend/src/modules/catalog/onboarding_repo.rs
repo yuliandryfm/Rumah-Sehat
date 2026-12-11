@@ -1,0 +1,294 @@
+//! Akses data pendaftaran rekanan oleh Verifikator (US-205 AC1): `partner` (A5.1), `partner_capability` (A5.2),
+//! `partner_license_document` (A5.3), dan ringkasan rekening settlement (`partner_bank_account`, A5.4) tanpa nomor.
+//! Query default menyaring rekanan dan baris yang terhapus (ADR-003).
+
+use foundation::Uuid;
+use sqlx::{PgConnection, PgPool};
+use time::{Date, OffsetDateTime};
+
+/// Satu rekanan di daftar pendaftaran beserta bahan tiga syarat tampil (US-205 AC2, ditampilkan saja).
+pub(super) struct OnboardingRow {
+    pub(super) id: Uuid,
+    pub(super) legal_name: String,
+    pub(super) display_name: String,
+    pub(super) partner_type: String,
+    pub(super) also_outlet: bool,
+    pub(super) city_name: String,
+    pub(super) province_name: String,
+    pub(super) system_source: String,
+    pub(super) lifecycle_status: String,
+    pub(super) integration_status: String,
+    pub(super) created_at: OffsetDateTime,
+    /// Dokumen izin yang masih berlaku untuk diperiksa (bukan `superseded`).
+    pub(super) document_count: i64,
+    /// Dokumen yang sudah disetujui.
+    pub(super) approved_document_count: i64,
+    /// Margin `margin_rule` milik rekanan atau margin default berlaku (KEPUTUSAN-1310), sama dengan `repo::list_partners`.
+    pub(super) margin_configured: bool,
+}
+
+pub(super) async fn list(pool: &PgPool) -> Result<Vec<OnboardingRow>, sqlx::Error> {
+    sqlx::query_as!(
+        OnboardingRow,
+        r#"SELECT p.id, p.legal_name, p.display_name, p.partner_type,
+                  EXISTS (SELECT 1 FROM app.partner_capability c
+                           WHERE c.partner_id = p.id AND c.capability = 'outlet' AND c.deleted_at IS NULL)
+                      AND p.partner_type = 'clinic' AS "also_outlet!",
+                  p.city_name, p.province_name, p.system_source, p.lifecycle_status, p.integration_status,
+                  p.created_at,
+                  (SELECT count(*) FROM app.partner_license_document d
+                    WHERE d.partner_id = p.id AND d.deleted_at IS NULL
+                      AND d.review_status <> 'superseded') AS "document_count!",
+                  (SELECT count(*) FROM app.partner_license_document d
+                    WHERE d.partner_id = p.id AND d.deleted_at IS NULL
+                      AND d.review_status = 'approved') AS "approved_document_count!",
+                  (EXISTS (SELECT 1 FROM app.margin_rule m
+                            WHERE m.partner_id = p.id AND m.deleted_at IS NULL AND m.effective_from <= now())
+                   OR EXISTS (SELECT 1 FROM app.default_margin dm
+                               WHERE dm.deleted_at IS NULL AND dm.effective_from <= now()))
+                      AS "margin_configured!"
+           FROM app.partner p
+           WHERE p.deleted_at IS NULL
+           ORDER BY p.created_at DESC, p.id DESC"#,
+    )
+    .fetch_all(pool)
+    .await
+}
+
+/// Data rekanan untuk halaman detail pendaftaran.
+pub(super) struct PartnerRow {
+    pub(super) id: Uuid,
+    pub(super) legal_name: String,
+    pub(super) display_name: String,
+    pub(super) partner_type: String,
+    pub(super) address_line: String,
+    pub(super) province_name: String,
+    pub(super) city_name: String,
+    pub(super) postal_code: Option<String>,
+    pub(super) time_zone: String,
+    pub(super) system_source: String,
+    pub(super) lifecycle_status: String,
+    pub(super) integration_status: String,
+    pub(super) created_at: OffsetDateTime,
+    pub(super) margin_configured: bool,
+    /// Rekening Aktif (4 digit terakhir) dan ada rekening Menunggu persetujuan (CR-057 Paket 1, diisi Keuangan).
+    pub(super) active_account_last4: Option<String>,
+    pub(super) has_pending_account: bool,
+}
+
+pub(super) async fn partner(
+    conn: &mut PgConnection,
+    id: Uuid,
+) -> Result<Option<PartnerRow>, sqlx::Error> {
+    sqlx::query_as!(
+        PartnerRow,
+        r#"SELECT p.id, p.legal_name, p.display_name, p.partner_type, p.address_line, p.province_name,
+                  p.city_name, p.postal_code, p.time_zone, p.system_source, p.lifecycle_status,
+                  p.integration_status, p.created_at,
+                  (EXISTS (SELECT 1 FROM app.margin_rule m
+                            WHERE m.partner_id = p.id AND m.deleted_at IS NULL AND m.effective_from <= now())
+                   OR EXISTS (SELECT 1 FROM app.default_margin dm
+                               WHERE dm.deleted_at IS NULL AND dm.effective_from <= now()))
+                      AS "margin_configured!",
+                  (SELECT a.account_number_last4::text FROM app.partner_bank_account a
+                    WHERE a.partner_id = p.id AND a.approval_status = 'active' AND a.deleted_at IS NULL)
+                      AS "active_account_last4?",
+                  EXISTS (SELECT 1 FROM app.partner_bank_account x
+                           WHERE x.partner_id = p.id AND x.approval_status = 'pending_approval'
+                             AND x.deleted_at IS NULL) AS "has_pending_account!"
+           FROM app.partner p
+           WHERE p.id = $1 AND p.deleted_at IS NULL"#,
+        id,
+    )
+    .fetch_optional(conn)
+    .await
+}
+
+/// Kemampuan rekanan yang belum terhapus (DD A5.2), urut kode.
+pub(super) async fn capabilities(
+    conn: &mut PgConnection,
+    partner_id: Uuid,
+) -> Result<Vec<String>, sqlx::Error> {
+    sqlx::query_scalar!(
+        "SELECT capability FROM app.partner_capability \
+          WHERE partner_id = $1 AND deleted_at IS NULL ORDER BY capability",
+        partner_id,
+    )
+    .fetch_all(conn)
+    .await
+}
+
+/// Dokumen izin usaha rekanan (tanpa yang terhapus). Berkas (`stored_file`, milik modul platform) tidak dibaca di
+/// sini; jenis dan ukurannya terbit bersama URL unduh.
+pub(super) struct LicenseDocumentRow {
+    pub(super) id: Uuid,
+    pub(super) document_type_code: String,
+    pub(super) document_number: Option<String>,
+    pub(super) issued_on: Option<Date>,
+    pub(super) expires_on: Option<Date>,
+    pub(super) review_status: String,
+    pub(super) created_at: OffsetDateTime,
+}
+
+pub(super) async fn license_documents(
+    conn: &mut PgConnection,
+    partner_id: Uuid,
+) -> Result<Vec<LicenseDocumentRow>, sqlx::Error> {
+    sqlx::query_as!(
+        LicenseDocumentRow,
+        "SELECT id, document_type_code, document_number, issued_on, expires_on, review_status, created_at \
+           FROM app.partner_license_document \
+          WHERE partner_id = $1 AND deleted_at IS NULL \
+          ORDER BY created_at, id",
+        partner_id,
+    )
+    .fetch_all(conn)
+    .await
+}
+
+/// Rekanan dan berkas satu dokumen izin; dokumen atau rekanan terhapus = tidak ada.
+pub(super) async fn license_document_file(
+    pool: &PgPool,
+    document_id: Uuid,
+) -> Result<Option<(Uuid, Uuid)>, sqlx::Error> {
+    let r = sqlx::query!(
+        "SELECT d.partner_id, d.file_id FROM app.partner_license_document d \
+           JOIN app.partner p ON p.id = d.partner_id \
+          WHERE d.id = $1 AND d.deleted_at IS NULL AND p.deleted_at IS NULL",
+        document_id,
+    )
+    .fetch_optional(pool)
+    .await?;
+    Ok(r.map(|r| (r.partner_id, r.file_id)))
+}
+
+/// Rekanan baru dari pendaftaran Verifikator: Menunggu verifikasi, integrasi belum dimulai (US-205 AC1, US-1405 AC1).
+pub(super) struct NewPartner<'a> {
+    pub(super) id: Uuid,
+    pub(super) created_by: Uuid,
+    pub(super) legal_name: &'a str,
+    pub(super) display_name: &'a str,
+    pub(super) partner_type: &'a str,
+    pub(super) address_line: &'a str,
+    pub(super) province_name: &'a str,
+    pub(super) city_name: &'a str,
+    pub(super) postal_code: Option<&'a str>,
+    pub(super) time_zone: &'a str,
+    pub(super) system_source: &'a str,
+    pub(super) now: OffsetDateTime,
+}
+
+pub(super) async fn insert_partner(
+    conn: &mut PgConnection,
+    p: &NewPartner<'_>,
+) -> Result<OffsetDateTime, sqlx::Error> {
+    sqlx::query_scalar!(
+        "INSERT INTO app.partner (id, created_by, updated_by, legal_name, display_name, partner_type, address_line, \
+                                  province_name, city_name, postal_code, time_zone, system_source, lifecycle_status, \
+                                  integration_status, integration_status_changed_at) \
+         VALUES ($1, $2, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'pending_verification', 'not_started', $12) \
+         RETURNING created_at",
+        p.id,
+        p.created_by,
+        p.legal_name,
+        p.display_name,
+        p.partner_type,
+        p.address_line,
+        p.province_name,
+        p.city_name,
+        p.postal_code,
+        p.time_zone,
+        p.system_source,
+        p.now,
+    )
+    .fetch_one(conn)
+    .await
+}
+
+pub(super) async fn insert_capability(
+    conn: &mut PgConnection,
+    partner_id: Uuid,
+    capability: &str,
+    created_by: Uuid,
+) -> Result<(), sqlx::Error> {
+    sqlx::query!(
+        "INSERT INTO app.partner_capability (id, created_by, updated_by, partner_id, capability) \
+         VALUES ($1, $2, $2, $3, $4)",
+        foundation::new_id(),
+        created_by,
+        partner_id,
+        capability,
+    )
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+/// Dokumen izin baru (Menunggu pemeriksaan).
+pub(super) struct NewLicenseDocument<'a> {
+    pub(super) id: Uuid,
+    pub(super) created_by: Uuid,
+    pub(super) partner_id: Uuid,
+    pub(super) document_type_code: &'a str,
+    pub(super) document_number: Option<&'a str>,
+    pub(super) issued_on: Option<Date>,
+    pub(super) expires_on: Option<Date>,
+    pub(super) file_id: Uuid,
+}
+
+pub(super) async fn insert_license_document(
+    conn: &mut PgConnection,
+    d: &NewLicenseDocument<'_>,
+) -> Result<(), sqlx::Error> {
+    sqlx::query!(
+        "INSERT INTO app.partner_license_document (id, created_by, updated_by, partner_id, document_type_code, \
+                                                   document_number, issued_on, expires_on, file_id, review_status) \
+         VALUES ($1, $2, $2, $3, $4, $5, $6, $7, $8, 'pending')",
+        d.id,
+        d.created_by,
+        d.partner_id,
+        d.document_type_code,
+        d.document_number,
+        d.issued_on,
+        d.expires_on,
+        d.file_id,
+    )
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+/// Mengunci rekanan yang belum terhapus FOR UPDATE lalu mengembalikan status siklus hidupnya. Kontrak TD-92 (review DBA
+/// C-1): hapus lunak rekanan berjalan di transaksi yang memegang kunci baris ini, sehingga bentrok dengan `FOR SHARE`
+/// di pengisian layanan (`repo::lock_partner`) dan rekening settlement (`finance_repo::lock_partner_legal_name`).
+pub(super) async fn lock_partner_for_delete(
+    conn: &mut PgConnection,
+    id: Uuid,
+) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar!(
+        "SELECT lifecycle_status FROM app.partner WHERE id = $1 AND deleted_at IS NULL FOR UPDATE",
+        id,
+    )
+    .fetch_optional(conn)
+    .await
+}
+
+pub(super) async fn soft_delete_partner(
+    conn: &mut PgConnection,
+    id: Uuid,
+    by: Uuid,
+    reason: &str,
+    now: OffsetDateTime,
+) -> Result<(), sqlx::Error> {
+    sqlx::query!(
+        "UPDATE app.partner SET deleted_at = $3, deleted_by = $2, delete_reason = $4, updated_at = $3, updated_by = $2 \
+          WHERE id = $1 AND deleted_at IS NULL",
+        id,
+        by,
+        now,
+        reason,
+    )
+    .execute(conn)
+    .await?;
+    Ok(())
+}

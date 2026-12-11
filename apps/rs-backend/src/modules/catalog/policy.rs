@@ -58,3 +58,11 @@ pub(super) fn settlement_decision() -> Policy {
 pub(super) fn tax_settings() -> Policy {
     Policy::rs_admin(&[AdminSubRole::Finance])
 }
+
+/// Pendaftaran rekanan (daftar, detail, mendaftarkan dengan dokumen izin usaha, slot unggah dan URL unduh dokumen izin,
+/// hapus lunak pendaftaran): hanya Verifikator (US-205 AC1 "Sebagai Verifikator"; TD-90: pendaftaran dan verifikasi
+/// rekanan tetap Verifikator, master dan harga Super Admin KEPUTUSAN-578). Sub-peran lain, termasuk Super Admin, `403`
+/// dan tercatat di security log oleh middleware.
+pub(super) fn partner_onboarding() -> Policy {
+    Policy::rs_admin(&[AdminSubRole::Verifier])
+}

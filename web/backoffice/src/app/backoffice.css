@@ -545,3 +545,26 @@ button.bo-antre-item:focus-visible { outline: none; box-shadow: var(--focus-ring
 .bo-contoh-hitung { background: var(--c-bo4h-hover); border: 1px solid var(--c-bo4h-garis); border-radius: 12px; padding: var(--s3) var(--s4); display: flex; flex-direction: column; gap: var(--s1); }
 .bo-contoh-hitung p { margin: 0; }
 @media (max-width: 767px) { .bo-metode-pilih .rs-radio-group__pilihan { grid-template-columns: 1fr; } }
+
+/* US-205 AC1: pendaftaran rekanan. Syarat tampil = daftar centang bertulisan (ikon + teks, bukan warna saja, D-C04). */
+.bo-syarat { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.bo-syarat li { display: flex; gap: 6px; align-items: flex-start; font-size: 13px; line-height: 18px; }
+.bo-syarat li svg { flex: none; margin-top: 1px; }
+.bo-syarat--ok svg { color: var(--c-success); }
+.bo-syarat--belum { color: var(--c-text-secondary); }
+.bo-syarat--lengkap { gap: var(--s2); }
+.bo-syarat--lengkap li { font-size: inherit; line-height: inherit; }
+.bo-syarat--lengkap .bo-syarat__label { font-weight: 700; color: var(--c-text-primary); }
+.bo-syarat__ket { display: block; color: var(--c-text-secondary); font-size: 13px; line-height: 18px; }
+.bo-form-rekanan { max-width: 960px; gap: var(--s5); }
+.bo-form-rekanan .rs-radio-group__pilihan { grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
+.bo-form-rekanan .bo-pilihan-3 .rs-radio-group__pilihan { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.bo-dok-daftar { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--s3); }
+.bo-dok-daftar h3 { margin: 0; }
+.bo-fokus-ringkas:focus { outline: none; }
+.bo-fokus-ringkas:empty { display: none; }
+@media (max-width: 599px) {
+  .bo-form-rekanan .rs-radio-group__pilihan, .bo-form-rekanan .bo-pilihan-3 .rs-radio-group__pilihan { grid-template-columns: 1fr; }
+  .bo-tabel--rekanan th, .bo-tabel--rekanan td { padding: 10px 8px; }
+  .bo-tabel--rekanan .rs-badge { border-radius: 8px; }
+}

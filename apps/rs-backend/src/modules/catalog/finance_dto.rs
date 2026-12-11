@@ -201,11 +201,11 @@ pub(super) struct FeeTreatmentRequest {
     pub(super) effective_from: Option<String>,
 }
 
-/// Slot unggah dokumen kepemilikan rekening.
+/// Slot unggah dokumen rekanan (kepemilikan rekening settlement atau izin usaha).
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub(super) struct PartnerDocumentSlotRequest {
-    /// `image/jpeg`, `image/png`, atau `application/pdf` (isi diperiksa saat rekening disimpan).
+    /// `image/jpeg`, `image/png`, atau `application/pdf` (isi diperiksa saat rekening atau pendaftaran rekanan disimpan).
     #[schema(example = "application/pdf")]
     pub(super) content_type: String,
     /// Ukuran berkas (byte): maksimal 5.242.880 untuk foto dan 10.485.760 untuk PDF (NFR-SEC-08).

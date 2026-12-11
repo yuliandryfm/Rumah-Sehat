@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.partner_license_document (id, created_by, updated_by, partner_id, document_type_code, document_number, issued_on, expires_on, file_id, review_status) VALUES ($1, $2, $2, $3, $4, $5, $6, $7, $8, 'pending')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text",
+        "Date",
+        "Date",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "a2c2fc6124b2b1cc6da598c55d06fd77b35a729aa95c2e2e2892a29da5d34472"
+}

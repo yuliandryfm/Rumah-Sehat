@@ -1356,6 +1356,101 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/backoffice/v1/partner-license-document-upload-slots": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Slot unggah dokumen izin usaha rekanan (JPG/PNG ≤ 5 MiB atau PDF ≤ 10 MiB; isi diperiksa saat pendaftaran disimpan). */
+        post: operations["partner_license_document_upload_slot"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backoffice/v1/partner-license-documents/{license_document_id}/document-download-url": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** URL unduh dokumen izin usaha rekanan (Verifikator). E-05 dicatat sebelum URL terbit. */
+        post: operations["partner_license_document_download_url"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backoffice/v1/partner-onboarding": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Daftar rekanan untuk Verifikator (terbaru dulu) dengan status dan tiga syarat tampil (US-205 AC1, AC2 ditampilkan). */
+        get: operations["partner_onboarding_list"];
+        put?: never;
+        /**
+         * Mendaftarkan rekanan beserta dokumen izin usaha (US-205 AC1): status Menunggu verifikasi, integrasi Belum dimulai.
+         *     Berkas diperiksa isinya (jenis dari isi, PDF berkonten aktif ditolak). Dicatat E-10.
+         */
+        post: operations["partner_onboarding_register"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backoffice/v1/partner-onboarding/{partner_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Detail pendaftaran satu rekanan: data, kemampuan, dokumen izin, ringkasan rekening settlement (4 digit terakhir),
+         *     dan tiga syarat tampil.
+         */
+        get: operations["partner_onboarding_detail"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backoffice/v1/partner-onboarding/{partner_id}/delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Menghapus pendaftaran yang masih Menunggu verifikasi (hapus lunak dengan alasan, ADR-003). Rekanan berstatus lain
+         *     dinonaktifkan lewat US-207. Dicatat E-16.
+         */
+        post: operations["partner_onboarding_delete"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/backoffice/v1/partners": {
         parameters: {
             query?: never;
@@ -2294,6 +2389,11 @@ export interface components {
             body: string;
         };
         /**
+         * @description Kemampuan rekanan (DD A5.2).
+         * @enum {string}
+         */
+        CapabilityDto: "clinic" | "lab" | "outlet";
+        /**
          * @description Kategori keluhan (US-1103 AC1; CHECK `ck_complaint_ticket_category`).
          * @enum {string}
          */
@@ -2828,6 +2928,16 @@ export interface components {
             metadata: components["schemas"]["SuccessMetadata"];
         };
         /**
+         * @description Tiga syarat rekanan tampil untuk pasien (US-205 AC2), hanya ditampilkan. `documents_approved`: ada dokumen izin
+         *     dan semuanya disetujui; `margin_configured`: margin rekanan atau margin default berlaku (KEPUTUSAN-1310);
+         *     `integration_active`: status integrasi Aktif (US-1405).
+         */
+        DisplayConditionsDto: {
+            documents_approved: boolean;
+            integration_active: boolean;
+            margin_configured: boolean;
+        };
+        /**
          * @description Status tampilan yang dihitung (wireframe C14: Draf, Tayang (terjadwal), Tayang, Selesai, Diarsipkan,
          *     Terhapus).
          * @enum {string}
@@ -3162,6 +3272,11 @@ export interface components {
             size_bytes: number;
         };
         /**
+         * @description Status integrasi rekanan (DD A5.1, US-1405 AC1).
+         * @enum {string}
+         */
+        IntegrationStatusDto: "not_started" | "testing" | "active" | "disrupted" | "inactive";
+        /**
          * @description Alasan pembatalan invoice (KEPUTUSAN-1326).
          * @enum {string}
          */
@@ -3290,6 +3405,60 @@ export interface components {
              */
             reason_code: string;
         };
+        /** @description Satu dokumen izin usaha rekanan. */
+        LicenseDocumentDto: {
+            /** Format: date-time */
+            added_at: string;
+            document_number?: string | null;
+            document_type_code: components["schemas"]["LicenseDocumentType"];
+            /** Format: date */
+            expires_on?: string | null;
+            /** Format: date */
+            issued_on?: string | null;
+            license_document_id: string;
+            review_status: components["schemas"]["ReviewStatusDto"];
+        };
+        /** @description Satu dokumen izin usaha yang berkasnya sudah diunggah lewat slot. */
+        LicenseDocumentRequest: {
+            /**
+             * @description Nomor dokumen (opsional, paling banyak 100 karakter).
+             * @example IZIN-SINTETIS-0001
+             */
+            document_number?: string | null;
+            /**
+             * @description Jenis dokumen. Daftar dokumen wajib per jenis rekanan belum ditetapkan (US-205 AC4), sehingga hanya
+             *     `business_license` (dokumen izin usaha).
+             */
+            document_type_code: components["schemas"]["LicenseDocumentType"];
+            /**
+             * Format: date
+             * @description Tanggal berakhir (opsional, `YYYY-MM-DD`, tidak sebelum tanggal terbit).
+             * @example 2031-01-02
+             */
+            expires_on?: string | null;
+            /**
+             * Format: date
+             * @description Tanggal terbit (opsional, `YYYY-MM-DD`).
+             * @example 2026-01-02
+             */
+            issued_on?: string | null;
+            /**
+             * @description Slot unggah yang berkasnya sudah diunggah (`POST /backoffice/v1/partner-license-document-upload-slots`).
+             * @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b
+             */
+            upload_slot_id: string;
+        };
+        /**
+         * @description Jenis dokumen izin yang diterima. Daftar dokumen wajib per jenis rekanan `[TIDAK DIKETAHUI]` (L-02, L-03;
+         *     US-205 AC4); sampai ditetapkan hanya kode umum "dokumen izin usaha" (kata US-205 AC1).
+         * @enum {string}
+         */
+        LicenseDocumentType: "business_license";
+        /**
+         * @description Status siklus hidup rekanan (DD A5.1).
+         * @enum {string}
+         */
+        LifecycleStatusDto: "pending_verification" | "active" | "inactive" | "rejected";
         /**
          * @description Tujuan tautan banner (`ck_cms_content_link_target_type`).
          * @enum {string}
@@ -3434,10 +3603,10 @@ export interface components {
          * @enum {string}
          */
         PackageKind: "mass_vaccination" | "mass_mcu" | "mass_lab";
-        /** @description Slot unggah dokumen kepemilikan rekening. */
+        /** @description Slot unggah dokumen rekanan (kepemilikan rekening settlement atau izin usaha). */
         PartnerDocumentSlotRequest: {
             /**
-             * @description `image/jpeg`, `image/png`, atau `application/pdf` (isi diperiksa saat rekening disimpan).
+             * @description `image/jpeg`, `image/png`, atau `application/pdf` (isi diperiksa saat rekening atau pendaftaran rekanan disimpan).
              * @example application/pdf
              */
             content_type: string;
@@ -3544,6 +3713,110 @@ export interface components {
             name: string;
             value: string;
         };
+        /** @description Detail pendaftaran satu rekanan. */
+        PartnerOnboardingDetailDto: {
+            address_line: string;
+            capabilities: components["schemas"]["CapabilityDto"][];
+            city_name: string;
+            conditions: components["schemas"]["DisplayConditionsDto"];
+            display_name: string;
+            integration_status: components["schemas"]["IntegrationStatusDto"];
+            legal_name: string;
+            license_documents: components["schemas"]["LicenseDocumentDto"][];
+            lifecycle_status: components["schemas"]["LifecycleStatusDto"];
+            partner_id: string;
+            partner_type: components["schemas"]["PartnerType"];
+            postal_code?: string | null;
+            province_name: string;
+            /** Format: date-time */
+            registered_at: string;
+            settlement: components["schemas"]["SettlementSummaryDto"];
+            system_source: components["schemas"]["SystemSource"];
+            /** @example Asia/Jakarta */
+            time_zone: string;
+        };
+        /** @description Respons detail pendaftaran rekanan. */
+        PartnerOnboardingDetailEnvelope: {
+            data: components["schemas"]["PartnerOnboardingDetailDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /** @description `data` daftar tanpa paginasi, sama dengan `envelope::ItemList`. */
+        PartnerOnboardingListData: {
+            items: components["schemas"]["PartnerOnboardingSummaryDto"][];
+        };
+        /** @description Respons daftar pendaftaran rekanan. */
+        PartnerOnboardingListEnvelope: {
+            data: components["schemas"]["PartnerOnboardingListData"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /** @description Satu rekanan di daftar pendaftaran. */
+        PartnerOnboardingSummaryDto: {
+            also_outlet: boolean;
+            city_name: string;
+            conditions: components["schemas"]["DisplayConditionsDto"];
+            display_name: string;
+            integration_status: components["schemas"]["IntegrationStatusDto"];
+            legal_name: string;
+            /** Format: int64 */
+            license_document_count: number;
+            lifecycle_status: components["schemas"]["LifecycleStatusDto"];
+            partner_id: string;
+            partner_type: components["schemas"]["PartnerType"];
+            province_name: string;
+            /** Format: date-time */
+            registered_at: string;
+            system_source: components["schemas"]["SystemSource"];
+        };
+        /** @description Rekanan yang baru didaftarkan. */
+        PartnerRegisteredDto: {
+            lifecycle_status: components["schemas"]["LifecycleStatusDto"];
+            partner_id: string;
+            /** Format: date-time */
+            registered_at: string;
+        };
+        /** @description Respons rekanan yang baru didaftarkan. */
+        PartnerRegisteredEnvelope: {
+            data: components["schemas"]["PartnerRegisteredDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /** @description Pendaftaran rekanan (US-205 AC1). Rekening penerima dimasukkan Keuangan di halaman Keuangan rekanan (US-1923). */
+        PartnerRegistrationRequest: {
+            /**
+             * @description Alamat usaha (1-500 karakter).
+             * @example Jl. Contoh Sehat No. 1
+             */
+            address_line: string;
+            /** @description Hanya klinik: klinik juga menjual produk (outlet), AB-65. */
+            also_outlet?: boolean;
+            /** @example Jakarta Selatan */
+            city_name: string;
+            /**
+             * @description Nama yang tampil ke pengguna (1-200 karakter).
+             * @example Klinik Sehat Sintetis
+             */
+            display_name: string;
+            /**
+             * @description Nama badan usaha (1-200 karakter).
+             * @example PT Klinik Sehat Sintetis
+             */
+            legal_name: string;
+            /** @description 1-5 dokumen izin usaha. */
+            license_documents: components["schemas"]["LicenseDocumentRequest"][];
+            partner_type: components["schemas"]["PartnerType"];
+            /**
+             * @description Kode pos (opsional, angka).
+             * @example 12345
+             */
+            postal_code?: string | null;
+            /** @example DKI Jakarta */
+            province_name: string;
+            system_source: components["schemas"]["SystemSource"];
+            /**
+             * @description `Asia/Jakarta` (WIB), `Asia/Makassar` (WITA), atau `Asia/Jayapura` (WIT).
+             * @example Asia/Jakarta
+             */
+            time_zone: string;
+        };
         /** @description Satu layanan yang dipilih rekanan beserta harga rekanan yang berlaku (hanya untuk staf). */
         PartnerServiceDto: {
             code: string;
@@ -3608,6 +3881,11 @@ export interface components {
              */
             price_idr: number;
         };
+        /**
+         * @description Jenis rekanan (DD A5.1 `partner_type`; kode sama dengan CHECK `ck_partner_partner_type`).
+         * @enum {string}
+         */
+        PartnerType: "clinic" | "lab" | "beauty_store" | "medical_device_store" | "pharmacy";
         /**
          * @description Cara unggah langsung ke object storage.
          * @enum {string}
@@ -4083,6 +4361,11 @@ export interface components {
          */
         RequestStatusDto: "pending" | "approved" | "rejected" | "cancelled";
         /**
+         * @description Status pemeriksaan dokumen izin (DD A5.3).
+         * @enum {string}
+         */
+        ReviewStatusDto: "pending" | "approved" | "rejected" | "superseded";
+        /**
          * @description Rute verifikasi.
          * @enum {string}
          */
@@ -4242,6 +4525,13 @@ export interface components {
          * @enum {string}
          */
         SettlementStatusDto: "pending_approval" | "active" | "rejected" | "superseded";
+        /** @description Ringkasan rekening settlement rekanan (diisi Keuangan, diputuskan Verifikator lain; US-1923). Tanpa nomor lengkap. */
+        SettlementSummaryDto: {
+            /** @description 4 digit terakhir rekening Aktif; `null` bila belum ada. */
+            active_account_last4?: string | null;
+            /** @description Ada rekening Menunggu persetujuan. */
+            has_pending_account: boolean;
+        };
         /**
          * @description Halaman situs tujuan (BR-130, `ck_cms_content_site_page`).
          * @enum {string}
@@ -4482,6 +4772,11 @@ export interface components {
             /** @description ID slot dari `POST /backoffice/v1/corporate-super-admin-evidence-upload-slots` berisi bukti kewenangan. */
             upload_slot_id: string;
         };
+        /**
+         * @description Sumber sistem rekanan (DD A5.1 `system_source`, US-205 AC1).
+         * @enum {string}
+         */
+        SystemSource: "own_system" | "rme_minimal";
         /** @description Satu baris profil pajak (berlaku atau mendatang). NPWP hanya 4 digit terakhir. */
         TaxProfileDto: {
             /** Format: date-time */
@@ -10999,6 +11294,471 @@ export interface operations {
             };
             /** @description Bukan Keuangan atau Verifikator. */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    partner_license_document_upload_slot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PartnerDocumentSlotRequest"];
+            };
+        };
+        responses: {
+            /** @description Slot unggah. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PartnerUploadSlotEnvelope"];
+                };
+            };
+            /** @description Badan permintaan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan Verifikator. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ukuran yang dinyatakan melebihi batas. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Jenis berkas tidak didukung. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Isian tidak valid. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Terlalu banyak slot unggah dalam satu jam. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    partner_license_document_download_url: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID dokumen izin (UUID). */
+                license_document_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description URL unduh berumur pendek. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PartnerDocumentUrlEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan Verifikator. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Dokumen, rekanan, atau berkas tidak ditemukan. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    partner_onboarding_list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Daftar rekanan. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PartnerOnboardingListEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan Verifikator. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    partner_onboarding_register: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PartnerRegistrationRequest"];
+            };
+        };
+        responses: {
+            /** @description Rekanan terdaftar, menunggu verifikasi. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PartnerRegisteredEnvelope"];
+                };
+            };
+            /** @description Badan permintaan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan Verifikator. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Slot unggah tidak ditemukan, sudah dipakai, atau kedaluwarsa. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan permintaan atau berkas terlalu besar. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan bukan application/json, atau jenis isi berkas tidak didukung. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Isian tidak valid (galat per isian). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    partner_onboarding_detail: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID rekanan (UUID). */
+                partner_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Detail pendaftaran. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PartnerOnboardingDetailEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan Verifikator. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Rekanan tidak ada atau sudah dihapus. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    partner_onboarding_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID rekanan (UUID). */
+                partner_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeleteRequest"];
+            };
+        };
+        responses: {
+            /** @description Pendaftaran dihapus. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RemovedEnvelope"];
+                };
+            };
+            /** @description Badan permintaan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan Verifikator. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Rekanan tidak ada atau sudah dihapus. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3005: rekanan tidak lagi Menunggu verifikasi. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789). */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan bukan application/json. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Alasan tidak valid. */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

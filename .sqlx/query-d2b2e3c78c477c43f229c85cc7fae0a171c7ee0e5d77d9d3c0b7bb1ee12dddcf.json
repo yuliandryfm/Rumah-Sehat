@@ -1,0 +1,162 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT p.id, p.legal_name, p.display_name, p.partner_type,\n                  EXISTS (SELECT 1 FROM app.partner_capability c\n                           WHERE c.partner_id = p.id AND c.capability = 'outlet' AND c.deleted_at IS NULL)\n                      AND p.partner_type = 'clinic' AS \"also_outlet!\",\n                  p.city_name, p.province_name, p.system_source, p.lifecycle_status, p.integration_status,\n                  p.created_at,\n                  (SELECT count(*) FROM app.partner_license_document d\n                    WHERE d.partner_id = p.id AND d.deleted_at IS NULL\n                      AND d.review_status <> 'superseded') AS \"document_count!\",\n                  (SELECT count(*) FROM app.partner_license_document d\n                    WHERE d.partner_id = p.id AND d.deleted_at IS NULL\n                      AND d.review_status = 'approved') AS \"approved_document_count!\",\n                  (EXISTS (SELECT 1 FROM app.margin_rule m\n                            WHERE m.partner_id = p.id AND m.deleted_at IS NULL AND m.effective_from <= now())\n                   OR EXISTS (SELECT 1 FROM app.default_margin dm\n                               WHERE dm.deleted_at IS NULL AND dm.effective_from <= now()))\n                      AS \"margin_configured!\"\n           FROM app.partner p\n           WHERE p.deleted_at IS NULL\n           ORDER BY p.created_at DESC, p.id DESC",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "partner",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "legal_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "partner",
+            "name": "legal_name"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "display_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "partner",
+            "name": "display_name"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "partner_type",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "partner",
+            "name": "partner_type"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "also_outlet!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "city_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "partner",
+            "name": "city_name"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "province_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "partner",
+            "name": "province_name"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "system_source",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "partner",
+            "name": "system_source"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "lifecycle_status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "partner",
+            "name": "lifecycle_status"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "integration_status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "partner",
+            "name": "integration_status"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "partner",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "document_count!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 12,
+        "name": "approved_document_count!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 13,
+        "name": "margin_configured!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      null,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "d2b2e3c78c477c43f229c85cc7fae0a171c7ee0e5d77d9d3c0b7bb1ee12dddcf"
+}
