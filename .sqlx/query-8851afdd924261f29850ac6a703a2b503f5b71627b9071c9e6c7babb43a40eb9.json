@@ -1,0 +1,40 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT detail_enc, data_key_id FROM app.data_subject_request WHERE id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "detail_enc",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "data_subject_request",
+            "name": "detail_enc"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "data_key_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "data_subject_request",
+            "name": "data_key_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      true,
+      false
+    ]
+  },
+  "hash": "8851afdd924261f29850ac6a703a2b503f5b71627b9071c9e6c7babb43a40eb9"
+}

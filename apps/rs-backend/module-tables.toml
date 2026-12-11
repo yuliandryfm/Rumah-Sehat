@@ -31,8 +31,16 @@ tables = [
 ]
 
 # A3 persetujuan (F1-T19): modul Privasi menurut docs/04-arsitektur.md §3.
+# A17.1-A17.3 permintaan hak subjek data (US-1602 bagian backend, CR-047).
 [modules.privacy]
-tables = ["consent_text_version", "consent_item", "consent_record"]
+tables = [
+  "consent_text_version",
+  "consent_item",
+  "consent_record",
+  "data_subject_request",
+  "data_subject_request_status_event",
+  "data_subject_request_state",
+]
 
 # A15.4 konten CMS (F1-T91): modul "Konten dan layanan pelanggan" (docs/04-arsitektur.md §3; kode modul 11).
 # A16 layanan pelanggan (US-1103/US-1104, CR-047): tiket keluhan, riwayat dan proyeksi status, pesan, penerusan rekanan.

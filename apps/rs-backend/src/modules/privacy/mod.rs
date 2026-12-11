@@ -3,9 +3,17 @@
 //!
 //! F1-T49: versi teks dan butir persetujuan (US-104 AC1, AC3): seed versi draf lewat migrasi data
 //! (UP-75 a, KEPUTUSAN-289) dan endpoint teks yang berlaku `GET /patient/v1/consent-texts/current`.
+//!
+//! US-1602 (bagian backend): permintaan hak subjek data pasien (`/patient/v1/data-subject-requests`; tabel DD
+//! A17.1-A17.3), berkas `dsr_*`.
 
 pub mod api;
 mod domain;
+mod dsr_domain;
+mod dsr_dto;
+mod dsr_http;
+mod dsr_repo;
+mod dsr_service;
 mod error;
 mod http;
 mod policy;
@@ -17,5 +25,5 @@ use authz::PolicyRouter;
 
 /// Rute API pasien modul ini (`openapi/pasien.json`), masing-masing dengan kebijakannya (KEPUTUSAN-127).
 pub(crate) fn patient_router() -> PolicyRouter<AppState> {
-    http::router()
+    http::router().merge(dsr_http::router())
 }

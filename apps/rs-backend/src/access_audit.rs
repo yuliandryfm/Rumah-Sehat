@@ -26,10 +26,15 @@ use std::sync::Arc;
 /// Objek penerima layanan pada event akses (tanpa nilai field: E-05 hanya mencatat akses).
 static CARE_RECIPIENT_ACCESS: ObjectPolicy = ObjectPolicy::non_clinical("care_recipient", &[]);
 
+/// Objek permintaan hak subjek data (US-1602; keterangan pemohon adalah PII, DD A17.1).
+static DATA_SUBJECT_REQUEST_ACCESS: ObjectPolicy =
+    ObjectPolicy::non_clinical("data_subject_request", &[]);
+
 /// Kebijakan objek audit untuk jenis objek sensitif yang dikenal; jenis lain ditolak (permanen).
 fn object_policy(object_type: &str) -> Option<&'static ObjectPolicy> {
     match object_type {
         "care_recipient" => Some(&CARE_RECIPIENT_ACCESS),
+        "data_subject_request" => Some(&DATA_SUBJECT_REQUEST_ACCESS),
         _ => None,
     }
 }

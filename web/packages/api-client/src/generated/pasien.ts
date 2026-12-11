@@ -244,6 +244,48 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/patient/v1/data-subject-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Permintaan hak subjek data milik pemanggil, terbaru lebih dulu (US-1602 AC2). */
+        get: operations["data_subject_request_list"];
+        put?: never;
+        /**
+         * Mengajukan permintaan hak subjek data untuk diri sendiri atau anggota keluarga (US-1602 AC1). Wajib didahului
+         *     autentikasi ulang dengan password: token dengan `auth_time` lebih tua dari 5 menit atau tanpa `auth_time` dijawab
+         *     `401` `2008` tanpa efek. Permintaan berstatus "Diterima"; batas waktunya 3 x 24 jam (US-1603 AC1, AC4).
+         */
+        post: operations["data_subject_request_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/patient/v1/data-subject-requests/{request_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Detail permintaan milik pemanggil beserta tahap penanganannya (US-1602 AC2). Permintaan milik pasien lain
+         *     dijawab 404 (KU-03).
+         */
+        get: operations["data_subject_request_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/patient/v1/email-change-confirmations": {
         parameters: {
             query?: never;
@@ -660,6 +702,101 @@ export interface components {
             body: string;
             /** @description Kategori: layanan, pembayaran, akun, atau lainnya. */
             category: components["schemas"]["Category"];
+        };
+        /**
+         * @description Jenis permintaan (US-1602 AC1; CHECK `ck_data_subject_request_request_type`).
+         * @enum {string}
+         */
+        DataSubjectRequestType: "information" | "access_copy" | "rectification" | "erasure" | "restriction" | "objection" | "portability";
+        /** @description Detail permintaan untuk pasien (US-1602 AC2). */
+        DsrDetailDto: components["schemas"]["DsrSummaryDto"] & {
+            /** @description Keterangan pemohon; `null` bila tidak diisi atau datanya sudah dimusnahkan sesuai retensi. */
+            detail: string | null;
+            /** @description Tahap penanganan, urut dari yang pertama. */
+            stages: components["schemas"]["DsrStageDto"][];
+        };
+        /** @description Bentuk dokumentasi respons detail permintaan hak subjek data. */
+        DsrDetailEnvelope: {
+            data: components["schemas"]["DsrDetailDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /** @description `data` daftar berpaginasi kursor, sama dengan `envelope::ItemPage`. */
+        DsrListData: {
+            /** @description Apakah masih ada data setelah halaman ini. */
+            has_more: boolean;
+            items: components["schemas"]["DsrSummaryDto"][];
+            /** @description Cursor halaman berikutnya; `null` bila tidak ada. */
+            next_cursor: string | null;
+        };
+        /** @description Bentuk dokumentasi respons daftar permintaan hak subjek data. */
+        DsrListEnvelope: {
+            data: components["schemas"]["DsrListData"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /** @description Satu tahap penanganan (US-1602 AC2). */
+        DsrStageDto: {
+            /** Format: date-time */
+            changed_at: string;
+            /** @description Kode alasan (wajib untuk `rejected`); `null` bila tidak ada. */
+            reason_code: string | null;
+            status: components["schemas"]["DsrStatusDto"];
+        };
+        /**
+         * @description Status permintaan di kontrak: Diterima, Diproses, Selesai, Ditolak (DD A17.2).
+         * @enum {string}
+         */
+        DsrStatusDto: "received" | "in_progress" | "completed" | "rejected";
+        /**
+         * @description Pengajuan permintaan hak subjek data (US-1602 AC1). Wajib didahului autentikasi ulang dengan password (token
+         *     dengan `auth_time` tidak lebih dari 5 menit; selain itu `401` `2008`).
+         */
+        DsrSubmitRequest: {
+            /**
+             * @description Penerima layanan yang menjadi subjek: pemilik akun sendiri atau anggota keluarganya (UUID).
+             * @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b
+             */
+            care_recipient_id: string;
+            /**
+             * @description Keterangan opsional (paling banyak 2000 karakter), misalnya data yang perlu diperbaiki. Disimpan terenkripsi.
+             * @example Mohon perbaiki alamat domisili saya.
+             */
+            detail?: string | null;
+            /**
+             * @description Jenis: informasi, akses dan salinan, perbaikan, penghapusan, penundaan atau pembatasan, keberatan,
+             *     portabilitas.
+             */
+            request_type: components["schemas"]["DataSubjectRequestType"];
+        };
+        /** @description Bentuk dokumentasi respons pengajuan permintaan hak subjek data. */
+        DsrSubmittedEnvelope: {
+            data: components["schemas"]["DsrSummaryDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /** @description Ringkasan permintaan (daftar dan pengajuan). Tanpa keterangan. */
+        DsrSummaryDto: {
+            /** @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2c */
+            care_recipient_id: string;
+            /** Format: date-time */
+            created_at: string;
+            /**
+             * Format: date-time
+             * @description Batas waktu penanganan: 3 x 24 jam sejak pengajuan (US-1603 AC1, AC4).
+             */
+            due_at: string;
+            /** @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b */
+            request_id: string;
+            /**
+             * @description Nomor permintaan yang dibacakan pasien: `DS-YYMMDD-XXXXXX`.
+             * @example DS-270301-B7R1KC
+             */
+            request_number: string;
+            request_type: components["schemas"]["DataSubjectRequestType"];
+            status: components["schemas"]["DsrStatusDto"];
+            /**
+             * Format: date-time
+             * @description Waktu masuk ke status terkini.
+             */
+            status_changed_at: string;
         };
         /** @description Bentuk dokumentasi respons pengajuan dan penukaran ubah email diterima (202). */
         EmailChangeAcceptedEnvelope: {
@@ -2221,6 +2358,204 @@ export interface operations {
             };
             /** @description Batas penggunaan tercapai (1006). */
             429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    data_subject_request_list: {
+        parameters: {
+            query?: {
+                /** @description Cursor dari `data.next_cursor` halaman sebelumnya (UUID). */
+                cursor?: string;
+                /** @description Jumlah item (1-100, bawaan 20). */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Daftar permintaan milik pemanggil. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DsrListEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Akun belum memiliki data pasien. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Parameter tidak valid. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    data_subject_request_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DsrSubmitRequest"];
+            };
+        };
+        responses: {
+            /** @description Permintaan diterima; status Diterima dan batas waktu dikembalikan. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DsrSubmittedEnvelope"];
+                };
+            };
+            /** @description Badan permintaan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, akun nonaktif, atau perlu autentikasi ulang (2008). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Akun belum memiliki data pasien, atau penerima layanan tidak ada atau bukan milik akun ini (KU-03). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789). */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan bukan JSON. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Jenis, penerima layanan, atau keterangan tidak valid (keterangan paling banyak 2000 karakter). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    data_subject_request_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID permintaan (UUID). */
+                request_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Detail permintaan. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DsrDetailEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permintaan tidak ada atau bukan milik akun ini (KU-03). */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

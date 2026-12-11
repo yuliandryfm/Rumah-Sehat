@@ -25,6 +25,7 @@ file = "apps/rs-backend/src/access_audit.rs"
 codes = ["E05"]
 tests = [
   "apps/rs-backend/tests/authz_care_recipient.rs::patient_reaches_own_recipients_only_and_foreign_attempts_are_audited_as_failed_e05",
+  "apps/rs-backend/tests/privacy_data_subject_requests.rs::foreign_care_recipients_and_requests_are_not_found_and_denials_are_recorded",
 ]
 
 # E-01–E-04 dari event Keycloak: pemetaan (domain.rs) dan penyusunan event + aktivasi admin (jobs.rs). Sejak F1-T109
@@ -316,6 +317,15 @@ file = "apps/rs-backend/src/modules/privacy/service.rs"
 codes = ["E13"]
 tests = [
   "apps/rs-backend/tests/privacy_consent_text.rs::other_modules_read_active_text_check_selection_and_record_consent_with_e13",
+]
+
+# E-13 pengajuan permintaan hak subjek data (US-1602 AC1): jenis dan status (kode), subjek = penerima layanan, tanpa
+# keterangan pemohon; ditulis di transaksi yang sama dengan permintaan.
+[[emitter]]
+file = "apps/rs-backend/src/modules/privacy/dsr_service.rs"
+codes = ["E13"]
+tests = [
+  "apps/rs-backend/tests/privacy_data_subject_requests.rs::patient_submits_for_self_and_family_after_reauthentication_and_sees_the_stages",
 ]
 
 # E-12 ekspor CSV Audit Log oleh Auditor (US-1503 AC1): filter dan jumlah baris, tanpa isi baris; ditulis sebelum

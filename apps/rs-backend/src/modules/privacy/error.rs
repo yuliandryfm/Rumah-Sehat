@@ -42,9 +42,89 @@ impl ApiError for PrivacyError {
     }
 }
 
+/// Galat use case permintaan hak subjek data (US-1602). Terpisah dari [`PrivacyError`] yang `Copy` dan dipakai
+/// modul lain lewat `privacy::api`.
+#[derive(Debug)]
+pub enum RequestError {
+    /// Badan permintaan tidak dapat dibaca (400).
+    BadRequest,
+    /// Akun belum memiliki data pasien, penerima layanan bukan milik akun, atau permintaan tidak ada atau milik
+    /// pasien lain (404, KU-03).
+    NotFound,
+    /// Autentikasi terakhir lebih tua dari 5 menit atau tidak ada (401 `2008`, US-1602 AC1, ADR-011 butir 9).
+    ReauthRequired,
+    /// Badan permintaan terlalu besar (413).
+    PayloadTooLarge,
+    /// Badan bukan JSON (415).
+    UnsupportedMediaType,
+    /// Validasi gagal dengan galat per isian (422, KU-01).
+    Validation(Vec<FieldError>),
+    /// Database, keyring, atau dependensi belum terpasang (503).
+    Unavailable,
+    /// Galat tak terduga (500); sumbernya hanya untuk log.
+    Internal(&'static str),
+}
+
+impl fmt::Display for RequestError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::BadRequest => f.write_str("permintaan tidak dapat dibaca"),
+            Self::NotFound => f.write_str("tidak ditemukan"),
+            Self::ReauthRequired => f.write_str("perlu autentikasi ulang"),
+            Self::PayloadTooLarge => f.write_str("badan terlalu besar"),
+            Self::UnsupportedMediaType => f.write_str("jenis media tidak didukung"),
+            Self::Validation(_) => f.write_str("data tidak valid"),
+            Self::Unavailable => f.write_str("layanan tidak tersedia"),
+            Self::Internal(what) => write!(f, "galat internal: {what}"),
+        }
+    }
+}
+
+impl std::error::Error for RequestError {}
+
+impl ApiError for RequestError {
+    fn response_code(&self) -> ResponseCode {
+        match self {
+            Self::BadRequest => codes::BAD_REQUEST,
+            Self::NotFound => codes::NOT_FOUND,
+            Self::ReauthRequired => codes::REAUTHENTICATION_REQUIRED,
+            Self::PayloadTooLarge => codes::PAYLOAD_TOO_LARGE,
+            Self::UnsupportedMediaType => codes::UNSUPPORTED_MEDIA_TYPE,
+            Self::Validation(_) => codes::INVALID,
+            Self::Unavailable => codes::UNAVAILABLE,
+            Self::Internal(_) => codes::INTERNAL,
+        }
+    }
+
+    fn field_errors(&self) -> &[FieldError] {
+        match self {
+            Self::Validation(e) => e,
+            _ => &[],
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // trace: docs/05-response-codes.md (kode umum), US-1602 AC1 (2008 autentikasi ulang)
+    #[test]
+    fn request_errors_map_to_registered_codes() {
+        let cases = [
+            (RequestError::BadRequest, "1003"),
+            (RequestError::NotFound, "3001"),
+            (RequestError::ReauthRequired, "2008"),
+            (RequestError::PayloadTooLarge, "1005"),
+            (RequestError::UnsupportedMediaType, "1004"),
+            (RequestError::Validation(vec![]), "1001"),
+            (RequestError::Unavailable, "9003"),
+            (RequestError::Internal("x"), "9001"),
+        ];
+        for (e, code) in cases {
+            assert_eq!(e.response_code().as_str(), code);
+        }
+    }
 
     #[test]
     fn errors_map_to_registered_codes() {

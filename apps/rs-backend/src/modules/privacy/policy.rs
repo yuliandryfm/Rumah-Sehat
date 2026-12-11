@@ -7,3 +7,9 @@ use authz::{Policy, PublicReason};
 pub(super) fn consent_text() -> Policy {
     Policy::Public(PublicReason::PublicContent)
 }
+
+/// Permintaan hak subjek data (US-1602): hanya akun pasien; kepemilikan penerima layanan dan permintaan diperiksa
+/// per objek di service (ADR-012 butir 1, KU-03).
+pub(super) fn data_subject_request() -> Policy {
+    Policy::patient()
+}

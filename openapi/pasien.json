@@ -1448,6 +1448,267 @@
         ]
       }
     },
+    "/patient/v1/data-subject-requests": {
+      "get": {
+        "tags": [
+          "data-subject-request"
+        ],
+        "summary": "Permintaan hak subjek data milik pemanggil, terbaru lebih dulu (US-1602 AC2).",
+        "operationId": "data_subject_request_list",
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Cursor dari `data.next_cursor` halaman sebelumnya (UUID).",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Jumlah item (1-100, bawaan 20).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "maximum": 100,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Daftar permintaan milik pemanggil.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DsrListEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Akun belum memiliki data pasien.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Parameter tidak valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "data-subject-request"
+        ],
+        "summary": "Mengajukan permintaan hak subjek data untuk diri sendiri atau anggota keluarga (US-1602 AC1). Wajib didahului\nautentikasi ulang dengan password: token dengan `auth_time` lebih tua dari 5 menit atau tanpa `auth_time` dijawab\n`401` `2008` tanpa efek. Permintaan berstatus \"Diterima\"; batas waktunya 3 x 24 jam (US-1603 AC1, AC4).",
+        "operationId": "data_subject_request_create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DsrSubmitRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Permintaan diterima; status Diterima dan batas waktu dikembalikan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DsrSubmittedEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, akun nonaktif, atau perlu autentikasi ulang (2008).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Akun belum memiliki data pasien, atau penerima layanan tidak ada atau bukan milik akun ini (KU-03).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Badan bukan JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Jenis, penerima layanan, atau keterangan tidak valid (keterangan paling banyak 2000 karakter).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/patient/v1/data-subject-requests/{request_id}": {
+      "get": {
+        "tags": [
+          "data-subject-request"
+        ],
+        "summary": "Detail permintaan milik pemanggil beserta tahap penanganannya (US-1602 AC2). Permintaan milik pasien lain\ndijawab 404 (KU-03).",
+        "operationId": "data_subject_request_get",
+        "parameters": [
+          {
+            "name": "request_id",
+            "in": "path",
+            "description": "ID permintaan (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Detail permintaan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DsrDetailEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Permintaan tidak ada atau bukan milik akun ini (KU-03).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/patient/v1/email-change-confirmations": {
       "post": {
         "tags": [
@@ -2859,6 +3120,239 @@
         },
         "additionalProperties": false
       },
+      "DataSubjectRequestType": {
+        "type": "string",
+        "description": "Jenis permintaan (US-1602 AC1; CHECK `ck_data_subject_request_request_type`).",
+        "enum": [
+          "information",
+          "access_copy",
+          "rectification",
+          "erasure",
+          "restriction",
+          "objection",
+          "portability"
+        ]
+      },
+      "DsrDetailDto": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/DsrSummaryDto"
+          },
+          {
+            "type": "object",
+            "required": [
+              "detail",
+              "stages"
+            ],
+            "properties": {
+              "detail": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Keterangan pemohon; `null` bila tidak diisi atau datanya sudah dimusnahkan sesuai retensi."
+              },
+              "stages": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/DsrStageDto"
+                },
+                "description": "Tahap penanganan, urut dari yang pertama."
+              }
+            }
+          }
+        ],
+        "description": "Detail permintaan untuk pasien (US-1602 AC2)."
+      },
+      "DsrDetailEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons detail permintaan hak subjek data.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/DsrDetailDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "DsrListData": {
+        "type": "object",
+        "description": "`data` daftar berpaginasi kursor, sama dengan `envelope::ItemPage`.",
+        "required": [
+          "items",
+          "next_cursor",
+          "has_more"
+        ],
+        "properties": {
+          "has_more": {
+            "type": "boolean",
+            "description": "Apakah masih ada data setelah halaman ini."
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DsrSummaryDto"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Cursor halaman berikutnya; `null` bila tidak ada."
+          }
+        }
+      },
+      "DsrListEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons daftar permintaan hak subjek data.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/DsrListData"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "DsrStageDto": {
+        "type": "object",
+        "description": "Satu tahap penanganan (US-1602 AC2).",
+        "required": [
+          "status",
+          "reason_code",
+          "changed_at"
+        ],
+        "properties": {
+          "changed_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "reason_code": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Kode alasan (wajib untuk `rejected`); `null` bila tidak ada."
+          },
+          "status": {
+            "$ref": "#/components/schemas/DsrStatusDto"
+          }
+        }
+      },
+      "DsrStatusDto": {
+        "type": "string",
+        "description": "Status permintaan di kontrak: Diterima, Diproses, Selesai, Ditolak (DD A17.2).",
+        "enum": [
+          "received",
+          "in_progress",
+          "completed",
+          "rejected"
+        ]
+      },
+      "DsrSubmitRequest": {
+        "type": "object",
+        "description": "Pengajuan permintaan hak subjek data (US-1602 AC1). Wajib didahului autentikasi ulang dengan password (token\ndengan `auth_time` tidak lebih dari 5 menit; selain itu `401` `2008`).",
+        "required": [
+          "request_type",
+          "care_recipient_id"
+        ],
+        "properties": {
+          "care_recipient_id": {
+            "type": "string",
+            "description": "Penerima layanan yang menjadi subjek: pemilik akun sendiri atau anggota keluarganya (UUID).",
+            "example": "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b"
+          },
+          "detail": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Keterangan opsional (paling banyak 2000 karakter), misalnya data yang perlu diperbaiki. Disimpan terenkripsi.",
+            "example": "Mohon perbaiki alamat domisili saya.",
+            "maxLength": 2000
+          },
+          "request_type": {
+            "$ref": "#/components/schemas/DataSubjectRequestType",
+            "description": "Jenis: informasi, akses dan salinan, perbaikan, penghapusan, penundaan atau pembatasan, keberatan,\nportabilitas."
+          }
+        },
+        "additionalProperties": false
+      },
+      "DsrSubmittedEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons pengajuan permintaan hak subjek data.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/DsrSummaryDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "DsrSummaryDto": {
+        "type": "object",
+        "description": "Ringkasan permintaan (daftar dan pengajuan). Tanpa keterangan.",
+        "required": [
+          "request_id",
+          "request_number",
+          "request_type",
+          "care_recipient_id",
+          "status",
+          "created_at",
+          "due_at",
+          "status_changed_at"
+        ],
+        "properties": {
+          "care_recipient_id": {
+            "type": "string",
+            "example": "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2c"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "due_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Batas waktu penanganan: 3 x 24 jam sejak pengajuan (US-1603 AC1, AC4)."
+          },
+          "request_id": {
+            "type": "string",
+            "example": "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b"
+          },
+          "request_number": {
+            "type": "string",
+            "description": "Nomor permintaan yang dibacakan pasien: `DS-YYMMDD-XXXXXX`.",
+            "example": "DS-270301-B7R1KC"
+          },
+          "request_type": {
+            "$ref": "#/components/schemas/DataSubjectRequestType"
+          },
+          "status": {
+            "$ref": "#/components/schemas/DsrStatusDto"
+          },
+          "status_changed_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Waktu masuk ke status terkini."
+          }
+        }
+      },
       "EmailChangeAcceptedEnvelope": {
         "type": "object",
         "description": "Bentuk dokumentasi respons pengajuan dan penukaran ubah email diterima (202).",
@@ -3818,6 +4312,10 @@
     {
       "name": "complaint",
       "description": "Tiket keluhan pasien (US-1103)"
+    },
+    {
+      "name": "data-subject-request",
+      "description": "Permintaan hak subjek data UU PDP: ajukan setelah autentikasi ulang, daftar, dan tahap penanganan (US-1602)"
     },
     {
       "name": "corporate-invitation",

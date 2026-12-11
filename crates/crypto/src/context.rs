@@ -167,6 +167,13 @@ impl EncryptionContext {
         container_type: ContainerType::PartnerBankAccount,
     };
 
+    /// `data_subject_request.detail_enc`: keterangan bebas pemohon hak subjek data (PII; dapat memuat data
+    /// kesehatan), wadah `data_subject_request` (DD §0.7, A17.1; KEPUTUSAN-43; US-1602).
+    pub const DATA_SUBJECT_REQUEST_DETAIL: Self = Self {
+        id: "data_subject_request.detail_enc",
+        container_type: ContainerType::DataSubjectRequest,
+    };
+
     /// Seluruh registri. Kolom `_enc` baru wajib ditambahkan di sini pada task yang membuat kolomnya.
     pub const ALL: &'static [Self] = &[
         Self::IDENTITY_DOCUMENT_NIK,
@@ -178,6 +185,7 @@ impl EncryptionContext {
         Self::CAR_VERIFICATION_CONTACT_NAME,
         Self::CAR_VERIFICATION_NOTE,
         Self::PARTNER_BANK_ACCOUNT_NUMBER,
+        Self::DATA_SUBJECT_REQUEST_DETAIL,
     ];
 
     /// Pengenal logis kolom.

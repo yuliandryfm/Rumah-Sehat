@@ -111,6 +111,7 @@ pub struct AppState {
     corporate_billing: Arc<CorporateBilling>,
     corporate_invitations: Arc<CorporateInvitations>,
     partner_settlement_keyring: Option<Arc<dyn crypto::DataKeyring>>,
+    data_subject_request_keyring: Option<Arc<dyn crypto::DataKeyring>>,
     payment_notifications: Option<Arc<PaymentNotificationServices>>,
 }
 
@@ -146,6 +147,7 @@ impl AppState {
             corporate_billing: Arc::new(CorporateBilling::inactive()),
             corporate_invitations: Arc::new(CorporateInvitations::inactive()),
             partner_settlement_keyring: None,
+            data_subject_request_keyring: None,
             payment_notifications: None,
         }
     }
@@ -186,6 +188,14 @@ impl AppState {
     #[must_use]
     pub fn with_partner_settlement(mut self, keyring: Arc<dyn crypto::DataKeyring>) -> Self {
         self.partner_settlement_keyring = Some(keyring);
+        self
+    }
+
+    /// Memasang keyring DEK permintaan hak subjek data (US-1602, wadah `data_subject_request`). Tanpa pemasangan,
+    /// endpoint permintaan menjawab `503`, bukan menyimpan keterangan tanpa enkripsi.
+    #[must_use]
+    pub fn with_data_subject_requests(mut self, keyring: Arc<dyn crypto::DataKeyring>) -> Self {
+        self.data_subject_request_keyring = Some(keyring);
         self
     }
 
@@ -298,6 +308,10 @@ impl AppState {
 
     pub(crate) fn partner_settlement_keyring(&self) -> Option<Arc<dyn crypto::DataKeyring>> {
         self.partner_settlement_keyring.clone()
+    }
+
+    pub(crate) fn data_subject_request_keyring(&self) -> Option<&dyn crypto::DataKeyring> {
+        self.data_subject_request_keyring.as_deref()
     }
 
     pub(crate) fn complaints(&self) -> Option<&ComplaintServices> {
@@ -776,7 +790,8 @@ mod tests {
         // + 4 tiket keluhan (US-1103: buat, daftar, detail, balas)
         // + 3 ubah email (US-105 AC4 / F1-T57: ajukan, tukar tautan, status pengajuan terakhir)
         // + 3 undangan peserta korporat (US-1908: pratinjau, terima, tolak)
-        assert_eq!(entries.len(), 24);
+        // + 3 permintaan hak subjek data (US-1602: ajukan, daftar, detail)
+        assert_eq!(entries.len(), 27);
         for ((method, path), policy) in entries {
             assert!(path.starts_with("/patient/v1/"), "{path}");
             match (method.as_str(), path.as_str()) {

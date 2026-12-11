@@ -207,7 +207,7 @@ Story yang terblokir pertanyaan terbuka: US-1605 dan US-1606 (PT-24, L-06). Stor
 | Story | Judul | Induk BR | Prioritas | Fase | Status |
 | --- | --- | --- | --- | --- | --- |
 | US-1601 | Lihat dan tarik persetujuan | BR-103, BR-106 | Must | 3 | Backlog |
-| US-1602 | Ajukan permintaan hak subjek data | BR-106 | Must | 3 | Backlog |
+| US-1602 | Ajukan permintaan hak subjek data | BR-106 | Must | 3 | Bagian backend Selesai Fase 1 (2026-12-11, KEPUTUSAN-1703, CR-047 prasyarat): AC1 (7 jenis, diri sendiri/anggota keluarga, `due_at` +72 jam, detail terenkripsi, E-13) dan AC2 (daftar + riwayat tahap) terbukti test integrasi termasuk negatif TC-2/TC-3; layar dan E2E di repo mobile (CR-019); AC3 menunggu L-08. Sebelumnya: Backlog |
 | US-1603 | Proses permintaan hak subjek data | BR-106, BR-111 | Must | 3 | Backlog |
 | US-1604 | Salinan data pribadi | BR-106 | Must | 3 | Backlog |
 | US-1605 | Penghapusan dan anonimisasi | BR-106, BR-112 | Must | 3 (terblokir PT-24, L-06) | Terblokir |
@@ -1495,6 +1495,9 @@ Keputusan: **Diterima** `[USER]` Telegram 2026-12-07 (disetujui user, diteruskan
 | TD-661 | Cek tanggal "tidak lampau" parameter bisnis memakai jam aplikasi sedangkan trigger memakai `now()` database: tanggal di antara kedua jam menjadi 500 alih-alih 422 (peluang sangat kecil) | Review kode US-812 | Terbuka |
 | TD-662 | Pratinjau CMS Back Office tampil dengan gaya bawaan peramban, bukan gaya situs: CSP `style-src` yang diwarisi `srcdoc` memblokir style inline; coba stylesheet same-origin atau nonce. `react-dom/server` kini ikut bundle klien Back Office | Laporan agent + review keamanan US-1802 | Terbuka |
 | TD-663 | Promo kanal situs belum punya tempat tayang di situs (pemilik 2026-12-11: "perlu"; lokasi ditanyakan) | Laporan agent US-1802; `[USER]` Telegram 2026-12-11 04:57 | Terbuka |
+| TD-664 | Belum ada batas jumlah permintaan hak subjek data per pasien (tiap pengajuan memanggil Transit dan menambah antrean petugas PDP 72 jam); pasang batas laju pola keluhan (complaint_service). Angka bisnis [TIDAK DIKETAHUI] | Laporan agent + review keamanan US-1602 | Terbuka |
+| TD-665 | Helper re-autentikasi `require_recent_authentication` masih di `corporate::api` padahal dipakai tiga modul; pindahkan ke lokasi bersama. Re-autentikasi hanya memeriksa kebaruan `auth_time` (ADR-011 butir 9), aman selama realm pasien tanpa login tanpa password | Laporan agent + review keamanan US-1602 | Terbuka |
+| TD-666 | Pengajuan untuk anggota keluarga milik akun lain hanya tercatat di security log (bukan E-05, sesuai PRD §3.1); pemilik akun membuka permintaan anggota keluarga tanpa E-05 (wakil sah) — tinjau ulang setelah L-08 | Review keamanan US-1602 | Terbuka |
 
 _Belum ada._
 
@@ -1523,6 +1526,14 @@ Diajukan: 2026-12-08 `[USER]` Telegram 14:08 UTC: "label paket pada menu pesanan
 Isi: label UI "Paket" menjadi "Layanan" di wizard, ringkasan, daftar/detail pesanan, katalog, dan Beranda (nama field API dan `?paket=` tetap); filter jenis layanan (`package_kind`) dan provider (`partner_name`) di langkah pilih layanan, sisi klien karena `GET /v1/corporate/catalog` tidak berpaginasi; kartu menampilkan provider dan kota. Nama provider berasal dari data katalog (integrasi rekanan); merek nyata tidak dipakai di data demo tanpa konfirmasi kemitraan.
 
 Dampak: web saja, T2; tanpa backend. Dokumen PRD US-1905/US-1906 perlu penyesuaian istilah (TD-597).
+### CR-058: Tempat tayang promo di situs
+
+Diajukan: 2026-12-11 `[USER]` Telegram 04:57 UTC ("perlu", atas pertanyaan apakah promo kanal situs perlu tempat tayang) dan 05:01 UTC ("A"). Status: Diterima (KEPUTUSAN-1702), belum dikerjakan.
+
+Isi (opsi A): bagian "Promo" di Beranda situs (maksimal 3 kartu promo kanal situs terbaru yang sedang tayang), halaman daftar `/promo`, halaman detail per promo, dan menu "Promo" di navigasi situs. Isi tetap dari CMS (US-1802) dengan renderer `@rs/konten-aman`; promo hanya informasi dan tidak mengubah harga (US-1802 AC3).
+
+Dampak: web situs (dan endpoint publik konten bila daftar/detail promo belum tersedia), T1 karena menyentuh sanitasi konten CMS untuk situs. Menutup TD-663.
+
 ### CR-057: Pembayaran korporat lewat payment gateway langsung ke klinik rekanan (pembaruan Paket 0, menggantikan bagian CR-057 sebelumnya)
 
 Diajukan: 2026-12-09 `[USER]` Telegram 03:34 UTC (pembayaran web korporat langsung ke klinik rekanan lewat payment gateway, pilih metode di menu Tagihan, format invoice sesuai regulasi). Diperintahkan dikerjakan: `[USER]` Telegram 2026-12-09 11:58 UTC "Story invoice dan pembayaran di web korporat dikerjakan". Tingkat ketelitian: T1 (pembayaran, harga dan margin, jurnal, invoice B2B, isolasi tenant, migrasi).
