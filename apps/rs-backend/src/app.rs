@@ -544,7 +544,8 @@ mod tests {
         // + 6 pendaftaran rekanan khusus Verifikator (US-205 AC1: daftar, daftarkan, detail, hapus, slot dokumen izin,
         //   URL dokumen izin)
         // + 3 parameter bisnis khusus Super Admin (US-812: daftar, simpan, batalkan nilai mendatang)
-        assert_eq!(entries.len(), 111);
+        // + 3 status perusahaan khusus Verifikator (US-1916 AC2, TD-51: nonaktifkan, aktifkan kembali, riwayat)
+        assert_eq!(entries.len(), 114);
         for ((method, path), policy) in entries {
             assert!(path.starts_with("/backoffice/v1/"), "{path}");
             if path == "/backoffice/v1/me" {

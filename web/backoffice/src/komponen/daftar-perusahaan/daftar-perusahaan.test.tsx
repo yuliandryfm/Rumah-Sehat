@@ -3,8 +3,18 @@ import { amplop, amplopDaftar, amplopGalat } from "@rs/api-client/testing";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import axe from "axe-core";
 import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
-import { buatKlienDaftarPerusahaan, galatDaftarPerusahaan, type KlienDaftarPerusahaan } from "../../lib/daftar-perusahaan/klien.ts";
-import { labelJumlahHr, nadaStatus, teksKosong, type DaftarHr, type RingkasanPerusahaan, type Saringan } from "../../lib/daftar-perusahaan/model.ts";
+import { buatKlienDaftarPerusahaan, galatDaftarPerusahaan, galatUbahStatus, type KlienDaftarPerusahaan } from "../../lib/daftar-perusahaan/klien.ts";
+import {
+  labelJumlahHr,
+  labelPerubahan,
+  nadaStatus,
+  periksaAlasan,
+  teksKosong,
+  type DaftarHr,
+  type RiwayatStatus,
+  type RingkasanPerusahaan,
+  type Saringan,
+} from "../../lib/daftar-perusahaan/model.ts";
 import { DaftarPerusahaan } from "./DaftarPerusahaan.tsx";
 
 beforeAll(() => {
@@ -50,7 +60,19 @@ const ok = <T,>(data: T) => Promise.resolve({ ok: true as const, data });
 const gagal = (status: number, kode = "2003") => Promise.resolve(galatDaftarPerusahaan(status, amplopGalat(kode)));
 const halaman = (items: readonly RingkasanPerusahaan[], nextCursor: string | null = null) => ok({ items, hasMore: nextCursor !== null, nextCursor });
 const tidakDipakai = () => Promise.reject(new Error("tidak dipanggil"));
-const klien = (o: Partial<KlienDaftarPerusahaan>): KlienDaftarPerusahaan => ({ daftar: tidakDipakai, daftarHr: tidakDipakai, ...o });
+const riwayatKosong = () => ok<RiwayatStatus>({ status: "active", items: [] });
+const klien = (o: Partial<KlienDaftarPerusahaan>): KlienDaftarPerusahaan => ({
+  daftar: tidakDipakai,
+  daftarHr: tidakDipakai,
+  riwayatStatus: riwayatKosong,
+  nonaktifkan: tidakDipakai,
+  aktifkanKembali: tidakDipakai,
+  ...o,
+});
+const riwayatSatu: RiwayatStatus = {
+  status: "inactive",
+  items: [{ status_change_id: "s1", from_status: "active", to_status: "inactive", reason: "Permintaan tertulis direksi", changed_at: "2026-12-11T03:15:00Z" }],
+};
 const json = (status: number, badan: unknown) =>
   Promise.resolve(new Response(JSON.stringify(badan), { status, headers: { "content-type": "application/json" } }));
 
@@ -253,7 +275,7 @@ describe("layar Daftar perusahaan", () => {
     );
     fireEvent.click(await screen.findByRole("button", { name: "Buka PT Sinar Contoh Nusantara" }));
     panel = await screen.findByRole("region", { name: "Detail perusahaan" });
-    expect(await within(panel).findByText(/semua akun HR perusahaan ini ditolak/)).toBeTruthy();
+    expect(await within(panel).findByText(/Semua akun HR perusahaan ini ditolak/)).toBeTruthy();
     expect(within(panel).getByText("Nonaktif")).toBeTruthy();
   });
 
@@ -276,5 +298,135 @@ describe("layar Daftar perusahaan", () => {
     render(<DaftarPerusahaan csrfToken="c" klien={klien({ daftar: () => gagal(403, RC.csrfDitolak) })} />);
     expect(await screen.findByText("Daftar perusahaan gagal dimuat")).toBeTruthy();
     expect(screen.queryByText("Tidak ada akses")).toBeNull();
+  });
+});
+
+describe("penonaktifan dan pengaktifan kembali perusahaan (US-1916 AC2, TD-51)", () => {
+  test("model: alasan wajib dan dibatasi 500; label riwayat", () => {
+    expect(periksaAlasan("   ")).toContain("wajib");
+    expect(periksaAlasan("a".repeat(501))).toContain("500");
+    expect(periksaAlasan(" Permintaan tertulis ")).toBeNull();
+    expect(labelPerubahan({ to_status: "inactive" })).toBe("Dinonaktifkan");
+    expect(labelPerubahan({ to_status: "active" })).toBe("Diaktifkan kembali");
+  });
+
+  // trace: US-1916 AC2 (aksi lewat BFF ber-CSRF), TD-51 (3116), coding-standards §3.5 (teks dari kode)
+  test("klien: jalur dan badan permintaan; galat 3005, 3116, dan 422 diterjemahkan tanpa isi mentah", async () => {
+    const dipanggil: string[] = [];
+    const f = vi.fn(async (r: Request) => {
+      const u = new URL(r.url);
+      dipanggil.push(`${r.method} ${u.pathname} ${r.method === "POST" ? await r.text() : ""} csrf=${r.headers.get("x-csrf-token") ?? "-"}`);
+      if (u.pathname.endsWith("/status-changes")) return json(200, amplop(riwayatSatu));
+      return json(200, amplop({ status_change_id: "s2", corporate_client_id: ID, status: "inactive", changed_at: "2026-12-11T03:15:00Z" }));
+    });
+    const k = buatKlienDaftarPerusahaan("c", { fetch: f as unknown as typeof fetch, basis: "http://bff.invalid/bff" });
+    const r = await k.riwayatStatus(ID);
+    expect(r.ok && r.data.items[0]?.reason).toBe("Permintaan tertulis direksi");
+    const n = await k.nonaktifkan(ID, "Alasan uji");
+    expect(n.ok && n.data.status).toBe("inactive");
+    await k.aktifkanKembali(ID, "Alasan lain");
+    expect(dipanggil).toEqual([
+      `GET /bff/backoffice/v1/corporate-clients/${ID}/status-changes  csrf=c`,
+      `POST /bff/backoffice/v1/corporate-clients/${ID}/deactivate {"reason":"Alasan uji"} csrf=c`,
+      `POST /bff/backoffice/v1/corporate-clients/${ID}/reactivate {"reason":"Alasan lain"} csrf=c`,
+    ]);
+    expect(galatUbahStatus(409, amplopGalat(RC.konflikStatus, undefined, "RAHASIA")).pesan).toContain("Status perusahaan sudah berubah");
+    expect(galatUbahStatus(409, amplopGalat(RC.nibDipakaiAktif)).pesan).toContain("NIB perusahaan ini sudah dipakai");
+    expect(galatUbahStatus(422, amplopGalat(RC.dataTidakValid)).pesan).toContain("Alasan tidak dapat disimpan");
+    // 422 daftar tetap pesan saringan.
+    expect(galatDaftarPerusahaan(422, amplopGalat(RC.dataTidakValid)).pesan).toContain("Saringan");
+  });
+
+  // trace: US-1916 AC2 (Verifikator menonaktifkan dengan alasan; status berubah di panel dan daftar; riwayat tampil)
+  test("Aktif: alasan kosong ditolak di layar; alasan terisi menonaktifkan, status dan riwayat diperbarui; tanpa pelanggaran a11y", async () => {
+    let riwayatSekarang: RiwayatStatus = { status: "active", items: [] };
+    const nonaktifkan = vi.fn((id: string) => {
+      riwayatSekarang = riwayatSatu;
+      return ok({ status_change_id: "s1", corporate_client_id: id, status: "inactive" as const, changed_at: "2026-12-11T03:15:00Z" });
+    });
+    const { container } = render(
+      <DaftarPerusahaan
+        csrfToken="c"
+        klien={klien({
+          daftar: () => halaman([perusahaan()]),
+          daftarHr: () => ok(daftarHr()),
+          riwayatStatus: () => ok(riwayatSekarang),
+          nonaktifkan,
+        })}
+      />,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Buka PT Sinar Contoh Nusantara" }));
+    const panel = await screen.findByRole("region", { name: "Detail perusahaan" });
+    await within(panel).findByRole("table", { name: /Anggota HR/ });
+    expect(within(panel).queryByRole("button", { name: "Aktifkan kembali" })).toBeNull();
+    fireEvent.click(within(panel).getByRole("button", { name: "Nonaktifkan perusahaan" }));
+    const dialog = await screen.findByRole("alertdialog", { name: "Nonaktifkan PT Sinar Contoh Nusantara?" });
+    expect(within(dialog).getByText(/Pesanan dan tagihan berjalan tidak dibatalkan/)).toBeTruthy();
+    expect(await pelanggaranA11y(dialog)).toEqual([]);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Nonaktifkan" }));
+    expect(await within(dialog).findByText(/Alasan wajib diisi/)).toBeTruthy();
+    expect(nonaktifkan).not.toHaveBeenCalled();
+    fireEvent.change(within(dialog).getByLabelText("Alasan (wajib)"), { target: { value: "  Permintaan tertulis direksi  " } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Nonaktifkan" }));
+    expect(await screen.findByText(/Perusahaan dinonaktifkan. Semua HR perusahaan ini kini ditolak/)).toBeTruthy();
+    expect(nonaktifkan).toHaveBeenCalledWith(ID, "Permintaan tertulis direksi");
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    const tabel = screen.getByRole("table", { name: /Daftar perusahaan/ });
+    expect(within(tabel).getByText("Nonaktif")).toBeTruthy();
+    const riwayat = await within(panel).findByRole("list", { name: "Riwayat status PT Sinar Contoh Nusantara" });
+    expect(within(riwayat).getByText("Dinonaktifkan")).toBeTruthy();
+    expect(within(riwayat).getByText("Permintaan tertulis direksi")).toBeTruthy();
+    expect(within(panel).getByRole("button", { name: "Aktifkan kembali" })).toBeTruthy();
+    expect(within(panel).queryByRole("button", { name: "Nonaktifkan perusahaan" })).toBeNull();
+    expect(await pelanggaranA11y(container)).toEqual([]);
+  });
+
+  // trace: TD-51 ([USER] Q22 = A: NIB dipakai perusahaan Aktif lain → ditolak, status tetap)
+  test("Nonaktif: pengaktifan kembali yang ditolak 3116 tampil di dialog; status dan daftar tidak berubah", async () => {
+    const aktifkanKembali = vi.fn(() => Promise.resolve(galatUbahStatus(409, amplopGalat(RC.nibDipakaiAktif))));
+    render(
+      <DaftarPerusahaan
+        csrfToken="c"
+        klien={klien({
+          daftar: () => halaman([perusahaan({ status: "inactive" })]),
+          daftarHr: () => ok(daftarHr({ company: { corporate_client_id: ID, legal_name: "PT Sinar Contoh Nusantara", status: "inactive" } })),
+          riwayatStatus: () => ok(riwayatSatu),
+          aktifkanKembali,
+        })}
+      />,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Buka PT Sinar Contoh Nusantara" }));
+    const panel = await screen.findByRole("region", { name: "Detail perusahaan" });
+    expect(await within(panel).findByText("Permintaan tertulis direksi")).toBeTruthy();
+    fireEvent.click(within(panel).getByRole("button", { name: "Aktifkan kembali" }));
+    const dialog = await screen.findByRole("dialog", { name: "Aktifkan kembali PT Sinar Contoh Nusantara?" });
+    fireEvent.change(within(dialog).getByLabelText("Alasan (wajib)"), { target: { value: "Salah pilih" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Aktifkan kembali" }));
+    expect(await within(dialog).findByText(/NIB perusahaan ini sudah dipakai perusahaan Aktif lain/)).toBeTruthy();
+    expect(aktifkanKembali).toHaveBeenCalledWith(ID, "Salah pilih");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Batal" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(within(screen.getByRole("table", { name: /Daftar perusahaan/ })).getByText("Nonaktif")).toBeTruthy();
+    expect(screen.queryByText("Status tersimpan")).toBeNull();
+  });
+
+  test("Menunggu verifikasi dan Ditolak: tanpa tombol ubah status", async () => {
+    for (const status of ["pending_verification", "rejected"] as const) {
+      const r = render(
+        <DaftarPerusahaan
+          csrfToken="c"
+          klien={klien({
+            daftar: () => halaman([perusahaan({ status })]),
+            daftarHr: () => ok(daftarHr({ company: { corporate_client_id: ID, legal_name: "PT Sinar Contoh Nusantara", status } })),
+          })}
+        />,
+      );
+      fireEvent.click(await screen.findByRole("button", { name: "Buka PT Sinar Contoh Nusantara" }));
+      const panel = await screen.findByRole("region", { name: "Detail perusahaan" });
+      expect(await within(panel).findByText(/diubah lewat Verifikasi perusahaan/)).toBeTruthy();
+      expect(within(panel).queryByRole("button", { name: "Nonaktifkan perusahaan" })).toBeNull();
+      expect(within(panel).queryByRole("button", { name: "Aktifkan kembali" })).toBeNull();
+      r.unmount();
+    }
   });
 });

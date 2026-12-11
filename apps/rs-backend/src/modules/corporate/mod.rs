@@ -67,6 +67,7 @@ mod registration;
 mod registration_http;
 mod repo;
 mod staff_home;
+mod status_change;
 mod verification;
 
 use crate::app::AppState;
@@ -106,4 +107,5 @@ pub(crate) fn backoffice_router() -> PolicyRouter<AppState> {
         .merge(billing::backoffice_router())
         .merge(legal_change::backoffice_router())
         .merge(directory::backoffice_router())
+        .merge(status_change::backoffice_router())
 }

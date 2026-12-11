@@ -11,6 +11,24 @@ type S = BackofficeComponents["schemas"];
 export type RingkasanPerusahaan = S["CorporateClientSummaryDto"];
 export type DaftarHr = S["CorporateHrMembersDto"];
 export type AnggotaHr = S["CorporateHrMemberDto"];
+export type RiwayatStatus = S["CorporateStatusHistoryDto"];
+export type ItemRiwayatStatus = S["CorporateStatusHistoryItemDto"];
+export type HasilUbahStatus = S["CorporateStatusChangeDto"];
+
+/** Batas alasan penonaktifan/pengaktifan kembali (kontrak `reason` `maxLength` 500). */
+export const BATAS_ALASAN = 500;
+
+/** "Dinonaktifkan" / "Diaktifkan kembali" untuk satu baris riwayat status. */
+export const labelPerubahan = (i: Pick<ItemRiwayatStatus, "to_status">): string =>
+  i.to_status === "inactive" ? "Dinonaktifkan" : "Diaktifkan kembali";
+
+/** Pemeriksaan alasan di layar sebelum dikirim; validasi sebenarnya (1-500 karakter setelah dipangkas) tetap di API. */
+export function periksaAlasan(teks: string): string | null {
+  const a = teks.trim();
+  if (a === "") return "Alasan wajib diisi. Tulis dasar keputusan secara singkat.";
+  if (a.length > BATAS_ALASAN) return "Alasan paling banyak 500 karakter.";
+  return null;
+}
 
 /** Saringan yang diterapkan: status kosong = semua status; teks kosong = tanpa pencarian. */
 export interface Saringan {

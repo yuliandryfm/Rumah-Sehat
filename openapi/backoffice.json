@@ -5743,6 +5743,153 @@
         ]
       }
     },
+    "/backoffice/v1/corporate-clients/{corporate_client_id}/deactivate": {
+      "post": {
+        "tags": [
+          "corporate-verification"
+        ],
+        "summary": "Menonaktifkan perusahaan Aktif (US-1916 AC2). Sesudah tersimpan, setiap permintaan HR perusahaan itu ditolak `401`\n`2004` (KU-10), termasuk sesi yang sedang terbuka. Pesanan, invoice, dan pembayaran tidak diubah (PT-63).",
+        "operationId": "corporate_client_deactivate",
+        "parameters": [
+          {
+            "name": "corporate_client_id",
+            "in": "path",
+            "description": "ID perusahaan (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CorporateStatusChangeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Perusahaan dinonaktifkan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CorporateStatusChangeEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah (termasuk token HR realm korporat), sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Akun tanpa sub-peran Verifikator.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Perusahaan tidak ada atau sudah dihapus.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "3005: perusahaan tidak berstatus Aktif (menunggu verifikasi, ditolak, atau sudah nonaktif).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Badan permintaan melebihi batas.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Badan bukan JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Alasan kosong, lebih dari 500 karakter, atau memuat karakter kontrol.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Galat internal, termasuk pencatatan audit gagal (aksi dibatalkan).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/backoffice/v1/corporate-clients/{corporate_client_id}/hr-members": {
       "get": {
         "tags": [
@@ -5804,6 +5951,230 @@
           },
           "500": {
             "description": "Galat internal, termasuk pencatatan audit gagal (tanpa data).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/backoffice/v1/corporate-clients/{corporate_client_id}/reactivate": {
+      "post": {
+        "tags": [
+          "corporate-verification"
+        ],
+        "summary": "Mengaktifkan kembali perusahaan Nonaktif (TD-51). Ditolak bila NIB perusahaan sudah dipakai perusahaan Aktif lain\n(`[USER]` Q22 = A); Verifikator menyelesaikannya manual.",
+        "operationId": "corporate_client_reactivate",
+        "parameters": [
+          {
+            "name": "corporate_client_id",
+            "in": "path",
+            "description": "ID perusahaan (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CorporateStatusChangeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Perusahaan aktif kembali.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CorporateStatusChangeEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah (termasuk token HR realm korporat), sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Akun tanpa sub-peran Verifikator.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Perusahaan tidak ada atau sudah dihapus.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "3005: perusahaan tidak berstatus Nonaktif. 3116: NIB perusahaan sudah dipakai perusahaan Aktif lain.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Badan permintaan melebihi batas.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Badan bukan JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Alasan kosong, lebih dari 500 karakter, atau memuat karakter kontrol.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Galat internal, termasuk pencatatan audit gagal (aksi dibatalkan).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/backoffice/v1/corporate-clients/{corporate_client_id}/status-changes": {
+      "get": {
+        "tags": [
+          "corporate-verification"
+        ],
+        "summary": "Status perusahaan saat ini dan riwayat penonaktifan/pengaktifan kembali (paling banyak 20, terbaru dulu) beserta\nalasan tertulis petugas. Perusahaan terhapus `404`.",
+        "operationId": "corporate_client_status_history",
+        "parameters": [
+          {
+            "name": "corporate_client_id",
+            "in": "path",
+            "description": "ID perusahaan (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Status dan riwayat.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CorporateStatusHistoryEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah (termasuk token HR realm korporat), sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Akun tanpa sub-peran Verifikator.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Perusahaan tidak ada atau sudah dihapus.",
             "content": {
               "application/json": {
                 "schema": {
@@ -13841,6 +14212,64 @@
         },
         "additionalProperties": false
       },
+      "CorporateStatusChangeDto": {
+        "type": "object",
+        "description": "Hasil perubahan status perusahaan.",
+        "required": [
+          "status_change_id",
+          "corporate_client_id",
+          "status",
+          "changed_at"
+        ],
+        "properties": {
+          "changed_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "corporate_client_id": {
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/CorporateStatusDto",
+            "description": "Status perusahaan sesudah perubahan."
+          },
+          "status_change_id": {
+            "type": "string"
+          }
+        }
+      },
+      "CorporateStatusChangeEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons perubahan status perusahaan.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/CorporateStatusChangeDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "CorporateStatusChangeRequest": {
+        "type": "object",
+        "description": "Isian penonaktifan atau pengaktifan kembali.",
+        "required": [
+          "reason"
+        ],
+        "properties": {
+          "reason": {
+            "type": "string",
+            "description": "Alasan tertulis petugas, 1–500 karakter setelah dipangkas. Tersimpan di riwayat status perusahaan; tidak dicatat\ndi audit log (hanya nama field). Jangan menulis data pribadi.",
+            "maxLength": 500,
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      },
       "CorporateStatusDto": {
         "type": "string",
         "description": "Status perusahaan.",
@@ -13850,6 +14279,71 @@
           "rejected",
           "inactive"
         ]
+      },
+      "CorporateStatusHistoryDto": {
+        "type": "object",
+        "description": "Status perusahaan saat ini beserta riwayat penonaktifan dan pengaktifan kembali (paling banyak 20, terbaru dulu).",
+        "required": [
+          "status",
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CorporateStatusHistoryItemDto"
+            }
+          },
+          "status": {
+            "$ref": "#/components/schemas/CorporateStatusDto"
+          }
+        }
+      },
+      "CorporateStatusHistoryEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons riwayat status perusahaan.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/CorporateStatusHistoryDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "CorporateStatusHistoryItemDto": {
+        "type": "object",
+        "description": "Satu baris riwayat status.",
+        "required": [
+          "status_change_id",
+          "from_status",
+          "to_status",
+          "reason",
+          "changed_at"
+        ],
+        "properties": {
+          "changed_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "from_status": {
+            "$ref": "#/components/schemas/CorporateStatusDto"
+          },
+          "reason": {
+            "type": "string",
+            "description": "Alasan tertulis petugas."
+          },
+          "status_change_id": {
+            "type": "string"
+          },
+          "to_status": {
+            "$ref": "#/components/schemas/CorporateStatusDto"
+          }
+        }
       },
       "CorporateUploadMethodDto": {
         "type": "string",

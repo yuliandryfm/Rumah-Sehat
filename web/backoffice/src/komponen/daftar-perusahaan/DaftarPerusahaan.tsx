@@ -1,20 +1,24 @@
 "use client";
 
-import { Alert, Badge, Button, Card } from "@rs/ui";
+import { Alert, Badge, Button, Card, Dialog } from "@rs/ui";
 import Link from "next/link";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type SyntheticEvent } from "react";
 import { buatKlienDaftarPerusahaan, KODE_CSRF_DITOLAK, type Gagal, type KlienDaftarPerusahaan } from "../../lib/daftar-perusahaan/klien.ts";
 import {
+  BATAS_ALASAN,
   BATAS_CARI,
   SARINGAN_KOSONG,
   URUTAN_STATUS,
   labelAkunHr,
   labelJumlahHr,
+  labelPerubahan,
   labelPeranHr,
   labelStatus,
   nadaStatus,
+  periksaAlasan,
   teksKosong,
   type DaftarHr,
+  type RiwayatStatus,
   type RingkasanPerusahaan,
   type Saringan,
 } from "../../lib/daftar-perusahaan/model.ts";
@@ -44,7 +48,11 @@ function PetunjukStatus({ p, hr }: { p: RingkasanPerusahaan; hr: DaftarHr | null
     case "rejected":
       return <p className="bo-bantu">Pengajuan ditolak. HR dapat memperbaiki data lalu mengajukan ulang; pengajuan ulang masuk antrean verifikasi.</p>;
     case "inactive":
-      return <p className="bo-bantu">Perusahaan nonaktif: semua akun HR perusahaan ini ditolak saat masuk atau memakai member area.</p>;
+      return (
+        <Alert variant="warning" title="Perusahaan nonaktif">
+          Semua akun HR perusahaan ini ditolak saat masuk atau memakai member area.
+        </Alert>
+      );
     case "active":
       return hr !== null && hr.members.length > 0 && hr.active_super_admins === 0 ? (
         <Alert variant="warning" title="Belum ada Super Admin HR aktif">
@@ -78,6 +86,15 @@ export function DaftarPerusahaan({ csrfToken, klien }: DaftarPerusahaanProps) {
   const [hr, setHr] = useState<DaftarHr | null>(null);
   const [galatPanel, setGalatPanel] = useState<Gagal | null>(null);
   const [memuatHr, setMemuatHr] = useState(false);
+  const [riwayat, setRiwayat] = useState<RiwayatStatus | null>(null);
+  /** Dialog ubah status yang terbuka: penonaktifan atau pengaktifan kembali. */
+  const [aksi, setAksi] = useState<"nonaktifkan" | "aktifkan" | null>(null);
+  const [alasan, setAlasan] = useState("");
+  const [galatAlasan, setGalatAlasan] = useState<string | null>(null);
+  const [galatAksi, setGalatAksi] = useState<Gagal | null>(null);
+  const [sibuk, setSibuk] = useState(false);
+  const [berhasil, setBerhasil] = useState<string | null>(null);
+  const idAlasan = `${uid}-alasan`;
   const pemicu = useRef<HTMLButtonElement | null>(null);
   const judulPanel = useRef<HTMLHeadingElement | null>(null);
   const urutan = useRef(0);
@@ -114,6 +131,8 @@ export function DaftarPerusahaan({ csrfToken, klien }: DaftarPerusahaanProps) {
     setMemuatHr(false);
     setPilihan(null);
     setHr(null);
+    setRiwayat(null);
+    setBerhasil(null);
     setGalatPanel(null);
     pemicu.current?.focus();
   }, []);
@@ -123,6 +142,8 @@ export function DaftarPerusahaan({ csrfToken, klien }: DaftarPerusahaanProps) {
     setMemuatHr(false);
     setPilihan(null);
     setHr(null);
+    setRiwayat(null);
+    setBerhasil(null);
     setGalatPanel(null);
     setTerapan({ status: s.status, q: s.q.trim() });
   };
@@ -137,11 +158,15 @@ export function DaftarPerusahaan({ csrfToken, klien }: DaftarPerusahaanProps) {
     terbuka.current = p.corporate_client_id;
     setPilihan(p);
     setHr(null);
+    setRiwayat(null);
+    setBerhasil(null);
     setGalatPanel(null);
     setMemuatHr(true);
-    const h = await api.daftarHr(p.corporate_client_id);
+    const [h, r] = await Promise.all([api.daftarHr(p.corporate_client_id), api.riwayatStatus(p.corporate_client_id)]);
     if (terbuka.current !== p.corporate_client_id) return;
     setMemuatHr(false);
+    // Riwayat status melengkapi panel; gagal dimuat tidak menghalangi daftar HR.
+    if (r.ok) setRiwayat(r.data);
     if (!h.ok) {
       setGalatPanel(h);
       return;
@@ -149,6 +174,49 @@ export function DaftarPerusahaan({ csrfToken, klien }: DaftarPerusahaanProps) {
     setHr(h.data);
     // Status terbaru dari server (bisa berubah sejak daftar dimuat).
     setPilihan((lama) => (lama?.corporate_client_id === p.corporate_client_id ? { ...lama, status: h.data.company.status } : lama));
+  };
+
+  const bukaAksi = (a: "nonaktifkan" | "aktifkan") => {
+    setAlasan("");
+    setGalatAlasan(null);
+    setGalatAksi(null);
+    setBerhasil(null);
+    setAksi(a);
+  };
+
+  const tutupAksi = () => {
+    if (sibuk) return;
+    setAksi(null);
+  };
+
+  /** Mengirim penonaktifan atau pengaktifan kembali; sukses memperbarui status di panel, daftar, dan riwayat. */
+  const kirimAksi = async () => {
+    if (pilihan === null || aksi === null) return;
+    const salah = periksaAlasan(alasan);
+    if (salah !== null) {
+      setGalatAlasan(salah);
+      return;
+    }
+    const id = pilihan.corporate_client_id;
+    setSibuk(true);
+    setGalatAksi(null);
+    const h = aksi === "nonaktifkan" ? await api.nonaktifkan(id, alasan.trim()) : await api.aktifkanKembali(id, alasan.trim());
+    setSibuk(false);
+    if (!h.ok) {
+      setGalatAksi(h);
+      return;
+    }
+    const status = h.data.status;
+    setAksi(null);
+    setBerhasil(
+      status === "inactive"
+        ? "Perusahaan dinonaktifkan. Semua HR perusahaan ini kini ditolak saat masuk atau memakai member area."
+        : "Perusahaan aktif kembali. HR perusahaan ini dapat masuk dan memakai member area lagi.",
+    );
+    setPilihan((lama) => (lama?.corporate_client_id === id ? { ...lama, status } : lama));
+    setItem((lama) => (lama === null ? lama : lama.map((x) => (x.corporate_client_id === id ? { ...x, status } : x))));
+    const r = await api.riwayatStatus(id);
+    if (r.ok && terbuka.current === id) setRiwayat(r.data);
   };
 
   // Fokus ke judul panel saat perusahaan lain dibuka (pembaca layar langsung membaca detailnya).
@@ -373,6 +441,62 @@ export function DaftarPerusahaan({ csrfToken, klien }: DaftarPerusahaanProps) {
                 </div>
               </>
             )}
+            <h3 className="bo-subjudul">Status perusahaan</h3>
+            {berhasil === null ? null : (
+              <Alert variant="success" title="Status tersimpan">
+                {berhasil}
+              </Alert>
+            )}
+            {pilihan.status === "active" ? (
+              <>
+                <p className="bo-bantu">
+                  Menonaktifkan perusahaan langsung menutup akses semua HR perusahaan ini ke member area. Pesanan, tagihan, dan daftar peserta
+                  tidak diubah.
+                </p>
+                <div className="bo-aksi">
+                  <Button
+                    variant="destructive"
+                    onClick={() => {
+                      bukaAksi("nonaktifkan");
+                    }}
+                  >
+                    Nonaktifkan perusahaan
+                  </Button>
+                </div>
+              </>
+            ) : pilihan.status === "inactive" ? (
+              <>
+                <p className="bo-bantu">Mengaktifkan kembali membuka lagi akses HR perusahaan ini ke member area.</p>
+                <div className="bo-aksi">
+                  <Button
+                    variant="primary"
+                    onClick={() => {
+                      bukaAksi("aktifkan");
+                    }}
+                  >
+                    Aktifkan kembali
+                  </Button>
+                </div>
+              </>
+            ) : (
+              <p className="bo-bantu">Status perusahaan yang belum diverifikasi atau ditolak diubah lewat Verifikasi perusahaan.</p>
+            )}
+            {riwayat === null || riwayat.items.length === 0 ? null : (
+              <>
+                <h4 className="bo-subjudul">Riwayat status</h4>
+                <ol className="bo-riwayat-status" aria-label={`Riwayat status ${pilihan.legal_name}`}>
+                  {riwayat.items.map((i) => (
+                    <li key={i.status_change_id}>
+                      <span className="bo-riwayat-status__kepala">
+                        <Badge tone={nadaStatus(i.to_status)}>{labelPerubahan(i)}</Badge>
+                        <span className="bo-sub">{formatWib(i.changed_at)}</span>
+                      </span>
+                      <span className="bo-riwayat-status__alasan">{i.reason}</span>
+                    </li>
+                  ))}
+                </ol>
+              </>
+            )}
             <div className="bo-aksi">
               <Button variant="text" onClick={tutup}>
                 Tutup
@@ -381,6 +505,71 @@ export function DaftarPerusahaan({ csrfToken, klien }: DaftarPerusahaanProps) {
           </section>
         )}
       </div>
+      {pilihan === null ? null : (
+        <Dialog
+          open={aksi !== null}
+          role={aksi === "nonaktifkan" ? "alertdialog" : "dialog"}
+          title={aksi === "nonaktifkan" ? `Nonaktifkan ${pilihan.legal_name}?` : `Aktifkan kembali ${pilihan.legal_name}?`}
+          description={
+            aksi === "nonaktifkan"
+              ? "Semua HR perusahaan ini langsung tidak dapat masuk atau memakai member area, termasuk yang sedang masuk. Pesanan dan tagihan berjalan tidak dibatalkan."
+              : "HR perusahaan ini dapat masuk dan memakai member area lagi. Pengaktifan ditolak bila NIB-nya sudah dipakai perusahaan Aktif lain."
+          }
+          dismissible={!sibuk}
+          onClose={tutupAksi}
+          actions={
+            <>
+              <Button variant="secondary" type="button" disabled={sibuk} onClick={tutupAksi}>
+                Batal
+              </Button>
+              <Button
+                variant={aksi === "nonaktifkan" ? "destructive" : "primary"}
+                type="button"
+                loading={sibuk}
+                loadingLabel="Menyimpan..."
+                onClick={() => void kirimAksi()}
+              >
+                {aksi === "nonaktifkan" ? "Nonaktifkan" : "Aktifkan kembali"}
+              </Button>
+            </>
+          }
+        >
+          {galatAksi === null ? null : (
+            <Alert variant="danger" title="Status belum diubah">
+              {galatAksi.pesan}
+            </Alert>
+          )}
+          <div className="rs-field">
+            <label className="rs-field__label" htmlFor={idAlasan}>
+              Alasan (wajib)
+            </label>
+            <textarea
+              id={idAlasan}
+              className="rs-field__input bo-textarea"
+              maxLength={BATAS_ALASAN}
+              rows={3}
+              value={alasan}
+              aria-invalid={galatAlasan === null ? undefined : true}
+              aria-describedby={galatAlasan === null ? `${idAlasan}-bantu` : `${idAlasan}-bantu ${idAlasan}-galat`}
+              onChange={(e) => {
+                setAlasan(e.target.value);
+                setGalatAlasan(null);
+              }}
+            />
+            <p className="rs-field__hint" id={`${idAlasan}-bantu`}>
+              Tersimpan di riwayat status perusahaan. Tulis dasar keputusan, tanpa data pribadi.
+            </p>
+            {galatAlasan === null ? null : (
+              <p className="rs-field__error" id={`${idAlasan}-galat`}>
+                <span aria-hidden="true" className="rs-field__error-icon">
+                  !
+                </span>
+                <span>{galatAlasan}</span>
+              </p>
+            )}
+          </div>
+        </Dialog>
+      )}
     </Halaman>
   );
 }

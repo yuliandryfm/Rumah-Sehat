@@ -71,6 +71,8 @@ tables = [
   "corporate_legal_change_document",
   "corporate_legal_change_decision",
   "corporate_super_admin_assignment",
+  # Penonaktifan dan pengaktifan kembali perusahaan oleh Verifikator (US-1916 AC2, TD-51).
+  "corporate_client_status_change",
   # Pemulihan akses HR lewat tiket (A32-T13, ADR-032 butir 12, KEPUTUSAN-900).
   "corporate_access_recovery_request",
   "corporate_access_recovery_request_status_event",

@@ -97,6 +97,15 @@ tests = [
   "apps/rs-backend/tests/corporate_legal_change.rs::verifier_assigns_super_admin_with_evidence_and_history",
 ]
 
+# E-10 Verifikator menonaktifkan dan mengaktifkan kembali perusahaan (US-1916 AC2, TD-51): status sebelum/sesudah,
+# alasan hanya nama field; hasil gagal (status tidak sesuai, NIB dipakai perusahaan aktif lain) tetap tercatat.
+[[emitter]]
+file = "apps/rs-backend/src/modules/corporate/status_change/service.rs"
+codes = ["E10"]
+tests = [
+  "apps/rs-backend/tests/corporate_status_change.rs::deactivation_rejects_every_hr_at_once_and_reactivation_restores_access",
+]
+
 # E-10/E-11 perusahaan dibuatkan Verifikator (F1-T105, US-1903 AC1, AC3, AC4): perusahaan dibuat, akun HR diundang,
 # keanggotaan diberikan, dan penolakan NIB/email ganda (E-10 gagal).
 [[emitter]]

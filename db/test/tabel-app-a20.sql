@@ -2663,3 +2663,80 @@ BEGIN
   END IF;
   RAISE NOTICE 'LULUS pembersihan tabel-app-a20 US-1908: tidak ada data uji tersisa (ROLLBACK)';
 END $$;
+
+-- 13. US-1916 AC2 dan reaktivasi TD-51 (migrasi 20261211200000): corporate_client_status_change (T), riwayat penonaktifan
+-- dan pengaktifan kembali perusahaan oleh Verifikator. Aturan kelas T generik juga diperiksa kelas-app.sql.
+SELECT pg_temp.uji_nol('A20 US-1916: komentar kelas T, tanpa kolom berkomentar',
+  ARRAY(SELECT format('komentar: %s', coalesce(obj_description('app.corporate_client_status_change'::regclass, 'pg_class'), '<tidak ada>'))
+         WHERE obj_description('app.corporate_client_status_change'::regclass, 'pg_class') IS DISTINCT FROM 'class:T module:korporat'
+        UNION ALL
+        SELECT format('kolom berkomentar %s', attname) FROM pg_attribute
+         WHERE attrelid = 'app.corporate_client_status_change'::regclass AND attnum > 0 AND NOT attisdropped
+           AND col_description(attrelid, attnum) IS NOT NULL));
+SELECT pg_temp.uji_nol('A20 US-1916: hak persis rs_app S,I (Transaksi); tanpa pekerja privasi, relay, PUBLIC, hak per kolom; dua trigger penolak',
+  ARRAY(SELECT format('hak: %s', coalesce(a.k, '<kosong>'))
+          FROM (SELECT string_agg(CASE WHEN x.grantee = 0 THEN 'PUBLIC' ELSE pg_get_userbyid(x.grantee) END || ':' || x.privilege_type,
+                                  ',' ORDER BY 1) AS k
+                  FROM pg_class c, aclexplode(c.relacl) x
+                 WHERE c.oid = 'app.corporate_client_status_change'::regclass AND x.grantee <> c.relowner) a
+         WHERE a.k IS DISTINCT FROM 'rs_app:INSERT,rs_app:SELECT'
+        UNION ALL
+        SELECT format('hak per kolom %s', attname) FROM pg_attribute
+         WHERE attrelid = 'app.corporate_client_status_change'::regclass AND attnum > 0 AND attacl IS NOT NULL
+        UNION ALL
+        SELECT format('trigger: %s', coalesce(s.x, '<kosong>'))
+          FROM (SELECT string_agg(tgname::text, ',' ORDER BY tgname) AS x FROM pg_trigger
+                 WHERE tgrelid = 'app.corporate_client_status_change'::regclass AND NOT tgisinternal) s
+         WHERE s.x IS DISTINCT FROM 'tg_corporate_client_status_change_reject_truncate,tg_corporate_client_status_change_reject_ud'));
+
+BEGIN;
+SET LOCAL ROLE rs_migration;
+INSERT INTO app.account (id, account_type, idp_realm, idp_subject, email, status, status_changed_at, full_name)
+  VALUES ('00000000-0000-7000-8000-0000000a4f01', 'rs_admin', 'admin', 'sub-a20-st-ver', 'a20-st-ver@contoh.invalid', 'active', now(),
+          'Verifikator Status Sintetis');
+INSERT INTO app.corporate_client (id, legal_name, nib, npwp, office_address, office_phone, status, origin)
+  VALUES ('00000000-0000-7000-8000-0000000a4f11', 'PT Status Sintetis', '9900000000401', '9900000000000401', 'Jl. Uji Status', '0210000401',
+          'inactive', 'self_registered');
+RESET ROLE;
+SELECT pg_temp.uji_boleh('A20 rs_api mencatat penonaktifan perusahaan beralasan', 'rs_api',
+  'INSERT INTO app.corporate_client_status_change (id, created_by, corporate_client_id, from_status, to_status, reason) VALUES (''00000000-0000-7000-8000-0000000a4f21'', ''00000000-0000-7000-8000-0000000a4f01'', ''00000000-0000-7000-8000-0000000a4f11'', ''active'', ''inactive'', ''Permintaan tertulis perusahaan'')', 1);
+SELECT pg_temp.uji_boleh('A20 rs_api mencatat pengaktifan kembali perusahaan', 'rs_api',
+  'INSERT INTO app.corporate_client_status_change (id, created_by, corporate_client_id, from_status, to_status, reason) VALUES (''00000000-0000-7000-8000-0000000a4f22'', ''00000000-0000-7000-8000-0000000a4f01'', ''00000000-0000-7000-8000-0000000a4f11'', ''inactive'', ''active'', ''Dinonaktifkan karena salah pilih'')', 1);
+SELECT pg_temp.uji_tolak('A20 NEG transisi verifikasi dicatat di tabel status perusahaan', 'rs_api',
+  'INSERT INTO app.corporate_client_status_change (id, created_by, corporate_client_id, from_status, to_status, reason) VALUES (''00000000-0000-7000-8000-0000000a4f23'', ''00000000-0000-7000-8000-0000000a4f01'', ''00000000-0000-7000-8000-0000000a4f11'', ''pending_verification'', ''active'', ''x'')',
+  '23514', 'ck_corporate_client_status_change_transition');
+SELECT pg_temp.uji_tolak('A20 NEG transisi ke status yang sama', 'rs_api',
+  'INSERT INTO app.corporate_client_status_change (id, created_by, corporate_client_id, from_status, to_status, reason) VALUES (''00000000-0000-7000-8000-0000000a4f23'', ''00000000-0000-7000-8000-0000000a4f01'', ''00000000-0000-7000-8000-0000000a4f11'', ''inactive'', ''inactive'', ''x'')',
+  '23514', 'ck_corporate_client_status_change_transition');
+SELECT pg_temp.uji_tolak('A20 NEG alasan kosong (hanya spasi)', 'rs_api',
+  'INSERT INTO app.corporate_client_status_change (id, created_by, corporate_client_id, from_status, to_status, reason) VALUES (''00000000-0000-7000-8000-0000000a4f23'', ''00000000-0000-7000-8000-0000000a4f01'', ''00000000-0000-7000-8000-0000000a4f11'', ''active'', ''inactive'', ''   '')',
+  '23514', 'ck_corporate_client_status_change_reason_length');
+SELECT pg_temp.uji_tolak('A20 NEG alasan lebih dari 500 karakter', 'rs_api',
+  'INSERT INTO app.corporate_client_status_change (id, created_by, corporate_client_id, from_status, to_status, reason) VALUES (''00000000-0000-7000-8000-0000000a4f23'', ''00000000-0000-7000-8000-0000000a4f01'', ''00000000-0000-7000-8000-0000000a4f11'', ''active'', ''inactive'', repeat(''a'', 501))',
+  '23514', 'ck_corporate_client_status_change_reason_length');
+SELECT pg_temp.uji_tolak('A20 NEG tanpa pelaku', 'rs_api',
+  'INSERT INTO app.corporate_client_status_change (id, corporate_client_id, from_status, to_status, reason) VALUES (''00000000-0000-7000-8000-0000000a4f23'', ''00000000-0000-7000-8000-0000000a4f11'', ''active'', ''inactive'', ''x'')',
+  '23502', 'created_by');
+SELECT pg_temp.uji_tolak('A20 NEG perusahaan tidak ada', 'rs_api',
+  'INSERT INTO app.corporate_client_status_change (id, created_by, corporate_client_id, from_status, to_status, reason) VALUES (''00000000-0000-7000-8000-0000000a4f23'', ''00000000-0000-7000-8000-0000000a4f01'', ''00000000-0000-7000-8000-0000000a4f19'', ''active'', ''inactive'', ''x'')',
+  '23503', 'fk_corporate_client_status_change_corporate_client_id');
+SELECT pg_temp.uji_tolak('A20 NEG rs_api UPDATE riwayat status (Transaksi, ADR-004)', 'rs_api',
+  'UPDATE app.corporate_client_status_change SET reason = ''x''', '42501', 'permission denied for table corporate_client_status_change');
+SELECT pg_temp.uji_tolak('A20 NEG rs_api DELETE riwayat status', 'rs_api',
+  'DELETE FROM app.corporate_client_status_change', '42501', 'permission denied for table corporate_client_status_change');
+SELECT pg_temp.uji_tolak('A20 NEG pemilik UPDATE riwayat status ditolak trigger', 'rs_migration',
+  'UPDATE app.corporate_client_status_change SET reason = ''x''', '42501', '^immutable_violation: UPDATE on app\.corporate_client_status_change rejected$');
+SELECT pg_temp.uji_tolak('A20 NEG pemilik TRUNCATE riwayat status ditolak trigger', 'rs_migration',
+  'TRUNCATE app.corporate_client_status_change', '42501', '^immutable_violation: TRUNCATE on app\.corporate_client_status_change rejected$');
+SELECT pg_temp.uji_tolak('A20 NEG pekerja privasi membaca riwayat status', 'rs_privacy_worker_login',
+  'SELECT id FROM app.corporate_client_status_change', '42501', 'permission denied for table corporate_client_status_change');
+ROLLBACK;
+
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM app.corporate_client_status_change) OR EXISTS (SELECT 1 FROM app.corporate_client)
+     OR EXISTS (SELECT 1 FROM app.account) THEN
+    RAISE EXCEPTION 'GAGAL pembersihan tabel-app-a20 US-1916: data uji tersisa';
+  END IF;
+  RAISE NOTICE 'LULUS pembersihan tabel-app-a20 US-1916: tidak ada data uji tersisa (ROLLBACK)';
+END $$;

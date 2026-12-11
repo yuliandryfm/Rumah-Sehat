@@ -843,6 +843,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/backoffice/v1/corporate-clients/{corporate_client_id}/deactivate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Menonaktifkan perusahaan Aktif (US-1916 AC2). Sesudah tersimpan, setiap permintaan HR perusahaan itu ditolak `401`
+         *     `2004` (KU-10), termasuk sesi yang sedang terbuka. Pesanan, invoice, dan pembayaran tidak diubah (PT-63).
+         */
+        post: operations["corporate_client_deactivate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/backoffice/v1/corporate-clients/{corporate_client_id}/hr-members": {
         parameters: {
             query?: never;
@@ -852,6 +872,46 @@ export interface paths {
         };
         /** Daftar HR perusahaan (nama atau email tersamar, peran, status akun) untuk penetapan Super Admin. Dicatat E-05. */
         get: operations["corporate_client_hr_members"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backoffice/v1/corporate-clients/{corporate_client_id}/reactivate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mengaktifkan kembali perusahaan Nonaktif (TD-51). Ditolak bila NIB perusahaan sudah dipakai perusahaan Aktif lain
+         *     (`[USER]` Q22 = A); Verifikator menyelesaikannya manual.
+         */
+        post: operations["corporate_client_reactivate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backoffice/v1/corporate-clients/{corporate_client_id}/status-changes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Status perusahaan saat ini dan riwayat penonaktifan/pengaktifan kembali (paling banyak 20, terbaru dulu) beserta
+         *     alasan tertulis petugas. Perusahaan terhapus `404`.
+         */
+        get: operations["corporate_client_status_history"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2861,11 +2921,53 @@ export interface components {
              */
             percent_bp?: number | null;
         };
+        /** @description Hasil perubahan status perusahaan. */
+        CorporateStatusChangeDto: {
+            /** Format: date-time */
+            changed_at: string;
+            corporate_client_id: string;
+            /** @description Status perusahaan sesudah perubahan. */
+            status: components["schemas"]["CorporateStatusDto"];
+            status_change_id: string;
+        };
+        /** @description Bentuk dokumentasi respons perubahan status perusahaan. */
+        CorporateStatusChangeEnvelope: {
+            data: components["schemas"]["CorporateStatusChangeDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /** @description Isian penonaktifan atau pengaktifan kembali. */
+        CorporateStatusChangeRequest: {
+            /**
+             * @description Alasan tertulis petugas, 1–500 karakter setelah dipangkas. Tersimpan di riwayat status perusahaan; tidak dicatat
+             *     di audit log (hanya nama field). Jangan menulis data pribadi.
+             */
+            reason: string;
+        };
         /**
          * @description Status perusahaan.
          * @enum {string}
          */
         CorporateStatusDto: "pending_verification" | "active" | "rejected" | "inactive";
+        /** @description Status perusahaan saat ini beserta riwayat penonaktifan dan pengaktifan kembali (paling banyak 20, terbaru dulu). */
+        CorporateStatusHistoryDto: {
+            items: components["schemas"]["CorporateStatusHistoryItemDto"][];
+            status: components["schemas"]["CorporateStatusDto"];
+        };
+        /** @description Bentuk dokumentasi respons riwayat status perusahaan. */
+        CorporateStatusHistoryEnvelope: {
+            data: components["schemas"]["CorporateStatusHistoryDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /** @description Satu baris riwayat status. */
+        CorporateStatusHistoryItemDto: {
+            /** Format: date-time */
+            changed_at: string;
+            from_status: components["schemas"]["CorporateStatusDto"];
+            /** @description Alasan tertulis petugas. */
+            reason: string;
+            status_change_id: string;
+            to_status: components["schemas"]["CorporateStatusDto"];
+        };
         /**
          * @description Cara unggah langsung ke object storage.
          * @enum {string}
@@ -9479,6 +9581,123 @@ export interface operations {
             };
         };
     };
+    corporate_client_deactivate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID perusahaan (UUID). */
+                corporate_client_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CorporateStatusChangeRequest"];
+            };
+        };
+        responses: {
+            /** @description Perusahaan dinonaktifkan. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CorporateStatusChangeEnvelope"];
+                };
+            };
+            /** @description Badan permintaan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah (termasuk token HR realm korporat), sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Akun tanpa sub-peran Verifikator. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Perusahaan tidak ada atau sudah dihapus. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3005: perusahaan tidak berstatus Aktif (menunggu verifikasi, ditolak, atau sudah nonaktif). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan permintaan melebihi batas. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan bukan JSON. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Alasan kosong, lebih dari 500 karakter, atau memuat karakter kontrol. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Galat internal, termasuk pencatatan audit gagal (aksi dibatalkan). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     corporate_client_hr_members: {
         parameters: {
             query?: never;
@@ -9529,6 +9748,182 @@ export interface operations {
             };
             /** @description Galat internal, termasuk pencatatan audit gagal (tanpa data). */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    corporate_client_reactivate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID perusahaan (UUID). */
+                corporate_client_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CorporateStatusChangeRequest"];
+            };
+        };
+        responses: {
+            /** @description Perusahaan aktif kembali. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CorporateStatusChangeEnvelope"];
+                };
+            };
+            /** @description Badan permintaan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah (termasuk token HR realm korporat), sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Akun tanpa sub-peran Verifikator. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Perusahaan tidak ada atau sudah dihapus. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3005: perusahaan tidak berstatus Nonaktif. 3116: NIB perusahaan sudah dipakai perusahaan Aktif lain. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan permintaan melebihi batas. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan bukan JSON. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Alasan kosong, lebih dari 500 karakter, atau memuat karakter kontrol. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Galat internal, termasuk pencatatan audit gagal (aksi dibatalkan). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    corporate_client_status_history: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID perusahaan (UUID). */
+                corporate_client_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Status dan riwayat. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CorporateStatusHistoryEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah (termasuk token HR realm korporat), sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Akun tanpa sub-peran Verifikator. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Perusahaan tidak ada atau sudah dihapus. */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

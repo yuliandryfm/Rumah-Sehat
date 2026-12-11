@@ -1,6 +1,6 @@
 import { createBackofficeClient, RC, bacaData, bacaGalat, bacaHalaman } from "@rs/api-client";
 import { BASIS_BFF, type Gagal, type Hasil, type OpsiKlien } from "../verifikasi/klien.ts";
-import type { DaftarHr, RingkasanPerusahaan, Saringan } from "./model.ts";
+import type { DaftarHr, HasilUbahStatus, RiwayatStatus, RingkasanPerusahaan, Saringan } from "./model.ts";
 
 export type { Gagal, Hasil };
 
@@ -8,7 +8,19 @@ export const KODE_CSRF_DITOLAK = RC.csrfDitolak;
 
 const PESAN_KODE: Record<string, string> = {
   [RC.csrfDitolak]: "Permintaan tidak dapat diverifikasi. Muat ulang halaman lalu coba lagi.",
+  [RC.konflikStatus]: "Status perusahaan sudah berubah sejak daftar dimuat. Tutup panel lalu muat ulang daftar.",
+  [RC.nibDipakaiAktif]:
+    "NIB perusahaan ini sudah dipakai perusahaan Aktif lain, sehingga perusahaan ini tidak dapat diaktifkan kembali. Selesaikan dulu perusahaan dengan NIB yang sama.",
 };
+
+/** Pesan 422 penonaktifan/pengaktifan kembali: satu-satunya isian adalah alasan. */
+const PESAN_ALASAN_TIDAK_SAH = "Alasan tidak dapat disimpan. Tulis 1 sampai 500 karakter tanpa karakter khusus.";
+
+/** Galat ubah status perusahaan: seperti {@link galatDaftarPerusahaan}, kecuali 422 yang menunjuk alasan. */
+export function galatUbahStatus(status: number, badan: unknown): Gagal {
+  const g = galatDaftarPerusahaan(status, badan);
+  return status === 422 ? { ...g, pesan: PESAN_ALASAN_TIDAK_SAH } : g;
+}
 
 const PESAN_STATUS: Record<number, string> = {
   401: "Sesi Anda berakhir. Masuk lagi untuk melanjutkan.",
@@ -37,6 +49,12 @@ export interface KlienDaftarPerusahaan {
   daftar(saringan: Saringan, cursor?: string): Promise<Hasil<HalamanPerusahaan>>;
   /** Anggota HR satu perusahaan (email tersamar); pembukaan dicatat E-05 di server. */
   daftarHr(idPerusahaan: string): Promise<Hasil<DaftarHr>>;
+  /** Status saat ini dan riwayat penonaktifan/pengaktifan kembali (US-1916 AC2). */
+  riwayatStatus(idPerusahaan: string): Promise<Hasil<RiwayatStatus>>;
+  /** Menonaktifkan perusahaan Aktif dengan alasan tertulis (US-1916 AC2); dicatat E-10 di server. */
+  nonaktifkan(idPerusahaan: string, alasan: string): Promise<Hasil<HasilUbahStatus>>;
+  /** Mengaktifkan kembali perusahaan Nonaktif dengan alasan tertulis (TD-51); dicatat E-10 di server. */
+  aktifkanKembali(idPerusahaan: string, alasan: string): Promise<Hasil<HasilUbahStatus>>;
 }
 
 interface Respons {
@@ -53,14 +71,18 @@ export function buatKlienDaftarPerusahaan(csrfToken: string, opsi: OpsiKlien = {
     headers: { "x-csrf-token": csrfToken },
     ...(fetchBff === undefined ? {} : { fetch: (r: Request) => fetchBff(r) }),
   });
-  const kerjakan = async <T>(p: Promise<Respons>, ambil: (r: Respons) => T): Promise<Hasil<T>> => {
+  const kerjakan = async <T>(
+    p: Promise<Respons>,
+    ambil: (r: Respons) => T,
+    galat: (status: number, badan: unknown) => Gagal = galatDaftarPerusahaan,
+  ): Promise<Hasil<T>> => {
     let r: Respons;
     try {
       r = await p;
     } catch {
-      return galatDaftarPerusahaan(503, null);
+      return galat(503, null);
     }
-    if (!r.response.ok) return galatDaftarPerusahaan(r.response.status, r.error);
+    if (!r.response.ok) return galat(r.response.status, r.error);
     return { ok: true, data: ambil(r) };
   };
   return {
@@ -84,6 +106,29 @@ export function buatKlienDaftarPerusahaan(csrfToken: string, opsi: OpsiKlien = {
       kerjakan(
         c.GET("/backoffice/v1/corporate-clients/{corporate_client_id}/hr-members", { params: { path: { corporate_client_id: id } } }),
         (r) => bacaData(r.data) as DaftarHr,
+      ),
+    riwayatStatus: (id) =>
+      kerjakan(
+        c.GET("/backoffice/v1/corporate-clients/{corporate_client_id}/status-changes", { params: { path: { corporate_client_id: id } } }),
+        (r) => bacaData(r.data) as RiwayatStatus,
+      ),
+    nonaktifkan: (id, alasan) =>
+      kerjakan(
+        c.POST("/backoffice/v1/corporate-clients/{corporate_client_id}/deactivate", {
+          params: { path: { corporate_client_id: id } },
+          body: { reason: alasan },
+        }),
+        (r) => bacaData(r.data) as HasilUbahStatus,
+        galatUbahStatus,
+      ),
+    aktifkanKembali: (id, alasan) =>
+      kerjakan(
+        c.POST("/backoffice/v1/corporate-clients/{corporate_client_id}/reactivate", {
+          params: { path: { corporate_client_id: id } },
+          body: { reason: alasan },
+        }),
+        (r) => bacaData(r.data) as HasilUbahStatus,
+        galatUbahStatus,
       ),
   };
 }
