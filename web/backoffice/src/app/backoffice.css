@@ -567,4 +567,11 @@ button.bo-antre-item:focus-visible { outline: none; box-shadow: var(--focus-ring
   .bo-form-rekanan .rs-radio-group__pilihan, .bo-form-rekanan .bo-pilihan-3 .rs-radio-group__pilihan { grid-template-columns: 1fr; }
   .bo-tabel--rekanan th, .bo-tabel--rekanan td { padding: 10px 8px; }
   .bo-tabel--rekanan .rs-badge { border-radius: 8px; }
+
+/* Parameter bisnis (US-812) di ponsel: baris ditata ulang menjadi kartu (nama + Ubah, nilai berlaku, perubahan terjadwal). */
+@media (max-width: 767px) {
+  .bo-tabel--parameter tbody tr { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "nama aksi" "nilai nilai" "jadwal jadwal"; }
+  .bo-tabel--parameter .bo-sel-nilai { grid-area: nilai; }
+  .bo-tabel--parameter .bo-sel-jadwal { grid-area: jadwal; }
+  .bo-tabel--parameter .bo-sel-kosong { display: none; }
 }

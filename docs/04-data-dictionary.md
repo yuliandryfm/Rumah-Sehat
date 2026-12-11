@@ -930,7 +930,7 @@ Parameter PB-01–PB-10 dan PB-15–PB-20. PB-11 di `margin_rule`, PB-12 di `par
 | unit | text | tidak | | — | CHECK (`minute`, `hour`, `day`, `workday`, `count`). PB-05, PB-16, PB-20 = `workday` (UP-37); PB-10 = `count` |
 | effective_from | timestamptz | tidak | | — | |
 
-Index: `UQp (param_code, scope_key, effective_from) WHERE deleted_at IS NULL`. Nilai awal diisi dari PRD §3.7 lewat migrasi data. Batas usia anak (US-108 AC6) akan menjadi parameter setelah L-08; kodenya belum dibuat karena nilainya `[TIDAK DIKETAHUI]`.
+Index: `UQp (param_code, scope_key, effective_from) WHERE deleted_at IS NULL`. Nilai awal diisi dari PRD §3.7 lewat migrasi data. **Dimigrasi US-812** (`20261210810000_platform_business_parameter.sql`, modul Platform): 20 baris nilai awal PRD §3.7 ("2 x 24 jam" = 48 jam); satuan ditentukan sistem per parameter dan ditegakkan CHECK `ck_business_parameter_definition` bersama lingkup yang sah (PB-01 dan PB-08 jam, PB-02/PB-03/PB-07 menit, PB-04/PB-06/PB-15/PB-17/PB-19 jam, PB-09/PB-18 hari, PB-05/PB-16/PB-20 hari kerja, PB-10 jumlah); lebih ketat dari daftar kolom di atas. Batas usia anak (US-108 AC6) akan menjadi parameter setelah L-08; kodenya belum dibuat karena nilainya `[TIDAK DIKETAHUI]`.
 
 #### A6.4 `payment_method_fee` (M, berlaku-mulai)
 

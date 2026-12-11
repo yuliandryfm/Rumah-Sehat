@@ -1,5 +1,6 @@
 -- db/test/tabel-app-a6.sql: test tabel tarif pajak EN-24 (CR-013) di database ruang_sehat: tax_rate (A6.8, kelas M
--- berlaku-mulai), dan bagian 3 margin default default_margin (A6.9, KEPUTUSAN-1310).
+-- berlaku-mulai), bagian 3 margin default default_margin (A6.9, KEPUTUSAN-1310), dan bagian 4 parameter bisnis
+-- business_parameter (A6.3, US-812).
 -- margin_rule (A6.1) diuji di db/test/tabel-app-a5.sql bersama tabel C8.
 -- Didahului db/test/lib.sql; dijalankan superuser setelah migrasi. Aturan kelas generik (T-06/T-07/T-08) di
 -- db/test/kelas-app.sql bagian A (tax_rate terdaftar di daftar berlaku-mulai), T-01/T-20 generik di db/test/katalog.sql.
@@ -279,4 +280,112 @@ BEGIN
     RAISE EXCEPTION 'GAGAL pembersihan tabel-app-a6 bagian 3: data uji margin default tersisa';
   END IF;
   RAISE NOTICE 'LULUS pembersihan tabel-app-a6 bagian 3: hanya nilai awal margin default (ROLLBACK)';
+END $$;
+
+-- 4. A6.3 business_parameter (M berlaku-mulai; migrasi 20261210810000; US-812 AC1-AC3): parameter bisnis PB-01-PB-10
+-- dan PB-15-PB-20. Struktur, nilai awal PRD §3.7 (20 baris), definisi per parameter (lingkup dan satuan), perilaku.
+SELECT pg_temp.uji_nol('A6.3 business_parameter: komentar kelas, index persis, hak persis, trigger berlaku-mulai',
+  ARRAY(SELECT x FROM (
+    SELECT format('komentar: %s', coalesce(obj_description('app.business_parameter'::regclass, 'pg_class'), '<tidak ada>')) AS x
+     WHERE obj_description('app.business_parameter'::regclass, 'pg_class') IS DISTINCT FROM 'class:M module:platform'
+    UNION ALL
+    SELECT pg_temp.uji_indeks('app.business_parameter', ARRAY[
+      'CREATE UNIQUE INDEX pk_business_parameter ON app.business_parameter USING btree (id)',
+      'CREATE UNIQUE INDEX uqp_business_parameter_param_code_scope_key_effective_from ON app.business_parameter USING btree (param_code, scope_key, effective_from) WHERE (deleted_at IS NULL)'])
+    UNION ALL
+    SELECT format('hak: %s', coalesce(a.k, '<kosong>'))
+      FROM (SELECT string_agg(CASE WHEN g.grantee = 0 THEN 'PUBLIC' ELSE pg_get_userbyid(g.grantee) END || ':' || g.privilege_type,
+                              ',' ORDER BY (CASE WHEN g.grantee = 0 THEN 'PUBLIC' ELSE pg_get_userbyid(g.grantee) END || ':' || g.privilege_type) COLLATE "C") AS k
+              FROM pg_class c, aclexplode(c.relacl) g
+             WHERE c.oid = 'app.business_parameter'::regclass AND g.grantee <> c.relowner) a
+     WHERE a.k IS DISTINCT FROM 'rs_app:INSERT,rs_app:SELECT,rs_app:UPDATE,rs_privacy_worker:SELECT'
+    UNION ALL
+    SELECT format('hak per kolom %s', attname) FROM pg_attribute
+     WHERE attrelid = 'app.business_parameter'::regclass AND attnum > 0 AND attacl IS NOT NULL
+    UNION ALL
+    SELECT format('trigger: %s', coalesce(string_agg(tgname::text || CASE WHEN tgenabled <> 'O' THEN ':NONAKTIF' ELSE '' END, ',' ORDER BY tgname), '<tanpa trigger>'))
+      FROM pg_trigger WHERE tgrelid = 'app.business_parameter'::regclass AND NOT tgisinternal
+    HAVING coalesce(string_agg(tgname::text || CASE WHEN tgenabled <> 'O' THEN ':NONAKTIF' ELSE '' END, ',' ORDER BY tgname), '')
+           IS DISTINCT FROM 'tg_business_parameter_effective_lock,tg_business_parameter_no_backdate'
+    UNION ALL
+    SELECT format('kolom wajib/tanpa bawaan: %s', attname) FROM pg_attribute
+     WHERE attrelid = 'app.business_parameter'::regclass
+       AND attname IN ('param_code','scope_key','value_number','unit','effective_from') AND (atthasdef OR NOT attnotnull)
+  ) t));
+-- Nilai awal PRD §3.7 (DD A6.3): tepat 20 baris berlaku, tanpa aktor dan tanpa hapus lunak, satu per parameter dan
+-- lingkup. Angka diperiksa di sini sebagai salinan teks PRD, bukan ditetapkan di kode.
+SELECT pg_temp.uji_nol('A6.3 nilai awal persis PRD §3.7 (20 baris berlaku, tanpa aktor)',
+  ARRAY(SELECT coalesce(z.k, '<kosong>') FROM (
+          SELECT string_agg(format('%s/%s=%s %s', param_code, scope_key, value_number, unit), ';'
+                            ORDER BY param_code, scope_key) AS k,
+                 bool_and(effective_from <= now() AND deleted_at IS NULL AND created_by IS NULL) AS ok
+            FROM app.business_parameter) z
+         WHERE z.k IS DISTINCT FROM
+           'pb_01/clinic_registration=24 hour;pb_01/consultation=24 hour;pb_01/home_visit=24 hour;pb_01/lab_registration=24 hour;'
+           || 'pb_02/=15 minute;pb_03/=15 minute;pb_04/=48 hour;pb_05/=3 workday;pb_06/=24 hour;pb_07/=30 minute;'
+           || 'pb_08/reminder_1=24 hour;pb_08/reminder_2=1 hour;pb_09/=30 day;pb_10/=3 count;pb_15/=48 hour;pb_16/=1 workday;'
+           || 'pb_17/=48 hour;pb_18/=7 day;pb_19/=48 hour;pb_20/=3 workday'
+            OR z.ok IS NOT TRUE));
+
+BEGIN;
+SELECT pg_temp.uji_boleh('A6.3 rs_api menjadwalkan nilai mendatang (nilai sintetis)', 'rs_api',
+  'INSERT INTO app.business_parameter (id, param_code, scope_key, value_number, unit, effective_from) VALUES '
+  || '(''00000000-0000-7000-8000-0000000a6301'', ''pb_02'', '''', 20, ''minute'', now() + interval ''1 day''), '
+  || '(''00000000-0000-7000-8000-0000000a6302'', ''pb_01'', ''home_visit'', 12, ''hour'', now() + interval ''2 days'')', 2);
+SELECT pg_temp.uji_boleh('A6.3 nilai mendatang boleh dibatalkan (hapus lunak dengan alasan)', 'rs_api',
+  'UPDATE app.business_parameter SET deleted_at = now(), delete_reason = ''batal'' WHERE id = ''00000000-0000-7000-8000-0000000a6302''', 1);
+SELECT pg_temp.uji_boleh('A6.3 pekerja privasi dapat membaca parameter (kelas M)', 'rs_privacy_worker_login',
+  'SELECT id FROM app.business_parameter', 22);
+
+SELECT pg_temp.uji_tolak('A6.3 NEG nilai nol (US-812 AC3)', 'rs_api',
+  'INSERT INTO app.business_parameter (id, param_code, scope_key, value_number, unit, effective_from) VALUES (''00000000-0000-7000-8000-0000000a6310'', ''pb_02'', '''', 0, ''minute'', now() + interval ''3 days'')',
+  '23514', 'ck_business_parameter_value_number');
+SELECT pg_temp.uji_tolak('A6.3 NEG nilai negatif (US-812 AC3)', 'rs_api',
+  'INSERT INTO app.business_parameter (id, param_code, scope_key, value_number, unit, effective_from) VALUES (''00000000-0000-7000-8000-0000000a6310'', ''pb_02'', '''', -1, ''minute'', now() + interval ''3 days'')',
+  '23514', 'ck_business_parameter_value_number');
+SELECT pg_temp.uji_tolak('A6.3 NEG nilai kosong (NOT NULL, tanpa bawaan)', 'rs_api',
+  'INSERT INTO app.business_parameter (id, param_code, scope_key, unit, effective_from) VALUES (''00000000-0000-7000-8000-0000000a6310'', ''pb_02'', '''', ''minute'', now() + interval ''3 days'')',
+  '23502', 'value_number');
+SELECT pg_temp.uji_tolak('A6.3 NEG kode di luar PB-01-PB-10/PB-15-PB-20 (PB-14 di document_requirement)', 'rs_api',
+  'INSERT INTO app.business_parameter (id, param_code, scope_key, value_number, unit, effective_from) VALUES (''00000000-0000-7000-8000-0000000a6310'', ''pb_14'', '''', 1, ''count'', now() + interval ''3 days'')',
+  '23514', 'ck_business_parameter_(param_code|definition)');
+SELECT pg_temp.uji_tolak('A6.3 NEG satuan tidak sesuai definisi (PB-02 menit, bukan jam)', 'rs_api',
+  'INSERT INTO app.business_parameter (id, param_code, scope_key, value_number, unit, effective_from) VALUES (''00000000-0000-7000-8000-0000000a6310'', ''pb_02'', '''', 1, ''hour'', now() + interval ''3 days'')',
+  '23514', 'ck_business_parameter_definition');
+SELECT pg_temp.uji_tolak('A6.3 NEG PB-01 tanpa lingkup jenis layanan', 'rs_api',
+  'INSERT INTO app.business_parameter (id, param_code, scope_key, value_number, unit, effective_from) VALUES (''00000000-0000-7000-8000-0000000a6310'', ''pb_01'', '''', 1, ''hour'', now() + interval ''3 days'')',
+  '23514', 'ck_business_parameter_definition');
+SELECT pg_temp.uji_tolak('A6.3 NEG lingkup pada parameter tanpa lingkup', 'rs_api',
+  'INSERT INTO app.business_parameter (id, param_code, scope_key, value_number, unit, effective_from) VALUES (''00000000-0000-7000-8000-0000000a6310'', ''pb_09'', ''reminder_1'', 1, ''day'', now() + interval ''3 days'')',
+  '23514', 'ck_business_parameter_definition');
+SELECT pg_temp.uji_tolak('A6.3 NEG satuan di luar daftar', 'rs_api',
+  'INSERT INTO app.business_parameter (id, param_code, scope_key, value_number, unit, effective_from) VALUES (''00000000-0000-7000-8000-0000000a6310'', ''pb_02'', '''', 1, ''second'', now() + interval ''3 days'')',
+  '23514', 'ck_business_parameter_(unit|definition)');
+SELECT pg_temp.uji_tolak('A6.3 NEG hapus lunak tanpa alasan', 'rs_api',
+  'UPDATE app.business_parameter SET deleted_at = now() WHERE id = ''00000000-0000-7000-8000-0000000a6301''',
+  '23514', 'ck_business_parameter_soft_delete');
+SELECT pg_temp.uji_tolak('A6.3 NEG dua nilai dengan waktu berlaku sama untuk parameter dan lingkup yang sama', 'rs_api',
+  'INSERT INTO app.business_parameter (id, param_code, scope_key, value_number, unit, effective_from) SELECT ''00000000-0000-7000-8000-0000000a6310'', ''pb_02'', '''', 25, ''minute'', effective_from FROM app.business_parameter WHERE id = ''00000000-0000-7000-8000-0000000a6301''',
+  '23505', 'uqp_business_parameter_param_code_scope_key_effective_from');
+SELECT pg_temp.uji_tolak('A6.3 NEG nilai berlaku (nilai awal) tidak dapat diubah (AB-17)', 'rs_api',
+  'UPDATE app.business_parameter SET value_number = 99 WHERE id = ''01a26051-d054-73b0-ae95-ef25053e9b9e''', '42501', 'effective_row_locked');
+SELECT pg_temp.uji_tolak('A6.3 NEG nilai berlaku tidak dapat dihapus lunak', 'rs_api',
+  'UPDATE app.business_parameter SET deleted_at = now(), delete_reason = ''x'' WHERE id = ''01a26051-d054-73b0-ae95-ef25053e9b9e''', '42501', 'effective_row_locked');
+SELECT pg_temp.uji_tolak('A6.3 NEG nilai bertanggal mundur', 'rs_api',
+  'INSERT INTO app.business_parameter (id, param_code, scope_key, value_number, unit, effective_from) VALUES (''00000000-0000-7000-8000-0000000a6310'', ''pb_02'', '''', 1, ''minute'', now() - interval ''1 day'')',
+  '42501', 'effective_row_backdated');
+SELECT pg_temp.uji_tolak('A6.3 NEG DELETE parameter untuk rs_api', 'rs_api',
+  'DELETE FROM app.business_parameter WHERE id = ''00000000-0000-7000-8000-0000000a6301''', '42501', 'permission denied for table business_parameter');
+SELECT pg_temp.uji_tolak('A6.3 NEG pekerja privasi mengubah parameter', 'rs_privacy_worker_login',
+  'UPDATE app.business_parameter SET value_number = 1 WHERE id = ''00000000-0000-7000-8000-0000000a6301''', '42501', 'permission denied for table business_parameter');
+SELECT pg_temp.uji_tolak('A6.3 NEG relay audit membaca parameter', 'rs_audit_relay_login',
+  'SELECT id FROM app.business_parameter', '42501', 'permission denied for table business_parameter');
+ROLLBACK;
+
+DO $$
+BEGIN
+  IF (SELECT count(*) FROM app.business_parameter) <> 20 THEN
+    RAISE EXCEPTION 'GAGAL pembersihan tabel-app-a6 bagian 4: data uji parameter bisnis tersisa';
+  END IF;
+  RAISE NOTICE 'LULUS pembersihan tabel-app-a6 bagian 4: hanya nilai awal parameter bisnis (ROLLBACK)';
 END $$;

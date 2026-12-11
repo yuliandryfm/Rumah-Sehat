@@ -162,8 +162,9 @@ tables = []
 
 # reason_code (A6.7): data rujukan lintas modul tanpa pemetaan eksplisit di docs/04-arsitektur.md §3;
 # dimiliki platform (F1-T18), modul lain membacanya lewat api platform.
+# business_parameter (A6.3, US-812): "Platform dan KPI -> A6 (parameter bisnis ...)" docs/04-arsitektur.md §3.
 [modules.platform]
-tables = ["upload_slot", "stored_file", "reason_code"]
+tables = ["upload_slot", "stored_file", "reason_code", "business_parameter"]
 
 # Pengecualian yang sah (coding-standards §1.3): tabel milik crate bersama, hanya ditulis lewat crate itu.
 [crates.audit]

@@ -49,6 +49,7 @@ export const ITEM_NAV: readonly ItemNav[] = [
   { href: "/pengaturan-pajak", label: "Pengaturan pajak", labelPendek: "Pajak", untuk: ["Keuangan"] },
   { href: "/biaya-pembayaran", label: "Biaya pembayaran", labelPendek: "Biaya", untuk: ["Keuangan"] },
   { href: "/kelola-admin", label: "Kelola admin", labelPendek: "Admin", untuk: ["Super Admin"] },
+  { href: "/parameter-bisnis", label: "Parameter bisnis", labelPendek: "Parameter", untuk: ["Super Admin"] },
 ];
 
 /** Menu yang tampil untuk sub-peran tertentu; tanpa sub-peran yang dikenal hanya menu `"semua"`. */

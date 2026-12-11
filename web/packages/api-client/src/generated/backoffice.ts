@@ -337,6 +337,47 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/backoffice/v1/business-parameters": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Parameter bisnis PB-01-PB-10 dan PB-15-PB-20 dengan nilai berlaku, mendatang, dan riwayat terbaru (US-812 AC1). */
+        get: operations["business_parameters_list"];
+        put?: never;
+        /**
+         * Menyimpan nilai baru satu parameter, berlaku segera atau tanggal mendatang (US-812 AC1); E-14 dengan nilai lama dan
+         *     baru. Pesanan yang pembayarannya dibuat sebelum waktu berlaku memakai nilai lama (AC2, AB-17).
+         */
+        post: operations["business_parameter_set"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backoffice/v1/business-parameters/{business_parameter_id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Membatalkan nilai mendatang yang belum berlaku (hapus lunak dengan alasan, DD §0.8 butir 2); E-14. Nilai yang sudah
+         *     berlaku tidak dapat dibatalkan (AB-17); gantikan dengan nilai baru.
+         */
+        post: operations["business_parameter_cancel"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/backoffice/v1/complaints": {
         parameters: {
             query?: never;
@@ -2388,6 +2429,79 @@ export interface components {
             /** @description Teks (1-2000 karakter). */
             body: string;
         };
+        /** @description Pembatalan nilai mendatang. */
+        BusinessParameterCancelRequest: {
+            /** @description Alasan pembatalan (1-500 karakter). */
+            reason: string;
+        };
+        /** @description Hasil pembatalan. */
+        BusinessParameterCancelledDto: {
+            cancelled: boolean;
+        };
+        /** @description Respons pembatalan nilai mendatang. */
+        BusinessParameterCancelledEnvelope: {
+            data: components["schemas"]["BusinessParameterCancelledDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /** @description Satu parameter dan lingkup beserta nilainya (US-812 AC1 "tersimpan dengan riwayat"). */
+        BusinessParameterDto: {
+            current: components["schemas"]["ParameterValueDto"] | null;
+            /** @description Nilai yang sudah tergantikan, terbaru dulu (paling banyak 10; riwayat lengkap di audit trail E-14). */
+            history: components["schemas"]["ParameterValueDto"][];
+            /**
+             * @description Kode parameter: `pb_01`-`pb_10`, `pb_15`-`pb_20` (PRD §3.7).
+             * @example pb_01
+             */
+            param_code: string;
+            /** @description Nilai mendatang, waktu berlaku terdekat dulu. */
+            scheduled: components["schemas"]["ParameterValueDto"][];
+            /**
+             * @description Lingkup; kosong bila parameter tanpa lingkup. PB-01: `consultation`, `clinic_registration`, `lab_registration`,
+             *     `home_visit`; PB-08: `reminder_1`, `reminder_2`.
+             */
+            scope_key: string;
+            unit: components["schemas"]["ParameterUnitDto"];
+        };
+        /** @description `data` daftar tanpa paginasi, sama dengan `envelope::ItemList`. */
+        BusinessParameterList: {
+            items: components["schemas"]["BusinessParameterDto"][];
+        };
+        /** @description Respons daftar parameter bisnis. */
+        BusinessParameterListEnvelope: {
+            data: components["schemas"]["BusinessParameterList"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /** @description Nilai baru satu parameter (US-812 AC1). */
+        BusinessParameterRequest: {
+            /**
+             * Format: date-time
+             * @description Kosong = berlaku segera; diisi wajib setelah sekarang, dengan offset zona waktu (RFC 3339).
+             */
+            effective_from?: string | null;
+            /** @example pb_02 */
+            param_code: string;
+            /**
+             * @description Kosong atau tidak diisi untuk parameter tanpa lingkup.
+             * @example
+             */
+            scope_key?: string;
+            /**
+             * Format: int64
+             * @description Bilangan bulat lebih dari nol dalam satuan parameter (US-812 AC3).
+             */
+            value?: number | null;
+        };
+        /** @description Nilai yang baru disimpan. */
+        BusinessParameterSavedDto: {
+            business_parameter_id: string;
+            /** Format: date-time */
+            effective_from: string;
+        };
+        /** @description Respons nilai parameter yang baru disimpan. */
+        BusinessParameterSavedEnvelope: {
+            data: components["schemas"]["BusinessParameterSavedDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
         /**
          * @description Kemampuan rekanan (DD A5.2).
          * @enum {string}
@@ -3603,6 +3717,22 @@ export interface components {
          * @enum {string}
          */
         PackageKind: "mass_vaccination" | "mass_mcu" | "mass_lab";
+        /**
+         * @description Satuan nilai (DD A6.3 `unit`), ditentukan sistem per parameter.
+         * @enum {string}
+         */
+        ParameterUnitDto: "minute" | "hour" | "day" | "workday" | "count";
+        /** @description Satu nilai parameter (berlaku, mendatang, atau riwayat). */
+        ParameterValueDto: {
+            business_parameter_id: string;
+            /** Format: date-time */
+            effective_from: string;
+            /**
+             * Format: int64
+             * @description Nilai positif dalam satuan parameter.
+             */
+            value: number;
+        };
         /** @description Slot unggah dokumen rekanan (kepemilikan rekening settlement atau izin usaha). */
         PartnerDocumentSlotRequest: {
             /**
@@ -6555,6 +6685,257 @@ export interface operations {
             };
             /** @description Terlalu banyak slot unggah dalam satu jam. */
             429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    business_parameters_list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Parameter dan nilainya. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BusinessParameterListEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan Super Admin. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    business_parameter_set: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BusinessParameterRequest"];
+            };
+        };
+        responses: {
+            /** @description Nilai tersimpan. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BusinessParameterSavedEnvelope"];
+                };
+            };
+            /** @description Badan permintaan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan Super Admin. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3005: waktu berlaku bentrok dengan nilai lain untuk parameter dan lingkup yang sama. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 1005: badan permintaan terlalu besar. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 1004: Content-Type bukan application/json. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 1001: isian tidak valid (parameter atau lingkup tidak dikenal, nilai kosong, nol, atau negatif, tanggal lampau). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    business_parameter_cancel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID nilai parameter (UUID). */
+                business_parameter_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BusinessParameterCancelRequest"];
+            };
+        };
+        responses: {
+            /** @description Nilai mendatang dibatalkan. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BusinessParameterCancelledEnvelope"];
+                };
+            };
+            /** @description Badan permintaan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan Super Admin. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3001: nilai tidak ada atau sudah dibatalkan. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3005: nilai sudah berlaku sehingga tidak dapat dibatalkan. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 1005: badan permintaan terlalu besar. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 1004: Content-Type bukan application/json. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 1001: alasan kosong atau lebih dari 500 karakter. */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -1,0 +1,34 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.business_parameter (id, created_by, updated_by, param_code, scope_key, value_number, unit, effective_from) VALUES ($1, $2, $2, $3, $4, $5, $6, coalesce($7, clock_timestamp())) RETURNING effective_from",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "effective_from",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "business_parameter",
+            "name": "effective_from"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text",
+        "Int8",
+        "Text",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "a63c50003283788e843425d3cf75dbe2448f9a195129c1010fd943b87113c0b4"
+}

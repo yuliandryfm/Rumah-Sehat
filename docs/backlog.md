@@ -133,7 +133,7 @@ Story yang terblokir pertanyaan terbuka: US-1605 dan US-1606 (PT-24, L-06). Stor
 | US-809 | Pengaturan margin per rekanan | BR-042, BR-063 | Must | 2 | Selesai Fase 1 (2026-12-10, KEPUTUSAN-1693): AC1 aturan margin persen/nominal berlaku-mulai + riwayat, AC3, AC4 terbukti test + E2E MG-1..MG-3; AC2 bertahap (alur pembayaran pasien). Sebelumnya: Backlog. **AC3 direvisi KEPUTUSAN-1310 (`[USER]` 2026-12-06 "1B")**: rekanan tanpa `margin_rule` berlaku memakai margin default 5% (`default_margin`, KEPUTUSAN-1311) di semua kanal, bukan disembunyikan; `margin_rule` per rekanan yang diatur Keuangan tetap menang. Halaman pengaturan default TD-430 |
 | US-810 | Pengaturan biaya rekanan | BR-043, BR-063 | Must | 3 | Backlog |
 | US-811 | Laporan transaksi dan rekonsiliasi pembagian dana | BR-046 | Must | 3 | Backlog |
-| US-812 | Pengaturan parameter bisnis | BR-045, BR-063 | Must | 2 | Backlog |
+| US-812 | Pengaturan parameter bisnis | BR-045, BR-063 | Must | 2 | Sebagian (2026-12-11, KEPUTUSAN-1699): AC1 dan AC3 terbukti test + E2E (Super Admin mengubah/menjadwalkan/membatalkan nilai PB-01..PB-10 dan PB-15..PB-20, nilai awal dari PRD §3.7, riwayat, E-14); AC2 baru jalur baca `business_parameter_at` (salinan ke pesanan menunggu modul Pemesanan); AC4 PB-21 menunggu PT-28/TD-123; PB-14 menunggu L-07. Sebelumnya: Backlog |
 
 ### [EP-09] Hasil lab
 
@@ -1490,6 +1490,9 @@ Keputusan: **Diterima** `[USER]` Telegram 2026-12-07 (disetujui user, diteruskan
 | TD-656 | Belum ada endpoint ubah data rekanan hasil pendaftaran, dan rekanan berstatus Ditolak belum bisa dihapus | Laporan agent US-205 | Terbuka |
 | TD-657 | Tabel dokumen wajib per jenis rekanan dan aturan dokumen kedaluwarsa (US-205 AC4/AC5) menunggu L-02/L-03; sementara hanya `business_license` diterima | Laporan agent US-205 | Terbuka |
 | TD-658 | Menu Verifikator kini 8 tab; di desktop 1280 px tab terakhir terpotong ("Reka"). Kuota slot unggah 30/jam dihitung per bucket `license_document`, dipakai bersama dokumen rekening dan perusahaan | Laporan agent + review keamanan US-205 | Terbuka |
+| TD-659 | Pemesanan wajib memakai `business_parameter_at` dengan waktu pembayaran dan menyalin id + nilai ke `order_parameter_snapshot` (penutup US-812 AC2) | Laporan agent US-812 | Terbuka |
+| TD-660 | PB-05, PB-16, PB-20 (hari kerja) butuh tabel `workday_calendar` (DD A6.5); PB-14 dan PB-21 belum punya jalur tulis; riwayat di layar dibatasi 10 baris | Laporan agent US-812 | Terbuka |
+| TD-661 | Cek tanggal "tidak lampau" parameter bisnis memakai jam aplikasi sedangkan trigger memakai `now()` database: tanggal di antara kedua jam menjadi 500 alih-alih 422 (peluang sangat kecil) | Review kode US-812 | Terbuka |
 
 _Belum ada._
 

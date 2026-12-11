@@ -354,6 +354,7 @@ pub(crate) fn backoffice_router() -> PolicyRouter<AppState> {
         .merge(audit_log::backoffice_router())
         .merge(identity::backoffice_router())
         .merge(identity::backoffice_profile_router())
+        .merge(platform::backoffice_router())
 }
 
 /// Router API aplikasi pasien (`openapi/pasien.json`, awalan `/patient/v1`, KEPUTUSAN-120, realm `pasien`).
@@ -528,7 +529,8 @@ mod tests {
         // + 1 margin per rekanan khusus Keuangan (US-809 AC1, AC4)
         // + 6 pendaftaran rekanan khusus Verifikator (US-205 AC1: daftar, daftarkan, detail, hapus, slot dokumen izin,
         //   URL dokumen izin)
-        assert_eq!(entries.len(), 108);
+        // + 3 parameter bisnis khusus Super Admin (US-812: daftar, simpan, batalkan nilai mendatang)
+        assert_eq!(entries.len(), 111);
         for ((method, path), policy) in entries {
             assert!(path.starts_with("/backoffice/v1/"), "{path}");
             if path == "/backoffice/v1/me" {
@@ -725,6 +727,15 @@ mod tests {
                     policy,
                     &Policy::rs_admin(&[authz::AdminSubRole::Finance]),
                     "{path}"
+                );
+                continue;
+            }
+            if path.starts_with("/backoffice/v1/business-parameters") {
+                // trace: US-812 (parameter bisnis diatur Super Admin, PRD §3.7 kolom "Diatur oleh")
+                assert_eq!(
+                    policy,
+                    &Policy::rs_admin(&[authz::AdminSubRole::SuperAdmin]),
+                    "{method} {path}"
                 );
                 continue;
             }

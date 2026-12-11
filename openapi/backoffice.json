@@ -2142,6 +2142,313 @@
         ]
       }
     },
+    "/backoffice/v1/business-parameters": {
+      "get": {
+        "tags": [
+          "business-parameter"
+        ],
+        "summary": "Parameter bisnis PB-01-PB-10 dan PB-15-PB-20 dengan nilai berlaku, mendatang, dan riwayat terbaru (US-812 AC1).",
+        "operationId": "business_parameters_list",
+        "responses": {
+          "200": {
+            "description": "Parameter dan nilainya.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BusinessParameterListEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan Super Admin.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "business-parameter"
+        ],
+        "summary": "Menyimpan nilai baru satu parameter, berlaku segera atau tanggal mendatang (US-812 AC1); E-14 dengan nilai lama dan\nbaru. Pesanan yang pembayarannya dibuat sebelum waktu berlaku memakai nilai lama (AC2, AB-17).",
+        "operationId": "business_parameter_set",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BusinessParameterRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Nilai tersimpan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BusinessParameterSavedEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan Super Admin.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "3005: waktu berlaku bentrok dengan nilai lain untuk parameter dan lingkup yang sama.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "1005: badan permintaan terlalu besar.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "1004: Content-Type bukan application/json.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "1001: isian tidak valid (parameter atau lingkup tidak dikenal, nilai kosong, nol, atau negatif, tanggal lampau).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/backoffice/v1/business-parameters/{business_parameter_id}/cancel": {
+      "post": {
+        "tags": [
+          "business-parameter"
+        ],
+        "summary": "Membatalkan nilai mendatang yang belum berlaku (hapus lunak dengan alasan, DD §0.8 butir 2); E-14. Nilai yang sudah\nberlaku tidak dapat dibatalkan (AB-17); gantikan dengan nilai baru.",
+        "operationId": "business_parameter_cancel",
+        "parameters": [
+          {
+            "name": "business_parameter_id",
+            "in": "path",
+            "description": "ID nilai parameter (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BusinessParameterCancelRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Nilai mendatang dibatalkan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BusinessParameterCancelledEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan Super Admin.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "3001: nilai tidak ada atau sudah dibatalkan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "3005: nilai sudah berlaku sehingga tidak dapat dibatalkan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "1005: badan permintaan terlalu besar.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "1004: Content-Type bukan application/json.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "1001: alasan kosong atau lebih dari 500 karakter.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/backoffice/v1/complaints": {
       "get": {
         "tags": [
@@ -12443,6 +12750,204 @@
         },
         "additionalProperties": false
       },
+      "BusinessParameterCancelRequest": {
+        "type": "object",
+        "description": "Pembatalan nilai mendatang.",
+        "required": [
+          "reason"
+        ],
+        "properties": {
+          "reason": {
+            "type": "string",
+            "description": "Alasan pembatalan (1-500 karakter).",
+            "maxLength": 500,
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "BusinessParameterCancelledDto": {
+        "type": "object",
+        "description": "Hasil pembatalan.",
+        "required": [
+          "cancelled"
+        ],
+        "properties": {
+          "cancelled": {
+            "type": "boolean"
+          }
+        }
+      },
+      "BusinessParameterCancelledEnvelope": {
+        "type": "object",
+        "description": "Respons pembatalan nilai mendatang.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/BusinessParameterCancelledDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "BusinessParameterDto": {
+        "type": "object",
+        "description": "Satu parameter dan lingkup beserta nilainya (US-812 AC1 \"tersimpan dengan riwayat\").",
+        "required": [
+          "param_code",
+          "scope_key",
+          "unit",
+          "current",
+          "scheduled",
+          "history"
+        ],
+        "properties": {
+          "current": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ParameterValueDto",
+                "description": "Nilai yang berlaku sekarang; `null` bila belum ada (pemakai gagal tertutup)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "history": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ParameterValueDto"
+            },
+            "description": "Nilai yang sudah tergantikan, terbaru dulu (paling banyak 10; riwayat lengkap di audit trail E-14)."
+          },
+          "param_code": {
+            "type": "string",
+            "description": "Kode parameter: `pb_01`-`pb_10`, `pb_15`-`pb_20` (PRD §3.7).",
+            "example": "pb_01"
+          },
+          "scheduled": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ParameterValueDto"
+            },
+            "description": "Nilai mendatang, waktu berlaku terdekat dulu."
+          },
+          "scope_key": {
+            "type": "string",
+            "description": "Lingkup; kosong bila parameter tanpa lingkup. PB-01: `consultation`, `clinic_registration`, `lab_registration`,\n`home_visit`; PB-08: `reminder_1`, `reminder_2`."
+          },
+          "unit": {
+            "$ref": "#/components/schemas/ParameterUnitDto"
+          }
+        }
+      },
+      "BusinessParameterList": {
+        "type": "object",
+        "description": "`data` daftar tanpa paginasi, sama dengan `envelope::ItemList`.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BusinessParameterDto"
+            }
+          }
+        }
+      },
+      "BusinessParameterListEnvelope": {
+        "type": "object",
+        "description": "Respons daftar parameter bisnis.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/BusinessParameterList"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "BusinessParameterRequest": {
+        "type": "object",
+        "description": "Nilai baru satu parameter (US-812 AC1).",
+        "required": [
+          "param_code"
+        ],
+        "properties": {
+          "effective_from": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Kosong = berlaku segera; diisi wajib setelah sekarang, dengan offset zona waktu (RFC 3339)."
+          },
+          "param_code": {
+            "type": "string",
+            "example": "pb_02",
+            "maxLength": 8
+          },
+          "scope_key": {
+            "type": "string",
+            "description": "Kosong atau tidak diisi untuk parameter tanpa lingkup.",
+            "example": "",
+            "maxLength": 32
+          },
+          "value": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Bilangan bulat lebih dari nol dalam satuan parameter (US-812 AC3).",
+            "maximum": 2147483647,
+            "minimum": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "BusinessParameterSavedDto": {
+        "type": "object",
+        "description": "Nilai yang baru disimpan.",
+        "required": [
+          "business_parameter_id",
+          "effective_from"
+        ],
+        "properties": {
+          "business_parameter_id": {
+            "type": "string"
+          },
+          "effective_from": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "BusinessParameterSavedEnvelope": {
+        "type": "object",
+        "description": "Respons nilai parameter yang baru disimpan.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/BusinessParameterSavedDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
       "CapabilityDto": {
         "type": "string",
         "description": "Kemampuan rekanan (DD A5.2).",
@@ -15185,6 +15690,40 @@
           "mass_mcu",
           "mass_lab"
         ]
+      },
+      "ParameterUnitDto": {
+        "type": "string",
+        "description": "Satuan nilai (DD A6.3 `unit`), ditentukan sistem per parameter.",
+        "enum": [
+          "minute",
+          "hour",
+          "day",
+          "workday",
+          "count"
+        ]
+      },
+      "ParameterValueDto": {
+        "type": "object",
+        "description": "Satu nilai parameter (berlaku, mendatang, atau riwayat).",
+        "required": [
+          "business_parameter_id",
+          "value",
+          "effective_from"
+        ],
+        "properties": {
+          "business_parameter_id": {
+            "type": "string"
+          },
+          "effective_from": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "value": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Nilai positif dalam satuan parameter."
+          }
+        }
       },
       "PartnerDocumentSlotRequest": {
         "type": "object",
@@ -18814,6 +19353,10 @@
     {
       "name": "payment-fee",
       "description": "Tarif biaya layanan pembayaran korporat per metode, diatur Keuangan (US-1927, ADR-036 butir 5)"
+    },
+    {
+      "name": "business-parameter",
+      "description": "Parameter bisnis PB-01-PB-10 dan PB-15-PB-20 berlaku-mulai, diatur Super Admin (US-812)"
     }
   ]
 }

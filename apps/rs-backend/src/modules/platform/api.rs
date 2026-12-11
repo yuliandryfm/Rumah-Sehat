@@ -3,6 +3,7 @@
 //! - berkas unggahan (F1-T29, ADR-018): slot unggah dengan URL bertanda tangan, validasi isi pasca-unggah,
 //!   dan pencatatan `stored_file` di transaksi milik pemanggil;
 //! - URL unduh berumur pendek setelah otorisasi dan E-05 (F1-T30, ADR-018 butir 3): [`issue_download_url`].
+//! - nilai parameter bisnis yang berlaku pada satu instan (US-812 AC2): [`business_parameter_at`].
 //!
 //! Alur berkas (tiga langkah ADR-018 konsekuensi): (1) [`create_upload_slot`] → klien mengunggah langsung ke
 //! object storage dengan [`UploadInstruction`]; (2) [`validate_upload`] di luar transaksi database
@@ -44,7 +45,9 @@ pub use super::domain::{
     FileFormat, LogicalBucket, MAX_PDF_BYTES, MAX_PHOTO_BYTES, PEAK_VALIDATION_MEMORY_BYTES,
     UploadPurpose,
 };
-pub use super::error::FileError;
+pub use super::error::{FileError, ParameterError};
+pub use super::parameter::{ParameterKey, ParameterUnit};
+pub use super::parameter_service::ParameterValue;
 pub use super::pdf::{
     ACTIVE_CONTENT_NAMES, DEFAULT_PDF_INSPECT_MAX_OUTPUT_BYTES,
     DEFAULT_PDF_INSPECT_TIMEOUT_SECONDS, PdfInspectFuture, PdfInspector, PdfVerdict, QpdfConfig,
@@ -790,6 +793,18 @@ pub async fn run_file_maintenance_job(
     job: &ClaimedJob,
 ) -> JobOutcome {
     service::run_file_maintenance_job(pool, clock, storage, job).await
+}
+
+/// Nilai parameter bisnis yang berlaku pada instan `at` (US-812 AC2, AB-17, DD §0.8 butir 1 dan 4). Pemakai
+/// (misalnya Pemesanan untuk batas pembatalan PB-01) mengirim waktu pembayaran dibuat, bukan waktu evaluasi, dan
+/// menyalin [`ParameterValue::id`] beserta nilainya ke pesanan. `None` = belum ada nilai berlaku: pemakai wajib gagal
+/// tertutup, bukan memakai angka bawaan. Dibaca lewat koneksi pemanggil supaya ikut snapshot transaksinya.
+pub async fn business_parameter_at(
+    conn: &mut PgConnection,
+    key: ParameterKey,
+    at: OffsetDateTime,
+) -> Result<Option<ParameterValue>, ParameterError> {
+    super::parameter_service::value_at(conn, key, at).await
 }
 
 #[cfg(test)]

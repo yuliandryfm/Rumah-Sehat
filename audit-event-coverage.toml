@@ -222,6 +222,14 @@ tests = [
   "apps/rs-backend/tests/catalog_partner_onboarding.rs::pending_registration_is_soft_deleted_and_hidden_with_audit",
 ]
 
+# US-812 AC1 (PRD §3.7): E-14 perubahan dan pembatalan parameter bisnis dengan nilai lama dan baru.
+[[emitter]]
+file = "apps/rs-backend/src/modules/platform/parameter_service.rs"
+codes = ["E14"]
+tests = [
+  "apps/rs-backend/tests/platform_business_parameter.rs::super_admin_sets_schedules_and_cancels_parameters_with_audit",
+]
+
 # E-10 pengajuan dan pembatalan dokumen identitas (F1-T60, US-106), termasuk pembatalan yang kalah.
 [[emitter]]
 file = "apps/rs-backend/src/modules/profile/service.rs"

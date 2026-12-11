@@ -1,0 +1,95 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH r AS (\n             SELECT b.id, b.param_code, b.scope_key, b.value_number, b.unit, b.effective_from,\n                    b.effective_from > now() AS scheduled,\n                    row_number() OVER (PARTITION BY b.param_code, b.scope_key, b.effective_from > now()\n                                       ORDER BY b.effective_from DESC) AS rn\n             FROM app.business_parameter b\n             WHERE b.deleted_at IS NULL)\n           SELECT r.id, r.param_code, r.scope_key, r.value_number, r.unit, r.effective_from,\n                  CASE WHEN r.scheduled THEN 'scheduled' WHEN r.rn = 1 THEN 'current' ELSE 'superseded' END\n                    AS \"state!\"\n           FROM r\n           WHERE r.scheduled OR r.rn <= $1::bigint + 1\n           ORDER BY r.param_code, r.scope_key, r.effective_from DESC",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "business_parameter",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "param_code",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "business_parameter",
+            "name": "param_code"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "scope_key",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "business_parameter",
+            "name": "scope_key"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "value_number",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "business_parameter",
+            "name": "value_number"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "unit",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "business_parameter",
+            "name": "unit"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "effective_from",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "business_parameter",
+            "name": "effective_from"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "state!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      null
+    ]
+  },
+  "hash": "81bfa0135b312e4b321ca79bd882745eaf03a77c4f7b6c5fb3bd5243c6d62491"
+}

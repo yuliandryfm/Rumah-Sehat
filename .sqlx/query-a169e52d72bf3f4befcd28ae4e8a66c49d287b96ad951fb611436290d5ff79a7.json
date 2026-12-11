@@ -1,0 +1,90 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id, param_code, scope_key, value_number, unit, effective_from\n           FROM app.business_parameter\n           WHERE param_code = $1 AND scope_key = $2 AND deleted_at IS NULL AND effective_from <= $3\n           ORDER BY effective_from DESC LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "business_parameter",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "param_code",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "business_parameter",
+            "name": "param_code"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "scope_key",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "business_parameter",
+            "name": "scope_key"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "value_number",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "business_parameter",
+            "name": "value_number"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "unit",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "business_parameter",
+            "name": "unit"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "effective_from",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "business_parameter",
+            "name": "effective_from"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "a169e52d72bf3f4befcd28ae4e8a66c49d287b96ad951fb611436290d5ff79a7"
+}
