@@ -9915,6 +9915,113 @@
       }
     },
     "/backoffice/v1/partners/{partner_id}/margin-rules": {
+      "get": {
+        "tags": [
+          "partner-finance"
+        ],
+        "summary": "Riwayat margin rekanan (US-809 AC1, TD-655): baris mendatang, berlaku, dan tergantikan; terbaru dulu, berpaginasi\ncursor. Baris yang dibatalkan tidak termasuk. Keadaan baris menurut jam server database.",
+        "operationId": "margin_rule_history",
+        "parameters": [
+          {
+            "name": "partner_id",
+            "in": "path",
+            "description": "ID rekanan (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Cursor dari `data.next_cursor` halaman sebelumnya (opaque).",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 80
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Jumlah item (1-100, bawaan 20).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "maximum": 100,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Satu halaman riwayat margin.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MarginRuleListEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan Keuangan atau Verifikator.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Rekanan tidak ditemukan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Parameter tidak valid (cursor atau jumlah item).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
       "post": {
         "tags": [
           "partner-finance"
@@ -10031,7 +10138,260 @@
         ]
       }
     },
+    "/backoffice/v1/partners/{partner_id}/margin-rules/{margin_rule_id}/cancel": {
+      "post": {
+        "tags": [
+          "partner-finance"
+        ],
+        "summary": "Membatalkan margin mendatang yang belum berlaku (TD-674, DD §0.8 butir 2): hapus lunak dengan alasan; E-14 memuat\nnilai yang dibatalkan. Margin yang sudah berlaku tidak dapat dibatalkan (AB-17); gantikan dengan margin baru.",
+        "operationId": "margin_rule_cancel",
+        "parameters": [
+          {
+            "name": "partner_id",
+            "in": "path",
+            "description": "ID rekanan (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "margin_rule_id",
+            "in": "path",
+            "description": "ID baris margin (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EffectiveCancelRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Margin mendatang dibatalkan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EffectiveCancelledEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan Keuangan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "3001: rekanan atau baris margin tidak ada (atau milik rekanan lain).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "3005: margin sudah berlaku atau sudah dibatalkan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "1005: badan permintaan terlalu besar.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "1004: Content-Type bukan application/json.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "1001: alasan kosong atau lebih dari 500 karakter.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/backoffice/v1/partners/{partner_id}/partner-fee-rules": {
+      "get": {
+        "tags": [
+          "partner-finance"
+        ],
+        "summary": "Riwayat biaya rekanan klinik atau lab (US-810 AC1, TD-655): terbaru dulu, berpaginasi cursor; baris yang dibatalkan\ntidak termasuk. Rekanan selain klinik dan lab selalu kosong.",
+        "operationId": "partner_fee_rule_history",
+        "parameters": [
+          {
+            "name": "partner_id",
+            "in": "path",
+            "description": "ID rekanan (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Cursor dari `data.next_cursor` halaman sebelumnya (opaque).",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 80
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Jumlah item (1-100, bawaan 20).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "maximum": 100,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Satu halaman riwayat biaya rekanan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PartnerFeeRuleListEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan Keuangan atau Verifikator.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Rekanan tidak ditemukan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Parameter tidak valid (cursor atau jumlah item).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
       "post": {
         "tags": [
           "partner-finance"
@@ -10122,6 +10482,152 @@
           },
           "422": {
             "description": "Isian tidak valid (rekanan bukan klinik atau lab, nominal di luar batas atau tidak sesuai jenis, tanggal lampau).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/backoffice/v1/partners/{partner_id}/partner-fee-rules/{partner_fee_rule_id}/cancel": {
+      "post": {
+        "tags": [
+          "partner-finance"
+        ],
+        "summary": "Membatalkan biaya rekanan mendatang yang belum berlaku (TD-674, US-810 AC1, DD §0.8 butir 2); E-14 memuat nilai yang\ndibatalkan. Biaya yang sudah berlaku tidak dapat dibatalkan; gantikan dengan biaya baru.",
+        "operationId": "partner_fee_rule_cancel",
+        "parameters": [
+          {
+            "name": "partner_id",
+            "in": "path",
+            "description": "ID rekanan klinik atau lab (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "partner_fee_rule_id",
+            "in": "path",
+            "description": "ID baris biaya rekanan (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EffectiveCancelRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Biaya rekanan mendatang dibatalkan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EffectiveCancelledEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan Keuangan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "3001: rekanan atau baris biaya rekanan tidak ada (atau milik rekanan lain).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "3005: biaya rekanan sudah berlaku atau sudah dibatalkan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "1005: badan permintaan terlalu besar.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "1004: Content-Type bukan application/json.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "1001: alasan kosong atau lebih dari 500 karakter.",
             "content": {
               "application/json": {
                 "schema": {
@@ -15127,6 +15633,51 @@
           "archived"
         ]
       },
+      "EffectiveCancelRequest": {
+        "type": "object",
+        "description": "Pembatalan margin atau biaya rekanan mendatang yang belum berlaku (TD-674, DD §0.8 butir 2).",
+        "required": [
+          "reason"
+        ],
+        "properties": {
+          "reason": {
+            "type": "string",
+            "description": "Alasan pembatalan (1-500 karakter). Tidak dicatat isinya di audit (hanya nama field).",
+            "example": "Salah tanggal mulai berlaku",
+            "maxLength": 500,
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "EffectiveCancelledDto": {
+        "type": "object",
+        "description": "Hasil pembatalan baris mendatang (TD-674).",
+        "required": [
+          "cancelled"
+        ],
+        "properties": {
+          "cancelled": {
+            "type": "boolean"
+          }
+        }
+      },
+      "EffectiveCancelledEnvelope": {
+        "type": "object",
+        "description": "Respons pembatalan margin atau biaya rekanan mendatang.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/EffectiveCancelledDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
       "EffectiveSavedDto": {
         "type": "object",
         "description": "Baris berlaku-mulai yang baru disimpan.",
@@ -16203,6 +16754,50 @@
           }
         }
       },
+      "MarginRuleListData": {
+        "type": "object",
+        "description": "`data` daftar berpaginasi kursor, sama dengan `envelope::ItemPage`.",
+        "required": [
+          "items",
+          "next_cursor",
+          "has_more"
+        ],
+        "properties": {
+          "has_more": {
+            "type": "boolean",
+            "description": "Apakah masih ada data setelah halaman ini."
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MarginRuleDto"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Cursor halaman berikutnya; `null` bila tidak ada."
+          }
+        }
+      },
+      "MarginRuleListEnvelope": {
+        "type": "object",
+        "description": "Respons satu halaman riwayat margin rekanan.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/MarginRuleListData"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
       "MarginRuleRequest": {
         "type": "object",
         "description": "Pengaturan margin rekanan (US-809 AC1). Isi tepat satu nilai sesuai jenisnya.",
@@ -16601,6 +17196,50 @@
           }
         }
       },
+      "PartnerFeeRuleListData": {
+        "type": "object",
+        "description": "`data` daftar berpaginasi kursor, sama dengan `envelope::ItemPage`.",
+        "required": [
+          "items",
+          "next_cursor",
+          "has_more"
+        ],
+        "properties": {
+          "has_more": {
+            "type": "boolean",
+            "description": "Apakah masih ada data setelah halaman ini."
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PartnerFeeRuleDto"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Cursor halaman berikutnya; `null` bila tidak ada."
+          }
+        }
+      },
+      "PartnerFeeRuleListEnvelope": {
+        "type": "object",
+        "description": "Respons satu halaman riwayat biaya rekanan.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/PartnerFeeRuleListData"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
       "PartnerFeeRuleRequest": {
         "type": "object",
         "description": "Pengaturan biaya rekanan klinik atau lab (US-810 AC1). `amount_idr` wajib untuk jenis berbayar dan dilarang untuk\n`none`.",
@@ -16653,9 +17292,7 @@
           "lifecycle_status",
           "settlement_accounts",
           "corporate_agreements",
-          "tax_profiles",
-          "margin_rules",
-          "partner_fee_rules"
+          "tax_profiles"
         ],
         "properties": {
           "corporate_agreements": {
@@ -16663,6 +17300,28 @@
             "items": {
               "$ref": "#/components/schemas/CorporateAgreementDto"
             }
+          },
+          "current_margin_rule": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MarginRuleDto",
+                "description": "Margin rekanan yang berlaku sekarang (US-809); `null` = belum ada, margin default dipakai. Riwayat lengkap:\n`GET .../margin-rules` (TD-655)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "current_partner_fee_rule": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PartnerFeeRuleDto",
+                "description": "Biaya rekanan yang berlaku sekarang (US-810); `null` = belum diatur (bukan \"tidak ada biaya\"). Hanya klinik dan\nlab yang dapat punya baris. Riwayat lengkap: `GET .../partner-fee-rules` (TD-655)."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "default_margin_percent_bp": {
             "type": [
@@ -16681,20 +17340,6 @@
           },
           "lifecycle_status": {
             "type": "string"
-          },
-          "margin_rules": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/MarginRuleDto"
-            },
-            "description": "Riwayat margin rekanan, terbaru dulu (maks. 50 baris; US-809 AC1)."
-          },
-          "partner_fee_rules": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/PartnerFeeRuleDto"
-            },
-            "description": "Riwayat biaya rekanan, terbaru dulu (maks. 50 baris; US-810 AC1). Hanya klinik dan lab yang dapat punya baris;\ndaftar kosong = belum diatur (bukan \"tidak ada biaya\")."
           },
           "partner_id": {
             "type": "string"

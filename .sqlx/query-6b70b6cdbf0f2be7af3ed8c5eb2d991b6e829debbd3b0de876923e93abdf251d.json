@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE app.margin_rule\n              SET deleted_at = clock_timestamp(), deleted_by = $2, delete_reason = $3,\n                  updated_at = clock_timestamp(), updated_by = $2\n            WHERE id = $1 AND deleted_at IS NULL AND effective_from > clock_timestamp()\n           RETURNING deleted_at AS \"deleted_at!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "deleted_at!",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "margin_rule",
+            "name": "deleted_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "6b70b6cdbf0f2be7af3ed8c5eb2d991b6e829debbd3b0de876923e93abdf251d"
+}

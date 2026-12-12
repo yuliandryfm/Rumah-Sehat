@@ -6,6 +6,8 @@ import Link from "next/link";
 import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import {
   buatKlienKeuanganRekanan,
+  type BarisBiayaRekanan,
+  type BarisMargin,
   type Gagal,
   type KeuanganRekanan,
   type JenisMargin,
@@ -37,6 +39,7 @@ import {
 import { formatWib } from "../../lib/verifikasi/model.ts";
 import { Halaman } from "../Halaman.tsx";
 import { PilihAlasan } from "../mutasi/bersama.tsx";
+import { RiwayatJadwal, type BarisJadwal } from "./RiwayatJadwal.tsx";
 import { useAntrean } from "../PenyediaAntrean.tsx";
 
 export interface DetailKeuanganRekananProps {
@@ -49,6 +52,14 @@ export interface DetailKeuanganRekananProps {
 }
 
 const JENIS_DOKUMEN = "application/pdf,image/jpeg,image/png";
+
+const jadwalMargin = (m: BarisMargin): BarisJadwal => ({ id: m.margin_rule_id, label: labelMargin(m), mulai: m.effective_from, state: m.state });
+const jadwalBiaya = (b: BarisBiayaRekanan): BarisJadwal => ({
+  id: b.partner_fee_rule_id,
+  label: labelBiayaRekanan(b),
+  mulai: b.effective_from,
+  state: b.state,
+});
 
 /** Baris berlaku sekarang = terbaru yang sudah mulai; sisanya mendatang (deret berlaku-mulai, urut terbaru dulu). */
 function berlakuSekarang<T extends { readonly effective_from: string }>(baris: readonly T[], kini: number): { kini: T | null; mendatang: readonly T[] } {
@@ -108,14 +119,36 @@ export function DetailKeuanganRekanan({ csrfToken, partnerId, subPeran, klien }:
   const [d, setD] = useState<KeuanganRekanan | null>(null);
   const [galat, setGalat] = useState<Gagal | null>(null);
   const [pesan, setPesan] = useState<string | null>(null);
+  /** Naik setiap data rekanan dimuat ulang: riwayat margin dan biaya rekanan kembali ke halaman pertama. */
+  const [versi, setVersi] = useState(0);
 
   const muat = useCallback(async () => {
     const h = await api.detail(partnerId);
     if (h.ok) {
       setD(h.data);
       setGalat(null);
+      setVersi((v) => v + 1);
     } else setGalat(h);
   }, [api, partnerId]);
+
+  const riwayatMargin = useCallback(
+    async (cursor: string | null) => {
+      const h = await api.riwayatMargin(partnerId, cursor);
+      return h.ok ? { ok: true as const, data: { ...h.data, items: h.data.items.map(jadwalMargin) } } : h;
+    },
+    [api, partnerId],
+  );
+  const riwayatBiaya = useCallback(
+    async (cursor: string | null) => {
+      const h = await api.riwayatBiayaRekanan(partnerId, cursor);
+      return h.ok ? { ok: true as const, data: { ...h.data, items: h.data.items.map(jadwalBiaya) } } : h;
+    },
+    [api, partnerId],
+  );
+  const berubah = (teks: string | null) => {
+    setPesan(teks);
+    void muat();
+  };
 
   useEffect(() => {
     void muat();
@@ -241,17 +274,21 @@ export function DetailKeuanganRekanan({ csrfToken, partnerId, subPeran, klien }:
           Harga untuk pasien dan perusahaan = harga rekanan + margin. Perubahan berlaku sejak waktu yang dipilih; pesanan yang harganya sudah terkunci tetap
           memakai margin lama. Riwayat perubahan tetap tersimpan.
         </p>
-        {d.margin_rules.some((m) => m.state === "in_effect") ? null : (
+        {d.current_margin_rule !== null && d.current_margin_rule !== undefined ? null : (
           <Alert variant="info" title="Belum ada margin khusus yang berlaku">
             {d.default_margin_percent_bp === null || d.default_margin_percent_bp === undefined
               ? "Margin default belum diatur, jadi layanan rekanan ini belum dapat ditampilkan."
               : `Rekanan ini memakai margin default ${teksPersen(d.default_margin_percent_bp)} dari harga rekanan sampai margin khusus diatur.`}
           </Alert>
         )}
-        <Riwayat
-          baris={d.margin_rules.map((m) => ({ id: m.margin_rule_id, label: labelMargin(m), mulai: m.effective_from }))}
-          kini={kini}
+        <RiwayatJadwal
+          benda="margin"
+          judulRiwayat="Riwayat margin"
           kosong="Belum ada riwayat margin khusus."
+          muatHalaman={riwayatMargin}
+          batalkan={keuangan ? (id, alasan) => api.batalkanMargin(d.partner_id, id, alasan) : null}
+          versi={versi}
+          onBerubah={berubah}
         />
         {keuangan ? <FormMargin partnerId={d.partner_id} api={api} onSelesai={selesai} /> : null}
       </section>
@@ -263,15 +300,19 @@ export function DetailKeuanganRekanan({ csrfToken, partnerId, subPeran, klien }:
             Biaya yang dikenakan Ruang Sehat kepada klinik atau lab ini: langganan per bulan atau per pendaftaran. Perubahan berlaku sejak waktu yang
             dipilih; riwayat perubahan tetap tersimpan. Tagihan bulanan belum dihitung otomatis sampai cara penagihan diputuskan.
           </p>
-          {d.partner_fee_rules.some((b) => b.state === "in_effect") ? null : (
+          {d.current_partner_fee_rule !== null && d.current_partner_fee_rule !== undefined ? null : (
             <Alert variant="info" title="Belum ada biaya rekanan yang berlaku">
               Biaya rekanan untuk rekanan ini belum diatur. Pilih "Tidak ada biaya rekanan" bila memang tidak dikenakan.
             </Alert>
           )}
-          <Riwayat
-            baris={d.partner_fee_rules.map((b) => ({ id: b.partner_fee_rule_id, label: labelBiayaRekanan(b), mulai: b.effective_from }))}
-            kini={kini}
+          <RiwayatJadwal
+            benda="biaya rekanan"
+            judulRiwayat="Riwayat biaya rekanan"
             kosong="Belum ada riwayat biaya rekanan."
+            muatHalaman={riwayatBiaya}
+            batalkan={keuangan ? (id, alasan) => api.batalkanBiayaRekanan(d.partner_id, id, alasan) : null}
+            versi={versi}
+            onBerubah={berubah}
           />
           {keuangan ? <FormBiayaRekanan partnerId={d.partner_id} api={api} onSelesai={selesai} /> : null}
         </section>

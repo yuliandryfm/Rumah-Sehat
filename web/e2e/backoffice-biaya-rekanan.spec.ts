@@ -161,3 +161,47 @@ test("BR-3: Verifikator hanya membaca; Layanan Pelanggan 403; apotek tanpa bagia
   expect(rc(r.teks)).toBe(RC.dataTidakValid);
   expect(jumlahBiaya(apotek)).toBe("0");
 });
+
+test("BR-4 (TD-674): Keuangan membatalkan per pendaftaran terjadwal lewat dialog; langganan berlaku tetap; E-14 partner_fee_rule_cancel", async () => {
+  await keuangan.goto(`${E2E.backoffice()}/rekanan-keuangan/${lab}`);
+  const bagian = keuangan.locator("section[aria-labelledby='judul-biaya-rekanan']");
+  const tombol = bagian.getByRole("button", { name: /^Batalkan jadwal biaya rekanan/ });
+  await expect(tombol).toHaveCount(1);
+  await expect(tombol).toHaveAccessibleName(/Rp25\.000 per pendaftaran mulai/);
+  await tombol.click();
+  const dialog = keuangan.getByRole("alertdialog", { name: "Batalkan jadwal biaya rekanan?" });
+  await dialog.getByRole("button", { name: "Kembali" }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(jumlahBiaya(lab)).toBe("2");
+  await tombol.click();
+  await dialog.getByLabel("Alasan pembatalan (wajib)").fill("Nominal per pendaftaran belum disepakati");
+  await foto(keuangan, "42-biaya-rekanan-batal-jadwal");
+  await dialog.getByRole("button", { name: "Batalkan jadwal" }).click();
+  await expect(keuangan.getByText(/Jadwal biaya rekanan Rp25\.000 per pendaftaran mulai .* dibatalkan\./)).toBeVisible();
+  await expect(bagian.getByText("Rp25.000 per pendaftaran")).toHaveCount(0);
+  await expect(bagian.getByText("Rp500.000 per bulan")).toBeVisible();
+  expect(
+    sql(E2E.dbSuperuser(), "SELECT string_agg(fee_type || ':' || (deleted_at IS NOT NULL)::text, ',' ORDER BY effective_from) FROM app.partner_fee_rule WHERE partner_id = :'p'", {
+      p: lab,
+    }),
+  ).toBe("monthly_subscription:false,per_registration:true");
+  // Langganan yang berlaku: 409 3005 lewat API, tanpa perubahan.
+  const berlaku = sql(E2E.dbSuperuser(), "SELECT id FROM app.partner_fee_rule WHERE partner_id = :'p' AND deleted_at IS NULL", { p: lab });
+  const r = await bff(keuangan, "POST", `/backoffice/v1/partners/${lab}/partner-fee-rules/${berlaku}/cancel`, { reason: "uji" });
+  expect(r.status).toBe(409);
+  expect(rc(r.teks)).toBe(RC.konflikStatus);
+
+  let sisa = "";
+  for (let i = 0; i < 30; i += 1) {
+    sisa = sql(E2E.dbRelay(), "SELECT count(*) FROM app.audit_outbox");
+    if (sisa === "0") break;
+    await jeda(1_000);
+  }
+  expect(sisa).toBe("0");
+  const ev = sql(
+    E2E.dbAudit(),
+    "SELECT string_agg(coalesce(before_values ->> 'fee_type', '-') || ':' || coalesce(before_values ->> 'amount_idr', '-'), ',') FROM audit.audit_event WHERE event_code = 'e_14' AND action_name = 'partner_fee_rule_cancel' AND tenant_id = :'p'",
+    { p: lab },
+  );
+  expect(ev).toBe("per_registration:25000");
+});

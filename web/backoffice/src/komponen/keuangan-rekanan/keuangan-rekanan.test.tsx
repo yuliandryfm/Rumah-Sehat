@@ -6,7 +6,10 @@ import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 import {
   buatKlienKeuanganRekanan,
   galatKeuangan,
+  type BarisBiayaRekanan,
+  type BarisMargin,
   type Gagal,
+  type HalamanRiwayat,
   type Hasil,
   type KeuanganRekanan,
   type KlienKeuanganRekanan,
@@ -85,11 +88,27 @@ const detail = (o: Partial<KeuanganRekanan> = {}): KeuanganRekanan => ({
   settlement_accounts: [],
   corporate_agreements: [],
   tax_profiles: [],
-  margin_rules: [],
+  current_margin_rule: null,
   default_margin_percent_bp: 500,
-  partner_fee_rules: [],
+  current_partner_fee_rule: null,
   ...o,
 });
+
+const halaman = <T,>(items: readonly T[], nextCursor: string | null = null): Promise<Hasil<HalamanRiwayat<T>>> =>
+  ok({ items, hasMore: nextCursor !== null, nextCursor });
+
+const M3: BarisMargin = { margin_rule_id: "m3", margin_type: "percent", percent_bp: 0, fixed_idr: null, effective_from: "2090-01-01T00:00:00Z", state: "scheduled" };
+const M2: BarisMargin = { margin_rule_id: "m2", margin_type: "fixed", percent_bp: null, fixed_idr: 25_000, effective_from: LAMPAU, state: "in_effect" };
+const M1: BarisMargin = { margin_rule_id: "m1", margin_type: "percent", percent_bp: 1500, fixed_idr: null, effective_from: "2026-11-01T03:00:00Z", state: "superseded" };
+const F3: BarisBiayaRekanan = { partner_fee_rule_id: "f3", fee_type: "none", amount_idr: null, effective_from: "2090-01-01T00:00:00Z", state: "scheduled" };
+const F2: BarisBiayaRekanan = { partner_fee_rule_id: "f2", fee_type: "per_registration", amount_idr: 25_000, effective_from: LAMPAU, state: "in_effect" };
+const F1: BarisBiayaRekanan = {
+  partner_fee_rule_id: "f1",
+  fee_type: "monthly_subscription",
+  amount_idr: 500_000,
+  effective_from: "2026-11-01T03:00:00Z",
+  state: "superseded",
+};
 
 function klien(o: Partial<KlienKeuanganRekanan> = {}): KlienKeuanganRekanan {
   const tolak = () => gagal(500, null);
@@ -102,6 +121,10 @@ function klien(o: Partial<KlienKeuanganRekanan> = {}): KlienKeuanganRekanan {
     tandaiPerjanjian: tolak,
     aturMargin: tolak,
     aturBiayaRekanan: tolak,
+    riwayatMargin: () => halaman<BarisMargin>([]),
+    riwayatBiayaRekanan: () => halaman<BarisBiayaRekanan>([]),
+    batalkanMargin: tolak,
+    batalkanBiayaRekanan: tolak,
     profilPajakKlinik: tolak,
     pengaturanPajak: tolak,
     profilPajakRuangSehat: tolak,
@@ -144,6 +167,29 @@ describe("model keuangan rekanan", () => {
       expect(h.pesan).toMatch(/Verifikator lain/);
     }
     expect(galatKeuangan(409, amplopGalat(RC.idSettlementDipakai)).pesan).toMatch(/klinik lain/);
+  });
+
+  // trace: TD-655 (riwayat berpaginasi cursor), TD-674 (pembatalan dengan alasan)
+  test("klien riwayat mengirim cursor dan membaca halaman; pembatalan mengirim alasan", async () => {
+    const panggilan: [string, string, unknown][] = [];
+    const f = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const r = input instanceof Request ? input : new Request(input, init);
+      const u = new URL(r.url);
+      panggilan.push([r.method, `${u.pathname}${u.search}`, r.method === "POST" ? await r.json() : null]);
+      if (r.method === "GET") return Response.json(amplop({ items: [M3], next_cursor: "c2", has_more: true }), { status: 200 });
+      return Response.json(amplop({ cancelled: true }), { status: 200 });
+    });
+    const k = buatKlienKeuanganRekanan("t", { basis: "http://bff.test/bff", fetch: f });
+    expect(await k.riwayatMargin(REKANAN, null)).toEqual({ ok: true, data: { items: [M3], hasMore: true, nextCursor: "c2" } });
+    await k.riwayatBiayaRekanan(REKANAN, "c2");
+    expect((await k.batalkanMargin(REKANAN, "m3", "salah tanggal")).ok).toBe(true);
+    await k.batalkanBiayaRekanan(REKANAN, "f3", "belum disepakati");
+    expect(panggilan).toEqual([
+      ["GET", `/bff/backoffice/v1/partners/${REKANAN}/margin-rules`, null],
+      ["GET", `/bff/backoffice/v1/partners/${REKANAN}/partner-fee-rules?cursor=c2`, null],
+      ["POST", `/bff/backoffice/v1/partners/${REKANAN}/margin-rules/m3/cancel`, { reason: "salah tanggal" }],
+      ["POST", `/bff/backoffice/v1/partners/${REKANAN}/partner-fee-rules/f3/cancel`, { reason: "belum disepakati" }],
+    ]);
   });
 });
 
@@ -304,20 +350,24 @@ describe("margin rekanan (US-809)", () => {
 
   // trace: US-809 AC1, KEPUTUSAN-1310 (tanpa margin khusus memakai default)
   test("riwayat: mendatang, berlaku, tergantikan; tanpa margin khusus menampilkan default", async () => {
-    const d = detail({
-      margin_rules: [
-        { margin_rule_id: "m3", margin_type: "percent", percent_bp: 0, fixed_idr: null, effective_from: "2090-01-01T00:00:00Z", state: "scheduled" },
-        { margin_rule_id: "m2", margin_type: "fixed", percent_bp: null, fixed_idr: 25_000, effective_from: LAMPAU, state: "in_effect" },
-        { margin_rule_id: "m1", margin_type: "percent", percent_bp: 1500, fixed_idr: null, effective_from: "2026-11-01T03:00:00Z", state: "superseded" },
-      ],
-    });
-    const { container } = render(<DetailKeuanganRekanan csrfToken="c" partnerId={REKANAN} subPeran={["Verifikator"]} klien={klien({ detail: () => ok(d) })} />);
+    const d = detail({ current_margin_rule: M2 });
+    const { container } = render(
+      <DetailKeuanganRekanan
+        csrfToken="c"
+        partnerId={REKANAN}
+        subPeran={["Verifikator"]}
+        klien={klien({ detail: () => ok(d), riwayatMargin: () => halaman([M3, M2, M1]) })}
+      />,
+    );
     expect(await screen.findByText("Rp25.000 per peserta")).toBeTruthy();
     expect(screen.getByText("0% dari harga rekanan")).toBeTruthy();
     expect(screen.getByText("15% dari harga rekanan")).toBeTruthy();
+    expect(screen.getByText("Mendatang")).toBeTruthy();
+    expect(screen.getByText("Berlaku sekarang")).toBeTruthy();
     expect(screen.queryByText(/margin default/)).toBeNull();
-    // Verifikator hanya membaca (AC4).
+    // Verifikator hanya membaca (AC4): tanpa formulir dan tanpa tombol batal jadwal.
     expect(screen.queryByRole("form", { name: "Atur margin" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Batalkan jadwal/ })).toBeNull();
     expect(await pelanggaranA11y(container)).toEqual([]);
     cleanup();
     render(<DetailKeuanganRekanan csrfToken="c" partnerId={REKANAN} subPeran={["Keuangan"]} klien={klien()} />);
@@ -370,17 +420,17 @@ describe("biaya rekanan klinik dan lab (US-810)", () => {
 
   // trace: US-810 AC1 (riwayat; Verifikator hanya membaca; bagian tidak tampil untuk rekanan selain klinik/lab)
   test("riwayat tampil; belum diatur diberi tahu; outlet tidak punya bagian biaya rekanan", async () => {
-    const d = detail({
-      partner_type: "lab",
-      partner_fee_rules: [
-        { partner_fee_rule_id: "f3", fee_type: "none", amount_idr: null, effective_from: "2090-01-01T00:00:00Z", state: "scheduled" },
-        { partner_fee_rule_id: "f2", fee_type: "per_registration", amount_idr: 25_000, effective_from: LAMPAU, state: "in_effect" },
-        { partner_fee_rule_id: "f1", fee_type: "monthly_subscription", amount_idr: 500_000, effective_from: "2026-11-01T03:00:00Z", state: "superseded" },
-      ],
-    });
-    const { container } = render(<DetailKeuanganRekanan csrfToken="c" partnerId={REKANAN} subPeran={["Verifikator"]} klien={klien({ detail: () => ok(d) })} />);
+    const d = detail({ partner_type: "lab", current_partner_fee_rule: F2 });
+    const { container } = render(
+      <DetailKeuanganRekanan
+        csrfToken="c"
+        partnerId={REKANAN}
+        subPeran={["Verifikator"]}
+        klien={klien({ detail: () => ok(d), riwayatBiayaRekanan: () => halaman([F3, F2, F1]) })}
+      />,
+    );
     expect(await screen.findByRole("heading", { name: "Biaya rekanan" })).toBeTruthy();
-    expect(screen.getByText("Rp25.000 per pendaftaran")).toBeTruthy();
+    expect(await screen.findByText("Rp25.000 per pendaftaran")).toBeTruthy();
     expect(screen.getByText("Rp500.000 per bulan")).toBeTruthy();
     expect(screen.getByText("Tidak ada biaya rekanan")).toBeTruthy();
     expect(screen.queryByText("Belum ada biaya rekanan yang berlaku")).toBeNull();
@@ -431,6 +481,115 @@ describe("biaya rekanan klinik dan lab (US-810)", () => {
     );
     fireEvent.click(within(form).getByRole("button", { name: "Simpan biaya rekanan" }));
     expect(await within(form).findByText("Biaya rekanan belum tersimpan")).toBeTruthy();
+  });
+});
+
+describe("riwayat berpaginasi dan pembatalan jadwal (TD-655, TD-674)", () => {
+  // trace: TD-655 (terbaru dulu, halaman berikutnya lewat cursor; tombol hilang di halaman terakhir)
+  test("riwayat margin dimuat per halaman dengan cursor", async () => {
+    const riwayatMargin = vi.fn((_: string, cursor: string | null) => (cursor === null ? halaman([M3, M2], "c1") : halaman([M1])));
+    render(<DetailKeuanganRekanan csrfToken="c" partnerId={REKANAN} subPeran={["Verifikator"]} klien={klien({ detail: () => ok(detail({ current_margin_rule: M2 })), riwayatMargin })} />);
+    expect(await screen.findByText("Rp25.000 per peserta")).toBeTruthy();
+    expect(screen.queryByText("15% dari harga rekanan")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Tampilkan riwayat lebih lama" }));
+    expect(await screen.findByText("15% dari harga rekanan")).toBeTruthy();
+    expect(riwayatMargin).toHaveBeenLastCalledWith(REKANAN, "c1");
+    expect(screen.queryByRole("button", { name: "Tampilkan riwayat lebih lama" })).toBeNull();
+    // Urutan tetap terbaru dulu setelah halaman digabung.
+    const bagian = screen.getByRole("group", { name: "Riwayat margin" });
+    expect(within(bagian).getAllByRole("listitem").map((li) => li.querySelector("strong")?.textContent)).toEqual([
+      "0% dari harga rekanan",
+      "Rp25.000 per peserta",
+      "15% dari harga rekanan",
+    ]);
+  });
+
+  // trace: TD-655 negatif: galat memuat riwayat tampil dengan coba lagi
+  test("negatif: riwayat gagal dimuat menampilkan galat dan dapat dicoba lagi", async () => {
+    const riwayatMargin = vi.fn(() => gagal(503, null) as Promise<Hasil<HalamanRiwayat<BarisMargin>>>);
+    render(<DetailKeuanganRekanan csrfToken="c" partnerId={REKANAN} subPeran={["Keuangan"]} klien={klien({ riwayatMargin })} />);
+    expect(await screen.findByText("Riwayat gagal dimuat")).toBeTruthy();
+    riwayatMargin.mockImplementationOnce(() => halaman([M3]));
+    fireEvent.click(screen.getByRole("button", { name: "Coba lagi" }));
+    expect(await screen.findByText("0% dari harga rekanan")).toBeTruthy();
+  });
+
+  // trace: TD-674 (hanya baris terjadwal, konfirmasi dengan alasan wajib, riwayat dimuat ulang), DD §0.8 butir 2
+  test("Keuangan membatalkan margin terjadwal lewat dialog dengan alasan wajib", async () => {
+    const batalkanMargin = vi.fn(() => ok({}));
+    const detailFn = vi.fn(() => ok(detail({ current_margin_rule: M2 })));
+    const riwayatMargin = vi.fn(() => halaman([M3, M2, M1]));
+    const { container } = render(
+      <DetailKeuanganRekanan csrfToken="c" partnerId={REKANAN} subPeran={["Keuangan"]} klien={klien({ detail: detailFn, riwayatMargin, batalkanMargin })} />,
+    );
+    expect(await screen.findByText("0% dari harga rekanan")).toBeTruthy();
+    // Hanya baris terjadwal yang punya tombol batal.
+    const tombol = screen.getAllByRole("button", { name: /^Batalkan jadwal margin/ });
+    expect(tombol).toHaveLength(1);
+    expect(tombol[0]?.getAttribute("aria-label")).toMatch(/0% dari harga rekanan mulai/);
+    expect(await pelanggaranA11y(container)).toEqual([]);
+    fireEvent.click(screen.getByRole("button", { name: /^Batalkan jadwal margin/ }));
+    const dialog = await screen.findByRole("alertdialog", { name: "Batalkan jadwal margin?" });
+    expect(within(dialog).getByText(/tidak akan berlaku/)).toBeTruthy();
+    expect(await pelanggaranA11y(dialog)).toEqual([]);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Batalkan jadwal" }));
+    expect(within(dialog).getByText(/Tulis alasan pembatalan/)).toBeTruthy();
+    expect(batalkanMargin).not.toHaveBeenCalled();
+    fireEvent.change(within(dialog).getByLabelText("Alasan pembatalan (wajib)"), { target: { value: "  salah tanggal  " } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Batalkan jadwal" }));
+    await waitFor(() => {
+      expect(batalkanMargin).toHaveBeenCalledWith(REKANAN, "m3", "salah tanggal");
+    });
+    expect(await screen.findByText(/Jadwal margin 0% dari harga rekanan mulai .* dibatalkan\./)).toBeTruthy();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    // Detail dan riwayat dimuat ulang.
+    await waitFor(() => {
+      expect(detailFn).toHaveBeenCalledTimes(2);
+      expect(riwayatMargin).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  // trace: TD-674 negatif: kembali tanpa mengirim; 409 3005 (keburu berlaku/dibatalkan) diberi tahu dan riwayat dimuat ulang
+  test("negatif: batal dialog tidak mengirim; 3005 diberi tahu dan riwayat dimuat ulang", async () => {
+    const batalkanMargin = vi.fn(() => gagal(409, RC.konflikStatus));
+    const riwayatMargin = vi.fn(() => halaman([M3, M2]));
+    render(<DetailKeuanganRekanan csrfToken="c" partnerId={REKANAN} subPeran={["Keuangan"]} klien={klien({ riwayatMargin, batalkanMargin })} />);
+    fireEvent.click(await screen.findByRole("button", { name: /^Batalkan jadwal margin/ }));
+    let dialog = await screen.findByRole("alertdialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Kembali" }));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(batalkanMargin).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: /^Batalkan jadwal margin/ }));
+    dialog = await screen.findByRole("alertdialog");
+    fireEvent.change(within(dialog).getByLabelText("Alasan pembatalan (wajib)"), { target: { value: "salah" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Batalkan jadwal" }));
+    expect(await screen.findByText(/sudah mulai berlaku atau sudah dibatalkan/)).toBeTruthy();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    await waitFor(() => {
+      expect(riwayatMargin).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  // trace: TD-674 (biaya rekanan terjadwal dibatalkan; galat isian alasan dari server tetap di dialog)
+  test("Keuangan membatalkan biaya rekanan terjadwal; galat alasan dari server tampil di dialog", async () => {
+    const batalkanBiayaRekanan = vi.fn(() => gagal(422, RC.dataTidakValid, [{ field: "reason", message: "Isi alasan 1 sampai 500 karakter" }]));
+    render(
+      <DetailKeuanganRekanan
+        csrfToken="c"
+        partnerId={REKANAN}
+        subPeran={["Keuangan"]}
+        klien={klien({ detail: () => ok(detail({ partner_type: "lab", current_partner_fee_rule: F2 })), riwayatBiayaRekanan: () => halaman([F3, F2]), batalkanBiayaRekanan })}
+      />,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: /^Batalkan jadwal biaya rekanan Tidak ada biaya rekanan/ }));
+    const dialog = await screen.findByRole("alertdialog", { name: "Batalkan jadwal biaya rekanan?" });
+    fireEvent.change(within(dialog).getByLabelText("Alasan pembatalan (wajib)"), { target: { value: "x" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Batalkan jadwal" }));
+    expect(await within(dialog).findByText("Isi alasan 1 sampai 500 karakter")).toBeTruthy();
+    batalkanBiayaRekanan.mockImplementationOnce(() => ok({}) as unknown as Promise<Gagal>);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Batalkan jadwal" }));
+    expect(await screen.findByText(/Jadwal biaya rekanan Tidak ada biaya rekanan mulai .* dibatalkan\./)).toBeTruthy();
+    expect(batalkanBiayaRekanan).toHaveBeenLastCalledWith(REKANAN, "f3", "x");
   });
 });
 

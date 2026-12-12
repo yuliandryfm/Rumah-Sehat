@@ -547,7 +547,9 @@ mod tests {
         // + 3 status perusahaan khusus Verifikator (US-1916 AC2, TD-51: nonaktifkan, aktifkan kembali, riwayat)
         // + 1 biaya rekanan klinik dan lab khusus Keuangan (US-810 AC1)
         // + 1 batal undangan admin khusus Super Admin (US-208 TD-653)
-        assert_eq!(entries.len(), 116);
+        // + 4 riwayat berpaginasi (Keuangan atau Verifikator, TD-655) dan pembatalan baris mendatang (khusus Keuangan,
+        //   TD-674) untuk margin dan biaya rekanan
+        assert_eq!(entries.len(), 120);
         for ((method, path), policy) in entries {
             assert!(path.starts_with("/backoffice/v1/"), "{path}");
             if path == "/backoffice/v1/me" {
@@ -630,8 +632,12 @@ mod tests {
             // rekening hanya Verifikator; pengaturan pajak Ruang Sehat hanya Keuangan. Super Admin ditolak.
             {
                 use authz::AdminSubRole::{Finance, Verifier};
+                let rule_series = path == "/backoffice/v1/partners/{partner_id}/margin-rules"
+                    || path == "/backoffice/v1/partners/{partner_id}/partner-fee-rules";
                 let read = path == "/backoffice/v1/partner-finance"
                     || path == "/backoffice/v1/partners/{partner_id}/finance"
+                    // TD-655: riwayat margin dan biaya rekanan dibaca Keuangan atau Verifikator (KEPUTUSAN-1694)
+                    || (method == "GET" && rule_series)
                     || (path.ends_with("/document-download-url")
                         && path.starts_with("/backoffice/v1/settlement-accounts/"));
                 let decide =
@@ -641,10 +647,12 @@ mod tests {
                     || path == "/backoffice/v1/partners/{partner_id}/settlement-accounts"
                     || path == "/backoffice/v1/partners/{partner_id}/corporate-agreements"
                     || path == "/backoffice/v1/partners/{partner_id}/tax-profiles"
-                    // US-809 AC4: margin per rekanan hanya Keuangan
-                    || path == "/backoffice/v1/partners/{partner_id}/margin-rules"
-                    // US-810 AC1: biaya rekanan klinik dan lab hanya Keuangan
-                    || path == "/backoffice/v1/partners/{partner_id}/partner-fee-rules"
+                    // US-809 AC4, US-810 AC1: margin dan biaya rekanan klinik/lab hanya ditulis Keuangan
+                    || (method == "POST" && rule_series)
+                    // TD-674: pembatalan margin dan biaya rekanan mendatang hanya Keuangan
+                    || path == "/backoffice/v1/partners/{partner_id}/margin-rules/{margin_rule_id}/cancel"
+                    || path
+                        == "/backoffice/v1/partners/{partner_id}/partner-fee-rules/{partner_fee_rule_id}/cancel"
                     || path == "/backoffice/v1/tax-settings"
                     || path == "/backoffice/v1/platform-tax-profiles"
                     || path == "/backoffice/v1/corporate-fee-tax-treatments"

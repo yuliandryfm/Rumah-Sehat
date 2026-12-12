@@ -4,8 +4,8 @@
 use super::domain::TaxTreatment;
 use super::finance::{EffectiveSaved, PartnerFinance, TaxSettings};
 use super::finance_repo::{
-    AgreementRow, BankAccountRow, FeeTreatmentRow, MarginRuleRow, PartnerFeeRuleRow,
-    PartnerFinanceRow, TaxProfileRow,
+    AgreementRow, BankAccountRow, FeeTreatmentRow, MarginRuleHistoryRow, MarginRuleRow,
+    PartnerFeeRuleHistoryRow, PartnerFeeRuleRow, PartnerFinanceRow, TaxProfileRow,
 };
 use crate::modules::platform::api::{DownloadTicket, UploadInstruction, UploadTicket};
 use crate::openapi::envelope_schema;
@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use std::fmt;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
-use utoipa::ToSchema;
+use utoipa::{IntoParams, ToSchema};
 
 pub(super) type DtoError = time::error::Format;
 
@@ -201,6 +201,32 @@ pub(super) struct PartnerFeeRuleRequest {
     #[serde(default)]
     #[schema(format = DateTime)]
     pub(super) effective_from: Option<String>,
+}
+
+/// Pembatalan margin atau biaya rekanan mendatang yang belum berlaku (TD-674, DD §0.8 butir 2).
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct EffectiveCancelRequest {
+    /// Alasan pembatalan (1-500 karakter). Tidak dicatat isinya di audit (hanya nama field).
+    #[schema(
+        min_length = 1,
+        max_length = 500,
+        example = "Salah tanggal mulai berlaku"
+    )]
+    pub(super) reason: String,
+}
+
+/// Halaman riwayat margin atau biaya rekanan (TD-655).
+#[derive(Debug, Deserialize, IntoParams)]
+#[serde(deny_unknown_fields)]
+#[into_params(parameter_in = Query)]
+pub(super) struct HistoryPageParams {
+    /// Cursor dari `data.next_cursor` halaman sebelumnya (opaque).
+    #[param(max_length = 80)]
+    pub(super) cursor: Option<String>,
+    /// Jumlah item (1-100, bawaan 20).
+    #[param(minimum = 1, maximum = 100)]
+    pub(super) limit: Option<i64>,
 }
 
 /// Profil pajak (klinik atau Ruang Sehat; US-1926 AC1).
@@ -419,36 +445,43 @@ pub(super) enum MarginRuleStateDto {
     Superseded,
 }
 
-/// Baris riwayat (terbaru dulu) beserta keadaannya: baris lewat pertama yang tidak lebih baru dari `now` berlaku,
-/// yang lebih lama tergantikan. Baris berjenis tidak dikenal (di luar CHECK database) dilewati, tidak ditebak.
-fn margin_history(
-    rows: Vec<MarginRuleRow>,
-    now: OffsetDateTime,
-) -> Result<Vec<MarginRuleDto>, DtoError> {
-    let mut seen_effective = false;
-    let mut out = Vec::with_capacity(rows.len());
-    for r in rows {
-        let state = if r.effective_from > now {
-            MarginRuleStateDto::Scheduled
-        } else if seen_effective {
-            MarginRuleStateDto::Superseded
-        } else {
-            seen_effective = true;
-            MarginRuleStateDto::InEffect
-        };
-        let Some(margin_type) = MarginTypeDto::from_code(&r.margin_type) else {
-            continue;
-        };
-        out.push(MarginRuleDto {
+fn rule_state(scheduled: bool, in_effect: bool) -> MarginRuleStateDto {
+    if scheduled {
+        MarginRuleStateDto::Scheduled
+    } else if in_effect {
+        MarginRuleStateDto::InEffect
+    } else {
+        MarginRuleStateDto::Superseded
+    }
+}
+
+impl MarginRuleDto {
+    /// Baris riwayat dengan keadaan menurut jam database. Jenis di luar CHECK database = data rusak (`None`, dilewati
+    /// pemanggil, tidak ditebak).
+    pub(super) fn from_history(r: MarginRuleHistoryRow) -> Option<Result<Self, DtoError>> {
+        let margin_type = MarginTypeDto::from_code(&r.margin_type)?;
+        Some(ts(r.effective_from).map(|effective_from| Self {
             margin_rule_id: id(r.id),
             margin_type,
             percent_bp: r.percent_bp,
             fixed_idr: r.fixed_idr,
-            effective_from: ts(r.effective_from)?,
-            state,
-        });
+            effective_from,
+            state: rule_state(r.scheduled, r.in_effect),
+        }))
     }
-    Ok(out)
+
+    /// Baris yang berlaku sekarang.
+    fn from_current(r: MarginRuleRow) -> Option<Result<Self, DtoError>> {
+        let margin_type = MarginTypeDto::from_code(&r.margin_type)?;
+        Some(ts(r.effective_from).map(|effective_from| Self {
+            margin_rule_id: id(r.id),
+            margin_type,
+            percent_bp: r.percent_bp,
+            fixed_idr: r.fixed_idr,
+            effective_from,
+            state: MarginRuleStateDto::InEffect,
+        }))
+    }
 }
 
 /// Satu baris riwayat biaya rekanan (US-810 AC1).
@@ -464,35 +497,30 @@ pub(super) struct PartnerFeeRuleDto {
     state: MarginRuleStateDto,
 }
 
-/// Riwayat biaya rekanan beserta keadaannya (aturan sama dengan `margin_history`). Baris berjenis tidak dikenal (di luar
-/// CHECK database) dilewati, tidak ditebak.
-fn partner_fee_history(
-    rows: Vec<PartnerFeeRuleRow>,
-    now: OffsetDateTime,
-) -> Result<Vec<PartnerFeeRuleDto>, DtoError> {
-    let mut seen_effective = false;
-    let mut out = Vec::with_capacity(rows.len());
-    for r in rows {
-        let state = if r.effective_from > now {
-            MarginRuleStateDto::Scheduled
-        } else if seen_effective {
-            MarginRuleStateDto::Superseded
-        } else {
-            seen_effective = true;
-            MarginRuleStateDto::InEffect
-        };
-        let Some(fee_type) = PartnerFeeTypeDto::from_code(&r.fee_type) else {
-            continue;
-        };
-        out.push(PartnerFeeRuleDto {
+impl PartnerFeeRuleDto {
+    /// Baris riwayat dengan keadaan menurut jam database (aturan sama dengan [`MarginRuleDto::from_history`]).
+    pub(super) fn from_history(r: PartnerFeeRuleHistoryRow) -> Option<Result<Self, DtoError>> {
+        let fee_type = PartnerFeeTypeDto::from_code(&r.fee_type)?;
+        Some(ts(r.effective_from).map(|effective_from| Self {
             partner_fee_rule_id: id(r.id),
             fee_type,
             amount_idr: r.amount_idr,
-            effective_from: ts(r.effective_from)?,
-            state,
-        });
+            effective_from,
+            state: rule_state(r.scheduled, r.in_effect),
+        }))
     }
-    Ok(out)
+
+    /// Baris yang berlaku sekarang.
+    fn from_current(r: PartnerFeeRuleRow) -> Option<Result<Self, DtoError>> {
+        let fee_type = PartnerFeeTypeDto::from_code(&r.fee_type)?;
+        Some(ts(r.effective_from).map(|effective_from| Self {
+            partner_fee_rule_id: id(r.id),
+            fee_type,
+            amount_idr: r.amount_idr,
+            effective_from,
+            state: MarginRuleStateDto::InEffect,
+        }))
+    }
 }
 
 /// Satu baris profil pajak (berlaku atau mendatang). NPWP hanya 4 digit terakhir.
@@ -530,21 +558,18 @@ pub(super) struct PartnerFinanceDetailDto {
     settlement_accounts: Vec<SettlementAccountDto>,
     corporate_agreements: Vec<CorporateAgreementDto>,
     tax_profiles: Vec<TaxProfileDto>,
-    /// Riwayat margin rekanan, terbaru dulu (maks. 50 baris; US-809 AC1).
-    margin_rules: Vec<MarginRuleDto>,
+    /// Margin rekanan yang berlaku sekarang (US-809); `null` = belum ada, margin default dipakai. Riwayat lengkap:
+    /// `GET .../margin-rules` (TD-655).
+    current_margin_rule: Option<MarginRuleDto>,
     /// Margin default berlaku (basis poin, KEPUTUSAN-1311): dipakai bila tidak ada margin rekanan yang berlaku.
     default_margin_percent_bp: Option<i32>,
-    /// Riwayat biaya rekanan, terbaru dulu (maks. 50 baris; US-810 AC1). Hanya klinik dan lab yang dapat punya baris;
-    /// daftar kosong = belum diatur (bukan "tidak ada biaya").
-    partner_fee_rules: Vec<PartnerFeeRuleDto>,
+    /// Biaya rekanan yang berlaku sekarang (US-810); `null` = belum diatur (bukan "tidak ada biaya"). Hanya klinik dan
+    /// lab yang dapat punya baris. Riwayat lengkap: `GET .../partner-fee-rules` (TD-655).
+    current_partner_fee_rule: Option<PartnerFeeRuleDto>,
 }
 
 impl PartnerFinanceDetailDto {
-    pub(super) fn from_view(
-        v: PartnerFinance,
-        me: foundation::Uuid,
-        now: OffsetDateTime,
-    ) -> Result<Self, DtoError> {
+    pub(super) fn from_view(v: PartnerFinance, me: foundation::Uuid) -> Result<Self, DtoError> {
         Ok(Self {
             partner_id: id(v.partner.id),
             display_name: v.partner.display_name,
@@ -566,9 +591,15 @@ impl PartnerFinanceDetailDto {
                 .into_iter()
                 .map(TaxProfileDto::from_row)
                 .collect::<Result<_, _>>()?,
-            margin_rules: margin_history(v.margin_rules, now)?,
+            current_margin_rule: v
+                .current_margin_rule
+                .and_then(MarginRuleDto::from_current)
+                .transpose()?,
             default_margin_percent_bp: v.default_margin_percent_bp,
-            partner_fee_rules: partner_fee_history(v.partner_fee_rules, now)?,
+            current_partner_fee_rule: v
+                .current_partner_fee_rule
+                .and_then(PartnerFeeRuleDto::from_current)
+                .transpose()?,
         })
     }
 }
@@ -679,6 +710,12 @@ impl SettlementDecisionResultDto {
             status: SettlementStatusDto::parse(status).unwrap_or(SettlementStatusDto::Rejected),
         }
     }
+}
+
+/// Hasil pembatalan baris mendatang (TD-674).
+#[derive(Debug, Serialize, ToSchema)]
+pub(super) struct EffectiveCancelledDto {
+    pub(super) cancelled: bool,
 }
 
 /// Baris berlaku-mulai yang baru disimpan.
@@ -832,6 +869,26 @@ envelope_schema!(
     }
 );
 envelope_schema!(
+    /// Respons pembatalan margin atau biaya rekanan mendatang.
+    EffectiveCancelledEnvelope {
+        data: EffectiveCancelledDto
+    }
+);
+envelope_schema!(
+    /// Respons satu halaman riwayat margin rekanan.
+    MarginRuleListEnvelope {
+        page: MarginRuleDto,
+        MarginRuleListData
+    }
+);
+envelope_schema!(
+    /// Respons satu halaman riwayat biaya rekanan.
+    PartnerFeeRuleListEnvelope {
+        page: PartnerFeeRuleDto,
+        PartnerFeeRuleListData
+    }
+);
+envelope_schema!(
     /// Respons slot unggah dokumen rekening.
     PartnerUploadSlotEnvelope {
         data: PartnerUploadSlotDto,
@@ -844,3 +901,25 @@ envelope_schema!(
         data: PartnerDocumentUrlDto
     }
 );
+
+#[cfg(test)]
+mod tests {
+    use super::super::finance::{CANCEL_REASON_MAX_CHARS, HISTORY_DEFAULT_PAGE, HISTORY_MAX_PAGE};
+    use super::*;
+
+    // trace: TD-655, TD-674: batas yang tertulis di dokumentasi OpenAPI sama dengan batas use case
+    #[test]
+    fn documented_bounds_match_use_case_bounds() {
+        assert_eq!(HISTORY_DEFAULT_PAGE, 20);
+        assert_eq!(HISTORY_MAX_PAGE, 100);
+        assert_eq!(CANCEL_REASON_MAX_CHARS, 500);
+    }
+
+    // trace: TD-655: keadaan baris riwayat dari penanda jam database
+    #[test]
+    fn rule_state_follows_database_flags() {
+        assert_eq!(rule_state(true, false), MarginRuleStateDto::Scheduled);
+        assert_eq!(rule_state(false, true), MarginRuleStateDto::InEffect);
+        assert_eq!(rule_state(false, false), MarginRuleStateDto::Superseded);
+    }
+}

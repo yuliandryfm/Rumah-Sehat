@@ -1,0 +1,91 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id, margin_type, percent_bp, fixed_idr, effective_from,\n                  deleted_at IS NOT NULL AS \"deleted!\",\n                  effective_from > clock_timestamp() AS \"pending!\"\n             FROM app.margin_rule\n            WHERE id = $1 AND partner_id = $2\n            FOR UPDATE",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "margin_rule",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "margin_type",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "margin_rule",
+            "name": "margin_type"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "percent_bp",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "margin_rule",
+            "name": "percent_bp"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "fixed_idr",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "margin_rule",
+            "name": "fixed_idr"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "effective_from",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "margin_rule",
+            "name": "effective_from"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "deleted!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 6,
+        "name": "pending!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      true,
+      false,
+      null,
+      null
+    ]
+  },
+  "hash": "e81e4bfd01f24e1f2072a657b35b3ec2f3492bce4f1d28d33306c1ebcd02491d"
+}

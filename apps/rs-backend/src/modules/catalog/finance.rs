@@ -12,6 +12,10 @@
 //! **Perjanjian korporat** (KEPUTUSAN-1641): penanda berlaku-mulai per klinik, diisi Keuangan, E-14. Dipakai penjaga
 //! pembayaran ADR-036 butir 2 (Paket berikutnya).
 //!
+//! **Margin dan biaya rekanan** (US-809, US-810 AC1): deret berlaku-mulai diisi Keuangan; riwayat berpaginasi cursor
+//! terbaru dulu (TD-655); baris mendatang dapat dibatalkan Keuangan dengan alasan (hapus lunak, DD §0.8 butir 2,
+//! TD-674), baris yang sudah berlaku tidak (`3005`).
+//!
 //! **Pajak** (US-1926 AC1): profil pajak klinik dan Ruang Sehat (status PKP, NPWP 16 angka wajib bila PKP) dan
 //! perlakuan PPN jenis biaya (biaya platform, biaya layanan pembayaran), berlaku-mulai segera atau tanggal mendatang,
 //! tidak lampau; E-14 dengan nilai lama dan baru, NPWP hanya 4 digit terakhir. Tanpa nilai awal: pengaturan yang belum
@@ -20,8 +24,9 @@
 use super::domain::{Margin, PRICE_MAX_IDR, TaxTreatment};
 use super::error::CatalogError;
 use super::finance_repo::{
-    self as repo, AgreementRow, BankAccountRow, FeeTreatmentRow, MarginRuleRow, NewBankAccount,
-    NewDecision, PartnerFeeRuleRow, PartnerFinanceRow, PartnerIdentityRow, TaxProfileRow,
+    self as repo, AgreementRow, BankAccountRow, FeeTreatmentRow, HistoryPosition,
+    MarginRuleHistoryRow, MarginRuleRow, NewBankAccount, NewDecision, PartnerFeeRuleHistoryRow,
+    PartnerFeeRuleRow, PartnerFinanceRow, PartnerIdentityRow, TaxProfileRow,
 };
 use crate::modules::platform::api::{
     self as files, DownloadRequest, DownloadTicket, FileAccess, FileError, FileStorage,
@@ -49,6 +54,17 @@ pub(super) const DOCUMENT_ROUTE: &str =
 const FINANCE_ROUTE: &str = "/backoffice/v1/partner-finance";
 pub(super) const MARGIN_ROUTE: &str = "/backoffice/v1/partners/{partner_id}/margin-rules";
 pub(super) const PARTNER_FEE_ROUTE: &str = "/backoffice/v1/partners/{partner_id}/partner-fee-rules";
+pub(super) const MARGIN_CANCEL_ROUTE: &str =
+    "/backoffice/v1/partners/{partner_id}/margin-rules/{margin_rule_id}/cancel";
+pub(super) const PARTNER_FEE_CANCEL_ROUTE: &str =
+    "/backoffice/v1/partners/{partner_id}/partner-fee-rules/{partner_fee_rule_id}/cancel";
+
+/// Ukuran halaman riwayat margin dan biaya rekanan (TD-655): bawaan dan batas atas, sama dengan daftar Back Office
+/// lain yang berpaginasi cursor (antrean keluhan US-1104).
+pub(super) const HISTORY_DEFAULT_PAGE: i64 = 20;
+pub(super) const HISTORY_MAX_PAGE: i64 = 100;
+/// Batas alasan pembatalan (sama dengan CHECK `ck_margin_rule_reason_length` dan `ck_partner_fee_rule_reason_length`).
+pub(super) const CANCEL_REASON_MAX_CHARS: usize = 500;
 const TAX_ROUTE: &str = "/backoffice/v1/tax-settings";
 
 /// Slot unggah dokumen rekening per akun per jam (angka teknis, pola slot bukti transfer US-1910).
@@ -82,7 +98,8 @@ static AGREEMENT_POLICY: ObjectPolicy = ObjectPolicy::non_clinical(
     ],
 );
 
-/// Margin per rekanan (US-809, E-14): jenis, nilai, dan waktu berlaku dicatat apa adanya (bukan data pribadi).
+/// Margin per rekanan (US-809, E-14): jenis, nilai, dan waktu berlaku dicatat apa adanya (bukan data pribadi). Alasan
+/// pembatalan (TD-674) teks bebas: hanya namanya yang dicatat.
 static MARGIN_POLICY: ObjectPolicy = ObjectPolicy::non_clinical(
     "margin_rule",
     &[
@@ -91,10 +108,13 @@ static MARGIN_POLICY: ObjectPolicy = ObjectPolicy::non_clinical(
         FieldRule::value("percent_bp"),
         FieldRule::value("fixed_idr"),
         FieldRule::value("effective_from"),
+        FieldRule::value("deleted_at"),
+        FieldRule::name_only("delete_reason"),
     ],
 );
 
 /// Biaya rekanan klinik dan lab (US-810, E-14): jenis, nilai, dan waktu berlaku dicatat apa adanya (bukan data pribadi).
+/// Alasan pembatalan (TD-674) teks bebas: hanya namanya yang dicatat.
 static PARTNER_FEE_POLICY: ObjectPolicy = ObjectPolicy::non_clinical(
     "partner_fee_rule",
     &[
@@ -102,6 +122,8 @@ static PARTNER_FEE_POLICY: ObjectPolicy = ObjectPolicy::non_clinical(
         FieldRule::value("fee_type"),
         FieldRule::value("amount_idr"),
         FieldRule::value("effective_from"),
+        FieldRule::value("deleted_at"),
+        FieldRule::name_only("delete_reason"),
     ],
 );
 
@@ -630,12 +652,14 @@ pub(super) struct PartnerFinance {
     pub(super) accounts: Vec<BankAccountRow>,
     pub(super) agreements: Vec<AgreementRow>,
     pub(super) tax_profiles: Vec<TaxProfileRow>,
-    /// Riwayat margin rekanan (US-809 AC1), terbaru dulu.
-    pub(super) margin_rules: Vec<MarginRuleRow>,
+    /// Margin rekanan yang berlaku sekarang (US-809; `None` = belum ada, margin default dipakai). Riwayat lengkap
+    /// berpaginasi di [`margin_history`] (TD-655).
+    pub(super) current_margin_rule: Option<MarginRuleRow>,
     /// Margin default berlaku (KEPUTUSAN-1311), dipakai bila rekanan belum punya margin berlaku.
     pub(super) default_margin_percent_bp: Option<i32>,
-    /// Riwayat biaya rekanan (US-810 AC1), terbaru dulu; kosong untuk rekanan selain klinik dan lab.
-    pub(super) partner_fee_rules: Vec<PartnerFeeRuleRow>,
+    /// Biaya rekanan yang berlaku sekarang (US-810; `None` = belum diatur, KEPUTUSAN-1715). Riwayat lengkap
+    /// berpaginasi di [`partner_fee_history`] (TD-655).
+    pub(super) current_partner_fee_rule: Option<PartnerFeeRuleRow>,
 }
 
 pub(super) async fn partner_finance(
@@ -656,11 +680,125 @@ pub(super) async fn partner_finance(
         accounts: repo::bank_accounts(&mut conn, partner_id).await?,
         agreements: repo::agreements(&mut conn, partner_id).await?,
         tax_profiles: repo::partner_tax_profiles(&mut conn, partner_id).await?,
-        margin_rules: repo::margin_rules(&mut conn, partner_id).await?,
+        current_margin_rule: repo::current_margin_rule(&mut conn, partner_id).await?,
         default_margin_percent_bp: repo::current_default_margin_bp(&mut conn).await?,
-        partner_fee_rules: repo::partner_fee_rules(&mut conn, partner_id).await?,
+        current_partner_fee_rule: repo::current_partner_fee_rule(&mut conn, partner_id).await?,
         partner,
     })
+}
+
+/// Ukuran halaman riwayat: kosong = bawaan; di luar 1..=100 `422` pada `limit`.
+pub(super) fn history_page_size(limit: Option<i64>) -> Result<i64, CatalogError> {
+    match limit {
+        None => Ok(HISTORY_DEFAULT_PAGE),
+        Some(n) if (1..=HISTORY_MAX_PAGE).contains(&n) => Ok(n),
+        Some(_) => Err(CatalogError::Validation(vec![field(
+            "limit",
+            "out_of_range",
+            "Jumlah item harus 1 sampai 100",
+        )])),
+    }
+}
+
+/// Cursor riwayat: `<mikrodetik unix effective_from>.<uuid>` dari baris terakhir halaman sebelumnya (opaque bagi
+/// klien). Microdetik = presisi `timestamptz`, sehingga posisi kembali persis.
+pub(super) fn history_cursor(effective_from: OffsetDateTime, id: Uuid) -> String {
+    format!(
+        "{}.{}",
+        effective_from.unix_timestamp_nanos() / 1000,
+        id.hyphenated()
+    )
+}
+
+/// Membaca cursor riwayat; bentuk lain `422` pada `cursor`.
+pub(super) fn parse_history_cursor(raw: &str) -> Result<HistoryPosition, CatalogError> {
+    let bad = || {
+        CatalogError::Validation(vec![field(
+            "cursor",
+            "invalid_format",
+            "Cursor tidak valid",
+        )])
+    };
+    let (micros, id) = raw.split_once('.').ok_or_else(bad)?;
+    let micros: i128 = micros.parse().map_err(|_| bad())?;
+    let nanos = micros.checked_mul(1000).ok_or_else(bad)?;
+    let at = OffsetDateTime::from_unix_timestamp_nanos(nanos).map_err(|_| bad())?;
+    let id = Uuid::parse_str(id).map_err(|_| bad())?;
+    Ok((at, id))
+}
+
+/// Satu halaman riwayat dan posisi halaman berikutnya (`None` = halaman terakhir).
+pub(super) struct HistoryPage<R> {
+    pub(super) rows: Vec<R>,
+    pub(super) next: Option<HistoryPosition>,
+}
+
+fn page_of<R>(
+    mut rows: Vec<R>,
+    limit: i64,
+    pos: fn(&R) -> HistoryPosition,
+) -> Result<HistoryPage<R>, CatalogError> {
+    let keep = usize::try_from(limit).map_err(|_| CatalogError::Internal("limit"))?;
+    let has_more = rows.len() > keep;
+    rows.truncate(keep);
+    let next = if has_more { rows.last().map(pos) } else { None };
+    Ok(HistoryPage { rows, next })
+}
+
+/// Rekanan ada (belum dihapus); `404` bila tidak.
+async fn partner_exists(
+    conn: &mut sqlx::PgConnection,
+    partner_id: Uuid,
+) -> Result<(), CatalogError> {
+    repo::partner_identity(conn, partner_id)
+        .await?
+        .map(|_| ())
+        .ok_or(CatalogError::NotFound)
+}
+
+/// Riwayat margin rekanan berpaginasi cursor, terbaru dulu (US-809 AC1, TD-655). Keuangan atau Verifikator
+/// (KEPUTUSAN-1694).
+pub(super) async fn margin_history(
+    pool: &PgPool,
+    principal: &Principal,
+    partner_id: Uuid,
+    cursor: Option<&str>,
+    limit: Option<i64>,
+) -> Result<HistoryPage<MarginRuleHistoryRow>, CatalogError> {
+    gate(
+        principal,
+        &[AdminSubRole::Finance, AdminSubRole::Verifier],
+        MARGIN_ROUTE,
+    )?;
+    let limit = history_page_size(limit)?;
+    let after = cursor.map(parse_history_cursor).transpose()?;
+    let mut conn = pool.acquire().await?;
+    partner_exists(&mut conn, partner_id).await?;
+    let rows =
+        repo::margin_rule_page(&mut conn, partner_id, after, limit.saturating_add(1)).await?;
+    page_of(rows, limit, |r| (r.effective_from, r.id))
+}
+
+/// Riwayat biaya rekanan berpaginasi cursor, terbaru dulu (US-810 AC1, TD-655). Keuangan atau Verifikator.
+pub(super) async fn partner_fee_history(
+    pool: &PgPool,
+    principal: &Principal,
+    partner_id: Uuid,
+    cursor: Option<&str>,
+    limit: Option<i64>,
+) -> Result<HistoryPage<PartnerFeeRuleHistoryRow>, CatalogError> {
+    gate(
+        principal,
+        &[AdminSubRole::Finance, AdminSubRole::Verifier],
+        PARTNER_FEE_ROUTE,
+    )?;
+    let limit = history_page_size(limit)?;
+    let after = cursor.map(parse_history_cursor).transpose()?;
+    let mut conn = pool.acquire().await?;
+    partner_exists(&mut conn, partner_id).await?;
+    let rows =
+        repo::partner_fee_rule_page(&mut conn, partner_id, after, limit.saturating_add(1)).await?;
+    page_of(rows, limit, |r| (r.effective_from, r.id))
 }
 
 /// Pengaturan pajak Ruang Sehat.
@@ -1311,6 +1449,166 @@ pub(super) async fn set_partner_fee_rule(
     )
 }
 
+/// Alasan pembatalan baris mendatang (TD-674): dipangkas, 1-500 karakter (CHECK `*_reason_length`; `delete_reason` wajib
+/// pada hapus lunak, CHECK `*_soft_delete`, ADR-003). Pola pembatalan parameter bisnis US-812.
+pub(super) fn cancel_reason_input(raw: &str) -> Result<String, CatalogError> {
+    let t = raw.trim();
+    if t.is_empty() || t.chars().count() > CANCEL_REASON_MAX_CHARS {
+        return Err(CatalogError::Validation(vec![field(
+            "reason",
+            "invalid_length",
+            "Isi alasan 1 sampai 500 karakter",
+        )]));
+    }
+    Ok(t.to_string())
+}
+
+/// Galat penjaga baris berlaku (`fn_effective_row_lock`, 42501 `effective_row_locked`) saat membatalkan berarti baris
+/// itu sudah berlaku menurut jam database: `409 3005`, bukan galat internal. Galat lain mengikuti pemetaan umum.
+fn cancel_db_error(e: sqlx::Error) -> CatalogError {
+    let locked = e.as_database_error().is_some_and(|d| {
+        d.code().as_deref() == Some("42501") && d.message().starts_with("effective_row_locked")
+    });
+    if locked {
+        CatalogError::Conflict
+    } else {
+        CatalogError::from(e)
+    }
+}
+
+/// Kedudukan baris yang akan dibatalkan: tidak ada / milik rekanan lain `404`; sudah dibatalkan atau sudah berlaku
+/// `409 3005` (baris berlaku dirujuk harga terkunci, DD §0.8 butir 2, AB-17).
+fn cancellable<R>(t: Option<repo::CancelTarget<R>>) -> Result<R, CatalogError> {
+    let t = t.ok_or(CatalogError::NotFound)?;
+    if t.deleted || !t.pending {
+        return Err(CatalogError::Conflict);
+    }
+    Ok(t.row)
+}
+
+/// Membatalkan margin mendatang yang belum berlaku (TD-674, DD §0.8 butir 2): hapus lunak dengan alasan. Hanya
+/// Keuangan (US-809 AC4). Kedudukan diperiksa di bawah `FOR UPDATE` dengan jam database; pernyataan hapus lunak
+/// mengulang syarat `effective_from > clock_timestamp()` dan trigger `fn_effective_row_lock` menjadi penjaga terakhir,
+/// sehingga waktu berlaku yang lewat di tengah permintaan tetap `409`. E-14 memuat nilai yang dibatalkan.
+pub(super) async fn cancel_margin_rule(
+    pool: &PgPool,
+    clock: &dyn Clock,
+    principal: &Principal,
+    partner_id: Uuid,
+    rule_id: Uuid,
+    reason: String,
+) -> Result<(), CatalogError> {
+    gate(principal, &[AdminSubRole::Finance], MARGIN_CANCEL_ROUTE)?;
+    let ctx = context(principal)?;
+    let tx_actor = actor(principal)?;
+    let me = principal.account_id();
+    audited(
+        in_audited_tx(pool, clock, move |conn| {
+            Box::pin(async move {
+                if repo::lock_partner_legal_name(conn, partner_id)
+                    .await?
+                    .is_none()
+                {
+                    return Err(CatalogError::NotFound);
+                }
+                let row = cancellable(
+                    repo::lock_margin_rule_for_cancel(conn, partner_id, rule_id).await?,
+                )?;
+                let deleted_at = repo::cancel_margin_rule(conn, rule_id, me, &reason)
+                    .await
+                    .map_err(cancel_db_error)?
+                    .ok_or(CatalogError::Conflict)?;
+                let [b_type, b_bp, b_idr] =
+                    margin_values(&row.margin_type, row.percent_bp, row.fixed_idr)?;
+                let ev = event(
+                    EventCode::E14,
+                    "margin_rule_cancel",
+                    &tx_actor,
+                    &MARGIN_POLICY,
+                    rule_id,
+                    Some(partner_id),
+                    vec![
+                        FieldChange::new("partner_id", Some(Value::Uuid(partner_id)), None),
+                        FieldChange::new("margin_type", b_type, None),
+                        FieldChange::new("percent_bp", b_bp, None),
+                        FieldChange::new("fixed_idr", b_idr, None),
+                        FieldChange::new(
+                            "effective_from",
+                            ts_value(Some(row.effective_from)),
+                            None,
+                        ),
+                        FieldChange::new("deleted_at", None, ts_value(Some(deleted_at))),
+                        FieldChange::changed("delete_reason"),
+                    ],
+                    &ctx,
+                )?;
+                Ok(((), vec![ev]))
+            })
+        })
+        .await,
+    )
+}
+
+/// Membatalkan biaya rekanan mendatang yang belum berlaku (TD-674, US-810 AC1, DD §0.8 butir 2); aturan sama dengan
+/// [`cancel_margin_rule`]. Hanya Keuangan.
+pub(super) async fn cancel_partner_fee_rule(
+    pool: &PgPool,
+    clock: &dyn Clock,
+    principal: &Principal,
+    partner_id: Uuid,
+    rule_id: Uuid,
+    reason: String,
+) -> Result<(), CatalogError> {
+    gate(
+        principal,
+        &[AdminSubRole::Finance],
+        PARTNER_FEE_CANCEL_ROUTE,
+    )?;
+    let ctx = context(principal)?;
+    let tx_actor = actor(principal)?;
+    let me = principal.account_id();
+    audited(
+        in_audited_tx(pool, clock, move |conn| {
+            Box::pin(async move {
+                if repo::lock_partner_type(conn, partner_id).await?.is_none() {
+                    return Err(CatalogError::NotFound);
+                }
+                let row = cancellable(
+                    repo::lock_partner_fee_rule_for_cancel(conn, partner_id, rule_id).await?,
+                )?;
+                let deleted_at = repo::cancel_partner_fee_rule(conn, rule_id, me, &reason)
+                    .await
+                    .map_err(cancel_db_error)?
+                    .ok_or(CatalogError::Conflict)?;
+                let [b_type, b_amount] = partner_fee_values(&row.fee_type, row.amount_idr)?;
+                let ev = event(
+                    EventCode::E14,
+                    "partner_fee_rule_cancel",
+                    &tx_actor,
+                    &PARTNER_FEE_POLICY,
+                    rule_id,
+                    Some(partner_id),
+                    vec![
+                        FieldChange::new("partner_id", Some(Value::Uuid(partner_id)), None),
+                        FieldChange::new("fee_type", b_type, None),
+                        FieldChange::new("amount_idr", b_amount, None),
+                        FieldChange::new(
+                            "effective_from",
+                            ts_value(Some(row.effective_from)),
+                            None,
+                        ),
+                        FieldChange::new("deleted_at", None, ts_value(Some(deleted_at))),
+                        FieldChange::changed("delete_reason"),
+                    ],
+                    &ctx,
+                )?;
+                Ok(((), vec![ev]))
+            })
+        })
+        .await,
+    )
+}
+
 /// Mengisi profil pajak klinik (US-1926 AC1). E-14 dengan nilai berlaku sebelumnya; NPWP hanya 4 digit terakhir.
 #[allow(clippy::too_many_arguments)] // satu use case dengan isian yang sudah divalidasi
 pub(super) async fn set_partner_tax_profile(
@@ -1788,10 +2086,97 @@ mod tests {
             &PARTNER_TAX_POLICY,
             &PLATFORM_TAX_POLICY,
             &FEE_TREATMENT_POLICY,
+            &MARGIN_POLICY,
+            &PARTNER_FEE_POLICY,
         ] {
             assert!(p.validate().is_ok(), "{}", p.object_type());
         }
         assert_eq!(FeeKind::PlatformFee.as_str(), "platform_fee");
         assert_eq!(FeeKind::PaymentFee.as_str(), "payment_fee");
+    }
+
+    // trace: TD-655 (riwayat berpaginasi cursor; ukuran halaman 1-100, bawaan 20)
+    #[test]
+    fn history_cursor_round_trips_and_page_size_is_bounded() {
+        let at = time::macros::datetime!(2027-03-01 01:02:03.456789 UTC);
+        let id = new_id();
+        assert_eq!(
+            parse_history_cursor(&history_cursor(at, id)).unwrap(),
+            (at, id)
+        );
+        let nil = "00000000-0000-0000-0000-000000000000";
+        for bad in [
+            String::new(),
+            "x".to_string(),
+            "1.x".to_string(),
+            format!("x.{nil}"),
+            "1.2.3".to_string(),
+            format!("{}.{nil}", "9".repeat(40)),
+        ] {
+            assert_eq!(
+                codes(parse_history_cursor(&bad).unwrap_err()),
+                [("cursor".into(), "invalid_format".into())],
+                "{bad}"
+            );
+        }
+        assert_eq!(history_page_size(None).unwrap(), HISTORY_DEFAULT_PAGE);
+        assert_eq!(history_page_size(Some(1)).unwrap(), 1);
+        assert_eq!(history_page_size(Some(100)).unwrap(), 100);
+        for n in [0, -1, 101] {
+            assert_eq!(
+                codes(history_page_size(Some(n)).unwrap_err()),
+                [("limit".into(), "out_of_range".into())]
+            );
+        }
+        let row = |n: u128| (at, Uuid::from_u128(n));
+        let page = page_of(vec![row(3), row(2), row(1)], 2, |r| *r).unwrap();
+        assert_eq!((page.rows, page.next), (vec![row(3), row(2)], Some(row(2))));
+        let last = page_of(vec![row(1)], 2, |r| *r).unwrap();
+        assert_eq!((last.rows, last.next), (vec![row(1)], None));
+    }
+
+    // trace: TD-674 (alasan pembatalan wajib 1-500 karakter, sama dengan CHECK *_reason_length)
+    #[test]
+    fn cancel_reason_is_trimmed_and_bounded() {
+        assert_eq!(
+            cancel_reason_input("  salah tanggal ").unwrap(),
+            "salah tanggal"
+        );
+        for bad in ["", "   ", &"x".repeat(501)] {
+            assert_eq!(
+                codes(cancel_reason_input(bad).unwrap_err()),
+                [("reason".into(), "invalid_length".into())]
+            );
+        }
+        assert!(cancel_reason_input(&"é".repeat(500)).is_ok());
+    }
+
+    // trace: TD-674 (sudah dibatalkan atau sudah berlaku = 409 3005; tidak ada = 404)
+    #[test]
+    fn cancellable_maps_state_to_not_found_or_conflict() {
+        let t = |deleted, pending| {
+            Some(repo::CancelTarget {
+                row: 7_u8,
+                deleted,
+                pending,
+            })
+        };
+        assert!(matches!(
+            cancellable::<u8>(None),
+            Err(CatalogError::NotFound)
+        ));
+        assert!(matches!(
+            cancellable(t(true, true)),
+            Err(CatalogError::Conflict)
+        ));
+        assert!(matches!(
+            cancellable(t(false, false)),
+            Err(CatalogError::Conflict)
+        ));
+        assert!(matches!(
+            cancellable(t(true, false)),
+            Err(CatalogError::Conflict)
+        ));
+        assert_eq!(cancellable(t(false, true)).unwrap(), 7);
     }
 }

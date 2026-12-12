@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT m.id, m.margin_type, m.percent_bp, m.fixed_idr, m.effective_from FROM app.margin_rule m WHERE m.partner_id = $1 AND m.deleted_at IS NULL ORDER BY m.effective_from DESC LIMIT $2",
+  "query": "WITH cur AS (\n             SELECT c.id FROM app.margin_rule c\n              WHERE c.partner_id = $1 AND c.deleted_at IS NULL AND c.effective_from <= now()\n              ORDER BY c.effective_from DESC LIMIT 1)\n           SELECT m.id, m.margin_type, m.percent_bp, m.fixed_idr, m.effective_from,\n                  m.effective_from > now() AS \"scheduled!\",\n                  EXISTS (SELECT 1 FROM cur WHERE cur.id = m.id) AS \"in_effect!\"\n             FROM app.margin_rule m\n            WHERE m.partner_id = $1 AND m.deleted_at IS NULL\n              AND ($2::timestamptz IS NULL OR (m.effective_from, m.id) < ($2, $3::uuid))\n            ORDER BY m.effective_from DESC, m.id DESC LIMIT $4",
   "describe": {
     "columns": [
       {
@@ -57,10 +57,24 @@
             "name": "effective_from"
           }
         }
+      },
+      {
+        "ordinal": 5,
+        "name": "scheduled!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 6,
+        "name": "in_effect!",
+        "type_info": "Bool",
+        "origin": "Expression"
       }
     ],
     "parameters": {
       "Left": [
+        "Uuid",
+        "Timestamptz",
         "Uuid",
         "Int8"
       ]
@@ -70,8 +84,10 @@
       false,
       true,
       true,
-      false
+      false,
+      null,
+      null
     ]
   },
-  "hash": "3e1f0488b7b2f9dd5390b8669c96144f94748cea5f3176d92033cc80c2f5a208"
+  "hash": "d6ec17a15d82278e058ac4231b48fe0c16b2378eaa5e641eefaae3a633365774"
 }

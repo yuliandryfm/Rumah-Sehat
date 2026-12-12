@@ -6,18 +6,22 @@
 use super::domain::TaxTreatment;
 use super::error::CatalogError;
 use super::finance::{
-    self, AccountDecision, FeeKind, FinanceDeps, RejectReason, account_input, decision_input,
-    effective_from_input, margin_input, partner_fee_input, tax_profile_input,
+    self, AccountDecision, FeeKind, FinanceDeps, RejectReason, account_input, cancel_reason_input,
+    decision_input, effective_from_input, history_cursor, margin_input, partner_fee_input,
+    tax_profile_input,
 };
 use super::finance_dto::{
-    CorporateAgreementRequest, EffectiveSavedDto, EffectiveSavedEnvelope, FeeKindDto,
-    FeeTreatmentRequest, MarginRuleRequest, PartnerDocumentSlotRequest, PartnerDocumentUrlDto,
-    PartnerDocumentUrlEnvelope, PartnerFeeRuleRequest, PartnerFinanceDetailDto,
-    PartnerFinanceDetailEnvelope, PartnerFinanceListEnvelope, PartnerFinanceSummaryDto,
-    PartnerUploadSlotDto, PartnerUploadSlotEnvelope, SettlementAccountCreateRequest,
-    SettlementAccountCreatedDto, SettlementAccountCreatedEnvelope, SettlementDecisionDto,
-    SettlementDecisionRequest, SettlementDecisionResultDto, SettlementDecisionResultEnvelope,
-    SettlementRejectReasonDto, TaxProfileRequest, TaxSettingsDto, TaxSettingsEnvelope,
+    CorporateAgreementRequest, EffectiveCancelRequest, EffectiveCancelledDto,
+    EffectiveCancelledEnvelope, EffectiveSavedDto, EffectiveSavedEnvelope, FeeKindDto,
+    FeeTreatmentRequest, HistoryPageParams, MarginRuleDto, MarginRuleListEnvelope,
+    MarginRuleRequest, PartnerDocumentSlotRequest, PartnerDocumentUrlDto,
+    PartnerDocumentUrlEnvelope, PartnerFeeRuleDto, PartnerFeeRuleListEnvelope,
+    PartnerFeeRuleRequest, PartnerFinanceDetailDto, PartnerFinanceDetailEnvelope,
+    PartnerFinanceListEnvelope, PartnerFinanceSummaryDto, PartnerUploadSlotDto,
+    PartnerUploadSlotEnvelope, SettlementAccountCreateRequest, SettlementAccountCreatedDto,
+    SettlementAccountCreatedEnvelope, SettlementDecisionDto, SettlementDecisionRequest,
+    SettlementDecisionResultDto, SettlementDecisionResultEnvelope, SettlementRejectReasonDto,
+    TaxProfileRequest, TaxSettingsDto, TaxSettingsEnvelope,
 };
 use super::policy;
 use crate::app::AppState;
@@ -25,12 +29,12 @@ use crate::http_support::{ApiFailure, ApiSuccess};
 use crate::openapi::ErrorEnvelope;
 use authz::{PolicyRouter, Principal};
 use axum::Extension;
-use axum::extract::rejection::JsonRejection;
-use axum::extract::{Json, Path, State};
+use axum::extract::rejection::{JsonRejection, QueryRejection};
+use axum::extract::{Json, Path, Query, State};
 use axum::http::HeaderValue;
 use axum::http::header::CACHE_CONTROL;
 use axum::response::{IntoResponse, Response};
-use envelope::{FieldError, Success};
+use envelope::{FieldError, Meta, Success};
 use foundation::{CorrelationId, Uuid};
 use serde::Serialize;
 use utoipa_axum::routes;
@@ -48,9 +52,19 @@ pub(super) fn router() -> PolicyRouter<AppState> {
         .routes(policy::settlement_decision(), routes!(decide_account))
         .routes(policy::partner_finance_write(), routes!(set_agreement))
         .routes(policy::partner_finance_write(), routes!(set_margin_rule))
+        .routes(policy::partner_finance_read(), routes!(margin_rule_history))
+        .routes(policy::partner_finance_write(), routes!(cancel_margin_rule))
         .routes(
             policy::partner_finance_write(),
             routes!(set_partner_fee_rule),
+        )
+        .routes(
+            policy::partner_finance_read(),
+            routes!(partner_fee_rule_history),
+        )
+        .routes(
+            policy::partner_finance_write(),
+            routes!(cancel_partner_fee_rule),
         )
         .routes(
             policy::partner_finance_write(),
@@ -106,6 +120,37 @@ fn body_error(e: &JsonRejection) -> CatalogError {
         )]),
         _ => CatalogError::BadRequest,
     }
+}
+
+fn page<T: Serialize>(cid: CorrelationId, d: Vec<T>, meta: Meta) -> Response {
+    no_store(ApiSuccess(Success::page(d, meta).with_correlation_id(cid)).into_response())
+}
+
+fn query_error() -> CatalogError {
+    CatalogError::Validation(vec![FieldError::new(
+        "$query",
+        "invalid_format",
+        "Parameter tidak valid",
+    )])
+}
+
+/// Halaman riwayat ke DTO; baris berjenis di luar CHECK database dilewati (tidak ditebak), cursor tetap dari baris
+/// terakhir yang dibaca.
+fn history_page<R, D>(
+    p: finance::HistoryPage<R>,
+    to_dto: fn(R) -> Option<Result<D, time::error::Format>>,
+) -> Result<(Vec<D>, Meta), CatalogError> {
+    let meta = Meta {
+        next_cursor: p.next.map(|(at, id)| history_cursor(at, id)),
+        has_more: p.next.is_some(),
+    };
+    let items = p
+        .rows
+        .into_iter()
+        .filter_map(to_dto)
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(dto_error)?;
+    Ok((items, meta))
 }
 
 fn path_id(raw: &str) -> Result<Uuid, CatalogError> {
@@ -174,8 +219,7 @@ async fn partner_finance(
     let r = async {
         let id = path_id(&raw)?;
         let v = finance::partner_finance(state.pool(), &principal, id).await?;
-        PartnerFinanceDetailDto::from_view(v, principal.account_id(), state.clock().now())
-            .map_err(dto_error)
+        PartnerFinanceDetailDto::from_view(v, principal.account_id()).map_err(dto_error)
     }
     .await;
     match r {
@@ -541,6 +585,212 @@ async fn set_partner_fee_rule(
     .await;
     match r {
         Ok(d) => created(cid, d),
+        Err(e) => fail(&state, cid, e),
+    }
+}
+
+/// Riwayat margin rekanan (US-809 AC1, TD-655): baris mendatang, berlaku, dan tergantikan; terbaru dulu, berpaginasi
+/// cursor. Baris yang dibatalkan tidak termasuk. Keadaan baris menurut jam server database.
+#[utoipa::path(
+    get,
+    path = "/backoffice/v1/partners/{partner_id}/margin-rules",
+    tag = "partner-finance",
+    operation_id = "margin_rule_history",
+    security(("bearer" = [])),
+    params(("partner_id" = String, Path, description = "ID rekanan (UUID)."), HistoryPageParams),
+    responses(
+        (status = 200, description = "Satu halaman riwayat margin.", body = MarginRuleListEnvelope, content_type = "application/json"),
+        (status = 401, description = READ_401, body = ErrorEnvelope, content_type = "application/json"),
+        (status = 403, description = "Bukan Keuangan atau Verifikator.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 404, description = "Rekanan tidak ditemukan.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 422, description = "Parameter tidak valid (cursor atau jumlah item).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
+    )
+)]
+async fn margin_rule_history(
+    State(state): State<AppState>,
+    Extension(cid): Extension<CorrelationId>,
+    principal: Principal,
+    Path(raw): Path<String>,
+    params: Result<Query<HistoryPageParams>, QueryRejection>,
+) -> Response {
+    let r = async {
+        let Query(q) = params.map_err(|_| query_error())?;
+        let partner_id = path_id(&raw)?;
+        let p = finance::margin_history(
+            state.pool(),
+            &principal,
+            partner_id,
+            q.cursor.as_deref(),
+            q.limit,
+        )
+        .await?;
+        history_page(p, MarginRuleDto::from_history)
+    }
+    .await;
+    match r {
+        Ok((items, meta)) => page(cid, items, meta),
+        Err(e) => fail(&state, cid, e),
+    }
+}
+
+/// Membatalkan margin mendatang yang belum berlaku (TD-674, DD §0.8 butir 2): hapus lunak dengan alasan; E-14 memuat
+/// nilai yang dibatalkan. Margin yang sudah berlaku tidak dapat dibatalkan (AB-17); gantikan dengan margin baru.
+#[utoipa::path(
+    post,
+    path = "/backoffice/v1/partners/{partner_id}/margin-rules/{margin_rule_id}/cancel",
+    tag = "partner-finance",
+    operation_id = "margin_rule_cancel",
+    security(("bearer" = [])),
+    params(
+        ("partner_id" = String, Path, description = "ID rekanan (UUID)."),
+        ("margin_rule_id" = String, Path, description = "ID baris margin (UUID).")
+    ),
+    request_body(content = EffectiveCancelRequest, content_type = "application/json"),
+    responses(
+        (status = 200, description = "Margin mendatang dibatalkan.", body = EffectiveCancelledEnvelope, content_type = "application/json"),
+        (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 401, description = READ_401, body = ErrorEnvelope, content_type = "application/json"),
+        (status = 403, description = "Bukan Keuangan.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 404, description = "3001: rekanan atau baris margin tidak ada (atau milik rekanan lain).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 409, description = "3005: margin sudah berlaku atau sudah dibatalkan.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 413, description = "1005: badan permintaan terlalu besar.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 415, description = "1004: Content-Type bukan application/json.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 422, description = "1001: alasan kosong atau lebih dari 500 karakter.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
+    )
+)]
+async fn cancel_margin_rule(
+    State(state): State<AppState>,
+    Extension(cid): Extension<CorrelationId>,
+    principal: Principal,
+    Path((raw_partner, raw_rule)): Path<(String, String)>,
+    body: Result<Json<EffectiveCancelRequest>, JsonRejection>,
+) -> Response {
+    let Json(req) = match body {
+        Ok(b) => b,
+        Err(e) => return fail(&state, cid, body_error(&e)),
+    };
+    let r = async {
+        let partner_id = path_id(&raw_partner)?;
+        let rule_id = path_id(&raw_rule)?;
+        let reason = cancel_reason_input(&req.reason)?;
+        finance::cancel_margin_rule(
+            state.pool(),
+            state.clock(),
+            &principal,
+            partner_id,
+            rule_id,
+            reason,
+        )
+        .await
+    }
+    .await;
+    match r {
+        Ok(()) => ok(cid, EffectiveCancelledDto { cancelled: true }),
+        Err(e) => fail(&state, cid, e),
+    }
+}
+
+/// Riwayat biaya rekanan klinik atau lab (US-810 AC1, TD-655): terbaru dulu, berpaginasi cursor; baris yang dibatalkan
+/// tidak termasuk. Rekanan selain klinik dan lab selalu kosong.
+#[utoipa::path(
+    get,
+    path = "/backoffice/v1/partners/{partner_id}/partner-fee-rules",
+    tag = "partner-finance",
+    operation_id = "partner_fee_rule_history",
+    security(("bearer" = [])),
+    params(("partner_id" = String, Path, description = "ID rekanan (UUID)."), HistoryPageParams),
+    responses(
+        (status = 200, description = "Satu halaman riwayat biaya rekanan.", body = PartnerFeeRuleListEnvelope, content_type = "application/json"),
+        (status = 401, description = READ_401, body = ErrorEnvelope, content_type = "application/json"),
+        (status = 403, description = "Bukan Keuangan atau Verifikator.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 404, description = "Rekanan tidak ditemukan.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 422, description = "Parameter tidak valid (cursor atau jumlah item).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
+    )
+)]
+async fn partner_fee_rule_history(
+    State(state): State<AppState>,
+    Extension(cid): Extension<CorrelationId>,
+    principal: Principal,
+    Path(raw): Path<String>,
+    params: Result<Query<HistoryPageParams>, QueryRejection>,
+) -> Response {
+    let r = async {
+        let Query(q) = params.map_err(|_| query_error())?;
+        let partner_id = path_id(&raw)?;
+        let p = finance::partner_fee_history(
+            state.pool(),
+            &principal,
+            partner_id,
+            q.cursor.as_deref(),
+            q.limit,
+        )
+        .await?;
+        history_page(p, PartnerFeeRuleDto::from_history)
+    }
+    .await;
+    match r {
+        Ok((items, meta)) => page(cid, items, meta),
+        Err(e) => fail(&state, cid, e),
+    }
+}
+
+/// Membatalkan biaya rekanan mendatang yang belum berlaku (TD-674, US-810 AC1, DD §0.8 butir 2); E-14 memuat nilai yang
+/// dibatalkan. Biaya yang sudah berlaku tidak dapat dibatalkan; gantikan dengan biaya baru.
+#[utoipa::path(
+    post,
+    path = "/backoffice/v1/partners/{partner_id}/partner-fee-rules/{partner_fee_rule_id}/cancel",
+    tag = "partner-finance",
+    operation_id = "partner_fee_rule_cancel",
+    security(("bearer" = [])),
+    params(
+        ("partner_id" = String, Path, description = "ID rekanan klinik atau lab (UUID)."),
+        ("partner_fee_rule_id" = String, Path, description = "ID baris biaya rekanan (UUID).")
+    ),
+    request_body(content = EffectiveCancelRequest, content_type = "application/json"),
+    responses(
+        (status = 200, description = "Biaya rekanan mendatang dibatalkan.", body = EffectiveCancelledEnvelope, content_type = "application/json"),
+        (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 401, description = READ_401, body = ErrorEnvelope, content_type = "application/json"),
+        (status = 403, description = "Bukan Keuangan.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 404, description = "3001: rekanan atau baris biaya rekanan tidak ada (atau milik rekanan lain).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 409, description = "3005: biaya rekanan sudah berlaku atau sudah dibatalkan.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 413, description = "1005: badan permintaan terlalu besar.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 415, description = "1004: Content-Type bukan application/json.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 422, description = "1001: alasan kosong atau lebih dari 500 karakter.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
+    )
+)]
+async fn cancel_partner_fee_rule(
+    State(state): State<AppState>,
+    Extension(cid): Extension<CorrelationId>,
+    principal: Principal,
+    Path((raw_partner, raw_rule)): Path<(String, String)>,
+    body: Result<Json<EffectiveCancelRequest>, JsonRejection>,
+) -> Response {
+    let Json(req) = match body {
+        Ok(b) => b,
+        Err(e) => return fail(&state, cid, body_error(&e)),
+    };
+    let r = async {
+        let partner_id = path_id(&raw_partner)?;
+        let rule_id = path_id(&raw_rule)?;
+        let reason = cancel_reason_input(&req.reason)?;
+        finance::cancel_partner_fee_rule(
+            state.pool(),
+            state.clock(),
+            &principal,
+            partner_id,
+            rule_id,
+            reason,
+        )
+        .await
+    }
+    .await;
+    match r {
+        Ok(()) => ok(cid, EffectiveCancelledDto { cancelled: true }),
         Err(e) => fail(&state, cid, e),
     }
 }

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT f.id, f.fee_type, f.amount_idr, f.effective_from FROM app.partner_fee_rule f WHERE f.partner_id = $1 AND f.deleted_at IS NULL ORDER BY f.effective_from DESC LIMIT $2",
+  "query": "WITH cur AS (\n             SELECT c.id FROM app.partner_fee_rule c\n              WHERE c.partner_id = $1 AND c.deleted_at IS NULL AND c.effective_from <= now()\n              ORDER BY c.effective_from DESC LIMIT 1)\n           SELECT f.id, f.fee_type, f.amount_idr, f.effective_from,\n                  f.effective_from > now() AS \"scheduled!\",\n                  EXISTS (SELECT 1 FROM cur WHERE cur.id = f.id) AS \"in_effect!\"\n             FROM app.partner_fee_rule f\n            WHERE f.partner_id = $1 AND f.deleted_at IS NULL\n              AND ($2::timestamptz IS NULL OR (f.effective_from, f.id) < ($2, $3::uuid))\n            ORDER BY f.effective_from DESC, f.id DESC LIMIT $4",
   "describe": {
     "columns": [
       {
@@ -46,10 +46,24 @@
             "name": "effective_from"
           }
         }
+      },
+      {
+        "ordinal": 4,
+        "name": "scheduled!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "in_effect!",
+        "type_info": "Bool",
+        "origin": "Expression"
       }
     ],
     "parameters": {
       "Left": [
+        "Uuid",
+        "Timestamptz",
         "Uuid",
         "Int8"
       ]
@@ -58,8 +72,10 @@
       false,
       false,
       true,
-      false
+      false,
+      null,
+      null
     ]
   },
-  "hash": "24e9cfb45661f2d57c2c38189bb53a2bf14b627dc1b15ec488bc1538d6043d01"
+  "hash": "e9b0489983d1883dc3fa57c3c0926c953d65c15de4bc3b5542b86af621b84174"
 }

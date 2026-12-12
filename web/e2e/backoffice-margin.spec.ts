@@ -123,3 +123,74 @@ test("MG-3: Verifikator hanya membaca; Layanan Pelanggan ditolak 403 tanpa baris
   }
   expect(sql(E2E.dbSuperuser(), "SELECT count(*) FROM app.margin_rule WHERE partner_id = :'p'", { p: rekanan })).toBe("2");
 });
+
+test("MG-4 (TD-674): hanya baris terjadwal dapat dibatalkan; dialog wajib alasan; E-14 margin_rule_cancel; berlaku 409 3005", async () => {
+  await keuangan.goto(`${E2E.backoffice()}/rekanan-keuangan/${rekanan}`);
+  const bagian = keuangan.locator("section[aria-labelledby='judul-margin']");
+  await expect(bagian.getByText("Rp25.000 per peserta")).toBeVisible();
+  // Satu tombol: hanya baris terjadwal (baris berlaku tidak dapat dibatalkan, DD §0.8 butir 2).
+  const tombol = bagian.getByRole("button", { name: /^Batalkan jadwal margin/ });
+  await expect(tombol).toHaveCount(1);
+  await expect(tombol).toHaveAccessibleName(/Rp25\.000 per peserta mulai/);
+  await tombol.click();
+  const dialog = keuangan.getByRole("alertdialog", { name: "Batalkan jadwal margin?" });
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole("button", { name: "Batalkan jadwal" }).click();
+  await expect(dialog.getByText(/Tulis alasan pembatalan/)).toBeVisible();
+  await foto(keuangan, "32-margin-batal-jadwal");
+  await dialog.getByLabel("Alasan pembatalan (wajib)").fill("Tanggal mulai salah, dijadwalkan ulang");
+  await dialog.getByRole("button", { name: "Batalkan jadwal" }).click();
+  await expect(keuangan.getByText(/Jadwal margin Rp25\.000 per peserta mulai .* dibatalkan\./)).toBeVisible();
+  await expect(bagian.getByText("Rp25.000 per peserta")).toHaveCount(0);
+  await expect(bagian.getByText("12,5% dari harga rekanan")).toBeVisible();
+  expect(
+    sql(E2E.dbSuperuser(), "SELECT count(*) FROM app.margin_rule WHERE partner_id = :'p' AND deleted_at IS NOT NULL AND delete_reason <> ''", { p: rekanan }),
+  ).toBe("1");
+
+  // Baris berlaku lewat API: 409 3005 tanpa perubahan; Verifikator tidak melihat tombol dan API menolak 403.
+  const berlaku = sql(E2E.dbSuperuser(), "SELECT id FROM app.margin_rule WHERE partner_id = :'p' AND deleted_at IS NULL", { p: rekanan });
+  const r = await bff(keuangan, "POST", `/backoffice/v1/partners/${rekanan}/margin-rules/${berlaku}/cancel`, { reason: "uji" });
+  expect(r.status).toBe(409);
+  expect(rc(r.teks)).toBe(RC.konflikStatus);
+  await verifikator.goto(`${E2E.backoffice()}/rekanan-keuangan/${rekanan}`);
+  await expect(verifikator.locator("section[aria-labelledby='judul-margin']").getByText("12,5% dari harga rekanan")).toBeVisible();
+  await expect(verifikator.getByRole("button", { name: /^Batalkan jadwal/ })).toHaveCount(0);
+  const v = await bff(verifikator, "POST", `/backoffice/v1/partners/${rekanan}/margin-rules/${berlaku}/cancel`, { reason: "uji" });
+  expect(v.status).toBe(403);
+  expect(sql(E2E.dbSuperuser(), "SELECT count(*) FROM app.margin_rule WHERE partner_id = :'p' AND deleted_at IS NULL", { p: rekanan })).toBe("1");
+
+  let sisa = "";
+  for (let i = 0; i < 30; i += 1) {
+    sisa = sql(E2E.dbRelay(), "SELECT count(*) FROM app.audit_outbox");
+    if (sisa === "0") break;
+    await jeda(1_000);
+  }
+  expect(sisa).toBe("0");
+  const ev = sql(
+    E2E.dbAudit(),
+    "SELECT string_agg(coalesce(before_values ->> 'margin_type', '-') || ':' || coalesce(before_values ->> 'fixed_idr', '-') || ':' || (after_values ? 'deleted_at')::text, ',') FROM audit.audit_event WHERE event_code = 'e_14' AND action_name = 'margin_rule_cancel' AND tenant_id = :'p'",
+    { p: rekanan },
+  );
+  expect(ev).toBe("fixed:25000:true");
+});
+
+test("MG-5 (TD-655): riwayat lebih dari satu halaman dimuat lewat 'Tampilkan riwayat lebih lama', terbaru dulu", async () => {
+  // 21 jadwal sintetis langsung lewat superuser (data uji), sehingga riwayat 22 baris melewati halaman bawaan 20.
+  sql(
+    E2E.dbSuperuser(),
+    `INSERT INTO app.margin_rule (id, partner_id, margin_type, percent_bp, effective_from)
+       SELECT gen_random_uuid(), :'p', 'percent', 100 * g, timestamptz '2091-01-01 08:00+07' + make_interval(days => g)
+         FROM generate_series(1, 21) AS g;`,
+    { p: rekanan },
+  );
+  await keuangan.goto(`${E2E.backoffice()}/rekanan-keuangan/${rekanan}`);
+  const riwayat = keuangan.getByRole("group", { name: "Riwayat margin" });
+  await expect(riwayat.getByRole("listitem")).toHaveCount(20);
+  await expect(riwayat.getByRole("listitem").first()).toContainText("21% dari harga rekanan");
+  await expect(riwayat.getByText("12,5% dari harga rekanan")).toHaveCount(0);
+  await foto(keuangan, "33-margin-riwayat-berhalaman");
+  await riwayat.getByRole("button", { name: "Tampilkan riwayat lebih lama" }).click();
+  await expect(riwayat.getByRole("listitem")).toHaveCount(22);
+  await expect(riwayat.getByRole("listitem").last()).toContainText("12,5% dari harga rekanan");
+  await expect(riwayat.getByRole("button", { name: "Tampilkan riwayat lebih lama" })).toHaveCount(0);
+});

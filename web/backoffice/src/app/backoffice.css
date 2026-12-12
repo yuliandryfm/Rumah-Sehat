@@ -248,6 +248,13 @@ main:focus { outline: none; }
 .bo-riwayat li::before { content: ""; width: 10px; height: 10px; margin-top: 5px; border-radius: var(--r-full); background: var(--c-bo4h-zamrud); }
 .bo-riwayat li.bo-riwayat--tunggu::before { background: var(--c-warning); }
 .bo-riwayat li.bo-riwayat--batal::before { background: var(--c-border-control); }
+/* TD-655/TD-674: riwayat berlaku-mulai berpaginasi dengan aksi batal jadwal di kanan baris. */
+/* Selebar kolom formulir di bawahnya agar aksi "Batalkan jadwal" tetap dekat dengan barisnya di layar lebar. */
+.bo-riwayat-jadwal { display: flex; flex-direction: column; gap: var(--s3); max-width: 760px; }
+.bo-riwayat-jadwal__judul { margin: 0; font-size: 16px; line-height: 24px; }
+.bo-riwayat-jadwal__baris { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: var(--s2); min-width: 0; }
+.bo-riwayat-jadwal__baris > div { min-width: 0; }
+.bo-riwayat-jadwal__baris .bo-sub { display: block; }
 
 /* Isian nominal alokasi + hasil langsung per baris */
 .bo-isian-uang { display: flex; align-items: center; border: 1px solid var(--c-border-control); border-radius: var(--bo-r); background: var(--c-bg-surface); min-height: var(--control-height); max-width: 200px; }

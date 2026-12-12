@@ -1635,10 +1635,34 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * Riwayat margin rekanan (US-809 AC1, TD-655): baris mendatang, berlaku, dan tergantikan; terbaru dulu, berpaginasi
+         *     cursor. Baris yang dibatalkan tidak termasuk. Keadaan baris menurut jam server database.
+         */
+        get: operations["margin_rule_history"];
         put?: never;
         /** Mengatur margin rekanan (US-809 AC1, AC4), berlaku-mulai (segera atau tanggal mendatang); riwayat tetap; E-14. */
         post: operations["margin_rule_set"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backoffice/v1/partners/{partner_id}/margin-rules/{margin_rule_id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Membatalkan margin mendatang yang belum berlaku (TD-674, DD §0.8 butir 2): hapus lunak dengan alasan; E-14 memuat
+         *     nilai yang dibatalkan. Margin yang sudah berlaku tidak dapat dibatalkan (AB-17); gantikan dengan margin baru.
+         */
+        post: operations["margin_rule_cancel"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1652,13 +1676,37 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * Riwayat biaya rekanan klinik atau lab (US-810 AC1, TD-655): terbaru dulu, berpaginasi cursor; baris yang dibatalkan
+         *     tidak termasuk. Rekanan selain klinik dan lab selalu kosong.
+         */
+        get: operations["partner_fee_rule_history"];
         put?: never;
         /**
          * Mengatur biaya rekanan klinik atau lab (US-810 AC1), berlaku-mulai (segera atau tanggal mendatang); riwayat tetap;
          *     E-14. Perhitungan tagihan bulanan (AC2) belum tersedia.
          */
         post: operations["partner_fee_rule_set"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backoffice/v1/partners/{partner_id}/partner-fee-rules/{partner_fee_rule_id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Membatalkan biaya rekanan mendatang yang belum berlaku (TD-674, US-810 AC1, DD §0.8 butir 2); E-14 memuat nilai yang
+         *     dibatalkan. Biaya yang sudah berlaku tidak dapat dibatalkan; gantikan dengan biaya baru.
+         */
+        post: operations["partner_fee_rule_cancel"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3277,6 +3325,23 @@ export interface components {
          * @enum {string}
          */
         EditorialStatus: "draft" | "scheduled" | "archived";
+        /** @description Pembatalan margin atau biaya rekanan mendatang yang belum berlaku (TD-674, DD §0.8 butir 2). */
+        EffectiveCancelRequest: {
+            /**
+             * @description Alasan pembatalan (1-500 karakter). Tidak dicatat isinya di audit (hanya nama field).
+             * @example Salah tanggal mulai berlaku
+             */
+            reason: string;
+        };
+        /** @description Hasil pembatalan baris mendatang (TD-674). */
+        EffectiveCancelledDto: {
+            cancelled: boolean;
+        };
+        /** @description Respons pembatalan margin atau biaya rekanan mendatang. */
+        EffectiveCancelledEnvelope: {
+            data: components["schemas"]["EffectiveCancelledDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
         /** @description Baris berlaku-mulai yang baru disimpan. */
         EffectiveSavedDto: {
             /** Format: date-time */
@@ -3756,6 +3821,19 @@ export interface components {
             /** @description `scheduled` = belum berlaku; `in_effect` = berlaku sekarang; `superseded` = sudah tergantikan. */
             state: components["schemas"]["MarginRuleStateDto"];
         };
+        /** @description `data` daftar berpaginasi kursor, sama dengan `envelope::ItemPage`. */
+        MarginRuleListData: {
+            /** @description Apakah masih ada data setelah halaman ini. */
+            has_more: boolean;
+            items: components["schemas"]["MarginRuleDto"][];
+            /** @description Cursor halaman berikutnya; `null` bila tidak ada. */
+            next_cursor: string | null;
+        };
+        /** @description Respons satu halaman riwayat margin rekanan. */
+        MarginRuleListEnvelope: {
+            data: components["schemas"]["MarginRuleListData"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
         /** @description Pengaturan margin rekanan (US-809 AC1). Isi tepat satu nilai sesuai jenisnya. */
         MarginRuleRequest: {
             /**
@@ -3944,6 +4022,19 @@ export interface components {
             /** @description `scheduled` = belum berlaku; `in_effect` = berlaku sekarang; `superseded` = sudah tergantikan. */
             state: components["schemas"]["MarginRuleStateDto"];
         };
+        /** @description `data` daftar berpaginasi kursor, sama dengan `envelope::ItemPage`. */
+        PartnerFeeRuleListData: {
+            /** @description Apakah masih ada data setelah halaman ini. */
+            has_more: boolean;
+            items: components["schemas"]["PartnerFeeRuleDto"][];
+            /** @description Cursor halaman berikutnya; `null` bila tidak ada. */
+            next_cursor: string | null;
+        };
+        /** @description Respons satu halaman riwayat biaya rekanan. */
+        PartnerFeeRuleListEnvelope: {
+            data: components["schemas"]["PartnerFeeRuleListData"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
         /**
          * @description Pengaturan biaya rekanan klinik atau lab (US-810 AC1). `amount_idr` wajib untuk jenis berbayar dan dilarang untuk
          *     `none`.
@@ -3973,6 +4064,8 @@ export interface components {
          */
         PartnerFinanceDetailDto: {
             corporate_agreements: components["schemas"]["CorporateAgreementDto"][];
+            current_margin_rule?: components["schemas"]["MarginRuleDto"] | null;
+            current_partner_fee_rule?: components["schemas"]["PartnerFeeRuleDto"] | null;
             /**
              * Format: int32
              * @description Margin default berlaku (basis poin, KEPUTUSAN-1311): dipakai bila tidak ada margin rekanan yang berlaku.
@@ -3982,13 +4075,6 @@ export interface components {
             /** @description Nama badan (acuan nama pemilik rekening dan penerbit invoice). */
             legal_name: string;
             lifecycle_status: string;
-            /** @description Riwayat margin rekanan, terbaru dulu (maks. 50 baris; US-809 AC1). */
-            margin_rules: components["schemas"]["MarginRuleDto"][];
-            /**
-             * @description Riwayat biaya rekanan, terbaru dulu (maks. 50 baris; US-810 AC1). Hanya klinik dan lab yang dapat punya baris;
-             *     daftar kosong = belum diatur (bukan "tidak ada biaya").
-             */
-            partner_fee_rules: components["schemas"]["PartnerFeeRuleDto"][];
             partner_id: string;
             partner_type: string;
             settlement_accounts: components["schemas"]["SettlementAccountDto"][];
@@ -12925,6 +13011,79 @@ export interface operations {
             };
         };
     };
+    margin_rule_history: {
+        parameters: {
+            query?: {
+                /** @description Cursor dari `data.next_cursor` halaman sebelumnya (opaque). */
+                cursor?: string;
+                /** @description Jumlah item (1-100, bawaan 20). */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description ID rekanan (UUID). */
+                partner_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Satu halaman riwayat margin. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MarginRuleListEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan Keuangan atau Verifikator. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Rekanan tidak ditemukan. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Parameter tidak valid (cursor atau jumlah item). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     margin_rule_set: {
         parameters: {
             query?: never;
@@ -13015,6 +13174,189 @@ export interface operations {
             };
         };
     };
+    margin_rule_cancel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID rekanan (UUID). */
+                partner_id: string;
+                /** @description ID baris margin (UUID). */
+                margin_rule_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EffectiveCancelRequest"];
+            };
+        };
+        responses: {
+            /** @description Margin mendatang dibatalkan. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EffectiveCancelledEnvelope"];
+                };
+            };
+            /** @description Badan permintaan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan Keuangan. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3001: rekanan atau baris margin tidak ada (atau milik rekanan lain). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3005: margin sudah berlaku atau sudah dibatalkan. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 1005: badan permintaan terlalu besar. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 1004: Content-Type bukan application/json. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 1001: alasan kosong atau lebih dari 500 karakter. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    partner_fee_rule_history: {
+        parameters: {
+            query?: {
+                /** @description Cursor dari `data.next_cursor` halaman sebelumnya (opaque). */
+                cursor?: string;
+                /** @description Jumlah item (1-100, bawaan 20). */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description ID rekanan (UUID). */
+                partner_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Satu halaman riwayat biaya rekanan. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PartnerFeeRuleListEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan Keuangan atau Verifikator. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Rekanan tidak ditemukan. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Parameter tidak valid (cursor atau jumlah item). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     partner_fee_rule_set: {
         parameters: {
             query?: never;
@@ -13086,6 +13428,116 @@ export interface operations {
                 };
             };
             /** @description Isian tidak valid (rekanan bukan klinik atau lab, nominal di luar batas atau tidak sesuai jenis, tanggal lampau). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    partner_fee_rule_cancel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID rekanan klinik atau lab (UUID). */
+                partner_id: string;
+                /** @description ID baris biaya rekanan (UUID). */
+                partner_fee_rule_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EffectiveCancelRequest"];
+            };
+        };
+        responses: {
+            /** @description Biaya rekanan mendatang dibatalkan. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EffectiveCancelledEnvelope"];
+                };
+            };
+            /** @description Badan permintaan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan Keuangan. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3001: rekanan atau baris biaya rekanan tidak ada (atau milik rekanan lain). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3005: biaya rekanan sudah berlaku atau sudah dibatalkan. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 1005: badan permintaan terlalu besar. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 1004: Content-Type bukan application/json. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 1001: alasan kosong atau lebih dari 500 karakter. */
             422: {
                 headers: {
                     [name: string]: unknown;

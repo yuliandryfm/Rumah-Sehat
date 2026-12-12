@@ -1,4 +1,4 @@
-import { RC, bacaDaftar, bacaData, bacaGalat, createBackofficeClient, type BackofficeComponents } from "@rs/api-client";
+import { RC, bacaDaftar, bacaData, bacaGalat, bacaHalaman, createBackofficeClient, type BackofficeComponents, type HalamanApi } from "@rs/api-client";
 import { BASIS_BFF } from "../verifikasi/klien.ts";
 import type { AlasanTolakRekening, JenisBiaya, JenisBiayaRekanan, PerlakuanPajak } from "./model.ts";
 
@@ -17,6 +17,8 @@ export type IsianTarif = Omit<S["CorporatePaymentMethodFeeRequest"], "effective_
 export type BarisMargin = S["MarginRuleDto"];
 export type JenisMargin = S["MarginTypeDto"];
 export type BarisBiayaRekanan = S["PartnerFeeRuleDto"];
+/** Satu halaman riwayat berlaku-mulai (TD-655): terbaru dulu, `nextCursor` untuk halaman berikutnya. */
+export type HalamanRiwayat<T> = HalamanApi<T>;
 
 export interface GalatIsian {
   readonly field: string;
@@ -82,6 +84,14 @@ export interface KlienKeuanganRekanan {
   aturMargin(partnerId: string, jenis: JenisMargin, nilai: number, berlakuMulai: string | null): Promise<Hasil<unknown>>;
   /** Biaya rekanan klinik atau lab (US-810 AC1): `nominal` Rupiah untuk jenis berbayar, `null` untuk `none`. */
   aturBiayaRekanan(partnerId: string, jenis: JenisBiayaRekanan, nominal: number | null, berlakuMulai: string | null): Promise<Hasil<unknown>>;
+  /** Riwayat margin berpaginasi cursor, terbaru dulu (TD-655). `cursor` `null` = halaman pertama. */
+  riwayatMargin(partnerId: string, cursor: string | null): Promise<Hasil<HalamanRiwayat<BarisMargin>>>;
+  /** Riwayat biaya rekanan berpaginasi cursor, terbaru dulu (TD-655). */
+  riwayatBiayaRekanan(partnerId: string, cursor: string | null): Promise<Hasil<HalamanRiwayat<BarisBiayaRekanan>>>;
+  /** Membatalkan margin mendatang yang belum berlaku, alasan wajib (TD-674). */
+  batalkanMargin(partnerId: string, marginRuleId: string, alasan: string): Promise<Hasil<unknown>>;
+  /** Membatalkan biaya rekanan mendatang yang belum berlaku, alasan wajib (TD-674). */
+  batalkanBiayaRekanan(partnerId: string, partnerFeeRuleId: string, alasan: string): Promise<Hasil<unknown>>;
   profilPajakKlinik(partnerId: string, pkp: boolean, npwp: string | null, berlakuMulai: string | null): Promise<Hasil<unknown>>;
   pengaturanPajak(): Promise<Hasil<PengaturanPajak>>;
   profilPajakRuangSehat(pkp: boolean, npwp: string | null, berlakuMulai: string | null): Promise<Hasil<unknown>>;
@@ -125,6 +135,7 @@ export function buatKlienKeuanganRekanan(csrfToken: string, opsi: OpsiKlien = {}
   const rekanan = (id: string) => ({ params: { path: { partner_id: id } } });
   const rekening = (id: string) => ({ params: { path: { settlement_account_id: id } } });
   const mulai = (b: string | null) => (b === null ? {} : { effective_from: b });
+  const halaman = (id: string, cursor: string | null) => ({ params: { path: { partner_id: id }, query: cursor === null ? {} : { cursor } } });
   return {
     daftar: () => kerjakan(c.GET("/backoffice/v1/partner-finance"), (r) => (bacaDaftar(r.data) ?? []) as readonly RingkasanRekanan[]),
     detail: (id) => kerjakan(c.GET("/backoffice/v1/partners/{partner_id}/finance", rekanan(id)), (r) => bacaData(r.data) as KeuanganRekanan),
@@ -192,6 +203,26 @@ export function buatKlienKeuanganRekanan(csrfToken: string, opsi: OpsiKlien = {}
         c.POST("/backoffice/v1/partners/{partner_id}/partner-fee-rules", {
           ...rekanan(id),
           body: { fee_type: jenis, ...(nominal === null ? {} : { amount_idr: nominal }), ...mulai(b) },
+        }),
+        (r) => bacaData(r.data),
+      ),
+    riwayatMargin: (id, cursor) =>
+      kerjakan(c.GET("/backoffice/v1/partners/{partner_id}/margin-rules", halaman(id, cursor)), (r) => bacaHalaman<BarisMargin>(r.data)),
+    riwayatBiayaRekanan: (id, cursor) =>
+      kerjakan(c.GET("/backoffice/v1/partners/{partner_id}/partner-fee-rules", halaman(id, cursor)), (r) => bacaHalaman<BarisBiayaRekanan>(r.data)),
+    batalkanMargin: (id, barisId, alasan) =>
+      kerjakan(
+        c.POST("/backoffice/v1/partners/{partner_id}/margin-rules/{margin_rule_id}/cancel", {
+          params: { path: { partner_id: id, margin_rule_id: barisId } },
+          body: { reason: alasan },
+        }),
+        (r) => bacaData(r.data),
+      ),
+    batalkanBiayaRekanan: (id, barisId, alasan) =>
+      kerjakan(
+        c.POST("/backoffice/v1/partners/{partner_id}/partner-fee-rules/{partner_fee_rule_id}/cancel", {
+          params: { path: { partner_id: id, partner_fee_rule_id: barisId } },
+          body: { reason: alasan },
         }),
         (r) => bacaData(r.data),
       ),

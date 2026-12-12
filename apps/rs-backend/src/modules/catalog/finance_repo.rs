@@ -567,22 +567,48 @@ pub(super) struct MarginRuleRow {
     pub(super) effective_from: OffsetDateTime,
 }
 
-/// Batas riwayat margin yang ditampilkan per rekanan (riwayat lengkap tetap tersimpan, US-809 AC1).
-pub(super) const MARGIN_HISTORY_LIMIT: i64 = 50;
+/// Posisi cursor riwayat berlaku-mulai: nilai baris terakhir halaman sebelumnya (urutan `effective_from DESC, id DESC`).
+pub(super) type HistoryPosition = (OffsetDateTime, Uuid);
 
-/// Riwayat margin rekanan: baris mendatang, berlaku, dan yang sudah tergantikan; terbaru dulu.
-pub(super) async fn margin_rules(
+/// Satu baris riwayat margin beserta keadaannya menurut jam database: `scheduled` = belum berlaku, `in_effect` = baris
+/// yang berlaku sekarang; selain keduanya sudah tergantikan.
+pub(super) struct MarginRuleHistoryRow {
+    pub(super) id: Uuid,
+    pub(super) margin_type: String,
+    pub(super) percent_bp: Option<i32>,
+    pub(super) fixed_idr: Option<i64>,
+    pub(super) effective_from: OffsetDateTime,
+    pub(super) scheduled: bool,
+    pub(super) in_effect: bool,
+}
+
+/// Satu halaman riwayat margin rekanan (TD-655): baris mendatang, berlaku, dan yang sudah tergantikan; terbaru dulu.
+/// Baris yang dibatalkan (hapus lunak) tidak termasuk (ADR-003). `fetch` = ukuran halaman + 1 (penanda halaman
+/// berikutnya). Index `uqp_margin_rule_partner_id_effective_from` melayani urutan dan cursor.
+pub(super) async fn margin_rule_page(
     conn: &mut PgConnection,
     partner_id: Uuid,
-) -> Result<Vec<MarginRuleRow>, sqlx::Error> {
+    after: Option<HistoryPosition>,
+    fetch: i64,
+) -> Result<Vec<MarginRuleHistoryRow>, sqlx::Error> {
+    let (after_at, after_id) = after.unzip();
     sqlx::query_as!(
-        MarginRuleRow,
-        "SELECT m.id, m.margin_type, m.percent_bp, m.fixed_idr, m.effective_from \
-           FROM app.margin_rule m \
-          WHERE m.partner_id = $1 AND m.deleted_at IS NULL \
-          ORDER BY m.effective_from DESC LIMIT $2",
+        MarginRuleHistoryRow,
+        r#"WITH cur AS (
+             SELECT c.id FROM app.margin_rule c
+              WHERE c.partner_id = $1 AND c.deleted_at IS NULL AND c.effective_from <= now()
+              ORDER BY c.effective_from DESC LIMIT 1)
+           SELECT m.id, m.margin_type, m.percent_bp, m.fixed_idr, m.effective_from,
+                  m.effective_from > now() AS "scheduled!",
+                  EXISTS (SELECT 1 FROM cur WHERE cur.id = m.id) AS "in_effect!"
+             FROM app.margin_rule m
+            WHERE m.partner_id = $1 AND m.deleted_at IS NULL
+              AND ($2::timestamptz IS NULL OR (m.effective_from, m.id) < ($2, $3::uuid))
+            ORDER BY m.effective_from DESC, m.id DESC LIMIT $4"#,
         partner_id,
-        MARGIN_HISTORY_LIMIT,
+        after_at,
+        after_id,
+        fetch,
     )
     .fetch_all(conn)
     .await
@@ -672,20 +698,42 @@ pub(super) struct PartnerFeeRuleRow {
     pub(super) effective_from: OffsetDateTime,
 }
 
-/// Riwayat biaya rekanan: baris mendatang, berlaku, dan yang sudah tergantikan; terbaru dulu (batas tampilan sama
-/// dengan riwayat margin; riwayat lengkap tetap tersimpan, US-810 AC1).
-pub(super) async fn partner_fee_rules(
+/// Satu baris riwayat biaya rekanan beserta keadaannya menurut jam database (aturan sama dengan
+/// [`MarginRuleHistoryRow`]).
+pub(super) struct PartnerFeeRuleHistoryRow {
+    pub(super) id: Uuid,
+    pub(super) fee_type: String,
+    pub(super) amount_idr: Option<i64>,
+    pub(super) effective_from: OffsetDateTime,
+    pub(super) scheduled: bool,
+    pub(super) in_effect: bool,
+}
+
+/// Satu halaman riwayat biaya rekanan (TD-655, pola [`margin_rule_page`]); terbaru dulu, tanpa baris yang dibatalkan.
+pub(super) async fn partner_fee_rule_page(
     conn: &mut PgConnection,
     partner_id: Uuid,
-) -> Result<Vec<PartnerFeeRuleRow>, sqlx::Error> {
+    after: Option<HistoryPosition>,
+    fetch: i64,
+) -> Result<Vec<PartnerFeeRuleHistoryRow>, sqlx::Error> {
+    let (after_at, after_id) = after.unzip();
     sqlx::query_as!(
-        PartnerFeeRuleRow,
-        "SELECT f.id, f.fee_type, f.amount_idr, f.effective_from \
-           FROM app.partner_fee_rule f \
-          WHERE f.partner_id = $1 AND f.deleted_at IS NULL \
-          ORDER BY f.effective_from DESC LIMIT $2",
+        PartnerFeeRuleHistoryRow,
+        r#"WITH cur AS (
+             SELECT c.id FROM app.partner_fee_rule c
+              WHERE c.partner_id = $1 AND c.deleted_at IS NULL AND c.effective_from <= now()
+              ORDER BY c.effective_from DESC LIMIT 1)
+           SELECT f.id, f.fee_type, f.amount_idr, f.effective_from,
+                  f.effective_from > now() AS "scheduled!",
+                  EXISTS (SELECT 1 FROM cur WHERE cur.id = f.id) AS "in_effect!"
+             FROM app.partner_fee_rule f
+            WHERE f.partner_id = $1 AND f.deleted_at IS NULL
+              AND ($2::timestamptz IS NULL OR (f.effective_from, f.id) < ($2, $3::uuid))
+            ORDER BY f.effective_from DESC, f.id DESC LIMIT $4"#,
         partner_id,
-        MARGIN_HISTORY_LIMIT,
+        after_at,
+        after_id,
+        fetch,
     )
     .fetch_all(conn)
     .await
@@ -731,5 +779,122 @@ pub(super) async fn insert_partner_fee_rule(
         effective_from,
     )
     .fetch_one(conn)
+    .await
+}
+
+// ---------------------------------------------------------------- pembatalan baris mendatang (TD-674, DD §0.8 butir 2)
+
+/// Kedudukan baris berlaku-mulai yang akan dibatalkan, dibaca di bawah `FOR UPDATE` dengan jam database saat itu
+/// (`clock_timestamp()`, bukan awal transaksi).
+pub(super) struct CancelTarget<R> {
+    pub(super) row: R,
+    /// Sudah dibatalkan sebelumnya.
+    pub(super) deleted: bool,
+    /// Belum berlaku (`effective_from > clock_timestamp()`).
+    pub(super) pending: bool,
+}
+
+/// Mengunci baris margin `id` milik rekanan `partner_id` (termasuk yang sudah dibatalkan, supaya pembatalan kedua
+/// dibedakan dari ID yang tidak ada). `None` = tidak ada atau milik rekanan lain.
+pub(super) async fn lock_margin_rule_for_cancel(
+    conn: &mut PgConnection,
+    partner_id: Uuid,
+    id: Uuid,
+) -> Result<Option<CancelTarget<MarginRuleRow>>, sqlx::Error> {
+    let r = sqlx::query!(
+        r#"SELECT id, margin_type, percent_bp, fixed_idr, effective_from,
+                  deleted_at IS NOT NULL AS "deleted!",
+                  effective_from > clock_timestamp() AS "pending!"
+             FROM app.margin_rule
+            WHERE id = $1 AND partner_id = $2
+            FOR UPDATE"#,
+        id,
+        partner_id,
+    )
+    .fetch_optional(conn)
+    .await?;
+    Ok(r.map(|r| CancelTarget {
+        row: MarginRuleRow {
+            id: r.id,
+            margin_type: r.margin_type,
+            percent_bp: r.percent_bp,
+            fixed_idr: r.fixed_idr,
+            effective_from: r.effective_from,
+        },
+        deleted: r.deleted,
+        pending: r.pending,
+    }))
+}
+
+/// Hapus lunak baris margin mendatang; mengembalikan waktu hapus. `None` = baris sudah berlaku saat pernyataan ini
+/// berjalan (jam database) atau sudah dibatalkan. Trigger `fn_effective_row_lock` menjadi penjaga terakhir.
+pub(super) async fn cancel_margin_rule(
+    conn: &mut PgConnection,
+    id: Uuid,
+    actor: Uuid,
+    reason: &str,
+) -> Result<Option<OffsetDateTime>, sqlx::Error> {
+    sqlx::query_scalar!(
+        r#"UPDATE app.margin_rule
+              SET deleted_at = clock_timestamp(), deleted_by = $2, delete_reason = $3,
+                  updated_at = clock_timestamp(), updated_by = $2
+            WHERE id = $1 AND deleted_at IS NULL AND effective_from > clock_timestamp()
+           RETURNING deleted_at AS "deleted_at!""#,
+        id,
+        actor,
+        reason,
+    )
+    .fetch_optional(conn)
+    .await
+}
+
+/// Mengunci baris biaya rekanan `id` milik rekanan `partner_id` (pola [`lock_margin_rule_for_cancel`]).
+pub(super) async fn lock_partner_fee_rule_for_cancel(
+    conn: &mut PgConnection,
+    partner_id: Uuid,
+    id: Uuid,
+) -> Result<Option<CancelTarget<PartnerFeeRuleRow>>, sqlx::Error> {
+    let r = sqlx::query!(
+        r#"SELECT id, fee_type, amount_idr, effective_from,
+                  deleted_at IS NOT NULL AS "deleted!",
+                  effective_from > clock_timestamp() AS "pending!"
+             FROM app.partner_fee_rule
+            WHERE id = $1 AND partner_id = $2
+            FOR UPDATE"#,
+        id,
+        partner_id,
+    )
+    .fetch_optional(conn)
+    .await?;
+    Ok(r.map(|r| CancelTarget {
+        row: PartnerFeeRuleRow {
+            id: r.id,
+            fee_type: r.fee_type,
+            amount_idr: r.amount_idr,
+            effective_from: r.effective_from,
+        },
+        deleted: r.deleted,
+        pending: r.pending,
+    }))
+}
+
+/// Hapus lunak baris biaya rekanan mendatang (pola [`cancel_margin_rule`]).
+pub(super) async fn cancel_partner_fee_rule(
+    conn: &mut PgConnection,
+    id: Uuid,
+    actor: Uuid,
+    reason: &str,
+) -> Result<Option<OffsetDateTime>, sqlx::Error> {
+    sqlx::query_scalar!(
+        r#"UPDATE app.partner_fee_rule
+              SET deleted_at = clock_timestamp(), deleted_by = $2, delete_reason = $3,
+                  updated_at = clock_timestamp(), updated_by = $2
+            WHERE id = $1 AND deleted_at IS NULL AND effective_from > clock_timestamp()
+           RETURNING deleted_at AS "deleted_at!""#,
+        id,
+        actor,
+        reason,
+    )
+    .fetch_optional(conn)
     .await
 }
