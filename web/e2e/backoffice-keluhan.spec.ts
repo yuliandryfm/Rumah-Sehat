@@ -243,6 +243,9 @@ test("KL-4: tanpa sub-peran Layanan Pelanggan ditolak; staf membuka isi tiket te
 
   // E-05: setiap pembukaan isi tiket oleh Layanan Pelanggan (KEPUTUSAN-580): aktor staf, objek tiket, subjek = penerima
   // layanan pemilik akun pasien. Pasien membuka tiketnya sendiri tidak diaudit. Teks pesan tidak pernah masuk audit.
+  // TD-651: hitungan diukur sebagai selisih terhadap keadaan awal skenario ini, tidak bergantung pada jumlah pembukaan
+  // di KL-1/KL-2/KL-3. Membuka antrean tidak diaudit; membuka satu tiket menambah tepat satu E-05 (build produksi,
+  // satu GET detail per muat halaman).
   await tungguRelayAudit();
   const n = (id: string, aktor: string): number =>
     Number(
@@ -252,8 +255,21 @@ test("KL-4: tanpa sub-peran Layanan Pelanggan ditolak; staf membuka isi tiket te
         { id, aktor },
       ),
     );
-  expect(n(t1.id, csId)).toBeGreaterThanOrEqual(3);
-  expect(n(t2.id, csId)).toBeGreaterThanOrEqual(1);
+  const awal1 = n(t1.id, csId);
+  const awal2 = n(t2.id, csId);
+  await bukaAntrean(pCs);
+  await expect(barisAntrean(pCs).filter({ hasText: t1.nomor })).toHaveCount(1);
+  await tungguRelayAudit();
+  expect(n(t1.id, csId), "membuka antrean tidak diaudit").toBe(awal1);
+  expect(n(t2.id, csId), "membuka antrean tidak diaudit").toBe(awal2);
+  for (const t of [t1, t2]) {
+    await pCs.goto(`${E2E.backoffice()}/keluhan/${t.id}`);
+    await expect(pCs.getByRole("heading", { level: 1, name: `Tiket ${t.nomor}` })).toBeVisible();
+    await expect(pCs.getByRole("region", { name: "Percakapan" })).toBeVisible();
+  }
+  await tungguRelayAudit();
+  expect(n(t1.id, csId), "E-05 pembukaan tiket 1").toBe(awal1 + 1);
+  expect(n(t2.id, csId), "E-05 pembukaan tiket 2").toBe(awal2 + 1);
   expect(n(t1.id, pasien.accountId)).toBe(0);
   expect(
     sqlAudit("SELECT count(*) FROM audit.audit_event WHERE object_type = 'complaint_ticket' AND actor_account_id = :'p'", { p: pasien.accountId }),

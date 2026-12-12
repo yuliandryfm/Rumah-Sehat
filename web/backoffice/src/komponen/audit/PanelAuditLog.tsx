@@ -215,6 +215,10 @@ export function PanelAuditLog({ csrfToken, klien, simpanBerkas = simpanKePeramba
   const [sinkron, setSinkron] = useState<string | null>(null);
   // Tombol ekspor hanya untuk Auditor (US-1503 AC2): tampil hanya bila API mengonfirmasi hak ekspor akun ini.
   const [bolehEkspor, setBolehEkspor] = useState(false);
+  // Pemeriksaan hak ekspor yang gagal bukan karena sub-peran (429, 503, CSRF, sesi): tombol tetap tersembunyi, tetapi
+  // pengguna diberi tahu dan dapat memeriksa ulang (TD-650). 403 sub-peran (mis. Super Admin) tetap tanpa pesan.
+  const [galatHak, setGalatHak] = useState<Gagal | null>(null);
+  const [memeriksaHak, setMemeriksaHak] = useState(false);
   const [mengekspor, setMengekspor] = useState(false);
   const [galatEkspor, setGalatEkspor] = useState<Gagal | null>(null);
   const [berhasilEkspor, setBerhasilEkspor] = useState(false);
@@ -249,21 +253,24 @@ export function PanelAuditLog({ csrfToken, klien, simpanBerkas = simpanKePeramba
     [api],
   );
 
+  const periksaHak = useCallback(async () => {
+    setMemeriksaHak(true);
+    const h = await api.bolehEkspor();
+    setMemeriksaHak(false);
+    setBolehEkspor(h.ok);
+    setGalatHak(h.ok || (h.status === 403 && h.kode !== KODE_CSRF_DITOLAK) ? null : h);
+  }, [api]);
+
   useEffect(() => {
     // API Audit log menerima paling banyak 2 permintaan bersamaan per akun (MAX_CONCURRENT_PER_ACCOUNT, review keamanan
     // L-1) dan menolak yang ketiga dengan 429 tanpa antre. Tiga permintaan awal sekaligus membuat salah satunya gagal
     // acak (tombol Ekspor CSV hilang untuk Auditor atau daftar gagal dimuat), jadi status sinkron diminta sesudahnya.
     void (async () => {
-      await Promise.all([
-        muat(FILTER_KOSONG),
-        api.bolehEkspor().then((h) => {
-          setBolehEkspor(h.ok);
-        }),
-      ]);
+      await Promise.all([muat(FILTER_KOSONG), periksaHak()]);
       const h = await api.sinkron();
       if (h.ok) setSinkron(h.data.last_recorded_at ?? null);
     })();
-  }, [api, muat]);
+  }, [api, muat, periksaHak]);
 
   if (galat?.status === 403 && galat.kode !== KODE_CSRF_DITOLAK) return <LayarTanpaAksesAudit />;
 
@@ -391,6 +398,16 @@ export function PanelAuditLog({ csrfToken, klien, simpanBerkas = simpanKePeramba
           Ekspor CSV memuat hasil filter yang sedang diterapkan, dengan nilai sensitif termasking. Setiap ekspor tercatat di audit log.
         </p>
       ) : null}
+      {galatHak === null ? null : (
+        <Alert variant="warning" title="Hak ekspor belum dapat diperiksa">
+          {galatHak.pesan} Tombol Ekspor CSV tampil setelah hak ekspor akun Anda terkonfirmasi.
+          <div className="bo-aksi bo-aksi--peringatan">
+            <Button type="button" variant="secondary" loading={memeriksaHak} onClick={() => void periksaHak()}>
+              Periksa lagi
+            </Button>
+          </div>
+        </Alert>
+      )}
       {galatEkspor === null ? null : (
         <Alert variant="danger" title="Ekspor gagal">
           {galatEkspor.pesan}
@@ -406,7 +423,8 @@ export function PanelAuditLog({ csrfToken, klien, simpanBerkas = simpanKePeramba
           {galat.pesan}
         </Alert>
       )}
-      <div className="bo-verif">
+      {/* Tanpa detail terbuka tabel memakai seluruh lebar (TD-651); kolom detail hanya ada saat sebuah event dibuka. */}
+      <div className={bukaId === null ? "bo-verif bo-verif--tunggal" : "bo-verif"}>
         <section aria-label="Hasil audit log" className="bo-verif-antrean">
           {item === null && galat === null ? (
             <Card loading aria-label="Memuat audit log" />

@@ -320,6 +320,10 @@ button.bo-antre-item:focus-visible { outline: none; box-shadow: var(--focus-ring
 /* Layar keputusan: penampil foto di kiri, kartu keputusan di kanan, baris "Berikutnya" di kaki. */
 .bo-verif { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 16px; align-items: start; }
 .bo-verif--keputusan { grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); }
+/* Daftar tanpa panel detail terbuka (Audit log, TD-651): satu kolom selebar layar, bukan 3/5 dengan kolom kanan kosong. */
+.bo-verif--tunggal { grid-template-columns: minmax(0, 1fr); }
+/* Tombol aksi di dalam peringatan (mis. "Periksa lagi" hak ekspor Audit log, TD-650). */
+.bo-aksi--peringatan { margin-top: var(--s2); }
 .bo-penampil { padding: 14px; display: flex; flex-direction: column; }
 .bo-penampil__kepala { display: flex; align-items: center; gap: 6px; padding: 2px 4px 12px; }
 .bo-penampil__kepala h2 { font: 700 14px/20px var(--f-sans); margin: 0 auto 0 0; }

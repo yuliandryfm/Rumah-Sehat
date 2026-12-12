@@ -12,7 +12,8 @@
 //         admin) memuat field PRD §7.2; NIK staf tidak pernah tampil (PRD §7.3: `staff_nik` hanya nama field di "Field
 //         berubah", tanpa nilai).
 //   AL-5  US-1502 AC1 + US-1503 AC2: Super Admin dapat membuka Audit log tetapi tidak melihat tombol Ekspor CSV, dan API
-//         ekspor menolaknya 403 tanpa event E-12.
+//         ekspor menolaknya 403 tanpa event E-12; tanpa pesan "Hak ekspor belum dapat diperiksa" (TD-650) dan tabel
+//         selebar area konten saat detail tertutup (TD-651).
 //   AL-6  US-1503 AC1: Auditor mengekspor hasil filter; CSV berisi tepat baris hasil filter (sama dengan database) tanpa
 //         NIK staf; event E-12 (aktor Auditor, filter, jumlah baris) tercatat di database audit.
 //
@@ -347,16 +348,28 @@ test("AL-4: detail event memuat field PRD §7.2 dan tidak pernah menampilkan NIK
 
 test("AL-5: Super Admin membuka Audit log tanpa tombol ekspor; API ekspor menolak tanpa E-12 (US-1502 AC1, US-1503 AC2)", async () => {
   const awal = tungguDaftar(pSuper);
+  // TD-650: jawaban pemeriksaan hak ekspor layar sendiri ditunggu dulu, agar "tombol tidak ada" tidak lulus hanya
+  // karena pemeriksaan belum selesai.
+  const hakLayar = pSuper.waitForResponse(
+    (r) => r.request().method() === "GET" && new URL(r.url()).pathname === "/bff/backoffice/v1/audit-export/access",
+  );
   await pSuper.goto(E2E.backoffice());
   await pSuper.getByRole("navigation", { name: "Menu" }).getByRole("link", { name: "Audit log" }).click();
   expect((await itemDari(await awal)).length).toBe(20);
+  expect((await hakLayar).status(), "pemeriksaan hak ekspor layar").toBe(403);
   await expect(barisTabel(pSuper)).toHaveCount(20);
   await expect(pSuper.getByRole("button", { name: "Cari", exact: true })).toBeVisible();
-  // Tombol ekspor tidak pernah muncul setelah pemeriksaan hak ekspor selesai.
+  // Tombol ekspor tidak pernah muncul setelah pemeriksaan hak ekspor selesai; 403 sub-peran tidak memunculkan
+  // pesan "Hak ekspor belum dapat diperiksa" (pesan itu hanya untuk 429/503/CSRF).
   const hak = await bff(pSuper, "GET", "/backoffice/v1/audit-export/access");
   expect(hak.status).toBe(403);
   await expect(pSuper.getByRole("button", { name: "Ekspor CSV" })).toHaveCount(0);
   await expect(pSuper.getByText(/Ekspor CSV memuat hasil filter/)).toHaveCount(0);
+  await expect(pSuper.getByText("Hak ekspor belum dapat diperiksa")).toHaveCount(0);
+  // TD-651: tanpa detail terbuka, tabel selebar area konten (bukan ±60%).
+  const lebarTabel = await pSuper.getByRole("region", { name: "Hasil audit log" }).evaluate((e) => e.getBoundingClientRect().width);
+  const lebarWadah = await pSuper.getByRole("region", { name: "Hasil audit log" }).evaluate((e) => e.parentElement?.getBoundingClientRect().width ?? 0);
+  expect(lebarTabel / lebarWadah, "lebar tabel terhadap wadah").toBeGreaterThan(0.98);
   await cuplik(pSuper, "audit-log-super-admin");
 
   expect((await bff(pSuper, "GET", `/backoffice/v1/audit-export?object_id=${sasaran.accountId}`)).status).toBe(403);

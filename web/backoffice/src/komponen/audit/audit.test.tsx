@@ -288,6 +288,18 @@ describe("panel detail", () => {
     }
   });
 
+  // TD-651: tanpa detail terbuka tabel memakai satu kolom penuh; membuka detail kembali ke dua kolom.
+  test("tata letak satu kolom saat detail tertutup, dua kolom saat detail terbuka", async () => {
+    render(<PanelAuditLog csrfToken="csrf" klien={klienUji()} />);
+    const wadah = (await screen.findByRole("region", { name: "Hasil audit log" })).parentElement;
+    expect(wadah?.className).toBe("bo-verif bo-verif--tunggal");
+    fireEvent.click(screen.getByRole("button", { name: /Lihat/ }));
+    await screen.findByTestId("detail-event-id");
+    expect(wadah?.className).toBe("bo-verif");
+    fireEvent.click(screen.getByRole("button", { name: "Tutup" }));
+    expect(wadah?.className).toBe("bo-verif bo-verif--tunggal");
+  });
+
   test("menutup panel membuang isi detail dari DOM; tidak ada penyimpanan peramban", async () => {
     render(<PanelAuditLog csrfToken="csrf" klien={klienUji()} />);
     fireEvent.click(await screen.findByRole("button", { name: /Lihat/ }));
@@ -314,6 +326,47 @@ describe("ekspor CSV (US-1503)", () => {
     render(<PanelAuditLog csrfToken="csrf" klien={klienUji({ bolehEkspor: () => gagal(403) })} />);
     await screen.findByText("E-07 Verifikasi identitas");
     await waitFor(() => { expect(screen.queryByRole("button", { name: "Ekspor CSV" })).toBeNull(); });
+  });
+
+  // trace: US-1503 AC2 (penolakan sub-peran tetap senyap), TD-650
+  test("403 sub-peran: tanpa tombol dan tanpa pesan pemeriksaan hak ekspor", async () => {
+    render(<PanelAuditLog csrfToken="csrf" klien={klienUji({ bolehEkspor: () => gagal(403) })} />);
+    await screen.findByText("E-07 Verifikasi identitas");
+    await waitFor(() => { expect(screen.queryByRole("button", { name: "Ekspor CSV" })).toBeNull(); });
+    expect(screen.queryByText("Hak ekspor belum dapat diperiksa")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Periksa lagi" })).toBeNull();
+  });
+
+  // trace: US-1503 AC1, TD-650: pemeriksaan hak ekspor gagal karena batas laju, database audit, atau CSRF tidak boleh
+  // membuat tombol hilang tanpa penjelasan; pemeriksaan ulang yang berhasil memunculkan tombol dan menghapus pesan.
+  test.each([
+    [429, undefined, /Terlalu banyak permintaan/],
+    [503, undefined, /Database audit sedang tidak tersedia/],
+    [403, RC.csrfDitolak, /tidak dapat diverifikasi/],
+  ] as const)("hak ekspor gagal %i: pesan status, tombol tetap tersembunyi, Periksa lagi memulihkan", async (status, kode, pesan) => {
+    let panggilan = 0;
+    const bolehEkspor = vi.fn(() => (++panggilan === 1 ? gagal(status, kode) : ok(true)));
+    render(<PanelAuditLog csrfToken="csrf" klien={klienUji({ bolehEkspor })} />);
+    const peringatan = (await screen.findByText("Hak ekspor belum dapat diperiksa")).closest("[role=status]");
+    expect(peringatan).not.toBeNull();
+    expect(within(peringatan as HTMLElement).getByText(pesan)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Ekspor CSV" })).toBeNull();
+    // Daftar tetap tampil: kegagalan hak ekspor tidak memblokir layar.
+    expect(within(screen.getByRole("table")).getByText("E-07 Verifikasi identitas")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Periksa lagi" }));
+    expect(await screen.findByRole("button", { name: "Ekspor CSV" })).toBeTruthy();
+    expect(screen.queryByText("Hak ekspor belum dapat diperiksa")).toBeNull();
+    expect(bolehEkspor).toHaveBeenCalledTimes(2);
+  });
+
+  // NEGATIF TD-650: pemeriksaan ulang yang dijawab 403 sub-peran menghapus pesan tanpa memunculkan tombol.
+  test("Periksa lagi yang dijawab 403 sub-peran: pesan hilang, tombol tetap tidak ada", async () => {
+    let panggilan = 0;
+    render(<PanelAuditLog csrfToken="csrf" klien={klienUji({ bolehEkspor: () => (++panggilan === 1 ? gagal(429) : gagal(403)) })} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Periksa lagi" }));
+    await waitFor(() => { expect(screen.queryByText("Hak ekspor belum dapat diperiksa")).toBeNull(); });
+    expect(screen.queryByRole("button", { name: "Ekspor CSV" })).toBeNull();
+    expect(screen.queryByText("Tidak ada akses")).toBeNull();
   });
 
   // trace: US-1503 AC1 (Auditor mengekspor hasil filter yang sedang diterapkan), TC-US-1503-1
