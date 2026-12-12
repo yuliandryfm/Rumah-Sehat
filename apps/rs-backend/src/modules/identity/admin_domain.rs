@@ -47,6 +47,10 @@ pub enum AdminRuleViolation {
     SuperAdminExists,
     /// Undangan ulang bootstrap ditolak: ada Super Admin aktif, atau tidak tepat satu yang menunggu aktivasi.
     NoPendingBootstrapAccount,
+    /// Batal undangan ditolak: undangan sudah diterima (akun aktif, login pertama selesai; US-208 TD-653).
+    InvitationAccepted,
+    /// Batal undangan ditolak: undangan sudah dibatalkan sebelumnya (US-208 TD-653).
+    InvitationCancelled,
 }
 
 impl AdminRuleViolation {
@@ -65,6 +69,8 @@ impl AdminRuleViolation {
             Self::NoChange => "no_change",
             Self::SuperAdminExists => "super_admin_exists",
             Self::NoPendingBootstrapAccount => "no_pending_bootstrap_account",
+            Self::InvitationAccepted => "invitation_already_accepted",
+            Self::InvitationCancelled => "invitation_already_cancelled",
         }
     }
 }
@@ -252,6 +258,68 @@ pub fn bootstrap_reissue_target(census: &AdminCensus) -> Result<Uuid, AdminRuleV
     }
 }
 
+/// Kode alasan pembatalan undangan admin (US-208 TD-653): `account.status_reason` akun `pending_activation` yang
+/// dibatalkan (menjadi `inactive` sampai worker IdP menghapus pengguna Keycloak-nya), `account.delete_reason` akun
+/// yang dihapus lunak karena pembatalan, dan `rs_admin_role.delete_reason` sub-peran yang dicabut karenanya.
+pub const INVITATION_CANCELLED: &str = "admin_invitation_cancelled";
+
+/// Jalur pembatalan undangan admin menurut keadaan akun sasaran (US-208 TD-653).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CancelPath {
+    /// Worker IdP belum membuat pengguna Keycloak (`pending_provisioning`): akun dihapus lunak seketika.
+    Provisioning,
+    /// Pengguna Keycloak dan email undangan sudah ada (`pending_activation`): akun `inactive`, worker IdP menghapus
+    /// pengguna Keycloak lalu menghapus lunak akunnya.
+    Activation,
+}
+
+/// Penolakan pembatalan undangan.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CancelRefusal {
+    /// Akun tidak ada, atau dihapus karena sebab lain (`404`).
+    NotFound,
+    /// Pelanggaran aturan (`409` `3005`).
+    Rule(AdminRuleViolation),
+}
+
+/// Keadaan akun admin sasaran yang relevan untuk pembatalan undangan (dibaca dengan kunci baris).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InvitationState<'a> {
+    /// `account.status` apa adanya.
+    pub status: &'a str,
+    /// `account.status_reason`.
+    pub status_reason: Option<&'a str>,
+    /// Sudah dihapus lunak.
+    pub deleted: bool,
+    /// `account.delete_reason`.
+    pub delete_reason: Option<&'a str>,
+}
+
+/// US-208 TD-653: undangan hanya dapat dibatalkan selama belum diterima (`pending_provisioning` atau
+/// `pending_activation`). Undangan yang sudah dibatalkan (masih menunggu worker IdP atau sudah dihapus lunak karena
+/// pembatalan) = `InvitationCancelled`; akun aktif = `InvitationAccepted`; akun yang dinonaktifkan = `TargetInactive`;
+/// akun yang dihapus karena sebab lain (mis. penyediaan gagal) tidak ada lagi di daftar = `NotFound`.
+pub fn plan_invitation_cancel(s: InvitationState<'_>) -> Result<CancelPath, CancelRefusal> {
+    let cancelled = |r: Option<&str>| r == Some(INVITATION_CANCELLED);
+    if s.deleted {
+        return Err(if cancelled(s.delete_reason) {
+            CancelRefusal::Rule(AdminRuleViolation::InvitationCancelled)
+        } else {
+            CancelRefusal::NotFound
+        });
+    }
+    match s.status {
+        "pending_provisioning" => Ok(CancelPath::Provisioning),
+        "pending_activation" => Ok(CancelPath::Activation),
+        "active" => Err(CancelRefusal::Rule(AdminRuleViolation::InvitationAccepted)),
+        "inactive" if cancelled(s.status_reason) => {
+            Err(CancelRefusal::Rule(AdminRuleViolation::InvitationCancelled))
+        }
+        "inactive" => Err(CancelRefusal::Rule(AdminRuleViolation::TargetInactive)),
+        _ => Err(CancelRefusal::NotFound),
+    }
+}
+
 /// Sub-peran sensitif yang pemberiannya wajib diberitahukan ke semua Super Admin dan Auditor aktif
 /// (US-208 AC8, UP-76 d-2). Kanal notifikasi admin (US-1003) ada di Fase 2; sampai saat itu pemberian
 /// tercatat di E-11 dan ditandai `sensitive_grant` supaya dapat ditinjau.
@@ -321,6 +389,73 @@ mod tests {
 
     fn census(accounts: Vec<AdminAccount>) -> AdminCensus {
         AdminCensus { accounts }
+    }
+
+    fn inv<'a>(
+        status: &'a str,
+        status_reason: Option<&'a str>,
+        deleted: bool,
+        delete_reason: Option<&'a str>,
+    ) -> InvitationState<'a> {
+        InvitationState {
+            status,
+            status_reason,
+            deleted,
+            delete_reason,
+        }
+    }
+
+    // trace: US-208 TD-653 (batal undangan hanya sebelum diterima; sudah diterima/dibatalkan = 3005)
+    #[test]
+    fn invitation_cancel_depends_on_the_locked_account_state() {
+        use CancelRefusal::*;
+        let c = Some(INVITATION_CANCELLED);
+        assert_eq!(
+            plan_invitation_cancel(inv("pending_provisioning", None, false, None)),
+            Ok(CancelPath::Provisioning)
+        );
+        assert_eq!(
+            plan_invitation_cancel(inv("pending_activation", None, false, None)),
+            Ok(CancelPath::Activation)
+        );
+        // NEGATIF: sudah diterima, sudah dibatalkan (menunggu worker atau sudah terhapus), dinonaktifkan, terhapus lain.
+        assert_eq!(
+            plan_invitation_cancel(inv("active", None, false, None)),
+            Err(Rule(AdminRuleViolation::InvitationAccepted))
+        );
+        assert_eq!(
+            plan_invitation_cancel(inv("inactive", c, false, None)),
+            Err(Rule(AdminRuleViolation::InvitationCancelled))
+        );
+        assert_eq!(
+            plan_invitation_cancel(inv("inactive", None, true, c)),
+            Err(Rule(AdminRuleViolation::InvitationCancelled))
+        );
+        assert_eq!(
+            plan_invitation_cancel(inv("pending_provisioning", None, true, c)),
+            Err(Rule(AdminRuleViolation::InvitationCancelled))
+        );
+        assert_eq!(
+            plan_invitation_cancel(inv("inactive", Some("Kontrak berakhir"), false, None)),
+            Err(Rule(AdminRuleViolation::TargetInactive))
+        );
+        assert_eq!(
+            plan_invitation_cancel(inv(
+                "pending_provisioning",
+                None,
+                true,
+                Some("provisioning_failed")
+            )),
+            Err(NotFound)
+        );
+        assert_eq!(
+            plan_invitation_cancel(inv("pending_activation", None, true, Some("uji"))),
+            Err(NotFound)
+        );
+        assert_eq!(
+            plan_invitation_cancel(inv("lain", None, false, None)),
+            Err(NotFound)
+        );
     }
 
     const A: AccountStatus = AccountStatus::Active;

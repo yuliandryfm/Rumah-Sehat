@@ -1238,6 +1238,8 @@ async fn site_promo_is_information_only_and_never_changes_prices() {
             "image",
             "link_target_ref",
             "link_target_type",
+            // TD-668 Q1: batas akhir tayang ("Berlaku sampai"), bukan data harga.
+            "publish_end_at",
             "published_at",
             "site_page",
             "title"

@@ -398,12 +398,16 @@ impl ContentFields {
         {
             errors.push(too_long("image_alt_text", ALT_TEXT_MAX));
         }
+        // Promo kanal situs tampil di Beranda dan `/promo` tanpa melihat halaman tujuan (KEPUTUSAN-1705), sehingga
+        // halaman situs opsional untuk promo (TD-668 Q2, `ck_cms_content_channel_site_page`); jenis lain tetap wajib.
         match (self.channel.includes_site(), self.site_page) {
-            (true, None) => errors.push(FieldError::new(
-                "site_page",
-                "required",
-                "Halaman situs tujuan wajib dipilih untuk kanal situs",
-            )),
+            (true, None) if self.content_type != ContentType::Promo => {
+                errors.push(FieldError::new(
+                    "site_page",
+                    "required",
+                    "Halaman situs tujuan wajib dipilih untuk kanal situs",
+                ))
+            }
             (false, Some(_)) => errors.push(FieldError::new(
                 "site_page",
                 "not_allowed",
@@ -926,6 +930,39 @@ mod tests {
             .normalized()
             .unwrap_err();
         assert_eq!(e[0].code, "not_allowed");
+    }
+
+    // trace: TD-668 Q2 (CR-058)
+    #[test]
+    fn promo_site_page_is_optional_but_other_types_still_require_it() {
+        let codes = |f: ContentFields| -> Vec<(String, String)> {
+            f.normalized()
+                .unwrap_err()
+                .into_iter()
+                .map(|x| (x.field, x.code))
+                .collect()
+        };
+        let e = |f: &str, c: &str| (f.to_string(), c.to_string());
+        for channel in [Channel::Site, Channel::AppAndSite] {
+            let mut f = fields(channel, None);
+            f.content_type = ContentType::Promo;
+            assert_eq!(f.normalized().unwrap().site_page, None);
+            let mut f = fields(channel, Some(SitePage::Home));
+            f.content_type = ContentType::Promo;
+            assert_eq!(f.normalized().unwrap().site_page, Some(SitePage::Home));
+            for t in [
+                ContentType::Article,
+                ContentType::Banner,
+                ContentType::InfoPage,
+            ] {
+                let mut f = fields(channel, None);
+                f.content_type = t;
+                assert_eq!(codes(f), [e("site_page", "required")]);
+            }
+        }
+        let mut f = fields(Channel::App, Some(SitePage::Home));
+        f.content_type = ContentType::Promo;
+        assert_eq!(codes(f), [e("site_page", "not_allowed")]);
     }
 
     #[test]

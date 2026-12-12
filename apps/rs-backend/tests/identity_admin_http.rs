@@ -867,3 +867,197 @@ async fn last_active_auditor_cannot_be_deactivated_over_http() {
     assert_eq!(code(&r), "3103");
     assert_eq!(f.status(auditor).await, "active");
 }
+
+async fn cancel_invitation(addr: SocketAddr, target: &str, token: &str) -> Resp {
+    request(
+        addr,
+        "POST",
+        &format!("{LIST}/{target}/cancel-invitation"),
+        &[&format!("Authorization: Bearer {token}")],
+    )
+    .await
+}
+
+/// Keadaan akun untuk pembatalan undangan: (status, terhapus, alasan hapus, NIK staf masih tersimpan).
+async fn invitation_row(pool: &PgPool, id: Uuid) -> (String, bool, Option<String>, bool) {
+    sqlx::query_as(
+        "SELECT status, deleted_at IS NOT NULL, delete_reason, staff_nik_bidx IS NOT NULL \
+         FROM app.account WHERE id = $1",
+    )
+    .bind(id)
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+// trace: US-208 TD-653 (`[USER]` 2026-12-12 "A"): batal undangan lewat HTTP: hanya Super Admin (2003), undangan diproses
+// dan terkirim dibatalkan (sub-peran dicabut, NIK staf dikosongkan, audit E-10/E-11 bersih), sudah dibatalkan/diterima/
+// dinonaktifkan 3005 dengan audit hasil gagal, ID tidak ada atau bukan UUID 404, email bebas lagi sesudah pembatalan
+#[tokio::test]
+async fn super_admin_cancels_unaccepted_invitations_with_registered_rejections() {
+    let f = Fixture::new(true).await;
+    let (sa, token) = f.admin(&[AdminSubRole::SuperAdmin]).await;
+    let (staff, staff_token) = f.admin(&[AdminSubRole::Content]).await;
+    let mail = unique_email("batal");
+    let created = f
+        .create(
+            &token,
+            &json!({"email": mail, "full_name": "Undangan Batal Sintetis",
+                    "sub_roles": ["verifier", "content"], "staff_nik": STAFF_NIK}),
+        )
+        .await;
+    assert_eq!(created.status, 201, "{}", created.body);
+    let id: Uuid = created.json()["data"]["account_id"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    let target = id.hyphenated().to_string();
+
+    // NEGATIF: bukan Super Admin = 403 `2003` dari kebijakan rute, tanpa perubahan.
+    let r = cancel_invitation(f.addr, &target, &staff_token).await;
+    assert_eq!(r.status, 403, "{}", r.body);
+    assert_eq!(code(&r), "2003");
+    assert_eq!(
+        invitation_row(&f.pool, id).await,
+        ("pending_provisioning".into(), false, None, true)
+    );
+    assert_eq!(active_roles(&f.pool, id).await, ["content", "verifier"]);
+
+    // Undangan yang masih diproses worker: dibatalkan dan dihapus lunak seketika.
+    let r = cancel_invitation(f.addr, &target, &token).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(r.header("cache-control"), Some("no-store"));
+    assert_eq!(r.json()["data"]["status"], "invitation_cancelled");
+    assert_eq!(r.json()["data"]["account_id"], target);
+    common::assert_sukses(
+        "POST",
+        "/backoffice/v1/admin-accounts/{account_id}/cancel-invitation",
+    );
+    assert_eq!(
+        invitation_row(&f.pool, id).await,
+        (
+            "pending_provisioning".into(),
+            true,
+            Some("admin_invitation_cancelled".into()),
+            false
+        )
+    );
+    assert!(active_roles(&f.pool, id).await.is_empty());
+    let evs = events(&f.relay, id).await;
+    let cancel: Vec<Value> = evs
+        .iter()
+        .filter(|e| e["action_name"] == "admin_invitation_cancelled")
+        .cloned()
+        .collect();
+    assert_eq!(cancel.len(), 1, "{cancel:?}");
+    audit_support::assert_events_complete(&cancel, &["e_10"]);
+    assert_eq!(cancel[0]["outcome"], "success");
+    assert_eq!(cancel[0]["actor_account_id"], sa.hyphenated().to_string());
+    let revoked = evs
+        .iter()
+        .filter(|e| e["action_name"] == "sub_role_revoked")
+        .count();
+    assert_eq!(revoked, 2);
+    let text = serde_json::to_string(&evs).unwrap();
+    assert!(!text.contains(&mail) && !text.contains("Undangan Batal") && !text.contains(STAFF_NIK));
+    // Daftar tidak lagi memuat undangan yang dihapus.
+    let list = f.get(&token).await;
+    assert!(
+        !list.body.contains(&target),
+        "undangan dibatalkan tidak tampil"
+    );
+
+    // Sudah dibatalkan: 409 `3005`, hasil gagal tercatat (E-10, kode alasan, tanpa data pribadi).
+    let r = cancel_invitation(f.addr, &target, &token).await;
+    assert_eq!(r.status, 409, "{}", r.body);
+    assert_eq!(code(&r), "3005");
+    let failed: Vec<Value> = events(&f.relay, id)
+        .await
+        .into_iter()
+        .filter(|e| e["action_name"] == "admin_invitation_cancelled" && e["outcome"] == "failure")
+        .collect();
+    assert_eq!(failed.len(), 1);
+    assert_eq!(
+        failed[0]["outcome_reason_code"],
+        "invitation_already_cancelled"
+    );
+    audit_support::assert_events_complete(&failed, &["e_10"]);
+
+    // Email bebas lagi: undangan ulang ke alamat yang sama diterima.
+    let again = f
+        .create(
+            &token,
+            &json!({"email": mail, "full_name": "Undangan Ulang", "sub_roles": ["content"]}),
+        )
+        .await;
+    assert_eq!(again.status, 201, "{}", again.body);
+
+    // Undangan yang sudah terkirim (menunggu aktivasi; akun lama tanpa niat create_user): nonaktif seketika, tampil
+    // "dibatalkan" di daftar tanpa sub-peran, worker menonaktifkan pengguna Keycloak lewat niat disable_user.
+    let (sent, _t) = f.admin(&[AdminSubRole::Finance]).await;
+    sqlx::query("UPDATE app.account SET status = 'pending_activation' WHERE id = $1")
+        .bind(sent)
+        .execute(&f.pool)
+        .await
+        .unwrap();
+    let r = cancel_invitation(f.addr, &sent.hyphenated().to_string(), &token).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(f.status(sent).await, "inactive");
+    assert!(active_roles(&f.pool, sent).await.is_empty());
+    let row = f.get(&token).await.json()["data"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["account_id"] == sent.hyphenated().to_string())
+        .cloned()
+        .unwrap();
+    assert_eq!(row["status"], "invitation_cancelled");
+    assert_eq!(row["sub_roles"], json!([]));
+    let intent: (String, String) = sqlx::query_as(
+        "SELECT operation, purpose FROM app.idp_provisioning_intent WHERE account_id = $1",
+    )
+    .bind(sent)
+    .fetch_one(&f.pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        intent,
+        ("disable_user".into(), "account_deactivation".into())
+    );
+    let r = cancel_invitation(f.addr, &sent.hyphenated().to_string(), &token).await;
+    assert_eq!((r.status, code(&r)), (409, "3005".to_string()));
+
+    // NEGATIF: undangan sudah diterima (akun aktif) = 409 `3005`, sub-peran tetap.
+    let r = cancel_invitation(f.addr, &staff.hyphenated().to_string(), &token).await;
+    assert_eq!(r.status, 409, "{}", r.body);
+    assert_eq!(code(&r), "3005");
+    assert_eq!(f.status(staff).await, "active");
+    assert_eq!(active_roles(&f.pool, staff).await, ["content"]);
+    let accepted: Vec<Value> = events(&f.relay, staff)
+        .await
+        .into_iter()
+        .filter(|e| e["outcome_reason_code"] == "invitation_already_accepted")
+        .collect();
+    assert_eq!(accepted.len(), 1);
+
+    // NEGATIF: akun yang dinonaktifkan biasa = 3005; akun tidak ada dan ID bukan UUID = 404.
+    let r = f
+        .deactivate(
+            &staff.hyphenated().to_string(),
+            &token,
+            &json!({"reason": "Kontrak kerja berakhir"}),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let r = cancel_invitation(f.addr, &staff.hyphenated().to_string(), &token).await;
+    assert_eq!((r.status, code(&r)), (409, "3005".to_string()));
+    let r = cancel_invitation(f.addr, &new_id().hyphenated().to_string(), &token).await;
+    assert_eq!(r.status, 404, "{}", r.body);
+    let r = cancel_invitation(f.addr, "bukan-uuid", &token).await;
+    assert_eq!(r.status, 404, "{}", r.body);
+    // Super Admin sendiri (aktif) = undangan sudah diterima.
+    let r = cancel_invitation(f.addr, &sa.hyphenated().to_string(), &token).await;
+    assert_eq!((r.status, code(&r)), (409, "3005".to_string()));
+    assert_eq!(f.status(sa).await, "active");
+}

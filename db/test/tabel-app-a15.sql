@@ -62,7 +62,7 @@ SELECT pg_temp.uji_nol('A15.4 CHECK enum persis (jenis, tujuan tautan, status, k
       ('ck_cms_content_editorial_status', 'CHECK ((editorial_status = ANY (ARRAY[''draft''::text, ''scheduled''::text, ''archived''::text])))'),
       ('ck_cms_content_channel', 'CHECK ((channel = ANY (ARRAY[''app''::text, ''site''::text, ''app_and_site''::text])))'),
       ('ck_cms_content_site_page', 'CHECK ((site_page = ANY (ARRAY[''home''::text, ''about''::text, ''services''::text, ''for_business''::text, ''partners''::text, ''articles''::text, ''contact''::text, ''download_app''::text, ''privacy_terms''::text])))'),
-      ('ck_cms_content_channel_site_page', 'CHECK (((channel = ''app''::text) = (site_page IS NULL)))'),
+      ('ck_cms_content_channel_site_page', 'CHECK ((((channel <> ''app''::text) OR (site_page IS NULL)) AND ((channel = ''app''::text) OR (site_page IS NOT NULL) OR (content_type = ''promo''::text))))'),
       ('ck_cms_content_scheduled_start', 'CHECK (((editorial_status <> ''scheduled''::text) OR (publish_start_at IS NOT NULL)))'),
       ('ck_cms_content_publish_window', 'CHECK (((publish_end_at IS NULL) OR (publish_end_at > publish_start_at)))')) v(n, def),
         LATERAL (SELECT format('%s: %s', v.n, coalesce(pg_get_constraintdef(k.oid), '<tidak ada>')) AS x
@@ -115,6 +115,16 @@ SELECT pg_temp.uji_boleh('A15.4 rs_api memulihkan konten terhapus', 'rs_api',
 SELECT pg_temp.uji_tolak('A15.4 NEG kanal situs tanpa halaman tujuan (US-1802 AC1)', 'rs_api',
   'INSERT INTO app.cms_content (id, content_type, title, editorial_status, channel) VALUES (''00000000-0000-7000-8000-0000000a1523'', ''article'', ''x'', ''draft'', ''site'')',
   '23514', 'ck_cms_content_channel_site_page');
+SELECT pg_temp.uji_tolak('A15.4 NEG kanal aplikasi+situs tanpa halaman tujuan untuk jenis selain promo (TD-668 Q2)', 'rs_api',
+  'INSERT INTO app.cms_content (id, content_type, title, editorial_status, channel) VALUES (''00000000-0000-7000-8000-0000000a1523'', ''banner'', ''x'', ''draft'', ''app_and_site'')',
+  '23514', 'ck_cms_content_channel_site_page');
+SELECT pg_temp.uji_tolak('A15.4 NEG promo kanal aplikasi dengan halaman situs (TD-668 Q2)', 'rs_api',
+  'INSERT INTO app.cms_content (id, content_type, title, editorial_status, channel, site_page) VALUES (''00000000-0000-7000-8000-0000000a1523'', ''promo'', ''x'', ''draft'', ''app'', ''home'')',
+  '23514', 'ck_cms_content_channel_site_page');
+SELECT pg_temp.uji_boleh('A15.4 promo kanal situs tanpa halaman tujuan diterima (TD-668 Q2, CR-058)', 'rs_api',
+  'INSERT INTO app.cms_content (id, content_type, title, editorial_status, channel) VALUES '
+  || '(''00000000-0000-7000-8000-0000000a1541'', ''promo'', ''Promo sintetis situs'', ''draft'', ''site''), '
+  || '(''00000000-0000-7000-8000-0000000a1542'', ''promo'', ''Promo sintetis dua kanal'', ''draft'', ''app_and_site'')', 2);
 SELECT pg_temp.uji_tolak('A15.4 NEG kanal aplikasi dengan halaman situs', 'rs_api',
   'INSERT INTO app.cms_content (id, content_type, title, editorial_status, channel, site_page) VALUES (''00000000-0000-7000-8000-0000000a1523'', ''article'', ''x'', ''draft'', ''app'', ''home'')',
   '23514', 'ck_cms_content_channel_site_page');

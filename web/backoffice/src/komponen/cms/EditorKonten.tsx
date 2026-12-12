@@ -180,6 +180,10 @@ export function EditorKonten({ csrfToken, kontenId, klien }: EditorKontenProps) 
 
   const terkunci = konten !== null && !bolehDiubah(konten);
   const untukSitus = kanal !== "app" && !teksSitus;
+  // Promo kanal situs tampil di Beranda dan halaman Promo tanpa melihat halaman tujuan (KEPUTUSAN-1705), sehingga
+  // isian halaman situs disembunyikan dan tidak dikirim untuk promo (TD-668 Q2, jawaban pemilik 2026-12-11).
+  const promoSitus = untukSitus && jenis === "promo";
+  const pilihHalaman = untukSitus && !promoSitus;
   const galatJudul = galat?.isian.filter((e) => e.field === "title") ?? [];
   const galatIsi = galat?.isian.filter((e) => e.field === "body") ?? [];
   const galatLain = galat?.isian.filter((e) => e.field !== "title" && e.field !== "body" && !e.field.startsWith("text_fields.")) ?? [];
@@ -204,7 +208,7 @@ export function EditorKonten({ csrfToken, kontenId, klien }: EditorKontenProps) 
     title: judul.trim(),
     content_type: jenis,
     channel: kanal,
-    site_page: untukSitus ? halaman : null,
+    site_page: pilihHalaman ? halaman : null,
     body: isi,
     category: konten?.category ?? null,
     link_target_type: konten?.link_target_type ?? null,
@@ -321,7 +325,7 @@ export function EditorKonten({ csrfToken, kontenId, klien }: EditorKontenProps) 
           <p>
             {teksSitus
               ? `Bila teks "${spek.label}" sedang memiliki versi tayang, versi itu berakhir dan digantikan versi ini.`
-              : untukSitus
+              : pilihHalaman
               ? `Bila halaman "${LABEL_HALAMAN[halaman]}" sedang memiliki versi tayang, versi itu berakhir dan digantikan versi ini.`
               : `Konten tampil di kanal ${LABEL_KANAL[kanal]}.`}
           </p>
@@ -389,8 +393,11 @@ export function EditorKonten({ csrfToken, kontenId, klien }: EditorKontenProps) 
               ))}
             </fieldset>
           ) : null}
-          {untukSitus ? (
+          {pilihHalaman ? (
             <Pilih label="Halaman situs tujuan" nilai={halaman} disabled={terkunci} opsi={URUTAN_HALAMAN.map((v) => ({ v, l: LABEL_HALAMAN[v] }))} onUbah={setHalaman} />
+          ) : null}
+          {promoSitus ? (
+            <p className="bo-bantu">Promo kanal situs tampil di bagian Promo Beranda (tiga terbaru) dan di halaman Promo situs.</p>
           ) : null}
           {teksSitus ? null : (
           <div className="rs-field">
@@ -478,6 +485,7 @@ export function EditorKonten({ csrfToken, kontenId, klien }: EditorKontenProps) 
                     Selesai tayang
                   </label>
                   <input id={idSelesai} type="datetime-local" className="rs-field__input" value={selesai} onChange={(e) => { setSelesai(e.target.value); }} />
+                  {promoSitus ? <p className="rs-field__hint">Untuk promo, tanggal ini tampil di situs sebagai &quot;Berlaku sampai&quot;.</p> : null}
                 </div>
               </fieldset>
             </>

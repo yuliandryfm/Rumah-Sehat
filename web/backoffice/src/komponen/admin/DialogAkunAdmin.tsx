@@ -263,3 +263,69 @@ export function DialogNonaktifkanAdmin({
     </Dialog>
   );
 }
+
+/**
+ * Konfirmasi batal undangan admin (US-208 TD-653, `[USER]` 2026-12-12 "A"). Tanpa alasan (aksi, pelaku, dan waktunya
+ * tercatat di audit log); penjelasan efek ditulis di dialog supaya Super Admin tahu apa yang terjadi sebelum menekan.
+ */
+export function DialogBatalkanUndangan({
+  akun,
+  klien,
+  onSelesai,
+  onBatal,
+  onKonflik,
+}: {
+  akun: AkunAdmin;
+  klien: KlienAdmin;
+  onSelesai: (pesan: string) => void;
+  onBatal: () => void;
+  /** Status undangan berubah sejak daftar dimuat (409): daftar dimuat ulang, pesan tetap tampil di dialog. */
+  onKonflik: () => void;
+}) {
+  const [galatServer, setGalatServer] = useState<string | null>(null);
+  const [kirim, setKirim] = useState(false);
+
+  const batalkan = async () => {
+    setKirim(true);
+    setGalatServer(null);
+    const r = await klien.batalkanUndangan(akun.account_id);
+    setKirim(false);
+    if (r.ok) {
+      onSelesai(`Undangan untuk ${akun.full_name} dibatalkan. Tautan undangannya tidak dapat dipakai lagi.`);
+      return;
+    }
+    setGalatServer(r.pesan);
+    if (r.status === 409) onKonflik();
+  };
+
+  return (
+    <Dialog
+      open
+      role="alertdialog"
+      title={`Batalkan undangan untuk ${akun.full_name}?`}
+      description={`Tautan undangan yang dikirim ke ${akun.email} langsung tidak berlaku, dan sub-peran yang diberikan bersama undangan dicabut.`}
+      onClose={onBatal}
+      dismissible={!kirim}
+      actions={
+        <>
+          <Button variant="secondary" onClick={onBatal} disabled={kirim}>
+            Kembali
+          </Button>
+          <Button variant="destructive" loading={kirim} loadingLabel="Membatalkan..." onClick={() => void batalkan()}>
+            Batalkan undangan
+          </Button>
+        </>
+      }
+    >
+      <p className="bo-kecil">
+        Akun ini belum pernah dipakai masuk. Bila orang yang sama perlu akses nanti, kirim undangan baru lewat Tambah admin.
+        Pembatalan tercatat di audit log.
+      </p>
+      {galatServer === null ? null : (
+        <Alert variant="danger" title="Undangan belum dibatalkan">
+          {galatServer}
+        </Alert>
+      )}
+    </Dialog>
+  );
+}

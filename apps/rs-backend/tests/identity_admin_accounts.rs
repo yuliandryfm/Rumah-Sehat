@@ -1322,3 +1322,138 @@ async fn resend_invite_only_for_pending_accounts_by_super_admin() {
     let err = e.svc.resend_invite(&actor(sa), new_id()).await.unwrap_err();
     assert_eq!(err, IdentityError::NotFound);
 }
+
+// ---------------------------------------------------------------- TD-653 batal undangan
+
+/// Aktivasi login pertama seperti `admin_repo::activate_pending_admin` (UPDATE berpenjaga status pada baris akun).
+const ACTIVATE_SQL: &str = "UPDATE app.account SET status = 'active', status_changed_at = now(), updated_at = now() \
+     WHERE id = $1 AND account_type = 'rs_admin' AND status = 'pending_activation' AND deleted_at IS NULL";
+
+// trace: US-208 TD-653 (NEGATIF peran): pelaku bukan Super Admin aktif menurut database ditolak tanpa perubahan, dicatat
+// E-10 hasil gagal; Super Admin yang dibatalkan undangannya tidak menghapus Super Admin aktif terakhir
+#[tokio::test(flavor = "multi_thread")]
+async fn only_an_active_super_admin_cancels_and_rejections_are_audited() {
+    let _g = SERIAL.lock().await;
+    let e = env().await;
+    let sa = seed(&e.app, "active", &[SuperAdmin]).await;
+    let content = seed(&e.app, "active", &[Content]).await;
+    let demoted = seed(&e.app, "inactive", &[SuperAdmin]).await;
+    let pending = seed(&e.app, "pending_activation", &[SuperAdmin]).await;
+    for who in [content, demoted] {
+        let err = e
+            .svc
+            .cancel_invitation(&actor(who), pending)
+            .await
+            .unwrap_err();
+        assert_eq!(rule(&err), Some(AdminRuleViolation::ActorNotSuperAdmin));
+    }
+    assert_eq!(status(&e.app, pending).await, "pending_activation");
+    assert_eq!(active_roles(&e.app, pending).await, ["super_admin"]);
+    assert!(intents(&e.app, pending).await.is_empty());
+    let evs = events(&e.relay, pending).await;
+    assert_eq!(evs.len(), 2);
+    for ev in &evs {
+        assert_eq!(ev["action_name"], "admin_invitation_cancelled");
+        assert_eq!(ev["outcome"], "failure");
+        assert_eq!(ev["outcome_reason_code"], "actor_not_super_admin");
+    }
+    audit_support::assert_events_complete(&evs, &["e_10"]);
+    // Super Admin yang diundang (belum aktif) boleh dibatalkan: Super Admin aktif tetap ada.
+    e.svc.cancel_invitation(&actor(sa), pending).await.unwrap();
+    assert_eq!(status(&e.app, pending).await, "inactive");
+    assert!(active_roles(&e.app, pending).await.is_empty());
+    assert_eq!(status(&e.app, sa).await, "active");
+}
+
+// trace: US-208 TD-653 (balapan): pembatalan dan penerimaan undangan pada saat yang sama tidak keduanya berlaku. Baris
+// akun dikunci FOR UPDATE: penerimaan yang commit lebih dulu = 3005 `invitation_already_accepted` tanpa perubahan;
+// pembatalan yang commit lebih dulu = aktivasi login pertama tidak lagi berlaku
+#[tokio::test(flavor = "multi_thread")]
+async fn cancel_and_first_login_activation_never_both_succeed() {
+    let _g = SERIAL.lock().await;
+    let e = env().await;
+    let sa = seed(&e.app, "active", &[SuperAdmin]).await;
+
+    // Penerimaan memegang kunci baris dulu: pembatalan menunggu, lalu melihat akun aktif.
+    let p = seed(&e.app, "pending_activation", &[Finance]).await;
+    let mut tx = e.app.begin().await.unwrap();
+    let n = sqlx::query(ACTIVATE_SQL)
+        .bind(p)
+        .execute(&mut *tx)
+        .await
+        .unwrap()
+        .rows_affected();
+    assert_eq!(n, 1);
+    let svc = Arc::clone(&e.svc);
+    let task = tokio::spawn(async move { svc.cancel_invitation(&actor(sa), p).await });
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(!task.is_finished(), "pembatalan menunggu kunci baris akun");
+    tx.commit().await.unwrap();
+    let err = task.await.unwrap().unwrap_err();
+    assert_eq!(rule(&err), Some(AdminRuleViolation::InvitationAccepted));
+    assert_eq!(status(&e.app, p).await, "active");
+    assert_eq!(active_roles(&e.app, p).await, ["finance"]);
+    assert!(intents(&e.app, p).await.is_empty());
+
+    // Pembatalan lebih dulu: aktivasi sesudahnya tidak mengubah apa pun.
+    let q = seed(&e.app, "pending_activation", &[Finance]).await;
+    e.svc.cancel_invitation(&actor(sa), q).await.unwrap();
+    let n = sqlx::query(ACTIVATE_SQL)
+        .bind(q)
+        .execute(&e.app)
+        .await
+        .unwrap()
+        .rows_affected();
+    assert_eq!(n, 0);
+    assert_eq!(status(&e.app, q).await, "inactive");
+
+    // Bersamaan berulang: tepat satu berlaku, keadaan selalu konsisten (aktif bersub-peran atau nonaktif tanpa).
+    for _ in 0..5 {
+        let r = seed(&e.app, "pending_activation", &[Finance]).await;
+        let act = actor(sa);
+        let (cancelled, activated) = tokio::join!(
+            e.svc.cancel_invitation(&act, r),
+            sqlx::query(ACTIVATE_SQL).bind(r).execute(&e.app),
+        );
+        let activated = activated.unwrap().rows_affected() == 1;
+        assert_ne!(cancelled.is_ok(), activated, "{cancelled:?}");
+        let (st, roles) = (status(&e.app, r).await, active_roles(&e.app, r).await);
+        if activated {
+            assert_eq!((st.as_str(), roles.len()), ("active", 1));
+        } else {
+            assert_eq!((st.as_str(), roles.len()), ("inactive", 0));
+        }
+    }
+}
+
+// trace: US-208 TD-653 (balapan/klik ganda): dua pembatalan bersamaan = satu berhasil, satu 3005
+// `invitation_already_cancelled`; hanya satu niat worker IdP
+#[tokio::test(flavor = "multi_thread")]
+async fn concurrent_cancellations_record_one_effect() {
+    let _g = SERIAL.lock().await;
+    let e = env().await;
+    let sa = seed(&e.app, "active", &[SuperAdmin]).await;
+    let sa2 = seed(&e.app, "active", &[SuperAdmin]).await;
+    for _ in 0..3 {
+        let p = seed(&e.app, "pending_activation", &[Verifier, Content]).await;
+        let (a1, a2) = (actor(sa), actor(sa2));
+        let (r1, r2) = tokio::join!(
+            e.svc.cancel_invitation(&a1, p),
+            e.svc.cancel_invitation(&a2, p),
+        );
+        assert_eq!(
+            [r1.is_ok(), r2.is_ok()].iter().filter(|x| **x).count(),
+            1,
+            "{r1:?} {r2:?}"
+        );
+        let err = r1.err().or(r2.err()).unwrap();
+        assert_eq!(rule(&err), Some(AdminRuleViolation::InvitationCancelled));
+        assert_eq!(intents(&e.app, p).await.len(), 1);
+        let revoked = events(&e.relay, p)
+            .await
+            .into_iter()
+            .filter(|v| v["action_name"] == "sub_role_revoked")
+            .count();
+        assert_eq!(revoked, 2);
+    }
+}

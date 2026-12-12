@@ -7,6 +7,7 @@ import { buatKlienAdmin, type Gagal, type KlienAdmin } from "../../lib/admin/kli
 import {
   LABEL_STATUS_ADMIN,
   SUB_PERAN_ADMIN,
+  bisaBatalkanUndangan,
   labelSubPeran,
   perluNik,
   periksaPerubahan,
@@ -15,7 +16,7 @@ import {
   type KodeSubPeran,
 } from "../../lib/admin/model.ts";
 import { Halaman } from "../Halaman.tsx";
-import { DialogNonaktifkanAdmin, DialogTambahAdmin } from "./DialogAkunAdmin.tsx";
+import { DialogBatalkanUndangan, DialogNonaktifkanAdmin, DialogTambahAdmin } from "./DialogAkunAdmin.tsx";
 
 export interface PanelKelolaAdminProps {
   readonly csrfToken: string;
@@ -25,7 +26,21 @@ export interface PanelKelolaAdminProps {
 
 type Muat = { readonly s: "memuat" } | { readonly s: "siap"; readonly akun: readonly AkunAdmin[] } | { readonly s: "gagal"; readonly g: Gagal };
 
-const NADA_STATUS = { pending_provisioning: "info", pending_activation: "warning", active: "success", inactive: "neutral" } as const;
+const NADA_STATUS = {
+  pending_provisioning: "info",
+  pending_activation: "warning",
+  active: "success",
+  inactive: "neutral",
+  invitation_cancelled: "neutral",
+} as const;
+
+/** Keterangan pengganti tombol untuk baris tanpa aksi. */
+function tanpaAksi(a: AkunAdmin): string | null {
+  if (a.is_self) return "Akun Anda";
+  if (a.status === "inactive") return "Nonaktif";
+  if (a.status === "invitation_cancelled") return "Sedang dihapus";
+  return null;
+}
 
 /** Layar tanpa data saat API menjawab 403 (bukan Super Admin, US-208): tidak ada daftar yang tampil. */
 function TanpaAkses() {
@@ -141,7 +156,8 @@ function FormUbah({
  * Layar kelola admin (US-208, F1-T67), hanya Super Admin: daftar akun admin Ruang Sehat dan ganti sub-peran.
  * Aturan (akun sendiri, Super Admin/Auditor terakhir, pemisahan tugas Auditor) ditegakkan API; layar menampilkan
  * pesannya. Tambah admin dan nonaktifkan akun (US-208 AC1, AC2, AC5) mencatat niat untuk worker IdP (TD-102): akun
- * baru tampil "Undangan diproses" sampai pengguna Keycloak dan email undangannya siap.
+ * baru tampil "Undangan diproses" sampai pengguna Keycloak dan email undangannya siap. Undangan yang belum diterima dapat
+ * dibatalkan (TD-653): tautan undangan tidak berlaku, sub-peran dicabut, baris hilang setelah worker IdP selesai.
  */
 export function PanelKelolaAdmin({ csrfToken, klien }: PanelKelolaAdminProps) {
   const api = useMemo(() => klien ?? buatKlienAdmin(csrfToken), [klien, csrfToken]);
@@ -150,6 +166,7 @@ export function PanelKelolaAdmin({ csrfToken, klien }: PanelKelolaAdminProps) {
   const [pesan, setPesan] = useState<string | null>(null);
   const [tambah, setTambah] = useState(false);
   const [nonaktif, setNonaktif] = useState<AkunAdmin | null>(null);
+  const [batalUndangan, setBatalUndangan] = useState<AkunAdmin | null>(null);
 
   const ambil = useCallback(async () => {
     const r = await api.daftar();
@@ -163,6 +180,7 @@ export function PanelKelolaAdmin({ csrfToken, klien }: PanelKelolaAdminProps) {
   const selesai = (p: string) => {
     setTambah(false);
     setNonaktif(null);
+    setBatalUndangan(null);
     setUbah(null);
     setPesan(p);
     void ambil();
@@ -175,8 +193,9 @@ export function PanelKelolaAdmin({ csrfToken, klien }: PanelKelolaAdminProps) {
       judul="Kelola admin"
       bantu={
         <>
-          Undang admin baru, atur sub-perannya, atau nonaktifkan akunnya. Perubahan langsung berlaku dan dicatat di
-          audit log. Anda tidak dapat mengubah atau menonaktifkan akun Anda sendiri.
+          Undang admin baru, atur sub-perannya, nonaktifkan akunnya, atau batalkan undangan yang belum diterima.
+          Perubahan langsung berlaku dan dicatat di audit log. Anda tidak dapat mengubah atau menonaktifkan akun Anda
+          sendiri.
         </>
       }
       samping={
@@ -239,10 +258,8 @@ export function PanelKelolaAdmin({ csrfToken, klien }: PanelKelolaAdminProps) {
                     </td>
                     <td>{a.sub_roles.length === 0 ? "-" : a.sub_roles.map(labelSubPeran).join(", ")}</td>
                     <td>
-                      {a.is_self || a.status === "inactive" || a.status === "pending_provisioning" ? (
-                        <span className="bo-kecil">
-                          {a.is_self ? "Akun Anda" : a.status === "inactive" ? "Nonaktif" : "Menunggu undangan terkirim"}
-                        </span>
+                      {tanpaAksi(a) !== null ? (
+                        <span className="bo-kecil">{tanpaAksi(a)}</span>
                       ) : ubah === a.account_id ? (
                         <FormUbah
                           akun={a}
@@ -254,26 +271,43 @@ export function PanelKelolaAdmin({ csrfToken, klien }: PanelKelolaAdminProps) {
                         />
                       ) : (
                         <div className="bo-aksi">
-                          <Button
-                            variant="secondary"
-                            onClick={() => {
-                              setPesan(null);
-                              setUbah(a.account_id);
-                            }}
-                            aria-label={`Ubah sub-peran ${a.full_name}`}
-                          >
-                            Ubah sub-peran
-                          </Button>
-                          <Button
-                            variant="text"
-                            onClick={() => {
-                              setPesan(null);
-                              setNonaktif(a);
-                            }}
-                            aria-label={`Nonaktifkan ${a.full_name}`}
-                          >
-                            Nonaktifkan
-                          </Button>
+                          {a.status === "pending_provisioning" ? (
+                            <span className="bo-kecil">Menunggu undangan terkirim</span>
+                          ) : (
+                            <Button
+                              variant="secondary"
+                              onClick={() => {
+                                setPesan(null);
+                                setUbah(a.account_id);
+                              }}
+                              aria-label={`Ubah sub-peran ${a.full_name}`}
+                            >
+                              Ubah sub-peran
+                            </Button>
+                          )}
+                          {bisaBatalkanUndangan(a) ? (
+                            <Button
+                              variant="text"
+                              onClick={() => {
+                                setPesan(null);
+                                setBatalUndangan(a);
+                              }}
+                              aria-label={`Batalkan undangan ${a.full_name}`}
+                            >
+                              Batalkan undangan
+                            </Button>
+                          ) : (
+                            <Button
+                              variant="text"
+                              onClick={() => {
+                                setPesan(null);
+                                setNonaktif(a);
+                              }}
+                              aria-label={`Nonaktifkan ${a.full_name}`}
+                            >
+                              Nonaktifkan
+                            </Button>
+                          )}
                         </div>
                       )}
                     </td>
@@ -293,6 +327,19 @@ export function PanelKelolaAdmin({ csrfToken, klien }: PanelKelolaAdminProps) {
           }}
         />
       ) : null}
+      {batalUndangan === null ? null : (
+        <DialogBatalkanUndangan
+          akun={batalUndangan}
+          klien={api}
+          onSelesai={selesai}
+          onBatal={() => {
+            setBatalUndangan(null);
+          }}
+          onKonflik={() => {
+            void ambil();
+          }}
+        />
+      )}
       {nonaktif === null ? null : (
         <DialogNonaktifkanAdmin
           akun={nonaktif}

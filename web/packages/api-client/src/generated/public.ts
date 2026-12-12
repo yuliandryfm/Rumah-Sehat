@@ -371,6 +371,12 @@ export interface components {
             link_target_type?: components["schemas"]["LinkTargetType"] | null;
             /**
              * Format: date-time
+             * @description Batas akhir tayang promo ("Berlaku sampai", TD-668 Q1): hanya ada untuk promo (`null` bila tanpa batas akhir);
+             *     tidak ada di respons jenis lain (jadwal editorial halaman lain tidak dibuka, US-1801 AC5).
+             */
+            publish_end_at?: string | null;
+            /**
+             * Format: date-time
              * @description Mulai tayang (urutan tampil).
              */
             published_at: string;

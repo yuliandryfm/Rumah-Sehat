@@ -18,9 +18,30 @@ export const BATAS_PROMO_DAFTAR = 12;
 
 /**
  * Catatan tetap di detail promo. Bersumber dari aturan produk, bukan teks pemasaran: promo hanya informasi dan tidak
- * mengubah harga di aplikasi (US-1802 AC3, US-1101 AC4).
+ * mengubah harga di aplikasi (US-1802 AC3, US-1101 AC4). Teks final dikonfirmasi pemilik (TD-668 Q3, Telegram
+ * 2026-12-11).
  */
 export const CATATAN_PROMO = "Promo ini berupa informasi. Harga layanan tetap mengikuti yang tampil di aplikasi Ruang Sehat saat pemesanan.";
+
+/**
+ * Teks "Berlaku sampai <tanggal>" dari batas akhir tayang CMS (`publish_end_at`, TD-668 Q1), tanggal panjang bahasa
+ * Indonesia dalam WIB. Batas akhir bersifat eksklusif (promo tayang di `[mulai, selesai)`), sehingga tanggal yang
+ * ditampilkan adalah hari terakhir promo masih tayang: selesai tepat pukul 00.00 WIB berarti berlaku sampai hari
+ * sebelumnya. Tanpa batas akhir atau nilai tidak sah = `null` (tidak menampilkan apa pun).
+ */
+export function teksBerlakuSampai(selesai: string | null | undefined): string | null {
+  if (selesai === null || selesai === undefined) return null;
+  const t = new Date(selesai).getTime();
+  if (Number.isNaN(t)) return null;
+  const tanggal = formatTanggal(new Date(t - 1).toISOString());
+  return tanggal === null ? null : `Berlaku sampai ${tanggal}`;
+}
+
+/** Baris "Berlaku sampai" di kartu dan detail; tidak dirender bila promo tanpa batas akhir. */
+function BerlakuSampai({ promo }: { promo: Konten }) {
+  const teks = teksBerlakuSampai(promo.publish_end_at);
+  return teks === null ? null : <p className="situs-promo__berlaku">{teks}</p>;
+}
 
 /** Hanya konten berjenis promo yang dirender sebagai promo (pertahanan kedua di atas saringan backend). */
 export function hanyaPromo(konten: readonly Konten[]): Konten[] {
@@ -66,6 +87,7 @@ export function KartuPromo({ promo, tingkat }: { promo: Konten; tingkat: 2 | 3 }
           {promo.title}
         </Link>
       </Judul>
+      <BerlakuSampai promo={promo} />
       <span className="situs-layanan__lanjut" aria-hidden="true">
         Lihat promo <Ikon nama="panah" />
       </span>
@@ -150,6 +172,7 @@ export function DetailPromo({ promo }: { promo: Konten }) {
     <article className="situs-halaman">
       <HeroHalaman judul={promo.title}>
         <MetaPromo promo={promo} label />
+        <BerlakuSampai promo={promo} />
       </HeroHalaman>
       <div className="situs-sec situs-sec--rapat">
         <div className="situs-baca situs-tumpuk">

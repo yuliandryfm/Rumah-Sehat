@@ -161,7 +161,9 @@ impl ApiError for IdentityError {
                 AdminRuleViolation::TargetInactive
                 | AdminRuleViolation::TargetProvisioning
                 | AdminRuleViolation::SuperAdminExists
-                | AdminRuleViolation::NoPendingBootstrapAccount => codes::STATUS_CONFLICT,
+                | AdminRuleViolation::NoPendingBootstrapAccount
+                | AdminRuleViolation::InvitationAccepted
+                | AdminRuleViolation::InvitationCancelled => codes::STATUS_CONFLICT,
                 // Dipetakan ke Invalid lewat From; bila dibangun langsung tetap 422.
                 AdminRuleViolation::AuditorNotExclusive
                 | AdminRuleViolation::NoSubRole

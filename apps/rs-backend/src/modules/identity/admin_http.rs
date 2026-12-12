@@ -4,7 +4,7 @@
 //! dalam transaksi berkunci (M-13). Handler hanya mengurai DTO, memanggil satu fungsi use case, dan memetakan
 //! hasil ke envelope ADR-034.
 //!
-//! Cakupan: daftar akun, ganti sub-peran, buat akun, dan nonaktifkan akun. Sejak US-208 TD-102 (ADR-030 langkah
+//! Cakupan: daftar akun, ganti sub-peran, buat akun, nonaktifkan akun, dan batal undangan (TD-653). Sejak US-208 TD-102 (ADR-030 langkah
 //! 5) pembuatan dan penonaktifan hanya mencatat niat dan job worker IdP di transaksi beraudit; `api` tetap tidak
 //! memegang klien `manage-users` (TD-26) dan `AdminAccounts` untuk `api` dipasang dengan `IdpNotConfigured`.
 //! NIK staf (Verifikator, US-201 AC8) hanya diterima di badan permintaan, dibungkus
@@ -36,6 +36,8 @@ use utoipa_axum::routes;
 const SUB_ROLES_ROUTE: &str = "/backoffice/v1/admin-accounts/{account_id}/sub-roles";
 const CREATE_ROUTE: &str = "/backoffice/v1/admin-accounts";
 const DEACTIVATE_ROUTE: &str = "/backoffice/v1/admin-accounts/{account_id}/deactivate";
+const CANCEL_INVITATION_ROUTE: &str =
+    "/backoffice/v1/admin-accounts/{account_id}/cancel-invitation";
 
 pub(super) fn router() -> PolicyRouter<AppState> {
     PolicyRouter::new()
@@ -45,6 +47,7 @@ pub(super) fn router() -> PolicyRouter<AppState> {
         )
         .routes(policy::manage_admins(), routes!(change_sub_roles))
         .routes(policy::manage_admins(), routes!(deactivate_admin_account))
+        .routes(policy::manage_admins(), routes!(cancel_admin_invitation))
 }
 
 /// Sub-peran admin Ruang Sehat (PRD §3.1).
@@ -108,6 +111,9 @@ pub(super) enum AdminStatusDto {
     Active,
     /// Nonaktif.
     Inactive,
+    /// Undangan dibatalkan Super Admin (US-208 TD-653): akses tertutup, sub-peran dicabut; worker IdP sedang menghapus
+    /// pengguna Keycloak undangan, sesudah itu akun hilang dari daftar.
+    InvitationCancelled,
 }
 
 impl From<AccountStatus> for AdminStatusDto {
@@ -141,7 +147,9 @@ fn account_dto(r: AdminListRow, caller: Uuid) -> AdminAccountDto {
         account_id: r.id.hyphenated().to_string(),
         email: r.email,
         full_name: r.full_name,
-        status: if r.provisioning {
+        status: if r.invitation_cancelled {
+            AdminStatusDto::InvitationCancelled
+        } else if r.provisioning {
             AdminStatusDto::PendingProvisioning
         } else {
             r.status.into()
@@ -242,6 +250,16 @@ pub(super) struct AdminAccountDeactivatedDto {
     status: AdminStatusDto,
 }
 
+/// Undangan admin yang dibatalkan (US-208 TD-653).
+#[derive(Debug, Serialize, ToSchema)]
+pub(super) struct AdminInvitationCancelledDto {
+    #[schema(example = "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b")]
+    account_id: String,
+    /// Selalu `invitation_cancelled`. Akses backend dan aktivasi akun tertutup seketika; tautan undangan Keycloak
+    /// baru berhenti berlaku setelah worker IdP menghapus pengguna Keycloak undangan (TD-686).
+    status: AdminStatusDto,
+}
+
 /// Hasil ganti sub-peran.
 #[derive(Debug, Serialize, ToSchema)]
 pub(super) struct SubRolesChangedDto {
@@ -271,6 +289,13 @@ envelope_schema!(
     /// Bentuk dokumentasi respons buat akun admin.
     AdminAccountCreatedEnvelope {
         data: AdminAccountCreatedDto
+    }
+);
+
+envelope_schema!(
+    /// Bentuk dokumentasi respons batal undangan admin.
+    AdminInvitationCancelledEnvelope {
+        data: AdminInvitationCancelledDto
     }
 );
 
@@ -567,6 +592,56 @@ async fn deactivate_admin_account(
     }
 }
 
+/// Membatalkan undangan admin yang belum diterima (US-208 TD-653, `[USER]` 2026-12-12 "A"). Tanpa badan permintaan dan
+/// tanpa alasan. Semua sub-peran undangan dicabut dan NIK staf dikosongkan; undangan yang masih diproses dihapus
+/// seketika, undangan yang sudah terkirim ditutup seketika lalu pengguna Keycloak-nya dihapus worker IdP (proses `api`
+/// tidak memanggil Keycloak, ADR-030). Aksi dan penolakannya tercatat E-10.
+#[utoipa::path(
+    post,
+    path = "/backoffice/v1/admin-accounts/{account_id}/cancel-invitation",
+    tag = "admin-accounts",
+    operation_id = "admin_account_cancel_invitation",
+    security(("bearer" = [])),
+    params(("account_id" = String, Path, description = "ID akun admin (UUID).")),
+    responses(
+        (status = 200, description = "Undangan dibatalkan.", body = AdminInvitationCancelledEnvelope, content_type = "application/json"),
+        (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 403, description = "2003: akun bukan Super Admin.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 404, description = "Akun admin tidak ada.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 409, description = "3005: undangan sudah diterima (akun aktif), sudah dibatalkan, atau akun sudah dinonaktifkan.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 500, description = "Galat internal, termasuk pencatatan audit gagal (aksi dibatalkan).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
+    )
+)]
+async fn cancel_admin_invitation(
+    State(state): State<AppState>,
+    Extension(cid): Extension<CorrelationId>,
+    principal: Principal,
+    Path(raw): Path<String>,
+) -> Response {
+    let Ok(target) = Uuid::parse_str(&raw) else {
+        return fail(&state, cid, IdentityError::NotFound);
+    };
+    let svc = match accounts(&state) {
+        Ok(s) => s,
+        Err(e) => return fail(&state, cid, e),
+    };
+    let actor = match actor_of(&principal, CANCEL_INVITATION_ROUTE) {
+        Ok(a) => a,
+        Err(e) => return fail(&state, cid, e),
+    };
+    match svc.cancel_invitation(&actor, target).await {
+        Ok(_) => ok(
+            cid,
+            AdminInvitationCancelledDto {
+                account_id: target.hyphenated().to_string(),
+                status: AdminStatusDto::InvitationCancelled,
+            },
+        ),
+        Err(e) => fail(&state, cid, e),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -576,7 +651,7 @@ mod tests {
     fn route_constant_matches_registered_path_and_every_route_is_super_admin_only() {
         let router = router();
         let entries: Vec<_> = router.registry().iter().collect();
-        assert_eq!(entries.len(), 4);
+        assert_eq!(entries.len(), 5);
         assert!(entries.iter().any(|((_, p), _)| p == SUB_ROLES_ROUTE));
         assert!(
             entries
@@ -587,6 +662,11 @@ mod tests {
             entries
                 .iter()
                 .any(|((m, p), _)| m == "POST" && p == DEACTIVATE_ROUTE)
+        );
+        assert!(
+            entries
+                .iter()
+                .any(|((m, p), _)| m == "POST" && p == CANCEL_INVITATION_ROUTE)
         );
         for ((_, path), policy) in entries {
             assert!(path.starts_with("/backoffice/v1/admin-accounts"), "{path}");

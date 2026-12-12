@@ -268,4 +268,37 @@ describe("EditorKonten", () => {
     fireEvent.click(screen.getByRole("button", { name: "Simpan draf" }));
     await waitFor(() => { expect(buat).toHaveBeenCalledWith(expect.objectContaining({ channel: "app", site_page: null })); });
   });
+
+  // trace: TD-668 Q2 (CR-058)
+  test("jenis Promo kanal situs menyembunyikan halaman situs dan mengirim site_page null; jenis lain tetap memilih halaman", async () => {
+    const buat = vi.fn(() => ok(konten()));
+    render(<EditorKonten csrfToken="c" klien={klienUji({ buat })} />);
+    fireEvent.change(screen.getByLabelText("Jenis"), { target: { value: "promo" } });
+    expect(screen.queryByLabelText("Halaman situs tujuan")).toBeNull();
+    expect(screen.getByText("Promo kanal situs tampil di bagian Promo Beranda (tiga terbaru) dan di halaman Promo situs.")).toBeDefined();
+    fireEvent.change(screen.getByLabelText("Kanal"), { target: { value: "app_and_site" } });
+    expect(screen.queryByLabelText("Halaman situs tujuan")).toBeNull();
+    fireEvent.change(screen.getByLabelText("Judul"), { target: { value: "Promo sintetis" } });
+    fireEvent.click(screen.getByRole("button", { name: "Simpan draf" }));
+    await waitFor(() => {
+      expect(buat).toHaveBeenCalledWith(expect.objectContaining({ content_type: "promo", channel: "app_and_site", site_page: null }));
+    });
+    fireEvent.change(screen.getByLabelText("Jenis"), { target: { value: "article" } });
+    expect(screen.getByLabelText("Halaman situs tujuan")).toBeDefined();
+    expect(screen.queryByText(/Promo kanal situs tampil/)).toBeNull();
+  });
+
+  test("promo lama yang masih menyimpan halaman situs disimpan ulang tanpa halaman; tautan tidak tampil di form", async () => {
+    const promoLama = konten({ content_type: "promo", title: "Tentang Kami", site_page: "home", link_target_type: null, link_target_ref: null });
+    const ubah = vi.fn(() => ok(promoLama));
+    render(<EditorKonten csrfToken="c" kontenId={ID} klien={klienUji({ ambil: () => ok(promoLama), ubah })} />);
+    await siap();
+    expect(screen.queryByLabelText("Halaman situs tujuan")).toBeNull();
+    expect(screen.queryByLabelText(/tautan/i)).toBeNull();
+    expect(screen.getByText(/tampil di situs sebagai "Berlaku sampai"/)).toBeDefined();
+    fireEvent.click(screen.getByRole("button", { name: "Simpan draf" }));
+    await waitFor(() => {
+      expect(ubah).toHaveBeenCalledWith(ID, expect.objectContaining({ content_type: "promo", site_page: null }));
+    });
+  });
 });

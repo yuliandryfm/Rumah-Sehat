@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE app.account SET staff_nik_bidx = NULL, staff_nik_bidx_key_version = NULL, updated_at = $2 WHERE id = $1 AND account_type = 'rs_admin' AND staff_nik_bidx IS NOT NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "f5cbcbe3226ec25344af3f8f4f7588582a35a8147e09bc73edfbefc94bcdd722"
+}

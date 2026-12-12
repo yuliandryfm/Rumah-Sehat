@@ -78,13 +78,14 @@ main:focus { outline: none; }
 .situs-logo { display: inline-flex; align-items: center; gap: var(--s2); min-height: 40px; font-family: var(--situs-f-judul); font-size: 20px; line-height: 28px; font-weight: 600; letter-spacing: -0.02em; color: var(--c-text-primary); text-decoration: none; border-radius: var(--r-lg); } /* K1 */
 .situs-logo__tanda { display: block; flex: none; width: 36px; height: 36px; }
 .situs-logo__tanda--kaki { width: 32px; height: 32px; }
-.situs-nav { display: flex; gap: var(--s1); flex-wrap: wrap; align-items: center; }
-.situs-nav a { position: relative; min-height: 40px; padding: 0 14px; display: inline-flex; align-items: center; color: var(--c-text-primary); text-decoration: none; border-radius: var(--r-full); font-family: var(--situs-f-judul); font-size: 14px; line-height: 20px; font-weight: 600; letter-spacing: 0.1px; transition: background-color var(--situs-gerak), color var(--situs-gerak); }
+.situs-nav { display: flex; gap: var(--s1); flex-wrap: nowrap; align-items: center; }
+.situs-nav a { position: relative; min-height: 40px; padding: 0 12px; display: inline-flex; align-items: center; color: var(--c-text-primary); text-decoration: none; border-radius: var(--r-full); font-family: var(--situs-f-judul); font-size: 14px; line-height: 20px; font-weight: 600; letter-spacing: 0.1px; transition: background-color var(--situs-gerak), color var(--situs-gerak); }
 .situs-nav a:hover { background: var(--c-mint); color: var(--c-primary-strong); } /* K6 di atas mint */
 .situs-nav a[aria-current="page"] { color: var(--c-primary-strong); background: var(--c-mint); }
 .situs-nav-baris { flex: 1; min-width: 0; display: flex; justify-content: center; }
-/* Delapan tautan (CR-058 menambah Promo) muat satu baris pada 1140-1279 px: jarak dalam tautan dirapatkan, tinggi target tetap 40. */
-@media (min-width: 1140px) and (max-width: 1279px) { .situs-nav a { padding: 0 10px; } }
+/* Delapan tautan (CR-058 menambah Promo) plus "Masuk HR" dan tombol unduh di satu baris header mulai 1280 px (desktop DG §8):
+   jarak dalam tautan 12 px (perlu ±753 px dari ±776 px yang tersedia di wadah 1232 px), tanpa bungkus; tinggi target tetap
+   40 px. Di bawah 1280 px navigasi pindah ke baris kedua header (blok responsif "header sempit"). */
 .situs-nav a { white-space: nowrap; }
 .situs-toko { display: flex; gap: var(--s2); align-items: center; }
 .situs-toko__tautan { min-height: 40px; padding: 0 var(--s5); display: inline-flex; align-items: center; border: 1px solid var(--c-primary); border-radius: var(--r-full); background: var(--c-primary); color: var(--c-on-primary); font-family: var(--situs-f-judul); font-size: 14px; line-height: 20px; font-weight: 600; letter-spacing: 0.1px; text-decoration: none; white-space: nowrap; transition: background-color var(--situs-gerak), border-color var(--situs-gerak), transform var(--situs-gerak); } /* K5 */
@@ -332,6 +333,8 @@ main:focus { outline: none; }
 .situs-promo__hias { display: flex; align-items: center; justify-content: center; width: 100%; aspect-ratio: 16 / 9; margin: calc(var(--s2) * -1) 0 0; border-radius: var(--situs-r-dalam); background: var(--c-mint); } /* N3 ikon 6,56 di atas mint */
 .situs-promo__hias .situs-ikon-lingkar { width: 72px; height: 72px; background: var(--c-bg-surface); }
 .situs-promo__hias .situs-ikon-lingkar .situs-ikon { width: 36px; height: 36px; }
+.situs-promo__berlaku { margin: 0; color: var(--c-text-secondary); font-size: var(--t-body-sm-size); line-height: var(--t-body-sm-line); font-weight: 500; } /* K2, TD-668 Q1 */
+.situs-halhero .situs-promo__berlaku { margin: calc(var(--s2) * -1) 0 0; color: var(--c-text-primary); font-size: 16px; line-height: 24px; font-weight: 600; } /* K1 */
 .situs-chip--garis { background: transparent; border: 1px solid var(--c-border-control); color: var(--c-text-primary); } /* K1 di atas bg.app/putih */
 .situs-promo-catatan { display: flex; align-items: flex-start; gap: var(--s3); margin: 0; padding: var(--s4) var(--s5); border-radius: var(--situs-r-dalam); background: var(--c-mint); color: var(--c-text-primary); font-size: 15px; line-height: 24px; } /* K1 di atas mint */
 .situs-promo-catatan .situs-ikon { flex: none; width: 22px; height: 22px; margin-top: 1px; color: var(--c-primary-strong); } /* N3 */
@@ -461,8 +464,9 @@ main:focus { outline: none; }
 
 /* ---------- Responsif ---------- */
 /* Header sempit (CR-038): logo dan tautan toko di baris pertama, deretan tautan navigasi di baris kedua
-   yang dapat digulir mendatar (tanpa menu lipat) dengan pudar di tepi sebagai petunjuk. */
-@media (max-width: 1139px) {
+   yang dapat digulir mendatar (tanpa menu lipat) dengan pudar di tepi sebagai petunjuk. Berlaku sampai 1279 px
+   (tablet DG §8): pada 1140-1279 px delapan tautan + "Masuk HR" tidak muat satu baris dengan logo dan tombol unduh. */
+@media (max-width: 1279px) {
   html { scroll-padding-top: calc(var(--situs-tinggi-kepala) + 48px + var(--s4)); }
   .situs-top__isi { flex-wrap: wrap; column-gap: var(--s4); row-gap: 0; padding-top: var(--s2); min-height: 0; }
   .situs-logo { order: 1; }

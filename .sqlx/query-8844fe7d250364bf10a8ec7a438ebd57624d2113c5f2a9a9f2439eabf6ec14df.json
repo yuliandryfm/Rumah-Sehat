@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE app.account SET deleted_at = $2, delete_reason = $3, updated_at = $2, updated_by = NULL WHERE id = $1 AND account_type = 'rs_admin' AND status = 'inactive' AND status_reason = $3 AND deleted_at IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "8844fe7d250364bf10a8ec7a438ebd57624d2113c5f2a9a9f2439eabf6ec14df"
+}

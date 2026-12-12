@@ -1,6 +1,7 @@
 // Tempat tayang promo kanal situs (CR-058, KEPUTUSAN-1702 opsi A) di peramban sungguhan: Admin Konten menayangkan
 // promo dari Back Office, situs menampilkannya di bagian Promo Beranda, halaman /promo, dan detailnya; promo draf dan
-// promo kanal aplikasi saja tidak tampil; promo yang dihapus kembali 404 dan hilang dari Beranda.
+// promo kanal aplikasi saja tidak tampil; promo yang dihapus kembali 404 dan hilang dari Beranda. TD-668: form promo
+// tanpa isian halaman situs (Q2) dan "Berlaku sampai" dari selesai tayang CMS di kartu dan detail (Q1).
 //
 // Pakai: bash scripts/e2e-korporat.sh situs-promo.spec.ts
 //
@@ -24,14 +25,16 @@ async function buatPromo(bo: Page, judul: string, kanal: "Situs" | "Aplikasi", i
   await bo.getByLabel("Judul").fill(judul);
   await bo.getByLabel("Jenis").selectOption({ label: "Promo" });
   await bo.getByLabel("Kanal").selectOption({ label: kanal });
-  if (kanal === "Situs") await bo.getByLabel("Halaman situs tujuan").selectOption({ label: "Beranda" });
+  // TD-668 Q2: promo tidak memilih halaman situs tujuan.
+  await expect(bo.getByLabel("Halaman situs tujuan")).toHaveCount(0);
   await bo.getByLabel("Isi (Markdown)").fill(isi);
   await bo.getByRole("button", { name: "Simpan draf" }).click();
   await bo.waitForURL(/\/konten\/[0-9a-f-]{36}$/);
   return bo.url().split("/").pop() ?? "";
 }
 
-async function tayangkan(bo: Page): Promise<void> {
+async function tayangkan(bo: Page, selesai?: string): Promise<void> {
+  if (selesai !== undefined) await bo.getByLabel("Selesai tayang").fill(selesai);
   await bo.getByRole("button", { name: "Tayangkan" }).click();
   await bo.getByRole("alertdialog").getByRole("button", { name: "Tayangkan" }).click();
   await expect(bo.getByText("Konten ditayangkan.")).toBeVisible();
@@ -52,7 +55,9 @@ test("SP-1: promo kanal situs tampil di Beranda, /promo, dan detail; draf, kanal
   const idAplikasi = await buatPromo(bo, judulAplikasi, "Aplikasi", isi);
   await tayangkan(bo);
   const idTayang = await buatPromo(bo, judulTayang, "Situs", isi);
-  await tayangkan(bo);
+  // Selesai tayang 30 Juni 2030 23.59 WIB (isian datetime-local Back Office dalam WIB).
+  await tayangkan(bo, "2030-06-30T23:59");
+  const berlaku = "Berlaku sampai 30 Juni 2030";
 
   const situs = await konteks(browser);
   // Butir 1: bagian Promo di Beranda memuat promo tayang (paling banyak tiga kartu), tanpa cookie.
@@ -61,6 +66,7 @@ test("SP-1: promo kanal situs tampil di Beranda, /promo, dan detail; draf, kanal
   expect(beranda?.headers()["set-cookie"]).toBeUndefined();
   const bagian = situs.getByRole("region", { name: "Promo yang sedang berlangsung" });
   await expect(bagian.getByRole("link", { name: judulTayang })).toHaveAttribute("href", `/promo/${idTayang}`);
+  await expect(bagian.locator(".situs-promo", { hasText: judulTayang }).locator(".situs-promo__berlaku")).toHaveText(berlaku);
   expect(await bagian.locator(".situs-promo").count()).toBeLessThanOrEqual(3);
   await expect(bagian.getByText(judulDraf)).toHaveCount(0);
   await expect(bagian.getByText(judulAplikasi)).toHaveCount(0);
@@ -70,6 +76,7 @@ test("SP-1: promo kanal situs tampil di Beranda, /promo, dan detail; draf, kanal
   await situs.waitForURL(`${E2E.situs()}/promo`);
   await expect(situs.getByRole("heading", { level: 1, name: "Promo" })).toBeVisible();
   await expect(situs.getByRole("link", { name: judulTayang })).toBeVisible();
+  await expect(situs.locator(".situs-promo", { hasText: judulTayang }).locator(".situs-promo__berlaku")).toHaveText(berlaku);
   await expect(situs.getByText(judulDraf)).toHaveCount(0);
   await expect(situs.getByText(judulAplikasi)).toHaveCount(0);
 
@@ -77,9 +84,12 @@ test("SP-1: promo kanal situs tampil di Beranda, /promo, dan detail; draf, kanal
   await situs.getByRole("link", { name: judulTayang }).click();
   await situs.waitForURL(`${E2E.situs()}/promo/${idTayang}`);
   await expect(situs.getByRole("heading", { level: 1, name: judulTayang })).toBeVisible();
+  await expect(situs.locator(".situs-halhero .situs-promo__berlaku")).toHaveText(berlaku);
   await expect(situs.locator(".situs-md strong")).toHaveText("sintetis");
   await expect(situs.getByRole("link", { name: "halaman layanan" })).toHaveAttribute("href", "/layanan");
-  await expect(situs.getByRole("note")).toContainText("Harga layanan tetap mengikuti yang tampil di aplikasi");
+  await expect(situs.getByRole("note")).toHaveText(
+    "Promo ini berupa informasi. Harga layanan tetap mengikuti yang tampil di aplikasi Ruang Sehat saat pemesanan.",
+  );
   expect(await situs.locator("main").innerText()).not.toMatch(/Rp\s?\d|\d+\s?%|voucher|diskon/i);
   expect(await situs.context().cookies()).toEqual([]);
 

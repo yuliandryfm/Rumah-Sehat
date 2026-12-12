@@ -160,10 +160,13 @@ tests = [
 
 # E-10 hasil job worker IdP (ADR-030 langkah 2, CR-026): penyediaan, email aktivasi, kompensasi; berhasil dan ditolak.
 # E-04 reset faktor WhatsApp dan email reenroll yang berhasil (A32-T14 P4, KEPUTUSAN-1196); penolakannya tetap E-10.
+# E-11 pencabutan sub-peran undangan admin yang ditinggalkan worker (US-208 TD-653).
 [[emitter]]
 file = "apps/rs-backend/src/modules/identity/idp_worker.rs"
-codes = ["E04", "E10"]
+codes = ["E04", "E10", "E11"]
 tests = [
+  "apps/rs-backend/tests/identity_admin_provisioning.rs::abandoned_invitation_releases_sub_roles_and_staff_nik",
+  "apps/rs-backend/tests/identity_admin_provisioning.rs::cancelled_sent_invitation_deletes_the_keycloak_user_then_frees_the_email",
   "apps/rs-backend/tests/identity_idp_worker.rs::create_user_adopts_after_crash_and_lease_loss_without_duplicates",
   "apps/rs-backend/tests/identity_idp_worker.rs::activation_and_orphan_deletion_refuse_credentialed_or_foreign_users",
   "apps/rs-backend/tests/corporate_access_recovery_staff.rs::reset_writes_follow_the_planned_order_then_send_the_reenroll_email",
@@ -181,6 +184,8 @@ tests = [
   "apps/rs-backend/tests/identity_admin_accounts.rs::deactivation_rules_audit_and_idp_intent",
   "apps/rs-backend/tests/identity_admin_accounts.rs::resend_invite_only_for_pending_accounts_by_super_admin",
   "apps/rs-backend/tests/identity_keycloak_events.rs::first_admin_login_activates_pending_admin_account",
+  "apps/rs-backend/tests/identity_admin_accounts.rs::only_an_active_super_admin_cancels_and_rejections_are_audited",
+  "apps/rs-backend/tests/identity_admin_http.rs::super_admin_cancels_unaccepted_invitations_with_registered_rejections",
 ]
 
 # E-16 soft delete dan pemulihan konten CMS (F1-T92).

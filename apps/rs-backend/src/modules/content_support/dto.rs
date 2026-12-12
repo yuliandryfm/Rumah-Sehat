@@ -271,6 +271,11 @@ pub(super) struct PublicContentDto {
     /// Mulai tayang (urutan tampil).
     #[schema(format = DateTime)]
     pub(super) published_at: String,
+    /// Batas akhir tayang promo ("Berlaku sampai", TD-668 Q1): hanya ada untuk promo (`null` bila tanpa batas akhir);
+    /// tidak ada di respons jenis lain (jadwal editorial halaman lain tidak dibuka, US-1801 AC5).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<String>, format = DateTime)]
+    pub(super) publish_end_at: Option<Option<String>>,
 }
 
 impl PublicContentDto {
@@ -289,6 +294,11 @@ impl PublicContentDto {
             link_target_type: p.link_target_type,
             link_target_ref: p.link_target_ref,
             published_at: ts(p.publish_start_at)?,
+            publish_end_at: if p.content_type == ContentType::Promo {
+                Some(ts_opt(p.publish_end_at)?)
+            } else {
+                None
+            },
         })
     }
 }

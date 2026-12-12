@@ -743,6 +743,19 @@ SELECT pg_temp.uji_tolak('US-208 NEG admin_invitation di realm korporat', 'rs_ap
 SELECT pg_temp.uji_tolak('US-208 NEG admin_invitation untuk operasi selain create_user/send_activation', 'rs_api',
   'INSERT INTO app.idp_provisioning_intent (id, account_id, idp_realm, operation, purpose, correlation_id) VALUES (''00000000-0000-7000-8000-00000000b023'', ''00000000-0000-7000-8000-00000000a020'', ''admin'', ''disable_user'', ''admin_invitation'', ''00000000-0000-7000-8000-00000000c001'')',
   '23514', 'ck_idp_provisioning_intent_purpose');
+
+-- US-208 TD-653 (migrasi 20261211500000): pembatalan undangan admin = delete_orphan realm `admin` dengan niat asal.
+SELECT pg_temp.uji_boleh('TD-653 rs_api INSERT niat delete_orphan (admin_invitation_cancellation, admin) dengan niat asal', 'rs_api',
+  'INSERT INTO app.idp_provisioning_intent (id, account_id, idp_realm, operation, purpose, origin_intent_id, correlation_id) VALUES (''00000000-0000-7000-8000-00000000b024'', ''00000000-0000-7000-8000-00000000a020'', ''admin'', ''delete_orphan'', ''admin_invitation_cancellation'', ''00000000-0000-7000-8000-00000000b020'', ''00000000-0000-7000-8000-00000000c001'')', 1);
+SELECT pg_temp.uji_tolak('TD-653 NEG admin_invitation_cancellation di realm korporat', 'rs_api',
+  'INSERT INTO app.idp_provisioning_intent (id, account_id, idp_realm, operation, purpose, origin_intent_id, correlation_id) VALUES (''00000000-0000-7000-8000-00000000b025'', ''00000000-0000-7000-8000-00000000a011'', ''korporat'', ''delete_orphan'', ''admin_invitation_cancellation'', ''00000000-0000-7000-8000-00000000b020'', ''00000000-0000-7000-8000-00000000c001'')',
+  '23514', 'ck_idp_provisioning_intent_purpose_realm');
+SELECT pg_temp.uji_tolak('TD-653 NEG admin_invitation_cancellation untuk operasi selain delete_orphan', 'rs_api',
+  'INSERT INTO app.idp_provisioning_intent (id, account_id, idp_realm, operation, purpose, correlation_id) VALUES (''00000000-0000-7000-8000-00000000b026'', ''00000000-0000-7000-8000-00000000a020'', ''admin'', ''disable_user'', ''admin_invitation_cancellation'', ''00000000-0000-7000-8000-00000000c001'')',
+  '23514', 'ck_idp_provisioning_intent_purpose');
+SELECT pg_temp.uji_tolak('TD-653 NEG admin_invitation_cancellation tanpa niat asal', 'rs_api',
+  'INSERT INTO app.idp_provisioning_intent (id, account_id, idp_realm, operation, purpose, correlation_id) VALUES (''00000000-0000-7000-8000-00000000b027'', ''00000000-0000-7000-8000-00000000a020'', ''admin'', ''delete_orphan'', ''admin_invitation_cancellation'', ''00000000-0000-7000-8000-00000000c001'')',
+  '23514', 'ck_idp_provisioning_intent_origin');
 ROLLBACK;
 
 DO $$

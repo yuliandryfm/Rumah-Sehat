@@ -522,6 +522,9 @@ pub(super) struct PublicContent {
     pub(super) link_target_type: Option<LinkTargetType>,
     pub(super) link_target_ref: Option<String>,
     pub(super) publish_start_at: OffsetDateTime,
+    /// Batas akhir tayang, hanya untuk promo ("Berlaku sampai", TD-668 Q1); jenis lain selalu `None` (DTO
+    /// menghilangkan field untuk jenis selain promo).
+    pub(super) publish_end_at: Option<OffsetDateTime>,
 }
 
 /// Pertahanan kedua di atas query: hanya baris yang menurut aturan domain sedang tayang di situs yang keluar.
@@ -550,6 +553,11 @@ fn public_view(
         link_target_type: v.link_target_type,
         link_target_ref: v.link_target_ref,
         publish_start_at: parse(v.publish_start_at, "publish_start_at")?,
+        publish_end_at: if v.content_type == ContentType::Promo {
+            v.publish_end_at
+        } else {
+            None
+        },
     }))
 }
 

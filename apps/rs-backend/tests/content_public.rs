@@ -479,6 +479,100 @@ async fn site_promo_list_and_detail_show_only_live_site_promos_without_price_fie
     }
 }
 
+// trace: TD-668 Q1 dan Q2 (CR-058): promo kanal situs tanpa halaman tujuan; "Berlaku sampai" dari publish_end_at
+#[tokio::test(flavor = "multi_thread")]
+async fn site_promo_without_page_is_saved_and_exposes_end_only_for_promos() {
+    let f = Fixture::new(ROOMY).await;
+    let end = T0 + time::Duration::days(30);
+    // Q2: promo kanal situs (dan aplikasi+situs) boleh tanpa halaman situs tujuan.
+    let with_end = f
+        .draft(
+            json!({"content_type": "promo", "title": "Promo berbatas sintetis", "channel": "site"}),
+        )
+        .await;
+    f.schedule(&with_end, json!({"publish_end_at": rfc(end)}))
+        .await;
+    let open = f
+        .draft(json!({"content_type": "promo", "title": "Promo tanpa batas sintetis", "channel": "app_and_site"}))
+        .await;
+    f.schedule(&open, json!({})).await;
+    let article = f
+        .draft(json!({"content_type": "article", "title": "Artikel berbatas sintetis", "channel": "site", "site_page": "articles"}))
+        .await;
+    f.schedule(&article, json!({"publish_end_at": rfc(end)}))
+        .await;
+    f.clock.set(T0 + time::Duration::minutes(5));
+
+    // Negatif Q2: jenis selain promo tetap wajib halaman situs; promo kanal aplikasi tetap tanpa halaman.
+    for (label, body, field, code) in [
+        (
+            "artikel situs tanpa halaman",
+            json!({"content_type": "article", "title": "x", "channel": "site"}),
+            "site_page",
+            "required",
+        ),
+        (
+            "banner situs tanpa halaman",
+            json!({"content_type": "banner", "title": "x", "channel": "app_and_site"}),
+            "site_page",
+            "required",
+        ),
+        (
+            "promo aplikasi dengan halaman",
+            json!({"content_type": "promo", "title": "x", "channel": "app", "site_page": "home"}),
+            "site_page",
+            "not_allowed",
+        ),
+    ] {
+        let r = f.admin("POST", "/backoffice/v1/contents", &body).await;
+        assert_eq!(r.status, 422, "{label}: {}", r.body);
+        assert!(
+            r.body.contains(field) && r.body.contains(code),
+            "{label}: {}",
+            r.body
+        );
+    }
+
+    // Q1: detail promo membawa publish_end_at; promo tanpa batas akhir = null; jenis lain selalu null.
+    let detail = |id: String| {
+        let f = &f;
+        async move {
+            let r = f.public(&format!("/v1/public/content/items/{id}")).await;
+            assert_eq!(r.status, 200, "{}", r.body);
+            r.json()["data"].clone()
+        }
+    };
+    let d = detail(with_end.clone()).await;
+    assert_eq!(d["site_page"], Value::Null);
+    let got = OffsetDateTime::parse(d["publish_end_at"].as_str().unwrap(), &Rfc3339).unwrap();
+    assert_eq!(got, end);
+    let d = detail(open.clone()).await;
+    assert!(d.as_object().unwrap().contains_key("publish_end_at"), "{d}");
+    assert_eq!(d["publish_end_at"], Value::Null);
+    let d = detail(article.clone()).await;
+    // Jenis lain: field tidak ada (lihat live_fixed_page_is_public_without_cookie_or_editorial_fields).
+    assert!(
+        !d.as_object().unwrap().contains_key("publish_end_at"),
+        "batas akhir non-promo bocor: {d}"
+    );
+
+    // Daftar promo memuat keduanya (tanpa halaman situs) dengan publish_end_at yang sama dengan detail.
+    let list = f
+        .public("/v1/public/content/items?content_type=promo&limit=100")
+        .await;
+    assert_eq!(list.status, 200, "{}", list.body);
+    let items = list.json()["data"]["items"].as_array().unwrap().clone();
+    let find = |id: &str| {
+        items
+            .iter()
+            .find(|i| i["content_id"] == id)
+            .cloned()
+            .unwrap_or_else(|| panic!("{id} tidak ada di daftar promo"))
+    };
+    assert!(find(&with_end)["publish_end_at"].is_string());
+    assert_eq!(find(&open)["publish_end_at"], Value::Null);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn invalid_page_and_filters_are_rejected_without_details() {
     let f = Fixture::new(ROOMY).await;

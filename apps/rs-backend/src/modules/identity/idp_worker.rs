@@ -24,6 +24,7 @@
 //! Belum di sini (ADR-030 langkah 7-8, task lanjutan): pengambil admin event dan pembanding pemanggil, serta
 //! rekonsiliasi terjadwal niat yang tertahan `pending` atau job yang digagalkan penyapu sewa.
 
+use super::admin_repo;
 use super::domain::IdpRealm;
 use super::email::normalize_email;
 use super::email_change::{JOB_EMAIL_CHANGED_NOTICE, PATIENT_APP_CLIENT};
@@ -33,8 +34,8 @@ use super::idp_domain::{
     IntentStatus, RECOVERY_CODES_CREDENTIAL, RESET_PENDING_AUDIT_FIELD, Refusal, ResetGate,
     WA_PHONE_AUDIT_FIELD, WA_RESET_DAILY_LIMIT, activation_plan, email_change_stale,
     execution_stale, history_has_terminal, intent_id_from_payload, login_proof_window,
-    may_delete_expired, may_delete_orphan, may_send_activation, may_send_reenroll,
-    reenroll_origin_settled, reenroll_plan, reset_gate, valid_combination,
+    may_delete_cancelled_invitation, may_delete_expired, may_delete_orphan, may_send_activation,
+    may_send_reenroll, reenroll_origin_settled, reenroll_plan, reset_gate, valid_combination,
 };
 use super::idp_repo::{
     self, Admission, IntentEventDetails, IntentRow, IntentStatusStore, RepoError,
@@ -84,6 +85,10 @@ static IDP_ACCOUNT_POLICY: ObjectPolicy = ObjectPolicy::non_clinical(
         FieldRule::value("idp_user_found"),
         FieldRule::name_only("delete_reason"),
         FieldRule::name_only("expiry_account_unchanged"),
+        // US-208 TD-653: undangan admin yang ditinggalkan atau dibatalkan (sub-peran = kode; NIK staf nama saja).
+        FieldRule::value("sub_role"),
+        FieldRule::name_only("staff_nik"),
+        FieldRule::name_only("cancel_account_unchanged"),
         FieldRule::value("patient_id"),
         FieldRule::value("care_recipient_id"),
         // E-04 reset faktor WhatsApp dan email daftar ulang (rancangan A32-T14 §3.2, §3.3, KEPUTUSAN-1196): nama saja.
@@ -737,7 +742,18 @@ impl IdpWorker {
             return Ok(Finish::Rejected(Refusal::OriginState));
         };
         let expiry = i.purpose == IntentPurpose::RegistrationExpiry;
+        let cancellation = i.purpose == IntentPurpose::AdminInvitationCancellation;
         match self.origin_status(origin).await? {
+            // Batal undangan admin (US-208 TD-653): niat pembuatan berhasil dan akun aplikasi sudah `inactive` karena
+            // pembatalan (alasan diperiksa di bawah dan lagi saat akun dihapus lunak di transaksi hasil). Akun aktif,
+            // menunggu aktivasi, dinonaktifkan biasa, atau sudah terhapus tidak pernah dibersihkan lewat jalur ini.
+            Some((op, Some(st)))
+                if cancellation
+                    && op == "create_user"
+                    && st == "succeeded"
+                    && !i.account_deleted
+                    && i.account_status == "inactive" => {}
+            _ if cancellation => return Ok(Finish::Rejected(Refusal::OriginState)),
             // Kompensasi: niat pembuatan gagal atau ditolak.
             Some((op, Some(st)))
                 if !expiry && op == "create_user" && (st == "failed" || st == "rejected") => {}
@@ -751,6 +767,15 @@ impl IdpWorker {
                     && !i.account_deleted
                     && i.account_status == "pending_activation" => {}
             _ => return Ok(Finish::Rejected(Refusal::OriginState)),
+        }
+        if cancellation {
+            let mut conn = self.pool.acquire().await.map_err(|_| "database")?;
+            if !admin_repo::is_cancelled_invitation(&mut conn, i.account_id)
+                .await
+                .map_err(|_| "database")?
+            {
+                return Ok(Finish::Rejected(Refusal::AccountState));
+            }
         }
         // Sasaran dicari menurut atribut niat asal, tidak pernah dari `idp_subject` atau muatan job.
         let Some(user) = kc
@@ -775,6 +800,8 @@ impl IdpWorker {
         };
         let allowed = if expiry {
             may_delete_expired(&facts, origin)
+        } else if cancellation {
+            may_delete_cancelled_invitation(&facts, origin)
         } else {
             may_delete_orphan(&facts, origin)
         };
@@ -791,7 +818,7 @@ impl IdpWorker {
                 .await
                 .map_err(|_| "database")?
         };
-        if holder.is_some_and(|h| !expiry || h != i.account_id) {
+        if holder.is_some_and(|h| !(expiry || cancellation) || h != i.account_id) {
             return Ok(Finish::Rejected(Refusal::AccountState));
         }
         kc.delete(i.realm, &user).await.map_err(transient_code)?;
@@ -1581,6 +1608,31 @@ fn audit_code(s: &str) -> Result<Code, Work> {
     Code::new(s).map_err(|_| Work::Audit)
 }
 
+/// E-11 pencabutan sub-peran undangan admin yang ditinggalkan worker (US-208 TD-653): aktor sistem, alasan
+/// `admin_invitation_abandoned` (di `rs_admin_role`), sub-peran sebagai kode; tanpa email, nama, atau NIK.
+fn admin_role_released_event(i: &Intent, role: &str) -> Result<AuditEvent, Work> {
+    let ctx = AuditContext::new(i.correlation, Source::component(SourceComponent::Worker));
+    Ok(AuditEvent::new(
+        EventCode::E11,
+        audit_code("sub_role_revoked")?,
+        Actor::system(),
+        ObjectRef::with_uuid(&IDP_ACCOUNT_POLICY, i.account_id),
+    )
+    .outcome(Outcome::success())
+    .context(&ctx)
+    .change(FieldChange::new(
+        "idp_intent_id",
+        None,
+        Some(Value::Uuid(i.id)),
+    ))
+    .change(FieldChange::new(
+        "sub_role",
+        Some(Value::Code(audit_code(role)?)),
+        None,
+    ))
+    .change(FieldChange::changed("delete_reason")))
+}
+
 fn base_event(
     i: &Intent,
     tenant: Option<Uuid>,
@@ -1754,6 +1806,27 @@ async fn write_result(
                 }
                 events.extend(gone);
             }
+            // Batal undangan admin (US-208 TD-653): pengguna Keycloak sudah tiada (atau memang tidak ada), baru sekarang
+            // akun undangan dihapus lunak (email bebas lagi), di transaksi yang sama dengan hasil ini.
+            if i.kind == IdpJobKind::DeleteOrphan
+                && i.purpose == IntentPurpose::AdminInvitationCancellation
+            {
+                if admin_repo::finalize_cancelled_invitation(conn, i.account_id, clock.now())
+                    .await
+                    .map_err(|_| Work::Db)?
+                {
+                    e = e.change(FieldChange::changed("delete_reason"));
+                } else {
+                    // Tidak dapat terjadi selama hanya pembatalan yang mencatat niat ini (akun dikunci dan diperiksa
+                    // sebelum pengguna Keycloak dihapus); ditandai untuk rekonsiliasi, tanpa data pribadi.
+                    tracing::warn!(
+                        intent_id = %i.id,
+                        account_id = %i.account_id,
+                        "idp_invitation_cancel_account_not_cancelled"
+                    );
+                    e = e.change(FieldChange::changed("cancel_account_unchanged"));
+                }
+            }
             e = match i.kind {
                 IdpJobKind::SendActivation => e.change(FieldChange::changed("activation_email")),
                 IdpJobKind::DisableUser => e
@@ -1862,11 +1935,34 @@ async fn write_result(
             )?;
             let mut extra: Vec<AuditEvent> = Vec::new();
             if i.kind == IdpJobKind::CreateUser {
+                // US-208 TD-653: undangan admin yang ditinggalkan melepas sub-peran dan NIK stafnya. Kunci tabel
+                // `rs_admin_role` diambil SEBELUM baris akun dikunci, urutan yang sama dengan semua use case akun admin
+                // (termasuk batal undangan), supaya keduanya tidak saling mengunci.
+                if i.realm == IdpRealm::Admin {
+                    admin_repo::lock_admin_roles(conn)
+                        .await
+                        .map_err(|_| Work::Db)?;
+                }
                 // ADR-030 butir 5: akun tidak pernah tertinggal `pending_provisioning`; email bebas lagi.
                 if idp_repo::abandon_pending_account(conn, i.account_id, PROVISIONING_FAILED_REASON)
                     .await?
                 {
                     e = e.change(FieldChange::changed("delete_reason"));
+                    if i.realm == IdpRealm::Admin {
+                        let (roles, nik) = admin_repo::release_abandoned_invitation(
+                            conn,
+                            i.account_id,
+                            clock.now(),
+                        )
+                        .await
+                        .map_err(|_| Work::Db)?;
+                        if nik {
+                            e = e.change(FieldChange::changed("staff_nik"));
+                        }
+                        for role in roles {
+                            extra.push(admin_role_released_event(i, &role)?);
+                        }
+                    }
                     if i.realm == IdpRealm::Pasien {
                         // Pasien dan penerima layanan pemilik yang dibuat saat pendaftaran ikut dihapus lunak.
                         let gone = profile::abandon_patient_of_account(

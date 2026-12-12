@@ -22,15 +22,23 @@ export const SUB_PERAN_ADMIN: readonly { readonly kode: KodeSubPeran; readonly l
 
 export const labelSubPeran = (kode: string): string => SUB_PERAN_ADMIN.find((s) => s.kode === kode)?.label ?? kode;
 
-/** `pending_provisioning`: akun baru dicatat, pengguna Keycloak dan email undangan sedang disiapkan worker IdP (TD-102). */
-export type StatusAdmin = "pending_provisioning" | "pending_activation" | "active" | "inactive";
+/**
+ * `pending_provisioning`: akun baru dicatat, pengguna Keycloak dan email undangan sedang disiapkan worker IdP (TD-102).
+ * `invitation_cancelled`: undangan dibatalkan Super Admin (TD-653); baris hilang dari daftar setelah worker IdP selesai.
+ */
+export type StatusAdmin = "pending_provisioning" | "pending_activation" | "active" | "inactive" | "invitation_cancelled";
 
 export const LABEL_STATUS_ADMIN: Record<StatusAdmin, string> = {
   pending_provisioning: "Undangan diproses",
   pending_activation: "Menunggu aktivasi",
   active: "Aktif",
   inactive: "Nonaktif",
+  invitation_cancelled: "Undangan dibatalkan",
 };
+
+/** Undangan yang belum diterima dapat dibatalkan Super Admin (US-208 TD-653); bukan untuk akun sendiri. */
+export const bisaBatalkanUndangan = (a: AkunAdmin): boolean =>
+  !a.is_self && (a.status === "pending_provisioning" || a.status === "pending_activation");
 
 export interface AkunAdmin {
   readonly account_id: string;

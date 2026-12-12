@@ -546,7 +546,8 @@ mod tests {
         // + 3 parameter bisnis khusus Super Admin (US-812: daftar, simpan, batalkan nilai mendatang)
         // + 3 status perusahaan khusus Verifikator (US-1916 AC2, TD-51: nonaktifkan, aktifkan kembali, riwayat)
         // + 1 biaya rekanan klinik dan lab khusus Keuangan (US-810 AC1)
-        assert_eq!(entries.len(), 115);
+        // + 1 batal undangan admin khusus Super Admin (US-208 TD-653)
+        assert_eq!(entries.len(), 116);
         for ((method, path), policy) in entries {
             assert!(path.starts_with("/backoffice/v1/"), "{path}");
             if path == "/backoffice/v1/me" {

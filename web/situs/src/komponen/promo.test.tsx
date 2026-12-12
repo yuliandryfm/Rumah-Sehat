@@ -7,7 +7,7 @@ import type { Konten } from "../konten/tipe.ts";
 import { NAV_PROMO, NAV_UTAMA, SEMBILAN_HALAMAN } from "../navigasi.ts";
 import { Beranda, type DataBeranda } from "./Beranda.tsx";
 import { KerangkaSitus } from "./KerangkaSitus.tsx";
-import { BagianPromoBeranda, CATATAN_PROMO, DaftarPromo, DetailPromo, KartuPromo } from "./Promo.tsx";
+import { BagianPromoBeranda, CATATAN_PROMO, DaftarPromo, DetailPromo, KartuPromo, teksBerlakuSampai } from "./Promo.tsx";
 
 const jalur = vi.hoisted(() => ({ nilai: "/" }));
 vi.mock("next/navigation", () => ({ usePathname: () => jalur.nilai }));
@@ -159,6 +159,50 @@ describe("Detail promo (CR-058 butir 3)", () => {
     // Tautan dan gambar hanya lewat daftar izin yang sama dengan renderer (paket bersama).
     for (const a of container.querySelectorAll("a[href]")) expect(tautanDiizinkan(a.getAttribute("href") ?? ""), a.outerHTML).toBe(true);
     for (const img of container.querySelectorAll("img")) expect(gambarDiizinkan(img.getAttribute("src") ?? ""), img.outerHTML).toBe(true);
+  });
+});
+
+describe("Berlaku sampai (TD-668 Q1)", () => {
+  test("tanggal panjang bahasa Indonesia dalam WIB; batas akhir eksklusif menjadi hari terakhir tayang", () => {
+    // 31 Des 2026 23.59 WIB.
+    expect(teksBerlakuSampai("2026-12-31T16:59:00Z")).toBe("Berlaku sampai 31 Desember 2026");
+    // Selesai tepat 1 Jan 2027 00.00 WIB → hari terakhir tayang 31 Desember.
+    expect(teksBerlakuSampai("2027-01-01T00:00:00+07:00")).toBe("Berlaku sampai 31 Desember 2026");
+    // 31 Des 18.00 UTC sudah 1 Januari di WIB (bukan zona waktu server).
+    expect(teksBerlakuSampai("2026-12-31T18:00:00Z")).toBe("Berlaku sampai 1 Januari 2027");
+  });
+
+  test("tanpa batas akhir atau nilai tidak sah → tidak menampilkan apa pun", () => {
+    for (const v of [null, undefined, "", "bukan-tanggal"]) expect(teksBerlakuSampai(v)).toBeNull();
+    for (const lain of [{}, { publish_end_at: null }, { publish_end_at: "bukan-tanggal" }]) {
+      const { container } = render(
+        <>
+          <ul>
+            <KartuPromo promo={promo(1, lain)} tingkat={3} />
+          </ul>
+          <DetailPromo promo={promo(2, lain)} />
+        </>,
+      );
+      expect(container.textContent).not.toContain("Berlaku sampai");
+      expect(container.querySelector(".situs-promo__berlaku")).toBeNull();
+      cleanup();
+    }
+  });
+
+  test("tampil di kartu Beranda, kartu /promo, dan detail; tanpa harga", () => {
+    const berbatas = promo(1, { publish_end_at: "2026-12-31T16:59:00Z" });
+    const teks = "Berlaku sampai 31 Desember 2026";
+    const { container: beranda } = render(<BagianPromoBeranda promo={[berbatas, promo(2)]} />);
+    expect([...beranda.querySelectorAll(".situs-promo__berlaku")].map((p) => p.textContent)).toEqual([teks]);
+    cleanup();
+    const { container: daftar } = render(<DaftarPromo promo={[promo(2), berbatas]} kursorBerikut={null} />);
+    const kartu = [...daftar.querySelectorAll(".situs-promo")];
+    expect(kartu[0]?.textContent).not.toContain("Berlaku sampai");
+    expect(kartu[1]?.querySelector(".situs-promo__berlaku")?.textContent).toBe(teks);
+    cleanup();
+    const { container: detail } = render(<DetailPromo promo={berbatas} />);
+    expect(detail.querySelector(".situs-halhero .situs-promo__berlaku")?.textContent).toBe(teks);
+    expect(detail.textContent).not.toMatch(POLA_HARGA);
   });
 });
 

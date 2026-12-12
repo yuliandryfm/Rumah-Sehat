@@ -4,7 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import * as halaman from "../../app/(terautentikasi)/kelola-admin/page.tsx";
 import { buatKlienAdmin, galatAdmin, type KlienAdmin } from "../../lib/admin/klien.ts";
-import { periksaAkunBaru, periksaPerubahan, perluNik, type AkunAdmin } from "../../lib/admin/model.ts";
+import { bisaBatalkanUndangan, periksaAkunBaru, periksaPerubahan, perluNik, type AkunAdmin } from "../../lib/admin/model.ts";
 import { ITEM_NAV, menuUntuk } from "../../lib/navigasi.ts";
 import { PanelKelolaAdmin } from "./PanelKelolaAdmin.tsx";
 
@@ -12,6 +12,8 @@ const ID_SAYA = "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a01";
 const ID_STAF = "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a02";
 const ID_NONAKTIF = "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a03";
 const ID_DIPROSES = "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a04";
+const ID_MENUNGGU = "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a05";
+const ID_DIBATALKAN = "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a06";
 const NIK_SINTETIS = "9900000000000007";
 
 const akun = (o: Partial<AkunAdmin> = {}): AkunAdmin => ({
@@ -29,6 +31,8 @@ const DAFTAR: readonly AkunAdmin[] = [
   akun(),
   akun({ account_id: ID_NONAKTIF, full_name: "Lama Sintetis", status: "inactive", sub_roles: ["finance"] }),
   akun({ account_id: ID_DIPROSES, full_name: "Baru Sintetis", status: "pending_provisioning", sub_roles: ["content"] }),
+  akun({ account_id: ID_MENUNGGU, full_name: "Tunggu Sintetis", email: "tunggu@ruangsehat.example", status: "pending_activation", sub_roles: ["finance"] }),
+  akun({ account_id: ID_DIBATALKAN, full_name: "Batal Sintetis", status: "invitation_cancelled", sub_roles: [] }),
 ];
 
 const ok = <T,>(data: T) => Promise.resolve({ ok: true as const, data });
@@ -40,6 +44,7 @@ function klienUji(o: Partial<KlienAdmin> = {}): KlienAdmin {
     ubahSubPeran: () => ok({ granted: ["finance" as const], revoked: ["content" as const] }),
     buat: () => ok({ account_id: ID_DIPROSES, status: "pending_provisioning" }),
     nonaktifkan: (id) => ok({ account_id: id, status: "inactive" }),
+    batalkanUndangan: (id) => ok({ account_id: id, status: "invitation_cancelled" }),
     ...o,
   };
 }
@@ -70,11 +75,23 @@ describe("daftar admin", () => {
     expect(within(saya).getByText("Akun Anda")).toBeTruthy();
     expect(within(saya).queryByRole("button")).toBeNull();
     expect(within(baris("Lama Sintetis")).queryByRole("button")).toBeNull();
-    // Undangan yang masih diproses worker IdP: label sendiri, tanpa aksi (API menolak 3005).
+    // Undangan yang masih diproses worker IdP: label sendiri, hanya dapat dibatalkan (TD-653; ubah/nonaktifkan 3005).
     const baru = baris("Baru Sintetis");
     expect(within(baru).getByText(/Undangan diproses/)).toBeTruthy();
-    expect(within(baru).queryByRole("button")).toBeNull();
+    expect(within(baru).getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual(["Batalkan undangan Baru Sintetis"]);
     expect(within(staf).getByRole("button", { name: "Nonaktifkan Staf Sintetis" })).toBeTruthy();
+    expect(within(staf).queryByRole("button", { name: /Batalkan undangan/ })).toBeNull();
+    // Undangan terkirim: ubah sub-peran atau batalkan undangan (bukan nonaktifkan).
+    const tunggu = baris("Tunggu Sintetis");
+    expect(within(tunggu).getByText(/Menunggu aktivasi/)).toBeTruthy();
+    expect(within(tunggu).getByRole("button", { name: "Ubah sub-peran Tunggu Sintetis" })).toBeTruthy();
+    expect(within(tunggu).getByRole("button", { name: "Batalkan undangan Tunggu Sintetis" })).toBeTruthy();
+    expect(within(tunggu).queryByRole("button", { name: /Nonaktifkan/ })).toBeNull();
+    // Undangan dibatalkan: status sendiri, tanpa aksi, tanpa sub-peran.
+    const batal = baris("Batal Sintetis");
+    expect(within(batal).getByText("Undangan dibatalkan")).toBeTruthy();
+    expect(within(batal).getByText("Sedang dihapus")).toBeTruthy();
+    expect(within(batal).queryByRole("button")).toBeNull();
   });
 
   // trace: US-208 (Super Admin saja): API 403 -> tanpa data
@@ -303,7 +320,108 @@ describe("nonaktifkan admin", () => {
   });
 });
 
+describe("batalkan undangan", () => {
+  const buka = async (klien: KlienAdmin, nama = "Tunggu Sintetis") => {
+    render(<PanelKelolaAdmin csrfToken="csrf" klien={klien} />);
+    await screen.findByText(nama);
+    fireEvent.click(screen.getByRole("button", { name: `Batalkan undangan ${nama}` }));
+    return screen.getByRole("alertdialog", { name: `Batalkan undangan untuk ${nama}?` });
+  };
+
+  // trace: US-208 TD-653 (konfirmasi menjelaskan efek; tanpa alasan; sukses = pesan + daftar dimuat ulang)
+  test("dialog menjelaskan efek, mengirim tanpa alasan, lalu pesan sukses dan daftar dimuat ulang", async () => {
+    const batalkanUndangan = vi.fn((id: string) => ok({ account_id: id, status: "invitation_cancelled" }));
+    const daftar = vi.fn(() => ok(DAFTAR));
+    const d = await buka(klienUji({ batalkanUndangan, daftar }));
+    expect(within(d).getByText(/tunggu@ruangsehat\.example langsung tidak berlaku/)).toBeTruthy();
+    expect(within(d).getByText(/sub-peran yang diberikan bersama undangan dicabut/)).toBeTruthy();
+    expect(within(d).queryByRole("textbox")).toBeNull();
+    fireEvent.click(within(d).getByRole("button", { name: "Batalkan undangan" }));
+    expect(await screen.findByText(/Undangan untuk Tunggu Sintetis dibatalkan/)).toBeTruthy();
+    expect(batalkanUndangan).toHaveBeenCalledWith(ID_MENUNGGU);
+    expect(daftar).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+  });
+
+  // trace: US-208 TD-653 (undangan yang masih diproses juga dapat dibatalkan)
+  test("undangan yang masih diproses dapat dibatalkan", async () => {
+    const batalkanUndangan = vi.fn((id: string) => ok({ account_id: id, status: "invitation_cancelled" }));
+    const d = await buka(klienUji({ batalkanUndangan }), "Baru Sintetis");
+    fireEvent.click(within(d).getByRole("button", { name: "Batalkan undangan" }));
+    expect(await screen.findByText(/Undangan untuk Baru Sintetis dibatalkan/)).toBeTruthy();
+    expect(batalkanUndangan).toHaveBeenCalledWith(ID_DIPROSES);
+  });
+
+  // trace: US-208 TD-653 (Kembali menutup tanpa API)
+  test("Kembali menutup dialog tanpa memanggil API", async () => {
+    const batalkanUndangan = vi.fn();
+    const d = await buka(klienUji({ batalkanUndangan }));
+    fireEvent.click(within(d).getByRole("button", { name: "Kembali" }));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(batalkanUndangan).not.toHaveBeenCalled();
+  });
+
+  // trace: US-208 TD-653 (NEGATIF: undangan baru saja diterima/dibatalkan = 409 3005; pesan di dialog, daftar dimuat ulang)
+  test("409 3005: pesan khusus di dialog dan daftar dimuat ulang; 403 dan 503 tampil tanpa menutup dialog", async () => {
+    const daftar = vi.fn(() => ok(DAFTAR));
+    const konflik = Promise.resolve({
+      ok: false as const,
+      status: 409,
+      kode: RC.konflikStatus,
+      pesan: "Undangan ini tidak dapat dibatalkan lagi: sudah diterima, sudah dibatalkan, atau akunnya sudah nonaktif.",
+    });
+    const d = await buka(klienUji({ batalkanUndangan: () => konflik, daftar }));
+    fireEvent.click(within(d).getByRole("button", { name: "Batalkan undangan" }));
+    expect(await within(d).findByText(/tidak dapat dibatalkan lagi/)).toBeTruthy();
+    expect(screen.getByRole("alertdialog")).toBeTruthy();
+    await waitFor(() => {
+      expect(daftar).toHaveBeenCalledTimes(2);
+    });
+    cleanup();
+    for (const [status, pola] of [
+      [403, /bukan Super Admin/],
+      [503, /tidak tersedia/],
+    ] as const) {
+      const d2 = await buka(klienUji({ batalkanUndangan: () => gagal(status) }));
+      fireEvent.click(within(d2).getByRole("button", { name: "Batalkan undangan" }));
+      expect(await within(d2).findByText(pola)).toBeTruthy();
+      cleanup();
+    }
+  });
+});
+
 describe("klien, model, dan menu", () => {
+  test("klien: POST batal undangan tanpa badan dengan CSRF; 409 3005 memakai pesan batal undangan", async () => {
+    const dipanggil: { r: Request; badan: string }[] = [];
+    let jawab = 200;
+    const fetchUji = (async (r: Request) => {
+      dipanggil.push({ r, badan: await r.clone().text() });
+      const badan = jawab === 200 ? { data: { account_id: ID_MENUNGGU, status: "invitation_cancelled" } } : amplopGalat(RC.konflikStatus);
+      return new Response(JSON.stringify(badan), { status: jawab, headers: { "content-type": "application/json" } });
+    }) as unknown as typeof fetch;
+    const klien = buatKlienAdmin("csrf-uji", { basis: "http://bff.test/bff", fetch: fetchUji });
+    const h = await klien.batalkanUndangan(ID_MENUNGGU);
+    expect(h.ok && h.data.status).toBe("invitation_cancelled");
+    jawab = 409;
+    const g = await klien.batalkanUndangan(ID_MENUNGGU);
+    expect(g.ok).toBe(false);
+    if (!g.ok) {
+      expect(g.kode).toBe(RC.konflikStatus);
+      expect(g.pesan).toMatch(/tidak dapat dibatalkan lagi/);
+    }
+    expect(dipanggil.map((d) => [d.r.method, new URL(d.r.url).pathname])).toEqual([
+      ["POST", `/bff/backoffice/v1/admin-accounts/${ID_MENUNGGU}/cancel-invitation`],
+      ["POST", `/bff/backoffice/v1/admin-accounts/${ID_MENUNGGU}/cancel-invitation`],
+    ]);
+    expect(dipanggil.every((d) => d.r.headers.get("x-csrf-token") === "csrf-uji" && d.badan === "")).toBe(true);
+    expect(bisaBatalkanUndangan(akun({ status: "pending_activation" }))).toBe(true);
+    expect(bisaBatalkanUndangan(akun({ status: "pending_provisioning" }))).toBe(true);
+    expect(bisaBatalkanUndangan(akun({ status: "pending_activation", is_self: true }))).toBe(false);
+    for (const status of ["active", "inactive", "invitation_cancelled"] as const) {
+      expect(bisaBatalkanUndangan(akun({ status }))).toBe(false);
+    }
+  });
+
   test("klien: PUT ke /bff dengan CSRF dan badan sub_roles; NIK hanya bila diberikan", async () => {
     const dipanggil: { r: Request; badan: string }[] = [];
     const fetchUji = (async (r: Request) => {

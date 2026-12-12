@@ -314,6 +314,16 @@ pub struct Deactivated {
     pub intent_id: Uuid,
 }
 
+/// Hasil batal undangan (US-208 TD-653). Akses backend dan aktivasi login pertama tertutup seketika (akun dihapus lunak
+/// atau `inactive`, sub-peran dicabut, NIK staf dikosongkan); efek Keycloak oleh worker IdP lewat niat ini.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CancelledInvitation {
+    /// ID niat worker IdP: `delete_orphan` (tujuan `admin_invitation_cancellation`, undangan lewat worker) atau
+    /// `disable_user` (akun undangan bootstrap/lama tanpa niat `create_user`). `None` bila pengguna Keycloak belum
+    /// dibuat (`pending_provisioning`): job `create_user` yang tersisa ditolak worker dan dikompensasi sendiri.
+    pub intent_id: Option<Uuid>,
+}
+
 /// Kebijakan audit objek akun admin (E-10, E-11). Email dan nama tidak dicatat; alasan penonaktifan hanya
 /// nama field-nya.
 static ADMIN_ACCOUNT_POLICY: ObjectPolicy = ObjectPolicy::non_clinical(
@@ -325,6 +335,7 @@ static ADMIN_ACCOUNT_POLICY: ObjectPolicy = ObjectPolicy::non_clinical(
         FieldRule::value("sensitive_grant"),
         FieldRule::name_only("staff_nik"),
         FieldRule::name_only("status_reason"),
+        FieldRule::value("delete_reason"),
         FieldRule::value("invite_expires_at"),
         FieldRule::value("bootstrap_operator_entity_id"),
         FieldRule::value("bootstrap_approver_1_entity_id"),
@@ -337,6 +348,9 @@ static ADMIN_ACCOUNT_POLICY: ObjectPolicy = ObjectPolicy::non_clinical(
 const LIST_ROUTE: &str = "/backoffice/v1/admin-accounts";
 const CHANGE_ROUTE: &str = "/backoffice/v1/admin-accounts/{account_id}/sub-roles";
 const DEACTIVATE_ROUTE: &str = "/backoffice/v1/admin-accounts/{account_id}/deactivate";
+const CANCEL_ROUTE: &str = "/backoffice/v1/admin-accounts/{account_id}/cancel-invitation";
+/// Nama aksi E-10 pembatalan undangan (US-208 TD-653): hasil sukses dan, untuk penolakan aturan, hasil gagal.
+const INVITATION_CANCEL_ACTION: &str = "admin_invitation_cancelled";
 
 /// `account.account_type` akun admin Ruang Sehat (juga `actor_type` niat dan kode audit).
 const ADMIN_ACCOUNT_TYPE: &str = "rs_admin";
@@ -1093,8 +1107,15 @@ impl AdminAccounts {
                         AccessDenial::RoleNotAllowed,
                     );
                 }
-                self.record_rejected(actor_id, target, v, &actor.context)
-                    .await;
+                self.record_rejected(
+                    EventCode::E11,
+                    ROLE_CHANGE_REJECTED,
+                    actor_id,
+                    target,
+                    v,
+                    &actor.context,
+                )
+                .await;
                 return Err(v.into());
             }
             Err(e) => return Err(map_tx(e)),
@@ -1105,11 +1126,13 @@ impl AdminAccounts {
         Ok(diff)
     }
 
-    /// E-11 hasil gagal untuk penolakan aturan ganti sub-peran, di transaksi tersendiri dan dicoba ulang
-    /// (coding-standards §4.4 butir 3); jawaban ke pengguna tidak berubah. Isi: pelaku, akun sasaran, kode
-    /// alasan; tanpa email, nama, atau NIK.
+    /// Event hasil gagal (`ev`, aksi `action`) untuk penolakan aturan ganti sub-peran (E-11) atau batal undangan
+    /// (E-10), di transaksi tersendiri dan dicoba ulang (coding-standards §4.4 butir 3); jawaban ke pengguna tidak
+    /// berubah. Isi: pelaku, akun sasaran, kode alasan; tanpa email, nama, atau NIK.
     async fn record_rejected(
         &self,
+        ev: EventCode,
+        action: &str,
         actor_id: Uuid,
         target: Uuid,
         v: AdminRuleViolation,
@@ -1124,7 +1147,7 @@ impl AdminAccounts {
         };
         let built = role_codes(&roles).and_then(|r| {
             let actor = Actor::account(actor_id, code("rs_admin")?, r);
-            let e = event(EventCode::E11, ROLE_CHANGE_REJECTED, &actor, target, ctx)?;
+            let e = event(ev, action, &actor, target, ctx)?;
             Ok(e.outcome(Outcome::failure(code(v.reason_code())?)))
         });
         let Ok(ev) = built else {
@@ -1237,6 +1260,172 @@ impl AdminAccounts {
             tracing::error!(account_id = %target, "admin_account_cache_refresh_failed");
         }
         Ok(Deactivated { intent_id })
+    }
+
+    /// US-208 TD-653 (`[USER]` 2026-12-12 "A"): Super Admin membatalkan undangan admin yang belum diterima.
+    ///
+    /// Satu transaksi beraudit tanpa panggilan Keycloak (KEPUTUSAN-125, ADR-030 butir 1): kunci tabel `rs_admin_role`
+    /// (urutan sama dengan semua pengubah sub-peran), pelaku dibaca ulang sebagai Super Admin aktif (M-13), lalu baris
+    /// akun sasaran dikunci `FOR UPDATE` sehingga aktivasi login pertama dan adopsi worker IdP pada saat yang sama
+    /// (keduanya `UPDATE` berpenjaga status pada baris itu) berurutan dengan pembatalan: yang kalah melihat status
+    /// baru dan tidak berlaku (undangan yang baru diterima = `3005` `invitation_already_accepted`). Semua sub-peran
+    /// dicabut dan blind index NIK staf dikosongkan; E-10 `admin_invitation_cancelled` + E-11 per sub-peran.
+    /// - `pending_provisioning`: akun dihapus lunak seketika (email bebas); job `create_user` yang tersisa ditolak
+    ///   worker dan, bila pengguna Keycloak sempat dibuat, dihapus lewat kompensasi worker.
+    /// - `pending_activation`: akun `inactive` (alasan [`admin_domain::INVITATION_CANCELLED`]) dan niat `delete_orphan`
+    ///   tujuan `admin_invitation_cancellation` (asal: niat `create_user`); worker menghapus pengguna Keycloak (tautan
+    ///   undangan tidak berlaku lagi) lalu menghapus lunak akunnya. Akun tanpa niat `create_user` (bootstrap/lama):
+    ///   niat `disable_user` (pengguna Keycloak dinonaktifkan, akun tetap `inactive`).
+    ///
+    /// Penolakan aturan dicatat E-10 hasil gagal di transaksi tersendiri; pelaku bukan Super Admin juga ke security log.
+    pub async fn cancel_invitation(
+        &self,
+        actor: &AdminActor,
+        target: Uuid,
+    ) -> Result<CancelledInvitation, IdentityError> {
+        let actor_id = actor.account_id;
+        let correlation_id = actor.correlation_id;
+        let ctx = actor.context.clone();
+        let now = self.clock.now();
+        let clock = Arc::clone(&self.clock);
+        let result = in_audited_tx(&self.pool, self.clock.as_ref(), move |conn| {
+            Box::pin(async move {
+                admin_repo::lock_admin_roles(conn).await?;
+                let census = census(conn).await?;
+                admin_domain::require_super_admin(&census, actor_id).map_err(Work::Rule)?;
+                let row = admin_repo::lock_invitation(conn, target)
+                    .await?
+                    .ok_or(Work::NotFound)?;
+                let path = admin_domain::plan_invitation_cancel(admin_domain::InvitationState {
+                    status: &row.status,
+                    status_reason: row.status_reason.as_deref(),
+                    deleted: row.deleted,
+                    delete_reason: row.delete_reason.as_deref(),
+                })
+                .map_err(|r| match r {
+                    admin_domain::CancelRefusal::NotFound => Work::NotFound,
+                    admin_domain::CancelRefusal::Rule(v) => Work::Rule(v),
+                })?;
+                // Sub-peran dibaca di bawah kunci tabel (semua pemberian/pencabutan memegang kunci yang sama).
+                let roles = census
+                    .get(target)
+                    .map(|a| a.sub_roles.clone())
+                    .unwrap_or_default();
+                let actor = admin_actor(&census, actor_id)?;
+                let mut events = Vec::new();
+                for role in &roles {
+                    admin_repo::revoke_role(
+                        conn,
+                        target,
+                        *role,
+                        actor_id,
+                        admin_domain::INVITATION_CANCELLED,
+                        now,
+                    )
+                    .await?;
+                    events.push(revoke_event(&actor, target, *role, &ctx)?);
+                }
+                if row.has_staff_nik {
+                    admin_repo::set_staff_nik(conn, target, None, Some(actor_id), now).await?;
+                }
+                let mut e = event(
+                    EventCode::E10,
+                    INVITATION_CANCEL_ACTION,
+                    &actor,
+                    target,
+                    &ctx,
+                )?;
+                if row.has_staff_nik {
+                    // Hanya nama field (PRD §7.3, US-201 AC8): NIK staf dikosongkan.
+                    e = e.change(FieldChange::new("staff_nik", Some(Value::Bool(true)), None));
+                }
+                let reason =
+                    Value::code(admin_domain::INVITATION_CANCELLED).map_err(|_| Work::Audit)?;
+                let (intent_id, subject) = match path {
+                    admin_domain::CancelPath::Provisioning => {
+                        if !admin_repo::cancel_pending_provisioning(conn, target, actor_id, now)
+                            .await?
+                        {
+                            return Err(Work::Rule(AdminRuleViolation::InvitationAccepted));
+                        }
+                        e = e.change(FieldChange::new("delete_reason", None, Some(reason)));
+                        (None, None)
+                    }
+                    admin_domain::CancelPath::Activation => {
+                        if !admin_repo::cancel_pending_activation(conn, target, actor_id, now)
+                            .await?
+                        {
+                            return Err(Work::Rule(AdminRuleViolation::InvitationAccepted));
+                        }
+                        let origin = admin_repo::succeeded_create_intent(conn, target).await?;
+                        let (kind, purpose) = match origin {
+                            Some(_) => (
+                                IdpJobKind::DeleteOrphan,
+                                IntentPurpose::AdminInvitationCancellation,
+                            ),
+                            None => (IdpJobKind::DisableUser, IntentPurpose::AccountDeactivation),
+                        };
+                        let intent_id = record_intent(
+                            conn,
+                            &IntentRequest {
+                                account_id: target,
+                                realm: IdpRealm::Admin,
+                                kind,
+                                purpose,
+                                origin_intent_id: origin,
+                                actor: IntentActor {
+                                    actor_type: ADMIN_ACCOUNT_TYPE,
+                                    account_id: Some(actor_id),
+                                },
+                                correlation_id,
+                            },
+                            clock.as_ref(),
+                        )
+                        .await?;
+                        e = e
+                            .change(FieldChange::new(
+                                "status",
+                                Some(status_value(AccountStatus::PendingActivation)?),
+                                Some(status_value(AccountStatus::Inactive)?),
+                            ))
+                            .change(FieldChange::changed("status_reason"));
+                        (Some(intent_id), row.idp_subject.clone())
+                    }
+                };
+                events.insert(0, e);
+                Ok(((intent_id, subject), events))
+            })
+        })
+        .await;
+        let (intent_id, subject) = match result {
+            Ok(v) => v,
+            Err(AuditedTxError::Work(Work::Rule(v))) => {
+                if v == AdminRuleViolation::ActorNotSuperAdmin {
+                    security::access_denied(
+                        Some(actor_id),
+                        CANCEL_ROUTE,
+                        AccessDenial::RoleNotAllowed,
+                    );
+                }
+                self.record_rejected(
+                    EventCode::E10,
+                    INVITATION_CANCEL_ACTION,
+                    actor_id,
+                    target,
+                    v,
+                    &actor.context,
+                )
+                .await;
+                return Err(v.into());
+            }
+            Err(e) => return Err(map_tx(e)),
+        };
+        if let Some(subject) = subject
+            && !self.cache.account_changed(&subject).await
+        {
+            tracing::error!(account_id = %target, "admin_account_cache_refresh_failed");
+        }
+        Ok(CancelledInvitation { intent_id })
     }
 }
 

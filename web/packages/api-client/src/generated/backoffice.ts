@@ -26,6 +26,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/backoffice/v1/admin-accounts/{account_id}/cancel-invitation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Membatalkan undangan admin yang belum diterima (US-208 TD-653, `[USER]` 2026-12-12 "A"). Tanpa badan permintaan dan
+         *     tanpa alasan. Semua sub-peran undangan dicabut dan NIK staf dikosongkan; undangan yang masih diproses dihapus
+         *     seketika, undangan yang sudah terkirim ditutup seketika lalu pengguna Keycloak-nya dihapus worker IdP (proses `api`
+         *     tidak memanggil Keycloak, ADR-030). Aksi dan penolakannya tercatat E-10.
+         */
+        post: operations["admin_account_cancel_invitation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/backoffice/v1/admin-accounts/{account_id}/deactivate": {
         parameters: {
             query?: never;
@@ -2019,6 +2041,21 @@ export interface components {
             data: components["schemas"]["AdminAccountsData"];
             metadata: components["schemas"]["SuccessMetadata"];
         };
+        /** @description Undangan admin yang dibatalkan (US-208 TD-653). */
+        AdminInvitationCancelledDto: {
+            /** @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b */
+            account_id: string;
+            /**
+             * @description Selalu `invitation_cancelled`. Akses backend dan aktivasi akun tertutup seketika; tautan undangan Keycloak
+             *     baru berhenti berlaku setelah worker IdP menghapus pengguna Keycloak undangan (TD-686).
+             */
+            status: components["schemas"]["AdminStatusDto"];
+        };
+        /** @description Bentuk dokumentasi respons batal undangan admin. */
+        AdminInvitationCancelledEnvelope: {
+            data: components["schemas"]["AdminInvitationCancelledDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
         /** @description Profil sesi admin pemanggil. */
         AdminProfileDto: {
             /**
@@ -2043,7 +2080,7 @@ export interface components {
          * @description Status akun admin.
          * @enum {string}
          */
-        AdminStatusDto: "pending_provisioning" | "pending_activation" | "active" | "inactive";
+        AdminStatusDto: "pending_provisioning" | "pending_activation" | "active" | "inactive" | "invitation_cancelled";
         /** @description Invoice Terbit yang dapat menerima alokasi. */
         AllocatableInvoiceDto: {
             /** @example 01890a5d-ac96-774b-bcce-b302099a8058 */
@@ -5398,6 +5435,83 @@ export interface operations {
             };
             /** @description Email atau nama tidak valid, email sudah terdaftar di realm admin (`email`/`already_registered`), sub-peran kosong, Auditor digabung sub-peran lain, atau NIK staf Verifikator tidak valid atau kurang. */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Galat internal, termasuk pencatatan audit gagal (aksi dibatalkan). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    admin_account_cancel_invitation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID akun admin (UUID). */
+                account_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Undangan dibatalkan. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminInvitationCancelledEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 2003: akun bukan Super Admin. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Akun admin tidak ada. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3005: undangan sudah diterima (akun aktif), sudah dibatalkan, atau akun sudah dinonaktifkan. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

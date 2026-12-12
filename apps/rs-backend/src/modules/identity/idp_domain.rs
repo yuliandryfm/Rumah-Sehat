@@ -164,11 +164,15 @@ pub enum IntentPurpose {
     /// Undangan akun admin Ruang Sehat oleh Super Admin lewat backoffice (US-208 AC1, TD-102; ADR-030 langkah 5;
     /// migrasi 20261210600000, realm `admin` saja). Bootstrap Super Admin pertama (AC4) tetap lewat perintah CLI.
     AdminInvitation,
+    /// Pembatalan undangan admin yang belum diterima oleh Super Admin (US-208 TD-653, `[USER]` 2026-12-12 "A";
+    /// migrasi 20261211500000, realm `admin` saja, hanya `delete_orphan`): hapus pengguna Keycloak undangan menurut
+    /// atribut niat `create_user` asalnya, lalu akun dihapus lunak di transaksi hasil.
+    AdminInvitationCancellation,
 }
 
 impl IntentPurpose {
     /// Semua tujuan.
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::HrSelfRegistration,
         Self::HrInvitation,
         Self::AccountDeactivation,
@@ -180,6 +184,7 @@ impl IntentPurpose {
         Self::HrAccessRecovery,
         Self::EmailChange,
         Self::AdminInvitation,
+        Self::AdminInvitationCancellation,
     ];
 
     /// Nilai kolom `purpose`.
@@ -196,6 +201,7 @@ impl IntentPurpose {
             Self::HrAccessRecovery => "hr_access_recovery",
             Self::EmailChange => "email_change",
             Self::AdminInvitation => "admin_invitation",
+            Self::AdminInvitationCancellation => "admin_invitation_cancellation",
         }
     }
 
@@ -220,7 +226,10 @@ pub fn valid_combination(kind: IdpJobKind, purpose: IntentPurpose, realm: IdpRea
         ),
         K::DisableUser => purpose == P::AccountDeactivation,
         K::LogoutUser => purpose == P::SessionRevocation,
-        K::DeleteOrphan => matches!(purpose, P::ProvisioningCompensation | P::RegistrationExpiry),
+        K::DeleteOrphan => matches!(
+            purpose,
+            P::ProvisioningCompensation | P::RegistrationExpiry | P::AdminInvitationCancellation
+        ),
         K::Reconcile => purpose == P::Reconciliation,
         K::ResetWaFactor | K::SendWaReenroll => purpose == P::HrAccessRecovery,
         K::UpdateEmail | K::EndOtherSessions => purpose == P::EmailChange,
@@ -233,7 +242,7 @@ pub fn valid_combination(kind: IdpJobKind, purpose: IntentPurpose, realm: IdpRea
         purpose,
         P::PatientSelfRegistration | P::RegistrationExpiry | P::EmailChange
     );
-    let admin = purpose == P::AdminInvitation;
+    let admin = matches!(purpose, P::AdminInvitation | P::AdminInvitationCancellation);
     pair && (!hr || realm == IdpRealm::Korporat)
         && (!patient || realm == IdpRealm::Pasien)
         && (!admin || realm == IdpRealm::Admin)
@@ -765,6 +774,20 @@ pub fn may_delete_expired(user: &KcUserFacts, origin: Uuid) -> Result<(), Refusa
     Ok(())
 }
 
+/// Prasyarat `idp_delete_orphan` tujuan `admin_invitation_cancellation` (US-208 TD-653): pengguna dibuat oleh niat
+/// asal (atribut `rs_intent_id` sama persis). Berbeda dari [`may_delete_orphan`] dan [`may_delete_expired`], pengguna
+/// berkredensial (password atau TOTP sudah dibuat lewat tautan undangan) TETAP dihapus: Super Admin sudah membatalkan
+/// undangan dan akun aplikasinya sudah `inactive` tanpa sub-peran sebelum niat dicatat (aktivasi login pertama hanya
+/// dari `pending_activation`), sehingga pengguna itu tidak pernah memberi akses. Pengguna tanpa atribut atau
+/// beratribut niat lain tidak pernah dihapus.
+pub fn may_delete_cancelled_invitation(user: &KcUserFacts, origin: Uuid) -> Result<(), Refusal> {
+    if user.created_by(origin) {
+        Ok(())
+    } else {
+        Err(Refusal::IntentAttributeMismatch)
+    }
+}
+
 /// Email ternormalisasi untuk kunci advisory dan pencarian akun per realm: tanpa spasi tepi, huruf kecil
 /// (Keycloak menyimpan username/email huruf kecil).
 pub fn normalize_email(email: &str) -> String {
@@ -1017,6 +1040,29 @@ mod tests {
         );
     }
 
+    // trace: US-208 TD-653 (pembatalan undangan admin: hanya delete_orphan, hanya realm admin)
+    #[test]
+    fn admin_invitation_cancellation_is_admin_realm_delete_orphan_only() {
+        use IdpJobKind as K;
+        let p = IntentPurpose::AdminInvitationCancellation;
+        for k in IdpJobKind::ALL {
+            assert_eq!(
+                valid_combination(k, p, IdpRealm::Admin),
+                k == K::DeleteOrphan,
+                "{k:?}"
+            );
+            for realm in [IdpRealm::Korporat, IdpRealm::Pasien, IdpRealm::Nakes] {
+                assert!(!valid_combination(k, p, realm), "{k:?} {realm:?}");
+            }
+        }
+        assert!(K::DeleteOrphan.needs_origin());
+        assert_eq!(
+            IntentPurpose::parse("admin_invitation_cancellation"),
+            Some(p)
+        );
+        assert!(activation_plan(IdpRealm::Admin, p).is_none());
+    }
+
     #[test]
     fn intent_transitions_allow_one_terminal_result() {
         use IntentStatus as S;
@@ -1144,6 +1190,37 @@ mod tests {
             ),
             Err(Refusal::IntentAttributeMismatch)
         );
+    }
+
+    // trace: US-208 TD-653 (batal undangan admin: hanya pengguna milik niat asal; berkredensial tetap dihapus)
+    #[test]
+    fn cancelled_admin_invitation_deletes_only_users_created_by_the_origin_intent() {
+        let origin = new_id();
+        let id = origin.hyphenated().to_string();
+        for creds in [&[][..], &["password"][..], &["password", "otp"][..]] {
+            assert_eq!(
+                may_delete_cancelled_invitation(&facts(&[&id], creds, true), origin),
+                Ok(()),
+                "{creds:?}"
+            );
+        }
+        assert_eq!(
+            may_delete_cancelled_invitation(&facts(&[&id], &[], false), origin),
+            Ok(())
+        );
+        // NEGATIF: tanpa atribut, atribut niat lain, atau atribut ganda tidak pernah dihapus.
+        let other = new_id().hyphenated().to_string();
+        for attrs in [
+            &[][..],
+            &[other.as_str()][..],
+            &[id.as_str(), other.as_str()][..],
+        ] {
+            assert_eq!(
+                may_delete_cancelled_invitation(&facts(attrs, &[], true), origin),
+                Err(Refusal::IntentAttributeMismatch),
+                "{attrs:?}"
+            );
+        }
     }
 
     // trace: review keamanan B3-B4 M-1, KEPUTUSAN-1045 (NEGATIF): pengikatan hanya ke niat `create_user` tunggal akun;

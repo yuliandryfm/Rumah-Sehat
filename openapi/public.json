@@ -1133,6 +1133,14 @@
               }
             ]
           },
+          "publish_end_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Batas akhir tayang promo (\"Berlaku sampai\", TD-668 Q1): hanya ada untuk promo (`null` bila tanpa batas akhir);\ntidak ada di respons jenis lain (jadwal editorial halaman lain tidak dibuka, US-1801 AC5)."
+          },
           "published_at": {
             "type": "string",
             "format": "date-time",

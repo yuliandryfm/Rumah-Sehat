@@ -143,10 +143,17 @@ describe("kontras situs (token)", () => {
     expect(ponsel).toMatch(/\.situs-toko__awal \{ display: none; \}/);
     expect(ponsel).toMatch(/\.situs-logo \{ font-size: 18px; \}/);
     expect(ponsel).toMatch(/\.situs-toko__tautan \{ padding: 0 var\(--s3\); font-size: 13px; \}/);
-    const sempit = /@media \(max-width: 1139px\) \{([\s\S]*?)\n\}/.exec(situsCss)?.[1] ?? "";
+    const sempit = /@media \(max-width: 1279px\) \{\n {2}html([\s\S]*?)\n\}/.exec(situsCss)?.[1] ?? "";
     expect(sempit).toMatch(/scroll-padding-top: calc\(var\(--situs-tinggi-kepala\) \+ 48px \+ var\(--s4\)\)/);
     expect(sempit).toMatch(/\.situs-nav-baris \{[^}]*scroll-padding-inline: 12px 28px;/);
     expect(sempit).toMatch(/flex: 0 0 100%/);
+  });
+
+  test("navigasi desktop satu baris (≥ 1280 px): tanpa bungkus, target tetap ≥ 40 px, tanpa aturan sempit 1140-1279 lama", () => {
+    expect(situsCss).toMatch(/\.situs-nav \{[^}]*flex-wrap: nowrap;/);
+    expect(situsCss).toMatch(/\.situs-nav a \{[^}]*min-height: 40px; padding: 0 12px;/);
+    expect(situsCss).not.toMatch(/@media \(min-width: 1140px\)/);
+    expect(situsCss).not.toMatch(/max-width: 1139px/);
   });
 
   test("setiap var(--c-*) yang dipakai ada di tokens.css", () => {

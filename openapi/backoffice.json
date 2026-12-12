@@ -176,6 +176,103 @@
         ]
       }
     },
+    "/backoffice/v1/admin-accounts/{account_id}/cancel-invitation": {
+      "post": {
+        "tags": [
+          "admin-accounts"
+        ],
+        "summary": "Membatalkan undangan admin yang belum diterima (US-208 TD-653, `[USER]` 2026-12-12 \"A\"). Tanpa badan permintaan dan\ntanpa alasan. Semua sub-peran undangan dicabut dan NIK staf dikosongkan; undangan yang masih diproses dihapus\nseketika, undangan yang sudah terkirim ditutup seketika lalu pengguna Keycloak-nya dihapus worker IdP (proses `api`\ntidak memanggil Keycloak, ADR-030). Aksi dan penolakannya tercatat E-10.",
+        "operationId": "admin_account_cancel_invitation",
+        "parameters": [
+          {
+            "name": "account_id",
+            "in": "path",
+            "description": "ID akun admin (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Undangan dibatalkan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminInvitationCancelledEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "2003: akun bukan Super Admin.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Akun admin tidak ada.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "3005: undangan sudah diterima (akun aktif), sudah dibatalkan, atau akun sudah dinonaktifkan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Galat internal, termasuk pencatatan audit gagal (aksi dibatalkan).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/backoffice/v1/admin-accounts/{account_id}/deactivate": {
       "post": {
         "tags": [
@@ -12139,6 +12236,40 @@
           }
         }
       },
+      "AdminInvitationCancelledDto": {
+        "type": "object",
+        "description": "Undangan admin yang dibatalkan (US-208 TD-653).",
+        "required": [
+          "account_id",
+          "status"
+        ],
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "example": "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b"
+          },
+          "status": {
+            "$ref": "#/components/schemas/AdminStatusDto",
+            "description": "Selalu `invitation_cancelled`. Akses backend dan aktivasi akun tertutup seketika; tautan undangan Keycloak\nbaru berhenti berlaku setelah worker IdP menghapus pengguna Keycloak undangan (TD-686)."
+          }
+        }
+      },
+      "AdminInvitationCancelledEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons batal undangan admin.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/AdminInvitationCancelledDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
       "AdminProfileDto": {
         "type": "object",
         "description": "Profil sesi admin pemanggil.",
@@ -12197,7 +12328,8 @@
           "pending_provisioning",
           "pending_activation",
           "active",
-          "inactive"
+          "inactive",
+          "invitation_cancelled"
         ]
       },
       "AllocatableInvoiceDto": {

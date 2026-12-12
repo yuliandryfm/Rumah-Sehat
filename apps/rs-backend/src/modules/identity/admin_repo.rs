@@ -14,7 +14,7 @@ use foundation::Uuid;
 use sqlx::PgConnection;
 use time::OffsetDateTime;
 
-use super::admin_domain::{AdminAccount, AdminCensus};
+use super::admin_domain::{AdminAccount, AdminCensus, INVITATION_CANCELLED};
 
 /// Mengunci tabel `rs_admin_role` sampai akhir transaksi (lihat dokumentasi modul).
 pub async fn lock_admin_roles(conn: &mut PgConnection) -> Result<(), sqlx::Error> {
@@ -233,6 +233,186 @@ pub async fn deactivate(
     Ok(done.rows_affected() == 1)
 }
 
+/// Kode alasan undangan admin yang ditinggalkan karena worker IdP gagal permanen membuat pengguna Keycloak (US-208
+/// TD-653; akun sudah dihapus lunak worker, ADR-030 butir 5): `rs_admin_role.delete_reason`.
+pub const INVITATION_ABANDONED: &str = "admin_invitation_abandoned";
+
+/// Keadaan akun admin sasaran pembatalan undangan, dibaca dengan kunci baris (`FOR UPDATE`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InvitationRow {
+    /// `account.status` apa adanya (termasuk `pending_provisioning`).
+    pub status: String,
+    /// `account.status_reason`.
+    pub status_reason: Option<String>,
+    /// Sudah dihapus lunak.
+    pub deleted: bool,
+    /// `account.delete_reason`.
+    pub delete_reason: Option<String>,
+    /// Subjek Keycloak (kosong hanya pada `pending_provisioning`).
+    pub idp_subject: Option<String>,
+    /// Blind index NIK staf tersimpan.
+    pub has_staff_nik: bool,
+}
+
+/// Mengunci baris akun admin `account_id` (termasuk yang sudah dihapus lunak) sampai akhir transaksi. Kunci baris ini
+/// berurutan dengan aktivasi login pertama ([`activate_pending_admin`]) dan adopsi pengguna Keycloak oleh worker IdP
+/// (keduanya `UPDATE` baris yang sama dengan penjaga status), sehingga pembatalan dan penerimaan undangan pada saat
+/// yang sama tidak keduanya berhasil. `None` bila bukan akun admin Ruang Sehat.
+pub async fn lock_invitation(
+    conn: &mut PgConnection,
+    account_id: Uuid,
+) -> Result<Option<InvitationRow>, sqlx::Error> {
+    let row = sqlx::query!(
+        r#"SELECT status, status_reason, deleted_at IS NOT NULL AS "deleted!", delete_reason, idp_subject,
+                  staff_nik_bidx IS NOT NULL AS "has_staff_nik!"
+             FROM app.account
+            WHERE id = $1 AND account_type = 'rs_admin'
+            FOR UPDATE"#,
+        account_id,
+    )
+    .fetch_optional(conn)
+    .await?;
+    Ok(row.map(|r| InvitationRow {
+        status: r.status,
+        status_reason: r.status_reason,
+        deleted: r.deleted,
+        delete_reason: r.delete_reason,
+        idp_subject: r.idp_subject,
+        has_staff_nik: r.has_staff_nik,
+    }))
+}
+
+/// Niat `create_user` yang berhasil untuk akun `account_id` (paling banyak satu, `uqp_idp_intent_account_id_create_user`).
+/// `None` untuk akun yang dibuat tanpa worker IdP (bootstrap AC4 atau sebelum TD-102).
+pub async fn succeeded_create_intent(
+    conn: &mut PgConnection,
+    account_id: Uuid,
+) -> Result<Option<Uuid>, sqlx::Error> {
+    sqlx::query_scalar!(
+        "SELECT i.id FROM app.idp_provisioning_intent i \
+           JOIN app.idp_provisioning_intent_state s ON s.idp_provisioning_intent_id = i.id \
+          WHERE i.account_id = $1 AND i.operation = 'create_user' AND s.status = 'succeeded'",
+        account_id,
+    )
+    .fetch_optional(conn)
+    .await
+}
+
+/// Undangan `pending_activation` → `inactive` dengan alasan [`INVITATION_CANCELLED`] (akses backend tertutup seketika,
+/// aktivasi login pertama tidak lagi berlaku). `false` bila akun tidak lagi menunggu aktivasi.
+pub async fn cancel_pending_activation(
+    conn: &mut PgConnection,
+    account_id: Uuid,
+    by: Uuid,
+    now: OffsetDateTime,
+) -> Result<bool, sqlx::Error> {
+    let done = sqlx::query!(
+        "UPDATE app.account SET status = 'inactive', status_reason = $3, status_changed_at = $4, \
+           updated_at = $4, updated_by = $2 \
+         WHERE id = $1 AND account_type = 'rs_admin' AND status = 'pending_activation' AND deleted_at IS NULL",
+        account_id,
+        by,
+        INVITATION_CANCELLED,
+        now,
+    )
+    .execute(conn)
+    .await?;
+    Ok(done.rows_affected() == 1)
+}
+
+/// Undangan yang belum disediakan worker IdP (`pending_provisioning`, tanpa pengguna Keycloak) dihapus lunak dengan
+/// alasan [`INVITATION_CANCELLED`] (ADR-003); email bebas lagi. Job `create_user` yang masih antre atau sedang berjalan
+/// ditolak worker karena akunnya terhapus, dan worker mencatat kompensasinya sendiri (ADR-030 butir 5). `false` bila
+/// akun tidak lagi menunggu penyediaan.
+pub async fn cancel_pending_provisioning(
+    conn: &mut PgConnection,
+    account_id: Uuid,
+    by: Uuid,
+    now: OffsetDateTime,
+) -> Result<bool, sqlx::Error> {
+    let done = sqlx::query!(
+        "UPDATE app.account SET deleted_at = $3, deleted_by = $2, delete_reason = $4, updated_at = $3, updated_by = $2 \
+         WHERE id = $1 AND account_type = 'rs_admin' AND status = 'pending_provisioning' AND deleted_at IS NULL",
+        account_id,
+        by,
+        now,
+        INVITATION_CANCELLED,
+    )
+    .execute(conn)
+    .await?;
+    Ok(done.rows_affected() == 1)
+}
+
+/// Akun `account_id` adalah undangan admin yang dibatalkan dan masih menunggu worker IdP (`inactive` dengan alasan
+/// [`INVITATION_CANCELLED`], belum terhapus). Penjaga worker sebelum menghapus pengguna Keycloak (US-208 TD-653):
+/// akun admin yang dinonaktifkan biasa tidak pernah kehilangan pengguna Keycloak-nya lewat niat pembatalan.
+pub(super) async fn is_cancelled_invitation(
+    conn: &mut PgConnection,
+    account_id: Uuid,
+) -> Result<bool, sqlx::Error> {
+    let found = sqlx::query_scalar!(
+        r#"SELECT EXISTS (SELECT 1 FROM app.account
+            WHERE id = $1 AND account_type = 'rs_admin' AND status = 'inactive' AND status_reason = $2
+              AND deleted_at IS NULL) AS "found!""#,
+        account_id,
+        INVITATION_CANCELLED,
+    )
+    .fetch_one(conn)
+    .await?;
+    Ok(found)
+}
+
+/// Hasil worker IdP untuk niat pembatalan undangan (US-208 TD-653): sesudah pengguna Keycloak terhapus (atau memang
+/// tidak ada), akun undangan yang dibatalkan dihapus lunak oleh sistem (`deleted_by` NULL), sehingga emailnya baru
+/// bebas ketika pengguna Keycloak sudah tiada (pola KEPUTUSAN-526). `false` bila akun bukan undangan yang dibatalkan.
+pub(super) async fn finalize_cancelled_invitation(
+    conn: &mut PgConnection,
+    account_id: Uuid,
+    now: OffsetDateTime,
+) -> Result<bool, sqlx::Error> {
+    let done = sqlx::query!(
+        "UPDATE app.account SET deleted_at = $2, delete_reason = $3, updated_at = $2, updated_by = NULL \
+         WHERE id = $1 AND account_type = 'rs_admin' AND status = 'inactive' AND status_reason = $3 \
+           AND deleted_at IS NULL",
+        account_id,
+        now,
+        INVITATION_CANCELLED,
+    )
+    .execute(conn)
+    .await?;
+    Ok(done.rows_affected() == 1)
+}
+
+/// Undangan admin yang ditinggalkan worker IdP (US-208 TD-653): semua sub-peran aktifnya dicabut (soft delete, pelaku
+/// sistem) dan blind index NIK staf dikosongkan (data minimal), juga bila akunnya sudah dihapus lunak. Mengembalikan
+/// sub-peran yang dicabut dan apakah NIK staf dikosongkan. Pemanggil wajib sudah memegang [`lock_admin_roles`].
+pub(super) async fn release_abandoned_invitation(
+    conn: &mut PgConnection,
+    account_id: Uuid,
+    now: OffsetDateTime,
+) -> Result<(Vec<String>, bool), sqlx::Error> {
+    let roles = sqlx::query_scalar!(
+        "UPDATE app.rs_admin_role SET deleted_at = $2, deleted_by = NULL, delete_reason = $3, \
+           updated_at = $2, updated_by = NULL \
+         WHERE account_id = $1 AND deleted_at IS NULL \
+         RETURNING sub_role",
+        account_id,
+        now,
+        INVITATION_ABANDONED,
+    )
+    .fetch_all(&mut *conn)
+    .await?;
+    let nik = sqlx::query!(
+        "UPDATE app.account SET staff_nik_bidx = NULL, staff_nik_bidx_key_version = NULL, updated_at = $2 \
+         WHERE id = $1 AND account_type = 'rs_admin' AND staff_nik_bidx IS NOT NULL",
+        account_id,
+        now,
+    )
+    .execute(&mut *conn)
+    .await?;
+    Ok((roles, nik.rows_affected() == 1))
+}
+
 /// Aktivasi pertama admin (`pending_activation` → `active`) setelah login pertama yang berhasil di realm
 /// `admin` (password + TOTP wajib, ADR-011). `false` bila akun bukan admin menunggu aktivasi.
 pub async fn activate_pending_admin(
@@ -267,6 +447,9 @@ pub struct AdminListRow {
     pub provisioning: bool,
     /// Sub-peran aktif.
     pub sub_roles: std::collections::BTreeSet<AdminSubRole>,
+    /// Undangan dibatalkan Super Admin; worker IdP sedang menghapus pengguna Keycloak-nya, sesudah itu akun hilang
+    /// dari daftar (US-208 TD-653). Hanya pada status nonaktif.
+    pub invitation_cancelled: bool,
 }
 
 /// Semua akun admin Ruang Sehat yang belum dihapus beserta sub-peran aktifnya, urut nama lalu ID. `None` bila
@@ -276,13 +459,15 @@ pub async fn list_admins(
 ) -> Result<Option<Vec<AdminListRow>>, sqlx::Error> {
     let rows = sqlx::query!(
         r#"SELECT a.id, a.email, a.full_name AS "full_name?", a.status,
+                  (a.status = 'inactive' AND a.status_reason IS NOT DISTINCT FROM $1) AS "invitation_cancelled!",
                   COALESCE(array_agg(r.sub_role ORDER BY r.sub_role)
                            FILTER (WHERE r.id IS NOT NULL), '{}') AS "sub_roles!"
            FROM app.account a
            LEFT JOIN app.rs_admin_role r ON r.account_id = a.id AND r.deleted_at IS NULL
            WHERE a.account_type = 'rs_admin' AND a.deleted_at IS NULL
-           GROUP BY a.id, a.email, a.full_name, a.status
-           ORDER BY lower(a.full_name), a.id"#
+           GROUP BY a.id, a.email, a.full_name, a.status, a.status_reason
+           ORDER BY lower(a.full_name), a.id"#,
+        INVITATION_CANCELLED,
     )
     .fetch_all(conn)
     .await?;
@@ -302,6 +487,7 @@ pub async fn list_admins(
                 .iter()
                 .filter_map(|s| AdminSubRole::parse(s))
                 .collect(),
+            invitation_cancelled: r.invitation_cancelled,
         });
     }
     Ok(Some(out))

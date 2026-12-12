@@ -56,11 +56,20 @@ export interface HasilAkun {
   readonly status: string;
 }
 
+/**
+ * Pesan 409 `3005` khusus batal undangan (US-208 TD-653): undangan sudah diterima, sudah dibatalkan, atau akunnya
+ * sudah nonaktif sejak daftar dimuat.
+ */
+const PESAN_BATAL_KONFLIK =
+  "Undangan ini tidak dapat dibatalkan lagi: sudah diterima, sudah dibatalkan, atau akunnya sudah nonaktif. Daftar dimuat ulang untuk menampilkan status terbaru.";
+
 export interface KlienAdmin {
   /** Mengundang admin baru (US-208 AC1); pengguna Keycloak dan email undangan dikerjakan worker IdP. */
   buat(akun: AkunAdminBaru): Promise<Hasil<HasilAkun>>;
   /** Menonaktifkan akun admin lain dengan alasan (US-208 AC2, AC5). */
   nonaktifkan(id: string, alasan: string): Promise<Hasil<HasilAkun>>;
+  /** Membatalkan undangan yang belum diterima (US-208 TD-653): tautan undangan tidak berlaku, sub-peran dicabut. */
+  batalkanUndangan(id: string): Promise<Hasil<HasilAkun>>;
   daftar(): Promise<Hasil<readonly AkunAdmin[]>>;
   /** Mengganti seluruh sub-peran akun; `nikStaf` hanya dikirim bila Verifikator baru diberikan. */
   ubahSubPeran(id: string, subPeran: readonly KodeSubPeran[], nikStaf?: string): Promise<Hasil<PerubahanSubPeran>>;
@@ -111,6 +120,15 @@ export function buatKlienAdmin(csrfToken: string, opsi: OpsiKlien = {}): KlienAd
         }),
         (b) => bacaData(b) as HasilAkun,
       ),
+    batalkanUndangan: async (id) => {
+      const r = await kerjakan(
+        c.POST("/backoffice/v1/admin-accounts/{account_id}/cancel-invitation", {
+          params: { path: { account_id: id } },
+        }),
+        (b) => bacaData(b) as HasilAkun,
+      );
+      return !r.ok && r.status === 409 && r.kode === RC.konflikStatus ? { ...r, pesan: PESAN_BATAL_KONFLIK } : r;
+    },
     daftar: () => kerjakan(c.GET("/backoffice/v1/admin-accounts"), (b) => bacaItems(b) as readonly AkunAdmin[]),
     ubahSubPeran: (id, subPeran, nikStaf) =>
       kerjakan(

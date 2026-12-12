@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT a.id, a.email, a.full_name AS \"full_name?\", a.status,\n                  COALESCE(array_agg(r.sub_role ORDER BY r.sub_role)\n                           FILTER (WHERE r.id IS NOT NULL), '{}') AS \"sub_roles!\"\n           FROM app.account a\n           LEFT JOIN app.rs_admin_role r ON r.account_id = a.id AND r.deleted_at IS NULL\n           WHERE a.account_type = 'rs_admin' AND a.deleted_at IS NULL\n           GROUP BY a.id, a.email, a.full_name, a.status\n           ORDER BY lower(a.full_name), a.id",
+  "query": "SELECT a.id, a.email, a.full_name AS \"full_name?\", a.status,\n                  (a.status = 'inactive' AND a.status_reason IS NOT DISTINCT FROM $1) AS \"invitation_cancelled!\",\n                  COALESCE(array_agg(r.sub_role ORDER BY r.sub_role)\n                           FILTER (WHERE r.id IS NOT NULL), '{}') AS \"sub_roles!\"\n           FROM app.account a\n           LEFT JOIN app.rs_admin_role r ON r.account_id = a.id AND r.deleted_at IS NULL\n           WHERE a.account_type = 'rs_admin' AND a.deleted_at IS NULL\n           GROUP BY a.id, a.email, a.full_name, a.status, a.status_reason\n           ORDER BY lower(a.full_name), a.id",
   "describe": {
     "columns": [
       {
@@ -49,21 +49,30 @@
       },
       {
         "ordinal": 4,
+        "name": "invitation_cancelled!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
         "name": "sub_roles!",
         "type_info": "TextArray",
         "origin": "Expression"
       }
     ],
     "parameters": {
-      "Left": []
+      "Left": [
+        "Text"
+      ]
     },
     "nullable": [
       false,
       false,
       true,
       false,
+      null,
       null
     ]
   },
-  "hash": "b6d2f9b1ccff46482f4824188a77bdbe3a49ae8840bc19fb5ed5b5722252d0f0"
+  "hash": "086f644c0e64115451c3c78e516c944684c0273ffaf74f43e81cb5ff006607be"
 }

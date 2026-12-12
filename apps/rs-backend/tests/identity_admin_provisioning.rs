@@ -68,6 +68,11 @@ struct KcUser {
 struct Kc {
     users: Mutex<Vec<KcUser>>,
     calls: Mutex<Vec<(String, String, Value)>>,
+    /// `DELETE` pengguna dijawab 503 (kegagalan sementara, US-208 TD-653: worker mencoba ulang).
+    delete_down: std::sync::atomic::AtomicBool,
+    /// Dijalankan tepat sesudah `POST users` berhasil: mensimulasikan pembatalan undangan yang commit selagi worker
+    /// sedang membuat pengguna Keycloak (sebelum adopsi).
+    on_create: Mutex<Option<(PgPool, Uuid)>>,
 }
 
 type S = Arc<Kc>;
@@ -153,6 +158,17 @@ async fn any(
                 enabled: json_body["enabled"].as_bool().unwrap_or(false),
                 creds: Vec::new(),
             });
+            let hook = f.on_create.lock().unwrap().take();
+            if let Some((pool, account)) = hook {
+                sqlx::query(
+                    "UPDATE app.account SET deleted_at = now(), delete_reason = 'admin_invitation_cancelled' \
+                     WHERE id = $1",
+                )
+                .bind(account)
+                .execute(&pool)
+                .await
+                .unwrap();
+            }
             let mut h = HeaderMap::new();
             h.insert(
                 "location",
@@ -194,6 +210,19 @@ async fn any(
         },
         ("PUT", _, [id, "execute-actions-email"]) | ("POST", _, [id, "logout"]) => {
             if f.user(id).is_some() {
+                StatusCode::NO_CONTENT.into_response()
+            } else {
+                StatusCode::NOT_FOUND.into_response()
+            }
+        }
+        ("DELETE", _, [id]) => {
+            if f.delete_down.load(std::sync::atomic::Ordering::SeqCst) {
+                return StatusCode::SERVICE_UNAVAILABLE.into_response();
+            }
+            let mut users = f.users.lock().unwrap();
+            let before = users.len();
+            users.retain(|u| u.id != *id);
+            if users.len() < before {
                 StatusCode::NO_CONTENT.into_response()
             } else {
                 StatusCode::NOT_FOUND.into_response()
@@ -678,4 +707,318 @@ async fn worker_refuses_admin_jobs_without_credentials_or_with_unsafe_preconditi
     assert_eq!(env.kc.calls().len(), before);
     assert!(env.kc.user(&subject).unwrap().enabled);
     assert_eq!(env.intent_state(id, "disable_user").await, "rejected");
+}
+
+// ------------------------------------------------------------------------- TD-653 batal undangan
+
+impl Env {
+    async fn deleted(&self, id: Uuid) -> (bool, Option<String>) {
+        sqlx::query_as::<_, (bool, Option<String>)>(
+            "SELECT deleted_at IS NOT NULL, delete_reason FROM app.account WHERE id = $1",
+        )
+        .bind(id)
+        .fetch_one(&self.pool)
+        .await
+        .unwrap()
+    }
+
+    async fn intent_states(&self, account: Uuid, operation: &str) -> Vec<(String, String)> {
+        sqlx::query_as::<_, (String, String)>(
+            "SELECT i.purpose, s.status FROM app.idp_provisioning_intent i \
+             JOIN app.idp_provisioning_intent_state s ON s.idp_provisioning_intent_id = i.id \
+             WHERE i.account_id = $1 AND i.operation = $2 ORDER BY i.created_at, i.id",
+        )
+        .bind(account)
+        .bind(operation)
+        .fetch_all(&self.pool)
+        .await
+        .unwrap()
+    }
+
+    fn deletes(&self) -> Vec<String> {
+        self.kc
+            .calls()
+            .into_iter()
+            .filter(|(m, _, _)| m == "DELETE")
+            .map(|(_, p, _)| p)
+            .collect()
+    }
+
+    /// Job yang dijawab `Retry` dikembalikan ke antrean (pekerja platform-jobs yang biasanya menerapkannya).
+    async fn requeue_running(&self) {
+        sqlx::query(
+            "UPDATE app.job SET status = 'queued', locked_by = NULL, locked_until = NULL \
+             WHERE job_type LIKE 'idp\\_%' AND status = 'running'",
+        )
+        .execute(&self.pool)
+        .await
+        .unwrap();
+    }
+
+    async fn active_roles(&self, id: Uuid) -> Vec<String> {
+        sqlx::query_scalar::<_, String>(
+            "SELECT sub_role FROM app.rs_admin_role WHERE account_id = $1 AND deleted_at IS NULL ORDER BY sub_role",
+        )
+        .bind(id)
+        .fetch_all(&self.pool)
+        .await
+        .unwrap()
+    }
+}
+
+// trace: US-208 TD-653 (`[USER]` 2026-12-12 "A"), ADR-030 butir 3 dan 5: undangan terkirim yang dibatalkan = api tanpa
+// panggilan Keycloak; worker menghapus pengguna Keycloak undangan (juga yang sudah membuat password/TOTP lewat tautan)
+// menurut atribut niat asal, lalu akun dihapus lunak di transaksi hasil; email dapat diundang lagi; audit tanpa email
+#[tokio::test]
+async fn cancelled_sent_invitation_deletes_the_keycloak_user_then_frees_the_email() {
+    let _g = SERIAL.lock().await;
+    let env = start().await;
+    let sa = seed_super_admin(&env.pool).await;
+    let mail = email("batal");
+    let id = env
+        .invite(sa, &mail, &[AdminSubRole::Content, AdminSubRole::Finance])
+        .await;
+    env.run_next().await; // create_user
+    env.run_next().await; // send_activation
+    let subject = env.account(id).await.1.unwrap();
+    // Calon admin sudah membuka tautan dan membuat password + TOTP, tetapi pembatalan tetap menghapus penggunanya.
+    env.kc.edit(&subject, |u| {
+        u.creds = vec!["password".into(), "otp".into()]
+    });
+    let before = env.kc.calls().len();
+    let done = env.svc.cancel_invitation(&actor(sa), id).await.unwrap();
+    assert!(done.intent_id.is_some());
+    assert_eq!(env.kc.calls().len(), before, "api tidak memanggil Keycloak");
+    assert_eq!(env.account(id).await.0, "inactive");
+    assert!(env.active_roles(id).await.is_empty());
+    assert_eq!(env.deleted(id).await, (false, None), "email belum bebas");
+
+    assert_eq!(
+        env.run_next().await,
+        JobOutcome::Completed(LeaseOutcome::Applied)
+    );
+    assert!(env.kc.user(&subject).is_none(), "pengguna Keycloak dihapus");
+    assert_eq!(env.deletes(), [format!("{USERS}/{subject}")]);
+    assert_eq!(
+        env.deleted(id).await,
+        (true, Some("admin_invitation_cancelled".into()))
+    );
+    assert_eq!(
+        env.intent_states(id, "delete_orphan").await,
+        [(
+            "admin_invitation_cancellation".to_string(),
+            "succeeded".to_string()
+        )]
+    );
+    let evs: Vec<Value> = env
+        .audit(id)
+        .await
+        .into_iter()
+        .filter(|e| {
+            e["action_name"]
+                .as_str()
+                .is_some_and(|a| a.starts_with("idp_"))
+        })
+        .collect();
+    let last = evs.last().unwrap();
+    assert_eq!(last["outcome"], "success");
+    audit_support::assert_events_complete(std::slice::from_ref(last), &["e_10"]);
+    let raw = serde_json::to_string(&env.audit(id).await).unwrap();
+    assert!(!raw.contains(&mail) && !raw.contains(&subject));
+    assert!(raw.contains("delete_reason"));
+
+    // Email yang sama dapat diundang lagi: pengguna Keycloak baru dibuat tanpa bentrok.
+    let again = env.invite(sa, &mail, &[AdminSubRole::Content]).await;
+    assert_eq!(
+        env.run_next().await,
+        JobOutcome::Completed(LeaseOutcome::Applied)
+    );
+    assert_eq!(env.account(again).await.0, "pending_activation");
+}
+
+// trace: US-208 TD-653, ADR-030 butir 5 (balapan dengan worker): undangan dibatalkan sebelum pengguna Keycloak dibuat =
+// job create_user ditolak tanpa panggilan Keycloak; dibatalkan selagi worker membuat pengguna = adopsi gagal dan
+// kompensasi worker menghapus pengguna itu. Tidak ada pengguna Keycloak yang tertinggal.
+#[tokio::test]
+async fn cancel_before_or_during_provisioning_leaves_no_keycloak_user() {
+    let _g = SERIAL.lock().await;
+    let env = start().await;
+    let sa = seed_super_admin(&env.pool).await;
+
+    // Masih antre: tanpa POST users, kompensasi tidak menemukan apa pun.
+    let queued = env
+        .invite(sa, &email("antre"), &[AdminSubRole::Content])
+        .await;
+    let done = env.svc.cancel_invitation(&actor(sa), queued).await.unwrap();
+    assert_eq!(done.intent_id, None);
+    assert_eq!(
+        env.deleted(queued).await,
+        (true, Some("admin_invitation_cancelled".into()))
+    );
+    let out = env.run_next().await;
+    assert!(
+        matches!(out, JobOutcome::FailedInTx(LeaseOutcome::Applied, _)),
+        "{out:?}"
+    );
+    assert!(env.kc.calls().iter().all(|(m, _, _)| m != "POST"));
+    assert_eq!(env.intent_state(queued, "create_user").await, "rejected");
+    assert_eq!(
+        env.run_next().await,
+        JobOutcome::Completed(LeaseOutcome::Applied)
+    );
+    assert!(env.deletes().is_empty());
+
+    // Sedang dibuat: pembatalan commit tepat sesudah POST users (sebelum adopsi).
+    let mail = email("sedang");
+    let racing = env.invite(sa, &mail, &[AdminSubRole::Content]).await;
+    *env.kc.on_create.lock().unwrap() = Some((env.pool.clone(), racing));
+    let out = env.run_next().await;
+    assert!(
+        matches!(out, JobOutcome::FailedInTx(LeaseOutcome::Applied, _)),
+        "{out:?}"
+    );
+    assert_eq!(
+        env.account(racing).await,
+        ("pending_provisioning".into(), None)
+    );
+    assert_eq!(env.kc.users.lock().unwrap().len(), 1);
+    assert_eq!(
+        env.run_next().await,
+        JobOutcome::Completed(LeaseOutcome::Applied)
+    );
+    assert!(
+        env.kc.users.lock().unwrap().is_empty(),
+        "kompensasi menghapus pengguna"
+    );
+    assert_eq!(
+        env.intent_states(racing, "delete_orphan").await,
+        [(
+            "provisioning_compensation".to_string(),
+            "succeeded".to_string()
+        )]
+    );
+}
+
+// trace: US-208 TD-653 (percobaan ulang worker dan NEGATIF): DELETE yang gagal sementara dicoba ulang (akun tetap
+// nonaktif dan email tetap terpakai sampai berhasil); niat pembatalan untuk akun yang tidak lagi berstatus
+// "dibatalkan" ditolak tanpa DELETE
+#[tokio::test]
+async fn cancellation_is_retried_and_never_deletes_a_user_whose_account_is_not_cancelled() {
+    let _g = SERIAL.lock().await;
+    let env = start().await;
+    let sa = seed_super_admin(&env.pool).await;
+    let id = env
+        .invite(sa, &email("ulang"), &[AdminSubRole::Content])
+        .await;
+    env.run_next().await;
+    env.run_next().await;
+    let subject = env.account(id).await.1.unwrap();
+    env.svc.cancel_invitation(&actor(sa), id).await.unwrap();
+    env.kc
+        .delete_down
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let out = env.run_next().await;
+    assert!(matches!(out, JobOutcome::Retry(_)), "{out:?}");
+    assert!(env.kc.user(&subject).is_some());
+    assert_eq!(env.deleted(id).await, (false, None));
+    assert_eq!(env.account(id).await.0, "inactive");
+    env.requeue_running().await;
+    env.kc
+        .delete_down
+        .store(false, std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(
+        env.run_next().await,
+        JobOutcome::Completed(LeaseOutcome::Applied)
+    );
+    assert!(env.kc.user(&subject).is_none());
+    assert!(env.deleted(id).await.0);
+
+    // NEGATIF: akun berubah dari "dibatalkan" (mis. dipulihkan manual) sebelum worker berjalan: ditolak, tanpa DELETE.
+    let other = env
+        .invite(sa, &email("pulih"), &[AdminSubRole::Content])
+        .await;
+    env.run_next().await;
+    env.run_next().await;
+    let other_subject = env.account(other).await.1.unwrap();
+    env.svc.cancel_invitation(&actor(sa), other).await.unwrap();
+    sqlx::query("UPDATE app.account SET status_reason = 'Kontrak berakhir' WHERE id = $1")
+        .bind(other)
+        .execute(&env.pool)
+        .await
+        .unwrap();
+    let before = env.deletes().len();
+    let out = env.run_next().await;
+    assert!(
+        matches!(out, JobOutcome::FailedInTx(LeaseOutcome::Applied, _)),
+        "{out:?}"
+    );
+    assert_eq!(env.deletes().len(), before);
+    assert!(env.kc.user(&other_subject).is_some());
+    assert_eq!(
+        env.intent_states(other, "delete_orphan").await,
+        [(
+            "admin_invitation_cancellation".to_string(),
+            "rejected".to_string()
+        )]
+    );
+}
+
+// trace: US-208 TD-653 (undangan ditinggalkan): worker gagal permanen membuat pengguna Keycloak (email sudah dipakai di
+// Keycloak) = akun dihapus lunak, sub-perannya dicabut, dan NIK staf dikosongkan; E-11 per sub-peran tanpa NIK
+#[tokio::test]
+async fn abandoned_invitation_releases_sub_roles_and_staff_nik() {
+    let _g = SERIAL.lock().await;
+    let env = start().await;
+    let sa = seed_super_admin(&env.pool).await;
+    let mail = email("tinggal");
+    env.kc.users.lock().unwrap().push(KcUser {
+        id: new_id().hyphenated().to_string(),
+        email: mail.clone(),
+        attrs: Vec::new(),
+        enabled: true,
+        creds: Vec::new(),
+    });
+    let id = env
+        .svc
+        .create_admin(
+            &actor(sa),
+            NewAdminInput {
+                email: mail.clone(),
+                full_name: "Admin Ditinggalkan Sintetis".into(),
+                sub_roles: [AdminSubRole::Verifier, AdminSubRole::Content]
+                    .into_iter()
+                    .collect(),
+                staff_nik: Some(Sensitive::new("9900000000000007".into())),
+            },
+        )
+        .await
+        .unwrap()
+        .account_id;
+    let out = env.run_next().await;
+    assert!(
+        matches!(out, JobOutcome::FailedInTx(LeaseOutcome::Applied, _)),
+        "{out:?}"
+    );
+    assert_eq!(
+        env.deleted(id).await,
+        (true, Some("idp_provisioning_failed".into()))
+    );
+    assert!(env.active_roles(id).await.is_empty());
+    let nik: Option<Vec<u8>> =
+        sqlx::query_scalar("SELECT staff_nik_bidx FROM app.account WHERE id = $1")
+            .bind(id)
+            .fetch_one(&env.pool)
+            .await
+            .unwrap();
+    assert!(nik.is_none(), "NIK staf dikosongkan");
+    let evs = env.audit(id).await;
+    let released: Vec<Value> = evs
+        .iter()
+        .filter(|e| e["event_code"] == "e_11" && e["actor_type"] == "system")
+        .cloned()
+        .collect();
+    assert_eq!(released.len(), 2, "{evs:?}");
+    audit_support::assert_events_complete(&released, &["e_11"]);
+    let raw = serde_json::to_string(&evs).unwrap();
+    assert!(!raw.contains(&mail) && !raw.contains("9900000000000007"));
 }
