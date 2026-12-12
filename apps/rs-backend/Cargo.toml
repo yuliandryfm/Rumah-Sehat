@@ -44,6 +44,8 @@ email-relay = { path = "../../crates/email-relay" }
 # otp-relay (A32-T3, ADR-032): relay kode masuk WhatsApp untuk Keycloak, pengirim `static` saja (KEPUTUSAN-753).
 otp-relay = { path = "../../crates/otp-relay" }
 ses = { path = "../../crates/ses" }
+# Penyedia email SMTP kotak surat (CR-059, usulan amandemen ADR-026): `EMAIL_PROVIDER=smtp`.
+smtp-submit = { path = "../../crates/smtp-submit" }
 # Templat email transaksional (US-1001 slice 2, KEPUTUSAN-710): crate internal tanpa dependensi.
 email-template = { path = "../../crates/email-template" }
 # sqlx 0.9.1 [SRC-165][SRC-510]: fitur sama dengan crate audit/platform-jobs (tanpa TLS di pustaka).
@@ -86,6 +88,11 @@ ledger = { path = "../../crates/ledger" }
 ledger-store = { path = "../../crates/ledger-store", features = ["testing"] }
 # Membangun buku kerja XLSX uji impor peserta (US-1907); versi dan fitur sama dengan crates/participant-import.
 zip = { version = "=9.9.0", default-features = false, features = ["deflate"] }
+# Server SMTP tiruan ber-TLS untuk test email aplikasi lewat SMTP (CR-059); perlengkapan dari crates/smtp-submit,
+# versi dan fitur sama dengan crate itu (bukan crate baru).
+rustls = { version = "=0.23.46", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+rustls-pki-types = { version = "=1.16.0", default-features = false, features = ["std"] }
+tokio-rustls = { version = "=0.26.6", default-features = false, features = ["aws_lc_rs", "tls12"] }
 
 # Lint larangan ada di [workspace.lints] dan clippy.toml root (F1-T12, coding-standards §3.4).
 [lints]

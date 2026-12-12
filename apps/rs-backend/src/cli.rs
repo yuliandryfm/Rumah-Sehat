@@ -7,8 +7,8 @@
 use crate::access_audit::AuditDenialRecorder;
 use crate::app::{AppServices, AppState, build_router};
 use crate::config::{
-    ApiConfig, AuditRelayConfig, AuditVerifyConfig, DeployEnv, EmailRelayConfig, OtpRelayConfig,
-    OtpSenderKind, StaticCodeSource, WorkerConfig,
+    ApiConfig, AuditRelayConfig, AuditVerifyConfig, DeployEnv, EmailProviderConfig,
+    EmailRelayConfig, OtpRelayConfig, OtpSenderKind, StaticCodeSource, WorkerConfig,
 };
 use crate::http_support::EnvelopeRenderer;
 use crate::modules::audit_log::api::{AuditLogReader, reader_pool};
@@ -248,7 +248,7 @@ fn run_audit_relay(config: AuditRelayConfig) -> ExitCode {
     ExitCode::SUCCESS
 }
 
-/// Batas waktu satu permintaan ke OpenBao saat memuat kredensial SES.
+/// Batas waktu satu permintaan ke OpenBao saat memuat kredensial penyedia email (SES/SMTP).
 const OPENBAO_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Batas waktu seluruh panggilan `encrypt` nomor WhatsApp di transaksi pendaftaran pasien (CR-048 B48-T5, catatan
@@ -256,9 +256,9 @@ const OPENBAO_TIMEOUT: Duration = Duration::from_secs(5);
 /// [`OPENBAO_TIMEOUT`]. Lewat batas = pendaftaran `503` dan transaksi dibatalkan.
 const PHONE_SEAL_TIMEOUT: Duration = Duration::from_secs(2);
 
-/// `email-relay` (F1-T36, ADR-026): memuat sertifikat TLS relay dan kunci akses SES dari OpenBao KV saat start
-/// (rotasi kunci = restart proses), lalu melayani SMTP sampai SIGINT/SIGTERM. Galat start keluar dengan kode
-/// gagal tanpa mencetak nilai rahasia.
+/// `email-relay` (F1-T36, ADR-026; CR-059): memuat sertifikat TLS relay dan kredensial penyedia email (kunci akses
+/// SES atau username/password SMTP, sesuai `EMAIL_PROVIDER`) dari OpenBao KV saat start (rotasi = restart proses),
+/// lalu melayani SMTP sampai SIGINT/SIGTERM. Galat start keluar dengan kode gagal tanpa mencetak nilai rahasia.
 fn run_email_relay(config: EmailRelayConfig) -> ExitCode {
     let Some(runtime) = runtime() else {
         return ExitCode::FAILURE;
@@ -276,29 +276,53 @@ fn run_email_relay(config: EmailRelayConfig) -> ExitCode {
             token: config.openbao_token.clone(),
             timeout: OPENBAO_TIMEOUT,
         };
-        let credentials =
-            match ses::load_from_openbao(&openbao, &config.ses_kv_mount, &config.ses_kv_path).await
-            {
-                Ok(c) => c,
-                Err(e) => {
-                    tracing::error!(error = %e, "relay_ses_credentials_failed");
-                    return ExitCode::FAILURE;
+        let sender = match &config.provider {
+            EmailProviderConfig::Ses(ses_cfg) => {
+                let credentials =
+                    match ses::load_from_openbao(&openbao, &ses_cfg.kv_mount, &ses_cfg.kv_path)
+                        .await
+                    {
+                        Ok(c) => c,
+                        Err(e) => {
+                            tracing::error!(error = %e, "relay_ses_credentials_failed");
+                            return ExitCode::FAILURE;
+                        }
+                    };
+                match ses::SesClient::new(&ses_config(ses_cfg, credentials)) {
+                    Ok(c) => email_relay::ProviderSender::Ses(email_relay::SesSender::new(
+                        c,
+                        Arc::new(SystemClock),
+                    )),
+                    Err(e) => {
+                        tracing::error!(error = %e, "relay_ses_setup_failed");
+                        return ExitCode::FAILURE;
+                    }
                 }
-            };
-        let client = match ses::SesClient::new(&ses::SesConfig {
-            local_endpoint: config.ses_local_endpoint.clone(),
-            ca_file: config.ses_ca_file.clone(),
-            timeout: Duration::from_millis(config.ses_timeout_ms),
-            configuration_set: config.ses_configuration_set.clone(),
-            credentials,
-        }) {
-            Ok(c) => c,
-            Err(e) => {
-                tracing::error!(error = %e, "relay_ses_setup_failed");
-                return ExitCode::FAILURE;
+            }
+            EmailProviderConfig::Smtp(smtp_cfg) => {
+                let credentials = match smtp_submit::load_from_openbao(
+                    &openbao,
+                    &smtp_cfg.kv_mount,
+                    &smtp_cfg.kv_path,
+                )
+                .await
+                {
+                    Ok(c) => c,
+                    Err(e) => {
+                        tracing::error!(error = %e, "relay_smtp_credentials_failed");
+                        return ExitCode::FAILURE;
+                    }
+                };
+                match smtp_submit::SmtpClient::new(&smtp_config(smtp_cfg, credentials)) {
+                    Ok(c) => email_relay::ProviderSender::Smtp(email_relay::SmtpSender::new(c)),
+                    Err(e) => {
+                        tracing::error!(error = %e, "relay_smtp_setup_failed");
+                        return ExitCode::FAILURE;
+                    }
+                }
             }
         };
-        let sender = email_relay::SesSender::new(client, Arc::new(SystemClock));
+        tracing::info!(provider = sender.label(), "relay_email_provider");
         let relay = match email_relay::Relay::new(config.relay_settings(), tls, sender) {
             Ok(r) => r,
             Err(e) => {
@@ -696,11 +720,11 @@ fn run_worker(config: WorkerConfig) -> ExitCode {
                 return;
             };
             loop {
-                match notice_ses_client(&cfg).await {
-                    Ok(ses_client) => {
+                match notice_email_sender(&cfg, Arc::clone(&invitation_clock)).await {
+                    Ok(provider) => {
                         let sender: Arc<dyn crate::modules::identity::api::NoticeSender> =
-                            Arc::new(crate::modules::identity::api::SesNoticeSender::new(
-                                ses_client,
+                            Arc::new(crate::modules::identity::api::ProviderNoticeSender::new(
+                                provider,
                                 cfg.from_address.clone(),
                                 cfg.from_header(),
                                 Arc::clone(&invitation_clock),
@@ -749,8 +773,9 @@ fn run_worker(config: WorkerConfig) -> ExitCode {
     ExitCode::SUCCESS
 }
 
-/// Merakit pekerja email aplikasi (F1-T50): kunci SES dari OpenBao saat start (rotasi = restart), adaptor SES v2
-/// langsung (ADR-026 butir 7). `Ok(None)` = `NOTICE_EMAIL_FROM` tidak diisi. Galat = tahap (tanpa nilai rahasia).
+/// Merakit pekerja email aplikasi (F1-T50): kredensial penyedia dari OpenBao saat start (rotasi = restart), adaptor
+/// SES v2 langsung (ADR-026 butir 7) atau SMTP kotak surat (CR-059). `Ok(None)` = `NOTICE_EMAIL_FROM` tidak diisi.
+/// Galat = tahap (tanpa nilai rahasia).
 async fn notice_worker(
     notice: Option<&crate::config::NoticeEmailConfig>,
     database_url: &Sensitive<String>,
@@ -764,20 +789,20 @@ async fn notice_worker(
     &'static str,
 > {
     use crate::modules::identity::api::{
-        NoticeJobSettings, NoticeJobs, NoticeSender, SesNoticeSender,
+        NoticeJobSettings, NoticeJobs, NoticeSender, ProviderNoticeSender,
     };
     let Some(notice) = notice else {
         tracing::info!("notice_worker_disabled");
         return Ok(None);
     };
-    let ses_client = notice_ses_client(notice).await?;
+    let provider = notice_email_sender(notice, Arc::clone(&clock)).await?;
     let pool = PgPoolOptions::new()
         .max_connections(2)
         .acquire_timeout(Duration::from_secs(5))
         .connect_lazy(database_url.expose())
         .map_err(|_| "notice_database_url")?;
-    let sender: Arc<dyn NoticeSender> = Arc::new(SesNoticeSender::new(
-        ses_client,
+    let sender: Arc<dyn NoticeSender> = Arc::new(ProviderNoticeSender::new(
+        provider,
         notice.from_address.clone(),
         notice.from_header(),
         Arc::clone(&clock),
@@ -792,29 +817,72 @@ async fn notice_worker(
     Ok(Some((jobs, settings)))
 }
 
-/// Klien SES email aplikasi: kunci dari entri KV khusus worker. Galat = tahap (tanpa nilai rahasia).
-async fn notice_ses_client(
+/// Konfigurasi klien SES dari pengaturan proses.
+fn ses_config(
+    cfg: &crate::config::SesSettings,
+    credentials: ses::AwsCredentials,
+) -> ses::SesConfig {
+    ses::SesConfig {
+        local_endpoint: cfg.local_endpoint.clone(),
+        ca_file: cfg.ca_file.clone(),
+        timeout: Duration::from_millis(cfg.timeout_ms),
+        configuration_set: cfg.configuration_set.clone(),
+        credentials,
+    }
+}
+
+/// Konfigurasi klien SMTP dari pengaturan proses (CR-059).
+fn smtp_config(
+    cfg: &crate::config::SmtpSettings,
+    credentials: smtp_submit::SmtpCredentials,
+) -> smtp_submit::SmtpConfig {
+    smtp_submit::SmtpConfig {
+        host: cfg.host.clone(),
+        port: cfg.port,
+        tls_mode: cfg.tls_mode,
+        ca_file: cfg.ca_file.clone(),
+        timeout: Duration::from_millis(cfg.timeout_ms),
+        credentials,
+    }
+}
+
+/// Penyedia email aplikasi: kredensial dari entri KV khusus worker (SES atau SMTP sesuai `EMAIL_PROVIDER`). Galat =
+/// tahap (tanpa nilai rahasia).
+async fn notice_email_sender(
     notice: &crate::config::NoticeEmailConfig,
-) -> Result<ses::SesClient, &'static str> {
+    clock: Arc<dyn Clock>,
+) -> Result<email_relay::ProviderSender, &'static str> {
     let openbao = crypto::OpenBaoConfig {
         address: notice.openbao_addr.clone(),
         token: notice.openbao_token.clone(),
         timeout: OPENBAO_TIMEOUT,
     };
-    let credentials = ses::load_from_openbao(&openbao, &notice.ses_kv_mount, &notice.ses_kv_path)
-        .await
-        .map_err(|_| "notice_ses_credentials")?;
-    ses::SesClient::new(&ses::SesConfig {
-        local_endpoint: notice.ses_local_endpoint.clone(),
-        ca_file: notice.ses_ca_file.clone(),
-        timeout: Duration::from_millis(notice.ses_timeout_ms),
-        configuration_set: notice.ses_configuration_set.clone(),
-        credentials,
-    })
-    .map_err(|_| "notice_ses_setup")
+    match &notice.provider {
+        EmailProviderConfig::Ses(cfg) => {
+            let credentials = ses::load_from_openbao(&openbao, &cfg.kv_mount, &cfg.kv_path)
+                .await
+                .map_err(|_| "notice_ses_credentials")?;
+            let client = ses::SesClient::new(&ses_config(cfg, credentials))
+                .map_err(|_| "notice_ses_setup")?;
+            Ok(email_relay::ProviderSender::Ses(
+                email_relay::SesSender::new(client, clock),
+            ))
+        }
+        EmailProviderConfig::Smtp(cfg) => {
+            let credentials = smtp_submit::load_from_openbao(&openbao, &cfg.kv_mount, &cfg.kv_path)
+                .await
+                .map_err(|_| "notice_smtp_credentials")?;
+            let client = smtp_submit::SmtpClient::new(&smtp_config(cfg, credentials))
+                .map_err(|_| "notice_smtp_setup")?;
+            Ok(email_relay::ProviderSender::Smtp(
+                email_relay::SmtpSender::new(client),
+            ))
+        }
+    }
 }
 
-/// Merakit pekerja pemberitahuan pemulihan akses HR (A32-T14 B8b): kunci SES email aplikasi dari OpenBao saat start.
+/// Merakit pekerja pemberitahuan pemulihan akses HR (A32-T14 B8b): kredensial penyedia email aplikasi dari OpenBao saat
+/// start.
 /// Galat = tahap (tanpa nilai rahasia).
 async fn recovery_notice_worker(
     cfg: &crate::config::NoticeEmailConfig,
@@ -825,10 +893,10 @@ async fn recovery_notice_worker(
     clock: Arc<dyn Clock>,
 ) -> Result<Arc<crate::modules::corporate::api::RecoveryNoticeJobs>, &'static str> {
     use crate::modules::corporate::api::{
-        RecoveryNoticeJobs, RecoveryNoticeSettings, SesRecoveryNoticeMailer,
+        ProviderRecoveryNoticeMailer, RecoveryNoticeJobs, RecoveryNoticeSettings,
     };
-    let mailer = SesRecoveryNoticeMailer::new(
-        notice_ses_client(cfg).await?,
+    let mailer = ProviderRecoveryNoticeMailer::new(
+        notice_email_sender(cfg, Arc::clone(&clock)).await?,
         cfg.from_address.clone(),
         cfg.from_header(),
         Arc::clone(&clock),
@@ -852,10 +920,10 @@ async fn notification_worker(
     clock: Arc<dyn Clock>,
 ) -> Result<crate::modules::notification::api::NotificationJobs, &'static str> {
     use crate::modules::notification::api::{
-        IdentityRecipientDirectory, NotificationJobs, SesMailSender, worker_config,
+        IdentityRecipientDirectory, NotificationJobs, ProviderMailSender, worker_config,
     };
-    let sender = SesMailSender::new(
-        notice_ses_client(cfg).await?,
+    let sender = ProviderMailSender::new(
+        notice_email_sender(cfg, Arc::clone(&clock)).await?,
         cfg.from_address.clone(),
         cfg.from_header(),
         Arc::clone(&clock),
@@ -886,11 +954,11 @@ async fn corporate_notification_worker(
     clock: Arc<dyn Clock>,
 ) -> Result<crate::modules::notification::api::CorporateNotificationJobs, &'static str> {
     use crate::modules::notification::api::{
-        CorporateHrRecipientDirectory, CorporateNotificationJobs, SesMailSender,
+        CorporateHrRecipientDirectory, CorporateNotificationJobs, ProviderMailSender,
         corporate_worker_config,
     };
-    let sender = SesMailSender::new(
-        notice_ses_client(cfg).await?,
+    let sender = ProviderMailSender::new(
+        notice_email_sender(cfg, Arc::clone(&clock)).await?,
         cfg.from_address.clone(),
         cfg.from_header(),
         Arc::clone(&clock),

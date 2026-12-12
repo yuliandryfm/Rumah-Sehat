@@ -4,7 +4,7 @@
 //!
 //! Job [`JOB_EXISTS_NOTICE`] membawa hanya ID akun (DD A19.4); email dibaca dari `account` saat dikirim dan tidak
 //! pernah ditulis ke log. Handler idempoten dan menolak email yang bukan bentuk ternormalisasi (gagal-tertutup).
-//! Email aplikasi lewat adaptor SES v2 langsung, tidak lewat relay Keycloak.
+//! Email aplikasi lewat penyedia langsung (SES v2 atau SMTP kotak surat, CR-059), tidak lewat relay Keycloak.
 //!
 //! Ubah email pasien (F1-T57, US-105 AC4b, AC4d, AC4e): job [`JOB_EMAIL_CHANGE_LINK`] (token tautan dibuat di sini,
 //! hanya SHA-256 yang disimpan, token hanya di fragmen URL), [`JOB_EMAIL_TAKEN_NOTICE`] (pemegang alamat), dan
@@ -66,7 +66,7 @@ pub enum NoticeError {
 /// Future pengiriman email.
 pub type NoticeFuture<'a> = Pin<Box<dyn Future<Output = Result<(), NoticeError>> + Send + 'a>>;
 
-/// Pengirim email aplikasi ke satu alamat. Produksi: [`SesNoticeSender`]; test memakai tiruan.
+/// Pengirim email aplikasi ke satu alamat. Produksi: [`ProviderNoticeSender`]; test memakai tiruan.
 pub trait NoticeSender: Send + Sync {
     /// Mengirim email "Anda sudah punya akun" ke `to` (alamat yang sudah divalidasi).
     fn send_account_exists<'a>(&'a self, to: &'a str) -> NoticeFuture<'a>;
@@ -317,24 +317,24 @@ pub fn text_message(
     Some(m.into_bytes())
 }
 
-/// Pengirim lewat adaptor SES v2 (crate `ses`).
-pub struct SesNoticeSender {
-    client: ses::SesClient,
+/// Pengirim lewat penyedia email yang dipilih konfigurasi (`EMAIL_PROVIDER`): SES v2 atau SMTP kotak surat (CR-059).
+pub struct ProviderNoticeSender {
+    sender: email_relay::ProviderSender,
     from_header: String,
     from_address: String,
     clock: Arc<dyn Clock>,
 }
 
-impl SesNoticeSender {
-    /// `from_address` = alamat pengirim terverifikasi SES; `from_header` = nilai header `From`.
+impl ProviderNoticeSender {
+    /// `from_address` = alamat pengirim (terverifikasi SES / kotak surat SMTP); `from_header` = nilai header `From`.
     pub fn new(
-        client: ses::SesClient,
+        sender: email_relay::ProviderSender,
         from_address: String,
         from_header: String,
         clock: Arc<dyn Clock>,
     ) -> Self {
         Self {
-            client,
+            sender,
             from_header,
             from_address,
             clock,
@@ -342,7 +342,7 @@ impl SesNoticeSender {
     }
 }
 
-impl SesNoticeSender {
+impl ProviderNoticeSender {
     async fn send_message(
         &self,
         to: &str,
@@ -356,23 +356,28 @@ impl SesNoticeSender {
             .map_err(|_| NoticeError::Permanent)?;
         let raw = text_message(&self.from_header, to, &date, subject, body)
             .ok_or(NoticeError::Permanent)?;
-        let email = ses::RawEmail {
-            from: &self.from_address,
-            to,
-            raw: &raw,
+        let email = email_relay::OutboundMessage {
+            from: self.from_address.clone(),
+            to: to.to_string(),
+            raw,
         };
-        match self.client.send_raw(&email, now).await {
-            Ok(id) => {
-                tracing::info!(message_id = id.as_str(), "{}", sent_log);
+        match email_relay::MailSender::send(&self.sender, &email).await {
+            email_relay::SendOutcome::Accepted(id) => {
+                tracing::info!(
+                    message_id = id.as_str(),
+                    provider = self.sender.label(),
+                    "{}",
+                    sent_log
+                );
                 Ok(())
             }
-            Err(e) if e.is_temporary() => Err(NoticeError::Temporary),
-            Err(_) => Err(NoticeError::Permanent),
+            email_relay::SendOutcome::Temporary { .. } => Err(NoticeError::Temporary),
+            email_relay::SendOutcome::Permanent { .. } => Err(NoticeError::Permanent),
         }
     }
 }
 
-impl NoticeSender for SesNoticeSender {
+impl NoticeSender for ProviderNoticeSender {
     fn send_account_exists<'a>(&'a self, to: &'a str) -> NoticeFuture<'a> {
         Box::pin(async move {
             self.send_message(

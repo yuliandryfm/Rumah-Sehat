@@ -2,6 +2,7 @@
 
 Status: Diterima (2026-11-19, `[USER]` lewat Telegram: "1Y 2A 3W"; review keamanan LULUS DENGAN CATATAN putaran 2 `docs/review/F1-T02-security.md`)
 Tanggal: 2026-11-19
+Catatan 2026-12-12: **usulan amandemen CR-059** (bagian "Amandemen 2026-12-12" di akhir: penyedia SMTP kotak surat Hostinger lewat `EMAIL_PROVIDER=smtp`, SES tetap sebagai alternatif dan bawaan): **Diusulkan**, menunggu review keamanan T1 dan penilaian legal L-16.
 
 Rincian temuan, eksperimen, dan perbandingan opsi: `docs/spike/F1-T02-email-keycloak.md`.
 
@@ -90,3 +91,30 @@ Keycloak (semua realm) dan Alertmanager mengirim email lewat SMTP ke **relay int
 | 1 | ADR ini diterima: relay SMTP internal per host ke SES API v2 Jakarta |
 | 2 | Lanjut; kepatuhan lokasi data jalur email dinilai tim legal sebagai L-16 (`docs/02-brd.md`), sebelum go-live |
 | 3 | TLS wajib ke server penerima untuk email Keycloak (KEPUTUSAN-229) |
+
+## Amandemen 2026-12-12 (CR-059): penyedia SMTP kotak surat Hostinger (Diusulkan)
+
+Status: **Diusulkan**, menunggu review keamanan T1 dan penilaian legal L-16. Butir 1–8 di atas tidak diubah kecuali yang disebut di bawah.
+
+**Konteks.** Owner memutuskan email aplikasi dikirim lewat server SMTP kotak surat Hostinger Mail di domain miliknya; Amazon SES API tetap di kode sebagai alternatif `[USER]` Telegram 2026-12-12 (CR-059). Hostinger Mail menyimpan data kotak surat dan backup di pusat data Prancis dan Jerman, memakai subprosesor Proofpoint, Cloudflare, dan MailChannels `[SRC-1966]`. Owner menerima pengecualian ketentuan "semua di Indonesia" (`[USER] T4-Q1`) **hanya untuk email**, bersyarat penilaian legal L-16 sebelum dipakai di production `[USER]` Telegram 2026-12-12.
+
+**Perubahan yang diusulkan.**
+
+1. **Pilihan penyedia per proses.** `EMAIL_PROVIDER=ses|smtp` untuk `email-relay` dan `worker` (email aplikasi). Bawaan `ses`, sehingga tidak ada yang berubah tanpa konfigurasi eksplisit. Nilai lain menggagalkan start.
+2. **Klien SMTP** (crate `smtp-submit`, dipakai `email_relay::SmtpSender` dan jalur email aplikasi lewat `email_relay::ProviderSender`):
+   - hanya TLS implisit (`SMTP_TLS_MODE=implicit`, Hostinger port 465) atau STARTTLS wajib (`starttls`, port 587). Tidak ada mode teks polos atau STARTTLS oportunistik. STARTTLS yang tidak ditawarkan server menggagalkan pengiriman, dan byte apa pun sesudah balasan 220 STARTTLS memutus koneksi (RFC 3207 §6). AUTH dan isi pesan hanya dikirim di dalam TLS, dan kemampuan AUTH dibaca dari EHLO ulang di dalam TLS;
+   - TLS rustls 0.23 dengan penyedia aws-lc-rs dari crate `crypto` `[SRC-582]`, root CA dari berkas PEM `SMTP_CA_FILE` (bawaan bundel CA sistem kontainer, pola `SES_CA_FILE`), verifikasi nama host bawaan rustls;
+   - lettre 0.11.26 hanya dipakai untuk protokol SMTP (AUTH PLAIN/LOGIN, MAIL/RCPT/DATA dengan dot-stuffing, pengurai balasan), tanpa fitur TLS, `native-tls`, `ring`, `webpki-roots`, dan `tracing` `[SRC-1961]` `[SRC-1962]` `[SRC-1963]`. Fitur TLS lettre tidak dipakai karena mewajibkan `webpki-roots` (lisensi di luar deny.toml `[SRC-489]`), `rustls-native-certs`, atau `rustls-platform-verifier` (keduanya crate baru);
+   - satu koneksi per pesan, sinkron, tanpa penyimpanan dan tanpa coba ulang di relay (butir 3 tetap). Batas waktu seluruh pengiriman `SMTP_TIMEOUT_MS` (bawaan 8000, maksimum 9000) di bawah batas tulis Keycloak 10000 ms `[SRC-301]`;
+   - pemetaan hasil: balasan 4xx menjadi sementara (relay 451, job dicoba ulang), 5xx menjadi permanen (relay 554, job gagal). Penolakan AUTH (530/534/535/538), AUTH yang tidak ditawarkan, galat jaringan, TLS, dan batas waktu menjadi sementara karena merupakan masalah konfigurasi atau jaringan, bukan masalah pesan. Ini sama dengan perlakuan SES 401/403;
+   - teks balasan server tidak pernah masuk galat atau log karena dapat menggemakan alamat. Yang dicatat hanya jenis galat, kode balasan, dan ID antrean `queued as <ID>` bila ID itu alfanumerik (selain itu `smtp-accepted`). Badan, subjek, alamat, kredensial, dan OTP tidak dicatat (ADR-005, ADR-010).
+3. **Kredensial** dari OpenBao KV v2 dengan field `username` dan `password`, dibungkus `Sensitive` dan disamarkan di `Debug`. Entri relay (`SMTP_CREDENTIALS_KV_PATH`, misalnya `ruang-sehat/smtp/email-relay`) dan entri worker (`NOTICE_SMTP_CREDENTIALS_KV_PATH`, `rs/smtp/notice-worker`, `rs-worker.hcl`) wajib berbeda, mengikuti pola SES (review keamanan S3). Rotasi dilakukan dengan restart.
+4. **Penjaga production.** Di `DEPLOY_ENV=production`, `EMAIL_PROVIDER=smtp` menggagalkan start kecuali `EMAIL_SMTP_PRODUCTION_ACK` bernilai tepat `L-16`, yang diisi operator hanya setelah L-16 dinyatakan lulus. Nilai pengakuan lain selalu ditolak di semua lingkungan supaya salah ketik tidak terbaca sebagai persetujuan.
+5. **Yang tidak berlaku untuk penyedia SMTP:** pembatasan khusus SES di butir 4–5 (`ConfigurationSetName`, penolakan header `X-SES-*` tetap dijalankan relay tetapi tidak relevan, pelacakan klik/buka, kebijakan IAM, TLS wajib ke server penerima lewat configuration set). Kebijakan TLS dari Hostinger ke server penerima `[TIDAK DIKETAHUI]`, sehingga keputusan butir 3 tabel keputusan user (TLS wajib ke penerima untuk email Keycloak) **tidak dapat ditegakkan** di jalur SMTP. Keputusan ini dibawa ke owner.
+
+**Konsekuensi.**
+
+- Kuota: 1.000 email/hari per kotak surat (Business Starter) atau 3.000/hari (Business Standard/Premium), dihitung terpisah untuk masuk dan keluar, dengan 100 penerima per pesan `[SRC-1965]`. Batas laju relay (`EMAIL_RELAY_GLOBAL_PER_MINUTE`) dan beban email aplikasi harus disesuaikan dengan paket kotak surat. Kuota habis terlihat sebagai 4xx/5xx dari server; perilaku persisnya `[TIDAK DIKETAHUI]`.
+- Lokasi data: email dan salinannya di kotak surat (folder Terkirim bila server menyimpannya `[TIDAK DIKETAHUI]`) berada di Prancis/Jerman dan melewati subprosesor. Token aksi Keycloak dan tautan bertoken email aplikasi ikut tersimpan di sana selama masa berlakunya. Ini masuk penilaian L-16.
+- Tanpa coba ulang di relay (butir 3 tetap). Kegagalan sementara di jalur Admin REST tetap terlihat sebagai HTTP 500 ke backend.
+- Test: `crates/smtp-submit/tests/smtp_submit.rs` (server SMTP tiruan ber-TLS: implisit, STARTTLS, STARTTLS tidak ditawarkan, injeksi sesudah STARTTLS, sertifikat tidak dipercaya, nama tidak cocok, server teks polos di port implisit, AUTH 535/454, AUTH tidak ditawarkan, 4xx/5xx, batas waktu, koneksi ditolak), `crates/smtp-submit/tests/smtp_credentials_openbao.rs`, `crates/email-relay/tests/relay_smtp_provider.rs`, `apps/rs-backend/tests/notice_email_smtp.rs`, uji policy di `apps/rs-backend/tests/identity_idp_openbao_policy.rs`, dan uji konfigurasi di `apps/rs-backend/src/config.rs`.

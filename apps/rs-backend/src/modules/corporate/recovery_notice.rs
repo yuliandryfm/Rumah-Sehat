@@ -409,7 +409,7 @@ pub enum NoticeMailError {
 pub type NoticeMailFuture<'a> =
     Pin<Box<dyn Future<Output = Result<(), NoticeMailError>> + Send + 'a>>;
 
-/// Penyerahan satu email pemberitahuan ke penyedia. Produksi: [`SesRecoveryNoticeMailer`]; test memakai tiruan.
+/// Penyerahan satu email pemberitahuan ke penyedia. Produksi: [`ProviderRecoveryNoticeMailer`]; test memakai tiruan.
 pub trait RecoveryNoticeMailer: Send + Sync {
     /// Mengirim `message` ke `to`.
     fn send<'a>(
@@ -419,24 +419,25 @@ pub trait RecoveryNoticeMailer: Send + Sync {
     ) -> NoticeMailFuture<'a>;
 }
 
-/// Pengirim lewat adaptor SES v2 (ADR-026 butir 7, pola `identity/notice.rs`).
-pub struct SesRecoveryNoticeMailer {
-    client: ses::SesClient,
+/// Pengirim lewat penyedia email yang dipilih konfigurasi (`EMAIL_PROVIDER`): SES v2 (ADR-026 butir 7) atau SMTP
+/// kotak surat (CR-059); pola `identity/notice.rs`.
+pub struct ProviderRecoveryNoticeMailer {
+    sender: email_relay::ProviderSender,
     from_address: String,
     from_header: String,
     clock: Arc<dyn Clock>,
 }
 
-impl SesRecoveryNoticeMailer {
-    /// `from_address` = alamat pengirim terverifikasi SES (`NOTICE_EMAIL_FROM`); `from_header` = nilai header `From`.
+impl ProviderRecoveryNoticeMailer {
+    /// `from_address` = alamat pengirim (`NOTICE_EMAIL_FROM`); `from_header` = nilai header `From`.
     pub fn new(
-        client: ses::SesClient,
+        sender: email_relay::ProviderSender,
         from_address: String,
         from_header: String,
         clock: Arc<dyn Clock>,
     ) -> Self {
         Self {
-            client,
+            sender,
             from_address,
             from_header,
             clock,
@@ -444,7 +445,7 @@ impl SesRecoveryNoticeMailer {
     }
 }
 
-impl RecoveryNoticeMailer for SesRecoveryNoticeMailer {
+impl RecoveryNoticeMailer for ProviderRecoveryNoticeMailer {
     fn send<'a>(
         &'a self,
         to: &'a Sensitive<String>,
@@ -457,15 +458,15 @@ impl RecoveryNoticeMailer for SesRecoveryNoticeMailer {
                 .map_err(|_| NoticeMailError::Permanent)?;
             let raw = notice_mime(&self.from_header, to.expose(), &date, message)
                 .ok_or(NoticeMailError::Permanent)?;
-            let email = ses::RawEmail {
-                from: &self.from_address,
-                to: to.expose(),
-                raw: &raw,
+            let email = email_relay::OutboundMessage {
+                from: self.from_address.clone(),
+                to: to.expose().clone(),
+                raw,
             };
-            match self.client.send_raw(&email, now).await {
-                Ok(_) => Ok(()),
-                Err(e) if e.is_temporary() => Err(NoticeMailError::Temporary),
-                Err(_) => Err(NoticeMailError::Permanent),
+            match email_relay::MailSender::send(&self.sender, &email).await {
+                email_relay::SendOutcome::Accepted(_) => Ok(()),
+                email_relay::SendOutcome::Temporary { .. } => Err(NoticeMailError::Temporary),
+                email_relay::SendOutcome::Permanent { .. } => Err(NoticeMailError::Permanent),
             }
         })
     }

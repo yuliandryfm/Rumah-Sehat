@@ -1,4 +1,5 @@
-//! Relay SMTP internal untuk email Keycloak (dan Alertmanager) ke Amazon SES API v2 (F1-T36, ADR-026).
+//! Relay SMTP internal untuk email Keycloak (dan Alertmanager) ke Amazon SES API v2 (F1-T36, ADR-026) atau, bila
+//! `EMAIL_PROVIDER=smtp`, ke server SMTP kotak surat Hostinger (CR-059, usulan amandemen ADR-026).
 //!
 //! Satu instans per host, hanya terjangkau dari jaringan Docker khusus (ADR-026 butir 1). Relay:
 //! - mewajibkan STARTTLS sebelum MAIL/RCPT/DATA dan menolak data yang dikirim berbarengan dengan STARTTLS;
@@ -20,7 +21,10 @@ mod session;
 mod settings;
 mod tls;
 
-pub use sender::{MailSender, OutboundMessage, SendOutcome, SesSender};
+pub use sender::{
+    MailSender, OutboundMessage, ProviderSender, SMTP_ACCEPTED_WITHOUT_ID, SendOutcome, SesSender,
+    SmtpSender,
+};
 pub use settings::{
     InvalidSetting, MAX_COMMAND_LINE, MAX_MESSAGE_BYTES_LIMIT, MAX_TEXT_LINE, RelaySettings,
 };

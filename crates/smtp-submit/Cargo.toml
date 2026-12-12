@@ -1,0 +1,34 @@
+[package]
+name = "smtp-submit"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# Klien SMTP submission (CR-059, usulan amandemen ADR-026): email aplikasi dan relay Keycloak dapat dikirim lewat
+# server SMTP kotak surat Hostinger milik owner; adaptor SES (crate `ses`) tetap sebagai alternatif. Hanya TLS
+# implisit (465) atau STARTTLS wajib (587); tidak pernah teks polos atau STARTTLS oportunistik.
+# lettre 0.11.26 (CR-059, SRC-1961) hanya untuk protokol SMTP (EHLO, AUTH PLAIN/LOGIN, MAIL/RCPT/DATA dengan
+# dot-stuffing, pengurai balasan): tanpa fitur bawaan (tanpa native-tls/openssl, pool, hostname, builder) dan TANPA
+# fitur TLS lettre. Fitur `rustls` lettre mewajibkan salah satu dari `webpki-roots` (lisensi di luar deny.toml
+# [SRC-489]), `rustls-native-certs`, atau `rustls-platform-verifier` (keduanya belum ada di Cargo.lock), jadi TLS
+# dipasang crate ini sendiri dengan rustls 0.23.46 + tokio-rustls 0.26.6 + penyedia aws-lc-rs dari crate `crypto`
+# [SRC-582] (sama dengan crate `ses`, root CA dari berkas PEM seperti `SES_CA_FILE`), lalu aliran TLS diserahkan ke
+# lettre (`AsyncSmtpConnection::connect_with_transport`). Fitur `tracing` lettre sengaja TIDAK diaktifkan (log
+# debugnya memuat perintah SMTP dan alamat).
+[dependencies]
+foundation = { path = "../foundation" }
+crypto = { path = "../crypto" }
+lettre = { version = "=0.11.26", default-features = false, features = ["smtp-transport", "tokio1"] }
+rustls = { version = "=0.23.46", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+rustls-pki-types = { version = "=1.16.0", default-features = false, features = ["std"] }
+tokio = { version = "=1.54.1", default-features = false, features = ["rt", "net", "time", "io-util"] }
+tokio-rustls = { version = "=0.26.6", default-features = false, features = ["aws_lc_rs", "tls12"] }
+
+[dev-dependencies]
+# Test integrasi: server SMTP tiruan ber-TLS (CA uji dibangkitkan openssl CLI saat test, pola crate email-relay).
+tokio = { version = "=1.54.1", default-features = false, features = ["rt", "rt-multi-thread", "macros", "net", "time", "io-util", "sync"] }
+base64 = { version = "=0.23.1", default-features = false, features = ["alloc"] }
+
+# Lint larangan ada di [workspace.lints] dan clippy.toml root (F1-T12, coding-standards §3.4).
+[lints]
+workspace = true

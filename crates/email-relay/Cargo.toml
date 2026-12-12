@@ -8,11 +8,13 @@ publish = false
 # KEPUTUSAN-226-232). Subset SMTP ditulis sendiri (EHLO/HELO, STARTTLS wajib, MAIL, RCPT, DATA, RSET, NOOP,
 # QUIT) karena relay dan crate server SMTP pihak ketiga tidak aktif dirilis [SRC-303]. TLS server: rustls
 # 0.23.46 + tokio-rustls 0.26.6 dengan penyedia aws-lc-rs [SRC-582] (versi sama dengan crate `ses`).
-# Pengiriman lewat trait `MailSender`; implementasi production memakai crate `ses`.
+# Pengiriman lewat trait `MailSender`: crate `ses` (SES API v2) atau crate `smtp-submit` (SMTP kotak surat
+# Hostinger, CR-059, usulan amandemen ADR-026), dipilih konfigurasi proses (`EMAIL_PROVIDER`).
 [dependencies]
 foundation = { path = "../foundation" }
 crypto = { path = "../crypto" }
 ses = { path = "../ses" }
+smtp-submit = { path = "../smtp-submit" }
 rustls = { version = "=0.23.46", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 rustls-pki-types = { version = "=1.16.0", default-features = false, features = ["std"] }
 tokio-rustls = { version = "=0.26.6", default-features = false, features = ["aws_lc_rs", "tls12"] }

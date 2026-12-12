@@ -110,7 +110,7 @@ pub use super::notice::{
     CHANGE_LINK_SUBJECT, EMAIL_CHANGE_PENDING_SUBJECT, EMAIL_CHANGED_SUBJECT, EMAIL_TAKEN_SUBJECT,
     EXISTS_BODY, EXISTS_SUBJECT, EmailChangeLinkUrl, EmailChangeNoticeSettings,
     InvalidEmailChangeLinkUrl, JOB_EXISTS_NOTICE, NoticeError, NoticeFuture, NoticeJobSettings,
-    NoticeJobs, NoticeSender, SesNoticeSender, SupportText, exists_message, mask_email,
+    NoticeJobs, NoticeSender, ProviderNoticeSender, SupportText, exists_message, mask_email,
     run_notice_jobs, text_message,
 };
 pub use super::quota::{EmailQuota, NoticeKind};

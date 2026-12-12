@@ -173,6 +173,50 @@ async fn notice_ses_key_is_readable_by_the_worker_only_and_never_shares_the_rela
     assert!(!out.status.success());
 }
 
+// trace: CR-059: kredensial SMTP email aplikasi hanya di entri khusus worker, terpisah dari entri relay (pola S3)
+#[tokio::test]
+async fn notice_smtp_credentials_are_readable_by_the_worker_only_and_never_share_the_relay_entry() {
+    const NOTICE: &str = "rs/smtp/notice-worker";
+    const RELAY: &str = "ruang-sehat/smtp/email-relay";
+    let b = bao::OpenBao::start();
+    b.bao_stdin(&["policy", "write", "rs-api", "-"], &policy("rs-api"));
+    b.bao_stdin(&["policy", "write", "rs-worker", "-"], &policy("rs-worker"));
+    for path in [NOTICE, RELAY] {
+        b.bao_ok(&[
+            "kv",
+            "put",
+            "-mount=secret",
+            path,
+            "username=noreply@uji.invalid",
+            "password=sandi-sintetis-smtp",
+        ]);
+    }
+    let worker = token_for(&b, "rs-worker");
+    let api = token_for(&b, "rs-api");
+    let loaded =
+        smtp_submit::load_from_openbao(&b.config_with_token(&worker), "secret", NOTICE).await;
+    assert_eq!(loaded.unwrap().password.expose(), "sandi-sintetis-smtp");
+    assert!(
+        smtp_submit::load_from_openbao(&b.config_with_token(&worker), "secret", RELAY)
+            .await
+            .is_err(),
+        "worker tidak boleh membaca kredensial relay"
+    );
+    for path in [NOTICE, RELAY] {
+        assert!(
+            crypto::read_kv_secret(&b.config_with_token(&api), "secret", path)
+                .await
+                .is_err(),
+            "{path}"
+        );
+    }
+    let out = b.bao_as(
+        &worker,
+        &["kv", "put", "-mount=secret", NOTICE, "username=x"],
+    );
+    assert!(!out.status.success());
+}
+
 // trace: CR-048 B48-T5, ADR-032 butir 12 bagian 1, KEPUTUSAN-1351: kunci `idp-phone` api hanya `encrypt`, worker hanya
 // `decrypt`, context = ID niat (policy sungguhan dari repo).
 #[tokio::test]

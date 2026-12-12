@@ -11,7 +11,7 @@ pub use super::domain::{
 pub use super::jobs::{
     CorporateNotificationJobs, NotificationJobs, corporate_worker_config, worker_config,
 };
-pub use super::mail::{MailError, MailFuture, MailSender, SesMailSender};
+pub use super::mail::{MailError, MailFuture, MailSender, ProviderMailSender};
 pub use super::recipient::{
     CorporateHrRecipientDirectory, CorporateRecipientDirectory, DirectoryError,
     IdentityRecipientDirectory, RecipientDirectory, RecipientFuture,

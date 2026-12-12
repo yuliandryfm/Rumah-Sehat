@@ -732,14 +732,16 @@ impl std::str::FromStr for AllowedFrom {
     }
 }
 
-/// Konfigurasi `rs-backend email-relay` (F1-T36, ADR-026): relay SMTP per host ke SES API v2 Jakarta.
-/// Proses ini hanya memegang token OpenBao yang dapat membaca kunci SES (policy per host, KEPUTUSAN-79) dan
-/// sertifikat TLS relay; tidak memegang kredensial database.
+/// Konfigurasi `rs-backend email-relay` (F1-T36, ADR-026): relay SMTP per host ke SES API v2 Jakarta atau, bila
+/// `EMAIL_PROVIDER=smtp`, ke server SMTP kotak surat Hostinger (CR-059). Proses ini hanya memegang token OpenBao yang
+/// dapat membaca kredensial penyedia (policy per host, KEPUTUSAN-79) dan sertifikat TLS relay; tidak memegang
+/// kredensial database.
 #[derive(Debug, Clone)]
 pub struct EmailRelayConfig {
     /// `LOG_LEVEL` (dan `HTTP_BIND`, tidak dipakai proses ini).
     pub base: BaseConfig,
-    /// `DEPLOY_ENV`: `SES_LOCAL_ENDPOINT` hanya diterima bila `local`.
+    /// `DEPLOY_ENV`: `SES_LOCAL_ENDPOINT` hanya diterima bila `local`; `EMAIL_PROVIDER=smtp` di production butuh
+    /// `EMAIL_SMTP_PRODUCTION_ACK`.
     pub deploy_env: DeployEnv,
     /// `EMAIL_RELAY_BIND`: alamat listen SMTP di jaringan Docker khusus host (wajib, tanpa bawaan).
     pub bind: std::net::SocketAddr,
@@ -763,37 +765,37 @@ pub struct EmailRelayConfig {
     pub idle_timeout_secs: u64,
     /// `EMAIL_RELAY_SESSION_TIMEOUT_SECS` (bawaan 120).
     pub session_timeout_secs: u64,
-    /// `SES_CONFIGURATION_SET`: configuration set email Keycloak (wajib TLS ke penerima, KEPUTUSAN-229).
-    pub ses_configuration_set: String,
-    /// `SES_TIMEOUT_MS` (bawaan 8000, maksimum 9000; < batas tulis Keycloak 10000 ms).
-    pub ses_timeout_ms: u64,
-    /// `SES_CA_FILE` (bawaan `/etc/ssl/certs/ca-certificates.crt`): CA tepercaya untuk TLS ke SES.
-    pub ses_ca_file: PathBuf,
-    /// `SES_LOCAL_ENDPOINT` (opsional, hanya `DEPLOY_ENV=local`): tiruan SES HTTPS untuk test.
-    pub ses_local_endpoint: Option<String>,
+    /// Penyedia (`EMAIL_PROVIDER`, bawaan `ses`). SES: `SES_CONFIGURATION_SET` (configuration set email Keycloak,
+    /// wajib TLS ke penerima, KEPUTUSAN-229), `SES_TIMEOUT_MS`, `SES_CA_FILE`, `SES_LOCAL_ENDPOINT`,
+    /// `SES_CREDENTIALS_KV_MOUNT`, `SES_CREDENTIALS_KV_PATH` (`access_key_id`, `secret_access_key`). SMTP: `SMTP_*`
+    /// dengan `SMTP_CREDENTIALS_KV_MOUNT`/`SMTP_CREDENTIALS_KV_PATH` (`username`, `password`).
+    pub provider: EmailProviderConfig,
     /// `OPENBAO_ADDR`: alamat OpenBao.
     pub openbao_addr: String,
     /// `OPENBAO_TOKEN`: token OpenBao proses relay (rahasia).
     pub openbao_token: Sensitive<String>,
-    /// `SES_CREDENTIALS_KV_MOUNT` (bawaan `secret`): mount KV v2.
-    pub ses_kv_mount: String,
-    /// `SES_CREDENTIALS_KV_PATH`: path rahasia berisi `access_key_id` dan `secret_access_key`.
-    pub ses_kv_path: String,
 }
 
 impl EmailRelayConfig {
     /// Memuat dari sumber; gagal cepat tanpa mencetak nilai.
     pub fn load(env: &EnvSource) -> Result<Self, ConfigError> {
         let deploy_env: DeployEnv = env.required("DEPLOY_ENV")?;
-        let ses_local_endpoint: Option<String> =
-            match env.optional_or("SES_LOCAL_ENDPOINT", String::new())? {
-                v if v.is_empty() => None,
-                // Endpoint selain SES Jakarta hanya untuk tiruan SES lokal (ADR-026: region ap-southeast-3).
-                _ if deploy_env != DeployEnv::Local => {
-                    return Err(ConfigError::invalid("SES_LOCAL_ENDPOINT"));
-                }
-                v => Some(v),
-            };
+        let ses_local_endpoint = ses_local_endpoint(env, deploy_env)?;
+        let provider = match email_provider_kind(env, deploy_env)? {
+            EmailProviderKind::Ses => EmailProviderConfig::Ses(SesSettings {
+                configuration_set: env.required("SES_CONFIGURATION_SET")?,
+                timeout_ms: ses_timeout_ms(env)?,
+                ca_file: env.optional_or("SES_CA_FILE", PathBuf::from(DEFAULT_CA_FILE))?,
+                local_endpoint: ses_local_endpoint,
+                kv_mount: env.optional_or("SES_CREDENTIALS_KV_MOUNT", "secret".to_string())?,
+                kv_path: env.required("SES_CREDENTIALS_KV_PATH")?,
+            }),
+            EmailProviderKind::Smtp => EmailProviderConfig::Smtp(smtp_settings(
+                env,
+                env.optional_or("SMTP_CREDENTIALS_KV_MOUNT", "secret".to_string())?,
+                env.required("SMTP_CREDENTIALS_KV_PATH")?,
+            )?),
+        };
         Ok(Self {
             base: BaseConfig::load(env)?,
             deploy_env,
@@ -808,17 +810,9 @@ impl EmailRelayConfig {
             max_connections: env.optional_or("EMAIL_RELAY_MAX_CONNECTIONS", 16)?,
             idle_timeout_secs: env.optional_or("EMAIL_RELAY_IDLE_TIMEOUT_SECS", 30)?,
             session_timeout_secs: env.optional_or("EMAIL_RELAY_SESSION_TIMEOUT_SECS", 120)?,
-            ses_configuration_set: env.required("SES_CONFIGURATION_SET")?,
-            ses_timeout_ms: ses_timeout_ms(env)?,
-            ses_ca_file: env.optional_or(
-                "SES_CA_FILE",
-                PathBuf::from("/etc/ssl/certs/ca-certificates.crt"),
-            )?,
-            ses_local_endpoint,
+            provider,
             openbao_addr: env.required("OPENBAO_ADDR")?,
             openbao_token: env.required_secret("OPENBAO_TOKEN")?,
-            ses_kv_mount: env.optional_or("SES_CREDENTIALS_KV_MOUNT", "secret".to_string())?,
-            ses_kv_path: env.required("SES_CREDENTIALS_KV_PATH")?,
         })
     }
 
@@ -961,34 +955,29 @@ impl OtpRelayConfig {
     }
 }
 
-/// Konfigurasi email aplikasi pendaftaran yang dikirim `worker` langsung lewat adaptor SES v2 (ADR-026 butir 7;
-/// F1-T50). Nama variabel SES sama dengan `email-relay` (proses berbeda); configuration set terpisah.
+/// Konfigurasi email aplikasi yang dikirim `worker` langsung lewat adaptor SES v2 (ADR-026 butir 7; F1-T50) atau,
+/// bila `EMAIL_PROVIDER=smtp`, lewat SMTP kotak surat (CR-059). Nama variabel SES/SMTP sama dengan `email-relay`
+/// (proses berbeda); configuration set SES dan entri KV kredensial terpisah.
 #[derive(Debug, Clone)]
 pub struct NoticeEmailConfig {
-    /// `DEPLOY_ENV`: `SES_LOCAL_ENDPOINT` hanya diterima bila `local`.
+    /// `DEPLOY_ENV`: `SES_LOCAL_ENDPOINT` hanya diterima bila `local`; `EMAIL_PROVIDER=smtp` di production butuh
+    /// `EMAIL_SMTP_PRODUCTION_ACK`.
     pub deploy_env: DeployEnv,
-    /// `NOTICE_EMAIL_FROM`: alamat pengirim terverifikasi SES (alamat saja).
+    /// `NOTICE_EMAIL_FROM`: alamat pengirim (terverifikasi SES / kotak surat SMTP; alamat saja).
     pub from_address: String,
     /// `NOTICE_EMAIL_FROM_NAME` (bawaan `Ruang Sehat`): nama tampilan pengirim (ASCII).
     pub from_name: String,
-    /// `NOTICE_SES_CONFIGURATION_SET`: configuration set SES email aplikasi.
-    pub ses_configuration_set: String,
-    /// `SES_TIMEOUT_MS` (bawaan 8000).
-    pub ses_timeout_ms: u64,
-    /// `SES_CA_FILE` (bawaan `/etc/ssl/certs/ca-certificates.crt`).
-    pub ses_ca_file: PathBuf,
-    /// `SES_LOCAL_ENDPOINT` (opsional, hanya `DEPLOY_ENV=local`): tiruan SES HTTPS untuk test.
-    pub ses_local_endpoint: Option<String>,
+    /// Penyedia (`EMAIL_PROVIDER`, bawaan `ses`). SES: `NOTICE_SES_CONFIGURATION_SET`, `SES_TIMEOUT_MS`,
+    /// `SES_CA_FILE`, `SES_LOCAL_ENDPOINT`, `NOTICE_SES_CREDENTIALS_KV_MOUNT`, `NOTICE_SES_CREDENTIALS_KV_PATH` (entri KV
+    /// KHUSUS worker dengan kunci IAM SES sendiri, review keamanan S3; tidak boleh sama dengan `SES_CREDENTIALS_KV_PATH`
+    /// relay dan hanya dapat dibaca identitas OpenBao worker, `rs-worker.hcl`). SMTP: `SMTP_*` dengan
+    /// `NOTICE_SMTP_CREDENTIALS_KV_MOUNT`/`NOTICE_SMTP_CREDENTIALS_KV_PATH` (tidak boleh sama dengan
+    /// `SMTP_CREDENTIALS_KV_PATH` relay).
+    pub provider: EmailProviderConfig,
     /// `OPENBAO_ADDR`.
     pub openbao_addr: String,
     /// `OPENBAO_TOKEN`: token OpenBao proses worker (rahasia).
     pub openbao_token: Sensitive<String>,
-    /// `NOTICE_SES_CREDENTIALS_KV_MOUNT` (bawaan `secret`).
-    pub ses_kv_mount: String,
-    /// `NOTICE_SES_CREDENTIALS_KV_PATH`: entri KV KHUSUS worker untuk email aplikasi, dengan kunci IAM SES sendiri
-    /// (review keamanan S3). Tidak boleh sama dengan entri `email-relay` (`SES_CREDENTIALS_KV_PATH`) dan hanya dapat
-    /// dibaca identitas OpenBao worker (`rs-worker.hcl`).
-    pub ses_kv_path: String,
     /// Notifikasi pasien (US-1001): `NOTICE_APP_LINK` (tujuan tombol) dan `NOTICE_SUPPORT_CONTACT` (kaki email).
     /// Keduanya tanpa nilai bawaan; `None` bila salah satunya tidak diisi, sehingga pekerja notifikasi mati
     /// (gagal-tertutup) dan job notifikasi tetap antre (KEPUTUSAN-716).
@@ -1071,15 +1060,155 @@ impl std::str::FromStr for FromAddress {
     }
 }
 
-/// `NOTICE_SES_CREDENTIALS_KV_PATH`: wajib, dan tidak boleh sama dengan entri `email-relay`
-/// (`SES_CREDENTIALS_KV_PATH`): kunci IAM SES worker terpisah (review keamanan S3).
-fn notice_kv_path(env: &EnvSource) -> Result<String, ConfigError> {
-    let path: String = env.required("NOTICE_SES_CREDENTIALS_KV_PATH")?;
-    let relay: String = env.optional_or("SES_CREDENTIALS_KV_PATH", String::new())?;
+/// Path KV kredensial worker (`worker_name`): wajib, dan tidak boleh sama dengan entri `email-relay` (`relay_name`):
+/// kredensial worker terpisah (review keamanan S3; berlaku untuk SES dan SMTP).
+fn notice_kv_path(
+    env: &EnvSource,
+    worker_name: &'static str,
+    relay_name: &'static str,
+) -> Result<String, ConfigError> {
+    let path: String = env.required(worker_name)?;
+    let relay: String = env.optional_or(relay_name, String::new())?;
     if !relay.is_empty() && relay == path {
-        return Err(ConfigError::invalid("NOTICE_SES_CREDENTIALS_KV_PATH"));
+        return Err(ConfigError::invalid(worker_name));
     }
     Ok(path)
+}
+
+/// Bundel CA bawaan kontainer untuk TLS ke penyedia email.
+const DEFAULT_CA_FILE: &str = "/etc/ssl/certs/ca-certificates.crt";
+/// Variabel pengakuan penilaian hukum L-16 (CR-059): SMTP Hostinger menyimpan data di Prancis/Jerman, pengecualian
+/// "semua di Indonesia" hanya untuk email dan bersyarat L-16. Di production `EMAIL_PROVIDER=smtp` ditolak kecuali
+/// variabel ini bernilai tepat [`SMTP_PRODUCTION_ACK_VALUE`].
+pub const SMTP_PRODUCTION_ACK: &str = "EMAIL_SMTP_PRODUCTION_ACK";
+/// Nilai pengakuan yang diterima.
+pub const SMTP_PRODUCTION_ACK_VALUE: &str = "L-16";
+
+/// `EMAIL_PROVIDER`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EmailProviderKind {
+    /// Amazon SES API v2 Jakarta (ADR-026), bawaan.
+    Ses,
+    /// SMTP kotak surat Hostinger (CR-059).
+    Smtp,
+}
+
+impl std::str::FromStr for EmailProviderKind {
+    type Err = ();
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "ses" => Ok(Self::Ses),
+            "smtp" => Ok(Self::Smtp),
+            _ => Err(()),
+        }
+    }
+}
+
+/// Pengaturan adaptor SES satu proses.
+#[derive(Debug, Clone)]
+pub struct SesSettings {
+    /// Configuration set SES.
+    pub configuration_set: String,
+    /// `SES_TIMEOUT_MS` (bawaan 8000, maksimum 9000; < batas tulis Keycloak 10000 ms).
+    pub timeout_ms: u64,
+    /// `SES_CA_FILE` (bawaan `/etc/ssl/certs/ca-certificates.crt`): CA tepercaya untuk TLS ke SES.
+    pub ca_file: PathBuf,
+    /// `SES_LOCAL_ENDPOINT` (opsional, hanya `DEPLOY_ENV=local`): tiruan SES HTTPS untuk test.
+    pub local_endpoint: Option<String>,
+    /// Mount KV v2 kunci SES (bawaan `secret`).
+    pub kv_mount: String,
+    /// Path rahasia berisi `access_key_id` dan `secret_access_key`.
+    pub kv_path: String,
+}
+
+/// Pengaturan klien SMTP satu proses (CR-059).
+#[derive(Debug, Clone)]
+pub struct SmtpSettings {
+    /// `SMTP_HOST` (wajib; Hostinger: `smtp.hostinger.com`).
+    pub host: String,
+    /// `SMTP_PORT` (wajib; Hostinger: 465 untuk `implicit`, 587 untuk `starttls`).
+    pub port: u16,
+    /// `SMTP_TLS_MODE` (wajib): `implicit` atau `starttls`; tidak ada mode teks polos.
+    pub tls_mode: smtp_submit::TlsMode,
+    /// `SMTP_CA_FILE` (bawaan `/etc/ssl/certs/ca-certificates.crt`): CA tepercaya untuk TLS ke server SMTP.
+    pub ca_file: PathBuf,
+    /// `SMTP_TIMEOUT_MS` (bawaan 8000, maksimum 9000; < batas tulis Keycloak 10000 ms).
+    pub timeout_ms: u64,
+    /// Mount KV v2 kredensial SMTP (bawaan `secret`).
+    pub kv_mount: String,
+    /// Path rahasia berisi `username` dan `password`.
+    pub kv_path: String,
+}
+
+/// Penyedia email terpilih beserta pengaturannya.
+#[derive(Debug, Clone)]
+pub enum EmailProviderConfig {
+    /// Amazon SES API v2.
+    Ses(SesSettings),
+    /// SMTP kotak surat.
+    Smtp(SmtpSettings),
+}
+
+/// `EMAIL_PROVIDER` (bawaan `ses`, sehingga tidak ada yang berubah diam-diam). `smtp` di production ditolak kecuali
+/// [`SMTP_PRODUCTION_ACK`] = [`SMTP_PRODUCTION_ACK_VALUE`] (penilaian hukum L-16). Nilai pengakuan lain selalu
+/// ditolak (cegah salah ketik dianggap setuju).
+fn email_provider_kind(
+    env: &EnvSource,
+    deploy_env: DeployEnv,
+) -> Result<EmailProviderKind, ConfigError> {
+    let kind: EmailProviderKind = env.optional_or("EMAIL_PROVIDER", EmailProviderKind::Ses)?;
+    let ack: String = env.optional_or(SMTP_PRODUCTION_ACK, String::new())?;
+    if !ack.is_empty() && ack != SMTP_PRODUCTION_ACK_VALUE {
+        return Err(ConfigError::invalid(SMTP_PRODUCTION_ACK));
+    }
+    if kind == EmailProviderKind::Smtp && deploy_env == DeployEnv::Production && ack.is_empty() {
+        return Err(ConfigError::invalid(SMTP_PRODUCTION_ACK));
+    }
+    Ok(kind)
+}
+
+/// `SES_LOCAL_ENDPOINT`: endpoint selain SES Jakarta hanya untuk tiruan SES lokal (ADR-026: region ap-southeast-3).
+/// Diperiksa apa pun penyedianya (gagal-tertutup).
+fn ses_local_endpoint(
+    env: &EnvSource,
+    deploy_env: DeployEnv,
+) -> Result<Option<String>, ConfigError> {
+    match env.optional_or("SES_LOCAL_ENDPOINT", String::new())? {
+        v if v.is_empty() => Ok(None),
+        _ if deploy_env != DeployEnv::Local => Err(ConfigError::invalid("SES_LOCAL_ENDPOINT")),
+        v => Ok(Some(v)),
+    }
+}
+
+/// `SMTP_HOST`, `SMTP_PORT`, `SMTP_TLS_MODE`, `SMTP_CA_FILE`, `SMTP_TIMEOUT_MS`; nilai tidak valid ditolak saat start
+/// tanpa mencetak nilai.
+fn smtp_settings(
+    env: &EnvSource,
+    kv_mount: String,
+    kv_path: String,
+) -> Result<SmtpSettings, ConfigError> {
+    let host: String = env.required("SMTP_HOST")?;
+    if !smtp_submit::valid_host(&host) {
+        return Err(ConfigError::invalid("SMTP_HOST"));
+    }
+    let port: u16 = env.required("SMTP_PORT")?;
+    if port == 0 {
+        return Err(ConfigError::invalid("SMTP_PORT"));
+    }
+    let timeout_ms: u64 = env.optional_or("SMTP_TIMEOUT_MS", 8_000)?;
+    if timeout_ms == 0 || std::time::Duration::from_millis(timeout_ms) > smtp_submit::MAX_TIMEOUT {
+        return Err(ConfigError::invalid("SMTP_TIMEOUT_MS"));
+    }
+    Ok(SmtpSettings {
+        host,
+        port,
+        tls_mode: env.required("SMTP_TLS_MODE")?,
+        ca_file: env.optional_or("SMTP_CA_FILE", PathBuf::from(DEFAULT_CA_FILE))?,
+        timeout_ms,
+        kv_mount,
+        kv_path,
+    })
 }
 
 impl NoticeEmailConfig {
@@ -1094,14 +1223,31 @@ impl NoticeEmailConfig {
             return Ok(None);
         }
         let deploy_env: DeployEnv = env.required("DEPLOY_ENV")?;
-        let ses_local_endpoint: Option<String> =
-            match env.optional_or("SES_LOCAL_ENDPOINT", String::new())? {
-                v if v.is_empty() => None,
-                _ if deploy_env != DeployEnv::Local => {
-                    return Err(ConfigError::invalid("SES_LOCAL_ENDPOINT"));
-                }
-                v => Some(v),
-            };
+        let ses_local_endpoint = ses_local_endpoint(env, deploy_env)?;
+        let provider = match email_provider_kind(env, deploy_env)? {
+            EmailProviderKind::Ses => EmailProviderConfig::Ses(SesSettings {
+                configuration_set: env.required("NOTICE_SES_CONFIGURATION_SET")?,
+                timeout_ms: ses_timeout_ms(env)?,
+                ca_file: env.optional_or("SES_CA_FILE", PathBuf::from(DEFAULT_CA_FILE))?,
+                local_endpoint: ses_local_endpoint,
+                kv_mount: env
+                    .optional_or("NOTICE_SES_CREDENTIALS_KV_MOUNT", "secret".to_string())?,
+                kv_path: notice_kv_path(
+                    env,
+                    "NOTICE_SES_CREDENTIALS_KV_PATH",
+                    "SES_CREDENTIALS_KV_PATH",
+                )?,
+            }),
+            EmailProviderKind::Smtp => EmailProviderConfig::Smtp(smtp_settings(
+                env,
+                env.optional_or("NOTICE_SMTP_CREDENTIALS_KV_MOUNT", "secret".to_string())?,
+                notice_kv_path(
+                    env,
+                    "NOTICE_SMTP_CREDENTIALS_KV_PATH",
+                    "SMTP_CREDENTIALS_KV_PATH",
+                )?,
+            )?),
+        };
         let from: FromAddress = env.required("NOTICE_EMAIL_FROM")?;
         let name: DisplayName =
             env.optional_or("NOTICE_EMAIL_FROM_NAME", DisplayName("Ruang Sehat".into()))?;
@@ -1109,18 +1255,9 @@ impl NoticeEmailConfig {
             deploy_env,
             from_address: from.0,
             from_name: name.0,
-            ses_configuration_set: env.required("NOTICE_SES_CONFIGURATION_SET")?,
-            ses_timeout_ms: ses_timeout_ms(env)?,
-            ses_ca_file: env.optional_or(
-                "SES_CA_FILE",
-                PathBuf::from("/etc/ssl/certs/ca-certificates.crt"),
-            )?,
-            ses_local_endpoint,
+            provider,
             openbao_addr: env.required("OPENBAO_ADDR")?,
             openbao_token: env.required_secret("OPENBAO_TOKEN")?,
-            ses_kv_mount: env
-                .optional_or("NOTICE_SES_CREDENTIALS_KV_MOUNT", "secret".to_string())?,
-            ses_kv_path: notice_kv_path(env)?,
             branding: notice_branding(env)?,
             corporate_branding: notice_corporate_branding(env)?,
         }))
@@ -1616,10 +1753,13 @@ mod tests {
     fn email_relay_loads_with_defaults_and_hides_token() {
         let c = EmailRelayConfig::load(&email_relay_env(&[])).unwrap();
         assert_eq!(c.allowed_from.0.len(), 2);
-        assert_eq!((c.ses_timeout_ms, c.max_message_bytes), (8_000, 262_144));
+        let EmailProviderConfig::Ses(ses) = &c.provider else {
+            panic!("bawaan EMAIL_PROVIDER harus ses");
+        };
+        assert_eq!((ses.timeout_ms, c.max_message_bytes), (8_000, 262_144));
         assert_eq!((c.global_per_minute, c.per_recipient_per_hour), (60, 5));
-        assert_eq!(c.ses_kv_mount, "secret");
-        assert!(c.ses_local_endpoint.is_none());
+        assert_eq!(ses.kv_mount, "secret");
+        assert!(ses.local_endpoint.is_none());
         assert!(c.relay_settings().validate().is_ok());
         assert!(!format!("{c:?}").contains("token-uji-sintetis"));
     }
@@ -1656,8 +1796,11 @@ mod tests {
             "https://127.0.0.1:18443",
         )]))
         .unwrap();
+        let EmailProviderConfig::Ses(ses) = &ok.provider else {
+            panic!("ses");
+        };
         assert_eq!(
-            ok.ses_local_endpoint.as_deref(),
+            ses.local_endpoint.as_deref(),
             Some("https://127.0.0.1:18443")
         );
         for d in ["staging", "production"] {
@@ -2117,7 +2260,10 @@ mod tests {
             let c = NoticeEmailConfig::load(&notice_env(&[("SES_TIMEOUT_MS", ok)]))
                 .unwrap()
                 .unwrap();
-            assert_eq!(c.ses_timeout_ms.to_string(), ok);
+            let EmailProviderConfig::Ses(ses) = &c.provider else {
+                panic!("ses");
+            };
+            assert_eq!(ses.timeout_ms.to_string(), ok);
         }
         for bad in ["0", "9001", "30000", "18446744073709551615", "-1"] {
             let e = NoticeEmailConfig::load(&notice_env(&[("SES_TIMEOUT_MS", bad)])).unwrap_err();
@@ -2569,8 +2715,212 @@ mod tests {
         ])
         .unwrap()
         .unwrap();
-        assert_eq!(ok.ses_kv_path, "rs/ses/notice-worker");
-        assert_eq!(ok.ses_kv_mount, "secret");
+        let EmailProviderConfig::Ses(ses) = &ok.provider else {
+            panic!("ses");
+        };
+        assert_eq!(ses.kv_path, "rs/ses/notice-worker");
+        assert_eq!(ses.kv_mount, "secret");
+    }
+
+    fn smtp_pairs() -> Vec<(&'static str, &'static str)> {
+        vec![
+            ("EMAIL_PROVIDER", "smtp"),
+            ("SMTP_HOST", "smtp.hostinger.com"),
+            ("SMTP_PORT", "465"),
+            ("SMTP_TLS_MODE", "implicit"),
+        ]
+    }
+
+    // trace: CR-059 — EMAIL_PROVIDER=smtp memuat pengaturan SMTP tanpa variabel SES; bawaan tetap ses.
+    #[test]
+    fn email_relay_and_worker_load_smtp_provider_without_ses_variables() {
+        let mut relay = vec![
+            ("DEPLOY_ENV", "staging"),
+            ("EMAIL_RELAY_BIND", "127.0.0.1:2525"),
+            ("EMAIL_RELAY_TLS_CERT_FILE", "/run/relay/cert.pem"),
+            ("EMAIL_RELAY_TLS_KEY_FILE", "/run/relay/key.pem"),
+            ("EMAIL_RELAY_ALLOWED_FROM", "noreply@uji.invalid"),
+            ("OPENBAO_ADDR", "http://127.0.0.1:8200"),
+            ("OPENBAO_TOKEN", "token-uji-sintetis"),
+            ("SMTP_CREDENTIALS_KV_PATH", "ruang-sehat/smtp/email-relay"),
+        ];
+        relay.extend(smtp_pairs());
+        let c = EmailRelayConfig::load(&EnvSource::from_pairs(relay.clone())).unwrap();
+        let EmailProviderConfig::Smtp(smtp) = &c.provider else {
+            panic!("smtp");
+        };
+        assert_eq!(
+            (smtp.host.as_str(), smtp.port, smtp.tls_mode),
+            ("smtp.hostinger.com", 465, smtp_submit::TlsMode::Implicit)
+        );
+        assert_eq!((smtp.timeout_ms, smtp.kv_mount.as_str()), (8_000, "secret"));
+        assert_eq!(smtp.kv_path, "ruang-sehat/smtp/email-relay");
+        assert_eq!(smtp.ca_file, PathBuf::from(DEFAULT_CA_FILE));
+        assert!(!format!("{c:?}").contains("token-uji-sintetis"));
+
+        let mut worker = vec![
+            ("DEPLOY_ENV", "local"),
+            ("NOTICE_EMAIL_FROM", "noreply@uji.invalid"),
+            ("OPENBAO_ADDR", "http://127.0.0.1:8200"),
+            ("OPENBAO_TOKEN", "token-uji-sintetis"),
+            ("SMTP_TLS_MODE", "starttls"),
+            ("SMTP_CREDENTIALS_KV_PATH", "ruang-sehat/smtp/email-relay"),
+            (
+                "NOTICE_SMTP_CREDENTIALS_KV_PATH",
+                "ruang-sehat/smtp/notice-worker",
+            ),
+        ];
+        worker.extend(
+            smtp_pairs()
+                .into_iter()
+                .filter(|(k, _)| *k != "SMTP_TLS_MODE"),
+        );
+        let c = NoticeEmailConfig::load(&EnvSource::from_pairs(worker.clone()))
+            .unwrap()
+            .unwrap();
+        let EmailProviderConfig::Smtp(smtp) = &c.provider else {
+            panic!("smtp");
+        };
+        assert_eq!(smtp.tls_mode, smtp_submit::TlsMode::StartTls);
+        assert_eq!(smtp.kv_path, "ruang-sehat/smtp/notice-worker");
+
+        // Entri KV worker wajib ada dan tidak boleh sama dengan entri relay.
+        let without: Vec<_> = worker
+            .iter()
+            .copied()
+            .filter(|(k, _)| *k != "NOTICE_SMTP_CREDENTIALS_KV_PATH")
+            .collect();
+        let e = NoticeEmailConfig::load(&EnvSource::from_pairs(without)).unwrap_err();
+        assert_eq!(e.name(), "NOTICE_SMTP_CREDENTIALS_KV_PATH");
+        let mut same = worker.clone();
+        same.push((
+            "NOTICE_SMTP_CREDENTIALS_KV_PATH",
+            "ruang-sehat/smtp/email-relay",
+        ));
+        let e = NoticeEmailConfig::load(&EnvSource::from_pairs(same)).unwrap_err();
+        assert_eq!(
+            (e.kind(), e.name()),
+            (ConfigErrorKind::Invalid, "NOTICE_SMTP_CREDENTIALS_KV_PATH")
+        );
+    }
+
+    // trace: CR-059 — nilai SMTP tidak valid ditolak saat start (gagal-tertutup), tanpa mode teks polos.
+    #[test]
+    fn smtp_settings_reject_invalid_values_by_name() {
+        let base = || {
+            let mut v = vec![
+                ("DEPLOY_ENV", "local"),
+                ("EMAIL_RELAY_BIND", "127.0.0.1:2525"),
+                ("EMAIL_RELAY_TLS_CERT_FILE", "/run/relay/cert.pem"),
+                ("EMAIL_RELAY_TLS_KEY_FILE", "/run/relay/key.pem"),
+                ("EMAIL_RELAY_ALLOWED_FROM", "noreply@uji.invalid"),
+                ("OPENBAO_ADDR", "http://127.0.0.1:8200"),
+                ("OPENBAO_TOKEN", "token-uji-sintetis"),
+                ("SMTP_CREDENTIALS_KV_PATH", "ruang-sehat/smtp/email-relay"),
+            ];
+            v.extend(smtp_pairs());
+            v
+        };
+        for (k, bad) in [
+            ("EMAIL_PROVIDER", "hostinger"),
+            ("EMAIL_PROVIDER", "SMTP"),
+            ("SMTP_TLS_MODE", "none"),
+            ("SMTP_TLS_MODE", "opportunistic"),
+            ("SMTP_TLS_MODE", "plain"),
+            ("SMTP_HOST", "smtp.hostinger.com:465"),
+            ("SMTP_HOST", "SMTP.HOSTINGER.COM"),
+            ("SMTP_PORT", "0"),
+            ("SMTP_PORT", "70000"),
+            ("SMTP_TIMEOUT_MS", "0"),
+            ("SMTP_TIMEOUT_MS", "9001"),
+        ] {
+            let mut v: Vec<_> = base().into_iter().filter(|(n, _)| *n != k).collect();
+            v.push((k, bad));
+            let e = EmailRelayConfig::load(&EnvSource::from_pairs(v)).unwrap_err();
+            assert_eq!(
+                (e.kind(), e.name()),
+                (ConfigErrorKind::Invalid, k),
+                "{k}={bad}"
+            );
+        }
+        for k in [
+            "SMTP_HOST",
+            "SMTP_PORT",
+            "SMTP_TLS_MODE",
+            "SMTP_CREDENTIALS_KV_PATH",
+        ] {
+            let v: Vec<_> = base().into_iter().filter(|(n, _)| *n != k).collect();
+            let e = EmailRelayConfig::load(&EnvSource::from_pairs(v)).unwrap_err();
+            assert_eq!((e.kind(), e.name()), (ConfigErrorKind::Missing, k), "{k}");
+        }
+    }
+
+    // trace: CR-059 — production menolak SMTP (data Hostinger Mail di Prancis/Jerman) kecuali pengakuan L-16 tepat;
+    // staging/local tidak butuh pengakuan; nilai pengakuan lain selalu ditolak.
+    #[test]
+    fn smtp_in_production_requires_the_l16_acknowledgement() {
+        let relay = |deploy: &'static str, extra: &[(&'static str, &'static str)]| {
+            let mut v = vec![
+                ("DEPLOY_ENV", deploy),
+                ("EMAIL_RELAY_BIND", "127.0.0.1:2525"),
+                ("EMAIL_RELAY_TLS_CERT_FILE", "/run/relay/cert.pem"),
+                ("EMAIL_RELAY_TLS_KEY_FILE", "/run/relay/key.pem"),
+                ("EMAIL_RELAY_ALLOWED_FROM", "noreply@uji.invalid"),
+                ("OPENBAO_ADDR", "http://127.0.0.1:8200"),
+                ("OPENBAO_TOKEN", "token-uji-sintetis"),
+                ("SMTP_CREDENTIALS_KV_PATH", "ruang-sehat/smtp/email-relay"),
+            ];
+            v.extend(smtp_pairs());
+            v.extend_from_slice(extra);
+            EmailRelayConfig::load(&EnvSource::from_pairs(v))
+        };
+        let e = relay("production", &[]).unwrap_err();
+        assert_eq!(
+            (e.kind(), e.name()),
+            (ConfigErrorKind::Invalid, SMTP_PRODUCTION_ACK)
+        );
+        for bad in ["1", "true", "yes", "l-16", "L16", " L-16"] {
+            let e = relay("production", &[(SMTP_PRODUCTION_ACK, bad)]).unwrap_err();
+            assert_eq!(e.name(), SMTP_PRODUCTION_ACK, "{bad}");
+            // Salah ketik juga ditolak di luar production.
+            let e = relay("staging", &[(SMTP_PRODUCTION_ACK, bad)]).unwrap_err();
+            assert_eq!(e.name(), SMTP_PRODUCTION_ACK, "{bad}");
+        }
+        assert!(relay("production", &[(SMTP_PRODUCTION_ACK, "L-16")]).is_ok());
+        assert!(relay("staging", &[]).is_ok());
+        assert!(relay("local", &[]).is_ok());
+
+        let worker = |deploy: &'static str, extra: &[(&'static str, &'static str)]| {
+            let mut v = vec![
+                ("DEPLOY_ENV", deploy),
+                ("NOTICE_EMAIL_FROM", "noreply@uji.invalid"),
+                ("OPENBAO_ADDR", "http://127.0.0.1:8200"),
+                ("OPENBAO_TOKEN", "token-uji-sintetis"),
+                (
+                    "NOTICE_SMTP_CREDENTIALS_KV_PATH",
+                    "ruang-sehat/smtp/notice-worker",
+                ),
+            ];
+            v.extend(smtp_pairs());
+            v.extend_from_slice(extra);
+            NoticeEmailConfig::load(&EnvSource::from_pairs(v))
+        };
+        assert_eq!(
+            worker("production", &[]).unwrap_err().name(),
+            SMTP_PRODUCTION_ACK
+        );
+        assert!(worker("production", &[(SMTP_PRODUCTION_ACK, "L-16")]).is_ok());
+        // SES tetap bawaan dan tidak butuh pengakuan di production.
+        let ses_prod = EnvSource::from_pairs([
+            ("DEPLOY_ENV", "production"),
+            ("NOTICE_EMAIL_FROM", "noreply@uji.invalid"),
+            ("NOTICE_SES_CONFIGURATION_SET", "rs-notice"),
+            ("OPENBAO_ADDR", "http://127.0.0.1:8200"),
+            ("OPENBAO_TOKEN", "token-uji-sintetis"),
+            ("NOTICE_SES_CREDENTIALS_KV_PATH", "rs/ses/notice-worker"),
+        ]);
+        let c = NoticeEmailConfig::load(&ses_prod).unwrap().unwrap();
+        assert!(matches!(c.provider, EmailProviderConfig::Ses(_)));
     }
 
     // trace: KEPUTUSAN-1321 (rekening kosong = penagihan tidak aktif), KEPUTUSAN-1322 (14 hari kalender, 1..=365),

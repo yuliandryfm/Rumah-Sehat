@@ -48,8 +48,8 @@ pub use super::recovery_domain::RecoveryTimings;
 pub use super::recovery_notice::{
     APPROVED_TOKEN_GRACE, CancelUrl, InvalidCancelUrl, InvalidNoticePayload,
     LOG_FAILED as NOTICE_LOG_FAILED, LOG_SENT as NOTICE_LOG_SENT, NOTICE_SUBJECT, NoticeKind,
-    NoticeMailError, NoticeMailFuture, RecoveryNoticeJobs, RecoveryNoticeMailer,
-    RecoveryNoticeMessage, RecoveryNoticeSettings, SesRecoveryNoticeMailer, notice_mime,
+    NoticeMailError, NoticeMailFuture, ProviderRecoveryNoticeMailer, RecoveryNoticeJobs,
+    RecoveryNoticeMailer, RecoveryNoticeMessage, RecoveryNoticeSettings, notice_mime,
     parse_notice_payload, run_recovery_notice_jobs,
 };
 /// Aturan autentikasi ulang `auth_time` ≤ 5 menit (KEPUTUSAN-910, ADR-011 butir 9); dipakai juga pengajuan ubah email

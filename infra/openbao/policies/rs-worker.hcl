@@ -32,6 +32,14 @@ path "secret/data/rs/ses/notice-worker" {
   capabilities = ["read"]
 }
 
+# Kredensial kotak surat SMTP KHUSUS worker untuk email aplikasi bila `EMAIL_PROVIDER=smtp` (CR-059, usulan amandemen
+# ADR-026; `NOTICE_SMTP_CREDENTIALS_KV_PATH`, field `username` dan `password`). Terpisah dari entri relay
+# `ruang-sehat/smtp/email-relay` (`SMTP_CREDENTIALS_KV_PATH`, dibaca identitas proses `email-relay` per host, policy
+# di skrip deploy) dengan alasan yang sama seperti SES. Hanya baca; rotasi lewat skrip deploy.
+path "secret/data/rs/smtp/notice-worker" {
+  capabilities = ["read"]
+}
+
 # CR-048 B48-T5 (ADR-032 butir 12 bagian 1, KEPUTUSAN-1351): worker IdP membuka nomor WhatsApp penyangga
 # pendaftaran (`app.idp_phone_pending`) saat `idp_create_user` lalu menulisnya ke atribut `rs_wa_phone_pending`.
 # Worker HANYA `decrypt` kunci `idp-phone`; `encrypt` milik `rs-api.hcl`. Context = ID niat, jadi ciphertext yang
