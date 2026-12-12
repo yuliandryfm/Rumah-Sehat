@@ -131,7 +131,7 @@ Story yang terblokir pertanyaan terbuka: US-1605 dan US-1606 (PT-24, L-06). Stor
 | US-807 | Klaim refund | BR-045 | Must | 3 (klaim produk dan home visit diverifikasi di Fase 4) | Backlog |
 | US-808 | Eksekusi dan status refund | BR-045 | Must | 2 | Backlog |
 | US-809 | Pengaturan margin per rekanan | BR-042, BR-063 | Must | 2 | Selesai Fase 1 (2026-12-10, KEPUTUSAN-1693): AC1 aturan margin persen/nominal berlaku-mulai + riwayat, AC3, AC4 terbukti test + E2E MG-1..MG-3; AC2 bertahap (alur pembayaran pasien). Sebelumnya: Backlog. **AC3 direvisi KEPUTUSAN-1310 (`[USER]` 2026-12-06 "1B")**: rekanan tanpa `margin_rule` berlaku memakai margin default 5% (`default_margin`, KEPUTUSAN-1311) di semua kanal, bukan disembunyikan; `margin_rule` per rekanan yang diatur Keuangan tetap menang. Halaman pengaturan default TD-430 |
-| US-810 | Pengaturan biaya rekanan | BR-043, BR-063 | Must | 3 | Backlog |
+| US-810 | Pengaturan biaya rekanan | BR-043, BR-063 | Must | 3 | Sebagian (2026-12-11): AC1 pengaturan biaya rekanan klinik/lab oleh Keuangan (`POST /backoffice/v1/partners/{partner_id}/partner-fee-rules`, bagian "Biaya rekanan" di halaman keuangan rekanan, E2E `backoffice-biaya-rekanan.spec.ts` BR-1..BR-3); KEPUTUSAN-1712–1715; AC2 dan AC3 menunggu TD-675 (PT-17) |
 | US-811 | Laporan transaksi dan rekonsiliasi pembagian dana | BR-046 | Must | 3 | Backlog |
 | US-812 | Pengaturan parameter bisnis | BR-045, BR-063 | Must | 2 | Sebagian (2026-12-11, KEPUTUSAN-1699): AC1 dan AC3 terbukti test + E2E (Super Admin mengubah/menjadwalkan/membatalkan nilai PB-01..PB-10 dan PB-15..PB-20, nilai awal dari PRD §3.7, riwayat, E-14); AC2 baru jalur baca `business_parameter_at` (salinan ke pesanan menunggu modul Pemesanan); AC4 PB-21 menunggu PT-28/TD-123; PB-14 menunggu L-07. Sebelumnya: Backlog |
 
@@ -1505,6 +1505,8 @@ Keputusan: **Diterima** `[USER]` Telegram 2026-12-07 (disetujui user, diteruskan
 | TD-671 | US-1916 AC2: penonaktifan tanpa persetujuan orang kedua (pola G-27), menunggu pemilik | Laporan agent + review kode US-1916 AC2 | Terbuka |
 | TD-672 | US-1916 AC2: riwayat status hanya 20 perubahan terakhir tanpa paginasi; sesi Keycloak HR tidak dicabut (blokir di API saja); E-10 gagal hanya `tracing::error` bila tiga percobaan tulis gagal | Laporan agent + review kode US-1916 AC2 | Terbuka |
 | TD-673 | US-1916 AC2 (catatan review): panjang alasan di web dihitung satuan UTF-16 sedangkan server `chars().count()` (emoji ditolak lebih awal di layar); tab di textarea lolos layar tapi 422 di server; test 3005 lewat endpoint untuk status pending_verification/rejected belum ada | Laporan agent + review kode US-1916 AC2 | Terbuka |
+| TD-674 | US-810 AC1: belum ada jalur membatalkan biaya rekanan terjadwal (soft delete baris masa depan) di aplikasi, sama dengan `margin_rule` US-809; nilai "before" di audit E-14 bisa sama untuk dua penulisan bersamaan berbeda waktu berlaku (akurasi jejak audit saja); kelayakan klinik/lab hanya di aplikasi, perlu FK/trigger bila `partner_type` kelak bisa diubah; tanpa test konkurensi 409 | Laporan agent + review kode/DBA US-810 AC1 | Terbuka |
+| TD-675 | US-810 AC2 (hitung tagihan bulanan ke `partner_fee_invoice`, simpan id baris dan nilai biaya sesuai DD §0.8 butir 4) menunggu modul pendaftaran, US-811, dan portal rekanan; AC3 cara penagihan menunggu PT-17; pertanyaan pemilik: biaya yang berlaku saat berubah di tengah bulan, pendaftaran yang dihitung | Laporan agent + review kode/DBA US-810 AC1 | Terbuka |
 
 _Belum ada._
 

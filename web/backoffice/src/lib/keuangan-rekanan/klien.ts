@@ -1,6 +1,6 @@
 import { RC, bacaDaftar, bacaData, bacaGalat, createBackofficeClient, type BackofficeComponents } from "@rs/api-client";
 import { BASIS_BFF } from "../verifikasi/klien.ts";
-import type { AlasanTolakRekening, JenisBiaya, PerlakuanPajak } from "./model.ts";
+import type { AlasanTolakRekening, JenisBiaya, JenisBiayaRekanan, PerlakuanPajak } from "./model.ts";
 
 type S = BackofficeComponents["schemas"];
 
@@ -16,6 +16,7 @@ export type TarifPembayaran = S["PaymentMethodFeeDto"];
 export type IsianTarif = Omit<S["CorporatePaymentMethodFeeRequest"], "effective_from">;
 export type BarisMargin = S["MarginRuleDto"];
 export type JenisMargin = S["MarginTypeDto"];
+export type BarisBiayaRekanan = S["PartnerFeeRuleDto"];
 
 export interface GalatIsian {
   readonly field: string;
@@ -79,6 +80,8 @@ export interface KlienKeuanganRekanan {
   tandaiPerjanjian(partnerId: string, berlaku: boolean, berlakuMulai: string | null): Promise<Hasil<unknown>>;
   /** Margin rekanan (US-809 AC1): `nilai` basis poin untuk persen, Rupiah untuk nominal. */
   aturMargin(partnerId: string, jenis: JenisMargin, nilai: number, berlakuMulai: string | null): Promise<Hasil<unknown>>;
+  /** Biaya rekanan klinik atau lab (US-810 AC1): `nominal` Rupiah untuk jenis berbayar, `null` untuk `none`. */
+  aturBiayaRekanan(partnerId: string, jenis: JenisBiayaRekanan, nominal: number | null, berlakuMulai: string | null): Promise<Hasil<unknown>>;
   profilPajakKlinik(partnerId: string, pkp: boolean, npwp: string | null, berlakuMulai: string | null): Promise<Hasil<unknown>>;
   pengaturanPajak(): Promise<Hasil<PengaturanPajak>>;
   profilPajakRuangSehat(pkp: boolean, npwp: string | null, berlakuMulai: string | null): Promise<Hasil<unknown>>;
@@ -181,6 +184,14 @@ export function buatKlienKeuanganRekanan(csrfToken: string, opsi: OpsiKlien = {}
         c.POST("/backoffice/v1/partners/{partner_id}/margin-rules", {
           ...rekanan(id),
           body: { margin_type: jenis, ...(jenis === "percent" ? { percent_bp: nilai } : { fixed_idr: nilai }), ...mulai(b) },
+        }),
+        (r) => bacaData(r.data),
+      ),
+    aturBiayaRekanan: (id, jenis, nominal, b) =>
+      kerjakan(
+        c.POST("/backoffice/v1/partners/{partner_id}/partner-fee-rules", {
+          ...rekanan(id),
+          body: { fee_type: jenis, ...(nominal === null ? {} : { amount_idr: nominal }), ...mulai(b) },
         }),
         (r) => bacaData(r.data),
       ),

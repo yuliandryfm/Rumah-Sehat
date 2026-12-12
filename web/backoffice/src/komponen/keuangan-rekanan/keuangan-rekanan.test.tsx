@@ -22,6 +22,8 @@ import {
   idSettlementSah,
   kodeBankSah,
   kodeMetode,
+  bolehBiayaRekanan,
+  labelBiayaRekanan,
   labelMargin,
   namaSama,
   nominalRupiah,
@@ -85,6 +87,7 @@ const detail = (o: Partial<KeuanganRekanan> = {}): KeuanganRekanan => ({
   tax_profiles: [],
   margin_rules: [],
   default_margin_percent_bp: 500,
+  partner_fee_rules: [],
   ...o,
 });
 
@@ -98,6 +101,7 @@ function klien(o: Partial<KlienKeuanganRekanan> = {}): KlienKeuanganRekanan {
     putuskan: tolak,
     tandaiPerjanjian: tolak,
     aturMargin: tolak,
+    aturBiayaRekanan: tolak,
     profilPajakKlinik: tolak,
     pengaturanPajak: tolak,
     profilPajakRuangSehat: tolak,
@@ -349,6 +353,84 @@ describe("margin rekanan (US-809)", () => {
     fireEvent.change(within(form).getByLabelText("Margin (Rp)"), { target: { value: "0" } });
     fireEvent.click(within(form).getByRole("button", { name: "Simpan margin" }));
     expect(await within(form).findByText("Margin belum tersimpan")).toBeTruthy();
+  });
+});
+
+describe("biaya rekanan klinik dan lab (US-810)", () => {
+  // trace: US-810 AC1 (jenis tidak ada/langganan/per pendaftaran; hanya klinik dan lab)
+  test("model: label per jenis dan hanya klinik/lab", () => {
+    expect(labelBiayaRekanan({ fee_type: "monthly_subscription", amount_idr: 500_000 })).toBe("Rp500.000 per bulan");
+    expect(labelBiayaRekanan({ fee_type: "per_registration", amount_idr: 0 })).toBe("Rp0 per pendaftaran");
+    expect(labelBiayaRekanan({ fee_type: "none", amount_idr: null })).toBe("Tidak ada biaya rekanan");
+    expect(labelBiayaRekanan({ fee_type: "per_registration", amount_idr: null })).toBe("Biaya rekanan tidak dikenal");
+    expect(bolehBiayaRekanan("clinic")).toBe(true);
+    expect(bolehBiayaRekanan("lab")).toBe(true);
+    for (const t of ["pharmacy", "beauty_store", "medical_device_store"]) expect(bolehBiayaRekanan(t)).toBe(false);
+  });
+
+  // trace: US-810 AC1 (riwayat; Verifikator hanya membaca; bagian tidak tampil untuk rekanan selain klinik/lab)
+  test("riwayat tampil; belum diatur diberi tahu; outlet tidak punya bagian biaya rekanan", async () => {
+    const d = detail({
+      partner_type: "lab",
+      partner_fee_rules: [
+        { partner_fee_rule_id: "f3", fee_type: "none", amount_idr: null, effective_from: "2090-01-01T00:00:00Z", state: "scheduled" },
+        { partner_fee_rule_id: "f2", fee_type: "per_registration", amount_idr: 25_000, effective_from: LAMPAU, state: "in_effect" },
+        { partner_fee_rule_id: "f1", fee_type: "monthly_subscription", amount_idr: 500_000, effective_from: "2026-11-01T03:00:00Z", state: "superseded" },
+      ],
+    });
+    const { container } = render(<DetailKeuanganRekanan csrfToken="c" partnerId={REKANAN} subPeran={["Verifikator"]} klien={klien({ detail: () => ok(d) })} />);
+    expect(await screen.findByRole("heading", { name: "Biaya rekanan" })).toBeTruthy();
+    expect(screen.getByText("Rp25.000 per pendaftaran")).toBeTruthy();
+    expect(screen.getByText("Rp500.000 per bulan")).toBeTruthy();
+    expect(screen.getByText("Tidak ada biaya rekanan")).toBeTruthy();
+    expect(screen.queryByText("Belum ada biaya rekanan yang berlaku")).toBeNull();
+    expect(screen.queryByRole("form", { name: "Atur biaya rekanan" })).toBeNull();
+    expect(await pelanggaranA11y(container)).toEqual([]);
+    cleanup();
+    render(<DetailKeuanganRekanan csrfToken="c" partnerId={REKANAN} subPeran={["Keuangan"]} klien={klien()} />);
+    expect(await screen.findByText("Belum ada biaya rekanan yang berlaku")).toBeTruthy();
+    expect(screen.getByRole("form", { name: "Atur biaya rekanan" })).toBeTruthy();
+    cleanup();
+    render(<DetailKeuanganRekanan csrfToken="c" partnerId={REKANAN} subPeran={["Keuangan"]} klien={klien({ detail: () => ok(detail({ partner_type: "pharmacy" })) })} />);
+    expect(await screen.findByRole("heading", { name: "Margin" })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Biaya rekanan" })).toBeNull();
+    expect(screen.queryByRole("form", { name: "Atur biaya rekanan" })).toBeNull();
+  });
+
+  // trace: US-810 AC1 (validasi lokal tanpa memanggil server; tanpa biaya tidak mengirim nominal; galat server tampil)
+  test("Keuangan menyimpan langganan, per pendaftaran mendatang, dan tanpa biaya; isian salah tidak dikirim", async () => {
+    const aturBiayaRekanan = vi.fn(() => ok({}));
+    render(<DetailKeuanganRekanan csrfToken="c" partnerId={REKANAN} subPeran={["Keuangan"]} klien={klien({ aturBiayaRekanan })} />);
+    const form = await screen.findByRole("form", { name: "Atur biaya rekanan" });
+    fireEvent.click(within(form).getByRole("button", { name: "Simpan biaya rekanan" }));
+    expect(within(form).getByText(/Isi nominal Rupiah tanpa desimal/)).toBeTruthy();
+    fireEvent.change(within(form).getByLabelText("Nominal per bulan (Rp)"), { target: { value: "-5" } });
+    fireEvent.click(within(form).getByRole("button", { name: "Simpan biaya rekanan" }));
+    expect(aturBiayaRekanan).not.toHaveBeenCalled();
+    fireEvent.change(within(form).getByLabelText("Nominal per bulan (Rp)"), { target: { value: "500.000" } });
+    fireEvent.click(within(form).getByRole("button", { name: "Simpan biaya rekanan" }));
+    await waitFor(() => {
+      expect(aturBiayaRekanan).toHaveBeenCalledWith(REKANAN, "monthly_subscription", 500_000, null);
+    });
+    expect(await screen.findByText("Biaya rekanan baru berlaku sekarang.")).toBeTruthy();
+    fireEvent.change(within(form).getByLabelText("Jenis biaya rekanan"), { target: { value: "per_registration" } });
+    fireEvent.change(within(form).getByLabelText("Nominal per pendaftaran (Rp)"), { target: { value: "25000" } });
+    fireEvent.change(within(form).getByLabelText("Berlaku mulai (opsional)"), { target: { value: "2090-01-01T08:00" } });
+    fireEvent.click(within(form).getByRole("button", { name: "Simpan biaya rekanan" }));
+    await waitFor(() => {
+      expect(aturBiayaRekanan).toHaveBeenLastCalledWith(REKANAN, "per_registration", 25_000, "2090-01-01T08:00:00+07:00");
+    });
+    fireEvent.change(within(form).getByLabelText("Jenis biaya rekanan"), { target: { value: "none" } });
+    expect(within(form).queryByLabelText(/Nominal/)).toBeNull();
+    fireEvent.click(within(form).getByRole("button", { name: "Simpan biaya rekanan" }));
+    await waitFor(() => {
+      expect(aturBiayaRekanan).toHaveBeenLastCalledWith(REKANAN, "none", null, null);
+    });
+    aturBiayaRekanan.mockImplementationOnce(() =>
+      gagal(422, RC.dataTidakValid, [{ field: "partner_id", message: "Biaya rekanan hanya untuk klinik dan lab" }]),
+    );
+    fireEvent.click(within(form).getByRole("button", { name: "Simpan biaya rekanan" }));
+    expect(await within(form).findByText("Biaya rekanan belum tersimpan")).toBeTruthy();
   });
 });
 

@@ -912,7 +912,7 @@ Biaya rekanan untuk klinik dan lab (PB-12). Nilai dan cara penagihan `[TIDAK DIK
 | *STD-M* | | | | | |
 | partner_id | uuid | tidak | FK→partner | — | |
 | fee_type | text | tidak | | — | CHECK (`none`, `monthly_subscription`, `per_registration`) |
-| amount_idr | bigint | ya | | — | CHECK `(fee_type = 'none') = (amount_idr IS NULL)` dan `amount_idr >= 0` |
+| amount_idr | bigint | ya | | — | CHECK `(fee_type = 'none') = (amount_idr IS NULL)` dan `amount_idr BETWEEN 0 AND 999999999999` (batas nilai Rupiah di pustaka audit, pola A6.1; migrasi `20261211300000`) |
 | effective_from | timestamptz | tidak | | — | |
 
 Index: `UQp (partner_id, effective_from) WHERE deleted_at IS NULL`.

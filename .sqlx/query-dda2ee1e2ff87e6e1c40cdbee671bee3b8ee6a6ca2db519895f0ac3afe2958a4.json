@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT partner_type FROM app.partner WHERE id = $1 AND deleted_at IS NULL FOR SHARE",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "partner_type",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "partner",
+            "name": "partner_type"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "dda2ee1e2ff87e6e1c40cdbee671bee3b8ee6a6ca2db519895f0ac3afe2958a4"
+}

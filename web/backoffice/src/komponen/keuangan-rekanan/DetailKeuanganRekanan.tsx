@@ -15,10 +15,13 @@ import {
 import {
   ALASAN_TOLAK_REKENING,
   LABEL_STATUS_REKENING,
+  JENIS_BIAYA_REKANAN,
   berlakuMulaiKeIso,
+  bolehBiayaRekanan,
   hanyaAngka,
   idSettlementSah,
   labelAlasanTolak,
+  labelBiayaRekanan,
   labelMargin,
   labelPerjanjian,
   labelPkp,
@@ -29,6 +32,7 @@ import {
   persenMarginKeBp,
   teksPersen,
   type AlasanTolakRekening,
+  type JenisBiayaRekanan,
 } from "../../lib/keuangan-rekanan/model.ts";
 import { formatWib } from "../../lib/verifikasi/model.ts";
 import { Halaman } from "../Halaman.tsx";
@@ -91,7 +95,7 @@ function BerlakuMulai({ nilai, onUbah, galat }: { readonly nilai: string; readon
 
 /**
  * Keuangan satu rekanan (CR-057 Paket 1): rekening settlement DOKU (US-1923, KEPUTUSAN-1641), perjanjian korporat, dan
- * profil pajak klinik (US-1926 AC1). Keuangan memasukkan rekening, menandai perjanjian, dan mengisi profil pajak;
+ * profil pajak klinik (US-1926 AC1), margin (US-809), dan biaya rekanan klinik/lab (US-810 AC1). Keuangan memasukkan rekening, menandai perjanjian, dan mengisi profil pajak;
  * Verifikator lain memutuskan rekening setelah mencocokkan status Verified di DOKU, 4 digit terakhir, dan nama pemilik.
  * Nomor rekening lengkap tidak pernah dikirim ke browser; NPWP hanya 4 digit terakhir. Otorisasi di API Rust.
  */
@@ -251,6 +255,27 @@ export function DetailKeuanganRekanan({ csrfToken, partnerId, subPeran, klien }:
         />
         {keuangan ? <FormMargin partnerId={d.partner_id} api={api} onSelesai={selesai} /> : null}
       </section>
+
+      {bolehBiayaRekanan(d.partner_type) ? (
+        <section className="bo-bagian" aria-labelledby="judul-biaya-rekanan">
+          <h2 id="judul-biaya-rekanan">Biaya rekanan</h2>
+          <p className="bo-bantu">
+            Biaya yang dikenakan Ruang Sehat kepada klinik atau lab ini: langganan per bulan atau per pendaftaran. Perubahan berlaku sejak waktu yang
+            dipilih; riwayat perubahan tetap tersimpan. Tagihan bulanan belum dihitung otomatis sampai cara penagihan diputuskan.
+          </p>
+          {d.partner_fee_rules.some((b) => b.state === "in_effect") ? null : (
+            <Alert variant="info" title="Belum ada biaya rekanan yang berlaku">
+              Biaya rekanan untuk rekanan ini belum diatur. Pilih "Tidak ada biaya rekanan" bila memang tidak dikenakan.
+            </Alert>
+          )}
+          <Riwayat
+            baris={d.partner_fee_rules.map((b) => ({ id: b.partner_fee_rule_id, label: labelBiayaRekanan(b), mulai: b.effective_from }))}
+            kini={kini}
+            kosong="Belum ada riwayat biaya rekanan."
+          />
+          {keuangan ? <FormBiayaRekanan partnerId={d.partner_id} api={api} onSelesai={selesai} /> : null}
+        </section>
+      ) : null}
 
       <section className="bo-bagian" aria-labelledby="judul-pajak">
         <h2 id="judul-pajak">Profil pajak klinik</h2>
@@ -764,6 +789,96 @@ function FormMargin({ partnerId, api, onSelesai }: { readonly partnerId: string;
       <div className="bo-tombol-baris">
         <Button type="submit" variant="secondary" loading={sibuk} loadingLabel="Menyimpan...">
           Simpan margin
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+/** Formulir biaya rekanan klinik atau lab (US-810 AC1): jenis, nominal Rupiah (kecuali tanpa biaya), berlaku mulai. */
+function FormBiayaRekanan({ partnerId, api, onSelesai }: { readonly partnerId: string; readonly api: KlienKeuanganRekanan; readonly onSelesai: (t: string) => void }) {
+  const idJenis = useId();
+  const [jenis, setJenis] = useState<JenisBiayaRekanan>("monthly_subscription");
+  const [nilai, setNilai] = useState("");
+  const [mulai, setMulai] = useState("");
+  const [gNilai, setGNilai] = useState<string | undefined>(undefined);
+  const [gMulai, setGMulai] = useState<string | undefined>(undefined);
+  const [galat, setGalat] = useState<Gagal | null>(null);
+  const [sibuk, setSibuk] = useState(false);
+  const berbayar = jenis !== "none";
+  const kirim = async () => {
+    const nominal = berbayar ? nominalRupiah(nilai) : null;
+    const iso = berlakuMulaiKeIso(mulai);
+    setGNilai(berbayar && nominal === null ? "Isi nominal Rupiah tanpa desimal, Rp0 atau lebih." : undefined);
+    setGMulai(iso === undefined ? "Tanggal mulai berlaku tidak valid." : undefined);
+    if ((berbayar && nominal === null) || iso === undefined) return;
+    setSibuk(true);
+    const h = await api.aturBiayaRekanan(partnerId, jenis, nominal, iso);
+    setSibuk(false);
+    if (!h.ok) {
+      setGNilai(h.isian.find((e) => e.field === "amount_idr")?.message);
+      setGMulai(h.isian.find((e) => e.field === "effective_from")?.message);
+      setGalat(h);
+      return;
+    }
+    setGalat(null);
+    setNilai("");
+    setMulai("");
+    onSelesai(iso === null ? "Biaya rekanan baru berlaku sekarang." : "Biaya rekanan baru tersimpan dan berlaku pada waktu yang dipilih.");
+  };
+  return (
+    <form
+      className="bo-form bo-form-sempit"
+      noValidate
+      aria-label="Atur biaya rekanan"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void kirim();
+      }}
+    >
+      <GalatAlert galat={galat} judul="Biaya rekanan belum tersimpan" />
+      <div className="bo-grid-2">
+        <div className="rs-field">
+          <label className="rs-field__label" htmlFor={idJenis}>
+            Jenis biaya rekanan
+          </label>
+          <select
+            id={idJenis}
+            className="rs-field__input"
+            value={jenis}
+            onChange={(e) => {
+              const v = JENIS_BIAYA_REKANAN.find((j) => j.kode === e.target.value)?.kode ?? "monthly_subscription";
+              setJenis(v);
+              setGNilai(undefined);
+              if (v === "none") setNilai("");
+            }}
+          >
+            {JENIS_BIAYA_REKANAN.map((j) => (
+              <option key={j.kode} value={j.kode}>
+                {j.label}
+              </option>
+            ))}
+          </select>
+        </div>
+        {berbayar ? (
+          <TextField
+            label={jenis === "monthly_subscription" ? "Nominal per bulan (Rp)" : "Nominal per pendaftaran (Rp)"}
+            inputMode="numeric"
+            autoComplete="off"
+            value={nilai}
+            onChange={(e) => {
+              setNilai(e.target.value);
+              setGNilai(undefined);
+            }}
+            hint={jenis === "monthly_subscription" ? "Contoh 500000. Boleh 0." : "Contoh 25000. Boleh 0."}
+            {...(gNilai === undefined ? {} : { error: gNilai })}
+          />
+        ) : null}
+      </div>
+      <BerlakuMulai nilai={mulai} onUbah={setMulai} galat={gMulai} />
+      <div className="bo-tombol-baris">
+        <Button type="submit" variant="secondary" loading={sibuk} loadingLabel="Menyimpan...">
+          Simpan biaya rekanan
         </Button>
       </div>
     </form>

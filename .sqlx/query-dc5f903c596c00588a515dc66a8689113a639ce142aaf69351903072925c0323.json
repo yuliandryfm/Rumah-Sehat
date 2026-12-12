@@ -1,0 +1,33 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.partner_fee_rule (id, created_by, updated_by, partner_id, fee_type, amount_idr, effective_from) VALUES ($1, $2, $2, $3, $4, $5, coalesce($6, clock_timestamp())) RETURNING effective_from",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "effective_from",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "partner_fee_rule",
+            "name": "effective_from"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Int8",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "dc5f903c596c00588a515dc66a8689113a639ce142aaf69351903072925c0323"
+}

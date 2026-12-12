@@ -206,12 +206,14 @@ tests = [
 
 # CR-057 Paket 1: E-10 rekening settlement klinik (dimasukkan Keuangan, disetujui/ditolak Verifikator, digantikan) tanpa
 # nomor lengkap; E-14 penanda perjanjian korporat, profil pajak klinik/Ruang Sehat (NPWP 4 digit), perlakuan PPN biaya.
+# US-810 AC1: E-14 biaya rekanan klinik dan lab dengan nilai lama dan baru.
 [[emitter]]
 file = "apps/rs-backend/src/modules/catalog/finance.rs"
 codes = ["E10", "E14"]
 tests = [
   "apps/rs-backend/tests/catalog_partner_finance.rs::finance_enters_and_another_verifier_approves_with_supersede_and_audit",
   "apps/rs-backend/tests/catalog_partner_finance.rs::tax_settings_are_effective_dated_and_audited_with_npwp_last4",
+  "apps/rs-backend/tests/catalog_partner_finance.rs::finance_sets_effective_dated_partner_fee_with_history_and_audit",
 ]
 
 # CR-057 Paket 1C (US-1927 AC1): E-14 tarif biaya layanan pembayaran korporat per metode dengan nilai lama dan baru.

@@ -138,6 +138,9 @@ tables = [
   "partner_service_price",
   "tax_rate",
   "default_margin",
+  # A6.2 partner_fee_rule (US-810 AC1): biaya rekanan klinik dan lab, berlaku-mulai, ditulis Keuangan di halaman
+  # keuangan rekanan yang sama dengan margin_rule (docs/04-arsitektur.md §3 memetakan A6 biaya rekanan ke Pembayaran).
+  "partner_fee_rule",
   # CR-057 Paket 1 (ADR-036): rekening settlement klinik dan keputusannya (DD A5.4/A5.5, US-1923), penanda perjanjian
   # korporat (KEPUTUSAN-1641), profil pajak klinik dan Ruang Sehat, perlakuan PPN jenis biaya (DD A22, US-1926).
   "partner_bank_account",

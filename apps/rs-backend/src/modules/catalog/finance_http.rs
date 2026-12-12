@@ -7,17 +7,17 @@ use super::domain::TaxTreatment;
 use super::error::CatalogError;
 use super::finance::{
     self, AccountDecision, FeeKind, FinanceDeps, RejectReason, account_input, decision_input,
-    effective_from_input, margin_input, tax_profile_input,
+    effective_from_input, margin_input, partner_fee_input, tax_profile_input,
 };
 use super::finance_dto::{
     CorporateAgreementRequest, EffectiveSavedDto, EffectiveSavedEnvelope, FeeKindDto,
     FeeTreatmentRequest, MarginRuleRequest, PartnerDocumentSlotRequest, PartnerDocumentUrlDto,
-    PartnerDocumentUrlEnvelope, PartnerFinanceDetailDto, PartnerFinanceDetailEnvelope,
-    PartnerFinanceListEnvelope, PartnerFinanceSummaryDto, PartnerUploadSlotDto,
-    PartnerUploadSlotEnvelope, SettlementAccountCreateRequest, SettlementAccountCreatedDto,
-    SettlementAccountCreatedEnvelope, SettlementDecisionDto, SettlementDecisionRequest,
-    SettlementDecisionResultDto, SettlementDecisionResultEnvelope, SettlementRejectReasonDto,
-    TaxProfileRequest, TaxSettingsDto, TaxSettingsEnvelope,
+    PartnerDocumentUrlEnvelope, PartnerFeeRuleRequest, PartnerFinanceDetailDto,
+    PartnerFinanceDetailEnvelope, PartnerFinanceListEnvelope, PartnerFinanceSummaryDto,
+    PartnerUploadSlotDto, PartnerUploadSlotEnvelope, SettlementAccountCreateRequest,
+    SettlementAccountCreatedDto, SettlementAccountCreatedEnvelope, SettlementDecisionDto,
+    SettlementDecisionRequest, SettlementDecisionResultDto, SettlementDecisionResultEnvelope,
+    SettlementRejectReasonDto, TaxProfileRequest, TaxSettingsDto, TaxSettingsEnvelope,
 };
 use super::policy;
 use crate::app::AppState;
@@ -48,6 +48,10 @@ pub(super) fn router() -> PolicyRouter<AppState> {
         .routes(policy::settlement_decision(), routes!(decide_account))
         .routes(policy::partner_finance_write(), routes!(set_agreement))
         .routes(policy::partner_finance_write(), routes!(set_margin_rule))
+        .routes(
+            policy::partner_finance_write(),
+            routes!(set_partner_fee_rule),
+        )
         .routes(
             policy::partner_finance_write(),
             routes!(set_partner_tax_profile),
@@ -475,6 +479,60 @@ async fn set_margin_rule(
             &principal,
             partner_id,
             margin,
+            from,
+        )
+        .await?;
+        EffectiveSavedDto::from_saved(s).map_err(dto_error)
+    }
+    .await;
+    match r {
+        Ok(d) => created(cid, d),
+        Err(e) => fail(&state, cid, e),
+    }
+}
+
+/// Mengatur biaya rekanan klinik atau lab (US-810 AC1), berlaku-mulai (segera atau tanggal mendatang); riwayat tetap;
+/// E-14. Perhitungan tagihan bulanan (AC2) belum tersedia.
+#[utoipa::path(
+    post,
+    path = "/backoffice/v1/partners/{partner_id}/partner-fee-rules",
+    tag = "partner-finance",
+    operation_id = "partner_fee_rule_set",
+    security(("bearer" = [])),
+    params(("partner_id" = String, Path, description = "ID rekanan klinik atau lab (UUID).")),
+    request_body(content = PartnerFeeRuleRequest, content_type = "application/json"),
+    responses(
+        (status = 201, description = "Biaya rekanan tersimpan.", body = EffectiveSavedEnvelope, content_type = "application/json"),
+        (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 401, description = READ_401, body = ErrorEnvelope, content_type = "application/json"),
+        (status = 403, description = "Bukan Keuangan.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 404, description = "Rekanan tidak ditemukan.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 409, description = "3005: waktu berlaku sama dengan biaya rekanan lain rekanan ini.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 422, description = "Isian tidak valid (rekanan bukan klinik atau lab, nominal di luar batas atau tidak sesuai jenis, tanggal lampau).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
+    )
+)]
+async fn set_partner_fee_rule(
+    State(state): State<AppState>,
+    Extension(cid): Extension<CorrelationId>,
+    principal: Principal,
+    Path(raw): Path<String>,
+    body: Result<Json<PartnerFeeRuleRequest>, JsonRejection>,
+) -> Response {
+    let Json(req) = match body {
+        Ok(b) => b,
+        Err(e) => return fail(&state, cid, body_error(&e)),
+    };
+    let r = async {
+        let partner_id = path_id(&raw)?;
+        let fee = partner_fee_input(req.fee_type.code(), req.amount_idr)?;
+        let from = effective_from_input(req.effective_from.as_deref(), state.clock().now())?;
+        let s = finance::set_partner_fee_rule(
+            state.pool(),
+            state.clock(),
+            &principal,
+            partner_id,
+            fee,
             from,
         )
         .await?;

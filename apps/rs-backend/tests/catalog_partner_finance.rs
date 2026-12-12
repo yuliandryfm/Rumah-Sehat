@@ -13,6 +13,7 @@
 //! `3005`, persetujuan tanpa centang DOKU / penolakan tanpa alasan / nama pemilik berbeda tanpa alasan `422`, tanpa
 //! keyring `503` tanpa efek, sub-peran salah `403`, realm korporat `401`, NPWP wajib bila PKP dan 16 angka `422`,
 //! tanggal berlaku lampau `422`; nomor rekening lengkap tidak pernah muncul di respons, kolom, maupun audit.
+//! Biaya rekanan (US-810 AC1): hanya Keuangan, hanya klinik dan lab (`422` untuk outlet), nominal sesuai jenis.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -215,6 +216,36 @@ impl World {
         .await
         .unwrap();
         (id, legal)
+    }
+
+    /// Rekanan Aktif sintetis berjenis `kind` (US-810: biaya rekanan hanya klinik dan lab); mengembalikan ID.
+    async fn partner_of(&self, kind: &str) -> Uuid {
+        let id = new_id();
+        let legal = format!("PT Rekanan Biaya {}", random_hex(4).to_uppercase());
+        sqlx::query!(
+            "INSERT INTO app.partner (id, legal_name, display_name, partner_type, address_line, province_name, \
+                                      city_name, time_zone, system_source, lifecycle_status, integration_status, \
+                                      integration_status_changed_at) \
+             VALUES ($1, $2, $2, $3, 'Jl. Uji Biaya No. 1', 'DKI Jakarta', 'Jakarta Selatan', \
+                     'Asia/Jakarta', 'own_system', 'active', 'active', now())",
+            id,
+            legal,
+            kind,
+        )
+        .execute(&self.app)
+        .await
+        .unwrap();
+        id
+    }
+
+    async fn fee_rule_count(&self, partner: Uuid) -> i64 {
+        sqlx::query_scalar!(
+            r#"SELECT count(*) AS "n!" FROM app.partner_fee_rule WHERE partner_id = $1"#,
+            partner
+        )
+        .fetch_one(&self.app)
+        .await
+        .unwrap()
     }
 
     /// Dokumen kepemilikan rekening diunggah lewat slot; mengembalikan ID slot.
@@ -984,4 +1015,226 @@ async fn margin_rejects_non_finance_and_invalid_values_without_effect() {
     .await
     .unwrap();
     assert_eq!(n, 0, "penolakan tanpa baris margin");
+}
+
+// ------------------------------------------------------------------------------- US-810 biaya rekanan (T1)
+
+// trace: US-810 AC1 (jenis tidak ada/langganan/per pendaftaran, nilai, waktu berlaku, riwayat), E-14, baca Verifikator
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn finance_sets_effective_dated_partner_fee_with_history_and_audit() {
+    let w = world(true).await;
+    let (_, finance) = w.admin(&["finance"]).await;
+    let (_, verifier) = w.admin(&["verifier"]).await;
+    let lab = w.partner_of("lab").await;
+    let path = format!("/backoffice/v1/partners/{lab}/partner-fee-rules");
+    let detail = format!("/backoffice/v1/partners/{lab}/finance");
+
+    // Belum diatur: riwayat kosong (bukan "tidak ada biaya").
+    let r = w.get(&finance, &detail).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(r.json()["data"]["partner_fee_rules"], json!([]));
+
+    // Segera: langganan Rp500.000 per bulan.
+    let r = w
+        .post(
+            &finance,
+            &path,
+            &json!({"fee_type": "monthly_subscription", "amount_idr": 500_000}),
+        )
+        .await;
+    assert_eq!(r.status, 201, "{}", r.body);
+    common::assert_sukses(
+        "POST",
+        "/backoffice/v1/partners/{partner_id}/partner-fee-rules",
+    );
+    let first = uuid(&r.json()["data"]["id"]);
+    let ev = w.events_of(first).await;
+    assert_events_complete(&ev, &["e_14"]);
+    assert_eq!(ev[0]["action_name"], "partner_fee_rule_set");
+    assert_eq!(ev[0]["after_values"]["fee_type"], "monthly_subscription");
+    assert_eq!(ev[0]["after_values"]["amount_idr"], 500_000);
+    assert!(ev[0]["before_values"]["fee_type"].is_null());
+    assert!(ev[0]["before_values"]["amount_idr"].is_null());
+
+    // Segera lagi: per pendaftaran Rp0 (boleh nol); E-14 mencatat nilai lama.
+    let r = w
+        .post(
+            &finance,
+            &path,
+            &json!({"fee_type": "per_registration", "amount_idr": 0}),
+        )
+        .await;
+    assert_eq!(r.status, 201, "{}", r.body);
+    let second = uuid(&r.json()["data"]["id"]);
+    let ev = w.events_of(second).await;
+    assert_eq!(ev[0]["before_values"]["fee_type"], "monthly_subscription");
+    assert_eq!(ev[0]["before_values"]["amount_idr"], 500_000);
+    assert_eq!(ev[0]["after_values"]["fee_type"], "per_registration");
+    assert_eq!(ev[0]["after_values"]["amount_idr"], 0);
+
+    // Mendatang: tidak ada biaya rekanan (tanpa nominal).
+    let future = far_future();
+    let r = w
+        .post(
+            &finance,
+            &path,
+            &json!({"fee_type": "none", "effective_from": future}),
+        )
+        .await;
+    assert_eq!(r.status, 201, "{}", r.body);
+    let third = uuid(&r.json()["data"]["id"]);
+    let ev = w.events_of(third).await;
+    assert_eq!(ev[0]["after_values"]["fee_type"], "none");
+    assert!(ev[0]["after_values"]["amount_idr"].is_null());
+    // Waktu berlaku yang sama untuk rekanan yang sama: 409 3005, tanpa baris baru.
+    let r = w
+        .post(
+            &finance,
+            &path,
+            &json!({"fee_type": "monthly_subscription", "amount_idr": 1, "effective_from": future}),
+        )
+        .await;
+    assert_eq!((r.status, rc(&r).as_str()), (409, "3005"), "{}", r.body);
+    assert_eq!(w.fee_rule_count(lab).await, 3);
+
+    // Riwayat terbaca Keuangan dan Verifikator (hak baca halaman keuangan rekanan).
+    for sub in [&finance, &verifier] {
+        let r = w.get(sub, &detail).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        let rules = r.json()["data"]["partner_fee_rules"]
+            .as_array()
+            .unwrap()
+            .clone();
+        let states: Vec<(String, String, Value)> = rules
+            .iter()
+            .map(|m| {
+                (
+                    m["fee_type"].as_str().unwrap().to_string(),
+                    m["state"].as_str().unwrap().to_string(),
+                    m["amount_idr"].clone(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            states,
+            vec![
+                ("none".to_string(), "scheduled".to_string(), Value::Null),
+                (
+                    "per_registration".to_string(),
+                    "in_effect".to_string(),
+                    json!(0)
+                ),
+                (
+                    "monthly_subscription".to_string(),
+                    "superseded".to_string(),
+                    json!(500_000)
+                ),
+            ]
+        );
+    }
+
+    // Klinik juga boleh.
+    let clinic = w.partner_of("clinic").await;
+    let r = w
+        .post(
+            &finance,
+            &format!("/backoffice/v1/partners/{clinic}/partner-fee-rules"),
+            &json!({"fee_type": "none"}),
+        )
+        .await;
+    assert_eq!(r.status, 201, "{}", r.body);
+}
+
+// trace: US-810 AC1 (hanya klinik dan lab, batas nilai, nilai sesuai jenis), KU-03 (hanya Keuangan); negatif tanpa efek
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn partner_fee_rejects_non_finance_other_partner_types_and_invalid_values_without_effect() {
+    let w = world(true).await;
+    let (_, finance) = w.admin(&["finance"]).await;
+    let clinic = w.partner_of("clinic").await;
+    let path = format!("/backoffice/v1/partners/{clinic}/partner-fee-rules");
+    let ok = json!({"fee_type": "monthly_subscription", "amount_idr": 100_000});
+    for role in [
+        "verifier",
+        "super_admin",
+        "content",
+        "customer_service",
+        "auditor",
+        "privacy_officer",
+    ] {
+        let (_, sub) = w.admin(&[role]).await;
+        let r = w.post(&sub, &path, &ok).await;
+        assert_eq!(r.status, 403, "{role} {}", r.body);
+    }
+    let hr = format!(
+        "Authorization: Bearer {}",
+        token(&w.keys.korporat, KORPORAT_ISS, KORPORAT_AUD, "hr-uji")
+    );
+    let r = common::request_json(w.addr, "POST", &path, &[&hr], &ok).await;
+    assert_eq!(r.status, 401);
+
+    // Rekanan selain klinik dan lab: 422 pada partner_id, tanpa baris.
+    for kind in ["pharmacy", "beauty_store", "medical_device_store"] {
+        let other = w.partner_of(kind).await;
+        let r = w
+            .post(
+                &finance,
+                &format!("/backoffice/v1/partners/{other}/partner-fee-rules"),
+                &ok,
+            )
+            .await;
+        assert_eq!(r.status, 422, "{kind} {}", r.body);
+        assert_eq!(r.json()["metadata"]["errors"][0]["field"], "partner_id");
+        assert_eq!(
+            r.json()["metadata"]["errors"][0]["code"],
+            "partner_type_not_eligible"
+        );
+        assert_eq!(w.fee_rule_count(other).await, 0, "{kind}");
+    }
+
+    let cases = [
+        (json!({"fee_type": "none", "amount_idr": 0}), "amount_idr"),
+        (json!({"fee_type": "monthly_subscription"}), "amount_idr"),
+        (
+            json!({"fee_type": "per_registration", "amount_idr": -1}),
+            "amount_idr",
+        ),
+        (
+            json!({"fee_type": "per_registration", "amount_idr": 1_000_000_000_000_i64}),
+            "amount_idr",
+        ),
+        (
+            json!({"fee_type": "monthly_subscription", "amount_idr": 1, "effective_from": "2020-01-01T00:00:00Z"}),
+            "effective_from",
+        ),
+        (
+            json!({"fee_type": "monthly_subscription", "amount_idr": 1, "effective_from": "besok"}),
+            "effective_from",
+        ),
+    ];
+    for (body, field) in cases {
+        let r = w.post(&finance, &path, &body).await;
+        assert_eq!(r.status, 422, "{body} {}", r.body);
+        assert_eq!(r.json()["metadata"]["errors"][0]["field"], field, "{body}");
+    }
+    for body in [
+        json!({"fee_type": "percent", "amount_idr": 10}),
+        json!({"fee_type": "none", "partner_id": "x"}),
+        json!({"amount_idr": 10}),
+    ] {
+        let r = w.post(&finance, &path, &body).await;
+        assert_eq!(r.status, 422, "{body} {}", r.body);
+    }
+    let r = w
+        .post(
+            &finance,
+            &format!("/backoffice/v1/partners/{}/partner-fee-rules", new_id()),
+            &ok,
+        )
+        .await;
+    assert_eq!(r.status, 404, "{}", r.body);
+    assert_eq!(
+        w.fee_rule_count(clinic).await,
+        0,
+        "penolakan tanpa baris biaya rekanan"
+    );
 }

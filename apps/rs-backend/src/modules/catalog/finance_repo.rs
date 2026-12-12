@@ -646,3 +646,90 @@ pub(super) async fn current_default_margin_bp(
     .fetch_optional(conn)
     .await
 }
+
+// ---------------------------------------------------------------- biaya rekanan klinik dan lab (US-810)
+
+/// Mengunci rekanan (FOR SHARE, pola `lock_partner_legal_name`) lalu mengembalikan jenisnya (US-810 AC1: hanya klinik
+/// dan lab yang boleh punya biaya rekanan).
+pub(super) async fn lock_partner_type(
+    conn: &mut PgConnection,
+    id: Uuid,
+) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar!(
+        "SELECT partner_type FROM app.partner WHERE id = $1 AND deleted_at IS NULL FOR SHARE",
+        id,
+    )
+    .fetch_optional(conn)
+    .await
+}
+
+/// Satu baris `partner_fee_rule` (DD A6.2). `amount_idr` kosong tepat bila jenis `none` (CHECK
+/// `ck_partner_fee_rule_type_amount`).
+pub(super) struct PartnerFeeRuleRow {
+    pub(super) id: Uuid,
+    pub(super) fee_type: String,
+    pub(super) amount_idr: Option<i64>,
+    pub(super) effective_from: OffsetDateTime,
+}
+
+/// Riwayat biaya rekanan: baris mendatang, berlaku, dan yang sudah tergantikan; terbaru dulu (batas tampilan sama
+/// dengan riwayat margin; riwayat lengkap tetap tersimpan, US-810 AC1).
+pub(super) async fn partner_fee_rules(
+    conn: &mut PgConnection,
+    partner_id: Uuid,
+) -> Result<Vec<PartnerFeeRuleRow>, sqlx::Error> {
+    sqlx::query_as!(
+        PartnerFeeRuleRow,
+        "SELECT f.id, f.fee_type, f.amount_idr, f.effective_from \
+           FROM app.partner_fee_rule f \
+          WHERE f.partner_id = $1 AND f.deleted_at IS NULL \
+          ORDER BY f.effective_from DESC LIMIT $2",
+        partner_id,
+        MARGIN_HISTORY_LIMIT,
+    )
+    .fetch_all(conn)
+    .await
+}
+
+/// Biaya rekanan yang berlaku sekarang (`None` = belum pernah diatur).
+pub(super) async fn current_partner_fee_rule(
+    conn: &mut PgConnection,
+    partner_id: Uuid,
+) -> Result<Option<PartnerFeeRuleRow>, sqlx::Error> {
+    sqlx::query_as!(
+        PartnerFeeRuleRow,
+        "SELECT f.id, f.fee_type, f.amount_idr, f.effective_from \
+           FROM app.partner_fee_rule f \
+          WHERE f.partner_id = $1 AND f.deleted_at IS NULL AND f.effective_from <= now() \
+          ORDER BY f.effective_from DESC LIMIT 1",
+        partner_id,
+    )
+    .fetch_optional(conn)
+    .await
+}
+
+/// Baris biaya rekanan baru. Waktu berlaku `None` = sekarang (`clock_timestamp()`); selain itu sudah diperiksa tidak
+/// lampau oleh service (trigger `fn_effective_row_no_backdate` lapis kedua).
+pub(super) async fn insert_partner_fee_rule(
+    conn: &mut PgConnection,
+    id: Uuid,
+    actor: Uuid,
+    partner_id: Uuid,
+    fee_type: &str,
+    amount_idr: Option<i64>,
+    effective_from: Option<OffsetDateTime>,
+) -> Result<OffsetDateTime, sqlx::Error> {
+    sqlx::query_scalar!(
+        "INSERT INTO app.partner_fee_rule \
+           (id, created_by, updated_by, partner_id, fee_type, amount_idr, effective_from) \
+         VALUES ($1, $2, $2, $3, $4, $5, coalesce($6, clock_timestamp())) RETURNING effective_from",
+        id,
+        actor,
+        partner_id,
+        fee_type,
+        amount_idr,
+        effective_from,
+    )
+    .fetch_one(conn)
+    .await
+}

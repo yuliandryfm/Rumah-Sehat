@@ -545,7 +545,8 @@ mod tests {
         //   URL dokumen izin)
         // + 3 parameter bisnis khusus Super Admin (US-812: daftar, simpan, batalkan nilai mendatang)
         // + 3 status perusahaan khusus Verifikator (US-1916 AC2, TD-51: nonaktifkan, aktifkan kembali, riwayat)
-        assert_eq!(entries.len(), 114);
+        // + 1 biaya rekanan klinik dan lab khusus Keuangan (US-810 AC1)
+        assert_eq!(entries.len(), 115);
         for ((method, path), policy) in entries {
             assert!(path.starts_with("/backoffice/v1/"), "{path}");
             if path == "/backoffice/v1/me" {
@@ -641,6 +642,8 @@ mod tests {
                     || path == "/backoffice/v1/partners/{partner_id}/tax-profiles"
                     // US-809 AC4: margin per rekanan hanya Keuangan
                     || path == "/backoffice/v1/partners/{partner_id}/margin-rules"
+                    // US-810 AC1: biaya rekanan klinik dan lab hanya Keuangan
+                    || path == "/backoffice/v1/partners/{partner_id}/partner-fee-rules"
                     || path == "/backoffice/v1/tax-settings"
                     || path == "/backoffice/v1/platform-tax-profiles"
                     || path == "/backoffice/v1/corporate-fee-tax-treatments"

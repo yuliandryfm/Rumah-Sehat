@@ -9934,6 +9934,123 @@
         ]
       }
     },
+    "/backoffice/v1/partners/{partner_id}/partner-fee-rules": {
+      "post": {
+        "tags": [
+          "partner-finance"
+        ],
+        "summary": "Mengatur biaya rekanan klinik atau lab (US-810 AC1), berlaku-mulai (segera atau tanggal mendatang); riwayat tetap;\nE-14. Perhitungan tagihan bulanan (AC2) belum tersedia.",
+        "operationId": "partner_fee_rule_set",
+        "parameters": [
+          {
+            "name": "partner_id",
+            "in": "path",
+            "description": "ID rekanan klinik atau lab (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PartnerFeeRuleRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Biaya rekanan tersimpan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EffectiveSavedEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan Keuangan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Rekanan tidak ditemukan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "3005: waktu berlaku sama dengan biaya rekanan lain rekanan ini.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Isian tidak valid (rekanan bukan klinik atau lab, nominal di luar batas atau tidak sesuai jenis, tanggal lampau).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/backoffice/v1/partners/{partner_id}/services": {
       "get": {
         "tags": [
@@ -16318,6 +16435,81 @@
           }
         }
       },
+      "PartnerFeeRuleDto": {
+        "type": "object",
+        "description": "Satu baris riwayat biaya rekanan (US-810 AC1).",
+        "required": [
+          "partner_fee_rule_id",
+          "fee_type",
+          "effective_from",
+          "state"
+        ],
+        "properties": {
+          "amount_idr": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Rupiah per bulan atau per pendaftaran; kosong untuk `none`."
+          },
+          "effective_from": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "fee_type": {
+            "$ref": "#/components/schemas/PartnerFeeTypeDto"
+          },
+          "partner_fee_rule_id": {
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/components/schemas/MarginRuleStateDto",
+            "description": "`scheduled` = belum berlaku; `in_effect` = berlaku sekarang; `superseded` = sudah tergantikan."
+          }
+        }
+      },
+      "PartnerFeeRuleRequest": {
+        "type": "object",
+        "description": "Pengaturan biaya rekanan klinik atau lab (US-810 AC1). `amount_idr` wajib untuk jenis berbayar dan dilarang untuk\n`none`.",
+        "required": [
+          "fee_type"
+        ],
+        "properties": {
+          "amount_idr": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Rupiah per bulan (`monthly_subscription`) atau per pendaftaran (`per_registration`), 0 atau lebih.",
+            "example": 500000,
+            "maximum": 999999999999,
+            "minimum": 0
+          },
+          "effective_from": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Kosong = berlaku segera; diisi wajib setelah sekarang."
+          },
+          "fee_type": {
+            "$ref": "#/components/schemas/PartnerFeeTypeDto"
+          }
+        },
+        "additionalProperties": false
+      },
+      "PartnerFeeTypeDto": {
+        "type": "string",
+        "description": "Jenis biaya rekanan klinik dan lab (US-810 AC1, DD A6.2 `fee_type`).",
+        "enum": [
+          "none",
+          "monthly_subscription",
+          "per_registration"
+        ]
+      },
       "PartnerFinanceDetailDto": {
         "type": "object",
         "description": "Halaman keuangan satu rekanan. Urutan tiap daftar: terbaru dulu; daftar berlaku-mulai memuat baris yang berlaku\nsekarang dan baris mendatang.",
@@ -16330,7 +16522,8 @@
           "settlement_accounts",
           "corporate_agreements",
           "tax_profiles",
-          "margin_rules"
+          "margin_rules",
+          "partner_fee_rules"
         ],
         "properties": {
           "corporate_agreements": {
@@ -16363,6 +16556,13 @@
               "$ref": "#/components/schemas/MarginRuleDto"
             },
             "description": "Riwayat margin rekanan, terbaru dulu (maks. 50 baris; US-809 AC1)."
+          },
+          "partner_fee_rules": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PartnerFeeRuleDto"
+            },
+            "description": "Riwayat biaya rekanan, terbaru dulu (maks. 50 baris; US-810 AC1). Hanya klinik dan lab yang dapat punya baris;\ndaftar kosong = belum diatur (bukan \"tidak ada biaya\")."
           },
           "partner_id": {
             "type": "string"

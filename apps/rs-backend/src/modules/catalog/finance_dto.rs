@@ -4,7 +4,8 @@
 use super::domain::TaxTreatment;
 use super::finance::{EffectiveSaved, PartnerFinance, TaxSettings};
 use super::finance_repo::{
-    AgreementRow, BankAccountRow, FeeTreatmentRow, MarginRuleRow, PartnerFinanceRow, TaxProfileRow,
+    AgreementRow, BankAccountRow, FeeTreatmentRow, MarginRuleRow, PartnerFeeRuleRow,
+    PartnerFinanceRow, TaxProfileRow,
 };
 use crate::modules::platform::api::{DownloadTicket, UploadInstruction, UploadTicket};
 use crate::openapi::envelope_schema;
@@ -149,6 +150,53 @@ pub(super) struct MarginRuleRequest {
     #[serde(default)]
     #[schema(example = 25000, minimum = 0, maximum = 999_999_999_999_i64)]
     pub(super) fixed_idr: Option<i64>,
+    /// Kosong = berlaku segera; diisi wajib setelah sekarang.
+    #[serde(default)]
+    #[schema(format = DateTime)]
+    pub(super) effective_from: Option<String>,
+}
+
+/// Jenis biaya rekanan klinik dan lab (US-810 AC1, DD A6.2 `fee_type`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum PartnerFeeTypeDto {
+    /// Tidak ada biaya rekanan.
+    None,
+    /// Langganan per bulan (Rupiah per bulan).
+    MonthlySubscription,
+    /// Per pendaftaran (Rupiah per pendaftaran).
+    PerRegistration,
+}
+
+impl PartnerFeeTypeDto {
+    pub(super) fn code(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::MonthlySubscription => "monthly_subscription",
+            Self::PerRegistration => "per_registration",
+        }
+    }
+
+    fn from_code(raw: &str) -> Option<Self> {
+        match raw {
+            "none" => Some(Self::None),
+            "monthly_subscription" => Some(Self::MonthlySubscription),
+            "per_registration" => Some(Self::PerRegistration),
+            _ => None,
+        }
+    }
+}
+
+/// Pengaturan biaya rekanan klinik atau lab (US-810 AC1). `amount_idr` wajib untuk jenis berbayar dan dilarang untuk
+/// `none`.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct PartnerFeeRuleRequest {
+    pub(super) fee_type: PartnerFeeTypeDto,
+    /// Rupiah per bulan (`monthly_subscription`) atau per pendaftaran (`per_registration`), 0 atau lebih.
+    #[serde(default)]
+    #[schema(example = 500000, minimum = 0, maximum = 999_999_999_999_i64)]
+    pub(super) amount_idr: Option<i64>,
     /// Kosong = berlaku segera; diisi wajib setelah sekarang.
     #[serde(default)]
     #[schema(format = DateTime)]
@@ -403,6 +451,50 @@ fn margin_history(
     Ok(out)
 }
 
+/// Satu baris riwayat biaya rekanan (US-810 AC1).
+#[derive(Debug, Serialize, ToSchema)]
+pub(super) struct PartnerFeeRuleDto {
+    partner_fee_rule_id: String,
+    fee_type: PartnerFeeTypeDto,
+    /// Rupiah per bulan atau per pendaftaran; kosong untuk `none`.
+    amount_idr: Option<i64>,
+    #[schema(format = DateTime)]
+    effective_from: String,
+    /// `scheduled` = belum berlaku; `in_effect` = berlaku sekarang; `superseded` = sudah tergantikan.
+    state: MarginRuleStateDto,
+}
+
+/// Riwayat biaya rekanan beserta keadaannya (aturan sama dengan `margin_history`). Baris berjenis tidak dikenal (di luar
+/// CHECK database) dilewati, tidak ditebak.
+fn partner_fee_history(
+    rows: Vec<PartnerFeeRuleRow>,
+    now: OffsetDateTime,
+) -> Result<Vec<PartnerFeeRuleDto>, DtoError> {
+    let mut seen_effective = false;
+    let mut out = Vec::with_capacity(rows.len());
+    for r in rows {
+        let state = if r.effective_from > now {
+            MarginRuleStateDto::Scheduled
+        } else if seen_effective {
+            MarginRuleStateDto::Superseded
+        } else {
+            seen_effective = true;
+            MarginRuleStateDto::InEffect
+        };
+        let Some(fee_type) = PartnerFeeTypeDto::from_code(&r.fee_type) else {
+            continue;
+        };
+        out.push(PartnerFeeRuleDto {
+            partner_fee_rule_id: id(r.id),
+            fee_type,
+            amount_idr: r.amount_idr,
+            effective_from: ts(r.effective_from)?,
+            state,
+        });
+    }
+    Ok(out)
+}
+
 /// Satu baris profil pajak (berlaku atau mendatang). NPWP hanya 4 digit terakhir.
 #[derive(Debug, Serialize, ToSchema)]
 pub(super) struct TaxProfileDto {
@@ -442,6 +534,9 @@ pub(super) struct PartnerFinanceDetailDto {
     margin_rules: Vec<MarginRuleDto>,
     /// Margin default berlaku (basis poin, KEPUTUSAN-1311): dipakai bila tidak ada margin rekanan yang berlaku.
     default_margin_percent_bp: Option<i32>,
+    /// Riwayat biaya rekanan, terbaru dulu (maks. 50 baris; US-810 AC1). Hanya klinik dan lab yang dapat punya baris;
+    /// daftar kosong = belum diatur (bukan "tidak ada biaya").
+    partner_fee_rules: Vec<PartnerFeeRuleDto>,
 }
 
 impl PartnerFinanceDetailDto {
@@ -473,6 +568,7 @@ impl PartnerFinanceDetailDto {
                 .collect::<Result<_, _>>()?,
             margin_rules: margin_history(v.margin_rules, now)?,
             default_margin_percent_bp: v.default_margin_percent_bp,
+            partner_fee_rules: partner_fee_history(v.partner_fee_rules, now)?,
         })
     }
 }

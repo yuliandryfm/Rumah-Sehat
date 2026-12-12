@@ -220,3 +220,26 @@ export function labelMargin(m: { readonly margin_type: string; readonly percent_
   if (m.margin_type === "fixed" && typeof m.fixed_idr === "number") return `Rp${m.fixed_idr.toLocaleString("id-ID")} per peserta`;
   return "Margin tidak dikenal";
 }
+
+/** Jenis rekanan yang dapat diberi biaya rekanan (US-810 AC1): klinik dan lab. Penegakan sebenarnya di API. */
+export function bolehBiayaRekanan(jenisRekanan: string): boolean {
+  return jenisRekanan === "clinic" || jenisRekanan === "lab";
+}
+
+/** Pilihan jenis biaya rekanan (US-810 AC1, DD A6.2) beserta labelnya, urutan tampilan formulir. */
+export const JENIS_BIAYA_REKANAN = [
+  { kode: "monthly_subscription", label: "Langganan per bulan" },
+  { kode: "per_registration", label: "Per pendaftaran" },
+  { kode: "none", label: "Tidak ada biaya rekanan" },
+] as const;
+
+export type JenisBiayaRekanan = (typeof JENIS_BIAYA_REKANAN)[number]["kode"];
+
+/** Label satu baris biaya rekanan: "Rp500.000 per bulan", "Rp25.000 per pendaftaran", atau "Tidak ada biaya rekanan". */
+export function labelBiayaRekanan(b: { readonly fee_type: string; readonly amount_idr?: number | null }): string {
+  if (b.fee_type === "none") return "Tidak ada biaya rekanan";
+  if (typeof b.amount_idr !== "number") return "Biaya rekanan tidak dikenal";
+  if (b.fee_type === "monthly_subscription") return `${rupiah(b.amount_idr)} per bulan`;
+  if (b.fee_type === "per_registration") return `${rupiah(b.amount_idr)} per pendaftaran`;
+  return "Biaya rekanan tidak dikenal";
+}

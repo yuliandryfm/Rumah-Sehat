@@ -1623,6 +1623,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/backoffice/v1/partners/{partner_id}/partner-fee-rules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mengatur biaya rekanan klinik atau lab (US-810 AC1), berlaku-mulai (segera atau tanggal mendatang); riwayat tetap;
+         *     E-14. Perhitungan tagihan bulanan (AC2) belum tersedia.
+         */
+        post: operations["partner_fee_rule_set"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/backoffice/v1/partners/{partner_id}/services": {
         parameters: {
             query?: never;
@@ -3873,6 +3893,43 @@ export interface components {
             partner_id: string;
             partner_type: string;
         };
+        /** @description Satu baris riwayat biaya rekanan (US-810 AC1). */
+        PartnerFeeRuleDto: {
+            /**
+             * Format: int64
+             * @description Rupiah per bulan atau per pendaftaran; kosong untuk `none`.
+             */
+            amount_idr?: number | null;
+            /** Format: date-time */
+            effective_from: string;
+            fee_type: components["schemas"]["PartnerFeeTypeDto"];
+            partner_fee_rule_id: string;
+            /** @description `scheduled` = belum berlaku; `in_effect` = berlaku sekarang; `superseded` = sudah tergantikan. */
+            state: components["schemas"]["MarginRuleStateDto"];
+        };
+        /**
+         * @description Pengaturan biaya rekanan klinik atau lab (US-810 AC1). `amount_idr` wajib untuk jenis berbayar dan dilarang untuk
+         *     `none`.
+         */
+        PartnerFeeRuleRequest: {
+            /**
+             * Format: int64
+             * @description Rupiah per bulan (`monthly_subscription`) atau per pendaftaran (`per_registration`), 0 atau lebih.
+             * @example 500000
+             */
+            amount_idr?: number | null;
+            /**
+             * Format: date-time
+             * @description Kosong = berlaku segera; diisi wajib setelah sekarang.
+             */
+            effective_from?: string | null;
+            fee_type: components["schemas"]["PartnerFeeTypeDto"];
+        };
+        /**
+         * @description Jenis biaya rekanan klinik dan lab (US-810 AC1, DD A6.2 `fee_type`).
+         * @enum {string}
+         */
+        PartnerFeeTypeDto: "none" | "monthly_subscription" | "per_registration";
         /**
          * @description Halaman keuangan satu rekanan. Urutan tiap daftar: terbaru dulu; daftar berlaku-mulai memuat baris yang berlaku
          *     sekarang dan baris mendatang.
@@ -3890,6 +3947,11 @@ export interface components {
             lifecycle_status: string;
             /** @description Riwayat margin rekanan, terbaru dulu (maks. 50 baris; US-809 AC1). */
             margin_rules: components["schemas"]["MarginRuleDto"][];
+            /**
+             * @description Riwayat biaya rekanan, terbaru dulu (maks. 50 baris; US-810 AC1). Hanya klinik dan lab yang dapat punya baris;
+             *     daftar kosong = belum diatur (bukan "tidak ada biaya").
+             */
+            partner_fee_rules: components["schemas"]["PartnerFeeRuleDto"][];
             partner_id: string;
             partner_type: string;
             settlement_accounts: components["schemas"]["SettlementAccountDto"][];
@@ -12820,6 +12882,96 @@ export interface operations {
                 };
             };
             /** @description Isian tidak valid (nilai di luar batas, nilai tidak sesuai jenis, tanggal lampau). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    partner_fee_rule_set: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID rekanan klinik atau lab (UUID). */
+                partner_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PartnerFeeRuleRequest"];
+            };
+        };
+        responses: {
+            /** @description Biaya rekanan tersimpan. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EffectiveSavedEnvelope"];
+                };
+            };
+            /** @description Badan permintaan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan Keuangan. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Rekanan tidak ditemukan. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3005: waktu berlaku sama dengan biaya rekanan lain rekanan ini. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Isian tidak valid (rekanan bukan klinik atau lab, nominal di luar batas atau tidak sesuai jenis, tanggal lampau). */
             422: {
                 headers: {
                     [name: string]: unknown;

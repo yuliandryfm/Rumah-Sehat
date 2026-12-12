@@ -21,7 +21,7 @@ use super::domain::{Margin, PRICE_MAX_IDR, TaxTreatment};
 use super::error::CatalogError;
 use super::finance_repo::{
     self as repo, AgreementRow, BankAccountRow, FeeTreatmentRow, MarginRuleRow, NewBankAccount,
-    NewDecision, PartnerFinanceRow, PartnerIdentityRow, TaxProfileRow,
+    NewDecision, PartnerFeeRuleRow, PartnerFinanceRow, PartnerIdentityRow, TaxProfileRow,
 };
 use crate::modules::platform::api::{
     self as files, DownloadRequest, DownloadTicket, FileAccess, FileError, FileStorage,
@@ -48,6 +48,7 @@ pub(super) const DOCUMENT_ROUTE: &str =
     "/backoffice/v1/settlement-accounts/{account_id}/document-download-url";
 const FINANCE_ROUTE: &str = "/backoffice/v1/partner-finance";
 pub(super) const MARGIN_ROUTE: &str = "/backoffice/v1/partners/{partner_id}/margin-rules";
+pub(super) const PARTNER_FEE_ROUTE: &str = "/backoffice/v1/partners/{partner_id}/partner-fee-rules";
 const TAX_ROUTE: &str = "/backoffice/v1/tax-settings";
 
 /// Slot unggah dokumen rekening per akun per jam (angka teknis, pola slot bukti transfer US-1910).
@@ -89,6 +90,17 @@ static MARGIN_POLICY: ObjectPolicy = ObjectPolicy::non_clinical(
         FieldRule::value("margin_type"),
         FieldRule::value("percent_bp"),
         FieldRule::value("fixed_idr"),
+        FieldRule::value("effective_from"),
+    ],
+);
+
+/// Biaya rekanan klinik dan lab (US-810, E-14): jenis, nilai, dan waktu berlaku dicatat apa adanya (bukan data pribadi).
+static PARTNER_FEE_POLICY: ObjectPolicy = ObjectPolicy::non_clinical(
+    "partner_fee_rule",
+    &[
+        FieldRule::value("partner_id"),
+        FieldRule::value("fee_type"),
+        FieldRule::value("amount_idr"),
         FieldRule::value("effective_from"),
     ],
 );
@@ -447,6 +459,68 @@ pub(super) fn margin_input(
     }
 }
 
+/// Biaya rekanan (US-810 AC1, DD A6.2 `partner_fee_rule`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum PartnerFee {
+    /// Tidak ada biaya rekanan (dipilih Keuangan secara sadar; berbeda dari "belum diatur").
+    None,
+    /// Langganan per bulan, Rupiah per bulan.
+    MonthlySubscription(i64),
+    /// Per pendaftaran, Rupiah per pendaftaran.
+    PerRegistration(i64),
+}
+
+impl PartnerFee {
+    /// Kolom `fee_type` dan `amount_idr`.
+    pub(super) fn columns(self) -> (&'static str, Option<i64>) {
+        match self {
+            Self::None => ("none", None),
+            Self::MonthlySubscription(v) => ("monthly_subscription", Some(v)),
+            Self::PerRegistration(v) => ("per_registration", Some(v)),
+        }
+    }
+}
+
+/// Jenis rekanan yang boleh punya biaya rekanan: klinik dan lab (US-810 AC1, BR-043).
+pub(super) fn partner_fee_eligible(partner_type: &str) -> bool {
+    matches!(partner_type, "clinic" | "lab")
+}
+
+/// Isian biaya rekanan (US-810 AC1): `none` tanpa nilai; jenis berbayar wajib nominal Rupiah 0 sampai batas Rupiah.
+/// Nilai pada jenis `none` ditolak (bukan diabaikan) agar maksud Keuangan tidak tertebak.
+pub(super) fn partner_fee_input(
+    fee_type: &str,
+    amount_idr: Option<i64>,
+) -> Result<PartnerFee, CatalogError> {
+    let bad = |name: &str, code: &str, message: &str| {
+        CatalogError::Validation(vec![field(name, code, message)])
+    };
+    let paid = |v: Option<i64>| match v {
+        Some(v) if (0..=PRICE_MAX_IDR).contains(&v) => Ok(v),
+        Some(_) => Err(bad(
+            "amount_idr",
+            "out_of_range",
+            "Biaya rekanan harus Rp0 atau lebih dan tidak melebihi Rp999.999.999.999",
+        )),
+        None => Err(bad("amount_idr", "required", "Isi nominal biaya rekanan")),
+    };
+    match fee_type {
+        "none" if amount_idr.is_none() => Ok(PartnerFee::None),
+        "none" => Err(bad(
+            "amount_idr",
+            "not_allowed",
+            "Jenis tanpa biaya rekanan tidak memakai nominal",
+        )),
+        "monthly_subscription" => paid(amount_idr).map(PartnerFee::MonthlySubscription),
+        "per_registration" => paid(amount_idr).map(PartnerFee::PerRegistration),
+        _ => Err(bad(
+            "fee_type",
+            "invalid",
+            "Jenis biaya rekanan harus tidak ada, langganan per bulan, atau per pendaftaran",
+        )),
+    }
+}
+
 // ---------------------------------------------------------------- penjaga dan audit
 
 fn gate(principal: &Principal, roles: &[AdminSubRole], route: &str) -> Result<(), CatalogError> {
@@ -560,6 +634,8 @@ pub(super) struct PartnerFinance {
     pub(super) margin_rules: Vec<MarginRuleRow>,
     /// Margin default berlaku (KEPUTUSAN-1311), dipakai bila rekanan belum punya margin berlaku.
     pub(super) default_margin_percent_bp: Option<i32>,
+    /// Riwayat biaya rekanan (US-810 AC1), terbaru dulu; kosong untuk rekanan selain klinik dan lab.
+    pub(super) partner_fee_rules: Vec<PartnerFeeRuleRow>,
 }
 
 pub(super) async fn partner_finance(
@@ -582,6 +658,7 @@ pub(super) async fn partner_finance(
         tax_profiles: repo::partner_tax_profiles(&mut conn, partner_id).await?,
         margin_rules: repo::margin_rules(&mut conn, partner_id).await?,
         default_margin_percent_bp: repo::current_default_margin_bp(&mut conn).await?,
+        partner_fee_rules: repo::partner_fee_rules(&mut conn, partner_id).await?,
         partner,
     })
 }
@@ -1148,6 +1225,92 @@ pub(super) async fn set_margin_rule(
     )
 }
 
+fn partner_fee_values(
+    fee_type: &str,
+    amount_idr: Option<i64>,
+) -> Result<[Option<Value>; 2], CatalogError> {
+    let code = Code::new(fee_type).map_err(|_| CatalogError::Internal("audit_fee_type"))?;
+    Ok([
+        Some(Value::Code(code)),
+        amount_idr.map(|v| Value::Idr(foundation::Idr::new(v))),
+    ])
+}
+
+/// Mengatur biaya rekanan klinik atau lab (US-810 AC1): baris berlaku-mulai baru (segera atau tanggal mendatang), baris
+/// lama tetap sebagai riwayat. Hanya Keuangan; rekanan selain klinik dan lab `422`. E-14 dengan biaya berlaku
+/// sebelumnya. Perhitungan tagihan bulanan (AC2) dan cara penagihan (AC3) belum dibangun.
+pub(super) async fn set_partner_fee_rule(
+    pool: &PgPool,
+    clock: &dyn Clock,
+    principal: &Principal,
+    partner_id: Uuid,
+    fee: PartnerFee,
+    effective_from: Option<OffsetDateTime>,
+) -> Result<EffectiveSaved, CatalogError> {
+    gate(principal, &[AdminSubRole::Finance], PARTNER_FEE_ROUTE)?;
+    let ctx = context(principal)?;
+    let tx_actor = actor(principal)?;
+    let me = principal.account_id();
+    let (kind, amount) = fee.columns();
+    let after = partner_fee_values(kind, amount)?;
+    audited(
+        in_audited_tx(pool, clock, move |conn| {
+            Box::pin(async move {
+                let partner_type = repo::lock_partner_type(conn, partner_id)
+                    .await?
+                    .ok_or(CatalogError::NotFound)?;
+                if !partner_fee_eligible(&partner_type) {
+                    return Err(CatalogError::Validation(vec![field(
+                        "partner_id",
+                        "partner_type_not_eligible",
+                        "Biaya rekanan hanya untuk klinik dan lab",
+                    )]));
+                }
+                let before = match repo::current_partner_fee_rule(conn, partner_id).await? {
+                    Some(b) => partner_fee_values(&b.fee_type, b.amount_idr)?,
+                    None => [None, None],
+                };
+                let id = new_id();
+                let at = repo::insert_partner_fee_rule(
+                    conn,
+                    id,
+                    me,
+                    partner_id,
+                    kind,
+                    amount,
+                    effective_from,
+                )
+                .await?;
+                let [b_type, b_amount] = before;
+                let [a_type, a_amount] = after;
+                let ev = event(
+                    EventCode::E14,
+                    "partner_fee_rule_set",
+                    &tx_actor,
+                    &PARTNER_FEE_POLICY,
+                    id,
+                    Some(partner_id),
+                    vec![
+                        FieldChange::new("partner_id", None, Some(Value::Uuid(partner_id))),
+                        FieldChange::new("fee_type", b_type, a_type),
+                        FieldChange::new("amount_idr", b_amount, a_amount),
+                        FieldChange::new("effective_from", None, ts_value(Some(at))),
+                    ],
+                    &ctx,
+                )?;
+                Ok((
+                    EffectiveSaved {
+                        id,
+                        effective_from: at,
+                    },
+                    vec![ev],
+                ))
+            })
+        })
+        .await,
+    )
+}
+
 /// Mengisi profil pajak klinik (US-1926 AC1). E-14 dengan nilai berlaku sebelumnya; NPWP hanya 4 digit terakhir.
 #[allow(clippy::too_many_arguments)] // satu use case dengan isian yang sudah divalidasi
 pub(super) async fn set_partner_tax_profile(
@@ -1404,6 +1567,61 @@ mod tests {
                 [(f.to_string(), c.to_string())],
                 "{kind} {bp:?} {idr:?}"
             );
+        }
+    }
+
+    // trace: US-810 AC1 (jenis tidak ada/langganan/per pendaftaran; nilai Rp0 ke atas hanya untuk jenis berbayar)
+    #[test]
+    fn partner_fee_input_accepts_bounds_and_rejects_mismatched_values() {
+        assert_eq!(partner_fee_input("none", None).unwrap(), PartnerFee::None);
+        assert_eq!(
+            partner_fee_input("monthly_subscription", Some(0)).unwrap(),
+            PartnerFee::MonthlySubscription(0)
+        );
+        assert_eq!(
+            partner_fee_input("per_registration", Some(PRICE_MAX_IDR)).unwrap(),
+            PartnerFee::PerRegistration(PRICE_MAX_IDR)
+        );
+        let bad = [
+            ("none", Some(0), "amount_idr", "not_allowed"),
+            ("monthly_subscription", None, "amount_idr", "required"),
+            ("per_registration", Some(-1), "amount_idr", "out_of_range"),
+            (
+                "monthly_subscription",
+                Some(PRICE_MAX_IDR + 1),
+                "amount_idr",
+                "out_of_range",
+            ),
+            ("percent", Some(1), "fee_type", "invalid"),
+            ("", None, "fee_type", "invalid"),
+        ];
+        for (kind, amount, f, c) in bad {
+            assert_eq!(
+                codes(partner_fee_input(kind, amount).unwrap_err()),
+                [(f.to_string(), c.to_string())],
+                "{kind} {amount:?}"
+            );
+        }
+        assert_eq!(
+            PartnerFee::MonthlySubscription(5).columns(),
+            ("monthly_subscription", Some(5))
+        );
+        assert_eq!(PartnerFee::None.columns(), ("none", None));
+    }
+
+    // trace: US-810 AC1 (hanya klinik dan lab)
+    #[test]
+    fn partner_fee_only_for_clinic_and_lab() {
+        assert!(partner_fee_eligible("clinic"));
+        assert!(partner_fee_eligible("lab"));
+        for t in [
+            "pharmacy",
+            "beauty_store",
+            "medical_device_store",
+            "Clinic",
+            "",
+        ] {
+            assert!(!partner_fee_eligible(t), "{t}");
         }
     }
 

@@ -1,6 +1,6 @@
 -- db/test/tabel-app-a6.sql: test tabel tarif pajak EN-24 (CR-013) di database ruang_sehat: tax_rate (A6.8, kelas M
 -- berlaku-mulai), bagian 3 margin default default_margin (A6.9, KEPUTUSAN-1310), dan bagian 4 parameter bisnis
--- business_parameter (A6.3, US-812).
+-- business_parameter (A6.3, US-812), bagian 5 biaya rekanan partner_fee_rule (A6.2, US-810).
 -- margin_rule (A6.1) diuji di db/test/tabel-app-a5.sql bersama tabel C8.
 -- Didahului db/test/lib.sql; dijalankan superuser setelah migrasi. Aturan kelas generik (T-06/T-07/T-08) di
 -- db/test/kelas-app.sql bagian A (tax_rate terdaftar di daftar berlaku-mulai), T-01/T-20 generik di db/test/katalog.sql.
@@ -388,4 +388,130 @@ BEGIN
     RAISE EXCEPTION 'GAGAL pembersihan tabel-app-a6 bagian 4: data uji parameter bisnis tersisa';
   END IF;
   RAISE NOTICE 'LULUS pembersihan tabel-app-a6 bagian 4: hanya nilai awal parameter bisnis (ROLLBACK)';
+END $$;
+
+-- 5. A6.2 partner_fee_rule (M berlaku-mulai; migrasi 20261211300000; US-810 AC1): biaya rekanan klinik dan lab (PB-12).
+-- Struktur, tanpa nilai awal (nilai dan cara penagihan [TIDAK DIKETAHUI], PT-17, AB-24), perilaku.
+SELECT pg_temp.uji_nol('A6.2 partner_fee_rule: komentar kelas, index persis, hak persis, trigger berlaku-mulai, kolom',
+  ARRAY(SELECT x FROM (
+    SELECT format('komentar: %s', coalesce(obj_description('app.partner_fee_rule'::regclass, 'pg_class'), '<tidak ada>')) AS x
+     WHERE obj_description('app.partner_fee_rule'::regclass, 'pg_class') IS DISTINCT FROM 'class:M module:katalog'
+    UNION ALL
+    SELECT pg_temp.uji_indeks('app.partner_fee_rule', ARRAY[
+      'CREATE UNIQUE INDEX pk_partner_fee_rule ON app.partner_fee_rule USING btree (id)',
+      'CREATE UNIQUE INDEX uqp_partner_fee_rule_partner_id_effective_from ON app.partner_fee_rule USING btree (partner_id, effective_from) WHERE (deleted_at IS NULL)'])
+    UNION ALL
+    SELECT format('hak: %s', coalesce(a.k, '<kosong>'))
+      FROM (SELECT string_agg(CASE WHEN g.grantee = 0 THEN 'PUBLIC' ELSE pg_get_userbyid(g.grantee) END || ':' || g.privilege_type,
+                              ',' ORDER BY (CASE WHEN g.grantee = 0 THEN 'PUBLIC' ELSE pg_get_userbyid(g.grantee) END || ':' || g.privilege_type) COLLATE "C") AS k
+              FROM pg_class c, aclexplode(c.relacl) g
+             WHERE c.oid = 'app.partner_fee_rule'::regclass AND g.grantee <> c.relowner) a
+     WHERE a.k IS DISTINCT FROM 'rs_app:INSERT,rs_app:SELECT,rs_app:UPDATE,rs_privacy_worker:SELECT'
+    UNION ALL
+    SELECT format('hak per kolom %s', attname) FROM pg_attribute
+     WHERE attrelid = 'app.partner_fee_rule'::regclass AND attnum > 0 AND attacl IS NOT NULL
+    UNION ALL
+    SELECT format('trigger: %s', coalesce(string_agg(tgname::text || CASE WHEN tgenabled <> 'O' THEN ':NONAKTIF' ELSE '' END, ',' ORDER BY tgname), '<tanpa trigger>'))
+      FROM pg_trigger WHERE tgrelid = 'app.partner_fee_rule'::regclass AND NOT tgisinternal
+    HAVING coalesce(string_agg(tgname::text || CASE WHEN tgenabled <> 'O' THEN ':NONAKTIF' ELSE '' END, ',' ORDER BY tgname), '')
+           IS DISTINCT FROM 'tg_partner_fee_rule_effective_lock,tg_partner_fee_rule_no_backdate'
+    UNION ALL
+    SELECT format('kolom: %s', k) FROM (SELECT string_agg(attname::text, ',' ORDER BY attname::text COLLATE "C") AS k FROM pg_attribute
+                        WHERE attrelid = 'app.partner_fee_rule'::regclass AND attnum > 0 AND NOT attisdropped) z
+     WHERE k IS DISTINCT FROM 'amount_idr,created_at,created_by,delete_reason,deleted_at,deleted_by,effective_from,fee_type,id,partner_id,updated_at,updated_by'
+    UNION ALL
+    SELECT format('kolom wajib/tanpa bawaan: %s', attname) FROM pg_attribute
+     WHERE attrelid = 'app.partner_fee_rule'::regclass
+       AND attname IN ('partner_id','fee_type','effective_from') AND (atthasdef OR NOT attnotnull)
+    UNION ALL
+    SELECT format('amount_idr bawaan: %s', attname) FROM pg_attribute
+     WHERE attrelid = 'app.partner_fee_rule'::regclass AND attname = 'amount_idr' AND atthasdef
+    UNION ALL
+    SELECT x FROM (VALUES
+        ('ck_partner_fee_rule_fee_type', 'CHECK ((fee_type = ANY (ARRAY[''none''::text, ''monthly_subscription''::text, ''per_registration''::text])))'),
+        ('ck_partner_fee_rule_amount_idr', 'CHECK (((amount_idr IS NULL) OR ((amount_idr >= 0) AND (amount_idr <= ''999999999999''::bigint))))'),
+        ('ck_partner_fee_rule_type_amount', 'CHECK (((fee_type = ''none''::text) = (amount_idr IS NULL)))'),
+        ('fk_partner_fee_rule_partner_id', 'FOREIGN KEY (partner_id) REFERENCES app.partner(id)')) v(n, def),
+      LATERAL (SELECT format('%s: %s', v.n, coalesce(pg_get_constraintdef(k.oid), '<tidak ada>')) AS x
+                 FROM (SELECT 1) d LEFT JOIN pg_constraint k ON k.conname = v.n AND k.conrelid = 'app.partner_fee_rule'::regclass) z
+     WHERE x IS DISTINCT FROM format('%s: %s', v.n, v.def)
+  ) t));
+-- Biaya rekanan diisi Keuangan: migrasi tidak boleh mengisi nilai awal (nilai [TIDAK DIKETAHUI], PT-17).
+SELECT pg_temp.uji_nol('A6.2 tanpa nilai awal biaya rekanan (tidak ada angka karangan)',
+  ARRAY(SELECT id::text FROM app.partner_fee_rule));
+
+BEGIN;
+DO $$
+DECLARE
+  c record;
+  kelas text := $q$SELECT pg_temp.uji_kelas_app('app', '{margin_rule,partner_service_price,tax_rate,default_margin,partner_fee_rule,consultation_rate,business_parameter,payment_method_fee,retention_policy,consent_text_version,partner_corporate_agreement,partner_tax_profile,platform_tax_profile,corporate_fee_tax_treatment}')$q$;
+BEGIN
+  FOR c IN SELECT * FROM (VALUES
+      ('T-06 DELETE biaya rekanan untuk rs_app (Master, ADR-003)', 'GRANT DELETE ON app.partner_fee_rule TO rs_app', kelas, 'T-06 partner_fee_rule .*lebih rs_app:DELETE'),
+      ('T-08 trigger kunci biaya rekanan berlaku dilepas', 'DROP TRIGGER tg_partner_fee_rule_effective_lock ON app.partner_fee_rule', kelas, 'T-08 partner_fee_rule'),
+      ('T-08 trigger larangan tanggal mundur biaya rekanan dilepas', 'DROP TRIGGER tg_partner_fee_rule_no_backdate ON app.partner_fee_rule', kelas, 'T-08 partner_fee_rule')
+    ) AS t(label, stmt, pemeriksa, pola)
+  LOOP
+    PERFORM pg_temp.uji_rusak(c.label, c.stmt, c.pemeriksa, c.pola);
+  END LOOP;
+END $$;
+
+SELECT pg_temp.uji_boleh('A6.2 rs_api mendaftarkan klinik sintetis untuk uji biaya rekanan', 'rs_api',
+  'INSERT INTO app.partner (id, legal_name, display_name, partner_type, address_line, province_name, city_name, time_zone, system_source, lifecycle_status, integration_status, integration_status_changed_at) VALUES '
+  || '(''00000000-0000-7000-8000-0000000a6201'', ''PT Klinik Biaya Sintetis'', ''Klinik Biaya Sintetis'', ''clinic'', ''Jl. Uji 3'', ''DKI Jakarta'', ''Jakarta Barat'', ''Asia/Jakarta'', ''own_system'', ''active'', ''active'', now())', 1);
+SELECT pg_temp.uji_boleh('A6.2 rs_api mengisi biaya berlaku segera dan mendatang untuk ketiga jenis (nilai sintetis)', 'rs_api',
+  'INSERT INTO app.partner_fee_rule (id, partner_id, fee_type, amount_idr, effective_from) VALUES '
+  || '(''00000000-0000-7000-8000-0000000a6211'', ''00000000-0000-7000-8000-0000000a6201'', ''monthly_subscription'', 0, now()), '
+  || '(''00000000-0000-7000-8000-0000000a6212'', ''00000000-0000-7000-8000-0000000a6201'', ''per_registration'', 999999999999, now() + interval ''1 day''), '
+  || '(''00000000-0000-7000-8000-0000000a6213'', ''00000000-0000-7000-8000-0000000a6201'', ''none'', NULL, now() + interval ''2 days'')', 3);
+SELECT pg_temp.uji_boleh('A6.2 biaya mendatang boleh dibatalkan (hapus lunak dengan alasan)', 'rs_api',
+  'UPDATE app.partner_fee_rule SET deleted_at = now(), delete_reason = ''batal'' WHERE id = ''00000000-0000-7000-8000-0000000a6213''', 1);
+SELECT pg_temp.uji_boleh('A6.2 pekerja privasi dapat membaca biaya rekanan (kelas M)', 'rs_privacy_worker_login',
+  'SELECT id FROM app.partner_fee_rule', 3);
+
+SELECT pg_temp.uji_tolak('A6.2 NEG jenis di luar daftar', 'rs_api',
+  'INSERT INTO app.partner_fee_rule (id, partner_id, fee_type, amount_idr, effective_from) VALUES (''00000000-0000-7000-8000-0000000a6220'', ''00000000-0000-7000-8000-0000000a6201'', ''percent'', 1, now() + interval ''3 days'')',
+  '23514', 'ck_partner_fee_rule_fee_type');
+SELECT pg_temp.uji_tolak('A6.2 NEG jenis none dengan nominal', 'rs_api',
+  'INSERT INTO app.partner_fee_rule (id, partner_id, fee_type, amount_idr, effective_from) VALUES (''00000000-0000-7000-8000-0000000a6220'', ''00000000-0000-7000-8000-0000000a6201'', ''none'', 0, now() + interval ''3 days'')',
+  '23514', 'ck_partner_fee_rule_type_amount');
+SELECT pg_temp.uji_tolak('A6.2 NEG jenis berbayar tanpa nominal (bukan nol diam-diam)', 'rs_api',
+  'INSERT INTO app.partner_fee_rule (id, partner_id, fee_type, effective_from) VALUES (''00000000-0000-7000-8000-0000000a6220'', ''00000000-0000-7000-8000-0000000a6201'', ''monthly_subscription'', now() + interval ''3 days'')',
+  '23514', 'ck_partner_fee_rule_type_amount');
+SELECT pg_temp.uji_tolak('A6.2 NEG nominal negatif', 'rs_api',
+  'INSERT INTO app.partner_fee_rule (id, partner_id, fee_type, amount_idr, effective_from) VALUES (''00000000-0000-7000-8000-0000000a6220'', ''00000000-0000-7000-8000-0000000a6201'', ''per_registration'', -1, now() + interval ''3 days'')',
+  '23514', 'ck_partner_fee_rule_amount_idr');
+SELECT pg_temp.uji_tolak('A6.2 NEG nominal di atas batas Rupiah audit', 'rs_api',
+  'INSERT INTO app.partner_fee_rule (id, partner_id, fee_type, amount_idr, effective_from) VALUES (''00000000-0000-7000-8000-0000000a6220'', ''00000000-0000-7000-8000-0000000a6201'', ''per_registration'', 1000000000000, now() + interval ''3 days'')',
+  '23514', 'ck_partner_fee_rule_amount_idr');
+SELECT pg_temp.uji_tolak('A6.2 NEG rekanan tidak dikenal', 'rs_api',
+  'INSERT INTO app.partner_fee_rule (id, partner_id, fee_type, effective_from) VALUES (''00000000-0000-7000-8000-0000000a6220'', ''00000000-0000-7000-8000-00000000dead'', ''none'', now() + interval ''3 days'')',
+  '23503', 'fk_partner_fee_rule_partner_id');
+SELECT pg_temp.uji_tolak('A6.2 NEG hapus lunak tanpa alasan', 'rs_api',
+  'UPDATE app.partner_fee_rule SET deleted_at = now() WHERE id = ''00000000-0000-7000-8000-0000000a6212''',
+  '23514', 'ck_partner_fee_rule_soft_delete');
+SELECT pg_temp.uji_tolak('A6.2 NEG dua biaya dengan waktu berlaku sama untuk rekanan yang sama', 'rs_api',
+  'INSERT INTO app.partner_fee_rule (id, partner_id, fee_type, effective_from) SELECT ''00000000-0000-7000-8000-0000000a6220'', partner_id, ''none'', effective_from FROM app.partner_fee_rule WHERE id = ''00000000-0000-7000-8000-0000000a6212''',
+  '23505', 'uqp_partner_fee_rule_partner_id_effective_from');
+SELECT pg_temp.uji_tolak('A6.2 NEG biaya berlaku tidak dapat diubah (AB-17)', 'rs_api',
+  'UPDATE app.partner_fee_rule SET amount_idr = 5 WHERE id = ''00000000-0000-7000-8000-0000000a6211''', '42501', 'effective_row_locked');
+SELECT pg_temp.uji_tolak('A6.2 NEG biaya berlaku tidak dapat dihapus lunak', 'rs_api',
+  'UPDATE app.partner_fee_rule SET deleted_at = now(), delete_reason = ''x'' WHERE id = ''00000000-0000-7000-8000-0000000a6211''', '42501', 'effective_row_locked');
+SELECT pg_temp.uji_tolak('A6.2 NEG biaya bertanggal mundur', 'rs_api',
+  'INSERT INTO app.partner_fee_rule (id, partner_id, fee_type, effective_from) VALUES (''00000000-0000-7000-8000-0000000a6220'', ''00000000-0000-7000-8000-0000000a6201'', ''none'', now() - interval ''1 day'')',
+  '42501', 'effective_row_backdated');
+SELECT pg_temp.uji_tolak('A6.2 NEG DELETE biaya rekanan untuk rs_api', 'rs_api',
+  'DELETE FROM app.partner_fee_rule WHERE id = ''00000000-0000-7000-8000-0000000a6212''', '42501', 'permission denied for table partner_fee_rule');
+SELECT pg_temp.uji_tolak('A6.2 NEG pekerja privasi mengubah biaya rekanan', 'rs_privacy_worker_login',
+  'UPDATE app.partner_fee_rule SET amount_idr = 1 WHERE id = ''00000000-0000-7000-8000-0000000a6212''', '42501', 'permission denied for table partner_fee_rule');
+SELECT pg_temp.uji_tolak('A6.2 NEG relay audit membaca biaya rekanan', 'rs_audit_relay_login',
+  'SELECT id FROM app.partner_fee_rule', '42501', 'permission denied for table partner_fee_rule');
+ROLLBACK;
+
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM app.partner_fee_rule) THEN
+    RAISE EXCEPTION 'GAGAL pembersihan tabel-app-a6 bagian 5: data uji biaya rekanan tersisa';
+  END IF;
+  RAISE NOTICE 'LULUS pembersihan tabel-app-a6 bagian 5: tidak ada data uji biaya rekanan tersisa (ROLLBACK)';
 END $$;

@@ -132,6 +132,7 @@ impl From<sqlx::Error> for CatalogError {
                 | "uqp_partner_corp_agreement_partner_id_effective_from"
                 | "uqp_partner_tax_profile_partner_id_effective_from"
                 | "uqp_margin_rule_partner_id_effective_from"
+                | "uqp_partner_fee_rule_partner_id_effective_from"
                 | "uqp_platform_tax_profile_effective_from"
                 | "uqp_corp_fee_tax_treatment_fee_kind_effective_from",
             ) => Self::Conflict,
