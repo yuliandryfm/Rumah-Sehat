@@ -804,7 +804,8 @@ mod tests {
         // + 3 ubah email (US-105 AC4 / F1-T57: ajukan, tukar tautan, status pengajuan terakhir)
         // + 3 undangan peserta korporat (US-1908: pratinjau, terima, tolak)
         // + 3 permintaan hak subjek data (US-1602: ajukan, daftar, detail)
-        assert_eq!(entries.len(), 27);
+        // + 1 daftar persetujuan milik sendiri (US-1601 AC1)
+        assert_eq!(entries.len(), 28);
         for ((method, path), policy) in entries {
             assert!(path.starts_with("/patient/v1/"), "{path}");
             match (method.as_str(), path.as_str()) {

@@ -42,8 +42,8 @@ impl ApiError for PrivacyError {
     }
 }
 
-/// Galat use case permintaan hak subjek data (US-1602). Terpisah dari [`PrivacyError`] yang `Copy` dan dipakai
-/// modul lain lewat `privacy::api`.
+/// Galat use case permintaan hak subjek data (US-1602) dan daftar persetujuan milik pasien (US-1601 AC1). Terpisah
+/// dari [`PrivacyError`] yang `Copy` dan dipakai modul lain lewat `privacy::api`.
 #[derive(Debug)]
 pub enum RequestError {
     /// Badan permintaan tidak dapat dibaca (400).

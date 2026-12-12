@@ -1,0 +1,173 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT l.consent_item_id AS \"consent_item_id!\", l.care_recipient_id AS \"care_recipient_id?\",\n                  i.item_code, i.label, i.is_primary, i.is_required,\n                  v.id AS consent_text_version_id, v.consent_type, v.version_label, v.effective_from,\n                  l.action AS \"action!\", l.channel AS \"channel!\", l.created_at AS \"recorded_at!\"\n           FROM (SELECT DISTINCT ON (r.consent_item_id, r.care_recipient_id)\n                        r.consent_item_id, r.care_recipient_id, r.consent_text_version_id, r.action, r.channel,\n                        r.created_at\n                   FROM app.consent_record r\n                  WHERE r.patient_id = $1\n                  ORDER BY r.consent_item_id, r.care_recipient_id, r.created_at DESC, r.id DESC) l\n           JOIN app.consent_item i ON i.id = l.consent_item_id AND i.deleted_at IS NULL\n           JOIN app.consent_text_version v\n             ON v.id = l.consent_text_version_id AND v.id = i.consent_text_version_id AND v.deleted_at IS NULL\n          ORDER BY v.effective_from DESC, v.id, l.care_recipient_id NULLS FIRST, i.sort_order, i.item_code\n          LIMIT $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "consent_item_id!",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "consent_record",
+            "name": "consent_item_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "care_recipient_id?",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "consent_record",
+            "name": "care_recipient_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "item_code",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "consent_item",
+            "name": "item_code"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "label",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "consent_item",
+            "name": "label"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "is_primary",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "consent_item",
+            "name": "is_primary"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "is_required",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "consent_item",
+            "name": "is_required"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "consent_text_version_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "consent_text_version",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "consent_type",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "consent_text_version",
+            "name": "consent_type"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "version_label",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "consent_text_version",
+            "name": "version_label"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "effective_from",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "consent_text_version",
+            "name": "effective_from"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "action!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "consent_record",
+            "name": "action"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "channel!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "consent_record",
+            "name": "channel"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "recorded_at!",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "consent_record",
+            "name": "created_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "82072e2c7be07f5ff02cead426e27cc6531a24cabf6c7bde04c394b77ec7a453"
+}

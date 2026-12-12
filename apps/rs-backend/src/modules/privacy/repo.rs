@@ -125,3 +125,57 @@ pub(super) async fn insert_record(
     .await?;
     Ok(())
 }
+
+/// Bukti persetujuan terakhir pasien per butir dan per penerima layanan, beserta butir dan versinya
+/// (US-1601 AC1, US-104 AC2).
+pub(super) struct PatientConsentRow {
+    pub(super) consent_item_id: Uuid,
+    pub(super) care_recipient_id: Option<Uuid>,
+    pub(super) item_code: String,
+    pub(super) label: String,
+    pub(super) is_primary: bool,
+    pub(super) is_required: bool,
+    pub(super) consent_text_version_id: Uuid,
+    pub(super) consent_type: String,
+    pub(super) version_label: String,
+    pub(super) effective_from: OffsetDateTime,
+    pub(super) action: String,
+    pub(super) channel: String,
+    pub(super) recorded_at: OffsetDateTime,
+}
+
+/// Status terkini setiap butir yang pernah disetujui atau ditarik pasien `patient_id`: baris `consent_record`
+/// terakhir per (butir, penerima layanan), menurut jam server lalu `id` (UUIDv7). Butir dan versi terhapus tidak
+/// ikut (ADR-003). Hanya baris milik pasien itu (`patient_id`), tidak pernah baris akun HR (`account_id`); baris
+/// yang menunjuk penerima layanan milik pasien lain disaring pemanggil lewat `profile::care_recipient_owner`
+/// (pertahanan berlapis, KU-03; tabel `care_recipient` milik modul profile, coding-standards §1.3). Indeks
+/// `ix_consent_record_patient_id_consent_item_id_created_at`. Paling banyak `limit` baris; urut versi terbaru lebih
+/// dulu, lalu urutan tampilan butir.
+pub(super) async fn latest_patient_records(
+    conn: &mut PgConnection,
+    patient_id: Uuid,
+    limit: i64,
+) -> Result<Vec<PatientConsentRow>, sqlx::Error> {
+    sqlx::query_as!(
+        PatientConsentRow,
+        r#"SELECT l.consent_item_id AS "consent_item_id!", l.care_recipient_id AS "care_recipient_id?",
+                  i.item_code, i.label, i.is_primary, i.is_required,
+                  v.id AS consent_text_version_id, v.consent_type, v.version_label, v.effective_from,
+                  l.action AS "action!", l.channel AS "channel!", l.created_at AS "recorded_at!"
+           FROM (SELECT DISTINCT ON (r.consent_item_id, r.care_recipient_id)
+                        r.consent_item_id, r.care_recipient_id, r.consent_text_version_id, r.action, r.channel,
+                        r.created_at
+                   FROM app.consent_record r
+                  WHERE r.patient_id = $1
+                  ORDER BY r.consent_item_id, r.care_recipient_id, r.created_at DESC, r.id DESC) l
+           JOIN app.consent_item i ON i.id = l.consent_item_id AND i.deleted_at IS NULL
+           JOIN app.consent_text_version v
+             ON v.id = l.consent_text_version_id AND v.id = i.consent_text_version_id AND v.deleted_at IS NULL
+          ORDER BY v.effective_from DESC, v.id, l.care_recipient_id NULLS FIRST, i.sort_order, i.item_code
+          LIMIT $2"#,
+        patient_id,
+        limit,
+    )
+    .fetch_all(conn)
+    .await
+}

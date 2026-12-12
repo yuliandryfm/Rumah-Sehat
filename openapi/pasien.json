@@ -1090,6 +1090,72 @@
         }
       }
     },
+    "/patient/v1/consents": {
+      "get": {
+        "tags": [
+          "consent"
+        ],
+        "summary": "Persetujuan yang pernah diberikan atau ditarik pasien akun pemanggil, dengan status terkini per butir (US-1601\nAC1, US-104 AC2): versi terbaru lebih dulu, lalu urutan tampilan butir. Subjek selalu akun pemanggil (tanpa ID di\npath), sehingga persetujuan pasien lain tidak dapat dibaca (KU-03). Daftar kosong bila belum ada bukti.",
+        "operationId": "consent_list_own",
+        "responses": {
+          "200": {
+            "description": "Persetujuan milik pemanggil.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsentRecordListEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah atau bukan realm pasien, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Akun belum memiliki data pasien.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Galat tak terduga.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/patient/v1/corporate-invitation-acceptances": {
       "post": {
         "tags": [
@@ -2852,6 +2918,14 @@
           "confirmed"
         ]
       },
+      "ConsentChannelDto": {
+        "type": "string",
+        "description": "Kanal tempat bukti terakhir dicatat.",
+        "enum": [
+          "patient_app",
+          "backoffice"
+        ]
+      },
       "ConsentContactDto": {
         "type": "object",
         "description": "Kontak Ruang Sehat.",
@@ -2912,6 +2986,116 @@
         "example": "01a2008d-7400-7000-8000-0000000000e2",
         "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
       },
+      "ConsentRecordDto": {
+        "type": "object",
+        "description": "Satu butir persetujuan yang pernah diberikan atau ditarik pasien, dengan status terkininya (US-1601 AC1:\nbutir, versi, tanggal; US-104 AC2: versi teks, butir, waktu, kanal).",
+        "required": [
+          "consent_item_id",
+          "care_recipient_id",
+          "item_code",
+          "label",
+          "is_primary",
+          "is_required",
+          "consent_text_version_id",
+          "consent_type",
+          "version_label",
+          "effective_from",
+          "status",
+          "channel",
+          "recorded_at"
+        ],
+        "properties": {
+          "care_recipient_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Penerima layanan yang dimaksud bukti ini (mis. persetujuan wali untuk anak); `null` untuk persetujuan pasien\npemilik akun sendiri.",
+            "example": null
+          },
+          "channel": {
+            "$ref": "#/components/schemas/ConsentChannelDto"
+          },
+          "consent_item_id": {
+            "type": "string",
+            "example": "01a2008d-7400-7000-8000-000000000a4a"
+          },
+          "consent_text_version_id": {
+            "type": "string",
+            "example": "01a2008d-7400-7000-8000-000000000a49"
+          },
+          "consent_type": {
+            "type": "string",
+            "description": "Jenis teks: `patient_data_processing`, `family_adult_statement`, atau `guardian_consent`.",
+            "example": "patient_data_processing"
+          },
+          "effective_from": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Mulai berlakunya versi teks. Bandingkan `consent_text_version_id` dengan `GET /patient/v1/consent-texts/current`\nuntuk mengetahui apakah versi yang berlaku sudah disetujui (US-104 AC4).",
+            "example": "2026-11-22T00:00:01Z"
+          },
+          "is_primary": {
+            "type": "boolean",
+            "description": "Butir utama (penarikannya membuat akun \"Persetujuan ditarik\", US-1601 AC2)."
+          },
+          "is_required": {
+            "type": "boolean",
+            "description": "Butir wajib pada versinya."
+          },
+          "item_code": {
+            "type": "string",
+            "example": "data_processing"
+          },
+          "label": {
+            "type": "string"
+          },
+          "recorded_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Waktu bukti terakhir (jam server).",
+            "example": "2027-03-01T03:00:00Z"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ConsentStatusDto"
+          },
+          "version_label": {
+            "type": "string",
+            "example": "0.1-draf"
+          }
+        }
+      },
+      "ConsentRecordList": {
+        "type": "object",
+        "description": "`data` daftar tanpa paginasi, sama dengan `envelope::ItemList`.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConsentRecordDto"
+            }
+          }
+        }
+      },
+      "ConsentRecordListEnvelope": {
+        "type": "object",
+        "description": "Daftar persetujuan milik pasien (ADR-034 butir 3, tanpa paginasi); isi sebenarnya `envelope::Success`.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/ConsentRecordList"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
       "ConsentSectionDto": {
         "type": "object",
         "description": "Satu bagian teks persetujuan.",
@@ -2935,6 +3119,14 @@
             "example": "(b) Tujuan pemrosesan"
           }
         }
+      },
+      "ConsentStatusDto": {
+        "type": "string",
+        "description": "Status terkini butir: disetujui atau ditarik.",
+        "enum": [
+          "granted",
+          "withdrawn"
+        ]
       },
       "ConsentTextDto": {
         "type": "object",

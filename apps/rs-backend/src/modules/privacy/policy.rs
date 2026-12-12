@@ -13,3 +13,9 @@ pub(super) fn consent_text() -> Policy {
 pub(super) fn data_subject_request() -> Policy {
     Policy::patient()
 }
+
+/// Daftar persetujuan milik sendiri (US-1601 AC1): hanya akun pasien; subjek selalu akun pemanggil, tanpa ID di path
+/// (ADR-012 butir 1, KU-03).
+pub(super) fn own_consents() -> Policy {
+    Policy::patient()
+}

@@ -186,6 +186,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/patient/v1/consents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Persetujuan yang pernah diberikan atau ditarik pasien akun pemanggil, dengan status terkini per butir (US-1601
+         *     AC1, US-104 AC2): versi terbaru lebih dulu, lalu urutan tampilan butir. Subjek selalu akun pemanggil (tanpa ID di
+         *     path), sehingga persetujuan pasien lain tidak dapat dibaca (KU-03). Daftar kosong bila belum ada bukti.
+         */
+        get: operations["consent_list_own"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/patient/v1/corporate-invitation-acceptances": {
         parameters: {
             query?: never;
@@ -588,6 +609,11 @@ export interface components {
          * @enum {string}
          */
         ConfirmationStatusDto: "unconfirmed" | "confirmed";
+        /**
+         * @description Kanal tempat bukti terakhir dicatat.
+         * @enum {string}
+         */
+        ConsentChannelDto: "patient_app" | "backoffice";
         /** @description Kontak Ruang Sehat. */
         ConsentContactDto: {
             body: string;
@@ -613,6 +639,60 @@ export interface components {
          * @example 01a2008d-7400-7000-8000-0000000000e2
          */
         ConsentItemId: string;
+        /**
+         * @description Satu butir persetujuan yang pernah diberikan atau ditarik pasien, dengan status terkininya (US-1601 AC1:
+         *     butir, versi, tanggal; US-104 AC2: versi teks, butir, waktu, kanal).
+         */
+        ConsentRecordDto: {
+            /**
+             * @description Penerima layanan yang dimaksud bukti ini (mis. persetujuan wali untuk anak); `null` untuk persetujuan pasien
+             *     pemilik akun sendiri.
+             * @example null
+             */
+            care_recipient_id: string | null;
+            channel: components["schemas"]["ConsentChannelDto"];
+            /** @example 01a2008d-7400-7000-8000-000000000a4a */
+            consent_item_id: string;
+            /** @example 01a2008d-7400-7000-8000-000000000a49 */
+            consent_text_version_id: string;
+            /**
+             * @description Jenis teks: `patient_data_processing`, `family_adult_statement`, atau `guardian_consent`.
+             * @example patient_data_processing
+             */
+            consent_type: string;
+            /**
+             * Format: date-time
+             * @description Mulai berlakunya versi teks. Bandingkan `consent_text_version_id` dengan `GET /patient/v1/consent-texts/current`
+             *     untuk mengetahui apakah versi yang berlaku sudah disetujui (US-104 AC4).
+             * @example 2026-11-22T00:00:01Z
+             */
+            effective_from: string;
+            /** @description Butir utama (penarikannya membuat akun "Persetujuan ditarik", US-1601 AC2). */
+            is_primary: boolean;
+            /** @description Butir wajib pada versinya. */
+            is_required: boolean;
+            /** @example data_processing */
+            item_code: string;
+            label: string;
+            /**
+             * Format: date-time
+             * @description Waktu bukti terakhir (jam server).
+             * @example 2027-03-01T03:00:00Z
+             */
+            recorded_at: string;
+            status: components["schemas"]["ConsentStatusDto"];
+            /** @example 0.1-draf */
+            version_label: string;
+        };
+        /** @description `data` daftar tanpa paginasi, sama dengan `envelope::ItemList`. */
+        ConsentRecordList: {
+            items: components["schemas"]["ConsentRecordDto"][];
+        };
+        /** @description Daftar persetujuan milik pasien (ADR-034 butir 3, tanpa paginasi); isi sebenarnya `envelope::Success`. */
+        ConsentRecordListEnvelope: {
+            data: components["schemas"]["ConsentRecordList"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
         /** @description Satu bagian teks persetujuan. */
         ConsentSectionDto: {
             /** @description Isi bagian, teks biasa (bukan HTML). */
@@ -626,6 +706,11 @@ export interface components {
             /** @example (b) Tujuan pemrosesan */
             title: string;
         };
+        /**
+         * @description Status terkini butir: disetujui atau ditarik.
+         * @enum {string}
+         */
+        ConsentStatusDto: "granted" | "withdrawn";
         /** @description Versi teks persetujuan pemrosesan data yang berlaku (US-104 AC1). */
         ConsentTextDto: {
             /** @example 01a2008d-7400-7000-8000-000000000a49 */
@@ -2069,6 +2154,62 @@ export interface operations {
                 };
             };
             /** @description Belum ada versi teks yang berlaku atau layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    consent_list_own: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Persetujuan milik pemanggil. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsentRecordListEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah atau bukan realm pasien, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Akun belum memiliki data pasien. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Galat tak terduga. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
             503: {
                 headers: {
                     [name: string]: unknown;

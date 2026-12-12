@@ -6,6 +6,9 @@
 //!
 //! US-1602 (bagian backend): permintaan hak subjek data pasien (`/patient/v1/data-subject-requests`; tabel DD
 //! A17.1-A17.3), berkas `dsr_*`.
+//!
+//! US-1601 AC1 (bagian backend, baca saja): daftar persetujuan milik pasien `GET /patient/v1/consents`, berkas
+//! `records_*`. Penarikan (AC2-AC4) belum ada.
 
 pub mod api;
 mod domain;
@@ -17,6 +20,8 @@ mod dsr_service;
 mod error;
 mod http;
 mod policy;
+mod records_http;
+mod records_service;
 mod repo;
 mod service;
 
@@ -25,5 +30,7 @@ use authz::PolicyRouter;
 
 /// Rute API pasien modul ini (`openapi/pasien.json`), masing-masing dengan kebijakannya (KEPUTUSAN-127).
 pub(crate) fn patient_router() -> PolicyRouter<AppState> {
-    http::router().merge(dsr_http::router())
+    http::router()
+        .merge(dsr_http::router())
+        .merge(records_http::router())
 }
