@@ -249,6 +249,7 @@ fn sensitive_columns_from_data_dictionary_are_redacted() {
                 "idp_subject"
                     | "rs_recipient_alias"
                     | "source_ip"
+                    | "ip_address"
                     | "user_agent"
                     | "region_code"
                     | "relationship"

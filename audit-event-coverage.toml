@@ -333,6 +333,7 @@ file = "apps/rs-backend/src/modules/privacy/service.rs"
 codes = ["E13"]
 tests = [
   "apps/rs-backend/tests/privacy_consent_text.rs::other_modules_read_active_text_check_selection_and_record_consent_with_e13",
+  "apps/rs-backend/tests/privacy_consent_grant_http.rs::patient_consents_to_current_version_once_with_e13_and_repeat_writes_nothing",
 ]
 
 # E-13 pengajuan permintaan hak subjek data (US-1602 AC1): jenis dan status (kode), subjek = penerima layanan, tanpa
@@ -538,4 +539,12 @@ codes = ["E18"]
 tests = [
   "apps/rs-backend/tests/corporate_invitations.rs::invitation_is_sent_after_payment_and_accepting_links_the_patient_account",
   "apps/rs-backend/tests/corporate_invitations.rs::delivery_failures_are_retried_then_marked_send_failed",
+]
+
+# E-03 sesi diakhiri pasien dari daftar sesi aktif (US-110 AC8, KEPUTUSAN-1737/1740).
+[[emitter]]
+file = "apps/rs-backend/src/modules/identity/session_list.rs"
+codes = ["E03"]
+tests = [
+  "apps/rs-backend/tests/identity_session_list.rs::patient_lists_and_ends_sessions",
 ]

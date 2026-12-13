@@ -1,0 +1,76 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT e.idp_session_id, e.ip_address, e.started_at, e.last_access_at, e.client_ids FROM app.idp_session_list_entry e WHERE e.request_id = $1 AND NOT EXISTS (SELECT 1 FROM app.session_revocation v WHERE v.idp_session_id = e.idp_session_id AND v.expires_at > now()) ORDER BY e.last_access_at DESC NULLS LAST, e.idp_session_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "idp_session_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "idp_session_list_entry",
+            "name": "idp_session_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "ip_address",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "idp_session_list_entry",
+            "name": "ip_address"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "started_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "idp_session_list_entry",
+            "name": "started_at"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "last_access_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "idp_session_list_entry",
+            "name": "last_access_at"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "client_ids",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "idp_session_list_entry",
+            "name": "client_ids"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      true,
+      true,
+      false
+    ]
+  },
+  "hash": "e0161f445d4290e0ae88404616e08cb1a4b7b741cd986648ce742926865bd749"
+}

@@ -330,6 +330,66 @@ async fn profile_is_read_saved_and_unchanged_save_writes_no_event() {
     common::assert_sukses("PUT", "/patient/v1/profile");
 }
 
+async fn account_email(pool: &PgPool, account_id: Uuid) -> String {
+    sqlx::query_scalar!("SELECT email FROM app.account WHERE id = $1", account_id)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+// trace: US-105 (wireframe a03: email akun di kepala profil, hanya baca; TD-690)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn profile_shows_own_account_email_read_only() {
+    let _g = SERIAL.lock().await;
+    let f = Fixture::new().await;
+    let a = new_patient(f.pool()).await;
+    let b = new_patient(f.pool()).await;
+    let (ta, tb) = (f.token(&a), f.token(&b));
+    let (ea, eb) = (
+        account_email(f.pool(), a.account_id).await,
+        account_email(f.pool(), b.account_id).await,
+    );
+    assert_ne!(ea, eb);
+
+    // Masing-masing hanya melihat email akunnya sendiri.
+    let r = f.send("GET", PROFILE, &ta, None).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(r.json()["data"]["email"], ea.as_str());
+    let r = f.send("GET", PROFILE, &tb, None).await;
+    assert_eq!(r.json()["data"]["email"], eb.as_str());
+
+    // Respons simpan profil juga memuat email.
+    let r = f
+        .send(
+            "PUT",
+            PROFILE,
+            &ta,
+            Some(&profile_body("Budi Santoso", "1990-01-31")),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(r.json()["data"]["email"], ea.as_str());
+
+    // Email tidak dapat diubah lewat PUT /profile: field tidak dikenal = 422 tanpa efek samping.
+    let mut body = profile_body("Budi Santoso", "1990-01-31");
+    body["email"] = json!("lain@example.com");
+    let r = f.send("PUT", PROFILE, &ta, Some(&body)).await;
+    assert_eq!(r.status, 422, "{}", r.body);
+    assert!(!r.body.contains("lain@example.com"), "{}", r.body);
+    assert_eq!(account_email(f.pool(), a.account_id).await, ea);
+
+    // Sumbernya `app.account.email` (salinan yang diperbarui alur ubah email US-105 AC4).
+    sqlx::query!(
+        "UPDATE app.account SET email = 'baru-uji@example.com' WHERE id = $1",
+        a.account_id
+    )
+    .execute(f.pool())
+    .await
+    .unwrap();
+    let r = f.send("GET", PROFILE, &ta, None).await;
+    assert_eq!(r.json()["data"]["email"], "baru-uji@example.com");
+}
+
 // trace: US-105 AC1a, AC1b, KU-01 (TC-US-105-2, -15, -16, -17, -20: pelanggaran per field dengan 1001,
 // semua sekaligus; tidak ada efek samping; nilai tidak dipantulkan)
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

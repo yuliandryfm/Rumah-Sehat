@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM app.idp_session_request WHERE id IN ( SELECT r.id FROM app.idp_session_request r WHERE r.created_at < now() - make_interval(secs => $1) AND NOT EXISTS (SELECT 1 FROM app.idp_session_list_entry e WHERE e.request_id = r.id) AND NOT EXISTS (SELECT 1 FROM app.idp_provisioning_intent_state s WHERE s.idp_provisioning_intent_id = r.intent_id AND s.status = 'pending') ORDER BY r.created_at LIMIT $2)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Float8",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "0b40a2e6bf84a008b6315aa04da0a3f871c6796e06a78cedca4ccfcf1b1f8626"
+}

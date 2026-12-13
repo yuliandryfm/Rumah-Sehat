@@ -12,7 +12,9 @@ use crate::modules::corporate::api::CorporateDirectory;
 use crate::modules::corporate::api::CorporateRecoveryServices;
 use crate::modules::corporate::api::{CorporateBilling, CorporateInvitations};
 use crate::modules::identity;
-use crate::modules::identity::api::{AdminAccounts, CorporateHrAccounts, PatientRegistrationGuard};
+use crate::modules::identity::api::{
+    AccountDirectory, AdminAccounts, CorporateHrAccounts, PatientRegistrationGuard,
+};
 use crate::modules::payment;
 use crate::modules::payment::api::PaymentNotificationServices;
 use crate::modules::platform;
@@ -113,6 +115,7 @@ pub struct AppState {
     partner_settlement_keyring: Option<Arc<dyn crypto::DataKeyring>>,
     data_subject_request_keyring: Option<Arc<dyn crypto::DataKeyring>>,
     payment_notifications: Option<Arc<PaymentNotificationServices>>,
+    session_revocations: Option<Arc<AccountDirectory>>,
 }
 
 /// Anggaran batas laju pengajuan ulang verifikasi perusahaan per akun HR (F1-T109, KEPUTUSAN-389): 10 per akun dan
@@ -149,7 +152,20 @@ impl AppState {
             partner_settlement_keyring: None,
             data_subject_request_keyring: None,
             payment_notifications: None,
+            session_revocations: None,
         }
+    }
+
+    /// Memasang penjaga sesi proses `api` untuk pengakhiran sesi oleh pemiliknya (US-110): pencabutan disalin ke Valkey
+    /// sesudah commit. Tanpa pemasangan, endpoint akhiri sesi menjawab `503` (gagal-tertutup).
+    #[must_use]
+    pub fn with_session_revocations(mut self, directory: Arc<AccountDirectory>) -> Self {
+        self.session_revocations = Some(directory);
+        self
+    }
+
+    pub(crate) fn session_revocations(&self) -> Option<&AccountDirectory> {
+        self.session_revocations.as_deref()
     }
 
     /// Memasang rute notifikasi payment gateway (CR-057 Paket 2A, ADR-033). Tanpa pemasangan (tanpa Secret Key) rute
@@ -549,7 +565,8 @@ mod tests {
         // + 1 batal undangan admin khusus Super Admin (US-208 TD-653)
         // + 4 riwayat berpaginasi (Keuangan atau Verifikator, TD-655) dan pembatalan baris mendatang (khusus Keuangan,
         //   TD-674) untuk margin dan biaya rekanan
-        assert_eq!(entries.len(), 120);
+        // + 1 slot unggah dokumen perusahaan buatan Verifikator (US-1903 AC1, TD-633)
+        assert_eq!(entries.len(), 121);
         for ((method, path), policy) in entries {
             assert!(path.starts_with("/backoffice/v1/"), "{path}");
             if path == "/backoffice/v1/me" {
@@ -782,6 +799,7 @@ mod tests {
                 || path.starts_with("/backoffice/v1/corporate-verification")
                 || path.starts_with("/backoffice/v1/corporate-clients")
                 || path == "/backoffice/v1/corporate-client-summaries"
+                || path == "/backoffice/v1/corporate-client-document-upload-slots"
                 || path.starts_with("/backoffice/v1/corporate-legal-change-requests")
                 || path.starts_with("/backoffice/v1/corporate-super-admin-")
             {
@@ -805,7 +823,9 @@ mod tests {
         // + 3 undangan peserta korporat (US-1908: pratinjau, terima, tolak)
         // + 3 permintaan hak subjek data (US-1602: ajukan, daftar, detail)
         // + 1 daftar persetujuan milik sendiri (US-1601 AC1)
-        assert_eq!(entries.len(), 28);
+        // + 1 persetujuan ulang versi teks yang berlaku (US-104 AC4, TD-689)
+        // + 4 perangkat dan sesi aktif (US-110: minta daftar, baca daftar, akhiri satu sesi, akhiri semua sesi lain)
+        assert_eq!(entries.len(), 33);
         for ((method, path), policy) in entries {
             assert!(path.starts_with("/patient/v1/"), "{path}");
             match (method.as_str(), path.as_str()) {

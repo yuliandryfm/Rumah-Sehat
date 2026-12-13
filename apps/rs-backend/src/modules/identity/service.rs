@@ -64,7 +64,7 @@ fn pending_lock(p: &Pending) -> std::sync::MutexGuard<'_, HashMap<String, Offset
 pub enum RevocationReason {
     /// Pengguna keluar (US-103 AC5).
     Logout,
-    /// Sesi diakhiri admin atau dari layar sesi aktif (US-110).
+    /// Sesi diakhiri admin.
     AdminRevoke,
     /// Akun dinonaktifkan (KU-10).
     AccountDeactivated,
@@ -76,6 +76,8 @@ pub enum RevocationReason {
     /// Email pasien diganti worker IdP sesudah tautan ubah email ditukar; sesi Keycloak lain akun itu dicabut sebelum
     /// `DELETE sessions/{id}` (US-105 AC4d, KEPUTUSAN-198 butir 3; ADR-030 amandemen 2026-12-07).
     EmailChanged,
+    /// Sesi diakhiri pemilik akun dari layar sesi aktif (US-110 bagian pasien; ADR-030 amandemen 2026-12-13).
+    UserRevoke,
 }
 
 impl RevocationReason {
@@ -88,6 +90,7 @@ impl RevocationReason {
             Self::RoleChanged => "role_changed",
             Self::FactorReset => "factor_reset",
             Self::EmailChanged => "email_changed",
+            Self::UserRevoke => "user_revoke",
         }
     }
 }
@@ -451,11 +454,26 @@ pub(super) async fn record_revocation_in_tx(
     })
 }
 
+/// Umur pencabutan sesi yang diakhiri pemiliknya dari layar sesi aktif (US-110): sama dengan `ssoSessionMaxLifespan`
+/// realm `pasien` (7.776.000 detik = 90 hari, `infra/keycloak/realms/pasien.json`), sehingga sesi itu tetap ditolak API
+/// walaupun `DELETE sessions/{id}` di Keycloak tertunda atau gagal dan token penyegarnya masih dapat mencetak token
+/// akses baru dengan `sid` yang sama (ADR-030 amandemen 2026-12-13).
+pub const USER_REVOCATION_TTL: time::Duration = time::Duration::days(90);
+
+/// Umur pencabutan per alasan: [`USER_REVOCATION_TTL`] untuk `user_revoke` (layar sesi aktif), selain itu
+/// `LOGOUT_REVOCATION_TTL` (360 detik; sesi diakhiri di Keycloak sesudahnya).
+pub(super) fn revocation_ttl(reason: RevocationReason) -> time::Duration {
+    match reason {
+        RevocationReason::UserRevoke => USER_REVOCATION_TTL,
+        _ => super::jobs::LOGOUT_REVOCATION_TTL,
+    }
+}
+
 /// Pencabutan setiap sesi Keycloak `sessions` milik `account_id` oleh worker IdP sebelum sesi itu diakhiri di Keycloak:
 /// sesudah PUT reset faktor WhatsApp, SEBELUM logout (rancangan A32-T14 §2.5 langkah 5, KEPUTUSAN-1023, review keamanan
 /// S-4; alasan `factor_reset`), atau sesudah PUT ubah email pasien, SEBELUM `DELETE sessions/{id}` (F1-T57; alasan
-/// `email_changed`). Berlaku sampai
-/// `now + LOGOUT_REVOCATION_TTL` (360 detik), satu transaksi singkat sendiri (tanpa HTTP di dalamnya, KEPUTUSAN-125).
+/// `email_changed`), atau sesi yang diakhiri pemiliknya (US-110; alasan `user_revoke`). Berlaku sampai
+/// `now + revocation_ttl(reason)` (360 detik; 90 hari untuk `user_revoke`), satu transaksi singkat sendiri (tanpa HTTP di dalamnya, KEPUTUSAN-125).
 /// Sesi yang sudah dicabut tetap memakai batas berlaku efektif dari `insert_revocation`. Pemanggil (worker IdP)
 /// menyalin hasilnya ke Valkey dengan [`AccountDirectory::publish_revocation`] sesudah commit.
 pub(super) async fn record_worker_revocations(
@@ -469,7 +487,7 @@ pub(super) async fn record_worker_revocations(
         return Ok(Vec::new());
     }
     let now = clock.now();
-    let expires_at = now + super::jobs::LOGOUT_REVOCATION_TTL;
+    let expires_at = now + revocation_ttl(reason);
     let mut tx = pool.begin().await.map_err(|_| IdentityError::Database)?;
     let mut out = Vec::with_capacity(sessions.len());
     for sid in sessions {
@@ -535,5 +553,50 @@ impl PrincipalResolver for AccountDirectory {
 impl SessionGuard for AccountDirectory {
     fn is_revoked<'a>(&'a self, ctx: &'a AuthContext) -> RevocationFuture<'a> {
         Box::pin(self.check_revoked(ctx))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{RevocationReason, USER_REVOCATION_TTL, revocation_ttl};
+
+    fn pasien_realm() -> serde_json::Value {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../infra/keycloak/realms/pasien.json"
+        );
+        let text = std::fs::read_to_string(path).expect("infra/keycloak/realms/pasien.json");
+        serde_json::from_str(&text).expect("JSON realm pasien")
+    }
+
+    /// Review DBA US-110: pencabutan `user_revoke` wajib hidup selama sesi Keycloak realm pasien masih bisa diperbarui,
+    /// agar sesi yang gagal di-`DELETE` worker tidak hidup lagi lewat refresh token. Token offline (tanpa batas umur
+    /// bawaan) tidak boleh tersedia di realm pasien.
+    #[test]
+    fn user_revocation_outlives_every_pasien_session() {
+        let realm = pasien_realm();
+        let max = realm["ssoSessionMaxLifespan"]
+            .as_i64()
+            .expect("ssoSessionMaxLifespan");
+        assert!(max > 0);
+        assert!(
+            max <= USER_REVOCATION_TTL.whole_seconds(),
+            "ssoSessionMaxLifespan {max} > USER_REVOCATION_TTL"
+        );
+        assert_eq!(
+            revocation_ttl(RevocationReason::UserRevoke),
+            USER_REVOCATION_TTL
+        );
+        assert!(
+            !realm.to_string().contains("offline_access"),
+            "realm pasien tidak boleh memberi token offline"
+        );
+    }
+
+    #[test]
+    fn user_revoke_is_distinct_from_admin_revoke() {
+        assert_eq!(RevocationReason::UserRevoke.as_str(), "user_revoke");
+        assert_eq!(RevocationReason::AdminRevoke.as_str(), "admin_revoke");
+        assert!(revocation_ttl(RevocationReason::AdminRevoke) < USER_REVOCATION_TTL);
     }
 }

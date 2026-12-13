@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM app.idp_session_list_entry WHERE id IN ( SELECT e.id FROM app.idp_session_list_entry e JOIN app.idp_session_request r ON r.id = e.request_id WHERE r.created_at < now() - make_interval(secs => $1) LIMIT $2)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Float8",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "497a0d9092aa876874ffdfd5b94453102dc050db2142f49580a7b3d7ef10ea5f"
+}

@@ -236,6 +236,50 @@ impl ApiError for RegistrationError {
     }
 }
 
+/// Galat daftar dan pengakhiran sesi aktif pasien (US-110 AC1-AC5).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SessionError {
+    /// Isian tidak valid, termasuk mengakhiri "Sesi ini" lewat endpoint ini (422 `1001`; pakai keluar, US-103 AC5).
+    Validation(Vec<FieldError>),
+    /// Autentikasi terakhir lebih tua dari 5 menit atau tidak ada (401 `2008`, AC2, KEPUTUSAN-195).
+    ReauthRequired,
+    /// Daftar atau sesi tidak ada, kedaluwarsa sebagai bukti, atau milik akun lain (404 `3001`, AC5, KU-03).
+    NotFound,
+    /// Database atau dependensi tidak tersedia (503).
+    Unavailable,
+}
+
+impl fmt::Display for SessionError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Validation(_) => "data tidak valid",
+            Self::ReauthRequired => "autentikasi ulang diperlukan",
+            Self::NotFound => "data tidak ditemukan",
+            Self::Unavailable => "layanan tidak tersedia",
+        })
+    }
+}
+
+impl std::error::Error for SessionError {}
+
+impl ApiError for SessionError {
+    fn response_code(&self) -> ResponseCode {
+        match self {
+            Self::Validation(_) => codes::INVALID,
+            Self::ReauthRequired => codes::REAUTHENTICATION_REQUIRED,
+            Self::NotFound => codes::NOT_FOUND,
+            Self::Unavailable => codes::UNAVAILABLE,
+        }
+    }
+
+    fn field_errors(&self) -> &[FieldError] {
+        match self {
+            Self::Validation(e) => e,
+            _ => &[],
+        }
+    }
+}
+
 /// Galat ubah email pasien (F1-T57; US-105 AC4, AC4a, AC4c).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EmailChangeError {
@@ -312,6 +356,19 @@ mod tests {
             (EmailChangeError::ReauthRequired, "2008"),
             (EmailChangeError::LinkInvalid, "3130"),
             (EmailChangeError::Unavailable, "9003"),
+        ] {
+            assert_eq!(e.response_code().as_str(), code);
+        }
+    }
+
+    // trace: US-110 AC2, AC5
+    #[test]
+    fn session_errors_map_to_registered_codes() {
+        for (e, code) in [
+            (SessionError::Validation(vec![]), "1001"),
+            (SessionError::ReauthRequired, "2008"),
+            (SessionError::NotFound, "3001"),
+            (SessionError::Unavailable, "9003"),
         ] {
             assert_eq!(e.response_code().as_str(), code);
         }

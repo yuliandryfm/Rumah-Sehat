@@ -186,7 +186,8 @@ pub struct BackofficeApiDoc;
         (name = "consent", description = "Teks persetujuan pemrosesan data tanpa login (US-104)"),
         (name = "complaint", description = "Tiket keluhan pasien (US-1103)"),
         (name = "data-subject-request", description = "Permintaan hak subjek data UU PDP: ajukan setelah autentikasi ulang, daftar, dan tahap penanganan (US-1602)"),
-        (name = "corporate-invitation", description = "Undangan peserta korporat: pratinjau, terima (penautan akun), tolak (US-1908)")
+        (name = "corporate-invitation", description = "Undangan peserta korporat: pratinjau, terima (penautan akun), tolak (US-1908)"),
+        (name = "session", description = "Perangkat dan sesi aktif: daftar sesi, akhiri satu sesi, akhiri semua sesi lain (US-110)")
     ),
     modifiers(&BearerAuth)
 )]

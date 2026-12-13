@@ -1308,6 +1308,8 @@ async fn serve(config: ApiConfig) -> std::io::Result<()> {
         .with_phone_sealer(phone_sealer),
     );
     let state = state.with_admin_accounts(admin_accounts);
+    // US-110: pengakhiran sesi oleh pemiliknya menyalin pencabutan ke Valkey lewat penjaga sesi yang sama.
+    let state = state.with_session_revocations(Arc::clone(&directory));
     // CR-047 Paket 5a (KEPUTUSAN-1321): tanpa rekening tujuan penagihan korporat tidak aktif. Hanya status dan jangka
     // yang dicatat, tidak pernah nilai rekening.
     tracing::info!(

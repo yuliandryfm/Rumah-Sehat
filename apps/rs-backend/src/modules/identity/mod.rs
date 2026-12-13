@@ -34,6 +34,10 @@
 //!   `GET /backoffice/v1/me/decision-summary`; merakit angka dari `profile::api` dan `corporate::api` yang menyaring
 //!   per sub-peran dengan sub-peran kebijakan rute antrean/keputusannya.
 //!
+//! - US-110 bagian pasien (ADR-030 amandemen 2026-12-13): perangkat dan sesi aktif (`session_list`, `session_http`,
+//!   `session_repo`): daftar sesi dibuat worker IdP sebagai potret berumur pendek; satu sesi atau semua sesi lain
+//!   diakhiri dengan pencabutan seketika di `session_revocation` lalu niat worker. Tanpa peran admin Keycloak di `api`.
+//!
 //! Endpoint HTTP lain modul ini (registrasi, keluar, kelola akun admin) menyusul di task masing-masing.
 
 mod admin_domain;
@@ -75,6 +79,9 @@ mod registration;
 mod registration_expiry;
 mod repo;
 mod service;
+mod session_http;
+mod session_list;
+mod session_repo;
 
 use crate::app::AppState;
 use authz::PolicyRouter;
@@ -98,8 +105,10 @@ pub(crate) fn backoffice_profile_router() -> PolicyRouter<AppState> {
     admin_profile_http::router().merge(admin_home_http::router())
 }
 
-/// Rute API pasien tanpa login modul ini (`openapi/pasien.json`): pendaftaran dan kirim ulang verifikasi,
-/// masing-masing dengan kebijakannya (KEPUTUSAN-127).
+/// Rute API pasien modul ini (`openapi/pasien.json`): pendaftaran dan kirim ulang verifikasi tanpa login, ubah email,
+/// dan perangkat dan sesi aktif (US-110), masing-masing dengan kebijakannya (KEPUTUSAN-127).
 pub(crate) fn patient_router() -> PolicyRouter<AppState> {
-    http::router().merge(email_change_http::router())
+    http::router()
+        .merge(email_change_http::router())
+        .merge(session_http::router())
 }

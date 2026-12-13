@@ -12,6 +12,10 @@
 //! realm lain termasuk HR, akun nonaktif, sub-peran selain Verifikator termasuk Super Admin); validasi isian;
 //! tidak ada pembuatan ulang akun atau niat; dan modul tidak memuat klien Keycloak Admin REST.
 //!
+//! US-1903 AC1 lampiran dokumen (TD-633): ketiga dokumen (NIB, NPWP, bukti kewenangan) wajib, slot unggah milik akun
+//! Verifikator di SeaweedFS efemeral; dokumen dicatat di transaksi pembuatan dengan E-10 per dokumen; slot akun lain,
+//! slot terpakai, berkas ditolak isinya, dan pembuatan yang gagal (NIB/email ganda) tidak meninggalkan dokumen.
+//!
 //! Kedaluwarsa 24 jam dan sekali pakai tautan aktivasi (AC2) adalah perilaku token aksi Keycloak: diuji di
 //! `infra/keycloak/test/keycloak_check.py` (`cek_undangan_hr`), bukan di sini.
 #![allow(
@@ -23,20 +27,25 @@
 
 mod audit_support;
 mod common;
+mod files;
 
 use common::{
     ADMIN_AUD, ADMIN_ISS, KORPORAT_AUD, KORPORAT_ISS, PASIEN_AUD, PASIEN_ISS, Resp, TestKeys, token,
 };
+use files::{SeaweedFs, jpeg};
 use foundation::{Clock, SystemClock, Uuid, new_id};
 use observability::EnvSource;
 use rs_backend::app::{AppServices, AppState};
+use rs_backend::modules::platform::api::{UploadInstruction, UploadMethod};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::time::Duration;
 
 const CREATE: &str = "/backoffice/v1/corporate-clients";
+const SLOTS: &str = "/backoffice/v1/corporate-client-document-upload-slots";
 
 async fn pool(var: &str) -> PgPool {
     let url = EnvSource::from_process()
@@ -70,7 +79,12 @@ async fn world() -> World {
     let app = pool("RS_TEST_DB_APP_URL").await;
     let relay = pool("RS_TEST_DB_RELAY_URL").await;
     let keys = TestKeys::generate();
-    let files = Arc::new(common::unused_file_storage());
+    let sw = SeaweedFs::start().await;
+    let storage = sw
+        .file_storage(UploadMethod::Post, Duration::from_secs(600))
+        .await;
+    sw.create_other_buckets(&storage).await;
+    let files = Arc::new(storage);
     let state = AppState::new(
         common::TYPE_BASE,
         Vec::new(),
@@ -170,6 +184,72 @@ impl World {
         common::request_json(self.addr, "POST", CREATE, &[&self.bearer(subject)], body).await
     }
 
+    async fn slot(&self, subject: &str, content_type: &str, size: usize) -> Resp {
+        common::request_json(
+            self.addr,
+            "POST",
+            SLOTS,
+            &[&self.bearer(subject)],
+            &json!({ "content_type": content_type, "size_bytes": size }),
+        )
+        .await
+    }
+
+    /// Slot milik `subject` lalu unggah `bytes` (dinyatakan JPEG) ke object storage seperti peramban.
+    async fn upload(&self, subject: &str, bytes: &[u8]) -> String {
+        let r = self.slot(subject, "image/jpeg", bytes.len()).await;
+        assert_eq!(r.status, 201, "{}", r.body);
+        let d = &r.json()["data"];
+        let instruction = UploadInstruction::Post {
+            url: d["url"].as_str().unwrap().to_string(),
+            fields: d["fields"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|f| {
+                    (
+                        f["name"].as_str().unwrap().to_string(),
+                        f["value"].as_str().unwrap().to_string(),
+                    )
+                })
+                .collect(),
+        };
+        let provider = files::upload(&instruction, bytes);
+        assert!(
+            (200..300).contains(&provider),
+            "unggah ke penyedia {provider}"
+        );
+        d["upload_slot_id"].as_str().unwrap().to_string()
+    }
+
+    /// Ketiga dokumen diunggah lewat slot akun `subject`.
+    async fn documents(&self, subject: &str) -> Value {
+        let image = jpeg(48, 48);
+        json!({
+            "nib": self.upload(subject, &image).await,
+            "npwp": self.upload(subject, &image).await,
+            "authority_proof": self.upload(subject, &image).await,
+        })
+    }
+
+    /// Isian lengkap beserta tiga dokumen milik Verifikator `subject`.
+    async fn body(&self, subject: &str, nib: &str, email: &str) -> Value {
+        let mut b = base_body(nib, email);
+        b["documents"] = self.documents(subject).await;
+        b
+    }
+
+    /// Berkas tercatat milik akun `owner` (test lain di proses yang sama berjalan bersamaan).
+    async fn stored_files(&self, owner: Uuid) -> i64 {
+        sqlx::query_scalar!(
+            r#"SELECT count(*) AS "n!" FROM app.stored_file WHERE owner_account_id = $1"#,
+            owner
+        )
+        .fetch_one(&self.app)
+        .await
+        .unwrap()
+    }
+
     /// Event audit dengan `tenant_id` = perusahaan, urut waktu.
     async fn tenant_events(&self, client: Uuid) -> Vec<Value> {
         sqlx::query_scalar!(
@@ -241,19 +321,28 @@ fn code(r: &Resp) -> String {
         .to_string()
 }
 
+/// `n` angka acak.
+fn digits(n: usize) -> String {
+    let mut b = vec![0u8; n];
+    crypto::fill_random(&mut b).unwrap();
+    b.iter().map(|x| char::from(b'0' + x % 10)).collect()
+}
+
+/// NIB sintetis 13 angka (KEPUTUSAN-325).
 fn nib() -> String {
-    format!("99{}", random_hex(6))
+    format!("99{}", digits(11))
 }
 
 fn email() -> String {
     format!("hr-{}@example.com", random_hex(6))
 }
 
-fn body(nib: &str, email: &str) -> Value {
+/// Isian tanpa dokumen.
+fn base_body(nib: &str, email: &str) -> Value {
     json!({
         "legal_name": "PT Dibuatkan Verifikator",
         "nib": nib,
-        "npwp": format!("98{}", random_hex(7)),
+        "npwp": format!("98{}", digits(14)),
         "office_address": "Jl. Sintetis No. 7, Jakarta",
         "office_phone": "021-0000007",
         "hr_email": email,
@@ -267,7 +356,9 @@ async fn verifier_creates_an_active_company_with_one_provisioning_intent_and_aud
     let w = world().await;
     let (verifier, sub) = admin(&w.app, &["verifier"], "active").await;
     let (nib, mixed_email) = (nib(), format!("HR.Baru-{}@Example.COM", random_hex(4)));
-    let r = w.create(&sub, &body(&nib, &mixed_email)).await;
+    let r = w
+        .create(&sub, &w.body(&sub, &nib, &mixed_email).await)
+        .await;
     assert_eq!(r.status, 201, "{}", r.body);
     assert_eq!(r.header("cache-control"), Some("no-store"));
     let d = r.json()["data"].clone();
@@ -400,6 +491,19 @@ async fn verifier_creates_an_active_company_with_one_provisioning_intent_and_aud
                 "e_11".to_string(),
                 "corporate_membership_granted".to_string()
             ),
+            // US-1903 AC1 (TD-633): satu E-10 per dokumen yang dilampirkan Verifikator, transaksi yang sama.
+            (
+                "e_10".to_string(),
+                "corporate_document_uploaded".to_string()
+            ),
+            (
+                "e_10".to_string(),
+                "corporate_document_uploaded".to_string()
+            ),
+            (
+                "e_10".to_string(),
+                "corporate_document_uploaded".to_string()
+            ),
         ]
     );
     audit_support::assert_events_complete(&evs, &["e_04", "e_10", "e_11"]);
@@ -435,6 +539,44 @@ async fn verifier_creates_an_active_company_with_one_provisioning_intent_and_aud
         evs[3]["after_values"]["corporate_member_id"],
         member.to_string()
     );
+
+    // Dokumen (US-1903 AC1): tepat satu dokumen aktif per jenis, dicatat Verifikator, berkas milik akun Verifikator;
+    // audit dokumen hanya jenis dan penanda penggantian.
+    let docs = sqlx::query!(
+        r#"SELECT d.id AS "id!", d.document_kind AS "kind!", d.created_by, f.owner_account_id AS "owner?"
+           FROM app.corporate_client_document d JOIN app.stored_file f ON f.id = d.stored_file_id
+           WHERE d.corporate_client_id = $1 AND d.deleted_at IS NULL ORDER BY d.document_kind"#,
+        client
+    )
+    .fetch_all(&w.app)
+    .await
+    .unwrap();
+    let kinds: Vec<&str> = docs.iter().map(|d| d.kind.as_str()).collect();
+    assert_eq!(kinds, ["authority_proof", "nib", "npwp"]);
+    for d in &docs {
+        assert_eq!(d.created_by, Some(verifier));
+        assert_eq!(d.owner, Some(verifier));
+    }
+    let mut doc_events: Vec<(String, String)> = evs[4..]
+        .iter()
+        .map(|e| {
+            assert_eq!(e["tenant_id"], client.to_string());
+            assert_eq!(e["after_values"]["replaced"], false);
+            (
+                e["object_id"].as_str().unwrap().to_string(),
+                e["after_values"]["document_kind"]
+                    .as_str()
+                    .unwrap()
+                    .to_string(),
+            )
+        })
+        .collect();
+    doc_events.sort_by(|a, b| a.1.cmp(&b.1));
+    let expected: Vec<(String, String)> = docs
+        .iter()
+        .map(|d| (d.id.to_string(), d.kind.clone()))
+        .collect();
+    assert_eq!(doc_events, expected);
     let all = Value::Array(evs).to_string() + &jobs[0].payload.to_string();
     for secret in [
         mixed_email.to_lowercase().as_str(),
@@ -460,7 +602,7 @@ async fn duplicate_nib_is_rejected_generically_without_any_side_effect() {
     insert_client(&w.app, &nib, "active").await;
     let hr_email = email();
     for tried in [nib.clone(), format!("  {nib}  ")] {
-        let r = w.create(&sub, &body(&tried, &hr_email)).await;
+        let r = w.create(&sub, &w.body(&sub, &tried, &hr_email).await).await;
         assert_eq!(
             (r.status, code(&r)),
             (409, "3110".to_string()),
@@ -507,11 +649,11 @@ async fn nib_held_only_by_non_active_companies_does_not_block_creation() {
     for status in ["pending_verification", "rejected", "inactive"] {
         insert_client(&w.app, &nib, status).await;
     }
-    let r = w.create(&sub, &body(&nib, &email())).await;
+    let r = w.create(&sub, &w.body(&sub, &nib, &email()).await).await;
     assert_eq!(r.status, 201, "{}", r.body);
     assert_eq!(w.clients_with_nib(&nib).await, 4);
     // Perusahaan Aktif kedua dengan NIB yang sama: 409.
-    let r = w.create(&sub, &body(&nib, &email())).await;
+    let r = w.create(&sub, &w.body(&sub, &nib, &email()).await).await;
     assert_eq!((r.status, code(&r)), (409, "3110".to_string()));
     assert_eq!(w.clients_with_nib(&nib).await, 4);
 }
@@ -526,7 +668,7 @@ async fn hr_email_already_registered_in_the_realm_is_rejected_but_other_realms_d
     insert_hr_account(&w.app, &used).await;
     for tried in [used.clone(), used.to_uppercase(), format!(" {used} ")] {
         let n = nib();
-        let r = w.create(&sub, &body(&n, &tried)).await;
+        let r = w.create(&sub, &w.body(&sub, &n, &tried).await).await;
         assert_eq!(
             (r.status, code(&r)),
             (409, "3111".to_string()),
@@ -552,7 +694,9 @@ async fn hr_email_already_registered_in_the_realm_is_rejected_but_other_realms_d
     .fetch_one(&w.app)
     .await
     .unwrap();
-    let r = w.create(&sub, &body(&nib(), &admin_email)).await;
+    let r = w
+        .create(&sub, &w.body(&sub, &nib(), &admin_email).await)
+        .await;
     assert_eq!(r.status, 201, "{}", r.body);
 }
 
@@ -562,7 +706,7 @@ async fn repeating_the_same_creation_never_duplicates_the_account_or_the_intent(
     let w = world().await;
     let (_, sub) = admin(&w.app, &["verifier"], "active").await;
     let hr_email = email();
-    let first = w.create(&sub, &body(&nib(), &hr_email)).await;
+    let first = w.create(&sub, &w.body(&sub, &nib(), &hr_email).await).await;
     assert_eq!(first.status, 201, "{}", first.body);
     let hr: Uuid = first.json()["data"]["hr_account_id"]
         .as_str()
@@ -571,7 +715,7 @@ async fn repeating_the_same_creation_never_duplicates_the_account_or_the_intent(
         .unwrap();
     // Perusahaan lain (NIB berbeda) dengan email yang sama, juga setelah akun menunggu aktivasi.
     for _ in 0..2 {
-        let again = w.create(&sub, &body(&nib(), &hr_email)).await;
+        let again = w.create(&sub, &w.body(&sub, &nib(), &hr_email).await).await;
         assert_eq!((again.status, code(&again)), (409, "3111".to_string()));
     }
     assert_eq!(w.accounts_with_email(&hr_email).await, 1);
@@ -585,7 +729,7 @@ async fn repeating_the_same_creation_never_duplicates_the_account_or_the_intent(
     .execute(&w.app)
     .await
     .unwrap();
-    let r = w.create(&sub, &body(&nib(), &hr_email)).await;
+    let r = w.create(&sub, &w.body(&sub, &nib(), &hr_email).await).await;
     assert_eq!((r.status, code(&r)), (409, "3111".to_string()));
     assert_eq!(w.intents_for(hr).await.len(), 1);
 }
@@ -599,7 +743,7 @@ async fn concurrent_creations_with_the_same_nib_or_the_same_email_create_exactly
         let (_, s2) = admin(&w.app, &["verifier"], "active").await;
         let (n1, n2, e1, e2) = (nib(), nib(), email(), email());
         // Satu NIB, dua email berbeda.
-        let (b1, b2) = (body(&n1, &e1), body(&n1, &e2));
+        let (b1, b2) = (w.body(&s1, &n1, &e1).await, w.body(&s2, &n1, &e2).await);
         let (w1, w2) = (Arc::clone(&w), Arc::clone(&w));
         let t1 = tokio::spawn(async move { w1.create(&s1, &b1).await });
         let t2 = tokio::spawn(async move { w2.create(&s2, &b2).await });
@@ -623,7 +767,7 @@ async fn concurrent_creations_with_the_same_nib_or_the_same_email_create_exactly
         let (_, s3) = admin(&w.app, &["verifier"], "active").await;
         let (_, s4) = admin(&w.app, &["verifier"], "active").await;
         let e3 = email();
-        let (b3, b4) = (body(&n2, &e3), body(&nib(), &e3));
+        let (b3, b4) = (w.body(&s3, &n2, &e3).await, w.body(&s4, &nib(), &e3).await);
         let other_nib = b4["nib"].as_str().unwrap().to_string();
         let (w3, w4) = (Arc::clone(&w), Arc::clone(&w));
         let t3 = tokio::spawn(async move { w3.create(&s3, &b3).await });
@@ -654,7 +798,7 @@ async fn only_active_verifiers_may_create_companies() {
     let (_, verifier_sub) = admin(&w.app, &["verifier"], "active").await;
     let n = nib();
     let e = email();
-    let payload = body(&n, &e);
+    let payload = w.body(&verifier_sub, &n, &e).await;
     let expired = {
         let now = SystemClock.now().unix_timestamp();
         w.keys
@@ -723,9 +867,9 @@ async fn invalid_input_is_rejected_before_any_effect() {
     let (_, sub) = admin(&w.app, &["verifier"], "active").await;
     let n = nib();
     let e = email();
-    let mut bad = body(&n, "bukan-email");
+    let mut bad = w.body(&sub, &n, "bukan-email").await;
     bad["legal_name"] = json!("");
-    bad["npwp"] = json!("x".repeat(65));
+    bad["npwp"] = json!("x".repeat(16));
     bad["office_phone"] = json!("0".repeat(33));
     let r = w.create(&sub, &bad).await;
     assert_eq!(
@@ -749,14 +893,28 @@ async fn invalid_input_is_rejected_before_any_effect() {
             r.body
         );
     }
-    assert!(!r.body.contains(&"x".repeat(65)), "NPWP tidak digemakan");
-    // Field tak dikenal, HR berformat Unicode, badan rusak, dan jenis media salah.
-    let mut extra = body(&n, &e);
+    assert!(!r.body.contains(&"x".repeat(16)), "NPWP tidak digemakan");
+    // Field tak dikenal, HR berformat Unicode, tanpa dokumen, dokumen tak dikenal, badan rusak, dan jenis media salah.
+    let docs = w.documents(&sub).await;
+    let mut extra = base_body(&n, &e);
+    extra["documents"] = docs.clone();
     extra["status"] = json!("active");
     assert_eq!(w.create(&sub, &extra).await.status, 422);
-    let mut unicode = body(&n, &e);
+    let mut unicode = base_body(&n, &e);
+    unicode["documents"] = docs.clone();
     unicode["hr_email"] = json!("h\u{fc}r@example.com");
     assert_eq!(w.create(&sub, &unicode).await.status, 422);
+    let r = w.create(&sub, &base_body(&n, &e)).await;
+    assert_eq!(
+        (r.status, code(&r)),
+        (422, "1001".to_string()),
+        "{}",
+        r.body
+    );
+    let mut ktp = base_body(&n, &e);
+    ktp["documents"] = docs.clone();
+    ktp["documents"]["ktp"] = docs["nib"].clone();
+    assert_eq!(w.create(&sub, &ktp).await.status, 422);
     let raw = common::request_with_body(
         w.addr,
         "POST",
@@ -777,6 +935,145 @@ async fn invalid_input_is_rejected_before_any_effect() {
     assert_eq!(media.status, 415, "{}", media.body);
     assert_eq!(w.clients_with_nib(&n).await, 0);
     assert_eq!(w.accounts_with_email(&e).await, 0);
+}
+
+// trace: US-1903 AC1 (TD-633): slot unggah dokumen hanya untuk Verifikator; envelope ADR-034
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn document_upload_slots_are_issued_only_to_verifiers() {
+    let w = world().await;
+    let (_, sub) = admin(&w.app, &["verifier"], "active").await;
+    let r = w.slot(&sub, "image/png", 2048).await;
+    common::assert_envelope("POST", SLOTS, &r);
+    assert_eq!(r.status, 201, "{}", r.body);
+    assert_eq!(r.header("cache-control"), Some("no-store"));
+    let d = &r.json()["data"];
+    assert!(d["upload_slot_id"].as_str().is_some());
+    assert_eq!(d["method"], "post");
+    common::assert_sukses(
+        "POST",
+        "/backoffice/v1/corporate-client-document-upload-slots",
+    );
+    // Jenis dan ukuran dinyatakan diperiksa sebelum slot terbit.
+    let r = w.slot(&sub, "text/html", 10).await;
+    common::assert_envelope("POST", SLOTS, &r);
+    assert_eq!(r.status, 415, "{}", r.body);
+    let r = w.slot(&sub, "image/jpeg", 5_242_881).await;
+    assert_eq!(r.status, 413, "{}", r.body);
+    for roles in [vec!["super_admin"], vec!["finance"], vec![]] {
+        let (_, other) = admin(&w.app, &roles, "active").await;
+        let r = w.slot(&other, "image/jpeg", 100).await;
+        common::assert_envelope("POST", SLOTS, &r);
+        assert_eq!((r.status, code(&r)), (403, "2003".to_string()), "{roles:?}");
+    }
+    let r = common::request_json(
+        w.addr,
+        "POST",
+        SLOTS,
+        &[&format!(
+            "Authorization: Bearer {}",
+            token(&w.keys.korporat, KORPORAT_ISS, KORPORAT_AUD, &sub)
+        )],
+        &json!({ "content_type": "image/jpeg", "size_bytes": 100 }),
+    )
+    .await;
+    assert_eq!(r.status, 401, "{}", r.body);
+}
+
+// trace: US-1903 AC1 (TD-633), ADR-018, KU-03: slot milik akun lain, slot yang sudah dipakai, atau slot tanpa berkas
+// ditolak per jenis tanpa membuat perusahaan, akun HR, atau dokumen; berkas lain di permintaan itu dibuang
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn foreign_reused_or_empty_slots_never_create_a_company() {
+    let w = world().await;
+    let (verifier, sub) = admin(&w.app, &["verifier"], "active").await;
+    let (_, other) = admin(&w.app, &["verifier"], "active").await;
+
+    // Slot NPWP milik Verifikator lain.
+    let n = nib();
+    let e = email();
+    let before = w.stored_files(verifier).await;
+    let mut b = w.body(&sub, &n, &e).await;
+    b["documents"]["npwp"] = json!(w.upload(&other, &jpeg(32, 32)).await);
+    let r = w.create(&sub, &b).await;
+    assert_eq!(
+        (r.status, code(&r)),
+        (422, "1001".to_string()),
+        "{}",
+        r.body
+    );
+    assert_eq!(r.json()["metadata"]["errors"][0]["field"], "documents.npwp");
+    assert_eq!(w.clients_with_nib(&n).await, 0);
+    assert_eq!(w.accounts_with_email(&e).await, 0);
+    assert_eq!(
+        w.stored_files(verifier).await,
+        before,
+        "tidak ada berkas tercatat"
+    );
+    // Slot NIB yang sudah diperiksa di permintaan gagal itu tidak dapat dipakai lagi (berkasnya dibuang).
+    let mut again = w.body(&sub, &n, &e).await;
+    again["documents"]["nib"] = b["documents"]["nib"].clone();
+    let r = w.create(&sub, &again).await;
+    assert_eq!(r.status, 422, "{}", r.body);
+    assert_eq!(r.json()["metadata"]["errors"][0]["field"], "documents.nib");
+
+    // Slot yang sudah dipakai perusahaan lain.
+    let ok = w.body(&sub, &nib(), &email()).await;
+    assert_eq!(w.create(&sub, &ok).await.status, 201);
+    let n2 = nib();
+    let mut reuse = w.body(&sub, &n2, &email()).await;
+    reuse["documents"]["authority_proof"] = ok["documents"]["authority_proof"].clone();
+    let r = w.create(&sub, &reuse).await;
+    assert_eq!(r.status, 422, "{}", r.body);
+    assert_eq!(
+        r.json()["metadata"]["errors"][0]["field"],
+        "documents.authority_proof"
+    );
+    assert_eq!(w.clients_with_nib(&n2).await, 0);
+
+    // Slot tanpa berkas terunggah.
+    let empty = w.slot(&sub, "image/jpeg", 100).await.json()["data"]["upload_slot_id"].clone();
+    let n3 = nib();
+    let mut none = w.body(&sub, &n3, &email()).await;
+    none["documents"]["nib"] = empty;
+    let r = w.create(&sub, &none).await;
+    assert_eq!(r.status, 422, "{}", r.body);
+    assert_eq!(w.clients_with_nib(&n3).await, 0);
+
+    // Satu slot untuk dua jenis.
+    let mut dup = w.body(&sub, &nib(), &email()).await;
+    dup["documents"]["npwp"] = dup["documents"]["nib"].clone();
+    let r = w.create(&sub, &dup).await;
+    assert_eq!(r.status, 422, "{}", r.body);
+    assert_eq!(r.json()["metadata"]["errors"][0]["code"], "duplicate");
+}
+
+// trace: US-1903 AC1 (TD-633), NFR-SEC-08, ADR-018: berkas yang isinya bukan JPG/PNG/PDF ditolak 415 tanpa efek dan
+// tercatat E-10 hasil gagal beralasan tertutup (tanpa nama berkas); NIB ganda setelah berkas lolos tidak meninggalkan
+// berkas tercatat
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn rejected_file_content_and_failed_creation_leave_no_document() {
+    let w = world().await;
+    let (verifier, sub) = admin(&w.app, &["verifier"], "active").await;
+    let n = nib();
+    let e = email();
+    let before = w.stored_files(verifier).await;
+    let mut b = w.body(&sub, &n, &e).await;
+    b["documents"]["authority_proof"] = json!(w.upload(&sub, b"<html>bukan gambar</html>").await);
+    let r = w.create(&sub, &b).await;
+    assert_eq!(r.status, 415, "{}", r.body);
+    assert_eq!(w.clients_with_nib(&n).await, 0);
+    assert_eq!(w.accounts_with_email(&e).await, 0);
+    assert_eq!(w.stored_files(verifier).await, before);
+    let evs = w.rejected_events(verifier).await;
+    assert_eq!(evs.len(), 1, "{evs:?}");
+    audit_support::assert_event_complete(&evs[0], "e_10");
+    assert_eq!(evs[0]["outcome_reason_code"], "file_type_rejected");
+    assert!(evs[0]["tenant_id"].is_null());
+
+    // NIB milik perusahaan Aktif: berkas yang sudah lolos dibuang, tidak ada stored_file baru.
+    insert_client(&w.app, &n, "active").await;
+    let r = w.create(&sub, &w.body(&sub, &n, &e).await).await;
+    assert_eq!((r.status, code(&r)), (409, "3110".to_string()));
+    assert_eq!(w.stored_files(verifier).await, before);
 }
 
 // trace: ADR-030 butir 1 (KEPUTUSAN-302), TD-26/TD-30: proses api tidak memegang atau memakai klien Admin REST

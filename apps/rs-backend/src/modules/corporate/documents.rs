@@ -61,7 +61,7 @@ use std::sync::Arc;
 
 /// Percobaan menulis event hasil gagal di transaksi tersendiri (coding-standards §4.4 butir 3).
 const FAILED_AUDIT_ATTEMPTS: usize = 3;
-const UPLOADED_ACTION: &str = "corporate_document_uploaded";
+pub(super) const UPLOADED_ACTION: &str = "corporate_document_uploaded";
 const RESUBMITTED_ACTION: &str = "corporate_verification_resubmitted";
 const SOFT_DELETED_ACTION: &str = "corporate_document_soft_deleted";
 /// Kode alasan E-10 gagal pengajuan ulang (F1-T109, KEPUTUSAN-383).
@@ -73,7 +73,7 @@ const REPLACED_REASON: &str = "replaced";
 /// Kebijakan audit objek dokumen perusahaan (daftar izin before/after, ADR-009 butir 7): hanya jenis dokumen
 /// dan penanda penggantian. Nama berkas, ukuran, checksum, kunci objek, NIB, dan NPWP tidak terdaftar sehingga
 /// pustaka menolak event yang mencoba mencatatnya.
-static DOCUMENT_POLICY: ObjectPolicy = ObjectPolicy::non_clinical(
+pub(super) static DOCUMENT_POLICY: ObjectPolicy = ObjectPolicy::non_clinical(
     "corporate_client_document",
     &[
         FieldRule::value("document_kind"),

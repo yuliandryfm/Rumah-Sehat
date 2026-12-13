@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT r.id FROM app.idp_session_request r\n             JOIN app.idp_provisioning_intent i ON i.id = r.intent_id\n             JOIN app.idp_provisioning_intent_state s ON s.idp_provisioning_intent_id = i.id\n            WHERE r.account_id = $1 AND i.operation = 'list_sessions' AND s.status = 'pending'\n              AND r.created_at > now() - make_interval(secs => $2)\n            ORDER BY r.created_at DESC\n            LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "idp_session_request",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Float8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "d2bea37f69ee036adf125232890330cd6f10d7e0a62e0c6d1d3bf83955a582c0"
+}

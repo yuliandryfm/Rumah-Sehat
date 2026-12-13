@@ -341,21 +341,26 @@ describe("Buat perusahaan (US-1903)", () => {
   const ISIAN = {
     "Nama badan usaha": "PT Contoh Sintetis",
     NIB: "9120000000123",
-    NPWP: "012345678901299",
+    NPWP: "0123456789012990",
     "Alamat kantor": "Jl. Contoh No. 1, Jakarta",
     "Telepon kantor": "021-0000000",
     "Email HR pertama": "hr.pertama@perusahaan.example",
   };
+  const LABEL_BERKAS = ["Dokumen NIB", "Dokumen NPWP", "Bukti kewenangan HR pertama"] as const;
+  const berkasUji = (nama: string, type = "image/png", ukuran = 64) => new File([new Uint8Array(ukuran)], nama, { type });
   const deskripsi = (el: HTMLElement) =>
     (el.getAttribute("aria-describedby") ?? "")
       .split(" ")
       .map((i) => document.getElementById(i)?.textContent ?? "")
       .join(" ");
 
-  async function isiForm(isian: Record<string, string> = ISIAN) {
+  async function isiForm(isian: Record<string, string> = ISIAN, berkas: readonly string[] = LABEL_BERKAS) {
     fireEvent.click(await screen.findByRole("button", { name: "Buat perusahaan" }));
     for (const [label, nilai] of Object.entries(isian)) {
       fireEvent.change(await screen.findByLabelText(label), { target: { value: nilai } });
+    }
+    for (const label of berkas) {
+      fireEvent.change(await screen.findByLabelText(label), { target: { files: [berkasUji(`${label}.png`)] } });
     }
   }
   const kirim = () => {
@@ -364,41 +369,76 @@ describe("Buat perusahaan (US-1903)", () => {
     fireEvent.click(submit);
   };
 
-  test("sukses 201: kirim isian, pesan Aktif + undangan diproses, formulir tertutup, antrean dimuat ulang, tanpa data sensitif di layar", async () => {
+  test("sukses 201: isian dan ketiga berkas dikirim, pesan Aktif + undangan diproses, formulir tertutup, antrean dimuat ulang, tanpa data sensitif di layar", async () => {
     const buat = vi.fn(() => ok({ corporate_client_id: ID, status: "active", corporate_member_id: ID, hr_account_id: ID, hr_invitation: "processing" }));
     const antrean = vi.fn(() => ok({ items: [item()], hasMore: false, nextCursor: null }));
     render(<PanelPerusahaan csrfToken="csrf" klien={klienUji({ buat, antrean })} />);
     await isiForm();
     kirim();
     expect(await screen.findByText(/Perusahaan dibuat dan berstatus Aktif/)).toBeTruthy();
-    expect(buat).toHaveBeenCalledWith(expect.objectContaining({ nib: ISIAN.NIB, hr_email: ISIAN["Email HR pertama"] }));
+    const [isianDikirim, berkasDikirim] = (buat.mock.calls[0] ?? []) as unknown as [Record<string, string>, Record<string, File>];
+    expect(isianDikirim).toMatchObject({ nib: ISIAN.NIB, hr_email: ISIAN["Email HR pertama"] });
+    expect(Object.fromEntries(Object.entries(berkasDikirim).map(([k, f]) => [k, f.name]))).toEqual({
+      nib: "Dokumen NIB.png",
+      npwp: "Dokumen NPWP.png",
+      authority_proof: "Bukti kewenangan HR pertama.png",
+    });
     expect(antrean).toHaveBeenCalledTimes(2);
     expect(screen.queryByLabelText("NIB")).toBeNull();
     expect(document.body.textContent).not.toContain(ISIAN.NIB);
     expect(document.body.textContent).not.toContain(ISIAN["Email HR pertama"]);
   });
 
-  test("catatan jujur: lampiran dokumen menyusul (US-1903 AC1 sisa), tidak ada kontrol unggah palsu; aktivasi memakai nomor WhatsApp, bukan TOTP (ADR-032)", async () => {
+  test("dokumen perusahaan (US-1903 AC1, TD-633): tiga kontrol unggah berlabel dengan jenis berkas yang diterima, tanpa catatan 'menyusul'; aktivasi memakai nomor WhatsApp, bukan TOTP (ADR-032)", async () => {
     render(<PanelPerusahaan csrfToken="csrf" klien={klienUji()} />);
-    await isiForm({});
-    expect(screen.getByTestId("dokumen-menyusul").textContent).toMatch(/menyusul/);
-    expect(screen.getByTestId("dokumen-menyusul").textContent).not.toMatch(/F1-T102/);
-    expect(document.querySelector('input[type="file"]')).toBeNull();
+    await isiForm({}, []);
+    for (const label of LABEL_BERKAS) {
+      const el = screen.getByLabelText<HTMLInputElement>(label);
+      expect(el.type).toBe("file");
+      expect(el.accept).toContain("application/pdf");
+    }
+    expect(screen.getByRole("group", { name: "Dokumen perusahaan" })).toBeTruthy();
+    expect(screen.queryByTestId("dokumen-menyusul")).toBeNull();
+    expect(document.body.textContent).not.toMatch(/menyusul/);
+    expect(deskripsi(screen.getByLabelText("Bukti kewenangan HR pertama"))).toContain("Surat kuasa atau surat penugasan");
     expect(deskripsi(screen.getByLabelText("Email HR pertama"))).toContain("nomor WhatsApp");
     expect(document.body.textContent).not.toContain("TOTP");
   });
 
-  test("validasi klien: isian salah → galat per kolom terhubung aria-describedby; API tidak dipanggil", async () => {
+  test("validasi klien: isian salah dan berkas kurang → galat per kolom dan per berkas terhubung aria-describedby; API tidak dipanggil", async () => {
     const buat = vi.fn();
     render(<PanelPerusahaan csrfToken="csrf" klien={klienUji({ buat })} />);
-    await isiForm({ "Email HR pertama": "bukan-email", NIB: "12 34" });
+    await isiForm({ "Email HR pertama": "bukan-email", NIB: "12 34", NPWP: "012345678901234" }, ["Dokumen NIB"]);
+    fireEvent.change(screen.getByLabelText("Dokumen NPWP"), { target: { files: [berkasUji("npwp.html", "text/html")] } });
     kirim();
     const nib = await screen.findByLabelText("NIB");
     await waitFor(() => { expect(nib.getAttribute("aria-invalid")).toBe("true"); });
-    expect(deskripsi(nib)).toContain("tidak boleh mengandung spasi");
+    expect(deskripsi(nib)).toContain("tepat 13 angka");
+    expect(deskripsi(screen.getByLabelText("NPWP"))).toContain("tepat 16 angka");
     expect(deskripsi(screen.getByLabelText("Email HR pertama"))).toContain("email yang valid");
     expect(deskripsi(screen.getByLabelText("Nama badan usaha"))).toContain("wajib diisi");
+    expect(screen.getByLabelText("Dokumen NIB").getAttribute("aria-invalid")).toBeNull();
+    expect(deskripsi(screen.getByLabelText("Dokumen NPWP"))).toContain("Jenis berkas tidak didukung");
+    expect(deskripsi(screen.getByLabelText("Bukti kewenangan HR pertama"))).toContain("wajib dilampirkan");
     expect(buat).not.toHaveBeenCalled();
+  });
+
+  test("422 server dengan galat berkas (slot kedaluwarsa) → galat pada berkas itu; 422 tanpa rincian → alert", async () => {
+    const galatBerkas = Promise.resolve({
+      ...galatPerusahaan(422, amplopGalat(RC.dataTidakValid)),
+      isian: { "documents.npwp": "Berkas tidak ditemukan atau waktu unggah habis. Unggah lagi" },
+    });
+    render(<PanelPerusahaan csrfToken="csrf" klien={klienUji({ buat: () => galatBerkas })} />);
+    await isiForm();
+    kirim();
+    await waitFor(() => { expect(screen.getByLabelText("Dokumen NPWP").getAttribute("aria-invalid")).toBe("true"); });
+    expect(deskripsi(screen.getByLabelText("Dokumen NPWP"))).toContain("waktu unggah habis");
+    expect(screen.queryByRole("alert")).toBeNull();
+    cleanup();
+    render(<PanelPerusahaan csrfToken="csrf" klien={klienUji({ buat: () => gagal(422, RC.dataTidakValid) })} />);
+    await isiForm();
+    kirim();
+    expect((await screen.findByRole("alert")).textContent).toContain("Isian tidak valid");
   });
 
   test("409 3110 → galat pada NIB; 3111 → galat pada email HR; formulir tetap terbuka dengan isian", async () => {
@@ -418,11 +458,11 @@ describe("Buat perusahaan (US-1903)", () => {
     expect(screen.getByLabelText("NIB").getAttribute("aria-invalid")).toBeNull();
   });
 
-  test("422 server → alert 'Isian tidak valid'; 403 2005 → pesan muat ulang, bukan layar tanpa akses", async () => {
-    render(<PanelPerusahaan csrfToken="csrf" klien={klienUji({ buat: () => gagal(422, RC.dataTidakValid) })} />);
+  test("415 berkas ditolak isinya → alert berkas; 403 2005 → pesan muat ulang, bukan layar tanpa akses", async () => {
+    render(<PanelPerusahaan csrfToken="csrf" klien={klienUji({ buat: () => gagal(415) })} />);
     await isiForm();
     kirim();
-    expect((await screen.findByRole("alert")).textContent).toContain("Isian tidak valid");
+    expect((await screen.findByRole("alert")).textContent).toContain("Berkas tidak dapat diterima");
     cleanup();
     render(<PanelPerusahaan csrfToken="csrf" klien={klienUji({ buat: () => gagal(403, RC.csrfDitolak) })} />);
     await isiForm();
@@ -463,29 +503,86 @@ describe("Buat perusahaan (US-1903)", () => {
     expect(buat).not.toHaveBeenCalled();
   });
 
-  test("klien: POST /bff/backoffice/v1/corporate-clients dengan badan terpangkas dan X-CSRF-Token; 201 diterima, 409 ke pesan dari kode", async () => {
-    const dipanggil: { url: string; method: string; csrf: string | null; body: string }[] = [];
-    let status = 201;
-    const fetchUji = (async (r: Request) => {
-      dipanggil.push({ url: new URL(r.url).pathname, method: r.method, csrf: r.headers.get("x-csrf-token"), body: await r.text() });
-      return new Response(
-        JSON.stringify(
-          status === 201
-            ? amplop({ corporate_client_id: ID, status: "active", corporate_member_id: ID, hr_account_id: ID, hr_invitation: "processing" })
-            : amplopGalat(RC.emailHrDipakai, undefined, "<b>x</b> hr@perusahaan.example"),
-        ),
-        { status, headers: { "content-type": "application/json" } },
-      );
-    }) as unknown as typeof fetch;
-    const k = buatKlienPerusahaan("tok", { basis: "http://bff.test/bff", fetch: fetchUji });
-    const isian = { legal_name: " PT X ", nib: "1", npwp: "2", office_address: "a", office_phone: "3", hr_email: " hr@perusahaan.example " };
-    const h = await k.buat(isian);
-    expect(h).toMatchObject({ ok: true, data: { hr_invitation: "processing" } });
-    expect(dipanggil[0]).toMatchObject({ url: "/bff/backoffice/v1/corporate-clients", method: "POST", csrf: "tok" });
-    expect(JSON.parse(dipanggil[0]?.body ?? "")).toEqual({ ...isian, legal_name: "PT X", hr_email: "hr@perusahaan.example" });
-    status = 409;
-    const g = await k.buat(isian);
-    expect(g).toMatchObject({ ok: false, status: 409, kode: RC.emailHrDipakai });
-    expect(JSON.stringify(g)).not.toContain("hr@perusahaan.example");
+  describe("klien buat()", () => {
+    const SLOT = ["0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a01", "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a02", "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a03"];
+    const berkas = { nib: berkasUji("nib.png"), npwp: berkasUji("npwp.pdf", "application/pdf"), authority_proof: berkasUji("kuasa.jpg", "image/jpeg") };
+    const isian = { legal_name: " PT X ", nib: " 9120000000123 ", npwp: "0123456789012345", office_address: "a", office_phone: "3", hr_email: " hr@perusahaan.example " };
+
+    function siapkan(o: { statusBuat?: number; statusUnggah?: number; badanBuat?: unknown } = {}) {
+      const bff: { url: string; method: string; csrf: string | null; body: string }[] = [];
+      const unggah: { url: string; init: RequestInit | undefined }[] = [];
+      let n = 0;
+      const fetchUji = (async (r: Request) => {
+        const url = new URL(r.url).pathname;
+        bff.push({ url, method: r.method, csrf: r.headers.get("x-csrf-token"), body: await r.text() });
+        if (url.endsWith("/corporate-client-document-upload-slots")) {
+          const id = SLOT[n] ?? "";
+          n += 1;
+          return new Response(
+            JSON.stringify(
+              amplop({ upload_slot_id: id, expires_at: "2027-03-01T01:00:00Z", method: "post", url: `https://neo.example.test/u/${id}?X-Sig=rahasia`, fields: [{ name: "key", value: id }], headers: [] }),
+            ),
+            { status: 201, headers: { "content-type": "application/json" } },
+          );
+        }
+        const status = o.statusBuat ?? 201;
+        const badan =
+          o.badanBuat ??
+          (status === 201 ? amplop({ corporate_client_id: ID, status: "active", corporate_member_id: ID, hr_account_id: ID, hr_invitation: "processing" }) : amplopGalat(RC.emailHrDipakai, undefined, "<b>x</b> hr@perusahaan.example"));
+        return new Response(JSON.stringify(badan), { status, headers: { "content-type": "application/json" } });
+      }) as unknown as typeof fetch;
+      const fetchUnggah = ((url: string, init?: RequestInit) => {
+        unggah.push({ url, init });
+        return Promise.resolve(new Response(null, { status: o.statusUnggah ?? 204 }));
+      }) as unknown as typeof fetch;
+      const k = buatKlienPerusahaan("tok", { basis: "http://bff.test/bff", fetch: fetchUji, fetchUnggah });
+      return { k, bff, unggah };
+    }
+
+    test("tiga slot (jenis dan ukuran berkas), unggah langsung tanpa kredensial, lalu POST corporate-clients dengan badan terpangkas dan ketiga ID slot", async () => {
+      const { k, bff, unggah } = siapkan();
+      const h = await k.buat(isian, berkas);
+      expect(h).toMatchObject({ ok: true, data: { hr_invitation: "processing" } });
+      expect(bff.map((b) => b.url)).toEqual([
+        "/bff/backoffice/v1/corporate-client-document-upload-slots",
+        "/bff/backoffice/v1/corporate-client-document-upload-slots",
+        "/bff/backoffice/v1/corporate-client-document-upload-slots",
+        "/bff/backoffice/v1/corporate-clients",
+      ]);
+      expect(bff.every((b) => b.method === "POST" && b.csrf === "tok")).toBe(true);
+      expect(JSON.parse(bff[1]?.body ?? "")).toEqual({ content_type: "application/pdf", size_bytes: 64 });
+      expect(unggah).toHaveLength(3);
+      for (const u of unggah) {
+        expect(u.init).toMatchObject({ method: "POST", credentials: "omit", referrerPolicy: "no-referrer" });
+        expect(u.init?.body).toBeInstanceOf(FormData);
+      }
+      expect(JSON.parse(bff[3]?.body ?? "")).toEqual({
+        legal_name: "PT X",
+        nib: "9120000000123",
+        npwp: "0123456789012345",
+        office_address: "a",
+        office_phone: "3",
+        hr_email: "hr@perusahaan.example",
+        documents: { nib: SLOT[0], npwp: SLOT[1], authority_proof: SLOT[2] },
+      });
+    });
+
+    test("409 ke pesan dari kode tanpa menggemakan email; 422 membawa pesan per isian; unggah ditolak storage → status 0 tanpa membuat perusahaan", async () => {
+      const a = siapkan({ statusBuat: 409 });
+      const g = await a.k.buat(isian, berkas);
+      expect(g).toMatchObject({ ok: false, status: 409, kode: RC.emailHrDipakai });
+      expect(JSON.stringify(g)).not.toContain("hr@perusahaan.example");
+      const b = siapkan({
+        statusBuat: 422,
+        badanBuat: amplopGalat(RC.dataTidakValid, [{ field: "documents.nib", message: "Berkas tidak ditemukan atau waktu unggah habis. Unggah lagi", code: "not_found" }]),
+      });
+      const g2 = await b.k.buat(isian, berkas);
+      expect(g2).toMatchObject({ ok: false, status: 422, isian: { "documents.nib": "Berkas tidak ditemukan atau waktu unggah habis. Unggah lagi" } });
+      const c = siapkan({ statusUnggah: 403 });
+      const g3 = await c.k.buat(isian, berkas);
+      expect(g3).toMatchObject({ ok: false, status: 0 });
+      expect(c.bff.some((x) => x.url.endsWith("/corporate-clients"))).toBe(false);
+      expect(JSON.stringify(g3)).not.toContain("X-Sig");
+    });
   });
 });

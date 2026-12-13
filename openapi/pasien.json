@@ -1154,6 +1154,130 @@
             "bearer": []
           }
         ]
+      },
+      "post": {
+        "tags": [
+          "consent"
+        ],
+        "summary": "Menyetujui versi teks persetujuan pemrosesan data yang berlaku (US-104 AC4): dipakai aplikasi bila\n`consent_text_version_id` di `GET /patient/v1/consents` berbeda dari `GET /patient/v1/consent-texts/current`.\nBukti per butir (versi, butir, waktu server, kanal `patient_app`) dan event audit E-13 ditulis bersama.\nIdempoten: butir yang sudah disetujui pada versi itu tidak dicatat ulang (`newly_recorded_count` = 0).\nPenarikan persetujuan tidak lewat endpoint ini.",
+        "operationId": "consent_grant_current",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConsentGrantRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Persetujuan atas versi yang berlaku tercatat (atau sudah tercatat sebelumnya).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsentGrantEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah atau dari realm lain, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Akun belum memiliki data pasien.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Versi teks persetujuan sudah berganti, atau ada butir yang bukan milik versi berlaku (3104): muat ulang teks lalu setujui lagi.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Badan bukan JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Isian tidak valid, terlalu banyak butir, atau butir wajib tidak dipilih (`consent_required`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Galat tak terduga.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Belum ada versi teks yang berlaku atau layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
       }
     },
     "/patient/v1/corporate-invitation-acceptances": {
@@ -2657,6 +2781,242 @@
           }
         }
       }
+    },
+    "/patient/v1/session-lists": {
+      "post": {
+        "tags": [
+          "session"
+        ],
+        "summary": "Meminta daftar sesi aktif akun pemanggil (US-110 AC1). Daftar dibuat di latar belakang dari server autentikasi:\njawaban `202` memuat `session_list_id` berkeadaan `pending`; tanyakan `GET /patient/v1/session-lists/{id}` sampai\n`ready`. Permintaan ulang saat daftar sebelumnya masih dibuat memakai daftar yang sama.",
+        "operationId": "session_list_create",
+        "responses": {
+          "202": {
+            "description": "Diterima: daftar sedang dibuat (`pending`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionListAcceptedEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia; coba lagi.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/patient/v1/session-lists/{session_list_id}": {
+      "get": {
+        "tags": [
+          "session"
+        ],
+        "summary": "Keadaan dan isi daftar sesi (US-110 AC1): nama aplikasi, alamat IP, waktu mulai, terakhir aktif, dan penanda \"Sesi\nini\". Daftar milik akun lain atau tidak ada dijawab `404` `3001` (KU-03).",
+        "operationId": "session_list_get",
+        "parameters": [
+          {
+            "name": "session_list_id",
+            "in": "path",
+            "description": "ID daftar (UUID) dari `POST /patient/v1/session-lists`.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Keadaan daftar; sesi hanya untuk `ready`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionListEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Daftar tidak ada atau bukan milik akun ini (3001).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/patient/v1/sessions/end-others": {
+      "post": {
+        "tags": [
+          "session"
+        ],
+        "summary": "Mengakhiri semua sesi lain milik akun pemanggil; \"Sesi ini\" tetap berjalan (US-110 AC3, AC8). Menuntut autentikasi\ndalam 5 menit terakhir (`401` `2008`). Sesi pada daftar sesi 10 menit terakhir langsung ditolak API; semua sesi lain\ndi server autentikasi (termasuk yang belum ada di daftar) diakhiri di latar belakang.",
+        "operationId": "other_sessions_end",
+        "responses": {
+          "202": {
+            "description": "Diterima: sesi lain diakhiri.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionEndAcceptedEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, akun nonaktif, atau autentikasi terakhir lebih dari 5 menit lalu (2008: masuk ulang lalu kirim ulang).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia; coba lagi.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/patient/v1/sessions/{session_id}": {
+      "delete": {
+        "tags": [
+          "session"
+        ],
+        "summary": "Mengakhiri satu sesi lain milik akun pemanggil (US-110 AC2, AC5, AC8). Menuntut autentikasi dalam 5 menit terakhir\n(`401` `2008`: masuk ulang `max_age=0` lalu kirim ulang). Sesi harus ada di daftar sesi akun ini yang dibuat dalam 10\nmenit terakhir; selain itu `404` `3001` tanpa efek (sesi akun lain tidak berubah). Diterima = setiap permintaan\nberikutnya dengan token sesi itu ditolak `401` `2001`, dan sesi diakhiri di server autentikasi di latar belakang.\n\"Sesi ini\" tidak dapat diakhiri di sini (`422`); pakai keluar.",
+        "operationId": "session_end",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "description": "ID sesi dari daftar sesi.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Diterima: sesi diakhiri.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionEndAcceptedEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, akun nonaktif, atau autentikasi terakhir lebih dari 5 menit lalu (2008: masuk ulang lalu kirim ulang).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Sesi tidak ada di daftar sesi akun ini 10 menit terakhir, atau milik akun lain (3001).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Sesi yang sedang dipakai (1001, field `session_id`, kode `current_session`): pakai keluar.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia; coba lagi.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
     }
   },
   "components": {
@@ -2943,6 +3303,81 @@
           }
         }
       },
+      "ConsentGrantDto": {
+        "type": "object",
+        "description": "Hasil persetujuan atas versi yang berlaku.",
+        "required": [
+          "consent_text_version_id",
+          "granted_consent_item_ids",
+          "newly_recorded_count"
+        ],
+        "properties": {
+          "consent_text_version_id": {
+            "type": "string",
+            "description": "Versi teks yang disetujui (versi yang berlaku).",
+            "example": "01a2008d-7400-7000-8000-000000000a49"
+          },
+          "granted_consent_item_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Semua butir versi ini yang kini disetujui pasien, urut tampilan (termasuk yang sudah disetujui sebelumnya).",
+            "example": [
+              "01a2008d-7400-7000-8000-000000000a4a"
+            ]
+          },
+          "newly_recorded_count": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Jumlah butir yang baru dicatat oleh permintaan ini. `0` = semua butir terpilih sudah disetujui sebelumnya\n(permintaan ulang tidak menulis apa pun).",
+            "example": 1,
+            "minimum": 0
+          }
+        }
+      },
+      "ConsentGrantEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons persetujuan ulang (ADR-034 butir 1).",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/ConsentGrantDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "ConsentGrantRequest": {
+        "type": "object",
+        "description": "Persetujuan atas versi teks yang berlaku (US-104 AC4). Kirim versi dan butir yang ditampilkan dari\n`GET /patient/v1/consent-texts/current`; butir wajib harus ikut dipilih.",
+        "required": [
+          "consent_text_version_id",
+          "accepted_consent_item_ids"
+        ],
+        "properties": {
+          "accepted_consent_item_ids": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConsentItemRef"
+            },
+            "description": "Butir yang dicentang pasien; butir wajib (`is_required`) harus ada.",
+            "maxItems": 20,
+            "minItems": 1
+          },
+          "consent_text_version_id": {
+            "type": "string",
+            "description": "`consent_text_version_id` dari `GET /patient/v1/consent-texts/current`.",
+            "example": "01a2008d-7400-7000-8000-000000000a49",
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+          }
+        },
+        "additionalProperties": false
+      },
       "ConsentItemDto": {
         "type": "object",
         "description": "Butir persetujuan: satu kotak centang yang tidak tercentang otomatis.",
@@ -2984,6 +3419,12 @@
         "type": "string",
         "description": "ID butir persetujuan (UUID bertanda hubung); skema memuat pola yang sama dengan penguraian server.",
         "example": "01a2008d-7400-7000-8000-0000000000e2",
+        "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+      },
+      "ConsentItemRef": {
+        "type": "string",
+        "description": "ID butir persetujuan (UUID bertanda hubung).",
+        "example": "01a2008d-7400-7000-8000-000000000a4a",
         "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
       },
       "ConsentRecordDto": {
@@ -3983,6 +4424,15 @@
             "format": "date-time",
             "description": "Waktu konfirmasi (RFC 3339); `null` selama `unconfirmed`."
           },
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "email",
+            "description": "Email akun, hanya baca (US-105, wireframe a03). Tidak diubah lewat `PUT /profile`; penggantian lewat alur\nubah email (US-105 AC4). `null` hanya bila akun tidak lagi aktif.",
+            "example": "nama@contoh.id"
+          },
           "full_name": {
             "type": "string",
             "example": "Budi Santoso"
@@ -4173,6 +4623,162 @@
           }
         },
         "additionalProperties": false
+      },
+      "SessionAppDto": {
+        "type": "string",
+        "description": "Aplikasi pemakai sesi.",
+        "enum": [
+          "patient_app",
+          "other"
+        ]
+      },
+      "SessionDto": {
+        "type": "object",
+        "description": "Satu sesi aktif (US-110 AC1). Nama perangkat belum tersedia (representasi sesi Keycloak tidak memuatnya,\nKEPUTUSAN-205).",
+        "required": [
+          "session_id",
+          "app",
+          "is_current"
+        ],
+        "properties": {
+          "app": {
+            "$ref": "#/components/schemas/SessionAppDto",
+            "description": "Aplikasi pemakai sesi."
+          },
+          "ip_address": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Alamat IP seperti dicatat server autentikasi saat sesi dibuat; `null` bila tidak tercatat.",
+            "example": "203.0.113.9"
+          },
+          "is_current": {
+            "type": "boolean",
+            "description": "`true` untuk sesi yang sedang dipakai (\"Sesi ini\"); sesi ini diakhiri lewat keluar, bukan endpoint akhiri sesi."
+          },
+          "last_active_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Waktu terakhir aktif (RFC 3339, UTC)."
+          },
+          "session_id": {
+            "type": "string",
+            "description": "ID sesi; dipakai untuk mengakhiri sesi itu.",
+            "example": "0b6f1a8e-3c1d-4d7e-9a55-2c8f1e0d9b11"
+          },
+          "started_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Waktu mulai (RFC 3339, UTC; tampilkan menurut AB-40-AB-42)."
+          }
+        }
+      },
+      "SessionEndAcceptedDto": {
+        "type": "object",
+        "description": "Pengakhiran sesi diterima.",
+        "required": [
+          "ended_sessions"
+        ],
+        "properties": {
+          "ended_sessions": {
+            "type": "integer",
+            "description": "Jumlah sesi yang langsung ditolak API sejak jawaban ini (sesi pada daftar terakhir); sesi itu juga diakhiri di\nserver autentikasi di latar belakang.",
+            "example": 1,
+            "minimum": 0
+          }
+        }
+      },
+      "SessionEndAcceptedEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons pengakhiran sesi diterima (202).",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/SessionEndAcceptedDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "SessionListAcceptedEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons permintaan daftar sesi diterima (202).",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/SessionListDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "SessionListDto": {
+        "type": "object",
+        "description": "Daftar sesi aktif akun pemanggil.",
+        "required": [
+          "session_list_id",
+          "state",
+          "sessions"
+        ],
+        "properties": {
+          "session_list_id": {
+            "type": "string",
+            "description": "ID daftar.",
+            "example": "01a2008d-7400-7000-8000-0000000000e2"
+          },
+          "sessions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SessionDto"
+            },
+            "description": "Sesi aktif, urut terakhir aktif terbaru; kosong kecuali `ready`."
+          },
+          "state": {
+            "$ref": "#/components/schemas/SessionListStateDto",
+            "description": "Keadaan daftar."
+          }
+        }
+      },
+      "SessionListEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons daftar sesi (200 dan 202).",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/SessionListDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "SessionListStateDto": {
+        "type": "string",
+        "description": "Keadaan daftar sesi.",
+        "enum": [
+          "pending",
+          "ready",
+          "expired",
+          "failed"
+        ]
       },
       "SexDto": {
         "type": "string",
@@ -4512,6 +5118,10 @@
     {
       "name": "corporate-invitation",
       "description": "Undangan peserta korporat: pratinjau, terima (penautan akun), tolak (US-1908)"
+    },
+    {
+      "name": "session",
+      "description": "Perangkat dan sesi aktif: daftar sesi, akhiri satu sesi, akhiri semua sesi lain (US-110)"
     }
   ]
 }

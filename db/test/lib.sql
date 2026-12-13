@@ -335,7 +335,8 @@ BEGIN
                         'corporate_access_recovery_notice_delivery',   -- A32-T14 B8a, DD A21.11
                         'idp_phone_pending',                           -- CR-048 B48-T5, DD A1.9 (KEPUTUSAN-1352)
                         'email_change_request', 'email_change_token',  -- F1-T57, DD A1.10-A1.13: baris ubah
-                        'email_change_confirmation', 'email_change_notice') THEN  -- email tidak pernah diubah
+                        'email_change_confirmation', 'email_change_notice',  -- email tidak pernah diubah
+                        'idp_session_request', 'idp_session_list_entry') THEN  -- US-110, DD A1.14-A1.15: created_at jam server hanya saat INSERT
       v_harap := array_remove(v_harap, 'rs_app:UPDATE');
     END IF;
 

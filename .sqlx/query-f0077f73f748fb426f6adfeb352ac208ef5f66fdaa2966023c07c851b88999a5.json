@@ -1,0 +1,31 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT DISTINCT e.idp_session_id\n             FROM app.idp_session_list_entry e\n             JOIN app.idp_session_request r ON r.id = e.request_id\n            WHERE r.account_id = $1 AND e.idp_session_id <> $2\n              AND r.created_at > now() - make_interval(secs => $3)\n              AND NOT EXISTS (SELECT 1 FROM app.session_revocation v\n                               WHERE v.idp_session_id = e.idp_session_id AND v.expires_at > now())\n            ORDER BY e.idp_session_id\n            LIMIT $4",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "idp_session_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "idp_session_list_entry",
+            "name": "idp_session_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Float8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "f0077f73f748fb426f6adfeb352ac208ef5f66fdaa2966023c07c851b88999a5"
+}

@@ -1,0 +1,25 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT EXISTS (\n             SELECT 1 FROM app.idp_session_list_entry e\n               JOIN app.idp_session_request r ON r.id = e.request_id\n              WHERE r.account_id = $1 AND e.idp_session_id = $2\n                AND r.created_at > now() - make_interval(secs => $3)) AS \"listed!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "listed!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Float8"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "fa3779726eb544dd082cb366189fc2226fecd4b4ed7dc0b0f946ea1ce97d061a"
+}

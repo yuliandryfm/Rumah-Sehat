@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT consent_item_id AS \"consent_item_id!\" FROM (\n             SELECT DISTINCT ON (consent_item_id) consent_item_id, action\n             FROM app.consent_record\n             WHERE patient_id = $1 AND consent_text_version_id = $2\n             ORDER BY consent_item_id, created_at DESC, id DESC\n           ) latest\n           WHERE action = 'granted'",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "consent_item_id!",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "consent_record",
+            "name": "consent_item_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "ca2b37a333f96e5d4e205ed9fdd9a04a87c67c0d8d6243a80176245d444e38c2"
+}

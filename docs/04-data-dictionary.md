@@ -374,7 +374,7 @@ Sesi Keycloak yang dicabut karena keluar atau pencabutan oleh admin, agar token 
 | id | uuid | tidak | PK | — | |
 | account_id | uuid | tidak | FK→account | — | |
 | idp_session_id | text | tidak | UQ | — | ID sesi Keycloak (`sid`) yang dicabut; kehadiran klaim `sid` diverifikasi Tahap 5 |
-| reason_code | text | tidak | | — | CHECK (`logout`, `admin_revoke`, `account_deactivated`, `role_changed`, `factor_reset`). `factor_reset` (A32-T14 B2, migrasi `20261205600000`, KEPUTUSAN-1023): worker mencatat pencabutan per sesi Keycloak sesudah reset faktor WhatsApp HR, sebelum logout |
+| reason_code | text | tidak | | — | CHECK (`logout`, `admin_revoke`, `account_deactivated`, `role_changed`, `factor_reset`, `email_changed`, `user_revoke`). `factor_reset` (A32-T14 B2, migrasi `20261205600000`, KEPUTUSAN-1023): worker mencatat pencabutan per sesi Keycloak sesudah reset faktor WhatsApp HR, sebelum logout. `email_changed` (F1-T57, migrasi `20261207900000`, A1.10). `user_revoke` (US-110, migrasi `20261213100000`, A1.14): sesi diakhiri pemilik akun dari layar sesi aktif, berumur 90 hari; `admin_revoke` tetap khusus admin |
 | created_at | timestamptz | tidak | | — | |
 | expires_at | timestamptz | tidak | | — | Saat token terakhir sesi itu pasti kedaluwarsa |
 
@@ -483,6 +483,36 @@ Alamat email lama untuk pemberitahuan "email akun diganti" (F1-T57, AC4d, KEPUTU
 | previous_email | text | tidak | | PII | Email lama ternormalisasi; CHECK sama dengan `new_email` |
 
 Hak: kelas O menyempit, `rs_app` S, I, D tanpa UPDATE. Perubahan terkait di migrasi yang sama: CHECK `idp_provisioning_intent` menambah operasi `update_email` dan `end_other_sessions` dengan tujuan `email_change` (realm `pasien` saja; `end_other_sessions` wajib `origin_intent_id`, CHECK `ck_idp_provisioning_intent_origin`, dan satu per niat asal lewat index unik parsial `uqp_idp_intent_origin_intent_id_end_other_sessions (origin_intent_id) WHERE operation = 'end_other_sessions'`, review DBA N1; index itu juga dipakai penyapu), dan CHECK `session_revocation.reason_code` menambah `email_changed`.
+
+#### A1.14 `idp_session_request` (O)
+
+Permintaan daftar atau pengakhiran sesi aktif oleh pemilik akun pasien (US-110 bagian pasien; ADR-030 amandemen 2026-12-13). Satu baris per niat `list_sessions`, `end_session`, atau `end_other_sessions` bertujuan `user_request`. Migrasi `20261213100000_identity_session_request.sql`.
+
+| Kolom | Tipe | Null | Kunci | Sensitivitas | Keterangan |
+| --- | --- | --- | --- | --- | --- |
+| *STD-O* (`id`, `created_at`) | | | | | `created_at` selalu jam server (trigger `tg_idp_session_request_server_time`, nilai pemanggil diabaikan): acuan umur potret (tampil 2 menit, bukti kepemilikan 10 menit) dan retensi |
+| account_id | uuid | tidak | FK komposit (intent_id, account_id)→idp_provisioning_intent | — | Akun pemohon |
+| intent_id | uuid | tidak | UQ | — | Niat worker IdP |
+| current_session_id | text | tidak | | — | Sesi pemohon (`sid` token): penanda "Sesi ini" dan sesi yang dipertahankan "akhiri semua sesi lain"; CHECK pola `^[A-Za-z0-9._:-]{1,128}$` |
+| target_session_id | text | ya | | — | Sesi yang diakhiri (`end_session` saja); pola sama, tidak sama dengan `current_session_id` |
+
+Index: `ix (account_id, created_at)`, `ix (created_at)`.
+
+#### A1.15 `idp_session_list_entry` (O)
+
+Potret satu sesi dari `GET users/{id}/sessions` Keycloak, ditulis worker IdP di transaksi hasil `idp_list_sessions` (paling banyak 100 sesi per daftar, aktivitas terbaru).
+
+| Kolom | Tipe | Null | Kunci | Sensitivitas | Keterangan |
+| --- | --- | --- | --- | --- | --- |
+| `id` | uuid | tidak | PK | — | |
+| request_id | uuid | tidak | FK→idp_session_request, UQ (request_id, idp_session_id) | — | |
+| idp_session_id | text | tidak | | — | ID sesi Keycloak; pola sama dengan A1.14 |
+| ip_address | text | ya | | PII | Alamat IP seperti dicatat Keycloak (US-110 AC1); ≤ 64 karakter |
+| started_at | timestamptz | ya | | — | `start` Keycloak |
+| last_access_at | timestamptz | ya | | — | `lastAccess` Keycloak |
+| client_ids | text[] | tidak | | — | `clientId` pemakai sesi, paling banyak 20 |
+
+Hak A1.14–A1.15: `rs_app` S, I, D tanpa U (pengecualian kelas O, preseden A1.10–A1.13; review DBA US-110): `created_at` hanya dipaksa jam server saat INSERT, sehingga UPDATE dapat memperpanjang bukti kepemilikan atau menahan alamat IP dari penyapu, dan entri dapat dipindah ke daftar lain lewat `request_id`. Umur pakai (pola A1.9, bukan retensi ADR-013): penyapu di putaran worker IdP menghapus entri A1.15 yang permintaannya lebih tua dari 10 menit, lalu permintaan A1.14 lebih tua dari 24 jam tanpa entri dan tanpa niat `pending`, masing-masing paling banyak 500 baris per putaran. Perubahan terkait di migrasi yang sama: CHECK `idp_provisioning_intent` menambah operasi `list_sessions` dan `end_session` dengan tujuan `user_request` (realm `pasien` saja), `end_other_sessions` boleh bertujuan `user_request` tanpa niat asal. Pencabutan dari layar sesi memakai alasan baru `user_revoke` di A1.4 (CHECK `ck_session_revocation_reason_code` diperluas di migrasi yang sama; `admin_revoke` tetap khusus admin), berumur 90 hari (≥ `ssoSessionMaxLifespan` realm `pasien`).
 
 ### A2. Pasien, penerima layanan, dan identitas
 

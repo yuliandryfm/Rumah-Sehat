@@ -5521,6 +5521,132 @@
         ]
       }
     },
+    "/backoffice/v1/corporate-client-document-upload-slots": {
+      "post": {
+        "tags": [
+          "corporate-verification"
+        ],
+        "summary": "Slot unggah dokumen perusahaan untuk Verifikator (US-1903 AC1): JPG/PNG paling besar 5.242.880 byte atau PDF paling\nbesar 10.485.760 byte; isi diperiksa saat perusahaan dibuat.",
+        "operationId": "corporate_client_document_upload_slot_by_admin",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DocumentSlotRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Slot unggah diterbitkan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CorporateUploadSlotEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Akun tanpa sub-peran Verifikator.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Ukuran yang dinyatakan melebihi batas, atau badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Jenis bukan image/jpeg, image/png, atau application/pdf, atau badan bukan JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Isian tidak valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Terlalu banyak slot unggah dalam satu jam.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Galat internal.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/backoffice/v1/corporate-client-summaries": {
       "get": {
         "tags": [
@@ -5719,7 +5845,7 @@
         "tags": [
           "corporate-verification"
         ],
-        "summary": "Membuat perusahaan Aktif dan mengundang HR pertama (US-1903 AC1-AC4). Perusahaan langsung Aktif tanpa\nantrean verifikasi; HR menerima tautan aktivasi (password dan TOTP) berlaku 24 jam dan sekali pakai.",
+        "summary": "Membuat perusahaan Aktif beserta dokumen NIB, NPWP, dan bukti kewenangan, lalu mengundang HR pertama (US-1903\nAC1-AC4). Perusahaan langsung Aktif tanpa antrean verifikasi; HR menerima tautan aktivasi berlaku 24 jam dan sekali\npakai.",
         "operationId": "corporate_client_create_by_admin",
         "requestBody": {
           "content": {
@@ -5783,7 +5909,7 @@
             }
           },
           "413": {
-            "description": "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).",
+            "description": "Berkas dokumen melebihi batas ukuran, atau badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).",
             "content": {
               "application/json": {
                 "schema": {
@@ -5793,7 +5919,7 @@
             }
           },
           "415": {
-            "description": "Badan bukan application/json.",
+            "description": "Badan bukan application/json, atau jenis berkas dokumen menurut isinya bukan JPG, PNG, atau PDF aman.",
             "content": {
               "application/json": {
                 "schema": {
@@ -5803,7 +5929,7 @@
             }
           },
           "422": {
-            "description": "Isian tidak valid.",
+            "description": "Isian tidak valid, dokumen belum lengkap, atau berkas dokumen tidak ditemukan/kedaluwarsa (`documents.<jenis>`).",
             "content": {
               "application/json": {
                 "schema": {
@@ -14519,6 +14645,33 @@
           "partner_share"
         ]
       },
+      "CorporateClientCreateDocuments": {
+        "type": "object",
+        "description": "ID slot unggah per jenis dokumen, dari `POST /backoffice/v1/corporate-client-document-upload-slots` yang berkasnya\nsudah diunggah. Isi berkas diperiksa saat perusahaan dibuat.",
+        "required": [
+          "nib",
+          "npwp",
+          "authority_proof"
+        ],
+        "properties": {
+          "authority_proof": {
+            "type": "string",
+            "description": "Bukti kewenangan HR pertama: surat kuasa atau surat penugasan dari direksi, bertanda tangan.",
+            "example": "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2c"
+          },
+          "nib": {
+            "type": "string",
+            "description": "Dokumen NIB.",
+            "example": "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2a"
+          },
+          "npwp": {
+            "type": "string",
+            "description": "Dokumen NPWP.",
+            "example": "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b"
+          }
+        },
+        "additionalProperties": false
+      },
       "CorporateClientCreateRequest": {
         "type": "object",
         "description": "Perusahaan baru dari Verifikator (US-1903 AC1).",
@@ -14528,9 +14681,14 @@
           "npwp",
           "office_address",
           "office_phone",
-          "hr_email"
+          "hr_email",
+          "documents"
         ],
         "properties": {
+          "documents": {
+            "$ref": "#/components/schemas/CorporateClientCreateDocuments",
+            "description": "Dokumen perusahaan yang diperiksa Verifikator (US-1903 AC1): ketiganya wajib, masing-masing slot berbeda."
+          },
           "hr_email": {
             "type": "string",
             "description": "Email HR pertama: penerima undangan aktivasi (password dan TOTP) di realm `korporat`.",
@@ -14549,19 +14707,15 @@
           },
           "nib": {
             "type": "string",
-            "description": "NIB (maks 64 karakter, tanpa spasi; format resmi belum ditetapkan).",
+            "description": "NIB: tepat 13 angka (KEPUTUSAN-325, sama dengan pendaftaran mandiri).",
             "example": "1234567890123",
-            "maxLength": 64,
-            "minLength": 1,
-            "pattern": "^[^\\s\\x00-\\x1f\\x7f-\\x9f\\u200b-\\u200f\\u202a-\\u202e\\u2066-\\u2069\\ufeff]+$"
+            "pattern": "^[0-9]{13}$"
           },
           "npwp": {
             "type": "string",
-            "description": "NPWP (Terbatas; maks 64 karakter, tanpa spasi).",
-            "example": "012345678901234",
-            "maxLength": 64,
-            "minLength": 1,
-            "pattern": "^[^\\s\\x00-\\x1f\\x7f-\\x9f\\u200b-\\u200f\\u202a-\\u202e\\u2066-\\u2069\\ufeff]+$"
+            "description": "NPWP badan (Terbatas): tepat 16 angka.",
+            "example": "0123456789012345",
+            "pattern": "^[0-9]{16}$"
           },
           "office_address": {
             "type": "string",

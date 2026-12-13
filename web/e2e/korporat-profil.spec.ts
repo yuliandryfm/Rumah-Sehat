@@ -9,6 +9,7 @@ import { expect, test, type Browser, type BrowserContext, type Page } from "@pla
 import {
   LABEL_DOKUMEN,
   aktivasiDariEmail,
+  pngSintetis,
   dataPerusahaan,
   daftarPerusahaan,
   jeda,
@@ -86,7 +87,8 @@ async function setujui(d: DataPerusahaan): Promise<void> {
 test.beforeAll(async ({ browser }) => {
   test.setTimeout(900_000);
   const v = await buatAdmin("verifikator-profil", ["verifier"]);
-  verifikator = await konteksBaru(browser);
+  // bypassCSP: unggah dokumen perusahaan dari Back Office ke object storage uji http (TD-190; AD-1).
+  verifikator = await konteksBaru(browser, true);
   await masuk(verifikator, E2E.backoffice(), v.akun);
   dataA = dataPerusahaan("P");
   dataB = dataPerusahaan("Q");
@@ -240,10 +242,10 @@ test("SA-3: HR biasa yang diundang hanya melihat Tim HR dan profil; API menolak 
   expect(tolak.status, tolak.teks).toBe(403);
 });
 
-// US-1903 sisi web korporat (penuntasan 2026-12-09): perusahaan yang dibuatkan Verifikator di Backoffice langsung Aktif,
-// HR pertama (Super Admin HR) mengaktifkan akun dari email undangan lalu masuk tanpa antrean verifikasi. Lampiran
-// dokumen perusahaan oleh Verifikator belum ada (US-1903 AC1 sisa), sehingga profil menyatakan belum ada dokumen.
-test("AD-1: Verifikator membuat perusahaan; HR pertama aktivasi dari email dan masuk ke perusahaan Aktif (katalog terbuka, profil tanpa dokumen); tautan aktivasi yang sama tidak membuka aktivasi lagi; NIB yang sama ditolak per isian (US-1903 AC1, AC2, AC4)", async ({ browser }) => {
+// US-1903 sisi web korporat (penuntasan 2026-12-09; lampiran dokumen TD-633): perusahaan yang dibuatkan Verifikator di
+// Backoffice beserta dokumen NIB, NPWP, dan bukti kewenangan langsung Aktif, HR pertama (Super Admin HR) mengaktifkan
+// akun dari email undangan lalu masuk tanpa antrean verifikasi dan melihat ketiga dokumen di profil perusahaan.
+test("AD-1: Verifikator membuat perusahaan beserta tiga dokumen; HR pertama aktivasi dari email dan masuk ke perusahaan Aktif (katalog terbuka, profil memuat tiga dokumen); tautan aktivasi yang sama tidak membuka aktivasi lagi; NIB yang sama ditolak per isian (US-1903 AC1, AC2, AC4)", async ({ browser }) => {
   const d = dataPerusahaan("R");
   const hr = akunBaru(d.emailHr, passwordAcak());
   await verifikator.goto(`${E2E.backoffice()}/verifikasi-perusahaan`);
@@ -256,6 +258,9 @@ test("AD-1: Verifikator membuat perusahaan; HR pertama aktivasi dari email dan m
     await form.getByLabel("Alamat kantor").fill(d.alamat);
     await form.getByLabel("Telepon kantor").fill(d.telepon);
     await form.getByLabel("Email HR pertama").fill(email);
+    await form.getByLabel("Dokumen NIB").setInputFiles({ name: "nib.png", mimeType: "image/png", buffer: pngSintetis(171) });
+    await form.getByLabel("Dokumen NPWP").setInputFiles({ name: "npwp.png", mimeType: "image/png", buffer: pngSintetis(172) });
+    await form.getByLabel("Bukti kewenangan HR pertama").setInputFiles({ name: "surat-kuasa.png", mimeType: "image/png", buffer: pngSintetis(173) });
     await form.getByRole("button", { name: "Buat perusahaan" }).click();
   };
   await isi(d.nib, d.emailHr);
@@ -275,7 +280,9 @@ test("AD-1: Verifikator membuat perusahaan; HR pertama aktivasi dari email dan m
   await p.goto(`${E2E.korporat()}/profil-perusahaan`);
   await expect(p.getByRole("region", { name: "Data perusahaan" }).getByText(d.namaBadan)).toBeVisible();
   await expect(p.getByRole("region", { name: "Status perusahaan" }).getByText("Aktif", { exact: true })).toBeVisible();
-  await expect(p.getByText("Belum ada dokumen verifikasi yang tersimpan di Ruang Sehat.")).toBeVisible();
+  // AC1: ketiga dokumen yang dilampirkan Verifikator tersimpan untuk perusahaan ini.
+  await expect(p.getByText("3 dari 3 dokumen tersimpan.")).toBeVisible();
+  await expect(p.getByRole("list", { name: "Dokumen verifikasi perusahaan" }).getByText("Tidak tersimpan")).toHaveCount(0);
   // HR pertama perusahaan buatan Verifikator adalah Super Admin HR: dapat mengundang rekan.
   await p.goto(`${E2E.korporat()}/kelola-hr`);
   await expect(p.getByRole("button", { name: "Undang rekan HR" })).toBeVisible();

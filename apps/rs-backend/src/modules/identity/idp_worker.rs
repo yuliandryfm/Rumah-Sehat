@@ -43,12 +43,15 @@ use super::idp_repo::{
 use super::idp_service::{
     IntentActor, IntentError, IntentRequest, record_intent, record_reenroll_intent,
 };
-use super::idp_worker_client::{CreateOutcome, IdpAdminCalls, IdpUserAdmin, KcUserSnapshot};
+use super::idp_worker_client::{
+    CreateOutcome, IdpAdminCalls, IdpUserAdmin, KcSessionDetail, KcUserSnapshot,
+};
 use super::keycloak::{KeycloakClient, KeycloakError};
 use super::phone_pending::{PhoneCryptoError, PhoneOpener};
 use super::registration;
 use super::registration_expiry::{FinalizeError, finalize_expired};
 use super::service::{AccountDirectory, RevocationReason, record_worker_revocations};
+use super::session_repo;
 use crate::modules::corporate::api as corporate;
 use crate::modules::profile::api as profile;
 use audit::{
@@ -100,6 +103,8 @@ static IDP_ACCOUNT_POLICY: ObjectPolicy = ObjectPolicy::non_clinical(
         FieldRule::name_only("reenroll_email"),
         // E-04 `email_changed` (F1-T57, ADR-030 amandemen 2026-12-07): nama saja, tanpa alamat lama atau baru.
         FieldRule::name_only("account_email"),
+        // US-110 (ADR-030 amandemen 2026-12-13): potret daftar sesi dibuat (nama saja, tanpa ID sesi atau alamat IP).
+        FieldRule::name_only("session_list"),
     ],
 );
 
@@ -164,6 +169,11 @@ enum Finish {
     /// Email Keycloak berubah ke alamat di luar rencana sesudah PUT (ID konfirmasi): niat gagal untuk rekonsiliasi,
     /// email lama tetap diberi tahu.
     EmailDiverged(Uuid),
+    /// Potret daftar sesi (`idp_list_sessions`, US-110 AC1): entri ditulis di transaksi hasil untuk permintaan itu.
+    SessionsListed {
+        request_id: Uuid,
+        sessions: Vec<KcSessionDetail>,
+    },
 }
 
 /// Hasil `idp_update_email` untuk transaksi hasil. Alamat tidak pernah ke `Debug` atau log.
@@ -219,6 +229,8 @@ pub const LOG_CONTACT_CHANGE_LOST_UPDATE: &str = "idp_email_change_lost_update";
 /// US-105 BLOKIR-1 c): job ditunda tanpa menghabiskan percobaan, sehingga email yang mungkin sudah berganti tidak
 /// pernah dicatat gagal tanpa pemberitahuan ke email lama.
 pub const LOG_CONTACT_CHANGE_SETTLE_DEFERRED: &str = "idp_email_change_settle_deferred";
+/// Batas baris sesi aktif per putaran penyapu retensi (US-110, pola A1.9).
+pub const SESSION_SWEEP_BATCH: i64 = 500;
 /// Batas baris ubah email per putaran penyapu retensi (pola A1.9).
 pub const EMAIL_CHANGE_SWEEP_BATCH: i64 = 500;
 /// Percobaan maksimal job pemberitahuan ke email lama.
@@ -437,6 +449,7 @@ impl IdpWorker {
         sweep_expired(&self.pool, &self.known, clock).await?;
         self.purge_expired_phones().await;
         self.sweep_email_change().await;
+        self.sweep_session_requests().await;
         run_batch(&self.pool, &self.cfg, clock, |job| self.handle(job)).await
     }
 
@@ -521,6 +534,8 @@ impl IdpWorker {
                 .end_other_sessions(&intent, &kc, last_attempt)
                 .await
                 .map(Step::Finish),
+            IdpJobKind::ListSessions => self.list_sessions(&intent, &kc).await.map(Step::Finish),
+            IdpJobKind::EndSession => self.end_session(&intent, &kc).await.map(Step::Finish),
         };
         match stepped {
             Ok(Step::Finish(finish)) => self.finish(&intent, &lease, finish).await,
@@ -567,6 +582,16 @@ impl IdpWorker {
             Ok(0) => {}
             Ok(requests) => tracing::info!(requests, "idp_email_change_swept"),
             Err(_) => tracing::warn!("idp_email_change_sweep_failed"),
+        }
+    }
+
+    /// Penyapu retensi sesi aktif (US-110, pola A1.9): entri potret (alamat IP) lewat umur bukti kepemilikan dan
+    /// permintaan final lewat 24 jam, satu batch per putaran. Gagal hanya dicatat.
+    async fn sweep_session_requests(&self) {
+        match session_repo::sweep(&self.pool, SESSION_SWEEP_BATCH).await {
+            Ok(0) => {}
+            Ok(rows) => tracing::info!(rows, "idp_session_requests_swept"),
+            Err(_) => tracing::warn!("idp_session_requests_sweep_failed"),
         }
     }
 
@@ -1357,23 +1382,32 @@ impl IdpWorker {
         kc: &IdpAdminCalls<'_>,
         last_attempt: bool,
     ) -> Result<Finish, &'static str> {
-        let Some(origin) = i.origin else {
-            return Ok(Finish::Rejected(Refusal::OriginState));
-        };
-        match self.origin_status(origin).await? {
-            Some((op, Some(st)))
-                if op == IdpJobKind::UpdateEmail.operation()
-                    && st == IntentStatus::Succeeded.as_str() => {}
-            _ => return Ok(Finish::Rejected(Refusal::OriginState)),
-        }
-        let keep = {
-            let mut conn = self.pool.acquire().await.map_err(|_| "database")?;
-            email_change_repo::keep_session_for_intent(&mut conn, origin, i.account_id)
-                .await
-                .map_err(|_| "database")?
-        };
-        let Some(keep) = keep else {
-            return Ok(Finish::Rejected(Refusal::OriginState));
+        let keep = if i.purpose == IntentPurpose::UserRequest {
+            // US-110 AC3: sesi yang dipertahankan = sesi pemohon, dari permintaannya.
+            match self.session_request(i).await? {
+                Some(r) => Some(r.current_session_id),
+                None => return Ok(Finish::Rejected(Refusal::SessionRequestMissing)),
+            }
+        } else {
+            let Some(origin) = i.origin else {
+                return Ok(Finish::Rejected(Refusal::OriginState));
+            };
+            match self.origin_status(origin).await? {
+                Some((op, Some(st)))
+                    if op == IdpJobKind::UpdateEmail.operation()
+                        && st == IntentStatus::Succeeded.as_str() => {}
+                _ => return Ok(Finish::Rejected(Refusal::OriginState)),
+            }
+            let keep = {
+                let mut conn = self.pool.acquire().await.map_err(|_| "database")?;
+                email_change_repo::keep_session_for_intent(&mut conn, origin, i.account_id)
+                    .await
+                    .map_err(|_| "database")?
+            };
+            let Some(keep) = keep else {
+                return Ok(Finish::Rejected(Refusal::OriginState));
+            };
+            keep
         };
         let Some(subject) = i.idp_subject.as_deref() else {
             return Ok(Finish::Rejected(Refusal::AccountState));
@@ -1443,7 +1477,81 @@ impl IdpWorker {
         }
     }
 
-    /// Mencatat pencabutan sesi (alasan `email_changed`) lalu menyalinnya ke Valkey bila tersedia.
+    /// Permintaan sesi aktif milik niat (US-110); `None` = tidak ada untuk akun niat.
+    async fn session_request(
+        &self,
+        i: &Intent,
+    ) -> Result<Option<session_repo::RequestRow>, &'static str> {
+        let mut conn = self.pool.acquire().await.map_err(|_| "database")?;
+        session_repo::request_for_intent(&mut conn, i.id, i.account_id)
+            .await
+            .map_err(|_| "database")
+    }
+
+    /// `idp_list_sessions` (US-110 AC1): satu `GET users/{id}/sessions`; hasilnya potret yang ditulis di transaksi hasil.
+    async fn list_sessions(
+        &self,
+        i: &Intent,
+        kc: &IdpAdminCalls<'_>,
+    ) -> Result<Finish, &'static str> {
+        let Some(request) = self.session_request(i).await? else {
+            return Ok(Finish::Rejected(Refusal::SessionRequestMissing));
+        };
+        let Some(subject) = i.idp_subject.as_deref() else {
+            return Ok(Finish::Rejected(Refusal::AccountState));
+        };
+        match kc.session_details(i.realm, subject).await {
+            Ok(Some(sessions)) => Ok(Finish::SessionsListed {
+                request_id: request.id,
+                sessions,
+            }),
+            Ok(None) | Err(KeycloakError::NotFound) => {
+                Ok(Finish::Rejected(Refusal::IdpUserMissing))
+            }
+            Err(e) => Err(transient_code(e)),
+        }
+    }
+
+    /// `idp_end_session` (US-110 AC2, AC5): sesi sasaran harus ada di `GET users/{id}/sessions` pengguna akun niat
+    /// (kepemilikan diperiksa terhadap Keycloak, bukan hanya database yang dapat ditulis `api`). Tidak ada = niat ditolak
+    /// tanpa panggilan tulis. Ada = pencabutan dicatat ulang (idempoten) lalu `DELETE sessions/{id}`.
+    async fn end_session(
+        &self,
+        i: &Intent,
+        kc: &IdpAdminCalls<'_>,
+    ) -> Result<Finish, &'static str> {
+        let Some(request) = self.session_request(i).await? else {
+            return Ok(Finish::Rejected(Refusal::SessionRequestMissing));
+        };
+        let Some(target) = request.target_session_id else {
+            return Ok(Finish::Rejected(Refusal::SessionRequestMissing));
+        };
+        let Some(subject) = i.idp_subject.as_deref() else {
+            return Ok(Finish::Rejected(Refusal::AccountState));
+        };
+        let sessions = match kc.sessions(i.realm, subject).await {
+            Ok(Some(s)) => s,
+            Ok(None) | Err(KeycloakError::NotFound) => {
+                return Ok(Finish::Rejected(Refusal::IdpUserMissing));
+            }
+            Err(e) => return Err(transient_code(e)),
+        };
+        if !sessions.contains(&target) {
+            return Ok(Finish::Rejected(Refusal::SessionNotListed));
+        }
+        self.revoke_and_publish(i, std::slice::from_ref(&target))
+            .await?;
+        match kc.delete_session(i.realm, &target).await {
+            Ok(()) | Err(KeycloakError::NotFound) => Ok(Finish::Succeeded {
+                adopt: None,
+                found: None,
+            }),
+            Err(e) => Err(transient_code(e)),
+        }
+    }
+
+    /// Mencatat pencabutan sesi (alasan `email_changed`, atau `user_revoke` untuk permintaan pemilik US-110) lalu
+    /// menyalinnya ke Valkey bila tersedia.
     async fn revoke_and_publish(
         &self,
         i: &Intent,
@@ -1452,11 +1560,16 @@ impl IdpWorker {
         if sessions.is_empty() {
             return Ok(());
         }
+        let reason = if i.purpose == IntentPurpose::UserRequest {
+            RevocationReason::UserRevoke
+        } else {
+            RevocationReason::EmailChanged
+        };
         let recorded = record_worker_revocations(
             &self.pool,
             i.account_id,
             sessions,
-            RevocationReason::EmailChanged,
+            reason,
             self.clock.as_ref(),
         )
         .await
@@ -1597,7 +1710,7 @@ fn validate(row: IntentRow, kind: IdpJobKind) -> Result<Intent, (Option<Box<Inte
     };
     if !realm_matches
         || !valid_combination(kind, purpose, realm)
-        || kind.needs_origin() != intent.origin.is_some()
+        || kind.needs_origin(purpose) != intent.origin.is_some()
     {
         return Err((Some(Box::new(intent)), Refusal::InvalidIntent));
     }
@@ -1751,7 +1864,12 @@ async fn write_result(
     let failed = match finish {
         Finish::Succeeded { adopt, found } => {
             transition(conn, i, IntentStatus::Succeeded, None).await?;
-            let mut e = base_event(i, tenant, success_action(i.kind), Outcome::success())?;
+            let mut e = base_event(
+                i,
+                tenant,
+                success_action(i.kind, i.purpose),
+                Outcome::success(),
+            )?;
             if adopt.is_some() {
                 e = e
                     .change(FieldChange::new(
@@ -1856,7 +1974,10 @@ async fn write_result(
                     .change(FieldChange::changed("idp_sessions"))
                     .change(FieldChange::changed(RESET_PENDING_AUDIT_FIELD)),
                 IdpJobKind::SendWaReenroll => e.change(FieldChange::changed("reenroll_email")),
-                IdpJobKind::EndOtherSessions => e.change(FieldChange::changed("idp_sessions")),
+                IdpJobKind::EndOtherSessions | IdpJobKind::EndSession => {
+                    e.change(FieldChange::changed("idp_sessions"))
+                }
+                IdpJobKind::ListSessions => e.change(FieldChange::changed("session_list")),
                 IdpJobKind::CreateUser | IdpJobKind::UpdateEmail => e,
             };
             if i.kind == IdpJobKind::ResetWaFactor {
@@ -1892,6 +2013,23 @@ async fn write_result(
             )
             .await?
         }
+        Finish::SessionsListed {
+            request_id,
+            sessions,
+        } => {
+            transition(conn, i, IntentStatus::Succeeded, None).await?;
+            session_repo::insert_entries(conn, request_id, &sessions).await?;
+            events.push(
+                base_event(
+                    i,
+                    tenant,
+                    success_action(i.kind, i.purpose),
+                    Outcome::success(),
+                )?
+                .change(FieldChange::changed("session_list")),
+            );
+            None
+        }
         Finish::EmailDiverged(confirmation_id) => {
             email_change_result(conn, i, tenant, confirmation_id, None, clock, &mut events).await?
         }
@@ -1901,7 +2039,7 @@ async fn write_result(
             events.push(base_event(
                 i,
                 tenant,
-                failure_action(i.kind),
+                failure_action(i.kind, i.purpose),
                 Outcome::failure(audit_code(reason)?),
             )?);
             let ctx = AuditContext::new(i.correlation, Source::component(SourceComponent::Worker));
@@ -1930,7 +2068,7 @@ async fn write_result(
             let mut e = base_event(
                 i,
                 tenant,
-                failure_action(i.kind),
+                failure_action(i.kind, i.purpose),
                 Outcome::failure(audit_code(r.code())?),
             )?;
             let mut extra: Vec<AuditEvent> = Vec::new();
@@ -1995,7 +2133,7 @@ async fn write_result(
                                 base_event(
                                     i,
                                     tenant,
-                                    failure_action(i.kind),
+                                    failure_action(i.kind, i.purpose),
                                     Outcome::failure(audit_code(r.code())?),
                                 )?
                                 .change(FieldChange::new(
@@ -2121,8 +2259,13 @@ async fn email_change_result(
             )
             .await?;
             events.push(
-                base_event(i, tenant, success_action(i.kind), Outcome::success())?
-                    .change(FieldChange::changed("account_email")),
+                base_event(
+                    i,
+                    tenant,
+                    success_action(i.kind, i.purpose),
+                    Outcome::success(),
+                )?
+                .change(FieldChange::changed("account_email")),
             );
             Ok(None)
         }
@@ -2139,7 +2282,7 @@ async fn email_change_result(
             events.push(base_event(
                 i,
                 tenant,
-                failure_action(i.kind),
+                failure_action(i.kind, i.purpose),
                 Outcome::failure(audit_code(r.code())?),
             )?);
             Ok(Some(code(r.code())))
@@ -2152,7 +2295,7 @@ fn origin_of(i: &Intent) -> Uuid {
     i.origin.unwrap_or(i.id)
 }
 
-fn success_action(kind: IdpJobKind) -> &'static str {
+fn success_action(kind: IdpJobKind, purpose: IntentPurpose) -> &'static str {
     match kind {
         IdpJobKind::CreateUser => "idp_user_provisioned",
         IdpJobKind::SendActivation => "idp_activation_email_sent",
@@ -2163,11 +2306,16 @@ fn success_action(kind: IdpJobKind) -> &'static str {
         IdpJobKind::ResetWaFactor => "wa_factor_reset",
         IdpJobKind::SendWaReenroll => "wa_reenroll_email_sent",
         IdpJobKind::UpdateEmail => "email_changed",
+        IdpJobKind::EndOtherSessions if purpose == IntentPurpose::UserRequest => {
+            "other_sessions_ended"
+        }
         IdpJobKind::EndOtherSessions => "email_change_sessions_ended",
+        IdpJobKind::ListSessions => "session_list_built",
+        IdpJobKind::EndSession => "session_ended",
     }
 }
 
-fn failure_action(kind: IdpJobKind) -> &'static str {
+fn failure_action(kind: IdpJobKind, purpose: IntentPurpose) -> &'static str {
     match kind {
         IdpJobKind::CreateUser => "idp_user_provisioning_failed",
         IdpJobKind::SendActivation => "idp_activation_email_refused",
@@ -2178,7 +2326,12 @@ fn failure_action(kind: IdpJobKind) -> &'static str {
         IdpJobKind::ResetWaFactor => "wa_factor_reset_refused",
         IdpJobKind::SendWaReenroll => "wa_reenroll_email_refused",
         IdpJobKind::UpdateEmail => "email_change_refused",
+        IdpJobKind::EndOtherSessions if purpose == IntentPurpose::UserRequest => {
+            "other_sessions_end_failed"
+        }
         IdpJobKind::EndOtherSessions => "email_change_sessions_end_failed",
+        IdpJobKind::ListSessions => "session_list_failed",
+        IdpJobKind::EndSession => "session_end_refused",
     }
 }
 

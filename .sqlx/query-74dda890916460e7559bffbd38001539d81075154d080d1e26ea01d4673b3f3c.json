@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT DISTINCT patient_id AS \"patient_id!\" FROM app.consent_record WHERE consent_text_version_id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "patient_id!",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "consent_record",
+            "name": "patient_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "74dda890916460e7559bffbd38001539d81075154d080d1e26ea01d4673b3f3c"
+}

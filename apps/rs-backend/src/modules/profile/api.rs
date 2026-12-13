@@ -539,6 +539,9 @@ pub struct ProfileView {
     pub sex: String,
     /// Nomor HP berbentuk `+62...`; kosong bila belum diisi.
     pub phone: Option<String>,
+    /// Email akun (hanya baca, US-105, wireframe a03; TD-690); diubah lewat alur ubah email (US-105 AC4).
+    /// `None` bila akun tidak lagi aktif atau sudah dianonimkan.
+    pub email: Option<String>,
     /// `not_uploaded` | `pending` | `approved` | `rejected`.
     pub identity_status: &'static str,
     /// Waktu pasien mengonfirmasi data pendaftarannya; `None` = belum terkonfirmasi (KEPUTUSAN-524). Data

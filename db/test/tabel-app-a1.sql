@@ -709,7 +709,7 @@ SELECT pg_temp.uji_tolak('F1-T57 NEG niat end_other_sessions tanpa niat asal (23
   $q$INSERT INTO app.idp_provisioning_intent (id, account_id, idp_realm, operation, purpose, correlation_id) VALUES ('00000000-0000-7000-8000-0000000ec206', '00000000-0000-7000-8000-00000000a002', 'pasien', 'end_other_sessions', 'email_change', '00000000-0000-7000-8000-0000000ec0ff')$q$,
   '23514', 'ck_idp_provisioning_intent_origin');
 SELECT pg_temp.uji_tolak('F1-T57 NEG niat end_other_sessions tujuan lain (23514)', 'rs_worker',
-  $q$INSERT INTO app.idp_provisioning_intent (id, account_id, idp_realm, operation, purpose, origin_intent_id, correlation_id) VALUES ('00000000-0000-7000-8000-0000000ec207', '00000000-0000-7000-8000-00000000a002', 'pasien', 'end_other_sessions', 'session_revocation', '00000000-0000-7000-8000-0000000ec201', '00000000-0000-7000-8000-0000000ec0ff')$q$,
+  $q$INSERT INTO app.idp_provisioning_intent (id, account_id, idp_realm, operation, purpose, origin_intent_id, correlation_id) VALUES ('00000000-0000-7000-8000-0000000ec207', '00000000-0000-7000-8000-00000000a002', 'pasien', 'end_other_sessions', 'session_revocation', NULL, '00000000-0000-7000-8000-0000000ec0ff')$q$,
   '23514', 'ck_idp_provisioning_intent_purpose');
 -- Sebelum konfirmasi sah: sesudahnya UQ(request_id) menolak lebih dulu (23505) dan FK tidak teruji.
 SELECT pg_temp.uji_tolak('F1-T57 NEG konfirmasi pengajuan akun lain (FK komposit, 23503)', 'rs_api',
@@ -756,6 +756,74 @@ SELECT pg_temp.uji_tolak('TD-653 NEG admin_invitation_cancellation untuk operasi
 SELECT pg_temp.uji_tolak('TD-653 NEG admin_invitation_cancellation tanpa niat asal', 'rs_api',
   'INSERT INTO app.idp_provisioning_intent (id, account_id, idp_realm, operation, purpose, correlation_id) VALUES (''00000000-0000-7000-8000-00000000b027'', ''00000000-0000-7000-8000-00000000a020'', ''admin'', ''delete_orphan'', ''admin_invitation_cancellation'', ''00000000-0000-7000-8000-00000000c001'')',
   '23514', 'ck_idp_provisioning_intent_origin');
+-- US-110 bagian pasien (migrasi 20261213100000; ADR-030 amandemen 2026-12-13): sesi aktif lewat worker IdP.
+SELECT pg_temp.uji_nol('US-110 idp_session_request dan idp_session_list_entry: komentar kelas O modul identitas, index persis',
+  ARRAY(SELECT x FROM (
+    SELECT 'komentar ' || t || ': ' || coalesce(obj_description(t::regclass, 'pg_class'), '<tidak ada>') AS x
+      FROM unnest(ARRAY['app.idp_session_request','app.idp_session_list_entry']) t
+     WHERE obj_description(t::regclass, 'pg_class') IS DISTINCT FROM 'class:O module:identitas'
+    UNION ALL
+    SELECT pg_temp.uji_indeks('app.idp_session_request', ARRAY[
+      'CREATE UNIQUE INDEX pk_idp_session_request ON app.idp_session_request USING btree (id)',
+      'CREATE UNIQUE INDEX uq_idp_session_request_intent_id ON app.idp_session_request USING btree (intent_id)',
+      'CREATE INDEX ix_idp_session_request_account_id_created_at ON app.idp_session_request USING btree (account_id, created_at)',
+      'CREATE INDEX ix_idp_session_request_created_at ON app.idp_session_request USING btree (created_at)'])
+    UNION ALL
+    SELECT pg_temp.uji_indeks('app.idp_session_list_entry', ARRAY[
+      'CREATE UNIQUE INDEX pk_idp_session_list_entry ON app.idp_session_list_entry USING btree (id)',
+      'CREATE UNIQUE INDEX uq_idp_session_list_entry_request_id_idp_session_id ON app.idp_session_list_entry USING btree (request_id, idp_session_id)'])
+  ) q));
+SELECT pg_temp.uji_boleh('US-110 rs_api INSERT niat list_sessions (user_request, pasien) tanpa niat asal', 'rs_api',
+  $q$INSERT INTO app.idp_provisioning_intent (id, account_id, idp_realm, operation, purpose, correlation_id) VALUES ('00000000-0000-7000-8000-0000000f1101', '00000000-0000-7000-8000-00000000a002', 'pasien', 'list_sessions', 'user_request', '00000000-0000-7000-8000-0000000f11ff')$q$, 1);
+SELECT pg_temp.uji_boleh('US-110 rs_api INSERT niat end_session (user_request, pasien)', 'rs_api',
+  $q$INSERT INTO app.idp_provisioning_intent (id, account_id, idp_realm, operation, purpose, correlation_id) VALUES ('00000000-0000-7000-8000-0000000f1102', '00000000-0000-7000-8000-00000000a002', 'pasien', 'end_session', 'user_request', '00000000-0000-7000-8000-0000000f11ff')$q$, 1);
+SELECT pg_temp.uji_boleh('US-110 rs_api INSERT niat end_other_sessions (user_request) tanpa niat asal', 'rs_api',
+  $q$INSERT INTO app.idp_provisioning_intent (id, account_id, idp_realm, operation, purpose, correlation_id) VALUES ('00000000-0000-7000-8000-0000000f1103', '00000000-0000-7000-8000-00000000a002', 'pasien', 'end_other_sessions', 'user_request', '00000000-0000-7000-8000-0000000f11ff')$q$, 1);
+SELECT pg_temp.uji_tolak('US-110 NEG user_request di realm korporat (23514)', 'rs_api',
+  $q$INSERT INTO app.idp_provisioning_intent (id, account_id, idp_realm, operation, purpose, correlation_id) VALUES ('00000000-0000-7000-8000-0000000f1104', '00000000-0000-7000-8000-00000000a010', 'korporat', 'list_sessions', 'user_request', '00000000-0000-7000-8000-0000000f11ff')$q$,
+  '23514', 'ck_idp_provisioning_intent_purpose_realm');
+SELECT pg_temp.uji_tolak('US-110 NEG end_session dengan tujuan lain (23514)', 'rs_api',
+  $q$INSERT INTO app.idp_provisioning_intent (id, account_id, idp_realm, operation, purpose, correlation_id) VALUES ('00000000-0000-7000-8000-0000000f1105', '00000000-0000-7000-8000-00000000a002', 'pasien', 'end_session', 'email_change', '00000000-0000-7000-8000-0000000f11ff')$q$,
+  '23514', 'ck_idp_provisioning_intent_purpose');
+SELECT pg_temp.uji_tolak('US-110 NEG end_other_sessions user_request dengan niat asal (23514)', 'rs_api',
+  $q$INSERT INTO app.idp_provisioning_intent (id, account_id, idp_realm, operation, purpose, origin_intent_id, correlation_id) VALUES ('00000000-0000-7000-8000-0000000f1106', '00000000-0000-7000-8000-00000000a002', 'pasien', 'end_other_sessions', 'user_request', '00000000-0000-7000-8000-0000000f1101', '00000000-0000-7000-8000-0000000f11ff')$q$,
+  '23514', 'ck_idp_provisioning_intent_origin');
+SELECT pg_temp.uji_boleh('US-110 rs_api mencatat permintaan daftar sesi', 'rs_api',
+  $q$INSERT INTO app.idp_session_request (id, account_id, intent_id, current_session_id) VALUES ('00000000-0000-7000-8000-0000000f1201', '00000000-0000-7000-8000-00000000a002', '00000000-0000-7000-8000-0000000f1101', 'sesi-uji')$q$, 1);
+SELECT pg_temp.uji_tolak('US-110 NEG permintaan untuk niat akun lain (FK komposit, 23503)', 'rs_api',
+  $q$INSERT INTO app.idp_session_request (id, account_id, intent_id, current_session_id) VALUES ('00000000-0000-7000-8000-0000000f1202', '00000000-0000-7000-8000-00000000a010', '00000000-0000-7000-8000-0000000f1102', 'sesi-uji')$q$,
+  '23503', 'fk_idp_session_request_intent_id_account_id');
+SELECT pg_temp.uji_tolak('US-110 NEG sasaran sama dengan sesi pemohon (23514)', 'rs_api',
+  $q$INSERT INTO app.idp_session_request (id, account_id, intent_id, current_session_id, target_session_id) VALUES ('00000000-0000-7000-8000-0000000f1203', '00000000-0000-7000-8000-00000000a002', '00000000-0000-7000-8000-0000000f1102', 'sesi-uji', 'sesi-uji')$q$,
+  '23514', 'ck_idp_session_request_target_session_id');
+SELECT pg_temp.uji_tolak('US-110 NEG ID sesi di luar pola (23514)', 'rs_api',
+  $q$INSERT INTO app.idp_session_request (id, account_id, intent_id, current_session_id, target_session_id) VALUES ('00000000-0000-7000-8000-0000000f1204', '00000000-0000-7000-8000-00000000a002', '00000000-0000-7000-8000-0000000f1102', 'sesi-uji', 'sesi; DROP')$q$,
+  '23514', 'ck_idp_session_request_target_session_id');
+SELECT pg_temp.uji_tolak('US-110 NEG permintaan kedua untuk niat yang sama (23505)', 'rs_api',
+  $q$INSERT INTO app.idp_session_request (id, account_id, intent_id, current_session_id) VALUES ('00000000-0000-7000-8000-0000000f1205', '00000000-0000-7000-8000-00000000a002', '00000000-0000-7000-8000-0000000f1101', 'sesi-uji')$q$,
+  '23505', 'uq_idp_session_request_intent_id');
+SELECT pg_temp.uji_boleh('US-110 rs_worker menulis entri potret', 'rs_worker',
+  $q$INSERT INTO app.idp_session_list_entry (id, request_id, idp_session_id, ip_address, started_at, last_access_at, client_ids) VALUES ('00000000-0000-7000-8000-0000000f1301', '00000000-0000-7000-8000-0000000f1201', 'sesi-uji', '203.0.113.9', now(), now(), ARRAY['rs-pasien-mobile'])$q$, 1);
+SELECT pg_temp.uji_tolak('US-110 NEG entri ganda per daftar (23505)', 'rs_worker',
+  $q$INSERT INTO app.idp_session_list_entry (id, request_id, idp_session_id) VALUES ('00000000-0000-7000-8000-0000000f1302', '00000000-0000-7000-8000-0000000f1201', 'sesi-uji')$q$,
+  '23505', 'uq_idp_session_list_entry_request_id_idp_session_id');
+SELECT pg_temp.uji_tolak('US-110 NEG pekerja privasi membaca entri potret (belum diberi hak)', 'rs_privacy_worker_login',
+  $q$SELECT count(*) FROM app.idp_session_list_entry$q$, '42501', 'permission denied');
+-- Review DBA US-110: tanpa UPDATE (created_at jam server hanya saat INSERT; entri tidak boleh berpindah daftar).
+SELECT pg_temp.uji_tolak('US-110 NEG rs_api memajukan created_at permintaan (42501)', 'rs_api',
+  $q$UPDATE app.idp_session_request SET created_at = now() + interval '1 day' WHERE id = '00000000-0000-7000-8000-0000000f1201'$q$,
+  '42501', 'permission denied');
+SELECT pg_temp.uji_tolak('US-110 NEG rs_worker memajukan created_at permintaan (42501)', 'rs_worker',
+  $q$UPDATE app.idp_session_request SET created_at = now() + interval '1 day' WHERE id = '00000000-0000-7000-8000-0000000f1201'$q$,
+  '42501', 'permission denied');
+SELECT pg_temp.uji_tolak('US-110 NEG rs_worker memindahkan entri ke daftar lain lewat request_id (42501)', 'rs_worker',
+  $q$UPDATE app.idp_session_list_entry SET request_id = '00000000-0000-7000-8000-0000000f1201' WHERE id = '00000000-0000-7000-8000-0000000f1301'$q$,
+  '42501', 'permission denied');
+SELECT pg_temp.uji_boleh('US-110 rs_api mencatat pencabutan sesi alasan user_revoke', 'rs_api',
+  'INSERT INTO app.session_revocation (id, account_id, idp_session_id, reason_code, expires_at) VALUES (''00000000-0000-7000-8000-0000000f1401'', ''00000000-0000-7000-8000-00000000a002'', ''sesi-ur-1'', ''user_revoke'', now() + interval ''90 days'')', 1);
+SELECT pg_temp.uji_boleh('US-110 rs_worker menghapus entri potret (penyapu)', 'rs_worker',
+  $q$DELETE FROM app.idp_session_list_entry WHERE id = '00000000-0000-7000-8000-0000000f1301'$q$, 1);
+
 ROLLBACK;
 
 DO $$
@@ -766,7 +834,8 @@ BEGIN
      OR EXISTS (SELECT 1 FROM app.idp_provisioning_intent_state) OR EXISTS (SELECT 1 FROM app.idp_wa_reset_admission)
      OR EXISTS (SELECT 1 FROM app.idp_phone_pending) OR EXISTS (SELECT 1 FROM app.email_change_request)
      OR EXISTS (SELECT 1 FROM app.email_change_token) OR EXISTS (SELECT 1 FROM app.email_change_confirmation)
-     OR EXISTS (SELECT 1 FROM app.email_change_notice) THEN
+     OR EXISTS (SELECT 1 FROM app.email_change_notice) OR EXISTS (SELECT 1 FROM app.idp_session_request)
+     OR EXISTS (SELECT 1 FROM app.idp_session_list_entry) THEN
     RAISE EXCEPTION 'GAGAL pembersihan tabel-app-a1: data uji tersisa';
   END IF;
   RAISE NOTICE 'LULUS pembersihan tabel-app-a1: tidak ada data uji tersisa (ROLLBACK)';

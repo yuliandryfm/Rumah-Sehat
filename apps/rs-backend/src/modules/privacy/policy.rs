@@ -19,3 +19,9 @@ pub(super) fn data_subject_request() -> Policy {
 pub(super) fn own_consents() -> Policy {
     Policy::patient()
 }
+
+/// Persetujuan ulang atas versi teks yang berlaku (US-104 AC4): hanya akun pasien, untuk dirinya sendiri (tanpa ID
+/// objek di path; pasien diambil dari akun pemanggil).
+pub(super) fn consent_grant() -> Policy {
+    Policy::patient()
+}

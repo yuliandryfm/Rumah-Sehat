@@ -30,18 +30,36 @@
 //! `cek_undangan_hr`). Backend tidak punya jalur "undang ulang": email yang sama ditolak selama akunnya belum
 //! terhapus, sehingga tidak ada akun atau niat ganda.
 //!
-//! Dokumen perusahaan (NIB, NPWP, bukti kewenangan) TIDAK dilampirkan di endpoint ini: jalur unggah dokumen
-//! perusahaan (upload slot, validasi isi, penetralan PDF ADR-018) adalah F1-T102 yang belum ada; perusahaan
-//! dibuatkan dapat dilengkapi dokumennya lewat jalur itu `[TIDAK DIKETAHUI]` (lihat laporan F1-T105).
+//! **Dokumen perusahaan** (US-1903 AC1 "Verifikator mengisi data perusahaan, dokumen, bukti kewenangan, dan email HR
+//! pertama"; TD-633): ketiga jenis (NIB, NPWP, bukti kewenangan) WAJIB dilampirkan Verifikator di permintaan yang sama,
+//! satu slot unggah per jenis. Alur tiga langkah ADR-018 seperti penetapan Super Admin HR (`legal_change/assign.rs`):
+//! (1) [`create_slot`] menerbitkan slot milik akun Verifikator (tujuan `CorporateDocument`, kuota bersama slot dokumen
+//! perusahaan per akun per jam), (2) peramban mengunggah langsung ke object storage, (3) permintaan pembuatan membawa
+//! ketiga ID slot. Isi berkas diperiksa sebelum transaksi (pemeriksa PDF dapat lambat; slot akun lain, kedaluwarsa,
+//! atau sudah dipakai = `422` per jenis tanpa membedakan sebabnya), lalu di transaksi pembuatan yang sama ketiga
+//! `stored_file` dan baris `corporate_client_document` disisipkan bersama E-10 `corporate_document_uploaded` per
+//! dokumen (pelaku Verifikator, tenant perusahaan; hanya jenis dokumen, tanpa nama berkas, ukuran, atau kunci objek).
+//! Transaksi gagal (NIB/email ganda, audit) = berkas tervalidasi dibuang; Verifikator mengunggah ulang. Berkas yang
+//! ditolak isinya (413/415) tercatat E-10 hasil gagal `corporate_client_create_rejected` beralasan tertutup.
+//!
+//! Format NIB (13 angka) dan NPWP badan (16 angka) sama dengan pendaftaran mandiri dan koreksi data (KEPUTUSAN-325,
+//! `domain::nib_format`/`npwp_format`), menggantikan pemeriksaan panjang saja KEPUTUSAN-333.
 //!
 //! Gagal (email atau NIB ganda): tidak ada efek; E-10 hasil gagal di transaksi tersendiri dengan objek akun
 //! Verifikator (perusahaan yang diminta belum ada) supaya tidak membuka perusahaan atau akun lain.
 
 use super::api::CorporateVerification;
+use super::documents::{DOCUMENT_POLICY, UPLOADED_ACTION};
+use super::domain::{
+    DOCUMENT_SLOT_WINDOW, DOCUMENT_SLOTS_PER_WINDOW, DocumentKind, nib_format, npwp_format,
+};
 use super::error::CorporateError;
-use super::repo::{self, NewAdminClient};
+use super::repo::{self, NewAdminClient, NewDocument};
 use crate::modules::identity::api::{
     HrInviteError, IntentActor, normalize_hr_email, register_hr_invitation,
+};
+use crate::modules::platform::api::{
+    self as files, FileError, UploadPurpose, UploadSlotRequest, UploadTicket, ValidatedUpload,
 };
 use audit::{
     Actor, AuditContext, AuditEvent, AuditedTxError, Code, EventCode, FieldChange, FieldRule,
@@ -50,10 +68,12 @@ use audit::{
 use authz::Principal;
 use envelope::FieldError;
 use foundation::{Clock, FixedClock, Sensitive, Uuid, new_id};
+use observability::security;
 use sqlx::PgPool;
 use std::convert::Infallible;
 use std::fmt;
 use std::net::IpAddr;
+use std::sync::Arc;
 
 const CLIENT_CREATED_ACTION: &str = "corporate_client_created_by_admin";
 const HR_INVITED_ACTION: &str = "corporate_admin_account_invited";
@@ -63,14 +83,14 @@ const MEMBERSHIP_GRANTED_ACTION: &str = "corporate_membership_granted";
 const CREATE_REJECTED_ACTION: &str = "corporate_client_create_rejected";
 const NIB_TAKEN_REASON: &str = "nib_already_registered";
 const EMAIL_TAKEN_REASON: &str = "hr_email_in_use";
+/// Pola rute slot unggah dokumen perusahaan oleh Verifikator (security log batas kuota).
+pub(super) const SLOT_ROUTE: &str = "/backoffice/v1/corporate-client-document-upload-slots";
 
 /// Percobaan menulis event hasil gagal di transaksi tersendiri (coding-standards §4.4 butir 3).
 pub(super) const FAILED_AUDIT_ATTEMPTS: usize = 3;
 
 /// Batas panjang sama dengan CHECK `ck_corporate_client_*` (pertahanan lapis kedua, coding-standards §5.1).
 pub(super) const LEGAL_NAME_MAX: usize = 200;
-const NIB_MAX: usize = 64;
-const NPWP_MAX: usize = 64;
 pub(super) const ADDRESS_MAX: usize = 500;
 pub(super) const PHONE_MAX: usize = 32;
 
@@ -116,6 +136,8 @@ pub struct NewCorporateClientInput {
     pub office_phone: String,
     /// Email HR pertama (penerima undangan aktivasi).
     pub hr_email: Sensitive<String>,
+    /// ID slot unggah per jenis dokumen (`nib`, `npwp`, `authority_proof`), mentah dari permintaan.
+    pub documents: Vec<(String, String)>,
 }
 
 impl fmt::Debug for NewCorporateClientInput {
@@ -144,6 +166,8 @@ struct Validated {
     office_address: String,
     office_phone: String,
     hr_email: String,
+    /// Satu slot per jenis, urut [`DocumentKind::ALL`].
+    documents: Vec<(DocumentKind, Uuid)>,
 }
 
 pub(super) fn field(name: &str, code: &str, message: &str) -> FieldError {
@@ -171,6 +195,40 @@ pub(super) fn is_invisible_format(c: char) -> bool {
     )
 }
 
+/// ID slot unggah ketiga jenis dokumen: setiap jenis wajib tepat satu, berupa UUID, dan slotnya berbeda (satu berkas
+/// satu dokumen, `uq_corporate_client_document_stored_file_id`). Galat per jenis di field `documents.<jenis>`.
+fn validate_documents(
+    raw: &[(String, String)],
+    errors: &mut Vec<FieldError>,
+) -> Vec<(DocumentKind, Uuid)> {
+    let mut out = Vec::with_capacity(DocumentKind::ALL.len());
+    for kind in DocumentKind::ALL {
+        let name = format!("documents.{}", kind.as_str());
+        let slot = raw
+            .iter()
+            .find(|(k, _)| k == kind.as_str())
+            .and_then(|(_, s)| Uuid::parse_str(s.trim()).ok());
+        match slot {
+            None => errors.push(field(&name, "required", document_required_message(kind))),
+            Some(s) if out.iter().any(|(_, o)| *o == s) => errors.push(field(
+                &name,
+                "duplicate",
+                "Setiap dokumen memakai berkas unggahannya sendiri",
+            )),
+            Some(s) => out.push((kind, s)),
+        }
+    }
+    out
+}
+
+fn document_required_message(kind: DocumentKind) -> &'static str {
+    match kind {
+        DocumentKind::Nib => "Lampirkan dokumen NIB",
+        DocumentKind::Npwp => "Lampirkan dokumen NPWP",
+        DocumentKind::AuthorityProof => "Lampirkan bukti kewenangan",
+    }
+}
+
 fn validate(input: &NewCorporateClientInput) -> Result<Validated, CorporateError> {
     let mut errors = Vec::new();
     let mut take = |name: &str, raw: &str, max: usize, token: bool, message: &str| {
@@ -187,20 +245,6 @@ fn validate(input: &NewCorporateClientInput) -> Result<Validated, CorporateError
         false,
         "Nama badan usaha wajib, maksimal 200 karakter",
     );
-    let nib = take(
-        "nib",
-        &input.nib,
-        NIB_MAX,
-        true,
-        "NIB wajib, maksimal 64 karakter tanpa spasi",
-    );
-    let npwp = take(
-        "npwp",
-        input.npwp.expose(),
-        NPWP_MAX,
-        true,
-        "NPWP wajib, maksimal 64 karakter tanpa spasi",
-    );
     let office_address = take(
         "office_address",
         &input.office_address,
@@ -215,6 +259,18 @@ fn validate(input: &NewCorporateClientInput) -> Result<Validated, CorporateError
         false,
         "Telepon kantor wajib, maksimal 32 karakter",
     );
+    let nib = nib_format(&input.nib).unwrap_or_else(|| {
+        errors.push(field("nib", "invalid_format", "NIB harus tepat 13 angka"));
+        String::new()
+    });
+    let npwp = npwp_format(input.npwp.expose()).unwrap_or_else(|| {
+        errors.push(field(
+            "npwp",
+            "invalid_format",
+            "NPWP harus tepat 16 angka (NPWP 15 angka lama: tambahkan angka 0 di depan)",
+        ));
+        String::new()
+    });
     let hr_email = normalize_hr_email(input.hr_email.expose()).unwrap_or_else(|| {
         errors.push(field(
             "hr_email",
@@ -223,6 +279,7 @@ fn validate(input: &NewCorporateClientInput) -> Result<Validated, CorporateError
         ));
         String::new()
     });
+    let documents = validate_documents(&input.documents, &mut errors);
     if errors.is_empty() {
         Ok(Validated {
             legal_name,
@@ -231,6 +288,7 @@ fn validate(input: &NewCorporateClientInput) -> Result<Validated, CorporateError
             office_address,
             office_phone,
             hr_email,
+            documents,
         })
     } else {
         Err(CorporateError::Validation(errors))
@@ -295,7 +353,112 @@ fn event(
     Ok(e)
 }
 
-/// US-1903 AC1-AC4: membuat perusahaan Aktif dan mengundang HR pertama. Lihat dokumentasi modul.
+/// Langkah 1 lampiran dokumen (US-1903 AC1): slot unggah milik akun Verifikator pemanggil. Jenis dan ukuran yang
+/// dinyatakan diperiksa modul `platform` (JPG/PNG paling besar 5 MiB atau PDF paling besar 10 MiB, NFR-SEC-08); kuota
+/// per akun per jam bersama slot dokumen perusahaan lain (`DOCUMENT_SLOTS_PER_WINDOW`).
+pub(super) async fn create_slot(
+    s: &CorporateVerification<'_>,
+    principal: &Principal,
+    content_type: String,
+    size_bytes: u64,
+) -> Result<UploadTicket, CorporateError> {
+    let account_id = principal.account_id();
+    let recent = files::count_recent_upload_slots(
+        s.pool,
+        s.clock,
+        account_id,
+        UploadPurpose::CorporateDocument,
+        DOCUMENT_SLOT_WINDOW,
+    )
+    .await
+    .map_err(CorporateError::File)?;
+    if recent >= DOCUMENT_SLOTS_PER_WINDOW {
+        security::rate_limited(Some(account_id), SLOT_ROUTE);
+        return Err(CorporateError::RateLimited);
+    }
+    files::create_upload_slot(
+        s.pool,
+        s.clock,
+        s.files,
+        UploadSlotRequest {
+            owner_account_id: account_id,
+            purpose: UploadPurpose::CorporateDocument,
+            content_type,
+            size_bytes,
+        },
+    )
+    .await
+    .map_err(CorporateError::File)
+}
+
+/// Alasan tertutup untuk audit penolakan berkas; hanya penolakan isi (bukan galat infrastruktur).
+fn file_rejection_reason(e: &FileError) -> Option<&'static str> {
+    match e {
+        FileError::TooLarge => Some("file_too_large"),
+        FileError::UnsupportedType => Some("file_type_rejected"),
+        _ => None,
+    }
+}
+
+type Uploads = Vec<(DocumentKind, Arc<ValidatedUpload>)>;
+
+/// Membuang berkas tervalidasi yang tidak jadi dicatat (objek dihapus; gagal = dibersihkan job pembersih, TD-17).
+async fn discard_all(s: &CorporateVerification<'_>, uploads: Uploads) {
+    for (_, u) in uploads {
+        match Arc::try_unwrap(u) {
+            Ok(u) => {
+                if files::discard_validated(s.clock, s.files, u).await.is_err() {
+                    tracing::warn!("corporate_admin_document_discard_failed");
+                }
+            }
+            Err(_) => tracing::error!("corporate_admin_document_upload_still_shared"),
+        }
+    }
+}
+
+/// Memeriksa isi ketiga berkas sebelum transaksi. Slot tidak ada, milik akun lain, kedaluwarsa, sudah dipakai, atau
+/// bertujuan lain = `422` di field jenisnya (tanpa membedakan sebab, KU-03); penolakan isi (413/415) tercatat E-10
+/// hasil gagal. Gagal di tengah = berkas yang sudah lolos dibuang.
+async fn validate_uploads(
+    s: &CorporateVerification<'_>,
+    principal: &Principal,
+    ctx: &AuditContext,
+    documents: &[(DocumentKind, Uuid)],
+) -> Result<Uploads, CorporateError> {
+    let mut uploads: Uploads = Vec::with_capacity(documents.len());
+    for (kind, slot) in documents {
+        match files::validate_upload(
+            s.pool,
+            s.clock,
+            s.files,
+            principal.account_id(),
+            *slot,
+            UploadPurpose::CorporateDocument,
+        )
+        .await
+        {
+            Ok(u) => uploads.push((*kind, Arc::new(u))),
+            Err(e) => {
+                if let Some(reason) = file_rejection_reason(&e) {
+                    record_rejected(s.pool, s.clock, principal, ctx, reason).await;
+                }
+                discard_all(s, uploads).await;
+                return Err(match e {
+                    FileError::NotFound => CorporateError::Validation(vec![field(
+                        &format!("documents.{}", kind.as_str()),
+                        "not_found",
+                        "Berkas tidak ditemukan atau waktu unggah habis. Unggah lagi",
+                    )]),
+                    other => CorporateError::File(other),
+                });
+            }
+        }
+    }
+    Ok(uploads)
+}
+
+/// US-1903 AC1-AC4: membuat perusahaan Aktif beserta ketiga dokumennya dan mengundang HR pertama. Lihat dokumentasi
+/// modul.
 pub(super) async fn create(
     s: &CorporateVerification<'_>,
     principal: &Principal,
@@ -305,6 +468,8 @@ pub(super) async fn create(
     let ip = client_ip(principal, route)?;
     let v = validate(input)?;
     let ctx = audit_context(principal, ip);
+    let uploads = validate_uploads(s, principal, &ctx, &v.documents).await?;
+    let tx_uploads: Uploads = uploads.iter().map(|(k, u)| (*k, Arc::clone(u))).collect();
     let now = s.clock.now();
     let tx_principal = principal.clone();
     let tx_ctx = ctx.clone();
@@ -471,13 +636,57 @@ pub(super) async fn create(
                 None,
                 Some(code_value("super_admin")?),
             ));
+            let mut events = vec![created, invited, account_created, granted];
+            // 5. Dokumen perusahaan dari Verifikator (US-1903 AC1): berkas tervalidasi dicatat, satu dokumen aktif per
+            // jenis; pemilik berkas = akun Verifikator pengunggah; tanpa wadah retensi (sama dengan unggahan HR).
+            let clock = FixedClock::new(now);
+            for (kind, upload) in &tx_uploads {
+                let stored_file_id = files::record_stored_file(conn, &clock, upload, None)
+                    .await
+                    .map_err(CorporateError::File)?;
+                let document_id = new_id();
+                repo::insert_document(
+                    conn,
+                    &NewDocument {
+                        id: document_id,
+                        corporate_client_id: client_id,
+                        document_kind: kind.as_str(),
+                        stored_file_id,
+                        by: actor_id,
+                        now,
+                    },
+                )
+                .await
+                .map_err(db_error)?;
+                events.push(
+                    event(
+                        EventCode::E10,
+                        UPLOADED_ACTION,
+                        &tx_principal,
+                        &tx_ctx,
+                        ObjectRef::with_uuid(&DOCUMENT_POLICY, document_id),
+                        Some(client_id),
+                        Outcome::success(),
+                    )?
+                    .change(FieldChange::new(
+                        "document_kind",
+                        None,
+                        Some(code_value(kind.as_str())?),
+                    ))
+                    .change(FieldChange::new(
+                        "replaced",
+                        None,
+                        Some(Value::Bool(false)),
+                    )),
+                );
+            }
             Ok((
                 CreatedCorporateClientView {
                     corporate_client_id: client_id,
                     corporate_member_id: member_id,
                     hr_account_id: invitee.account_id,
                 },
-                vec![created, invited, account_created, granted],
+                events,
             ))
         })
     })
@@ -485,6 +694,8 @@ pub(super) async fn create(
     match result {
         Ok(v) => Ok(v),
         Err(e) => {
+            // Transaksi dibatalkan: berkas tervalidasi tidak jadi dicatat (Verifikator mengunggah ulang).
+            discard_all(s, uploads).await;
             let e = match e {
                 AuditedTxError::Work(e) => e,
                 AuditedTxError::Audit(_) => CorporateError::Internal("audit"),
@@ -573,10 +784,88 @@ mod tests {
         NewCorporateClientInput {
             legal_name: "  PT Uji Sintetis  ".to_string(),
             nib: " 1234567890123 ".to_string(),
-            npwp: Sensitive::new("012345678901234".to_string()),
+            npwp: Sensitive::new("0123456789012345".to_string()),
             office_address: "Jl. Uji No. 1".to_string(),
             office_phone: "021-0000000".to_string(),
             hr_email: Sensitive::new(" HR@Uji.Example ".to_string()),
+            documents: vec![
+                ("authority_proof".to_string(), SLOT_C.to_string()),
+                ("nib".to_string(), format!(" {SLOT_A} ")),
+                ("npwp".to_string(), SLOT_B.to_string()),
+            ],
+        }
+    }
+
+    const SLOT_A: &str = "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2a";
+    const SLOT_B: &str = "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b";
+    const SLOT_C: &str = "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2c";
+
+    fn fields(i: &NewCorporateClientInput) -> Vec<(String, String)> {
+        let Err(CorporateError::Validation(errors)) = validate(i) else {
+            unreachable!("harus galat validasi");
+        };
+        errors
+            .into_iter()
+            .map(|e| (e.field.clone(), e.code.clone()))
+            .collect()
+    }
+
+    // trace: US-1903 AC1 (Verifikator melampirkan dokumen dan bukti kewenangan; TD-633): ketiga jenis wajib, satu
+    // slot per jenis, slot berbeda, urut jenis tetap
+    #[test]
+    fn three_distinct_document_slots_are_required() {
+        let v = validate(&input()).ok().unwrap_or_else(|| unreachable!());
+        let kinds: Vec<_> = v.documents.iter().map(|(k, _)| k.as_str()).collect();
+        assert_eq!(kinds, ["nib", "npwp", "authority_proof"]);
+        assert_eq!(v.documents[0].1.to_string(), SLOT_A);
+
+        let mut missing = input();
+        missing.documents.retain(|(k, _)| k != "npwp");
+        assert_eq!(
+            fields(&missing),
+            [("documents.npwp".to_string(), "required".to_string())]
+        );
+        let mut none = input();
+        none.documents.clear();
+        assert_eq!(fields(&none).len(), 3);
+        let mut bad = input();
+        bad.documents[0].1 = "bukan-uuid".to_string();
+        assert_eq!(
+            fields(&bad),
+            [(
+                "documents.authority_proof".to_string(),
+                "required".to_string()
+            )]
+        );
+        let mut same = input();
+        same.documents[2].1 = SLOT_A.to_string();
+        assert_eq!(
+            fields(&same),
+            [("documents.npwp".to_string(), "duplicate".to_string())]
+        );
+        let mut unknown = input();
+        unknown
+            .documents
+            .push(("ktp".to_string(), SLOT_C.to_string()));
+        assert!(validate(&unknown).is_ok(), "jenis lain diabaikan");
+    }
+
+    // trace: US-1903 AC1, KEPUTUSAN-325 (format NIB 13 angka dan NPWP badan 16 angka sama dengan pendaftaran mandiri)
+    #[test]
+    fn nib_and_npwp_follow_the_registration_format() {
+        for (nib, npwp) in [
+            ("123456789012", "0123456789012345"),
+            ("12345678901234", "0123456789012345"),
+            ("12345678901a3", "0123456789012345"),
+            ("1234567890123", "012345678901234"),
+            ("1234567890123", "01.234.567.8-901.234"),
+        ] {
+            let mut i = input();
+            i.nib = nib.to_string();
+            i.npwp = Sensitive::new(npwp.to_string());
+            let f = fields(&i);
+            assert_eq!(f.len(), 1, "{nib} {npwp}: {f:?}");
+            assert_eq!(f[0].1, "invalid_format");
         }
     }
 
@@ -595,6 +884,7 @@ mod tests {
         let mut i = input();
         i.legal_name = "x".repeat(201);
         i.nib = "12 34".to_string();
+        i.documents.clear();
         i.npwp = Sensitive::new(String::new());
         i.office_address = "alamat\u{7}".to_string();
         i.office_phone = "0".repeat(33);
@@ -607,6 +897,9 @@ mod tests {
         assert_eq!(
             names,
             vec![
+                "documents.authority_proof",
+                "documents.nib",
+                "documents.npwp",
                 "hr_email",
                 "legal_name",
                 "nib",
@@ -641,6 +934,9 @@ mod tests {
             CREATE_REJECTED_ACTION,
             NIB_TAKEN_REASON,
             EMAIL_TAKEN_REASON,
+            UPLOADED_ACTION,
+            "file_too_large",
+            "file_type_rejected",
         ] {
             assert!(Code::new(a).is_ok(), "{a}");
         }

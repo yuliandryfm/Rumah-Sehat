@@ -91,15 +91,58 @@ export function nibTermasking(nib: string): string {
 }
 
 /** Batas panjang isian sesuai kontrak `CorporateClientCreateRequest` (`openapi/backoffice.json`). */
-export const BATAS_FORM = { legal_name: 200, nib: 64, npwp: 64, office_address: 500, office_phone: 32, hr_email: 254 } as const;
+export const BATAS_FORM = { legal_name: 200, nib: 13, npwp: 16, office_address: 500, office_phone: 32, hr_email: 254 } as const;
 
-export type KolomForm = keyof PermintaanBuatPerusahaan;
+/** Isian teks formulir "Buat perusahaan" (dokumen dikirim terpisah sebagai berkas, lalu ID slot unggahnya). */
+export type IsianBuatPerusahaan = Omit<PermintaanBuatPerusahaan, "documents">;
+export type KolomForm = keyof IsianBuatPerusahaan;
+
+/** Berkas dokumen perusahaan yang dipilih Verifikator (US-1903 AC1, TD-633): ketiganya wajib. */
+export type BerkasPerusahaan = Record<JenisDokumen, File | null>;
+
+/** Urutan dan label berkas di formulir "Buat perusahaan". */
+export const DOKUMEN_BUAT: readonly { readonly jenis: JenisDokumen; readonly label: string; readonly hint: string }[] = [
+  { jenis: "nib", label: "Dokumen NIB", hint: "Pindaian atau foto NIB perusahaan." },
+  { jenis: "npwp", label: "Dokumen NPWP", hint: "Pindaian atau foto NPWP badan." },
+  {
+    jenis: "authority_proof",
+    label: "Bukti kewenangan HR pertama",
+    hint: "Surat kuasa atau surat penugasan dari direksi yang bertanda tangan.",
+  },
+];
+
+/** Jenis berkas yang diterima (NFR-SEC-08): sama dengan unggahan dokumen perusahaan lainnya. */
+export const TERIMA_BERKAS = ".jpg,.jpeg,.png,.pdf,image/jpeg,image/png,application/pdf";
+const JENIS_BERKAS = ["image/jpeg", "image/png", "application/pdf"];
+const BATAS_FOTO = 5_242_880;
+const BATAS_PDF = 10_485_760;
+
+/** Pemeriksaan bantuan satu berkas (server tetap memeriksa isi). `null` = boleh diunggah. */
+export function periksaBerkas(label: string, f: File | null): string | null {
+  if (f === null) return `${label} wajib dilampirkan.`;
+  if (!JENIS_BERKAS.includes(f.type)) return "Jenis berkas tidak didukung. Unggah JPG, PNG, atau PDF.";
+  if (f.size <= 0) return "Berkas kosong. Pilih berkas lain.";
+  if (f.type === "application/pdf" ? f.size > BATAS_PDF : f.size > BATAS_FOTO) {
+    return "Ukuran berkas melebihi batas. Foto JPG atau PNG paling besar 5 MiB, PDF paling besar 10 MiB.";
+  }
+  return null;
+}
+
+/** Galat bantuan per berkas (kunci = jenis dokumen). */
+export function validasiBerkas(b: BerkasPerusahaan): Partial<Record<JenisDokumen, string>> {
+  const e: Partial<Record<JenisDokumen, string>> = {};
+  for (const d of DOKUMEN_BUAT) {
+    const g = periksaBerkas(d.label, b[d.jenis]);
+    if (g !== null) e[d.jenis] = g;
+  }
+  return e;
+}
 
 /**
- * Validasi bantuan di klien (server tetap penentu, 422). Format resmi NIB/NPWP belum ditetapkan, jadi hanya
- * memeriksa terisi, tanpa spasi, dan batas panjang; email hanya bentuk dasar.
+ * Validasi bantuan di klien (server tetap penentu, 422). NIB tepat 13 angka dan NPWP badan tepat 16 angka
+ * (KEPUTUSAN-325, sama dengan pendaftaran mandiri); email hanya bentuk dasar.
  */
-export function validasiForm(f: PermintaanBuatPerusahaan): Partial<Record<KolomForm, string>> {
+export function validasiForm(f: IsianBuatPerusahaan): Partial<Record<KolomForm, string>> {
   const e: Partial<Record<KolomForm, string>> = {};
   const wajib: Record<KolomForm, string> = {
     legal_name: "Nama badan usaha",
@@ -112,10 +155,11 @@ export function validasiForm(f: PermintaanBuatPerusahaan): Partial<Record<KolomF
   for (const k of Object.keys(wajib) as KolomForm[]) {
     const v = f[k].trim();
     if (v === "") e[k] = `${wajib[k]} wajib diisi.`;
-    else if (v.length > BATAS_FORM[k]) e[k] = `${wajib[k]} maksimal ${String(BATAS_FORM[k])} karakter.`;
+    else if (k !== "nib" && k !== "npwp" && v.length > BATAS_FORM[k]) e[k] = `${wajib[k]} maksimal ${String(BATAS_FORM[k])} karakter.`;
   }
-  for (const k of ["nib", "npwp"] as const) {
-    if (e[k] === undefined && /\s/.test(f[k].trim())) e[k] = `${wajib[k]} tidak boleh mengandung spasi.`;
+  if (e.nib === undefined && !/^[0-9]{13}$/.test(f.nib.trim())) e.nib = "NIB harus tepat 13 angka.";
+  if (e.npwp === undefined && !/^[0-9]{16}$/.test(f.npwp.trim())) {
+    e.npwp = "NPWP harus tepat 16 angka (NPWP 15 angka lama: tambahkan angka 0 di depan).";
   }
   if (e.hr_email === undefined && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(f.hr_email.trim())) {
     e.hr_email = "Masukkan email yang valid, misalnya nama@perusahaan.example.";

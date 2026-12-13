@@ -24,7 +24,9 @@
 //!   (204); SRC-1724 `AttackDetectionResource`: `GET /admin/realms/{realm}/attack-detection/brute-force/users/{id}`.
 //!
 //! Isi jawaban yang memuat data pribadi (email, username, nama, nomor, IP) tidak pernah diuraikan ke field tipe
-//! Rust: hanya `id`, `enabled`, atribut, jenis dan ID kredensial, ID sesi, dan angka brute force. Representasi utuh
+//! Rust: hanya `id`, `enabled`, atribut, jenis dan ID kredensial, ID sesi, dan angka brute force. Pengecualian US-110
+//! (ADR-030 amandemen 2026-12-13): alamat IP sesi untuk potret daftar sesi pemilik akun, hanya di [`Sensitive`]
+//! ([`KcSessionDetail`]). Representasi utuh
 //! untuk diff reset hanya disimpan di [`Sensitive`] ([`KcUserSnapshot`]).
 
 use super::domain::IdpRealm;
@@ -131,6 +133,103 @@ impl KcCredentialRef {
 #[derive(Deserialize)]
 struct KcSession {
     id: String,
+}
+
+/// Satu sesi `UserSessionRepresentation` untuk daftar sesi aktif pemilik akun (US-110 AC1; SRC-275, kode sumber
+/// `ModelToRepresentation.toRepresentation(UserSessionModel)` 26.8.2: `start` dan `lastAccess` milidetik epoch,
+/// `clients` = peta ID klien internal → `clientId`). Alamat IP hanya di [`Sensitive`]; username dan userId tidak
+/// diuraikan.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct KcSessionRep {
+    id: String,
+    #[serde(default)]
+    ip_address: Option<String>,
+    #[serde(default)]
+    start: Option<i64>,
+    #[serde(default)]
+    last_access: Option<i64>,
+    #[serde(default)]
+    clients: BTreeMap<String, String>,
+}
+
+/// Sesi aktif pengguna untuk potret daftar sesi (US-110 AC1). Tidak memuat token; alamat IP tidak ke `Debug` atau log.
+#[derive(Clone)]
+pub struct KcSessionDetail {
+    /// ID sesi Keycloak (pola aman untuk path).
+    pub id: String,
+    /// Alamat IP sesi seperti dicatat Keycloak (paling banyak 64 karakter; lebih panjang = tidak dibawa).
+    pub ip_address: Option<Sensitive<String>>,
+    /// Waktu mulai sesi.
+    pub started_at: Option<OffsetDateTime>,
+    /// Waktu terakhir aktif (penyegaran sesi terakhir).
+    pub last_access_at: Option<OffsetDateTime>,
+    /// `clientId` klien yang memakai sesi itu (paling banyak 20, urut, hanya pola aman).
+    pub client_ids: Vec<String>,
+}
+
+impl PartialEq for KcSessionDetail {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id
+            && self.ip_address.as_ref().map(|i| i.expose())
+                == other.ip_address.as_ref().map(|i| i.expose())
+            && self.started_at == other.started_at
+            && self.last_access_at == other.last_access_at
+            && self.client_ids == other.client_ids
+    }
+}
+
+impl Eq for KcSessionDetail {}
+
+impl fmt::Debug for KcSessionDetail {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("KcSessionDetail")
+            .field("id", &self.id)
+            .field("client_ids", &self.client_ids)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Batas jumlah klien per sesi yang dibawa ke potret (sama dengan CHECK `ck_idp_session_list_entry_client_ids`).
+const MAX_SESSION_CLIENTS: usize = 20;
+
+fn epoch_ms(ms: Option<i64>) -> Option<OffsetDateTime> {
+    let ms = ms.filter(|m| *m > 0)?;
+    OffsetDateTime::from_unix_timestamp_nanos(i128::from(ms) * 1_000_000).ok()
+}
+
+fn safe_client_id(c: &str) -> bool {
+    !c.is_empty()
+        && c.len() <= 255
+        && c.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b':'))
+}
+
+impl KcSessionRep {
+    fn into_detail(self) -> Result<KcSessionDetail, KeycloakError> {
+        if !valid_user_id(&self.id) {
+            return Err(KeycloakError::Json);
+        }
+        let ip_address = self
+            .ip_address
+            .filter(|ip| !ip.is_empty() && ip.len() <= 64)
+            .map(Sensitive::new);
+        let mut client_ids: Vec<String> = self
+            .clients
+            .into_values()
+            .filter(|c| safe_client_id(c))
+            .collect();
+        client_ids.sort();
+        client_ids.dedup();
+        client_ids.truncate(MAX_SESSION_CLIENTS);
+        Ok(KcSessionDetail {
+            id: self.id,
+            ip_address,
+            started_at: epoch_ms(self.start),
+            last_access_at: epoch_ms(self.last_access),
+            client_ids,
+        })
+    }
 }
 
 /// Status brute force pengguna (`GET attack-detection/brute-force/users/{id}`, SRC-1724). Tanpa `lastIPFailure`
@@ -832,6 +931,29 @@ impl IdpAdminCalls<'_> {
             .map(Some)
     }
 
+    /// `GET users/{id}/sessions` untuk daftar sesi aktif pemilik akun (US-110 AC1; ADR-030 amandemen 2026-12-13): ID,
+    /// alamat IP, waktu mulai, terakhir aktif, dan `clientId`. Hanya realm `pasien`. `None` bila pengguna tidak ada.
+    pub async fn session_details(
+        &self,
+        realm: IdpRealm,
+        user_id: &str,
+    ) -> Result<Option<Vec<KcSessionDetail>>, KeycloakError> {
+        if realm != IdpRealm::Pasien {
+            return Err(KeycloakError::UnsafeRequest);
+        }
+        let path = format!("{}/sessions", IdpUserAdmin::user_path(realm, user_id)?);
+        let Some(body) = self.get_optional(realm, &path).await? else {
+            return Ok(None);
+        };
+        let sessions: Vec<KcSessionRep> =
+            serde_json::from_slice(&body).map_err(|_| KeycloakError::Json)?;
+        sessions
+            .into_iter()
+            .map(KcSessionRep::into_detail)
+            .collect::<Result<Vec<_>, _>>()
+            .map(Some)
+    }
+
     /// `GET users?email=<email>&exact=true` (ubah email, ADR-030 amandemen 2026-12-07): ID pengguna yang emailnya sama
     /// persis (tanpa beda huruf besar/kecil) dengan `email`. Hanya `id` dan `email` jawaban yang dibaca, dan pencocokan
     /// diulang di sisi ini. Email di luar bentuk ternormalisasi = [`KeycloakError::UnsafeRequest`] tanpa panggilan.
@@ -1340,5 +1462,37 @@ mod tests {
                 "{bad}"
             );
         }
+    }
+
+    // trace: US-110 AC1 (SRC-275; representasi sesi 26.8.2): milidetik epoch, clientId urut tanpa duplikat, IP tidak ke
+    // Debug, ID sesi berpola tidak aman ditolak.
+    #[test]
+    fn session_representation_parses_only_listed_fields() {
+        let body = serde_json::json!([{
+            "id": "0b6f1a8e-3c1d-4d7e-9a55-2c8f1e0d9b11", "username": "pasien@example.com",
+            "userId": "u-1", "ipAddress": "203.0.113.9", "start": 1_765_000_000_000_i64,
+            "lastAccess": 1_765_000_060_000_i64, "rememberMe": false,
+            "clients": {"c2": "rs-pasien-mobile", "c1": "rs-pasien-mobile", "c3": "bad client"}
+        }]);
+        let reps: Vec<KcSessionRep> = serde_json::from_value(body).unwrap();
+        let d = reps.into_iter().next().unwrap().into_detail().unwrap();
+        assert_eq!(d.client_ids, vec!["rs-pasien-mobile".to_string()]);
+        assert_eq!(d.started_at.unwrap().unix_timestamp(), 1_765_000_000);
+        assert_eq!(d.last_access_at.unwrap().unix_timestamp(), 1_765_000_060);
+        assert_eq!(d.ip_address.as_ref().unwrap().expose(), "203.0.113.9");
+        let dbg = format!("{d:?}");
+        assert!(
+            !dbg.contains("203.0.113.9") && !dbg.contains("pasien@"),
+            "{dbg}"
+        );
+        let bad: KcSessionRep =
+            serde_json::from_value(serde_json::json!({"id": "a/../b"})).unwrap();
+        assert!(bad.into_detail().is_err());
+        let bare: KcSessionRep =
+            serde_json::from_value(serde_json::json!({"id": "abc", "start": 0})).unwrap();
+        let bare = bare.into_detail().unwrap();
+        assert!(
+            bare.started_at.is_none() && bare.ip_address.is_none() && bare.client_ids.is_empty()
+        );
     }
 }

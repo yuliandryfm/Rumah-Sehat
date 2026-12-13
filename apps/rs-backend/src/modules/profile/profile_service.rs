@@ -38,6 +38,7 @@ use super::service::{
     RequestEvent, audit_context, client_ip, record_failed, request_event, status_change,
     transition_error,
 };
+use crate::modules::identity::api as identity;
 use audit::{
     AuditContext, AuditEvent, AuditedTxError, Code, EventCode, FieldChange, FieldRule,
     ObjectPolicy, ObjectRef, Outcome, Subject, Value, in_audited_tx,
@@ -126,6 +127,7 @@ fn view(p: OwnProfile) -> Result<ProfileView, ProfileError> {
         birth_date: p.birth_date,
         sex: p.sex,
         phone: p.phone,
+        email: None,
         identity_status: status.as_str(),
         confirmed_at: p.profile_confirmed_at,
     })
@@ -159,7 +161,13 @@ pub(super) async fn get_profile(
     let p = repo::own_profile(&s.pool, principal.account_id())
         .await?
         .ok_or(ProfileError::NotFound)?;
-    view(p)
+    let mut v = view(p)?;
+    // Email milik modul `identity` (`app.account`): dibaca lewat `identity::api`, tanpa SQL lintas modul (TD-690).
+    v.email = identity::patient_account_email(&s.pool, principal.account_id())
+        .await
+        .map_err(|_| ProfileError::Database)?
+        .map(foundation::Sensitive::into_inner);
+    Ok(v)
 }
 
 /// Menyimpan profil (US-105 AC1, AC1a, AC1b, AC3). Simpan tanpa perubahan tidak menulis apa pun dan tidak

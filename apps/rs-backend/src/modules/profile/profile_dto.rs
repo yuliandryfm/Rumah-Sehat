@@ -129,6 +129,10 @@ pub(super) struct ProfileDto {
     pub(super) sex: SexDto,
     #[schema(example = "+6281234567890", nullable)]
     pub(super) phone: Option<String>,
+    /// Email akun, hanya baca (US-105, wireframe a03). Tidak diubah lewat `PUT /profile`; penggantian lewat alur
+    /// ubah email (US-105 AC4). `null` hanya bila akun tidak lagi aktif.
+    #[schema(example = "nama@contoh.id", format = Email, nullable)]
+    pub(super) email: Option<String>,
     /// Status identitas (AB-05). Berubah ke `pending` bila nama atau tanggal lahir diubah saat `approved`
     /// (US-105 AC3).
     pub(super) identity_status: IdentityStatusDto,
@@ -153,6 +157,7 @@ impl ProfileDto {
             birth_date: v.birth_date.format(&Iso8601::DATE).map_err(|_| DtoError)?,
             sex: SexDto::parse(&v.sex).ok_or(DtoError)?,
             phone: v.phone,
+            email: v.email,
             identity_status: IdentityStatusDto::parse(v.identity_status).ok_or(DtoError)?,
             confirmation_status: if v.confirmed_at.is_some() {
                 ConfirmationStatusDto::Confirmed

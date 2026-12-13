@@ -1,15 +1,32 @@
-import { createBackofficeClient, RC, bacaData, bacaHalaman, bacaItems } from "@rs/api-client";
+import { createBackofficeClient, RC, bacaData, bacaGalat, bacaHalaman, bacaItems, pesanPerIsian } from "@rs/api-client";
+import type { BackofficeComponents } from "@rs/api-client";
 import { galat, BASIS_BFF, type Gagal, type Hasil, type OpsiKlien } from "../verifikasi/klien.ts";
 import type {
   AlasanTolakPerusahaan,
   DetailPerusahaan,
   DokumenUrl,
+  IsianBuatPerusahaan,
   ItemAntreanPerusahaan,
   JenisDokumen,
   KeputusanPerusahaan,
   PerusahaanDibuat,
-  PermintaanBuatPerusahaan,
 } from "./model.ts";
+
+type SlotUnggah = BackofficeComponents["schemas"]["CorporateUploadSlotDto"];
+
+/** Gagal membuat perusahaan, dengan pesan per isian dari 422 (mis. `documents.nib`: berkas kedaluwarsa). */
+export interface GagalBuat extends Gagal {
+  readonly isian?: Readonly<Record<string, string>>;
+}
+
+/** Hasil `buat()`: sukses, atau gagal dengan pesan per isian bila ada. */
+export type HasilBuat = { readonly ok: true; readonly data: PerusahaanDibuat } | GagalBuat;
+
+export interface OpsiKlienPerusahaan extends OpsiKlien {
+  /** Fetch ke URL bertanda tangan object storage (bukan BFF). */
+  readonly fetchUnggah?: typeof fetch;
+  readonly batasUnggahMs?: number;
+}
 
 export type { Gagal, Hasil };
 
@@ -42,6 +59,8 @@ const PESAN_STATUS: Record<number, string> = {
   401: "Sesi Anda berakhir. Masuk lagi untuk melanjutkan.",
   403: "Akun Anda tidak memiliki sub-peran Verifikator.",
   404: "Perusahaan atau dokumen tidak ditemukan.",
+  413: "Ukuran berkas melebihi batas. Foto JPG atau PNG paling besar 5 MiB, PDF paling besar 10 MiB.",
+  415: "Berkas tidak dapat diterima. Unggah hasil pindaian atau foto dokumen dalam format JPG, PNG, atau PDF.",
   422: "Isian tidak valid. Periksa isian lalu coba lagi.",
   429: "Terlalu banyak permintaan. Coba lagi sebentar lagi.",
   503: "Layanan sedang tidak tersedia. Coba lagi nanti.",
@@ -70,8 +89,12 @@ export interface KlienPerusahaan {
   /** `versiDokumen` = `documents_version` dari detail yang dilihat Verifikator (keputusan terikat versi dokumen). */
   setujui(id: string, versiDokumen: string): Promise<Hasil<KeputusanPerusahaan>>;
   tolak(id: string, kodeAlasan: string, versiDokumen: string): Promise<Hasil<KeputusanPerusahaan>>;
-  /** Membuat perusahaan Aktif dan mengundang HR pertama (US-1903). Isian tidak pernah dicatat ke console. */
-  buat(isian: PermintaanBuatPerusahaan): Promise<Hasil<PerusahaanDibuat>>;
+  /**
+   * Membuat perusahaan Aktif beserta dokumen NIB, NPWP, dan bukti kewenangan, lalu mengundang HR pertama (US-1903 AC1):
+   * setiap berkas diunggah lewat slot langsung ke object storage, lalu ketiga ID slot dikirim bersama isian. Isian dan
+   * URL unggah tidak pernah dicatat ke console.
+   */
+  buat(isian: IsianBuatPerusahaan, berkas: Readonly<Record<JenisDokumen, File>>): Promise<HasilBuat>;
 }
 
 interface Respons {
@@ -81,8 +104,10 @@ interface Respons {
 }
 
 /** Klien dari browser lewat BFF; token CSRF sesi di `X-CSRF-Token` (token OIDC tidak ada di browser). */
-export function buatKlienPerusahaan(csrfToken: string, opsi: OpsiKlien = {}): KlienPerusahaan {
+export function buatKlienPerusahaan(csrfToken: string, opsi: OpsiKlienPerusahaan = {}): KlienPerusahaan {
   const fetchBff = opsi.fetch;
+  const fetchUnggah: typeof fetch = opsi.fetchUnggah ?? ((...a) => fetch(...a));
+  const batasUnggah = opsi.batasUnggahMs ?? 60_000;
   const c = createBackofficeClient({
     baseUrl: opsi.basis ?? BASIS_BFF,
     headers: { "x-csrf-token": csrfToken },
@@ -130,9 +155,39 @@ export function buatKlienPerusahaan(csrfToken: string, opsi: OpsiKlien = {}): Kl
         }),
         (d) => d as KeputusanPerusahaan,
       ),
-    buat: async (isian) => {
-      const h = await kerjakan(
-        c.POST("/backoffice/v1/corporate-clients", {
+    buat: async (isian, berkas) => {
+      const slot: Record<JenisDokumen, string> = { nib: "", npwp: "", authority_proof: "" };
+      for (const jenis of ["nib", "npwp", "authority_proof"] as const) {
+        const f = berkas[jenis];
+        const s = await kerjakan(
+          c.POST("/backoffice/v1/corporate-client-document-upload-slots", { body: { content_type: f.type, size_bytes: f.size } }),
+          (d) => d as SlotUnggah,
+        );
+        if (!s.ok) return s;
+        try {
+          // URL bertanda tangan adalah rahasia berumur pendek: tidak dicatat dan tidak ditampilkan.
+          const sinyal = AbortSignal.timeout(batasUnggah);
+          let res: Response;
+          if (s.data.method === "post") {
+            const form = new FormData();
+            for (const p of s.data.fields) form.append(p.name, p.value);
+            form.append("file", f);
+            res = await fetchUnggah(s.data.url, { method: "POST", body: form, credentials: "omit", referrerPolicy: "no-referrer", signal: sinyal });
+          } else {
+            const h = new Headers();
+            for (const p of s.data.headers) h.set(p.name, p.value);
+            res = await fetchUnggah(s.data.url, { method: "PUT", body: f, headers: h, credentials: "omit", referrerPolicy: "no-referrer", signal: sinyal });
+          }
+          // Status 0: penolakan object storage bukan sesi berakhir atau akses ditolak.
+          if (!res.ok) return { ok: false, status: 0, kode: null, pesan: "Berkas dokumen gagal diunggah. Pilih berkas lalu coba lagi." };
+        } catch {
+          return galatPerusahaan(503, null);
+        }
+        slot[jenis] = s.data.upload_slot_id;
+      }
+      let r: Respons;
+      try {
+        r = await c.POST("/backoffice/v1/corporate-clients", {
           body: {
             legal_name: isian.legal_name.trim(),
             nib: isian.nib.trim(),
@@ -140,11 +195,17 @@ export function buatKlienPerusahaan(csrfToken: string, opsi: OpsiKlien = {}): Kl
             office_address: isian.office_address.trim(),
             office_phone: isian.office_phone.trim(),
             hr_email: isian.hr_email.trim(),
+            documents: slot,
           },
-        }),
-        (d) => d as PerusahaanDibuat,
-      );
-      return h;
+        });
+      } catch {
+        return galatPerusahaan(503, null);
+      }
+      if (!r.response.ok) {
+        const g = galatPerusahaan(r.response.status, r.error);
+        return r.response.status === 422 ? { ...g, isian: pesanPerIsian(bacaGalat(r.error)) } : g;
+      }
+      return { ok: true, data: bacaData(r.data) as PerusahaanDibuat };
     },
   };
 }

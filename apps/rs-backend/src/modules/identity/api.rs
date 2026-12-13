@@ -152,6 +152,20 @@ pub async fn patient_notification_email(
         .map(Sensitive::new))
 }
 
+/// Alamat email akun pasien `account_id` untuk tampilan profil (US-105, wireframe a03; TD-690); hanya baca, sumber
+/// `app.account.email` (salinan yang diperbarui alur ubah email US-105 AC4). `None` bila akun tidak ada, bukan pasien,
+/// terhapus, dianonimkan, atau tidak aktif. Berbeda dari [`patient_notification_email`], alamat tidak disaring bentuk
+/// normalisasi: yang tampil adalah yang tersimpan. Alamat hanya di [`Sensitive`]; tidak pernah ke log.
+pub async fn patient_account_email(
+    pool: &sqlx::PgPool,
+    account_id: Uuid,
+) -> Result<Option<Sensitive<String>>, RecipientLookupFailed> {
+    let email = super::idp_repo::active_patient_email(pool, account_id)
+        .await
+        .map_err(|_| RecipientLookupFailed)?;
+    Ok(email.map(Sensitive::new))
+}
+
 /// Alamat email akun HR korporat `account_id` untuk email aplikasi korporat modul `notification` (CR-047 Paket 4,
 /// US-1909 AC7, KEPUTUSAN-1290); hanya baca. `None` bila akun tidak ada, bukan HR realm `korporat`, terhapus,
 /// dianonimkan, belum/tidak aktif (termasuk `pending_activation`), atau alamatnya bukan bentuk [`normalize_hr_email`]

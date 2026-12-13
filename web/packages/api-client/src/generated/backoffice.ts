@@ -822,6 +822,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/backoffice/v1/corporate-client-document-upload-slots": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Slot unggah dokumen perusahaan untuk Verifikator (US-1903 AC1): JPG/PNG paling besar 5.242.880 byte atau PDF paling
+         *     besar 10.485.760 byte; isi diperiksa saat perusahaan dibuat.
+         */
+        post: operations["corporate_client_document_upload_slot_by_admin"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/backoffice/v1/corporate-client-summaries": {
         parameters: {
             query?: never;
@@ -855,8 +875,9 @@ export interface paths {
         get: operations["corporate_client_lookup"];
         put?: never;
         /**
-         * Membuat perusahaan Aktif dan mengundang HR pertama (US-1903 AC1-AC4). Perusahaan langsung Aktif tanpa
-         *     antrean verifikasi; HR menerima tautan aktivasi (password dan TOTP) berlaku 24 jam dan sekali pakai.
+         * Membuat perusahaan Aktif beserta dokumen NIB, NPWP, dan bukti kewenangan, lalu mengundang HR pertama (US-1903
+         *     AC1-AC4). Perusahaan langsung Aktif tanpa antrean verifikasi; HR menerima tautan aktivasi berlaku 24 jam dan sekali
+         *     pakai.
          */
         post: operations["corporate_client_create_by_admin"];
         delete?: never;
@@ -2815,8 +2836,31 @@ export interface components {
          * @enum {string}
          */
         CorporateChargedToDto: "payer" | "partner_share";
+        /**
+         * @description ID slot unggah per jenis dokumen, dari `POST /backoffice/v1/corporate-client-document-upload-slots` yang berkasnya
+         *     sudah diunggah. Isi berkas diperiksa saat perusahaan dibuat.
+         */
+        CorporateClientCreateDocuments: {
+            /**
+             * @description Bukti kewenangan HR pertama: surat kuasa atau surat penugasan dari direksi, bertanda tangan.
+             * @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2c
+             */
+            authority_proof: string;
+            /**
+             * @description Dokumen NIB.
+             * @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2a
+             */
+            nib: string;
+            /**
+             * @description Dokumen NPWP.
+             * @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b
+             */
+            npwp: string;
+        };
         /** @description Perusahaan baru dari Verifikator (US-1903 AC1). */
         CorporateClientCreateRequest: {
+            /** @description Dokumen perusahaan yang diperiksa Verifikator (US-1903 AC1): ketiganya wajib, masing-masing slot berbeda. */
+            documents: components["schemas"]["CorporateClientCreateDocuments"];
             /**
              * @description Email HR pertama: penerima undangan aktivasi (password dan TOTP) di realm `korporat`.
              * @example hr@perusahaan.example
@@ -2828,13 +2872,13 @@ export interface components {
              */
             legal_name: string;
             /**
-             * @description NIB (maks 64 karakter, tanpa spasi; format resmi belum ditetapkan).
+             * @description NIB: tepat 13 angka (KEPUTUSAN-325, sama dengan pendaftaran mandiri).
              * @example 1234567890123
              */
             nib: string;
             /**
-             * @description NPWP (Terbatas; maks 64 karakter, tanpa spasi).
-             * @example 012345678901234
+             * @description NPWP badan (Terbatas): tepat 16 angka.
+             * @example 0123456789012345
              */
             npwp: string;
             /**
@@ -9607,6 +9651,111 @@ export interface operations {
             };
         };
     };
+    corporate_client_document_upload_slot_by_admin: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DocumentSlotRequest"];
+            };
+        };
+        responses: {
+            /** @description Slot unggah diterbitkan. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CorporateUploadSlotEnvelope"];
+                };
+            };
+            /** @description Badan permintaan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Akun tanpa sub-peran Verifikator. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ukuran yang dinyatakan melebihi batas, atau badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789). */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Jenis bukan image/jpeg, image/png, atau application/pdf, atau badan bukan JSON. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Isian tidak valid. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Terlalu banyak slot unggah dalam satu jam. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Galat internal. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     corporate_client_summary_list: {
         parameters: {
             query?: {
@@ -9796,7 +9945,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789). */
+            /** @description Berkas dokumen melebihi batas ukuran, atau badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789). */
             413: {
                 headers: {
                     [name: string]: unknown;
@@ -9805,7 +9954,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Badan bukan application/json. */
+            /** @description Badan bukan application/json, atau jenis berkas dokumen menurut isinya bukan JPG, PNG, atau PDF aman. */
             415: {
                 headers: {
                     [name: string]: unknown;
@@ -9814,7 +9963,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Isian tidak valid. */
+            /** @description Isian tidak valid, dokumen belum lengkap, atau berkas dokumen tidak ditemukan/kedaluwarsa (`documents.<jenis>`). */
             422: {
                 headers: {
                     [name: string]: unknown;

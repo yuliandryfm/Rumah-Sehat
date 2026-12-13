@@ -98,7 +98,7 @@ pub async fn record_intent(
     clock: &dyn Clock,
 ) -> Result<Uuid, IntentError> {
     if !valid_combination(req.kind, req.purpose, req.realm)
-        || req.kind.needs_origin() != req.origin_intent_id.is_some()
+        || req.kind.needs_origin(req.purpose) != req.origin_intent_id.is_some()
     {
         return Err(IntentError::InvalidIntent);
     }

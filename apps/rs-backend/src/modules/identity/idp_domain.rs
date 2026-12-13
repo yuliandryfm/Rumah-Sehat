@@ -60,11 +60,18 @@ pub enum IdpJobKind {
     /// `DELETE sessions/{id}` untuk sesi selain sesi penukar token, paling banyak [`EMAIL_CHANGE_SESSIONS_PER_JOB`]
     /// per percobaan. Niat asal wajib niat `update_email`; kegagalannya tidak membatalkan pemberitahuan email lama.
     EndOtherSessions,
+    /// Daftar sesi aktif pemilik akun (US-110 AC1; ADR-030 amandemen 2026-12-13): `GET users/{id}/sessions` saja, hasil
+    /// ditulis sebagai potret berumur pendek (`idp_session_list_entry`). Realm `pasien` saja, tujuan `user_request`.
+    ListSessions,
+    /// Akhiri satu sesi atas permintaan pemilik akun (US-110 AC2; ADR-030 amandemen 2026-12-13): `GET users/{id}/sessions`
+    /// membuktikan sesi itu milik pengguna, lalu `DELETE sessions/{id}`. Sesi yang tidak ada di daftar pengguna = niat
+    /// ditolak tanpa panggilan tulis. Realm `pasien` saja, tujuan `user_request`.
+    EndSession,
 }
 
 impl IdpJobKind {
     /// Semua jenis.
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 12] = [
         Self::CreateUser,
         Self::SendActivation,
         Self::DisableUser,
@@ -75,6 +82,8 @@ impl IdpJobKind {
         Self::SendWaReenroll,
         Self::UpdateEmail,
         Self::EndOtherSessions,
+        Self::ListSessions,
+        Self::EndSession,
     ];
 
     /// Awalan `job_type` yang dicadangkan untuk job IdP (jenis lain berawalan ini digagalkan penyapu).
@@ -93,6 +102,8 @@ impl IdpJobKind {
             Self::SendWaReenroll => "idp_send_wa_reenroll",
             Self::UpdateEmail => "idp_update_email",
             Self::EndOtherSessions => "idp_end_other_sessions",
+            Self::ListSessions => "idp_list_sessions",
+            Self::EndSession => "idp_end_session",
         }
     }
 
@@ -114,6 +125,8 @@ impl IdpJobKind {
             Self::SendWaReenroll => "send_wa_reenroll",
             Self::UpdateEmail => "update_email",
             Self::EndOtherSessions => "end_other_sessions",
+            Self::ListSessions => "list_sessions",
+            Self::EndSession => "end_session",
         }
     }
 
@@ -123,17 +136,17 @@ impl IdpJobKind {
     }
 
     /// Operasi ini wajib punya niat asal: niat `create_user` (atribut `rs_intent_id`) atau, untuk
-    /// [`Self::SendWaReenroll`], niat `reset_wa_factor`; untuk [`Self::EndOtherSessions`], niat `update_email` (CHECK
-    /// `ck_idp_provisioning_intent_origin`).
-    pub fn needs_origin(self) -> bool {
-        matches!(
-            self,
-            Self::SendActivation
-                | Self::DeleteOrphan
-                | Self::Reconcile
-                | Self::SendWaReenroll
-                | Self::EndOtherSessions
-        )
+    /// [`Self::SendWaReenroll`], niat `reset_wa_factor`; untuk [`Self::EndOtherSessions`] bertujuan
+    /// [`IntentPurpose::EmailChange`], niat `update_email` (CHECK `ck_idp_provisioning_intent_origin`).
+    /// [`Self::EndOtherSessions`] bertujuan [`IntentPurpose::UserRequest`] (US-110 AC3) tanpa niat asal.
+    pub fn needs_origin(self, purpose: IntentPurpose) -> bool {
+        match self {
+            Self::SendActivation | Self::DeleteOrphan | Self::Reconcile | Self::SendWaReenroll => {
+                true
+            }
+            Self::EndOtherSessions => purpose == IntentPurpose::EmailChange,
+            _ => false,
+        }
     }
 }
 
@@ -168,11 +181,14 @@ pub enum IntentPurpose {
     /// migrasi 20261211500000, realm `admin` saja, hanya `delete_orphan`): hapus pengguna Keycloak undangan menurut
     /// atribut niat `create_user` asalnya, lalu akun dihapus lunak di transaksi hasil.
     AdminInvitationCancellation,
+    /// Permintaan pemilik akun pasien dari layar "Perangkat dan sesi aktif" (US-110; migrasi 20261213100000, realm
+    /// `pasien` saja): daftar sesi, akhiri satu sesi, atau akhiri semua sesi lain.
+    UserRequest,
 }
 
 impl IntentPurpose {
     /// Semua tujuan.
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::HrSelfRegistration,
         Self::HrInvitation,
         Self::AccountDeactivation,
@@ -185,6 +201,7 @@ impl IntentPurpose {
         Self::EmailChange,
         Self::AdminInvitation,
         Self::AdminInvitationCancellation,
+        Self::UserRequest,
     ];
 
     /// Nilai kolom `purpose`.
@@ -202,6 +219,7 @@ impl IntentPurpose {
             Self::EmailChange => "email_change",
             Self::AdminInvitation => "admin_invitation",
             Self::AdminInvitationCancellation => "admin_invitation_cancellation",
+            Self::UserRequest => "user_request",
         }
     }
 
@@ -232,7 +250,9 @@ pub fn valid_combination(kind: IdpJobKind, purpose: IntentPurpose, realm: IdpRea
         ),
         K::Reconcile => purpose == P::Reconciliation,
         K::ResetWaFactor | K::SendWaReenroll => purpose == P::HrAccessRecovery,
-        K::UpdateEmail | K::EndOtherSessions => purpose == P::EmailChange,
+        K::UpdateEmail => purpose == P::EmailChange,
+        K::EndOtherSessions => matches!(purpose, P::EmailChange | P::UserRequest),
+        K::ListSessions | K::EndSession => purpose == P::UserRequest,
     };
     let hr = matches!(
         purpose,
@@ -240,7 +260,7 @@ pub fn valid_combination(kind: IdpJobKind, purpose: IntentPurpose, realm: IdpRea
     );
     let patient = matches!(
         purpose,
-        P::PatientSelfRegistration | P::RegistrationExpiry | P::EmailChange
+        P::PatientSelfRegistration | P::RegistrationExpiry | P::EmailChange | P::UserRequest
     );
     let admin = matches!(purpose, P::AdminInvitation | P::AdminInvitationCancellation);
     pair && (!hr || realm == IdpRealm::Korporat)
@@ -430,6 +450,11 @@ pub enum Refusal {
     /// Email Keycloak sudah berganti, tetapi salinan `account.email` tidak dapat mengikutinya: alamat keburu dipakai
     /// akun lain (`23505`), atau akun tidak hidup lagi. Gagal permanen untuk rekonsiliasi; email lama tetap diberi tahu.
     EmailChangeAccountConflict,
+    /// Sesi sasaran `end_session` tidak ada di daftar sesi pengguna Keycloak akun niat (sudah berakhir, atau bukan
+    /// miliknya): nol panggilan tulis (US-110 AC5).
+    SessionNotListed,
+    /// Niat sesi aktif tanpa baris `idp_session_request` yang sah untuk akun niat (US-110).
+    SessionRequestMissing,
 }
 
 impl Refusal {
@@ -465,6 +490,8 @@ impl Refusal {
             Self::LoginProofMissing => "login_proof_missing",
             Self::EmailChangeLostUpdate => "email_change_lost_update",
             Self::EmailChangeAccountConflict => "email_change_account_conflict",
+            Self::SessionNotListed => "session_not_listed",
+            Self::SessionRequestMissing => "session_request_missing",
         }
     }
 
@@ -477,6 +504,7 @@ impl Refusal {
                 | Self::AlreadyLoggedIn
                 | Self::EmailChangeSuperseded
                 | Self::EmailChangeStale
+                | Self::SessionNotListed
         )
     }
 }
@@ -1055,7 +1083,7 @@ mod tests {
                 assert!(!valid_combination(k, p, realm), "{k:?} {realm:?}");
             }
         }
-        assert!(K::DeleteOrphan.needs_origin());
+        assert!(K::DeleteOrphan.needs_origin(IntentPurpose::ProvisioningCompensation));
         assert_eq!(
             IntentPurpose::parse("admin_invitation_cancellation"),
             Some(p)
@@ -1358,8 +1386,8 @@ mod tests {
                 );
             }
         }
-        assert!(!K::ResetWaFactor.needs_origin());
-        assert!(K::SendWaReenroll.needs_origin());
+        assert!(!K::ResetWaFactor.needs_origin(IntentPurpose::HrAccessRecovery));
+        assert!(K::SendWaReenroll.needs_origin(IntentPurpose::HrAccessRecovery));
         assert!(valid_combination(
             K::SendWaReenroll,
             P::HrAccessRecovery,
@@ -1507,8 +1535,9 @@ mod tests {
             IntentPurpose::EmailChange,
             IdpRealm::Korporat
         ));
-        assert!(!IdpJobKind::UpdateEmail.needs_origin());
-        assert!(IdpJobKind::EndOtherSessions.needs_origin());
+        assert!(!IdpJobKind::UpdateEmail.needs_origin(IntentPurpose::EmailChange));
+        assert!(IdpJobKind::EndOtherSessions.needs_origin(IntentPurpose::EmailChange));
+        assert!(!IdpJobKind::EndOtherSessions.needs_origin(IntentPurpose::UserRequest));
         for r in [
             Refusal::EmailChangeNotConfirmed,
             Refusal::LoginProofMissing,
@@ -1580,5 +1609,53 @@ mod tests {
         ] {
             assert!(platform_jobs::ErrorCode::new(r.code()).is_ok(), "{r:?}");
         }
+    }
+
+    // trace: US-110 AC1-AC3 (ADR-030 amandemen 2026-12-13): sesi aktif hanya realm pasien, tujuan user_request; akhiri
+    // semua sesi lain atas permintaan pemilik tanpa niat asal.
+    #[test]
+    fn user_request_session_kinds_are_patient_realm_only() {
+        use IdpJobKind as K;
+        for k in [K::ListSessions, K::EndSession, K::EndOtherSessions] {
+            assert!(
+                valid_combination(k, IntentPurpose::UserRequest, IdpRealm::Pasien),
+                "{k:?}"
+            );
+            for realm in [IdpRealm::Korporat, IdpRealm::Admin, IdpRealm::Nakes] {
+                assert!(
+                    !valid_combination(k, IntentPurpose::UserRequest, realm),
+                    "{k:?} {realm:?}"
+                );
+            }
+            assert!(!k.needs_origin(IntentPurpose::UserRequest), "{k:?}");
+        }
+        for k in IdpJobKind::ALL {
+            if !matches!(k, K::ListSessions | K::EndSession | K::EndOtherSessions) {
+                assert!(
+                    !valid_combination(k, IntentPurpose::UserRequest, IdpRealm::Pasien),
+                    "{k:?}"
+                );
+            }
+        }
+        for p in IntentPurpose::ALL {
+            if p != IntentPurpose::UserRequest {
+                assert!(
+                    !valid_combination(K::ListSessions, p, IdpRealm::Pasien),
+                    "{p:?}"
+                );
+                assert!(
+                    !valid_combination(K::EndSession, p, IdpRealm::Pasien),
+                    "{p:?}"
+                );
+            }
+        }
+        assert_eq!(K::from_job_type("idp_list_sessions"), Some(K::ListSessions));
+        assert_eq!(K::from_job_type("idp_end_session"), Some(K::EndSession));
+        assert_eq!(
+            IntentPurpose::parse("user_request"),
+            Some(IntentPurpose::UserRequest)
+        );
+        assert!(!Refusal::SessionNotListed.is_security_relevant());
+        assert!(Refusal::SessionRequestMissing.is_security_relevant());
     }
 }
