@@ -6,36 +6,23 @@ import { OPSI_ROUTES } from "../server/bff.ts";
 import { menuUntuk } from "../navigasi.ts";
 import { buatKlienCms, galat } from "./klien.ts";
 import { bolehDiarsipkan, bolehDihapus, bolehDijadwalkan, bolehDiubah, formatWaktu } from "./model.ts";
-import { SANDBOX_PRATINJAU, dokumenPratinjau, escapeHtml } from "./pratinjau.ts";
+import { HREF_GAYA_PRATINJAU, SANDBOX_PRATINJAU, dokumenPratinjau, escapeHtml } from "./pratinjau.ts";
 
-const PAYLOAD_XSS = [
-  "<script>alert(1)</script>",
-  '"><img src=x onerror=alert(1)>',
-  "[klik](javascript:alert(1))",
-  "<iframe srcdoc='<script>top.location=1</script>'></iframe>",
-  "</pre><script>fetch('/bff/backoffice/v1/contents')</script>",
-];
-
-describe("dokumen pratinjau", () => {
-  test.each(PAYLOAD_XSS)("payload XSS dalam isi tidak menjadi markup aktif (renderer situs): %s", (p) => {
-    const doc = dokumenPratinjau("Judul", p);
-    // Tidak ada tag aktif dari payload; HTML mentah tampil sebagai teks ter-escape, tautan javascript: bukan <a>.
-    expect(doc.match(/<script|<img|<iframe|<a /gi)).toBeNull();
-    expect(doc).not.toMatch(/javascript:alert\(1\)"/);
-  });
-
-  test("isi dirender sebagai Markdown oleh renderer yang sama dengan situs (US-1802 AC7)", () => {
-    const doc = dokumenPratinjau("Judul", "## Bagian\n\nTeks **tebal** dan [tautan](https://example.com).");
-    expect(doc).toContain("<h2>Bagian</h2>");
-    expect(doc).toContain("<strong>tebal</strong>");
-    expect(doc).toContain('<a href="https://example.com" rel="noopener noreferrer">tautan</a>');
-    expect(doc).not.toContain("<pre>");
-  });
-
+describe("dokumen pratinjau (kerangka; isi Markdown diuji di komponen/cms/pratinjau-dokumen.test.tsx, butuh DOM)", () => {
   test("payload di judul di-escape juga", () => {
-    const doc = dokumenPratinjau("<script>x</script>", "isi");
+    const doc = dokumenPratinjau("<script>x</script>", "");
     expect(doc).not.toContain("<script");
     expect(doc).toContain("&lt;script&gt;");
+  });
+
+  test("TD-662: gaya situs dari stylesheet same-origin, tanpa <style> inline dan tanpa atribut style", () => {
+    const doc = dokumenPratinjau("Judul", "<p>isi</p>");
+    expect(doc).toContain(`<link rel="stylesheet" href="${HREF_GAYA_PRATINJAU}">`);
+    expect(HREF_GAYA_PRATINJAU).toMatch(/^\/[a-z-]+\.css$/);
+    expect(doc).not.toMatch(/<style|\sstyle=/i);
+    // Kerangka sama dengan halaman artikel situs: pita judul berisi h1, lalu kolom baca berisi isi.
+    expect(doc).toContain('<div class="situs-halhero"><div class="situs-wadah situs-halhero__isi"><h1>Judul</h1></div></div>');
+    expect(doc).toContain('<div class="situs-baca situs-tumpuk"><p>isi</p></div>');
   });
 
   test("sandbox kosong: tanpa allow-same-origin dan tanpa allow-scripts", () => {

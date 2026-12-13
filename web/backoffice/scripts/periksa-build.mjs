@@ -5,7 +5,7 @@
 // terautentikasi tanpa cookie dialihkan ke login tanpa menyentuh Valkey; rute BFF terpasang dan gagal
 // tertutup (503) tanpa konfigurasi. Tanpa dependensi; gagal dengan kode keluar 1.
 import { spawn } from "node:child_process";
-import { cp, readFile, stat } from "node:fs/promises";
+import { cp, readdir, readFile, stat } from "node:fs/promises";
 import { createServer } from "node:net";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -73,6 +73,26 @@ await stat(join(standalone, "server.js")).catch(() => {
 });
 // Server standalone tidak menyalin berkas statis sendiri (docs Next.js, output: standalone).
 await cp(join(akarApp, ".next", "static"), join(standalone, ".next", "static"), { recursive: true });
+// Stylesheet pratinjau CMS (`public/pratinjau-situs.css`, TD-662): standalone juga tidak menyalin `public/`.
+await cp(join(akarApp, "public"), join(standalone, "public"), { recursive: true });
+
+// TD-662: `react-dom/server` tidak boleh ikut bundle klien (pratinjau CMS memakai createRoot + flushSync). Penanda
+// berupa nama ekspor dan pesan galat khas renderer server React yang tetap ada di build produksi yang diminifikasi.
+const PENANDA_SERVER = /renderToStaticMarkup|renderToPipeableStream|renderToReadableStream|prerenderToNodeStream/;
+async function berkasJs(dir) {
+  const hasil = [];
+  for (const e of await readdir(dir, { withFileTypes: true })) {
+    const p = join(dir, e.name);
+    if (e.isDirectory()) hasil.push(...(await berkasJs(p)));
+    else if (e.name.endsWith(".js")) hasil.push(p);
+  }
+  return hasil;
+}
+const chunkKlien = await berkasJs(join(akarApp, ".next", "static"));
+periksa(chunkKlien.length > 0, "tidak ada berkas JS klien di .next/static");
+for (const f of chunkKlien) {
+  periksa(!PENANDA_SERVER.test(await readFile(f, "utf8")), `bundle klien memuat react-dom/server: ${f.slice(akarApp.length + 1)}`);
+}
 
 const port = await portBebas();
 const server = spawn(process.execPath, ["server.js"], {
@@ -172,6 +192,14 @@ try {
     periksaHeader("statis", res, { korelasi: false });
     periksa(!/https?:\/\//.test(await res.text()), "statis: CSS memuat URL jarak jauh");
   }
+  // TD-662: stylesheet pratinjau CMS dilayani same-origin sebagai CSS (nosniff), tanpa URL jarak jauh, dengan header
+  // keamanan yang sama; inilah sumber gaya yang diizinkan `style-src 'self'` di iframe srcdoc pratinjau.
+  const gaya = await fetch(`${dasar}/pratinjau-situs.css`);
+  periksa(gaya.status === 200, `/pratinjau-situs.css: status ${gaya.status}`);
+  periksa((gaya.headers.get("content-type") ?? "").startsWith("text/css"), `/pratinjau-situs.css: content-type ${gaya.headers.get("content-type")}`);
+  periksaHeader("/pratinjau-situs.css", gaya);
+  const isiGaya = await gaya.text();
+  periksa(isiGaya.includes(".situs-md") && !/https?:\/\/|url\(/.test(isiGaya), "/pratinjau-situs.css: isi bukan gaya situs atau memuat URL");
   periksa((await readFile(join(standalone, "server.js"), "utf8")).length > 0, "server.js kosong");
 } catch (e) {
   gagal.push(String(e));
@@ -183,4 +211,4 @@ if (gagal.length > 0) {
   console.error("periksa-build backoffice GAGAL:\n- " + gagal.join("\n- "));
   process.exit(1);
 }
-console.log("periksa-build backoffice: header keamanan, CSP bernonce, kode referensi, pengalihan login, rute BFF gagal tertutup, 404 dan berkas statis lulus");
+console.log("periksa-build backoffice: header keamanan, CSP bernonce, kode referensi, pengalihan login, rute BFF gagal tertutup, 404, berkas statis, stylesheet pratinjau, dan bundle klien tanpa react-dom/server lulus");

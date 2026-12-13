@@ -59,9 +59,13 @@ const siap = () =>
 describe("PratinjauAman (e2e jsdom: payload XSS)", () => {
   const PAYLOAD = '<script>window.__xss=1</script><img src=x onerror="window.__xss=1">[a](javascript:window.__xss=1)';
 
-  test("iframe sandbox tanpa allow-same-origin dan tanpa allow-scripts; payload hanya teks di srcdoc", () => {
+  test("iframe sandbox tanpa allow-same-origin dan tanpa allow-scripts; payload hanya teks di srcdoc", async () => {
     render(<PratinjauAman judul={PAYLOAD} markdown={PAYLOAD} />);
     const f = screen.getByTitle("Pratinjau konten");
+    // Markup isi dibuat di microtask sesudah efek (TD-662: createRoot + flushSync, bukan react-dom/server).
+    await waitFor(() => {
+      expect(f.getAttribute("srcdoc")).toContain("situs-md");
+    });
     expect(f.tagName).toBe("IFRAME");
     expect(f.hasAttribute("sandbox")).toBe(true);
     const sb = f.getAttribute("sandbox") ?? "";
@@ -77,6 +81,9 @@ describe("PratinjauAman (e2e jsdom: payload XSS)", () => {
     expect(doc.querySelector(".situs-md")?.textContent.trim()).toBe(PAYLOAD);
     expect(doc.querySelector("h1")?.textContent).toBe(PAYLOAD);
     expect((window as unknown as { __xss?: number }).__xss).toBeUndefined();
+    // TD-662: gaya situs dari stylesheet same-origin; tidak ada <style> inline (diblokir CSP yang diwarisi srcdoc).
+    expect(doc.querySelector('link[rel="stylesheet"]')?.getAttribute("href")).toBe("/pratinjau-situs.css");
+    expect(doc.querySelectorAll("style, [style]").length).toBe(0);
   });
 });
 
@@ -165,7 +172,9 @@ describe("EditorKonten", () => {
     await siap();
     fireEvent.change(screen.getByLabelText("Isi (Markdown)"), { target: { value: "<script>alert(1)</script>" } });
     const f = screen.getByTitle("Pratinjau konten");
-    expect(f.getAttribute("srcdoc")).toContain("&lt;script&gt;alert(1)&lt;/script&gt;");
+    await waitFor(() => {
+      expect(f.getAttribute("srcdoc")).toContain("&lt;script&gt;alert(1)&lt;/script&gt;");
+    });
     expect(f.getAttribute("sandbox")).toBe("");
   });
 

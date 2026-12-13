@@ -52,8 +52,8 @@ export function KerangkaBackoffice({ profil, csrfToken, daftarMenu, klienAntrean
             <span className="bo-label" aria-hidden="true">
               Back Office
             </span>
+            {/* Navigasi mengisi sisa lebar baris (TD-658): lebarnya menjadi ruang ukur tab sebelum pindah ke "Lainnya". */}
             <NavTab menu={menu} />
-            <span className="bo-grow" />
             {/* Dekoratif: fitur cari atau lompat belum ada (bukan cakupan CR-055 paket 1). */}
             <span className="bo-ikon-tombol" aria-hidden="true">
               <Icon name="search" size={16} />

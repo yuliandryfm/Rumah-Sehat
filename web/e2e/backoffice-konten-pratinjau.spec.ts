@@ -1,5 +1,6 @@
-// Pratinjau konten backoffice memakai renderer aman situs (US-1802 AC7, TD-25): uji perilaku di peramban sungguhan,
-// ditambah cuplikan desktop/ponsel bila E2E_CUPLIKAN=<direktori lokal> diisi (tinjauan visual).
+// Pratinjau konten backoffice memakai renderer aman situs (US-1802 AC7, TD-25) dan gaya situs lewat stylesheet
+// same-origin di bawah CSP ketat (TD-662): uji perilaku di peramban sungguhan, ditambah cuplikan desktop/ponsel bila
+// E2E_CUPLIKAN=<direktori lokal> diisi (tinjauan visual).
 //
 // Pakai: bash scripts/e2e-korporat.sh backoffice-konten-pratinjau.spec.ts
 //        E2E_CUPLIKAN=/jalur/absolut bash scripts/e2e-korporat.sh backoffice-konten-pratinjau.spec.ts
@@ -24,6 +25,10 @@ test("KP-1: pratinjau merender Markdown seperti situs; HTML mentah, tautan javas
   const admin = await buatAdmin("konten-pratinjau", ["content"]);
   const k = await browser.newContext({ locale: "id-ID", timezoneId: "Asia/Jakarta", viewport: { width: 1440, height: 900 } });
   const p = await k.newPage();
+  const pelanggaranCsp: string[] = [];
+  p.on("console", (m) => {
+    if (/Content.Security.Policy/i.test(m.text())) pelanggaranCsp.push(m.text());
+  });
   let dialog = false;
   p.on("dialog", (d) => {
     dialog = true;
@@ -83,7 +88,24 @@ test("KP-1: pratinjau merender Markdown seperti situs; HTML mentah, tautan javas
       await iframe.scrollIntoViewIfNeeded();
       await jeda(500);
       await p.screenshot({ path: `${DIR}/us1802-ac7-pratinjau-${l.label}.png`, fullPage: true });
+      await iframe.screenshot({ path: `${DIR}/td662-pratinjau-${l.label}.png` });
     }
+    await p.setViewportSize({ width: 1440, height: 900 });
   }
+
+  // TD-662: gaya situs benar-benar diterapkan di dalam iframe walau CSP backoffice (diwarisi srcdoc) tanpa
+  // 'unsafe-inline': stylesheet same-origin dimuat, tidak ada pelanggaran CSP, dan isi bergaya situs (bukan gaya bawaan
+  // peramban). CSP tidak dilewati di konteks ini (tanpa bypassCSP). Gaya dibaca lewat frame Playwright, bukan dari
+  // halaman induk (yang memang tidak dapat menjangkau iframe beroriginal buram).
+  const csp = (await p.request.get(`${E2E.backoffice()}/konten/baru`, { maxRedirects: 0 })).headers()["content-security-policy"] ?? "";
+  expect(csp).toMatch(/style-src 'self' 'nonce-[^']+';/);
+  expect(csp).not.toMatch(/unsafe-inline/);
+  await expect(f.locator('link[rel="stylesheet"]')).toHaveAttribute("href", "/pratinjau-situs.css");
+  await expect(f.locator("style, [style]")).toHaveCount(0);
+  await expect(f.locator(".situs-md")).toHaveCSS("display", "flex");
+  await expect(f.locator("blockquote")).toHaveCSS("background-color", "rgb(223, 244, 237)"); // color.brand.mint
+  await expect(f.locator("body")).toHaveCSS("background-color", "rgb(250, 251, 247)"); // color.bg.app
+  await expect(f.locator("body")).toHaveCSS("margin", "0px");
+  expect(pelanggaranCsp).toEqual([]);
   await k.close();
 });
