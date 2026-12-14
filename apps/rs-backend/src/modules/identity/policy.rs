@@ -2,8 +2,9 @@
 
 use authz::{AdminSubRole, Policy, PublicReason};
 
-/// Pendaftaran pasien dan kirim ulang verifikasi email: tanpa login karena akun belum ada atau belum dapat
-/// masuk (ADR-011 butir 6, US-101 AC2b), dengan batas laju per alamat IP.
+/// Pendaftaran pasien dan kirim ulang verifikasi email, serta pendaftaran tenaga kesehatan (US-202 B1, ADR-011 butir 6
+/// "pola yang sama"): tanpa login karena akun belum ada atau belum dapat masuk (US-101 AC2b), dengan batas laju per
+/// alamat IP.
 pub(super) fn registration() -> Policy {
     Policy::Public(PublicReason::AccountRegistration)
 }

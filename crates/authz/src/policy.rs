@@ -21,8 +21,9 @@ pub enum PublicReason {
     /// penolakan teks persetujuan draf di production.
     CorporateRegistration,
     /// Pendaftaran pasien dan kirim ulang tautan verifikasi email oleh calon pasien yang belum punya akun aktif
-    /// (US-101, ADR-011 butir 6, KEPUTUSAN-495): jawaban seragam (anti-enumerasi), batas laju per IP, kuota
-    /// email per alamat.
+    /// (US-101, ADR-011 butir 6, KEPUTUSAN-495), serta pendaftaran tenaga kesehatan oleh calon tenaga kesehatan yang
+    /// belum punya akun realm `nakes` (US-202, ADR-011 butir 6 "pola yang sama"): jawaban seragam (anti-enumerasi),
+    /// batas laju per IP, kuota email per alamat.
     AccountRegistration,
     /// Pemulihan akses HR korporat yang kehilangan faktor kedua (A32-T13, ADR-032 butir 7.3): pengajuan dan
     /// pembatalan dengan token. Jawaban seragam, penyamaan waktu respons, batas laju (KEPUTUSAN-915).

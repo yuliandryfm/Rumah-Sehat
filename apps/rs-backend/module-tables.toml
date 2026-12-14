@@ -32,6 +32,11 @@ tables = [
   "account_owner_nik_registry",
 ]
 
+# A4.1 health_worker, A4.2 health_worker_license (US-202 bagian B1, KEPUTUSAN-1742): modul Tenaga kesehatan
+# (`practitioner`, kode modul 03; docs/04-arsitektur.md §3 "Tenaga kesehatan -> A4").
+[modules.practitioner]
+tables = ["health_worker", "health_worker_license"]
+
 # A3 persetujuan (F1-T19): modul Privasi menurut docs/04-arsitektur.md §3.
 # A17.1-A17.3 permintaan hak subjek data (US-1602 bagian backend, CR-047).
 [modules.privacy]

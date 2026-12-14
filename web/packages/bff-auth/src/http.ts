@@ -149,6 +149,7 @@ export const ERROR_CODES: Readonly<Record<string, { readonly http: number; reado
   "3147": { http: 409, message: "Catatan ini tidak dapat Anda putuskan karena Anda yang mengajukannya. Minta Keuangan lain memutuskan" },
   "3154": { http: 409, message: "Rekening ini tidak dapat Anda putuskan karena Anda yang memasukkannya. Minta Verifikator lain memutuskan" },
   "3158": { http: 409, message: "ID settlement ini sudah dipakai rekanan lain. Periksa kembali ID dari dashboard DOKU" },
+  "3160": { http: 409, message: "Klinik tidak ditemukan atau tidak aktif. Pilih klinik dari daftar" },
   "3201": { http: 409, message: "Foto KTP tidak dapat diganti sampai pengajuan diputuskan atau dibatalkan" },
   "3202": { http: 409, message: "NIK ini tidak dapat dipakai untuk akun Anda. Hubungi Layanan Pelanggan bila ini NIK Anda." },
   "3203": { http: 409, message: "NIK sudah disetujui sebagai pemilik akun lain. Tolak pengajuan dengan alasan nik_unavailable." },

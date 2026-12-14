@@ -88,6 +88,13 @@ pub fn validate_owner_profile(
     }
 }
 
+/// Nama lengkap orang dengan aturan nama profil (US-105 AC1a): 1-100 karakter setelah dipangkas; huruf, spasi, titik,
+/// koma, apostrof, dan tanda hubung. Dipakai pendaftaran tenaga kesehatan (US-202 AC1) supaya satu sumber aturan nama.
+/// Galat memakai nama isian `field` tanpa nilai masukan.
+pub fn validate_person_name(field: &str, input: &str) -> Result<String, envelope::FieldError> {
+    super::profile_rules::normalize_name(field, input, "Nama lengkap")
+}
+
 /// Pasien beserta penerima layanan pemiliknya yang dibuat saat pendaftaran.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CreatedPatient {

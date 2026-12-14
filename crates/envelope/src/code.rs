@@ -482,6 +482,13 @@ pub mod codes {
     );
     /// ID settlement DOKU sedang dipakai rekening Aktif klinik lain (DD A5.4 CR-057,
     /// `uqp_partner_bank_account_gateway_recipient_ref_active`); tanpa efek.
+    /// Klinik penaung pendaftaran tenaga kesehatan tidak ada, tidak aktif, terhapus, atau bukan klinik; jawaban sama
+    /// untuk semua kasus (US-202 AC4, anti-enumerasi). Bergantung data, jadi 409 dan bukan 422 (pola TD-84).
+    pub const HEALTH_WORKER_CLINIC_UNAVAILABLE: ResponseCode = ResponseCode::new(
+        "3160",
+        StatusCode::CONFLICT,
+        "Klinik tidak ditemukan atau tidak aktif. Pilih klinik dari daftar",
+    );
     pub const PARTNER_SETTLEMENT_REF_TAKEN: ResponseCode = ResponseCode::new(
         "3158",
         StatusCode::CONFLICT,
@@ -566,7 +573,7 @@ pub mod codes {
     ];
 
     /// Semua kode modul; test registry mencocokkannya dengan §4 dokumen (dua arah).
-    pub const MODULE: [ResponseCode; 61] = [
+    pub const MODULE: [ResponseCode; 62] = [
         CSRF_REJECTED,
         REAUTHENTICATION_REQUIRED,
         PAYMENT_NOTIFICATION_REJECTED,
@@ -617,6 +624,7 @@ pub mod codes {
         PAYMENT_SEPARATION_OF_DUTIES,
         PARTNER_SETTLEMENT_SELF_DECISION,
         PARTNER_SETTLEMENT_REF_TAKEN,
+        HEALTH_WORKER_CLINIC_UNAVAILABLE,
         SUBMISSION_LOCKED,
         NIK_UNAVAILABLE,
         OWNER_NIK_TAKEN,

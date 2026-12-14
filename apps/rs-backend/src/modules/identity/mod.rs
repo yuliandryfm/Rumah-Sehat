@@ -64,6 +64,8 @@ mod email_change;
 mod email_change_http;
 mod email_change_repo;
 mod error;
+mod health_worker_http;
+mod health_worker_registration;
 mod http;
 mod idp_config;
 mod idp_domain;
@@ -119,4 +121,10 @@ pub(crate) fn patient_router() -> PolicyRouter<AppState> {
     http::router()
         .merge(email_change_http::router())
         .merge(session_http::router())
+}
+
+/// Rute API aplikasi tenaga kesehatan modul ini (`openapi/nakes.json`, `/practitioner/v1`): pendaftaran mandiri tanpa
+/// login (US-202 bagian B1).
+pub(crate) fn practitioner_router() -> PolicyRouter<AppState> {
+    health_worker_http::router()
 }

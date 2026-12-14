@@ -1,6 +1,6 @@
 //! Kebijakan endpoint modul `catalog` (coding-standards §1.3, KEPUTUSAN-127, ADR-012 butir 1; default deny).
 
-use authz::{AdminSubRole, Policy};
+use authz::{AdminSubRole, Policy, PublicReason};
 
 /// Memilih layanan, mengisi harga rekanan beserta peserta minimum dan maksimum, serta membaca daftar rekanan dan
 /// layanannya untuk keperluan itu: hanya Super Admin (`[KEPUTUSAN-578]`, keputusan user 2026-11-30 "satu pintu,
@@ -71,4 +71,12 @@ pub(super) fn tax_settings() -> Policy {
 /// KEPUTUSAN-578). Sub-peran lain, termasuk Super Admin, `403` dan tercatat di security log oleh middleware.
 pub(super) fn partner_onboarding() -> Policy {
     Policy::rs_admin(&[AdminSubRole::Verifier])
+}
+
+/// Daftar klinik penaung di layar pendaftaran aplikasi tenaga kesehatan (`GET /practitioner/v1/clinics`, US-202 AC4):
+/// tanpa login karena calon tenaga kesehatan belum punya akun. Isinya data rekanan yang memang dapat dipilih publik
+/// (ID, nama tampilan, kota klinik aktif), sehingga memakai alasan konten publik (UP-21, ADR-012 butir 3) dengan batas
+/// laju konten publik per alamat IP.
+pub(super) fn clinic_directory() -> Policy {
+    Policy::Public(PublicReason::PublicContent)
 }

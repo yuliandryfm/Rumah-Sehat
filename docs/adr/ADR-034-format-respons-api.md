@@ -58,6 +58,7 @@ User menetapkan satu format respons untuk semua API (`docs/API-STANDARD.md`). Fo
 | `3140`–`3147` baru | Mutasi bank dan pelunasan (US-1910): mutasi sudah tercatat, alokasi melebihi sisa mutasi, alokasi melebihi sisa tagihan, invoice tidak menerima pembayaran, pembalik alokasi ditolak (pesanan sudah terjadwal), mutasi masih punya alokasi, lintas perusahaan belum dikonfirmasi, pemisahan tugas (penyetuju = pencatat); urutan sama | `4090140`–`4090147` |
 | `3154` baru | Rekening settlement klinik (CR-057 Paket 1, US-1923 AC3): pemasuk rekening tidak dapat memutuskannya sendiri | `4090154` |
 | `3158` baru | Rekening settlement klinik (CR-057 Paket 1, DD A5.4): ID settlement sedang dipakai rekening Aktif klinik lain | `4090158` |
+| `3160` baru | Pendaftaran tenaga kesehatan (US-202 AC4, KEPUTUSAN-1755): klinik penaung tidak ada atau tidak dapat dipilih, jawaban identik | `4090160` |
 | `3201`–`3206` baru | Verifikasi identitas, urutan sama | `4090201`–`4090206` |
 | `3501`–`3503` baru | Katalog layanan, urutan sama | `4090501`–`4090503` |
 | `3701` baru | Tiket tidak dapat dibuka kembali | `4091101` |

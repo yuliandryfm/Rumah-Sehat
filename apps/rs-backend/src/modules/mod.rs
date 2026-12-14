@@ -5,7 +5,8 @@
 //! F1-T92-T94, F1-T111), `audit_log` (kode modul 14; halaman Audit Log US-1502), `corporate` (modul Korporat; cakupan
 //! tenant perusahaan F1-T100), dan `catalog` (kode modul 05; master jenis layanan, harga rekanan, katalog korporat,
 //! CR-047 C8 dan US-1905), `payment` (kode modul 08; port adaptor payment gateway dan verifikasi notifikasi
-//! DOKU, US-802 slice 1), dan `notification` (kode modul 10; email notifikasi pasien US-1001).
+//! DOKU, US-802 slice 1), `notification` (kode modul 10; email notifikasi pasien US-1001), dan `practitioner` (kode modul 03;
+//! profil dan nomor izin tenaga kesehatan, US-202 bagian B1).
 //! Modul bisnis lain menyusul di task masing-masing.
 
 pub mod audit_log;
@@ -16,5 +17,6 @@ pub mod identity;
 pub mod notification;
 pub mod payment;
 pub mod platform;
+pub mod practitioner;
 pub mod privacy;
 pub mod profile;

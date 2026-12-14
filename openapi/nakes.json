@@ -1,0 +1,501 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Ruang Sehat: API aplikasi tenaga kesehatan",
+    "description": "Endpoint aplikasi mobile tenaga kesehatan (realm nakes). Pendaftaran mandiri dan daftar klinik penaung tanpa login (US-202). Kontrak antar-repo untuk repositori mobile (CR-019). Format respons: ADR-034.",
+    "version": "0.1.0"
+  },
+  "paths": {
+    "/practitioner/v1/clinics": {
+      "get": {
+        "tags": [
+          "registration"
+        ],
+        "summary": "Cari klinik rekanan aktif untuk dipilih sebagai klinik penaung saat mendaftar (US-202 AC1, AC4). Klinik yang tidak\naktif, belum diverifikasi, atau terhapus tidak tampil. Hanya ID, nama, dan kota.",
+        "operationId": "health_worker_clinic_search",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Bagian nama klinik atau kota, 3-100 karakter (tanpa membedakan huruf besar/kecil).",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 100,
+              "minLength": 3
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Cursor dari `data.next_cursor` halaman sebelumnya (UUID).",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Jumlah item (1-50, bawaan 20).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "maximum": 50,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Satu halaman klinik aktif, urut nama.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClinicPageEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Teks pencarian kurang dari 3 atau lebih dari 100 karakter, cursor, atau jumlah item tidak valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Batas laju per alamat IP terlampaui.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/practitioner/v1/registrations": {
+      "post": {
+        "tags": [
+          "registration"
+        ],
+        "summary": "Pendaftaran tenaga kesehatan atas nama klinik rekanan aktif (US-202 AC1, AC3, AC4). Akun tersimpan \"Menunggu\nverifikasi\"; password dan nomor WhatsApp diatur lewat tautan aktivasi di email. Respons sukses sama untuk email\nbaru dan email yang sudah terdaftar, dan ditahan sampai 900 ms sejak permintaan diterima.",
+        "operationId": "health_worker_registration_create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HealthWorkerRegistrationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Diterima: periksa email (email baru maupun terdaftar, tidak dibedakan).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthWorkerRegistrationAcceptedEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Klinik penaung tidak ada, tidak aktif, terhapus, atau bukan klinik (`3160`, jawaban sama untuk semua kasus).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Badan bukan JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Isian tidak valid atau SIP sudah berakhir.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Batas laju per alamat IP terlampaui.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Galat tak terduga.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia; coba lagi.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "ClinicDto": {
+        "type": "object",
+        "description": "Satu klinik rekanan aktif yang dapat dipilih sebagai klinik penaung.",
+        "required": [
+          "id",
+          "display_name",
+          "city_name"
+        ],
+        "properties": {
+          "city_name": {
+            "type": "string",
+            "description": "Kota klinik.",
+            "example": "Jakarta Selatan"
+          },
+          "display_name": {
+            "type": "string",
+            "description": "Nama tampilan klinik.",
+            "example": "Klinik Sehat Bersama"
+          },
+          "id": {
+            "type": "string",
+            "description": "ID klinik (`partner_id` di formulir pendaftaran).",
+            "example": "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b"
+          }
+        }
+      },
+      "ClinicPageData": {
+        "type": "object",
+        "description": "`data` daftar berpaginasi kursor, sama dengan `envelope::ItemPage`.",
+        "required": [
+          "items",
+          "next_cursor",
+          "has_more"
+        ],
+        "properties": {
+          "has_more": {
+            "type": "boolean",
+            "description": "Apakah masih ada data setelah halaman ini."
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ClinicDto"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Cursor halaman berikutnya; `null` bila tidak ada."
+          }
+        }
+      },
+      "ClinicPageEnvelope": {
+        "type": "object",
+        "description": "Respons satu halaman klinik penaung.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/ClinicPageData"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "EmptyData": {
+        "type": "object",
+        "description": "Objek kosong: `data` pada respons galat."
+      },
+      "ErrorEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons galat (ADR-034). Isi sebenarnya dibangun `envelope::ErrorBody`; test\n`tests/openapi_schema_drift.rs` menjaga keduanya sama.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/EmptyData"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/ErrorMetadata"
+          }
+        }
+      },
+      "ErrorMetadata": {
+        "type": "object",
+        "description": "`metadata` respons galat.",
+        "required": [
+          "rc",
+          "message"
+        ],
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FieldErrorSchema"
+            },
+            "description": "Galat per isian; hanya pada galat validasi."
+          },
+          "message": {
+            "type": "string",
+            "description": "Pesan Bahasa Indonesia untuk kode itu.",
+            "example": "Data tidak ditemukan"
+          },
+          "rc": {
+            "type": "string",
+            "description": "Kode respons 4 digit (docs/05-response-codes.md).",
+            "example": "3001",
+            "pattern": "^[0-9]{4}$"
+          }
+        }
+      },
+      "FieldErrorSchema": {
+        "type": "object",
+        "description": "Satu galat per isian (`errors[]`), sama dengan `envelope::FieldError`.",
+        "required": [
+          "field",
+          "code",
+          "message"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "Kode galat isian, snake_case Inggris.",
+            "example": "invalid_format"
+          },
+          "field": {
+            "type": "string",
+            "description": "Path isian.",
+            "example": "email"
+          },
+          "message": {
+            "type": "string",
+            "description": "Pesan Bahasa Indonesia untuk pengguna.",
+            "example": "Format email tidak valid"
+          }
+        }
+      },
+      "HealthWorkerRegistrationAcceptedDto": {
+        "type": "object",
+        "description": "Hasil pendaftaran: sama untuk email baru dan email terdaftar.",
+        "required": [
+          "next_step"
+        ],
+        "properties": {
+          "next_step": {
+            "type": "string",
+            "description": "Langkah berikutnya: periksa email (tautan aktivasi).",
+            "example": "check_email"
+          }
+        }
+      },
+      "HealthWorkerRegistrationAcceptedEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons pendaftaran tenaga kesehatan diterima (ADR-034 butir 1).",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/HealthWorkerRegistrationAcceptedDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "HealthWorkerRegistrationRequest": {
+        "type": "object",
+        "description": "Isian pendaftaran tenaga kesehatan (US-202 AC1). Tanpa password (diatur lewat tautan aktivasi email,\nKEPUTUSAN-303) dan tanpa berkas: foto STR, SIP, dan surat penugasan diunggah setelah login pertama dari layar status\n(KEPUTUSAN-1742).",
+        "required": [
+          "email",
+          "full_name",
+          "profession",
+          "partner_id",
+          "whatsapp_phone",
+          "str_number",
+          "sip_number",
+          "sip_expires_on"
+        ],
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Email (menjadi username). Huruf besar/kecil tidak dibedakan.",
+            "example": "dokter.contoh@example.com",
+            "maxLength": 254,
+            "pattern": "^[A-Za-z0-9_+-]+(\\.[A-Za-z0-9_+-]+)*@[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)+$"
+          },
+          "full_name": {
+            "type": "string",
+            "description": "Nama lengkap, 1-100 karakter (huruf, spasi, titik, koma, apostrof, tanda hubung).",
+            "example": "dr. Siti Contoh",
+            "maxLength": 100,
+            "minLength": 1,
+            "pattern": "^\\s*[^\\W\\d_](?:[^\\W\\d_]|[ .,'-])*\\s*$"
+          },
+          "partner_id": {
+            "type": "string",
+            "description": "ID klinik penaung dari `GET /practitioner/v1/clinics`. Klinik yang tidak ada atau tidak aktif dijawab 409 `3160`\nyang sama.",
+            "example": "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b",
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+          },
+          "profession": {
+            "$ref": "#/components/schemas/ProfessionDto",
+            "description": "Jenis tenaga kesehatan."
+          },
+          "sip_expires_on": {
+            "type": "string",
+            "format": "date",
+            "description": "Tanggal berakhir SIP `YYYY-MM-DD`. SIP yang sudah berakhir (sebelum hari ini menurut WIB) ditolak 422\n`sip_expires_on`/`expired` \"SIP sudah berakhir\" (US-202 AC3).",
+            "example": "2030-12-31",
+            "maxLength": 10,
+            "minLength": 10,
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+          },
+          "sip_number": {
+            "type": "string",
+            "description": "Nomor SIP, 1-100 karakter.",
+            "example": "503/0123/SIP/2026",
+            "maxLength": 100,
+            "minLength": 1
+          },
+          "str_number": {
+            "type": "string",
+            "description": "Nomor STR, 1-100 karakter.",
+            "example": "3121100320123456",
+            "maxLength": 100,
+            "minLength": 1
+          },
+          "whatsapp_phone": {
+            "type": "string",
+            "description": "Nomor WhatsApp untuk kode masuk, wajib. Hanya nomor Indonesia: awalan `+62`, `62`, atau `0`; spasi, `-`, `.`,\n`(`, `)` boleh; 8-13 digit sesudah kode negara (ADR-032 butir 6). Dibuktikan dengan kode WhatsApp di tautan\naktivasi email.",
+            "example": "0812 3456 7890",
+            "maxLength": 20,
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "ProfessionDto": {
+        "type": "string",
+        "description": "Jenis tenaga kesehatan (US-202 AC1).",
+        "enum": [
+          "doctor",
+          "psychologist",
+          "physiotherapist",
+          "medical_staff"
+        ]
+      },
+      "SuccessMetadata": {
+        "type": "object",
+        "description": "`metadata` respons sukses.",
+        "required": [
+          "rc",
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "type": "string",
+            "description": "Pesan Bahasa Indonesia.",
+            "example": "Berhasil"
+          },
+          "rc": {
+            "type": "string",
+            "description": "Selalu `0000` pada respons sukses; beda 200/201/202 hanya di status HTTP.",
+            "example": "0000",
+            "pattern": "^[0-9]{4}$"
+          }
+        }
+      }
+    },
+    "securitySchemes": {
+      "bearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT"
+      }
+    }
+  },
+  "tags": [
+    {
+      "name": "registration",
+      "description": "Pendaftaran tenaga kesehatan dan pilihan klinik penaung (US-202)"
+    }
+  ]
+}

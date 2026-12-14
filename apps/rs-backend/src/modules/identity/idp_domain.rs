@@ -195,11 +195,14 @@ pub enum IntentPurpose {
     /// Pengaktifan kembali akun nonaktif oleh admin Ruang Sehat (US-207 AC4; migrasi 20261215000000, semua realm akun,
     /// hanya `enable_user`).
     AccountReactivation,
+    /// Pendaftaran mandiri tenaga kesehatan (US-202 bagian B1, ADR-011 butir 6 "pola yang sama" dengan pasien;
+    /// migrasi 20261215100000, realm `nakes` saja): `create_user` dan `send_activation`.
+    HealthWorkerSelfRegistration,
 }
 
 impl IntentPurpose {
     /// Semua tujuan.
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 15] = [
         Self::HrSelfRegistration,
         Self::HrInvitation,
         Self::AccountDeactivation,
@@ -214,6 +217,7 @@ impl IntentPurpose {
         Self::AdminInvitationCancellation,
         Self::UserRequest,
         Self::AccountReactivation,
+        Self::HealthWorkerSelfRegistration,
     ];
 
     /// Nilai kolom `purpose`.
@@ -233,6 +237,7 @@ impl IntentPurpose {
             Self::AdminInvitationCancellation => "admin_invitation_cancellation",
             Self::UserRequest => "user_request",
             Self::AccountReactivation => "account_reactivation",
+            Self::HealthWorkerSelfRegistration => "health_worker_self_registration",
         }
     }
 
@@ -254,6 +259,7 @@ pub fn valid_combination(kind: IdpJobKind, purpose: IntentPurpose, realm: IdpRea
                 | P::HrInvitation
                 | P::PatientSelfRegistration
                 | P::AdminInvitation
+                | P::HealthWorkerSelfRegistration
         ),
         K::DisableUser => purpose == P::AccountDeactivation,
         K::EnableUser => purpose == P::AccountReactivation,
@@ -277,9 +283,11 @@ pub fn valid_combination(kind: IdpJobKind, purpose: IntentPurpose, realm: IdpRea
         P::PatientSelfRegistration | P::RegistrationExpiry | P::EmailChange | P::UserRequest
     );
     let admin = matches!(purpose, P::AdminInvitation | P::AdminInvitationCancellation);
+    let health_worker = purpose == P::HealthWorkerSelfRegistration;
     pair && (!hr || realm == IdpRealm::Korporat)
         && (!patient || realm == IdpRealm::Pasien)
         && (!admin || realm == IdpRealm::Admin)
+        && (!health_worker || realm == IdpRealm::Nakes)
 }
 
 /// Susunan email aksi per realm dan tujuan (ADR-030 butir 3 dan butir 4 R1, KEPUTUSAN-303).
@@ -316,6 +324,17 @@ pub const PATIENT_ACTIVATION_ACTIONS: &[&str] =
 /// Masa berlaku tautan verifikasi pasien: 24 jam (US-101 AC2, KEPUTUSAN-187).
 pub const PATIENT_ACTIVATION_LIFESPAN_SECONDS: u32 = 86_400;
 
+/// Required action tautan aktivasi tenaga kesehatan (US-202 B1; ADR-011 butir 6 "pola yang sama" dengan pasien):
+/// verifikasi email, atur password, dan daftarkan nomor WhatsApp dari formulir daftar (`rs_wa_phone_pending`, dibuktikan
+/// dengan kode di tautan yang sama). Realm `nakes` sejak dibuat memakai kode WhatsApp sebagai faktor kedua dan
+/// `CONFIGURE_TOTP` dimatikan (KEPUTUSAN-1741, `infra/keycloak/realms/nakes.json`).
+pub const HEALTH_WORKER_ACTIVATION_ACTIONS: &[&str] =
+    &["VERIFY_EMAIL", "UPDATE_PASSWORD", "rs-wa-enroll"];
+
+/// Masa berlaku tautan aktivasi tenaga kesehatan: 24 jam, sama dengan pasien (US-101 AC2, KEPUTUSAN-187). PRD US-202
+/// tidak menyebut angka; nilai pola pendaftaran pasien (ADR-011 butir 6 "pola yang sama").
+pub const HEALTH_WORKER_ACTIVATION_LIFESPAN_SECONDS: u32 = 86_400;
+
 /// Required action tautan undangan admin Ruang Sehat (US-208 AC1: MFA wajib saat pertama masuk): sama persis dengan
 /// undangan F1-T65 ([`super::keycloak::ACTIVATION_ACTIONS`]); realm `admin` masih memakai TOTP (ADR-011,
 /// `infra/keycloak/realms/admin.json`).
@@ -338,6 +357,10 @@ pub fn activation_plan(realm: IdpRealm, purpose: IntentPurpose) -> Option<Activa
         (IdpRealm::Pasien, IntentPurpose::PatientSelfRegistration) => Some(ActivationPlan {
             actions: PATIENT_ACTIVATION_ACTIONS,
             lifespan_seconds: PATIENT_ACTIVATION_LIFESPAN_SECONDS,
+        }),
+        (IdpRealm::Nakes, IntentPurpose::HealthWorkerSelfRegistration) => Some(ActivationPlan {
+            actions: HEALTH_WORKER_ACTIVATION_ACTIONS,
+            lifespan_seconds: HEALTH_WORKER_ACTIVATION_LIFESPAN_SECONDS,
         }),
         (IdpRealm::Admin, IntentPurpose::AdminInvitation) => Some(ActivationPlan {
             actions: ADMIN_ACTIVATION_ACTIONS,
@@ -1038,6 +1061,59 @@ mod tests {
         for p in IntentPurpose::ALL {
             if p != IntentPurpose::AdminInvitation {
                 assert!(activation_plan(IdpRealm::Admin, p).is_none(), "{p:?}");
+            }
+        }
+    }
+
+    // trace: US-202 B1, ADR-011 butir 6 (tujuan pendaftaran tenaga kesehatan hanya realm nakes, hanya buat dan email)
+    #[test]
+    fn health_worker_registration_is_nakes_realm_create_or_activation_only() {
+        use IdpJobKind as K;
+        let p = IntentPurpose::HealthWorkerSelfRegistration;
+        assert_eq!(p.as_str(), "health_worker_self_registration");
+        assert_eq!(
+            IntentPurpose::parse("health_worker_self_registration"),
+            Some(p)
+        );
+        for k in IdpJobKind::ALL {
+            let expected = matches!(k, K::CreateUser | K::SendActivation);
+            assert_eq!(valid_combination(k, p, IdpRealm::Nakes), expected, "{k:?}");
+            for realm in [IdpRealm::Korporat, IdpRealm::Pasien, IdpRealm::Admin] {
+                assert!(!valid_combination(k, p, realm), "{k:?} {realm:?}");
+            }
+        }
+        // Tujuan realm lain tidak berlaku di realm nakes; kompensasi tetap berlaku (semua realm).
+        for other in [
+            IntentPurpose::PatientSelfRegistration,
+            IntentPurpose::HrSelfRegistration,
+            IntentPurpose::AdminInvitation,
+        ] {
+            assert!(
+                !valid_combination(K::CreateUser, other, IdpRealm::Nakes),
+                "{other:?}"
+            );
+        }
+        assert!(valid_combination(
+            K::DeleteOrphan,
+            IntentPurpose::ProvisioningCompensation,
+            IdpRealm::Nakes
+        ));
+        let plan = activation_plan(IdpRealm::Nakes, p).unwrap();
+        assert_eq!(
+            plan.actions,
+            &["VERIFY_EMAIL", "UPDATE_PASSWORD", "rs-wa-enroll"]
+        );
+        assert!(!plan.actions.contains(&"CONFIGURE_TOTP"));
+        assert_eq!(plan.lifespan_seconds, 86_400);
+        for realm in [IdpRealm::Korporat, IdpRealm::Pasien, IdpRealm::Admin] {
+            assert!(activation_plan(realm, p).is_none(), "{realm:?}");
+        }
+        for other in IntentPurpose::ALL {
+            if other != p {
+                assert!(
+                    activation_plan(IdpRealm::Nakes, other).is_none(),
+                    "{other:?}"
+                );
             }
         }
     }

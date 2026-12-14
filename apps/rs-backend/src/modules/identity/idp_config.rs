@@ -29,8 +29,14 @@ pub const IDP_WORKER_KV_FIELD: &str = "client_secret";
 /// Realm yang boleh disediakan worker: `korporat` (CR-026), `pasien` (F1-T50/F1-T51, KEPUTUSAN-495), dan `admin`
 /// (US-208 TD-102, ADR-030 langkah 5: undangan dan penonaktifan admin dari backoffice). Bootstrap Super Admin
 /// pertama (AC4) tetap lewat perintah CLI dengan klien `rs-backend-admin-manager` (persetujuan orang kedua).
-pub const IDP_WORKER_ALLOWED_REALMS: &[IdpRealm] =
-    &[IdpRealm::Korporat, IdpRealm::Pasien, IdpRealm::Admin];
+/// Realm `nakes` (US-202 B1, KEPUTUSAN-1741: klien `rs-backend-idp-worker` di `infra/keycloak/realms/nakes.json`):
+/// pendaftaran mandiri tenaga kesehatan; path KV `IDP_WORKER_KV_PATH_NAKES`.
+pub const IDP_WORKER_ALLOWED_REALMS: &[IdpRealm] = &[
+    IdpRealm::Korporat,
+    IdpRealm::Pasien,
+    IdpRealm::Admin,
+    IdpRealm::Nakes,
+];
 
 /// Daftar realm worker IdP (boleh kosong).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -394,7 +400,8 @@ mod tests {
             "rme",
             "Korporat",
             "Admin",
-            "nakes",
+            "Nakes",
+            "nakes,nakes",
         ] {
             assert!(bad.parse::<IdpRealms>().is_err(), "{bad}");
         }
@@ -407,6 +414,27 @@ mod tests {
             &[IdpRealm::Korporat, IdpRealm::Pasien, IdpRealm::Admin]
         );
         assert!("".parse::<IdpRealms>().unwrap().realms().is_empty());
+        // US-202 B1: realm nakes disediakan worker.
+        assert_eq!(
+            "nakes".parse::<IdpRealms>().unwrap().realms(),
+            &[IdpRealm::Nakes]
+        );
+    }
+
+    // trace: US-202 B1, ADR-030 langkah 3 (realm nakes wajib punya path KV sendiri, gagal-tertutup)
+    #[test]
+    fn nakes_realm_requires_its_own_kv_path() {
+        let mut pairs = vec![
+            ("KEYCLOAK_ADMIN_URL", "http://127.0.0.1:18080"),
+            ("OPENBAO_ADDR", "http://127.0.0.1:18200"),
+            ("OPENBAO_TOKEN", "token-uji-sintetis-worker"),
+            ("IDP_WORKER_REALMS", "pasien,nakes"),
+            ("IDP_WORKER_KV_PATH_PASIEN", "rs/keycloak/pasien/idp-worker"),
+        ];
+        assert!(IdpWorkerConfig::load(&EnvSource::from_pairs(pairs.clone())).is_err());
+        pairs.push(("IDP_WORKER_KV_PATH_NAKES", "rs/keycloak/nakes/idp-worker"));
+        let c = IdpWorkerConfig::load(&EnvSource::from_pairs(pairs)).unwrap();
+        assert_eq!(c.realms.realms(), &[IdpRealm::Pasien, IdpRealm::Nakes]);
     }
 
     // trace: ADR-030 langkah 3, KEPUTUSAN-495 (realm pasien wajib punya path KV sendiri, gagal-tertutup)

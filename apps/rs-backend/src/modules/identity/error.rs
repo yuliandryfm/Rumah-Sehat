@@ -195,6 +195,8 @@ pub enum RegistrationError {
     Validation(Vec<FieldError>),
     /// Versi teks persetujuan atau butirnya bukan milik versi berlaku (409 `3104`); klien memuat ulang teks.
     ConsentOutdated,
+    /// Klinik penaung pendaftaran tenaga kesehatan tidak dapat dipilih (409 `3160`, US-202 AC4).
+    ClinicUnavailable,
     /// Keycloak, database, atau teks persetujuan tidak tersedia (503); dapat dicoba lagi (KU-02).
     Unavailable,
 }
@@ -208,6 +210,7 @@ impl fmt::Display for RegistrationError {
             Self::RateLimited => "batas laju",
             Self::Validation(_) => "data tidak valid",
             Self::ConsentOutdated => "versi teks persetujuan berganti",
+            Self::ClinicUnavailable => "klinik tidak tersedia",
             Self::Unavailable => "layanan tidak tersedia",
         })
     }
@@ -224,6 +227,7 @@ impl ApiError for RegistrationError {
             Self::RateLimited => codes::RATE_LIMITED,
             Self::Validation(_) => codes::INVALID,
             Self::ConsentOutdated => codes::CONSENT_OUTDATED,
+            Self::ClinicUnavailable => codes::HEALTH_WORKER_CLINIC_UNAVAILABLE,
             Self::Unavailable => codes::UNAVAILABLE,
         }
     }

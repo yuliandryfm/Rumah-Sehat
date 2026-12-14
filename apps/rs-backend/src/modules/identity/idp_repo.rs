@@ -240,6 +240,29 @@ pub(super) async fn live_patient_account_by_email(
     .map_err(map_db)
 }
 
+/// Akun tenaga kesehatan (realm `nakes`) belum terhapus dengan email tertentu: bahan kirim ulang tautan aktivasi saat
+/// email yang sama didaftarkan lagi (US-202 B1; pola US-101 AC3). Bentuk baris sama dengan akun pasien.
+pub(super) async fn live_health_worker_account_by_email(
+    pool: &sqlx::PgPool,
+    email: &str,
+) -> Result<Option<PatientAccountRow>, RepoError> {
+    sqlx::query_as!(
+        PatientAccountRow,
+        r#"SELECT a.id AS account_id, a.status,
+                  (SELECT i.id FROM app.idp_provisioning_intent i
+                     JOIN app.idp_provisioning_intent_state s ON s.idp_provisioning_intent_id = i.id
+                    WHERE i.account_id = a.id AND i.operation = 'create_user' AND s.status = 'succeeded'
+                    ORDER BY i.id DESC LIMIT 1) AS "origin_intent_id?"
+             FROM app.account a
+            WHERE a.idp_realm = 'nakes' AND a.account_type = 'health_worker'
+              AND lower(a.email) = $1 AND a.deleted_at IS NULL"#,
+        normalize_email(email),
+    )
+    .fetch_optional(pool)
+    .await
+    .map_err(map_db)
+}
+
 /// Niat `create_user` terakhir yang berhasil untuk akun `account_id` (asal niat penghapusan kedaluwarsa dan
 /// kirim ulang; ADR-030 butir 3).
 pub(super) async fn latest_succeeded_create_intent(

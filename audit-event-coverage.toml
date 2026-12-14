@@ -139,6 +139,16 @@ tests = [
   "apps/rs-backend/tests/identity_keycloak_events.rs::first_patient_login_activates_pending_patient_account",
 ]
 
+# E-04 pendaftaran tenaga kesehatan (berhasil dan hasil gagal email terdaftar/gagal teknis lewat registration.rs) dan
+# E-10 profil tenaga kesehatan "Menunggu verifikasi" (US-202 bagian B1, KEPUTUSAN-1742; PRD US-202 "Audit: E-10").
+[[emitter]]
+file = "apps/rs-backend/src/modules/identity/health_worker_registration.rs"
+codes = ["E04", "E10"]
+tests = [
+  "apps/rs-backend/tests/identity_health_worker_registration.rs::health_worker_registration_creates_pending_account_profile_licenses_intent_and_complete_audit",
+  "apps/rs-backend/tests/identity_health_worker_registration.rs::registered_email_gets_the_same_answer_changes_nothing_and_is_audited_as_failure",
+]
+
 # E-04 ubah email pasien (US-105 AC4 / F1-T57, ADR-030 amandemen 2026-12-07): pengajuan, penukaran tautan, dan
 # penolakan penukaran (tanpa alamat, token, atau hash). Hasil job `idp_update_email` dicatat idp_worker.rs.
 [[emitter]]
@@ -170,6 +180,7 @@ tests = [
   "apps/rs-backend/tests/identity_idp_worker.rs::create_user_adopts_after_crash_and_lease_loss_without_duplicates",
   "apps/rs-backend/tests/identity_idp_worker.rs::activation_and_orphan_deletion_refuse_credentialed_or_foreign_users",
   "apps/rs-backend/tests/corporate_access_recovery_staff.rs::reset_writes_follow_the_planned_order_then_send_the_reenroll_email",
+  "apps/rs-backend/tests/identity_idp_worker_health_worker.rs::permanent_failure_soft_deletes_the_profile_and_licenses_and_audits_the_profile_id",
 ]
 
 # E-10 penonaktifan dan pengaktifan kembali akun pasien oleh Super Admin atau Layanan Pelanggan (US-207 AC1, AC4).

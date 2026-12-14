@@ -25,7 +25,8 @@ use crate::modules::privacy::api::DraftPolicy;
 use crate::modules::profile;
 use crate::modules::profile::api::IdentityServices;
 use crate::openapi::{
-    BackofficeApiDoc, CorporateApiDoc, OpsApiDoc, PatientApiDoc, PublicApiDoc, WebhookApiDoc,
+    BackofficeApiDoc, CorporateApiDoc, OpsApiDoc, PatientApiDoc, PractitionerApiDoc, PublicApiDoc,
+    WebhookApiDoc,
 };
 use crate::rate_limit::{RateBudget, RateLimiter};
 use crate::response_guard::response_guard;
@@ -401,6 +402,14 @@ pub(crate) fn patient_router() -> PolicyRouter<AppState> {
         .merge(catalog::patient_router())
 }
 
+/// Router API aplikasi tenaga kesehatan (`openapi/nakes.json`, awalan `/practitioner/v1`, KEPUTUSAN-120, realm `nakes`).
+/// US-202 bagian B1: pendaftaran mandiri dan daftar klinik penaung, keduanya tanpa login.
+pub(crate) fn practitioner_router() -> PolicyRouter<AppState> {
+    PolicyRouter::with_openapi(PractitionerApiDoc::openapi())
+        .merge(identity::practitioner_router())
+        .merge(catalog::practitioner_router())
+}
+
 /// Router API publik tanpa login (`openapi/public.json`, awalan `/v1/public/`: konten situs dan pendaftaran
 /// perusahaan mandiri, ADR-027 butir 2 dan 5, ADR-012 butir 3). Jaringan `web/situs` hanya menjangkau `/v1/public/*` (ADR-027 butir 6).
 pub(crate) fn public_router() -> PolicyRouter<AppState> {
@@ -447,12 +456,14 @@ pub fn non_corporate_authenticated_endpoints() -> Vec<EndpointKey> {
         .collect()
 }
 
-/// Semua rute proses `api` (ops, backoffice, pasien, publik, korporat, webhook), masing-masing dengan kebijakannya.
+/// Semua rute proses `api` (ops, backoffice, pasien, tenaga kesehatan, publik, korporat, webhook), masing-masing dengan
+/// kebijakannya.
 pub(crate) fn all_routes() -> PolicyRouter<AppState> {
     PolicyRouter::new()
         .merge(ops_router())
         .merge(backoffice_router())
         .merge(patient_router())
+        .merge(practitioner_router())
         .merge(public_router())
         .merge(corporate_router())
         .merge(webhook_router())
@@ -886,6 +897,31 @@ mod tests {
                     );
                 }
                 _ => assert_eq!(policy, &Policy::patient(), "{path}"),
+            }
+        }
+    }
+
+    // trace: KEPUTUSAN-120, US-202 B1 (awalan /practitioner/v1; pendaftaran dan daftar klinik tanpa login)
+    #[test]
+    fn every_practitioner_route_is_listed_with_its_public_reason() {
+        let router = practitioner_router();
+        let entries: Vec<_> = router.registry().iter().collect();
+        // 1 pendaftaran tenaga kesehatan + 1 daftar klinik penaung (US-202 B1)
+        assert_eq!(entries.len(), 2);
+        for ((method, path), policy) in entries {
+            assert!(path.starts_with("/practitioner/v1/"), "{path}");
+            match (method.as_str(), path.as_str()) {
+                ("POST", "/practitioner/v1/registrations") => assert_eq!(
+                    policy,
+                    &Policy::Public(PublicReason::AccountRegistration),
+                    "{path}"
+                ),
+                ("GET", "/practitioner/v1/clinics") => assert_eq!(
+                    policy,
+                    &Policy::Public(PublicReason::PublicContent),
+                    "{path}"
+                ),
+                _ => panic!("rute tenaga kesehatan tidak dikenal: {method} {path}"),
             }
         }
     }

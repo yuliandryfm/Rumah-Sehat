@@ -7,7 +7,8 @@
 //!
 //! Berkas yang dihasilkan: `ops.json` (endpoint operasional tanpa audiens: kesehatan) dan `backoffice.json`
 //! (F1-T92, `/backoffice/v1`), `pasien.json` (F1-T61, `/patient/v1`), `public.json` (F1-T94,
-//! `/v1/public/content`), `korporat.json` (F1-T107, `/v1/corporate/`), `webhook.json` (CR-057 Paket 2, `/webhook/doku`). Berkas audiens lain (`nakes`, `portal`, `partner-v1`,
+//! `/v1/public/content`), `korporat.json` (F1-T107, `/v1/corporate/`), `webhook.json` (CR-057 Paket 2, `/webhook/doku`),
+//! `nakes.json` (US-202 B1, `/practitioner/v1`). Berkas audiens lain (`portal`, `partner-v1`,
 //! `rme`; docs/05-stack.md §7) ditambahkan task yang memperkenalkan endpoint audiens itu.
 
 use serde::Serialize;
@@ -173,6 +174,22 @@ pub struct OpsApiDoc;
 )]
 pub struct BackofficeApiDoc;
 
+/// Dasar spesifikasi aplikasi tenaga kesehatan (realm `nakes`, `/practitioner/v1`, KEPUTUSAN-120); path dari anotasi
+/// handler modul. Kontrak antar-repo untuk repositori mobile (CR-019).
+#[derive(OpenApi)]
+#[openapi(
+    info(
+        title = "Ruang Sehat: API aplikasi tenaga kesehatan",
+        description = "Endpoint aplikasi mobile tenaga kesehatan (realm nakes). Pendaftaran mandiri dan daftar klinik penaung tanpa login (US-202). Kontrak antar-repo untuk repositori mobile (CR-019). Format respons: ADR-034.",
+        version = env!("CARGO_PKG_VERSION")
+    ),
+    tags(
+        (name = "registration", description = "Pendaftaran tenaga kesehatan dan pilihan klinik penaung (US-202)")
+    ),
+    modifiers(&BearerAuth)
+)]
+pub struct PractitionerApiDoc;
+
 /// Dasar spesifikasi aplikasi pasien (realm `pasien`, `/patient/v1`); path dari anotasi handler modul.
 #[derive(OpenApi)]
 #[openapi(
@@ -262,6 +279,10 @@ pub fn generate() -> Result<Vec<(&'static str, String)>, serde_json::Error> {
             crate::app::backoffice_router().into_openapi(),
         ),
         ("pasien.json", crate::app::patient_router().into_openapi()),
+        (
+            "nakes.json",
+            crate::app::practitioner_router().into_openapi(),
+        ),
         ("public.json", crate::app::public_router().into_openapi()),
         (
             "korporat.json",

@@ -87,6 +87,9 @@ pub struct PatientRegistrationGuard {
     pub email_change_limiter: DistributedLimiter,
     /// Batas laju penukaran token ubah email per alamat IP (`1006`, F1-T57).
     pub email_change_confirm_limiter: DistributedLimiter,
+    /// Batas laju pendaftaran tenaga kesehatan (`POST /practitioner/v1/registrations`, US-202 B1): anggaran sama dengan
+    /// pendaftaran pasien, kunci terpisah. Waktu respons minimum, kuota email, dan enkripsi nomor memakai field di sini.
+    pub health_worker_register_limiter: DistributedLimiter,
     /// Waktu respons minimum (900 ms sejak permintaan diterima, AC3, KEPUTUSAN-201 butir 3).
     pub min_response: Duration,
     /// Kuota email per alamat tujuan (Valkey); `None` bila belum dipasang.
@@ -126,6 +129,11 @@ impl PatientRegistrationGuard {
             ),
             email_change_confirm_limiter: DistributedLimiter::new(
                 "/patient/v1/email-change-confirmations",
+                settings,
+                valkey.clone(),
+            ),
+            health_worker_register_limiter: DistributedLimiter::new(
+                "/practitioner/v1/registrations",
                 settings,
                 valkey,
             ),
@@ -419,8 +427,9 @@ pub async fn register_patient(
 }
 
 /// E-04 hasil gagal di transaksi tersendiri (KU-06), dicoba ulang; kegagalan tidak mengubah jawaban
-/// (coding-standards §4.4 butir 3). Aktor `system`, objek = ID percobaan baru, tanpa email.
-async fn record_rejected(
+/// (coding-standards §4.4 butir 3). Aktor `system`, objek = ID percobaan baru, tanpa email. Dipakai juga pendaftaran
+/// tenaga kesehatan (US-202 B1).
+pub(super) async fn record_rejected(
     deps: &PatientRegistrationDeps<'_>,
     ctx: &AuditContext,
     reason: &'static str,

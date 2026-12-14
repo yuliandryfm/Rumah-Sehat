@@ -10,9 +10,14 @@
 //! `margin_rule` di task-nya.
 //! Rancangan: master hanya ditulis Super Admin (KEPUTUSAN-577); besaran margin masih belum diputuskan (gagal-tertutup):
 //! `docs/cr/CR-047-bo-korporat-fase-1.md` §18. US-401 (bagian backend): pencarian klinik dan lab aktif dan terintegrasi
-//! beserta layanannya untuk aplikasi pasien (`patient_catalog`), tanpa harga dan jadwal (TD-90, TD-431). Submodul privat; hanya `api` yang terlihat dari luar.
+//! beserta layanannya untuk aplikasi pasien (`patient_catalog`), tanpa harga dan jadwal (TD-90, TD-431). US-202 bagian B1:
+//! daftar klinik penaung aktif untuk pendaftaran tenaga kesehatan (`clinic_directory`). Submodul privat; hanya `api` yang
+//! terlihat dari luar.
 
 pub mod api;
+mod clinic_directory;
+mod clinic_directory_http;
+mod clinic_directory_repo;
 mod domain;
 mod dto;
 mod error;
@@ -53,4 +58,10 @@ pub(crate) fn patient_router() -> PolicyRouter<AppState> {
 /// Rute katalog paket korporat untuk HR (`/v1/corporate/catalog`, `openapi/korporat.json`).
 pub(crate) fn corporate_router() -> PolicyRouter<AppState> {
     http::corporate_router()
+}
+
+/// Rute daftar klinik penaung untuk pendaftaran tenaga kesehatan (`/practitioner/v1/clinics`, `openapi/nakes.json`,
+/// US-202 AC4).
+pub(crate) fn practitioner_router() -> PolicyRouter<AppState> {
+    clinic_directory_http::router()
 }

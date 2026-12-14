@@ -71,3 +71,13 @@ pub async fn corporate_quote(
 ) -> Result<CorporateQuote, CorporateQuoteError> {
     service::corporate_quote(conn, offer_id, participants).await
 }
+
+/// Klinik `partner_id` dapat dipilih sebagai klinik penaung tenaga kesehatan (US-202 AC1, AC4): rekanan belum terhapus,
+/// berjenis klinik, dan aktif; syaratnya sama dengan daftar `GET /practitioner/v1/clinics`. `Ok(false)` untuk ID yang
+/// tidak ada maupun klinik yang tidak aktif (pemanggil menjawab keduanya sama).
+pub async fn selectable_clinic(
+    conn: &mut PgConnection,
+    partner_id: Uuid,
+) -> Result<bool, CatalogError> {
+    super::clinic_directory::selectable_clinic(conn, partner_id).await
+}

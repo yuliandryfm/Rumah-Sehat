@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT EXISTS (\n             SELECT 1 FROM app.partner p\n              WHERE p.id = $1 AND p.deleted_at IS NULL AND p.lifecycle_status = 'active'\n                AND p.partner_type = 'clinic'\n           ) AS \"selectable!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "selectable!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "8b0ffe16c300b4ed5b338cdb02069ffebfb13057190361b4f9ba78c308a8799e"
+}

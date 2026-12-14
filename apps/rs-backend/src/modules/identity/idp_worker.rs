@@ -53,6 +53,7 @@ use super::registration_expiry::{FinalizeError, finalize_expired};
 use super::service::{AccountDirectory, RevocationReason, record_worker_revocations};
 use super::session_repo;
 use crate::modules::corporate::api as corporate;
+use crate::modules::practitioner::api as practitioner;
 use crate::modules::profile::api as profile;
 use audit::{
     Actor, AuditContext, AuditEvent, AuditedTxError, Code, EventCode, FieldChange, FieldRule,
@@ -94,6 +95,8 @@ static IDP_ACCOUNT_POLICY: ObjectPolicy = ObjectPolicy::non_clinical(
         FieldRule::name_only("cancel_account_unchanged"),
         FieldRule::value("patient_id"),
         FieldRule::value("care_recipient_id"),
+        // US-202 B1: profil tenaga kesehatan yang ikut dihapus lunak saat penyediaan gagal (ID saja).
+        FieldRule::value("health_worker_id"),
         // E-04 reset faktor WhatsApp dan email daftar ulang (rancangan A32-T14 §3.2, §3.3, KEPUTUSAN-1196): nama saja.
         // Kode pemulihan dicatat sebagai `backup_codes`: pustaka audit menolak nama field bertoken `recovery`
         // (`is_forbidden_field_name`), sehingga nama rancangan `recovery_codes` tidak dapat dipakai (KEPUTUSAN-1196).
@@ -2012,6 +2015,7 @@ async fn write_result(
                         | IntentPurpose::HrInvitation
                         | IntentPurpose::PatientSelfRegistration
                         | IntentPurpose::AdminInvitation
+                        | IntentPurpose::HealthWorkerSelfRegistration
                 ) {
                     record_intent(
                         conn,
@@ -2232,6 +2236,24 @@ async fn write_result(
                         }
                         for role in roles {
                             extra.push(admin_role_released_event(i, &role)?);
+                        }
+                    }
+                    if i.realm == IdpRealm::Nakes {
+                        // US-202 B1: profil tenaga kesehatan dan nomor izinnya yang dibuat saat pendaftaran ikut
+                        // dihapus lunak; event merujuk profil itu (ADR-005).
+                        let gone = practitioner::abandon_health_worker_of_account(
+                            conn,
+                            i.account_id,
+                            PROVISIONING_FAILED_REASON,
+                        )
+                        .await
+                        .map_err(|_| Work::Db)?;
+                        if let Some(id) = gone {
+                            e = e.change(FieldChange::new(
+                                "health_worker_id",
+                                None,
+                                Some(Value::Uuid(id)),
+                            ));
                         }
                     }
                     if i.realm == IdpRealm::Pasien {

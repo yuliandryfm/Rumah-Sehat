@@ -1,0 +1,54 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT p.id, p.display_name, p.city_name\n           FROM app.partner p\n           WHERE p.deleted_at IS NULL AND p.lifecycle_status = 'active' AND p.partner_type = 'clinic'\n             AND (p.display_name ILIKE $1 ESCAPE '\\' OR p.city_name ILIKE $1 ESCAPE '\\')\n             AND ($2::uuid IS NULL\n                  OR (p.display_name, p.id) > (SELECT c.display_name, c.id FROM app.partner c WHERE c.id = $2\n                       AND c.deleted_at IS NULL AND c.lifecycle_status = 'active' AND c.partner_type = 'clinic'))\n           ORDER BY p.display_name, p.id\n           LIMIT $3",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "partner",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "display_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "partner",
+            "name": "display_name"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "city_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "partner",
+            "name": "city_name"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Uuid",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "a91173e9d1d3a5c2e65d6f1c2cd2573b00e6499715ec7a643b42e90d475279f5"
+}
