@@ -43,6 +43,8 @@ tables = [
   "data_subject_request_status_event",
   "data_subject_request_state",
   "data_subject_request_response",
+  # A17.5 berkas salinan data pribadi (US-1604 bagian backend).
+  "data_export_package",
 ]
 
 # A15.4 konten CMS (F1-T91): modul "Konten dan layanan pelanggan" (docs/04-arsitektur.md §3; kode modul 11).

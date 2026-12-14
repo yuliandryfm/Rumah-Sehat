@@ -46,6 +46,10 @@ pub use super::domain::{
     UploadPurpose,
 };
 pub use super::error::{FileError, ParameterError};
+pub use super::generated::{
+    GeneratedFile, GeneratedFormat, MAX_GENERATED_FILE_BYTES, record_generated_file,
+    upload_generated_file,
+};
 pub use super::parameter::{ParameterKey, ParameterUnit};
 pub use super::parameter_service::ParameterValue;
 pub use super::pdf::{

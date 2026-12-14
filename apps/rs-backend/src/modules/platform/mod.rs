@@ -9,6 +9,7 @@ pub mod api;
 mod domain;
 mod dto;
 mod error;
+mod generated;
 mod http;
 mod parameter;
 mod parameter_http;

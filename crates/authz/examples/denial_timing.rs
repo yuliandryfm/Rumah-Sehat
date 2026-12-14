@@ -187,6 +187,7 @@ async fn main() {
     let token = key
         .sign(&json!({
             "iss": ISS, "aud": AUD, "sub": "s", "typ": "Bearer", "sid": "sid",
+            "amr": ["pwd", "wa_otp"],
             "azp": "app", "iat": t - 5, "exp": t + 3600,
         }))
         .unwrap();

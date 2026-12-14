@@ -373,6 +373,16 @@ tests = [
   "apps/rs-backend/tests/privacy_dsr_backoffice.rs::rejection_requires_a_reason_and_is_recorded_with_its_code",
 ]
 
+# E-12 unduhan salinan data pribadi (US-1604 AC2): ID paket dan format (kode), subjek = penerima layanan subjek
+# permintaan, tanpa isi salinan atau URL; ditulis dan di-commit sebelum URL unduh terbit (unduhan pertama: satu transaksi
+# dengan stored_file dan data_export_package).
+[[emitter]]
+file = "apps/rs-backend/src/modules/privacy/export_service.rs"
+codes = ["E12"]
+tests = [
+  "apps/rs-backend/tests/privacy_data_export.rs::owner_downloads_own_copy_after_reauthentication_and_each_download_is_recorded",
+]
+
 # E-12 ekspor CSV Audit Log oleh Auditor (US-1503 AC1): filter dan jumlah baris, tanpa isi baris; ditulis sebelum
 # berkas dikirim.
 [[emitter]]

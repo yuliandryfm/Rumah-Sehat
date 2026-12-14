@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Ruang Sehat: API aplikasi pasien",
-    "description": "Endpoint aplikasi mobile pasien (realm pasien, akun berjenis pasien; relasi ke penerima layanan diperiksa per objek, KU-03). Kontrak antar-repo untuk repositori mobile (CR-019). Format respons: ADR-034.",
+    "description": "Endpoint aplikasi mobile pasien (realm pasien, akun berjenis pasien; relasi ke penerima layanan diperiksa per objek, KU-03). Kontrak antar-repo untuk repositori mobile (CR-019). Token akses: klien publik `rs-pasien-mobile` realm `pasien` lewat Authorization Code + PKCE S256 di browser sistem (password lalu kode WhatsApp atau kode pemulihan); token tanpa bukti faktor kedua di klaim `amr` (`pwd` + `wa_otp`/`rcode`) ditolak `401` `2001` seperti token tidak sah lain (TD-454). Format respons: ADR-034.",
     "version": "0.1.0"
   },
   "paths": {
@@ -2155,6 +2155,200 @@
           },
           "404": {
             "description": "Permintaan tidak ada atau bukan milik akun ini (KU-03).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/patient/v1/data-subject-requests/{request_id}/data-export": {
+      "get": {
+        "tags": [
+          "data-subject-request"
+        ],
+        "summary": "Keadaan salinan data pribadi untuk satu permintaan milik pemanggil (US-1604 AC2): belum berlaku untuk jenis\npermintaan ini, belum siap, dapat diunduh sampai batas 7 hari, atau masa unduh lewat. Tanpa autentikasi ulang\n(tidak membuka isi data).",
+        "operationId": "data_subject_request_data_export_get",
+        "parameters": [
+          {
+            "name": "request_id",
+            "in": "path",
+            "description": "ID permintaan (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Keadaan salinan data pribadi.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataExportAvailabilityEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Permintaan tidak ada atau bukan milik akun ini (KU-03).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/patient/v1/data-subject-requests/{request_id}/data-export/download-url": {
+      "post": {
+        "tags": [
+          "data-subject-request"
+        ],
+        "summary": "URL unduh berumur pendek (5 menit) untuk berkas salinan data pribadi (US-1604 AC1, AC2). Wajib didahului\nautentikasi ulang dengan password: token dengan `auth_time` lebih tua dari 5 menit atau tanpa `auth_time` dijawab\n`401` `2008` tanpa efek. Unduhan pertama membuat berkas salinan; setiap unduhan dicatat E-12 sebelum URL terbit.",
+        "operationId": "data_subject_request_data_export_download_url_create",
+        "parameters": [
+          {
+            "name": "request_id",
+            "in": "path",
+            "description": "ID permintaan (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DataExportDownloadRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "URL unduh berumur pendek dan batas akhir masa unduh.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataExportDownloadEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, akun nonaktif, atau perlu autentikasi ulang (2008).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Permintaan tidak ada atau bukan milik akun ini (KU-03).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "3005: salinan tidak tersedia (jenis permintaan bukan akses/portabilitas, belum Selesai, atau masa unduh 7 hari lewat).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Badan bukan JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Format tidak dikenal atau badan JSON tidak sah.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Galat internal, termasuk pencatatan audit gagal (tanpa URL).",
             "content": {
               "application/json": {
                 "schema": {
@@ -4573,6 +4767,131 @@
           }
         },
         "additionalProperties": false
+      },
+      "DataExportAvailabilityDto": {
+        "type": "object",
+        "description": "Ketersediaan salinan data pribadi satu permintaan (US-1604 AC2).",
+        "required": [
+          "state",
+          "formats"
+        ],
+        "properties": {
+          "available_until": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Batas akhir unduh (permintaan Selesai + 7 hari); `null` bila belum Selesai atau bukan jenis salinan."
+          },
+          "formats": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DataExportFormatDto"
+            },
+            "description": "Format yang dapat diunduh."
+          },
+          "state": {
+            "$ref": "#/components/schemas/DataExportStateDto",
+            "description": "Keadaan salinan."
+          }
+        }
+      },
+      "DataExportAvailabilityEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons ketersediaan salinan data pribadi.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/DataExportAvailabilityDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "DataExportDownloadDto": {
+        "type": "object",
+        "description": "URL unduh berumur pendek. Dipakai sekali; untuk mengunduh lagi minta URL baru (autentikasi ulang lagi).",
+        "required": [
+          "url",
+          "url_expires_at",
+          "available_until",
+          "mime_type",
+          "size_bytes"
+        ],
+        "properties": {
+          "available_until": {
+            "type": "string",
+            "description": "Batas akhir masa unduh salinan."
+          },
+          "mime_type": {
+            "type": "string",
+            "description": "Tipe isi berkas (`application/json`)."
+          },
+          "size_bytes": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Ukuran berkas (byte)."
+          },
+          "url": {
+            "type": "string",
+            "description": "URL GET bertanda tangan (lampiran). Rahasia: jangan disimpan atau dicatat."
+          },
+          "url_expires_at": {
+            "type": "string",
+            "description": "Kedaluwarsa URL (sekitar 5 menit)."
+          }
+        }
+      },
+      "DataExportDownloadEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons URL unduh salinan data pribadi.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/DataExportDownloadDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "DataExportDownloadRequest": {
+        "type": "object",
+        "description": "Permintaan URL unduh salinan.",
+        "required": [
+          "format"
+        ],
+        "properties": {
+          "format": {
+            "$ref": "#/components/schemas/DataExportFormatDto",
+            "description": "Format berkas."
+          }
+        },
+        "additionalProperties": false
+      },
+      "DataExportFormatDto": {
+        "type": "string",
+        "description": "Format berkas salinan. Kini hanya `machine_readable` (JSON); format dapat dibaca orang belum tersedia.",
+        "enum": [
+          "machine_readable"
+        ]
+      },
+      "DataExportStateDto": {
+        "type": "string",
+        "description": "Keadaan salinan: `not_applicable` (jenis permintaan bukan akses/portabilitas), `not_ready` (belum Selesai atau\nDitolak), `available` (dapat diunduh sampai `available_until`), `expired` (masa unduh 7 hari lewat).",
+        "enum": [
+          "not_applicable",
+          "not_ready",
+          "available",
+          "expired"
+        ]
       },
       "DataSubjectRequestType": {
         "type": "string",

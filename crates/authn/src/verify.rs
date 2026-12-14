@@ -12,6 +12,8 @@
 //! 6. Waktu (`exp`, `nbf`, `iat`) diperiksa di sini dengan [`foundation::Clock`] (KEPUTUSAN-131),
 //!    bukan jam sistem di dalam pustaka; `typ` harus `Bearer` (SRC-531); `sid` wajib untuk realm akun
 //!    manusia; `azp` dicocokkan bila realm membatasi klien.
+//! 7. Realm yang mewajibkan bukti faktor kedua ([`Realm::requires_second_factor_amr`]) menolak token yang
+//!    klaim `amr`-nya tidak memuat `pwd` dan salah satu dari `wa_otp`/`rcode` (ADR-032 butir 2, TD-454).
 
 use crate::context::AuthContext;
 use crate::error::{AuthError, AuthnConfigError};
@@ -36,6 +38,12 @@ pub const MAX_TOKEN_LEN: usize = 8 * 1024;
 
 /// Nilai klaim `typ` token akses Keycloak (SRC-531).
 const ACCESS_TOKEN_TYPE: &str = "Bearer";
+
+/// Nilai referensi `amr` eksekusi password (`infra/keycloak/realms/pasien.json`, `rs-wa-ref-pwd`).
+const AMR_PASSWORD: &str = "pwd";
+
+/// Nilai referensi `amr` faktor kedua yang diterima: kode WhatsApp dan kode pemulihan (ADR-032 butir 2).
+const AMR_SECOND_FACTORS: [&str; 2] = ["wa_otp", "rcode"];
 
 /// Konfigurasi satu realm yang diterima backend.
 pub struct RealmConfig {
@@ -150,6 +158,26 @@ struct AccessClaims {
     azp: Option<String>,
     sid: Option<String>,
     auth_time: Option<i64>,
+    /// Dibaca sebagai nilai JSON mentah: bentuk yang bukan larik string dianggap tidak ada (ditolak hanya di
+    /// realm yang mewajibkan faktor kedua), supaya realm lain tidak berubah perilakunya.
+    #[serde(default)]
+    amr: Option<serde_json::Value>,
+}
+
+/// `amr` memuat password dan salah satu faktor kedua. Hanya larik string yang dihitung; nilai lain di larik
+/// (mis. bukan string) membuat seluruh klaim dianggap tidak sah.
+fn has_second_factor(amr: Option<&serde_json::Value>) -> bool {
+    let Some(values) = amr.and_then(serde_json::Value::as_array) else {
+        return false;
+    };
+    let mut methods = Vec::with_capacity(values.len());
+    for v in values {
+        match v.as_str() {
+            Some(m) => methods.push(m),
+            None => return false,
+        }
+    }
+    methods.contains(&AMR_PASSWORD) && AMR_SECOND_FACTORS.iter().any(|f| methods.contains(f))
 }
 
 fn b64_json<T: for<'de> Deserialize<'de>>(segment: &str) -> Option<T> {
@@ -371,6 +399,9 @@ impl Authenticator {
         {
             return Err(AuthError::UnauthorizedParty);
         }
+        if realm.realm.requires_second_factor_amr() && !has_second_factor(c.amr.as_ref()) {
+            return Err(AuthError::MissingSecondFactor);
+        }
         Ok(())
     }
 }
@@ -416,6 +447,35 @@ mod tests {
             bearer_token([&long].into_iter()),
             Err(AuthError::MalformedHeader)
         );
+    }
+
+    #[test]
+    fn second_factor_requires_pwd_and_wa_otp_or_rcode() {
+        use serde_json::json;
+        for ok in [
+            json!(["pwd", "wa_otp"]),
+            json!(["pwd", "rcode"]),
+            json!(["wa_otp", "pwd"]),
+            json!(["pwd", "wa_otp", "rcode"]),
+        ] {
+            assert!(has_second_factor(Some(&ok)), "{ok}");
+        }
+        for bad in [
+            json!([]),
+            json!(["pwd"]),
+            json!(["wa_otp"]),
+            json!(["rcode"]),
+            json!(["otp", "pwd"]),
+            json!(["PWD", "WA_OTP"]),
+            json!(["pwd", 1]),
+            json!(["pwd", "wa_otp", null]),
+            json!("pwd wa_otp"),
+            json!({"pwd": "wa_otp"}),
+            json!(null),
+        ] {
+            assert!(!has_second_factor(Some(&bad)), "{bad}");
+        }
+        assert!(!has_second_factor(None));
     }
 
     #[test]

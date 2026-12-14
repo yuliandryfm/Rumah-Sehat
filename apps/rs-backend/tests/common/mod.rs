@@ -173,12 +173,7 @@ pub fn auth_state(keys: &TestKeys, clock: Arc<dyn Clock>) -> AuthState {
 
 /// Token akses bergaya Keycloak untuk `sub` (berlaku 5 menit dari jam sistem).
 pub fn token(key: &TestRealmKey, iss: &str, aud: &str, sub: &str) -> String {
-    let now = SystemClock.now().unix_timestamp();
-    key.sign(&json!({
-        "iss": iss, "aud": aud, "sub": sub, "typ": "Bearer",
-        "sid": "sesi-uji", "azp": "rs-backoffice-bff", "iat": now - 5, "exp": now + 300,
-    }))
-    .unwrap()
+    token_with_auth_time(key, iss, aud, sub, None)
 }
 
 /// Seperti [`token`], dengan klaim `auth_time` (detik Unix) bila diberikan (autentikasi ulang, KEPUTUSAN-910).
@@ -196,6 +191,13 @@ pub fn token_with_auth_time(
     });
     if let Some(at) = auth_time {
         claims["auth_time"] = json!(at);
+    }
+    // Realm `pasien` wajib bukti faktor kedua di `amr` (TD-454), seperti token klien `rs-pasien-mobile`.
+    if iss.ends_with("/realms/pasien") {
+        claims
+            .as_object_mut()
+            .unwrap()
+            .insert("amr".into(), json!(["pwd", "wa_otp"]));
     }
     key.sign(&claims).unwrap()
 }

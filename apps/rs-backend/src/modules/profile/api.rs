@@ -186,6 +186,17 @@ pub async fn account_id_of_patient(
         .map_err(|_| ProfileError::Database)
 }
 
+pub use super::export::CareRecipientRecord;
+
+/// US-1604 AC1: penerima layanan aktif milik pasien `patient_id` (pemilik akun dan anggota keluarga) untuk salinan
+/// data pribadi. Pemanggil wajib sudah memastikan permintaan salinan milik pasien ini.
+pub async fn care_recipients_for_data_export(
+    pool: &PgPool,
+    patient_id: Uuid,
+) -> Result<Vec<CareRecipientRecord>, ProfileError> {
+    super::export::care_recipients_of_patient(pool, patient_id).await
+}
+
 /// ID penerima layanan pemilik akun milik pasien `patient_id` (subjek data pada event audit atas data per pasien,
 /// misalnya tiket keluhan, KEPUTUSAN-580). `None` bila tidak ada atau terhapus.
 pub async fn owner_care_recipient_of_patient(

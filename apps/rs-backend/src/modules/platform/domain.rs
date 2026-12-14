@@ -172,6 +172,10 @@ pub enum UploadPurpose {
     /// JPG/PNG atau PDF dengan pemeriksaan konten aktif. Jenis dokumen wajib per jenis rekanan `[TIDAK DIKETAHUI]`
     /// (L-02, L-03; US-205 AC4).
     PartnerLicenseDocument,
+    /// Salinan data pribadi buatan sistem (US-1604 AC1, DD A17.5 `data_export_package`): bucket `export`, kategori
+    /// `data_export`. Tidak pernah diunggah klien (slot unggah ditolak, [`Self::allows`] selalu `false`); berkas ditulis
+    /// lewat `api::upload_generated_file` dan dibuka pemiliknya lewat `api::issue_download_url`.
+    DataExport,
 }
 
 impl UploadPurpose {
@@ -184,6 +188,7 @@ impl UploadPurpose {
             Self::BankTransferProof => LogicalBucket::ClaimEvidence,
             Self::PartnerBankDocument => LogicalBucket::LicenseDocument,
             Self::PartnerLicenseDocument => LogicalBucket::LicenseDocument,
+            Self::DataExport => LogicalBucket::Export,
         }
     }
 
@@ -196,6 +201,7 @@ impl UploadPurpose {
             Self::BankTransferProof => "bank_transfer_proof",
             Self::PartnerBankDocument => "partner_bank_document",
             Self::PartnerLicenseDocument => "partner_license_document",
+            Self::DataExport => "data_export",
         }
     }
 
@@ -215,6 +221,8 @@ impl UploadPurpose {
             | Self::BankTransferProof
             | Self::PartnerBankDocument
             | Self::PartnerLicenseDocument => true,
+            // Berkas buatan sistem: tidak ada jalur unggah klien.
+            Self::DataExport => false,
         }
     }
 }

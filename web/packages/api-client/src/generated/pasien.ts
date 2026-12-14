@@ -377,6 +377,48 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/patient/v1/data-subject-requests/{request_id}/data-export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Keadaan salinan data pribadi untuk satu permintaan milik pemanggil (US-1604 AC2): belum berlaku untuk jenis
+         *     permintaan ini, belum siap, dapat diunduh sampai batas 7 hari, atau masa unduh lewat. Tanpa autentikasi ulang
+         *     (tidak membuka isi data).
+         */
+        get: operations["data_subject_request_data_export_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/patient/v1/data-subject-requests/{request_id}/data-export/download-url": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * URL unduh berumur pendek (5 menit) untuk berkas salinan data pribadi (US-1604 AC1, AC2). Wajib didahului
+         *     autentikasi ulang dengan password: token dengan `auth_time` lebih tua dari 5 menit atau tanpa `auth_time` dijawab
+         *     `401` `2008` tanpa efek. Unduhan pertama membuat berkas salinan; setiap unduhan dicatat E-12 sebelum URL terbit.
+         */
+        post: operations["data_subject_request_data_export_download_url_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/patient/v1/email-change-confirmations": {
         parameters: {
             query?: never;
@@ -1142,6 +1184,57 @@ export interface components {
             /** @description Kategori: layanan, pembayaran, akun, atau lainnya. */
             category: components["schemas"]["Category"];
         };
+        /** @description Ketersediaan salinan data pribadi satu permintaan (US-1604 AC2). */
+        DataExportAvailabilityDto: {
+            /** @description Batas akhir unduh (permintaan Selesai + 7 hari); `null` bila belum Selesai atau bukan jenis salinan. */
+            available_until?: string | null;
+            /** @description Format yang dapat diunduh. */
+            formats: components["schemas"]["DataExportFormatDto"][];
+            /** @description Keadaan salinan. */
+            state: components["schemas"]["DataExportStateDto"];
+        };
+        /** @description Bentuk dokumentasi respons ketersediaan salinan data pribadi. */
+        DataExportAvailabilityEnvelope: {
+            data: components["schemas"]["DataExportAvailabilityDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /** @description URL unduh berumur pendek. Dipakai sekali; untuk mengunduh lagi minta URL baru (autentikasi ulang lagi). */
+        DataExportDownloadDto: {
+            /** @description Batas akhir masa unduh salinan. */
+            available_until: string;
+            /** @description Tipe isi berkas (`application/json`). */
+            mime_type: string;
+            /**
+             * Format: int32
+             * @description Ukuran berkas (byte).
+             */
+            size_bytes: number;
+            /** @description URL GET bertanda tangan (lampiran). Rahasia: jangan disimpan atau dicatat. */
+            url: string;
+            /** @description Kedaluwarsa URL (sekitar 5 menit). */
+            url_expires_at: string;
+        };
+        /** @description Bentuk dokumentasi respons URL unduh salinan data pribadi. */
+        DataExportDownloadEnvelope: {
+            data: components["schemas"]["DataExportDownloadDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /** @description Permintaan URL unduh salinan. */
+        DataExportDownloadRequest: {
+            /** @description Format berkas. */
+            format: components["schemas"]["DataExportFormatDto"];
+        };
+        /**
+         * @description Format berkas salinan. Kini hanya `machine_readable` (JSON); format dapat dibaca orang belum tersedia.
+         * @enum {string}
+         */
+        DataExportFormatDto: "machine_readable";
+        /**
+         * @description Keadaan salinan: `not_applicable` (jenis permintaan bukan akses/portabilitas), `not_ready` (belum Selesai atau
+         *     Ditolak), `available` (dapat diunduh sampai `available_until`), `expired` (masa unduh 7 hari lewat).
+         * @enum {string}
+         */
+        DataExportStateDto: "not_applicable" | "not_ready" | "available" | "expired";
         /**
          * @description Jenis permintaan (US-1602 AC1; CHECK `ck_data_subject_request_request_type`).
          * @enum {string}
@@ -3722,6 +3815,155 @@ export interface operations {
             };
             /** @description Permintaan tidak ada atau bukan milik akun ini (KU-03). */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    data_subject_request_data_export_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID permintaan (UUID). */
+                request_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Keadaan salinan data pribadi. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataExportAvailabilityEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permintaan tidak ada atau bukan milik akun ini (KU-03). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    data_subject_request_data_export_download_url_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID permintaan (UUID). */
+                request_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DataExportDownloadRequest"];
+            };
+        };
+        responses: {
+            /** @description URL unduh berumur pendek dan batas akhir masa unduh. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataExportDownloadEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, akun nonaktif, atau perlu autentikasi ulang (2008). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permintaan tidak ada atau bukan milik akun ini (KU-03). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3005: salinan tidak tersedia (jenis permintaan bukan akses/portabilitas, belum Selesai, atau masa unduh 7 hari lewat). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789). */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan bukan JSON. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Format tidak dikenal atau badan JSON tidak sah. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Galat internal, termasuk pencatatan audit gagal (tanpa URL). */
+            500: {
                 headers: {
                     [name: string]: unknown;
                 };

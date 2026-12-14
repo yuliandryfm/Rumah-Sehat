@@ -265,6 +265,7 @@ fn token(key: &TestRealmKey, sub: &str) -> String {
     let t = SystemClock.now().unix_timestamp();
     key.sign(&json!({
         "iss": ISS, "aud": AUD, "sub": sub, "typ": "Bearer", "sid": "sid-uji",
+        "amr": ["pwd", "wa_otp"],
         "azp": "app", "iat": t - 5, "exp": t + 300,
     }))
     .unwrap()

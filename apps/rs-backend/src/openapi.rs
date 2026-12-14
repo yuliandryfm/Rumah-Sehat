@@ -178,7 +178,7 @@ pub struct BackofficeApiDoc;
 #[openapi(
     info(
         title = "Ruang Sehat: API aplikasi pasien",
-        description = "Endpoint aplikasi mobile pasien (realm pasien, akun berjenis pasien; relasi ke penerima layanan diperiksa per objek, KU-03). Kontrak antar-repo untuk repositori mobile (CR-019). Format respons: ADR-034.",
+        description = "Endpoint aplikasi mobile pasien (realm pasien, akun berjenis pasien; relasi ke penerima layanan diperiksa per objek, KU-03). Kontrak antar-repo untuk repositori mobile (CR-019). Token akses: klien publik `rs-pasien-mobile` realm `pasien` lewat Authorization Code + PKCE S256 di browser sistem (password lalu kode WhatsApp atau kode pemulihan); token tanpa bukti faktor kedua di klaim `amr` (`pwd` + `wa_otp`/`rcode`) ditolak `401` `2001` seperti token tidak sah lain (TD-454). Format respons: ADR-034.",
         version = env!("CARGO_PKG_VERSION")
     ),
     tags(

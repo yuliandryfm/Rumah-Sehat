@@ -2284,7 +2284,7 @@ Berkas salinan data pribadi, dibuat sistem tanpa dibuka Petugas PDP (§3.1). Isi
 | file_id | uuid | tidak | FK→stored_file | PII, Spesifik | Bucket `export`; berkas dihapus setelah tautan berakhir |
 | download_expires_at | timestamptz | tidak | | — | 7 hari (US-1604 AC2) |
 
-Index: `UQ (data_subject_request_id, format)`. Rekam medis RME termasuk atau tidak `[TIDAK DIKETAHUI]` (L-05, US-1604 AC3).
+Index: `UQ (data_subject_request_id, format)`, `UQ (file_id)` (satu berkas hanya milik satu paket; migrasi `20261214900000_privacy_data_export_package.sql`, US-1604). Rekam medis RME termasuk atau tidak `[TIDAK DIKETAHUI]` (L-05, US-1604 AC3).
 
 #### A17.6 `retention_run` (L)
 

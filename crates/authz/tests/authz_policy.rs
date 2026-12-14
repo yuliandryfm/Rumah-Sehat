@@ -415,11 +415,18 @@ fn token(key: &TestRealmKey, realm: &str, sub: &str) -> String {
 
 fn token_sid(key: &TestRealmKey, realm: &str, sub: &str, sid: &str) -> String {
     let now = NOW.unix_timestamp();
-    key.sign(&json!({
+    let mut claims = json!({
         "iss": iss(realm), "aud": aud(realm), "sub": sub, "typ": "Bearer",
         "sid": sid, "azp": "app", "iat": now - 5, "exp": now + 300,
-    }))
-    .unwrap()
+    });
+    // Realm `pasien` wajib bukti faktor kedua di `amr` (TD-454).
+    if realm == "pasien" {
+        claims
+            .as_object_mut()
+            .unwrap()
+            .insert("amr".into(), json!(["pwd", "wa_otp"]));
+    }
+    key.sign(&claims).unwrap()
 }
 
 async fn spawn(keys: &Keys, resolver: Arc<MemResolver>) -> SocketAddr {

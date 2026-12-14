@@ -81,7 +81,7 @@ fn claims() -> Value {
     let now = NOW.unix_timestamp();
     json!({
         "iss": ISS, "aud": AUD, "sub": "6f1c1d1e-0000-4000-8000-000000000001",
-        "typ": "Bearer", "azp": "app-pasien", "sid": "sesi-uji-1",
+        "typ": "Bearer", "azp": "app-pasien", "sid": "sesi-uji-1", "amr": ["pwd", "wa_otp"],
         "iat": now - 10, "exp": now + 300,
     })
 }

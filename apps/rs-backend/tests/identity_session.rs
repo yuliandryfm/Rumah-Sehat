@@ -211,11 +211,18 @@ fn authenticator(keys: &Keys) -> Authenticator {
 
 fn token(key: &TestRealmKey, realm: &str, sub: &str, sid: &str) -> String {
     let t = now().unix_timestamp();
-    key.sign(&json!({
+    let mut claims = json!({
         "iss": iss(realm), "aud": format!("rs-api-{realm}"), "sub": sub, "typ": "Bearer",
         "sid": sid, "azp": "app", "iat": t - 5, "exp": t + 300,
-    }))
-    .unwrap()
+    });
+    // Realm `pasien` wajib bukti faktor kedua di `amr` (TD-454).
+    if realm == "pasien" {
+        claims
+            .as_object_mut()
+            .unwrap()
+            .insert("amr".into(), json!(["pwd", "wa_otp"]));
+    }
+    key.sign(&claims).unwrap()
 }
 
 async fn context(keys: &Keys, realm: &str, sub: &str, sid: &str) -> AuthContext {

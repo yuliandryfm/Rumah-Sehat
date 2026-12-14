@@ -35,6 +35,9 @@ pub enum AuthError {
     MissingSession,
     /// `azp` tidak ada di daftar klien yang diizinkan realm.
     UnauthorizedParty,
+    /// Realm mewajibkan bukti faktor kedua, tetapi klaim `amr` tidak memuat `pwd` dan salah satu dari
+    /// `wa_otp`/`rcode` (ADR-032 butir 2, TD-454).
+    MissingSecondFactor,
     /// Realm token sah, tetapi tidak diizinkan untuk endpoint ini.
     RealmNotAccepted,
     /// JWKS realm tidak dapat diambil atau tidak memuat kunci yang dapat dipakai: gagal-tertutup.
@@ -59,6 +62,7 @@ impl AuthError {
             Self::NotYetValid => "not_yet_valid",
             Self::MissingSession => "missing_session",
             Self::UnauthorizedParty => "unauthorized_party",
+            Self::MissingSecondFactor => "missing_second_factor",
             Self::RealmNotAccepted => "realm_not_accepted",
             Self::KeysUnavailable => "keys_unavailable",
         }
@@ -149,6 +153,7 @@ mod tests {
             AuthError::NotYetValid,
             AuthError::MissingSession,
             AuthError::UnauthorizedParty,
+            AuthError::MissingSecondFactor,
             AuthError::RealmNotAccepted,
         ];
         for e in all {

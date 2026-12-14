@@ -943,7 +943,8 @@ async fn foreign_address_is_not_found_identically_and_audited() {
 }
 
 // trace: coding-standards §7.3 butir 1, 2 (tanpa token; realm lain, audience salah, issuer salah,
-// algoritma di luar daftar izin, kedaluwarsa → 401), ADR-011 butir 8
+// algoritma di luar daftar izin, kedaluwarsa, tanpa faktor kedua di `amr` → 401), ADR-011 butir 8, US-103 AC1
+// (TD-454)
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn every_endpoint_rejects_missing_and_invalid_tokens() {
     let _g = SERIAL.lock().await;
@@ -958,12 +959,33 @@ async fn every_endpoint_rejects_missing_and_invalid_tokens() {
             .pasien
             .sign(&json!({
                 "iss": iss, "aud": aud, "sub": p.subject, "typ": "Bearer",
-                "sid": "sesi-uji", "azp": "rs-pasien-mobile", "iat": iat, "exp": exp,
+                "sid": "sesi-uji", "azp": "rs-pasien-mobile", "amr": ["pwd", "wa_otp"], "iat": iat, "exp": exp,
             }))
             .unwrap()
     };
+    // TD-454 (US-103 AC1, ADR-032 butir 2, KEPUTUSAN-660): token pasien wajib `pwd` + `wa_otp`/`rcode` di `amr`.
+    let sign_amr = |amr: Option<Value>| {
+        let mut c = json!({
+            "iss": PASIEN_ISS, "aud": PASIEN_AUD, "sub": p.subject, "typ": "Bearer",
+            "sid": "sesi-uji", "azp": "rs-pasien-mobile", "iat": now - 5, "exp": now + 300,
+        });
+        if let Some(a) = amr {
+            c["amr"] = a;
+        }
+        f.keys.pasien.sign(&c).unwrap()
+    };
+    let recovery_code = sign_amr(Some(json!(["pwd", "rcode"])));
+    assert_eq!(
+        f.send("GET", PROFILE, &recovery_code, None).await.status,
+        200,
+        "kode pemulihan"
+    );
     let payload = t.split('.').nth(1).unwrap().to_string();
     let invalid = [
+        ("amr_absent", sign_amr(None)),
+        ("amr_password_only", sign_amr(Some(json!(["pwd"])))),
+        ("amr_second_factor_only", sign_amr(Some(json!(["wa_otp"])))),
+        ("amr_not_array", sign_amr(Some(json!("pwd wa_otp")))),
         (
             "admin_realm",
             common::token(&f.keys.admin, ADMIN_ISS, ADMIN_AUD, &p.subject),
@@ -1030,7 +1052,7 @@ async fn inactive_account_revoked_session_and_admin_are_rejected() {
         .pasien
         .sign(&json!({
             "iss": PASIEN_ISS, "aud": PASIEN_AUD, "sub": revoked.subject, "typ": "Bearer",
-            "sid": sid, "azp": "rs-pasien-mobile", "iat": now - 5, "exp": now + 300,
+            "sid": sid, "azp": "rs-pasien-mobile", "amr": ["pwd", "wa_otp"], "iat": now - 5, "exp": now + 300,
         }))
         .unwrap();
     let mut tx = f.pool().begin().await.unwrap();

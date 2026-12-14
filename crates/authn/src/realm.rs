@@ -47,6 +47,14 @@ impl Realm {
     pub const fn is_human(self) -> bool {
         !matches!(self, Self::Integrasi)
     }
+
+    /// Token akses realm ini wajib membuktikan faktor kedua di klaim `amr`: memuat `pwd` dan salah satu dari
+    /// `wa_otp` atau `rcode` (ADR-032 butir 2, KEPUTUSAN-660, TD-454). Baru realm `pasien` (CR-048 B48-T9):
+    /// nilai referensi dan mapper `amr` klien `rs-pasien-mobile` diuji `keycloak-check` (login, refresh, SSO,
+    /// autentikasi ulang). Realm `korporat` menyusul di A32-T7 (TD-224); `admin` masih TOTP tanpa `amr` (TD-450).
+    pub const fn requires_second_factor_amr(self) -> bool {
+        matches!(self, Self::Pasien)
+    }
 }
 
 impl fmt::Display for Realm {
@@ -84,6 +92,13 @@ mod tests {
         for r in Realm::ALL {
             assert_eq!(Backend::RuangSehat.accepts(r), r != Realm::Rme, "{r}");
             assert_eq!(Backend::Rme.accepts(r), r == Realm::Rme, "{r}");
+        }
+    }
+
+    #[test]
+    fn only_pasien_requires_second_factor_amr_for_now() {
+        for r in Realm::ALL {
+            assert_eq!(r.requires_second_factor_amr(), r == Realm::Pasien, "{r}");
         }
     }
 

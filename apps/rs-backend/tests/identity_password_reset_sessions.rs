@@ -413,7 +413,7 @@ fn access_token(key: &TestRealmKey, sub: &str, sid: &str) -> String {
     let t = SystemClock.now().unix_timestamp();
     key.sign(&json!({
         "iss": iss(), "aud": "rs-api-pasien", "sub": sub, "typ": "Bearer",
-        "sid": sid, "azp": "rs-pasien-mobile", "iat": t - 5, "exp": t + 295,
+        "sid": sid, "azp": "rs-pasien-mobile", "amr": ["pwd", "wa_otp"], "iat": t - 5, "exp": t + 295,
     }))
     .unwrap()
 }

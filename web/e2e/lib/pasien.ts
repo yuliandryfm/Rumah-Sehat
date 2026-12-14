@@ -87,8 +87,9 @@ export async function loginPkce(page: Page, akun: Akun): Promise<Token> {
   });
   expect(r.status, "penukaran kode dengan verifier PKCE").toBe(200);
   const j = (await r.json()) as { access_token: string; refresh_token: string };
-  // Token untuk API pasien (audiens `rs-patient-api`) milik akun ini. Klaim `amr` tidak diperiksa di sini
-  // (pemeriksaan backend: TD-454).
+  // Token untuk API pasien (audiens `rs-patient-api`) milik akun ini. Klaim `amr` tidak diperiksa di sini, tetapi
+  // backend menolak token pasien tanpa `pwd` + `wa_otp`/`rcode` di `amr` (TD-454), jadi panggilan API berikutnya
+  // dengan token ini sekaligus membuktikan `amr` token Keycloak sungguhan.
   const klaim = JSON.parse(Buffer.from(j.access_token.split(".")[1] ?? "", "base64url").toString("utf8")) as {
     aud?: string | string[];
     email?: string;

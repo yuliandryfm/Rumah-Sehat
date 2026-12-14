@@ -349,6 +349,8 @@ impl Env {
         let mut claims = json!({
             "iss": PASIEN_ISS, "aud": PASIEN_AUD, "sub": p.subject, "typ": "Bearer",
             "sid": sid, "azp": "rs-pasien-mobile", "iat": now - 5, "exp": now + 300,
+            // Realm `pasien` wajib bukti faktor kedua di `amr` (TD-454).
+            "amr": ["pwd", "wa_otp"],
         });
         if let Some(a) = auth_age_secs {
             claims["auth_time"] = json!(now - a);

@@ -38,3 +38,9 @@ pub(super) fn consent_grant() -> Policy {
 pub(super) fn consent_withdrawal() -> Policy {
     Policy::patient()
 }
+
+/// Salinan data pribadi (US-1604): hanya akun pasien; kepemilikan permintaan diperiksa per objek di service, dan URL
+/// unduh menuntut autentikasi ulang (ADR-012 butir 1, ADR-011 butir 9, KU-03).
+pub(super) fn data_export() -> Policy {
+    Policy::patient()
+}

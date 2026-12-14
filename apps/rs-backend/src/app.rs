@@ -842,7 +842,8 @@ mod tests {
         // + 4 kotak notifikasi (US-1001 AC4: daftar, jumlah belum dibaca, tandai satu, tandai semua dibaca)
         // + 2 pencarian dan detail klinik/lab (US-401)
         // + 1 penarikan persetujuan (US-1601 AC2, AC4) + 2 konten aplikasi tanpa login (US-1102: daftar, detail)
-        assert_eq!(entries.len(), 42);
+        // + 2 salinan data pribadi (US-1604: keadaan salinan, URL unduh)
+        assert_eq!(entries.len(), 44);
         for ((method, path), policy) in entries {
             assert!(path.starts_with("/patient/v1/"), "{path}");
             match (method.as_str(), path.as_str()) {

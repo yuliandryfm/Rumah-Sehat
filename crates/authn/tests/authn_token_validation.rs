@@ -113,8 +113,13 @@ fn claims(iss: &str, aud: Value) -> Value {
     })
 }
 
+/// Token pasien seperti terbitan klien `rs-pasien-mobile` sesudah password + kode WhatsApp (`amr`, TD-454).
 fn pasien_claims() -> Value {
-    claims(PASIEN_ISS, json!(PASIEN_AUD))
+    let mut c = claims(PASIEN_ISS, json!(PASIEN_AUD));
+    c.as_object_mut()
+        .unwrap()
+        .insert("amr".into(), json!(["pwd", "wa_otp"]));
+    c
 }
 
 async fn verify(f: &Fixture, token: &str) -> Result<authn::AuthContext, AuthError> {
@@ -522,6 +527,47 @@ async fn human_realm_requires_session_machine_realm_does_not() {
     let ctx = verify(&f, &f.integrasi.sign(&c).unwrap()).await.unwrap();
     assert_eq!(ctx.realm(), Realm::Integrasi);
     assert_eq!(ctx.session_id(), None);
+}
+
+#[tokio::test]
+async fn pasien_token_without_second_factor_in_amr_is_rejected() {
+    // TD-454 (ADR-032 butir 2, KEPUTUSAN-660): realm `pasien` wajib `pwd` + `wa_otp`/`rcode` di `amr`.
+    let f = fixture();
+    let mut c = pasien_claims();
+    c["amr"] = json!(["pwd", "rcode"]);
+    assert!(
+        verify(&f, &f.pasien.sign(&c).unwrap()).await.is_ok(),
+        "kode pemulihan"
+    );
+    for amr in [
+        Value::Null,
+        json!([]),
+        json!(["pwd"]),
+        json!(["wa_otp"]),
+        json!(["rcode"]),
+        json!(["pwd", "otp"]),
+        json!("pwd wa_otp"),
+        json!(["pwd", 7]),
+    ] {
+        let mut c = pasien_claims();
+        if amr.is_null() {
+            c.as_object_mut().unwrap().remove("amr");
+        } else {
+            c["amr"] = amr.clone();
+        }
+        assert_eq!(
+            verify(&f, &f.pasien.sign(&c).unwrap()).await.unwrap_err(),
+            AuthError::MissingSecondFactor,
+            "{amr}"
+        );
+    }
+    // Realm lain belum mewajibkannya (korporat A32-T7, admin TOTP TD-450): tanpa `amr` atau `amr` bukan larik
+    // tetap diterima, sehingga perubahan ini tidak mengubah perilaku realm itu.
+    let mut c = claims(NAKES_ISS, json!(NAKES_AUD));
+    c["azp"] = json!("app-nakes");
+    assert!(verify(&f, &f.nakes.sign(&c).unwrap()).await.is_ok());
+    c["amr"] = json!("pwd");
+    assert!(verify(&f, &f.nakes.sign(&c).unwrap()).await.is_ok());
 }
 
 #[tokio::test]

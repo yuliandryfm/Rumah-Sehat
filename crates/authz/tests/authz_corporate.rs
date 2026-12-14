@@ -322,11 +322,18 @@ fn token(key: &TestRealmKey, realm: &str, sub: &str) -> String {
 
 fn token_with(key: &TestRealmKey, iss: &str, aud: &str, sub: &str, ttl: i64) -> String {
     let now = NOW.unix_timestamp();
-    key.sign(&json!({
+    let mut claims = json!({
         "iss": iss, "aud": aud, "sub": sub, "typ": "Bearer",
         "sid": "sesi-uji", "azp": "rs-korporat-bff", "iat": now - 5, "exp": now + ttl,
-    }))
-    .unwrap()
+    });
+    // Realm `pasien` wajib bukti faktor kedua di `amr` (TD-454).
+    if iss.ends_with("/realms/pasien") {
+        claims
+            .as_object_mut()
+            .unwrap()
+            .insert("amr".into(), json!(["pwd", "wa_otp"]));
+    }
+    key.sign(&claims).unwrap()
 }
 
 struct Resp {

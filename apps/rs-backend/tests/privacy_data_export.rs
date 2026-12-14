@@ -1,0 +1,593 @@
+//! Salinan data pribadi (US-1604 bagian backend; T1 EP-16) lewat HTTP sungguhan: router lengkap proses `api`
+//! (`build_router`: penegak kebijakan, validator token realm `pasien` dengan kunci realm uji, resolver akun dan penjaga
+//! sesi di atas PostgreSQL efemeral `scripts/db-ephemeral.sh`, role runtime `rs_api`) dan object storage SeaweedFS
+//! sekali pakai. Jam server tetap (`FixedClock` pada `t0` = jam sungguhan saat fixture dibuat, dibulatkan ke detik):
+//! permintaan bertanda tangan SigV4 ke SeaweedFS memakai jam aplikasi dan ditolak 403 bila jauh dari jam penyedia
+//! [SRC-562], jadi waktu Selesai dan umur token dihitung relatif terhadap `t0`. Status Selesai ditulis langsung lewat role runtime (alur Petugas
+//! PDP US-1603 di luar berkas ini). Tanpa variabel database, test GAGAL. Data sintetis.
+//!
+//! Skenario: salinan pemilik akun berisi profil, identitas, dan anggota keluarga, tanpa data pasien lain
+//! (TC-US-1604-1, -2); unduhan hanya setelah autentikasi ulang dan tercatat E-12, setiap unduhan URL baru dan paket
+//! tetap satu (TC-US-1604-3); salinan anggota keluarga hanya data anggota itu; masa unduh 7 hari inklusif (hari ke-7
+//! berlaku, sesudahnya tidak); belum Selesai dan jenis lain tidak tersedia; permintaan milik pasien lain 404 dan
+//! tercatat E-05 hasil gagal; badan bukan JSON 415.
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing
+)] // berkas test
+
+mod audit_support;
+mod common;
+mod files;
+mod identity_support;
+mod valkey_support;
+
+use audit_support::assert_event_complete;
+use authz::DenialSink;
+use common::{PASIEN_AUD, PASIEN_ISS, Resp, TestKeys, request, request_json};
+use files::SeaweedFs;
+use foundation::{Clock, FixedClock, SystemClock, Uuid, new_id};
+use identity_support::{Patient, new_family_member, new_patient};
+use object_storage::GetOutcome;
+use observability::EnvSource;
+use rs_backend::access_audit::AuditDenialRecorder;
+use rs_backend::app::{AppServices, AppState, build_router};
+use rs_backend::modules::platform::api::{FileStorage, LogicalBucket, UploadMethod};
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use sqlx::postgres::PgPoolOptions;
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::time::Duration as StdDuration;
+use time::{Duration, OffsetDateTime};
+use tokio::net::TcpListener;
+
+const OWN: &str = "/patient/v1/data-subject-requests";
+
+struct Fixture {
+    pool: PgPool,
+    relay: PgPool,
+    storage: Arc<FileStorage>,
+    addr: SocketAddr,
+    keys: TestKeys,
+    /// Jam aplikasi (tetap) = jam sungguhan saat fixture dibuat, dibulatkan ke detik (presisi `auth_time`).
+    t0: OffsetDateTime,
+}
+
+async fn relay_pool() -> PgPool {
+    let url = EnvSource::from_process()
+        .required_secret("RS_TEST_DB_RELAY_URL")
+        .unwrap_or_else(|_| {
+            panic!("RS_TEST_DB_RELAY_URL tidak diset: jalankan lewat `bash scripts/db-ephemeral.sh cargo test ...`")
+        });
+    PgPoolOptions::new()
+        .max_connections(2)
+        .connect(url.expose())
+        .await
+        .unwrap()
+}
+
+impl Fixture {
+    async fn new() -> Self {
+        let pool = files::app_pool().await;
+        let keys = TestKeys::generate();
+        let t0 = files::now().replace_nanosecond(0).unwrap();
+        let clock = Arc::new(FixedClock::new(t0));
+        let s3 = SeaweedFs::start().await;
+        let storage = s3
+            .file_storage(UploadMethod::Put, StdDuration::from_secs(600))
+            .await;
+        s3.create_other_buckets(&storage).await;
+        let storage = Arc::new(storage);
+        let state = AppState::new(
+            common::TYPE_BASE,
+            Vec::new(),
+            AppServices {
+                pool: pool.clone(),
+                clock: clock.clone(),
+                files: Arc::clone(&storage),
+                identity: common::unused_identity_services(pool.clone(), Arc::clone(&storage)),
+                public_content_limit: common::roomy_limiter(),
+                public_image_limit: common::roomy_limiter(),
+                consent_text_limit: common::roomy_limiter(),
+                corporate_hr: common::corporate_hr(common::unreachable_pool()),
+            },
+        )
+        .with_data_subject_requests(Arc::new(
+            crypto::Keyring::new(
+                identity_support::TestKek,
+                crypto::KeyringConfig {
+                    system: crypto::System::RuangSehat,
+                    cache_ttl: time::Duration::minutes(5),
+                    cache_capacity: 64,
+                },
+                Arc::new(SystemClock) as Arc<dyn Clock>,
+            )
+            .unwrap(),
+        ));
+        let auth = common::auth_state(&keys, Arc::new(SystemClock));
+        let directory = common::account_directory(pool.clone());
+        let denials = DenialSink::start(
+            64,
+            2,
+            Some(Arc::new(AuditDenialRecorder::new(
+                pool.clone(),
+                Arc::new(SystemClock),
+            ))),
+        )
+        .unwrap();
+        let app = build_router(state, auth, directory.clone(), directory, denials).unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            app.serve_with_peer_addr(listener, std::future::pending())
+                .await
+                .unwrap();
+        });
+        Self {
+            pool,
+            relay: relay_pool().await,
+            storage,
+            addr,
+            keys,
+            t0,
+        }
+    }
+
+    /// Token pasien dengan `auth_time` = `t0` - `age_secs` (None = tanpa klaim `auth_time`).
+    fn token_aged(&self, p: &Patient, age_secs: Option<i64>) -> String {
+        common::token_with_auth_time(
+            &self.keys.pasien,
+            PASIEN_ISS,
+            PASIEN_AUD,
+            &p.subject,
+            age_secs.map(|age| self.t0.unix_timestamp() - age),
+        )
+    }
+
+    fn fresh(&self, p: &Patient) -> String {
+        self.token_aged(p, Some(30))
+    }
+
+    async fn get(&self, path: &str, token: &str) -> Resp {
+        request(
+            self.addr,
+            "GET",
+            path,
+            &[&format!("Authorization: Bearer {token}")],
+        )
+        .await
+    }
+
+    async fn post(&self, path: &str, token: &str, body: &Value) -> Resp {
+        request_json(
+            self.addr,
+            "POST",
+            path,
+            &[&format!("Authorization: Bearer {token}")],
+            body,
+        )
+        .await
+    }
+
+    /// Pengajuan lewat API (US-1602) pada `t0`; mengembalikan ID permintaan.
+    async fn submit(&self, p: &Patient, request_type: &str, care_recipient_id: Uuid) -> Uuid {
+        let r = self
+            .post(
+                OWN,
+                &self.fresh(p),
+                &json!({ "request_type": request_type, "care_recipient_id": care_recipient_id.to_string() }),
+            )
+            .await;
+        assert_eq!(r.status, 201, "{}", r.body);
+        r.json()["data"]["request_id"]
+            .as_str()
+            .unwrap()
+            .parse()
+            .unwrap()
+    }
+
+    /// Menandai permintaan Diproses lalu Selesai pada `completed_at` (alur Petugas PDP US-1603 disimulasikan lewat
+    /// role runtime: riwayat versi 2 dan 3 + proyeksi).
+    async fn complete(&self, request_id: Uuid, completed_at: OffsetDateTime) {
+        for (version, from, to) in [
+            (2, "received", "in_progress"),
+            (3, "in_progress", "completed"),
+        ] {
+            sqlx::query(
+                "INSERT INTO app.data_subject_request_status_event \
+                   (id, data_subject_request_id, version, from_status, to_status, actor_type, correlation_id, created_at) \
+                 VALUES ($1, $2, $3, $4, $5, 'system', $6, $7)",
+            )
+            .bind(new_id())
+            .bind(request_id)
+            .bind(version)
+            .bind(from)
+            .bind(to)
+            .bind(new_id())
+            .bind(completed_at)
+            .execute(&self.pool)
+            .await
+            .unwrap();
+            sqlx::query(
+                "UPDATE app.data_subject_request_state SET status = $2, version = $3, updated_at = $4 \
+                 WHERE data_subject_request_id = $1",
+            )
+            .bind(request_id)
+            .bind(to)
+            .bind(version)
+            .bind(completed_at)
+            .execute(&self.pool)
+            .await
+            .unwrap();
+        }
+    }
+
+    /// Payload outbox E-12 atas paket `package_id` (role relay punya SELECT; tidak direlai).
+    async fn e12(&self, package_id: Uuid) -> Vec<Value> {
+        sqlx::query_scalar(
+            "SELECT payload FROM app.audit_outbox \
+             WHERE payload ->> 'event_code' = 'e_12' AND payload ->> 'object_id' = $1 \
+             ORDER BY occurred_at, id",
+        )
+        .bind(package_id.hyphenated().to_string())
+        .fetch_all(&self.relay)
+        .await
+        .unwrap()
+    }
+
+    /// Payload outbox E-05 hasil gagal atas permintaan `request_id` oleh akun `actor` (penolakan dicatat di luar jalur
+    /// permintaan: ditunggu sampai `expected` baris atau batas waktu).
+    async fn e05_failures(&self, request_id: Uuid, actor: Uuid, expected: usize) -> Vec<Value> {
+        let mut rows = Vec::new();
+        for _ in 0..100 {
+            rows = sqlx::query_scalar(
+                "SELECT payload FROM app.audit_outbox \
+                 WHERE payload ->> 'event_code' = 'e_05' AND payload ->> 'object_id' = $1 \
+                   AND payload ->> 'actor_account_id' = $2 \
+                 ORDER BY occurred_at, id",
+            )
+            .bind(request_id.hyphenated().to_string())
+            .bind(actor.hyphenated().to_string())
+            .fetch_all(&self.relay)
+            .await
+            .unwrap();
+            if rows.len() >= expected {
+                break;
+            }
+            tokio::time::sleep(StdDuration::from_millis(50)).await;
+        }
+        rows
+    }
+
+    /// Paket salinan permintaan: (id, file_id, download_expires_at).
+    async fn packages(&self, request_id: Uuid) -> Vec<(Uuid, Uuid, OffsetDateTime)> {
+        sqlx::query_as(
+            "SELECT id, file_id, download_expires_at FROM app.data_export_package \
+             WHERE data_subject_request_id = $1",
+        )
+        .bind(request_id)
+        .fetch_all(&self.pool)
+        .await
+        .unwrap()
+    }
+
+    /// Isi berkas salinan langsung dari object storage + (bucket, kategori, pemilik, mime) baris `stored_file`.
+    async fn file(&self, file_id: Uuid) -> (Value, (String, String, Uuid, String)) {
+        let (key, bucket, category, owner, mime): (String, String, String, Uuid, String) =
+            sqlx::query_as(
+                "SELECT object_key, bucket, category, owner_account_id, mime_type FROM app.stored_file WHERE id = $1",
+            )
+            .bind(file_id)
+            .fetch_one(&self.pool)
+            .await
+            .unwrap();
+        let body = match self
+            .storage
+            .object_store()
+            .get_object(
+                &self.storage.bucket_name(LogicalBucket::Export),
+                &key,
+                1 << 20,
+                files::now(),
+            )
+            .await
+            .unwrap()
+        {
+            GetOutcome::Body(b) => b,
+            _ => panic!("objek salinan tidak ada"),
+        };
+        (
+            serde_json::from_slice(&body).unwrap(),
+            (bucket, category, owner, mime),
+        )
+    }
+}
+
+fn rc(r: &Resp) -> String {
+    r.json()["metadata"]["rc"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string()
+}
+
+fn ts(v: &Value) -> OffsetDateTime {
+    OffsetDateTime::parse(
+        v.as_str().unwrap(),
+        &time::format_description::well_known::Rfc3339,
+    )
+    .unwrap()
+}
+
+fn export_path(id: Uuid) -> String {
+    format!("{OWN}/{id}/data-export")
+}
+
+fn download_path(id: Uuid) -> String {
+    format!("{OWN}/{id}/data-export/download-url")
+}
+
+// trace: US-1604 AC1, AC2; TC-US-1604-1, TC-US-1604-2, TC-US-1604-3; E-12; DD A17.5; ADR-018 butir 3; ADR-011 butir 9
+#[tokio::test]
+async fn owner_downloads_own_copy_after_reauthentication_and_each_download_is_recorded() {
+    let f = Fixture::new().await;
+    let p = new_patient(&f.pool).await;
+    let family = new_family_member(&f.pool, p.account_id).await;
+    let other = new_patient(&f.pool).await;
+    let id = f.submit(&p, "access_copy", p.owner_care_recipient_id).await;
+    let completed = f.t0 - Duration::hours(1);
+    f.complete(id, completed).await;
+
+    // Keadaan: dapat diunduh sampai Selesai + 7 hari.
+    let r = f.get(&export_path(id), &f.token_aged(&p, None)).await;
+    common::assert_envelope(
+        "GET",
+        "/patient/v1/data-subject-requests/{request_id}/data-export",
+        &r,
+    );
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(r.header("cache-control"), Some("no-store"));
+    assert_eq!(r.json()["data"]["state"], "available");
+    assert_eq!(
+        ts(&r.json()["data"]["available_until"]),
+        completed + Duration::days(7)
+    );
+    assert_eq!(r.json()["data"]["formats"], json!(["machine_readable"]));
+
+    // Tanpa autentikasi ulang (auth_time tua atau tidak ada): 401 2008 tanpa efek.
+    let body = json!({ "format": "machine_readable" });
+    for token in [f.token_aged(&p, Some(301)), f.token_aged(&p, None)] {
+        let r = f.post(&download_path(id), &token, &body).await;
+        assert_eq!(r.status, 401, "{}", r.body);
+        assert_eq!(rc(&r), "2008");
+    }
+    assert!(f.packages(id).await.is_empty());
+
+    // Pengguna lain (pasien lain) tidak dapat mengunduh atau melihat keadaan: 404 yang sama.
+    let r = f.post(&download_path(id), &f.fresh(&other), &body).await;
+    assert_eq!(r.status, 404, "{}", r.body);
+    assert_eq!(rc(&r), "3001");
+    let r = f.get(&export_path(id), &f.fresh(&other)).await;
+    assert_eq!(r.status, 404, "{}", r.body);
+    assert!(f.packages(id).await.is_empty());
+    // Kedua penolakan tercatat E-05 hasil gagal: pelaku pasien lain, subjek penerima layanan subjek permintaan (KU-03).
+    let denied = f.e05_failures(id, other.account_id, 2).await;
+    assert_eq!(denied.len(), 2, "{denied:?}");
+    for e in &denied {
+        assert_event_complete(e, "e_05");
+        assert_eq!(e["object_type"], "data_subject_request");
+        assert_eq!(e["outcome"], "failure");
+        assert_eq!(
+            e["subjects"][0]["subject_id"],
+            p.owner_care_recipient_id.hyphenated().to_string()
+        );
+    }
+    assert!(f.e05_failures(id, p.account_id, 0).await.is_empty());
+
+    // Unduhan pertama setelah autentikasi ulang: berkas dibuat, URL berumur pendek, E-12 tercatat.
+    let r = f.post(&download_path(id), &f.fresh(&p), &body).await;
+    common::assert_envelope(
+        "POST",
+        "/patient/v1/data-subject-requests/{request_id}/data-export/download-url",
+        &r,
+    );
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(r.header("cache-control"), Some("no-store"));
+    let d = r.json()["data"].clone();
+    assert!(d["url"].as_str().unwrap().starts_with("http"), "{d}");
+    assert_eq!(ts(&d["url_expires_at"]), f.t0 + Duration::minutes(5));
+    assert_eq!(ts(&d["available_until"]), completed + Duration::days(7));
+    assert_eq!(d["mime_type"], "application/json");
+    let packages = f.packages(id).await;
+    assert_eq!(packages.len(), 1);
+    let (package_id, file_id, expires) = packages[0];
+    assert_eq!(expires, completed + Duration::days(7));
+
+    let (doc, meta) = f.file(file_id).await;
+    assert_eq!(
+        meta,
+        (
+            "export".to_string(),
+            "data_export".to_string(),
+            p.account_id,
+            "application/json".to_string()
+        )
+    );
+    assert_eq!(doc["document"], "ruang_sehat_personal_data_copy");
+    assert_eq!(doc["request"]["request_type"], "access_copy");
+    assert_eq!(
+        doc["profile"]["care_recipient_id"],
+        p.owner_care_recipient_id.to_string()
+    );
+    assert_eq!(doc["profile"]["is_account_owner"], true);
+    assert!(doc["profile"].get("addresses").is_some());
+    assert!(doc["identity"]["status"].is_string());
+    let members: Vec<String> = doc["family_members"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["care_recipient_id"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(members, vec![family.to_string()]);
+    // Hanya data subjek itu: tidak ada jejak pasien lain di berkas (TC-US-1604-2).
+    let text = doc.to_string();
+    assert!(!text.contains(&other.owner_care_recipient_id.to_string()));
+    assert!(!text.contains(&other.account_id.to_string()));
+    // Kategori yang belum disusun dinyatakan terang (tidak terkesan lengkap).
+    let omitted: Vec<&str> = doc["omitted_categories"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["category"].as_str().unwrap())
+        .collect();
+    assert!(omitted.contains(&"complaint_tickets"), "{omitted:?}");
+    assert!(omitted.contains(&"consent_records"), "{omitted:?}");
+    assert!(omitted.contains(&"processing_history"), "{omitted:?}");
+
+    let events = f.e12(package_id).await;
+    assert_eq!(events.len(), 1);
+    assert_event_complete(&events[0], "e_12");
+    assert_eq!(events[0]["action_name"], "personal_data_copy_downloaded");
+    assert_eq!(
+        events[0]["subjects"][0]["subject_id"],
+        p.owner_care_recipient_id.hyphenated().to_string()
+    );
+    assert!(!events[0].to_string().contains(d["url"].as_str().unwrap()));
+
+    // Unduhan berikutnya: URL baru, paket tetap satu, E-12 kedua.
+    let r = f.post(&download_path(id), &f.fresh(&p), &body).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(f.packages(id).await.len(), 1);
+    let events = f.e12(package_id).await;
+    assert_eq!(events.len(), 2);
+    assert_event_complete(&events[1], "e_12");
+
+    // Format tidak dikenal (termasuk format dapat dibaca orang yang belum tersedia): 422.
+    let r = f
+        .post(
+            &download_path(id),
+            &f.fresh(&p),
+            &json!({ "format": "human_readable" }),
+        )
+        .await;
+    assert_eq!(r.status, 422, "{}", r.body);
+
+    // Badan bukan JSON (tanpa Content-Type JSON): 415 1004 tanpa efek.
+    let r = common::request_with_body(
+        f.addr,
+        "POST",
+        &download_path(id),
+        &[
+            &format!("Authorization: Bearer {}", f.fresh(&p)),
+            "Content-Type: text/plain",
+        ],
+        Some(b"machine_readable"),
+    )
+    .await;
+    assert_eq!(r.status, 415, "{}", r.body);
+    assert_eq!(rc(&r), "1004");
+    assert_eq!(f.e12(package_id).await.len(), 2);
+
+    common::assert_sukses(
+        "GET",
+        "/patient/v1/data-subject-requests/{request_id}/data-export",
+    );
+    common::assert_sukses(
+        "POST",
+        "/patient/v1/data-subject-requests/{request_id}/data-export/download-url",
+    );
+}
+
+// trace: US-1604 AC1; TC-US-1604-2 (hanya data subjek itu); US-1602 AC1 (permintaan untuk anggota keluarga)
+#[tokio::test]
+async fn family_member_copy_contains_only_that_member() {
+    let f = Fixture::new().await;
+    let p = new_patient(&f.pool).await;
+    let family = new_family_member(&f.pool, p.account_id).await;
+    let id = f.submit(&p, "portability", family).await;
+    f.complete(id, f.t0).await;
+    let r = f
+        .post(
+            &download_path(id),
+            &f.fresh(&p),
+            &json!({ "format": "machine_readable" }),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let (_, file_id, _) = f.packages(id).await[0];
+    let (doc, _) = f.file(file_id).await;
+    assert_eq!(doc["profile"]["care_recipient_id"], family.to_string());
+    assert_eq!(doc["profile"]["is_account_owner"], false);
+    assert!(doc["profile"].get("email").is_none());
+    assert!(doc["profile"].get("addresses").is_none());
+    assert_eq!(doc["family_members"], json!([]));
+    assert!(
+        !doc.to_string()
+            .contains(&p.owner_care_recipient_id.to_string())
+    );
+}
+
+// trace: US-1604 AC2 (tautan berlaku 7 hari; TC-US-1604-3 batas hari ke-7/ke-8); US-1604 AC1 (hanya akses/portabilitas
+// yang disetujui)
+#[tokio::test]
+async fn copy_is_available_through_day_seven_and_only_for_completed_copy_requests() {
+    let f = Fixture::new().await;
+    let p = new_patient(&f.pool).await;
+    let body = json!({ "format": "machine_readable" });
+
+    // Tepat 7 hari sejak Selesai: masih berlaku.
+    let edge = f.submit(&p, "access_copy", p.owner_care_recipient_id).await;
+    f.complete(edge, f.t0 - Duration::days(7)).await;
+    let r = f.get(&export_path(edge), &f.fresh(&p)).await;
+    assert_eq!(r.json()["data"]["state"], "available", "{}", r.body);
+    let r = f.post(&download_path(edge), &f.fresh(&p), &body).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+
+    // Lewat 7 hari: kedaluwarsa, unduhan ditolak 409 3005 tanpa berkas.
+    let late = f.submit(&p, "access_copy", p.owner_care_recipient_id).await;
+    f.complete(late, f.t0 - Duration::days(7) - Duration::seconds(1))
+        .await;
+    let r = f.get(&export_path(late), &f.fresh(&p)).await;
+    assert_eq!(r.json()["data"]["state"], "expired", "{}", r.body);
+    assert_eq!(r.json()["data"]["formats"], json!([]));
+    let r = f.post(&download_path(late), &f.fresh(&p), &body).await;
+    assert_eq!(r.status, 409, "{}", r.body);
+    assert_eq!(rc(&r), "3005");
+    common::assert_envelope(
+        "POST",
+        "/patient/v1/data-subject-requests/{request_id}/data-export/download-url",
+        &r,
+    );
+    assert!(f.packages(late).await.is_empty());
+
+    // Belum Selesai: belum siap.
+    let open = f.submit(&p, "access_copy", p.owner_care_recipient_id).await;
+    let r = f.get(&export_path(open), &f.fresh(&p)).await;
+    assert_eq!(r.json()["data"]["state"], "not_ready", "{}", r.body);
+    assert!(r.json()["data"]["available_until"].is_null());
+    let r = f.post(&download_path(open), &f.fresh(&p), &body).await;
+    assert_eq!(r.status, 409, "{}", r.body);
+
+    // Jenis lain (perbaikan) walau Selesai: tidak menghasilkan salinan.
+    let other_type = f
+        .submit(&p, "rectification", p.owner_care_recipient_id)
+        .await;
+    f.complete(other_type, f.t0).await;
+    let r = f.get(&export_path(other_type), &f.fresh(&p)).await;
+    assert_eq!(r.json()["data"]["state"], "not_applicable", "{}", r.body);
+    let r = f
+        .post(&download_path(other_type), &f.fresh(&p), &body)
+        .await;
+    assert_eq!(r.status, 409, "{}", r.body);
+    assert!(f.packages(other_type).await.is_empty());
+
+    // ID bukan UUID atau tidak ada: 404.
+    let r = f
+        .get(&format!("{OWN}/bukan-uuid/data-export"), &f.fresh(&p))
+        .await;
+    assert_eq!(r.status, 404, "{}", r.body);
+    let r = f.post(&download_path(new_id()), &f.fresh(&p), &body).await;
+    assert_eq!(r.status, 404, "{}", r.body);
+}

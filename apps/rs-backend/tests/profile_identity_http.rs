@@ -486,7 +486,7 @@ async fn every_endpoint_rejects_missing_and_invalid_tokens() {
     let claims = |iss: &str, aud: &str, iat: i64, exp: i64| {
         json!({
             "iss": iss, "aud": aud, "sub": p.subject, "typ": "Bearer",
-            "sid": "sesi-uji", "azp": "rs-pasien-mobile", "iat": iat, "exp": exp,
+            "sid": "sesi-uji", "azp": "rs-pasien-mobile", "amr": ["pwd", "wa_otp"], "iat": iat, "exp": exp,
         })
     };
     let valid = f.patient_token(&p);
@@ -558,7 +558,7 @@ async fn inactive_account_revoked_session_and_admin_are_rejected() {
     let now = foundation::Clock::now(&SystemClock).unix_timestamp();
     let revoked_token = f.token_with(json!({
         "iss": PASIEN_ISS, "aud": PASIEN_AUD, "sub": revoked.subject, "typ": "Bearer",
-        "sid": sid, "azp": "rs-pasien-mobile", "iat": now - 5, "exp": now + 300,
+        "sid": sid, "azp": "rs-pasien-mobile", "amr": ["pwd", "wa_otp"], "iat": now - 5, "exp": now + 300,
     }));
     let mut tx = f.env.pool.begin().await.unwrap();
     f.directory

@@ -305,11 +305,18 @@ fn authenticator(keys: &Keys) -> Authenticator {
 
 fn token(key: &TestRealmKey, realm: &str, sub: &str) -> String {
     let now = now().unix_timestamp();
-    key.sign(&json!({
+    let mut claims = json!({
         "iss": iss(realm), "aud": aud(realm), "sub": sub, "typ": "Bearer",
         "sid": "sesi-uji", "azp": "app", "iat": now - 5, "exp": now + 300,
-    }))
-    .unwrap()
+    });
+    // Realm `pasien` wajib bukti faktor kedua di `amr` (TD-454).
+    if realm == "pasien" {
+        claims
+            .as_object_mut()
+            .unwrap()
+            .insert("amr".into(), json!(["pwd", "wa_otp"]));
+    }
+    key.sign(&claims).unwrap()
 }
 
 async fn spawn(keys: &Keys, resolver: Arc<MemResolver>, harness: Shared) -> SocketAddr {
