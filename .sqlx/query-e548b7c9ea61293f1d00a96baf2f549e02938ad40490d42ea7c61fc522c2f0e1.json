@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE app.partner SET lifecycle_status = $2, status_reason = $3, updated_at = $5, updated_by = $4 WHERE id = $1 AND lifecycle_status = 'pending_verification' AND deleted_at IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text",
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e548b7c9ea61293f1d00a96baf2f549e02938ad40490d42ea7c61fc522c2f0e1"
+}

@@ -826,3 +826,104 @@ async fn counter_at_threshold_holds_even_without_hold_key() {
     .unwrap();
     assert_eq!(ok.status, "pending");
 }
+
+// trace: US-106 AC4 ("lebih dari 20 penolakan per jam di seluruh sistem memicu peringatan di security log";
+// TD-696; "setiap penahanan tercatat sebagai kejadian keamanan"). Penolakan ke-20 dalam satu jam belum memicu;
+// ke-21 memicu tepat satu peringatan; ke-22 tidak
+// mengulanginya. Jam tetap agar kunci jam penghitung global tidak berganti di tengah test. Runtime satu
+// thread: subscriber penangkap log berlaku di thread yang sama dengan pemanggilan service.
+#[tokio::test(flavor = "current_thread")]
+async fn more_than_twenty_rejections_an_hour_raise_one_security_alert() {
+    use observability::LogLevel;
+    use observability::log::{Component, JsonLogLayer, LogSink, MemorySink, set_default_for_test};
+
+    let _g = SERIAL.lock().await;
+    let c = ctx().await;
+    let now = c.env.clock.now();
+    let fixed: Arc<dyn foundation::Clock> = Arc::new(foundation::FixedClock::new(now));
+    let services = IdentityServices::new(
+        c.env.pool.clone(),
+        Arc::clone(&fixed),
+        Arc::clone(&c.env.storage),
+        c.env.keyring.clone(),
+        Arc::clone(&c.env.blind_index),
+        c.env.valkey.client(Duration::from_millis(500)),
+    );
+
+    // NIK pemilik akun yang sudah disetujui di akun lain: setiap pengajuan berikutnya ditolak.
+    let holder = new_patient(&c.env.pool).await;
+    let who_h = c.principals.patient(&holder, true).await;
+    let nik = synthetic_nik();
+    let slot = c.env.uploaded_slot(holder.account_id).await;
+    let s = submit_identity_document(
+        &services,
+        &who_h,
+        PATIENT_ROUTE,
+        holder.owner_care_recipient_id,
+        &nik,
+        slot,
+    )
+    .await
+    .unwrap();
+    approve_in_db(
+        &c.env,
+        holder.owner_care_recipient_id,
+        s.identity_verification_request_id,
+        &nik,
+        false,
+    )
+    .await;
+
+    // 19 penolakan sistem sudah tercatat pada jam berjalan (kunci = jam Unix dari jam service).
+    let hour = now.unix_timestamp().div_euclid(3600);
+    set_counter(&c, &format!("rs:profile:nik-limit:global:{hour}"), b"19").await;
+
+    let sec = MemorySink::default();
+    let layer = JsonLogLayer::new(Component::Api, LogLevel::Info, Arc::clone(&fixed)).with_sinks(
+        Arc::new(MemorySink::default()) as Arc<dyn LogSink>,
+        Arc::new(sec.clone()) as Arc<dyn LogSink>,
+    );
+    let guard = set_default_for_test(layer);
+    let is_surge = |l: &String| l.contains("\"event_type\":\"identity_rejection_surge\"");
+    let mut surges_after = Vec::new();
+    // Tiga akun berbeda, NIK sama: penolakan ke-20, ke-21, ke-22 (penahanan per NIK baru berlaku
+    // setelah penolakan ketiga, jadi ketiganya masih diperiksa ke registri).
+    for _ in 0..3 {
+        let p = new_patient(&c.env.pool).await;
+        let who = c.principals.patient(&p, true).await;
+        let slot = c.env.uploaded_slot(p.account_id).await;
+        let err = submit_identity_document(
+            &services,
+            &who,
+            PATIENT_ROUTE,
+            p.owner_care_recipient_id,
+            &nik,
+            slot,
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(err, ProfileError::NikUnavailable), "{err:?}");
+        surges_after.push(sec.lines().iter().filter(|l| is_surge(l)).count());
+    }
+    drop(guard);
+    let log = sec.text();
+    assert_eq!(
+        surges_after,
+        vec![0, 1, 1],
+        "peringatan sekali, tepat saat melewati 20: {log}"
+    );
+    let surge = sec.lines().into_iter().find(is_surge).unwrap();
+    assert!(surge.contains("\"rejections_this_hour\":21"), "{surge}");
+    // "Setiap penahanan tercatat sebagai kejadian keamanan": penolakan ketiga NIK yang sama menahan NIK itu (sekali).
+    let holds: Vec<String> = sec
+        .lines()
+        .into_iter()
+        .filter(|l| l.contains("\"event_type\":\"identity_submission_held\""))
+        .collect();
+    assert_eq!(holds.len(), 1, "{log}");
+    assert!(holds[0].contains("\"scope\":\"identity_number\""), "{log}");
+    assert!(
+        !log.contains(&nik),
+        "NIK lengkap tidak boleh masuk security log"
+    );
+}

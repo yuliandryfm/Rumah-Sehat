@@ -147,6 +147,19 @@ class OtpEngineTest {
         assertEquals(OtpEngine.Verify.SUCCESS, e.verify(pasien, notes, CODE, T0));
     }
 
+    // trace: CR-048 B48-T4 (EN-17, KEPUTUSAN-1497): realm nakes dilayani sejak realm dibuat; tantangan nakes tidak lolos
+    // di realm pasien walau akun, nomor, dan kode sama
+    @Test
+    void nakesRealmIsServedAndMacIsBoundToRealm() {
+        OtpEngine e = engine("local");
+        OtpEngine.Subject nakes = new OtpEngine.Subject("nakes", Fixtures.ACCOUNT, Fixtures.PHONE, Purpose.LOGIN);
+        assertInstanceOf(OtpEngine.Sent.class, e.send(nakes, notes, SESSION, TAB, T0));
+        assertEquals("nakes", relay.requests.get(0).realm());
+        OtpEngine.Subject pasien = new OtpEngine.Subject("pasien", Fixtures.ACCOUNT, Fixtures.PHONE, Purpose.LOGIN);
+        assertEquals(OtpEngine.Verify.WRONG, e.verify(pasien, notes, CODE, T0));
+        assertEquals(OtpEngine.Verify.SUCCESS, e.verify(nakes, notes, CODE, T0));
+    }
+
     @Test
     void macFromOtherKeyFails() {
         relay.key = Fixtures.PREV_KEY;
@@ -366,9 +379,11 @@ class OtpEngineTest {
     void invalidSubjectNeverCallsRelay() {
         OtpEngine e = engine("local");
         for (OtpEngine.Subject s : new OtpEngine.Subject[] {
-            // B48-T2: hanya korporat dan pasien yang dilayani; admin (TD-450), realm lain, dan bentuk lain ditolak.
+            // B48-T2: korporat dan pasien dilayani, B48-T4 (EN-17) menambah nakes; admin (TD-450), realm lain, dan
+            // bentuk lain ditolak.
             new OtpEngine.Subject("admin", Fixtures.ACCOUNT, Fixtures.PHONE, Purpose.LOGIN),
-            new OtpEngine.Subject("nakes", Fixtures.ACCOUNT, Fixtures.PHONE, Purpose.LOGIN),
+            new OtpEngine.Subject("Nakes", Fixtures.ACCOUNT, Fixtures.PHONE, Purpose.LOGIN),
+            new OtpEngine.Subject("rme", Fixtures.ACCOUNT, Fixtures.PHONE, Purpose.LOGIN),
             new OtpEngine.Subject("master", Fixtures.ACCOUNT, Fixtures.PHONE, Purpose.LOGIN),
             new OtpEngine.Subject("Pasien", Fixtures.ACCOUNT, Fixtures.PHONE, Purpose.LOGIN),
             new OtpEngine.Subject(null, Fixtures.ACCOUNT, Fixtures.PHONE, Purpose.LOGIN),

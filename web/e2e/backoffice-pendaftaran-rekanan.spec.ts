@@ -1,7 +1,9 @@
 // US-205 AC1: uji ujung ke ujung pendaftaran rekanan di Back Office pada peramban sungguhan. Verifikator mendaftarkan
 // klinik sekaligus outlet dengan dokumen izin usaha (unggah lewat URL bertanda tangan, ADR-018); rekanan tersimpan
 // Menunggu verifikasi dengan tiga syarat tampil belum terpenuhi; galat isian tampil di isiannya; pendaftaran dihapus
-// lunak dengan alasan dan hilang dari daftar; peran lain tidak melihat menu dan ditolak. Data sintetis.
+// lunak dengan alasan dan hilang dari daftar; peran lain tidak melihat menu dan ditolak. US-205 AC2: Verifikator
+// menyetujui dokumen izin lalu memverifikasi rekanan (Aktif); dokumen kedaluwarsa tidak dapat disetujui; dokumen dan
+// pendaftaran ditolak dengan alasan; pendaftaran Ditolak dapat dihapus (TD-656). Data sintetis.
 //
 // Dijalankan hanya lewat `bash scripts/e2e-korporat.sh backoffice-pendaftaran-rekanan.spec.ts` (stack sekali pakai),
 // bukan oleh vitest atau scripts/verify.sh. Mode serial. Tangkapan layar desain hanya bila `E2E_TANGKAPAN=<direktori>`.
@@ -43,7 +45,10 @@ test.afterAll(async () => {
 
 test("PR-1: Verifikator membuka daftar lewat menu dan formulir; isian kosong ditandai tanpa menyimpan", async () => {
   await verifikator.goto(`${E2E.backoffice()}/`);
-  await verifikator.locator(`a[href="/pendaftaran-rekanan"]`).first().click();
+  // Sejak TD-658 menu yang tidak muat di baris tab ada di panel "Lainnya".
+  const menu = verifikator.locator(`a[href="/pendaftaran-rekanan"]:visible`);
+  if ((await menu.count()) === 0) await verifikator.getByRole("button", { name: /^Lainnya/ }).click();
+  await menu.first().click();
   await expect(verifikator.getByRole("heading", { level: 1, name: "Pendaftaran rekanan" })).toBeVisible();
   await verifikator.getByRole("link", { name: /Daftarkan rekanan/ }).click();
   await expect(verifikator.getByRole("heading", { level: 1, name: "Daftarkan rekanan" })).toBeVisible();
@@ -130,4 +135,99 @@ test("PR-5: Layanan Pelanggan tidak melihat menu dan ditolak", async () => {
   await expect(layanan.locator(`a[href="/pendaftaran-rekanan"]`)).toHaveCount(0);
   await layanan.goto(`${E2E.backoffice()}/pendaftaran-rekanan`);
   await expect(layanan.getByText("Menu ini hanya untuk Verifikator.")).toBeVisible();
+});
+
+/** Mendaftarkan rekanan lab sintetis dengan satu dokumen izin lewat formulir; mengembalikan ID rekanan. */
+async function daftarkanLab(p: Page, nama: string, berakhir: string, warna: number): Promise<string> {
+  await p.goto(`${E2E.backoffice()}/pendaftaran-rekanan/baru`);
+  await p.getByLabel("Nama badan usaha").fill(`PT ${nama}`);
+  await p.getByLabel("Nama tampil").fill(nama);
+  await p.getByRole("radio", { name: "Laboratorium", exact: true }).check();
+  await p.getByLabel("Alamat usaha").fill("Jl. Laboratorium Uji No. 3");
+  await p.getByLabel("Provinsi").fill("Jawa Barat");
+  await p.getByLabel("Kota/kabupaten").fill("Bandung");
+  await p.getByRole("radio", { name: "WIB" }).check();
+  await p.getByRole("radio", { name: "RME minimalis" }).check();
+  await p.getByLabel("Berkas dokumen").first().setInputFiles({ name: "izin-lab.png", mimeType: "image/png", buffer: pngSintetis(warna) });
+  await p.getByLabel("Nomor dokumen (opsional)").first().fill(`IZIN-LAB-${AKHIRAN}-${String(warna)}`);
+  await p.getByLabel("Berlaku sampai (opsional)").first().fill(berakhir);
+  await p.getByRole("button", { name: "Simpan pendaftaran" }).click();
+  await expect(p.getByRole("heading", { level: 1, name: nama })).toBeVisible({ timeout: 30_000 });
+  const id = new URL(p.url()).pathname.split("/").pop() ?? "";
+  expect(id).toMatch(/^[0-9a-f-]{36}$/);
+  return id;
+}
+
+test("PR-6: Verifikator menyetujui dokumen izin lalu memverifikasi rekanan; status Aktif (US-205 AC2)", async () => {
+  const p = verifikator;
+  const nama = `Lab Prima Uji ${AKHIRAN}`;
+  const id = await daftarkanLab(p, nama, "2031-06-30", 93);
+  await p.goto(`${E2E.backoffice()}/pendaftaran-rekanan/${id}`);
+  const verif = p.getByRole("button", { name: "Verifikasi rekanan" });
+  await expect(verif).toBeDisabled();
+  await expect(p.getByText("0 dari 1 dokumen disetujui.")).toBeVisible();
+  await tangkap(p, "10-periksa-dokumen");
+  await p.setViewportSize({ width: 390, height: 844 });
+  await tangkap(p, "11-periksa-dokumen-ponsel");
+  await p.setViewportSize({ width: 1280, height: 800 });
+
+  await p.getByRole("button", { name: "Setujui dokumen izin usaha 1" }).click();
+  await expect(p.getByText("1 dari 1 dokumen disetujui.")).toBeVisible();
+  await expect(p.getByText("Disetujui", { exact: true })).toBeVisible();
+  await expect(verif).toBeEnabled();
+  await verif.click();
+  const dialog = p.getByRole("alertdialog");
+  await expect(dialog.getByText(/berstatus Aktif/)).toBeVisible();
+  await tangkap(p, "12-dialog-verifikasi");
+  await dialog.getByRole("button", { name: "Verifikasi rekanan" }).click();
+  await expect(p.getByText("Rekanan terverifikasi")).toBeVisible();
+  await expect(p.getByText("Aktif", { exact: true }).first()).toBeVisible();
+  await expect(p.getByRole("list", { name: "Syarat tampil untuk pasien" })).toContainText("Dokumen disetujui: terpenuhi");
+  await expect(p.getByRole("list", { name: "Syarat tampil untuk pasien" })).toContainText("Integrasi Aktif: belum");
+  await expect(p.getByRole("button", { name: "Hapus pendaftaran" })).toHaveCount(0);
+  expect(sql(E2E.dbSuperuser(), "SELECT lifecycle_status FROM app.partner WHERE id = :'p'", { p: id })).toBe("active");
+  expect(sql(E2E.dbSuperuser(), "SELECT review_status FROM app.partner_license_document WHERE partner_id = :'p'", { p: id })).toBe("approved");
+  await tangkap(p, "13-terverifikasi");
+});
+
+test("PR-7: dokumen kedaluwarsa tidak dapat disetujui; dokumen dan pendaftaran ditolak dengan alasan, lalu dapat dihapus", async () => {
+  const p = verifikator;
+  const nama = `Lab Lama Uji ${AKHIRAN}`;
+  const id = await daftarkanLab(p, nama, "2020-01-02", 94);
+  await p.goto(`${E2E.backoffice()}/pendaftaran-rekanan/${id}`);
+  await expect(p.getByText("Dokumen sudah lewat tanggal berakhir dan tidak dapat disetujui.")).toBeVisible();
+  await expect(p.getByRole("button", { name: "Setujui dokumen izin usaha 1" })).toHaveCount(0);
+
+  await p.getByRole("button", { name: "Tolak dokumen izin usaha 1" }).click();
+  let dialog = p.getByRole("alertdialog");
+  await dialog.getByRole("button", { name: "Tolak dokumen" }).click();
+  await expect(dialog.getByText("Tulis alasan penolakan.")).toBeVisible();
+  await dialog.getByLabel("Alasan penolakan").fill("Izin usaha sudah berakhir");
+  await tangkap(p, "14-dialog-tolak-dokumen");
+  await dialog.getByRole("button", { name: "Tolak dokumen" }).click();
+  await expect(p.getByText("Alasan penolakan: Izin usaha sudah berakhir")).toBeVisible();
+  await expect(p.getByText(/Ada dokumen yang ditolak/)).toBeVisible();
+  await expect(p.getByRole("button", { name: "Verifikasi rekanan" })).toBeDisabled();
+
+  await p.getByRole("button", { name: "Tolak pendaftaran" }).click();
+  dialog = p.getByRole("alertdialog");
+  await dialog.getByLabel("Alasan penolakan").fill("Izin usaha tidak berlaku, minta rekanan mendaftar ulang");
+  await tangkap(p, "15-dialog-tolak-pendaftaran");
+  await dialog.getByRole("button", { name: "Tolak pendaftaran" }).click();
+  await expect(p.getByText("Pendaftaran ditolak")).toBeVisible();
+  await expect(p.getByText("Alasan: Izin usaha tidak berlaku, minta rekanan mendaftar ulang")).toBeVisible();
+  await expect(p.getByRole("button", { name: "Verifikasi rekanan" })).toHaveCount(0);
+  expect(sql(E2E.dbSuperuser(), "SELECT lifecycle_status FROM app.partner WHERE id = :'p'", { p: id })).toBe("rejected");
+  await tangkap(p, "16-ditolak");
+  await p.setViewportSize({ width: 390, height: 844 });
+  await tangkap(p, "17-ditolak-ponsel");
+  await p.setViewportSize({ width: 1280, height: 800 });
+
+  // TD-656: pendaftaran Ditolak dapat dihapus lunak.
+  await p.getByRole("button", { name: "Hapus pendaftaran" }).click();
+  dialog = p.getByRole("alertdialog");
+  await dialog.getByLabel("Alasan penghapusan").fill("Pendaftaran ditolak, dibersihkan");
+  await dialog.getByRole("button", { name: "Hapus pendaftaran" }).click();
+  await expect(p.getByRole("heading", { level: 1, name: "Pendaftaran rekanan" })).toBeVisible();
+  expect(sql(E2E.dbSuperuser(), "SELECT deleted_at IS NOT NULL FROM app.partner WHERE id = :'p'", { p: id })).toBe("t");
 });

@@ -8,9 +8,10 @@ dalam subalur dibuat DISABLED, lalu requirement-nya disetel dengan PUT terpisah 
 realm di blok `finally`, juga saat impor gagal di tengah. Factory yang hilang atau galat sementara di langkah mana pun
 dapat meninggalkan alur terikat sebagian (misalnya password saja).
 
-Karena itu realm yang memakai provider rs-wa-* (`korporat`, dan `pasien` sejak CR-048 B48-T3, KEPUTUSAN-1344) TERTUTUP
+Karena itu realm yang memakai provider rs-wa-* (`korporat`, `pasien` sejak CR-048 B48-T3, KEPUTUSAN-1344, dan `nakes`
+sejak dibuat, B48-T4/EN-17) TERTUTUP
 selama impor dan hanya dibuka oleh pasca-impor yang lulus (TD-226, KEPUTUSAN-881):
-- `korporat.json` dan `pasien.json` memuat `"enabled": false`;
+- `korporat.json`, `pasien.json`, dan `nakes.json` memuat `"enabled": false`;
 - pra-impor menutup realm yang sudah ada sebelum keycloak-config-cli berjalan;
 - pasca-impor satu-satunya langkah yang menyetel `enabled=true`, lalu membacanya kembali.
 Realm `admin` (masih TOTP, TD-450) dibuka oleh berkas realm-nya sendiri (`enabled: true`, KEPUTUSAN-883), tetapi tetap
@@ -40,7 +41,7 @@ KEPUTUSAN-887) dan skrip deploy production A32-T9/ADR-021 (TD-223). CI saat ini 
                sebelum pasca-impor biasa selesai; F-2/F-4 review keamanan TD-226).
 
 Realm yang ditutup dibuka lagi hanya oleh urutan pra-impor, keycloak-config-cli, dan pasca-impor yang lulus (prosedur:
-infra/keycloak/README.md). Bila proses terputus di antara impor dan pasca-impor, realm `korporat` dan `pasien` tetap tertutup
+infra/keycloak/README.md). Bila proses terputus di antara impor dan pasca-impor, realm `korporat`, `pasien`, dan `nakes` tetap tertutup
 (gagal-tertutup). keycloak-check.sh menjalankan `pasca-impor --impor-gagal` di trap EXIT/INT/TERM bila pasca-impor
 biasa belum selesai, dan mengunci urutan pra-impor sampai pasca-impor dengan flock; skrip deploy production wajib
 memakai kunci dan trap yang sama (TD-223).
@@ -62,9 +63,10 @@ import kc_http as k  # noqa: E402
 
 RAIZ = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".."))
 DIR_REALM = os.path.join(RAIZ, "infra", "keycloak", "realms")
-# Realm aplikasi yang memakai kode WhatsApp (ADR-032; CR-048 B48-T3 menambah `pasien`, KEPUTUSAN-1344). `admin` belum
-# beralih (TD-450). Sama dengan keycloak_check.REALM_WA dan provider WaRealm.SERVED.
-REALM_WA = ("korporat", "pasien")
+# Realm aplikasi yang memakai kode WhatsApp (ADR-032; CR-048 B48-T3 menambah `pasien`, KEPUTUSAN-1344; B48-T4/EN-17
+# menambah `nakes` sejak realm dibuat). `admin` belum beralih (TD-450). Sama dengan keycloak_check.REALM_WA dan provider
+# WaRealm.SERVED.
+REALM_WA = ("korporat", "pasien", "nakes")
 # Realm yang tertutup selama impor dan hanya dibuka pasca-impor yang lulus (TD-226, KEPUTUSAN-881): semua realm kode
 # WhatsApp. Realm lain dibuka oleh berkas realm-nya sendiri (KEPUTUSAN-883).
 REALM_DIBUKA_PASCA = REALM_WA

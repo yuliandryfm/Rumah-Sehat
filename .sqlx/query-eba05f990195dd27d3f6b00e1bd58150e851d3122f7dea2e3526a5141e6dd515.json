@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE app.partner_license_document SET review_status = $2, rejection_reason = $3, reviewed_at = $5, reviewed_by = $4, updated_at = $5, updated_by = $4 WHERE id = $1 AND review_status = 'pending' AND deleted_at IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text",
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "eba05f990195dd27d3f6b00e1bd58150e851d3122f7dea2e3526a5141e6dd515"
+}

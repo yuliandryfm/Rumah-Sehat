@@ -134,7 +134,9 @@ impl From<sqlx::Error> for CatalogError {
                 | "uqp_margin_rule_partner_id_effective_from"
                 | "uqp_partner_fee_rule_partner_id_effective_from"
                 | "uqp_platform_tax_profile_effective_from"
-                | "uqp_corp_fee_tax_treatment_fee_kind_effective_from",
+                | "uqp_corp_fee_tax_treatment_fee_kind_effective_from"
+                // US-812 AC4 (TD-123 K-5): tarif PPN dengan waktu berlaku yang sama.
+                | "uqp_tax_rate_effective_from",
             ) => Self::Conflict,
             // Pelanggaran trigger penjaga (42501: baris berlaku terkunci, tanggal mundur, kolom identitas) dan CHECK/FK
             // (kelas 23) berarti kode melanggar aturan yang seharusnya sudah dijaga aplikasi: galat internal (500),

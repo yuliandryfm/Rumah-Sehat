@@ -66,6 +66,9 @@ interface Realm {
   resetCredentialsFlow: string;
   directGrantFlow: string;
   passwordPolicy: string;
+  loginTheme?: string;
+  emailTheme?: string;
+  registrationAllowed?: boolean;
   ssoSessionIdleTimeout: number;
   ssoSessionMaxLifespan: number;
   ssoSessionMaxLifespanRememberMe?: number;
@@ -95,6 +98,8 @@ const baca = (nama: string): Realm => JSON.parse(readFileSync(join(realms, `${na
 const REALM_WA = [
   { nama: "korporat", klienAmr: "rs-korporat-bff" },
   { nama: "pasien", klienAmr: "rs-pasien-mobile" },
+  // B48-T4 (EN-17): realm nakes memakai kode WhatsApp sejak dibuat.
+  { nama: "nakes", klienAmr: "rs-nakes-mobile" },
 ] as const;
 const REALM_TOTP = ["admin"] as const;
 
@@ -579,10 +584,21 @@ describe("semua realm aplikasi: kode WhatsApp, tanpa TOTP (B48-T2)", () => {
 
 // CR-048 B48-T2/B48-T3: konfigurasi per realm dan keputusan khusus pasien.
 describe("konfigurasi per realm kode WhatsApp (B48-T2, B48-T3)", () => {
-  it("mode kode pemulihan eksplisit per realm: opsional untuk HR dan pasien (Q48-2 B, KEPUTUSAN-664)", () => {
+  it("mode kode pemulihan eksplisit per realm: opsional untuk HR dan pasien, wajib untuk tenaga kesehatan (Q48-2 B, KEPUTUSAN-664)", () => {
+    const harap: Record<string, string> = { korporat: "optional", pasien: "optional", nakes: "required" };
     for (const { nama } of REALM_WA) {
-      expect(baca(nama).attributes?.["rs-wa-recovery-codes"], nama).toBe("optional");
+      expect(baca(nama).attributes?.["rs-wa-recovery-codes"], nama).toBe(harap[nama]);
     }
+    // Mode wajib butuh aksi bawaan kode pemulihan aktif (WaRealm.RecoveryCodes: aksi mati pada mode wajib = salah konfigurasi).
+    expect(baca("nakes").requiredActions.find((a) => a.alias === "CONFIGURE_RECOVERY_AUTHN_CODES")?.enabled).toBe(true);
+  });
+
+  it("nakes: sesi 7 hari idle / 30 hari mutlak (ADR-011 butir 7 \"Tenaga kesehatan mobile\"), tema login sama dengan pasien (wireframe B01)", () => {
+    const nakes = baca("nakes");
+    expect([nakes.ssoSessionIdleTimeout, nakes.ssoSessionMaxLifespan]).toEqual([604800, 2592000]);
+    expect([nakes.loginTheme, nakes.emailTheme]).toEqual(["ruang-sehat-pasien", "ruang-sehat-pasien"]);
+    expect(nakes.passwordPolicy).toBe(baca("pasien").passwordPolicy);
+    expect(nakes.registrationAllowed).toBe(false);
   });
 
   it("pasien: delete_credential mati (TD-113, KEPUTUSAN-656), maxAuthAge(0) tetap (F1-T76, KEPUTUSAN-655)", () => {

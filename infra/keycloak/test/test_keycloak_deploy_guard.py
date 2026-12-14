@@ -138,9 +138,10 @@ def jalankan(langkah, admin):
     return kode, keluar.getvalue() + galat.getvalue()
 
 
-def tertutup(korporat_enabled=False, pasien_enabled=False):
-    """Keadaan sesudah keycloak-config-cli: realm korporat dan pasien tertutup (dari berkas), realm lain terbuka."""
-    return AdminTiruan(enabled={"korporat": korporat_enabled, "pasien": pasien_enabled})
+def tertutup(korporat_enabled=False, pasien_enabled=False, nakes_enabled=False):
+    """Keadaan sesudah keycloak-config-cli: realm kode WhatsApp (korporat, pasien, nakes) tertutup (dari berkas), realm
+    lain terbuka."""
+    return AdminTiruan(enabled={"korporat": korporat_enabled, "pasien": pasien_enabled, "nakes": nakes_enabled})
 
 
 class BerkasRealm(unittest.TestCase):
@@ -149,14 +150,16 @@ class BerkasRealm(unittest.TestCase):
         # impor. CR-048 B48-T3 (KEPUTUSAN-1344): pasien ikut; admin tetap TOTP dan dibuka berkasnya (TD-450).
         self.assertIs(g.realm_json("korporat").get("enabled"), False)
         self.assertIs(g.realm_json("pasien").get("enabled"), False)
-        self.assertEqual(g.REALM_DIBUKA_PASCA, ("korporat", "pasien"))
+        # B48-T4 (EN-17): realm nakes memakai kode WhatsApp sejak dibuat, jadi ikut tertutup selama impor.
+        self.assertIs(g.realm_json("nakes").get("enabled"), False)
+        self.assertEqual(g.REALM_DIBUKA_PASCA, ("korporat", "pasien", "nakes"))
         self.assertNotIn("admin", g.REALM_DIBUKA_PASCA)
         for nama in g.nama_realm():
             if nama not in g.REALM_DIBUKA_PASCA:
                 self.assertIs(g.realm_json(nama).get("enabled"), True, nama)
 
     def test_semua_berkas_realm_diperiksa(self):
-        self.assertEqual(g.nama_realm(), ["admin", "korporat", "pasien"])
+        self.assertEqual(g.nama_realm(), ["admin", "korporat", "nakes", "pasien"])
 
 
 class PraImpor(unittest.TestCase):
@@ -210,7 +213,7 @@ class PraImpor(unittest.TestCase):
         self.assertEqual(jalankan("pra-impor", a)[0], 1)
 
     def test_berkas_korporat_terbuka_ditolak_sebelum_memanggil_keycloak(self):
-        for realm in ("korporat", "pasien"):
+        for realm in ("korporat", "pasien", "nakes"):
             a = AdminTiruan()
             asli = g.realm_json
             try:
@@ -237,7 +240,7 @@ class PascaImpor(unittest.TestCase):
         a = tertutup()
         kode, log = jalankan("pasca-impor", a)
         self.assertEqual(kode, 0, log)
-        for realm in ("korporat", "pasien"):
+        for realm in ("korporat", "pasien", "nakes"):
             self.assertEqual(a.put_enabled(realm), [True], realm)
             self.assertIs(a.realm[realm]["enabled"], True, realm)
             i_put = max(i for i, (m, p, _) in enumerate(a.panggilan) if m == "PUT" and p == f"realms/{realm}")
@@ -300,7 +303,7 @@ class PascaImpor(unittest.TestCase):
         self.assertIs(a.realm["korporat"]["enabled"], True)
 
     def test_override_alur_klien_menutup(self):
-        for realm in ("korporat", "pasien"):
+        for realm in ("korporat", "pasien", "nakes"):
             a = tertutup()
             a.realm[realm]["klien"][0]["authenticationFlowBindingOverrides"] = {"browser": "x"}
             kode, log = jalankan("pasca-impor", a)

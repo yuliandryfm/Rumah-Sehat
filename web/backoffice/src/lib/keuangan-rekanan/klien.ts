@@ -17,6 +17,8 @@ export type IsianTarif = Omit<S["CorporatePaymentMethodFeeRequest"], "effective_
 export type BarisMargin = S["MarginRuleDto"];
 export type JenisMargin = S["MarginTypeDto"];
 export type BarisBiayaRekanan = S["PartnerFeeRuleDto"];
+/** Satu baris riwayat tarif PPN PB-21 (US-812 AC4). */
+export type BarisTarifPpn = S["TaxRateDto"];
 /** Satu halaman riwayat berlaku-mulai (TD-655): terbaru dulu, `nextCursor` untuk halaman berikutnya. */
 export type HalamanRiwayat<T> = HalamanApi<T>;
 
@@ -92,6 +94,12 @@ export interface KlienKeuanganRekanan {
   batalkanMargin(partnerId: string, marginRuleId: string, alasan: string): Promise<Hasil<unknown>>;
   /** Membatalkan biaya rekanan mendatang yang belum berlaku, alasan wajib (TD-674). */
   batalkanBiayaRekanan(partnerId: string, partnerFeeRuleId: string, alasan: string): Promise<Hasil<unknown>>;
+  /** Tarif PPN PB-21 (US-812 AC4) dalam basis poin; tarif 0 wajib `konfirmasiNol`. `berlakuMulai` `null` = segera. */
+  aturTarifPpn(rateBp: number, konfirmasiNol: boolean, berlakuMulai: string | null): Promise<Hasil<unknown>>;
+  /** Riwayat tarif PPN berpaginasi cursor, terbaru dulu. */
+  riwayatTarifPpn(cursor: string | null): Promise<Hasil<HalamanRiwayat<BarisTarifPpn>>>;
+  /** Membatalkan tarif PPN mendatang yang belum berlaku, alasan wajib. */
+  batalkanTarifPpn(taxRateId: string, alasan: string): Promise<Hasil<unknown>>;
   profilPajakKlinik(partnerId: string, pkp: boolean, npwp: string | null, berlakuMulai: string | null): Promise<Hasil<unknown>>;
   pengaturanPajak(): Promise<Hasil<PengaturanPajak>>;
   profilPajakRuangSehat(pkp: boolean, npwp: string | null, berlakuMulai: string | null): Promise<Hasil<unknown>>;
@@ -226,6 +234,16 @@ export function buatKlienKeuanganRekanan(csrfToken: string, opsi: OpsiKlien = {}
         }),
         (r) => bacaData(r.data),
       ),
+    aturTarifPpn: (bp, nol, b) =>
+      kerjakan(c.POST("/backoffice/v1/tax-rates", { body: { rate_bp: bp, ...(nol ? { confirm_zero_rate: true } : {}), ...mulai(b) } }), (r) =>
+        bacaData(r.data),
+      ),
+    riwayatTarifPpn: (cursor) =>
+      kerjakan(c.GET("/backoffice/v1/tax-rates", { params: { query: cursor === null ? {} : { cursor } } }), (r) => bacaHalaman<BarisTarifPpn>(r.data)),
+    batalkanTarifPpn: (id, alasan) =>
+      kerjakan(c.POST("/backoffice/v1/tax-rates/{tax_rate_id}/cancel", { params: { path: { tax_rate_id: id } }, body: { reason: alasan } }), (r) =>
+        bacaData(r.data),
+      ),
     profilPajakKlinik: (id, pkp, npwp, b) =>
       kerjakan(
         c.POST("/backoffice/v1/partners/{partner_id}/tax-profiles", {
@@ -243,8 +261,7 @@ export function buatKlienKeuanganRekanan(csrfToken: string, opsi: OpsiKlien = {}
       kerjakan(c.POST("/backoffice/v1/corporate-fee-tax-treatments", { body: { fee_kind: jenis, tax_treatment: perlakuan, ...mulai(b) } }), (r) =>
         bacaData(r.data),
       ),
-    tarifPembayaran: () =>
-      kerjakan(c.GET("/backoffice/v1/corporate-payment-method-fees"), (r) => (bacaDaftar(r.data) ?? []) as readonly TarifPembayaran[]),
+    tarifPembayaran: () => kerjakan(c.GET("/backoffice/v1/corporate-payment-method-fees"), (r) => (bacaDaftar(r.data) ?? []) as readonly TarifPembayaran[]),
     simpanTarifPembayaran: (isi, b) =>
       kerjakan(c.POST("/backoffice/v1/corporate-payment-method-fees", { body: { ...isi, ...mulai(b) } }), (r) => bacaData(r.data)),
   };

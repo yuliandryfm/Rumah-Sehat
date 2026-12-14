@@ -28,6 +28,12 @@ pub(super) fn service_master_read() -> Policy {
     Policy::rs_admin(&AdminSubRole::ALL)
 }
 
+/// Pencarian klinik dan lab untuk aplikasi pasien (US-401): akun pasien realm `pasien` (data rekanan tanpa harga
+/// dan tanpa data pribadi; tanpa relasi objek).
+pub(super) fn patient_catalog() -> Policy {
+    Policy::patient()
+}
+
 /// Katalog paket korporat: HR perusahaan **Aktif** (realm `korporat`); perusahaan Menunggu verifikasi, Ditolak,
 /// atau Nonaktif ditolak middleware (US-1905 AC4).
 pub(super) fn hr_catalog() -> Policy {
@@ -60,9 +66,9 @@ pub(super) fn tax_settings() -> Policy {
 }
 
 /// Pendaftaran rekanan (daftar, detail, mendaftarkan dengan dokumen izin usaha, slot unggah dan URL unduh dokumen izin,
-/// hapus lunak pendaftaran): hanya Verifikator (US-205 AC1 "Sebagai Verifikator"; TD-90: pendaftaran dan verifikasi
-/// rekanan tetap Verifikator, master dan harga Super Admin KEPUTUSAN-578). Sub-peran lain, termasuk Super Admin, `403`
-/// dan tercatat di security log oleh middleware.
+/// hapus lunak pendaftaran, pemeriksaan dokumen izin dan keputusan verifikasi US-205 AC2): hanya Verifikator (US-205
+/// AC1 "Sebagai Verifikator"; TD-90: pendaftaran dan verifikasi rekanan tetap Verifikator, master dan harga Super Admin
+/// KEPUTUSAN-578). Sub-peran lain, termasuk Super Admin, `403` dan tercatat di security log oleh middleware.
 pub(super) fn partner_onboarding() -> Policy {
     Policy::rs_admin(&[AdminSubRole::Verifier])
 }

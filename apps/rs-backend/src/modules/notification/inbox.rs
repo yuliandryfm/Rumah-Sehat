@@ -1,0 +1,182 @@
+//! Use case kotak notifikasi pasien (US-1001 AC4, CR-007; wireframe A02 bagian 3): daftar urut terbaru dengan tanda
+//! belum dibaca, jumlah belum dibaca, tandai satu dibaca, dan tandai semua dibaca.
+//!
+//! Penerima selalu akun pemanggil dari token (tanpa ID akun di path atau query), dan setiap query dibatasi akun itu:
+//! notifikasi akun lain tidak dapat dibaca atau ditandai (KU-03); ID milik akun lain dijawab sama dengan ID yang tidak
+//! ada (`404`). Tidak mencatat audit: membaca atau menandai notifikasi sendiri bukan aksi sensitif (PRD US-1001
+//! "Audit: tidak ada aksi sensitif"; isi notifikasi tanpa data kesehatan, AB-73). Tidak pernah mencatat ID akun atau ID
+//! notifikasi di application log.
+
+use super::error::InboxError;
+use super::repo::{self, InboxRow, RepoError};
+use authz::Principal;
+use envelope::{FieldError, Meta};
+use foundation::{Clock, Uuid, new_id};
+use sqlx::PgPool;
+use time::OffsetDateTime;
+
+/// Ukuran halaman bawaan dan maksimum (pola daftar pasien lain, ADR-034 butir 3).
+pub(super) const DEFAULT_PAGE_SIZE: i64 = 20;
+pub(super) const MAX_PAGE_SIZE: i64 = 100;
+/// Batas satu permintaan "tandai semua dibaca"; sisanya ditandai permintaan berikutnya (`has_more`).
+pub(super) const MAX_MARK_ALL: i64 = 1000;
+
+/// Satu notifikasi untuk tampilan. Teks ditampilkan aplikasi dari `template_code` (KEPUTUSAN-42).
+#[derive(Debug, Clone)]
+pub(super) struct InboxItem {
+    pub(super) id: Uuid,
+    pub(super) created_at: OffsetDateTime,
+    pub(super) event_type: String,
+    pub(super) template_code: String,
+    pub(super) target_type: Option<String>,
+    pub(super) target_id: Option<Uuid>,
+    pub(super) read_at: Option<OffsetDateTime>,
+}
+
+impl From<InboxRow> for InboxItem {
+    fn from(r: InboxRow) -> Self {
+        Self {
+            id: r.id,
+            created_at: r.created_at,
+            event_type: r.event_type,
+            template_code: r.template_code,
+            target_type: r.target_type,
+            target_id: r.target_id,
+            read_at: r.read_at,
+        }
+    }
+}
+
+/// Hasil "tandai semua dibaca".
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct MarkAllResult {
+    /// Penanda baru yang dibuat permintaan ini.
+    pub(super) marked_count: u64,
+    /// Masih ada notifikasi belum dibaca melebihi batas satu permintaan.
+    pub(super) has_more: bool,
+}
+
+fn repo_error(e: RepoError) -> InboxError {
+    match e {
+        RepoError::Unavailable => InboxError::Unavailable,
+        RepoError::Database => InboxError::Internal("database"),
+    }
+}
+
+/// Ukuran halaman: bawaan 20, 1-100.
+pub(super) fn page_size(limit: Option<i64>) -> Result<i64, InboxError> {
+    match limit {
+        None => Ok(DEFAULT_PAGE_SIZE),
+        Some(n) if (1..=MAX_PAGE_SIZE).contains(&n) => Ok(n),
+        Some(_) => Err(InboxError::Validation(vec![FieldError::new(
+            "limit",
+            "out_of_range",
+            "Jumlah item harus 1 sampai 100",
+        )])),
+    }
+}
+
+/// Satu halaman kotak notifikasi akun pemanggil, terbaru lebih dulu. `cursor` = `next_cursor` halaman sebelumnya.
+pub(super) async fn list(
+    pool: &PgPool,
+    principal: &Principal,
+    cursor: Option<Uuid>,
+    limit: Option<i64>,
+) -> Result<(Vec<InboxItem>, Meta), InboxError> {
+    let limit = page_size(limit)?;
+    let keep = usize::try_from(limit).map_err(|_| InboxError::Internal("limit"))?;
+    let mut rows = repo::page(
+        pool,
+        principal.account_id(),
+        cursor,
+        limit.saturating_add(1),
+    )
+    .await
+    .map_err(repo_error)?;
+    let has_more = rows.len() > keep;
+    rows.truncate(keep);
+    let next_cursor = if has_more {
+        rows.last().map(|r| r.id.hyphenated().to_string())
+    } else {
+        None
+    };
+    Ok((
+        rows.into_iter().map(InboxItem::from).collect(),
+        Meta {
+            next_cursor,
+            has_more,
+        },
+    ))
+}
+
+/// Jumlah notifikasi akun pemanggil yang belum dibaca (penanda di beranda).
+pub(super) async fn unread_count(pool: &PgPool, principal: &Principal) -> Result<i64, InboxError> {
+    repo::unread_count(pool, principal.account_id())
+        .await
+        .map_err(repo_error)
+}
+
+/// Menandai satu notifikasi milik pemanggil sudah dibaca dan mengembalikan waktu dibacanya. Idempoten: penandaan
+/// ulang mengembalikan waktu penandaan pertama. Tidak ada atau milik akun lain = `404`.
+pub(super) async fn mark_read(
+    pool: &PgPool,
+    clock: &dyn Clock,
+    principal: &Principal,
+    notification_id: Uuid,
+) -> Result<OffsetDateTime, InboxError> {
+    repo::mark_read(
+        pool,
+        new_id(),
+        clock.now(),
+        notification_id,
+        principal.account_id(),
+    )
+    .await
+    .map_err(repo_error)?
+    .ok_or(InboxError::NotFound)
+}
+
+/// Menandai semua notifikasi pemanggil yang belum dibaca (paling banyak [`MAX_MARK_ALL`] per permintaan, terlama
+/// dulu) sudah dibaca. Tanpa notifikasi belum dibaca = 0, bukan galat.
+pub(super) async fn mark_all_read(
+    pool: &PgPool,
+    clock: &dyn Clock,
+    principal: &Principal,
+) -> Result<MarkAllResult, InboxError> {
+    let account_id = principal.account_id();
+    let keep = usize::try_from(MAX_MARK_ALL).map_err(|_| InboxError::Internal("limit"))?;
+    let mut ids = repo::unread_ids(pool, account_id, MAX_MARK_ALL.saturating_add(1))
+        .await
+        .map_err(repo_error)?;
+    let has_more = ids.len() > keep;
+    ids.truncate(keep);
+    if ids.is_empty() {
+        return Ok(MarkAllResult {
+            marked_count: 0,
+            has_more: false,
+        });
+    }
+    let read_ids: Vec<Uuid> = ids.iter().map(|_| new_id()).collect();
+    let marked_count = repo::mark_many_read(pool, &read_ids, &ids, clock.now(), account_id)
+        .await
+        .map_err(repo_error)?;
+    Ok(MarkAllResult {
+        marked_count,
+        has_more,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn page_size_bounds() {
+        assert_eq!(page_size(None).ok(), Some(DEFAULT_PAGE_SIZE));
+        assert_eq!(page_size(Some(1)).ok(), Some(1));
+        assert_eq!(page_size(Some(100)).ok(), Some(100));
+        assert!(page_size(Some(0)).is_err());
+        assert!(page_size(Some(101)).is_err());
+        assert!(page_size(Some(-1)).is_err());
+    }
+}

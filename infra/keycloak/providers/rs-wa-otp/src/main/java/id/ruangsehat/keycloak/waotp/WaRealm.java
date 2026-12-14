@@ -6,7 +6,7 @@ import java.util.Set;
 /**
  * Realm yang dilayani provider dan konfigurasi per realm (CR-048 B48-T2, KEPUTUSAN-1340, KEPUTUSAN-1341).
  *
- * <p>Realm dilayani: daftar tertutup yang sama dengan {@code otp-relay} ({@code crates/otp-relay} {@code REALMS}).
+ * <p>Realm dilayani (B48-T4/EN-17 menambah {@code nakes}, kode pemulihan wajib): daftar tertutup yang sama dengan {@code otp-relay} ({@code crates/otp-relay} {@code REALMS}).
  * Realm lain (termasuk {@code admin} sampai B48-T3 realm itu, TD-450) gagal-tertutup: subjek tidak sah, tidak ada kode
  * dikirim atau diterima. Parameter kode (umur, salah per kode, jeda kirim ulang) sama untuk semua realm (KEPUTUSAN-463,
  * CR-048 §1); yang berbeda per realm hanya mode kode pemulihan, dibaca dari atribut realm {@value #ATTR_RECOVERY_CODES}
@@ -14,7 +14,7 @@ import java.util.Set;
  */
 final class WaRealm {
     /** Realm yang dilayani; urutan tidak bermakna. */
-    static final Set<String> SERVED = Set.of("korporat", "pasien");
+    static final Set<String> SERVED = Set.of("korporat", "pasien", "nakes");
     /** Atribut realm mode kode pemulihan (Q48-2, KEPUTUSAN-664). */
     static final String ATTR_RECOVERY_CODES = "rs-wa-recovery-codes";
 

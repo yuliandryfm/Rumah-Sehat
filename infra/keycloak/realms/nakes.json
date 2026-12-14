@@ -1,0 +1,808 @@
+{
+  "realm": "nakes",
+  "enabled": false,
+  "displayName": "Ruang Sehat",
+  "sslRequired": "external",
+  "loginTheme": "ruang-sehat-pasien",
+  "emailTheme": "ruang-sehat-pasien",
+  "internationalizationEnabled": true,
+  "supportedLocales": ["id"],
+  "defaultLocale": "id",
+  "registrationAllowed": false,
+  "registrationEmailAsUsername": true,
+  "loginWithEmailAllowed": true,
+  "duplicateEmailsAllowed": false,
+  "editUsernameAllowed": false,
+  "resetPasswordAllowed": true,
+  "rememberMe": false,
+  "verifyEmail": true,
+  "bruteForceProtected": true,
+  "permanentLockout": false,
+  "maxTemporaryLockouts": 0,
+  "bruteForceStrategy": "LINEAR",
+  "failureFactor": 5,
+  "waitIncrementSeconds": 900,
+  "maxFailureWaitSeconds": 900,
+  "maxDeltaTimeSeconds": 43200,
+  "quickLoginCheckMilliSeconds": 1000,
+  "minimumQuickLoginWaitSeconds": 60,
+  "passwordPolicy": "length(8) and maxLength(128) and notEmail(undefined) and hashAlgorithm(argon2) and maxAuthAge(0)",
+  "otpPolicyType": "totp",
+  "otpPolicyAlgorithm": "HmacSHA1",
+  "otpPolicyDigits": 6,
+  "otpPolicyPeriod": 30,
+  "otpPolicyLookAheadWindow": 1,
+  "otpPolicyCodeReusable": false,
+  "revokeRefreshToken": true,
+  "refreshTokenMaxReuse": 0,
+  "accessTokenLifespan": 300,
+  "ssoSessionIdleTimeout": 604800,
+  "ssoSessionMaxLifespan": 2592000,
+  "actionTokenGeneratedByUserLifespan": 3600,
+  "eventsEnabled": true,
+  "eventsExpiration": 604800,
+  "adminEventsEnabled": true,
+  "adminEventsDetailsEnabled": false,
+  "eventsListeners": ["jboss-logging", "email"],
+  "smtpServer": {
+    "host": "$(env:RS_KC_SMTP_HOST)",
+    "port": "$(env:RS_KC_SMTP_PORT)",
+    "from": "$(env:RS_KC_SMTP_FROM)",
+    "fromDisplayName": "Ruang Sehat",
+    "starttls": "true",
+    "ssl": "false",
+    "auth": "false"
+  },
+  "messageBundles": {
+    "id": {
+      "invalidUserMessage": "Email, password, atau kode tidak sesuai. Bila tidak dapat masuk, gunakan Lupa password atau hubungi Layanan Pelanggan.",
+      "accountDisabledMessage": "Email, password, atau kode tidak sesuai. Bila tidak dapat masuk, gunakan Lupa password atau hubungi Layanan Pelanggan.",
+      "accountTemporarilyDisabledMessage": "Email, password, atau kode tidak sesuai. Bila tidak dapat masuk, gunakan Lupa password atau hubungi Layanan Pelanggan.",
+      "accountPermanentlyDisabledMessage": "Email, password, atau kode tidak sesuai. Bila tidak dapat masuk, gunakan Lupa password atau hubungi Layanan Pelanggan."
+    }
+  },
+  "attributes": {
+    "userProfileEnabled": "true",
+    "rs-wa-recovery-codes": "required"
+  },
+  "userProfile": {
+    "attributes": [
+      {
+        "name": "username",
+        "displayName": "${username}",
+        "validations": {
+          "length": {
+            "min": 3,
+            "max": 255
+          },
+          "username-prohibited-characters": {},
+          "up-username-not-idn-homograph": {}
+        },
+        "permissions": {
+          "view": [
+            "admin",
+            "user"
+          ],
+          "edit": [
+            "admin"
+          ]
+        },
+        "multivalued": false
+      },
+      {
+        "name": "email",
+        "displayName": "${email}",
+        "validations": {
+          "email": {},
+          "length": {
+            "max": 255
+          }
+        },
+        "required": {
+          "roles": [
+            "user"
+          ]
+        },
+        "permissions": {
+          "view": [
+            "admin",
+            "user"
+          ],
+          "edit": [
+            "admin"
+          ]
+        },
+        "multivalued": false
+      },
+      {
+        "name": "rs_intent_id",
+        "displayName": "rs_intent_id",
+        "validations": {
+          "length": {
+            "min": 36,
+            "max": 36
+          },
+          "pattern": {
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+            "error-message": "rs_intent_id harus UUID huruf kecil"
+          }
+        },
+        "permissions": {
+          "view": [
+            "admin"
+          ],
+          "edit": [
+            "admin"
+          ]
+        },
+        "multivalued": false
+      },
+      {
+        "name": "rs_wa_phone",
+        "displayName": "rs_wa_phone",
+        "validations": {
+          "length": {
+            "min": 11,
+            "max": 16
+          },
+          "pattern": {
+            "pattern": "^\\+62[1-9][0-9]{7,12}$",
+            "error-message": "rs_wa_phone harus E.164 +62"
+          }
+        },
+        "permissions": {
+          "view": [
+            "admin"
+          ],
+          "edit": [
+            "admin"
+          ]
+        },
+        "multivalued": false
+      },
+      {
+        "name": "rs_wa_phone_pending",
+        "displayName": "rs_wa_phone_pending",
+        "validations": {
+          "length": {
+            "min": 11,
+            "max": 16
+          },
+          "pattern": {
+            "pattern": "^\\+62[1-9][0-9]{7,12}$",
+            "error-message": "rs_wa_phone_pending harus E.164 +62"
+          }
+        },
+        "permissions": {
+          "view": [
+            "admin"
+          ],
+          "edit": [
+            "admin"
+          ]
+        },
+        "multivalued": false
+      },
+      {
+        "name": "rs_wa_reset_pending",
+        "displayName": "rs_wa_reset_pending",
+        "validations": {
+          "length": {
+            "min": 36,
+            "max": 36
+          },
+          "pattern": {
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+            "error-message": "rs_wa_reset_pending harus UUID huruf kecil"
+          }
+        },
+        "permissions": {
+          "view": [
+            "admin"
+          ],
+          "edit": [
+            "admin"
+          ]
+        },
+        "multivalued": false
+      },
+      {
+        "name": "rs_wa_recovery_bound_at",
+        "displayName": "rs_wa_recovery_bound_at",
+        "validations": {
+          "length": {
+            "min": 20,
+            "max": 30
+          },
+          "pattern": {
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,9})?Z$",
+            "error-message": "rs_wa_recovery_bound_at harus ISO-8601 UTC"
+          }
+        },
+        "permissions": {
+          "view": [
+            "admin"
+          ],
+          "edit": []
+        },
+        "multivalued": false
+      }
+    ],
+    "groups": [
+      {
+        "name": "user-metadata",
+        "displayHeader": "User metadata",
+        "displayDescription": "Attributes, which refer to user metadata"
+      }
+    ]
+  },
+  "browserFlow": "rs-browser-mfa",
+  "resetCredentialsFlow": "rs-reset-credentials-mfa",
+  "directGrantFlow": "rs-direct-grant-mfa",
+  "authenticatorConfig": [
+    {
+      "alias": "rs-reset-email-force-login",
+      "config": {
+        "force-login": "true"
+      }
+    },
+    {
+      "alias": "rs-wa-ref-pwd",
+      "config": {
+        "default.reference.value": "pwd",
+        "default.reference.maxAge": "2592000"
+      }
+    },
+    {
+      "alias": "rs-wa-ref-wa-otp-login",
+      "config": {
+        "rs-wa-purpose": "login",
+        "default.reference.value": "wa_otp",
+        "default.reference.maxAge": "2592000"
+      }
+    },
+    {
+      "alias": "rs-wa-ref-rcode",
+      "config": {
+        "default.reference.value": "rcode",
+        "default.reference.maxAge": "2592000"
+      }
+    },
+    {
+      "alias": "rs-wa-guard-session",
+      "config": {
+        "rs-wa-guard-mode": "session"
+      }
+    },
+    {
+      "alias": "rs-wa-guard-reset",
+      "config": {
+        "rs-wa-guard-mode": "reset"
+      }
+    },
+    {
+      "alias": "rs-wa-otp-reset",
+      "config": {
+        "rs-wa-purpose": "reset"
+      }
+    }
+  ],
+  "authenticationFlows": [
+    {
+      "alias": "rs-browser-mfa",
+      "description": "Login tenaga kesehatan (EN-17, CR-048 B48-T4, ADR-032): identifikasi (cookie SSO atau password + kode WhatsApp/kode pemulihan), lalu penjaga akun",
+      "providerId": "basic-flow",
+      "topLevel": true,
+      "builtIn": false,
+      "authenticationExecutions": [
+        {
+          "flowAlias": "rs-wa-identify",
+          "requirement": "REQUIRED",
+          "priority": 10,
+          "authenticatorFlow": true,
+          "userSetupAllowed": false
+        },
+        {
+          "authenticator": "rs-wa-account-guard",
+          "authenticatorConfig": "rs-wa-guard-session",
+          "requirement": "REQUIRED",
+          "priority": 20,
+          "authenticatorFlow": false,
+          "userSetupAllowed": false
+        }
+      ]
+    },
+    {
+      "alias": "rs-wa-identify",
+      "description": "Cookie SSO atau formulir",
+      "providerId": "basic-flow",
+      "topLevel": false,
+      "builtIn": false,
+      "authenticationExecutions": [
+        {
+          "authenticator": "auth-cookie",
+          "requirement": "ALTERNATIVE",
+          "priority": 10,
+          "authenticatorFlow": false,
+          "userSetupAllowed": false
+        },
+        {
+          "flowAlias": "rs-wa-forms",
+          "requirement": "ALTERNATIVE",
+          "priority": 20,
+          "authenticatorFlow": true,
+          "userSetupAllowed": false
+        }
+      ]
+    },
+    {
+      "alias": "rs-wa-forms",
+      "description": "Password dengan gerbang nomor WhatsApp (KEPUTUSAN-796), lalu faktor kedua",
+      "providerId": "basic-flow",
+      "topLevel": false,
+      "builtIn": false,
+      "authenticationExecutions": [
+        {
+          "authenticator": "rs-wa-gate",
+          "authenticatorConfig": "rs-wa-ref-pwd",
+          "requirement": "REQUIRED",
+          "priority": 10,
+          "authenticatorFlow": false,
+          "userSetupAllowed": false
+        },
+        {
+          "flowAlias": "rs-wa-second-factor",
+          "requirement": "REQUIRED",
+          "priority": 20,
+          "authenticatorFlow": true,
+          "userSetupAllowed": false
+        }
+      ]
+    },
+    {
+      "alias": "rs-wa-second-factor",
+      "description": "Faktor kedua: rs-wa-default-2fa (kode WhatsApp lebih dulu, TD-204) lalu kode WhatsApp atau kode pemulihan. Subalur pembungkus gagal-tertutup (KEPUTUSAN-876)",
+      "providerId": "basic-flow",
+      "topLevel": false,
+      "builtIn": false,
+      "authenticationExecutions": [
+        {
+          "authenticator": "rs-wa-default-2fa",
+          "requirement": "REQUIRED",
+          "priority": 10,
+          "authenticatorFlow": false,
+          "userSetupAllowed": false
+        },
+        {
+          "flowAlias": "rs-wa-2fa",
+          "requirement": "REQUIRED",
+          "priority": 20,
+          "authenticatorFlow": true,
+          "userSetupAllowed": false
+        }
+      ]
+    },
+    {
+      "alias": "rs-wa-2fa",
+      "description": "Kode WhatsApp atau kode pemulihan (REQUIRED: tanpa faktor yang berhasil, alur gagal)",
+      "providerId": "basic-flow",
+      "topLevel": false,
+      "builtIn": false,
+      "authenticationExecutions": [
+        {
+          "authenticator": "rs-wa-otp-form",
+          "authenticatorConfig": "rs-wa-ref-wa-otp-login",
+          "requirement": "ALTERNATIVE",
+          "priority": 10,
+          "authenticatorFlow": false,
+          "userSetupAllowed": false
+        },
+        {
+          "authenticator": "auth-recovery-authn-code-form",
+          "authenticatorConfig": "rs-wa-ref-rcode",
+          "requirement": "ALTERNATIVE",
+          "priority": 20,
+          "authenticatorFlow": false,
+          "userSetupAllowed": false
+        }
+      ]
+    },
+    {
+      "alias": "rs-reset-credentials-mfa",
+      "description": "Atur ulang password: tautan email, penjaga akun, kode WhatsApp atau kode pemulihan, lalu password baru (ADR-032 butir 2 dan 7.3, KEPUTUSAN-199)",
+      "providerId": "basic-flow",
+      "topLevel": true,
+      "builtIn": false,
+      "authenticationExecutions": [
+        {
+          "authenticator": "reset-credentials-choose-user",
+          "requirement": "REQUIRED",
+          "priority": 10,
+          "authenticatorFlow": false,
+          "userSetupAllowed": false
+        },
+        {
+          "authenticator": "reset-credential-email",
+          "authenticatorConfig": "rs-reset-email-force-login",
+          "requirement": "REQUIRED",
+          "priority": 20,
+          "authenticatorFlow": false,
+          "userSetupAllowed": false
+        },
+        {
+          "authenticator": "rs-wa-account-guard",
+          "authenticatorConfig": "rs-wa-guard-reset",
+          "requirement": "REQUIRED",
+          "priority": 30,
+          "authenticatorFlow": false,
+          "userSetupAllowed": false
+        },
+        {
+          "flowAlias": "rs-wa-reset-second-factor",
+          "requirement": "REQUIRED",
+          "priority": 40,
+          "authenticatorFlow": true,
+          "userSetupAllowed": false
+        },
+        {
+          "authenticator": "reset-password",
+          "requirement": "REQUIRED",
+          "priority": 50,
+          "authenticatorFlow": false,
+          "userSetupAllowed": false
+        }
+      ]
+    },
+    {
+      "alias": "rs-wa-reset-second-factor",
+      "description": "Faktor kedua atur ulang: rs-wa-default-2fa (kode WhatsApp lebih dulu, TD-204) lalu kode WhatsApp atau kode pemulihan. Pembungkus gagal-tertutup (KEPUTUSAN-876)",
+      "providerId": "basic-flow",
+      "topLevel": false,
+      "builtIn": false,
+      "authenticationExecutions": [
+        {
+          "authenticator": "rs-wa-default-2fa",
+          "requirement": "REQUIRED",
+          "priority": 10,
+          "authenticatorFlow": false,
+          "userSetupAllowed": false
+        },
+        {
+          "flowAlias": "rs-wa-reset-2fa",
+          "requirement": "REQUIRED",
+          "priority": 20,
+          "authenticatorFlow": true,
+          "userSetupAllowed": false
+        }
+      ]
+    },
+    {
+      "alias": "rs-wa-reset-2fa",
+      "description": "Kode WhatsApp (purpose=reset) atau kode pemulihan sebelum password baru",
+      "providerId": "basic-flow",
+      "topLevel": false,
+      "builtIn": false,
+      "authenticationExecutions": [
+        {
+          "authenticator": "rs-wa-otp-form",
+          "authenticatorConfig": "rs-wa-otp-reset",
+          "requirement": "ALTERNATIVE",
+          "priority": 10,
+          "authenticatorFlow": false,
+          "userSetupAllowed": false
+        },
+        {
+          "authenticator": "auth-recovery-authn-code-form",
+          "requirement": "ALTERNATIVE",
+          "priority": 20,
+          "authenticatorFlow": false,
+          "userSetupAllowed": false
+        }
+      ]
+    },
+    {
+      "alias": "rs-direct-grant-mfa",
+      "description": "Direct grant selalu ditolak (ADR-032 butir 2; sama dengan realm korporat, KEPUTUSAN-1343)",
+      "providerId": "basic-flow",
+      "topLevel": true,
+      "builtIn": false,
+      "authenticationExecutions": [
+        {
+          "authenticator": "deny-access-authenticator",
+          "requirement": "REQUIRED",
+          "priority": 10,
+          "authenticatorFlow": false,
+          "userSetupAllowed": false
+        }
+      ]
+    }
+  ],
+  "requiredActions": [
+    {
+      "alias": "VERIFY_EMAIL",
+      "name": "Verify Email",
+      "providerId": "VERIFY_EMAIL",
+      "enabled": true,
+      "defaultAction": false,
+      "priority": 5,
+      "config": {}
+    },
+    {
+      "alias": "CONFIGURE_TOTP",
+      "name": "Configure OTP",
+      "providerId": "CONFIGURE_TOTP",
+      "enabled": false,
+      "defaultAction": false,
+      "priority": 10,
+      "config": {
+        "add-recovery-codes": "true"
+      }
+    },
+    {
+      "alias": "UPDATE_PASSWORD",
+      "name": "Update Password",
+      "providerId": "UPDATE_PASSWORD",
+      "enabled": true,
+      "defaultAction": false,
+      "priority": 40,
+      "config": {}
+    },
+    {
+      "alias": "rs-wa-enroll",
+      "name": "Daftarkan nomor WhatsApp (rs-wa-enroll)",
+      "providerId": "rs-wa-enroll",
+      "enabled": true,
+      "defaultAction": false,
+      "priority": 45,
+      "config": {}
+    },
+    {
+      "alias": "CONFIGURE_RECOVERY_AUTHN_CODES",
+      "name": "Recovery Authentication Codes",
+      "providerId": "CONFIGURE_RECOVERY_AUTHN_CODES",
+      "enabled": true,
+      "defaultAction": false,
+      "priority": 48,
+      "config": {
+        "max_auth_age": "0",
+        "warning_threshold": "4"
+      }
+    },
+    {
+      "alias": "UPDATE_EMAIL",
+      "name": "Update Email",
+      "providerId": "UPDATE_EMAIL",
+      "enabled": false,
+      "defaultAction": false,
+      "priority": 50,
+      "config": {}
+    },
+    {
+      "alias": "UPDATE_PROFILE",
+      "name": "Update Profile",
+      "providerId": "UPDATE_PROFILE",
+      "enabled": false,
+      "defaultAction": false,
+      "priority": 60,
+      "config": {}
+    },
+    {
+      "alias": "VERIFY_PROFILE",
+      "name": "Verify Profile",
+      "providerId": "VERIFY_PROFILE",
+      "enabled": false,
+      "defaultAction": false,
+      "priority": 70,
+      "config": {}
+    },
+    {
+      "alias": "TERMS_AND_CONDITIONS",
+      "name": "Terms and Conditions",
+      "providerId": "TERMS_AND_CONDITIONS",
+      "enabled": false,
+      "defaultAction": false,
+      "priority": 80,
+      "config": {}
+    },
+    {
+      "alias": "delete_account",
+      "name": "Delete Account",
+      "providerId": "delete_account",
+      "enabled": false,
+      "defaultAction": false,
+      "priority": 90,
+      "config": {}
+    },
+    {
+      "alias": "delete_credential",
+      "name": "Delete Credential",
+      "providerId": "delete_credential",
+      "enabled": false,
+      "defaultAction": false,
+      "priority": 100,
+      "config": {}
+    }
+  ],
+  "roles": {
+    "realm": [
+      {
+        "name": "default-roles-nakes",
+        "description": "${role_default-roles}",
+        "composite": true,
+        "composites": {
+          "realm": [
+            "uma_authorization"
+          ],
+          "client": {
+            "account": [
+              "view-profile"
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "clients": [
+    {
+      "clientId": "rs-nakes-mobile",
+      "name": "Aplikasi tenaga kesehatan (mobile)",
+      "description": "Klien publik aplikasi Flutter tenaga kesehatan: Authorization Code + PKCE S256 lewat browser sistem (ADR-011 butir 7, RFC 8252)",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "frontchannelLogout": false,
+      "consentRequired": false,
+      "fullScopeAllowed": false,
+      "redirectUris": [
+        "$(env:RS_KC_NAKES_MOBILE_REDIRECT_URI)"
+      ],
+      "webOrigins": [],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "oauth2.device.authorization.grant.enabled": "false",
+        "oidc.ciba.grant.enabled": "false",
+        "post.logout.redirect.uris": "$(env:RS_KC_NAKES_MOBILE_REDIRECT_URI)"
+      },
+      "defaultClientScopes": [
+        "basic",
+        "acr",
+        "email",
+        "roles",
+        "profile",
+        "web-origins"
+      ],
+      "optionalClientScopes": [],
+      "protocolMappers": [
+        {
+          "name": "audience-rs-health-worker-api",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "consentRequired": false,
+          "config": {
+            "included.custom.audience": "rs-health-worker-api",
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "introspection.token.claim": "false",
+            "lightweight.claim": "false"
+          }
+        },
+        {
+          "name": "amr",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-amr-mapper",
+          "consentRequired": false,
+          "config": {
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "introspection.token.claim": "false",
+            "lightweight.claim": "false"
+          }
+        }
+      ]
+    },
+    {
+      "clientId": "rs-backend-event-reader",
+      "name": "Pengambil event Keycloak (rs-backend worker)",
+      "description": "Klien layanan rs-backend worker: client credentials saja, hanya realm-management/view-events dan cakupan kc-admin-api untuk membaca event login (ADR-011 butir 10, F1-T34)",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "$(env:RS_KC_EVENT_READER_NAKES_SECRET)",
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": true,
+      "frontchannelLogout": false,
+      "consentRequired": false,
+      "fullScopeAllowed": false,
+      "redirectUris": [],
+      "webOrigins": [],
+      "attributes": {
+        "oauth2.device.authorization.grant.enabled": "false",
+        "oidc.ciba.grant.enabled": "false"
+      },
+      "defaultClientScopes": [
+        "kc-admin-api"
+      ],
+      "optionalClientScopes": []
+    },
+    {
+      "clientId": "rs-backend-idp-worker",
+      "name": "Worker IdP (rs-backend worker)",
+      "description": "Klien layanan rs-backend worker: client credentials saja, realm-management/manage-users dan cakupan kc-admin-api untuk job IdP daftar tertutup; rahasia hanya di KV OpenBao identitas worker (ADR-030, CR-026, F1-T50)",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "$(env:RS_KC_IDP_WORKER_NAKES_SECRET)",
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": true,
+      "frontchannelLogout": false,
+      "consentRequired": false,
+      "fullScopeAllowed": false,
+      "redirectUris": [],
+      "webOrigins": [],
+      "attributes": {
+        "oauth2.device.authorization.grant.enabled": "false",
+        "oidc.ciba.grant.enabled": "false"
+      },
+      "defaultClientScopes": [
+        "kc-admin-api"
+      ],
+      "optionalClientScopes": []
+    },
+    {
+      "clientId": "admin-cli",
+      "directAccessGrantsEnabled": false
+    },
+    {
+      "clientId": "account-console",
+      "enabled": false
+    }
+  ],
+  "clientScopeMappings": {
+    "realm-management": [
+      {
+        "client": "rs-backend-event-reader",
+        "roles": [
+          "view-events"
+        ]
+      },
+      {
+        "client": "rs-backend-idp-worker",
+        "roles": [
+          "manage-users"
+        ]
+      }
+    ]
+  },
+  "users": [
+    {
+      "username": "service-account-rs-backend-event-reader",
+      "enabled": true,
+      "serviceAccountClientId": "rs-backend-event-reader",
+      "clientRoles": {
+        "realm-management": [
+          "view-events"
+        ]
+      }
+    },
+    {
+      "username": "service-account-rs-backend-idp-worker",
+      "enabled": true,
+      "serviceAccountClientId": "rs-backend-idp-worker",
+      "clientRoles": {
+        "realm-management": [
+          "manage-users"
+        ]
+      }
+    }
+  ]
+}

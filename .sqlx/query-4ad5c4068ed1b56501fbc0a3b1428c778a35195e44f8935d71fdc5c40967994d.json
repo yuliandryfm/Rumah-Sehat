@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT rate_bp FROM app.tax_rate WHERE deleted_at IS NULL AND effective_from < $1 ORDER BY effective_from DESC LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "rate_bp",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "tax_rate",
+            "name": "rate_bp"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "4ad5c4068ed1b56501fbc0a3b1428c778a35195e44f8935d71fdc5c40967994d"
+}

@@ -13,10 +13,11 @@ use std::sync::Mutex;
 use std::time::Duration;
 use tokio::time::Instant;
 
-/// Realm yang dilayani (KEPUTUSAN-753; CR-048 B48-T2 menambah `pasien`, KEPUTUSAN-1340); realm lain ditolak. Daftar
+/// Realm yang dilayani (KEPUTUSAN-753; CR-048 B48-T2 menambah `pasien`, KEPUTUSAN-1340; B48-T4/EN-17 menambah `nakes`);
+/// realm lain ditolak. Daftar
 /// yang sama ada di provider Keycloak (`WaRealm.SERVED`). Realm ikut kunci batas per akun dan MAC; batas per nomor
 /// sengaja lintas realm (melindungi pemilik nomor), anggaran per realm milik B48-T10.
-pub const REALMS: &[&str] = &["korporat", "pasien"];
+pub const REALMS: &[&str] = &["korporat", "pasien", "nakes"];
 /// Entri idempotensi paling banyak; penuh = gagal sementara.
 pub const MAX_IDEMPOTENCY_ENTRIES: usize = 50_000;
 

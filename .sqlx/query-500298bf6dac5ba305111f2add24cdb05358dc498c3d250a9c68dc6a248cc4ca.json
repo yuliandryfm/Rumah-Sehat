@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT $1::timestamptz > clock_timestamp() AS \"future!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "future!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "500298bf6dac5ba305111f2add24cdb05358dc498c3d250a9c68dc6a248cc4ca"
+}

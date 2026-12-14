@@ -37,6 +37,8 @@ const KLIEN_LOGIN: Record<string, Record<string, Aturan>> = {
     "rs-portal-bff": { pengecualian: "TD-186" },
   },
   korporat: { "rs-korporat-bff": { audiensEnv: "AUTH_CORPORATE_AUDIENCE" } },
+  // EN-17: aplikasi tenaga kesehatan (Flutter, klien publik).
+  nakes: { "rs-nakes-mobile": { audiensEnv: "AUTH_HEALTH_WORKER_AUDIENCE" } },
 };
 
 // Mapper non-audience yang diizinkan per klien login; selain ini menggagalkan test (KEPUTUSAN A32-T6).
@@ -44,6 +46,7 @@ const KLIEN_LOGIN: Record<string, Record<string, Aturan>> = {
 const MAPPER_TAMBAHAN: Record<string, string[]> = {
   "korporat/rs-korporat-bff": ["oidc-amr-mapper"],
   "pasien/rs-pasien-mobile": ["oidc-amr-mapper"],
+  "nakes/rs-nakes-mobile": ["oidc-amr-mapper"],
 };
 
 function envContoh(): Record<string, string> {

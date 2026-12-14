@@ -1534,6 +1534,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/backoffice/v1/partner-license-documents/{license_document_id}/review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Memeriksa satu dokumen izin usaha (US-205 AC2): setujui, atau tolak dengan alasan. Hanya dokumen Menunggu milik
+         *     rekanan Menunggu verifikasi. Dokumen yang sudah melewati tanggal berakhir tidak dapat disetujui. Dicatat E-10.
+         */
+        post: operations["partner_license_document_review"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/backoffice/v1/partner-onboarding": {
         parameters: {
             query?: never;
@@ -1585,10 +1605,30 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Menghapus pendaftaran yang masih Menunggu verifikasi (hapus lunak dengan alasan, ADR-003). Rekanan berstatus lain
+         * Menghapus pendaftaran yang masih Menunggu verifikasi atau Ditolak (hapus lunak dengan alasan, ADR-003). Rekanan berstatus lain
          *     dinonaktifkan lewat US-207. Dicatat E-16.
          */
         post: operations["partner_onboarding_delete"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backoffice/v1/partner-onboarding/{partner_id}/verification": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Keputusan verifikasi rekanan (US-205 AC2): setujui (semua dokumen izin sudah disetujui; rekanan Aktif) atau tolak
+         *     dengan alasan (rekanan Ditolak). Rekanan tampil untuk pasien setelah margin dan integrasi juga terpenuhi. E-10.
+         */
+        post: operations["partner_onboarding_verification"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2010,6 +2050,51 @@ export interface paths {
         put?: never;
         /** URL unduh dokumen kepemilikan rekening (Keuangan atau Verifikator). E-05 dicatat sebelum URL terbit. */
         post: operations["settlement_account_document_download_url"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backoffice/v1/tax-rates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Riwayat tarif PPN PB-21 (US-812 AC4): baris mendatang, berlaku, dan tergantikan; terbaru dulu, berpaginasi cursor.
+         *     Baris yang dibatalkan tidak termasuk. Keadaan baris menurut jam server database.
+         */
+        get: operations["tax_rate_history"];
+        put?: never;
+        /**
+         * Mengatur tarif PPN PB-21 (US-812 AC4, CR-013): berlaku segera atau pada tanggal mendatang; riwayat tetap; E-14.
+         *     Tarif 0% wajib `confirm_zero_rate`. Pesanan yang harganya sudah terkunci memakai tarif saat dikunci (AB-17).
+         */
+        post: operations["tax_rate_set"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backoffice/v1/tax-rates/{tax_rate_id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Membatalkan tarif PPN mendatang yang belum berlaku (US-812 AC4, DD §0.8 butir 2): hapus lunak satu arah dengan
+         *     alasan; E-14 memuat tarif yang dibatalkan. Tarif yang sudah berlaku tidak dapat dibatalkan (AB-17); gantikan dengan
+         *     tarif baru.
+         */
+        post: operations["tax_rate_cancel"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3190,6 +3275,11 @@ export interface components {
              */
             reason: string;
         };
+        /**
+         * @description Keputusan Verifikator atas dokumen izin atau pendaftaran rekanan (US-205 AC2).
+         * @enum {string}
+         */
+        Decision: "approve" | "reject";
         /** @description Hasil keputusan. */
         DecisionDto: {
             /** @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b */
@@ -3798,7 +3888,14 @@ export interface components {
             /** Format: date */
             issued_on?: string | null;
             license_document_id: string;
+            /** @description Alasan penolakan dokumen; `null` bila tidak ditolak. */
+            rejection_reason?: string | null;
             review_status: components["schemas"]["ReviewStatusDto"];
+            /**
+             * Format: date-time
+             * @description Waktu keputusan pemeriksaan; `null` bila masih Menunggu.
+             */
+            reviewed_at?: string | null;
         };
         /** @description Satu dokumen izin usaha yang berkasnya sudah diunggah lewat slot. */
         LicenseDocumentRequest: {
@@ -3829,6 +3926,25 @@ export interface components {
              * @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b
              */
             upload_slot_id: string;
+        };
+        /** @description Keputusan pemeriksaan satu dokumen izin (US-205 AC2). */
+        LicenseDocumentReviewRequest: {
+            decision: components["schemas"]["Decision"];
+            /**
+             * @description Wajib saat menolak (1-500 karakter); harus kosong saat menyetujui. Tampil ke Verifikator, tidak masuk audit.
+             * @example Dokumen tidak terbaca
+             */
+            rejection_reason?: string | null;
+        };
+        /** @description Hasil pemeriksaan satu dokumen izin. */
+        LicenseDocumentReviewedDto: {
+            license_document_id: string;
+            review_status: components["schemas"]["ReviewStatusDto"];
+        };
+        /** @description Respons hasil pemeriksaan dokumen izin. */
+        LicenseDocumentReviewedEnvelope: {
+            data: components["schemas"]["LicenseDocumentReviewedDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
         };
         /**
          * @description Jenis dokumen izin yang diterima. Daftar dokumen wajib per jenis rekanan `[TIDAK DIKETAHUI]` (L-02, L-03;
@@ -4192,6 +4308,8 @@ export interface components {
             /** Format: date-time */
             registered_at: string;
             settlement: components["schemas"]["SettlementSummaryDto"];
+            /** @description Alasan penolakan pendaftaran atau penonaktifan; `null` bila tidak ada. */
+            status_reason?: string | null;
             system_source: components["schemas"]["SystemSource"];
             /** @example Asia/Jakarta */
             time_zone: string;
@@ -4366,6 +4484,25 @@ export interface components {
         PartnerUploadSlotEnvelope: {
             data: components["schemas"]["PartnerUploadSlotDto"];
             metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /** @description Hasil keputusan verifikasi rekanan. */
+        PartnerVerificationDto: {
+            lifecycle_status: components["schemas"]["LifecycleStatusDto"];
+            partner_id: string;
+        };
+        /** @description Respons hasil keputusan verifikasi rekanan. */
+        PartnerVerificationEnvelope: {
+            data: components["schemas"]["PartnerVerificationDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /** @description Keputusan verifikasi rekanan (US-205 AC2). */
+        PartnerVerificationRequest: {
+            decision: components["schemas"]["Decision"];
+            /**
+             * @description Wajib saat menolak (1-500 karakter); harus kosong saat menyetujui. Tampil ke Verifikator, tidak masuk audit.
+             * @example Izin usaha tidak sesuai dengan nama badan
+             */
+            reason?: string | null;
         };
         /** @description Permintaan alokasi mutasi ke satu atau beberapa invoice. */
         PaymentAllocationCreateRequest: {
@@ -5262,7 +5399,45 @@ export interface components {
              */
             npwp?: string | null;
         };
-        /** @description Tarif PPN berlaku (hanya baca; penulisan milik US-812 AC4). */
+        /** @description Satu baris riwayat tarif PPN PB-21 (US-812 AC4). */
+        TaxRateDto: {
+            /** Format: date-time */
+            effective_from: string;
+            /** Format: int32 */
+            rate_bp: number;
+            /** @description `scheduled` = belum berlaku; `in_effect` = berlaku sekarang; `superseded` = sudah tergantikan. */
+            state: components["schemas"]["MarginRuleStateDto"];
+            tax_rate_id: string;
+        };
+        /** @description `data` daftar berpaginasi kursor, sama dengan `envelope::ItemPage`. */
+        TaxRateListData: {
+            /** @description Apakah masih ada data setelah halaman ini. */
+            has_more: boolean;
+            items: components["schemas"]["TaxRateDto"][];
+            /** @description Cursor halaman berikutnya; `null` bila tidak ada. */
+            next_cursor: string | null;
+        };
+        /** @description Respons satu halaman riwayat tarif PPN. */
+        TaxRateListEnvelope: {
+            data: components["schemas"]["TaxRateListData"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /** @description Pengaturan tarif PPN PB-21 (US-812 AC4, CR-013): segera (tanpa `effective_from`) atau tanggal mendatang. */
+        TaxRateRequest: {
+            /** @description Wajib `true` bila `rate_bp` = 0 (konfirmasi eksplisit tarif 0%). */
+            confirm_zero_rate?: boolean;
+            /**
+             * Format: date-time
+             * @description Kosong = berlaku segera; diisi wajib RFC 3339 dengan offset dan setelah sekarang.
+             */
+            effective_from?: string | null;
+            /**
+             * Format: int64
+             * @description Tarif dalam basis poin (0-10000 = 0-100%). Batas teknis; batas bisnis belum ditetapkan (sisa PT-28).
+             */
+            rate_bp: number;
+        };
+        /** @description Tarif PPN berlaku (ringkasan; pengaturan dan riwayat lewat `/backoffice/v1/tax-rates`, US-812 AC4). */
         TaxRateViewDto: {
             /** Format: date-time */
             effective_from: string;
@@ -12654,6 +12829,114 @@ export interface operations {
             };
         };
     };
+    partner_license_document_review: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID dokumen izin (UUID). */
+                license_document_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LicenseDocumentReviewRequest"];
+            };
+        };
+        responses: {
+            /** @description Dokumen diperiksa. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LicenseDocumentReviewedEnvelope"];
+                };
+            };
+            /** @description Badan permintaan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan Verifikator. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Dokumen atau rekanan tidak ada atau sudah dihapus. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3005: dokumen sudah diperiksa atau rekanan tidak lagi Menunggu verifikasi. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789). */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan bukan application/json. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Alasan tidak valid, atau dokumen kedaluwarsa disetujui. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     partner_onboarding_list: {
         parameters: {
             query?: never;
@@ -12917,7 +13200,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description 3005: rekanan tidak lagi Menunggu verifikasi. */
+            /** @description 3005: rekanan tidak Menunggu verifikasi atau Ditolak. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -12945,6 +13228,114 @@ export interface operations {
                 };
             };
             /** @description Alasan tidak valid. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    partner_onboarding_verification: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID rekanan (UUID). */
+                partner_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PartnerVerificationRequest"];
+            };
+        };
+        responses: {
+            /** @description Keputusan tersimpan. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PartnerVerificationEnvelope"];
+                };
+            };
+            /** @description Badan permintaan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan Verifikator. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Rekanan tidak ada atau sudah dihapus. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3005: rekanan tidak lagi Menunggu verifikasi. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789). */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan bukan application/json. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Alasan tidak valid, atau belum semua dokumen izin disetujui. */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -15126,6 +15517,271 @@ export interface operations {
             };
             /** @description Rekening atau berkas tidak ditemukan. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    tax_rate_history: {
+        parameters: {
+            query?: {
+                /** @description Cursor dari `data.next_cursor` halaman sebelumnya (opaque). */
+                cursor?: string;
+                /** @description Jumlah item (1-100, bawaan 20). */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Satu halaman riwayat tarif PPN. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaxRateListEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan Keuangan. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Parameter tidak valid (cursor atau jumlah item). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    tax_rate_set: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TaxRateRequest"];
+            };
+        };
+        responses: {
+            /** @description Tarif tersimpan. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EffectiveSavedEnvelope"];
+                };
+            };
+            /** @description Badan permintaan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan Keuangan. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3005: waktu berlaku sama dengan tarif lain. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 1005: badan permintaan terlalu besar. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 1004: Content-Type bukan application/json. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Isian tidak valid (tarif di luar 0-100%, tarif 0% tanpa konfirmasi, tanggal lampau atau tanpa offset). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    tax_rate_cancel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID baris tarif PPN (UUID). */
+                tax_rate_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EffectiveCancelRequest"];
+            };
+        };
+        responses: {
+            /** @description Tarif mendatang dibatalkan. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EffectiveCancelledEnvelope"];
+                };
+            };
+            /** @description Badan permintaan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan Keuangan. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3001: baris tarif tidak ada. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3005: tarif sudah berlaku atau sudah dibatalkan. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 1005: badan permintaan terlalu besar. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 1004: Content-Type bukan application/json. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 1001: alasan kosong atau lebih dari 500 karakter. */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

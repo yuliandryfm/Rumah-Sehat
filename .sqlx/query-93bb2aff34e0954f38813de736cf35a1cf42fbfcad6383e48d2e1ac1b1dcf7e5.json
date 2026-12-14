@@ -1,0 +1,77 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT o.partner_id, o.id AS offer_id, st.id AS service_type_id, st.name, st.description\n           FROM app.partner_service_offer o\n           JOIN app.service_type st\n                ON st.id = o.service_type_id AND st.deleted_at IS NULL AND st.package_kind IS NULL\n           WHERE o.partner_id = ANY($1::uuid[]) AND o.deleted_at IS NULL\n             AND ($2::text IS NULL OR st.name ILIKE $2 ESCAPE '\\')\n           ORDER BY o.partner_id, st.name, o.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "partner_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "partner_service_offer",
+            "name": "partner_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "offer_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "partner_service_offer",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "service_type_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "service_type",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "service_type",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "description",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "service_type",
+            "name": "description"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "UuidArray",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "93bb2aff34e0954f38813de736cf35a1cf42fbfcad6383e48d2e1ac1b1dcf7e5"
+}

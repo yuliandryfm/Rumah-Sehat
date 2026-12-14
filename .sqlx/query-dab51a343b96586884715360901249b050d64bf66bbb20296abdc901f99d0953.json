@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT r.created_at FROM app.in_app_notification_read r JOIN app.in_app_notification n ON n.id = r.in_app_notification_id WHERE n.id = $1 AND n.recipient_account_id = $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "in_app_notification_read",
+            "name": "created_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "dab51a343b96586884715360901249b050d64bf66bbb20296abdc901f99d0953"
+}

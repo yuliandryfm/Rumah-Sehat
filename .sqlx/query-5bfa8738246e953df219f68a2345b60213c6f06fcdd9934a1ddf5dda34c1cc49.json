@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT review_status FROM app.partner_license_document WHERE id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "review_status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "partner_license_document",
+            "name": "review_status"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "5bfa8738246e953df219f68a2345b60213c6f06fcdd9934a1ddf5dda34c1cc49"
+}

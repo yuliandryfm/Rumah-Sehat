@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT count(*) AS \"count!\"\n           FROM app.in_app_notification n\n           WHERE n.recipient_account_id = $1\n             AND NOT EXISTS (SELECT 1 FROM app.in_app_notification_read r\n                             WHERE r.in_app_notification_id = n.id)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "count!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "fcc4eafceea404f9edc88f62a08f3b1a84f9b4739152842c91596796bc5bb24d"
+}

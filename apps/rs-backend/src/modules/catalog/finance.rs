@@ -20,13 +20,17 @@
 //! perlakuan PPN jenis biaya (biaya platform, biaya layanan pembayaran), berlaku-mulai segera atau tanggal mendatang,
 //! tidak lampau; E-14 dengan nilai lama dan baru, NPWP hanya 4 digit terakhir. Tanpa nilai awal: pengaturan yang belum
 //! diisi menolak ringkasan pesanan `3122` (KEPUTUSAN-1628).
+//!
+//! **Tarif PPN PB-21** (US-812 AC4, CR-013): deret berlaku-mulai satu untuk seluruh platform, diisi Keuangan (segera atau
+//! tanggal mendatang), riwayat berpaginasi, baris mendatang dapat dibatalkan dengan alasan. Penulis diserialkan kunci
+//! tabel; waktu dari jam database sesudah kunci (TD-123 F-2/F-3); tarif 0% wajib konfirmasi; E-14 nilai lama dan baru.
 
 use super::domain::{Margin, PRICE_MAX_IDR, TaxTreatment};
 use super::error::CatalogError;
 use super::finance_repo::{
     self as repo, AgreementRow, BankAccountRow, FeeTreatmentRow, HistoryPosition,
     MarginRuleHistoryRow, MarginRuleRow, NewBankAccount, NewDecision, PartnerFeeRuleHistoryRow,
-    PartnerFeeRuleRow, PartnerFinanceRow, PartnerIdentityRow, TaxProfileRow,
+    PartnerFeeRuleRow, PartnerFinanceRow, PartnerIdentityRow, TaxProfileRow, TaxRateHistoryRow,
 };
 use crate::modules::platform::api::{
     self as files, DownloadRequest, DownloadTicket, FileAccess, FileError, FileStorage,
@@ -66,6 +70,8 @@ pub(super) const HISTORY_MAX_PAGE: i64 = 100;
 /// Batas alasan pembatalan (sama dengan CHECK `ck_margin_rule_reason_length` dan `ck_partner_fee_rule_reason_length`).
 pub(super) const CANCEL_REASON_MAX_CHARS: usize = 500;
 const TAX_ROUTE: &str = "/backoffice/v1/tax-settings";
+pub(super) const TAX_RATE_ROUTE: &str = "/backoffice/v1/tax-rates";
+pub(super) const TAX_RATE_CANCEL_ROUTE: &str = "/backoffice/v1/tax-rates/{tax_rate_id}/cancel";
 
 /// Slot unggah dokumen rekening per akun per jam (angka teknis, pola slot bukti transfer US-1910).
 const SLOTS_PER_WINDOW: i64 = 30;
@@ -121,6 +127,18 @@ static PARTNER_FEE_POLICY: ObjectPolicy = ObjectPolicy::non_clinical(
         FieldRule::value("partner_id"),
         FieldRule::value("fee_type"),
         FieldRule::value("amount_idr"),
+        FieldRule::value("effective_from"),
+        FieldRule::value("deleted_at"),
+        FieldRule::name_only("delete_reason"),
+    ],
+);
+
+/// Tarif PPN PB-21 (US-812 AC4, E-14): tarif dan waktu berlaku dicatat apa adanya (bukan data pribadi); alasan
+/// pembatalan teks bebas, hanya namanya.
+static TAX_RATE_POLICY: ObjectPolicy = ObjectPolicy::non_clinical(
+    "tax_rate",
+    &[
+        FieldRule::value("rate_bp"),
         FieldRule::value("effective_from"),
         FieldRule::value("deleted_at"),
         FieldRule::name_only("delete_reason"),
@@ -1809,6 +1827,168 @@ pub(super) async fn set_fee_treatment(
     )
 }
 
+// ---------------------------------------------------------------- tarif PPN PB-21 (US-812 AC4)
+
+/// Isian tarif PPN (US-812 AC4, DD A6.8): basis poin 0-10000 (0-100%; batas teknis CHECK `ck_tax_rate_rate_bp`, batas
+/// bisnis `[TIDAK DIKETAHUI]` sisa PT-28). Tarif 0% hanya diterima dengan konfirmasi eksplisit (TD-123 butir (8)),
+/// supaya 0% tidak tersimpan karena salah ketik; tarif 0 yang tersimpan berbeda dari "belum diatur" (KEPUTUSAN-682).
+pub(super) fn tax_rate_input(rate_bp: i64, confirm_zero_rate: bool) -> Result<i32, CatalogError> {
+    let bp = i32::try_from(rate_bp)
+        .ok()
+        .filter(|v| (0..=10_000).contains(v))
+        .ok_or_else(|| {
+            CatalogError::Validation(vec![field(
+                "rate_bp",
+                "out_of_range",
+                "Tarif harus 0% sampai 100%",
+            )])
+        })?;
+    if bp == 0 && !confirm_zero_rate {
+        return Err(CatalogError::Validation(vec![field(
+            "confirm_zero_rate",
+            "required",
+            "Tarif 0% harus dikonfirmasi",
+        )]));
+    }
+    Ok(bp)
+}
+
+/// Waktu berlaku yang sudah lampau menurut jam database sesudah kunci (`422`, sama dengan pemeriksaan jam aplikasi).
+fn not_in_future() -> CatalogError {
+    CatalogError::Validation(vec![field(
+        "effective_from",
+        "not_in_future",
+        "Tanggal mulai berlaku tidak boleh lampau. Kosongkan untuk berlaku segera",
+    )])
+}
+
+/// Mengatur tarif PPN PB-21 (US-812 AC4, CR-013): baris berlaku-mulai baru (segera atau tanggal mendatang), baris lama
+/// tetap sebagai riwayat. Hanya Keuangan (rute + use case). Penulis diserialkan kunci deret; waktu "segera" =
+/// `clock_timestamp()` sesudah kunci dan waktu mendatang diperiksa lagi terhadap jam database (TD-123 F-2/F-3); waktu
+/// berlaku yang sudah dipakai tarif lain `409 3005` (K-5). E-14 dengan tarif yang berlaku tepat sebelumnya, di transaksi
+/// yang sama. Pesanan yang harganya sudah terkunci tidak berubah (AB-17): harga terkunci menyimpan tarif yang berlaku saat
+/// dikunci.
+pub(super) async fn set_tax_rate(
+    pool: &PgPool,
+    clock: &dyn Clock,
+    principal: &Principal,
+    rate_bp: i32,
+    effective_from: Option<OffsetDateTime>,
+) -> Result<EffectiveSaved, CatalogError> {
+    gate(principal, &[AdminSubRole::Finance], TAX_RATE_ROUTE)?;
+    let ctx = context(principal)?;
+    let tx_actor = actor(principal)?;
+    let me = principal.account_id();
+    audited(
+        in_audited_tx(pool, clock, move |conn| {
+            Box::pin(async move {
+                repo::lock_tax_rate_series(conn).await?;
+                if let Some(t) = effective_from {
+                    if !repo::is_after_db_clock(conn, t).await? {
+                        return Err(not_in_future());
+                    }
+                    if repo::tax_rate_exists_at(conn, t).await? {
+                        return Err(CatalogError::Conflict);
+                    }
+                }
+                let id = new_id();
+                let at = repo::insert_tax_rate(conn, id, me, rate_bp, effective_from).await?;
+                let before = repo::tax_rate_before(conn, at).await?;
+                let ev = event(
+                    EventCode::E14,
+                    "tax_rate_set",
+                    &tx_actor,
+                    &TAX_RATE_POLICY,
+                    id,
+                    None,
+                    vec![
+                        FieldChange::new(
+                            "rate_bp",
+                            before.map(|b| Value::Int(i64::from(b))),
+                            Some(Value::Int(i64::from(rate_bp))),
+                        ),
+                        FieldChange::new("effective_from", None, ts_value(Some(at))),
+                    ],
+                    &ctx,
+                )?;
+                Ok((
+                    EffectiveSaved {
+                        id,
+                        effective_from: at,
+                    },
+                    vec![ev],
+                ))
+            })
+        })
+        .await,
+    )
+}
+
+/// Riwayat tarif PPN berpaginasi cursor, terbaru dulu (US-812 AC4 "tersimpan dengan riwayat"). Hanya Keuangan, sama
+/// dengan pengaturan pajak lain.
+pub(super) async fn tax_rate_history(
+    pool: &PgPool,
+    principal: &Principal,
+    cursor: Option<&str>,
+    limit: Option<i64>,
+) -> Result<HistoryPage<TaxRateHistoryRow>, CatalogError> {
+    gate(principal, &[AdminSubRole::Finance], TAX_RATE_ROUTE)?;
+    let limit = history_page_size(limit)?;
+    let after = cursor.map(parse_history_cursor).transpose()?;
+    let mut conn = pool.acquire().await?;
+    let rows = repo::tax_rate_page(&mut conn, after, limit.saturating_add(1)).await?;
+    page_of(rows, limit, |r| (r.effective_from, r.id))
+}
+
+/// Membatalkan tarif PPN mendatang yang belum berlaku (US-812 AC4, DD §0.8 butir 2, TD-123 K-2): hapus lunak satu arah
+/// beraktor dengan alasan; pola [`cancel_margin_rule`]. Hanya Keuangan. ID tidak ada `404`; sudah berlaku atau sudah
+/// dibatalkan `409 3005`. E-14 memuat tarif yang dibatalkan; alasan hanya nama field.
+pub(super) async fn cancel_tax_rate(
+    pool: &PgPool,
+    clock: &dyn Clock,
+    principal: &Principal,
+    rate_id: Uuid,
+    reason: String,
+) -> Result<(), CatalogError> {
+    gate(principal, &[AdminSubRole::Finance], TAX_RATE_CANCEL_ROUTE)?;
+    let ctx = context(principal)?;
+    let tx_actor = actor(principal)?;
+    let me = principal.account_id();
+    audited(
+        in_audited_tx(pool, clock, move |conn| {
+            Box::pin(async move {
+                repo::lock_tax_rate_series(conn).await?;
+                let row = cancellable(repo::lock_tax_rate_for_cancel(conn, rate_id).await?)?;
+                let deleted_at = repo::cancel_tax_rate(conn, rate_id, me, &reason)
+                    .await
+                    .map_err(cancel_db_error)?
+                    .ok_or(CatalogError::Conflict)?;
+                let ev = event(
+                    EventCode::E14,
+                    "tax_rate_cancel",
+                    &tx_actor,
+                    &TAX_RATE_POLICY,
+                    rate_id,
+                    None,
+                    vec![
+                        FieldChange::new("rate_bp", Some(Value::Int(i64::from(row.rate_bp))), None),
+                        FieldChange::new(
+                            "effective_from",
+                            ts_value(Some(row.effective_from)),
+                            None,
+                        ),
+                        FieldChange::new("deleted_at", None, ts_value(Some(deleted_at))),
+                        FieldChange::changed("delete_reason"),
+                    ],
+                    &ctx,
+                )?;
+                Ok(((), vec![ev]))
+            })
+        })
+        .await,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1817,6 +1997,25 @@ mod tests {
         match e {
             CatalogError::Validation(v) => v.into_iter().map(|f| (f.field, f.code)).collect(),
             other => panic!("bukan validasi: {other}"),
+        }
+    }
+
+    // trace: US-812 AC4 (batas teknis 0-100%), TD-123 butir (8) (tarif 0 wajib konfirmasi eksplisit)
+    #[test]
+    fn tax_rate_input_bounds_and_zero_confirmation() {
+        assert_eq!(tax_rate_input(1, false).unwrap(), 1);
+        assert_eq!(tax_rate_input(10_000, false).unwrap(), 10_000);
+        assert_eq!(tax_rate_input(0, true).unwrap(), 0);
+        assert_eq!(
+            codes(tax_rate_input(0, false).unwrap_err()),
+            vec![("confirm_zero_rate".into(), "required".into())]
+        );
+        for bad in [-1, 10_001, i64::from(i32::MAX) + 1, i64::MIN] {
+            assert_eq!(
+                codes(tax_rate_input(bad, true).unwrap_err()),
+                vec![("rate_bp".into(), "out_of_range".into())],
+                "{bad}"
+            );
         }
     }
 

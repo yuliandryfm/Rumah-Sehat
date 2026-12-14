@@ -35,6 +35,7 @@ const DIPINDAI_CONTOH_LAMA = [
   "infra/keycloak/realms/pasien.json",
   "infra/keycloak/realms/admin.json",
   "infra/keycloak/realms/korporat.json",
+  "infra/keycloak/realms/nakes.json",
   "infra/keycloak/test/keycloak_check.py",
   "web/e2e/pasien-wa.spec.ts",
   "web/e2e/lib/lingkungan.ts",
@@ -81,7 +82,7 @@ describe("redirect klien rs-pasien-mobile (D-02)", () => {
   });
 
   it("tidak ada klien dengan post logout redirect berwildcard, '+', atau http di semua realm", () => {
-    for (const realm of ["pasien", "admin", "korporat"]) {
+    for (const realm of ["pasien", "admin", "korporat", "nakes"]) {
       for (const c of klien(realm)) {
         const nilai = c.attributes?.["post.logout.redirect.uris"];
         if (nilai === undefined) continue;
@@ -95,10 +96,26 @@ describe("redirect klien rs-pasien-mobile (D-02)", () => {
   });
 
   it("variabel redirect pasien hanya dipakai klien rs-pasien-mobile di semua realm", () => {
-    for (const realm of ["pasien", "admin", "korporat"]) {
+    for (const realm of ["pasien", "admin", "korporat", "nakes"]) {
       for (const c of klien(realm)) {
         if (realm === "pasien" && c.clientId === "rs-pasien-mobile") continue;
         expect(JSON.stringify(c), `${realm}/${c.clientId}`).not.toContain(VAR);
+      }
+    }
+  });
+
+  it("realm nakes (EN-17): klien rs-nakes-mobile publik, PKCE S256, tepat satu redirect dan post logout dari variabelnya sendiri", () => {
+    const k = klien("nakes").find((c) => c.clientId === "rs-nakes-mobile");
+    expect(k).toBeDefined();
+    expect(k?.publicClient).toBe(true);
+    expect(k?.attributes?.["pkce.code.challenge.method"]).toBe("S256");
+    expect(k?.redirectUris).toEqual(["$(env:RS_KC_NAKES_MOBILE_REDIRECT_URI)"]);
+    expect(k?.attributes?.["post.logout.redirect.uris"]).toBe("$(env:RS_KC_NAKES_MOBILE_REDIRECT_URI)");
+    expect(k?.webOrigins).toEqual([]);
+    for (const realm of ["pasien", "admin", "korporat", "nakes"]) {
+      for (const c of klien(realm)) {
+        if (realm === "nakes" && c.clientId === "rs-nakes-mobile") continue;
+        expect(JSON.stringify(c), `${realm}/${c.clientId}`).not.toContain("RS_KC_NAKES_MOBILE_REDIRECT_URI");
       }
     }
   });

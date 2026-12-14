@@ -694,3 +694,410 @@ async fn pending_registration_is_soft_deleted_and_hidden_with_audit() {
         "/backoffice/v1/partner-onboarding/{partner_id}/delete",
     );
 }
+
+impl World {
+    async fn detail(&self, sub: &str, partner: Uuid) -> Value {
+        let r = self.get(sub, &format!("{LIST}/{partner}")).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        r.json()["data"].clone()
+    }
+}
+
+fn review_path(doc: &str) -> String {
+    format!("/backoffice/v1/partner-license-documents/{doc}/review")
+}
+
+fn field_codes(r: &Resp) -> Vec<(String, String)> {
+    r.json()["metadata"]["errors"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .map(|e| {
+                    (
+                        e["field"].as_str().unwrap_or_default().to_string(),
+                        e["code"].as_str().unwrap_or_default().to_string(),
+                    )
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn pair(f: &str, c: &str) -> (String, String) {
+    (f.to_string(), c.to_string())
+}
+
+// trace: US-205 AC2 (dokumen izin diperiksa dan disetujui, rekanan Aktif), TC-US-205-6 (peran lain 403), E-10
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn verifier_reviews_documents_then_verifies_partner_with_audit() {
+    let w = world().await;
+    let (verifier_id, verifier) = w.admin(&["verifier"]).await;
+    let a = w.upload(&verifier, "image/png", &png(12, 12)).await;
+    let b = w
+        .upload(&verifier, "application/pdf", &pdf("izin-tinjau"))
+        .await;
+    let r = w
+        .post(&verifier, LIST, &registration(&legal(), &[&a, &b]))
+        .await;
+    assert_eq!(r.status, 201, "{}", r.body);
+    let partner = uuid(&r.json()["data"]["partner_id"]);
+    let verification = format!("{LIST}/{partner}/verification");
+    let d = w.detail(&verifier, partner).await;
+    let docs: Vec<String> = d["license_documents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|x| x["license_document_id"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(d["license_documents"][0]["reviewed_at"], Value::Null);
+    assert_eq!(d["status_reason"], Value::Null);
+
+    // Dokumen masih Menunggu: verifikasi ditolak 422 tanpa perubahan.
+    let r = w
+        .post(&verifier, &verification, &json!({"decision": "approve"}))
+        .await;
+    assert_eq!(r.status, 422, "{}", r.body);
+    assert_eq!(
+        field_codes(&r),
+        [pair("license_documents", "not_all_approved")]
+    );
+
+    // Penolakan tanpa alasan, persetujuan beralasan, dan field tidak dikenal: 422.
+    let r = w
+        .post(
+            &verifier,
+            &review_path(&docs[0]),
+            &json!({"decision": "reject"}),
+        )
+        .await;
+    assert_eq!(r.status, 422, "{}", r.body);
+    assert_eq!(field_codes(&r), [pair("rejection_reason", "required")]);
+    let r = w
+        .post(
+            &verifier,
+            &review_path(&docs[0]),
+            &json!({"decision": "approve", "rejection_reason": "tidak perlu"}),
+        )
+        .await;
+    assert_eq!(r.status, 422, "{}", r.body);
+    let r = w
+        .post(
+            &verifier,
+            &review_path(&docs[0]),
+            &json!({"decision": "approve", "lain": 1}),
+        )
+        .await;
+    assert_eq!(r.status, 422, "{}", r.body);
+
+    // Setujui kedua dokumen; dokumen yang sudah diperiksa tidak dapat diperiksa ulang (3005).
+    for doc in &docs {
+        let r = w
+            .post(
+                &verifier,
+                &review_path(doc),
+                &json!({"decision": "approve"}),
+            )
+            .await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        assert_eq!(r.json()["data"]["review_status"], "approved");
+        assert_eq!(r.json()["data"]["license_document_id"], doc.as_str());
+    }
+    let r = w
+        .post(
+            &verifier,
+            &review_path(&docs[0]),
+            &json!({"decision": "approve"}),
+        )
+        .await;
+    assert_eq!((r.status, rc(&r).as_str()), (409, "3005"), "{}", r.body);
+    let row = sqlx::query!(
+        "SELECT review_status, reviewed_by, reviewed_at, rejection_reason \
+           FROM app.partner_license_document WHERE id = $1",
+        docs[0].parse::<Uuid>().unwrap()
+    )
+    .fetch_one(&w.app)
+    .await
+    .unwrap();
+    assert_eq!(row.review_status, "approved");
+    assert_eq!(row.reviewed_by, Some(verifier_id));
+    assert!(row.reviewed_at.is_some());
+    assert!(row.rejection_reason.is_none());
+    let d = w.detail(&verifier, partner).await;
+    assert_eq!(d["conditions"]["documents_approved"], true);
+    assert!(d["license_documents"][0]["reviewed_at"].is_string());
+
+    // Verifikasi: alasan hanya untuk penolakan; persetujuan menjadikan Aktif, kedua kali 3005.
+    let r = w
+        .post(
+            &verifier,
+            &verification,
+            &json!({"decision": "approve", "reason": "x"}),
+        )
+        .await;
+    assert_eq!(r.status, 422, "{}", r.body);
+    let r = w
+        .post(&verifier, &verification, &json!({"decision": "approve"}))
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(r.json()["data"]["lifecycle_status"], "active");
+    assert_eq!(r.json()["data"]["partner_id"], partner.to_string());
+    let row = sqlx::query!(
+        "SELECT lifecycle_status, status_reason, updated_by, integration_status \
+           FROM app.partner WHERE id = $1",
+        partner
+    )
+    .fetch_one(&w.app)
+    .await
+    .unwrap();
+    assert_eq!(row.lifecycle_status, "active");
+    assert!(row.status_reason.is_none());
+    assert_eq!(row.updated_by, Some(verifier_id));
+    // Integrasi tidak ikut berubah (US-1405); syarat tampil integrasi tetap belum terpenuhi.
+    assert_eq!(row.integration_status, "not_started");
+    let r = w
+        .post(&verifier, &verification, &json!({"decision": "approve"}))
+        .await;
+    assert_eq!((r.status, rc(&r).as_str()), (409, "3005"), "{}", r.body);
+    let d = w.detail(&verifier, partner).await;
+    assert_eq!(d["lifecycle_status"], "active");
+    assert_eq!(d["conditions"]["integration_active"], false);
+
+    // Rekanan Aktif tidak dihapus lewat pendaftaran (3005).
+    let r = w
+        .post(
+            &verifier,
+            &format!("{LIST}/{partner}/delete"),
+            &json!({"delete_reason": "uji"}),
+        )
+        .await;
+    assert_eq!((r.status, rc(&r).as_str()), (409, "3005"), "{}", r.body);
+
+    // Audit E-10: status sebelum dan sesudah untuk rekanan dan setiap dokumen.
+    let ev = w.events_of(partner).await;
+    assert_eq!(actions(&ev), ["partner_registered", "partner_verified"]);
+    assert_eq!(ev[1]["event_code"], "e_10");
+    assert_eq!(
+        ev[1]["before_values"]["lifecycle_status"],
+        "pending_verification"
+    );
+    assert_eq!(ev[1]["after_values"]["lifecycle_status"], "active");
+    assert_events_complete(&ev[1..], &["e_10"]);
+    for doc in &docs {
+        let e = w.events_of(doc.parse().unwrap()).await;
+        assert_eq!(
+            actions(&e),
+            [
+                "partner_license_document_added",
+                "partner_license_document_reviewed"
+            ]
+        );
+        assert_eq!(e[1]["before_values"]["review_status"], "pending");
+        assert_eq!(e[1]["after_values"]["review_status"], "approved");
+        assert_eq!(e[1]["tenant_id"], partner.to_string());
+        assert_events_complete(&e[1..], &["e_10"]);
+    }
+
+    // Sub-peran selain Verifikator 403 tanpa efek; dokumen atau rekanan tidak dikenal 404.
+    for roles in [&["super_admin"][..], &["finance"][..]] {
+        let (_, sub) = w.admin(roles).await;
+        let r = w
+            .post(
+                &sub,
+                &review_path(&docs[1]),
+                &json!({"decision": "approve"}),
+            )
+            .await;
+        assert_eq!(r.status, 403, "{roles:?}");
+        let r = w
+            .post(
+                &sub,
+                &verification,
+                &json!({"decision": "reject", "reason": "uji"}),
+            )
+            .await;
+        assert_eq!(r.status, 403, "{roles:?}");
+    }
+    let r = w
+        .post(
+            &verifier,
+            &review_path(&new_id().to_string()),
+            &json!({"decision": "approve"}),
+        )
+        .await;
+    assert_eq!(r.status, 404, "{}", r.body);
+    let r = w
+        .post(
+            &verifier,
+            &format!("{LIST}/{}/verification", new_id()),
+            &json!({"decision": "approve"}),
+        )
+        .await;
+    assert_eq!(r.status, 404, "{}", r.body);
+    assert_eq!(w.events_of(partner).await.len(), 2);
+
+    common::assert_sukses(
+        "POST",
+        "/backoffice/v1/partner-license-documents/{license_document_id}/review",
+    );
+    common::assert_sukses(
+        "POST",
+        "/backoffice/v1/partner-onboarding/{partner_id}/verification",
+    );
+}
+
+// trace: US-205 AC2 negatif (dokumen kedaluwarsa tidak disetujui, penolakan dokumen dan pendaftaran beralasan, rekanan
+// Ditolak tidak dapat diputuskan ulang), TD-656 (pendaftaran Ditolak dapat dihapus lunak)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn expired_or_rejected_documents_block_verification_and_partner_is_rejected() {
+    let w = world().await;
+    let (verifier_id, verifier) = w.admin(&["verifier"]).await;
+    let slot = w.upload(&verifier, "image/png", &png(10, 10)).await;
+    let mut body = registration(&legal(), &[&slot]);
+    body["license_documents"][0]["issued_on"] = json!("2019-01-02");
+    body["license_documents"][0]["expires_on"] = json!("2020-01-02");
+    let r = w.post(&verifier, LIST, &body).await;
+    assert_eq!(r.status, 201, "{}", r.body);
+    let partner = uuid(&r.json()["data"]["partner_id"]);
+    let verification = format!("{LIST}/{partner}/verification");
+    let d = w.detail(&verifier, partner).await;
+    let doc = d["license_documents"][0]["license_document_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    // Kedaluwarsa: tidak dapat disetujui, tanpa perubahan dan tanpa event.
+    let r = w
+        .post(
+            &verifier,
+            &review_path(&doc),
+            &json!({"decision": "approve"}),
+        )
+        .await;
+    assert_eq!(r.status, 422, "{}", r.body);
+    assert_eq!(field_codes(&r), [pair("expires_on", "expired")]);
+    assert_eq!(w.events_of(doc.parse().unwrap()).await.len(), 1);
+
+    // Tolak dokumen dengan alasan; alasan tampil di detail, tidak masuk audit.
+    let r = w
+        .post(
+            &verifier,
+            &review_path(&doc),
+            &json!({"decision": "reject", "rejection_reason": " Izin sintetis kedaluwarsa "}),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(r.json()["data"]["review_status"], "rejected");
+    let d = w.detail(&verifier, partner).await;
+    assert_eq!(
+        d["license_documents"][0]["rejection_reason"],
+        "Izin sintetis kedaluwarsa"
+    );
+    assert_eq!(d["conditions"]["documents_approved"], false);
+
+    // Ada dokumen ditolak: verifikasi tidak dapat disetujui.
+    let r = w
+        .post(&verifier, &verification, &json!({"decision": "approve"}))
+        .await;
+    assert_eq!(r.status, 422, "{}", r.body);
+
+    // Tolak pendaftaran: alasan wajib, status Ditolak dengan alasan.
+    let r = w
+        .post(&verifier, &verification, &json!({"decision": "reject"}))
+        .await;
+    assert_eq!(r.status, 422, "{}", r.body);
+    assert_eq!(field_codes(&r), [pair("reason", "required")]);
+    let r = w
+        .post(
+            &verifier,
+            &verification,
+            &json!({"decision": "reject", "reason": "Izin usaha sintetis tidak berlaku"}),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(r.json()["data"]["lifecycle_status"], "rejected");
+    let d = w.detail(&verifier, partner).await;
+    assert_eq!(d["lifecycle_status"], "rejected");
+    assert_eq!(d["status_reason"], "Izin usaha sintetis tidak berlaku");
+
+    // Rekanan Ditolak: keputusan ulang 3005.
+    let r = w
+        .post(&verifier, &verification, &json!({"decision": "approve"}))
+        .await;
+    assert_eq!((r.status, rc(&r).as_str()), (409, "3005"), "{}", r.body);
+
+    let ev = w.events_of(partner).await;
+    assert_eq!(
+        actions(&ev),
+        ["partner_registered", "partner_verification_rejected"]
+    );
+    assert_eq!(ev[1]["after_values"]["lifecycle_status"], "rejected");
+    assert_events_complete(&ev[1..], &["e_10"]);
+    assert_eq!(w.events_mentioning("Izin sintetis kedaluwarsa").await, 0);
+    assert_eq!(w.events_mentioning("tidak berlaku").await, 0);
+
+    // TD-656: pendaftaran Ditolak dapat dihapus lunak dengan alasan; dokumennya lalu 404.
+    let r = w
+        .post(
+            &verifier,
+            &format!("{LIST}/{partner}/delete"),
+            &json!({"delete_reason": "Pendaftaran ditolak, dibersihkan"}),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let deleted_by: Option<Uuid> =
+        sqlx::query_scalar!("SELECT deleted_by FROM app.partner WHERE id = $1", partner)
+            .fetch_one(&w.app)
+            .await
+            .unwrap();
+    assert_eq!(deleted_by, Some(verifier_id));
+    let r = w
+        .post(
+            &verifier,
+            &review_path(&doc),
+            &json!({"decision": "reject", "rejection_reason": "x"}),
+        )
+        .await;
+    assert_eq!(r.status, 404, "{}", r.body);
+}
+
+// trace: US-205 AC2 negatif: dokumen milik rekanan yang sudah Ditolak tidak dapat diperiksa (3005), tanpa perubahan
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn documents_of_decided_partner_cannot_be_reviewed() {
+    let w = world().await;
+    let (_, verifier) = w.admin(&["verifier"]).await;
+    let slot = w.upload(&verifier, "image/png", &png(9, 9)).await;
+    let r = w
+        .post(&verifier, LIST, &registration(&legal(), &[&slot]))
+        .await;
+    assert_eq!(r.status, 201, "{}", r.body);
+    let partner = uuid(&r.json()["data"]["partner_id"]);
+    let d = w.detail(&verifier, partner).await;
+    let doc = d["license_documents"][0]["license_document_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let r = w
+        .post(
+            &verifier,
+            &format!("{LIST}/{partner}/verification"),
+            &json!({"decision": "reject", "reason": "Data rangkap sintetis"}),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let r = w
+        .post(
+            &verifier,
+            &review_path(&doc),
+            &json!({"decision": "approve"}),
+        )
+        .await;
+    assert_eq!((r.status, rc(&r).as_str()), (409, "3005"), "{}", r.body);
+    let status: String = sqlx::query_scalar!(
+        "SELECT review_status FROM app.partner_license_document WHERE id = $1",
+        doc.parse::<Uuid>().unwrap()
+    )
+    .fetch_one(&w.app)
+    .await
+    .unwrap();
+    assert_eq!(status, "pending");
+}

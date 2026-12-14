@@ -3,8 +3,13 @@
 //!
 //! US-1001 slice 2: email notifikasi pasien. `api::enqueue` menulis job di transaksi pemanggil (muatan: kode
 //! kejadian dan ID akun saja), dan pekerja `jobs` di `rs-backend worker` membaca alamat penerima saat kirim,
-//! merender templat `email-template`, lalu menyerahkan ke SES. Kotak notifikasi di dalam aplikasi (AC4) dan
-//! pemasangan kejadian di modul bisnis menyusul di slice berikutnya.
+//! merender templat `email-template`, lalu menyerahkan ke SES.
+//!
+//! US-1001 slice 3: kanal di dalam aplikasi dan kotak notifikasi (AC1, AC4; CR-007). `api::notify_patient` menulis
+//! setiap kanal matriks EP-10 kejadian itu di transaksi pemanggil (email lewat antrean, notifikasi di dalam aplikasi
+//! langsung ke tabel A15.1). Endpoint pasien `/patient/v1/notifications` (berkas `http`, `inbox`, `repo`): daftar
+//! urut terbaru dengan tanda dibaca, jumlah belum dibaca, tandai satu dan tandai semua dibaca (A15.2). Kejadian yang
+//! terpasang: keputusan verifikasi identitas (US-201 AC2/AC3/AC7) dan balasan tiket keluhan (US-1103 AC2).
 //!
 //! CR-047 Paket 4: email aplikasi ke HR korporat. `api::enqueue_corporate` menulis satu job per HR aktif perusahaan
 //! di transaksi pemanggil (muatan: kode kejadian, ID akun, ID perusahaan), antrean `notification_corporate_email`
@@ -14,7 +19,20 @@
 
 pub mod api;
 mod domain;
+mod error;
+mod http;
+mod inbox;
 mod jobs;
 mod mail;
+mod policy;
 mod recipient;
+mod repo;
 mod service;
+
+use crate::app::AppState;
+use authz::PolicyRouter;
+
+/// Rute API pasien modul ini (`openapi/pasien.json`), masing-masing dengan kebijakannya (KEPUTUSAN-127).
+pub(crate) fn patient_router() -> PolicyRouter<AppState> {
+    http::router()
+}

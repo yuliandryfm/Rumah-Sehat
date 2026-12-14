@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT review_status FROM app.partner_license_document WHERE partner_id = $1 AND deleted_at IS NULL AND review_status <> 'superseded'",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "review_status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "partner_license_document",
+            "name": "review_status"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "fbee84e714da73e5b56c90ec7f6d7f0c2c083c5728e5df4263a2447a9dd78432"
+}

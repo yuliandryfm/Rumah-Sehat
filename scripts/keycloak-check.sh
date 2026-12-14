@@ -89,7 +89,7 @@ for alat in docker python3 flock; do
     exit 1
   fi
 done
-for f in "$COMPOSE_FILE" infra/keycloak/keycloak.conf infra/keycloak/realms/pasien.json infra/keycloak/realms/admin.json infra/keycloak/realms/korporat.json \
+for f in "$COMPOSE_FILE" infra/keycloak/keycloak.conf infra/keycloak/realms/pasien.json infra/keycloak/realms/admin.json infra/keycloak/realms/korporat.json infra/keycloak/realms/nakes.json \
   infra/keycloak/test/keycloak_check.py infra/keycloak/test/kc_http.py infra/keycloak/test/keycloak_deploy_guard.py \
   infra/keycloak/test/test_keycloak_deploy_guard.py infra/keycloak/test/SmtpSink.java \
   infra/keycloak/test/SesTiruan.java \
@@ -152,10 +152,11 @@ baca_env() { # baca_env <NAMA> [bawaan]
   printf '%s' "${nilai:-${2:-}}"
 }
 
-VAR_REALM="RS_KC_SMTP_HOST RS_KC_SMTP_PORT RS_KC_SMTP_FROM RS_KC_PASIEN_MOBILE_REDIRECT_URI \
+VAR_REALM="RS_KC_SMTP_HOST RS_KC_SMTP_PORT RS_KC_SMTP_FROM RS_KC_PASIEN_MOBILE_REDIRECT_URI RS_KC_NAKES_MOBILE_REDIRECT_URI \
 RS_KC_BACKOFFICE_BFF_REDIRECT_URI RS_KC_BACKOFFICE_BFF_SECRET RS_KC_PORTAL_BFF_REDIRECT_URI RS_KC_PORTAL_BFF_SECRET \
 RS_KC_KORPORAT_BFF_REDIRECT_URI RS_KC_KORPORAT_BFF_SECRET \
-RS_KC_EVENT_READER_PASIEN_SECRET RS_KC_EVENT_READER_ADMIN_SECRET RS_KC_EVENT_READER_KORPORAT_SECRET RS_KC_ADMIN_MANAGER_SECRET RS_KC_IDP_WORKER_KORPORAT_SECRET RS_KC_IDP_WORKER_PASIEN_SECRET RS_KC_IDP_WORKER_ADMIN_SECRET"
+RS_KC_EVENT_READER_PASIEN_SECRET RS_KC_EVENT_READER_ADMIN_SECRET RS_KC_EVENT_READER_KORPORAT_SECRET RS_KC_ADMIN_MANAGER_SECRET RS_KC_IDP_WORKER_KORPORAT_SECRET RS_KC_IDP_WORKER_PASIEN_SECRET RS_KC_IDP_WORKER_ADMIN_SECRET \
+RS_KC_EVENT_READER_NAKES_SECRET RS_KC_IDP_WORKER_NAKES_SECRET"
 
 acak() { python3 -c 'import secrets; print(secrets.token_urlsafe(32))'; }
 
@@ -255,6 +256,8 @@ else
   export KC_CHECK_ADMIN_PASSWORD
   export RS_KC_SMTP_HOST="email-relay" RS_KC_SMTP_PORT="2525" RS_KC_SMTP_FROM="noreply@uji.invalid"
   export RS_KC_PASIEN_MOBILE_REDIRECT_URI="id.ruangsehat.pasien.dev:/oauth2redirect"
+  # Realm nakes (EN-17): klien publik aplikasi tenaga kesehatan; nilai uji, skema aplikasi final ditetapkan repo mobile.
+  export RS_KC_NAKES_MOBILE_REDIRECT_URI="id.ruangsehat.nakes.dev:/oauth2redirect"
   export RS_KC_BACKOFFICE_BFF_REDIRECT_URI="http://127.0.0.1:3000/auth/callback"
   export RS_KC_PORTAL_BFF_REDIRECT_URI="http://127.0.0.1:3001/auth/callback"
   export RS_KC_KORPORAT_BFF_REDIRECT_URI="http://127.0.0.1:3002/auth/callback"
@@ -277,6 +280,10 @@ else
   # Idem realm admin (US-208 TD-102, ADR-030 langkah 5): undangan dan penonaktifan admin dari backoffice.
   RS_KC_IDP_WORKER_ADMIN_SECRET="$(acak)"
   export RS_KC_IDP_WORKER_KORPORAT_SECRET RS_KC_IDP_WORKER_PASIEN_SECRET RS_KC_IDP_WORKER_ADMIN_SECRET
+  # Realm nakes (EN-17): pengambil event dan worker IdP (pendaftaran tenaga kesehatan US-202 lewat worker, ADR-030).
+  RS_KC_EVENT_READER_NAKES_SECRET="$(acak)"
+  RS_KC_IDP_WORKER_NAKES_SECRET="$(acak)"
+  export RS_KC_EVENT_READER_NAKES_SECRET RS_KC_IDP_WORKER_NAKES_SECRET
   for alat in cargo openssl; do
     if ! command -v "$alat" >/dev/null 2>&1; then
       echo "$alat tidak ditemukan di PATH (mode ephemeral: relay email F1-T36)" >&2
@@ -579,13 +586,14 @@ export KC_CHECK_SINK_CONTAINER="$SINK" KC_CHECK_SINK_PORT="$SINK_PORT"
 # Review keamanan TD-200 T1 (KEPUTUSAN-871): kedua mode mewajibkan skenario kode WhatsApp korporat (python keluar 2 bila
 # kode tetap tidak diteruskan), ditambah batas bawah jumlah LULUS per mode (run 2026-12-03/04: ephemeral 1231,
 # compose 1178; batas diberi ruang untuk perubahan kecil, dinaikkan bila skenario bertambah). TD-204 (KEPUTUSAN-878):
-# dinaikkan dari run hijau 2026-12-04 (ephemeral 1317, compose 1264).
+# dinaikkan dari run hijau 2026-12-04 (ephemeral 1317, compose 1264). EN-17 (realm nakes): ephemeral dinaikkan dari run
+# hijau 2026-12-13 (2716 lulus, empat realm); compose belum diukur ulang dengan realm nakes.
 export KC_CHECK_WA_WAJIB=1
 if [ "$MODE" = "ephemeral" ]; then
-  export KC_CHECK_MIN_LULUS=1300
+  export KC_CHECK_MIN_LULUS=2650
 else
   export KC_CHECK_MIN_LULUS=1250
 fi
 if [ -n "$RINCI" ]; then export KC_CHECK_RINCI=1; fi
-echo "==> test realm pasien dan admin"
+echo "==> test realm pasien, admin, korporat, dan nakes"
 python3 -I -B infra/keycloak/test/keycloak_check.py

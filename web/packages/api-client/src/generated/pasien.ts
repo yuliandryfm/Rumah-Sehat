@@ -422,6 +422,115 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/patient/v1/notifications": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Kotak notifikasi akun pemanggil, terbaru lebih dulu, dengan tanda dibaca (US-1001 AC4, CR-007). */
+        get: operations["notification_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/patient/v1/notifications/read-all": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Menandai semua notifikasi pemanggil yang belum dibaca sudah dibaca (tombol "Tandai dibaca", wireframe A02). */
+        post: operations["notification_mark_all_read"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/patient/v1/notifications/unread-count": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Jumlah notifikasi akun pemanggil yang belum dibaca (penanda di beranda). */
+        get: operations["notification_unread_count"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/patient/v1/notifications/{notification_id}/read": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Menandai satu notifikasi milik pemanggil sudah dibaca. Idempoten. Notifikasi milik akun lain dijawab 404. */
+        post: operations["notification_mark_read"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/patient/v1/partners": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Cari klinik dan lab rekanan yang aktif dan terintegrasi beserta layanannya, berdasarkan jenis, kota, dan nama
+         *     layanan (US-401 AC1, AC3). Lokasi perangkat tidak diperlukan. Harga dan jadwal belum termasuk (sumbernya belum
+         *     tersedia).
+         */
+        get: operations["patient_partner_search"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/patient/v1/partners/{partner_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Detail satu klinik atau lab beserta semua layanannya (US-401 AC1). Rekanan yang tidak ada, nonaktif, atau belum
+         *     terintegrasi dijawab 404 yang sama.
+         */
+        get: operations["patient_partner_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/patient/v1/profile": {
         parameters: {
             query?: never;
@@ -1175,6 +1284,38 @@ export interface components {
              */
             size_bytes: number;
         };
+        /** @description Hasil tandai semua dibaca. */
+        MarkedAllReadDto: {
+            /** @description Masih ada notifikasi belum dibaca (lebih dari 1000 per permintaan); kirim ulang permintaan. */
+            has_more: boolean;
+            /**
+             * Format: int64
+             * @description Jumlah notifikasi yang baru ditandai dibaca oleh permintaan ini.
+             * @example 2
+             */
+            marked_count: number;
+        };
+        /** @description Hasil tandai semua dibaca. */
+        MarkedAllReadEnvelope: {
+            data: components["schemas"]["MarkedAllReadDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /** @description Notifikasi yang ditandai dibaca. */
+        MarkedReadDto: {
+            /** @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b */
+            notification_id: string;
+            /**
+             * Format: date-time
+             * @description Waktu pertama ditandai dibaca (penandaan ulang mengembalikan waktu yang sama).
+             * @example 2027-03-01T03:05:00Z
+             */
+            read_at: string;
+        };
+        /** @description Notifikasi yang ditandai dibaca. */
+        MarkedReadEnvelope: {
+            data: components["schemas"]["MarkedReadDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
         /**
          * @description Pasangan nama-nilai (field formulir POST atau header PUT). Nilainya bagian dari tanda tangan URL unggah
          *     (rahasia berumur pendek): tanpa `Debug` (KEPUTUSAN-122).
@@ -1182,6 +1323,62 @@ export interface components {
         NameValueDto: {
             name: string;
             value: string;
+        };
+        /**
+         * @description Satu notifikasi di kotak notifikasi. Tanpa teks jadi: aplikasi menampilkan judul dan isi dari `template_code`
+         *     (KEPUTUSAN-42). Isi tidak pernah memuat diagnosis, nama obat, nilai hasil lab, atau isi chat (AB-73).
+         */
+        NotificationDto: {
+            /**
+             * Format: date-time
+             * @description Waktu kejadian (jam server).
+             * @example 2027-03-01T03:00:00Z
+             */
+            created_at: string;
+            /**
+             * @description Kejadian matriks EP-10: `identity_approved`, `identity_rejected`, `complaint_replied` (daftar bertambah).
+             * @example identity_approved
+             */
+            event_type: string;
+            /** @description Sudah dibaca (tanda "Baru"/"Dibaca"). */
+            is_read: boolean;
+            /** @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b */
+            notification_id: string;
+            /**
+             * Format: date-time
+             * @description Waktu pertama ditandai dibaca; `null` bila belum.
+             * @example null
+             */
+            read_at: string | null;
+            /**
+             * @description ID tujuan saat diketuk (pengajuan verifikasi atau tiket keluhan); `null` bila tanpa tujuan.
+             * @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2c
+             */
+            target_id: string | null;
+            /**
+             * @description Jenis tujuan saat diketuk: `identity_verification_request` atau `complaint_ticket` (daftar bertambah);
+             *     `null` bila tanpa tujuan.
+             * @example identity_verification_request
+             */
+            target_type: string | null;
+            /**
+             * @description Kode templat teks yang ditampilkan aplikasi.
+             * @example identity_approved
+             */
+            template_code: string;
+        };
+        /** @description `data` daftar berpaginasi kursor, sama dengan `envelope::ItemPage`. */
+        NotificationListData: {
+            /** @description Apakah masih ada data setelah halaman ini. */
+            has_more: boolean;
+            items: components["schemas"]["NotificationDto"][];
+            /** @description Cursor halaman berikutnya; `null` bila tidak ada. */
+            next_cursor: string | null;
+        };
+        /** @description Halaman kotak notifikasi (ADR-034 butir 3). */
+        NotificationListEnvelope: {
+            data: components["schemas"]["NotificationListData"];
+            metadata: components["schemas"]["SuccessMetadata"];
         };
         /**
          * @description Pengirim pesan menurut pasien.
@@ -1197,6 +1394,83 @@ export interface components {
             created_at: string;
             /** @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b */
             message_id: string;
+        };
+        /** @description Satu klinik atau lab beserta layanannya. */
+        PatientPartnerDto: {
+            /** @example Jl. Contoh No. 1 */
+            address_line: string;
+            /** @example Kota Makassar */
+            city_name: string;
+            /**
+             * @description Nama tampilan rekanan.
+             * @example Lab Rekanan Z
+             */
+            display_name: string;
+            /** @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2d */
+            id: string;
+            /**
+             * Format: double
+             * @description Lintang lokasi rekanan; `null` bila tidak diisi.
+             */
+            latitude: number | null;
+            /**
+             * Format: double
+             * @description Bujur lokasi rekanan; `null` bila tidak diisi.
+             */
+            longitude: number | null;
+            partner_type: components["schemas"]["PatientPartnerTypeDto"];
+            /** @example Sulawesi Selatan */
+            province_name: string;
+            /** @description Layanan rekanan. Pada hasil pencarian dengan `q`, hanya layanan yang namanya cocok. */
+            services: components["schemas"]["PatientServiceDto"][];
+            /**
+             * @description Zona waktu lokasi rekanan (nama IANA) untuk label jadwal, misalnya "WITA" (AB-40).
+             * @example Asia/Makassar
+             */
+            time_zone: string;
+        };
+        /** @description Respons detail satu klinik atau lab. */
+        PatientPartnerEnvelope: {
+            data: components["schemas"]["PatientPartnerDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /** @description `data` daftar berpaginasi kursor, sama dengan `envelope::ItemPage`. */
+        PatientPartnerPageData: {
+            /** @description Apakah masih ada data setelah halaman ini. */
+            has_more: boolean;
+            items: components["schemas"]["PatientPartnerDto"][];
+            /** @description Cursor halaman berikutnya; `null` bila tidak ada. */
+            next_cursor: string | null;
+        };
+        /** @description Respons satu halaman hasil pencarian klinik dan lab. */
+        PatientPartnerPageEnvelope: {
+            data: components["schemas"]["PatientPartnerPageData"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /**
+         * @description Jenis rekanan yang dapat dicari pasien.
+         * @enum {string}
+         */
+        PatientPartnerTypeDto: "clinic" | "lab";
+        /** @description Satu layanan rekanan. */
+        PatientServiceDto: {
+            /** @description Deskripsi atau isi layanan; `null` bila tidak ada. */
+            description: string | null;
+            /**
+             * @description ID pilihan layanan rekanan (dipakai saat memesan).
+             * @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b
+             */
+            id: string;
+            /**
+             * @description Nama layanan atau pemeriksaan.
+             * @example Pemeriksaan darah lengkap
+             */
+            name: string;
+            /**
+             * @description ID jenis layanan di master Ruang Sehat (sama untuk rekanan yang berbeda).
+             * @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2c
+             */
+            service_type_id: string;
         };
         /** @description Detail tiket untuk pasien (US-1103 AC2). */
         PatientTicketDto: components["schemas"]["TicketSummaryDto"] & {
@@ -1488,6 +1762,19 @@ export interface components {
             ticket_id: string;
             /** @example TK-270301-2HQ8WN */
             ticket_number: string;
+        };
+        /** @description Jumlah notifikasi belum dibaca. */
+        UnreadCountDto: {
+            /**
+             * Format: int64
+             * @example 2
+             */
+            unread_count: number;
+        };
+        /** @description Jumlah notifikasi belum dibaca. */
+        UnreadCountEnvelope: {
+            data: components["schemas"]["UnreadCountDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
         };
         /**
          * @description Simpan profil (US-105 AC1, AC1a, AC1b). Penggantian penuh: `phone` yang tidak dikirim atau `null`
@@ -3426,6 +3713,328 @@ export interface operations {
             };
             /** @description Kuota slot unggah per akun terlampaui (1006). */
             429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    notification_list: {
+        parameters: {
+            query?: {
+                /** @description Cursor dari `data.next_cursor` halaman sebelumnya (UUID). */
+                cursor?: string;
+                /** @description Jumlah item (1-100, bawaan 20). */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Halaman kotak notifikasi milik pemanggil. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotificationListEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah atau bukan realm pasien, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Parameter tidak valid. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Galat tak terduga. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    notification_mark_all_read: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Notifikasi belum dibaca ditandai dibaca. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MarkedAllReadEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah atau bukan realm pasien, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Galat tak terduga. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    notification_unread_count: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Jumlah belum dibaca. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnreadCountEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah atau bukan realm pasien, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Galat tak terduga. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    notification_mark_read: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID notifikasi (UUID). */
+                notification_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Ditandai dibaca (atau sudah sebelumnya). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MarkedReadEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah atau bukan realm pasien, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Notifikasi tidak ada atau bukan milik akun ini (KU-03). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Galat tak terduga. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    patient_partner_search: {
+        parameters: {
+            query?: {
+                /** @description Jenis rekanan; kosong = klinik dan lab. */
+                partner_type?: components["schemas"]["PatientPartnerTypeDto"];
+                /** @description Bagian nama kota rekanan (tanpa membedakan huruf besar/kecil, paling banyak 100 karakter). */
+                city?: string;
+                /** @description Bagian nama layanan atau pemeriksaan (tanpa membedakan huruf besar/kecil, paling banyak 100 karakter). */
+                q?: string;
+                /** @description Cursor dari `data.next_cursor` halaman sebelumnya (UUID). */
+                cursor?: string;
+                /** @description Jumlah item (1-100, bawaan 20). */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Satu halaman klinik dan lab, urut nama. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PatientPartnerPageEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Parameter tidak valid (jenis, teks pencarian, cursor, atau jumlah item). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    patient_partner_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID rekanan (UUID). */
+                partner_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Detail klinik atau lab. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PatientPartnerEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Rekanan tidak ada, nonaktif, atau belum terintegrasi. */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

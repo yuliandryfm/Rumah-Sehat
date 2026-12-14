@@ -47,6 +47,7 @@ use super::self_decision::SelfDecisionGuard;
 use super::service::{
     RequestEvent, audit_context, client_ip, record_failed, request_event, status_change,
 };
+use crate::modules::notification::api::{NotificationEvent, notify_patient};
 use crate::modules::platform::api::{
     self as files, DownloadRequest, DownloadTicket, FileAccess, UploadPurpose,
 };
@@ -57,8 +58,9 @@ use crypto::{
     load_data_key,
 };
 use envelope::{FieldError, Meta};
-use foundation::{Uuid, new_id};
+use foundation::{FixedClock, Uuid, new_id};
 use observability::security;
+use sqlx::PgConnection;
 use std::convert::Infallible;
 
 /// Sub-peran yang boleh membuka foto dokumen identitas (US-201 AC6). Sama dengan kebijakan rute;
@@ -450,6 +452,7 @@ pub(super) async fn approve(
     let event_actor = principal.clone();
     let event_context = context.clone();
     let actor_id = principal.account_id();
+    let notice = DecisionNotice::new(s, &target, request_id, true);
     let result = in_audited_tx(&s.pool, s.clock.as_ref(), move |conn| {
         Box::pin(async move {
             repo::lock_care_recipient(conn, care_recipient_id)
@@ -501,6 +504,7 @@ pub(super) async fn approve(
                 .await
                 .map_err(decision_transition_error)?
             };
+            notice.send(conn).await?;
             let event = request_event(
                 &event_actor,
                 RequestEvent {
@@ -535,6 +539,48 @@ pub(super) async fn approve(
         result,
     )
     .await
+}
+
+/// Pemberitahuan keputusan verifikasi ke pasien pemilik akun penerima layanan (US-201 AC2, AC3/AC7; US-1001 AC1):
+/// ditulis di transaksi keputusan setelah transisi berhasil, sehingga keputusan yang kalah bersaing atau batal tidak
+/// pernah memberi tahu. Penerima = akun pemilik pasien (juga untuk pengajuan anggota keluarga); jam = jam keputusan.
+struct DecisionNotice {
+    event: NotificationEvent,
+    account_id: Uuid,
+    request_id: Uuid,
+    clock: FixedClock,
+}
+
+impl DecisionNotice {
+    fn new(
+        s: &IdentityServices,
+        target: &DecisionTarget,
+        request_id: Uuid,
+        approved: bool,
+    ) -> Self {
+        Self {
+            event: if approved {
+                NotificationEvent::IdentityApproved
+            } else {
+                NotificationEvent::IdentityRejected
+            },
+            account_id: target.owner_account_id,
+            request_id,
+            clock: FixedClock::new(s.clock.now()),
+        }
+    }
+
+    async fn send(&self, conn: &mut PgConnection) -> Result<(), ProfileError> {
+        notify_patient(
+            conn,
+            self.event,
+            self.account_id,
+            self.request_id,
+            &self.clock,
+        )
+        .await
+        .map_err(|_| ProfileError::Internal("identity_decision_notification"))
+    }
 }
 
 fn decision_transition_error(
@@ -665,6 +711,7 @@ pub(super) async fn reject(
 
     let event_actor = principal.clone();
     let event_context = context.clone();
+    let notice = DecisionNotice::new(s, &target, request_id, false);
     let result = in_audited_tx(&s.pool, s.clock.as_ref(), move |conn| {
         Box::pin(async move {
             repo::lock_care_recipient(conn, care_recipient_id)
@@ -707,6 +754,7 @@ pub(super) async fn reject(
                 .await
                 .map_err(decision_transition_error)?
             };
+            notice.send(conn).await?;
             let reason_value =
                 Value::code(reason.as_str()).map_err(|_| ProfileError::Internal("audit_value"))?;
             let event = request_event(

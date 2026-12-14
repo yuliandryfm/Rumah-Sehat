@@ -100,7 +100,9 @@ RINCI = os.environ.get("KC_CHECK_RINCI") == "1"
 MULAI_UJI = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 5))
 
 # Audiens API backend per realm (AUTH_*_AUDIENCE di konfigurasi rs-backend; CR-028, TD-176).
-AUDIENS_API = {"pasien": "rs-patient-api", "admin": "rs-backoffice-api", "korporat": "rs-corporate-api"}
+# Realm `nakes` (EN-17 bagian backend, KEPUTUSAN-1497): audiens `rs-health-worker-api` (pola nama audiens realm lain).
+AUDIENS_API = {"pasien": "rs-patient-api", "admin": "rs-backoffice-api", "korporat": "rs-corporate-api",
+               "nakes": "rs-health-worker-api"}
 
 KLIEN = {
     "pasien": {
@@ -118,26 +120,34 @@ KLIEN = {
         "redirect": env("RS_KC_KORPORAT_BFF_REDIRECT_URI"),
         "secret": env("RS_KC_KORPORAT_BFF_SECRET"),
     },
+    # EN-17: klien publik aplikasi Flutter tenaga kesehatan, PKCE lewat browser sistem (ADR-011 butir 7).
+    "nakes": {
+        "client_id": "rs-nakes-mobile",
+        "redirect": env("RS_KC_NAKES_MOBILE_REDIRECT_URI"),
+        "secret": None,
+    },
 }
 KLIEN_LAIN = {
     "admin": [("rs-portal-bff", env("RS_KC_PORTAL_BFF_REDIRECT_URI"), False)],
     "pasien": [],
     "korporat": [],
+    "nakes": [],
 }
 # Post logout redirect eksplisit (permintaan pemilik, Telegram 2026-12-09 08:10 UTC): aplikasi pasien kembali ke aplikasi
 # sesudah RP-initiated logout. Keycloak 26.8.2 menyimpannya di atribut klien `post.logout.redirect.uris` (pemisah `##`).
-POST_LOGOUT = {"rs-pasien-mobile": KLIEN["pasien"]["redirect"]}
+POST_LOGOUT = {"rs-pasien-mobile": KLIEN["pasien"]["redirect"], "rs-nakes-mobile": KLIEN["nakes"]["redirect"]}
 # korporat: idle 30 menit (US-1904 AC6, NFR-SEC-04), mutlak 12 jam (F1-T85). pasien: 30 hari idle / 90 hari mutlak
 # (ADR-011 butir 7, ditegaskan KEPUTUSAN-1348; tempat ubah = ssoSession* di infra/keycloak/realms/pasien.json).
-SESI = {"pasien": (2592000, 7776000), "admin": (1800, 43200), "korporat": (1800, 43200)}
+# nakes: 7 hari idle / 30 hari mutlak (ADR-011 butir 7, "Tenaga kesehatan mobile"; EN-17).
+SESI = {"pasien": (2592000, 7776000), "admin": (1800, 43200), "korporat": (1800, 43200), "nakes": (604800, 2592000)}
 # Ingat perangkat (CR-044, `[USER]` 2026-11-28: kotak ditampilkan B 16:58, batas sesi A 17:15): hanya korporat yang mengaktifkan rememberMe, dengan batas idle/mutlak
 # SAMA dengan batas biasa (NFR-SEC-04, US-1904 AC6, ADR-011 butir 7); realm lain tetap mati dan tidak memakai nilai khusus.
-INGAT_PERANGKAT = {"pasien": False, "admin": False, "korporat": True}
+INGAT_PERANGKAT = {"pasien": False, "admin": False, "korporat": True, "nakes": False}
 
 # F1-T76 (CR-017, US-103 AC6): ubah password saat login lewat AIA kc_action=UPDATE_PASSWORD di realm ini. Realm
 # `korporat` di luar cakupan task (kebijakan password-nya tidak diubah). Faktor kedua mengikuti realm: TOTP di admin,
 # kode WhatsApp di pasien (CR-048 B48-T3).
-UBAH_PASSWORD_AIA = ("pasien", "admin")
+UBAH_PASSWORD_AIA = ("pasien", "admin", "nakes")
 
 LULUS = 0
 GAGAL = 0
@@ -284,8 +294,13 @@ def kirim_otp(b, r, kode):
 # A32-T6 (ADR-032 butir 2) dan CR-048 B48-T3 (KEPUTUSAN-1340): realm korporat dan pasien memakai kode WhatsApp
 # (rs-wa-otp-form) sebagai faktor kedua; admin tetap TOTP (TD-450). Sama dengan keycloak_deploy_guard.REALM_WA dan
 # provider WaRealm.SERVED.
-REALM_WA = ("korporat", "pasien")
-FORM_F2 = {"pasien": "kc-rs-wa-otp-form", "admin": "kc-otp-login-form", "korporat": "kc-rs-wa-otp-form"}
+# B48-T4 (EN-17): realm nakes memakai kode WhatsApp sejak dibuat. Sama dengan keycloak_deploy_guard.REALM_WA.
+REALM_WA = ("korporat", "pasien", "nakes")
+FORM_F2 = {"pasien": "kc-rs-wa-otp-form", "admin": "kc-otp-login-form", "korporat": "kc-rs-wa-otp-form",
+           "nakes": "kc-rs-wa-otp-form"}
+# Mode kode pemulihan per realm (atribut realm rs-wa-recovery-codes, KEPUTUSAN-1341): wajib untuk staf, termasuk tenaga
+# kesehatan; opsional untuk pasien dan HR (Q48-2 = B, KEPUTUSAN-664).
+KODE_PEMULIHAN_WAJIB = ("nakes",)
 
 
 def kirim_f2(realm, b, r, kode):
@@ -964,7 +979,9 @@ def cek_penguncian_dan_pesan(realm):
 TEMA = "ruang-sehat"
 # Tema login per realm (CR-044, CR-048 B48-T3, CR-055 paket 2): semua realm memakai tema turunan ruang-sehat; korporat
 # dan pasien dengan halaman kode WhatsApp, admin dengan tampilan Back Office arah 4 hijau (tetap TOTP, TD-450).
-TEMA_LOGIN = {"pasien": "ruang-sehat-pasien", "admin": "ruang-sehat-admin", "korporat": "ruang-sehat-korporat"}
+# nakes memakai tema pasien: wireframe B01 "Tema login Keycloak yang sama dengan pasien" (EN-17).
+TEMA_LOGIN = {"pasien": "ruang-sehat-pasien", "admin": "ruang-sehat-admin", "korporat": "ruang-sehat-korporat",
+              "nakes": "ruang-sehat-pasien"}
 # Tema email per realm (TD-81): korporat memakai tema email korporat (parent ruang-sehat) dengan teks HR; admin tetap
 # tema email ruang-sehat (CR-055 paket 2 hanya mengubah tampilan login).
 TEMA_EMAIL = dict(TEMA_LOGIN, admin=TEMA)
@@ -1048,6 +1065,7 @@ def sumber_tema(tema, rel):
 # Aset tema repo yang wajib dirujuk ber-versi di halaman login per realm (selain yang ditemukan dari halaman).
 ASET_BERVERSI_WAJIB = {
     "pasien": {"css/tokens.css", "css/ruang-sehat.css"},
+    "nakes": {"css/tokens.css", "css/ruang-sehat.css"},
     "admin": {"css/tokens.css", "css/ruang-sehat.css", "css/backoffice.css", "js/rsKodeAngka.js", "img/logo.svg",
               "fonts/InstrumentSans-wght.woff2"},
     "korporat": {"css/tokens.css", "css/ruang-sehat.css", "css/korporat.css", "js/rsPasswordPressed.js", "js/rsKodeKotak.js",
@@ -1642,6 +1660,7 @@ def cek_atur_ulang_tidak_melewati_otp(realm, user):
 PESAN_AUTENTIKASI_ULANG = {
     "admin": "Demi keamanan akun, masukkan lagi password Anda saat ini, lalu kode dari aplikasi autentikator.",
     "pasien": "Demi keamanan akun, masukkan lagi password Anda saat ini, lalu kode dari WhatsApp.",
+    "nakes": "Demi keamanan akun, masukkan lagi password Anda saat ini, lalu kode dari WhatsApp.",
 }
 
 
@@ -2542,8 +2561,8 @@ def cek_pekerja_idp(realm):
     klien = {c["clientId"]: c for c in ADMIN.get(f"{realm}/clients")}
     c = klien.get(PEKERJA_IDP)
     # US-208 TD-102 (ADR-030 langkah 5): realm admin ikut disediakan worker (undangan dan penonaktifan admin).
-    if realm not in ("korporat", "pasien", "admin"):
-        periksa(c is None, f"[{realm}] klien {PEKERJA_IDP} hanya ada di realm korporat, pasien, dan admin")
+    if realm not in ("korporat", "pasien", "admin", "nakes"):
+        periksa(c is None, f"[{realm}] klien {PEKERJA_IDP} hanya ada di realm korporat, pasien, admin, dan nakes")
         return
     if not periksa(c is not None, f"[{realm}] klien {PEKERJA_IDP} ada"):
         return
@@ -2624,7 +2643,7 @@ def cek_pekerja_idp(realm):
             "peta-manage-realm": panggil("POST", f"{realm}/users/{uid}/role-mappings/clients/{rm[0]['id']}", manage_realm).status,
             "impersonasi": panggil("POST", f"{realm}/users/{uid}/impersonation").status,
             # Realm lain = setiap realm selain realm worker sendiri (realm sendiri sah 200 untuk manage-users); TD-81.
-            **{f"realm-{lain}": panggil("GET", f"{lain}/users").status for lain in ("master", "admin", "pasien", "korporat") if lain != realm},
+            **{f"realm-{lain}": panggil("GET", f"{lain}/users").status for lain in ("master", "admin", "pasien", "korporat", "nakes") if lain != realm},
             "baca-event": panggil("GET", f"{realm}/events").status,
             "baca-admin-event": panggil("GET", f"{realm}/admin-events").status,
         }
@@ -3309,6 +3328,15 @@ def kirim_enroll(b, r, data):
     return ikuti(b, b.open(f["action"], data))
 
 
+def selesaikan_tawaran_kode(b, r, realm, user):
+    """Tawaran kode pemulihan rs-wa-enroll: lewati pada mode opsional, atau buat lalu konfirmasi pada mode wajib
+    (KODE_PEMULIHAN_WAJIB, KEPUTUSAN-664, KEPUTUSAN-1341)."""
+    if realm in KODE_PEMULIHAN_WAJIB:
+        r = kirim_enroll(b, r, {"recovery-codes": "create"})
+        return simpan_kode_pemulihan(b, r, user) or r
+    return kirim_enroll(b, r, {"recovery-codes": "skip"})
+
+
 def cek_wa_enroll(realm):
     """A32-T5 (ADR-032 butir 6, 7.1, 7.3; KEPUTUSAN-758, 759, 772, 783, 798-800) atas Keycloak, otp-relay, dan relay
     email nyata, sejak A32-T6 dengan required action rs-wa-enroll, atribut, dan alur browser resmi realm. Klien uji
@@ -3453,16 +3481,30 @@ def cek_wa_enroll(realm):
                 periksa(subjek == SUBJEK_NOMOR_TERDAFTAR and nomor_baru[-4:] in isi and nomor_baru not in isi
                         and nomor_baru[3:] not in isi and OTP_KODE not in isi and "action-token" not in isi,
                         f"[{realm}] aktivasi: email hanya memuat 4 digit terakhir, tanpa nomor lengkap, kode, atau tautan", subjek)
-            periksa(langkah_enroll(r) == "offer" and "kc-rs-wa-codes" in r.body and "kc-rs-wa-skip" in r.body,
-                    f"[{realm}] aktivasi: kode pemulihan ditawarkan, dapat dilewati (ADR-032 butir 7.1)")
-            r = kirim_enroll(b, r, {"recovery-codes": "skip"})
-            periksa(langkah_enroll(r) is None and r.status == 200 and kode_klien(r) is None,
-                    f"[{realm}] aktivasi: lewati menutup alur di halaman info", f"HTTP {r.status}")
+            wajib = realm in KODE_PEMULIHAN_WAJIB
+            if wajib:
+                # EN-17 (KEPUTUSAN-664: kode pemulihan wajib untuk staf termasuk tenaga kesehatan; KEPUTUSAN-1341).
+                periksa(langkah_enroll(r) == "offer" and "kc-rs-wa-codes" in r.body and "kc-rs-wa-skip" not in r.body,
+                        f"[{realm}] aktivasi: kode pemulihan wajib ditawarkan tanpa tombol lewati (KEPUTUSAN-664)")
+                r = kirim_enroll(b, r, {"recovery-codes": "skip"})
+                periksa(langkah_enroll(r) == "offer" and "recovery-authn-codes" not in [c[0] for c in kredensial(realm, u.id)],
+                        f"[{realm}] aktivasi: 'lewati' yang dikirim paksa ditolak, tawaran tampil lagi tanpa kode pemulihan")
+                r = selesaikan_tawaran_kode(b, r, realm, u)
+                periksa(r.status == 200 and langkah_enroll(r) is None and kode_klien(r) is None
+                        and k.Page(r.body).form("kc-recovery-codes-settings-form") is None,
+                        f"[{realm}] aktivasi: kode pemulihan dikonfirmasi, alur ditutup di halaman info", f"HTTP {r.status}")
+            else:
+                periksa(langkah_enroll(r) == "offer" and "kc-rs-wa-codes" in r.body and "kc-rs-wa-skip" in r.body,
+                        f"[{realm}] aktivasi: kode pemulihan ditawarkan, dapat dilewati (ADR-032 butir 7.1)")
+                r = kirim_enroll(b, r, {"recovery-codes": "skip"})
+                periksa(langkah_enroll(r) is None and r.status == 200 and kode_klien(r) is None,
+                        f"[{realm}] aktivasi: lewati menutup alur di halaman info", f"HTTP {r.status}")
             tanpa_sesi(b, u, "aktivasi")
             jenis = sorted(x["type"] for x in ADMIN.get(f"{realm}/users/{u.id}/credentials"))
             info = ADMIN.get(f"{realm}/users/{u.id}")
-            periksa(jenis == ["password"] and info.get("emailVerified") is True and not info.get("requiredActions"),
-                    f"[{realm}] aktivasi: email terverifikasi, hanya kredensial password, tanpa required action tersisa", f"{jenis}")
+            harap = ["password", "recovery-authn-codes"] if wajib else ["password"]
+            periksa(jenis == harap and info.get("emailVerified") is True and not info.get("requiredActions"),
+                    f"[{realm}] aktivasi: email terverifikasi, kredensial {harap}, tanpa required action tersisa", f"{jenis}")
             ev = ADMIN.get(f"{realm}/events?user={u.id}&max=50") or []
             periksa(any(e.get("type") == "UPDATE_CREDENTIAL" and (e.get("details") or {}).get("credential_type") == "rs-wa-phone" for e in ev),
                     f"[{realm}] aktivasi: event UPDATE_CREDENTIAL credential_type=rs-wa-phone (E-04)")
@@ -3526,7 +3568,7 @@ def cek_wa_enroll(realm):
                 r = kirim_enroll(b_a, r, {"send": "1"})
                 r = kirim_enroll(b_a, r, {"otp": OTP_KODE})
                 if langkah_enroll(r) == "offer":
-                    r = kirim_enroll(b_a, r, {"recovery-codes": "skip"})
+                    r = selesaikan_tawaran_kode(b_a, r, realm, u)
             periksa(atribut(u).get("rs_wa_phone") == nomor_ganda and kode_klien(r) is None,
                     f"[{realm}] dua tautan: aktivasi selesai lewat tautan baru, nomor terikat")
             pw_aktif = [c.get("createdDate") for c in ADMIN.get(f"{realm}/users/{u.id}/credentials") if c["type"] == "password"]
@@ -5116,7 +5158,7 @@ def main():
     if SKENARIO_PARSIAL:
         return main_parsial()
     try:
-        for realm in ("pasien", "admin", "korporat"):
+        for realm in ("pasien", "admin", "korporat", "nakes"):
             r = k.request("GET", f"{BASE}/realms/{realm}")
             if not periksa(r.status == 200, f"[{realm}] realm ada"):
                 continue

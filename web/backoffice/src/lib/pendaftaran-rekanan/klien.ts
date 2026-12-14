@@ -25,7 +25,7 @@ export type Hasil<T> = { readonly ok: true; readonly data: T } | Gagal;
 /** Teks per kode (docs/05-response-codes.md), dipilih dari kode, bukan dari isi respons mentah. */
 const PESAN_KODE: Record<string, string> = {
   [RC.csrfDitolak]: "Permintaan tidak dapat diverifikasi. Muat ulang halaman lalu coba lagi.",
-  [RC.konflikStatus]: "Rekanan ini tidak lagi menunggu verifikasi, jadi pendaftarannya tidak dapat dihapus. Nonaktifkan lewat kelola akun.",
+  [RC.konflikStatus]: "Status rekanan atau dokumen sudah berubah. Muat ulang halaman untuk melihat keadaan terbaru.",
 };
 
 const PESAN_STATUS: Record<number, string> = {
@@ -74,7 +74,13 @@ export interface KlienPendaftaranRekanan {
   daftarkan(isi: PendaftaranKirim): Promise<Hasil<{ readonly partner_id: string }>>;
   bukaDokumen(dokumenId: string): Promise<Hasil<{ readonly url: string }>>;
   hapus(partnerId: string, alasan: string): Promise<Hasil<unknown>>;
+  /** Pemeriksaan satu dokumen izin (US-205 AC2); alasan hanya untuk penolakan. */
+  periksaDokumen(dokumenId: string, keputusan: Keputusan, alasan: string | null): Promise<Hasil<unknown>>;
+  /** Keputusan verifikasi rekanan (US-205 AC2); alasan hanya untuk penolakan. */
+  putuskan(partnerId: string, keputusan: Keputusan, alasan: string | null): Promise<Hasil<unknown>>;
 }
+
+export type Keputusan = "approve" | "reject";
 
 interface Respons {
   readonly data?: unknown;
@@ -173,6 +179,22 @@ export function buatKlienPendaftaranRekanan(csrfToken: string, opsi: OpsiKlien =
       kerjakan(
         c.POST("/backoffice/v1/partner-license-documents/{license_document_id}/document-download-url", { params: { path: { license_document_id: id } } }),
         (r) => ({ url: (bacaData(r.data) as S["PartnerDocumentUrlDto"]).url }),
+      ),
+    periksaDokumen: (id, keputusan, alasan) =>
+      kerjakan(
+        c.POST("/backoffice/v1/partner-license-documents/{license_document_id}/review", {
+          params: { path: { license_document_id: id } },
+          body: { decision: keputusan, ...(alasan === null ? {} : { rejection_reason: alasan }) },
+        }),
+        (r) => bacaData(r.data),
+      ),
+    putuskan: (id, keputusan, alasan) =>
+      kerjakan(
+        c.POST("/backoffice/v1/partner-onboarding/{partner_id}/verification", {
+          params: { path: { partner_id: id } },
+          body: { decision: keputusan, ...(alasan === null ? {} : { reason: alasan }) },
+        }),
+        (r) => bacaData(r.data),
       ),
     hapus: (id, alasan) =>
       kerjakan(

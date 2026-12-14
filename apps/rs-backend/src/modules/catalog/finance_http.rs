@@ -8,7 +8,7 @@ use super::error::CatalogError;
 use super::finance::{
     self, AccountDecision, FeeKind, FinanceDeps, RejectReason, account_input, cancel_reason_input,
     decision_input, effective_from_input, history_cursor, margin_input, partner_fee_input,
-    tax_profile_input,
+    tax_profile_input, tax_rate_input,
 };
 use super::finance_dto::{
     CorporateAgreementRequest, EffectiveCancelRequest, EffectiveCancelledDto,
@@ -21,7 +21,8 @@ use super::finance_dto::{
     PartnerUploadSlotEnvelope, SettlementAccountCreateRequest, SettlementAccountCreatedDto,
     SettlementAccountCreatedEnvelope, SettlementDecisionDto, SettlementDecisionRequest,
     SettlementDecisionResultDto, SettlementDecisionResultEnvelope, SettlementRejectReasonDto,
-    TaxProfileRequest, TaxSettingsDto, TaxSettingsEnvelope,
+    TaxProfileRequest, TaxRateDto, TaxRateListEnvelope, TaxRateRequest, TaxSettingsDto,
+    TaxSettingsEnvelope,
 };
 use super::policy;
 use crate::app::AppState;
@@ -73,6 +74,10 @@ pub(super) fn router() -> PolicyRouter<AppState> {
         .routes(policy::tax_settings(), routes!(tax_settings))
         .routes(policy::tax_settings(), routes!(set_platform_tax_profile))
         .routes(policy::tax_settings(), routes!(set_fee_treatment))
+        // US-812 AC4: tarif PPN PB-21 hanya Keuangan (sama dengan pengaturan pajak lain).
+        .routes(policy::tax_settings(), routes!(set_tax_rate))
+        .routes(policy::tax_settings(), routes!(tax_rate_history))
+        .routes(policy::tax_settings(), routes!(cancel_tax_rate))
 }
 
 fn deps(state: &AppState) -> FinanceDeps<'_> {
@@ -977,6 +982,134 @@ async fn set_fee_treatment(
     .await;
     match r {
         Ok(d) => created(cid, d),
+        Err(e) => fail(&state, cid, e),
+    }
+}
+
+/// Mengatur tarif PPN PB-21 (US-812 AC4, CR-013): berlaku segera atau pada tanggal mendatang; riwayat tetap; E-14.
+/// Tarif 0% wajib `confirm_zero_rate`. Pesanan yang harganya sudah terkunci memakai tarif saat dikunci (AB-17).
+#[utoipa::path(
+    post,
+    path = "/backoffice/v1/tax-rates",
+    tag = "partner-finance",
+    operation_id = "tax_rate_set",
+    security(("bearer" = [])),
+    request_body(content = TaxRateRequest, content_type = "application/json"),
+    responses(
+        (status = 201, description = "Tarif tersimpan.", body = EffectiveSavedEnvelope, content_type = "application/json"),
+        (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 401, description = READ_401, body = ErrorEnvelope, content_type = "application/json"),
+        (status = 403, description = "Bukan Keuangan.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 409, description = "3005: waktu berlaku sama dengan tarif lain.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 413, description = "1005: badan permintaan terlalu besar.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 415, description = "1004: Content-Type bukan application/json.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 422, description = "Isian tidak valid (tarif di luar 0-100%, tarif 0% tanpa konfirmasi, tanggal lampau atau tanpa offset).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
+    )
+)]
+async fn set_tax_rate(
+    State(state): State<AppState>,
+    Extension(cid): Extension<CorrelationId>,
+    principal: Principal,
+    body: Result<Json<TaxRateRequest>, JsonRejection>,
+) -> Response {
+    let Json(req) = match body {
+        Ok(b) => b,
+        Err(e) => return fail(&state, cid, body_error(&e)),
+    };
+    let r = async {
+        let rate_bp = tax_rate_input(req.rate_bp, req.confirm_zero_rate)?;
+        let from = effective_from_input(req.effective_from.as_deref(), state.clock().now())?;
+        let s =
+            finance::set_tax_rate(state.pool(), state.clock(), &principal, rate_bp, from).await?;
+        EffectiveSavedDto::from_saved(s).map_err(dto_error)
+    }
+    .await;
+    match r {
+        Ok(d) => created(cid, d),
+        Err(e) => fail(&state, cid, e),
+    }
+}
+
+/// Riwayat tarif PPN PB-21 (US-812 AC4): baris mendatang, berlaku, dan tergantikan; terbaru dulu, berpaginasi cursor.
+/// Baris yang dibatalkan tidak termasuk. Keadaan baris menurut jam server database.
+#[utoipa::path(
+    get,
+    path = "/backoffice/v1/tax-rates",
+    tag = "partner-finance",
+    operation_id = "tax_rate_history",
+    security(("bearer" = [])),
+    params(HistoryPageParams),
+    responses(
+        (status = 200, description = "Satu halaman riwayat tarif PPN.", body = TaxRateListEnvelope, content_type = "application/json"),
+        (status = 401, description = READ_401, body = ErrorEnvelope, content_type = "application/json"),
+        (status = 403, description = "Bukan Keuangan.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 422, description = "Parameter tidak valid (cursor atau jumlah item).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
+    )
+)]
+async fn tax_rate_history(
+    State(state): State<AppState>,
+    Extension(cid): Extension<CorrelationId>,
+    principal: Principal,
+    params: Result<Query<HistoryPageParams>, QueryRejection>,
+) -> Response {
+    let r = async {
+        let Query(q) = params.map_err(|_| query_error())?;
+        let p = finance::tax_rate_history(state.pool(), &principal, q.cursor.as_deref(), q.limit)
+            .await?;
+        history_page(p, TaxRateDto::from_history)
+    }
+    .await;
+    match r {
+        Ok((items, meta)) => page(cid, items, meta),
+        Err(e) => fail(&state, cid, e),
+    }
+}
+
+/// Membatalkan tarif PPN mendatang yang belum berlaku (US-812 AC4, DD §0.8 butir 2): hapus lunak satu arah dengan
+/// alasan; E-14 memuat tarif yang dibatalkan. Tarif yang sudah berlaku tidak dapat dibatalkan (AB-17); gantikan dengan
+/// tarif baru.
+#[utoipa::path(
+    post,
+    path = "/backoffice/v1/tax-rates/{tax_rate_id}/cancel",
+    tag = "partner-finance",
+    operation_id = "tax_rate_cancel",
+    security(("bearer" = [])),
+    params(("tax_rate_id" = String, Path, description = "ID baris tarif PPN (UUID).")),
+    request_body(content = EffectiveCancelRequest, content_type = "application/json"),
+    responses(
+        (status = 200, description = "Tarif mendatang dibatalkan.", body = EffectiveCancelledEnvelope, content_type = "application/json"),
+        (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 401, description = READ_401, body = ErrorEnvelope, content_type = "application/json"),
+        (status = 403, description = "Bukan Keuangan.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 404, description = "3001: baris tarif tidak ada.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 409, description = "3005: tarif sudah berlaku atau sudah dibatalkan.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 413, description = "1005: badan permintaan terlalu besar.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 415, description = "1004: Content-Type bukan application/json.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 422, description = "1001: alasan kosong atau lebih dari 500 karakter.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
+    )
+)]
+async fn cancel_tax_rate(
+    State(state): State<AppState>,
+    Extension(cid): Extension<CorrelationId>,
+    principal: Principal,
+    Path(raw): Path<String>,
+    body: Result<Json<EffectiveCancelRequest>, JsonRejection>,
+) -> Response {
+    let Json(req) = match body {
+        Ok(b) => b,
+        Err(e) => return fail(&state, cid, body_error(&e)),
+    };
+    let r = async {
+        let rate_id = path_id(&raw)?;
+        let reason = cancel_reason_input(&req.reason)?;
+        finance::cancel_tax_rate(state.pool(), state.clock(), &principal, rate_id, reason).await
+    }
+    .await;
+    match r {
+        Ok(()) => ok(cid, EffectiveCancelledDto { cancelled: true }),
         Err(e) => fail(&state, cid, e),
     }
 }

@@ -169,6 +169,17 @@ pub async fn patient_id_of_account(
         .map_err(|_| ProfileError::Database)
 }
 
+/// Akun milik pasien `patient_id`, di transaksi pemanggil: penerima notifikasi atas data per pasien (balasan tiket
+/// keluhan, US-1103 AC2 lewat US-1001) tanpa membaca tabel `patient` langsung. `None` bila tidak ada atau terhapus.
+pub async fn account_id_of_patient(
+    conn: &mut PgConnection,
+    patient_id: Uuid,
+) -> Result<Option<Uuid>, ProfileError> {
+    repo::account_id_of_patient(conn, patient_id)
+        .await
+        .map_err(|_| ProfileError::Database)
+}
+
 /// ID penerima layanan pemilik akun milik pasien `patient_id` (subjek data pada event audit atas data per pasien,
 /// misalnya tiket keluhan, KEPUTUSAN-580). `None` bila tidak ada atau terhapus.
 pub async fn owner_care_recipient_of_patient(

@@ -898,3 +898,171 @@ pub(super) async fn cancel_partner_fee_rule(
     .fetch_optional(conn)
     .await
 }
+
+// ---------------------------------------------------------------- tarif PPN PB-21 (US-812 AC4, DD A6.8)
+
+/// Menyerialkan penulis deret tarif PPN (TD-123 F-2, review DBA): `SHARE ROW EXCLUSIVE` bentrok dengan dirinya sendiri
+/// dan dengan INSERT/UPDATE lain, tetapi tidak dengan pembaca (`ACCESS SHARE`) maupun pemeriksaan FK harga terkunci
+/// (`ROW SHARE`), sehingga ringkasan dan konfirmasi pesanan tidak tertahan. Dilepas saat transaksi selesai. Pola sama
+/// dengan `LOCK TABLE app.rs_admin_role` (modul identitas) dan aturan kunci test deret tarif bersama (KEPUTUSAN-1148).
+pub(super) async fn lock_tax_rate_series(conn: &mut PgConnection) -> Result<(), sqlx::Error> {
+    sqlx::query!("LOCK TABLE app.tax_rate IN SHARE ROW EXCLUSIVE MODE")
+        .execute(conn)
+        .await?;
+    Ok(())
+}
+
+/// Waktu `t` masih di masa depan menurut jam database saat ini (`clock_timestamp()`, bukan awal transaksi), dibaca
+/// sesudah kunci deret (TD-123 F-2, TD-661): penjaga "tidak lampau" yang tidak bergantung jam aplikasi.
+pub(super) async fn is_after_db_clock(
+    conn: &mut PgConnection,
+    t: OffsetDateTime,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar!(
+        r#"SELECT $1::timestamptz > clock_timestamp() AS "future!""#,
+        t
+    )
+    .fetch_one(conn)
+    .await
+}
+
+/// Sudah ada tarif belum dibatalkan dengan waktu berlaku persis `t` (UQ `uqp_tax_rate_effective_from`).
+pub(super) async fn tax_rate_exists_at(
+    conn: &mut PgConnection,
+    t: OffsetDateTime,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar!(
+        r#"SELECT EXISTS (SELECT 1 FROM app.tax_rate WHERE deleted_at IS NULL AND effective_from = $1) AS "x!""#,
+        t
+    )
+    .fetch_one(conn)
+    .await
+}
+
+/// Tarif baru (tanpa nilai bawaan, KEPUTUSAN-680). Waktu berlaku `None` = sekarang menurut jam database
+/// (`clock_timestamp()` sesudah kunci, TD-123 F-2); selain itu sudah diperiksa masa depan oleh pemanggil (trigger
+/// `fn_effective_row_no_backdate` lapis kedua). Aktor wajib (`created_by`, `updated_by`).
+pub(super) async fn insert_tax_rate(
+    conn: &mut PgConnection,
+    id: Uuid,
+    actor: Uuid,
+    rate_bp: i32,
+    effective_from: Option<OffsetDateTime>,
+) -> Result<OffsetDateTime, sqlx::Error> {
+    sqlx::query_scalar!(
+        "INSERT INTO app.tax_rate (id, created_by, updated_by, tax_code, rate_bp, effective_from) \
+         VALUES ($1, $2, $2, 'ppn', $3, coalesce($4, clock_timestamp())) RETURNING effective_from",
+        id,
+        actor,
+        rate_bp,
+        effective_from,
+    )
+    .fetch_one(conn)
+    .await
+}
+
+/// Tarif yang berlaku tepat sebelum instan `at` (baris dengan `effective_from < at` terbesar): nilai lama untuk E-14.
+pub(super) async fn tax_rate_before(
+    conn: &mut PgConnection,
+    at: OffsetDateTime,
+) -> Result<Option<i32>, sqlx::Error> {
+    sqlx::query_scalar!(
+        "SELECT rate_bp FROM app.tax_rate WHERE deleted_at IS NULL AND effective_from < $1 \
+          ORDER BY effective_from DESC LIMIT 1",
+        at,
+    )
+    .fetch_optional(conn)
+    .await
+}
+
+/// Satu baris tarif PPN (DD A6.8).
+pub(super) struct TaxRateAdminRow {
+    pub(super) rate_bp: i32,
+    pub(super) effective_from: OffsetDateTime,
+}
+
+/// Satu baris riwayat tarif PPN beserta keadaannya menurut jam database (pola [`MarginRuleHistoryRow`]).
+pub(super) struct TaxRateHistoryRow {
+    pub(super) id: Uuid,
+    pub(super) rate_bp: i32,
+    pub(super) effective_from: OffsetDateTime,
+    pub(super) scheduled: bool,
+    pub(super) in_effect: bool,
+}
+
+/// Satu halaman riwayat tarif PPN, terbaru dulu (pola [`margin_rule_page`]); baris dibatalkan tidak termasuk (ADR-003).
+/// Index `uqp_tax_rate_effective_from` melayani urutan dan cursor.
+pub(super) async fn tax_rate_page(
+    conn: &mut PgConnection,
+    after: Option<HistoryPosition>,
+    fetch: i64,
+) -> Result<Vec<TaxRateHistoryRow>, sqlx::Error> {
+    let (after_at, after_id) = after.unzip();
+    sqlx::query_as!(
+        TaxRateHistoryRow,
+        r#"WITH cur AS (
+             SELECT c.id FROM app.tax_rate c
+              WHERE c.deleted_at IS NULL AND c.effective_from <= now()
+              ORDER BY c.effective_from DESC LIMIT 1)
+           SELECT t.id, t.rate_bp, t.effective_from,
+                  t.effective_from > now() AS "scheduled!",
+                  EXISTS (SELECT 1 FROM cur WHERE cur.id = t.id) AS "in_effect!"
+             FROM app.tax_rate t
+            WHERE t.deleted_at IS NULL
+              AND ($1::timestamptz IS NULL OR (t.effective_from, t.id) < ($1, $2::uuid))
+            ORDER BY t.effective_from DESC, t.id DESC LIMIT $3"#,
+        after_at,
+        after_id,
+        fetch,
+    )
+    .fetch_all(conn)
+    .await
+}
+
+/// Mengunci baris tarif `id` (termasuk yang sudah dibatalkan) dengan kedudukannya menurut `clock_timestamp()`.
+pub(super) async fn lock_tax_rate_for_cancel(
+    conn: &mut PgConnection,
+    id: Uuid,
+) -> Result<Option<CancelTarget<TaxRateAdminRow>>, sqlx::Error> {
+    let r = sqlx::query!(
+        r#"SELECT rate_bp, effective_from,
+                  deleted_at IS NOT NULL AS "deleted!",
+                  effective_from > clock_timestamp() AS "pending!"
+             FROM app.tax_rate
+            WHERE id = $1
+            FOR UPDATE"#,
+        id,
+    )
+    .fetch_optional(conn)
+    .await?;
+    Ok(r.map(|r| CancelTarget {
+        row: TaxRateAdminRow {
+            rate_bp: r.rate_bp,
+            effective_from: r.effective_from,
+        },
+        deleted: r.deleted,
+        pending: r.pending,
+    }))
+}
+
+/// Hapus lunak tarif mendatang beraktor (pola [`cancel_margin_rule`]); trigger `tg_tax_rate_update_cancel_only`
+/// (K-2) dan `fn_effective_row_lock` menjadi penjaga terakhir. `None` = sudah berlaku atau sudah dibatalkan.
+pub(super) async fn cancel_tax_rate(
+    conn: &mut PgConnection,
+    id: Uuid,
+    actor: Uuid,
+    reason: &str,
+) -> Result<Option<OffsetDateTime>, sqlx::Error> {
+    sqlx::query_scalar!(
+        r#"UPDATE app.tax_rate
+              SET deleted_at = clock_timestamp(), deleted_by = $2, delete_reason = $3,
+                  updated_at = clock_timestamp(), updated_by = $2
+            WHERE id = $1 AND deleted_at IS NULL AND effective_from > clock_timestamp()
+           RETURNING deleted_at AS "deleted_at!""#,
+        id,
+        actor,
+        reason,
+    )
+    .fetch_optional(conn)
+    .await
+}

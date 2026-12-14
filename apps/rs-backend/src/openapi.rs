@@ -187,7 +187,9 @@ pub struct BackofficeApiDoc;
         (name = "complaint", description = "Tiket keluhan pasien (US-1103)"),
         (name = "data-subject-request", description = "Permintaan hak subjek data UU PDP: ajukan setelah autentikasi ulang, daftar, dan tahap penanganan (US-1602)"),
         (name = "corporate-invitation", description = "Undangan peserta korporat: pratinjau, terima (penautan akun), tolak (US-1908)"),
-        (name = "session", description = "Perangkat dan sesi aktif: daftar sesi, akhiri satu sesi, akhiri semua sesi lain (US-110)")
+        (name = "session", description = "Perangkat dan sesi aktif: daftar sesi, akhiri satu sesi, akhiri semua sesi lain (US-110)"),
+        (name = "notification", description = "Kotak notifikasi di dalam aplikasi: daftar urut terbaru, belum dibaca, tandai dibaca (US-1001 AC4, CR-007)"),
+        (name = "partner-catalog", description = "Cari klinik dan lab rekanan yang aktif dan terintegrasi beserta layanannya (US-401)")
     ),
     modifiers(&BearerAuth)
 )]

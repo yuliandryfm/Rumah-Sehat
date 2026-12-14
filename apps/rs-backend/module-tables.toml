@@ -170,10 +170,10 @@ tables = [
 [modules.audit_log]
 tables = []
 
-# Notifikasi (US-1001 slice 2; kode modul 10): antrean lewat crate platform-jobs, alamat penerima lewat api identity;
-# tabel A15.1-A15.3 belum dibuat (TD-137).
+# Notifikasi (US-1001; kode modul 10): antrean email lewat crate platform-jobs, alamat penerima lewat api identity;
+# kotak notifikasi di dalam aplikasi A15.1-A15.2 (slice 3). Tabel A15.3 email_delivery belum dibuat (TD-137).
 [modules.notification]
-tables = []
+tables = ["in_app_notification", "in_app_notification_read"]
 
 # reason_code (A6.7): data rujukan lintas modul tanpa pemetaan eksplisit di docs/04-arsitektur.md §3;
 # dimiliki platform (F1-T18), modul lain membacanya lewat api platform.

@@ -156,7 +156,7 @@ test("KR-5: penanda perjanjian korporat dan profil pajak klinik (PKP, NPWP hanya
 
 test("KR-6: Pengaturan pajak Ruang Sehat menampilkan tarif berlaku dan profil hanya untuk Keuangan", async () => {
   await keuangan.goto(`${E2E.backoffice()}/pengaturan-pajak`);
-  await expect(keuangan.getByRole("heading", { level: 2, name: "Tarif PPN berlaku" })).toBeVisible();
+  await expect(keuangan.getByRole("heading", { level: 2, name: "Tarif PPN", exact: true })).toBeVisible();
   await expect(keuangan.getByText("11%").first()).toBeVisible();
   await expect(keuangan.getByText("Pengaturan pajak belum lengkap")).toHaveCount(0);
   await tangkap(keuangan, "09-pengaturan-pajak");

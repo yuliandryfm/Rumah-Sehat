@@ -6,6 +6,7 @@ use super::finance::{EffectiveSaved, PartnerFinance, TaxSettings};
 use super::finance_repo::{
     AgreementRow, BankAccountRow, FeeTreatmentRow, MarginRuleHistoryRow, MarginRuleRow,
     PartnerFeeRuleHistoryRow, PartnerFeeRuleRow, PartnerFinanceRow, TaxProfileRow,
+    TaxRateHistoryRow,
 };
 use crate::modules::platform::api::{DownloadTicket, UploadInstruction, UploadTicket};
 use crate::openapi::envelope_schema;
@@ -198,6 +199,22 @@ pub(super) struct PartnerFeeRuleRequest {
     #[schema(example = 500000, minimum = 0, maximum = 999_999_999_999_i64)]
     pub(super) amount_idr: Option<i64>,
     /// Kosong = berlaku segera; diisi wajib setelah sekarang.
+    #[serde(default)]
+    #[schema(format = DateTime)]
+    pub(super) effective_from: Option<String>,
+}
+
+/// Pengaturan tarif PPN PB-21 (US-812 AC4, CR-013): segera (tanpa `effective_from`) atau tanggal mendatang.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct TaxRateRequest {
+    /// Tarif dalam basis poin (0-10000 = 0-100%). Batas teknis; batas bisnis belum ditetapkan (sisa PT-28).
+    #[schema(minimum = 0, maximum = 10000)]
+    pub(super) rate_bp: i64,
+    /// Wajib `true` bila `rate_bp` = 0 (konfirmasi eksplisit tarif 0%).
+    #[serde(default)]
+    pub(super) confirm_zero_rate: bool,
+    /// Kosong = berlaku segera; diisi wajib RFC 3339 dengan offset dan setelah sekarang.
     #[serde(default)]
     #[schema(format = DateTime)]
     pub(super) effective_from: Option<String>,
@@ -523,6 +540,30 @@ impl PartnerFeeRuleDto {
     }
 }
 
+/// Satu baris riwayat tarif PPN PB-21 (US-812 AC4).
+#[derive(Debug, Serialize, ToSchema)]
+pub(super) struct TaxRateDto {
+    tax_rate_id: String,
+    #[schema(minimum = 0, maximum = 10000)]
+    rate_bp: i32,
+    #[schema(format = DateTime)]
+    effective_from: String,
+    /// `scheduled` = belum berlaku; `in_effect` = berlaku sekarang; `superseded` = sudah tergantikan.
+    state: MarginRuleStateDto,
+}
+
+impl TaxRateDto {
+    /// Baris riwayat dengan keadaan menurut jam database.
+    pub(super) fn from_history(r: TaxRateHistoryRow) -> Option<Result<Self, DtoError>> {
+        Some(ts(r.effective_from).map(|effective_from| Self {
+            tax_rate_id: id(r.id),
+            rate_bp: r.rate_bp,
+            effective_from,
+            state: rule_state(r.scheduled, r.in_effect),
+        }))
+    }
+}
+
 /// Satu baris profil pajak (berlaku atau mendatang). NPWP hanya 4 digit terakhir.
 #[derive(Debug, Serialize, ToSchema)]
 pub(super) struct TaxProfileDto {
@@ -614,7 +655,7 @@ pub(super) struct FeeTreatmentDto {
     effective_from: String,
 }
 
-/// Tarif PPN berlaku (hanya baca; penulisan milik US-812 AC4).
+/// Tarif PPN berlaku (ringkasan; pengaturan dan riwayat lewat `/backoffice/v1/tax-rates`, US-812 AC4).
 #[derive(Debug, Serialize, ToSchema)]
 pub(super) struct TaxRateViewDto {
     #[schema(minimum = 0, maximum = 10000)]
@@ -886,6 +927,13 @@ envelope_schema!(
     PartnerFeeRuleListEnvelope {
         page: PartnerFeeRuleDto,
         PartnerFeeRuleListData
+    }
+);
+envelope_schema!(
+    /// Respons satu halaman riwayat tarif PPN.
+    TaxRateListEnvelope {
+        page: TaxRateDto,
+        TaxRateListData
     }
 );
 envelope_schema!(

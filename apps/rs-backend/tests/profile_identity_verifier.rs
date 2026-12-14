@@ -226,6 +226,31 @@ async fn outbox_count(f: &Fixture, event_code: &str, action: &str, subject: Uuid
     .unwrap()
 }
 
+/// Pemberitahuan keputusan untuk pengajuan `request_id` (US-1001 slice 3): kode kejadian notifikasi di dalam aplikasi
+/// milik akun `account_id` yang menunjuk pengajuan itu, dan jumlah job email kejadian itu untuk akun yang sama.
+async fn decision_notices(f: &Fixture, account_id: Uuid, request_id: Uuid) -> (Vec<String>, i64) {
+    let in_app: Vec<String> = sqlx::query_scalar(
+        "SELECT event_type FROM app.in_app_notification \
+         WHERE recipient_account_id = $1 AND target_type = 'identity_verification_request' \
+           AND target_id = $2 ORDER BY created_at, id",
+    )
+    .bind(account_id)
+    .bind(request_id)
+    .fetch_all(&f.env.pool)
+    .await
+    .unwrap();
+    let jobs: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM app.job WHERE job_type = 'notification_email' \
+           AND dedupe_key LIKE '%:' || $1 || ':' || $2",
+    )
+    .bind(request_id.hyphenated().to_string())
+    .bind(account_id.hyphenated().to_string())
+    .fetch_one(&f.env.pool)
+    .await
+    .unwrap();
+    (in_app, jobs)
+}
+
 async fn request_status(f: &Fixture, id: Uuid) -> String {
     sqlx::query_scalar!(
         "SELECT status FROM app.identity_verification_request_state \
@@ -340,10 +365,20 @@ async fn queue_detail_photo_and_approve() {
         "E-05 tercatat sebelum URL terbit"
     );
 
+    assert_eq!(
+        decision_notices(&f, p.account_id, ids[0]).await,
+        (vec![], 0),
+        "belum diputuskan = belum diberi tahu"
+    );
     let r = f.approve(&t, ids[0]).await;
     assert_eq!(r.status, 200, "{}", r.body);
     assert_eq!(r.json()["data"]["status"], "approved");
     assert_eq!(f.patient_status(p, cr).await["status"], "approved");
+    // trace: US-201 AC2, US-1001 AC1 (matriks: email dan di dalam aplikasi, satu kali, di transaksi keputusan)
+    assert_eq!(
+        decision_notices(&f, p.account_id, ids[0]).await,
+        (vec!["identity_approved".to_string()], 1)
+    );
     let registry: i64 = sqlx::query_scalar!(
         r#"SELECT count(*) AS "n!" FROM app.account_owner_nik_registry
            WHERE care_recipient_id = $1 AND deleted_at IS NULL"#,
@@ -442,11 +477,32 @@ async fn reject_reasons_and_note_rules() {
         );
         assert_eq!(request_status(&f, id).await, "pending", "{b}");
     }
+    assert_eq!(
+        decision_notices(&f, p.account_id, id).await,
+        (vec![], 0),
+        "penolakan yang ditolak validasi tidak memberi tahu"
+    );
     let r = f
         .reject(&t, id, &json!({ "reason_code": "other", "note": max }))
         .await;
     assert_eq!(r.status, 200, "{}", r.body);
     assert_eq!(r.json()["data"]["rejection_reason"], "other");
+    // trace: US-201 AC3/AC7, US-1001 AC1, AC2 (email dan di dalam aplikasi; isi tanpa keterangan penolakan)
+    assert_eq!(
+        decision_notices(&f, p.account_id, id).await,
+        (vec!["identity_rejected".to_string()], 1)
+    );
+    let params: Vec<String> =
+        sqlx::query_scalar("SELECT params::text FROM app.in_app_notification WHERE target_id = $1")
+            .bind(id)
+            .fetch_all(&f.env.pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        params,
+        vec!["{}".to_string()],
+        "tanpa keterangan atau alasan di notifikasi"
+    );
     let s = f.patient_status(&p, cr).await;
     assert_eq!(s["status"], "rejected");
     assert_eq!(s["rejection_reason"], "other");
@@ -532,6 +588,14 @@ async fn first_decision_wins() {
     let r = f.approve(&tb, id).await;
     assert_eq!((r.status, code(&r).as_str()), (409, "3204"));
     assert_eq!(request_status(&f, id).await, winner_status);
+    // trace: US-1001 AC1 (keputusan yang kalah tidak memberi tahu: tepat satu pemberitahuan sesuai pemenang)
+    let (in_app, jobs) = decision_notices(&f, p.account_id, id).await;
+    let expected = if winner_status == "approved" {
+        "identity_approved"
+    } else {
+        "identity_rejected"
+    };
+    assert_eq!((in_app, jobs), (vec![expected.to_string()], 1));
 
     let events = audit_events("e_07", cr).await;
     let ok = events
@@ -873,7 +937,17 @@ async fn verifier_cannot_decide_own_account() {
         .reject(&tv, fam, &json!({ "reason_code": "photo_unreadable" }))
         .await;
     assert_eq!(denied(&r), (409, "3205".to_string()), "{}", r.body);
+    assert_eq!(
+        decision_notices(&f, p.account_id, fam).await,
+        (vec![], 0),
+        "keputusan yang ditolak (3205) tidak memberi tahu"
+    );
     assert_eq!(f.approve(&tw, fam).await.status, 200);
+    // trace: US-201 AC2, US-1001 AC1 (pengajuan anggota keluarga: pemilik akun yang diberi tahu)
+    assert_eq!(
+        decision_notices(&f, p.account_id, fam).await,
+        (vec!["identity_approved".to_string()], 1)
+    );
 
     let events = audit_events("e_07", cr).await;
     let failed: Vec<_> = events

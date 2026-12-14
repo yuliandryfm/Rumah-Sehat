@@ -138,7 +138,8 @@ SELECT pg_temp.uji_nol('A19 trigger non-util di skema app hanya yang terdaftar d
                                              ('corporate_invitation_state', 'tg_corp_inv_state_forward_only'),  -- US-1908, proyeksi undangan maju saja
                                              ('partner_bank_account', 'tg_partner_bank_account_guard'),  -- CR-057 P1A, kolom rekening tetap dan transisi status hanya lewat keputusan Verifikator (ADR-036 butir 12)
                                              ('corporate_order_tax_lock', 'tg_co_tax_lock_matches_price_lock'),  -- CR-057 P1B, kunci pajak = pengaturan berlaku saat harga dikunci (US-1926 AC2)
-                                             ('corporate_order_price_lock', 'tg_co_price_lock_requires_tax_lock'))));  -- CR-057 P1B, harga terkunci wajib punya kunci pajak (tertunda)
+                                             ('corporate_order_price_lock', 'tg_co_price_lock_requires_tax_lock'),  -- CR-057 P1B, harga terkunci wajib punya kunci pajak (tertunda)
+                                             ('tax_rate', 'tg_tax_rate_update_cancel_only'))));  -- US-812 AC4, tarif PPN mendatang hanya dibatalkan satu arah beraktor (TD-123 K-2)
 
 -- 2. Negatif atas pemeriksa struktur, lalu perilaku. Semua di-ROLLBACK.
 BEGIN;

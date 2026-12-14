@@ -1,0 +1,68 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH cur AS (\n             SELECT c.id FROM app.tax_rate c\n              WHERE c.deleted_at IS NULL AND c.effective_from <= now()\n              ORDER BY c.effective_from DESC LIMIT 1)\n           SELECT t.id, t.rate_bp, t.effective_from,\n                  t.effective_from > now() AS \"scheduled!\",\n                  EXISTS (SELECT 1 FROM cur WHERE cur.id = t.id) AS \"in_effect!\"\n             FROM app.tax_rate t\n            WHERE t.deleted_at IS NULL\n              AND ($1::timestamptz IS NULL OR (t.effective_from, t.id) < ($1, $2::uuid))\n            ORDER BY t.effective_from DESC, t.id DESC LIMIT $3",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "tax_rate",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "rate_bp",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "tax_rate",
+            "name": "rate_bp"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "effective_from",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "tax_rate",
+            "name": "effective_from"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "scheduled!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "in_effect!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Timestamptz",
+        "Uuid",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      null,
+      null
+    ]
+  },
+  "hash": "b68baae2c1025cad652d1dcf3e16db799d158bd3e56b879cf29845c367561378"
+}

@@ -1,4 +1,4 @@
-//! Kejadian matriks EP-10 yang dikirim lewat email; murni, tanpa I/O.
+//! Kejadian matriks EP-10 beserta kanalnya (email, di dalam aplikasi); murni, tanpa I/O.
 
 use email_template::{Notification, catalog};
 
@@ -9,24 +9,35 @@ pub(super) const KEY_EVENT: &str = "event";
 /// Kunci payload: ID akun penerima.
 pub(super) const KEY_ACCOUNT: &str = "account_id";
 
-/// Kejadian yang memicu notifikasi (daftar tertutup). Kejadian lain matriks EP-10 menyusul di slice 3.
+/// Kejadian pasien yang memicu notifikasi (daftar tertutup). Kanal per kejadian mengikuti matriks EP-10 (PRD,
+/// disesuaikan CR-007): [`Self::sends_email`] dan [`Self::shows_in_app`]. Kejadian matriks lain dipasang saat modul
+/// sumbernya ada (pembayaran, pesanan, hasil lab, klaim, tanggapan hak subjek data).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NotificationEvent {
-    /// Verifikasi identitas disetujui (US-201 AC2).
+    /// Verifikasi identitas disetujui (US-201 AC2; matriks: email dan di dalam aplikasi).
     IdentityApproved,
-    /// Verifikasi identitas ditolak (US-201).
+    /// Verifikasi identitas ditolak (US-201 AC3/AC7; matriks: email dan di dalam aplikasi).
     IdentityRejected,
+    /// Layanan Pelanggan membalas tiket keluhan pasien (US-1103 AC2 "pasien diberi tahu"). Kejadian ini tidak ada di
+    /// matriks EP-10; kanal di dalam aplikasi saja sampai kanal email diputuskan pemilik produk (usulan keputusan
+    /// US-1001 slice 3). Isi tanpa teks balasan (AB-73).
+    ComplaintReplied,
 }
 
 impl NotificationEvent {
     /// Semua kejadian.
-    pub const ALL: [Self; 2] = [Self::IdentityApproved, Self::IdentityRejected];
+    pub const ALL: [Self; 3] = [
+        Self::IdentityApproved,
+        Self::IdentityRejected,
+        Self::ComplaintReplied,
+    ];
 
-    /// Kode tetap di payload dan kunci deduplikasi.
+    /// Kode tetap di payload, kunci deduplikasi, dan kolom `event_type`/`template_code` kotak notifikasi.
     pub fn code(self) -> &'static str {
         match self {
             Self::IdentityApproved => "identity_approved",
             Self::IdentityRejected => "identity_rejected",
+            Self::ComplaintReplied => "complaint_replied",
         }
     }
 
@@ -35,11 +46,35 @@ impl NotificationEvent {
         Self::ALL.into_iter().find(|e| e.code() == code)
     }
 
-    /// Templat email (teks DRAF, TD-135).
-    pub(super) fn template(self) -> Notification {
+    /// Kanal email menurut matriks EP-10.
+    pub(super) fn sends_email(self) -> bool {
         match self {
-            Self::IdentityApproved => catalog::identity_decision(true),
-            Self::IdentityRejected => catalog::identity_decision(false),
+            Self::IdentityApproved | Self::IdentityRejected => true,
+            Self::ComplaintReplied => false,
+        }
+    }
+
+    /// Kanal di dalam aplikasi menurut matriks EP-10 (CR-007: setiap kejadian pasien tampil di kotak notifikasi).
+    pub(super) fn shows_in_app(self) -> bool {
+        match self {
+            Self::IdentityApproved | Self::IdentityRejected | Self::ComplaintReplied => true,
+        }
+    }
+
+    /// Jenis entitas tujuan saat notifikasi diketuk (`target_type`); ID-nya = entitas kejadian.
+    pub(super) fn target_type(self) -> &'static str {
+        match self {
+            Self::IdentityApproved | Self::IdentityRejected => "identity_verification_request",
+            Self::ComplaintReplied => "complaint_ticket",
+        }
+    }
+
+    /// Templat email (teks DRAF, TD-135); `None` untuk kejadian tanpa kanal email.
+    pub(super) fn template(self) -> Option<Notification> {
+        match self {
+            Self::IdentityApproved => Some(catalog::identity_decision(true)),
+            Self::IdentityRejected => Some(catalog::identity_decision(false)),
+            Self::ComplaintReplied => None,
         }
     }
 }
@@ -141,11 +176,25 @@ mod tests {
     fn each_event_has_its_own_template() {
         assert_eq!(
             NotificationEvent::IdentityApproved.template(),
-            catalog::identity_decision(true)
+            Some(catalog::identity_decision(true))
         );
         assert_eq!(
             NotificationEvent::IdentityRejected.template(),
-            catalog::identity_decision(false)
+            Some(catalog::identity_decision(false))
         );
+    }
+
+    // trace: US-1001 AC1 (matriks EP-10), CR-007 (setiap kejadian pasien di dalam aplikasi)
+    #[test]
+    fn channels_follow_the_matrix_and_email_needs_a_template() {
+        for e in NotificationEvent::ALL {
+            assert!(e.shows_in_app(), "{e:?}");
+            assert_eq!(e.sends_email(), e.template().is_some(), "{e:?}");
+            let t = e.target_type();
+            assert!(!t.is_empty() && t.bytes().all(|b| b.is_ascii_lowercase() || b == b'_'));
+        }
+        assert!(NotificationEvent::IdentityApproved.sends_email());
+        assert!(NotificationEvent::IdentityRejected.sends_email());
+        assert!(!NotificationEvent::ComplaintReplied.sends_email());
     }
 }

@@ -7,6 +7,7 @@ import { LABEL_JENIS_BIAYA, LABEL_PERLAKUAN, berlakuMulaiKeIso, type JenisBiaya,
 import { formatWib } from "../../lib/verifikasi/model.ts";
 import { Halaman } from "../Halaman.tsx";
 import { FormProfilPajak } from "./DetailKeuanganRekanan.tsx";
+import { TarifPpn } from "./TarifPpn.tsx";
 
 export interface PengaturanPajakProps {
   readonly csrfToken: string;
@@ -16,26 +17,25 @@ export interface PengaturanPajakProps {
 
 const JENIS: readonly JenisBiaya[] = ["platform_fee", "payment_fee"];
 
-function persen(bp: number): string {
-  return `${(bp / 100).toLocaleString("id-ID", { maximumFractionDigits: 2 })}%`;
-}
-
 /**
  * Pengaturan pajak Ruang Sehat (CR-057 Paket 1B, US-1926 AC1): profil pajak Ruang Sehat dan perlakuan PPN per jenis
- * biaya, berlaku-mulai segera atau tanggal mendatang (tanpa tanggal lampau), plus tarif PPN berlaku (hanya baca). Tanpa
- * nilai awal: pengaturan yang belum diisi menolak pesanan korporat, tidak pernah 0% diam-diam. Hanya Keuangan.
+ * biaya, berlaku-mulai segera atau tanggal mendatang (tanpa tanggal lampau), plus tarif PPN PB-21 dengan riwayat dan
+ * pembatalan jadwal (US-812 AC4). Tanpa nilai awal: pengaturan yang belum diisi menolak pesanan korporat, tidak pernah 0%
+ * diam-diam. Hanya Keuangan.
  */
 export function PengaturanPajak({ csrfToken, klien }: PengaturanPajakProps) {
   const api = useMemo(() => klien ?? buatKlienKeuanganRekanan(csrfToken), [klien, csrfToken]);
   const [d, setD] = useState<Data | null>(null);
   const [galat, setGalat] = useState<Gagal | null>(null);
   const [pesan, setPesan] = useState<string | null>(null);
+  const [versi, setVersi] = useState(0);
 
   const muat = useCallback(async () => {
     const h = await api.pengaturanPajak();
     if (h.ok) {
       setD(h.data);
       setGalat(null);
+      setVersi((v) => v + 1);
     } else setGalat(h);
   }, [api]);
   useEffect(() => {
@@ -49,13 +49,17 @@ export function PengaturanPajak({ csrfToken, klien }: PengaturanPajakProps) {
   const kini = Date.now();
   const profilKini = d?.platform_tax_profiles.find((p) => Date.parse(p.effective_from) <= kini) ?? null;
   const belumLengkap =
-    d !== null && (profilKini === null || d.tax_rate === null || d.tax_rate === undefined || !d.fee_treatments.some((f) => f.fee_kind === "platform_fee" && Date.parse(f.effective_from) <= kini));
+    d !== null &&
+    (profilKini === null ||
+      d.tax_rate === null ||
+      d.tax_rate === undefined ||
+      !d.fee_treatments.some((f) => f.fee_kind === "platform_fee" && Date.parse(f.effective_from) <= kini));
 
   return (
     <Halaman
       judul="Pengaturan pajak"
       remah={<span>Keuangan</span>}
-      bantu="Status PKP Ruang Sehat dan perlakuan PPN tiap jenis biaya. Perubahan berlaku segera atau pada tanggal mendatang; pesanan yang sudah dikonfirmasi tidak berubah."
+      bantu="Tarif PPN, status PKP Ruang Sehat, dan perlakuan PPN tiap jenis biaya. Perubahan berlaku segera atau pada tanggal mendatang; pesanan yang sudah dikonfirmasi tidak berubah."
     >
       {pesan === null ? null : (
         <Alert variant="success" title="Tersimpan">
@@ -68,7 +72,9 @@ export function PengaturanPajak({ csrfToken, klien }: PengaturanPajakProps) {
         </Alert>
       )}
       {d === null ? (
-        galat === null ? <Card loading aria-label="Memuat pengaturan pajak" /> : null
+        galat === null ? (
+          <Card loading aria-label="Memuat pengaturan pajak" />
+        ) : null
       ) : (
         <>
           {belumLengkap ? (
@@ -76,16 +82,15 @@ export function PengaturanPajak({ csrfToken, klien }: PengaturanPajakProps) {
               Pesanan korporat ditolak sampai profil pajak Ruang Sehat, perlakuan PPN biaya platform, dan tarif PPN berlaku semuanya terisi.
             </Alert>
           ) : null}
-          <section className="bo-bagian" aria-labelledby="judul-tarif">
-            <h2 id="judul-tarif">Tarif PPN berlaku</h2>
-            {d.tax_rate === null || d.tax_rate === undefined ? (
-              <p className="bo-sub">Tarif PPN belum diatur.</p>
-            ) : (
-              <p>
-                <strong className="bo-angka">{persen(d.tax_rate.rate_bp)}</strong> <span className="bo-sub">sejak {formatWib(d.tax_rate.effective_from)}</span>
-              </p>
-            )}
-          </section>
+          <TarifPpn
+            api={api}
+            berlaku={d.tax_rate ?? null}
+            versi={versi}
+            onBerubah={(t) => {
+              if (t === null) void muat();
+              else selesai(t);
+            }}
+          />
           <section className="bo-bagian" aria-labelledby="judul-profil">
             <h2 id="judul-profil">Profil pajak Ruang Sehat</h2>
             {d.platform_tax_profiles.length === 0 ? (
@@ -95,7 +100,10 @@ export function PengaturanPajak({ csrfToken, klien }: PengaturanPajakProps) {
                 {d.platform_tax_profiles.map((p) => {
                   const mendatang = Date.parse(p.effective_from) > kini;
                   return (
-                    <li key={p.tax_profile_id} {...(mendatang ? { className: "bo-riwayat--tunggu" } : p === profilKini ? {} : { className: "bo-riwayat--batal" })}>
+                    <li
+                      key={p.tax_profile_id}
+                      {...(mendatang ? { className: "bo-riwayat--tunggu" } : p === profilKini ? {} : { className: "bo-riwayat--batal" })}
+                    >
                       <div>
                         <strong>{p.is_pkp ? `PKP · NPWP •••• ${p.npwp_last4 ?? ""}` : "Bukan PKP"}</strong>{" "}
                         {mendatang ? <Badge tone="info">Mendatang</Badge> : p === profilKini ? <Badge tone="success">Berlaku sekarang</Badge> : null}
@@ -210,7 +218,14 @@ function FormPerlakuanBiaya({ api, onSelesai }: { readonly api: KlienKeuanganRek
           <label className="rs-field__label" htmlFor={idJenis}>
             Jenis biaya
           </label>
-          <select id={idJenis} className="rs-field__input" value={jenis} onChange={(e) => { setJenis(e.target.value === "payment_fee" ? "payment_fee" : "platform_fee"); }}>
+          <select
+            id={idJenis}
+            className="rs-field__input"
+            value={jenis}
+            onChange={(e) => {
+              setJenis(e.target.value === "payment_fee" ? "payment_fee" : "platform_fee");
+            }}
+          >
             {JENIS.map((j) => (
               <option key={j} value={j}>
                 {LABEL_JENIS_BIAYA[j]}
@@ -222,7 +237,14 @@ function FormPerlakuanBiaya({ api, onSelesai }: { readonly api: KlienKeuanganRek
           <label className="rs-field__label" htmlFor={idPerlakuan}>
             Perlakuan PPN
           </label>
-          <select id={idPerlakuan} className="rs-field__input" value={perlakuan} onChange={(e) => { setPerlakuan(e.target.value === "exempt" ? "exempt" : "taxable"); }}>
+          <select
+            id={idPerlakuan}
+            className="rs-field__input"
+            value={perlakuan}
+            onChange={(e) => {
+              setPerlakuan(e.target.value === "exempt" ? "exempt" : "taxable");
+            }}
+          >
             <option value="taxable">{LABEL_PERLAKUAN.taxable}</option>
             <option value="exempt">{LABEL_PERLAKUAN.exempt}</option>
           </select>
@@ -232,7 +254,9 @@ function FormPerlakuanBiaya({ api, onSelesai }: { readonly api: KlienKeuanganRek
         label="Berlaku mulai (opsional)"
         type="datetime-local"
         value={mulai}
-        onChange={(e) => { setMulai(e.target.value); }}
+        onChange={(e) => {
+          setMulai(e.target.value);
+        }}
         hint="Kosongkan untuk berlaku segera. Tanggal lampau tidak diterima. Waktu dalam WIB."
         {...(gi === undefined ? {} : { error: gi })}
       />

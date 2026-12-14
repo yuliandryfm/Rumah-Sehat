@@ -68,6 +68,8 @@ pub(super) struct PartnerRow {
     pub(super) time_zone: String,
     pub(super) system_source: String,
     pub(super) lifecycle_status: String,
+    /// Alasan penolakan pendaftaran (US-205 AC2) atau penonaktifan (US-207 AC1).
+    pub(super) status_reason: Option<String>,
     pub(super) integration_status: String,
     pub(super) created_at: OffsetDateTime,
     pub(super) margin_configured: bool,
@@ -84,7 +86,7 @@ pub(super) async fn partner(
         PartnerRow,
         r#"SELECT p.id, p.legal_name, p.display_name, p.partner_type, p.address_line, p.province_name,
                   p.city_name, p.postal_code, p.time_zone, p.system_source, p.lifecycle_status,
-                  p.integration_status, p.created_at,
+                  p.status_reason, p.integration_status, p.created_at,
                   (EXISTS (SELECT 1 FROM app.margin_rule m
                             WHERE m.partner_id = p.id AND m.deleted_at IS NULL AND m.effective_from <= now())
                    OR EXISTS (SELECT 1 FROM app.default_margin dm
@@ -127,6 +129,8 @@ pub(super) struct LicenseDocumentRow {
     pub(super) issued_on: Option<Date>,
     pub(super) expires_on: Option<Date>,
     pub(super) review_status: String,
+    pub(super) reviewed_at: Option<OffsetDateTime>,
+    pub(super) rejection_reason: Option<String>,
     pub(super) created_at: OffsetDateTime,
 }
 
@@ -136,7 +140,8 @@ pub(super) async fn license_documents(
 ) -> Result<Vec<LicenseDocumentRow>, sqlx::Error> {
     sqlx::query_as!(
         LicenseDocumentRow,
-        "SELECT id, document_type_code, document_number, issued_on, expires_on, review_status, created_at \
+        "SELECT id, document_type_code, document_number, issued_on, expires_on, review_status, reviewed_at, \
+                rejection_reason, created_at \
            FROM app.partner_license_document \
           WHERE partner_id = $1 AND deleted_at IS NULL \
           ORDER BY created_at, id",
@@ -291,4 +296,107 @@ pub(super) async fn soft_delete_partner(
     .execute(conn)
     .await?;
     Ok(())
+}
+
+/// Rekanan pemilik dokumen izin yang belum terhapus (dokumen atau rekanan terhapus = tidak ada). Tanpa kunci; pemanggil
+/// lalu mengunci rekanan (`lock_partner_for_delete`) dan dokumennya (`lock_license_document`), selalu urutan itu.
+pub(super) async fn license_document_partner(
+    conn: &mut PgConnection,
+    document_id: Uuid,
+) -> Result<Option<Uuid>, sqlx::Error> {
+    sqlx::query_scalar!(
+        "SELECT d.partner_id FROM app.partner_license_document d \
+           JOIN app.partner p ON p.id = d.partner_id \
+          WHERE d.id = $1 AND d.deleted_at IS NULL AND p.deleted_at IS NULL",
+        document_id,
+    )
+    .fetch_optional(conn)
+    .await
+}
+
+/// Status pemeriksaan dan tanggal berakhir satu dokumen izin milik `partner_id`, dikunci FOR UPDATE.
+pub(super) struct LockedDocument {
+    pub(super) review_status: String,
+    pub(super) expires_on: Option<Date>,
+}
+
+pub(super) async fn lock_license_document(
+    conn: &mut PgConnection,
+    document_id: Uuid,
+    partner_id: Uuid,
+) -> Result<Option<LockedDocument>, sqlx::Error> {
+    sqlx::query_as!(
+        LockedDocument,
+        "SELECT review_status, expires_on FROM app.partner_license_document \
+          WHERE id = $1 AND partner_id = $2 AND deleted_at IS NULL FOR UPDATE",
+        document_id,
+        partner_id,
+    )
+    .fetch_optional(conn)
+    .await
+}
+
+/// Keputusan pemeriksaan satu dokumen Menunggu (US-205 AC2). CHECK `ck_partner_license_document_review_decision`
+/// menjaga pasangan status, pemutus, waktu, dan alasan. Mengembalikan jumlah baris (0 = tidak lagi Menunggu).
+pub(super) async fn review_license_document(
+    conn: &mut PgConnection,
+    document_id: Uuid,
+    status: &str,
+    reason: Option<&str>,
+    by: Uuid,
+    now: OffsetDateTime,
+) -> Result<u64, sqlx::Error> {
+    Ok(sqlx::query!(
+        "UPDATE app.partner_license_document \
+            SET review_status = $2, rejection_reason = $3, reviewed_at = $5, reviewed_by = $4, \
+                updated_at = $5, updated_by = $4 \
+          WHERE id = $1 AND review_status = 'pending' AND deleted_at IS NULL",
+        document_id,
+        status,
+        reason,
+        by,
+        now,
+    )
+    .execute(conn)
+    .await?
+    .rows_affected())
+}
+
+/// Status pemeriksaan dokumen izin rekanan yang belum terhapus dan bukan `superseded` (bahan syarat verifikasi).
+/// Dipanggil di transaksi yang memegang kunci baris rekanan, sehingga tidak bersaing dengan pemeriksaan dokumen.
+pub(super) async fn open_document_statuses(
+    conn: &mut PgConnection,
+    partner_id: Uuid,
+) -> Result<Vec<String>, sqlx::Error> {
+    sqlx::query_scalar!(
+        "SELECT review_status FROM app.partner_license_document \
+          WHERE partner_id = $1 AND deleted_at IS NULL AND review_status <> 'superseded'",
+        partner_id,
+    )
+    .fetch_all(conn)
+    .await
+}
+
+/// Keputusan verifikasi rekanan Menunggu verifikasi (US-205 AC2): `active` tanpa alasan, atau `rejected` dengan
+/// alasan di `status_reason`.
+pub(super) async fn set_verification_outcome(
+    conn: &mut PgConnection,
+    partner_id: Uuid,
+    status: &str,
+    reason: Option<&str>,
+    by: Uuid,
+    now: OffsetDateTime,
+) -> Result<u64, sqlx::Error> {
+    Ok(sqlx::query!(
+        "UPDATE app.partner SET lifecycle_status = $2, status_reason = $3, updated_at = $5, updated_by = $4 \
+          WHERE id = $1 AND lifecycle_status = 'pending_verification' AND deleted_at IS NULL",
+        partner_id,
+        status,
+        reason,
+        by,
+        now,
+    )
+    .execute(conn)
+    .await?
+    .rows_affected())
 }

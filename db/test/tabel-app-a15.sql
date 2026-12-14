@@ -1,4 +1,4 @@
--- db/test/tabel-app-a15.sql: test tabel A15.4 cms_content (F1-T91) di database ruang_sehat.
+-- db/test/tabel-app-a15.sql: test tabel A15.4 cms_content (F1-T91) dan A15.1-A15.2 kotak notifikasi (US-1001 slice 3) di database ruang_sehat.
 -- Didahului db/test/lib.sql; dijalankan superuser setelah migrasi. Aturan kelas generik (T-06/T-07/T-08)
 -- di db/test/kelas-app.sql bagian A, T-01/T-20 generik di db/test/katalog.sql. Berkas ini memeriksa struktur
 -- khusus (komentar kelas, hak tabel persis, index, FK, CHECK kanal/halaman/status/teks alternatif) dan
@@ -252,4 +252,98 @@ BEGIN
     RAISE EXCEPTION 'GAGAL pembersihan tabel-app-a15: data uji tersisa';
   END IF;
   RAISE NOTICE 'LULUS pembersihan tabel-app-a15: tidak ada data uji tersisa (ROLLBACK)';
+END $$;
+
+-- 3. A15.1 in_app_notification dan A15.2 in_app_notification_read (US-1001 slice 3; kelas L). Aturan kelas generik
+--    (hak, trigger penolak dan penjaga DELETE) di db/test/kelas-app.sql bagian A; di sini struktur khusus dan perilaku.
+SELECT pg_temp.uji_nol('A15.1/A15.2 komentar kelas: L modul notifikasi, kategori retensi menunggu PT-24',
+  ARRAY(SELECT format('%s: %s', t, coalesce(obj_description(t::regclass, 'pg_class'), '<tidak ada>'))
+          FROM unnest(ARRAY['app.in_app_notification', 'app.in_app_notification_read']) t
+         WHERE obj_description(t::regclass, 'pg_class') IS DISTINCT FROM 'class:L module:notifikasi log_category:pending_pt_24'));
+SELECT pg_temp.uji_nol('A15.1/A15.2 hak persis (L: rs_app S,I; pekerja privasi D + S per kolom ID/FK/created_at)',
+  ARRAY(SELECT format('%s: %s', t, coalesce(a.k, '<kosong>'))
+          FROM unnest(ARRAY['app.in_app_notification', 'app.in_app_notification_read']) t,
+               LATERAL (SELECT string_agg(CASE WHEN x.grantee = 0 THEN 'PUBLIC' ELSE pg_get_userbyid(x.grantee) END || ':' || x.privilege_type,
+                                          ',' ORDER BY 1) AS k
+                          FROM pg_class c, aclexplode(c.relacl) x
+                         WHERE c.oid = t::regclass AND x.grantee <> c.relowner) a
+         WHERE a.k IS DISTINCT FROM 'rs_app:INSERT,rs_app:SELECT,rs_privacy_worker:DELETE'
+        UNION ALL
+        SELECT format('hak per kolom %s.%s', att.attrelid::regclass, att.attname) FROM pg_attribute att
+         WHERE att.attrelid IN ('app.in_app_notification'::regclass, 'app.in_app_notification_read'::regclass)
+           AND att.attnum > 0 AND att.attacl IS NOT NULL
+           AND att.attname NOT IN ('id', 'created_at', 'recipient_account_id', 'in_app_notification_id')));
+SELECT pg_temp.uji_nol('A15.1/A15.2 kolom persis (STD-L + DD A15.1, A15.2)',
+  ARRAY(SELECT format('kolom %s: %s', t, x) FROM unnest(ARRAY['app.in_app_notification', 'app.in_app_notification_read']) t,
+          LATERAL (SELECT string_agg(attname || ':' || format_type(atttypid, atttypmod) || ':' || CASE WHEN attnotnull THEN 'nn' ELSE 'n' END,
+                                     ',' ORDER BY attnum) AS x
+                     FROM pg_attribute WHERE attrelid = t::regclass AND attnum > 0 AND NOT attisdropped) s
+         WHERE x IS DISTINCT FROM CASE t
+           WHEN 'app.in_app_notification' THEN
+             'id:uuid:nn,created_at:timestamp with time zone:nn,recipient_account_id:uuid:nn,event_type:text:nn,'
+             || 'template_code:text:nn,params:jsonb:nn,target_type:text:n,target_id:uuid:n'
+           ELSE 'id:uuid:nn,created_at:timestamp with time zone:nn,in_app_notification_id:uuid:nn' END));
+SELECT pg_temp.uji_nol('A15.1 index persis: pk, ix DD (penerima, terbaru) dengan pemecah seri id',
+  ARRAY(SELECT pg_temp.uji_indeks('app.in_app_notification', ARRAY[
+    'CREATE UNIQUE INDEX pk_in_app_notification ON app.in_app_notification USING btree (id)',
+    'CREATE INDEX ix_in_app_notification_recipient_account_id_created_at ON app.in_app_notification USING btree (recipient_account_id, created_at DESC, id DESC)'])));
+SELECT pg_temp.uji_nol('A15.2 index persis: pk, uq satu penanda per notifikasi',
+  ARRAY(SELECT pg_temp.uji_indeks('app.in_app_notification_read', ARRAY[
+    'CREATE UNIQUE INDEX pk_in_app_notification_read ON app.in_app_notification_read USING btree (id)',
+    'CREATE UNIQUE INDEX uq_in_app_notification_read_in_app_notification_id ON app.in_app_notification_read USING btree (in_app_notification_id)'])));
+SELECT pg_temp.uji_nol('A15.1/A15.2 FK persis tanpa CASCADE',
+  ARRAY(SELECT x FROM (VALUES
+      ('app.in_app_notification', 'fk_in_app_notification_recipient_account_id', 'FOREIGN KEY (recipient_account_id) REFERENCES app.account(id)'),
+      ('app.in_app_notification_read', 'fk_in_app_notification_read_in_app_notification_id', 'FOREIGN KEY (in_app_notification_id) REFERENCES app.in_app_notification(id)')) v(t, n, def),
+        LATERAL (SELECT format('%s: %s', v.n, coalesce(pg_get_constraintdef(k.oid), '<tidak ada>')) AS x
+                   FROM (SELECT 1) d LEFT JOIN pg_constraint k ON k.conname = v.n AND k.conrelid = v.t::regclass) z
+         WHERE x IS DISTINCT FROM format('%s: %s', v.n, v.def)
+        UNION ALL
+        SELECT format('jumlah FK %s', count(*)) FROM pg_constraint
+         WHERE conrelid IN ('app.in_app_notification'::regclass, 'app.in_app_notification_read'::regclass) AND contype = 'f'
+        HAVING count(*) <> 2));
+
+BEGIN;
+SET LOCAL ROLE rs_migration;
+INSERT INTO app.account (id, account_type, idp_realm, idp_subject, email, status, status_changed_at, full_name)
+  VALUES ('00000000-0000-7000-8000-0000000a1551', 'patient', 'pasien', 'sub-a15-n1', 'a15-n1@contoh.invalid', 'active', now(), 'Pasien Sintetis');
+RESET ROLE;
+SELECT pg_temp.uji_boleh('A15.1 rs_api menyimpan notifikasi berkode dengan tujuan ketuk', 'rs_api',
+  'INSERT INTO app.in_app_notification (id, recipient_account_id, event_type, template_code, params, target_type, target_id) VALUES '
+  || '(''00000000-0000-7000-8000-0000000a1561'', ''00000000-0000-7000-8000-0000000a1551'', ''identity_approved'', ''identity_approved'', ''{}'', ''identity_verification_request'', ''00000000-0000-7000-8000-0000000a15f1'')', 1);
+SELECT pg_temp.uji_boleh('A15.2 rs_api menandai dibaca', 'rs_api',
+  'INSERT INTO app.in_app_notification_read (id, in_app_notification_id) VALUES (''00000000-0000-7000-8000-0000000a1571'', ''00000000-0000-7000-8000-0000000a1561'')', 1);
+SELECT pg_temp.uji_tolak('A15.2 NEG penanda dibaca kedua untuk notifikasi yang sama', 'rs_api',
+  'INSERT INTO app.in_app_notification_read (id, in_app_notification_id) VALUES (''00000000-0000-7000-8000-0000000a1572'', ''00000000-0000-7000-8000-0000000a1561'')',
+  '23505', 'uq_in_app_notification_read_in_app_notification_id');
+SELECT pg_temp.uji_tolak('A15.1 NEG tujuan tanpa ID', 'rs_api',
+  'INSERT INTO app.in_app_notification (id, recipient_account_id, event_type, template_code, params, target_type) VALUES (''00000000-0000-7000-8000-0000000a1562'', ''00000000-0000-7000-8000-0000000a1551'', ''identity_approved'', ''identity_approved'', ''{}'', ''identity_verification_request'')',
+  '23514', 'ck_in_app_notification_target');
+SELECT pg_temp.uji_tolak('A15.1 NEG kode kejadian bukan format kode', 'rs_api',
+  'INSERT INTO app.in_app_notification (id, recipient_account_id, event_type, template_code, params) VALUES (''00000000-0000-7000-8000-0000000a1562'', ''00000000-0000-7000-8000-0000000a1551'', ''Hasil lab Anda'', ''identity_approved'', ''{}'')',
+  '23514', 'ck_in_app_notification_event_type');
+SELECT pg_temp.uji_tolak('A15.1 NEG params bukan objek', 'rs_api',
+  'INSERT INTO app.in_app_notification (id, recipient_account_id, event_type, template_code, params) VALUES (''00000000-0000-7000-8000-0000000a1562'', ''00000000-0000-7000-8000-0000000a1551'', ''identity_approved'', ''identity_approved'', ''"teks bebas"'')',
+  '23514', 'ck_in_app_notification_params');
+SELECT pg_temp.uji_tolak('A15.1 NEG params melebihi 1024 byte (bukan tempat teks, AB-73)', 'rs_api',
+  'INSERT INTO app.in_app_notification (id, recipient_account_id, event_type, template_code, params) VALUES (''00000000-0000-7000-8000-0000000a1562'', ''00000000-0000-7000-8000-0000000a1551'', ''identity_approved'', ''identity_approved'', jsonb_build_object(''x'', repeat(''y'', 1100)))',
+  '23514', 'ck_in_app_notification_params');
+SELECT pg_temp.uji_tolak('A15.1 NEG penerima akun yang tidak ada', 'rs_api',
+  'INSERT INTO app.in_app_notification (id, recipient_account_id, event_type, template_code, params) VALUES (''00000000-0000-7000-8000-0000000a1562'', ''00000000-0000-7000-8000-0000000a15ff'', ''identity_approved'', ''identity_approved'', ''{}'')',
+  '23503', 'fk_in_app_notification_recipient_account_id');
+SELECT pg_temp.uji_tolak('A15.1 NEG rs_api UPDATE notifikasi (kelas L)', 'rs_api',
+  'UPDATE app.in_app_notification SET event_type = ''x'' WHERE id = ''00000000-0000-7000-8000-0000000a1561''', '42501', 'permission denied for table in_app_notification');
+SELECT pg_temp.uji_tolak('A15.2 NEG rs_api DELETE penanda dibaca (kelas L)', 'rs_api',
+  'DELETE FROM app.in_app_notification_read WHERE id = ''00000000-0000-7000-8000-0000000a1571''', '42501', 'permission denied for table in_app_notification_read');
+SELECT pg_temp.uji_tolak('A15.1 NEG relay audit membaca notifikasi', 'rs_audit_relay_login',
+  'SELECT id FROM app.in_app_notification', '42501', 'permission denied for table in_app_notification');
+ROLLBACK;
+
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM app.in_app_notification) OR EXISTS (SELECT 1 FROM app.in_app_notification_read)
+     OR EXISTS (SELECT 1 FROM app.account) THEN
+    RAISE EXCEPTION 'GAGAL pembersihan tabel-app-a15 bagian notifikasi: data uji tersisa';
+  END IF;
+  RAISE NOTICE 'LULUS pembersihan tabel-app-a15 bagian notifikasi: tidak ada data uji tersisa (ROLLBACK)';
 END $$;

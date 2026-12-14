@@ -1,6 +1,8 @@
 //! Antarmuka publik modul `notification`.
 //!
-//! - [`enqueue`]: dipanggil use case modul bisnis di dalam transaksinya sendiri, setelah kejadian di matriks EP-10.
+//! - [`notify_patient`]: dipanggil use case modul bisnis di dalam transaksinya sendiri, setelah kejadian di matriks
+//!   EP-10; menulis setiap kanal kejadian itu (email lewat [`enqueue`], notifikasi di dalam aplikasi).
+//! - [`enqueue`]: email saja (dipakai [`notify_patient`]).
 //! - [`NotificationJobs`]: pekerja email (`rs-backend worker`), dengan [`MailSender`] dan [`RecipientDirectory`].
 //! - [`enqueue_corporate`] dan [`CorporateNotificationJobs`]: email aplikasi ke HR korporat (CR-047 Paket 4), antrean
 //!   [`JOB_CORPORATE_EMAIL`] dengan [`CorporateRecipientDirectory`].
@@ -17,5 +19,6 @@ pub use super::recipient::{
     IdentityRecipientDirectory, RecipientDirectory, RecipientFuture,
 };
 pub use super::service::{
-    CorporateEnqueueError, CorporateEnqueueReport, MAX_ATTEMPTS, enqueue, enqueue_corporate,
+    CorporateEnqueueError, CorporateEnqueueReport, MAX_ATTEMPTS, NotifyError, enqueue,
+    enqueue_corporate, notify_patient,
 };

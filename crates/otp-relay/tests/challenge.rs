@@ -121,10 +121,12 @@ async fn invalid_requests_never_reach_the_sender() {
     let r = relay(fake.clone());
     let ok = || req(Purpose::Login, NUMBER);
     let mut bad = Vec::new();
-    // B48-T2: korporat dan pasien dilayani; admin belum beralih (TD-450), realm lain dan bentuk lain ditolak.
+    // B48-T2: korporat dan pasien dilayani; B48-T4 (EN-17): nakes juga. admin belum beralih (TD-450), realm lain dan
+    // bentuk lain ditolak.
     for realm in [
         "admin",
-        "nakes",
+        "Nakes",
+        "nakes ",
         "rme",
         "master",
         "Korporat",
@@ -348,6 +350,30 @@ async fn pasien_realm_is_served_and_bound_into_the_mac() {
     };
     assert_eq!(key.sign(&fields("pasien"), CODE), c.mac);
     assert_ne!(key.sign(&fields("korporat"), CODE), c.mac);
+}
+
+// trace: CR-048 B48-T4 (EN-17 bagian backend, KEPUTUSAN-1497): realm nakes dilayani sejak realm dibuat; realm masuk MAC,
+// jadi MAC tantangan nakes tidak cocok dengan bidang pasien walau akun, nomor, tujuan, dan kode sama
+#[tokio::test]
+async fn nakes_realm_is_served_and_bound_into_the_mac() {
+    let fake = Fake::new(SendOutcome::Accepted);
+    let r = relay(fake.clone());
+    let (c, _) = issued(
+        r.challenge(&idem(2), &req_in("nakes", Purpose::Login))
+            .await,
+    );
+    assert_eq!(fake.sent.load(Ordering::SeqCst), 1);
+    let key = MacKey::new("k1", KEY_B64).unwrap();
+    let fields = |realm| MacFields {
+        salt: &c.salt,
+        challenge_id: &c.challenge_id,
+        realm,
+        account_ref: ACCOUNT,
+        purpose: "login",
+        recipient: NUMBER,
+    };
+    assert_eq!(key.sign(&fields("nakes"), CODE), c.mac);
+    assert_ne!(key.sign(&fields("pasien"), CODE), c.mac);
 }
 
 // trace: B48-T2: kunci idempotensi yang sama untuk realm lain = isi lain, ditolak tanpa kirim kedua

@@ -9406,6 +9406,143 @@
         ]
       }
     },
+    "/backoffice/v1/partner-license-documents/{license_document_id}/review": {
+      "post": {
+        "tags": [
+          "partner-onboarding"
+        ],
+        "summary": "Memeriksa satu dokumen izin usaha (US-205 AC2): setujui, atau tolak dengan alasan. Hanya dokumen Menunggu milik\nrekanan Menunggu verifikasi. Dokumen yang sudah melewati tanggal berakhir tidak dapat disetujui. Dicatat E-10.",
+        "operationId": "partner_license_document_review",
+        "parameters": [
+          {
+            "name": "license_document_id",
+            "in": "path",
+            "description": "ID dokumen izin (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LicenseDocumentReviewRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Dokumen diperiksa.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LicenseDocumentReviewedEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan Verifikator.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Dokumen atau rekanan tidak ada atau sudah dihapus.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "3005: dokumen sudah diperiksa atau rekanan tidak lagi Menunggu verifikasi.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Badan bukan application/json.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Alasan tidak valid, atau dokumen kedaluwarsa disetujui.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/backoffice/v1/partner-onboarding": {
       "get": {
         "tags": [
@@ -9658,7 +9795,7 @@
         "tags": [
           "partner-onboarding"
         ],
-        "summary": "Menghapus pendaftaran yang masih Menunggu verifikasi (hapus lunak dengan alasan, ADR-003). Rekanan berstatus lain\ndinonaktifkan lewat US-207. Dicatat E-16.",
+        "summary": "Menghapus pendaftaran yang masih Menunggu verifikasi atau Ditolak (hapus lunak dengan alasan, ADR-003). Rekanan berstatus lain\ndinonaktifkan lewat US-207. Dicatat E-16.",
         "operationId": "partner_onboarding_delete",
         "parameters": [
           {
@@ -9688,6 +9825,143 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/RemovedEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan Verifikator.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Rekanan tidak ada atau sudah dihapus.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "3005: rekanan tidak Menunggu verifikasi atau Ditolak.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Badan bukan application/json.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Alasan tidak valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/backoffice/v1/partner-onboarding/{partner_id}/verification": {
+      "post": {
+        "tags": [
+          "partner-onboarding"
+        ],
+        "summary": "Keputusan verifikasi rekanan (US-205 AC2): setujui (semua dokumen izin sudah disetujui; rekanan Aktif) atau tolak\ndengan alasan (rekanan Ditolak). Rekanan tampil untuk pasien setelah margin dan integrasi juga terpenuhi. E-10.",
+        "operationId": "partner_onboarding_verification",
+        "parameters": [
+          {
+            "name": "partner_id",
+            "in": "path",
+            "description": "ID rekanan (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PartnerVerificationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Keputusan tersimpan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PartnerVerificationEnvelope"
                 }
               }
             }
@@ -9763,7 +10037,7 @@
             }
           },
           "422": {
-            "description": "Alasan tidak valid.",
+            "description": "Alasan tidak valid, atau belum semua dokumen izin disetujui.",
             "content": {
               "application/json": {
                 "schema": {
@@ -12614,6 +12888,347 @@
         ]
       }
     },
+    "/backoffice/v1/tax-rates": {
+      "get": {
+        "tags": [
+          "partner-finance"
+        ],
+        "summary": "Riwayat tarif PPN PB-21 (US-812 AC4): baris mendatang, berlaku, dan tergantikan; terbaru dulu, berpaginasi cursor.\nBaris yang dibatalkan tidak termasuk. Keadaan baris menurut jam server database.",
+        "operationId": "tax_rate_history",
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Cursor dari `data.next_cursor` halaman sebelumnya (opaque).",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 80
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Jumlah item (1-100, bawaan 20).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "maximum": 100,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Satu halaman riwayat tarif PPN.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaxRateListEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan Keuangan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Parameter tidak valid (cursor atau jumlah item).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "partner-finance"
+        ],
+        "summary": "Mengatur tarif PPN PB-21 (US-812 AC4, CR-013): berlaku segera atau pada tanggal mendatang; riwayat tetap; E-14.\nTarif 0% wajib `confirm_zero_rate`. Pesanan yang harganya sudah terkunci memakai tarif saat dikunci (AB-17).",
+        "operationId": "tax_rate_set",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TaxRateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Tarif tersimpan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EffectiveSavedEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan Keuangan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "3005: waktu berlaku sama dengan tarif lain.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "1005: badan permintaan terlalu besar.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "1004: Content-Type bukan application/json.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Isian tidak valid (tarif di luar 0-100%, tarif 0% tanpa konfirmasi, tanggal lampau atau tanpa offset).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/backoffice/v1/tax-rates/{tax_rate_id}/cancel": {
+      "post": {
+        "tags": [
+          "partner-finance"
+        ],
+        "summary": "Membatalkan tarif PPN mendatang yang belum berlaku (US-812 AC4, DD §0.8 butir 2): hapus lunak satu arah dengan\nalasan; E-14 memuat tarif yang dibatalkan. Tarif yang sudah berlaku tidak dapat dibatalkan (AB-17); gantikan dengan\ntarif baru.",
+        "operationId": "tax_rate_cancel",
+        "parameters": [
+          {
+            "name": "tax_rate_id",
+            "in": "path",
+            "description": "ID baris tarif PPN (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EffectiveCancelRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Tarif mendatang dibatalkan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EffectiveCancelledEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan Keuangan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "3001: baris tarif tidak ada.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "3005: tarif sudah berlaku atau sudah dibatalkan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "1005: badan permintaan terlalu besar.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "1004: Content-Type bukan application/json.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "1001: alasan kosong atau lebih dari 500 karakter.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/backoffice/v1/tax-settings": {
       "get": {
         "tags": [
@@ -15412,6 +16027,14 @@
         },
         "additionalProperties": false
       },
+      "Decision": {
+        "type": "string",
+        "description": "Keputusan Verifikator atas dokumen izin atau pendaftaran rekanan (US-205 AC2).",
+        "enum": [
+          "approve",
+          "reject"
+        ]
+      },
       "DecisionDto": {
         "type": "object",
         "description": "Hasil keputusan.",
@@ -16787,8 +17410,23 @@
           "license_document_id": {
             "type": "string"
           },
+          "rejection_reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Alasan penolakan dokumen; `null` bila tidak ditolak."
+          },
           "review_status": {
             "$ref": "#/components/schemas/ReviewStatusDto"
+          },
+          "reviewed_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Waktu keputusan pemeriksaan; `null` bila masih Menunggu."
           }
         }
       },
@@ -16838,6 +17476,60 @@
           }
         },
         "additionalProperties": false
+      },
+      "LicenseDocumentReviewRequest": {
+        "type": "object",
+        "description": "Keputusan pemeriksaan satu dokumen izin (US-205 AC2).",
+        "required": [
+          "decision"
+        ],
+        "properties": {
+          "decision": {
+            "$ref": "#/components/schemas/Decision"
+          },
+          "rejection_reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Wajib saat menolak (1-500 karakter); harus kosong saat menyetujui. Tampil ke Verifikator, tidak masuk audit.",
+            "example": "Dokumen tidak terbaca",
+            "maxLength": 500
+          }
+        },
+        "additionalProperties": false
+      },
+      "LicenseDocumentReviewedDto": {
+        "type": "object",
+        "description": "Hasil pemeriksaan satu dokumen izin.",
+        "required": [
+          "license_document_id",
+          "review_status"
+        ],
+        "properties": {
+          "license_document_id": {
+            "type": "string"
+          },
+          "review_status": {
+            "$ref": "#/components/schemas/ReviewStatusDto"
+          }
+        }
+      },
+      "LicenseDocumentReviewedEnvelope": {
+        "type": "object",
+        "description": "Respons hasil pemeriksaan dokumen izin.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/LicenseDocumentReviewedDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
       },
       "LicenseDocumentType": {
         "type": "string",
@@ -17754,6 +18446,13 @@
           "settlement": {
             "$ref": "#/components/schemas/SettlementSummaryDto"
           },
+          "status_reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Alasan penolakan pendaftaran atau penonaktifan; `null` bila tidak ada."
+          },
           "system_source": {
             "$ref": "#/components/schemas/SystemSource"
           },
@@ -18216,6 +18915,60 @@
             "$ref": "#/components/schemas/SuccessMetadata"
           }
         }
+      },
+      "PartnerVerificationDto": {
+        "type": "object",
+        "description": "Hasil keputusan verifikasi rekanan.",
+        "required": [
+          "partner_id",
+          "lifecycle_status"
+        ],
+        "properties": {
+          "lifecycle_status": {
+            "$ref": "#/components/schemas/LifecycleStatusDto"
+          },
+          "partner_id": {
+            "type": "string"
+          }
+        }
+      },
+      "PartnerVerificationEnvelope": {
+        "type": "object",
+        "description": "Respons hasil keputusan verifikasi rekanan.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/PartnerVerificationDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "PartnerVerificationRequest": {
+        "type": "object",
+        "description": "Keputusan verifikasi rekanan (US-205 AC2).",
+        "required": [
+          "decision"
+        ],
+        "properties": {
+          "decision": {
+            "$ref": "#/components/schemas/Decision"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Wajib saat menolak (1-500 karakter); harus kosong saat menyetujui. Tampil ke Verifikator, tidak masuk audit.",
+            "example": "Izin usaha tidak sesuai dengan nama badan",
+            "maxLength": 500
+          }
+        },
+        "additionalProperties": false
       },
       "PaymentAllocationCreateRequest": {
         "type": "object",
@@ -20446,9 +21199,111 @@
         },
         "additionalProperties": false
       },
+      "TaxRateDto": {
+        "type": "object",
+        "description": "Satu baris riwayat tarif PPN PB-21 (US-812 AC4).",
+        "required": [
+          "tax_rate_id",
+          "rate_bp",
+          "effective_from",
+          "state"
+        ],
+        "properties": {
+          "effective_from": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "rate_bp": {
+            "type": "integer",
+            "format": "int32",
+            "maximum": 10000,
+            "minimum": 0
+          },
+          "state": {
+            "$ref": "#/components/schemas/MarginRuleStateDto",
+            "description": "`scheduled` = belum berlaku; `in_effect` = berlaku sekarang; `superseded` = sudah tergantikan."
+          },
+          "tax_rate_id": {
+            "type": "string"
+          }
+        }
+      },
+      "TaxRateListData": {
+        "type": "object",
+        "description": "`data` daftar berpaginasi kursor, sama dengan `envelope::ItemPage`.",
+        "required": [
+          "items",
+          "next_cursor",
+          "has_more"
+        ],
+        "properties": {
+          "has_more": {
+            "type": "boolean",
+            "description": "Apakah masih ada data setelah halaman ini."
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TaxRateDto"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Cursor halaman berikutnya; `null` bila tidak ada."
+          }
+        }
+      },
+      "TaxRateListEnvelope": {
+        "type": "object",
+        "description": "Respons satu halaman riwayat tarif PPN.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/TaxRateListData"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "TaxRateRequest": {
+        "type": "object",
+        "description": "Pengaturan tarif PPN PB-21 (US-812 AC4, CR-013): segera (tanpa `effective_from`) atau tanggal mendatang.",
+        "required": [
+          "rate_bp"
+        ],
+        "properties": {
+          "confirm_zero_rate": {
+            "type": "boolean",
+            "description": "Wajib `true` bila `rate_bp` = 0 (konfirmasi eksplisit tarif 0%)."
+          },
+          "effective_from": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Kosong = berlaku segera; diisi wajib RFC 3339 dengan offset dan setelah sekarang."
+          },
+          "rate_bp": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Tarif dalam basis poin (0-10000 = 0-100%). Batas teknis; batas bisnis belum ditetapkan (sisa PT-28).",
+            "maximum": 10000,
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
       "TaxRateViewDto": {
         "type": "object",
-        "description": "Tarif PPN berlaku (hanya baca; penulisan milik US-812 AC4).",
+        "description": "Tarif PPN berlaku (ringkasan; pengaturan dan riwayat lewat `/backoffice/v1/tax-rates`, US-812 AC4).",
         "required": [
           "rate_bp",
           "effective_from"

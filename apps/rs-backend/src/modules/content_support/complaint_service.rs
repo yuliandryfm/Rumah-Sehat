@@ -32,6 +32,7 @@ use super::complaint_repo::{
     QueuePosition, RepoError, TicketHeader,
 };
 use super::error::ContentError;
+use crate::modules::notification::api as notification;
 use crate::modules::profile::api::{self as profile, ProfileError};
 use audit::{
     Actor as AuditActor, AuditContext, AuditEvent, AuditedTxError, Code, EventCode, ObjectPolicy,
@@ -1008,8 +1009,34 @@ pub(super) async fn staff_reply(
         },
     )
     .await?;
+    notify_reply(&mut tx, ctx, header.patient_id, ticket_id).await?;
     commit(tx).await?;
     Ok(message_id)
+}
+
+/// US-1103 AC2 "pasien diberi tahu" (lewat US-1001): notifikasi balasan di transaksi balasan, sehingga balasan yang
+/// batal tidak memberi tahu. Isi hanya kode kejadian dan ID tiket, tanpa teks balasan (AB-73). Pasien yang sudah
+/// terhapus tidak diberi tahu (balasan tetap tersimpan).
+async fn notify_reply(
+    tx: &mut PgConnection,
+    ctx: &Ctx<'_>,
+    patient_id: Uuid,
+    ticket_id: Uuid,
+) -> Result<(), ContentError> {
+    let account_id = match profile::account_id_of_patient(&mut *tx, patient_id).await {
+        Ok(Some(a)) => a,
+        Ok(None) => return Ok(()),
+        Err(_) => return Err(ContentError::Internal("complaint_reply_recipient")),
+    };
+    notification::notify_patient(
+        tx,
+        notification::NotificationEvent::ComplaintReplied,
+        account_id,
+        ticket_id,
+        ctx.clock,
+    )
+    .await
+    .map_err(|_| ContentError::Internal("complaint_reply_notification"))
 }
 
 /// US-1104 AC2: meneruskan tiket ke rekanan. Yang diteruskan hanya penanda dan catatan yang ditulis Layanan

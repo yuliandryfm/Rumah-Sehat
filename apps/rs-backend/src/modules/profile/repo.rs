@@ -155,6 +155,20 @@ pub(super) async fn patient_id_of_account(
     .await
 }
 
+/// Akun milik pasien `patient_id` (penerima notifikasi atas data per pasien, US-1001). `None` bila pasien tidak ada
+/// atau terhapus (ADR-003). Di transaksi pemanggil.
+pub(super) async fn account_id_of_patient(
+    conn: &mut PgConnection,
+    patient_id: Uuid,
+) -> Result<Option<Uuid>, sqlx::Error> {
+    sqlx::query_scalar!(
+        "SELECT account_id FROM app.patient WHERE id = $1 AND deleted_at IS NULL",
+        patient_id,
+    )
+    .fetch_optional(conn)
+    .await
+}
+
 /// Penerima layanan pemilik akun (`is_account_owner`) milik pasien `patient_id`: subjek data pada event audit
 /// atas data per pasien (tiket keluhan, KEPUTUSAN-580). `None` bila tidak ada atau terhapus (ADR-003).
 pub(super) async fn owner_care_recipient_of_patient(

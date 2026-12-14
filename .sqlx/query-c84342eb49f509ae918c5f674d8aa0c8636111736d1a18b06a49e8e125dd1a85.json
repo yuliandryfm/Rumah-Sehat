@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT d.partner_id FROM app.partner_license_document d JOIN app.partner p ON p.id = d.partner_id WHERE d.id = $1 AND d.deleted_at IS NULL AND p.deleted_at IS NULL",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "partner_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "partner_license_document",
+            "name": "partner_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "c84342eb49f509ae918c5f674d8aa0c8636111736d1a18b06a49e8e125dd1a85"
+}

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT p.id, p.legal_name, p.display_name, p.partner_type, p.address_line, p.province_name,\n                  p.city_name, p.postal_code, p.time_zone, p.system_source, p.lifecycle_status,\n                  p.integration_status, p.created_at,\n                  (EXISTS (SELECT 1 FROM app.margin_rule m\n                            WHERE m.partner_id = p.id AND m.deleted_at IS NULL AND m.effective_from <= now())\n                   OR EXISTS (SELECT 1 FROM app.default_margin dm\n                               WHERE dm.deleted_at IS NULL AND dm.effective_from <= now()))\n                      AS \"margin_configured!\",\n                  (SELECT a.account_number_last4::text FROM app.partner_bank_account a\n                    WHERE a.partner_id = p.id AND a.approval_status = 'active' AND a.deleted_at IS NULL)\n                      AS \"active_account_last4?\",\n                  EXISTS (SELECT 1 FROM app.partner_bank_account x\n                           WHERE x.partner_id = p.id AND x.approval_status = 'pending_approval'\n                             AND x.deleted_at IS NULL) AS \"has_pending_account!\"\n           FROM app.partner p\n           WHERE p.id = $1 AND p.deleted_at IS NULL",
+  "query": "SELECT p.id, p.legal_name, p.display_name, p.partner_type, p.address_line, p.province_name,\n                  p.city_name, p.postal_code, p.time_zone, p.system_source, p.lifecycle_status,\n                  p.status_reason, p.integration_status, p.created_at,\n                  (EXISTS (SELECT 1 FROM app.margin_rule m\n                            WHERE m.partner_id = p.id AND m.deleted_at IS NULL AND m.effective_from <= now())\n                   OR EXISTS (SELECT 1 FROM app.default_margin dm\n                               WHERE dm.deleted_at IS NULL AND dm.effective_from <= now()))\n                      AS \"margin_configured!\",\n                  (SELECT a.account_number_last4::text FROM app.partner_bank_account a\n                    WHERE a.partner_id = p.id AND a.approval_status = 'active' AND a.deleted_at IS NULL)\n                      AS \"active_account_last4?\",\n                  EXISTS (SELECT 1 FROM app.partner_bank_account x\n                           WHERE x.partner_id = p.id AND x.approval_status = 'pending_approval'\n                             AND x.deleted_at IS NULL) AS \"has_pending_account!\"\n           FROM app.partner p\n           WHERE p.id = $1 AND p.deleted_at IS NULL",
   "describe": {
     "columns": [
       {
@@ -126,6 +126,17 @@
       },
       {
         "ordinal": 11,
+        "name": "status_reason",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "partner",
+            "name": "status_reason"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
         "name": "integration_status",
         "type_info": "Text",
         "origin": {
@@ -136,7 +147,7 @@
         }
       },
       {
-        "ordinal": 12,
+        "ordinal": 13,
         "name": "created_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -147,19 +158,19 @@
         }
       },
       {
-        "ordinal": 13,
+        "ordinal": 14,
         "name": "margin_configured!",
         "type_info": "Bool",
         "origin": "Expression"
       },
       {
-        "ordinal": 14,
+        "ordinal": 15,
         "name": "active_account_last4?",
         "type_info": "Text",
         "origin": "Expression"
       },
       {
-        "ordinal": 15,
+        "ordinal": 16,
         "name": "has_pending_account!",
         "type_info": "Bool",
         "origin": "Expression"
@@ -182,6 +193,7 @@
       false,
       false,
       false,
+      true,
       false,
       false,
       null,
@@ -189,5 +201,5 @@
       null
     ]
   },
-  "hash": "4c494a89b9d51dcfc300fd6d0d6ec51ec1567f531c20e0ecfb29456a79a69d9e"
+  "hash": "99845d148f49782890d25f3815114608dc8dde2f9394a1856d7244bd0d3e9f6d"
 }

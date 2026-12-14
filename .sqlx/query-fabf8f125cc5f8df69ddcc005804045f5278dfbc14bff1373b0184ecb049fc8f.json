@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.in_app_notification_read (id, created_at, in_app_notification_id) SELECT $1, $2, n.id FROM app.in_app_notification n WHERE n.id = $3 AND n.recipient_account_id = $4 ON CONFLICT ON CONSTRAINT uq_in_app_notification_read_in_app_notification_id DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "fabf8f125cc5f8df69ddcc005804045f5278dfbc14bff1373b0184ecb049fc8f"
+}

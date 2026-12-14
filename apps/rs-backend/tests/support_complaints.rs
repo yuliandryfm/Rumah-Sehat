@@ -287,6 +287,21 @@ impl Fixture {
 }
 
 /// Payload E-05 di `audit_outbox` (dibaca role relay) atas tiket `ticket` dengan aksi `action`.
+/// Notifikasi di dalam aplikasi milik pasien `p` yang menunjuk tiket `ticket` (US-1001 slice 3): kode kejadian dan
+/// parameter.
+async fn reply_notices(f: &Fixture, p: &Patient, ticket: Uuid) -> Vec<(String, String)> {
+    sqlx::query_as(
+        "SELECT event_type, params::text FROM app.in_app_notification \
+         WHERE recipient_account_id = $1 AND target_type = 'complaint_ticket' AND target_id = $2 \
+         ORDER BY created_at, id",
+    )
+    .bind(p.account_id)
+    .bind(ticket)
+    .fetch_all(&f.pool)
+    .await
+    .unwrap()
+}
+
 async fn e05_payloads(ticket: Uuid, action: &str) -> Vec<Value> {
     let url = observability::EnvSource::from_process()
         .required_secret("RS_TEST_DB_RELAY_URL")
@@ -895,6 +910,7 @@ async fn forwarding_carries_only_staff_written_notes_and_never_patient_text() {
     assert_eq!((r.status, code(&r).as_str()), (422, INVALID));
     assert_eq!(r.json()["metadata"]["errors"][0]["field"], "ticket");
 
+    assert!(reply_notices(&f, &p, id).await.is_empty());
     // Balasan staf biasa: terlihat pasien, tidak terlihat rekanan.
     let r = f
         .post(
@@ -904,6 +920,20 @@ async fn forwarding_carries_only_staff_written_notes_and_never_patient_text() {
         )
         .await;
     assert_eq!(r.status, 201, "{}", r.body);
+    // trace: US-1103 AC2 "pasien diberi tahu" lewat US-1001 (di dalam aplikasi; tanpa teks balasan, AB-73; tanpa
+    // email sampai kanal email diputuskan)
+    assert_eq!(
+        reply_notices(&f, &p, id).await,
+        vec![("complaint_replied".to_string(), "{}".to_string())]
+    );
+    let jobs: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM app.job WHERE job_type = 'notification_email' AND dedupe_key LIKE $1",
+    )
+    .bind(format!("%:complaint_replied:{}:%", id.hyphenated()))
+    .fetch_one(&f.pool)
+    .await
+    .unwrap();
+    assert_eq!(jobs, 0);
 
     // Penerusan: catatan staf saja.
     let r = f

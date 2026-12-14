@@ -611,6 +611,7 @@ button.bo-antre-item:focus-visible { outline: none; box-shadow: var(--focus-ring
   .bo-form-rekanan .rs-radio-group__pilihan, .bo-form-rekanan .bo-pilihan-3 .rs-radio-group__pilihan { grid-template-columns: 1fr; }
   .bo-tabel--rekanan th, .bo-tabel--rekanan td { padding: 10px 8px; }
   .bo-tabel--rekanan .rs-badge { border-radius: 8px; }
+}
 
 /* Parameter bisnis (US-812) di ponsel: baris ditata ulang menjadi kartu (nama + Ubah, nilai berlaku, perubahan terjadwal). */
 @media (max-width: 767px) {
@@ -618,4 +619,17 @@ button.bo-antre-item:focus-visible { outline: none; box-shadow: var(--focus-ring
   .bo-tabel--parameter .bo-sel-nilai { grid-area: nilai; }
   .bo-tabel--parameter .bo-sel-jadwal { grid-area: jadwal; }
   .bo-tabel--parameter .bo-sel-kosong { display: none; }
+}
+
+/* US-205 AC2: pemeriksaan dokumen izin dan keputusan verifikasi rekanan (kartu bergaris aksen zamrud) */
+.bo-dokumen__alasan { margin-top: 2px; color: var(--c-text-primary); }
+.bo-bagian.bo-verif-rekanan { padding: var(--s4) var(--s5); border: 1px solid var(--c-bo4h-garis); border-left: 4px solid var(--c-bo4h-zamrud); border-radius: 12px; background: var(--c-bo4h-hover); }
+.bo-bagian + .bo-bagian.bo-verif-rekanan { margin-top: var(--s2); }
+.bo-verif-rekanan > p { margin: 0; }
+.bo-dokumen .bo-berkas { flex-wrap: wrap; justify-content: flex-end; }
+@media (max-width: 640px) {
+  .bo-dokumen .bo-berkas { width: 100%; justify-content: flex-start; }
+  .bo-dokumen .bo-berkas .rs-btn { flex: 1 1 0; }
+  .bo-bagian.bo-verif-rekanan { padding: var(--s3) var(--s4); }
+  .bo-verif-rekanan .bo-tombol-baris { flex-direction: column-reverse; align-items: stretch; }
 }

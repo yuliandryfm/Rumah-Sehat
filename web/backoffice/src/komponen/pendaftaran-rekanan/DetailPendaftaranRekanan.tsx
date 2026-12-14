@@ -4,10 +4,12 @@ import { Alert, Badge, Button, Card, Dialog, Icon } from "@rs/ui";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useId, useMemo, useState } from "react";
-import { buatKlienPendaftaranRekanan, type DetailPendaftaran, type Gagal, type KlienPendaftaranRekanan } from "../../lib/pendaftaran-rekanan/klien.ts";
+import { buatKlienPendaftaranRekanan, type DetailPendaftaran, type Gagal, type Hasil, type KlienPendaftaranRekanan } from "../../lib/pendaftaran-rekanan/klien.ts";
 import {
   BATAS,
+  dokumenKedaluwarsa,
   formatTanggal,
+  hariIniWib,
   labelIntegrasi,
   labelJenis,
   labelSumber,
@@ -17,6 +19,7 @@ import {
 } from "../../lib/pendaftaran-rekanan/model.ts";
 import { formatWib } from "../../lib/verifikasi/model.ts";
 import { Halaman } from "../Halaman.tsx";
+import { DialogAlasan } from "./DialogAlasan.tsx";
 import { SyaratTampil } from "./SyaratTampil.tsx";
 
 export interface DetailPendaftaranRekananProps {
@@ -30,10 +33,15 @@ export interface DetailPendaftaranRekananProps {
 
 const LABEL_LAYANAN: Readonly<Record<string, string>> = { clinic: "Klinik", lab: "Laboratorium", outlet: "Outlet" };
 
+/** Dialog penolakan yang sedang terbuka: satu dokumen (nomor urut untuk judul) atau seluruh pendaftaran. */
+type Tolak = { readonly jenis: "dokumen"; readonly id: string; readonly urut: number } | { readonly jenis: "pendaftaran" };
+
 /**
  * Detail pendaftaran rekanan (US-205 AC1/AC2): data rekanan, layanan, dokumen izin (dibuka lewat URL bertanda tangan
- * berumur pendek, ADR-018; setiap pembukaan tercatat di audit), tiga syarat tampil, dan ringkasan rekening (4 digit
- * terakhir saja). Pendaftaran yang masih Menunggu verifikasi dapat dihapus dengan alasan (soft delete, ADR-003).
+ * berumur pendek, ADR-018; setiap pembukaan tercatat di audit), pemeriksaan setiap dokumen (setujui, atau tolak dengan
+ * alasan), keputusan verifikasi (Aktif bila semua dokumen disetujui, atau Ditolak dengan alasan), tiga syarat tampil,
+ * dan ringkasan rekening (4 digit terakhir saja). Pendaftaran Menunggu verifikasi atau Ditolak dapat dihapus dengan
+ * alasan (soft delete, ADR-003).
  */
 export function DetailPendaftaranRekanan({ csrfToken, partnerId, baru = false, klien }: DetailPendaftaranRekananProps) {
   const api = useMemo(() => klien ?? buatKlienPendaftaranRekanan(csrfToken), [klien, csrfToken]);
@@ -47,6 +55,13 @@ export function DetailPendaftaranRekanan({ csrfToken, partnerId, baru = false, k
   const [galatAlasan, setGalatAlasan] = useState<string | null>(null);
   const [galatHapus, setGalatHapus] = useState<Gagal | null>(null);
   const [sibuk, setSibuk] = useState(false);
+  /** Aksi pemeriksaan yang sedang berjalan (ID dokumen atau "verifikasi"), untuk status tombol. */
+  const [proses, setProses] = useState<string | null>(null);
+  const [galatAksi, setGalatAksi] = useState<string | null>(null);
+  const [tolak, setTolak] = useState<Tolak | null>(null);
+  const [galatTolak, setGalatTolak] = useState<{ readonly umum: string | null; readonly isian: string | null }>({ umum: null, isian: null });
+  const [verifikasiBuka, setVerifikasiBuka] = useState(false);
+  const [galatVerifikasi, setGalatVerifikasi] = useState<string | null>(null);
 
   const muat = useCallback(async () => {
     const h = await api.detail(partnerId);
@@ -62,6 +77,51 @@ export function DetailPendaftaranRekanan({ csrfToken, partnerId, baru = false, k
     const h = await api.bukaDokumen(id);
     if (h.ok) window.open(h.data.url, "_blank", "noopener,noreferrer");
     else setGalatDok(h);
+  };
+
+  /** Pesan galat untuk keputusan: pesan isian dari server bila ada (mis. dokumen kedaluwarsa), selain itu pesan kode. */
+  const pesanGagal = (h: Gagal): string => h.isian[0]?.message ?? h.pesan;
+
+  const setujuiDokumen = async (id: string) => {
+    if (proses !== null) return;
+    setProses(id);
+    setGalatAksi(null);
+    const h = await api.periksaDokumen(id, "approve", null);
+    setProses(null);
+    if (!h.ok) setGalatAksi(pesanGagal(h));
+    await muat();
+  };
+
+  const kirimTolak = async (alasan: string) => {
+    if (tolak === null || proses !== null) return;
+    setProses("tolak");
+    setGalatTolak({ umum: null, isian: null });
+    const h: Hasil<unknown> =
+      tolak.jenis === "dokumen" ? await api.periksaDokumen(tolak.id, "reject", alasan) : await api.putuskan(partnerId, "reject", alasan);
+    setProses(null);
+    if (h.ok) {
+      setTolak(null);
+      setGalatAksi(null);
+      await muat();
+      return;
+    }
+    const isian = h.isian.find((e) => e.field === "rejection_reason" || e.field === "reason");
+    setGalatTolak(isian === undefined ? { umum: h.pesan, isian: null } : { umum: null, isian: isian.message });
+  };
+
+  const verifikasi = async () => {
+    if (proses !== null) return;
+    setProses("verifikasi");
+    setGalatVerifikasi(null);
+    const h = await api.putuskan(partnerId, "approve", null);
+    setProses(null);
+    if (h.ok) {
+      setVerifikasiBuka(false);
+      setGalatAksi(null);
+      await muat();
+      return;
+    }
+    setGalatVerifikasi(pesanGagal(h));
   };
 
   const hapus = async () => {
@@ -108,7 +168,13 @@ export function DetailPendaftaranRekanan({ csrfToken, partnerId, baru = false, k
   const p = d;
   const outlet = p.capabilities.includes("outlet") && p.partner_type === "clinic";
   const st = statusRekanan(p.lifecycle_status);
-  const bolehHapus = p.lifecycle_status === "pending_verification";
+  const menunggu = p.lifecycle_status === "pending_verification";
+  const bolehHapus = menunggu || p.lifecycle_status === "rejected";
+  const hariIni = hariIniWib();
+  const terbuka = p.license_documents.filter((x) => x.review_status !== "superseded");
+  const disetujui = terbuka.filter((x) => x.review_status === "approved").length;
+  const adaDitolak = terbuka.some((x) => x.review_status === "rejected");
+  const siapVerifikasi = terbuka.length > 0 && disetujui === terbuka.length;
 
   return (
     <Halaman
@@ -125,6 +191,16 @@ export function DetailPendaftaranRekanan({ csrfToken, partnerId, baru = false, k
       {baru ? (
         <Alert variant="success" title="Rekanan terdaftar">
           Status Menunggu verifikasi. Langkah berikutnya: periksa dokumen izin, atur margin, dan aktifkan integrasi. Rekening penerima dimasukkan Keuangan.
+        </Alert>
+      ) : null}
+      {p.lifecycle_status === "rejected" ? (
+        <Alert variant="danger" title="Pendaftaran ditolak">
+          {p.status_reason === null || p.status_reason === undefined ? "Tanpa alasan tercatat." : `Alasan: ${p.status_reason}`}
+        </Alert>
+      ) : null}
+      {p.lifecycle_status === "active" ? (
+        <Alert variant="success" title="Rekanan terverifikasi">
+          Dokumen izin sudah disetujui. Rekanan tampil untuk pasien setelah margin dan integrasi juga terpenuhi.
         </Alert>
       ) : null}
 
@@ -164,9 +240,17 @@ export function DetailPendaftaranRekanan({ csrfToken, partnerId, baru = false, k
 
       <section className="bo-bagian" aria-labelledby="det-dokumen">
         <h2 id="det-dokumen">Dokumen izin usaha</h2>
+        {menunggu ? (
+          <p className="bo-bantu">Buka setiap dokumen, cocokkan dengan data rekanan, lalu setujui atau tolak dengan alasan.</p>
+        ) : null}
         {galatDok === null ? null : (
           <Alert variant="danger" title="Dokumen gagal dibuka">
             {galatDok.pesan}
+          </Alert>
+        )}
+        {galatAksi === null ? null : (
+          <Alert variant="danger" title="Pemeriksaan tidak tersimpan">
+            {galatAksi}
           </Alert>
         )}
         {p.license_documents.length === 0 ? (
@@ -175,35 +259,120 @@ export function DetailPendaftaranRekanan({ csrfToken, partnerId, baru = false, k
           <ul className="bo-dokumen">
             {p.license_documents.map((doc, n) => {
               const sd = statusDokumen(doc.review_status);
+              const urut = n + 1;
+              const kedaluwarsa = dokumenKedaluwarsa(doc.expires_on, hariIni);
+              const periksa = menunggu && doc.review_status === "pending";
               return (
                 <li key={doc.license_document_id}>
                   <span>
-                    <strong>Izin usaha {n + 1}</strong>
+                    <strong>Izin usaha {urut}</strong>
                     <span className="bo-sub">
                       {doc.document_number === null || doc.document_number === undefined ? "Tanpa nomor" : `No. ${doc.document_number}`}
                       {" · "}
-                      {doc.expires_on === null || doc.expires_on === undefined ? "Masa berlaku tidak diisi" : `Berlaku sampai ${formatTanggal(doc.expires_on)}`}
+                      {doc.expires_on === null || doc.expires_on === undefined
+                        ? "Masa berlaku tidak diisi"
+                        : kedaluwarsa
+                          ? `Berakhir ${formatTanggal(doc.expires_on)} (sudah lewat)`
+                          : `Berlaku sampai ${formatTanggal(doc.expires_on)}`}
                     </span>
+                    {doc.review_status === "rejected" && doc.rejection_reason !== null && doc.rejection_reason !== undefined ? (
+                      <span className="bo-sub bo-dokumen__alasan">Alasan penolakan: {doc.rejection_reason}</span>
+                    ) : null}
+                    {periksa && kedaluwarsa ? (
+                      <span className="bo-sub bo-dokumen__alasan">Dokumen sudah lewat tanggal berakhir dan tidak dapat disetujui.</span>
+                    ) : null}
                   </span>
                   <span className="bo-berkas">
                     <Badge tone={sd.tone}>{sd.label}</Badge>
                     <Button
                       variant="secondary"
                       type="button"
-                      aria-label={`Buka dokumen izin usaha ${String(n + 1)}`}
+                      aria-label={`Buka dokumen izin usaha ${String(urut)}`}
                       onClick={() => void bukaDokumen(doc.license_document_id)}
                     >
                       <Icon name="description" size={18} />
                       Buka
                     </Button>
+                    {periksa ? (
+                      <>
+                        <Button
+                          variant="secondary"
+                          type="button"
+                          disabled={proses !== null}
+                          aria-label={`Tolak dokumen izin usaha ${String(urut)}`}
+                          onClick={() => {
+                            setGalatTolak({ umum: null, isian: null });
+                            setTolak({ jenis: "dokumen", id: doc.license_document_id, urut });
+                          }}
+                        >
+                          <Icon name="close" size={18} />
+                          Tolak
+                        </Button>
+                        {kedaluwarsa ? null : (
+                          <Button
+                            variant="primary"
+                            type="button"
+                            disabled={proses !== null && proses !== doc.license_document_id}
+                            loading={proses === doc.license_document_id}
+                            loadingLabel="Menyetujui..."
+                            aria-label={`Setujui dokumen izin usaha ${String(urut)}`}
+                            onClick={() => void setujuiDokumen(doc.license_document_id)}
+                          >
+                            <Icon name="check" size={18} />
+                            Setujui
+                          </Button>
+                        )}
+                      </>
+                    ) : null}
                   </span>
                 </li>
               );
             })}
           </ul>
         )}
-        <p className="bo-bantu">Pemeriksaan dan persetujuan dokumen oleh Verifikator menyusul di rilis berikutnya.</p>
       </section>
+
+      {menunggu ? (
+        <section className="bo-bagian bo-verif-rekanan" aria-labelledby="det-keputusan">
+          <h2 id="det-keputusan">Keputusan verifikasi</h2>
+          <p>
+            <strong>
+              {disetujui} dari {terbuka.length} dokumen disetujui.
+            </strong>{" "}
+            {siapVerifikasi
+              ? "Rekanan siap diverifikasi."
+              : adaDitolak
+                ? "Ada dokumen yang ditolak, sehingga rekanan tidak dapat diverifikasi. Tolak pendaftaran ini, lalu daftarkan ulang dengan dokumen yang benar."
+                : "Setujui semua dokumen izin untuk memverifikasi rekanan."}
+          </p>
+          <div className="bo-tombol-baris">
+            <Button
+              variant="secondary"
+              type="button"
+              disabled={proses !== null}
+              onClick={() => {
+                setGalatTolak({ umum: null, isian: null });
+                setTolak({ jenis: "pendaftaran" });
+              }}
+            >
+              <Icon name="close" size={18} />
+              Tolak pendaftaran
+            </Button>
+            <Button
+              variant="primary"
+              type="button"
+              disabled={!siapVerifikasi || proses !== null}
+              onClick={() => {
+                setGalatVerifikasi(null);
+                setVerifikasiBuka(true);
+              }}
+            >
+              <Icon name="shield" size={18} />
+              Verifikasi rekanan
+            </Button>
+          </div>
+        </section>
+      ) : null}
 
       <section className="bo-bagian" aria-labelledby="det-rekening">
         <h2 id="det-rekening">Rekening penerima</h2>
@@ -224,7 +393,7 @@ export function DetailPendaftaranRekanan({ csrfToken, partnerId, baru = false, k
       {bolehHapus ? (
         <section className="bo-bagian" aria-labelledby="det-hapus">
           <h2 id="det-hapus">Hapus pendaftaran</h2>
-          <p className="bo-bantu">Hanya untuk pendaftaran yang salah atau ganda dan masih Menunggu verifikasi. Data disimpan dengan tanda terhapus beserta alasannya.</p>
+          <p className="bo-bantu">Hanya untuk pendaftaran yang salah, ganda, atau ditolak. Data disimpan dengan tanda terhapus beserta alasannya.</p>
           <div>
             <Button variant="destructive" type="button" onClick={() => { setHapusBuka(true); }}>
               <Icon name="delete" size={18} />
@@ -233,6 +402,60 @@ export function DetailPendaftaranRekanan({ csrfToken, partnerId, baru = false, k
           </div>
         </section>
       ) : null}
+
+      <DialogAlasan
+        open={tolak !== null}
+        judul={tolak?.jenis === "dokumen" ? `Tolak dokumen izin usaha ${String(tolak.urut)}?` : "Tolak pendaftaran rekanan?"}
+        keterangan={
+          tolak?.jenis === "dokumen"
+            ? "Dokumen yang ditolak tidak dapat disetujui lagi. Rekanan hanya dapat diverifikasi bila semua dokumennya disetujui."
+            : `${p.display_name} berstatus Ditolak dan tidak tampil untuk pasien. Keputusan ini tidak dapat dibatalkan.`
+        }
+        labelAlasan="Alasan penolakan"
+        labelAksi={tolak?.jenis === "dokumen" ? "Tolak dokumen" : "Tolak pendaftaran"}
+        labelSibuk="Menyimpan..."
+        sibuk={proses === "tolak"}
+        galat={galatTolak.umum}
+        galatIsian={galatTolak.isian}
+        onBatal={() => {
+          if (proses !== "tolak") setTolak(null);
+        }}
+        onKirim={(a) => void kirimTolak(a)}
+      />
+
+      <Dialog
+        open={verifikasiBuka}
+        role="alertdialog"
+        title="Verifikasi rekanan?"
+        description={`${p.display_name} berstatus Aktif. Rekanan tampil untuk pasien setelah margin dan integrasi juga terpenuhi.`}
+        dismissible={proses !== "verifikasi"}
+        onClose={() => {
+          setVerifikasiBuka(false);
+        }}
+        actions={
+          <>
+            <Button
+              variant="secondary"
+              type="button"
+              disabled={proses === "verifikasi"}
+              onClick={() => {
+                setVerifikasiBuka(false);
+              }}
+            >
+              Batal
+            </Button>
+            <Button variant="primary" type="button" loading={proses === "verifikasi"} loadingLabel="Memverifikasi..." onClick={() => void verifikasi()}>
+              Verifikasi rekanan
+            </Button>
+          </>
+        }
+      >
+        {galatVerifikasi === null ? null : (
+          <Alert variant="danger" title="Rekanan belum dapat diverifikasi">
+            {galatVerifikasi}
+          </Alert>
+        )}
+      </Dialog>
 
       <Dialog
         open={hapusBuka}

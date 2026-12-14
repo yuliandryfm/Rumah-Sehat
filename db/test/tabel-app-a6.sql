@@ -31,7 +31,7 @@ SELECT pg_temp.uji_nol('EN-24 trigger persis tax_rate (pola berlaku-mulai DD §0
   ARRAY(SELECT coalesce(string_agg(tgname::text || CASE WHEN tgenabled <> 'O' THEN ':NONAKTIF' ELSE '' END, ',' ORDER BY tgname), '<tanpa trigger>')
           FROM pg_trigger WHERE tgrelid = 'app.tax_rate'::regclass AND NOT tgisinternal
         HAVING coalesce(string_agg(tgname::text || CASE WHEN tgenabled <> 'O' THEN ':NONAKTIF' ELSE '' END, ',' ORDER BY tgname), '')
-               IS DISTINCT FROM 'tg_tax_rate_effective_lock,tg_tax_rate_no_backdate'));
+               IS DISTINCT FROM 'tg_tax_rate_effective_lock,tg_tax_rate_no_backdate,tg_tax_rate_update_cancel_only'));
 SELECT pg_temp.uji_nol('EN-24 kolom persis (tanpa pilihan pembulatan, dasar hitung, label, dan tanda bebas; KEPUTUSAN-674, KEPUTUSAN-738)',
   ARRAY(SELECT k FROM (SELECT string_agg(attname::text, ',' ORDER BY attname::text COLLATE "C") AS k FROM pg_attribute
                         WHERE attrelid = 'app.tax_rate'::regclass AND attnum > 0 AND NOT attisdropped) z
@@ -75,16 +75,21 @@ BEGIN
   END LOOP;
 END $$;
 
+-- Aktor pembatal sintetis (US-812 AC4, TD-123 K-2: aktor wajib), dibuat pemilik skema seperti seed.
+SET LOCAL ROLE rs_migration;
+INSERT INTO app.account (id, account_type, idp_realm, idp_subject, email, status, status_changed_at, full_name)
+  VALUES ('00000000-0000-7000-8000-0000000a60a1', 'rs_admin', 'admin', 'sub-a6-keuangan', 'a6-keuangan@contoh.invalid', 'active', now(), 'Keuangan Sintetis');
+RESET ROLE;
+
 -- Positif oleh rs_api (role runtime): tarif berlaku segera, tarif mendatang, pembatalan tarif mendatang.
 SELECT pg_temp.uji_boleh('EN-24 rs_api mengisi tarif berlaku segera dan tarif mendatang (nilai sintetis)', 'rs_api',
   'INSERT INTO app.tax_rate (id, tax_code, rate_bp, effective_from) VALUES '
   || '(''00000000-0000-7000-8000-0000000a6001'', ''ppn'', 1234, now()), '
   || '(''00000000-0000-7000-8000-0000000a6002'', ''ppn'', 0, now() + interval ''1 day''), '
   || '(''00000000-0000-7000-8000-0000000a6003'', ''ppn'', 10000, now() + interval ''2 days'')', 3);
-SELECT pg_temp.uji_boleh('EN-24 tarif mendatang boleh diubah selama belum berlaku', 'rs_api',
-  'UPDATE app.tax_rate SET rate_bp = 500, updated_at = now() WHERE id = ''00000000-0000-7000-8000-0000000a6002''', 1);
-SELECT pg_temp.uji_boleh('EN-24 tarif mendatang boleh dibatalkan (hapus lunak) selama belum berlaku', 'rs_api',
-  'UPDATE app.tax_rate SET deleted_at = now(), delete_reason = ''batal'' WHERE id = ''00000000-0000-7000-8000-0000000a6003''', 1);
+SELECT pg_temp.uji_boleh('US-812 AC4 tarif mendatang boleh dibatalkan (hapus lunak) dengan aktor dan alasan selama belum berlaku', 'rs_api',
+  'UPDATE app.tax_rate SET deleted_at = now(), deleted_by = ''00000000-0000-7000-8000-0000000a60a1'', delete_reason = ''batal'', '
+  || 'updated_at = now(), updated_by = ''00000000-0000-7000-8000-0000000a60a1'' WHERE id = ''00000000-0000-7000-8000-0000000a6003''', 1);
 SELECT pg_temp.uji_boleh('EN-24 waktu berlaku yang sama boleh dipakai lagi setelah baris dibatalkan (index parsial)', 'rs_api',
   'INSERT INTO app.tax_rate (id, tax_code, rate_bp, effective_from) '
   || 'SELECT ''00000000-0000-7000-8000-0000000a6004'', ''ppn'', 1, effective_from '
@@ -114,14 +119,36 @@ SELECT pg_temp.uji_tolak('EN-24 NEG kode pajak NULL (NOT NULL, tanpa bawaan)', '
 SELECT pg_temp.uji_tolak('EN-24 NEG tarif NULL (NOT NULL, tanpa bawaan; bukan 0%)', 'rs_api',
   'INSERT INTO app.tax_rate (id, tax_code, effective_from) VALUES (''00000000-0000-7000-8000-0000000a6010'', ''ppn'', now() + interval ''3 days'')',
   '23502', 'rate_bp');
-SELECT pg_temp.uji_tolak('EN-24 NEG hapus lunak tanpa alasan', 'rs_api',
-  'UPDATE app.tax_rate SET deleted_at = now() WHERE id = ''00000000-0000-7000-8000-0000000a6002''',
-  '23514', 'ck_tax_rate_soft_delete');
-SELECT pg_temp.uji_tolak('EN-24 NEG alasan hapus tanpa deleted_at', 'rs_api',
+SELECT pg_temp.uji_tolak('EN-24 NEG hapus lunak tanpa alasan (trigger pembatalan, US-812 AC4)', 'rs_api',
+  'UPDATE app.tax_rate SET deleted_at = now(), deleted_by = ''00000000-0000-7000-8000-0000000a60a1'' WHERE id = ''00000000-0000-7000-8000-0000000a6002''',
+  '42501', 'tax_rate_cancel_only');
+SELECT pg_temp.uji_tolak('EN-24 NEG alasan hapus tanpa deleted_at (trigger pembatalan, US-812 AC4)', 'rs_api',
   'UPDATE app.tax_rate SET delete_reason = ''x'' WHERE id = ''00000000-0000-7000-8000-0000000a6002''',
-  '23514', 'ck_tax_rate_soft_delete');
+  '42501', 'tax_rate_cancel_only');
+SELECT pg_temp.uji_tolak('US-812 AC4 NEG trigger pembatalan berlaku juga untuk pemilik skema', 'rs_migration',
+  'UPDATE app.tax_rate SET deleted_at = now() WHERE id = ''00000000-0000-7000-8000-0000000a6002''',
+  '42501', 'tax_rate_cancel_only');
+-- K-2 (TD-123 butir (2), US-812 AC4): baris mendatang hanya dapat dibatalkan satu arah dengan aktor.
+SELECT pg_temp.uji_tolak('US-812 AC4 NEG tarif mendatang tidak dapat diubah nilainya', 'rs_api',
+  'UPDATE app.tax_rate SET rate_bp = 500, updated_at = now() WHERE id = ''00000000-0000-7000-8000-0000000a6002''',
+  '42501', 'tax_rate_cancel_only');
+SELECT pg_temp.uji_tolak('US-812 AC4 NEG tarif mendatang tidak dapat dibatalkan tanpa aktor', 'rs_api',
+  'UPDATE app.tax_rate SET deleted_at = now(), delete_reason = ''batal'' WHERE id = ''00000000-0000-7000-8000-0000000a6002''',
+  '42501', 'tax_rate_cancel_only');
+SELECT pg_temp.uji_tolak('US-812 AC4 NEG pembatalan tidak boleh sekaligus mengubah tarif', 'rs_api',
+  'UPDATE app.tax_rate SET deleted_at = now(), deleted_by = ''00000000-0000-7000-8000-0000000a60a1'', delete_reason = ''batal'', rate_bp = 1 WHERE id = ''00000000-0000-7000-8000-0000000a6002''',
+  '42501', 'tax_rate_cancel_only');
+SELECT pg_temp.uji_tolak('US-812 AC4 NEG pembatalan tidak boleh mengubah waktu berlaku', 'rs_api',
+  'UPDATE app.tax_rate SET deleted_at = now(), deleted_by = ''00000000-0000-7000-8000-0000000a60a1'', delete_reason = ''batal'', effective_from = effective_from + interval ''1 day'' WHERE id = ''00000000-0000-7000-8000-0000000a6002''',
+  '42501', 'tax_rate_cancel_only');
+SELECT pg_temp.uji_tolak('US-812 AC4 NEG tarif yang dibatalkan tidak dapat diaktifkan kembali', 'rs_api',
+  'UPDATE app.tax_rate SET deleted_at = NULL, deleted_by = NULL, delete_reason = NULL WHERE id = ''00000000-0000-7000-8000-0000000a6003''',
+  '42501', 'tax_rate_cancelled');
+SELECT pg_temp.uji_tolak('US-812 AC4 NEG tarif yang dibatalkan tidak dapat diubah alasannya', 'rs_api',
+  'UPDATE app.tax_rate SET delete_reason = ''lain'' WHERE id = ''00000000-0000-7000-8000-0000000a6003''',
+  '42501', 'tax_rate_cancelled');
 SELECT pg_temp.uji_tolak('EN-24 NEG alasan hapus 501 karakter', 'rs_api',
-  'UPDATE app.tax_rate SET deleted_at = now(), delete_reason = repeat(''x'', 501) WHERE id = ''00000000-0000-7000-8000-0000000a6002''',
+  'UPDATE app.tax_rate SET deleted_at = now(), deleted_by = ''00000000-0000-7000-8000-0000000a60a1'', delete_reason = repeat(''x'', 501) WHERE id = ''00000000-0000-7000-8000-0000000a6002''',
   '23514', 'ck_tax_rate_reason_length');
 SELECT pg_temp.uji_tolak('EN-24 NEG aktor tidak dikenal (created_by)', 'rs_api',
   'INSERT INTO app.tax_rate (id, created_by, tax_code, rate_bp, effective_from) VALUES (''00000000-0000-7000-8000-0000000a6010'', ''00000000-0000-7000-8000-00000000dead'', ''ppn'', 1, now() + interval ''3 days'')',

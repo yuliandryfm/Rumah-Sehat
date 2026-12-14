@@ -2384,6 +2384,461 @@
         ]
       }
     },
+    "/patient/v1/notifications": {
+      "get": {
+        "tags": [
+          "notification"
+        ],
+        "summary": "Kotak notifikasi akun pemanggil, terbaru lebih dulu, dengan tanda dibaca (US-1001 AC4, CR-007).",
+        "operationId": "notification_list",
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Cursor dari `data.next_cursor` halaman sebelumnya (UUID).",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Jumlah item (1-100, bawaan 20).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "maximum": 100,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Halaman kotak notifikasi milik pemanggil.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotificationListEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah atau bukan realm pasien, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Parameter tidak valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Galat tak terduga.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/patient/v1/notifications/read-all": {
+      "post": {
+        "tags": [
+          "notification"
+        ],
+        "summary": "Menandai semua notifikasi pemanggil yang belum dibaca sudah dibaca (tombol \"Tandai dibaca\", wireframe A02).",
+        "operationId": "notification_mark_all_read",
+        "responses": {
+          "200": {
+            "description": "Notifikasi belum dibaca ditandai dibaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MarkedAllReadEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah atau bukan realm pasien, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Galat tak terduga.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/patient/v1/notifications/unread-count": {
+      "get": {
+        "tags": [
+          "notification"
+        ],
+        "summary": "Jumlah notifikasi akun pemanggil yang belum dibaca (penanda di beranda).",
+        "operationId": "notification_unread_count",
+        "responses": {
+          "200": {
+            "description": "Jumlah belum dibaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnreadCountEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah atau bukan realm pasien, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Galat tak terduga.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/patient/v1/notifications/{notification_id}/read": {
+      "post": {
+        "tags": [
+          "notification"
+        ],
+        "summary": "Menandai satu notifikasi milik pemanggil sudah dibaca. Idempoten. Notifikasi milik akun lain dijawab 404.",
+        "operationId": "notification_mark_read",
+        "parameters": [
+          {
+            "name": "notification_id",
+            "in": "path",
+            "description": "ID notifikasi (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Ditandai dibaca (atau sudah sebelumnya).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MarkedReadEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah atau bukan realm pasien, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Notifikasi tidak ada atau bukan milik akun ini (KU-03).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Galat tak terduga.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/patient/v1/partners": {
+      "get": {
+        "tags": [
+          "partner-catalog"
+        ],
+        "summary": "Cari klinik dan lab rekanan yang aktif dan terintegrasi beserta layanannya, berdasarkan jenis, kota, dan nama\nlayanan (US-401 AC1, AC3). Lokasi perangkat tidak diperlukan. Harga dan jadwal belum termasuk (sumbernya belum\ntersedia).",
+        "operationId": "patient_partner_search",
+        "parameters": [
+          {
+            "name": "partner_type",
+            "in": "query",
+            "description": "Jenis rekanan; kosong = klinik dan lab.",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/PatientPartnerTypeDto"
+            }
+          },
+          {
+            "name": "city",
+            "in": "query",
+            "description": "Bagian nama kota rekanan (tanpa membedakan huruf besar/kecil, paling banyak 100 karakter).",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 100
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Bagian nama layanan atau pemeriksaan (tanpa membedakan huruf besar/kecil, paling banyak 100 karakter).",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 100
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Cursor dari `data.next_cursor` halaman sebelumnya (UUID).",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Jumlah item (1-100, bawaan 20).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "maximum": 100,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Satu halaman klinik dan lab, urut nama.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PatientPartnerPageEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Parameter tidak valid (jenis, teks pencarian, cursor, atau jumlah item).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/patient/v1/partners/{partner_id}": {
+      "get": {
+        "tags": [
+          "partner-catalog"
+        ],
+        "summary": "Detail satu klinik atau lab beserta semua layanannya (US-401 AC1). Rekanan yang tidak ada, nonaktif, atau belum\nterintegrasi dijawab 404 yang sama.",
+        "operationId": "patient_partner_get",
+        "parameters": [
+          {
+            "name": "partner_id",
+            "in": "path",
+            "description": "ID rekanan (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Detail klinik atau lab.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PatientPartnerEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Rekanan tidak ada, nonaktif, atau belum terintegrasi.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/patient/v1/profile": {
       "get": {
         "tags": [
@@ -4295,6 +4750,79 @@
         },
         "additionalProperties": false
       },
+      "MarkedAllReadDto": {
+        "type": "object",
+        "description": "Hasil tandai semua dibaca.",
+        "required": [
+          "marked_count",
+          "has_more"
+        ],
+        "properties": {
+          "has_more": {
+            "type": "boolean",
+            "description": "Masih ada notifikasi belum dibaca (lebih dari 1000 per permintaan); kirim ulang permintaan."
+          },
+          "marked_count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Jumlah notifikasi yang baru ditandai dibaca oleh permintaan ini.",
+            "example": 2,
+            "minimum": 0
+          }
+        }
+      },
+      "MarkedAllReadEnvelope": {
+        "type": "object",
+        "description": "Hasil tandai semua dibaca.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/MarkedAllReadDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "MarkedReadDto": {
+        "type": "object",
+        "description": "Notifikasi yang ditandai dibaca.",
+        "required": [
+          "notification_id",
+          "read_at"
+        ],
+        "properties": {
+          "notification_id": {
+            "type": "string",
+            "example": "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b"
+          },
+          "read_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Waktu pertama ditandai dibaca (penandaan ulang mengembalikan waktu yang sama).",
+            "example": "2027-03-01T03:05:00Z"
+          }
+        }
+      },
+      "MarkedReadEnvelope": {
+        "type": "object",
+        "description": "Notifikasi yang ditandai dibaca.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/MarkedReadDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
       "NameValueDto": {
         "type": "object",
         "description": "Pasangan nama-nilai (field formulir POST atau header PUT). Nilainya bagian dari tanda tangan URL unggah\n(rahasia berumur pendek): tanpa `Debug` (KEPUTUSAN-122).",
@@ -4308,6 +4836,115 @@
           },
           "value": {
             "type": "string"
+          }
+        }
+      },
+      "NotificationDto": {
+        "type": "object",
+        "description": "Satu notifikasi di kotak notifikasi. Tanpa teks jadi: aplikasi menampilkan judul dan isi dari `template_code`\n(KEPUTUSAN-42). Isi tidak pernah memuat diagnosis, nama obat, nilai hasil lab, atau isi chat (AB-73).",
+        "required": [
+          "notification_id",
+          "event_type",
+          "template_code",
+          "target_type",
+          "target_id",
+          "created_at",
+          "is_read",
+          "read_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Waktu kejadian (jam server).",
+            "example": "2027-03-01T03:00:00Z"
+          },
+          "event_type": {
+            "type": "string",
+            "description": "Kejadian matriks EP-10: `identity_approved`, `identity_rejected`, `complaint_replied` (daftar bertambah).",
+            "example": "identity_approved"
+          },
+          "is_read": {
+            "type": "boolean",
+            "description": "Sudah dibaca (tanda \"Baru\"/\"Dibaca\")."
+          },
+          "notification_id": {
+            "type": "string",
+            "example": "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b"
+          },
+          "read_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Waktu pertama ditandai dibaca; `null` bila belum.",
+            "example": null
+          },
+          "target_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "ID tujuan saat diketuk (pengajuan verifikasi atau tiket keluhan); `null` bila tanpa tujuan.",
+            "example": "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2c"
+          },
+          "target_type": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Jenis tujuan saat diketuk: `identity_verification_request` atau `complaint_ticket` (daftar bertambah);\n`null` bila tanpa tujuan.",
+            "example": "identity_verification_request"
+          },
+          "template_code": {
+            "type": "string",
+            "description": "Kode templat teks yang ditampilkan aplikasi.",
+            "example": "identity_approved"
+          }
+        }
+      },
+      "NotificationListData": {
+        "type": "object",
+        "description": "`data` daftar berpaginasi kursor, sama dengan `envelope::ItemPage`.",
+        "required": [
+          "items",
+          "next_cursor",
+          "has_more"
+        ],
+        "properties": {
+          "has_more": {
+            "type": "boolean",
+            "description": "Apakah masih ada data setelah halaman ini."
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NotificationDto"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Cursor halaman berikutnya; `null` bila tidak ada."
+          }
+        }
+      },
+      "NotificationListEnvelope": {
+        "type": "object",
+        "description": "Halaman kotak notifikasi (ADR-034 butir 3).",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/NotificationListData"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
           }
         }
       },
@@ -4345,6 +4982,178 @@
           "message_id": {
             "type": "string",
             "example": "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b"
+          }
+        }
+      },
+      "PatientPartnerDto": {
+        "type": "object",
+        "description": "Satu klinik atau lab beserta layanannya.",
+        "required": [
+          "id",
+          "display_name",
+          "partner_type",
+          "address_line",
+          "city_name",
+          "province_name",
+          "time_zone",
+          "latitude",
+          "longitude",
+          "services"
+        ],
+        "properties": {
+          "address_line": {
+            "type": "string",
+            "example": "Jl. Contoh No. 1"
+          },
+          "city_name": {
+            "type": "string",
+            "example": "Kota Makassar"
+          },
+          "display_name": {
+            "type": "string",
+            "description": "Nama tampilan rekanan.",
+            "example": "Lab Rekanan Z"
+          },
+          "id": {
+            "type": "string",
+            "example": "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2d"
+          },
+          "latitude": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Lintang lokasi rekanan; `null` bila tidak diisi."
+          },
+          "longitude": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Bujur lokasi rekanan; `null` bila tidak diisi."
+          },
+          "partner_type": {
+            "$ref": "#/components/schemas/PatientPartnerTypeDto"
+          },
+          "province_name": {
+            "type": "string",
+            "example": "Sulawesi Selatan"
+          },
+          "services": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PatientServiceDto"
+            },
+            "description": "Layanan rekanan. Pada hasil pencarian dengan `q`, hanya layanan yang namanya cocok."
+          },
+          "time_zone": {
+            "type": "string",
+            "description": "Zona waktu lokasi rekanan (nama IANA) untuk label jadwal, misalnya \"WITA\" (AB-40).",
+            "example": "Asia/Makassar"
+          }
+        }
+      },
+      "PatientPartnerEnvelope": {
+        "type": "object",
+        "description": "Respons detail satu klinik atau lab.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/PatientPartnerDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "PatientPartnerPageData": {
+        "type": "object",
+        "description": "`data` daftar berpaginasi kursor, sama dengan `envelope::ItemPage`.",
+        "required": [
+          "items",
+          "next_cursor",
+          "has_more"
+        ],
+        "properties": {
+          "has_more": {
+            "type": "boolean",
+            "description": "Apakah masih ada data setelah halaman ini."
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PatientPartnerDto"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Cursor halaman berikutnya; `null` bila tidak ada."
+          }
+        }
+      },
+      "PatientPartnerPageEnvelope": {
+        "type": "object",
+        "description": "Respons satu halaman hasil pencarian klinik dan lab.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/PatientPartnerPageData"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "PatientPartnerTypeDto": {
+        "type": "string",
+        "description": "Jenis rekanan yang dapat dicari pasien.",
+        "enum": [
+          "clinic",
+          "lab"
+        ]
+      },
+      "PatientServiceDto": {
+        "type": "object",
+        "description": "Satu layanan rekanan.",
+        "required": [
+          "id",
+          "service_type_id",
+          "name",
+          "description"
+        ],
+        "properties": {
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Deskripsi atau isi layanan; `null` bila tidak ada."
+          },
+          "id": {
+            "type": "string",
+            "description": "ID pilihan layanan rekanan (dipakai saat memesan).",
+            "example": "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b"
+          },
+          "name": {
+            "type": "string",
+            "description": "Nama layanan atau pemeriksaan.",
+            "example": "Pemeriksaan darah lengkap"
+          },
+          "service_type_id": {
+            "type": "string",
+            "description": "ID jenis layanan di master Ruang Sehat (sama untuk rekanan yang berbeda).",
+            "example": "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2c"
           }
         }
       },
@@ -4984,6 +5793,36 @@
           }
         }
       },
+      "UnreadCountDto": {
+        "type": "object",
+        "description": "Jumlah notifikasi belum dibaca.",
+        "required": [
+          "unread_count"
+        ],
+        "properties": {
+          "unread_count": {
+            "type": "integer",
+            "format": "int64",
+            "example": 2
+          }
+        }
+      },
+      "UnreadCountEnvelope": {
+        "type": "object",
+        "description": "Jumlah notifikasi belum dibaca.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/UnreadCountDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
       "UpdateProfileRequest": {
         "type": "object",
         "description": "Simpan profil (US-105 AC1, AC1a, AC1b). Penggantian penuh: `phone` yang tidak dikirim atau `null`\nmengosongkan nomor HP. Perubahan NIK bukan lewat sini (US-106).",
@@ -5122,6 +5961,14 @@
     {
       "name": "session",
       "description": "Perangkat dan sesi aktif: daftar sesi, akhiri satu sesi, akhiri semua sesi lain (US-110)"
+    },
+    {
+      "name": "notification",
+      "description": "Kotak notifikasi di dalam aplikasi: daftar urut terbaru, belum dibaca, tandai dibaca (US-1001 AC4, CR-007)"
+    },
+    {
+      "name": "partner-catalog",
+      "description": "Cari klinik dan lab rekanan yang aktif dan terintegrasi beserta layanannya (US-401)"
     }
   ]
 }

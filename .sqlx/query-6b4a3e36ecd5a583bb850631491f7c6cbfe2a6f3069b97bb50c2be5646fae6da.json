@@ -1,0 +1,20 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.in_app_notification (id, created_at, recipient_account_id, event_type, template_code, params, target_type, target_id) VALUES ($1, $2, $3, $4, $5, '{}'::jsonb, $6, $7)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz",
+        "Uuid",
+        "Text",
+        "Text",
+        "Text",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "6b4a3e36ecd5a583bb850631491f7c6cbfe2a6f3069b97bb50c2be5646fae6da"
+}

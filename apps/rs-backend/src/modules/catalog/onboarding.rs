@@ -10,12 +10,18 @@
 //!   lain (CR-057 Paket 1, US-1923, empat mata). Detail pendaftaran hanya menampilkan ringkasannya (4 digit terakhir).
 //! - **Jenis dokumen**: daftar dokumen wajib per jenis rekanan `[TIDAK DIKETAHUI]` (L-02, L-03; AC4), sehingga hanya
 //!   satu kode umum `business_license` ("dokumen izin usaha", kata AC1) yang diterima sampai daftar itu ditetapkan.
-//! - **Hapus lunak** (ADR-003, kontrak TD-92): hanya pendaftaran yang masih Menunggu verifikasi (salah daftar);
+//! - **Hapus lunak** (ADR-003, kontrak TD-92): hanya pendaftaran yang masih Menunggu verifikasi atau Ditolak (TD-656);
 //!   rekanan Aktif/Nonaktif dinonaktifkan lewat US-207. Kunci baris rekanan `FOR UPDATE` diambil di transaksi yang sama
 //!   dengan `UPDATE`, sehingga bentrok dengan `FOR SHARE` pengisian layanan dan rekening (review DBA C-1). E-16.
 //! - **URL unduh dokumen izin**: E-05 (tenant = rekanan, tanpa subjek) di-commit sebelum URL terbit (modul platform).
-//! - Tiga syarat tampil (AC2) hanya ditampilkan: dokumen disetujui, margin berlaku (KEPUTUSAN-1310), integrasi Aktif.
-//!   Pemeriksaan dokumen dan aktivasi rekanan bukan bagian modul ini (AC2 sebagian menunggu US-1405).
+//! - **Pemeriksaan dokumen izin** (AC2): Verifikator menyetujui atau menolak (dengan alasan) setiap dokumen Menunggu
+//!   selama rekanan Menunggu verifikasi. Dokumen yang tanggal berakhirnya sudah lewat (tanggal WIB) tidak dapat disetujui
+//!   (gagal-tertutup sampai aturan kedaluwarsa L-02/L-03 ditetapkan, TD-657).
+//! - **Keputusan verifikasi** (AC2): rekanan menjadi Aktif bila ada dokumen izin dan semuanya disetujui; ditolak dengan
+//!   alasan (`status_reason`). Kunci baris rekanan `FOR UPDATE` diambil lebih dulu di kedua jalur (urutan kunci: rekanan
+//!   lalu dokumen), sehingga dokumen tidak berubah di antara pemeriksaan syarat dan perubahan status. E-10.
+//! - Tiga syarat tampil (AC2) ditampilkan: dokumen disetujui, margin berlaku (KEPUTUSAN-1310), integrasi Aktif (US-1405,
+//!   Fase 3). Penyaringan rekanan di pencarian pasien milik US-401.
 //!
 //! Event audit tanpa teks bebas: nama, alamat, dan nomor dokumen hanya nama field (ADR-009 butir 7).
 
@@ -50,6 +56,8 @@ const DELETE_ROUTE: &str = "/backoffice/v1/partner-onboarding/{partner_id}/delet
 const SLOT_ROUTE: &str = "/backoffice/v1/partner-license-document-upload-slots";
 const DOCUMENT_ROUTE: &str =
     "/backoffice/v1/partner-license-documents/{license_document_id}/document-download-url";
+const REVIEW_ROUTE: &str = "/backoffice/v1/partner-license-documents/{license_document_id}/review";
+const VERIFICATION_ROUTE: &str = "/backoffice/v1/partner-onboarding/{partner_id}/verification";
 
 /// Satu-satunya sub-peran yang mendaftarkan rekanan (US-205 AC1, TD-90).
 const ROLES: &[AdminSubRole] = &[AdminSubRole::Verifier];
@@ -80,6 +88,7 @@ static PARTNER_POLICY: ObjectPolicy = ObjectPolicy::non_clinical(
         FieldRule::name_only("time_zone"),
         FieldRule::value("system_source"),
         FieldRule::value("lifecycle_status"),
+        FieldRule::name_only("status_reason"),
         FieldRule::value("integration_status"),
         FieldRule::value("deleted_at"),
         FieldRule::name_only("delete_reason"),
@@ -96,6 +105,7 @@ static LICENSE_DOCUMENT_POLICY: ObjectPolicy = ObjectPolicy::non_clinical(
         FieldRule::name_only("expires_on"),
         FieldRule::value("file_id"),
         FieldRule::value("review_status"),
+        FieldRule::name_only("rejection_reason"),
     ],
 );
 
@@ -439,6 +449,61 @@ pub(super) fn registration_input(raw: RawRegistration<'_>) -> Result<Registratio
 /// Alasan hapus lunak: 1-500 karakter setelah dipangkas (CHECK `ck_partner_reason_length`).
 pub(super) fn delete_reason(raw: &str) -> Result<String, CatalogError> {
     super::domain::delete_reason(raw).map_err(|e| CatalogError::Validation(vec![e]))
+}
+
+/// Keputusan Verifikator atas dokumen izin atau pendaftaran rekanan (US-205 AC2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum Decision {
+    /// Setujui.
+    Approve,
+    /// Tolak (alasan wajib).
+    Reject,
+}
+
+/// Alasan keputusan: wajib 1-500 karakter tanpa karakter kontrol saat menolak (CHECK
+/// `ck_partner_license_document_rejection_reason_length`, `ck_partner_status_reason_length`); harus kosong saat
+/// menyetujui. Galat per field `name` (`1001`).
+pub(super) fn decision_reason(
+    decision: Decision,
+    name: &str,
+    raw: Option<&str>,
+) -> Result<Option<String>, CatalogError> {
+    let v = raw.map(str::trim).filter(|v| !v.is_empty());
+    let invalid =
+        |code: &str, message: &str| CatalogError::Validation(vec![field(name, code, message)]);
+    match (decision, v) {
+        (Decision::Approve, None) => Ok(None),
+        (Decision::Approve, Some(_)) => {
+            Err(invalid("not_allowed", "Alasan hanya diisi saat menolak"))
+        }
+        (Decision::Reject, None) => Err(invalid("required", "Tulis alasan penolakan")),
+        (Decision::Reject, Some(v))
+            if v.chars().count() > 500 || v.chars().any(char::is_control) =>
+        {
+            Err(invalid(
+                "length",
+                "Alasan paling banyak 500 karakter tanpa karakter kontrol",
+            ))
+        }
+        (Decision::Reject, Some(v)) => Ok(Some(v.to_string())),
+    }
+}
+
+/// Tanggal kalender WIB (Asia/Jakarta, UTC+7 tanpa musim panas) untuk pemeriksaan tanggal berakhir dokumen.
+fn wib_date(now: OffsetDateTime) -> Date {
+    now.to_offset(time::macros::offset!(+7)).date()
+}
+
+/// Dokumen yang tanggal berakhirnya sebelum hari ini (WIB) sudah kedaluwarsa; tanpa tanggal berakhir tidak dinilai.
+fn expired(expires_on: Option<Date>, now: OffsetDateTime) -> bool {
+    expires_on.is_some_and(|d| d < wib_date(now))
+}
+
+/// Syarat verifikasi (US-205 AC2 "dokumen izin diperiksa dan disetujui"): ada dokumen terbuka (bukan `superseded`) dan
+/// semuanya `approved`.
+fn all_documents_approved(statuses: &[String]) -> bool {
+    !statuses.is_empty() && statuses.iter().all(|s| s == "approved")
 }
 
 // ---------------------------------------------------------------- penjaga dan audit
@@ -827,8 +892,8 @@ pub(super) async fn register(
     }
 }
 
-/// Hapus lunak pendaftaran yang masih Menunggu verifikasi (ADR-003, kontrak TD-92). Status lain `3005`; rekanan tidak
-/// ada atau sudah terhapus `404`. E-16.
+/// Hapus lunak pendaftaran yang masih Menunggu verifikasi atau Ditolak (ADR-003, kontrak TD-92; Ditolak sejak TD-656).
+/// Status lain `3005`; rekanan tidak ada atau sudah terhapus `404`. E-16.
 pub(super) async fn delete(
     pool: &PgPool,
     clock: &dyn Clock,
@@ -846,7 +911,7 @@ pub(super) async fn delete(
             let status = repo::lock_partner_for_delete(conn, partner_id)
                 .await?
                 .ok_or(CatalogError::NotFound)?;
-            if status != "pending_verification" {
+            if status != "pending_verification" && status != "rejected" {
                 return Err(CatalogError::Conflict);
             }
             repo::soft_delete_partner(conn, partner_id, me, &reason, now).await?;
@@ -870,6 +935,163 @@ pub(super) async fn delete(
     audited(result)?;
     tracing::info!(partner_id = %partner_id, "partner_registration_deleted");
     Ok(())
+}
+
+/// Memeriksa satu dokumen izin (US-205 AC2): hanya dokumen Menunggu milik rekanan Menunggu verifikasi (`3005` bila
+/// tidak); dokumen kedaluwarsa tidak dapat disetujui (`1001` `expires_on`). Dokumen atau rekanan tidak ada/terhapus
+/// `404`. E-10 tanpa teks alasan. Mengembalikan status dokumen yang baru.
+pub(super) async fn review_document(
+    pool: &PgPool,
+    clock: &dyn Clock,
+    principal: &Principal,
+    document_id: Uuid,
+    decision: Decision,
+    reason: Option<String>,
+) -> Result<&'static str, CatalogError> {
+    gate(principal, REVIEW_ROUTE)?;
+    let ctx = context(principal)?;
+    let tx_actor = actor(principal)?;
+    let me = principal.account_id();
+    let now = clock.now();
+    let status = match decision {
+        Decision::Approve => "approved",
+        Decision::Reject => "rejected",
+    };
+    let result = in_audited_tx(pool, clock, move |conn| {
+        Box::pin(async move {
+            let partner_id = repo::license_document_partner(conn, document_id)
+                .await?
+                .ok_or(CatalogError::NotFound)?;
+            let lifecycle = repo::lock_partner_for_delete(conn, partner_id)
+                .await?
+                .ok_or(CatalogError::NotFound)?;
+            let doc = repo::lock_license_document(conn, document_id, partner_id)
+                .await?
+                .ok_or(CatalogError::NotFound)?;
+            if lifecycle != "pending_verification" || doc.review_status != "pending" {
+                return Err(CatalogError::Conflict);
+            }
+            if decision == Decision::Approve && expired(doc.expires_on, now) {
+                return Err(CatalogError::Validation(vec![field(
+                    "expires_on",
+                    "expired",
+                    "Dokumen sudah melewati tanggal berakhir dan tidak dapat disetujui",
+                )]));
+            }
+            let n = repo::review_license_document(
+                conn,
+                document_id,
+                status,
+                reason.as_deref(),
+                me,
+                now,
+            )
+            .await?;
+            if n != 1 {
+                return Err(CatalogError::Conflict);
+            }
+            let mut changes = vec![FieldChange::new(
+                "review_status",
+                Some(code_value("pending")?),
+                Some(code_value(status)?),
+            )];
+            if reason.is_some() {
+                changes.push(FieldChange::changed("rejection_reason"));
+            }
+            let ev = event(
+                EventCode::E10,
+                "partner_license_document_reviewed",
+                &tx_actor,
+                &LICENSE_DOCUMENT_POLICY,
+                document_id,
+                partner_id,
+                changes,
+                &ctx,
+            )?;
+            Ok(((), vec![ev]))
+        })
+    })
+    .await;
+    audited(result)?;
+    tracing::info!(license_document_id = %document_id, status, "partner_license_document_reviewed");
+    Ok(status)
+}
+
+/// Keputusan verifikasi rekanan Menunggu verifikasi (US-205 AC2). Setuju: semua dokumen izin terbuka sudah disetujui
+/// (`1001` `license_documents` bila belum), status Aktif. Tolak: alasan wajib, status Ditolak. Rekanan tidak lagi
+/// Menunggu verifikasi `3005`; tidak ada/terhapus `404`. E-10 tanpa teks alasan. Mengembalikan status rekanan baru.
+pub(super) async fn decide_verification(
+    pool: &PgPool,
+    clock: &dyn Clock,
+    principal: &Principal,
+    partner_id: Uuid,
+    decision: Decision,
+    reason: Option<String>,
+) -> Result<&'static str, CatalogError> {
+    gate(principal, VERIFICATION_ROUTE)?;
+    let ctx = context(principal)?;
+    let tx_actor = actor(principal)?;
+    let me = principal.account_id();
+    let now = clock.now();
+    let (status, action) = match decision {
+        Decision::Approve => ("active", "partner_verified"),
+        Decision::Reject => ("rejected", "partner_verification_rejected"),
+    };
+    let result = in_audited_tx(pool, clock, move |conn| {
+        Box::pin(async move {
+            let lifecycle = repo::lock_partner_for_delete(conn, partner_id)
+                .await?
+                .ok_or(CatalogError::NotFound)?;
+            if lifecycle != "pending_verification" {
+                return Err(CatalogError::Conflict);
+            }
+            if decision == Decision::Approve {
+                let statuses = repo::open_document_statuses(conn, partner_id).await?;
+                if !all_documents_approved(&statuses) {
+                    return Err(CatalogError::Validation(vec![field(
+                        "license_documents",
+                        "not_all_approved",
+                        "Setujui semua dokumen izin sebelum memverifikasi rekanan",
+                    )]));
+                }
+            }
+            let n = repo::set_verification_outcome(
+                conn,
+                partner_id,
+                status,
+                reason.as_deref(),
+                me,
+                now,
+            )
+            .await?;
+            if n != 1 {
+                return Err(CatalogError::Conflict);
+            }
+            let mut changes = vec![FieldChange::new(
+                "lifecycle_status",
+                Some(code_value("pending_verification")?),
+                Some(code_value(status)?),
+            )];
+            if reason.is_some() {
+                changes.push(FieldChange::changed("status_reason"));
+            }
+            let ev = event(
+                EventCode::E10,
+                action,
+                &tx_actor,
+                &PARTNER_POLICY,
+                partner_id,
+                partner_id,
+                changes,
+                &ctx,
+            )?;
+            Ok(((), vec![ev]))
+        })
+    })
+    .await;
+    audited(result)?;
+    tracing::info!(partner_id = %partner_id, status, "partner_verification_decided");
+    Ok(status)
 }
 
 #[cfg(test)]
@@ -1012,6 +1234,40 @@ mod tests {
         );
     }
 
+    // trace: US-205 AC2 (alasan penolakan wajib, persetujuan tanpa alasan)
+    #[test]
+    fn decision_reason_rules() {
+        assert_eq!(decision_reason(Decision::Approve, "r", None).unwrap(), None);
+        assert_eq!(
+            decision_reason(Decision::Approve, "r", Some("  ")).unwrap(),
+            None
+        );
+        assert!(decision_reason(Decision::Approve, "r", Some("x")).is_err());
+        assert!(decision_reason(Decision::Reject, "r", None).is_err());
+        assert!(decision_reason(Decision::Reject, "r", Some(" ")).is_err());
+        assert!(decision_reason(Decision::Reject, "r", Some(&"x".repeat(501))).is_err());
+        assert!(decision_reason(Decision::Reject, "r", Some("a\u{0}b")).is_err());
+        assert_eq!(
+            decision_reason(Decision::Reject, "r", Some(" Dokumen buram ")).unwrap(),
+            Some("Dokumen buram".to_string())
+        );
+    }
+
+    // trace: US-205 AC2 (semua dokumen disetujui; dokumen kedaluwarsa per tanggal WIB)
+    #[test]
+    fn verification_and_expiry_rules() {
+        let s = |v: &[&str]| v.iter().map(|x| (*x).to_string()).collect::<Vec<_>>();
+        assert!(all_documents_approved(&s(&["approved", "approved"])));
+        assert!(!all_documents_approved(&s(&[])));
+        assert!(!all_documents_approved(&s(&["approved", "pending"])));
+        assert!(!all_documents_approved(&s(&["approved", "rejected"])));
+        // 2026-12-13 17:30 UTC = 2026-12-14 00:30 WIB.
+        let now = time::macros::datetime!(2026-12-13 17:30 UTC);
+        assert!(expired(Some(time::macros::date!(2026 - 12 - 13)), now));
+        assert!(!expired(Some(time::macros::date!(2026 - 12 - 14)), now));
+        assert!(!expired(None, now));
+    }
+
     #[test]
     fn delete_reason_is_bounded() {
         assert!(delete_reason(" salah daftar ").is_ok());
@@ -1027,6 +1283,12 @@ mod tests {
             "partner_registered",
             "partner_license_document_added",
             "partner_deleted",
+            "partner_license_document_reviewed",
+            "partner_verified",
+            "partner_verification_rejected",
+            "approved",
+            "rejected",
+            "active",
             "pending_verification",
             "not_started",
             "business_license",

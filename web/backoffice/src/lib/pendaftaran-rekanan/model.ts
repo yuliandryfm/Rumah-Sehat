@@ -88,7 +88,18 @@ export const BATAS = {
   postal_code: 16,
   document_number: 100,
   delete_reason: 500,
+  decision_reason: 500,
 } as const;
+
+/** Tanggal hari ini menurut WIB (YYYY-MM-DD), sama dengan aturan server untuk dokumen kedaluwarsa. */
+export function hariIniWib(sekarang: Date = new Date()): string {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Jakarta", year: "numeric", month: "2-digit", day: "2-digit" }).format(sekarang);
+}
+
+/** Dokumen yang tanggal berakhirnya sebelum hari ini (WIB) tidak dapat disetujui (US-205 AC2). */
+export function dokumenKedaluwarsa(berakhir: string | null | undefined, hariIni: string): boolean {
+  return berakhir !== null && berakhir !== undefined && /^\d{4}-\d{2}-\d{2}$/.test(berakhir) && berakhir < hariIni;
+}
 
 /** Dokumen izin per pendaftaran (angka teknis server). */
 export const MAKS_DOKUMEN = 5;

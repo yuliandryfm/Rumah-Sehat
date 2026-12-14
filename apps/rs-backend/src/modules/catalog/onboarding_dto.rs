@@ -2,8 +2,8 @@
 //! hanya ringkasan 4 digit terakhir (CR-057 Paket 1).
 
 use super::onboarding::{
-    LicenseDocumentType, OnboardingDetail, PartnerType, RawLicenseDocument, RawRegistration,
-    Registered, SystemSource,
+    Decision, LicenseDocumentType, OnboardingDetail, PartnerType, RawLicenseDocument,
+    RawRegistration, Registered, SystemSource,
 };
 use super::onboarding_repo::{LicenseDocumentRow, OnboardingRow};
 use crate::openapi::envelope_schema;
@@ -127,6 +127,31 @@ impl PartnerRegistrationRequest {
                 .collect(),
         }
     }
+}
+
+/// Keputusan pemeriksaan satu dokumen izin (US-205 AC2).
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct LicenseDocumentReviewRequest {
+    pub(super) decision: Decision,
+    /// Wajib saat menolak (1-500 karakter); harus kosong saat menyetujui. Tampil ke Verifikator, tidak masuk audit.
+    #[serde(default)]
+    #[schema(example = "Dokumen tidak terbaca", max_length = 500)]
+    pub(super) rejection_reason: Option<String>,
+}
+
+/// Keputusan verifikasi rekanan (US-205 AC2).
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct PartnerVerificationRequest {
+    pub(super) decision: Decision,
+    /// Wajib saat menolak (1-500 karakter); harus kosong saat menyetujui. Tampil ke Verifikator, tidak masuk audit.
+    #[serde(default)]
+    #[schema(
+        example = "Izin usaha tidak sesuai dengan nama badan",
+        max_length = 500
+    )]
+    pub(super) reason: Option<String>,
 }
 
 // ---------------------------------------------------------------- respons
@@ -293,6 +318,11 @@ pub(super) struct LicenseDocumentDto {
     #[schema(format = Date)]
     expires_on: Option<String>,
     review_status: ReviewStatusDto,
+    /// Waktu keputusan pemeriksaan; `null` bila masih Menunggu.
+    #[schema(format = DateTime)]
+    reviewed_at: Option<String>,
+    /// Alasan penolakan dokumen; `null` bila tidak ditolak.
+    rejection_reason: Option<String>,
     #[schema(format = DateTime)]
     added_at: String,
 }
@@ -306,6 +336,8 @@ impl LicenseDocumentDto {
             issued_on: day(r.issued_on)?,
             expires_on: day(r.expires_on)?,
             review_status: known(ReviewStatusDto::parse(&r.review_status))?,
+            reviewed_at: r.reviewed_at.map(ts).transpose()?,
+            rejection_reason: r.rejection_reason,
             added_at: ts(r.created_at)?,
         })
     }
@@ -336,6 +368,8 @@ pub(super) struct PartnerOnboardingDetailDto {
     time_zone: String,
     system_source: SystemSource,
     lifecycle_status: LifecycleStatusDto,
+    /// Alasan penolakan pendaftaran atau penonaktifan; `null` bila tidak ada.
+    status_reason: Option<String>,
     integration_status: IntegrationStatusDto,
     #[schema(format = DateTime)]
     registered_at: String,
@@ -378,6 +412,7 @@ impl PartnerOnboardingDetailDto {
             time_zone: p.time_zone,
             system_source: known(system_source(&p.system_source))?,
             lifecycle_status: known(LifecycleStatusDto::parse(&p.lifecycle_status))?,
+            status_reason: p.status_reason,
             integration_status,
             registered_at: ts(p.created_at)?,
             settlement: SettlementSummaryDto {
@@ -413,6 +448,50 @@ impl PartnerRegisteredDto {
     }
 }
 
+/// Hasil pemeriksaan satu dokumen izin.
+#[derive(Debug, Serialize, ToSchema)]
+pub(super) struct LicenseDocumentReviewedDto {
+    license_document_id: String,
+    review_status: ReviewStatusDto,
+}
+
+impl LicenseDocumentReviewedDto {
+    pub(super) fn new(document_id: foundation::Uuid, status: &str) -> Result<Self, DtoError> {
+        Ok(Self {
+            license_document_id: id(document_id),
+            review_status: known(ReviewStatusDto::parse(status))?,
+        })
+    }
+}
+
+/// Hasil keputusan verifikasi rekanan.
+#[derive(Debug, Serialize, ToSchema)]
+pub(super) struct PartnerVerificationDto {
+    partner_id: String,
+    lifecycle_status: LifecycleStatusDto,
+}
+
+impl PartnerVerificationDto {
+    pub(super) fn new(partner_id: foundation::Uuid, status: &str) -> Result<Self, DtoError> {
+        Ok(Self {
+            partner_id: id(partner_id),
+            lifecycle_status: known(LifecycleStatusDto::parse(status))?,
+        })
+    }
+}
+
+envelope_schema!(
+    /// Respons hasil pemeriksaan dokumen izin.
+    LicenseDocumentReviewedEnvelope {
+        data: LicenseDocumentReviewedDto
+    }
+);
+envelope_schema!(
+    /// Respons hasil keputusan verifikasi rekanan.
+    PartnerVerificationEnvelope {
+        data: PartnerVerificationDto
+    }
+);
 envelope_schema!(
     /// Respons daftar pendaftaran rekanan.
     PartnerOnboardingListEnvelope {

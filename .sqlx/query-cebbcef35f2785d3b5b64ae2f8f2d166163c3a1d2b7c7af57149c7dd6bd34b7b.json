@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.in_app_notification_read (id, created_at, in_app_notification_id) SELECT u.read_id, $3, n.id FROM unnest($1::uuid[], $2::uuid[]) AS u(read_id, notification_id) JOIN app.in_app_notification n ON n.id = u.notification_id AND n.recipient_account_id = $4 ON CONFLICT ON CONSTRAINT uq_in_app_notification_read_in_app_notification_id DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "UuidArray",
+        "UuidArray",
+        "Timestamptz",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "cebbcef35f2785d3b5b64ae2f8f2d166163c3a1d2b7c7af57149c7dd6bd34b7b"
+}

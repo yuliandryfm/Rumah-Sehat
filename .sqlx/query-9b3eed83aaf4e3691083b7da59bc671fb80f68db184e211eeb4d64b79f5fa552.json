@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT n.id FROM app.in_app_notification n WHERE n.recipient_account_id = $1 AND NOT EXISTS (SELECT 1 FROM app.in_app_notification_read r WHERE r.in_app_notification_id = n.id) ORDER BY n.created_at, n.id LIMIT $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "in_app_notification",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "9b3eed83aaf4e3691083b7da59bc671fb80f68db184e211eeb4d64b79f5fa552"
+}

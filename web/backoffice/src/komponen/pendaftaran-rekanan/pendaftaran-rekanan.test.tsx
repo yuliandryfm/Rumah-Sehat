@@ -12,7 +12,7 @@ import {
   type KlienPendaftaranRekanan,
   type RingkasanPendaftaran,
 } from "../../lib/pendaftaran-rekanan/klien.ts";
-import { formatTanggal, validasiPendaftaran, type IsianPendaftaran } from "../../lib/pendaftaran-rekanan/model.ts";
+import { dokumenKedaluwarsa, formatTanggal, hariIniWib, validasiPendaftaran, type IsianPendaftaran } from "../../lib/pendaftaran-rekanan/model.ts";
 import { DaftarPendaftaranRekanan } from "./DaftarPendaftaranRekanan.tsx";
 import { DetailPendaftaranRekanan } from "./DetailPendaftaranRekanan.tsx";
 import { FormPendaftaranRekanan } from "./FormPendaftaranRekanan.tsx";
@@ -74,6 +74,7 @@ const detail = (o: Partial<DetailPendaftaran> = {}): DetailPendaftaran => ({
   time_zone: "Asia/Jakarta",
   system_source: "own_system",
   lifecycle_status: "pending_verification",
+  status_reason: null,
   integration_status: "not_started",
   registered_at: LAMPAU,
   license_documents: [
@@ -84,6 +85,8 @@ const detail = (o: Partial<DetailPendaftaran> = {}): DetailPendaftaran => ({
       issued_on: "2026-01-02",
       expires_on: "2031-01-02",
       review_status: "pending",
+      reviewed_at: null,
+      rejection_reason: null,
       added_at: LAMPAU,
     },
   ],
@@ -94,7 +97,7 @@ const detail = (o: Partial<DetailPendaftaran> = {}): DetailPendaftaran => ({
 
 function klien(o: Partial<KlienPendaftaranRekanan> = {}): KlienPendaftaranRekanan {
   const tolak = () => gagal(500, null);
-  return { daftar: () => ok([]), detail: () => ok(detail()), daftarkan: tolak, bukaDokumen: tolak, hapus: tolak, ...o };
+  return { daftar: () => ok([]), detail: () => ok(detail()), daftarkan: tolak, bukaDokumen: tolak, hapus: tolak, periksaDokumen: tolak, putuskan: tolak, ...o };
 }
 
 const isianSah = (o: Partial<IsianPendaftaran> = {}): IsianPendaftaran => ({
@@ -221,7 +224,7 @@ describe("model pendaftaran rekanan", () => {
     });
     expect(h.ok).toBe(false);
     expect(fetchBff).toHaveBeenCalledTimes(1);
-    expect(galatPendaftaran(409, amplopGalat(RC.konflikStatus)).pesan).toMatch(/tidak lagi menunggu verifikasi/);
+    expect(galatPendaftaran(409, amplopGalat(RC.konflikStatus)).pesan).toMatch(/sudah berubah/);
     expect(galatPendaftaran(415, amplopGalat("1001")).pesan).toMatch(/PDF, JPG, atau PNG/);
     const isian = galatPendaftaran(422, amplopGalat("1001", [{ field: "legal_name", message: "Wajib diisi" }]));
     expect(isian.isian).toMatchObject([{ field: "legal_name", message: "Wajib diisi" }]);
@@ -401,7 +404,7 @@ describe("DetailPendaftaranRekanan", () => {
     const dialog = screen.getByRole("alertdialog");
     fireEvent.change(within(dialog).getByLabelText("Alasan penghapusan"), { target: { value: "Salah" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Hapus pendaftaran" }));
-    expect(await within(dialog).findByText(/tidak lagi menunggu verifikasi/)).toBeTruthy();
+    expect(await within(dialog).findByText(/sudah berubah/)).toBeTruthy();
     expect(router.push).not.toHaveBeenCalled();
   });
 
@@ -409,5 +412,117 @@ describe("DetailPendaftaranRekanan", () => {
     render(<DetailPendaftaranRekanan csrfToken="t" partnerId={REKANAN} klien={klien({ detail: () => gagal(404, "3001") })} />);
     expect(await screen.findByText(/tidak ditemukan/)).toBeTruthy();
     expect(screen.queryByText("PT Klinik Sehat Sentosa")).toBeNull();
+  });
+});
+
+describe("DetailPendaftaranRekanan: pemeriksaan dan verifikasi (US-205 AC2)", () => {
+  type Dokumen = DetailPendaftaran["license_documents"][number];
+  const dasar: Dokumen = {
+    license_document_id: DOK,
+    document_type_code: "business_license",
+    document_number: "NIB-001",
+    issued_on: "2026-01-02",
+    expires_on: "2031-01-02",
+    review_status: "pending",
+    reviewed_at: null,
+    rejection_reason: null,
+    added_at: LAMPAU,
+  };
+  const dokumen = (o: Partial<Dokumen> = {}): Dokumen => ({ ...dasar, ...o });
+
+  test("setujui dokumen memuat ulang detail; verifikasi terkunci sampai semua dokumen disetujui; tanpa pelanggaran a11y", async () => {
+    const periksaDokumen = vi.fn<KlienPendaftaranRekanan["periksaDokumen"]>(() => ok({}));
+    const muat = vi.fn<KlienPendaftaranRekanan["detail"]>(() => ok(detail()));
+    const { container } = render(<DetailPendaftaranRekanan csrfToken="t" partnerId={REKANAN} klien={klien({ detail: muat, periksaDokumen })} />);
+    const verif = await screen.findByRole("button", { name: "Verifikasi rekanan" });
+    expect((verif as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText("0 dari 1 dokumen disetujui.")).toBeTruthy();
+    expect(await pelanggaranA11y(container)).toEqual([]);
+    fireEvent.click(screen.getByRole("button", { name: "Setujui dokumen izin usaha 1" }));
+    await waitFor(() => { expect(periksaDokumen).toHaveBeenCalledWith(DOK, "approve", null); });
+    await waitFor(() => { expect(muat).toHaveBeenCalledTimes(2); });
+  });
+
+  test("tolak dokumen: alasan wajib di layar, lalu dikirim dengan alasan", async () => {
+    const periksaDokumen = vi.fn<KlienPendaftaranRekanan["periksaDokumen"]>(() => ok({}));
+    render(<DetailPendaftaranRekanan csrfToken="t" partnerId={REKANAN} klien={klien({ periksaDokumen })} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Tolak dokumen izin usaha 1" }));
+    const dialog = screen.getByRole("alertdialog");
+    expect(within(dialog).getByText("Tolak dokumen izin usaha 1?")).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Tolak dokumen" }));
+    expect(await within(dialog).findByText("Tulis alasan penolakan.")).toBeTruthy();
+    expect(periksaDokumen).not.toHaveBeenCalled();
+    fireEvent.change(within(dialog).getByLabelText("Alasan penolakan"), { target: { value: " Tidak terbaca " } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Tolak dokumen" }));
+    await waitFor(() => { expect(periksaDokumen).toHaveBeenCalledWith(DOK, "reject", "Tidak terbaca"); });
+    await waitFor(() => { expect(screen.queryByRole("alertdialog")).toBeNull(); });
+  });
+
+  test("semua dokumen disetujui: konfirmasi lalu verifikasi", async () => {
+    const putuskan = vi.fn<KlienPendaftaranRekanan["putuskan"]>(() => ok({}));
+    const d = detail({ license_documents: [dokumen({ review_status: "approved", reviewed_at: LAMPAU })] });
+    render(<DetailPendaftaranRekanan csrfToken="t" partnerId={REKANAN} klien={klien({ detail: () => ok(d), putuskan })} />);
+    expect(await screen.findByText(/Rekanan siap diverifikasi/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Setujui dokumen izin usaha 1" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Verifikasi rekanan" }));
+    const dialog = screen.getByRole("alertdialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Verifikasi rekanan" }));
+    await waitFor(() => { expect(putuskan).toHaveBeenCalledWith(REKANAN, "approve", null); });
+  });
+
+  test("422 dari server saat verifikasi tampil di dialog", async () => {
+    const d = detail({ license_documents: [dokumen({ review_status: "approved" })] });
+    const putuskan = () => gagal(422, "1001", [{ field: "license_documents", message: "Setujui semua dokumen izin sebelum memverifikasi rekanan" }]);
+    render(<DetailPendaftaranRekanan csrfToken="t" partnerId={REKANAN} klien={klien({ detail: () => ok(d), putuskan })} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Verifikasi rekanan" }));
+    const dialog = screen.getByRole("alertdialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Verifikasi rekanan" }));
+    expect(await within(dialog).findByText("Setujui semua dokumen izin sebelum memverifikasi rekanan")).toBeTruthy();
+  });
+
+  test("tolak pendaftaran dengan alasan; galat isian server tampil di bawah isian", async () => {
+    const putuskan = vi
+      .fn<KlienPendaftaranRekanan["putuskan"]>()
+      .mockImplementationOnce(() => gagal(422, "1001", [{ field: "reason", message: "Alasan paling banyak 500 karakter tanpa karakter kontrol" }]))
+      .mockImplementationOnce(() => ok({}));
+    render(<DetailPendaftaranRekanan csrfToken="t" partnerId={REKANAN} klien={klien({ putuskan })} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Tolak pendaftaran" }));
+    const dialog = screen.getByRole("alertdialog");
+    fireEvent.change(within(dialog).getByLabelText("Alasan penolakan"), { target: { value: "Izin tidak sesuai" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Tolak pendaftaran" }));
+    expect(await within(dialog).findByText(/paling banyak 500 karakter/)).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Tolak pendaftaran" }));
+    await waitFor(() => { expect(putuskan).toHaveBeenLastCalledWith(REKANAN, "reject", "Izin tidak sesuai"); });
+  });
+
+  test("dokumen kedaluwarsa: tanpa tombol setujui, dengan keterangan; dokumen ditolak menampilkan alasannya", async () => {
+    const d = detail({
+      license_documents: [
+        dokumen({ expires_on: "2020-01-02", issued_on: "2019-01-02" }),
+        dokumen({ license_document_id: "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f2c03", review_status: "rejected", rejection_reason: "Buram" }),
+      ],
+    });
+    render(<DetailPendaftaranRekanan csrfToken="t" partnerId={REKANAN} klien={klien({ detail: () => ok(d) })} />);
+    expect(await screen.findByText(/tidak dapat disetujui/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Setujui dokumen izin usaha 1" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Tolak dokumen izin usaha 1" })).toBeTruthy();
+    expect(screen.getByText("Alasan penolakan: Buram")).toBeTruthy();
+    expect(screen.getByText(/Ada dokumen yang ditolak/)).toBeTruthy();
+  });
+
+  test("rekanan Ditolak: alasan tampil, tanpa keputusan, pendaftaran dapat dihapus", async () => {
+    const d = detail({ lifecycle_status: "rejected", status_reason: "Izin usaha tidak berlaku" });
+    render(<DetailPendaftaranRekanan csrfToken="t" partnerId={REKANAN} klien={klien({ detail: () => ok(d) })} />);
+    expect(await screen.findByText("Alasan: Izin usaha tidak berlaku")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Verifikasi rekanan" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Tolak dokumen izin usaha 1" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Hapus pendaftaran" })).toBeTruthy();
+  });
+
+  test("model: dokumen kedaluwarsa dinilai per tanggal WIB", () => {
+    expect(hariIniWib(new Date("2026-12-13T17:30:00Z"))).toBe("2026-12-14");
+    expect(dokumenKedaluwarsa("2026-12-13", "2026-12-14")).toBe(true);
+    expect(dokumenKedaluwarsa("2026-12-14", "2026-12-14")).toBe(false);
+    expect(dokumenKedaluwarsa(null, "2026-12-14")).toBe(false);
   });
 });

@@ -15,6 +15,7 @@ use crate::modules::identity;
 use crate::modules::identity::api::{
     AccountDirectory, AdminAccounts, CorporateHrAccounts, PatientRegistrationGuard,
 };
+use crate::modules::notification;
 use crate::modules::payment;
 use crate::modules::payment::api::PaymentNotificationServices;
 use crate::modules::platform;
@@ -395,6 +396,8 @@ pub(crate) fn patient_router() -> PolicyRouter<AppState> {
         .merge(content_support::patient_router())
         .merge(identity::patient_router())
         .merge(corporate::patient_router())
+        .merge(notification::patient_router())
+        .merge(catalog::patient_router())
 }
 
 /// Router API publik tanpa login (`openapi/public.json`, awalan `/v1/public/`: konten situs dan pendaftaran
@@ -566,7 +569,9 @@ mod tests {
         // + 4 riwayat berpaginasi (Keuangan atau Verifikator, TD-655) dan pembatalan baris mendatang (khusus Keuangan,
         //   TD-674) untuk margin dan biaya rekanan
         // + 1 slot unggah dokumen perusahaan buatan Verifikator (US-1903 AC1, TD-633)
-        assert_eq!(entries.len(), 121);
+        // + 3 tarif PPN PB-21 khusus Keuangan (US-812 AC4: simpan, riwayat, batalkan tarif mendatang)
+        // + 2 pemeriksaan dokumen izin dan keputusan verifikasi rekanan khusus Verifikator (US-205 AC2)
+        assert_eq!(entries.len(), 126);
         for ((method, path), policy) in entries {
             assert!(path.starts_with("/backoffice/v1/"), "{path}");
             if path == "/backoffice/v1/me" {
@@ -673,6 +678,9 @@ mod tests {
                     || path == "/backoffice/v1/tax-settings"
                     || path == "/backoffice/v1/platform-tax-profiles"
                     || path == "/backoffice/v1/corporate-fee-tax-treatments"
+                    // US-812 AC4: tarif PPN PB-21 diatur Keuangan (simpan, riwayat, batalkan mendatang).
+                    || path == "/backoffice/v1/tax-rates"
+                    || path == "/backoffice/v1/tax-rates/{tax_rate_id}/cancel"
                     // CR-057 Paket 1C (US-1927): tarif biaya layanan pembayaran korporat diatur Keuangan.
                     || path == "/backoffice/v1/corporate-payment-method-fees";
                 let expected = if read {
@@ -825,7 +833,9 @@ mod tests {
         // + 1 daftar persetujuan milik sendiri (US-1601 AC1)
         // + 1 persetujuan ulang versi teks yang berlaku (US-104 AC4, TD-689)
         // + 4 perangkat dan sesi aktif (US-110: minta daftar, baca daftar, akhiri satu sesi, akhiri semua sesi lain)
-        assert_eq!(entries.len(), 33);
+        // + 4 kotak notifikasi (US-1001 AC4: daftar, jumlah belum dibaca, tandai satu, tandai semua dibaca)
+        // + 2 pencarian dan detail klinik/lab (US-401)
+        assert_eq!(entries.len(), 39);
         for ((method, path), policy) in entries {
             assert!(path.starts_with("/patient/v1/"), "{path}");
             match (method.as_str(), path.as_str()) {

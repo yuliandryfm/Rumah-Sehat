@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, document_type_code, document_number, issued_on, expires_on, review_status, created_at FROM app.partner_license_document WHERE partner_id = $1 AND deleted_at IS NULL ORDER BY created_at, id",
+  "query": "SELECT id, document_type_code, document_number, issued_on, expires_on, review_status, reviewed_at, rejection_reason, created_at FROM app.partner_license_document WHERE partner_id = $1 AND deleted_at IS NULL ORDER BY created_at, id",
   "describe": {
     "columns": [
       {
@@ -71,6 +71,28 @@
       },
       {
         "ordinal": 6,
+        "name": "reviewed_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "partner_license_document",
+            "name": "reviewed_at"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "rejection_reason",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "partner_license_document",
+            "name": "rejection_reason"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
         "name": "created_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -93,8 +115,10 @@
       true,
       true,
       false,
+      true,
+      true,
       false
     ]
   },
-  "hash": "1edae6bda6f57dc96ffef5660d32d13bd0ef7ed69352646fad05aa72e946647f"
+  "hash": "7e08e96c9e799b50786338d6ba1b1c21867670ab39bc3651275bd7b5f8335250"
 }

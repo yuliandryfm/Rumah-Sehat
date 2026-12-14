@@ -4,9 +4,10 @@ use super::domain::{
     CorporateNotificationEvent, JOB_CORPORATE_EMAIL, JOB_EMAIL, KEY_ACCOUNT, KEY_CORPORATE_CLIENT,
     KEY_EVENT, NotificationEvent,
 };
+use super::repo::{self, NewInApp};
 use crate::modules::corporate::api as corporate_api;
 use crate::modules::identity::api as identity_api;
-use foundation::{Clock, Uuid};
+use foundation::{Clock, Uuid, new_id};
 use platform_jobs::{
     DedupeKey, EnqueueOutcome, JobError, JobPayload, JobType, MaxAttempts, NewJob,
 };
@@ -46,6 +47,54 @@ pub async fn enqueue(
     )
     .dedupe_key(DedupeKey::parse(&key)?);
     platform_jobs::enqueue(tx, &job).await
+}
+
+/// Galat pemberitahuan pasien (tanpa isi). Pemanggil membatalkan transaksinya.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NotifyError {
+    /// Job email tidak dapat ditulis.
+    Queue,
+    /// Notifikasi di dalam aplikasi tidak dapat ditulis.
+    Store,
+}
+
+/// Memberi tahu pasien akun `account_id` atas `event` di transaksi pemanggil, lewat setiap kanal matriks EP-10
+/// kejadian itu (US-1001 AC1): email dijadwalkan lewat [`enqueue`], notifikasi di dalam aplikasi disimpan langsung
+/// di kotak notifikasi (tersedia saat transaksi pemanggil commit, NFR-PERF-05). Kanal ditulis terpisah: kegagalan
+/// kirim email kemudian tidak menghapus notifikasi di dalam aplikasi (AC3).
+///
+/// `subject_id` = entitas kejadian (pengajuan verifikasi, tiket keluhan): kunci deduplikasi email dan tujuan ketuk
+/// notifikasi (`target_type` dari kejadian). Isi hanya kode kejadian, tanpa data kesehatan atau teks bebas (AB-73).
+/// Panggil hanya dari transisi yang benar-benar diterapkan; notifikasi di dalam aplikasi tidak dideduplikasi.
+pub async fn notify_patient(
+    tx: &mut PgConnection,
+    event: NotificationEvent,
+    account_id: Uuid,
+    subject_id: Uuid,
+    clock: &dyn Clock,
+) -> Result<(), NotifyError> {
+    if event.sends_email() {
+        enqueue(&mut *tx, event, account_id, subject_id, clock)
+            .await
+            .map_err(|_| NotifyError::Queue)?;
+    }
+    if event.shows_in_app() {
+        repo::insert_in_app(
+            &mut *tx,
+            &NewInApp {
+                id: new_id(),
+                created_at: clock.now(),
+                recipient_account_id: account_id,
+                event_type: event.code(),
+                template_code: event.code(),
+                target_type: event.target_type(),
+                target_id: subject_id,
+            },
+        )
+        .await
+        .map_err(|_| NotifyError::Store)?;
+    }
+    Ok(())
 }
 
 /// Hasil penjadwalan email korporat: jumlah job baru dan jumlah penerima yang jobnya masih antre/berjalan.

@@ -101,10 +101,23 @@ async fn effective_rate_follows_effective_from_and_ignores_cancelled_future_rows
     let got_zero = api::effective_tax_rate(&pool, zero_from).await.unwrap();
     assert_eq!((got_zero.id, got_zero.rate_bp), (zero, 0));
 
-    // B dibatalkan sebelum berlaku (hapus lunak, DD §0.8 butir 2): A berlaku lagi setelah waktu B.
+    // B dibatalkan sebelum berlaku (hapus lunak, DD §0.8 butir 2): A berlaku lagi setelah waktu B. Pembatalan wajib
+    // beraktor (trigger `tg_tax_rate_update_cancel_only`, US-812 AC4, TD-123 K-2).
+    let actor = new_id();
+    sqlx::query!(
+        "INSERT INTO app.account (id, account_type, idp_realm, idp_subject, email, status, status_changed_at, full_name) \
+         VALUES ($1, 'rs_admin', 'admin', $2, $3, 'active', now(), 'Keuangan Sintetis')",
+        actor,
+        format!("uji-tarif-{}", actor.simple()),
+        format!("uji-tarif-{}@example.com", actor.simple()),
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
     let n = sqlx::query!(
-        "UPDATE app.tax_rate SET deleted_at = now(), delete_reason = 'batal uji' WHERE id = $1",
+        "UPDATE app.tax_rate SET deleted_at = now(), deleted_by = $2, delete_reason = 'batal uji' WHERE id = $1",
         b,
+        actor,
     )
     .execute(&pool)
     .await

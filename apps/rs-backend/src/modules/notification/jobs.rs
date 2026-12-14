@@ -83,7 +83,9 @@ impl NotificationJobs {
         ) else {
             return fail(ErrorCode::INVALID_PAYLOAD);
         };
-        let Some(event) = NotificationEvent::parse(code) else {
+        // Kejadian tanpa kanal email (matriks EP-10) tidak pernah dijadwalkan ke antrean ini; bila ada, tidak dikirim.
+        let Some(template) = NotificationEvent::parse(code).and_then(NotificationEvent::template)
+        else {
             return fail("unknown_event");
         };
         let to = match self.directory.email(account_id).await {
@@ -92,7 +94,7 @@ impl NotificationJobs {
             Ok(None) => return fail("recipient_unavailable"),
             Err(_) => return retry("recipient_lookup"),
         };
-        let mail = render(&event.template(), &Recipient::anonymous(), &self.branding);
+        let mail = render(&template, &Recipient::anonymous(), &self.branding);
         match self.sender.send(&to, &mail).await {
             Ok(()) => JobOutcome::Succeeded,
             Err(MailError::Temporary) => retry("mail_temporary"),

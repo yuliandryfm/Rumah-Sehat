@@ -1,0 +1,64 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT review_status, reviewed_by, reviewed_at, rejection_reason FROM app.partner_license_document WHERE id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "review_status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "partner_license_document",
+            "name": "review_status"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "reviewed_by",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "partner_license_document",
+            "name": "reviewed_by"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "reviewed_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "partner_license_document",
+            "name": "reviewed_at"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "rejection_reason",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "partner_license_document",
+            "name": "rejection_reason"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "f97d09210b819b16640688774f719cd503ab648b5c56eb89a0a7159e67b49a81"
+}

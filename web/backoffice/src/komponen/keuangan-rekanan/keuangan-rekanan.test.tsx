@@ -8,6 +8,7 @@ import {
   galatKeuangan,
   type BarisBiayaRekanan,
   type BarisMargin,
+  type BarisTarifPpn,
   type Gagal,
   type HalamanRiwayat,
   type Hasil,
@@ -125,6 +126,9 @@ function klien(o: Partial<KlienKeuanganRekanan> = {}): KlienKeuanganRekanan {
     riwayatBiayaRekanan: () => halaman<BarisBiayaRekanan>([]),
     batalkanMargin: tolak,
     batalkanBiayaRekanan: tolak,
+    aturTarifPpn: tolak,
+    riwayatTarifPpn: () => halaman<BarisTarifPpn>([]),
+    batalkanTarifPpn: tolak,
     profilPajakKlinik: tolak,
     pengaturanPajak: tolak,
     profilPajakRuangSehat: tolak,
@@ -599,7 +603,7 @@ describe("PengaturanPajak", () => {
     const perlakuan = vi.fn(() => ok({}));
     const { container } = render(<PengaturanPajak csrfToken="c" klien={klien({ pengaturanPajak: () => ok(data), perlakuanBiaya: perlakuan })} />);
     expect(await screen.findByText("Pengaturan pajak belum lengkap")).toBeTruthy();
-    expect(screen.getByText("Tarif PPN belum diatur.")).toBeTruthy();
+    expect(screen.getByText("Belum diatur")).toBeTruthy();
     expect(screen.getAllByText("Belum diisi")).toHaveLength(2);
     expect(await pelanggaranA11y(container)).toEqual([]);
     fireEvent.change(screen.getByLabelText("Perlakuan PPN"), { target: { value: "exempt" } });
@@ -619,6 +623,88 @@ describe("PengaturanPajak", () => {
     expect(await screen.findByText("PKP · NPWP •••• 2345")).toBeTruthy();
     expect(screen.queryByText("Pengaturan pajak belum lengkap")).toBeNull();
     expect(screen.getByText("11%")).toBeTruthy();
+  });
+});
+
+describe("tarif PPN PB-21 (US-812 AC4)", () => {
+  const kosong: DataPajak = { platform_tax_profiles: [], fee_treatments: [], tax_rate: null };
+  const T2: BarisTarifPpn = { tax_rate_id: "t2", rate_bp: 1_200, effective_from: "2090-01-01T00:00:00Z", state: "scheduled" };
+  const T1: BarisTarifPpn = { tax_rate_id: "t1", rate_bp: 1_100, effective_from: LAMPAU, state: "in_effect" };
+
+  test("tarif berlaku segera disimpan setelah dialog konfirmasi menyebut tarifnya", async () => {
+    const atur = vi.fn(() => ok({}));
+    const { container } = render(<PengaturanPajak csrfToken="c" klien={klien({ pengaturanPajak: () => ok(kosong), aturTarifPpn: atur })} />);
+    expect(await screen.findByText("Pesanan ditolak sampai tarif PPN berlaku diatur.")).toBeTruthy();
+    expect(await screen.findByText("Belum ada tarif PPN yang pernah diatur.")).toBeTruthy();
+    expect(await pelanggaranA11y(container)).toEqual([]);
+    fireEvent.change(screen.getByLabelText("Tarif PPN (%)"), { target: { value: "11" } });
+    fireEvent.click(screen.getByRole("button", { name: "Simpan tarif PPN" }));
+    const dialog = await screen.findByRole("alertdialog", { name: "Simpan tarif PPN 11%?" });
+    expect(within(dialog).getByText(/langsung berlaku untuk semua pesanan baru/)).toBeTruthy();
+    expect(atur).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Simpan tarif" }));
+    expect(await screen.findByText("Tarif PPN 11% berlaku sekarang untuk pesanan baru.")).toBeTruthy();
+    expect(atur).toHaveBeenCalledWith(1_100, false, null);
+  });
+
+  test("tarif mendatang dikirim dengan zona WIB; isian tidak sah tidak dikirim", async () => {
+    const atur = vi.fn(() => ok({}));
+    render(<PengaturanPajak csrfToken="c" klien={klien({ pengaturanPajak: () => ok(kosong), aturTarifPpn: atur })} />);
+    const tarif = await screen.findByLabelText("Tarif PPN (%)");
+    fireEvent.change(tarif, { target: { value: "101" } });
+    fireEvent.click(screen.getByRole("button", { name: "Simpan tarif PPN" }));
+    expect(await screen.findByText("Isi tarif 0 sampai 100, paling banyak dua angka di belakang koma.")).toBeTruthy();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    fireEvent.change(tarif, { target: { value: "12,5" } });
+    fireEvent.change(within(screen.getByRole("form", { name: "Atur tarif PPN" })).getByLabelText("Berlaku mulai (opsional)"), { target: { value: "2090-01-02T08:00" } });
+    fireEvent.click(screen.getByRole("button", { name: "Simpan tarif PPN" }));
+    const dialog = await screen.findByRole("alertdialog", { name: "Simpan tarif PPN 12,5%?" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Simpan tarif" }));
+    await waitFor(() => {
+      expect(atur).toHaveBeenCalledWith(1_250, false, "2090-01-02T08:00:00+07:00");
+    });
+  });
+
+  test("tarif 0% wajib dicentang konfirmasinya", async () => {
+    const atur = vi.fn(() => ok({}));
+    render(<PengaturanPajak csrfToken="c" klien={klien({ pengaturanPajak: () => ok(kosong), aturTarifPpn: atur })} />);
+    fireEvent.change(await screen.findByLabelText("Tarif PPN (%)"), { target: { value: "0" } });
+    fireEvent.click(screen.getByRole("button", { name: "Simpan tarif PPN" }));
+    expect(await screen.findByText("Centang konfirmasi bila tarif PPN memang 0%.")).toBeTruthy();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    fireEvent.click(screen.getByLabelText("Saya memastikan tarif PPN memang 0% (berbeda dengan tarif belum diatur)."));
+    fireEvent.click(screen.getByRole("button", { name: "Simpan tarif PPN" }));
+    const dialog = await screen.findByRole("alertdialog", { name: "Simpan tarif PPN 0%?" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Simpan tarif" }));
+    await waitFor(() => {
+      expect(atur).toHaveBeenCalledWith(0, true, null);
+    });
+  });
+
+  test("riwayat menandai tarif berlaku dan jadwal; jadwal dapat dibatalkan dengan alasan; bentrok waktu ditampilkan", async () => {
+    const batalkan = vi.fn(() => ok({}));
+    const atur = vi.fn(() => gagal(409, RC.konflikStatus));
+    const data: DataPajak = { ...kosong, tax_rate: { rate_bp: 1_100, effective_from: LAMPAU } };
+    render(
+      <PengaturanPajak
+        csrfToken="c"
+        klien={klien({ pengaturanPajak: () => ok(data), riwayatTarifPpn: () => halaman([T2, T1]), batalkanTarifPpn: batalkan, aturTarifPpn: atur })}
+      />,
+    );
+    expect(await screen.findByText("12%")).toBeTruthy();
+    expect(screen.getAllByText("11%")).toHaveLength(2);
+    expect(within(screen.getByRole("group", { name: "Riwayat tarif PPN" })).getByText("Mendatang")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /Batalkan jadwal tarif PPN 12%/ }));
+    const dialog = await screen.findByRole("alertdialog", { name: "Batalkan jadwal tarif PPN?" });
+    fireEvent.change(within(dialog).getByLabelText("Alasan pembatalan (wajib)"), { target: { value: "salah tanggal" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Batalkan jadwal" }));
+    expect(await screen.findByText(/Jadwal tarif PPN 12% mulai .* dibatalkan\./)).toBeTruthy();
+    expect(batalkan).toHaveBeenCalledWith("t2", "salah tanggal");
+
+    fireEvent.change(screen.getByLabelText("Tarif PPN (%)"), { target: { value: "11" } });
+    fireEvent.click(screen.getByRole("button", { name: "Simpan tarif PPN" }));
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Simpan tarif" }));
+    expect(await screen.findByText("Tarif PPN belum tersimpan")).toBeTruthy();
   });
 });
 
