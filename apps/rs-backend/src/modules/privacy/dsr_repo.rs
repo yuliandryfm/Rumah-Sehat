@@ -181,6 +181,7 @@ pub(super) async fn insert_request(
 pub(super) struct EventRow {
     pub(super) to_status: String,
     pub(super) reason_code: Option<String>,
+    pub(super) actor_type: String,
     pub(super) created_at: OffsetDateTime,
 }
 
@@ -190,7 +191,7 @@ pub(super) async fn status_events(
 ) -> Result<Vec<EventRow>, RepoError> {
     sqlx::query_as!(
         EventRow,
-        "SELECT to_status, reason_code, created_at \
+        "SELECT to_status, reason_code, actor_type, created_at \
          FROM app.data_subject_request_status_event \
          WHERE data_subject_request_id = $1 ORDER BY version",
         request_id,
@@ -208,6 +209,8 @@ pub(super) struct EventDetails {
     pub(super) correlation_id: CorrelationId,
     /// Waktu dari `Clock` untuk `created_at` event dan `updated_at` proyeksi.
     pub(super) at: OffsetDateTime,
+    /// Kode alasan (wajib untuk Ditolak, DD A17.2); `None` untuk transisi lain.
+    pub(super) reason_code: Option<&'static str>,
 }
 
 /// [`StatusStore`] satu permintaan di transaksi pemanggil (jalur tulis ADR-008 butir 2).
@@ -242,15 +245,16 @@ impl StatusStore<RequestStatus> for RequestStatusStore<'_> {
         // pustaka status-flow lalu mengevaluasi ulang dari status baru.
         let n = sqlx::query!(
             "INSERT INTO app.data_subject_request_status_event \
-                 (id, data_subject_request_id, version, from_status, to_status, actor_type, actor_account_id, \
-                  correlation_id, created_at) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) \
+                 (id, data_subject_request_id, version, from_status, to_status, reason_code, actor_type, \
+                  actor_account_id, correlation_id, created_at) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) \
              ON CONFLICT ON CONSTRAINT uq_dsr_status_event_data_subject_request_id_version DO NOTHING",
             self.details.event_id,
             self.request_id,
             step.version,
             step.from.map(RequestStatus::as_str),
             step.to.as_str(),
+            self.details.reason_code,
             self.details.actor.actor_type(),
             self.details.actor_account_id,
             self.details.correlation_id.as_uuid(),

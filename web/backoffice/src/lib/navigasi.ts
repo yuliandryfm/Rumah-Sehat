@@ -41,6 +41,7 @@ export const ITEM_NAV: readonly ItemNav[] = [
   { href: "/audit-log", label: "Audit log", untuk: ["Auditor", "Super Admin"] },
   { href: "/keluhan", label: "Keluhan pasien", labelPendek: "Keluhan", untuk: ["Layanan Pelanggan"] },
   { href: "/pemulihan-akses", label: "Pemulihan akses HR", labelPendek: "Pemulihan", untuk: ["Layanan Pelanggan", "Verifikator"] },
+  { href: "/hak-subjek", label: "Hak subjek data", labelPendek: "Hak subjek", untuk: ["Petugas PDP"] },
   { href: "/invoice-korporat", label: "Invoice korporat", labelPendek: "Invoice", untuk: ["Keuangan"] },
   { href: "/mutasi-bank", label: "Mutasi bank", untuk: ["Keuangan"] },
   { href: "/persetujuan-keuangan", label: "Persetujuan Keuangan", labelPendek: "Persetujuan", untuk: ["Keuangan", "Super Admin"] },

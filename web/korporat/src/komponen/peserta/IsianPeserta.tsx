@@ -1,7 +1,7 @@
 "use client";
 
 import { useId } from "react";
-import { TextField } from "@rs/ui";
+import { Select, TextField } from "@rs/ui";
 import { NAMA_BULAN, type GalatIsian, type IsianFormPeserta, type NamaIsian } from "../../lib/peserta/model.ts";
 
 export interface IsianPesertaProps {
@@ -114,25 +114,18 @@ export function IsianPeserta({ isian, galat, ubah }: IsianPesertaProps) {
             <label className="kp-tanggal__label" htmlFor={`${dasar}-bulan`}>
               Bulan
             </label>
-            <select
+            <Select
               id={`${dasar}-bulan`}
-              className="rs-field__input kp-tanggal__bulan"
+              className="kp-tanggal__bulan"
               name="birth_month"
-              autoComplete="off"
               required
               value={isian.birth_month}
-              onChange={(e) => {
-                ubah("birth_month", e.target.value);
+              options={[{ value: "", label: "Pilih bulan" }, ...NAMA_BULAN.map((nama, i) => ({ value: String(i + 1), label: nama }))]}
+              onChange={(v) => {
+                ubah("birth_month", v);
               }}
               {...tandaTanggal}
-            >
-              <option value="">Pilih bulan</option>
-              {NAMA_BULAN.map((nama, i) => (
-                <option key={nama} value={String(i + 1)}>
-                  {nama}
-                </option>
-              ))}
-            </select>
+            />
           </div>
           <div className="kp-tanggal__isi kp-tanggal__isi--tahun">
             <label className="kp-tanggal__label" htmlFor={`${dasar}-tahun`}>

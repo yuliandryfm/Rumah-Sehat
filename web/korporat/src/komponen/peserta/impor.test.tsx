@@ -245,14 +245,15 @@ describe("ImporPeserta (US-1907)", () => {
     const kolom = screen.getByRole("complementary", { name: "Kolom di berkas" });
     expect(within(kolom).getByText("nomor_induk_karyawan")).toBeTruthy();
     await waitFor(() => {
-      expect(screen.getByRole("option", { name: "Divisi Gudang" })).toBeTruthy();
+      expect(screen.getByLabelText<HTMLButtonElement>("Masukkan ke grup (opsional)").disabled).toBe(false);
     });
     expect(await pelanggaranA11y(container)).toEqual([]);
 
     const f = berkasCsv();
     pilih(f);
     expect(screen.getByText("peserta.csv")).toBeTruthy();
-    fireEvent.change(screen.getByLabelText("Masukkan ke grup (opsional)"), { target: { value: GID } });
+    fireEvent.click(screen.getByLabelText("Masukkan ke grup (opsional)"));
+    fireEvent.click(screen.getByRole("option", { name: "Divisi Gudang" }));
     fireEvent.click(screen.getByRole("button", { name: /Periksa berkas/ }));
     await screen.findByRole("heading", { name: "Periksa hasil" });
     expect(pratinjauFn).toHaveBeenCalledWith(f, GID);
@@ -362,16 +363,17 @@ describe("ImporPeserta (US-1907)", () => {
       dalamMain,
     );
     await waitFor(() => {
-      expect(screen.getByRole("option", { name: "Divisi Gudang" })).toBeTruthy();
+      expect(screen.getByLabelText<HTMLButtonElement>("Masukkan ke grup (opsional)").disabled).toBe(false);
     });
     pilih(berkasCsv());
-    fireEvent.change(screen.getByLabelText("Masukkan ke grup (opsional)"), { target: { value: GID } });
+    fireEvent.click(screen.getByLabelText("Masukkan ke grup (opsional)"));
+    fireEvent.click(screen.getByRole("option", { name: "Divisi Gudang" }));
     fireEvent.click(screen.getByRole("button", { name: /Periksa berkas/ }));
     await screen.findByRole("heading", { name: "Periksa hasil" });
     fireEvent.click(screen.getByRole("button", { name: "Impor 1 peserta baru" }));
     await screen.findByRole("heading", { name: "Pilih berkas peserta" });
     expect(screen.getByText(/Grup tujuan tidak ditemukan/)).toBeTruthy();
-    expect(screen.getByLabelText<HTMLSelectElement>("Masukkan ke grup (opsional)").value).toBe("");
+    expect(screen.getByLabelText("Masukkan ke grup (opsional)").textContent).toBe("Tanpa grup");
     cleanup();
 
     const arahkan = vi.fn();

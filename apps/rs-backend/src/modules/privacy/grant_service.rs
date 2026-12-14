@@ -11,7 +11,10 @@
 //!   berjalan berurutan lewat kunci advisory transaksi per pasien ([`super::grant_repo::lock_patient_consent`]).
 //! - Bukti baru (hanya INSERT, ADR-004) dan event E-13 per butir ditulis bersama di satu `audit::in_audited_tx`
 //!   lewat [`record_granted_consent`] (pola pendaftaran, US-104 AC2), kanal `patient_app`.
-//! - Di luar cakupan (menunggu): penarikan persetujuan (US-1601 AC2-AC4, L-08/L-14), pemberitahuan perubahan teks
+//! - Persetujuan kembali (US-1601 AC2): bila butir utama baru disetujui dan akun berstatus `consent_withdrawn`, status
+//!   kembali `normal` lewat `profile::api` di transaksi yang sama, dengan event E-13 perubahan status; `restricted`
+//!   tidak diubah. Penarikan sendiri: `withdraw_service` (US-1601 AC2, AC4).
+//! - Di luar cakupan (menunggu): pemberitahuan perubahan teks
 //!   sebelum tanggal berlaku (perlu US-1001), dan gerbang pemesanan "setujui versi baru dulu" (belum ada modul
 //!   pesanan). Teks persetujuan tidak dibuat di sini (L-08).
 
@@ -19,6 +22,7 @@ use super::domain::{ConsentType, SelectionCheck, check_selection};
 use super::error::ConsentGrantError;
 use super::grant_repo;
 use super::service::{ConsentSubject, DraftPolicy, active_text, record_granted_consent};
+use super::withdraw_service::processing_status_event;
 use crate::modules::profile::api as profile;
 use audit::{AuditContext, AuditedTxError, Source, SourceComponent, in_audited_tx};
 use authz::{AccountType, Principal};
@@ -163,7 +167,8 @@ pub(super) async fn grant_current(
             if fresh.is_empty() {
                 return Err(Work::Unchanged(granted));
             }
-            let events = record_granted_consent(
+            let regrants_primary = fresh.iter().any(|i| i.is_primary);
+            let mut events = record_granted_consent(
                 &mut *conn,
                 ConsentSubject::Patient {
                     patient_id,
@@ -177,6 +182,26 @@ pub(super) async fn grant_current(
             )
             .await
             .map_err(ConsentGrantError::from)?;
+            // US-1601 AC2: butir utama disetujui kembali mengakhiri "Persetujuan ditarik" (status `restricted` tetap).
+            if regrants_primary {
+                let change = profile::mark_primary_consent_regranted(
+                    &mut *conn, patient_id, account_id, now,
+                )
+                .await
+                .map_err(|e| match e {
+                    profile::ProcessingStatusError::Database => ConsentGrantError::Unavailable,
+                    profile::ProcessingStatusError::NotFound => ConsentGrantError::NotFound,
+                    profile::ProcessingStatusError::Corrupt => {
+                        ConsentGrantError::Internal("processing_status_corrupt")
+                    }
+                })?;
+                if change.changed() {
+                    events.push(
+                        processing_status_event(account_id, patient_id, owner, change, &audit_ctx)
+                            .map_err(|_| ConsentGrantError::Internal("audit_event"))?,
+                    );
+                }
+            }
             Ok((granted, events))
         })
     })

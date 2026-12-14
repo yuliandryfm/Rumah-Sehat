@@ -1,6 +1,6 @@
 "use client";
 
-import { Button } from "@rs/ui";
+import { Button, Select } from "@rs/ui";
 import { useId } from "react";
 import type { ButirKatalog } from "../../lib/katalog/klien.ts";
 import { SARINGAN_KOSONG, daftarJenis, daftarProvider, type SaringanLayanan } from "../../lib/katalog/model.ts";
@@ -52,21 +52,15 @@ export function FilterLayanan({
           <label htmlFor={`${id}-provider`} className="kp-filter-layanan__label">
             Provider
           </label>
-          <select
+          <Select
             id={`${id}-provider`}
-            className="rs-field__input kp-filter-layanan__pilih"
+            className="kp-filter-layanan__pilih"
             value={nilai.provider}
-            onChange={(e) => {
-              ubah({ ...nilai, provider: e.target.value });
+            options={[{ value: "", label: "Semua provider" }, ...provider.map((p) => ({ value: p, label: p }))]}
+            onChange={(v) => {
+              ubah({ ...nilai, provider: v });
             }}
-          >
-            <option value="">Semua provider</option>
-            {provider.map((p) => (
-              <option key={p} value={p}>
-                {p}
-              </option>
-            ))}
-          </select>
+          />
         </div>
       </div>
       <p role="status" className="kp-filter-layanan__hasil">

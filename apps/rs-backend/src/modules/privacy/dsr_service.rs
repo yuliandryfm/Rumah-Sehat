@@ -7,7 +7,8 @@
 //!   di satu `audit::in_audited_tx` (ADR-009 butir 2); panggilan Transit (DEK) sebelum transaksi (KEPUTUSAN-125).
 //!   Batas waktu = waktu pengajuan + 3 x 24 jam (US-1603 AC1, AC4).
 //! - Daftar dan detail ([`list_own`], [`own_request`]): hanya permintaan pasien akun pemanggil; detail memuat
-//!   tahap penanganan (riwayat status, US-1602 AC2). Permintaan milik pasien lain = `404` dan penolakannya dicatat
+//!   tahap penanganan (riwayat status, US-1602 AC2) dan tanggapan tertulis Petugas PDP bila sudah diputuskan (US-1603
+//!   AC3: tanggapan diterima pasien di aplikasi). Permintaan milik pasien lain = `404` dan penolakannya dicatat
 //!   E-05 hasil gagal (data pribadi, KU-03).
 //!
 //! Tidak pernah mencatat isi keterangan, nomor permintaan, atau ID subjek di application log.
@@ -19,6 +20,7 @@ use super::dsr_domain::{
 use super::dsr_repo::{
     self as repo, EventDetails, NewRequest, RepoError, RequestHeader, RequestStatusStore,
 };
+use super::dsr_staff_repo as staff_repo;
 use super::error::RequestError;
 use crate::modules::corporate::api as corporate;
 use crate::modules::profile::api::{self as profile, ProfileError};
@@ -51,7 +53,11 @@ const ROUTE_DETAIL: &str = "/patient/v1/data-subject-requests/{request_id}";
 /// Objek audit E-13 permintaan hak subjek data: hanya jenis dan status (kode), tanpa keterangan (PII).
 pub(super) static DATA_SUBJECT_REQUEST_OBJECT: ObjectPolicy = ObjectPolicy::non_clinical(
     "data_subject_request",
-    &[FieldRule::value("request_type"), FieldRule::value("status")],
+    &[
+        FieldRule::value("request_type"),
+        FieldRule::value("status"),
+        FieldRule::value("reason_code"),
+    ],
 );
 
 /// Ketergantungan satu pemanggilan use case.
@@ -61,7 +67,7 @@ pub(super) struct Ctx<'a> {
     pub(super) keyring: &'a dyn DataKeyring,
 }
 
-fn repo_error(e: RepoError) -> RequestError {
+pub(super) fn repo_error(e: RepoError) -> RequestError {
     match e {
         RepoError::Unavailable => RequestError::Unavailable,
         RepoError::Corrupt => RequestError::Internal("corrupt_row"),
@@ -75,7 +81,7 @@ impl From<RepoError> for RequestError {
     }
 }
 
-fn crypto_error(e: CryptoError) -> RequestError {
+pub(super) fn crypto_error(e: CryptoError) -> RequestError {
     match e {
         CryptoError::KmsUnavailable | CryptoError::KmsTimeout | CryptoError::Store => {
             RequestError::Unavailable
@@ -84,14 +90,14 @@ fn crypto_error(e: CryptoError) -> RequestError {
     }
 }
 
-fn profile_error(e: ProfileError) -> RequestError {
+pub(super) fn profile_error(e: ProfileError) -> RequestError {
     match e {
         ProfileError::Database => RequestError::Unavailable,
         _ => RequestError::Internal("profile_lookup"),
     }
 }
 
-fn audited_error(e: AuditedTxError<RequestError>) -> RequestError {
+pub(super) fn audited_error(e: AuditedTxError<RequestError>) -> RequestError {
     match e {
         AuditedTxError::Work(e) => e,
         AuditedTxError::Audit(_) => RequestError::Internal("audit"),
@@ -107,7 +113,7 @@ fn transition_error(e: TransitionError<RequestStatus, RepoError>) -> RequestErro
     }
 }
 
-fn audit_code(v: &str) -> Result<Code, RequestError> {
+pub(super) fn audit_code(v: &str) -> Result<Code, RequestError> {
     Code::new(v).map_err(|_| RequestError::Internal("audit_code"))
 }
 
@@ -264,6 +270,7 @@ pub(super) async fn submit(
                     actor_account_id: account_id,
                     correlation_id,
                     at: now,
+                    reason_code: None,
                 },
             };
             status_flow::transition(
@@ -327,7 +334,7 @@ pub(super) struct RequestSummary {
     pub(super) status_since: OffsetDateTime,
 }
 
-fn summary(h: &RequestHeader) -> Result<RequestSummary, RequestError> {
+pub(super) fn summary(h: &RequestHeader) -> Result<RequestSummary, RequestError> {
     Ok(RequestSummary {
         id: h.id,
         request_number: h.request_number.clone(),
@@ -341,7 +348,7 @@ fn summary(h: &RequestHeader) -> Result<RequestSummary, RequestError> {
     })
 }
 
-fn page_size(limit: Option<i64>) -> Result<i64, RequestError> {
+pub(super) fn page_size(limit: Option<i64>) -> Result<i64, RequestError> {
     match limit {
         None => Ok(DEFAULT_PAGE_SIZE),
         Some(n) if (1..=MAX_PAGE_SIZE).contains(&n) => Ok(n),
@@ -390,6 +397,22 @@ pub(super) struct StageView {
     pub(super) at: OffsetDateTime,
 }
 
+/// Tanggapan tertulis Petugas PDP (US-1603 AC3, AC7). `Debug` manual: isi tanggapan (PII) tidak pernah tercetak.
+#[derive(Clone)]
+pub(super) struct ResponseView {
+    /// Isi tanggapan; `None` bila DEK sudah dimusnahkan sesuai retensi.
+    pub(super) text: Option<String>,
+    pub(super) responded_at: OffsetDateTime,
+}
+
+impl fmt::Debug for ResponseView {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ResponseView")
+            .field("responded_at", &self.responded_at)
+            .finish_non_exhaustive()
+    }
+}
+
 /// Detail permintaan untuk pasien. `Debug` manual: keterangan (PII) tidak pernah tercetak.
 #[derive(Clone)]
 pub(super) struct RequestView {
@@ -397,6 +420,8 @@ pub(super) struct RequestView {
     /// Keterangan pemohon; `None` bila tidak diisi atau DEK sudah dimusnahkan.
     pub(super) detail: Option<String>,
     pub(super) stages: Vec<StageView>,
+    /// Tanggapan Petugas PDP; `None` selama belum diputuskan.
+    pub(super) response: Option<ResponseView>,
 }
 
 impl fmt::Debug for RequestView {
@@ -404,6 +429,7 @@ impl fmt::Debug for RequestView {
         f.debug_struct("RequestView")
             .field("summary", &self.summary)
             .field("stages", &self.stages)
+            .field("response", &self.response)
             .finish_non_exhaustive()
     }
 }
@@ -433,10 +459,12 @@ pub(super) async fn own_request(
         })
         .collect::<Result<Vec<_>, RequestError>>()?;
     let detail = open_detail(ctx, request_id).await?;
+    let response = open_response(ctx, request_id).await?;
     Ok(RequestView {
         summary,
         detail,
         stages,
+        response,
     })
 }
 
@@ -462,8 +490,42 @@ async fn deny_foreign(
     Ok(())
 }
 
+/// Membuka tanggapan Petugas PDP (`None` bila belum ada); isinya `None` bila DEK sudah dimusnahkan. AAD = ID baris
+/// tanggapan.
+pub(super) async fn open_response(
+    ctx: &Ctx<'_>,
+    request_id: Uuid,
+) -> Result<Option<ResponseView>, RequestError> {
+    let Some(row) = staff_repo::response(ctx.pool, request_id).await? else {
+        return Ok(None);
+    };
+    let text = match open_key(ctx, request_id, row.data_key_id).await? {
+        None => None,
+        Some(key) => {
+            let plain = key
+                .open(
+                    EncryptionContext::DATA_SUBJECT_REQUEST_RESPONSE,
+                    row.id,
+                    &row.response_enc,
+                )
+                .map_err(crypto_error)?;
+            Some(
+                String::from_utf8(plain.expose().to_vec())
+                    .map_err(|_| RequestError::Internal("response_utf8"))?,
+            )
+        }
+    };
+    Ok(Some(ResponseView {
+        text,
+        responded_at: row.created_at,
+    }))
+}
+
 /// Membuka keterangan terenkripsi (`None` bila tidak diisi atau DEK sudah dimusnahkan).
-async fn open_detail(ctx: &Ctx<'_>, request_id: Uuid) -> Result<Option<String>, RequestError> {
+pub(super) async fn open_detail(
+    ctx: &Ctx<'_>,
+    request_id: Uuid,
+) -> Result<Option<String>, RequestError> {
     let row = repo::detail(ctx.pool, request_id).await?;
     let Some(enc) = row.detail_enc else {
         return Ok(None);
@@ -483,7 +545,9 @@ async fn open_detail(ctx: &Ctx<'_>, request_id: Uuid) -> Result<Option<String>, 
         .map_err(|_| RequestError::Internal("detail_utf8"))
 }
 
-async fn open_key(
+/// DEK wadah permintaan (`None` bila sudah dimusnahkan). Panggilan Transit dilakukan di luar transaksi
+/// (KEPUTUSAN-125).
+pub(super) async fn open_key(
     ctx: &Ctx<'_>,
     request_id: Uuid,
     data_key_id: Uuid,

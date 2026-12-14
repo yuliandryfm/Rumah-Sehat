@@ -494,8 +494,9 @@ pub(super) async fn set_image(
     Ok(r.rows_affected() == 1)
 }
 
-/// Apakah berkas dipakai konten yang sedang tayang di situs (syarat tayang sama dengan jalur publik).
-pub(super) async fn image_is_live_on_site(
+/// Apakah berkas dipakai konten yang sedang tayang di situs atau aplikasi pasien (syarat tayang sama dengan jalur
+/// publik; kedua kanal tanpa login, US-1801 dan US-1102 AC1).
+pub(super) async fn image_is_live_public(
     pool: &PgPool,
     image_file_id: Uuid,
     now: OffsetDateTime,
@@ -503,12 +504,82 @@ pub(super) async fn image_is_live_on_site(
     sqlx::query_scalar!(
         r#"SELECT EXISTS (
              SELECT 1 FROM app.cms_content
-              WHERE image_file_id = $1 AND channel IN ('site', 'app_and_site')
+              WHERE image_file_id = $1 AND channel IN ('site', 'app', 'app_and_site')
                 AND editorial_status = 'scheduled' AND deleted_at IS NULL AND publish_start_at <= $2
                 AND (publish_end_at IS NULL OR publish_end_at > $2)) AS "live!""#,
         image_file_id,
         now,
     )
     .fetch_one(pool)
+    .await
+}
+
+// ---------------------------------------------------------------- aplikasi pasien (US-1102)
+
+/// Saringan daftar konten aplikasi pasien.
+pub(super) struct AppFilter<'a> {
+    pub(super) content_type: Option<&'a str>,
+    pub(super) after_id: Option<Uuid>,
+    pub(super) limit: i64,
+    pub(super) now: OffsetDateTime,
+}
+
+/// Satu konten kanal aplikasi pasien (`app`, `app_and_site`) yang sedang tayang; syarat tayang sama dengan jalur
+/// situs.
+pub(super) async fn live_app_item(
+    pool: &PgPool,
+    id: Uuid,
+    now: OffsetDateTime,
+) -> Result<Option<ContentRow>, sqlx::Error> {
+    sqlx::query_as!(
+        ContentRow,
+        "SELECT id, created_at, updated_at, deleted_at, delete_reason, content_type, title, body, category, \
+                image_file_id, image_alt_text, link_target_type, link_target_ref, publish_start_at, \
+                publish_end_at, editorial_status, channel, site_page, text_slot, text_fields \
+         FROM app.cms_content \
+         WHERE id = $1 AND channel IN ('app', 'app_and_site') AND editorial_status = 'scheduled' \
+           AND content_type <> 'site_text' \
+           AND deleted_at IS NULL AND publish_start_at <= $2 \
+           AND (publish_end_at IS NULL OR publish_end_at > $2)",
+        id,
+        now,
+    )
+    .fetch_optional(pool)
+    .await
+}
+
+/// Konten kanal aplikasi pasien yang sedang tayang, urut jadwal tayang terbaru, cursor = ID konten terakhir halaman
+/// sebelumnya. Cursor dinilai dengan syarat tayang yang sama (ID tidak tayang = daftar kosong, jadwal tidak bocor).
+pub(super) async fn live_app_items(
+    pool: &PgPool,
+    f: &AppFilter<'_>,
+) -> Result<Vec<ContentRow>, sqlx::Error> {
+    sqlx::query_as!(
+        ContentRow,
+        "SELECT c.id, c.created_at, c.updated_at, c.deleted_at, c.delete_reason, c.content_type, c.title, \
+                c.body, c.category, c.image_file_id, c.image_alt_text, c.link_target_type, \
+                c.link_target_ref, c.publish_start_at, c.publish_end_at, c.editorial_status, c.channel, \
+                c.site_page, c.text_slot, c.text_fields \
+         FROM app.cms_content c \
+         WHERE c.channel IN ('app', 'app_and_site') AND c.editorial_status = 'scheduled' \
+           AND c.content_type <> 'site_text' \
+           AND c.deleted_at IS NULL AND c.publish_start_at <= $1 \
+           AND (c.publish_end_at IS NULL OR c.publish_end_at > $1) \
+           AND ($2::text IS NULL OR c.content_type = $2) \
+           AND ($3::uuid IS NULL OR (c.publish_start_at, c.id) < \
+                (SELECT p.publish_start_at, p.id FROM app.cms_content p \
+                  WHERE p.id = $3 AND p.channel IN ('app', 'app_and_site') \
+                    AND p.content_type <> 'site_text' \
+                    AND p.editorial_status = 'scheduled' AND p.deleted_at IS NULL \
+                    AND p.publish_start_at <= $1 \
+                    AND (p.publish_end_at IS NULL OR p.publish_end_at > $1))) \
+         ORDER BY c.publish_start_at DESC, c.id DESC \
+         LIMIT $4",
+        f.now,
+        f.content_type,
+        f.after_id,
+        f.limit,
+    )
+    .fetch_all(pool)
     .await
 }

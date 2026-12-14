@@ -181,8 +181,12 @@ test("IM-1: tombol 'Impor dari berkas' di Peserta membuka wizard; langkah 1 beri
   await expect(halamanA.getByRole("list", { name: "Langkah impor peserta" })).toBeVisible();
   await expect(halamanA.getByRole("button", { name: "Unduh templat CSV" })).toBeVisible();
   await expect(halamanA.getByRole("complementary", { name: "Kolom di berkas" })).toContainText("nomor_induk_karyawan");
-  await expect(halamanA.getByLabel("Masukkan ke grup (opsional)").getByRole("option", { name: GRUP_A })).toHaveCount(1);
-  await expect(halamanA.getByLabel("Masukkan ke grup (opsional)").getByRole("option", { name: "Grup Perusahaan Lain Uji" })).toHaveCount(0);
+  const pilihGrup = halamanA.getByLabel("Masukkan ke grup (opsional)");
+  await expect(pilihGrup).toBeEnabled();
+  await pilihGrup.click();
+  await expect(halamanA.getByRole("option", { name: GRUP_A })).toHaveCount(1);
+  await expect(halamanA.getByRole("option", { name: "Grup Perusahaan Lain Uji" })).toHaveCount(0);
+  await pilihGrup.press("Escape");
   await foto(halamanA, "1-pilih-berkas");
   // Templat diunduh dari browser (Blob), header persis.
   const unduhan = halamanA.waitForEvent("download");
@@ -198,7 +202,8 @@ test("IM-1: tombol 'Impor dari berkas' di Peserta membuka wizard; langkah 1 beri
 test("IM-2: pratinjau berkas BOM + titik koma: ringkasan, galat per baris tanpa isi sel, NIK dibuang; konfirmasi ke grup (AC1-AC6, AC10, AC12)", async () => {
   const sebelum = await jumlahPeserta(halamanA);
   await pilihBerkas(halamanA, "karyawan-gudang.csv", berkasUtama());
-  await halamanA.getByLabel("Masukkan ke grup (opsional)").selectOption(idGrupA);
+  await halamanA.getByLabel("Masukkan ke grup (opsional)").click();
+  await halamanA.getByRole("option", { name: GRUP_A }).click();
   await halamanA.getByRole("button", { name: "Periksa berkas" }).click();
   await expect(halamanA.getByRole("heading", { name: "Periksa hasil" })).toBeVisible();
   const ringkas = halamanA.getByRole("list", { name: "Ringkasan hasil pemeriksaan" });
@@ -237,7 +242,8 @@ test("IM-2: pratinjau berkas BOM + titik koma: ringkasan, galat per baris tanpa 
 test("IM-3: unggah ulang berkas yang sama: semua sudah terdaftar dan sudah anggota, tombol impor nonaktif dengan alasan (KEPUTUSAN-1433)", async () => {
   await halamanA.goto(`${E2E.korporat()}/peserta/impor`);
   await pilihBerkas(halamanA, "karyawan-gudang.csv", berkasUtama());
-  await halamanA.getByLabel("Masukkan ke grup (opsional)").selectOption(idGrupA);
+  await halamanA.getByLabel("Masukkan ke grup (opsional)").click();
+  await halamanA.getByRole("option", { name: GRUP_A }).click();
   await halamanA.getByRole("button", { name: "Periksa berkas" }).click();
   const ringkas = halamanA.getByRole("list", { name: "Ringkasan hasil pemeriksaan" });
   await expect(ringkas.getByRole("listitem")).toHaveText([/Peserta baru\s*0/, /Sudah terdaftar\s*2/, /Perlu diperbaiki\s*2/, /Ganda\s*1/]);

@@ -214,6 +214,69 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/patient/v1/consents/withdrawals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Menarik butir persetujuan pemrosesan data milik pemanggil (US-1601 AC2, AC4) setelah pasien membaca akibatnya dan
+         *     mengonfirmasi. Butir utama (`is_primary`) membuat akun berstatus "Persetujuan ditarik" (`consent_withdrawn`):
+         *     pasien tetap dapat melihat riwayat dan status, mengajukan hak subjek data, dan memberi persetujuan kembali; butir
+         *     tambahan hanya menghentikan tujuan butir itu. Bukti per butir dan event audit E-13 ditulis bersama. Idempoten:
+         *     butir yang sudah ditarik tidak dicatat ulang (`newly_recorded_count` = 0).
+         */
+        post: operations["consent_withdraw"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/patient/v1/contents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Daftar konten aplikasi pasien yang sedang tayang, urut jadwal tayang terbaru (US-1102 AC1): banner untuk beranda
+         *     (`content_type=banner`), daftar artikel (`content_type=article`), halaman info, dan promo. Tanpa login.
+         */
+        get: operations["app_content_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/patient/v1/contents/{content_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Satu konten aplikasi pasien yang sedang tayang (misalnya artikel tujuan banner). Tidak ada, tidak sedang tayang,
+         *     atau bukan kanal aplikasi = 404 yang sama (US-1102 AC2: aplikasi menampilkan "konten tidak tersedia").
+         */
+        get: operations["app_content_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/patient/v1/corporate-invitation-acceptances": {
         parameters: {
             query?: never;
@@ -983,6 +1046,51 @@ export interface components {
             data: components["schemas"]["ConsentTextDto"];
             metadata: components["schemas"]["SuccessMetadata"];
         };
+        /** @description Hasil penarikan persetujuan. */
+        ConsentWithdrawalDto: {
+            /**
+             * Format: int32
+             * @description Jumlah bukti penarikan yang baru dicatat permintaan ini. `0` = semua sudah ditarik sebelumnya.
+             * @example 1
+             */
+            newly_recorded_count: number;
+            /** @description Status pemrosesan data akun sesudah penarikan. */
+            processing_status: components["schemas"]["ProcessingStatusDto"];
+            /**
+             * @description Semua butir untuk tujuan yang diminta yang kini berstatus ditarik (termasuk yang sudah ditarik sebelumnya dan
+             *     butir versi lain dengan `item_code` yang sama).
+             * @example [
+             *       "01a2008d-7400-7000-8000-000000000a4a"
+             *     ]
+             */
+            withdrawn_consent_item_ids: string[];
+        };
+        /** @description Bentuk dokumentasi respons penarikan persetujuan (ADR-034 butir 1). */
+        ConsentWithdrawalEnvelope: {
+            data: components["schemas"]["ConsentWithdrawalDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /**
+         * @description Penarikan butir persetujuan (US-1601 AC2, AC4). Kirim `consent_item_id` dari `GET /patient/v1/consents` setelah
+         *     pasien membaca akibatnya dan mengonfirmasi.
+         */
+        ConsentWithdrawalRequest: {
+            /**
+             * @description Harus `true`: pasien telah membaca akibat penarikan dan mengonfirmasi (US-1601 AC2).
+             * @example true
+             */
+            confirmed: boolean;
+            /**
+             * @description Butir yang ditarik (persetujuan pemrosesan data milik pasien sendiri). Butir lain dengan tujuan (`item_code`)
+             *     yang sama ikut ditarik.
+             */
+            consent_item_ids: components["schemas"]["WithdrawItemRef"][];
+        };
+        /**
+         * @description Jenis konten (`ck_cms_content_content_type`).
+         * @enum {string}
+         */
+        ContentType: "banner" | "info_page" | "article" | "promo" | "site_text";
         /** @description Hasil jawaban peserta. */
         CorporateInvitationAnswerDto: {
             /**
@@ -1043,6 +1151,7 @@ export interface components {
         DsrDetailDto: components["schemas"]["DsrSummaryDto"] & {
             /** @description Keterangan pemohon; `null` bila tidak diisi atau datanya sudah dimusnahkan sesuai retensi. */
             detail: string | null;
+            response: components["schemas"]["DsrResponseDto"] | null;
             /** @description Tahap penanganan, urut dari yang pertama. */
             stages: components["schemas"]["DsrStageDto"][];
         };
@@ -1063,6 +1172,16 @@ export interface components {
         DsrListEnvelope: {
             data: components["schemas"]["DsrListData"];
             metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /** @description Tanggapan tertulis Petugas PDP atas permintaan yang sudah diputuskan (US-1603 AC3, AC7). */
+        DsrResponseDto: {
+            /** Format: date-time */
+            responded_at: string;
+            /**
+             * @description Isi tanggapan; `null` bila datanya sudah dimusnahkan sesuai retensi.
+             * @example Data alamat domisili Anda sudah kami perbaiki.
+             */
+            text: string | null;
         };
         /** @description Satu tahap penanganan (US-1602 AC2). */
         DsrStageDto: {
@@ -1284,6 +1403,11 @@ export interface components {
              */
             size_bytes: number;
         };
+        /**
+         * @description Tujuan tautan banner (`ck_cms_content_link_target_type`).
+         * @enum {string}
+         */
+        LinkTargetType: "article" | "service" | "partner" | "product";
         /** @description Hasil tandai semua dibaca. */
         MarkedAllReadDto: {
             /** @description Masih ada notifikasi belum dibaca (lebih dari 1000 per permintaan); kirim ulang permintaan. */
@@ -1483,6 +1607,11 @@ export interface components {
             data: components["schemas"]["PatientTicketDto"];
             metadata: components["schemas"]["SuccessMetadata"];
         };
+        /**
+         * @description Status pemrosesan data akun.
+         * @enum {string}
+         */
+        ProcessingStatusDto: "normal" | "consent_withdrawn" | "restricted";
         /** @description Profil pemilik akun. */
         ProfileDto: {
             /**
@@ -1521,6 +1650,59 @@ export interface components {
         ProfileEnvelope: {
             data: components["schemas"]["ProfileDto"];
             metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /** @description Konten situs yang sedang tayang (tanpa status editorial, pelaku, atau data pribadi; US-1801 AC5). */
+        PublicContentDto: {
+            /** @description Markdown yang lolos aturan render aman (F1-T111); dirender tanpa HTML mentah. */
+            body?: string | null;
+            category?: string | null;
+            /** @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b */
+            content_id: string;
+            content_type: components["schemas"]["ContentType"];
+            image?: components["schemas"]["PublicImageDto"] | null;
+            link_target_ref?: string | null;
+            link_target_type?: components["schemas"]["LinkTargetType"] | null;
+            /**
+             * Format: date-time
+             * @description Batas akhir tayang promo ("Berlaku sampai", TD-668 Q1): hanya ada untuk promo (`null` bila tanpa batas akhir);
+             *     tidak ada di respons jenis lain (jadwal editorial halaman lain tidak dibuka, US-1801 AC5).
+             */
+            publish_end_at?: string | null;
+            /**
+             * Format: date-time
+             * @description Mulai tayang (urutan tampil).
+             */
+            published_at: string;
+            site_page?: components["schemas"]["SitePage"] | null;
+            title: string;
+        };
+        /** @description Bentuk dokumentasi respons satu konten publik. */
+        PublicContentEnvelope: {
+            data: components["schemas"]["PublicContentDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /** @description `data` daftar berpaginasi kursor, sama dengan `envelope::ItemPage`. */
+        PublicContentListData: {
+            /** @description Apakah masih ada data setelah halaman ini. */
+            has_more: boolean;
+            items: components["schemas"]["PublicContentDto"][];
+            /** @description Cursor halaman berikutnya; `null` bila tidak ada. */
+            next_cursor: string | null;
+        };
+        /** @description Bentuk dokumentasi respons daftar konten publik. */
+        PublicContentListEnvelope: {
+            data: components["schemas"]["PublicContentListData"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /** @description Gambar konten tayang; disajikan endpoint gambar publik backend (bukan bucket publik, ADR-027 butir 5). */
+        PublicImageDto: {
+            /** @description Teks alternatif (wajib untuk konten tayang, US-1802 AC5). */
+            alt_text: string;
+            /**
+             * @description Jalur relatif endpoint gambar publik.
+             * @example /v1/public/content/images/0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b
+             */
+            url: string;
         };
         /** @description Hasil pendaftaran: sama untuk email baru dan email terdaftar (US-101 AC3). */
         RegistrationAcceptedDto: {
@@ -1683,6 +1865,11 @@ export interface components {
          * @enum {string}
          */
         SexDto: "male" | "female";
+        /**
+         * @description Halaman situs tujuan (BR-130, `ck_cms_content_site_page`).
+         * @enum {string}
+         */
+        SitePage: "home" | "about" | "services" | "for_business" | "partners" | "articles" | "contact" | "download_app" | "privacy_terms";
         /** @description Pengajuan yang diterima. */
         SubmissionDto: {
             /** @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2c */
@@ -1827,6 +2014,11 @@ export interface components {
             data: components["schemas"]["UploadSlotDto"];
             metadata: components["schemas"]["SuccessMetadata"];
         };
+        /**
+         * @description ID butir persetujuan (UUID bertanda hubung).
+         * @example 01a2008d-7400-7000-8000-000000000a4a
+         */
+        WithdrawItemRef: string;
     };
     responses: never;
     parameters: never;
@@ -2822,6 +3014,227 @@ export interface operations {
                 };
             };
             /** @description Belum ada versi teks yang berlaku atau layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    consent_withdraw: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConsentWithdrawalRequest"];
+            };
+        };
+        responses: {
+            /** @description Penarikan tercatat (atau sudah tercatat sebelumnya). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsentWithdrawalEnvelope"];
+                };
+            };
+            /** @description Badan permintaan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah atau dari realm lain, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Akun belum memiliki data pasien. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789). */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan bukan JSON. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Isian tidak valid, tanpa konfirmasi (`confirmation_required`), atau butir bukan persetujuan milik pemanggil (`not_withdrawable`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Galat tak terduga. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    app_content_list: {
+        parameters: {
+            query?: {
+                /**
+                 * @description Jenis konten (`banner` untuk beranda, `article` untuk daftar artikel, `info_page`, `promo`). `site_text` tidak
+                 *     pernah tampil di aplikasi.
+                 */
+                content_type?: components["schemas"]["ContentType"];
+                /** @description Cursor dari `data.next_cursor` halaman sebelumnya (UUID). */
+                cursor?: string;
+                /** @description Jumlah item (1-100, bawaan 20). */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Daftar konten tayang. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicContentListEnvelope"];
+                };
+            };
+            /** @description Saringan tidak valid. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Batas laju terlampaui. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Galat tak terduga. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    app_content_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID konten (UUID) */
+                content_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Konten yang sedang tayang. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicContentEnvelope"];
+                };
+            };
+            /** @description Tidak ada atau tidak sedang tayang di aplikasi (tidak dibedakan). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Batas laju terlampaui. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Galat tak terduga. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
             503: {
                 headers: {
                     [name: string]: unknown;

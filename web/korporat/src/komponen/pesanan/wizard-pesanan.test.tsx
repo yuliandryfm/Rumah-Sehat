@@ -262,7 +262,15 @@ describe("WizardPesanan", () => {
     expect(within(kartu).getByText("Lab Uji Nusantara")).toBeTruthy();
     expect(within(kartu).getByText("Bandung, Jawa Barat")).toBeTruthy();
     // Provider.
-    fireEvent.change(within(grupFilter).getByRole("combobox", { name: "Provider" }), { target: { value: "Klinik Sehat Sentosa" } });
+    const pilihProvider = within(grupFilter).getByRole("combobox", { name: "Provider" });
+    expect(pilihProvider.tagName).toBe("BUTTON");
+    expect(pilihProvider.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.keyDown(pilihProvider, { key: "ArrowDown" });
+    expect(pilihProvider.getAttribute("aria-expanded")).toBe("true");
+    fireEvent.keyDown(pilihProvider, { key: "Escape" });
+    expect(pilihProvider.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(pilihProvider);
+    fireEvent.click(screen.getByRole("option", { name: "Klinik Sehat Sentosa" }));
     expect(status.textContent).toContain("Menampilkan 2 dari 3 layanan.");
     expect(screen.queryByRole("article", { name: "Panel lab dasar" })).toBeNull();
     // Kombinasi provider + jenis.
@@ -279,7 +287,7 @@ describe("WizardPesanan", () => {
     fireEvent.click(screen.getByRole("button", { name: "Tampilkan semua layanan" }));
     expect(status.textContent).toContain("Menampilkan 3 dari 3 layanan.");
     expect(within(grupFilter).getByRole("button", { name: "Semua" }).getAttribute("aria-pressed")).toBe("true");
-    expect(within(grupFilter).getByRole<HTMLSelectElement>("combobox", { name: "Provider" }).value).toBe("");
+    expect(within(grupFilter).getByRole("combobox", { name: "Provider" }).textContent).toBe("Semua provider");
   });
 
   test("negatif: paket dari tautan yang tidak ada tetap di langkah 1 dengan pemberitahuan", async () => {

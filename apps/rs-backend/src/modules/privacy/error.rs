@@ -42,7 +42,7 @@ impl ApiError for PrivacyError {
     }
 }
 
-/// Galat use case permintaan hak subjek data (US-1602) dan daftar persetujuan milik pasien (US-1601 AC1). Terpisah
+/// Galat use case permintaan hak subjek data (US-1602, US-1603) dan daftar persetujuan milik pasien (US-1601 AC1). Terpisah
 /// dari [`PrivacyError`] yang `Copy` dan dipakai modul lain lewat `privacy::api`.
 #[derive(Debug)]
 pub enum RequestError {
@@ -53,6 +53,9 @@ pub enum RequestError {
     NotFound,
     /// Autentikasi terakhir lebih tua dari 5 menit atau tidak ada (401 `2008`, US-1602 AC1, ADR-011 butir 9).
     ReauthRequired,
+    /// Status permintaan tidak mengizinkan tindakan ini, termasuk karena baru saja diubah Petugas PDP lain (409
+    /// `3005`, US-1603).
+    StatusConflict,
     /// Badan permintaan terlalu besar (413).
     PayloadTooLarge,
     /// Badan bukan JSON (415).
@@ -71,6 +74,7 @@ impl fmt::Display for RequestError {
             Self::BadRequest => f.write_str("permintaan tidak dapat dibaca"),
             Self::NotFound => f.write_str("tidak ditemukan"),
             Self::ReauthRequired => f.write_str("perlu autentikasi ulang"),
+            Self::StatusConflict => f.write_str("konflik status"),
             Self::PayloadTooLarge => f.write_str("badan terlalu besar"),
             Self::UnsupportedMediaType => f.write_str("jenis media tidak didukung"),
             Self::Validation(_) => f.write_str("data tidak valid"),
@@ -88,6 +92,7 @@ impl ApiError for RequestError {
             Self::BadRequest => codes::BAD_REQUEST,
             Self::NotFound => codes::NOT_FOUND,
             Self::ReauthRequired => codes::REAUTHENTICATION_REQUIRED,
+            Self::StatusConflict => codes::STATUS_CONFLICT,
             Self::PayloadTooLarge => codes::PAYLOAD_TOO_LARGE,
             Self::UnsupportedMediaType => codes::UNSUPPORTED_MEDIA_TYPE,
             Self::Validation(_) => codes::INVALID,
@@ -203,6 +208,7 @@ mod tests {
             (RequestError::BadRequest, "1003"),
             (RequestError::NotFound, "3001"),
             (RequestError::ReauthRequired, "2008"),
+            (RequestError::StatusConflict, "3005"),
             (RequestError::PayloadTooLarge, "1005"),
             (RequestError::UnsupportedMediaType, "1004"),
             (RequestError::Validation(vec![]), "1001"),

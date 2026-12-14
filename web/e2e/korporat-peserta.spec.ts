@@ -24,6 +24,8 @@ import { E2E } from "./lib/lingkungan.ts";
 import { akunBaru } from "./lib/mfa.ts";
 import { jumlahSnapshotPeserta, pesananBerisiPeserta } from "./lib/peserta-pesanan.ts";
 
+const NAMA_BULAN = ["Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustus", "September", "Oktober", "November", "Desember"];
+
 test.describe.configure({ mode: "serial" });
 
 const emailTerpakai = new Set<string>();
@@ -89,7 +91,8 @@ async function isiFormulir(
     const [tahun = "", bulan = "", hari = ""] = i.lahir.split("-");
     const kelompok = p.getByRole("group", { name: "Tanggal lahir" });
     await kelompok.getByLabel("Tanggal", { exact: true }).fill(String(Number(hari)));
-    await kelompok.getByLabel("Bulan", { exact: true }).selectOption(String(Number(bulan)));
+    await kelompok.getByLabel("Bulan", { exact: true }).click();
+    await p.getByRole("option", { name: NAMA_BULAN[Number(bulan) - 1] ?? "" }).click();
     await kelompok.getByLabel("Tahun", { exact: true }).fill(tahun);
   }
   if (i.induk !== undefined) await p.getByLabel("Nomor induk karyawan (opsional)").fill(i.induk);
@@ -221,7 +224,7 @@ test("PE-5: detail memuat kontak lengkap tanpa cache (no-store, AC7); ubah nama 
   await expect(halamanA.getByLabel("Nama lengkap")).toHaveValue(BUDI.nama);
   const kelompokTanggal = halamanA.getByRole("group", { name: "Tanggal lahir" });
   await expect(kelompokTanggal.getByLabel("Tanggal", { exact: true })).toHaveValue("17");
-  await expect(kelompokTanggal.getByLabel("Bulan", { exact: true })).toHaveValue("5");
+  await expect(kelompokTanggal.getByLabel("Bulan", { exact: true })).toHaveText("Mei");
   await expect(kelompokTanggal.getByLabel("Tahun", { exact: true })).toHaveValue(BUDI.lahir.slice(0, 4));
   await halamanA.getByLabel("Nama lengkap").fill(`${BUDI.nama} Wijaya`);
   await halamanA.getByRole("button", { name: "Simpan perubahan" }).click();

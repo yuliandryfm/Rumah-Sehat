@@ -1,6 +1,6 @@
 "use client";
 
-import { Alert, Badge, Button, DataTable, Icon, PageHeader, Stepper, type IconName } from "@rs/ui";
+import { Alert, Badge, Button, DataTable, Icon, PageHeader, Select, Stepper, type IconName } from "@rs/ui";
 import Link from "next/link";
 import { useEffect, useId, useMemo, useRef, useState, type DragEvent, type ReactNode } from "react";
 import { buatKlienGrup, type KlienGrup } from "../../lib/grup/klien.ts";
@@ -420,23 +420,17 @@ function LangkahBerkas({ berkas, galatBerkas, ditolakServer, grupId, semuaGrup, 
         <label className="rs-field__label" htmlFor={idGrup}>
           Masukkan ke grup (opsional)
         </label>
-        <select
+        <Select
           id={idGrup}
-          className="rs-field__input"
           value={grupId}
           disabled={nonaktif || semuaGrup.grup === null}
           aria-describedby={`${idGrup}-bantu`}
-          onChange={(e) => {
-            pilihGrup(e.target.value);
-          }}
-        >
-          <option value="">Tanpa grup</option>
-          {(semuaGrup.grup ?? []).map((g) => (
-            <option key={g.corporate_participant_group_id} value={g.corporate_participant_group_id}>
-              {g.name}
-            </option>
-          ))}
-        </select>
+          options={[
+            { value: "", label: "Tanpa grup" },
+            ...(semuaGrup.grup ?? []).map((g) => ({ value: g.corporate_participant_group_id, label: g.name })),
+          ]}
+          onChange={pilihGrup}
+        />
         <p className="rs-field__hint" id={`${idGrup}-bantu`}>
           {semuaGrup.gagal === null
             ? "Peserta baru dan peserta yang sudah terdaftar di berkas ikut dimasukkan ke grup ini."

@@ -1,5 +1,6 @@
-//! Aturan murni permintaan hak subjek data (US-1602): jenis, status, tabel transisi, batas waktu 3 x 24 jam, nomor
-//! permintaan, dan validasi keterangan. Tanpa I/O; waktu selalu dari `Clock` pemanggil (KEPUTUSAN-131).
+//! Aturan murni permintaan hak subjek data (US-1602, US-1603): jenis, status, tabel transisi per pelaku, batas waktu
+//! 3 x 24 jam dan tanda mendesak 12 jam, nomor permintaan, kode alasan penolakan, dan validasi keterangan serta
+//! tanggapan. Tanpa I/O; waktu selalu dari `Clock` pemanggil (KEPUTUSAN-131).
 
 use envelope::FieldError;
 use status_flow::TransitionRules;
@@ -11,6 +12,14 @@ pub(super) const RESPONSE_WINDOW: Duration = Duration::hours(72);
 /// Batas panjang keterangan pemohon (karakter). PRD tidak menetapkan batas (DD §0.2: ditetapkan validasi API);
 /// angka teknis keputusan implementasi yang sama dengan teks tiket keluhan (KEPUTUSAN-563), bukan angka PRD.
 pub(super) const MAX_DETAIL_CHARS: usize = 2000;
+
+/// Sisa waktu yang membuat permintaan yang belum selesai ditandai mendesak (US-1603 AC2).
+pub(super) const URGENT_WINDOW: Duration = Duration::hours(12);
+
+/// Batas panjang tanggapan Petugas PDP (karakter). PRD tidak menetapkan batas; angka teknis keputusan implementasi
+/// (bukan angka PRD): tanggapan tertulis dapat memuat rincian data yang diberikan atau alasan penolakan, jadi dua kali
+/// batas keterangan pemohon.
+pub(super) const MAX_RESPONSE_CHARS: usize = 4000;
 
 /// Percobaan membangkitkan ulang nomor permintaan bila bentrok (skema fisik §8: paling banyak 5 kali).
 pub(super) const REQUEST_NUMBER_ATTEMPTS: usize = 5;
@@ -106,19 +115,22 @@ impl RequestStatus {
 pub(super) enum Actor {
     /// Pasien pemohon.
     Patient,
+    /// Admin Ruang Sehat bersub-peran Petugas PDP (US-1603; sub-peran ditegakkan kebijakan endpoint).
+    PrivacyOfficer,
 }
 
 impl Actor {
     pub(super) const fn actor_type(self) -> &'static str {
         match self {
             Self::Patient => "patient",
+            Self::PrivacyOfficer => "rs_admin",
         }
     }
 }
 
-/// Tabel transisi per pelaku (implementasi `TransitionRules`, ADR-008 butir 2). US-1602 hanya memuat pengajuan
-/// pasien (`∅ → received`); transisi Petugas PDP (`received → in_progress → completed | rejected`) ditambahkan
-/// US-1603 bersama aturan perannya.
+/// Tabel transisi per pelaku (implementasi `TransitionRules`, ADR-008 butir 2): pasien hanya mengajukan
+/// (`∅ → received`, US-1602 AC1); Petugas PDP mulai memproses (`received → in_progress`) lalu menyelesaikan atau
+/// menolak (`in_progress → completed | rejected`, US-1603 AC3). Selesai dan Ditolak adalah status akhir.
 pub(super) struct RequestRules {
     actor: Actor,
 }
@@ -134,6 +146,16 @@ impl TransitionRules<RequestStatus> for RequestRules {
         matches!(
             (self.actor, from, to),
             (Actor::Patient, None, RequestStatus::Received)
+                | (
+                    Actor::PrivacyOfficer,
+                    Some(RequestStatus::Received),
+                    RequestStatus::InProgress
+                )
+                | (
+                    Actor::PrivacyOfficer,
+                    Some(RequestStatus::InProgress),
+                    RequestStatus::Completed | RequestStatus::Rejected
+                )
         )
     }
 }
@@ -141,6 +163,138 @@ impl TransitionRules<RequestStatus> for RequestRules {
 /// Batas waktu penanganan permintaan yang diajukan pada `created_at`.
 pub(super) fn due_at(created_at: OffsetDateTime) -> OffsetDateTime {
     created_at + RESPONSE_WINDOW
+}
+
+impl RequestStatus {
+    /// Diterima atau Diproses: masih berjalan menuju batas waktu.
+    pub(super) const fn is_open(self) -> bool {
+        matches!(self, Self::Received | Self::InProgress)
+    }
+}
+
+/// Tanda batas waktu di antrean Petugas PDP (US-1603 AC1, AC2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Urgency {
+    /// Belum selesai, sisa waktu lebih dari 12 jam.
+    OnTrack,
+    /// Belum selesai, sisa waktu 12 jam atau kurang (US-1603 AC2).
+    Urgent,
+    /// Belum selesai dan batas waktu sudah lewat.
+    Overdue,
+    /// Sudah Selesai atau Ditolak.
+    Closed,
+}
+
+/// Tanda batas waktu permintaan berstatus `status` dengan batas `due_at` pada waktu `now`. Tepat di batas = lewat;
+/// sisa tepat 12 jam = mendesak (sama dengan filter SQL antrean).
+pub(super) fn urgency(
+    status: RequestStatus,
+    due_at: OffsetDateTime,
+    now: OffsetDateTime,
+) -> Urgency {
+    if !status.is_open() {
+        Urgency::Closed
+    } else if due_at <= now {
+        Urgency::Overdue
+    } else if due_at - now <= URGENT_WINDOW {
+        Urgency::Urgent
+    } else {
+        Urgency::OnTrack
+    }
+}
+
+/// Kode alasan penolakan (wajib di riwayat berstatus Ditolak, DD A17.2). PRD tidak menetapkan daftarnya: kategori
+/// teknis usulan implementasi yang menunggu tinjauan Petugas PDP/legal; alasan lengkap selalu ditulis di tanggapan
+/// kepada pasien (US-1603 AC3).
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, utoipa::ToSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum RejectionReason {
+    /// Informasi dalam permintaan tidak cukup untuk ditindaklanjuti.
+    InsufficientInformation,
+    /// Permintaan sama dengan permintaan lain yang sedang atau sudah ditangani.
+    DuplicateRequest,
+    /// Data wajib disimpan menurut kewajiban hukum.
+    LegalRetentionObligation,
+    /// Pengecualian lain menurut peraturan perundang-undangan.
+    LegalException,
+    /// Alasan lain (dijelaskan di tanggapan).
+    Other,
+}
+
+impl RejectionReason {
+    pub(super) const fn as_str(self) -> &'static str {
+        match self {
+            Self::InsufficientInformation => "insufficient_information",
+            Self::DuplicateRequest => "duplicate_request",
+            Self::LegalRetentionObligation => "legal_retention_obligation",
+            Self::LegalException => "legal_exception",
+            Self::Other => "other",
+        }
+    }
+}
+
+/// Hasil keputusan Petugas PDP atas permintaan yang sedang diproses (US-1603 AC3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Decision {
+    /// Selesai dipenuhi.
+    Complete,
+    /// Ditolak dengan kode alasan.
+    Reject(RejectionReason),
+}
+
+impl Decision {
+    pub(super) const fn status(self) -> RequestStatus {
+        match self {
+            Self::Complete => RequestStatus::Completed,
+            Self::Reject(_) => RequestStatus::Rejected,
+        }
+    }
+
+    pub(super) const fn reason_code(self) -> Option<&'static str> {
+        match self {
+            Self::Complete => None,
+            Self::Reject(r) => Some(r.as_str()),
+        }
+    }
+}
+
+/// Jenis yang belum dapat dinyatakan Selesai: penghapusan terblokir sampai L-06 dan PT-24 terjawab (US-1605 AC3,
+/// KEPUTUSAN-1703). Penolakan tetap boleh.
+pub(super) const fn completion_blocked(t: DataSubjectRequestType) -> bool {
+    matches!(t, DataSubjectRequestType::Erasure)
+}
+
+/// Tanggapan Petugas PDP (wajib): dipangkas; kosong ditolak; paling banyak [`MAX_RESPONSE_CHARS`] karakter; karakter
+/// kendali selain baris baru dan tab ditolak. Galat tidak menyalin isi teks.
+pub(super) fn normalize_response(raw: &str) -> Result<String, FieldError> {
+    let text = raw.trim();
+    if text.is_empty() {
+        return Err(FieldError::new(
+            "response",
+            "required",
+            "Tanggapan kepada pasien wajib diisi",
+        ));
+    }
+    if text.chars().count() > MAX_RESPONSE_CHARS {
+        return Err(FieldError::new(
+            "response",
+            "too_long",
+            "Tanggapan paling banyak 4000 karakter",
+        ));
+    }
+    if text
+        .chars()
+        .any(|c| c.is_control() && c != '\n' && c != '\t' && c != '\r')
+    {
+        return Err(FieldError::new(
+            "response",
+            "invalid_format",
+            "Tanggapan memuat karakter yang tidak diizinkan",
+        ));
+    }
+    Ok(text.to_owned())
 }
 
 /// Tanggal kalender WIB (UTC+7) dari waktu UTC, untuk bagian tanggal nomor (skema fisik §8).
@@ -238,6 +392,119 @@ mod tests {
         assert!(!r.allows(None, RequestStatus::InProgress));
         assert!(!r.allows(Some(RequestStatus::Received), RequestStatus::Completed));
         assert!(!r.allows(Some(RequestStatus::Received), RequestStatus::Received));
+    }
+
+    // trace: US-1603 AC3 (Petugas PDP memproses lalu menyelesaikan atau menolak), ADR-008 butir 2
+    #[test]
+    fn privacy_officer_starts_then_completes_or_rejects_and_final_states_stay_final() {
+        let r = RequestRules::new(Actor::PrivacyOfficer);
+        assert!(r.allows(Some(RequestStatus::Received), RequestStatus::InProgress));
+        assert!(r.allows(Some(RequestStatus::InProgress), RequestStatus::Completed));
+        assert!(r.allows(Some(RequestStatus::InProgress), RequestStatus::Rejected));
+        // Tidak melompati Diproses, tidak membuat permintaan, tidak membuka status akhir.
+        assert!(!r.allows(None, RequestStatus::Received));
+        assert!(!r.allows(Some(RequestStatus::Received), RequestStatus::Completed));
+        assert!(!r.allows(Some(RequestStatus::Received), RequestStatus::Rejected));
+        assert!(!r.allows(Some(RequestStatus::InProgress), RequestStatus::InProgress));
+        for done in [RequestStatus::Completed, RequestStatus::Rejected] {
+            for to in [
+                RequestStatus::Received,
+                RequestStatus::InProgress,
+                RequestStatus::Completed,
+                RequestStatus::Rejected,
+            ] {
+                assert!(!r.allows(Some(done), to), "{done:?} -> {to:?}");
+            }
+        }
+        // Pasien tidak dapat mengubah status setelah mengajukan.
+        let p = RequestRules::new(Actor::Patient);
+        assert!(!p.allows(Some(RequestStatus::Received), RequestStatus::InProgress));
+        assert_eq!(Actor::PrivacyOfficer.actor_type(), "rs_admin");
+    }
+
+    // trace: US-1603 AC1 (sisa waktu), AC2 (mendesak 12 jam)
+    #[test]
+    fn urgency_marks_twelve_hours_left_as_urgent_and_past_due_as_overdue() {
+        let due = datetime!(2027-03-04 03:00:00 UTC);
+        let open = RequestStatus::InProgress;
+        assert_eq!(
+            urgency(open, due, due - Duration::hours(13)),
+            Urgency::OnTrack
+        );
+        assert_eq!(
+            urgency(open, due, due - Duration::hours(12) - Duration::seconds(1)),
+            Urgency::OnTrack
+        );
+        assert_eq!(
+            urgency(open, due, due - Duration::hours(12)),
+            Urgency::Urgent
+        );
+        assert_eq!(
+            urgency(RequestStatus::Received, due, due - Duration::seconds(1)),
+            Urgency::Urgent
+        );
+        assert_eq!(urgency(open, due, due), Urgency::Overdue);
+        assert_eq!(
+            urgency(open, due, due + Duration::days(1)),
+            Urgency::Overdue
+        );
+        assert_eq!(
+            urgency(RequestStatus::Completed, due, due + Duration::days(1)),
+            Urgency::Closed
+        );
+        assert_eq!(
+            urgency(RequestStatus::Rejected, due, due - Duration::hours(1)),
+            Urgency::Closed
+        );
+    }
+
+    // trace: US-1603 AC3 (alasan penolakan), DD A17.2 (kode alasan wajib untuk Ditolak), US-1605 AC3 (terblokir)
+    #[test]
+    fn decisions_carry_status_and_reason_and_erasure_cannot_be_completed() {
+        assert_eq!(Decision::Complete.status(), RequestStatus::Completed);
+        assert_eq!(Decision::Complete.reason_code(), None);
+        let d = Decision::Reject(RejectionReason::DuplicateRequest);
+        assert_eq!(d.status(), RequestStatus::Rejected);
+        assert_eq!(d.reason_code(), Some("duplicate_request"));
+        for r in [
+            RejectionReason::InsufficientInformation,
+            RejectionReason::DuplicateRequest,
+            RejectionReason::LegalRetentionObligation,
+            RejectionReason::LegalException,
+            RejectionReason::Other,
+        ] {
+            // CHECK ck_dsr_status_event_reason_code: ^[a-z][a-z0-9_]{0,63}$
+            let c = r.as_str();
+            assert!(
+                c.len() <= 64 && c.bytes().all(|b| b.is_ascii_lowercase() || b == b'_'),
+                "{c}"
+            );
+        }
+        assert!(completion_blocked(DataSubjectRequestType::Erasure));
+        assert!(!completion_blocked(DataSubjectRequestType::Rectification));
+        assert!(!completion_blocked(DataSubjectRequestType::Information));
+    }
+
+    // trace: US-1603 AC3, AC7 (tanggapan tertulis wajib), coding-standards §5.1
+    #[test]
+    fn response_is_required_trimmed_bounded_and_free_of_control_characters() {
+        assert_eq!(normalize_response("   ").unwrap_err().code, "required");
+        assert_eq!(
+            normalize_response("  Data sudah diperbaiki. \n").unwrap(),
+            "Data sudah diperbaiki."
+        );
+        assert!(normalize_response(&"a".repeat(MAX_RESPONSE_CHARS)).is_ok());
+        assert_eq!(
+            normalize_response(&"a".repeat(MAX_RESPONSE_CHARS + 1))
+                .unwrap_err()
+                .code,
+            "too_long"
+        );
+        assert_eq!(
+            normalize_response("a\u{7}b").unwrap_err().code,
+            "invalid_format"
+        );
+        assert!(normalize_response("baris1\r\nbaris2\ttab").is_ok());
     }
 
     // trace: US-1603 AC1, AC4 (3 x 24 jam)

@@ -77,8 +77,10 @@ describe("navigasi menurut sub-peran", () => {
     expect(menuUntuk(["Peran Karangan"], daftar).map((i) => i.href)).toEqual(["/"]);
   });
 
-  test("daftar menu bawaan hanya memuat tautan ke halaman yang ada (Beranda, Konten F1-T95, Verifikasi F1-T64, Audit log US-1502, Keluhan pasien US-1104, Pemulihan akses HR A32-T15, Invoice korporat CR-047 Paket 5b, Mutasi bank dan Persetujuan Keuangan US-1910, Keuangan rekanan dan Pengaturan pajak CR-057 Paket 1, Kelola admin US-208)", () => {
-    expect(ITEM_NAV.map((i) => i.href)).toEqual(["/", "/konten", "/verifikasi", "/verifikasi-perusahaan", "/perusahaan", "/perubahan-data-perusahaan", "/audit-log", "/keluhan", "/pemulihan-akses", "/invoice-korporat", "/mutasi-bank", "/persetujuan-keuangan", "/pendaftaran-rekanan", "/rekanan-keuangan", "/pengaturan-pajak", "/biaya-pembayaran", "/kelola-admin", "/parameter-bisnis"]);
+  test("daftar menu bawaan hanya memuat tautan ke halaman yang ada (Beranda, Konten F1-T95, Verifikasi F1-T64, Audit log US-1502, Keluhan pasien US-1104, Pemulihan akses HR A32-T15, Hak subjek data US-1603, Invoice korporat CR-047 Paket 5b, Mutasi bank dan Persetujuan Keuangan US-1910, Keuangan rekanan dan Pengaturan pajak CR-057 Paket 1, Kelola admin US-208)", () => {
+    expect(ITEM_NAV.map((i) => i.href)).toEqual(["/", "/konten", "/verifikasi", "/verifikasi-perusahaan", "/perusahaan", "/perubahan-data-perusahaan", "/audit-log", "/keluhan", "/pemulihan-akses", "/hak-subjek", "/invoice-korporat", "/mutasi-bank", "/persetujuan-keuangan", "/pendaftaran-rekanan", "/rekanan-keuangan", "/pengaturan-pajak", "/biaya-pembayaran", "/kelola-admin", "/parameter-bisnis"]);
+    // US-1603: hanya Petugas PDP yang memproses permintaan hak subjek data; Super Admin tidak otomatis.
+    expect(menuUntuk(["Petugas PDP"]).map((i) => i.href)).toEqual(["/", "/hak-subjek"]);
     expect(menuUntuk(["Layanan Pelanggan"]).map((i) => i.href)).toEqual(["/", "/keluhan", "/pemulihan-akses"]);
     expect(menuUntuk(["Keuangan"]).map((i) => i.href)).toEqual(["/", "/invoice-korporat", "/mutasi-bank", "/persetujuan-keuangan", "/rekanan-keuangan", "/pengaturan-pajak", "/biaya-pembayaran"]);
     // CR-057 Paket 1: Verifikator memutuskan rekening settlement di Keuangan rekanan.

@@ -27,3 +27,9 @@ pub(super) fn complaint_staff() -> Policy {
 pub(super) fn public_content() -> Policy {
     Policy::Public(PublicReason::PublicContent)
 }
+
+/// Konten di aplikasi pasien (US-1102): tanpa login karena AC1 mengizinkan pengguna yang belum masuk; alasan sah
+/// "konten yang memang publik" (ADR-012 butir 3, UP-21); hanya baca, dengan batas laju (ADR-027 butir 5).
+pub(super) fn app_content() -> Policy {
+    Policy::Public(PublicReason::PublicContent)
+}

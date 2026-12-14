@@ -1,0 +1,142 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT r.id, r.request_number, r.patient_id, r.care_recipient_id, r.request_type, r.created_at, r.due_at, r.reauthenticated_at, s.status, s.updated_at AS status_since FROM app.data_subject_request r JOIN app.data_subject_request_state s ON s.data_subject_request_id = r.id WHERE s.status = ANY($1::text[]) AND ($2::text IS NULL OR r.request_type = $2) AND ($3::text IS NULL OR r.request_number = $3) AND ($4::timestamptz IS NULL OR r.due_at > $4) AND ($5::timestamptz IS NULL OR r.due_at <= $5) AND ($6::uuid IS NULL OR (r.due_at, r.id) > (SELECT c.due_at, c.id FROM app.data_subject_request c WHERE c.id = $6)) ORDER BY r.due_at, r.id LIMIT $7",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "data_subject_request",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "request_number",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "data_subject_request",
+            "name": "request_number"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "patient_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "data_subject_request",
+            "name": "patient_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "care_recipient_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "data_subject_request",
+            "name": "care_recipient_id"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "request_type",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "data_subject_request",
+            "name": "request_type"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "data_subject_request",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "due_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "data_subject_request",
+            "name": "due_at"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "reauthenticated_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "data_subject_request",
+            "name": "reauthenticated_at"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "data_subject_request_state",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "status_since",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "data_subject_request_state",
+            "name": "updated_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "TextArray",
+        "Text",
+        "Text",
+        "Timestamptz",
+        "Timestamptz",
+        "Uuid",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "dd1f30ffd54a83ddd1a1fc45523219adbd8c3bb183f8d1de777db42b77dcf282"
+}

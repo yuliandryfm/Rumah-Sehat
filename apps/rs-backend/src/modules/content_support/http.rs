@@ -45,7 +45,7 @@ pub(super) fn router() -> PolicyRouter<AppState> {
         .routes(policy::manage_content(), routes!(attach_image))
 }
 
-fn fail(state: &AppState, cid: CorrelationId, e: ContentError) -> Response {
+pub(super) fn fail(state: &AppState, cid: CorrelationId, e: ContentError) -> Response {
     if let ContentError::Internal(what) = &e {
         tracing::error!(error = *what, "cms_request_failed");
     }
@@ -75,7 +75,7 @@ fn respond(
 }
 
 /// ID di path yang bukan UUID = konten tidak ada (404, sama dengan konten yang tidak ada).
-fn content_id(raw: &str) -> Result<Uuid, ContentError> {
+pub(super) fn content_id(raw: &str) -> Result<Uuid, ContentError> {
     Uuid::parse_str(raw).map_err(|_| ContentError::NotFound)
 }
 
@@ -93,7 +93,7 @@ fn body_error(e: &JsonRejection) -> ContentError {
     }
 }
 
-fn query_error(_e: &QueryRejection) -> ContentError {
+pub(super) fn query_error(_e: &QueryRejection) -> ContentError {
     ContentError::Validation(vec![FieldError::new(
         "$query",
         "invalid_format",
@@ -486,7 +486,7 @@ pub(super) fn public_router() -> PolicyRouter<AppState> {
         .routes(policy::public_content(), routes!(public_image))
 }
 
-fn no_store(r: Response) -> Response {
+pub(super) fn no_store(r: Response) -> Response {
     let mut r = r;
     r.headers_mut()
         .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
@@ -494,7 +494,7 @@ fn no_store(r: Response) -> Response {
 }
 
 /// Batas laju jalur publik: penolakan pertama per jendela dicatat di security log (tanpa data pribadi).
-fn public_limit(
+pub(super) fn public_limit(
     state: &AppState,
     addr: ClientAddr,
     route: &'static str,
@@ -510,7 +510,7 @@ fn public_limit(
     }
 }
 
-fn public_respond(
+pub(super) fn public_respond(
     state: &AppState,
     cid: CorrelationId,
     result: Result<PublicContent, ContentError>,

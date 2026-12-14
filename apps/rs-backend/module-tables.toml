@@ -42,6 +42,7 @@ tables = [
   "data_subject_request",
   "data_subject_request_status_event",
   "data_subject_request_state",
+  "data_subject_request_response",
 ]
 
 # A15.4 konten CMS (F1-T91): modul "Konten dan layanan pelanggan" (docs/04-arsitektur.md §3; kode modul 11).

@@ -261,6 +261,11 @@ main:focus { outline: none; }
 .bo-panel { background: var(--c-bg-surface); border: 1px solid var(--c-bo4h-garis); border-radius: 18px; box-shadow: var(--e-bo4h-kartu); padding: 18px 20px; display: flex; flex-direction: column; gap: var(--s3); min-width: 0; }
 .bo-panel h2, .bo-panel h3 { margin: 0; font-size: 17px; line-height: 24px; letter-spacing: -0.01em; }
 .bo-panel--sorot { border: 2px solid var(--c-bo4h-zamrud); }
+/* US-1603: teks bebas pemohon dan tanggapan Petugas PDP (baris baru dipertahankan), riwayat status permintaan. */
+.bo-teks-panjang { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.6; }
+.bo-riwayat-dsr { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--s3); }
+.bo-riwayat-dsr li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1) var(--s2); padding-left: var(--s3); border-left: 2px solid var(--c-bo4h-garis); }
+.bo-riwayat-dsr li > .bo-kecil:last-child:not(:nth-child(2)) { flex-basis: 100%; }
 .bo-form-sempit { max-width: 760px; }
 .bo-grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s4); }
 .bo-unggah { border: 2px dashed var(--c-border-control); border-radius: 12px; padding: var(--s3); display: flex; align-items: center; gap: var(--s3); background: var(--c-bo4h-hover); }
@@ -511,6 +516,9 @@ button.bo-antre-item:focus-visible { outline: none; box-shadow: var(--focus-ring
   .bo-fin > div:nth-child(2n) { border-left: 1px solid var(--c-bo4h-garis); }
   .bo-kartu__kepala { padding: 14px 16px 0; }
   .bo-editor, .bo-verif, .bo-dua, .bo-grid-2, .bo-ringkas, .bo-ringkas--4 { grid-template-columns: 1fr; }
+  /* US-1603: kolom tunggal tidak boleh melebar mengikuti isi terpanjang (select alasan, ID panjang) melewati layar. */
+  .bo-dua { grid-template-columns: minmax(0, 1fr); }
+  .bo-dua .rs-field__input { max-width: 100%; min-width: 0; }
   .bo-penampil__kanvas { min-height: 250px; }
   .bo-keputusan > section { padding: 14px 16px; }
   .bo-setuju { position: sticky; bottom: 0; z-index: 2; box-shadow: 0 -10px 24px -8px color-mix(in srgb, var(--c-bo4h-pita) 18%, transparent); }

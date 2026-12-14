@@ -278,6 +278,11 @@ impl Channel {
     pub(super) const fn includes_site(self) -> bool {
         matches!(self, Self::Site | Self::AppAndSite)
     }
+
+    /// Apakah kanal memuat aplikasi pasien (US-1102).
+    pub(super) const fn includes_app(self) -> bool {
+        matches!(self, Self::App | Self::AppAndSite)
+    }
 }
 
 /// Status tampilan dari status tersimpan, jendela waktu, dan penanda hapus terhadap `now` (jam server).

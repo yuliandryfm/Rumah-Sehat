@@ -244,6 +244,24 @@ pub(super) struct PublicListParams {
     pub(super) limit: Option<i64>,
 }
 
+/// Saringan daftar konten aplikasi pasien yang sedang tayang (US-1102).
+#[derive(Debug, Deserialize, IntoParams)]
+#[serde(deny_unknown_fields)]
+#[into_params(parameter_in = Query)]
+pub(super) struct AppListParams {
+    /// Jenis konten (`banner` untuk beranda, `article` untuk daftar artikel, `info_page`, `promo`). `site_text` tidak
+    /// pernah tampil di aplikasi.
+    pub(super) content_type: Option<ContentType>,
+    /// Cursor dari `data.next_cursor` halaman sebelumnya (UUID).
+    #[param(
+        pattern = "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+    )]
+    pub(super) cursor: Option<String>,
+    /// Jumlah item (1-100, bawaan 20).
+    #[param(minimum = 1, maximum = 100)]
+    pub(super) limit: Option<i64>,
+}
+
 /// Gambar konten tayang; disajikan endpoint gambar publik backend (bukan bucket publik, ADR-027 butir 5).
 #[derive(Debug, Serialize, ToSchema)]
 pub(super) struct PublicImageDto {

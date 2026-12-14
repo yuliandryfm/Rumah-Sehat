@@ -1,9 +1,10 @@
-//! DTO endpoint permintaan hak subjek data (`/patient/v1/data-subject-requests`, US-1602). Field JSON snake_case
+//! DTO endpoint permintaan hak subjek data (`/patient/v1/data-subject-requests`, US-1602; tanggapan Petugas PDP
+//! US-1603 AC3). Field JSON snake_case
 //! bahasa Inggris (coding-standards §2.5); waktu ISO 8601 dengan offset (ADR-017 butir 1); permintaan menolak field
 //! yang tidak dikenal. DTO yang memuat keterangan memakai `Debug` manual tanpa isi (PII, ADR-005).
 
 use super::dsr_domain::{DataSubjectRequestType, RequestStatus};
-use super::dsr_service::{RequestSubmitted, RequestSummary, RequestView, StageView};
+use super::dsr_service::{RequestSubmitted, RequestSummary, RequestView, ResponseView, StageView};
 use crate::openapi::envelope_schema;
 use serde::{Deserialize, Serialize};
 use std::fmt;
@@ -15,7 +16,7 @@ use utoipa::{IntoParams, ToSchema};
 #[derive(Debug)]
 pub(super) struct DtoError;
 
-fn ts(t: OffsetDateTime) -> Result<String, DtoError> {
+pub(super) fn ts(t: OffsetDateTime) -> Result<String, DtoError> {
     t.format(&Rfc3339).map_err(|_| DtoError)
 }
 
@@ -158,6 +159,33 @@ impl DsrStageDto {
     }
 }
 
+/// Tanggapan tertulis Petugas PDP atas permintaan yang sudah diputuskan (US-1603 AC3, AC7).
+#[derive(Serialize, ToSchema)]
+pub(super) struct DsrResponseDto {
+    /// Isi tanggapan; `null` bila datanya sudah dimusnahkan sesuai retensi.
+    #[schema(required, example = "Data alamat domisili Anda sudah kami perbaiki.")]
+    pub(super) text: Option<String>,
+    #[schema(format = DateTime)]
+    pub(super) responded_at: String,
+}
+
+impl fmt::Debug for DsrResponseDto {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("DsrResponseDto")
+            .field("responded_at", &self.responded_at)
+            .finish_non_exhaustive()
+    }
+}
+
+impl DsrResponseDto {
+    pub(super) fn from_view(v: ResponseView) -> Result<Self, DtoError> {
+        Ok(Self {
+            text: v.text,
+            responded_at: ts(v.responded_at)?,
+        })
+    }
+}
+
 /// Detail permintaan untuk pasien (US-1602 AC2).
 #[derive(Serialize, ToSchema)]
 pub(super) struct DsrDetailDto {
@@ -168,6 +196,9 @@ pub(super) struct DsrDetailDto {
     pub(super) detail: Option<String>,
     /// Tahap penanganan, urut dari yang pertama.
     pub(super) stages: Vec<DsrStageDto>,
+    /// Tanggapan Petugas PDP setelah permintaan Selesai atau Ditolak (US-1603 AC3); `null` selama belum diputuskan.
+    #[schema(required)]
+    pub(super) response: Option<DsrResponseDto>,
 }
 
 impl fmt::Debug for DsrDetailDto {
@@ -175,6 +206,7 @@ impl fmt::Debug for DsrDetailDto {
         f.debug_struct("DsrDetailDto")
             .field("summary", &self.summary)
             .field("stages", &self.stages)
+            .field("response", &self.response)
             .finish_non_exhaustive()
     }
 }
@@ -189,6 +221,7 @@ impl DsrDetailDto {
                 .into_iter()
                 .map(DsrStageDto::from_view)
                 .collect::<Result<Vec<_>, _>>()?,
+            response: v.response.map(DsrResponseDto::from_view).transpose()?,
         })
     }
 }

@@ -527,13 +527,15 @@ pub(super) struct PublicContent {
     pub(super) publish_end_at: Option<OffsetDateTime>,
 }
 
-/// Pertahanan kedua di atas query: hanya baris yang menurut aturan domain sedang tayang di situs yang keluar.
+/// Pertahanan kedua di atas query: hanya baris yang menurut aturan domain sedang tayang di kanal yang diminta
+/// (`in_channel`: situs atau aplikasi pasien) yang keluar.
 fn public_view(
     row: ContentRow,
     now: OffsetDateTime,
+    in_channel: fn(Channel) -> bool,
 ) -> Result<Option<PublicContent>, ContentError> {
     let v = ContentView::from_row(row, now)?;
-    if v.display_status != DisplayStatus::Live || !v.channel.includes_site() {
+    if v.display_status != DisplayStatus::Live || !in_channel(v.channel) {
         return Ok(None);
     }
     let image = match (v.image_file_id, v.image_alt_text) {
@@ -571,7 +573,7 @@ pub(super) async fn public_page(
     let row = repo::live_site_page(pool, page.as_str(), now)
         .await?
         .ok_or(ContentError::NotFound)?;
-    public_view(row, now)?.ok_or(ContentError::NotFound)
+    public_view(row, now, Channel::includes_site)?.ok_or(ContentError::NotFound)
 }
 
 /// Satu konten situs yang sedang tayang (misalnya artikel); selain itu 404 (US-1801 AC3).
@@ -584,7 +586,7 @@ pub(super) async fn public_item(
     let row = repo::live_site_item(pool, id, now)
         .await?
         .ok_or(ContentError::NotFound)?;
-    public_view(row, now)?.ok_or(ContentError::NotFound)
+    public_view(row, now, Channel::includes_site)?.ok_or(ContentError::NotFound)
 }
 
 /// Satu slot teks situs yang sedang tayang (CR-043).
@@ -654,7 +656,72 @@ pub(super) async fn public_items(
     };
     let mut items = Vec::with_capacity(rows.len());
     for r in rows {
-        if let Some(p) = public_view(r, now)? {
+        if let Some(p) = public_view(r, now, Channel::includes_site)? {
+            items.push(p);
+        }
+    }
+    Ok((
+        items,
+        Meta {
+            next_cursor,
+            has_more,
+        },
+    ))
+}
+
+// ---------------------------------------------------------------- aplikasi pasien (US-1102)
+
+/// Satu konten kanal aplikasi pasien yang sedang tayang (US-1102 AC1, AC2: tujuan tautan banner yang tidak lagi
+/// tersedia = 404, aplikasi menampilkan "konten tidak tersedia").
+pub(super) async fn app_item(
+    pool: &PgPool,
+    clock: &dyn Clock,
+    id: Uuid,
+) -> Result<PublicContent, ContentError> {
+    let now = clock.now();
+    let row = repo::live_app_item(pool, id, now)
+        .await?
+        .ok_or(ContentError::NotFound)?;
+    public_view(row, now, Channel::includes_app)?.ok_or(ContentError::NotFound)
+}
+
+/// Saringan daftar konten aplikasi pasien.
+#[derive(Debug, Clone, Default)]
+pub(super) struct AppQuery {
+    pub(super) content_type: Option<ContentType>,
+    pub(super) cursor: Option<Uuid>,
+    pub(super) limit: Option<i64>,
+}
+
+/// Daftar konten kanal aplikasi pasien yang sedang tayang (banner, halaman info, artikel, promo), urut jadwal tayang
+/// terbaru (US-1102 AC1).
+pub(super) async fn app_items(
+    pool: &PgPool,
+    clock: &dyn Clock,
+    q: AppQuery,
+) -> Result<(Vec<PublicContent>, Meta), ContentError> {
+    let limit = page_size(q.limit)?;
+    let now = clock.now();
+    let mut rows = repo::live_app_items(
+        pool,
+        &repo::AppFilter {
+            content_type: q.content_type.map(ContentType::as_str),
+            after_id: q.cursor,
+            limit: limit.saturating_add(1),
+            now,
+        },
+    )
+    .await?;
+    let has_more = i64::try_from(rows.len()).map_or(true, |n| n > limit);
+    rows.truncate(usize::try_from(limit).map_err(|_| ContentError::Internal("limit"))?);
+    let next_cursor = if has_more {
+        rows.last().map(|r| r.id.hyphenated().to_string())
+    } else {
+        None
+    };
+    let mut items = Vec::with_capacity(rows.len());
+    for r in rows {
+        if let Some(p) = public_view(r, now, Channel::includes_app)? {
             items.push(p);
         }
     }
@@ -797,15 +864,15 @@ pub(super) async fn attach_image(
     }
 }
 
-/// Gambar untuk endpoint publik: hanya bila dipakai konten yang sedang tayang di situs (ADR-027 butir 5,
-/// SIT-02). Gambar draf, terjadwal, berakhir, terhapus, atau ID tebakan = 404 yang sama.
+/// Gambar untuk endpoint publik: hanya bila dipakai konten yang sedang tayang di situs atau aplikasi pasien
+/// (ADR-027 butir 5, SIT-02; US-1102 AC1: konten aplikasi juga dibaca tanpa login). Gambar draf, terjadwal, berakhir, terhapus, atau ID tebakan = 404 yang sama.
 pub(super) async fn public_image(
     pool: &PgPool,
     clock: &dyn Clock,
     files: &FileStorage,
     stored_file_id: Uuid,
 ) -> Result<PublicFile, ContentError> {
-    if !repo::image_is_live_on_site(pool, stored_file_id, clock.now()).await? {
+    if !repo::image_is_live_public(pool, stored_file_id, clock.now()).await? {
         return Err(ContentError::NotFound);
     }
     platform::read_public_content_file(pool, clock, files, stored_file_id)

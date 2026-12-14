@@ -350,6 +350,29 @@ tests = [
   "apps/rs-backend/tests/privacy_data_subject_requests.rs::patient_submits_for_self_and_family_after_reauthentication_and_sees_the_stages",
 ]
 
+# E-13 penarikan persetujuan pasien (US-1601 AC2, AC4): satu event per bukti `withdrawn` (kode butir, aksi) dan satu
+# event perubahan status pemrosesan pasien (`normal` -> `consent_withdrawn`) bila butir utama ditarik; subjek =
+# penerima layanan pemilik akun; ditulis di transaksi yang sama dengan bukti dan status.
+[[emitter]]
+file = "apps/rs-backend/src/modules/privacy/withdraw_service.rs"
+codes = ["E13"]
+tests = [
+  "apps/rs-backend/tests/privacy_consent_withdrawal.rs::withdrawing_an_additional_item_stops_only_that_purpose",
+  "apps/rs-backend/tests/privacy_consent_withdrawal.rs::withdrawing_the_primary_item_marks_the_account_and_repeat_writes_nothing",
+  "apps/rs-backend/tests/privacy_consent_withdrawal.rs::regranting_the_primary_item_ends_consent_withdrawn",
+]
+
+# US-1603: Petugas PDP membuka detail permintaan (E-05 berhasil, di-commit sebelum keterangan dan tanggapan
+# didekripsi), mulai memproses dan memutuskan (E-13: perubahan status dan kode alasan, subjek = penerima layanan, tanpa
+# isi tanggapan); E-13 ditulis di transaksi yang sama dengan riwayat status dan tanggapan.
+[[emitter]]
+file = "apps/rs-backend/src/modules/privacy/dsr_staff_service.rs"
+codes = ["E05", "E13"]
+tests = [
+  "apps/rs-backend/tests/privacy_dsr_backoffice.rs::privacy_officer_opens_starts_and_completes_a_request_and_the_patient_sees_the_response",
+  "apps/rs-backend/tests/privacy_dsr_backoffice.rs::rejection_requires_a_reason_and_is_recorded_with_its_code",
+]
+
 # E-12 ekspor CSV Audit Log oleh Auditor (US-1503 AC1): filter dan jumlah baris, tanpa isi baris; ditulis sebelum
 # berkas dikirim.
 [[emitter]]

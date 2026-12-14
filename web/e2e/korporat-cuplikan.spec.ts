@@ -221,12 +221,28 @@ test("C-4: peserta, grup, Tim HR, pemulihan akses", async () => {
   }
   await hr.goto(`${E2E.korporat()}/peserta`);
   await foto(hr, "31-peserta", hr.getByRole("table"));
-  await hr.getByRole("navigation", { name: "Grup" }).getByRole("button", { name: /Kantor Pusat Jakarta/ }).click();
+  // Seragam dengan filter layanan: saringan grup memakai Select bergaya (daftar terbuka difoto).
+  await hr.getByLabel("Grup:").click();
+  await foto(hr, "cr-seragam-peserta-saring-dropdown", hr.getByRole("listbox"));
+  await hr.getByRole("option", { name: "Kantor Pusat Jakarta" }).click();
+  await foto(hr, "cr-seragam-peserta-saring-dipilih", hr.getByText("Grup: Kantor Pusat Jakarta"));
   await foto(hr, "32-peserta-saring-grup", hr.getByRole("table"));
   await hr.goto(`${E2E.korporat()}/peserta/tambah`);
   await foto(hr, "33-tambah-peserta", h1(hr));
   await hr.getByRole("button", { name: /^Simpan/ }).first().click();
   await foto(hr, "34-tambah-peserta-galat", hr.locator(".rs-field__error"));
+  await hr.getByRole("group", { name: "Tanggal lahir" }).getByLabel("Bulan", { exact: true }).click();
+  await foto(hr, "cr-seragam-tambah-bulan-dropdown", hr.getByRole("listbox"));
+  await hr.getByRole("option", { name: "Mei" }).click();
+  await foto(hr, "cr-seragam-tambah-bulan-dipilih", hr.getByRole("group", { name: "Tanggal lahir" }));
+  await hr.goto(`${E2E.korporat()}/peserta/impor`);
+  await expect(hr.getByLabel("Masukkan ke grup (opsional)")).toBeEnabled();
+  await hr.getByLabel("Masukkan ke grup (opsional)").click();
+  await foto(hr, "cr-seragam-impor-grup-dropdown", hr.getByRole("listbox"));
+  await hr.getByRole("option", { name: "Kantor Pusat Jakarta" }).click();
+  await foto(hr, "cr-seragam-impor-grup-dipilih", hr.getByRole("combobox", { name: "Masukkan ke grup (opsional)" }));
+  await hr.goto(`${E2E.korporat()}/profil-perusahaan`);
+  await foto(hr, "cr-seragam-profil-perusahaan", hr.getByRole("heading", { name: "Tim HR" }));
   await hr.goto(`${E2E.korporat()}/peserta/${idPeserta}`);
   await foto(hr, "35-detail-peserta", h1(hr, "Agus Setiawan"));
   await hr.goto(`${E2E.korporat()}/peserta/grup`);
@@ -250,7 +266,8 @@ test("C-4b: wizard pesanan dengan grup (CR-051 P4), pesanan dibuat, daftar, deta
   await foto(hr, "21-wizard-1-paket", hr.getByRole("article"));
   // CR-056: filter per provider dan jenis layanan (dua filter aktif), lalu kembali ke semua layanan.
   const saring = hr.getByRole("group", { name: "Saring layanan" });
-  await saring.getByRole("combobox", { name: "Provider" }).selectOption("Klinik Pratama Contoh Sudirman");
+  await saring.getByRole("combobox", { name: "Provider" }).click();
+  await hr.getByRole("option", { name: "Klinik Pratama Contoh Sudirman" }).click();
   await saring.getByRole("button", { name: "Vaksinasi" }).click();
   await expect(saring.getByRole("status")).toContainText(/Menampilkan 1 dari \d+ layanan/);
   await foto(hr, "cr056-wizard-1-layanan-filter", saring);

@@ -1280,6 +1280,288 @@
         ]
       }
     },
+    "/patient/v1/consents/withdrawals": {
+      "post": {
+        "tags": [
+          "consent"
+        ],
+        "summary": "Menarik butir persetujuan pemrosesan data milik pemanggil (US-1601 AC2, AC4) setelah pasien membaca akibatnya dan\nmengonfirmasi. Butir utama (`is_primary`) membuat akun berstatus \"Persetujuan ditarik\" (`consent_withdrawn`):\npasien tetap dapat melihat riwayat dan status, mengajukan hak subjek data, dan memberi persetujuan kembali; butir\ntambahan hanya menghentikan tujuan butir itu. Bukti per butir dan event audit E-13 ditulis bersama. Idempoten:\nbutir yang sudah ditarik tidak dicatat ulang (`newly_recorded_count` = 0).",
+        "operationId": "consent_withdraw",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConsentWithdrawalRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Penarikan tercatat (atau sudah tercatat sebelumnya).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsentWithdrawalEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah atau dari realm lain, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Akun belum memiliki data pasien.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Badan bukan JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Isian tidak valid, tanpa konfirmasi (`confirmation_required`), atau butir bukan persetujuan milik pemanggil (`not_withdrawable`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Galat tak terduga.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/patient/v1/contents": {
+      "get": {
+        "tags": [
+          "content"
+        ],
+        "summary": "Daftar konten aplikasi pasien yang sedang tayang, urut jadwal tayang terbaru (US-1102 AC1): banner untuk beranda\n(`content_type=banner`), daftar artikel (`content_type=article`), halaman info, dan promo. Tanpa login.",
+        "operationId": "app_content_list",
+        "parameters": [
+          {
+            "name": "content_type",
+            "in": "query",
+            "description": "Jenis konten (`banner` untuk beranda, `article` untuk daftar artikel, `info_page`, `promo`). `site_text` tidak\npernah tampil di aplikasi.",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/ContentType"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Cursor dari `data.next_cursor` halaman sebelumnya (UUID).",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Jumlah item (1-100, bawaan 20).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "maximum": 100,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Daftar konten tayang.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicContentListEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Saringan tidak valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Batas laju terlampaui.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Galat tak terduga.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/patient/v1/contents/{content_id}": {
+      "get": {
+        "tags": [
+          "content"
+        ],
+        "summary": "Satu konten aplikasi pasien yang sedang tayang (misalnya artikel tujuan banner). Tidak ada, tidak sedang tayang,\natau bukan kanal aplikasi = 404 yang sama (US-1102 AC2: aplikasi menampilkan \"konten tidak tersedia\").",
+        "operationId": "app_content_get",
+        "parameters": [
+          {
+            "name": "content_id",
+            "in": "path",
+            "description": "ID konten (UUID)",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Konten yang sedang tayang.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicContentEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Tidak ada atau tidak sedang tayang di aplikasi (tidak dibedakan).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Batas laju terlampaui.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Galat tak terduga.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/patient/v1/corporate-invitation-acceptances": {
       "post": {
         "tags": [
@@ -4096,6 +4378,90 @@
           }
         }
       },
+      "ConsentWithdrawalDto": {
+        "type": "object",
+        "description": "Hasil penarikan persetujuan.",
+        "required": [
+          "withdrawn_consent_item_ids",
+          "newly_recorded_count",
+          "processing_status"
+        ],
+        "properties": {
+          "newly_recorded_count": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Jumlah bukti penarikan yang baru dicatat permintaan ini. `0` = semua sudah ditarik sebelumnya.",
+            "example": 1,
+            "minimum": 0
+          },
+          "processing_status": {
+            "$ref": "#/components/schemas/ProcessingStatusDto",
+            "description": "Status pemrosesan data akun sesudah penarikan."
+          },
+          "withdrawn_consent_item_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Semua butir untuk tujuan yang diminta yang kini berstatus ditarik (termasuk yang sudah ditarik sebelumnya dan\nbutir versi lain dengan `item_code` yang sama).",
+            "example": [
+              "01a2008d-7400-7000-8000-000000000a4a"
+            ]
+          }
+        }
+      },
+      "ConsentWithdrawalEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons penarikan persetujuan (ADR-034 butir 1).",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/ConsentWithdrawalDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "ConsentWithdrawalRequest": {
+        "type": "object",
+        "description": "Penarikan butir persetujuan (US-1601 AC2, AC4). Kirim `consent_item_id` dari `GET /patient/v1/consents` setelah\npasien membaca akibatnya dan mengonfirmasi.",
+        "required": [
+          "consent_item_ids",
+          "confirmed"
+        ],
+        "properties": {
+          "confirmed": {
+            "type": "boolean",
+            "description": "Harus `true`: pasien telah membaca akibat penarikan dan mengonfirmasi (US-1601 AC2).",
+            "example": true
+          },
+          "consent_item_ids": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WithdrawItemRef"
+            },
+            "description": "Butir yang ditarik (persetujuan pemrosesan data milik pasien sendiri). Butir lain dengan tujuan (`item_code`)\nyang sama ikut ditarik.",
+            "maxItems": 20,
+            "minItems": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "ContentType": {
+        "type": "string",
+        "description": "Jenis konten (`ck_cms_content_content_type`).",
+        "enum": [
+          "banner",
+          "info_page",
+          "article",
+          "promo",
+          "site_text"
+        ]
+      },
       "CorporateInvitationAnswerDto": {
         "type": "object",
         "description": "Hasil jawaban peserta.",
@@ -4230,7 +4596,8 @@
             "type": "object",
             "required": [
               "detail",
-              "stages"
+              "stages",
+              "response"
             ],
             "properties": {
               "detail": {
@@ -4239,6 +4606,17 @@
                   "null"
                 ],
                 "description": "Keterangan pemohon; `null` bila tidak diisi atau datanya sudah dimusnahkan sesuai retensi."
+              },
+              "response": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/DsrResponseDto",
+                    "description": "Tanggapan Petugas PDP setelah permintaan Selesai atau Ditolak (US-1603 AC3); `null` selama belum diputuskan."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
               "stages": {
                 "type": "array",
@@ -4309,6 +4687,28 @@
           },
           "metadata": {
             "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "DsrResponseDto": {
+        "type": "object",
+        "description": "Tanggapan tertulis Petugas PDP atas permintaan yang sudah diputuskan (US-1603 AC3, AC7).",
+        "required": [
+          "text",
+          "responded_at"
+        ],
+        "properties": {
+          "responded_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "text": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Isi tanggapan; `null` bila datanya sudah dimusnahkan sesuai retensi.",
+            "example": "Data alamat domisili Anda sudah kami perbaiki."
           }
         }
       },
@@ -4749,6 +5149,16 @@
           }
         },
         "additionalProperties": false
+      },
+      "LinkTargetType": {
+        "type": "string",
+        "description": "Tujuan tautan banner (`ck_cms_content_link_target_type`).",
+        "enum": [
+          "article",
+          "service",
+          "partner",
+          "product"
+        ]
       },
       "MarkedAllReadDto": {
         "type": "object",
@@ -5200,6 +5610,15 @@
           }
         }
       },
+      "ProcessingStatusDto": {
+        "type": "string",
+        "description": "Status pemrosesan data akun.",
+        "enum": [
+          "normal",
+          "consent_withdrawn",
+          "restricted"
+        ]
+      },
       "ProfileDto": {
         "type": "object",
         "description": "Profil pemilik akun.",
@@ -5275,6 +5694,169 @@
           },
           "metadata": {
             "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "PublicContentDto": {
+        "type": "object",
+        "description": "Konten situs yang sedang tayang (tanpa status editorial, pelaku, atau data pribadi; US-1801 AC5).",
+        "required": [
+          "content_id",
+          "content_type",
+          "title",
+          "published_at"
+        ],
+        "properties": {
+          "body": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Markdown yang lolos aturan render aman (F1-T111); dirender tanpa HTML mentah."
+          },
+          "category": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "content_id": {
+            "type": "string",
+            "example": "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b"
+          },
+          "content_type": {
+            "$ref": "#/components/schemas/ContentType"
+          },
+          "image": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PublicImageDto"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "link_target_ref": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "link_target_type": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/LinkTargetType"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "publish_end_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Batas akhir tayang promo (\"Berlaku sampai\", TD-668 Q1): hanya ada untuk promo (`null` bila tanpa batas akhir);\ntidak ada di respons jenis lain (jadwal editorial halaman lain tidak dibuka, US-1801 AC5)."
+          },
+          "published_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Mulai tayang (urutan tampil)."
+          },
+          "site_page": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SitePage"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "title": {
+            "type": "string"
+          }
+        }
+      },
+      "PublicContentEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons satu konten publik.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/PublicContentDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "PublicContentListData": {
+        "type": "object",
+        "description": "`data` daftar berpaginasi kursor, sama dengan `envelope::ItemPage`.",
+        "required": [
+          "items",
+          "next_cursor",
+          "has_more"
+        ],
+        "properties": {
+          "has_more": {
+            "type": "boolean",
+            "description": "Apakah masih ada data setelah halaman ini."
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PublicContentDto"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Cursor halaman berikutnya; `null` bila tidak ada."
+          }
+        }
+      },
+      "PublicContentListEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons daftar konten publik.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/PublicContentListData"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "PublicImageDto": {
+        "type": "object",
+        "description": "Gambar konten tayang; disajikan endpoint gambar publik backend (bukan bucket publik, ADR-027 butir 5).",
+        "required": [
+          "url",
+          "alt_text"
+        ],
+        "properties": {
+          "alt_text": {
+            "type": "string",
+            "description": "Teks alternatif (wajib untuk konten tayang, US-1802 AC5)."
+          },
+          "url": {
+            "type": "string",
+            "description": "Jalur relatif endpoint gambar publik.",
+            "example": "/v1/public/content/images/0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b"
           }
         }
       },
@@ -5595,6 +6177,21 @@
         "enum": [
           "male",
           "female"
+        ]
+      },
+      "SitePage": {
+        "type": "string",
+        "description": "Halaman situs tujuan (BR-130, `ck_cms_content_site_page`).",
+        "enum": [
+          "home",
+          "about",
+          "services",
+          "for_business",
+          "partners",
+          "articles",
+          "contact",
+          "download_app",
+          "privacy_terms"
         ]
       },
       "SubmissionDto": {
@@ -5923,6 +6520,12 @@
             "$ref": "#/components/schemas/SuccessMetadata"
           }
         }
+      },
+      "WithdrawItemRef": {
+        "type": "string",
+        "description": "ID butir persetujuan (UUID bertanda hubung).",
+        "example": "01a2008d-7400-7000-8000-000000000a4a",
+        "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
       }
     },
     "securitySchemes": {

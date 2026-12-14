@@ -15,6 +15,8 @@ mod dto;
 mod error;
 mod http;
 mod policy;
+mod processing;
+mod processing_repo;
 mod profile_dto;
 mod profile_http;
 mod profile_rules;

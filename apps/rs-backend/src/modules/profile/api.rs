@@ -20,6 +20,12 @@ use time::OffsetDateTime;
 use valkey::Valkey;
 
 pub use super::error::ProfileError;
+/// Status pemrosesan data pasien (US-1601 AC2, US-1603 AC6): dibaca gerbang modul lain, diubah modul `privacy` di
+/// transaksinya.
+pub use super::processing::{
+    ProcessingStatus, ProcessingStatusChange, ProcessingStatusError,
+    mark_primary_consent_regranted, mark_primary_consent_withdrawn, processing_status,
+};
 use crate::modules::platform::api::{DownloadTicket, FileStorage, UploadTicket};
 
 /// Isian data diri pemilik akun saat pendaftaran (US-101 AC1 sesudah KEPUTUSAN-496): teks apa adanya dari klien.

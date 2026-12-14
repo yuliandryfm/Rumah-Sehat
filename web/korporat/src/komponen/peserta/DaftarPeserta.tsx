@@ -10,6 +10,7 @@ import {
   EmptyState,
   Icon,
   PageHeader,
+  Select,
   Skeleton,
   TwoLineCell,
 } from "@rs/ui";
@@ -197,15 +198,17 @@ export function DaftarPeserta({ csrfToken, dihapus = false, jedaCari = JEDA_CARI
       <label htmlFor={idSaring} className="kp-saring-grup__label">
         Grup:
       </label>
-      <select id={idSaring} className="rs-field__input kp-saring-grup__pilih" value={nilaiSaring} onChange={(e) => { pilihSaring(e.target.value); }}>
-        <option value="">Semua grup</option>
-        <option value={NILAI_TANPA}>Tanpa grup</option>
-        {grupTersedia.map((g) => (
-          <option key={g.corporate_participant_group_id} value={g.corporate_participant_group_id}>
-            {g.name}
-          </option>
-        ))}
-      </select>
+      <Select
+        id={idSaring}
+        className="kp-saring-grup__pilih"
+        value={nilaiSaring}
+        options={[
+          { value: "", label: "Semua grup" },
+          { value: NILAI_TANPA, label: "Tanpa grup" },
+          ...grupTersedia.map((g) => ({ value: g.corporate_participant_group_id, label: g.name })),
+        ]}
+        onChange={pilihSaring}
+      />
     </div>
   );
   const chipSaring =

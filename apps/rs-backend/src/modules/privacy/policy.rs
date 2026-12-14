@@ -1,6 +1,6 @@
 //! Kebijakan endpoint modul `privacy` (coding-standards §1.3, KEPUTUSAN-127, ADR-012 butir 1).
 
-use authz::{Policy, PublicReason};
+use authz::{AdminSubRole, Policy, PublicReason};
 
 /// Teks persetujuan yang berlaku: tanpa login karena dibaca calon pasien sebelum akun ada (US-104 AC1,
 /// ADR-011 butir 6). Isinya teks yang memang publik (ADR-012 butir 3, UP-21); hanya baca, dengan batas laju.
@@ -14,6 +14,13 @@ pub(super) fn data_subject_request() -> Policy {
     Policy::patient()
 }
 
+/// Pemrosesan permintaan hak subjek data di backoffice (US-1603): hanya admin Ruang Sehat bersub-peran Petugas PDP
+/// (PRD US-1603 "Sebagai Petugas PDP"; UP-18). Sub-peran lain, termasuk Super Admin, tidak otomatis berhak; penolakan
+/// dijawab `403` dan dicatat di security log oleh middleware kebijakan (default deny).
+pub(super) fn privacy_officer() -> Policy {
+    Policy::rs_admin(&[AdminSubRole::PrivacyOfficer])
+}
+
 /// Daftar persetujuan milik sendiri (US-1601 AC1): hanya akun pasien; subjek selalu akun pemanggil, tanpa ID di path
 /// (ADR-012 butir 1, KU-03).
 pub(super) fn own_consents() -> Policy {
@@ -23,5 +30,11 @@ pub(super) fn own_consents() -> Policy {
 /// Persetujuan ulang atas versi teks yang berlaku (US-104 AC4): hanya akun pasien, untuk dirinya sendiri (tanpa ID
 /// objek di path; pasien diambil dari akun pemanggil).
 pub(super) fn consent_grant() -> Policy {
+    Policy::patient()
+}
+
+/// Penarikan persetujuan milik sendiri (US-1601 AC2, AC4): hanya akun pasien; subjek selalu pasien akun pemanggil,
+/// tanpa ID pasien di path; butir diperiksa milik pasien itu di service (ADR-012 butir 1, KU-03).
+pub(super) fn consent_withdrawal() -> Policy {
     Policy::patient()
 }

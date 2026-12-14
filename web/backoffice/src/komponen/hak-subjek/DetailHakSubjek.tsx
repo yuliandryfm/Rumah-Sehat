@@ -1,0 +1,439 @@
+"use client";
+
+import { RC } from "@rs/api-client";
+import { Alert, Badge, Button, Card, Dialog, Icon, RadioCard, RadioCardGroup } from "@rs/ui";
+import Link from "next/link";
+import { useCallback, useEffect, useId, useMemo, useState } from "react";
+import { buatKlienHakSubjek, type Gagal, type KlienHakSubjek } from "../../lib/hak-subjek/klien.ts";
+import {
+  BATAS_TANGGAPAN,
+  CATATAN_JENIS,
+  LABEL_ALASAN,
+  LABEL_JENIS,
+  LABEL_PELAKU,
+  LABEL_STATUS,
+  LABEL_TANDA,
+  NADA_STATUS,
+  NADA_TANDA,
+  URUTAN_ALASAN,
+  bolehSelesai,
+  labelAlasan,
+  formatSisa,
+  formatWib,
+  type AlasanTolak,
+  type DetailPermintaan as Detail,
+} from "../../lib/hak-subjek/model.ts";
+import { Halaman } from "../Halaman.tsx";
+import { LayarTanpaAksesHakSubjek } from "./LayarTanpaAksesHakSubjek.tsx";
+
+export interface DetailHakSubjekProps {
+  readonly csrfToken: string;
+  readonly requestId: string;
+  /** Hanya untuk test. */
+  readonly klien?: KlienHakSubjek;
+}
+
+function Remah() {
+  return (
+    <>
+      <Link href="/hak-subjek" prefetch={false}>
+        Hak subjek data
+      </Link>
+      <Icon name="chevron_right" size={16} />
+      <span>Permintaan</span>
+    </>
+  );
+}
+
+function PeringatanBatas({ d }: { d: Detail }) {
+  if (d.urgency === "urgent") {
+    return (
+      <Alert variant="warning" title={`Mendesak: ${formatSisa(d.seconds_remaining).toLowerCase()} menuju batas`}>
+        Batas 3 x 24 jam berakhir {formatWib(d.due_at)}. Selesaikan atau tolak permintaan ini sebelum batas.
+      </Alert>
+    );
+  }
+  if (d.urgency === "overdue") {
+    return (
+      <Alert variant="danger" title={`Batas waktu sudah ${formatSisa(d.seconds_remaining).toLowerCase()}`}>
+        Batas 3 x 24 jam berakhir {formatWib(d.due_at)}. Putuskan permintaan ini secepatnya; keterlambatan tetap tercatat.
+      </Alert>
+    );
+  }
+  return null;
+}
+
+/**
+ * Halaman permintaan hak subjek data untuk Petugas PDP (US-1603): data permintaan, bukti autentikasi ulang pemohon,
+ * keterangan pemohon, riwayat status, lalu tindakan sesuai status: mulai proses (Diterima) atau keputusan dengan
+ * tanggapan tertulis (Diproses). Tanggapan tampil di aplikasi pasien. Pembukaan halaman tercatat E-05 di server.
+ */
+export function DetailHakSubjek({ csrfToken, requestId, klien }: DetailHakSubjekProps) {
+  const api = useMemo(() => klien ?? buatKlienHakSubjek(csrfToken), [klien, csrfToken]);
+  const [detail, setDetail] = useState<Detail | null>(null);
+  const [galat, setGalat] = useState<Gagal | null>(null);
+  const [galatAksi, setGalatAksi] = useState<Gagal | null>(null);
+  const [info, setInfo] = useState<string | null>(null);
+  const [sibuk, setSibuk] = useState(false);
+  const [hasil, setHasil] = useState<"completed" | "rejected" | "">("");
+  const [alasan, setAlasan] = useState<AlasanTolak | "">("");
+  const [tanggapan, setTanggapan] = useState("");
+  const [galatIsian, setGalatIsian] = useState<Record<string, string>>({});
+  // Galat per isian hilang begitu isian itu diubah, supaya pesan merah tidak tertinggal di isian yang sudah benar.
+  const hapusGalat = (kunci: string): void => {
+    setGalatIsian((g) => {
+      if (g[kunci] === undefined) return g;
+      return Object.fromEntries(Object.entries(g).filter(([k]) => k !== kunci));
+    });
+  };
+  const [konfirmasi, setKonfirmasi] = useState(false);
+  const idAlasan = useId();
+  const idTanggapan = useId();
+
+  const muat = useCallback(async () => {
+    const h = await api.detail(requestId);
+    if (!h.ok) {
+      setGalat(h);
+      return;
+    }
+    setGalat(null);
+    setDetail(h.data);
+  }, [api, requestId]);
+
+  useEffect(() => {
+    void muat();
+  }, [muat]);
+
+  if (galat?.status === 403 && galat.kode !== RC.csrfDitolak) return <LayarTanpaAksesHakSubjek />;
+  if (galat !== null) {
+    return (
+      <Halaman judul="Permintaan hak subjek data" remah={<Remah />}>
+        <Alert variant="danger" title="Permintaan gagal dimuat">
+          {galat.pesan}
+        </Alert>
+        <Link href="/hak-subjek" className="rs-btn rs-btn--text">
+          Kembali ke antrean
+        </Link>
+      </Halaman>
+    );
+  }
+  if (detail === null) return <Card loading aria-label="Memuat permintaan" />;
+
+  const d = detail;
+  const catatan = CATATAN_JENIS[d.request_type];
+  const selesaiBoleh = bolehSelesai(d.request_type);
+
+  const mulai = async () => {
+    setSibuk(true);
+    setInfo(null);
+    const h = await api.mulai(d.request_id);
+    setSibuk(false);
+    if (!h.ok) {
+      setGalatAksi(h);
+      if (h.status === 409) await muat();
+      return;
+    }
+    setGalatAksi(null);
+    setInfo("Permintaan berstatus Diproses. Pasien melihat tahap ini di aplikasi.");
+    await muat();
+  };
+
+  const periksa = (): boolean => {
+    const g: Record<string, string> = {};
+    if (hasil === "") g["outcome"] = "Pilih hasil: Selesai atau Tolak.";
+    if (hasil === "rejected" && alasan === "") g["reason_code"] = "Pilih alasan penolakan.";
+    if (tanggapan.trim() === "") g["response"] = "Tanggapan kepada pasien wajib diisi.";
+    setGalatIsian(g);
+    return Object.keys(g).length === 0;
+  };
+
+  const kirim = async () => {
+    if (hasil === "") return;
+    setSibuk(true);
+    setInfo(null);
+    const h = await api.putuskan(d.request_id, {
+      hasil,
+      tanggapan,
+      ...(hasil === "rejected" && alasan !== "" ? { alasan } : {}),
+    });
+    setSibuk(false);
+    setKonfirmasi(false);
+    if (!h.ok) {
+      setGalatAksi(h);
+      setGalatIsian({ ...h.isian });
+      if (h.status === 409) await muat();
+      return;
+    }
+    setGalatAksi(null);
+    setGalatIsian({});
+    setTanggapan("");
+    setInfo(
+      hasil === "completed"
+        ? "Permintaan Selesai. Tanggapan tampil di aplikasi pasien."
+        : "Permintaan Ditolak. Alasan dan tanggapan tampil di aplikasi pasien.",
+    );
+    await muat();
+  };
+
+  const sisaKarakter = BATAS_TANGGAPAN - tanggapan.length;
+
+  return (
+    <Halaman
+      judul={<>Permintaan {d.request_number}</>}
+      remah={<Remah />}
+      sub={
+        <span className="bo-aksi">
+          <Badge tone={NADA_STATUS[d.status]}>{LABEL_STATUS[d.status]}</Badge>
+          {d.urgency === "closed" || d.urgency === "on_track" ? null : <Badge tone={NADA_TANDA[d.urgency]}>{LABEL_TANDA[d.urgency]}</Badge>}
+        </span>
+      }
+      bantu={
+        <>
+          {LABEL_JENIS[d.request_type]} untuk{" "}
+          {d.subject_is_account_owner === true ? "pemilik akun" : d.subject_is_account_owner === false ? "anggota keluarga pemilik akun" : "subjek data"}.
+          Diajukan {formatWib(d.created_at)}.
+        </>
+      }
+    >
+      <p>
+        <Link href="/hak-subjek" className="rs-btn rs-btn--text">
+          Kembali ke antrean
+        </Link>
+      </p>
+      {info === null ? null : <Alert variant="success" title={info} />}
+      {galatAksi === null ? null : (
+        <Alert variant={galatAksi.status === 409 ? "warning" : "danger"} title="Tindakan gagal">
+          {galatAksi.pesan}
+        </Alert>
+      )}
+      <PeringatanBatas d={d} />
+
+      <div className="bo-dua">
+        <div className="bo-form">
+          <section className="bo-panel" aria-labelledby="judul-keterangan">
+            <h2 id="judul-keterangan">Keterangan pemohon</h2>
+            {d.detail === null ? <p className="bo-sub">Pemohon tidak menulis keterangan.</p> : <p className="bo-teks-panjang">{d.detail}</p>}
+          </section>
+
+          {d.status === "received" ? (
+            <section className="bo-panel" aria-labelledby="judul-tindakan">
+              <h2 id="judul-tindakan">Tindakan</h2>
+              <p>
+                Mulai proses untuk menandai bahwa permintaan sedang Anda tangani. Pasien melihat tahap &quot;Diproses&quot; di aplikasi. Keputusan dan tanggapan
+                diisi setelah itu.
+              </p>
+              <div className="bo-aksi">
+                <Button variant="primary" loading={sibuk} onClick={() => void mulai()}>
+                  Mulai proses
+                </Button>
+              </div>
+            </section>
+          ) : null}
+
+          {d.status === "in_progress" ? (
+            <section className="bo-panel" aria-labelledby="judul-keputusan">
+              <h2 id="judul-keputusan">Keputusan dan tanggapan</h2>
+              {catatan === undefined ? null : (
+                <Alert variant="info" title={`Catatan untuk ${LABEL_JENIS[d.request_type].toLowerCase()}`}>
+                  {catatan}
+                </Alert>
+              )}
+              <div className="bo-form">
+                <RadioCardGroup legend="Hasil" {...(galatIsian["outcome"] === undefined ? {} : { error: galatIsian["outcome"] })}>
+                  <RadioCard
+                    name="hasil"
+                    title="Selesai"
+                    description={selesaiBoleh ? "Permintaan dipenuhi." : "Belum tersedia untuk penghapusan."}
+                    checked={hasil === "completed"}
+                    disabled={!selesaiBoleh}
+                    onChange={() => {
+                      setHasil("completed");
+                      hapusGalat("outcome");
+                    }}
+                  />
+                  <RadioCard
+                    name="hasil"
+                    title="Tolak"
+                    description="Permintaan tidak dipenuhi, dengan alasan."
+                    checked={hasil === "rejected"}
+                    onChange={() => {
+                      setHasil("rejected");
+                      hapusGalat("outcome");
+                    }}
+                  />
+                </RadioCardGroup>
+                {hasil === "rejected" ? (
+                  <div className="rs-field">
+                    <label className="rs-field__label" htmlFor={idAlasan}>
+                      Alasan penolakan
+                    </label>
+                    <select
+                      id={idAlasan}
+                      className="rs-field__input"
+                      value={alasan}
+                      aria-invalid={galatIsian["reason_code"] === undefined ? undefined : true}
+                      onChange={(e) => {
+                        setAlasan(e.target.value as AlasanTolak | "");
+                        hapusGalat("reason_code");
+                      }}
+                    >
+                      <option value="">Pilih alasan</option>
+                      {URUTAN_ALASAN.map((a) => (
+                        <option key={a} value={a}>
+                          {LABEL_ALASAN[a]}
+                        </option>
+                      ))}
+                    </select>
+                    {galatIsian["reason_code"] === undefined ? null : (
+                      <p role="alert" className="rs-field__error">
+                        <span aria-hidden="true" className="rs-field__error-icon">
+                          !
+                        </span>
+                        <span>{galatIsian["reason_code"]}</span>
+                      </p>
+                    )}
+                  </div>
+                ) : null}
+                <div className="rs-field">
+                  <label className="rs-field__label" htmlFor={idTanggapan}>
+                    Tanggapan kepada pasien
+                  </label>
+                  <textarea
+                    id={idTanggapan}
+                    className="rs-field__input bo-textarea"
+                    rows={6}
+                    maxLength={BATAS_TANGGAPAN}
+                    value={tanggapan}
+                    aria-describedby={`${idTanggapan}-bantu`}
+                    aria-invalid={galatIsian["response"] === undefined ? undefined : true}
+                    onChange={(e) => {
+                      setTanggapan(e.target.value);
+                      hapusGalat("response");
+                    }}
+                  />
+                  <p id={`${idTanggapan}-bantu`} className="bo-bantu">
+                    Tampil apa adanya di aplikasi pasien. {hasil === "rejected" ? "Jelaskan alasan penolakan dengan bahasa yang mudah dipahami. " : ""}
+                    Sisa {sisaKarakter.toLocaleString("id-ID")} karakter.
+                  </p>
+                  {galatIsian["response"] === undefined ? null : (
+                    <p role="alert" className="rs-field__error">
+                      <span aria-hidden="true" className="rs-field__error-icon">
+                        !
+                      </span>
+                      <span>{galatIsian["response"]}</span>
+                    </p>
+                  )}
+                </div>
+                <div className="bo-aksi">
+                  <Button
+                    variant={hasil === "rejected" ? "destructive" : "primary"}
+                    disabled={sibuk}
+                    onClick={() => {
+                      if (periksa()) setKonfirmasi(true);
+                    }}
+                  >
+                    {hasil === "rejected" ? "Tolak dan kirim tanggapan" : "Selesaikan dan kirim tanggapan"}
+                  </Button>
+                </div>
+              </div>
+            </section>
+          ) : null}
+
+          {d.response === null ? null : (
+            <section className="bo-panel" aria-labelledby="judul-tanggapan">
+              <h2 id="judul-tanggapan">Tanggapan kepada pasien</h2>
+              <p className="bo-kecil">Dikirim {formatWib(d.response.responded_at)}</p>
+              {d.response.text === null ? (
+                <p className="bo-sub">Isi tanggapan sudah dimusnahkan sesuai retensi.</p>
+              ) : (
+                <p className="bo-teks-panjang">{d.response.text}</p>
+              )}
+            </section>
+          )}
+        </div>
+
+        <div className="bo-form">
+          <section className="bo-panel" aria-labelledby="judul-data">
+            <h2 id="judul-data">Data permintaan</h2>
+            <dl className="bo-dl">
+              <dt>Nomor</dt>
+              <dd>{d.request_number}</dd>
+              <dt>Jenis</dt>
+              <dd>{LABEL_JENIS[d.request_type]}</dd>
+              <dt>Subjek data</dt>
+              <dd>
+                {d.subject_is_account_owner === null
+                  ? "Tidak diketahui (data penerima layanan terhapus)"
+                  : d.subject_is_account_owner
+                    ? "Pemilik akun"
+                    : "Anggota keluarga pemilik akun"}
+              </dd>
+              <dt>Verifikasi pemohon</dt>
+              <dd>Masuk ulang dengan password {formatWib(d.reauthenticated_at)}</dd>
+              <dt>Diajukan</dt>
+              <dd>{formatWib(d.created_at)}</dd>
+              <dt>Batas waktu</dt>
+              <dd>
+                {formatWib(d.due_at)}
+                {d.urgency === "closed" ? null : <span className="bo-kecil"> ({formatSisa(d.seconds_remaining).toLowerCase()})</span>}
+              </dd>
+              <dt>ID pasien</dt>
+              <dd className="bo-kecil">{d.patient_id}</dd>
+              <dt>ID penerima layanan</dt>
+              <dd className="bo-kecil">{d.care_recipient_id}</dd>
+            </dl>
+          </section>
+
+          <section className="bo-panel" aria-labelledby="judul-riwayat">
+            <h2 id="judul-riwayat">Riwayat status</h2>
+            <ol className="bo-riwayat-dsr">
+              {d.stages.map((s, i) => (
+                <li key={`${s.status}-${String(i)}`}>
+                  <Badge tone={NADA_STATUS[s.status]}>{LABEL_STATUS[s.status]}</Badge>
+                  <span className="bo-kecil">
+                    {formatWib(s.changed_at)} · {LABEL_PELAKU[s.actor_type] ?? s.actor_type}
+                  </span>
+                  {s.reason_code === null ? null : <span className="bo-kecil">Alasan: {labelAlasan(s.reason_code)}</span>}
+                </li>
+              ))}
+            </ol>
+          </section>
+        </div>
+      </div>
+
+      <Dialog
+        open={konfirmasi}
+        role="alertdialog"
+        title={hasil === "rejected" ? "Tolak permintaan ini?" : "Selesaikan permintaan ini?"}
+        description={
+          <>
+            Tanggapan dikirim ke aplikasi pasien dan status menjadi {hasil === "rejected" ? "Ditolak" : "Selesai"}. Keputusan tidak dapat diubah setelah
+            dikirim.
+          </>
+        }
+        dismissible={!sibuk}
+        onClose={() => {
+          setKonfirmasi(false);
+        }}
+        actions={
+          <>
+            <Button
+              variant="text"
+              disabled={sibuk}
+              onClick={() => {
+                setKonfirmasi(false);
+              }}
+            >
+              Periksa lagi
+            </Button>
+            <Button variant={hasil === "rejected" ? "destructive" : "primary"} loading={sibuk} onClick={() => void kirim()}>
+              {hasil === "rejected" ? "Tolak permintaan" : "Selesaikan permintaan"}
+            </Button>
+          </>
+        }
+      >
+        {hasil === "rejected" && alasan !== "" ? <p>Alasan: {LABEL_ALASAN[alasan]}</p> : null}
+      </Dialog>
+    </Halaman>
+  );
+}

@@ -277,6 +277,62 @@ async fn image_is_public_only_while_content_is_live_and_served_without_metadata(
     common::assert_gagal("GET", "/v1/public/content/images/{image_id}");
 }
 
+// trace: US-1102 AC1 (konten kanal aplikasi beserta gambarnya dibaca tanpa login), ADR-027 butir 5
+#[tokio::test(flavor = "multi_thread")]
+async fn app_only_content_image_is_public_only_while_live() {
+    let f = Fixture::new(ROOMY).await;
+    let r = f
+        .send(
+            "POST",
+            "/backoffice/v1/contents",
+            &json!({"content_type": "banner", "title": "Banner aplikasi bergambar", "channel": "app"}),
+        )
+        .await;
+    assert_eq!(r.status, 201, "{}", r.body);
+    let id = r.json()["data"]["content_id"].as_str().unwrap().to_string();
+    let slot = f
+        .slot_with_upload(&f.admin.clone(), "image/png", &png(32, 24))
+        .await;
+    let r = f
+        .send(
+            "PUT",
+            &format!("/backoffice/v1/contents/{id}/image"),
+            &json!({"upload_slot_id": slot, "image_alt_text": "Ilustrasi sintetis"}),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let image_path = format!(
+        "/v1/public/content/images/{}",
+        r.json()["data"]["image_file_id"].as_str().unwrap()
+    );
+    assert_eq!(request(f.addr, "GET", &image_path, &[]).await.status, 404);
+
+    let s = f
+        .send(
+            "POST",
+            &format!("/backoffice/v1/contents/{id}/schedule"),
+            &json!({}),
+        )
+        .await;
+    assert_eq!(s.status, 200, "{}", s.body);
+    let item = request(f.addr, "GET", &format!("/patient/v1/contents/{id}"), &[]).await;
+    assert_eq!(item.status, 200, "{}", item.body);
+    assert_eq!(item.json()["data"]["image"]["url"], image_path.as_str());
+    let (status, _, bytes) = request_raw(f.addr, "GET", &image_path, &[]).await;
+    assert_eq!(status, 200);
+    assert!(bytes.starts_with(&[0x89, b'P', b'N', b'G']));
+
+    let a = f
+        .send(
+            "POST",
+            &format!("/backoffice/v1/contents/{id}/archive"),
+            &json!({}),
+        )
+        .await;
+    assert_eq!(a.status, 200);
+    assert_eq!(request(f.addr, "GET", &image_path, &[]).await.status, 404);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn image_upload_rejects_fake_type_size_wrong_owner_missing_alt_and_non_draft() {
     let f = Fixture::new(ROOMY).await;

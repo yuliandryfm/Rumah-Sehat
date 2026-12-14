@@ -10,8 +10,14 @@
 //! US-1602 (bagian backend): permintaan hak subjek data pasien (`/patient/v1/data-subject-requests`; tabel DD
 //! A17.1-A17.3), berkas `dsr_*`.
 //!
+//! US-1603 (bagian backend): pemrosesan permintaan oleh Petugas PDP (`/backoffice/v1/data-subject-requests`; tabel DD
+//! A17.4 tanggapan), berkas `dsr_staff_*`.
+//!
 //! US-1601 AC1 (bagian backend, baca saja): daftar persetujuan milik pasien `GET /patient/v1/consents`, berkas
-//! `records_*`. Penarikan (AC2-AC4) belum ada.
+//! `records_*`.
+//!
+//! US-1601 AC2, AC4 (bagian backend): penarikan persetujuan `POST /patient/v1/consents/withdrawals`, berkas
+//! `withdraw_*`; status "Persetujuan ditarik" lewat `profile::api`. AC3 (pesanan terdampak) menunggu modul pesanan.
 
 pub mod api;
 mod domain;
@@ -20,6 +26,10 @@ mod dsr_dto;
 mod dsr_http;
 mod dsr_repo;
 mod dsr_service;
+mod dsr_staff_dto;
+mod dsr_staff_http;
+mod dsr_staff_repo;
+mod dsr_staff_service;
 mod error;
 mod grant_http;
 mod grant_repo;
@@ -30,6 +40,9 @@ mod records_http;
 mod records_service;
 mod repo;
 mod service;
+mod withdraw_http;
+mod withdraw_repo;
+mod withdraw_service;
 
 use crate::app::AppState;
 use authz::PolicyRouter;
@@ -40,4 +53,11 @@ pub(crate) fn patient_router() -> PolicyRouter<AppState> {
         .merge(dsr_http::router())
         .merge(records_http::router())
         .merge(grant_http::router())
+        .merge(withdraw_http::router())
+}
+
+/// Rute API backoffice modul ini (`openapi/backoffice.json`): pemrosesan permintaan hak subjek data oleh Petugas PDP
+/// (US-1603).
+pub(crate) fn backoffice_router() -> PolicyRouter<AppState> {
+    dsr_staff_http::router()
 }

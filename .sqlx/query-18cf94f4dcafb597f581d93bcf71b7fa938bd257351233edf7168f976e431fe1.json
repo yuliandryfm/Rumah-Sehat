@@ -1,0 +1,77 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT l.consent_item_id AS \"consent_item_id!\", l.consent_text_version_id AS \"consent_text_version_id!\",\n                  i.item_code, i.is_primary, l.action AS \"action!\"\n           FROM (SELECT DISTINCT ON (r.consent_item_id)\n                        r.consent_item_id, r.consent_text_version_id, r.action\n                   FROM app.consent_record r\n                  WHERE r.patient_id = $1 AND r.care_recipient_id IS NULL\n                  ORDER BY r.consent_item_id, r.created_at DESC, r.id DESC) l\n           JOIN app.consent_item i ON i.id = l.consent_item_id AND i.deleted_at IS NULL\n           JOIN app.consent_text_version v\n             ON v.id = l.consent_text_version_id AND v.id = i.consent_text_version_id AND v.deleted_at IS NULL\n          WHERE v.consent_type = $2\n          ORDER BY v.effective_from DESC, v.id, i.sort_order, i.item_code",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "consent_item_id!",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "consent_record",
+            "name": "consent_item_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "consent_text_version_id!",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "consent_record",
+            "name": "consent_text_version_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "item_code",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "consent_item",
+            "name": "item_code"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "is_primary",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "consent_item",
+            "name": "is_primary"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "action!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "consent_record",
+            "name": "action"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "18cf94f4dcafb597f581d93bcf71b7fa938bd257351233edf7168f976e431fe1"
+}

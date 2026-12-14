@@ -227,7 +227,8 @@ test("GR-4: daftar Peserta: kolom Grup, saringan grup dan 'Tanpa grup', panel Gr
   // Tautan impor CSV (CR-051 P5, US-1907; alurnya diuji korporat-impor.spec.ts).
   await expect(halamanA.getByRole("link", { name: "Impor dari berkas" })).toHaveAttribute("href", "/peserta/impor");
   // Saringan lewat dropdown.
-  await halamanA.getByLabel("Grup:").selectOption({ label: GRUP.shift });
+  await halamanA.getByLabel("Grup:").click();
+  await halamanA.getByRole("option", { name: GRUP.shift }).click();
   await expect(tabel.getByRole("row")).toHaveCount(2);
   await expect(tabel).toContainText(PESERTA[0].nama);
   await expect(halamanA.getByText(`Grup: ${GRUP.shift}`)).toBeVisible();
@@ -254,7 +255,8 @@ test("GR-4: daftar Peserta: kolom Grup, saringan grup dan 'Tanpa grup', panel Gr
   await halamanA.getByLabel("Email", { exact: true }).fill(emailAcak("grup-eka"));
   const kelompok = halamanA.getByRole("group", { name: "Tanggal lahir" });
   await kelompok.getByLabel("Tanggal", { exact: true }).fill("4");
-  await kelompok.getByLabel("Bulan", { exact: true }).selectOption("3");
+  await kelompok.getByLabel("Bulan", { exact: true }).click();
+  await halamanA.getByRole("option", { name: "Maret" }).click();
   await kelompok.getByLabel("Tahun", { exact: true }).fill(String(1988));
   await halamanA.getByRole("button", { name: "Pilih grup" }).click();
   await halamanA.getByRole("checkbox", { name: new RegExp(GRUP.shift) }).check();

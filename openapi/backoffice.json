@@ -8387,6 +8387,499 @@
         ]
       }
     },
+    "/backoffice/v1/data-subject-request-summary": {
+      "get": {
+        "tags": [
+          "data-subject-request"
+        ],
+        "summary": "Angka antrean yang belum selesai: Diterima, Diproses, mendesak, dan lewat batas (US-1603 AC1, AC2).",
+        "operationId": "data_subject_request_staff_summary",
+        "responses": {
+          "200": {
+            "description": "Angka antrean.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DsrQueueCountsEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Akun tanpa sub-peran Petugas PDP.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/backoffice/v1/data-subject-requests": {
+      "get": {
+        "tags": [
+          "data-subject-request"
+        ],
+        "summary": "Antrean permintaan hak subjek data untuk Petugas PDP (US-1603 AC1, AC2). Bawaan: yang belum selesai, batas waktu\nterdekat dulu, masing-masing dengan sisa waktu menuju batas 3 x 24 jam dan tanda mendesak (sisa 12 jam atau\nkurang) atau lewat batas.",
+        "operationId": "data_subject_request_staff_list",
+        "parameters": [
+          {
+            "name": "status",
+            "in": "query",
+            "description": "Kelompok status; bawaan `open` (Diterima dan Diproses, batas waktu terdekat dulu). `completed` dan `rejected`\ndiurutkan dari yang terakhir diputuskan.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "Kelompok status antrean.",
+              "enum": [
+                "open",
+                "received",
+                "in_progress",
+                "completed",
+                "rejected"
+              ]
+            }
+          },
+          {
+            "name": "urgency",
+            "in": "query",
+            "description": "Tanda batas waktu (`on_track`, `urgent`, `overdue`); hanya untuk permintaan yang belum selesai.",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/DsrUrgencyDto"
+            }
+          },
+          {
+            "name": "request_type",
+            "in": "query",
+            "description": "Jenis permintaan.",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/DataSubjectRequestType"
+            }
+          },
+          {
+            "name": "request_number",
+            "in": "query",
+            "description": "Nomor permintaan persis (`DS-YYMMDD-XXXXXX`, huruf besar atau kecil).",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[Dd][Ss]-[0-9]{6}-[0-9A-Za-z]{6}$"
+            },
+            "example": "DS-270301-B7R1KC"
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Cursor dari `data.next_cursor` halaman sebelumnya (UUID).",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Jumlah item (1-100, bawaan 20).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "maximum": 100,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Antrean permintaan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DsrStaffListEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Akun tanpa sub-peran Petugas PDP.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Parameter tidak valid, termasuk tanda batas waktu untuk permintaan Selesai atau Ditolak.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/backoffice/v1/data-subject-requests/{request_id}": {
+      "get": {
+        "tags": [
+          "data-subject-request"
+        ],
+        "summary": "Detail permintaan untuk Petugas PDP: keterangan pemohon, bukti autentikasi ulang, riwayat status, dan tanggapan.\nPembukaannya dicatat di audit trail (E-05) sebelum data didekripsi.",
+        "operationId": "data_subject_request_staff_get",
+        "parameters": [
+          {
+            "name": "request_id",
+            "in": "path",
+            "description": "ID permintaan (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Detail permintaan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DsrStaffDetailEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Akun tanpa sub-peran Petugas PDP.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Permintaan tidak ada.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/backoffice/v1/data-subject-requests/{request_id}/decision": {
+      "post": {
+        "tags": [
+          "data-subject-request"
+        ],
+        "summary": "Menyelesaikan atau menolak permintaan yang sedang diproses dengan tanggapan tertulis kepada pasien (US-1603 AC3,\nAC7). Penolakan wajib berkode alasan. Permintaan penghapusan belum dapat diselesaikan (US-1605 AC3). Tanggapan\ntampil di detail permintaan pasien.",
+        "operationId": "data_subject_request_staff_decide",
+        "parameters": [
+          {
+            "name": "request_id",
+            "in": "path",
+            "description": "ID permintaan (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DsrDecisionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Permintaan berstatus Selesai atau Ditolak; tanggapan tersimpan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DsrStatusChangedEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Akun tanpa sub-peran Petugas PDP, atau token CSRF tidak sah.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Permintaan tidak ada.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Permintaan tidak berstatus Diproses (3005).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Badan bukan JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Tanggapan kosong atau terlalu panjang, kode alasan tidak sesuai hasil, atau penghapusan yang belum dapat diselesaikan (erasure_blocked).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/backoffice/v1/data-subject-requests/{request_id}/start": {
+      "post": {
+        "tags": [
+          "data-subject-request"
+        ],
+        "summary": "Mulai memproses permintaan yang Diterima (`received → in_progress`); pasien melihat tahap \"Diproses\". Permintaan\nyang tidak berstatus Diterima dijawab `409` `3005` tanpa efek.",
+        "operationId": "data_subject_request_staff_start",
+        "parameters": [
+          {
+            "name": "request_id",
+            "in": "path",
+            "description": "ID permintaan (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Permintaan berstatus Diproses.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DsrStatusChangedEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Akun tanpa sub-peran Petugas PDP, atau token CSRF tidak sah.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Permintaan tidak ada.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Permintaan tidak berstatus Diterima (3005).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/backoffice/v1/finance-approvals": {
       "get": {
         "tags": [
@@ -16010,6 +16503,19 @@
         },
         "additionalProperties": false
       },
+      "DataSubjectRequestType": {
+        "type": "string",
+        "description": "Jenis permintaan (US-1602 AC1; CHECK `ck_data_subject_request_request_type`).",
+        "enum": [
+          "information",
+          "access_copy",
+          "rectification",
+          "erasure",
+          "restriction",
+          "objection",
+          "portability"
+        ]
+      },
       "DeactivateAdminAccountRequest": {
         "type": "object",
         "description": "Permintaan nonaktifkan akun admin (US-208 AC2, AC5, AC7).",
@@ -16400,6 +16906,395 @@
             "$ref": "#/components/schemas/SuccessMetadata"
           }
         }
+      },
+      "DsrDecisionRequest": {
+        "type": "object",
+        "description": "Keputusan Petugas PDP atas permintaan yang sedang diproses (US-1603 AC3, AC7).",
+        "required": [
+          "outcome",
+          "response"
+        ],
+        "properties": {
+          "outcome": {
+            "$ref": "#/components/schemas/DsrOutcomeDto"
+          },
+          "reason_code": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RejectionReason",
+                "description": "Kode alasan; wajib untuk `rejected`, tidak boleh diisi untuk `completed`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "response": {
+            "type": "string",
+            "description": "Tanggapan tertulis yang dikirim ke pasien (wajib, paling banyak 4000 karakter). Untuk penolakan, tulis alasannya.\nDisimpan terenkripsi.",
+            "example": "Data alamat domisili Anda sudah kami perbaiki sesuai permintaan.",
+            "maxLength": 4000
+          }
+        },
+        "additionalProperties": false
+      },
+      "DsrOutcomeDto": {
+        "type": "string",
+        "description": "Hasil keputusan.",
+        "enum": [
+          "completed",
+          "rejected"
+        ]
+      },
+      "DsrQueueCountsDto": {
+        "type": "object",
+        "description": "Angka antrean yang belum selesai (US-1603 AC1, AC2).",
+        "required": [
+          "received",
+          "in_progress",
+          "urgent",
+          "overdue",
+          "as_of"
+        ],
+        "properties": {
+          "as_of": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Waktu server saat angka dihitung."
+          },
+          "in_progress": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Berstatus Diproses."
+          },
+          "overdue": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Belum selesai dan sudah lewat batas waktu."
+          },
+          "received": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Berstatus Diterima."
+          },
+          "urgent": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Belum selesai dengan sisa waktu 12 jam atau kurang."
+          }
+        }
+      },
+      "DsrQueueCountsEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons angka antrean permintaan hak subjek data.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/DsrQueueCountsDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "DsrResponseDto": {
+        "type": "object",
+        "description": "Tanggapan tertulis Petugas PDP atas permintaan yang sudah diputuskan (US-1603 AC3, AC7).",
+        "required": [
+          "text",
+          "responded_at"
+        ],
+        "properties": {
+          "responded_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "text": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Isi tanggapan; `null` bila datanya sudah dimusnahkan sesuai retensi.",
+            "example": "Data alamat domisili Anda sudah kami perbaiki."
+          }
+        }
+      },
+      "DsrStaffDetailDto": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/DsrStaffSummaryDto"
+          },
+          {
+            "type": "object",
+            "required": [
+              "reauthenticated_at",
+              "subject_is_account_owner",
+              "detail",
+              "stages",
+              "response"
+            ],
+            "properties": {
+              "detail": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Keterangan pemohon; `null` bila tidak diisi atau datanya sudah dimusnahkan sesuai retensi."
+              },
+              "reauthenticated_at": {
+                "type": "string",
+                "format": "date-time",
+                "description": "Waktu pemohon mengautentikasi ulang dengan password saat mengajukan (verifikasi identitas, US-1602 AC1)."
+              },
+              "response": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/DsrResponseDto",
+                    "description": "Tanggapan tertulis; `null` selama belum diputuskan."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "stages": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/DsrStaffStageDto"
+                },
+                "description": "Riwayat status, urut dari yang pertama."
+              },
+              "subject_is_account_owner": {
+                "type": [
+                  "boolean",
+                  "null"
+                ],
+                "description": "`true` = subjek adalah pemilik akun; `false` = anggota keluarganya; `null` bila data penerima layanan sudah\nterhapus."
+              }
+            }
+          }
+        ],
+        "description": "Detail permintaan untuk Petugas PDP. Pembukaannya tercatat di audit trail (E-05)."
+      },
+      "DsrStaffDetailEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons detail permintaan hak subjek data untuk Petugas PDP.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/DsrStaffDetailDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "DsrStaffListData": {
+        "type": "object",
+        "description": "`data` daftar berpaginasi kursor, sama dengan `envelope::ItemPage`.",
+        "required": [
+          "items",
+          "next_cursor",
+          "has_more"
+        ],
+        "properties": {
+          "has_more": {
+            "type": "boolean",
+            "description": "Apakah masih ada data setelah halaman ini."
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DsrStaffSummaryDto"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Cursor halaman berikutnya; `null` bila tidak ada."
+          }
+        }
+      },
+      "DsrStaffListEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons antrean permintaan hak subjek data.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/DsrStaffListData"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "DsrStaffStageDto": {
+        "type": "object",
+        "description": "Satu tahap riwayat untuk staf.",
+        "required": [
+          "status",
+          "reason_code",
+          "actor_type",
+          "changed_at"
+        ],
+        "properties": {
+          "actor_type": {
+            "type": "string",
+            "description": "Jenis pelaku: `patient` atau `rs_admin`.",
+            "example": "rs_admin"
+          },
+          "changed_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "reason_code": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Kode alasan (untuk `rejected`); `null` bila tidak ada."
+          },
+          "status": {
+            "$ref": "#/components/schemas/DsrStatusDto"
+          }
+        }
+      },
+      "DsrStaffSummaryDto": {
+        "type": "object",
+        "description": "Satu baris antrean Petugas PDP (tanpa keterangan pemohon).",
+        "required": [
+          "request_id",
+          "request_number",
+          "request_type",
+          "patient_id",
+          "care_recipient_id",
+          "status",
+          "created_at",
+          "due_at",
+          "status_changed_at",
+          "urgency",
+          "seconds_remaining"
+        ],
+        "properties": {
+          "care_recipient_id": {
+            "type": "string",
+            "description": "Penerima layanan yang menjadi subjek data.",
+            "example": "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2c"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "due_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Batas waktu 3 x 24 jam sejak pengajuan (US-1603 AC1, AC4)."
+          },
+          "patient_id": {
+            "type": "string",
+            "description": "Pasien pemohon (pemilik akun).",
+            "example": "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2d"
+          },
+          "request_id": {
+            "type": "string",
+            "example": "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b"
+          },
+          "request_number": {
+            "type": "string",
+            "example": "DS-270301-B7R1KC"
+          },
+          "request_type": {
+            "$ref": "#/components/schemas/DataSubjectRequestType"
+          },
+          "seconds_remaining": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Detik menuju batas waktu menurut jam server saat respons dibuat (negatif = sudah lewat); `null` untuk Selesai\ndan Ditolak.",
+            "example": 172800
+          },
+          "status": {
+            "$ref": "#/components/schemas/DsrStatusDto"
+          },
+          "status_changed_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "urgency": {
+            "$ref": "#/components/schemas/DsrUrgencyDto"
+          }
+        }
+      },
+      "DsrStatusChangedDto": {
+        "type": "object",
+        "description": "Status setelah tindakan Petugas PDP.",
+        "required": [
+          "request_id",
+          "status",
+          "changed_at"
+        ],
+        "properties": {
+          "changed_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "request_id": {
+            "type": "string",
+            "example": "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b"
+          },
+          "status": {
+            "$ref": "#/components/schemas/DsrStatusDto"
+          }
+        }
+      },
+      "DsrStatusChangedEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons perubahan status permintaan hak subjek data.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/DsrStatusChangedDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "DsrStatusDto": {
+        "type": "string",
+        "description": "Status permintaan di kontrak: Diterima, Diproses, Selesai, Ditolak (DD A17.2).",
+        "enum": [
+          "received",
+          "in_progress",
+          "completed",
+          "rejected"
+        ]
+      },
+      "DsrUrgencyDto": {
+        "type": "string",
+        "description": "Tanda batas waktu (US-1603 AC1, AC2).",
+        "enum": [
+          "on_track",
+          "urgent",
+          "overdue",
+          "closed"
+        ]
       },
       "EditorialStatus": {
         "type": "string",
@@ -20011,6 +20906,17 @@
         },
         "additionalProperties": false
       },
+      "RejectionReason": {
+        "type": "string",
+        "description": "Kode alasan penolakan (wajib di riwayat berstatus Ditolak, DD A17.2). PRD tidak menetapkan daftarnya: kategori\nteknis usulan implementasi yang menunggu tinjauan Petugas PDP/legal; alasan lengkap selalu ditulis di tanggapan\nkepada pasien (US-1603 AC3).",
+        "enum": [
+          "insufficient_information",
+          "duplicate_request",
+          "legal_retention_obligation",
+          "legal_exception",
+          "other"
+        ]
+      },
       "RejectionReasonDto": {
         "type": "object",
         "description": "Satu alasan penolakan (data migrasi, US-201 AC3).",
@@ -21813,6 +22719,10 @@
     {
       "name": "complaint",
       "description": "Tiket keluhan oleh Layanan Pelanggan (US-1104)"
+    },
+    {
+      "name": "data-subject-request",
+      "description": "Permintaan hak subjek data UU PDP oleh Petugas PDP: antrean menurut batas waktu, detail, mulai proses, dan keputusan dengan tanggapan (US-1603)"
     },
     {
       "name": "audit-log",

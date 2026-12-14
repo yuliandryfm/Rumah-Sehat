@@ -2270,6 +2270,8 @@ Tanggapan tertulis, termasuk untuk pengerjaan manual di luar sistem (US-1603 AC7
 | evidence_file_id | uuid | ya | FK→stored_file | PII | Bucket `export` |
 | data_key_id | uuid | tidak | FK→data_key | — | FK komposit `(data_key_id, data_subject_request_id)` → `data_key (id, container_id)` |
 
+**Catatan implementasi A17.4 (US-1603 bagian backend; migrasi `20261214500000_privacy_dsr_response.sql`):** tabel dibuat sesuai kolom di atas. Tambahan atas DD: `UQ (data_subject_request_id)` (satu tanggapan per permintaan, ditulis di transaksi yang sama dengan transisi ke Selesai/Ditolak) dan index parsial `evidence_file_id`. DEK yang dipakai adalah DEK wadah permintaan yang sama dengan `detail_enc` (AAD = ID baris tanggapan; konteks `data_subject_request_response.response_enc` di `crates/crypto`). `evidence_file_id` belum diisi aplikasi (unggah bukti pengerjaan manual menunggu task lanjutan). Kode alasan penolakan di A17.2 (`insufficient_information`, `duplicate_request`, `legal_retention_obligation`, `legal_exception`, `other`) adalah usulan implementasi yang menunggu tinjauan Petugas PDP/legal.
+
 #### A17.5 `data_export_package` (T)
 
 Berkas salinan data pribadi, dibuat sistem tanpa dibuka Petugas PDP (§3.1). Isinya mencakup rekam jejak pemrosesan dari audit (subjek data dan E-17) (US-1604 AC1). Sumber: US-1604, UP-47.

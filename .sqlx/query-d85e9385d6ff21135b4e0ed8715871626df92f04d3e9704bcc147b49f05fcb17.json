@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT to_status, reason_code, created_at FROM app.data_subject_request_status_event WHERE data_subject_request_id = $1 ORDER BY version",
+  "query": "SELECT to_status, reason_code, actor_type, created_at FROM app.data_subject_request_status_event WHERE data_subject_request_id = $1 ORDER BY version",
   "describe": {
     "columns": [
       {
@@ -27,6 +27,17 @@
       },
       {
         "ordinal": 2,
+        "name": "actor_type",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "data_subject_request_status_event",
+            "name": "actor_type"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
         "name": "created_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -45,8 +56,9 @@
     "nullable": [
       false,
       true,
+      false,
       false
     ]
   },
-  "hash": "7d9d3b63d7427ea74004aef9bac79df67b9c31f4d68a9911d9505dd4864baa56"
+  "hash": "d85e9385d6ff21135b4e0ed8715871626df92f04d3e9704bcc147b49f05fcb17"
 }

@@ -105,16 +105,27 @@ const isi = (label: string | RegExp, nilai: string) => {
   fireEvent.change(screen.getByLabelText(label), { target: { value: nilai } });
 };
 
+const NAMA_BULAN_UJI = ["Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustus", "September", "Oktober", "November", "Desember"];
+
+/** Pilih bulan lewat combobox bergaya (buka tombol, klik opsi). */
+const pilihBulan = (bulan: string) => {
+  fireEvent.click(screen.getByLabelText("Bulan"));
+  fireEvent.click(screen.getByRole("option", { name: NAMA_BULAN_UJI[Number(bulan) - 1] ?? "" }));
+};
+
 /** Isi kelompok tanggal lahir: tanggal, bulan (nilai 1-12), tahun (KEPUTUSAN-1487). */
 const isiTanggal = (hari: string, bulan: string, tahun: string) => {
   isi("Tanggal", hari);
-  isi("Bulan", bulan);
+  pilihBulan(bulan);
   isi("Tahun", tahun);
 };
 
+/** Nilai terpilih combobox bulan = nilai input tersembunyi `birth_month` (kosong bila belum dipilih). */
+const nilaiBulan = () => document.querySelector<HTMLInputElement>('input[name="birth_month"]')?.value ?? "";
+
 const bagianTanggal = () => [
   screen.getByLabelText<HTMLInputElement>("Tanggal"),
-  screen.getByLabelText<HTMLSelectElement>("Bulan"),
+  screen.getByLabelText("Bulan"),
   screen.getByLabelText<HTMLInputElement>("Tahun"),
 ];
 
@@ -295,7 +306,7 @@ describe("TambahPeserta (US-1918 AC3-AC6, AC13)", () => {
       employee_number: "KRY-001",
     });
     expect(screen.getByLabelText<HTMLInputElement>("Nama lengkap").value).toBe("");
-    expect(bagianTanggal().map((el) => el.value)).toEqual(["", "", ""]);
+    expect(bagianTanggal().map((el) => (el.tagName === "BUTTON" ? nilaiBulan() : (el as HTMLInputElement).value))).toEqual(["", "", ""]);
     await waitFor(() => {
       expect(pesan.parentElement?.contains(document.activeElement)).toBe(true);
     });
@@ -391,7 +402,7 @@ describe("TambahPeserta (US-1918 AC3-AC6, AC13)", () => {
     expect(dipakai).toEqual([ID_BARU, ID_BARU]);
     expect(buatId).toHaveBeenCalledTimes(1);
     expect(screen.getByLabelText<HTMLInputElement>("Nama lengkap").value).toBe("Budi Santoso");
-    expect(bagianTanggal().map((el) => el.value)).toEqual(["17", "5", "1990"]);
+    expect(bagianTanggal().map((el) => (el.tagName === "BUTTON" ? nilaiBulan() : (el as HTMLInputElement).value))).toEqual(["17", "5", "1990"]);
   });
 
   test("idempotensi (AC13): kiriman ulang setelah jaringan putus memakai ID yang sama; 3006 mengganti ID", async () => {
@@ -447,8 +458,8 @@ describe("DetailPeserta (US-1918 AC7-AC11)", () => {
     await waitFor(() => {
       expect(document.activeElement).toBe(nama);
     });
-    expect(bagianTanggal().map((el) => el.value)).toEqual(["17", "5", "1990"]);
-    expect(screen.getByLabelText<HTMLSelectElement>("Bulan").selectedOptions[0]?.textContent).toBe("Mei");
+    expect(bagianTanggal().map((el) => (el.tagName === "BUTTON" ? nilaiBulan() : (el as HTMLInputElement).value))).toEqual(["17", "5", "1990"]);
+    expect(screen.getByLabelText("Bulan").textContent).toBe("Mei");
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Ubah data Budi Santoso");
     fireEvent.change(nama, { target: { value: "Budi Santoso Wijaya" } });
     fireEvent.click(screen.getByRole("button", { name: "Simpan perubahan" }));

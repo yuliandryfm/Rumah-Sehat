@@ -1,0 +1,576 @@
+//! Use case permintaan hak subjek data sisi Petugas PDP (US-1603; DD A17.1-A17.4; T1 EP-16). Sub-peran Petugas PDP
+//! ditegakkan kebijakan endpoint (`policy::privacy_officer`) sebelum fungsi di sini dipanggil.
+//!
+//! - Antrean ([`queue`]) dan angka antrean ([`queue_counts`]): permintaan yang masih berjalan diurutkan dari batas
+//!   waktu terdekat dengan sisa waktu dan tanda mendesak (sisa 12 jam atau kurang) atau lewat batas, menurut `Clock`
+//!   server (US-1603 AC1, AC2). Tanpa keterangan pemohon, jadi tanpa event akses.
+//! - Detail ([`staff_request`]): membuka keterangan pemohon dan tanggapan yang didekripsi. Pembukaan dicatat E-05
+//!   berhasil yang sudah di-commit sebelum dekripsi (pola KEPUTUSAN-580): gagal mencatat = tanpa data.
+//! - Mulai proses ([`start`]): `received → in_progress`, E-13 di transaksi yang sama (ADR-009 butir 2).
+//! - Keputusan ([`decide`]): `in_progress → completed | rejected` dengan tanggapan tertulis wajib (A17.4, dienkripsi
+//!   DEK wadah permintaan; panggilan Transit sebelum transaksi, KEPUTUSAN-125) dan kode alasan untuk penolakan
+//!   (DD A17.2). Riwayat status, proyeksi, tanggapan, dan E-13 ditulis di satu `in_audited_tx`. Penghapusan belum dapat
+//!   dinyatakan Selesai (US-1605 AC3, L-06/PT-24). Pasien melihat tanggapan di detail permintaan (US-1603 AC3);
+//!   pemberitahuan email dan push menunggu modul notifikasi (usulan tindak lanjut).
+//!
+//! Tidak pernah mencatat isi keterangan, isi tanggapan, nomor permintaan, atau ID subjek di application log.
+
+use super::dsr_domain::{
+    Actor, DataSubjectRequestType, Decision, RequestRules, RequestStatus, URGENT_WINDOW, Urgency,
+    completion_blocked, normalize_response, urgency,
+};
+use super::dsr_repo::{EventDetails, RepoError, RequestStatusStore};
+use super::dsr_service::{
+    Ctx, DATA_SUBJECT_REQUEST_OBJECT, ResponseView, audit_code, audited_error, crypto_error,
+    open_detail, open_key, open_response, page_size, profile_error, repo_error,
+};
+use super::dsr_staff_repo::{self as repo, NewResponse, QueueFilter, StaffRow};
+use super::error::RequestError;
+use crate::modules::profile::api as profile;
+use audit::{
+    Actor as AuditActor, AuditContext, AuditEvent, AuditedTxError, EventCode, FieldChange,
+    ObjectRef, Outcome, Source, SourceComponent, Subject, Value, in_audited_tx,
+};
+use authz::Principal;
+use crypto::EncryptionContext;
+use envelope::{FieldError, Meta};
+use foundation::{Uuid, new_id};
+use status_flow::TransitionError;
+use std::convert::Infallible;
+use std::fmt;
+use std::net::IpAddr;
+use time::OffsetDateTime;
+
+const OPENED_ACTION: &str = "data_subject_request_opened";
+const STARTED_ACTION: &str = "data_subject_request_processing_started";
+const COMPLETED_ACTION: &str = "data_subject_request_completed";
+const REJECTED_ACTION: &str = "data_subject_request_rejected";
+
+/// Kelompok status antrean (parameter `status`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum QueueStatus {
+    /// Diterima dan Diproses (bawaan).
+    Open,
+    /// Satu status saja.
+    Only(RequestStatus),
+}
+
+impl QueueStatus {
+    fn statuses(self) -> Vec<String> {
+        match self {
+            Self::Open => vec![
+                RequestStatus::Received.as_str().to_owned(),
+                RequestStatus::InProgress.as_str().to_owned(),
+            ],
+            Self::Only(s) => vec![s.as_str().to_owned()],
+        }
+    }
+
+    fn is_open(self) -> bool {
+        match self {
+            Self::Open => true,
+            Self::Only(s) => s.is_open(),
+        }
+    }
+}
+
+/// Saringan tanda batas waktu (parameter `urgency`, hanya untuk permintaan yang masih berjalan).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum UrgencyFilter {
+    /// Sisa lebih dari 12 jam.
+    OnTrack,
+    /// Sisa 12 jam atau kurang, belum lewat (US-1603 AC2).
+    Urgent,
+    /// Batas waktu sudah lewat.
+    Overdue,
+}
+
+/// Masukan antrean.
+#[derive(Debug, Clone)]
+pub(super) struct QueueInput {
+    pub(super) status: QueueStatus,
+    pub(super) urgency: Option<UrgencyFilter>,
+    pub(super) request_type: Option<DataSubjectRequestType>,
+    /// Nomor `DS-YYMMDD-XXXXXX` persis (huruf besar setelah dinormalkan handler).
+    pub(super) request_number: Option<String>,
+    pub(super) cursor: Option<Uuid>,
+    pub(super) limit: Option<i64>,
+}
+
+/// Satu baris antrean (tanpa keterangan pemohon).
+#[derive(Debug, Clone)]
+pub(super) struct StaffSummary {
+    pub(super) id: Uuid,
+    pub(super) request_number: String,
+    pub(super) request_type: DataSubjectRequestType,
+    pub(super) patient_id: Uuid,
+    pub(super) care_recipient_id: Uuid,
+    pub(super) status: RequestStatus,
+    pub(super) created_at: OffsetDateTime,
+    pub(super) due_at: OffsetDateTime,
+    pub(super) status_since: OffsetDateTime,
+    pub(super) urgency: Urgency,
+    /// Detik menuju batas waktu menurut jam server (negatif = sudah lewat); `None` untuk Selesai dan Ditolak.
+    pub(super) seconds_remaining: Option<i64>,
+}
+
+fn staff_summary(r: &StaffRow, now: OffsetDateTime) -> Result<StaffSummary, RequestError> {
+    let status = RequestStatus::parse(&r.status).ok_or(RequestError::Internal("corrupt_row"))?;
+    let u = urgency(status, r.due_at, now);
+    Ok(StaffSummary {
+        id: r.id,
+        request_number: r.request_number.clone(),
+        request_type: DataSubjectRequestType::parse(&r.request_type)
+            .ok_or(RequestError::Internal("corrupt_row"))?,
+        patient_id: r.patient_id,
+        care_recipient_id: r.care_recipient_id,
+        status,
+        created_at: r.created_at,
+        due_at: r.due_at,
+        status_since: r.status_since,
+        urgency: u,
+        seconds_remaining: (u != Urgency::Closed).then(|| (r.due_at - now).whole_seconds()),
+    })
+}
+
+/// US-1603 AC1, AC2: antrean Petugas PDP. Yang masih berjalan: batas waktu terdekat dulu; Selesai/Ditolak: yang
+/// terakhir diputuskan dulu. Saringan batas waktu untuk Selesai/Ditolak ditolak `422`.
+pub(super) async fn queue(
+    ctx: &Ctx<'_>,
+    input: QueueInput,
+) -> Result<(Vec<StaffSummary>, Meta), RequestError> {
+    let now = ctx.clock.now();
+    let limit = page_size(input.limit)?;
+    if input.urgency.is_some() && !input.status.is_open() {
+        return Err(RequestError::Validation(vec![FieldError::new(
+            "urgency",
+            "not_applicable",
+            "Tanda batas waktu hanya untuk permintaan yang belum selesai",
+        )]));
+    }
+    let (due_after, due_until) = match input.urgency {
+        None => (None, None),
+        Some(UrgencyFilter::OnTrack) => (Some(now + URGENT_WINDOW), None),
+        Some(UrgencyFilter::Urgent) => (Some(now), Some(now + URGENT_WINDOW)),
+        Some(UrgencyFilter::Overdue) => (None, Some(now)),
+    };
+    let statuses = input.status.statuses();
+    let filter = QueueFilter {
+        statuses: &statuses,
+        request_type: input.request_type.map(DataSubjectRequestType::as_str),
+        request_number: input.request_number.as_deref(),
+        due_after,
+        due_until,
+        after: input.cursor,
+        limit: limit.saturating_add(1),
+    };
+    let mut rows = if input.status.is_open() {
+        repo::open_queue(ctx.pool, &filter).await?
+    } else {
+        repo::closed_queue(ctx.pool, &filter).await?
+    };
+    let keep = usize::try_from(limit).map_err(|_| RequestError::Internal("limit"))?;
+    let has_more = rows.len() > keep;
+    rows.truncate(keep);
+    let next_cursor = if has_more {
+        rows.last().map(|r| r.id.hyphenated().to_string())
+    } else {
+        None
+    };
+    let items = rows
+        .iter()
+        .map(|r| staff_summary(r, now))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok((
+        items,
+        Meta {
+            next_cursor,
+            has_more,
+        },
+    ))
+}
+
+/// Angka antrean yang masih berjalan (US-1603 AC1, AC2).
+#[derive(Debug, Clone, Copy)]
+pub(super) struct QueueCountsView {
+    pub(super) received: i64,
+    pub(super) in_progress: i64,
+    pub(super) urgent: i64,
+    pub(super) overdue: i64,
+    pub(super) as_of: OffsetDateTime,
+}
+
+pub(super) async fn queue_counts(ctx: &Ctx<'_>) -> Result<QueueCountsView, RequestError> {
+    let now = ctx.clock.now();
+    let c = repo::queue_counts(ctx.pool, now, now + URGENT_WINDOW).await?;
+    Ok(QueueCountsView {
+        received: c.received,
+        in_progress: c.in_progress,
+        urgent: c.urgent,
+        overdue: c.overdue,
+        as_of: now,
+    })
+}
+
+/// Satu tahap riwayat untuk staf.
+#[derive(Debug, Clone)]
+pub(super) struct StaffStage {
+    pub(super) status: RequestStatus,
+    pub(super) reason_code: Option<String>,
+    pub(super) actor_type: String,
+    pub(super) at: OffsetDateTime,
+}
+
+/// Detail permintaan untuk Petugas PDP. `Debug` manual: keterangan dan tanggapan (PII) tidak pernah tercetak.
+#[derive(Clone)]
+pub(super) struct StaffView {
+    pub(super) summary: StaffSummary,
+    /// Waktu autentikasi ulang pemohon dengan password saat mengajukan (verifikasi identitas pemohon, US-1602 AC1).
+    pub(super) reauthenticated_at: OffsetDateTime,
+    /// Subjek adalah pemilik akun (`true`) atau anggota keluarganya (`false`); `None` bila data penerima layanan
+    /// sudah terhapus.
+    pub(super) subject_is_account_owner: Option<bool>,
+    pub(super) detail: Option<String>,
+    pub(super) stages: Vec<StaffStage>,
+    pub(super) response: Option<ResponseView>,
+}
+
+impl fmt::Debug for StaffView {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("StaffView")
+            .field("summary", &self.summary)
+            .field("stages", &self.stages)
+            .field("response", &self.response)
+            .finish_non_exhaustive()
+    }
+}
+
+fn client_ip(p: &Principal) -> Result<IpAddr, RequestError> {
+    p.client_ip().ok_or_else(|| {
+        tracing::error!("data_subject_request_client_ip_missing");
+        RequestError::Internal("client_ip_missing")
+    })
+}
+
+fn staff_actor(p: &Principal) -> Result<AuditActor, RequestError> {
+    let roles = p
+        .sub_roles()
+        .iter()
+        .map(|r| audit_code(r.as_str()))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(AuditActor::account(
+        p.account_id(),
+        audit_code(p.account_type().as_str())?,
+        roles,
+    ))
+}
+
+fn staff_context(p: &Principal, ip: IpAddr) -> AuditContext {
+    AuditContext::new(
+        p.correlation_id(),
+        Source::component(SourceComponent::Backoffice).ip(ip),
+    )
+}
+
+fn code_value(v: &str) -> Result<Value, RequestError> {
+    Value::code(v).map_err(|_| RequestError::Internal("audit_value"))
+}
+
+/// US-1603: detail permintaan untuk Petugas PDP. E-05 pembukaan di-commit sebelum keterangan dan tanggapan
+/// didekripsi.
+pub(super) async fn staff_request(
+    ctx: &Ctx<'_>,
+    principal: &Principal,
+    request_id: Uuid,
+) -> Result<StaffView, RequestError> {
+    let now = ctx.clock.now();
+    let Some(row) = repo::staff_request(ctx.pool, request_id).await? else {
+        return Err(RequestError::NotFound);
+    };
+    let summary = staff_summary(&row, now)?;
+    let ip = client_ip(principal)?;
+    let event = AuditEvent::new(
+        EventCode::E05,
+        audit_code(OPENED_ACTION)?,
+        staff_actor(principal)?,
+        ObjectRef::with_uuid(&DATA_SUBJECT_REQUEST_OBJECT, request_id),
+    )
+    .subject(Subject::care_recipient(row.care_recipient_id))
+    .outcome(Outcome::success())
+    .context(&staff_context(principal, ip));
+    in_audited_tx(ctx.pool, ctx.clock, move |_conn| {
+        Box::pin(async move { Ok::<_, Infallible>(((), vec![event])) })
+    })
+    .await
+    .map_err(|e| match e {
+        AuditedTxError::Work(never) => match never {},
+        AuditedTxError::Audit(_) => RequestError::Internal("audit"),
+        AuditedTxError::Database { .. } => RequestError::Unavailable,
+    })?;
+
+    let owner = profile::care_recipient_owner(ctx.pool, row.care_recipient_id)
+        .await
+        .map_err(profile_error)?;
+    let stages = super::dsr_repo::status_events(ctx.pool, request_id)
+        .await?
+        .into_iter()
+        .map(|e| {
+            Ok(StaffStage {
+                status: RequestStatus::parse(&e.to_status)
+                    .ok_or(RequestError::Internal("corrupt_row"))?,
+                reason_code: e.reason_code,
+                actor_type: e.actor_type,
+                at: e.created_at,
+            })
+        })
+        .collect::<Result<Vec<_>, RequestError>>()?;
+    let detail = open_detail(ctx, request_id).await?;
+    let response = open_response(ctx, request_id).await?;
+    Ok(StaffView {
+        summary,
+        reauthenticated_at: row.reauthenticated_at,
+        subject_is_account_owner: owner.map(|o| o.is_account_owner()),
+        detail,
+        stages,
+        response,
+    })
+}
+
+/// Status setelah tindakan Petugas PDP.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct StatusChanged {
+    pub(super) id: Uuid,
+    pub(super) status: RequestStatus,
+    pub(super) changed_at: OffsetDateTime,
+}
+
+fn staff_transition_error(e: TransitionError<RequestStatus, RepoError>) -> RequestError {
+    match e {
+        TransitionError::NotAllowed { .. } | TransitionError::Contended => {
+            RequestError::StatusConflict
+        }
+        TransitionError::Store(e) => repo_error(e),
+        TransitionError::ProjectionMismatch | TransitionError::VersionOverflow => {
+            RequestError::Internal("status_transition")
+        }
+    }
+}
+
+/// US-1603 AC3 (tahap penanganan): Petugas PDP mulai memproses permintaan yang Diterima.
+pub(super) async fn start(
+    ctx: &Ctx<'_>,
+    principal: &Principal,
+    request_id: Uuid,
+) -> Result<StatusChanged, RequestError> {
+    let now = ctx.clock.now();
+    let Some(row) = repo::staff_request(ctx.pool, request_id).await? else {
+        return Err(RequestError::NotFound);
+    };
+    let ip = client_ip(principal)?;
+    let actor = staff_actor(principal)?;
+    let audit_ctx = staff_context(principal, ip);
+    let account_id = principal.account_id();
+    let correlation_id = principal.correlation_id();
+    let care_recipient_id = row.care_recipient_id;
+    in_audited_tx(ctx.pool, ctx.clock, move |conn| {
+        Box::pin(async move {
+            let mut store = RequestStatusStore {
+                conn: &mut *conn,
+                request_id,
+                details: EventDetails {
+                    event_id: new_id(),
+                    actor: Actor::PrivacyOfficer,
+                    actor_account_id: account_id,
+                    correlation_id,
+                    at: now,
+                    reason_code: None,
+                },
+            };
+            let step = status_flow::transition(
+                &mut store,
+                &RequestRules::new(Actor::PrivacyOfficer),
+                RequestStatus::InProgress,
+            )
+            .await
+            .map_err(staff_transition_error)?;
+            let event = AuditEvent::new(
+                EventCode::E13,
+                audit_code(STARTED_ACTION)?,
+                actor,
+                ObjectRef::with_uuid(&DATA_SUBJECT_REQUEST_OBJECT, request_id),
+            )
+            .subject(Subject::care_recipient(care_recipient_id))
+            .change(FieldChange::new(
+                "status",
+                step.from.map(|s| code_value(s.as_str())).transpose()?,
+                Some(code_value(step.to.as_str())?),
+            ))
+            .outcome(Outcome::success())
+            .context(&audit_ctx);
+            Ok(((), vec![event]))
+        })
+    })
+    .await
+    .map_err(audited_error)?;
+    Ok(StatusChanged {
+        id: request_id,
+        status: RequestStatus::InProgress,
+        changed_at: now,
+    })
+}
+
+/// Masukan keputusan. `Debug` manual: tanggapan (PII) tidak pernah tercetak.
+pub(super) struct DecideInput<'a> {
+    pub(super) decision: Decision,
+    pub(super) response: &'a str,
+}
+
+impl fmt::Debug for DecideInput<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("DecideInput")
+            .field("decision", &self.decision)
+            .finish_non_exhaustive()
+    }
+}
+
+/// US-1603 AC3, AC7: Petugas PDP menyelesaikan atau menolak permintaan yang sedang diproses dengan tanggapan tertulis
+/// (dan kode alasan untuk penolakan). Tanggapan tersimpan terenkripsi dan tampil di detail permintaan pasien.
+pub(super) async fn decide(
+    ctx: &Ctx<'_>,
+    principal: &Principal,
+    request_id: Uuid,
+    input: DecideInput<'_>,
+) -> Result<StatusChanged, RequestError> {
+    let now = ctx.clock.now();
+    let Some(row) = repo::staff_request(ctx.pool, request_id).await? else {
+        return Err(RequestError::NotFound);
+    };
+    let request_type = DataSubjectRequestType::parse(&row.request_type)
+        .ok_or(RequestError::Internal("corrupt_row"))?;
+    if input.decision == Decision::Complete && completion_blocked(request_type) {
+        return Err(RequestError::Validation(vec![FieldError::new(
+            "outcome",
+            "erasure_blocked",
+            "Permintaan penghapusan belum dapat diselesaikan sampai aturan retensi ditetapkan (US-1605). Tolak dengan \
+             alasan kewajiban simpan atau biarkan tetap diproses",
+        )]));
+    }
+    let text = normalize_response(input.response).map_err(|e| RequestError::Validation(vec![e]))?;
+    let ip = client_ip(principal)?;
+    // Status dibaca ulang di transaksi oleh status-flow; pemeriksaan awal ini hanya menghindari panggilan Transit untuk
+    // permintaan yang jelas tidak sedang diproses.
+    if RequestStatus::parse(&row.status) != Some(RequestStatus::InProgress) {
+        return Err(RequestError::StatusConflict);
+    }
+    let data_key_id = {
+        let detail = super::dsr_repo::detail(ctx.pool, request_id).await?;
+        detail.data_key_id
+    };
+    let key = open_key(ctx, request_id, data_key_id)
+        .await?
+        .ok_or(RequestError::Internal("data_key_shredded"))?;
+    let response_id = new_id();
+    let response_enc = key
+        .seal(
+            EncryptionContext::DATA_SUBJECT_REQUEST_RESPONSE,
+            response_id,
+            text.as_bytes(),
+        )
+        .map_err(crypto_error)?;
+    drop((key, text));
+
+    let actor = staff_actor(principal)?;
+    let audit_ctx = staff_context(principal, ip);
+    let account_id = principal.account_id();
+    let correlation_id = principal.correlation_id();
+    let decision = input.decision;
+    let to = decision.status();
+    in_audited_tx(ctx.pool, ctx.clock, move |conn| {
+        Box::pin(async move {
+            let target = repo::decision_target(&mut *conn, request_id)
+                .await?
+                .ok_or(RequestError::NotFound)?;
+            if target.data_key_id != data_key_id {
+                return Err(RequestError::Internal("data_key_changed"));
+            }
+            let mut store = RequestStatusStore {
+                conn: &mut *conn,
+                request_id,
+                details: EventDetails {
+                    event_id: new_id(),
+                    actor: Actor::PrivacyOfficer,
+                    actor_account_id: account_id,
+                    correlation_id,
+                    at: now,
+                    reason_code: decision.reason_code(),
+                },
+            };
+            let step =
+                status_flow::transition(&mut store, &RequestRules::new(Actor::PrivacyOfficer), to)
+                    .await
+                    .map_err(staff_transition_error)?;
+            repo::insert_response(
+                &mut *conn,
+                &NewResponse {
+                    id: response_id,
+                    created_at: now,
+                    created_by: account_id,
+                    request_id,
+                    response_enc: &response_enc,
+                    data_key_id,
+                },
+            )
+            .await?;
+            let action = match decision {
+                Decision::Complete => COMPLETED_ACTION,
+                Decision::Reject(_) => REJECTED_ACTION,
+            };
+            let mut event = AuditEvent::new(
+                EventCode::E13,
+                audit_code(action)?,
+                actor,
+                ObjectRef::with_uuid(&DATA_SUBJECT_REQUEST_OBJECT, request_id),
+            )
+            .subject(Subject::care_recipient(target.care_recipient_id))
+            .change(FieldChange::new(
+                "status",
+                step.from.map(|s| code_value(s.as_str())).transpose()?,
+                Some(code_value(step.to.as_str())?),
+            ));
+            if let Some(reason) = decision.reason_code() {
+                event = event.change(FieldChange::new(
+                    "reason_code",
+                    None,
+                    Some(code_value(reason)?),
+                ));
+            }
+            let event = event.outcome(Outcome::success()).context(&audit_ctx);
+            Ok(((), vec![event]))
+        })
+    })
+    .await
+    .map_err(audited_error)?;
+    Ok(StatusChanged {
+        id: request_id,
+        status: to,
+        changed_at: now,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // trace: US-1603 AC1 (antrean bawaan = belum selesai)
+    #[test]
+    fn open_queue_covers_received_and_in_progress_only() {
+        assert_eq!(
+            QueueStatus::Open.statuses(),
+            vec!["received".to_owned(), "in_progress".to_owned()]
+        );
+        assert!(QueueStatus::Open.is_open());
+        assert!(QueueStatus::Only(RequestStatus::Received).is_open());
+        assert!(!QueueStatus::Only(RequestStatus::Completed).is_open());
+        assert!(!QueueStatus::Only(RequestStatus::Rejected).is_open());
+    }
+}

@@ -386,6 +386,7 @@ pub(crate) fn backoffice_router() -> PolicyRouter<AppState> {
         .merge(identity::backoffice_router())
         .merge(identity::backoffice_profile_router())
         .merge(platform::backoffice_router())
+        .merge(privacy::backoffice_router())
 }
 
 /// Router API aplikasi pasien (`openapi/pasien.json`, awalan `/patient/v1`, KEPUTUSAN-120, realm `pasien`).
@@ -571,7 +572,9 @@ mod tests {
         // + 1 slot unggah dokumen perusahaan buatan Verifikator (US-1903 AC1, TD-633)
         // + 3 tarif PPN PB-21 khusus Keuangan (US-812 AC4: simpan, riwayat, batalkan tarif mendatang)
         // + 2 pemeriksaan dokumen izin dan keputusan verifikasi rekanan khusus Verifikator (US-205 AC2)
-        assert_eq!(entries.len(), 126);
+        // + 5 permintaan hak subjek data khusus Petugas PDP (US-1603: antrean, angka antrean, detail, mulai proses,
+        //   keputusan)
+        assert_eq!(entries.len(), 131);
         for ((method, path), policy) in entries {
             assert!(path.starts_with("/backoffice/v1/"), "{path}");
             if path == "/backoffice/v1/me" {
@@ -800,7 +803,10 @@ mod tests {
                 );
                 continue;
             }
-            let role = if path.starts_with("/backoffice/v1/complaints") {
+            let role = if path.starts_with("/backoffice/v1/data-subject-request") {
+                // trace: US-1603 (permintaan hak subjek data hanya Petugas PDP, default deny)
+                authz::AdminSubRole::PrivacyOfficer
+            } else if path.starts_with("/backoffice/v1/complaints") {
                 // trace: US-1104 (tiket keluhan hanya Layanan Pelanggan, default deny)
                 authz::AdminSubRole::CustomerService
             } else if path.starts_with("/backoffice/v1/identity-verification")
@@ -835,10 +841,19 @@ mod tests {
         // + 4 perangkat dan sesi aktif (US-110: minta daftar, baca daftar, akhiri satu sesi, akhiri semua sesi lain)
         // + 4 kotak notifikasi (US-1001 AC4: daftar, jumlah belum dibaca, tandai satu, tandai semua dibaca)
         // + 2 pencarian dan detail klinik/lab (US-401)
-        assert_eq!(entries.len(), 39);
+        // + 1 penarikan persetujuan (US-1601 AC2, AC4) + 2 konten aplikasi tanpa login (US-1102: daftar, detail)
+        assert_eq!(entries.len(), 42);
         for ((method, path), policy) in entries {
             assert!(path.starts_with("/patient/v1/"), "{path}");
             match (method.as_str(), path.as_str()) {
+                ("GET", "/patient/v1/contents" | "/patient/v1/contents/{content_id}") => {
+                    // trace: US-1102 AC1 (konten tayang terbuka untuk pengguna yang belum masuk)
+                    assert_eq!(
+                        policy,
+                        &Policy::Public(PublicReason::PublicContent),
+                        "{path}"
+                    );
+                }
                 ("GET", "/patient/v1/consent-texts/current") => {
                     // trace: US-104 AC1 (teks persetujuan terbuka untuk layar pendaftaran)
                     assert_eq!(

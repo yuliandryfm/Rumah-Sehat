@@ -504,15 +504,15 @@ describe("DaftarPeserta dengan grup (US-1919, CR-051 P3)", () => {
     render(<DaftarPeserta csrfToken="c" klien={klienPeserta({ daftar })} klienGrup={kg} />, dalamMain);
     await screen.findByRole("table");
     const pilih = await screen.findByLabelText("Grup:");
-    await waitFor(() => {
-      expect(within(pilih).getAllByRole("option")).toHaveLength(4);
-    });
-    fireEvent.change(pilih, { target: { value: GID2 } });
+    fireEvent.click(pilih);
+    expect(within(screen.getByRole("listbox")).getAllByRole("option")).toHaveLength(4);
+    fireEvent.click(screen.getByRole("option", { name: "Gudang Cikarang" }));
     await waitFor(() => {
       expect(daftar).toHaveBeenLastCalledWith({ grupId: GID2 });
     });
     expect(await screen.findByText("Grup: Gudang Cikarang")).toBeTruthy();
-    fireEvent.change(pilih, { target: { value: "__tanpa__" } });
+    fireEvent.click(pilih);
+    fireEvent.click(screen.getByRole("option", { name: "Tanpa grup" }));
     await waitFor(() => {
       expect(daftar).toHaveBeenLastCalledWith({ tanpaGrup: true });
     });
@@ -629,7 +629,8 @@ describe("Tambah dan detail peserta dengan grup", () => {
     fireEvent.change(screen.getByLabelText("Nama lengkap"), { target: { value: "Budi Santoso" } });
     fireEvent.change(screen.getByLabelText("Email"), { target: { value: "budi@contoh.co.id" } });
     fireEvent.change(screen.getByLabelText("Tanggal"), { target: { value: "17" } });
-    fireEvent.change(screen.getByLabelText("Bulan"), { target: { value: "5" } });
+    fireEvent.click(screen.getByLabelText("Bulan"));
+    fireEvent.click(screen.getByRole("option", { name: "Mei" }));
     fireEvent.change(screen.getByLabelText("Tahun"), { target: { value: "1990" } });
     await waitFor(() => {
       expect(screen.getByRole("button", { name: "Pilih grup" }).hasAttribute("disabled")).toBe(false);
@@ -653,7 +654,8 @@ describe("Tambah dan detail peserta dengan grup", () => {
     fireEvent.change(screen.getByLabelText("Nama lengkap"), { target: { value: "Budi Santoso" } });
     fireEvent.change(screen.getByLabelText("Email"), { target: { value: "budi@contoh.co.id" } });
     fireEvent.change(screen.getByLabelText("Tanggal"), { target: { value: "17" } });
-    fireEvent.change(screen.getByLabelText("Bulan"), { target: { value: "5" } });
+    fireEvent.click(screen.getByLabelText("Bulan"));
+    fireEvent.click(screen.getByRole("option", { name: "Mei" }));
     fireEvent.change(screen.getByLabelText("Tahun"), { target: { value: "1990" } });
     fireEvent.click(screen.getByRole("button", { name: "Simpan peserta" }));
     expect(await screen.findByText(/Salah satu grup yang dipilih tidak ditemukan/)).toBeTruthy();

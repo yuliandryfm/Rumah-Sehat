@@ -8,9 +8,12 @@
 //! US-1103 (backend) dan US-1104 (CR-047): tiket keluhan (DD A16): pasien mengajukan dan membalas
 //! (`/patient/v1/complaints`), Layanan Pelanggan mengelola antrean, status, balasan, penerusan ke rekanan,
 //! dan pencatatan tanggapan rekanan (`/backoffice/v1/complaints`). Berkas `complaint_*`.
+//! US-1102: konten kanal aplikasi yang sedang tayang untuk aplikasi pasien tanpa login (`/patient/v1/contents`),
+//! berkas `app_content_http`; gambar lewat endpoint gambar publik yang sama dengan situs.
 //! Submodul privat (coding-standards §1.3); hanya `api` (perakitan aplikasi) yang terlihat dari luar.
 
 pub mod api;
+mod app_content_http;
 mod complaint_domain;
 mod complaint_dto;
 mod complaint_http;
@@ -34,9 +37,10 @@ pub(crate) fn backoffice_router() -> PolicyRouter<AppState> {
     http::router().merge(complaint_http::staff_router())
 }
 
-/// Rute aplikasi pasien modul ini (`/patient/v1`, `openapi/pasien.json`): tiket keluhan (US-1103).
+/// Rute aplikasi pasien modul ini (`/patient/v1`, `openapi/pasien.json`): konten aplikasi (US-1102) dan tiket keluhan
+/// (US-1103).
 pub(crate) fn patient_router() -> PolicyRouter<AppState> {
-    complaint_http::patient_router()
+    app_content_http::router().merge(complaint_http::patient_router())
 }
 
 /// Rute konten publik tanpa login (`openapi/public.json`, F1-T94): hanya konten Tayang kanal situs.

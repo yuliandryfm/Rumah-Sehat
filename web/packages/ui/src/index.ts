@@ -11,6 +11,7 @@ export { Icon, JALUR_IKON, type IconName, type IconProps } from "./Icon.tsx";
 export { BrandLogo, BrandWatermark, JALUR_LOGO, WARNA_LOGO, type BrandLogoProps } from "./Logo.tsx";
 export { PageHeader, type PageHeaderProps } from "./PageHeader.tsx";
 export { RadioCard, RadioCardGroup, type RadioCardGroupProps, type RadioCardProps } from "./RadioCard.tsx";
+export { Select, type SelectOption, type SelectProps } from "./Select.tsx";
 export { Skeleton, type SkeletonProps } from "./Skeleton.tsx";
 export { StatTile, type StatTileProps } from "./StatTile.tsx";
 export { STATE_KOMPONEN, type KomponenName, type StateName } from "./states.ts";

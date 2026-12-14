@@ -174,6 +174,13 @@ impl EncryptionContext {
         container_type: ContainerType::DataSubjectRequest,
     };
 
+    /// `data_subject_request_response.response_enc`: tanggapan tertulis Petugas PDP kepada pemohon (PII), wadah
+    /// `data_subject_request` yang sama dengan keterangan pemohon (DD A17.4; US-1603 AC3, AC7).
+    pub const DATA_SUBJECT_REQUEST_RESPONSE: Self = Self {
+        id: "data_subject_request_response.response_enc",
+        container_type: ContainerType::DataSubjectRequest,
+    };
+
     /// Seluruh registri. Kolom `_enc` baru wajib ditambahkan di sini pada task yang membuat kolomnya.
     pub const ALL: &'static [Self] = &[
         Self::IDENTITY_DOCUMENT_NIK,
@@ -186,6 +193,7 @@ impl EncryptionContext {
         Self::CAR_VERIFICATION_NOTE,
         Self::PARTNER_BANK_ACCOUNT_NUMBER,
         Self::DATA_SUBJECT_REQUEST_DETAIL,
+        Self::DATA_SUBJECT_REQUEST_RESPONSE,
     ];
 
     /// Pengenal logis kolom.
