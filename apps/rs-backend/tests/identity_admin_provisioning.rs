@@ -62,6 +62,8 @@ struct KcUser {
     attrs: Vec<String>,
     enabled: bool,
     creds: Vec<String>,
+    /// Sesi online (`GET users/{id}/sessions`, US-207: penonaktifan mencabut setiap sesi).
+    sessions: Vec<String>,
 }
 
 #[derive(Default)]
@@ -157,6 +159,7 @@ async fn any(
                 attrs,
                 enabled: json_body["enabled"].as_bool().unwrap_or(false),
                 creds: Vec::new(),
+                sessions: Vec::new(),
             });
             let hook = f.on_create.lock().unwrap().take();
             if let Some((pool, account)) = hook {
@@ -204,6 +207,13 @@ async fn any(
                     .iter()
                     .map(|c| json!({"id": "c", "type": c, "createdDate": 1}))
                     .collect(),
+            ))
+            .into_response(),
+            None => StatusCode::NOT_FOUND.into_response(),
+        },
+        ("GET", _, [id, "sessions"]) => match f.user(id) {
+            Some(u) => axum::Json(Value::Array(
+                u.sessions.iter().map(|s| json!({"id": s})).collect(),
             ))
             .into_response(),
             None => StatusCode::NOT_FOUND.into_response(),
@@ -585,7 +595,8 @@ async fn invited_admin_is_created_adopted_and_sent_a_totp_activation_link_by_the
     assert!(!raw.contains(&mail) && !raw.contains(&subject));
 }
 
-// trace: US-208 AC2, AC5, TD-102, ADR-030 butir 3 (penonaktifan: status aplikasi dulu, Keycloak lewat worker)
+// trace: US-208 AC2, AC5, TD-102, ADR-030 butir 3 (penonaktifan: status aplikasi dulu, Keycloak lewat worker); US-207
+// review keamanan BLOKIR-1 (PUT enabled=false dulu, lalu GET sesi + pencabutan `account_deactivated`, lalu logout)
 #[tokio::test]
 async fn deactivated_admin_is_disabled_and_logged_out_in_keycloak_by_the_worker() {
     let _g = SERIAL.lock().await;
@@ -604,6 +615,11 @@ async fn deactivated_admin_is_disabled_and_logged_out_in_keycloak_by_the_worker(
     .execute(&env.pool)
     .await
     .unwrap();
+    // Dua sesi online dengan ID unik untuk test ini (session_revocation dipakai bersama test lain).
+    let sesi: Vec<String> = (0..2)
+        .map(|_| format!("sesi-admin-{}", new_id().simple()))
+        .collect();
+    env.kc.edit(&subject, |u| u.sessions = sesi.clone());
     let before = env.kc.calls().len();
     env.svc
         .deactivate_admin(&actor(sa), id, "Kontrak berakhir")
@@ -624,10 +640,27 @@ async fn deactivated_admin_is_disabled_and_logged_out_in_keycloak_by_the_worker(
         tail,
         [
             ("PUT".to_string(), format!("{USERS}/{subject}")),
+            ("GET".to_string(), format!("{USERS}/{subject}/sessions")),
             ("POST".to_string(), format!("{USERS}/{subject}/logout")),
         ]
     );
     assert_eq!(env.intent_state(id, "disable_user").await, "succeeded");
+    let mut revoked: Vec<(String, String)> = sqlx::query_as(
+        "SELECT idp_session_id, reason_code FROM app.session_revocation \
+         WHERE account_id = $1 AND idp_session_id = ANY($2) ORDER BY idp_session_id",
+    )
+    .bind(id)
+    .bind(&sesi)
+    .fetch_all(&env.pool)
+    .await
+    .unwrap();
+    revoked.sort();
+    let mut expected: Vec<(String, String)> = sesi
+        .iter()
+        .map(|s| (s.clone(), "account_deactivated".to_string()))
+        .collect();
+    expected.sort();
+    assert_eq!(revoked, expected);
 }
 
 // trace: US-208 TD-102, ADR-030 butir 3 dan 6 (negatif: realm tanpa kredensial tidak dipanggil; email aktivasi tidak
@@ -977,6 +1010,7 @@ async fn abandoned_invitation_releases_sub_roles_and_staff_nik() {
         attrs: Vec::new(),
         enabled: true,
         creds: Vec::new(),
+        sessions: Vec::new(),
     });
     let id = env
         .svc

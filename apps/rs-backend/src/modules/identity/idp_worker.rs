@@ -536,6 +536,7 @@ impl IdpWorker {
                 .map(Step::Finish),
             IdpJobKind::ListSessions => self.list_sessions(&intent, &kc).await.map(Step::Finish),
             IdpJobKind::EndSession => self.end_session(&intent, &kc).await.map(Step::Finish),
+            IdpJobKind::EnableUser => self.enable_user(&intent, &kc).await.map(Step::Finish),
         };
         match stepped {
             Ok(Step::Finish(finish)) => self.finish(&intent, &lease, finish).await,
@@ -728,17 +729,144 @@ impl IdpWorker {
         let Some(subject) = i.idp_subject.as_deref() else {
             return Ok(Finish::Rejected(Refusal::AccountState));
         };
+        // US-207 AC1/AC4 (KU-10; review keamanan US-207 catatan 1): PUT `enabled=false` DULU, sehingga tidak ada celah
+        // bagi sesi baru di antara pembacaan daftar sesi dan penonaktifan; baru sesudahnya setiap sesi online dicabut di
+        // `session_revocation` (alasan `account_deactivated`) SEBELUM logout, pola reset faktor (KEPUTUSAN-1023).
+        self.disable_and_close(i, kc, subject).await?;
+        Ok(Finish::Succeeded {
+            adopt: None,
+            found: None,
+        })
+    }
+
+    /// `PUT users/{id}` `enabled=false`, lalu [`Self::close_sessions`] (penonaktifan dan pembalik gagal-tertutup
+    /// `enable_user`).
+    async fn disable_and_close(
+        &self,
+        i: &Intent,
+        kc: &IdpAdminCalls<'_>,
+        subject: &str,
+    ) -> Result<(), &'static str> {
         match kc.disable(i.realm, subject).await {
             Ok(()) | Err(KeycloakError::NotFound) => {}
             Err(e) => return Err(transient_code(e)),
         }
+        self.close_sessions(i, kc, subject).await
+    }
+
+    /// `GET users/{id}/sessions`, pencabutan setiap sesi online di `session_revocation` (alasan `account_deactivated`),
+    /// lalu `POST users/{id}/logout` (US-207; pengguna tidak ada = tanpa sesi). Status `inactive` sudah menolak semua
+    /// token akun ini; pencabutan per sesi menjaga token akses yang masih hidup tetap ditolak sesudah akun diaktifkan
+    /// kembali.
+    async fn close_sessions(
+        &self,
+        i: &Intent,
+        kc: &IdpAdminCalls<'_>,
+        subject: &str,
+    ) -> Result<(), &'static str> {
+        let sessions = match kc.sessions(i.realm, subject).await {
+            Ok(Some(s)) => s,
+            Ok(None) | Err(KeycloakError::NotFound) => Vec::new(),
+            Err(e) => return Err(transient_code(e)),
+        };
+        self.revoke_sessions(i, &sessions, RevocationReason::AccountDeactivated)
+            .await?;
         match kc.logout(i.realm, subject).await {
-            Ok(()) | Err(KeycloakError::NotFound) => Ok(Finish::Succeeded {
-                adopt: None,
-                found: None,
-            }),
+            Ok(()) | Err(KeycloakError::NotFound) => Ok(()),
             Err(e) => Err(transient_code(e)),
         }
+    }
+
+    /// Pencabutan sesi oleh worker di transaksi singkat sendiri, lalu salinan Valkey (gagal disalin = tetap tercatat di
+    /// PostgreSQL; penjaga sesi jatuh ke PostgreSQL saat Valkey tidak lengkap).
+    async fn revoke_sessions(
+        &self,
+        i: &Intent,
+        sessions: &[String],
+        reason: RevocationReason,
+    ) -> Result<(), &'static str> {
+        let recorded = record_worker_revocations(
+            &self.pool,
+            i.account_id,
+            sessions,
+            reason,
+            self.clock.as_ref(),
+        )
+        .await
+        .map_err(|_| "database")?;
+        for rec in &recorded {
+            match self.revocations.as_deref() {
+                Some(d) => {
+                    if d.publish_revocation(rec).await.is_err() {
+                        tracing::warn!(intent_id = %i.id, "idp_revocation_publish_deferred");
+                    }
+                }
+                None => tracing::warn!(intent_id = %i.id, "idp_revocation_not_published"),
+            }
+        }
+        Ok(())
+    }
+
+    /// US-207 AC4 (usulan amandemen ADR-030 2026-12-14): pengguna Keycloak diaktifkan kembali hanya bila akun aplikasi
+    /// `active` (admin sudah mengaktifkannya di transaksi beraudit). Sebelum PUT `enabled=true`, setiap sesi yang masih
+    /// tersisa dicabut dan di-logout ([`Self::close_sessions`], review keamanan US-207 BLOKIR-2): sesi penyerang yang
+    /// lolos karena niat `disable_user` gagal tidak hidup lagi. Sesudah PUT status dibaca ulang: akun yang dinonaktifkan
+    /// lagi selama job berjalan dikembalikan ke `enabled=false` beserta pencabutan dan logout, lalu niat ditolak
+    /// `account_state`, sehingga pengguna Keycloak tidak pernah tertinggal aktif untuk akun nonaktif.
+    ///
+    /// Akun yang tidak lagi `active` saat job dimulai (misalnya percobaan ulang sesudah PUT berhasil tetapi hasil gagal
+    /// dicatat): `GET users/{id}` dan bila pengguna masih `enabled`, dinonaktifkan kembali (gagal-tertutup, catatan 3).
+    async fn enable_user(
+        &self,
+        i: &Intent,
+        kc: &IdpAdminCalls<'_>,
+    ) -> Result<Finish, &'static str> {
+        let Some(subject) = i.idp_subject.as_deref() else {
+            return Ok(Finish::Rejected(Refusal::AccountState));
+        };
+        if i.account_status != "active" || i.account_deleted {
+            let still_enabled = match kc.user_full(i.realm, subject).await {
+                Ok(Some(u)) => u.enabled(),
+                Ok(None) | Err(KeycloakError::NotFound) => false,
+                Err(e) => return Err(transient_code(e)),
+            };
+            if still_enabled {
+                tracing::warn!(
+                    intent_id = %i.id,
+                    account_id = %i.account_id,
+                    security_relevant = true,
+                    "idp_enable_reverted_account_inactive"
+                );
+                self.disable_and_close(i, kc, subject).await?;
+            }
+            return Ok(Finish::Rejected(Refusal::AccountState));
+        }
+        self.close_sessions(i, kc, subject).await?;
+        match kc.enable(i.realm, subject).await {
+            Ok(()) => {}
+            Err(KeycloakError::NotFound) => return Ok(Finish::Rejected(Refusal::IdpUserMissing)),
+            Err(e) => return Err(transient_code(e)),
+        }
+        let status = {
+            let mut conn = self.pool.acquire().await.map_err(|_| "database")?;
+            idp_repo::live_account_status(&mut conn, i.account_id)
+                .await
+                .map_err(|_| "database")?
+        };
+        if status.as_deref() == Some("active") {
+            return Ok(Finish::Succeeded {
+                adopt: None,
+                found: None,
+            });
+        }
+        tracing::warn!(
+            intent_id = %i.id,
+            account_id = %i.account_id,
+            security_relevant = true,
+            "idp_enable_reverted_account_inactive"
+        );
+        self.disable_and_close(i, kc, subject).await?;
+        Ok(Finish::Rejected(Refusal::AccountState))
     }
 
     async fn logout_user(
@@ -1954,6 +2082,11 @@ async fn write_result(
                         Some(Value::Bool(false)),
                     ))
                     .change(FieldChange::changed("idp_sessions")),
+                IdpJobKind::EnableUser => e.change(FieldChange::new(
+                    "idp_enabled",
+                    None,
+                    Some(Value::Bool(true)),
+                )),
                 IdpJobKind::LogoutUser => e.change(FieldChange::changed("idp_sessions")),
                 IdpJobKind::DeleteOrphan => e
                     .change(FieldChange::new(
@@ -2312,6 +2445,7 @@ fn success_action(kind: IdpJobKind, purpose: IntentPurpose) -> &'static str {
         IdpJobKind::EndOtherSessions => "email_change_sessions_ended",
         IdpJobKind::ListSessions => "session_list_built",
         IdpJobKind::EndSession => "session_ended",
+        IdpJobKind::EnableUser => "idp_user_enabled",
     }
 }
 
@@ -2332,6 +2466,7 @@ fn failure_action(kind: IdpJobKind, purpose: IntentPurpose) -> &'static str {
         IdpJobKind::EndOtherSessions => "email_change_sessions_end_failed",
         IdpJobKind::ListSessions => "session_list_failed",
         IdpJobKind::EndSession => "session_end_refused",
+        IdpJobKind::EnableUser => "idp_user_enable_failed",
     }
 }
 

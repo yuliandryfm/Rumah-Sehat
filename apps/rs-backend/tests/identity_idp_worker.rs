@@ -56,6 +56,8 @@ struct KcUser {
     attrs: Vec<String>,
     enabled: bool,
     creds: Vec<String>,
+    /// Sesi online (`GET users/{id}/sessions`, US-207).
+    sessions: Vec<String>,
 }
 
 #[derive(Default)]
@@ -63,6 +65,9 @@ struct Kc {
     users: Mutex<Vec<KcUser>>,
     calls: Mutex<Vec<(String, String, Value)>>,
     down: AtomicBool,
+    /// US-207: saat `PUT enabled=true` diterima, akun aplikasi ini dinonaktifkan lebih dulu (penonaktifan bersamaan
+    /// selama job `enable_user` berjalan).
+    deactivate_on_enable: Mutex<Option<(PgPool, Uuid)>>,
 }
 
 type S = Arc<Kc>;
@@ -97,6 +102,7 @@ impl Kc {
             attrs,
             enabled: true,
             creds: Vec::new(),
+            sessions: Vec::new(),
         });
         id
     }
@@ -197,6 +203,13 @@ async fn any(
             .into_response(),
             None => StatusCode::NOT_FOUND.into_response(),
         },
+        ("GET", _, [id, "sessions"]) => match f.user(id) {
+            Some(u) => axum::Json(Value::Array(
+                u.sessions.iter().map(|s| json!({"id": s})).collect(),
+            ))
+            .into_response(),
+            None => StatusCode::NOT_FOUND.into_response(),
+        },
         ("PUT", _, [id, "execute-actions-email"]) | ("POST", _, [id, "logout"]) => {
             if f.user(id).is_some() {
                 StatusCode::NO_CONTENT.into_response()
@@ -209,6 +222,16 @@ async fn any(
                 return StatusCode::NOT_FOUND.into_response();
             }
             let enabled = json_body["enabled"].as_bool().unwrap_or(true);
+            let hook = f.deactivate_on_enable.lock().unwrap().take();
+            if enabled && let Some((pool, account)) = hook {
+                sqlx::query(
+                    "UPDATE app.account SET status = 'inactive', status_changed_at = now() WHERE id = $1",
+                )
+                .bind(account)
+                .execute(&pool)
+                .await
+                .unwrap();
+            }
             f.edit(id, |u| u.enabled = enabled);
             StatusCode::NO_CONTENT.into_response()
         }
@@ -944,6 +967,243 @@ async fn disable_requires_inactive_account_and_intent_realm_must_match_account()
     assert_eq!(out, JobOutcome::Completed(LeaseOutcome::Applied));
     assert!(!env.kc.user(&kc).unwrap().enabled);
     assert_eq!(env.kc.count("POST", "/logout"), 1, "{:?}", env.kc.calls());
+}
+
+async fn set_status(pool: &PgPool, account: Uuid, status: &str) {
+    sqlx::query("UPDATE app.account SET status = $2, status_changed_at = now() WHERE id = $1")
+        .bind(account)
+        .bind(status)
+        .execute(pool)
+        .await
+        .unwrap();
+}
+
+async fn revocations(pool: &PgPool, account: Uuid) -> Vec<(String, String)> {
+    sqlx::query_as::<_, (String, String)>(
+        "SELECT idp_session_id, reason_code FROM app.session_revocation WHERE account_id = $1 \
+         ORDER BY idp_session_id",
+    )
+    .bind(account)
+    .fetch_all(pool)
+    .await
+    .unwrap()
+}
+
+// trace: US-207 AC1, KU-10 (penonaktifan: PUT enabled=false dulu supaya tidak ada celah sesi baru, lalu setiap sesi
+// online dicabut di session_revocation sebelum logout, supaya token akses lama tetap ditolak sesudah akun diaktifkan
+// kembali; review keamanan US-207 catatan 1)
+#[tokio::test]
+async fn disable_disables_first_then_revokes_every_online_session_before_logging_out() {
+    let _g = SERIAL.lock().await;
+    let env = start().await;
+    let p = env
+        .register(&email("cabut-sesi"), IntentPurpose::HrInvitation)
+        .await;
+    let kc = env.provision(&p).await;
+    env.cancel_queued_idp_jobs().await;
+    let s1 = format!("sesi-{}", new_id().simple());
+    let s2 = format!("sesi-{}", new_id().simple());
+    env.kc
+        .edit(&kc, |u| u.sessions = vec![s1.clone(), s2.clone()]);
+    set_status(&env.pool, p.account_id, "inactive").await;
+    let calls_before = env.kc.calls().len();
+    env.record(
+        p.account_id,
+        IdpRealm::Korporat,
+        IdpJobKind::DisableUser,
+        IntentPurpose::AccountDeactivation,
+    )
+    .await
+    .unwrap();
+    let out = env.worker.handle(env.claim().await).await;
+    assert_eq!(out, JobOutcome::Completed(LeaseOutcome::Applied));
+    let mut expected = vec![
+        (s1, "account_deactivated".to_string()),
+        (s2, "account_deactivated".to_string()),
+    ];
+    expected.sort();
+    assert_eq!(revocations(&env.pool, p.account_id).await, expected);
+    let calls: Vec<(String, String)> = env.kc.calls()[calls_before..]
+        .iter()
+        .map(|(m, path, _)| (m.clone(), path.rsplit('/').next().unwrap().to_string()))
+        .collect();
+    assert_eq!(
+        calls,
+        vec![
+            ("PUT".to_string(), kc.clone()),
+            ("GET".to_string(), "sessions".to_string()),
+            ("POST".to_string(), "logout".to_string()),
+        ]
+    );
+    assert!(!env.kc.user(&kc).unwrap().enabled);
+}
+
+fn tail_calls(env_calls: &[(String, String, Value)], from: usize) -> Vec<(String, String)> {
+    env_calls[from..]
+        .iter()
+        .map(|(m, path, _)| (m.clone(), path.rsplit('/').next().unwrap().to_string()))
+        .collect()
+}
+
+// trace: US-207 AC4 (usulan amandemen ADR-030 2026-12-14; review keamanan US-207 BLOKIR-2): enable_user hanya untuk akun
+// aplikasi aktif; sebelum PUT `enabled=true` sisa sesi dicabut dan di-logout; akun yang dinonaktifkan lagi selama job
+// berjalan dikembalikan ke `enabled=false` beserta pencabutan dan logout (gagal-tertutup)
+#[tokio::test]
+async fn enable_user_requires_an_active_account_revokes_leftover_sessions_and_reverts_when_deactivated_meanwhile()
+ {
+    let _g = SERIAL.lock().await;
+    let env = start().await;
+    let p = env
+        .register(&email("aktif-lagi"), IntentPurpose::HrInvitation)
+        .await;
+    let kc = env.provision(&p).await;
+    env.cancel_queued_idp_jobs().await;
+    env.kc.edit(&kc, |u| u.enabled = false);
+
+    // (a) NEG: akun aplikasi masih nonaktif dan pengguna Keycloak nonaktif -> ditolak, hanya GET pengguna (nol tulis).
+    set_status(&env.pool, p.account_id, "inactive").await;
+    let calls_before = env.kc.calls().len();
+    let refused = env
+        .record(
+            p.account_id,
+            IdpRealm::Korporat,
+            IdpJobKind::EnableUser,
+            IntentPurpose::AccountReactivation,
+        )
+        .await
+        .unwrap();
+    let out = env.worker.handle(env.claim().await).await;
+    assert!(
+        matches!(out, JobOutcome::FailedInTx(LeaseOutcome::Applied, ref c) if c.as_str() == "account_state"),
+        "{out:?}"
+    );
+    assert_eq!(
+        tail_calls(&env.kc.calls(), calls_before),
+        vec![("GET".to_string(), kc.clone())]
+    );
+    assert!(!env.kc.user(&kc).unwrap().enabled);
+    assert_eq!(
+        env.status_events(refused).await.last().unwrap(),
+        &("rejected".to_string(), Some("account_state".to_string()))
+    );
+    let audit = env.audit(p.account_id).await;
+    let last = audit.last().unwrap();
+    assert_event_complete(last, "e_10");
+    assert_eq!(last["action_name"], "idp_user_enable_failed");
+
+    // (a2) NEG (catatan 3): akun nonaktif tetapi pengguna Keycloak masih aktif (percobaan ulang sesudah PUT
+    // enabled=true berhasil) -> dinonaktifkan kembali, sesi dicabut dan di-logout, niat ditolak.
+    env.kc.edit(&kc, |u| u.enabled = true);
+    let s0 = format!("sesi-{}", new_id().simple());
+    env.kc.edit(&kc, |u| u.sessions = vec![s0.clone()]);
+    let calls_before = env.kc.calls().len();
+    let retried = env
+        .record(
+            p.account_id,
+            IdpRealm::Korporat,
+            IdpJobKind::EnableUser,
+            IntentPurpose::AccountReactivation,
+        )
+        .await
+        .unwrap();
+    let out = env.worker.handle(env.claim().await).await;
+    assert!(
+        matches!(out, JobOutcome::FailedInTx(LeaseOutcome::Applied, ref c) if c.as_str() == "account_state"),
+        "{out:?}"
+    );
+    assert_eq!(
+        tail_calls(&env.kc.calls(), calls_before),
+        vec![
+            ("GET".to_string(), kc.clone()),
+            ("PUT".to_string(), kc.clone()),
+            ("GET".to_string(), "sessions".to_string()),
+            ("POST".to_string(), "logout".to_string()),
+        ]
+    );
+    assert!(!env.kc.user(&kc).unwrap().enabled);
+    assert_eq!(env.intent_status(retried).await, "rejected");
+    assert_eq!(
+        revocations(&env.pool, p.account_id).await,
+        vec![(s0.clone(), "account_deactivated".to_string())]
+    );
+
+    // (b) Akun aktif: sisa sesi (penonaktifan sebelumnya tidak tuntas) dicabut dan di-logout SEBELUM pengguna Keycloak
+    // diaktifkan dengan badan satu kunci.
+    env.kc.edit(&kc, |u| u.enabled = false);
+    let s1 = format!("sesi-{}", new_id().simple());
+    env.kc.edit(&kc, |u| u.sessions = vec![s1.clone()]);
+    set_status(&env.pool, p.account_id, "active").await;
+    let calls_before = env.kc.calls().len();
+    let enabled = env
+        .record(
+            p.account_id,
+            IdpRealm::Korporat,
+            IdpJobKind::EnableUser,
+            IntentPurpose::AccountReactivation,
+        )
+        .await
+        .unwrap();
+    let out = env.worker.handle(env.claim().await).await;
+    assert_eq!(out, JobOutcome::Completed(LeaseOutcome::Applied));
+    assert!(env.kc.user(&kc).unwrap().enabled);
+    assert_eq!(
+        tail_calls(&env.kc.calls(), calls_before),
+        vec![
+            ("GET".to_string(), "sessions".to_string()),
+            ("POST".to_string(), "logout".to_string()),
+            ("PUT".to_string(), kc.clone()),
+        ]
+    );
+    let put = env.kc.calls().last().unwrap().clone();
+    assert_eq!(put.2, json!({"enabled": true}));
+    let mut expected = vec![
+        (s0.clone(), "account_deactivated".to_string()),
+        (s1.clone(), "account_deactivated".to_string()),
+    ];
+    expected.sort();
+    assert_eq!(revocations(&env.pool, p.account_id).await, expected);
+    assert_eq!(env.intent_status(enabled).await, "succeeded");
+    let audit = env.audit(p.account_id).await;
+    let last = audit.last().unwrap();
+    assert_event_complete(last, "e_10");
+    assert_eq!(last["action_name"], "idp_user_enabled");
+
+    // (c) NEG: akun dinonaktifkan lagi saat PUT berjalan -> pengguna dinonaktifkan kembali, sesi dicabut dan
+    // di-logout, niat ditolak (catatan 2).
+    env.kc.edit(&kc, |u| u.enabled = false);
+    env.kc.edit(&kc, |u| u.sessions = Vec::new());
+    let calls_before = env.kc.calls().len();
+    let raced = env
+        .record(
+            p.account_id,
+            IdpRealm::Korporat,
+            IdpJobKind::EnableUser,
+            IntentPurpose::AccountReactivation,
+        )
+        .await
+        .unwrap();
+    *env.kc.deactivate_on_enable.lock().unwrap() = Some((env.pool.clone(), p.account_id));
+    let out = env.worker.handle(env.claim().await).await;
+    assert!(
+        matches!(out, JobOutcome::FailedInTx(LeaseOutcome::Applied, ref c) if c.as_str() == "account_state"),
+        "{out:?}"
+    );
+    assert!(!env.kc.user(&kc).unwrap().enabled);
+    let calls = env.kc.calls();
+    assert_eq!(
+        tail_calls(&calls, calls_before),
+        vec![
+            ("GET".to_string(), "sessions".to_string()),
+            ("POST".to_string(), "logout".to_string()),
+            ("PUT".to_string(), kc.clone()),
+            ("PUT".to_string(), kc.clone()),
+            ("GET".to_string(), "sessions".to_string()),
+            ("POST".to_string(), "logout".to_string()),
+        ]
+    );
+    assert_eq!(calls[calls_before + 2].2, json!({"enabled": true}));
+    assert_eq!(calls[calls_before + 3].2, json!({"enabled": false}));
+    assert_eq!(env.intent_status(raced).await, "rejected");
 }
 
 // trace: ADR-030 butir 3 (daftar tertutup), butir 2 (muatan hanya ID niat)

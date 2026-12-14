@@ -172,6 +172,15 @@ tests = [
   "apps/rs-backend/tests/corporate_access_recovery_staff.rs::reset_writes_follow_the_planned_order_then_send_the_reenroll_email",
 ]
 
+# E-10 penonaktifan dan pengaktifan kembali akun pasien oleh Super Admin atau Layanan Pelanggan (US-207 AC1, AC4).
+[[emitter]]
+file = "apps/rs-backend/src/modules/identity/patient_account.rs"
+codes = ["E10"]
+tests = [
+  "apps/rs-backend/tests/identity_patient_accounts_http.rs::deactivation_closes_access_immediately_and_reactivation_restores_it",
+  "apps/rs-backend/tests/identity_patient_accounts_http.rs::reactivation_is_refused_after_a_failed_or_rejected_deactivation_until_deactivated_again",
+]
+
 # E-10/E-11 akun dan sub-peran admin (F1-T65, US-208), termasuk undangan aktivasi berhasil dan gagal.
 [[emitter]]
 file = "apps/rs-backend/src/modules/identity/admin_service.rs"

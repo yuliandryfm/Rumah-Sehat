@@ -1965,6 +1965,64 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/backoffice/v1/patient-account-searches": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Mencari akun pasien dengan email persis (US-207, layar Akun pasien). Hanya Super Admin dan Layanan Pelanggan. */
+        post: operations["patient_account_search"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backoffice/v1/patient-accounts/{account_id}/deactivate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Menonaktifkan akun pasien dengan alasan (US-207 AC1). Akses ke API tertutup seketika (KU-10); worker IdP
+         *     menonaktifkan login, mencabut sesi, dan mengakhirinya di server autentikasi sesaat kemudian. Akun yang sudah nonaktif
+         *     tetapi penonaktifannya tidak tuntas (`deactivation_state` = `incomplete`) dapat dinonaktifkan lagi.
+         */
+        post: operations["patient_account_deactivate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backoffice/v1/patient-accounts/{account_id}/reactivate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mengaktifkan kembali akun pasien nonaktif dengan alasan (US-207 AC4). Akses ke API pulih seketika; login pulih
+         *     setelah worker IdP mengaktifkan kembali pengguna di server autentikasi.
+         */
+        post: operations["patient_account_reactivate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/backoffice/v1/payment-allocations/{b2b_payment_allocation_id}/decision": {
         parameters: {
             query?: never;
@@ -4775,6 +4833,84 @@ export interface components {
              */
             reason?: string | null;
         };
+        /** @description Satu akun pasien. */
+        PatientAccountDto: {
+            /** @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b */
+            account_id: string;
+            /** @description Data pribadi akun sudah dianonimkan (tidak dapat diaktifkan kembali). */
+            anonymized: boolean;
+            deactivation_state?: components["schemas"]["PatientDeactivationStateDto"] | null;
+            /** @example pasien.sintetis@contoh.invalid */
+            email: string;
+            /**
+             * @description Nama di akun; kosong bila pasien belum mengisinya.
+             * @example Pasien Sintetis
+             */
+            full_name?: string | null;
+            /**
+             * @description Waktu akun dibuat (RFC 3339).
+             * @example 2026-11-20T08:15:00Z
+             */
+            registered_at: string;
+            status: components["schemas"]["PatientAccountStatusDto"];
+            /**
+             * @description Waktu status terakhir berubah (RFC 3339).
+             * @example 2026-12-14T03:00:00Z
+             */
+            status_changed_at: string;
+            /**
+             * @description Alasan perubahan status terakhir oleh admin (penonaktifan atau pengaktifan kembali); kosong bila belum pernah.
+             * @example Laporan penyalahgunaan akun dari pasien
+             */
+            status_reason?: string | null;
+        };
+        /** @description Permintaan cari akun pasien. */
+        PatientAccountSearchRequest: {
+            /**
+             * @description Email akun pasien, dicocokkan persis (tanpa pencarian sebagian; huruf besar/kecil diabaikan).
+             * @example pasien.sintetis@contoh.invalid
+             */
+            email: string;
+        };
+        /** @description Hasil perubahan status akun pasien. */
+        PatientAccountStatusChangedDto: {
+            /** @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b */
+            account_id: string;
+            /** @description Status baru (`inactive` sesudah nonaktifkan, `active` sesudah aktifkan kembali). */
+            status: components["schemas"]["PatientAccountStatusDto"];
+        };
+        /** @description Bentuk dokumentasi respons perubahan status akun pasien. */
+        PatientAccountStatusChangedEnvelope: {
+            data: components["schemas"]["PatientAccountStatusChangedDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /**
+         * @description Status akun pasien.
+         * @enum {string}
+         */
+        PatientAccountStatusDto: "pending_activation" | "active" | "inactive";
+        /** @description Permintaan nonaktifkan atau aktifkan kembali akun pasien. */
+        PatientAccountStatusRequest: {
+            /**
+             * @description Alasan, 1-500 karakter. Disimpan di akun; audit hanya mencatat nama field-nya.
+             * @example Laporan penyalahgunaan akun dari pasien
+             */
+            reason: string;
+        };
+        /** @description `data` daftar tanpa paginasi, sama dengan `envelope::ItemList`. */
+        PatientAccountsData: {
+            items: components["schemas"]["PatientAccountDto"][];
+        };
+        /** @description Bentuk dokumentasi respons cari akun pasien. */
+        PatientAccountsEnvelope: {
+            data: components["schemas"]["PatientAccountsData"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /**
+         * @description Keadaan penonaktifan akun nonaktif (dari proses penonaktifan terakhir di server autentikasi).
+         * @enum {string}
+         */
+        PatientDeactivationStateDto: "processing" | "completed" | "incomplete";
         /** @description Permintaan alokasi mutasi ke satu atau beberapa invoice. */
         PaymentAllocationCreateRequest: {
             /** @description 1-20 invoice berbeda. */
@@ -15182,6 +15318,327 @@ export interface operations {
             };
             /** @description Isian tidak valid (NPWP, tanggal lampau). */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    patient_account_search: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PatientAccountSearchRequest"];
+            };
+        };
+        responses: {
+            /** @description Akun pasien dengan email itu (kosong bila tidak ada). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PatientAccountsEnvelope"];
+                };
+            };
+            /** @description Badan permintaan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 2003: bukan Super Admin atau Layanan Pelanggan. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789). */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan bukan application/json. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Email tidak valid. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    patient_account_deactivate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID akun pasien (UUID). */
+                account_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PatientAccountStatusRequest"];
+            };
+        };
+        responses: {
+            /** @description Akun dinonaktifkan. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PatientAccountStatusChangedEnvelope"];
+                };
+            };
+            /** @description Badan permintaan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 2003: bukan Super Admin atau Layanan Pelanggan. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Akun pasien tidak ada. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3005: akun tidak dapat dinonaktifkan (pendaftaran belum selesai, sudah nonaktif dengan penonaktifan tuntas, atau penonaktifan sebelumnya masih diproses). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789). */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan bukan application/json. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Alasan kosong atau lebih dari 500 karakter. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Galat internal, termasuk pencatatan audit gagal (aksi dibatalkan). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    patient_account_reactivate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID akun pasien (UUID). */
+                account_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PatientAccountStatusRequest"];
+            };
+        };
+        responses: {
+            /** @description Akun diaktifkan kembali. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PatientAccountStatusChangedEnvelope"];
+                };
+            };
+            /** @description Badan permintaan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 2003: bukan Super Admin atau Layanan Pelanggan. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Akun pasien tidak ada. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3005: akun tidak nonaktif, datanya sudah dianonimkan, penonaktifan sebelumnya masih diproses (coba sesaat lagi), atau penonaktifan sebelumnya tidak tuntas (nonaktifkan lagi dulu). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789). */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan bukan application/json. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Alasan kosong atau lebih dari 500 karakter. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Galat internal, termasuk pencatatan audit gagal (aksi dibatalkan). */
+            500: {
                 headers: {
                     [name: string]: unknown;
                 };

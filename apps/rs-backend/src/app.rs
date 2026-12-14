@@ -574,7 +574,8 @@ mod tests {
         // + 2 pemeriksaan dokumen izin dan keputusan verifikasi rekanan khusus Verifikator (US-205 AC2)
         // + 5 permintaan hak subjek data khusus Petugas PDP (US-1603: antrean, angka antrean, detail, mulai proses,
         //   keputusan)
-        assert_eq!(entries.len(), 131);
+        // + 3 akun pasien khusus Super Admin dan Layanan Pelanggan (US-207 AC1, AC4: cari, nonaktifkan, aktifkan kembali)
+        assert_eq!(entries.len(), 134);
         for ((method, path), policy) in entries {
             assert!(path.starts_with("/backoffice/v1/"), "{path}");
             if path == "/backoffice/v1/me" {
@@ -799,6 +800,19 @@ mod tests {
                 assert_eq!(
                     policy,
                     &Policy::rs_admin(&[authz::AdminSubRole::SuperAdmin]),
+                    "{path}"
+                );
+                continue;
+            }
+            if path.starts_with("/backoffice/v1/patient-account") {
+                // trace: US-207 AC1 (akun pasien: Super Admin dan Layanan Pelanggan; Verifikator dan lainnya ditolak)
+                assert_eq!(method, "POST", "{path}");
+                assert_eq!(
+                    policy,
+                    &Policy::rs_admin(&[
+                        authz::AdminSubRole::SuperAdmin,
+                        authz::AdminSubRole::CustomerService
+                    ]),
                     "{path}"
                 );
                 continue;

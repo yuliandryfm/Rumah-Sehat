@@ -823,6 +823,18 @@ SELECT pg_temp.uji_boleh('US-110 rs_api mencatat pencabutan sesi alasan user_rev
   'INSERT INTO app.session_revocation (id, account_id, idp_session_id, reason_code, expires_at) VALUES (''00000000-0000-7000-8000-0000000f1401'', ''00000000-0000-7000-8000-00000000a002'', ''sesi-ur-1'', ''user_revoke'', now() + interval ''90 days'')', 1);
 SELECT pg_temp.uji_boleh('US-110 rs_worker menghapus entri potret (penyapu)', 'rs_worker',
   $q$DELETE FROM app.idp_session_list_entry WHERE id = '00000000-0000-7000-8000-0000000f1301'$q$, 1);
+-- US-207 AC4 (migrasi 20261215000000): niat enable_user hanya bertujuan account_reactivation dan tanpa niat asal.
+SELECT pg_temp.uji_boleh('US-207 rs_api INSERT niat enable_user (account_reactivation, pasien) tanpa niat asal', 'rs_api',
+  $q$INSERT INTO app.idp_provisioning_intent (id, account_id, idp_realm, operation, purpose, correlation_id) VALUES ('00000000-0000-7000-8000-0000000f2071', '00000000-0000-7000-8000-00000000a002', 'pasien', 'enable_user', 'account_reactivation', '00000000-0000-7000-8000-0000000f20ff')$q$, 1);
+SELECT pg_temp.uji_tolak('US-207 NEG enable_user dengan tujuan lain (23514)', 'rs_api',
+  $q$INSERT INTO app.idp_provisioning_intent (id, account_id, idp_realm, operation, purpose, correlation_id) VALUES ('00000000-0000-7000-8000-0000000f2072', '00000000-0000-7000-8000-00000000a002', 'pasien', 'enable_user', 'account_deactivation', '00000000-0000-7000-8000-0000000f20ff')$q$,
+  '23514', 'ck_idp_provisioning_intent_purpose');
+SELECT pg_temp.uji_tolak('US-207 NEG account_reactivation untuk operasi lain (23514)', 'rs_api',
+  $q$INSERT INTO app.idp_provisioning_intent (id, account_id, idp_realm, operation, purpose, correlation_id) VALUES ('00000000-0000-7000-8000-0000000f2073', '00000000-0000-7000-8000-00000000a002', 'pasien', 'disable_user', 'account_reactivation', '00000000-0000-7000-8000-0000000f20ff')$q$,
+  '23514', 'ck_idp_provisioning_intent_purpose');
+SELECT pg_temp.uji_tolak('US-207 NEG enable_user dengan niat asal (23514)', 'rs_api',
+  $q$INSERT INTO app.idp_provisioning_intent (id, account_id, idp_realm, operation, purpose, origin_intent_id, correlation_id) VALUES ('00000000-0000-7000-8000-0000000f2074', '00000000-0000-7000-8000-00000000a002', 'pasien', 'enable_user', 'account_reactivation', '00000000-0000-7000-8000-0000000f2071', '00000000-0000-7000-8000-0000000f20ff')$q$,
+  '23514', 'ck_idp_provisioning_intent_origin');
 
 ROLLBACK;
 

@@ -67,11 +67,16 @@ pub enum IdpJobKind {
     /// membuktikan sesi itu milik pengguna, lalu `DELETE sessions/{id}`. Sesi yang tidak ada di daftar pengguna = niat
     /// ditolak tanpa panggilan tulis. Realm `pasien` saja, tujuan `user_request`.
     EndSession,
+    /// `PUT users/{id}` `{"enabled": true}` saat admin mengaktifkan kembali akun nonaktif (US-207 AC4; usulan amandemen
+    /// ADR-030 2026-12-14). Prasyarat: akun aplikasi sudah `active`; sesudah PUT status dibaca ulang dan bila akun sudah
+    /// dinonaktifkan lagi, pengguna Keycloak dinonaktifkan kembali (gagal-tertutup). Semua realm akun, tujuan
+    /// `account_reactivation`, tanpa niat asal.
+    EnableUser,
 }
 
 impl IdpJobKind {
     /// Semua jenis.
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::CreateUser,
         Self::SendActivation,
         Self::DisableUser,
@@ -84,6 +89,7 @@ impl IdpJobKind {
         Self::EndOtherSessions,
         Self::ListSessions,
         Self::EndSession,
+        Self::EnableUser,
     ];
 
     /// Awalan `job_type` yang dicadangkan untuk job IdP (jenis lain berawalan ini digagalkan penyapu).
@@ -104,6 +110,7 @@ impl IdpJobKind {
             Self::EndOtherSessions => "idp_end_other_sessions",
             Self::ListSessions => "idp_list_sessions",
             Self::EndSession => "idp_end_session",
+            Self::EnableUser => "idp_enable_user",
         }
     }
 
@@ -127,6 +134,7 @@ impl IdpJobKind {
             Self::EndOtherSessions => "end_other_sessions",
             Self::ListSessions => "list_sessions",
             Self::EndSession => "end_session",
+            Self::EnableUser => "enable_user",
         }
     }
 
@@ -184,11 +192,14 @@ pub enum IntentPurpose {
     /// Permintaan pemilik akun pasien dari layar "Perangkat dan sesi aktif" (US-110; migrasi 20261213100000, realm
     /// `pasien` saja): daftar sesi, akhiri satu sesi, atau akhiri semua sesi lain.
     UserRequest,
+    /// Pengaktifan kembali akun nonaktif oleh admin Ruang Sehat (US-207 AC4; migrasi 20261215000000, semua realm akun,
+    /// hanya `enable_user`).
+    AccountReactivation,
 }
 
 impl IntentPurpose {
     /// Semua tujuan.
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 14] = [
         Self::HrSelfRegistration,
         Self::HrInvitation,
         Self::AccountDeactivation,
@@ -202,6 +213,7 @@ impl IntentPurpose {
         Self::AdminInvitation,
         Self::AdminInvitationCancellation,
         Self::UserRequest,
+        Self::AccountReactivation,
     ];
 
     /// Nilai kolom `purpose`.
@@ -220,6 +232,7 @@ impl IntentPurpose {
             Self::AdminInvitation => "admin_invitation",
             Self::AdminInvitationCancellation => "admin_invitation_cancellation",
             Self::UserRequest => "user_request",
+            Self::AccountReactivation => "account_reactivation",
         }
     }
 
@@ -243,6 +256,7 @@ pub fn valid_combination(kind: IdpJobKind, purpose: IntentPurpose, realm: IdpRea
                 | P::AdminInvitation
         ),
         K::DisableUser => purpose == P::AccountDeactivation,
+        K::EnableUser => purpose == P::AccountReactivation,
         K::LogoutUser => purpose == P::SessionRevocation,
         K::DeleteOrphan => matches!(
             purpose,
@@ -1066,6 +1080,38 @@ mod tests {
             IntentPurpose::parse("admin_invitation"),
             Some(IntentPurpose::AdminInvitation)
         );
+    }
+
+    // trace: US-207 AC4 (pengaktifan kembali: hanya enable_user, semua realm, tanpa niat asal)
+    #[test]
+    fn account_reactivation_is_enable_user_only_in_every_realm() {
+        use IdpJobKind as K;
+        let p = IntentPurpose::AccountReactivation;
+        for k in IdpJobKind::ALL {
+            for realm in [
+                IdpRealm::Korporat,
+                IdpRealm::Pasien,
+                IdpRealm::Nakes,
+                IdpRealm::Admin,
+            ] {
+                assert_eq!(valid_combination(k, p, realm), k == K::EnableUser, "{k:?}");
+            }
+        }
+        for other in IntentPurpose::ALL {
+            if other != p {
+                assert!(
+                    !valid_combination(K::EnableUser, other, IdpRealm::Pasien),
+                    "{other:?}"
+                );
+            }
+        }
+        assert!(!K::EnableUser.needs_origin(p));
+        assert_eq!(K::EnableUser.job_type(), "idp_enable_user");
+        assert_eq!(K::from_operation("enable_user"), Some(K::EnableUser));
+        assert_eq!(IntentPurpose::parse("account_reactivation"), Some(p));
+        for realm in [IdpRealm::Korporat, IdpRealm::Pasien, IdpRealm::Admin] {
+            assert!(activation_plan(realm, p).is_none());
+        }
     }
 
     // trace: US-208 TD-653 (pembatalan undangan admin: hanya delete_orphan, hanya realm admin)

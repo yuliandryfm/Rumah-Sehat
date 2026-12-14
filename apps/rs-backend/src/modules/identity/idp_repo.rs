@@ -530,6 +530,22 @@ pub(super) async fn account_email(
         .map_err(map_db)
 }
 
+/// Status akun aplikasi saat ini (`active`, `inactive`, ...) bila akun belum terhapus. Dibaca ulang worker sesudah
+/// `PUT users/{id}` `enabled=true` (US-207 AC4): akun yang sudah dinonaktifkan lagi selama job berjalan dikembalikan ke
+/// `enabled=false` (gagal-tertutup).
+pub(super) async fn live_account_status(
+    conn: &mut PgConnection,
+    account_id: Uuid,
+) -> Result<Option<String>, RepoError> {
+    sqlx::query_scalar!(
+        "SELECT status FROM app.account WHERE id = $1 AND deleted_at IS NULL",
+        account_id
+    )
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(map_db)
+}
+
 /// Akun belum terhapus pada realm `realm` yang memegang pengguna Keycloak `subject` (`idp_subject`). Pagar worker:
 /// pengguna yang dipegang akun hidup lain tidak pernah dihapus lewat niat milik akun lama (pendaftaran ulang email
 /// yang sama, review F1-T50 putaran 2).

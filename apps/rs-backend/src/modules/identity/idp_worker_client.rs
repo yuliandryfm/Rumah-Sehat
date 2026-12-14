@@ -52,7 +52,9 @@ use time::OffsetDateTime;
 /// A32-T14 §2.5; jumlah `maks_per_job` di `infra/keycloak/test/kontrak-reset-wa.json`): GET pengguna awal dan
 /// verifikasi (2), GET kredensial (1), PUT atribut (1), GET sesi sesudah PUT dan verifikasi (2), DELETE kredensial
 /// kode pemulihan (1), logout dengan 3 percobaan ulang cepat (4), status brute force (1) = 12. Jenis lain:
-/// `idp_delete_orphan` 4, `idp_create_user` 3, `idp_send_activation` 3, `idp_disable_user` 2. Dipakai validasi sewa
+/// `idp_delete_orphan` 4, `idp_create_user` 3, `idp_send_activation` 3, `idp_disable_user` 3 (PUT, GET sesi, logout;
+/// US-207), `idp_enable_user` paling banyak 6 (GET sesi, logout, PUT aktifkan, lalu pembalik PUT, GET sesi, logout
+/// bila akun dinonaktifkan lagi; akun sudah tidak aktif saat mulai: GET pengguna + pembalik 3 = 4). Dipakai validasi sewa
 /// saat start ([`super::idp_config::IdpWorkerConfig::load`]); handler reset (B5b) tidak boleh melampauinya.
 pub const MAX_ADMIN_CALLS_PER_JOB: u64 = 12;
 
@@ -1070,6 +1072,15 @@ impl IdpAdminCalls<'_> {
     pub async fn disable(&self, realm: IdpRealm, user_id: &str) -> Result<(), KeycloakError> {
         let path = IdpUserAdmin::user_path(realm, user_id)?;
         let body = serde_json::to_vec(&serde_json::json!({ "enabled": false }))
+            .map_err(|_| KeycloakError::Json)?;
+        let reply = self.call(realm, Method::PUT, &path, Some(body)).await?;
+        status(reply.status, StatusCode::NO_CONTENT)
+    }
+
+    /// `PUT users/{id}` `enabled=true` (US-207 AC4, satu kunci saja; atribut, email, dan aksi wajib tidak dikirim).
+    pub async fn enable(&self, realm: IdpRealm, user_id: &str) -> Result<(), KeycloakError> {
+        let path = IdpUserAdmin::user_path(realm, user_id)?;
+        let body = serde_json::to_vec(&serde_json::json!({ "enabled": true }))
             .map_err(|_| KeycloakError::Json)?;
         let reply = self.call(realm, Method::PUT, &path, Some(body)).await?;
         status(reply.status, StatusCode::NO_CONTENT)

@@ -20,6 +20,12 @@ pub(super) fn manage_admins() -> Policy {
     Policy::rs_admin(&[AdminSubRole::SuperAdmin])
 }
 
+/// Kelola akun pasien (`/backoffice/v1/patient-account*`, US-207 AC1/AC4): Super Admin dan Layanan Pelanggan (PRD
+/// US-207 AC1). Sub-peran lain `403`; use case membaca ulang sub-peran dari database (M-13).
+pub(super) fn manage_patient_accounts() -> Policy {
+    Policy::rs_admin(&[AdminSubRole::SuperAdmin, AdminSubRole::CustomerService])
+}
+
 /// Angka antrean kerja Beranda staf (`GET /backoffice/v1/work-queue-summary`, CR-055): gabungan sub-peran yang
 /// memegang minimal satu antrean (Verifikator: verifikasi identitas, verifikasi perusahaan, pemulihan akses HR;
 /// Layanan Pelanggan: pemulihan akses HR; Keuangan dan Super Admin: persetujuan Keuangan). Sub-peran lain `403`.

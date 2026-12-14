@@ -38,6 +38,10 @@
 //!   `session_repo`): daftar sesi dibuat worker IdP sebagai potret berumur pendek; satu sesi atau semua sesi lain
 //!   diakhiri dengan pencabutan seketika di `session_revocation` lalu niat worker. Tanpa peran admin Keycloak di `api`.
 //!
+//! - US-207 AC1, AC4: nonaktifkan dan aktifkan kembali akun pasien oleh Super Admin atau Layanan Pelanggan
+//!   (`patient_account`, `patient_account_repo`, `patient_account_http`): status akun + E-10 + niat worker IdP
+//!   (`disable_user` mencabut sesi lalu menonaktifkan pengguna Keycloak; `enable_user` baru, usulan amandemen ADR-030).
+//!
 //! Endpoint HTTP lain modul ini (registrasi, keluar, kelola akun admin) menyusul di task masing-masing.
 
 mod admin_domain;
@@ -70,6 +74,9 @@ mod idp_worker_client;
 mod jobs;
 mod keycloak;
 mod notice;
+mod patient_account;
+mod patient_account_http;
+mod patient_account_repo;
 mod phone_pending;
 mod policy;
 mod quota;
@@ -93,9 +100,10 @@ pub(crate) fn corporate_router() -> PolicyRouter<AppState> {
 }
 
 /// Rute backoffice kelola akun admin modul ini (`openapi/backoffice.json`, `/backoffice/v1/admin-accounts`,
-/// US-208, hanya Super Admin).
+/// US-208, hanya Super Admin) dan akun pasien (`/backoffice/v1/patient-account*`, US-207 AC1/AC4, Super Admin dan
+/// Layanan Pelanggan).
 pub(crate) fn backoffice_router() -> PolicyRouter<AppState> {
-    admin_http::router()
+    admin_http::router().merge(patient_account_http::router())
 }
 
 /// Rute backoffice profil sesi admin (`openapi/backoffice.json`, `GET /backoffice/v1/me`, TD-89(a),

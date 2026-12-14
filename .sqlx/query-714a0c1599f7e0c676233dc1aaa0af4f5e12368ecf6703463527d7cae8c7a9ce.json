@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT EXISTS (\n             SELECT 1 FROM app.account a\n               JOIN app.rs_admin_role r ON r.account_id = a.id AND r.deleted_at IS NULL\n              WHERE a.id = $1 AND a.account_type = 'rs_admin' AND a.status = 'active' AND a.deleted_at IS NULL\n                AND r.sub_role = ANY($2::text[])) AS \"allowed!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "allowed!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "TextArray"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "714a0c1599f7e0c676233dc1aaa0af4f5e12368ecf6703463527d7cae8c7a9ce"
+}

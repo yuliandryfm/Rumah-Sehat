@@ -1,0 +1,371 @@
+"use client";
+
+import { RC } from "@rs/api-client";
+import { Alert, Badge, Button, Card, Dialog, TextField } from "@rs/ui";
+import { useId, useMemo, useRef, useState, type SyntheticEvent } from "react";
+import { buatKlienAkunPasien, type Gagal, type KlienAkunPasien } from "../../lib/akun-pasien/klien.ts";
+import {
+  BATAS_ALASAN,
+  LABEL_STATUS_PASIEN,
+  NADA_STATUS_PASIEN,
+  aksiAkun,
+  periksaEmail,
+  waktuWib,
+  type AkunPasien,
+} from "../../lib/akun-pasien/model.ts";
+import { Halaman } from "../Halaman.tsx";
+
+export interface PanelAkunPasienProps {
+  readonly csrfToken: string;
+  /** Hanya untuk test. */
+  readonly klien?: KlienAkunPasien;
+}
+
+type Cari =
+  | { readonly s: "awal" }
+  | { readonly s: "mencari" }
+  | { readonly s: "siap"; readonly email: string; readonly akun: readonly AkunPasien[] }
+  | { readonly s: "gagal"; readonly g: Gagal };
+
+interface Aksi {
+  readonly jenis: "nonaktifkan" | "nonaktifkan-lagi" | "aktifkan";
+  readonly akun: AkunPasien;
+}
+
+const nama = (a: AkunPasien): string => a.full_name ?? a.email;
+
+/** Teks dialog per aksi (US-207 AC1 dan AC4; dampak KU-10 disebut apa adanya). */
+const TEKS = {
+  nonaktifkan: {
+    judul: (a: AkunPasien) => `Nonaktifkan akun ${nama(a)}?`,
+    deskripsi:
+      "Pasien langsung keluar dari aplikasi dan tidak dapat masuk lagi sampai akunnya diaktifkan kembali. Riwayat, data kesehatan, dan audit log tetap tersimpan.",
+    contoh: "misalnya \"laporan penyalahgunaan akun dari pemilik akun\"",
+    tombol: "Nonaktifkan akun",
+    memuat: "Menonaktifkan...",
+    galatJudul: "Akun belum dinonaktifkan",
+    sukses: (a: AkunPasien) => `Akun ${nama(a)} dinonaktifkan. Pasien langsung keluar dari aplikasi.`,
+    peringatan: null,
+  },
+  "nonaktifkan-lagi": {
+    judul: (a: AkunPasien) => `Nonaktifkan lagi akun ${nama(a)}?`,
+    deskripsi:
+      "Penonaktifan sebelumnya belum tuntas, jadi sesi lama pasien belum pasti diakhiri. Akun tetap nonaktif, dan sistem kembali menutup login serta mengakhiri setiap sesi pasien.",
+    contoh: "misalnya \"penonaktifan sebelumnya belum tuntas\"",
+    tombol: "Nonaktifkan lagi",
+    memuat: "Menonaktifkan...",
+    galatJudul: "Akun belum dinonaktifkan lagi",
+    sukses: (a: AkunPasien) =>
+      `Penonaktifan akun ${nama(a)} diproses ulang. Akun dapat diaktifkan kembali setelah prosesnya tuntas.`,
+    peringatan: null,
+  },
+  aktifkan: {
+    judul: (a: AkunPasien) => `Aktifkan kembali akun ${nama(a)}?`,
+    deskripsi:
+      "Pasien dapat masuk lagi dengan password dan kode WhatsApp miliknya dalam beberapa saat. Sesi lama tidak dipulihkan, jadi pasien perlu masuk ulang.",
+    contoh: "misalnya \"identitas pemilik akun sudah dikonfirmasi\"",
+    tombol: "Aktifkan kembali",
+    memuat: "Mengaktifkan...",
+    galatJudul: "Akun belum diaktifkan kembali",
+    sukses: (a: AkunPasien) => `Akun ${nama(a)} aktif kembali. Pasien dapat masuk lagi dalam beberapa saat.`,
+    peringatan: {
+      judul: "Verifikasi identitas pemilik akun lebih dulu",
+      isi: "Mengaktifkan kembali juga membuka kunci login akibat salah password berulang. Lanjutkan hanya bila identitas pemilik akun sudah diverifikasi.",
+    },
+  },
+} as const;
+
+/** Layar tanpa data saat API menjawab 403 (bukan Super Admin atau Layanan Pelanggan). */
+function TanpaAkses() {
+  return (
+    <Halaman judul="Akun pasien">
+      <Alert variant="warning" title="Tidak ada akses">
+        Akun Anda bukan Super Admin atau Layanan Pelanggan, jadi tidak dapat mengelola akun pasien.
+      </Alert>
+    </Halaman>
+  );
+}
+
+function DialogStatus({
+  aksi,
+  klien,
+  onSelesai,
+  onBatal,
+  onKonflik,
+}: {
+  aksi: Aksi;
+  klien: KlienAkunPasien;
+  onSelesai: (pesan: string) => void;
+  onBatal: () => void;
+  onKonflik: () => void;
+}) {
+  const id = useId();
+  const t = TEKS[aksi.jenis];
+  const [alasan, setAlasan] = useState("");
+  const [galat, setGalat] = useState<string | null>(null);
+  const [galatServer, setGalatServer] = useState<string | null>(null);
+  const [kirim, setKirim] = useState(false);
+  const fokus = useRef<HTMLTextAreaElement>(null);
+
+  const jalankan = async () => {
+    if (alasan.trim() === "") {
+      setGalat(`Alasan wajib diisi, ${t.contoh}.`);
+      return;
+    }
+    setKirim(true);
+    setGalatServer(null);
+    const r =
+      aksi.jenis === "aktifkan"
+        ? await klien.aktifkan(aksi.akun.account_id, alasan)
+        : await klien.nonaktifkan(aksi.akun.account_id, alasan);
+    setKirim(false);
+    if (r.ok) {
+      onSelesai(t.sukses(aksi.akun));
+      return;
+    }
+    setGalatServer(r.pesan);
+    if (r.status === 409 && r.kode === RC.konflikStatus) onKonflik();
+  };
+
+  return (
+    <Dialog
+      open
+      role="alertdialog"
+      title={t.judul(aksi.akun)}
+      description={t.deskripsi}
+      onClose={onBatal}
+      dismissible={!kirim}
+      initialFocusRef={fokus}
+      actions={
+        <>
+          <Button variant="secondary" onClick={onBatal} disabled={kirim}>
+            Batal
+          </Button>
+          <Button
+            variant={aksi.jenis === "aktifkan" ? "primary" : "destructive"}
+            loading={kirim}
+            loadingLabel={t.memuat}
+            onClick={() => void jalankan()}
+          >
+            {t.tombol}
+          </Button>
+        </>
+      }
+    >
+      {t.peringatan === null ? null : (
+        <Alert variant="warning" title={t.peringatan.judul}>
+          {t.peringatan.isi}
+        </Alert>
+      )}
+      <div className="rs-field">
+        <label htmlFor={`${id}-a`} className="rs-field__label">
+          Alasan (wajib)
+        </label>
+        <textarea
+          id={`${id}-a`}
+          ref={fokus}
+          className="rs-field__input bo-textarea"
+          rows={3}
+          maxLength={BATAS_ALASAN}
+          value={alasan}
+          disabled={kirim}
+          aria-invalid={galat === null ? undefined : true}
+          aria-describedby={galat === null ? `${id}-h` : `${id}-h ${id}-e`}
+          onChange={(e) => {
+            setAlasan(e.target.value);
+            setGalat(null);
+          }}
+        />
+        <p id={`${id}-h`} className="rs-field__hint">
+          Tulis tanpa data pribadi. Disimpan di akun dan terlihat oleh admin lain; jangan tulis password, kode, atau
+          nomor kartu.
+        </p>
+        {galat === null ? null : (
+          <p id={`${id}-e`} className="rs-field__error">
+            <span aria-hidden="true" className="rs-field__error-icon">
+              !
+            </span>
+            <span>{galat}</span>
+          </p>
+        )}
+      </div>
+      {galatServer === null ? null : (
+        <Alert variant="danger" title={t.galatJudul}>
+          {galatServer}
+        </Alert>
+      )}
+    </Dialog>
+  );
+}
+
+function KartuAkun({ akun, onAksi }: { akun: AkunPasien; onAksi: (a: Aksi) => void }) {
+  const aksi = aksiAkun(akun);
+  return (
+    <Card>
+      <article className="bo-form" aria-label={`Akun ${nama(akun)}`}>
+        <div className="bo-judul-baris">
+          <h2 className="bo-subjudul">{nama(akun)}</h2>
+          <Badge tone={NADA_STATUS_PASIEN[akun.status]}>{LABEL_STATUS_PASIEN[akun.status]}</Badge>
+        </div>
+        <dl className="bo-dl">
+          <dt>Email</dt>
+          <dd>{akun.email}</dd>
+          <dt>Terdaftar</dt>
+          <dd>{waktuWib(akun.registered_at)}</dd>
+          <dt>Status sejak</dt>
+          <dd>{waktuWib(akun.status_changed_at)}</dd>
+          {akun.status_reason === null ? null : (
+            <>
+              <dt>Alasan terakhir</dt>
+              <dd>{akun.status_reason}</dd>
+            </>
+          )}
+        </dl>
+        {aksi.jenis === "nonaktifkan-lagi" ? (
+          <Alert variant="warning" title="Penonaktifan belum tuntas">
+            Sesi lama pasien belum pasti diakhiri. Nonaktifkan lagi sebelum akun dapat diaktifkan kembali.
+          </Alert>
+        ) : null}
+        <div className="bo-aksi">
+          {aksi.jenis === "nonaktifkan" ? (
+            <Button
+              variant="destructive"
+              onClick={() => {
+                onAksi({ jenis: "nonaktifkan", akun });
+              }}
+            >
+              Nonaktifkan akun
+            </Button>
+          ) : aksi.jenis === "nonaktifkan-lagi" ? (
+            <Button
+              variant="destructive"
+              onClick={() => {
+                onAksi({ jenis: "nonaktifkan-lagi", akun });
+              }}
+            >
+              Nonaktifkan lagi
+            </Button>
+          ) : aksi.jenis === "aktifkan" ? (
+            <Button
+              onClick={() => {
+                onAksi({ jenis: "aktifkan", akun });
+              }}
+            >
+              Aktifkan kembali
+            </Button>
+          ) : (
+            <p className="bo-kecil">{aksi.keterangan}</p>
+          )}
+        </div>
+      </article>
+    </Card>
+  );
+}
+
+/**
+ * Layar Akun pasien (US-207 AC1, AC4), untuk Super Admin dan Layanan Pelanggan: cari akun dengan email lengkap, lalu
+ * nonaktifkan atau aktifkan kembali dengan alasan wajib. Penonaktifan langsung menutup akses pasien (KU-10); aturan
+ * ditegakkan API dan layar menampilkan pesannya.
+ */
+export function PanelAkunPasien({ csrfToken, klien }: PanelAkunPasienProps) {
+  const api = useMemo(() => klien ?? buatKlienAkunPasien(csrfToken), [klien, csrfToken]);
+  const [email, setEmail] = useState("");
+  const [galatEmail, setGalatEmail] = useState<string | null>(null);
+  const [cari, setCari] = useState<Cari>({ s: "awal" });
+  const [aksi, setAksi] = useState<Aksi | null>(null);
+  const [pesan, setPesan] = useState<string | null>(null);
+
+  const muat = async (alamat: string) => {
+    setCari({ s: "mencari" });
+    const r = await api.cari(alamat);
+    setCari(r.ok ? { s: "siap", email: alamat.trim(), akun: r.data } : { s: "gagal", g: r });
+  };
+
+  const kirimCari = (e: SyntheticEvent) => {
+    e.preventDefault();
+    const g = periksaEmail(email);
+    setGalatEmail(g);
+    setPesan(null);
+    if (g === null) void muat(email);
+  };
+
+  const muatUlang = () => {
+    if (cari.s === "siap") void muat(cari.email);
+  };
+
+  if (cari.s === "gagal" && cari.g.status === 403 && cari.g.kode !== RC.csrfDitolak) return <TanpaAkses />;
+
+  return (
+    <Halaman
+      judul="Akun pasien"
+      bantu={
+        <>
+          Cari akun pasien dengan email lengkapnya, lalu nonaktifkan bila ada penyalahgunaan atau aktifkan kembali
+          setelah masalahnya selesai. Alasan wajib diisi dan setiap perubahan dicatat di audit log.
+        </>
+      }
+    >
+      <form className="bo-cari" onSubmit={kirimCari} noValidate role="search" aria-label="Cari akun pasien">
+        <TextField
+          label="Email akun pasien"
+          type="email"
+          autoComplete="off"
+          value={email}
+          hint="Masukkan email lengkap. Pencarian sebagian tidak tersedia untuk melindungi data pasien."
+          onChange={(e) => {
+            setEmail(e.target.value);
+            setGalatEmail(null);
+          }}
+          {...(galatEmail === null ? {} : { error: galatEmail })}
+        />
+        <Button type="submit" loading={cari.s === "mencari"} loadingLabel="Mencari...">
+          Cari
+        </Button>
+      </form>
+      {pesan === null ? null : (
+        <Alert variant="success" title="Tersimpan">
+          {pesan}
+        </Alert>
+      )}
+      {cari.s === "gagal" ? (
+        <Alert variant="danger" title="Pencarian gagal">
+          {cari.g.pesan}
+        </Alert>
+      ) : null}
+      {cari.s === "siap" && cari.akun.length === 0 ? (
+        <p role="status" className="bo-kecil">
+          Tidak ada akun pasien dengan email {cari.email}. Periksa ejaan email bersama pasien.
+        </p>
+      ) : null}
+      {cari.s === "siap" && cari.akun.length > 0 ? (
+        <section aria-label="Hasil pencarian" className="bo-form">
+          {cari.akun.map((a) => (
+            <KartuAkun
+              key={a.account_id}
+              akun={a}
+              onAksi={(x) => {
+                setPesan(null);
+                setAksi(x);
+              }}
+            />
+          ))}
+        </section>
+      ) : null}
+      {aksi === null ? null : (
+        <DialogStatus
+          aksi={aksi}
+          klien={api}
+          onBatal={() => {
+            setAksi(null);
+          }}
+          onKonflik={muatUlang}
+          onSelesai={(p) => {
+            setAksi(null);
+            setPesan(p);
+            muatUlang();
+          }}
+        />
+      )}
+    </Halaman>
+  );
+}
