@@ -1,0 +1,88 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT cr.relationship, cr.full_name, cr.birth_date, cr.sex,\n                  cr.latest_verification_request_id, s.status AS \"identity_status?\"\n           FROM app.care_recipient cr\n           LEFT JOIN app.identity_verification_request_state s\n                  ON s.identity_verification_request_id = cr.latest_verification_request_id\n           WHERE cr.id = $1 AND NOT cr.is_account_owner AND cr.deleted_at IS NULL\n           FOR UPDATE OF cr",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "relationship",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "care_recipient",
+            "name": "relationship"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "full_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "care_recipient",
+            "name": "full_name"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "birth_date",
+        "type_info": "Date",
+        "origin": {
+          "Table": {
+            "table": "care_recipient",
+            "name": "birth_date"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "sex",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "care_recipient",
+            "name": "sex"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "latest_verification_request_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "care_recipient",
+            "name": "latest_verification_request_id"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "identity_status?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "identity_verification_request_state",
+            "name": "status"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      true,
+      false,
+      false,
+      false,
+      true,
+      false
+    ]
+  },
+  "hash": "760afc1d6b1177e46b5698ded0c83500ca28ccb1de21b969f7cfef7136fdec25"
+}

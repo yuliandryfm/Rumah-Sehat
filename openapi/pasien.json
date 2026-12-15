@@ -3254,6 +3254,492 @@
         }
       }
     },
+    "/patient/v1/family-member-requirements": {
+      "get": {
+        "tags": [
+          "profile"
+        ],
+        "summary": "Dokumen dan teks persetujuan yang diminta untuk anggota keluarga bertanggal lahir tertentu (US-108 AC6): alur\ndewasa (foto KTP + pernyataan pemilik akun) atau anak (foto Kartu Keluarga + persetujuan orang tua/wali)\nditentukan sistem, bukan dipilih pasien. Tampilkan teks ini dan kirim versi serta butir yang dipilih saat menambah.",
+        "operationId": "family_member_requirements_get",
+        "parameters": [
+          {
+            "name": "birth_date",
+            "in": "query",
+            "description": "Tanggal lahir anggota keluarga `TTTT-BB-HH` (tidak di masa depan, tidak lebih dari 120 tahun lalu).",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            },
+            "example": "2018-05-20"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Persyaratan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FamilyRequirementsEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Tanggal lahir tidak sah, di masa depan, atau lebih dari 120 tahun lalu (1001).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia, termasuk belum ada teks persetujuan yang berlaku.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/patient/v1/family-members": {
+      "get": {
+        "tags": [
+          "profile"
+        ],
+        "summary": "Daftar anggota keluarga aktif akun pemanggil beserta status identitasnya (AB-05). Anggota yang dihapus tidak\ntampil (US-109 AC3).",
+        "operationId": "family_member_list",
+        "responses": {
+          "200": {
+            "description": "Daftar anggota keluarga.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FamilyMemberListEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "profile"
+        ],
+        "summary": "Tambah anggota keluarga (US-108 AC1-AC6). Satu permintaan membawa data diri, NIK, slot foto dokumen (KTP untuk\ndewasa, Kartu Keluarga untuk anak, sesuai `document_type` persyaratan), serta pernyataan dewasa atau persetujuan\norang tua/wali. Anggota keluarga, dokumen, dan bukti persetujuan tersimpan bersama dengan status identitas\n\"Menunggu verifikasi\"; verifikasi manual oleh Verifikator.",
+        "operationId": "family_member_create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddFamilyMemberRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Anggota keluarga ditambahkan; status identitas Menunggu verifikasi.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FamilyMemberCreatedEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Slot unggah tidak ada atau bukan milik akun ini.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "3104: versi teks persetujuan sudah berganti, muat ulang persyaratan. 3206: data diri pendaftaran belum dikonfirmasi. 3216: NIK sudah tercatat untuk pemilik akun atau anggota keluarga lain di akun ini (US-108 AC4, AC5). 3218: jumlah anggota keluarga mencapai batas.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Berkas melebihi 5.242.880 byte, atau badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Jenis berkas menurut isinya bukan JPG/PNG, atau badan bukan JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Isian tidak valid per field (1001), termasuk pernyataan atau persetujuan wajib yang tidak dipilih (`accepted_consent_item_ids`, US-108 AC3); slot tidak valid atau berkas belum diunggah.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/patient/v1/family-members/{care_recipient_id}": {
+      "get": {
+        "tags": [
+          "profile"
+        ],
+        "summary": "Satu anggota keluarga milik pemanggil.",
+        "operationId": "family_member_get",
+        "parameters": [
+          {
+            "name": "care_recipient_id",
+            "in": "path",
+            "description": "ID penerima layanan anggota keluarga (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Anggota keluarga.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FamilyMemberEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Anggota keluarga tidak ada, sudah dihapus, atau bukan milik akun ini (KU-03).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "profile"
+        ],
+        "summary": "Ubah data diri anggota keluarga (US-109 AC1, penggantian penuh). Nama atau tanggal lahir yang berubah saat status\n\"Disetujui\" mengembalikan status ke \"Menunggu verifikasi\". NIK dan foto dokumen diganti lewat pengajuan identitas\n(`identity-submissions`). Simpan tanpa perubahan tidak mencatat event.",
+        "operationId": "family_member_update",
+        "parameters": [
+          {
+            "name": "care_recipient_id",
+            "in": "path",
+            "description": "ID penerima layanan anggota keluarga (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateFamilyMemberRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Tersimpan; data dan status identitas sesudahnya.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FamilyMemberEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Anggota keluarga tidak ada, sudah dihapus, atau bukan milik akun ini (KU-03).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "3217: tanggal lahir baru memindahkan anggota keluarga antara alur dewasa (KTP) dan anak (Kartu Keluarga); hapus lalu tambahkan kembali. 3005: transisi status kalah oleh keputusan lain.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Badan bukan JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Isian tidak valid per field (1001).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "profile"
+        ],
+        "summary": "Hapus anggota keluarga (US-109 AC3, soft delete): tidak tampil lagi, riwayat dan bukti tetap tersimpan.\nMenambahkan kembali NIK yang sama kemudian menjadi entri baru (US-109 AC4). Respons memuat daftar sesudahnya.",
+        "operationId": "family_member_delete",
+        "parameters": [
+          {
+            "name": "care_recipient_id",
+            "in": "path",
+            "description": "ID penerima layanan anggota keluarga (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Dihapus; daftar anggota keluarga sesudahnya.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FamilyMemberListEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Anggota keluarga tidak ada, sudah dihapus, atau bukan milik akun ini (KU-03).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/patient/v1/ktp-photos/upload-slots": {
       "post": {
         "tags": [
@@ -4652,6 +5138,67 @@
   },
   "components": {
     "schemas": {
+      "AddFamilyMemberRequest": {
+        "type": "object",
+        "description": "Tambah anggota keluarga (US-108 AC1, AC2). `Debug` manual tanpa nilai (NIK dan data pribadi).",
+        "required": [
+          "full_name",
+          "relationship",
+          "birth_date",
+          "sex",
+          "nik",
+          "upload_slot_id",
+          "consent_text_version_id",
+          "accepted_consent_item_ids"
+        ],
+        "properties": {
+          "accepted_consent_item_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Butir yang dipilih; semua butir wajib harus ada (US-108 AC3). Paling banyak 20.",
+            "maxItems": 20
+          },
+          "birth_date": {
+            "type": "string",
+            "format": "date",
+            "description": "Tanggal sah `TTTT-BB-HH`; menentukan alur dewasa atau anak (US-108 AC6).",
+            "example": "2018-05-20"
+          },
+          "consent_text_version_id": {
+            "type": "string",
+            "description": "`consent.consent_text_version_id` dari `GET /patient/v1/family-member-requirements`.",
+            "example": "01a2008d-7400-7000-8000-000000000c03"
+          },
+          "full_name": {
+            "type": "string",
+            "description": "1-100 karakter setelah dipangkas; huruf, spasi, titik, koma, apostrof, tanda hubung.",
+            "example": "Ani Santoso",
+            "maxLength": 100
+          },
+          "nik": {
+            "type": "string",
+            "description": "NIK anggota keluarga, tepat 16 digit angka. Tidak pernah dikembalikan di respons atau dicatat di log.",
+            "example": "9900000000000002",
+            "maxLength": 16,
+            "minLength": 16,
+            "pattern": "^[0-9]{16}$"
+          },
+          "relationship": {
+            "$ref": "#/components/schemas/RelationshipDto"
+          },
+          "sex": {
+            "$ref": "#/components/schemas/SexDto"
+          },
+          "upload_slot_id": {
+            "type": "string",
+            "description": "ID slot dari `POST /patient/v1/ktp-photos/upload-slots` yang berkasnya (foto KTP untuk dewasa, foto Kartu\nKeluarga untuk anak) sudah diunggah.",
+            "example": "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b"
+          }
+        },
+        "additionalProperties": false
+      },
       "AddressDto": {
         "type": "object",
         "description": "Satu alamat.",
@@ -6042,6 +6589,308 @@
             "description": "Kode respons 4 digit (docs/05-response-codes.md).",
             "example": "3001",
             "pattern": "^[0-9]{4}$"
+          }
+        }
+      },
+      "FamilyAgeGroupDto": {
+        "type": "string",
+        "description": "Kelompok usia anggota keluarga, ditentukan sistem dari tanggal lahir (US-108 AC6).",
+        "enum": [
+          "adult",
+          "child"
+        ]
+      },
+      "FamilyConsentContactDto": {
+        "type": "object",
+        "description": "Kontak Ruang Sehat.",
+        "required": [
+          "title",
+          "body"
+        ],
+        "properties": {
+          "body": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        }
+      },
+      "FamilyConsentItemDto": {
+        "type": "object",
+        "description": "Butir persetujuan anggota keluarga: satu kotak centang yang tidak tercentang otomatis.",
+        "required": [
+          "consent_item_id",
+          "item_code",
+          "label",
+          "is_required",
+          "sort_order"
+        ],
+        "properties": {
+          "consent_item_id": {
+            "type": "string",
+            "example": "01a2008d-7400-7000-8000-000000000c02"
+          },
+          "is_required": {
+            "type": "boolean",
+            "description": "Wajib dipilih untuk menambah anggota keluarga (US-108 AC3)."
+          },
+          "item_code": {
+            "type": "string",
+            "example": "guardian_consent"
+          },
+          "label": {
+            "type": "string"
+          },
+          "sort_order": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
+      "FamilyConsentSectionDto": {
+        "type": "object",
+        "description": "Satu bagian teks persetujuan anggota keluarga.",
+        "required": [
+          "code",
+          "title",
+          "body"
+        ],
+        "properties": {
+          "body": {
+            "type": "string",
+            "description": "Isi bagian, teks biasa (bukan HTML)."
+          },
+          "code": {
+            "type": "string",
+            "description": "Kode tetap bagian Pasal 21 ayat (1) UU PDP.",
+            "example": "purpose"
+          },
+          "title": {
+            "type": "string"
+          }
+        }
+      },
+      "FamilyConsentTextDto": {
+        "type": "object",
+        "description": "Teks pernyataan dewasa (`family_adult_statement`) atau persetujuan orang tua/wali (`guardian_consent`) yang\nberlaku (AB-04).",
+        "required": [
+          "consent_text_version_id",
+          "consent_type",
+          "version_label",
+          "effective_from",
+          "sections",
+          "contact",
+          "items"
+        ],
+        "properties": {
+          "consent_text_version_id": {
+            "type": "string",
+            "example": "01a2008d-7400-7000-8000-000000000c01"
+          },
+          "consent_type": {
+            "type": "string",
+            "example": "guardian_consent"
+          },
+          "contact": {
+            "$ref": "#/components/schemas/FamilyConsentContactDto"
+          },
+          "draft_notice": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Penanda teks draf yang belum final (`null` untuk teks final)."
+          },
+          "effective_from": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FamilyConsentItemDto"
+            }
+          },
+          "sections": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FamilyConsentSectionDto"
+            }
+          },
+          "version_label": {
+            "type": "string",
+            "example": "0.1-draf"
+          }
+        }
+      },
+      "FamilyDocumentTypeDto": {
+        "type": "string",
+        "description": "Jenis dokumen identitas yang diminta (AB-03).",
+        "enum": [
+          "ktp",
+          "kk"
+        ]
+      },
+      "FamilyMemberCreatedEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons anggota keluarga yang baru ditambahkan (201).",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/FamilyMemberDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "FamilyMemberDto": {
+        "type": "object",
+        "description": "Satu anggota keluarga.",
+        "required": [
+          "care_recipient_id",
+          "relationship",
+          "full_name",
+          "birth_date",
+          "sex",
+          "age_group",
+          "document_type",
+          "identity_status",
+          "created_at"
+        ],
+        "properties": {
+          "age_group": {
+            "$ref": "#/components/schemas/FamilyAgeGroupDto",
+            "description": "Kelompok usia hari ini."
+          },
+          "birth_date": {
+            "type": "string",
+            "format": "date",
+            "example": "2018-05-20"
+          },
+          "care_recipient_id": {
+            "type": "string",
+            "description": "ID penerima layanan (dipakai juga untuk status identitas, pengajuan ulang, dan pemesanan).",
+            "example": "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "document_type": {
+            "$ref": "#/components/schemas/FamilyDocumentTypeDto",
+            "description": "Dokumen untuk pengajuan identitas berikutnya."
+          },
+          "full_name": {
+            "type": "string",
+            "example": "Ani Santoso"
+          },
+          "identity_status": {
+            "$ref": "#/components/schemas/IdentityStatusDto",
+            "description": "Status identitas (AB-05)."
+          },
+          "nik_last4": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Empat digit terakhir NIK yang terakhir diajukan.",
+            "example": "0002"
+          },
+          "relationship": {
+            "$ref": "#/components/schemas/RelationshipDto"
+          },
+          "sex": {
+            "$ref": "#/components/schemas/SexDto"
+          }
+        }
+      },
+      "FamilyMemberEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons satu anggota keluarga (200).",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/FamilyMemberDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "FamilyMemberListDto": {
+        "type": "object",
+        "description": "Daftar anggota keluarga aktif, urut ditambahkan.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FamilyMemberDto"
+            }
+          }
+        }
+      },
+      "FamilyMemberListEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons daftar anggota keluarga.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/FamilyMemberListDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "FamilyRequirementsDto": {
+        "type": "object",
+        "description": "Persyaratan tambah anggota keluarga untuk satu tanggal lahir (US-108 AC6).",
+        "required": [
+          "age_group",
+          "document_type",
+          "consent"
+        ],
+        "properties": {
+          "age_group": {
+            "$ref": "#/components/schemas/FamilyAgeGroupDto"
+          },
+          "consent": {
+            "$ref": "#/components/schemas/FamilyConsentTextDto",
+            "description": "Teks yang ditampilkan; versi dan butir yang dipilih dikirim saat menambah."
+          },
+          "document_type": {
+            "$ref": "#/components/schemas/FamilyDocumentTypeDto",
+            "description": "Dokumen yang diunggah lewat `POST /patient/v1/ktp-photos/upload-slots` (slot yang sama berlaku untuk foto\nKartu Keluarga)."
+          }
+        }
+      },
+      "FamilyRequirementsEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons persyaratan anggota keluarga.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/FamilyRequirementsDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
           }
         }
       },
@@ -7481,6 +8330,16 @@
         },
         "additionalProperties": false
       },
+      "RelationshipDto": {
+        "type": "string",
+        "description": "Hubungan dengan pemilik akun. Daftar final menunggu owner (usulan wireframe A04: Anak, Suami/Istri, Orang tua,\nLainnya).",
+        "enum": [
+          "child",
+          "spouse",
+          "parent",
+          "other"
+        ]
+      },
       "ReplyDto": {
         "type": "object",
         "description": "Hasil balasan pasien.",
@@ -7997,6 +8856,36 @@
             "$ref": "#/components/schemas/SuccessMetadata"
           }
         }
+      },
+      "UpdateFamilyMemberRequest": {
+        "type": "object",
+        "description": "Ubah anggota keluarga (US-109 AC1). Penggantian penuh. NIK dan foto dokumen diganti lewat\n`POST /patient/v1/care-recipients/{care_recipient_id}/identity-submissions`.",
+        "required": [
+          "full_name",
+          "relationship",
+          "birth_date",
+          "sex"
+        ],
+        "properties": {
+          "birth_date": {
+            "type": "string",
+            "format": "date",
+            "description": "Tanggal sah `TTTT-BB-HH`. Perubahan yang memindahkan kelompok usia (dewasa/anak) ditolak `3217`.",
+            "example": "2018-05-20"
+          },
+          "full_name": {
+            "type": "string",
+            "example": "Ani Santoso",
+            "maxLength": 100
+          },
+          "relationship": {
+            "$ref": "#/components/schemas/RelationshipDto"
+          },
+          "sex": {
+            "$ref": "#/components/schemas/SexDto"
+          }
+        },
+        "additionalProperties": false
       },
       "UpdateProfileRequest": {
         "type": "object",

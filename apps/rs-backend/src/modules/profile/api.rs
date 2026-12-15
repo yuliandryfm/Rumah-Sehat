@@ -10,7 +10,7 @@
 //!   dalam satu wadah [`IdentityServices`] yang dirakit aplikasi.
 //! - US-107: gerbang layanan berverifikasi ([`service_eligibility`], [`service_eligibility_in_tx`]).
 
-use super::{profile_service, repo, service, verification};
+use super::{family, profile_service, repo, service, verification};
 use authz::{CareRecipientOwner, Principal};
 use crypto::{DataKeyring, NikBlindIndexKeyring};
 use foundation::{Clock, Uuid, new_id};
@@ -333,6 +333,160 @@ pub async fn identity_status(
     care_recipient_id: Uuid,
 ) -> Result<IdentityStatusView, ProfileError> {
     service::status(services, principal, route, care_recipient_id).await
+}
+
+// ----------------------------------------------------------------------------------------------------
+// Anggota keluarga (US-108, US-109). Dipanggil handler aplikasi pasien modul ini.
+
+/// Dokumen dan teks persetujuan yang diminta untuk satu tanggal lahir anggota keluarga (US-108 AC6, AB-03, AB-04).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FamilyRequirementsView {
+    /// `adult` | `child`.
+    pub age_group: &'static str,
+    /// `ktp` | `kk`.
+    pub document_type: &'static str,
+    /// Versi teks pernyataan dewasa atau persetujuan orang tua/wali yang berlaku.
+    pub consent: crate::modules::privacy::api::ActiveConsentText,
+}
+
+/// Satu anggota keluarga aktif beserta status identitasnya (AB-05).
+#[derive(Clone, PartialEq, Eq)]
+pub struct FamilyMemberView {
+    /// `care_recipient.id` (dipakai juga untuk pengajuan identitas dan gerbang layanan).
+    pub care_recipient_id: Uuid,
+    /// `child` | `spouse` | `parent` | `other` (daftar final menunggu owner).
+    pub relationship: String,
+    /// Nama lengkap.
+    pub full_name: String,
+    /// Tanggal lahir.
+    pub birth_date: time::Date,
+    /// `male` | `female`.
+    pub sex: String,
+    /// `adult` | `child` menurut tanggal lahir hari ini.
+    pub age_group: &'static str,
+    /// Dokumen untuk pengajuan berikutnya: `ktp` | `kk`.
+    pub document_type: &'static str,
+    /// `not_uploaded` | `pending` | `approved` | `rejected`.
+    pub identity_status: &'static str,
+    /// Empat digit terakhir NIK terakhir yang diajukan.
+    pub nik_last4: Option<String>,
+    /// Waktu ditambahkan.
+    pub created_at: OffsetDateTime,
+}
+
+impl fmt::Debug for FamilyMemberView {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("FamilyMemberView")
+            .field("care_recipient_id", &self.care_recipient_id)
+            .field("identity_status", &self.identity_status)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Isian tambah anggota keluarga (US-108 AC1, AC2): teks apa adanya dari klien.
+#[derive(Clone, Copy)]
+pub struct NewFamilyMemberInput<'a> {
+    /// Nama lengkap.
+    pub full_name: &'a str,
+    /// Kode hubungan.
+    pub relationship: &'a str,
+    /// Tanggal lahir `YYYY-MM-DD`.
+    pub birth_date: &'a str,
+    /// `male` | `female`.
+    pub sex: &'a str,
+    /// NIK 16 digit (rahasia).
+    pub nik: &'a str,
+    /// Slot unggah foto KTP (dewasa) atau Kartu Keluarga (anak) yang sudah terisi.
+    pub upload_slot_id: Uuid,
+    /// Versi teks persetujuan yang ditampilkan.
+    pub consent_text_version_id: Uuid,
+    /// Butir persetujuan yang dipilih.
+    pub accepted_consent_item_ids: &'a [Uuid],
+}
+
+impl fmt::Debug for NewFamilyMemberInput<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("NewFamilyMemberInput")
+            .finish_non_exhaustive()
+    }
+}
+
+/// Isian ubah anggota keluarga (US-109 AC1, penggantian penuh).
+#[derive(Clone, Copy)]
+pub struct FamilyMemberInput<'a> {
+    /// Nama lengkap.
+    pub full_name: &'a str,
+    /// Kode hubungan.
+    pub relationship: &'a str,
+    /// Tanggal lahir `YYYY-MM-DD`.
+    pub birth_date: &'a str,
+    /// `male` | `female`.
+    pub sex: &'a str,
+}
+
+impl fmt::Debug for FamilyMemberInput<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("FamilyMemberInput").finish_non_exhaustive()
+    }
+}
+
+/// US-108 AC6: dokumen dan teks persetujuan untuk tanggal lahir `birth_date` (ditentukan sistem).
+pub async fn family_member_requirements(
+    services: &IdentityServices,
+    drafts: crate::modules::privacy::api::DraftPolicy,
+    birth_date: &str,
+) -> Result<FamilyRequirementsView, ProfileError> {
+    family::requirements(services, drafts, birth_date).await
+}
+
+/// Anggota keluarga aktif akun pemanggil.
+pub async fn list_family_members(
+    services: &IdentityServices,
+    principal: &Principal,
+) -> Result<Vec<FamilyMemberView>, ProfileError> {
+    family::list(services, principal).await
+}
+
+/// Satu anggota keluarga milik pemanggil (`404` untuk ID orang lain, pemilik akun, atau yang tidak ada).
+pub async fn get_family_member(
+    services: &IdentityServices,
+    principal: &Principal,
+    route: &str,
+    care_recipient_id: Uuid,
+) -> Result<FamilyMemberView, ProfileError> {
+    family::get(services, principal, route, care_recipient_id).await
+}
+
+/// US-108: tambah anggota keluarga berstatus "Menunggu verifikasi".
+pub async fn add_family_member(
+    services: &IdentityServices,
+    drafts: crate::modules::privacy::api::DraftPolicy,
+    principal: &Principal,
+    route: &str,
+    input: &NewFamilyMemberInput<'_>,
+) -> Result<FamilyMemberView, ProfileError> {
+    family::add(services, drafts, principal, route, input).await
+}
+
+/// US-109 AC1: ubah data diri anggota keluarga.
+pub async fn update_family_member(
+    services: &IdentityServices,
+    principal: &Principal,
+    route: &str,
+    care_recipient_id: Uuid,
+    input: &FamilyMemberInput<'_>,
+) -> Result<FamilyMemberView, ProfileError> {
+    family::update(services, principal, route, care_recipient_id, input).await
+}
+
+/// US-109 AC3: hapus (soft delete) anggota keluarga; mengembalikan daftar sesudahnya.
+pub async fn delete_family_member(
+    services: &IdentityServices,
+    principal: &Principal,
+    route: &str,
+    care_recipient_id: Uuid,
+) -> Result<Vec<FamilyMemberView>, ProfileError> {
+    family::delete(services, principal, route, care_recipient_id).await
 }
 
 // ----------------------------------------------------------------------------------------------------

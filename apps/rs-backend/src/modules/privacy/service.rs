@@ -216,6 +216,18 @@ pub enum ConsentSubject {
         /// persetujuan selalu menyangkut data pribadi, F1-T69). Bukti `consent_record` tetap tingkat pasien.
         owner_care_recipient_id: Uuid,
     },
+    /// Pernyataan atau persetujuan pemilik akun atas nama anggota keluarga (US-108 AC1, AC2; AB-04, BR-104): bukti
+    /// tingkat pasien dengan `care_recipient_id` anggota keluarga itu (DD A3.3), kanal `patient_app`, peran audit
+    /// `patient`. Subjek data event E-13 = anggota keluarga. Hanya jenis teks pernyataan dewasa dan persetujuan
+    /// orang tua/wali.
+    FamilyMember {
+        /// `app.patient.id` pemilik akun.
+        patient_id: Uuid,
+        /// `app.account.id` pelaku (pemilik akun).
+        account_id: Uuid,
+        /// `app.care_recipient.id` anggota keluarga (bukan pemilik akun) yang dibuat di transaksi pemanggil.
+        care_recipient_id: Uuid,
+    },
     /// HR perusahaan pendaftar (F1-T101, KEPUTUSAN-322): akun `account_id` realm `korporat` yang baru dibuat
     /// di transaksi pemanggil (kanal `corporate_portal`, peran audit `corporate_admin`). Bukti terikat ke
     /// akun, bukan ke pasien. E-13 memakai `tenant_id` = `corporate_client_id` dan tanpa subjek penerima
@@ -240,6 +252,10 @@ impl ConsentSubject {
         match self {
             Self::Patient { .. } => &[
                 ConsentType::PatientDataProcessing,
+                ConsentType::FamilyAdultStatement,
+                ConsentType::GuardianConsent,
+            ],
+            Self::FamilyMember { .. } => &[
                 ConsentType::FamilyAdultStatement,
                 ConsentType::GuardianConsent,
             ],
@@ -285,10 +301,22 @@ pub async fn record_granted_consent(
     let mut events = Vec::with_capacity(items.len());
     for item in items {
         let id = new_id();
-        let (patient_id, record_account, channel) = match subject {
-            ConsentSubject::Patient { patient_id, .. } => (Some(patient_id), None, "patient_app"),
+        let (patient_id, record_account, care_recipient_id, channel) = match subject {
+            ConsentSubject::Patient { patient_id, .. } => {
+                (Some(patient_id), None, None, "patient_app")
+            }
+            ConsentSubject::FamilyMember {
+                patient_id,
+                care_recipient_id,
+                ..
+            } => (
+                Some(patient_id),
+                None,
+                Some(care_recipient_id),
+                "patient_app",
+            ),
             ConsentSubject::CorporateHr { account_id, .. } => {
-                (None, Some(account_id), "corporate_portal")
+                (None, Some(account_id), None, "corporate_portal")
             }
         };
         repo::insert_record(
@@ -297,6 +325,7 @@ pub async fn record_granted_consent(
                 id,
                 patient_id,
                 account_id: record_account,
+                care_recipient_id,
                 consent_text_version_id: version_id,
                 consent_item_id: item.id,
                 action: "granted",
@@ -316,6 +345,16 @@ pub async fn record_granted_consent(
                 "patient",
                 &CONSENT_RECORD_OBJECT,
                 SubjectOrTenant::Subject(Subject::care_recipient(owner_care_recipient_id)),
+            ),
+            ConsentSubject::FamilyMember {
+                account_id,
+                care_recipient_id,
+                ..
+            } => (
+                account_id,
+                "patient",
+                &CONSENT_RECORD_OBJECT,
+                SubjectOrTenant::Subject(Subject::care_recipient(care_recipient_id)),
             ),
             ConsentSubject::CorporateHr {
                 account_id,

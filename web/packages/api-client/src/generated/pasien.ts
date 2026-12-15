@@ -592,6 +592,79 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/patient/v1/family-member-requirements": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Dokumen dan teks persetujuan yang diminta untuk anggota keluarga bertanggal lahir tertentu (US-108 AC6): alur
+         *     dewasa (foto KTP + pernyataan pemilik akun) atau anak (foto Kartu Keluarga + persetujuan orang tua/wali)
+         *     ditentukan sistem, bukan dipilih pasien. Tampilkan teks ini dan kirim versi serta butir yang dipilih saat menambah.
+         */
+        get: operations["family_member_requirements_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/patient/v1/family-members": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Daftar anggota keluarga aktif akun pemanggil beserta status identitasnya (AB-05). Anggota yang dihapus tidak
+         *     tampil (US-109 AC3).
+         */
+        get: operations["family_member_list"];
+        put?: never;
+        /**
+         * Tambah anggota keluarga (US-108 AC1-AC6). Satu permintaan membawa data diri, NIK, slot foto dokumen (KTP untuk
+         *     dewasa, Kartu Keluarga untuk anak, sesuai `document_type` persyaratan), serta pernyataan dewasa atau persetujuan
+         *     orang tua/wali. Anggota keluarga, dokumen, dan bukti persetujuan tersimpan bersama dengan status identitas
+         *     "Menunggu verifikasi"; verifikasi manual oleh Verifikator.
+         */
+        post: operations["family_member_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/patient/v1/family-members/{care_recipient_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Satu anggota keluarga milik pemanggil. */
+        get: operations["family_member_get"];
+        /**
+         * Ubah data diri anggota keluarga (US-109 AC1, penggantian penuh). Nama atau tanggal lahir yang berubah saat status
+         *     "Disetujui" mengembalikan status ke "Menunggu verifikasi". NIK dan foto dokumen diganti lewat pengajuan identitas
+         *     (`identity-submissions`). Simpan tanpa perubahan tidak mencatat event.
+         */
+        put: operations["family_member_update"];
+        post?: never;
+        /**
+         * Hapus anggota keluarga (US-109 AC3, soft delete): tidak tampil lagi, riwayat dan bukti tetap tersimpan.
+         *     Menambahkan kembali NIK yang sama kemudian menjadi entri baru (US-109 AC4). Respons memuat daftar sesudahnya.
+         */
+        delete: operations["family_member_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/patient/v1/ktp-photos/upload-slots": {
         parameters: {
             query?: never;
@@ -923,6 +996,40 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** @description Tambah anggota keluarga (US-108 AC1, AC2). `Debug` manual tanpa nilai (NIK dan data pribadi). */
+        AddFamilyMemberRequest: {
+            /** @description Butir yang dipilih; semua butir wajib harus ada (US-108 AC3). Paling banyak 20. */
+            accepted_consent_item_ids: string[];
+            /**
+             * Format: date
+             * @description Tanggal sah `TTTT-BB-HH`; menentukan alur dewasa atau anak (US-108 AC6).
+             * @example 2018-05-20
+             */
+            birth_date: string;
+            /**
+             * @description `consent.consent_text_version_id` dari `GET /patient/v1/family-member-requirements`.
+             * @example 01a2008d-7400-7000-8000-000000000c03
+             */
+            consent_text_version_id: string;
+            /**
+             * @description 1-100 karakter setelah dipangkas; huruf, spasi, titik, koma, apostrof, tanda hubung.
+             * @example Ani Santoso
+             */
+            full_name: string;
+            /**
+             * @description NIK anggota keluarga, tepat 16 digit angka. Tidak pernah dikembalikan di respons atau dicatat di log.
+             * @example 9900000000000002
+             */
+            nik: string;
+            relationship: components["schemas"]["RelationshipDto"];
+            sex: components["schemas"]["SexDto"];
+            /**
+             * @description ID slot dari `POST /patient/v1/ktp-photos/upload-slots` yang berkasnya (foto KTP untuk dewasa, foto Kartu
+             *     Keluarga untuk anak) sudah diunggah.
+             * @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b
+             */
+            upload_slot_id: string;
+        };
         /** @description Satu alamat. */
         AddressDto: {
             address_line: string;
@@ -1558,6 +1665,128 @@ export interface components {
              * @example 3001
              */
             rc: string;
+        };
+        /**
+         * @description Kelompok usia anggota keluarga, ditentukan sistem dari tanggal lahir (US-108 AC6).
+         * @enum {string}
+         */
+        FamilyAgeGroupDto: "adult" | "child";
+        /** @description Kontak Ruang Sehat. */
+        FamilyConsentContactDto: {
+            body: string;
+            title: string;
+        };
+        /** @description Butir persetujuan anggota keluarga: satu kotak centang yang tidak tercentang otomatis. */
+        FamilyConsentItemDto: {
+            /** @example 01a2008d-7400-7000-8000-000000000c02 */
+            consent_item_id: string;
+            /** @description Wajib dipilih untuk menambah anggota keluarga (US-108 AC3). */
+            is_required: boolean;
+            /** @example guardian_consent */
+            item_code: string;
+            label: string;
+            /** Format: int32 */
+            sort_order: number;
+        };
+        /** @description Satu bagian teks persetujuan anggota keluarga. */
+        FamilyConsentSectionDto: {
+            /** @description Isi bagian, teks biasa (bukan HTML). */
+            body: string;
+            /**
+             * @description Kode tetap bagian Pasal 21 ayat (1) UU PDP.
+             * @example purpose
+             */
+            code: string;
+            title: string;
+        };
+        /**
+         * @description Teks pernyataan dewasa (`family_adult_statement`) atau persetujuan orang tua/wali (`guardian_consent`) yang
+         *     berlaku (AB-04).
+         */
+        FamilyConsentTextDto: {
+            /** @example 01a2008d-7400-7000-8000-000000000c01 */
+            consent_text_version_id: string;
+            /** @example guardian_consent */
+            consent_type: string;
+            contact: components["schemas"]["FamilyConsentContactDto"];
+            /** @description Penanda teks draf yang belum final (`null` untuk teks final). */
+            draft_notice?: string | null;
+            /** Format: date-time */
+            effective_from: string;
+            items: components["schemas"]["FamilyConsentItemDto"][];
+            sections: components["schemas"]["FamilyConsentSectionDto"][];
+            /** @example 0.1-draf */
+            version_label: string;
+        };
+        /**
+         * @description Jenis dokumen identitas yang diminta (AB-03).
+         * @enum {string}
+         */
+        FamilyDocumentTypeDto: "ktp" | "kk";
+        /** @description Bentuk dokumentasi respons anggota keluarga yang baru ditambahkan (201). */
+        FamilyMemberCreatedEnvelope: {
+            data: components["schemas"]["FamilyMemberDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /** @description Satu anggota keluarga. */
+        FamilyMemberDto: {
+            /** @description Kelompok usia hari ini. */
+            age_group: components["schemas"]["FamilyAgeGroupDto"];
+            /**
+             * Format: date
+             * @example 2018-05-20
+             */
+            birth_date: string;
+            /**
+             * @description ID penerima layanan (dipakai juga untuk status identitas, pengajuan ulang, dan pemesanan).
+             * @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b
+             */
+            care_recipient_id: string;
+            /** Format: date-time */
+            created_at: string;
+            /** @description Dokumen untuk pengajuan identitas berikutnya. */
+            document_type: components["schemas"]["FamilyDocumentTypeDto"];
+            /** @example Ani Santoso */
+            full_name: string;
+            /** @description Status identitas (AB-05). */
+            identity_status: components["schemas"]["IdentityStatusDto"];
+            /**
+             * @description Empat digit terakhir NIK yang terakhir diajukan.
+             * @example 0002
+             */
+            nik_last4?: string | null;
+            relationship: components["schemas"]["RelationshipDto"];
+            sex: components["schemas"]["SexDto"];
+        };
+        /** @description Bentuk dokumentasi respons satu anggota keluarga (200). */
+        FamilyMemberEnvelope: {
+            data: components["schemas"]["FamilyMemberDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /** @description Daftar anggota keluarga aktif, urut ditambahkan. */
+        FamilyMemberListDto: {
+            items: components["schemas"]["FamilyMemberDto"][];
+        };
+        /** @description Bentuk dokumentasi respons daftar anggota keluarga. */
+        FamilyMemberListEnvelope: {
+            data: components["schemas"]["FamilyMemberListDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /** @description Persyaratan tambah anggota keluarga untuk satu tanggal lahir (US-108 AC6). */
+        FamilyRequirementsDto: {
+            age_group: components["schemas"]["FamilyAgeGroupDto"];
+            /** @description Teks yang ditampilkan; versi dan butir yang dipilih dikirim saat menambah. */
+            consent: components["schemas"]["FamilyConsentTextDto"];
+            /**
+             * @description Dokumen yang diunggah lewat `POST /patient/v1/ktp-photos/upload-slots` (slot yang sama berlaku untuk foto
+             *     Kartu Keluarga).
+             */
+            document_type: components["schemas"]["FamilyDocumentTypeDto"];
+        };
+        /** @description Bentuk dokumentasi respons persyaratan anggota keluarga. */
+        FamilyRequirementsEnvelope: {
+            data: components["schemas"]["FamilyRequirementsDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
         };
         /** @description Satu galat per isian (`errors[]`), sama dengan `envelope::FieldError`. */
         FieldErrorSchema: {
@@ -2211,6 +2440,12 @@ export interface components {
              */
             whatsapp_phone: string;
         };
+        /**
+         * @description Hubungan dengan pemilik akun. Daftar final menunggu owner (usulan wireframe A04: Anak, Suami/Istri, Orang tua,
+         *     Lainnya).
+         * @enum {string}
+         */
+        RelationshipDto: "child" | "spouse" | "parent" | "other";
         /** @description Hasil balasan pasien. */
         ReplyDto: {
             /** @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b */
@@ -2436,6 +2671,22 @@ export interface components {
         UnreadCountEnvelope: {
             data: components["schemas"]["UnreadCountDto"];
             metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /**
+         * @description Ubah anggota keluarga (US-109 AC1). Penggantian penuh. NIK dan foto dokumen diganti lewat
+         *     `POST /patient/v1/care-recipients/{care_recipient_id}/identity-submissions`.
+         */
+        UpdateFamilyMemberRequest: {
+            /**
+             * Format: date
+             * @description Tanggal sah `TTTT-BB-HH`. Perubahan yang memindahkan kelompok usia (dewasa/anak) ditolak `3217`.
+             * @example 2018-05-20
+             */
+            birth_date: string;
+            /** @example Ani Santoso */
+            full_name: string;
+            relationship: components["schemas"]["RelationshipDto"];
+            sex: components["schemas"]["SexDto"];
         };
         /**
          * @description Simpan profil (US-105 AC1, AC1a, AC1b). Penggantian penuh: `phone` yang tidak dikirim atau `null`
@@ -5048,6 +5299,392 @@ export interface operations {
                 };
             };
             /** @description Layanan tidak tersedia; coba lagi. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    family_member_requirements_get: {
+        parameters: {
+            query: {
+                /**
+                 * @description Tanggal lahir anggota keluarga `TTTT-BB-HH` (tidak di masa depan, tidak lebih dari 120 tahun lalu).
+                 * @example 2018-05-20
+                 */
+                birth_date: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Persyaratan. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FamilyRequirementsEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Tanggal lahir tidak sah, di masa depan, atau lebih dari 120 tahun lalu (1001). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia, termasuk belum ada teks persetujuan yang berlaku. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    family_member_list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Daftar anggota keluarga. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FamilyMemberListEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    family_member_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddFamilyMemberRequest"];
+            };
+        };
+        responses: {
+            /** @description Anggota keluarga ditambahkan; status identitas Menunggu verifikasi. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FamilyMemberCreatedEnvelope"];
+                };
+            };
+            /** @description Badan permintaan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Slot unggah tidak ada atau bukan milik akun ini. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3104: versi teks persetujuan sudah berganti, muat ulang persyaratan. 3206: data diri pendaftaran belum dikonfirmasi. 3216: NIK sudah tercatat untuk pemilik akun atau anggota keluarga lain di akun ini (US-108 AC4, AC5). 3218: jumlah anggota keluarga mencapai batas. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Berkas melebihi 5.242.880 byte, atau badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789). */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Jenis berkas menurut isinya bukan JPG/PNG, atau badan bukan JSON. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Isian tidak valid per field (1001), termasuk pernyataan atau persetujuan wajib yang tidak dipilih (`accepted_consent_item_ids`, US-108 AC3); slot tidak valid atau berkas belum diunggah. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    family_member_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID penerima layanan anggota keluarga (UUID). */
+                care_recipient_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Anggota keluarga. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FamilyMemberEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Anggota keluarga tidak ada, sudah dihapus, atau bukan milik akun ini (KU-03). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    family_member_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID penerima layanan anggota keluarga (UUID). */
+                care_recipient_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateFamilyMemberRequest"];
+            };
+        };
+        responses: {
+            /** @description Tersimpan; data dan status identitas sesudahnya. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FamilyMemberEnvelope"];
+                };
+            };
+            /** @description Badan permintaan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Anggota keluarga tidak ada, sudah dihapus, atau bukan milik akun ini (KU-03). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3217: tanggal lahir baru memindahkan anggota keluarga antara alur dewasa (KTP) dan anak (Kartu Keluarga); hapus lalu tambahkan kembali. 3005: transisi status kalah oleh keputusan lain. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789). */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan bukan JSON. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Isian tidak valid per field (1001). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    family_member_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID penerima layanan anggota keluarga (UUID). */
+                care_recipient_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Dihapus; daftar anggota keluarga sesudahnya. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FamilyMemberListEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Anggota keluarga tidak ada, sudah dihapus, atau bukan milik akun ini (KU-03). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
             503: {
                 headers: {
                     [name: string]: unknown;

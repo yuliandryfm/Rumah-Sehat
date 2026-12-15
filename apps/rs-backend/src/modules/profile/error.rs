@@ -1,7 +1,7 @@
 //! Galat modul `profile` dan pemetaannya ke kode terdaftar (coding-standards §3.2,
 //! docs/05-response-codes.md §3 dan §6 modul `02`). Kode khusus modul `02` didaftarkan bersama endpoint
-//! pengajuan identitas (F1-T61, US-106) dan keputusan Verifikator (F1-T62, US-201); arti lain memakai
-//! kode umum modul `00`.
+//! pengajuan identitas (F1-T61, US-106), keputusan Verifikator (F1-T62, US-201), dan anggota keluarga
+//! (US-108/US-109: `3216`-`3218`); arti lain memakai kode umum modul `00`.
 
 use crate::modules::platform::api::FileError;
 use envelope::{ApiError, FieldError, ResponseCode, codes};
@@ -28,6 +28,15 @@ pub enum ProfileError {
     NikUnavailable,
     /// NIK sama dengan NIK penerima layanan lain di akun yang sama (US-108 AC4-AC5).
     DuplicateNikInAccount,
+    /// Ubah tanggal lahir anggota keluarga yang memindahkannya antara alur dewasa (KTP + pernyataan) dan anak
+    /// (Kartu Keluarga + persetujuan orang tua/wali) (US-108 AC6, AB-04): persetujuan yang tersimpan tidak lagi
+    /// sesuai, jadi ditolak tanpa efek.
+    FamilyAgeGroupChanged,
+    /// Jumlah anggota keluarga aktif sudah mencapai batas teknis (`family_rules::MAX_FAMILY_MEMBERS`).
+    FamilyMemberLimit,
+    /// Versi teks persetujuan yang dikirim bukan versi berlaku, atau butirnya bukan milik versi itu (US-108 AC1-AC2
+    /// bersama US-104 AC3): klien memuat ulang teks.
+    ConsentOutdated,
     /// Transisi status tidak sah atau kalah oleh transisi yang tersimpan lebih dulu (AB-36, US-106 AC5,
     /// US-201 AC5).
     TransitionConflict,
@@ -63,6 +72,9 @@ impl fmt::Display for ProfileError {
             Self::SubmissionLocked => f.write_str("pengajuan masih menunggu verifikasi"),
             Self::NikUnavailable => f.write_str("NIK tidak dapat dipakai"),
             Self::DuplicateNikInAccount => f.write_str("NIK sudah dipakai di akun yang sama"),
+            Self::FamilyAgeGroupChanged => f.write_str("kelompok usia anggota keluarga berubah"),
+            Self::FamilyMemberLimit => f.write_str("batas anggota keluarga tercapai"),
+            Self::ConsentOutdated => f.write_str("versi teks persetujuan berganti"),
             Self::TransitionConflict => f.write_str("konflik status"),
             Self::AlreadyDecided => f.write_str("pengajuan sudah diputuskan"),
             Self::OwnerNikTaken => f.write_str("NIK sudah dipegang pemilik akun lain"),
@@ -89,8 +101,11 @@ impl ApiError for ProfileError {
             Self::Validation(_) => codes::INVALID,
             Self::SubmissionLocked => codes::SUBMISSION_LOCKED,
             Self::NikUnavailable => codes::NIK_UNAVAILABLE,
-            // US-108 (anggota keluarga) belum punya endpoint; kodenya didaftarkan task itu.
-            Self::DuplicateNikInAccount | Self::TransitionConflict => codes::STATUS_CONFLICT,
+            Self::DuplicateNikInAccount => codes::NIK_ALREADY_IN_ACCOUNT,
+            Self::FamilyAgeGroupChanged => codes::FAMILY_AGE_GROUP_CHANGED,
+            Self::FamilyMemberLimit => codes::FAMILY_MEMBER_LIMIT,
+            Self::ConsentOutdated => codes::CONSENT_OUTDATED,
+            Self::TransitionConflict => codes::STATUS_CONFLICT,
             Self::AlreadyDecided => codes::ALREADY_DECIDED,
             Self::OwnerNikTaken => codes::OWNER_NIK_TAKEN,
             Self::SeparationOfDuties => codes::SEPARATION_OF_DUTIES,
@@ -125,7 +140,10 @@ mod tests {
             (ProfileError::Validation(vec![]), "1001"),
             (ProfileError::SubmissionLocked, "3201"),
             (ProfileError::NikUnavailable, "3202"),
-            (ProfileError::DuplicateNikInAccount, "3005"),
+            (ProfileError::DuplicateNikInAccount, "3216"),
+            (ProfileError::FamilyAgeGroupChanged, "3217"),
+            (ProfileError::FamilyMemberLimit, "3218"),
+            (ProfileError::ConsentOutdated, "3104"),
             (ProfileError::TransitionConflict, "3005"),
             (ProfileError::OwnerNikTaken, "3203"),
             (ProfileError::AlreadyDecided, "3204"),

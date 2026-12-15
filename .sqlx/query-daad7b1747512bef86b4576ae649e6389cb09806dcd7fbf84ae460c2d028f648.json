@@ -1,0 +1,22 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.consent_record (id, patient_id, account_id, care_recipient_id, consent_text_version_id, consent_item_id, action, channel, correlation_id) VALUES ($1, $2, $8, $9, $3, $4, $5, $6, $7)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text",
+        "Uuid",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "daad7b1747512bef86b4576ae649e6389cb09806dcd7fbf84ae460c2d028f648"
+}

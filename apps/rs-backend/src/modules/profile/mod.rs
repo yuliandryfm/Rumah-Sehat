@@ -10,6 +10,7 @@
 //! perubahan nama atau tanggal lahir pada identitas disetujui membuat permintaan verifikasi `profile_changed`.
 //! US-107: gerbang layanan berverifikasi (konsultasi, home visit, pendaftaran klinik/lab) berdasarkan status
 //! identitas penerima layanan (`eligibility.rs`, `GET /patient/v1/care-recipients/{id}/service-eligibility`).
+//! US-108/US-109: anggota keluarga (`family*.rs`, `/patient/v1/family-members`, `/patient/v1/family-member-requirements`).
 
 pub mod api;
 mod domain;
@@ -17,6 +18,11 @@ mod dto;
 mod eligibility;
 mod error;
 mod export;
+mod family;
+mod family_dto;
+mod family_http;
+mod family_repo;
+mod family_rules;
 mod http;
 mod policy;
 mod processing;
@@ -37,7 +43,9 @@ use authz::PolicyRouter;
 
 /// Rute aplikasi pasien modul ini (`/patient/v1`, realm `pasien`).
 pub(crate) fn patient_router() -> PolicyRouter<AppState> {
-    http::router().merge(profile_http::router())
+    http::router()
+        .merge(profile_http::router())
+        .merge(family_http::router())
 }
 
 /// Rute backoffice Verifikator modul ini (`/backoffice/v1`, realm `admin`, sub-peran Verifikator).

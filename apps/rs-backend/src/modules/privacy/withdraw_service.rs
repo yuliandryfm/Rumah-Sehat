@@ -272,6 +272,7 @@ pub(super) async fn withdraw(
                         id,
                         patient_id: Some(patient_id),
                         account_id: None,
+                        care_recipient_id: None,
                         consent_text_version_id: item.version_id,
                         consent_item_id: item.item_id,
                         action: "withdrawn",

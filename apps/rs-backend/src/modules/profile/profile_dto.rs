@@ -28,7 +28,7 @@ impl SexDto {
         }
     }
 
-    fn parse(code: &str) -> Option<Self> {
+    pub(super) fn parse(code: &str) -> Option<Self> {
         match code {
             "male" => Some(Self::Male),
             "female" => Some(Self::Female),

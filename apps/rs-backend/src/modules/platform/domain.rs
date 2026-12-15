@@ -147,8 +147,12 @@ impl LogicalBucket {
 /// gambar konten CMS (US-1802); F1-T104 dokumen perusahaan (US-1902).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UploadPurpose {
-    /// Foto KTP pemilik akun (US-106 AC3).
+    /// Foto KTP pemilik akun dan anggota keluarga dewasa (US-106 AC3, US-108 AC1).
     KtpPhoto,
+    /// Foto Kartu Keluarga untuk anggota keluarga anak (US-108 AC2, AB-03). Bucket dan batas sama dengan foto KTP
+    /// (`identity_document`, JPG/PNG ≤ 5 MiB, ADR-018); kategori `kk_photo`. Slot unggah memakai endpoint foto
+    /// identitas yang sama (bucket sama); tujuan ini dipakai saat pengajuan divalidasi.
+    KkPhoto,
     /// Gambar konten CMS (US-1802, F1-T93): bucket `public_content` yang tetap privat; disajikan endpoint
     /// gambar publik backend hanya untuk konten yang sedang tayang (ADR-027 butir 5).
     ContentImage,
@@ -187,7 +191,7 @@ impl UploadPurpose {
     /// Bucket logis.
     pub const fn bucket(self) -> LogicalBucket {
         match self {
-            Self::KtpPhoto => LogicalBucket::IdentityDocument,
+            Self::KtpPhoto | Self::KkPhoto => LogicalBucket::IdentityDocument,
             Self::ContentImage => LogicalBucket::PublicContent,
             Self::CorporateDocument => LogicalBucket::LicenseDocument,
             Self::BankTransferProof => LogicalBucket::ClaimEvidence,
@@ -202,6 +206,7 @@ impl UploadPurpose {
     pub const fn category(self) -> &'static str {
         match self {
             Self::KtpPhoto => "ktp_photo",
+            Self::KkPhoto => "kk_photo",
             Self::ContentImage => "cms_image",
             Self::CorporateDocument => "corporate_document",
             Self::BankTransferProof => "bank_transfer_proof",
@@ -221,7 +226,7 @@ impl UploadPurpose {
     /// perusahaan (F1-T102).
     pub fn allows(self, format: FileFormat) -> bool {
         match self {
-            Self::KtpPhoto | Self::ContentImage => {
+            Self::KtpPhoto | Self::KkPhoto | Self::ContentImage => {
                 matches!(format, FileFormat::Jpeg | FileFormat::Png)
             }
             Self::CorporateDocument
@@ -517,6 +522,14 @@ mod tests {
             "identity_document"
         );
         assert_eq!(UploadPurpose::KtpPhoto.category(), "ktp_photo");
+        // trace: US-108 AC2 (foto KK anak): bucket identitas yang sama, kategori sendiri, hanya foto.
+        assert_eq!(
+            UploadPurpose::KkPhoto.bucket(),
+            UploadPurpose::KtpPhoto.bucket()
+        );
+        assert_eq!(UploadPurpose::KkPhoto.category(), "kk_photo");
+        assert!(UploadPurpose::KkPhoto.allows(FileFormat::Jpeg));
+        assert!(!UploadPurpose::KkPhoto.allows(FileFormat::Pdf));
         assert_eq!(
             UploadPurpose::ContentImage.bucket(),
             LogicalBucket::PublicContent

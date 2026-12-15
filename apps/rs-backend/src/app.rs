@@ -947,7 +947,8 @@ mod tests {
         // + 1 kelayakan layanan per penerima (US-107) + 1 konfirmasi atur ulang faktor kedua tanpa login (US-207 AC5)
         // + 2 informasi biaya MCU dan lab tanpa login (US-601: daftar, rincian)
         // + 3 pendaftaran klinik/lab (US-402: pesan; dasar US-403/US-406: daftar, detail)
-        assert_eq!(entries.len(), 51);
+        // + 6 anggota keluarga (US-108, US-109: persyaratan, daftar, tambah, detail, ubah, hapus)
+        assert_eq!(entries.len(), 57);
         for ((method, path), policy) in entries {
             assert!(path.starts_with("/patient/v1/"), "{path}");
             match (method.as_str(), path.as_str()) {

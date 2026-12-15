@@ -1,0 +1,52 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT d.document_type, f.category, s.status\n           FROM app.care_recipient cr\n           JOIN app.identity_verification_request r ON r.id = cr.latest_verification_request_id\n           JOIN app.identity_document d ON d.id = r.identity_document_id\n           JOIN app.stored_file f ON f.id = d.file_id\n           JOIN app.identity_verification_request_state s ON s.identity_verification_request_id = r.id\n           WHERE cr.id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "document_type",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "identity_document",
+            "name": "document_type"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "category",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "stored_file",
+            "name": "category"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "identity_verification_request_state",
+            "name": "status"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "bac270598fbf2123694fb6fab8f7c3f3a5a75dfa2090297a9214843b1f6cfa0e"
+}

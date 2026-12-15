@@ -701,6 +701,8 @@ pub(super) struct DecisionTarget {
     pub(super) is_account_owner: bool,
     pub(super) owner_account_id: Uuid,
     pub(super) document_id: Uuid,
+    /// `ktp` | `kk` (menentukan tujuan berkas saat URL foto diterbitkan, US-108 AC2).
+    pub(super) document_type: String,
     pub(super) nik_enc: Vec<u8>,
     pub(super) data_key_id: Uuid,
     pub(super) file_id: Uuid,
@@ -713,7 +715,7 @@ pub(super) async fn decision_target(
     sqlx::query_as!(
         DecisionTarget,
         "SELECT r.care_recipient_id, cr.is_account_owner, p.account_id AS owner_account_id, \
-                d.id AS document_id, d.nik_enc, d.data_key_id, d.file_id \
+                d.id AS document_id, d.document_type, d.nik_enc, d.data_key_id, d.file_id \
          FROM app.identity_verification_request r \
          JOIN app.identity_document d ON d.id = r.identity_document_id \
          JOIN app.care_recipient cr ON cr.id = r.care_recipient_id \

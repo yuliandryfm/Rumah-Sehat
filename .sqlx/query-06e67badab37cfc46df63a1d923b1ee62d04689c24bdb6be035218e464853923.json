@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE app.care_recipient SET deleted_at = now(), deleted_by = $2, delete_reason = $3, updated_at = now(), updated_by = $2 WHERE id = $1 AND NOT is_account_owner AND deleted_at IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "06e67badab37cfc46df63a1d923b1ee62d04689c24bdb6be035218e464853923"
+}

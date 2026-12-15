@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT EXISTS (\n             SELECT 1 FROM app.care_recipient\n              WHERE patient_id = $1 AND deleted_at IS NULL\n                AND ($4::uuid IS NULL OR id <> $4)\n                AND (nik_bidx, nik_bidx_key_version) IN\n                    (SELECT v, k FROM UNNEST($2::bytea[], $3::smallint[]) AS c(v, k))\n           ) AS \"taken!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "taken!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "ByteaArray",
+        "Int2Array",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "4c742f12405e802a295cdf921da8e3ffbb996ca3fac0f29915f64b6195eeb645"
+}

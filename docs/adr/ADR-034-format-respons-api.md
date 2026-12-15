@@ -64,6 +64,7 @@ User menetapkan satu format respons untuk semua API (`docs/API-STANDARD.md`). Fo
 | `3170`–`3174` baru | Verifikasi tenaga kesehatan (US-203): konfirmasi afiliasi klinik belum dicatat, STR/SIP sudah berakhir, berkas STR/SIP belum lengkap, pengajuan sudah diputuskan, dokumen pengajuan berubah sejak dibuka; urutan sama | `4090170`–`4090174` |
 | `3201`–`3206` baru | Verifikasi identitas, urutan sama | `4090201`–`4090206` |
 | `3207`–`3209` baru | Pemesanan pendaftaran klinik/lab (US-402): identitas penerima layanan belum disetujui (gerbang US-107, TD-720), jadwal tidak lagi tersedia (KU-09), harga berubah (AB-15); urutan sama | `4090207`–`4090209` |
+| `3216`–`3218` baru | Anggota keluarga (US-108, US-109): NIK sudah tercatat di akun yang sama, perubahan tanggal lahir memindahkan kelompok usia, batas jumlah anggota keluarga; urutan sama | `4090216`–`4090218` |
 | `3501`–`3503` baru | Katalog layanan, urutan sama | `4090501`–`4090503` |
 | `3701` baru | Tiket tidak dapat dibuka kembali | `4091101` |
 | `3702` baru | Penerusan tiket ke rekanan belum diaktifkan | `4031101` |

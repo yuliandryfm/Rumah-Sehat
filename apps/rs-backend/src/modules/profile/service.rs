@@ -35,6 +35,8 @@ use super::domain::{
     TriggerType, VerificationActor, VerificationRules, VerificationStatus, owner_nik_conflict,
 };
 use super::error::ProfileError;
+use super::family_repo;
+use super::family_rules;
 use super::repo::{self, EventDetails, IvrStatusStore, RecipientNik, RepoError};
 use crate::modules::platform::api::{
     self as files, FileContainer, UploadPurpose, UploadSlotRequest, UploadTicket, ValidatedUpload,
@@ -78,7 +80,7 @@ fn repo_error(e: RepoError) -> ProfileError {
     }
 }
 
-fn crypto_error(e: CryptoError) -> ProfileError {
+pub(super) fn crypto_error(e: CryptoError) -> ProfileError {
     match e {
         CryptoError::KmsUnavailable | CryptoError::KmsTimeout | CryptoError::Store => {
             ProfileError::Database
@@ -87,7 +89,7 @@ fn crypto_error(e: CryptoError) -> ProfileError {
     }
 }
 
-fn audited_error(e: AuditedTxError<ProfileError>) -> ProfileError {
+pub(super) fn audited_error(e: AuditedTxError<ProfileError>) -> ProfileError {
     match e {
         AuditedTxError::Work(e) => e,
         AuditedTxError::Audit(_) => ProfileError::Internal("audit"),
@@ -123,6 +125,12 @@ pub(super) fn source_component(t: AccountType) -> SourceComponent {
         AccountType::PartnerAdmin => SourceComponent::PartnerPortal,
         AccountType::CorporateAdmin => SourceComponent::CorporatePortal,
     }
+}
+
+/// Tanggal hari ini menurut WIB (acuan usia, pola US-105 AC1a).
+pub(super) fn today_wib(clock: &dyn Clock) -> Result<time::Date, ProfileError> {
+    let wib = time::UtcOffset::from_hms(7, 0, 0).map_err(|_| ProfileError::Internal("offset"))?;
+    Ok(clock.now().to_offset(wib).date())
 }
 
 /// IP klien wajib (TD-22, gagal-tertutup): tanpa IP, event audit aksi pengguna tidak dapat ditulis
@@ -370,7 +378,7 @@ async fn record_rejection(s: &IdentityServices, account_id: Uuid, keys: &LimitKe
 
 // ----------------------------------------------------------------------------------------------------
 
-async fn discard(s: &IdentityServices, upload: Arc<ValidatedUpload>) {
+pub(super) async fn discard(s: &IdentityServices, upload: Arc<ValidatedUpload>) {
     match Arc::try_unwrap(upload) {
         Ok(u) => {
             if files::discard_validated(s.clock.as_ref(), &s.files, u)
@@ -412,12 +420,32 @@ pub(super) async fn submit(
     .await?;
     let account_id = principal.account_id();
     require_profile_confirmed(&s.pool, account_id).await?;
+    let facts = family_repo::recipient_facts(&s.pool, care_recipient_id)
+        .await?
+        .ok_or(ProfileError::NotFound)?;
+    // AB-02/AB-03: pemilik akun dan anggota keluarga dewasa dengan KTP; anggota keluarga anak dengan Kartu Keluarga.
+    // Kelompok usia anggota keluarga ditentukan dari tanggal lahirnya hari ini (US-108 AC6).
+    let document_type = if owned.is_account_owner() {
+        DocumentType::Ktp
+    } else {
+        family_rules::age_group(facts.birth_date, today_wib(s.clock.as_ref())?).document_type()
+    };
+    let purpose = match document_type {
+        DocumentType::Ktp => UploadPurpose::KtpPhoto,
+        DocumentType::Kk => UploadPurpose::KkPhoto,
+    };
     let current = s.blind_index.compute(&nik).map_err(crypto_error)?;
     let keys = LimitKeys::new(account_id, &current.value, ip);
     if is_held(s, &keys).await? {
         security::rate_limited(Some(account_id), route);
         return Err(ProfileError::NikUnavailable);
     }
+    let candidates: Vec<(Vec<u8>, i16)> = s
+        .blind_index
+        .lookup_candidates(&nik)
+        .into_iter()
+        .map(|b| (b.value.to_vec(), b.key_version))
+        .collect();
 
     let upload = files::validate_upload(
         &s.pool,
@@ -425,19 +453,13 @@ pub(super) async fn submit(
         &s.files,
         account_id,
         upload_slot_id,
-        UploadPurpose::KtpPhoto,
+        purpose,
     )
     .await
     .map_err(ProfileError::File)?;
     let upload = Arc::new(upload);
 
     if owned.is_account_owner() {
-        let candidates: Vec<(Vec<u8>, i16)> = s
-            .blind_index
-            .lookup_candidates(&nik)
-            .into_iter()
-            .map(|b| (b.value.to_vec(), b.key_version))
-            .collect();
         let holder = match s.pool.acquire().await {
             Ok(mut c) => repo::registry_holder(&mut c, &candidates).await,
             Err(_) => Err(RepoError::Database),
@@ -503,6 +525,18 @@ pub(super) async fn submit(
                     return Err(ProfileError::SubmissionLocked);
                 }
             }
+            // US-108 AC4, AC5: NIK yang sama dengan penerima layanan aktif lain di akun ini (pemilik akun atau anggota
+            // keluarga), dicocokkan dengan semua versi kunci blind index; indeks unik menjadi lapis kedua.
+            if family_repo::nik_in_account(
+                conn,
+                facts.patient_id,
+                &candidates,
+                Some(care_recipient_id),
+            )
+            .await?
+            {
+                return Err(ProfileError::DuplicateNikInAccount);
+            }
             let file_id = files::record_stored_file(
                 conn,
                 clock.as_ref(),
@@ -523,7 +557,7 @@ pub(super) async fn submit(
                     id: document_id,
                     created_by: account_id,
                     care_recipient_id,
-                    document_type: DocumentType::Ktp,
+                    document_type,
                     nik_enc: &nik_enc,
                     nik_bidx: &bidx.value,
                     nik_bidx_key_version: bidx.key_version,
@@ -579,7 +613,7 @@ pub(super) async fn submit(
                 account_id,
             )
             .await?;
-            let document_type = Value::code(DocumentType::Ktp.as_str())
+            let document_type = Value::code(document_type.as_str())
                 .map_err(|_| ProfileError::Internal("audit_value"))?;
             let event = request_event(
                 &event_actor,

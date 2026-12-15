@@ -598,6 +598,26 @@ pub mod codes {
         StatusCode::CONFLICT,
         "Harga layanan berubah. Muat ulang harga terbaru sebelum memesan",
     );
+    /// NIK yang diajukan untuk anggota keluarga (atau pemilik akun) sudah tercatat di penerima layanan aktif lain
+    /// di akun yang sama: sama dengan NIK pemilik akun atau duplikat anggota keluarga (US-108 AC4, AC5; KU-05).
+    pub const NIK_ALREADY_IN_ACCOUNT: ResponseCode = ResponseCode::new(
+        "3216",
+        StatusCode::CONFLICT,
+        "NIK ini sudah tercatat untuk Anda atau anggota keluarga lain di akun ini",
+    );
+    /// Tanggal lahir baru anggota keluarga memindahkannya antara alur dewasa (KTP) dan anak (Kartu Keluarga)
+    /// (US-108 AC6, AB-04); tanpa efek.
+    pub const FAMILY_AGE_GROUP_CHANGED: ResponseCode = ResponseCode::new(
+        "3217",
+        StatusCode::CONFLICT,
+        "Tanggal lahir baru mengubah dokumen verifikasi (KTP atau Kartu Keluarga). Hapus lalu tambahkan kembali anggota keluarga ini",
+    );
+    /// Jumlah anggota keluarga aktif di akun sudah mencapai batas teknis; tanpa efek.
+    pub const FAMILY_MEMBER_LIMIT: ResponseCode = ResponseCode::new(
+        "3218",
+        StatusCode::CONFLICT,
+        "Jumlah anggota keluarga sudah mencapai batas. Hapus anggota keluarga yang tidak dipakai lebih dulu",
+    );
     pub const SERVICE_CODE_TAKEN: ResponseCode = ResponseCode::new(
         "3501",
         StatusCode::CONFLICT,
@@ -650,7 +670,7 @@ pub mod codes {
     ];
 
     /// Semua kode modul; test registry mencocokkannya dengan §4 dokumen (dua arah).
-    pub const MODULE: [ResponseCode; 73] = [
+    pub const MODULE: [ResponseCode; 76] = [
         CSRF_REJECTED,
         REAUTHENTICATION_REQUIRED,
         PAYMENT_NOTIFICATION_REJECTED,
@@ -719,6 +739,9 @@ pub mod codes {
         SERVICE_IDENTITY_NOT_APPROVED,
         ORDER_SLOT_UNAVAILABLE,
         ORDER_PRICE_CHANGED,
+        NIK_ALREADY_IN_ACCOUNT,
+        FAMILY_AGE_GROUP_CHANGED,
+        FAMILY_MEMBER_LIMIT,
         SERVICE_CODE_TAKEN,
         PRICE_CHANGED_CONCURRENTLY,
         SERVICE_TYPE_IN_USE,

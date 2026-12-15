@@ -385,12 +385,14 @@ ROLLBACK;
 
 DO $$
 BEGIN
-  -- Seed versi draf migrasi 20261126200000 (F1-T49, pasien) dan 20261126310000 (F1-T101, HR; KEPUTUSAN-289)
-  -- adalah data rujukan, bukan data uji.
+  -- Seed versi draf migrasi 20261126200000 (F1-T49, pasien), 20261126310000 (F1-T101, HR; KEPUTUSAN-289), dan
+  -- 20261216410000 (US-108, pernyataan dewasa dan persetujuan orang tua/wali) adalah data rujukan, bukan data uji.
   IF EXISTS (SELECT 1 FROM app.consent_record)
-     OR EXISTS (SELECT 1 FROM app.consent_item WHERE id NOT IN ('01a2008d-7400-7000-8000-000000000a4a', '01a2008d-7400-7000-8000-000000000b02'))
-     OR EXISTS (SELECT 1 FROM app.consent_text_version WHERE id NOT IN ('01a2008d-7400-7000-8000-000000000a49', '01a2008d-7400-7000-8000-000000000b01'))
-     OR (SELECT count(*) FROM app.consent_text_version) <> 2 OR (SELECT count(*) FROM app.consent_item) <> 2
+     OR EXISTS (SELECT 1 FROM app.consent_item WHERE id NOT IN ('01a2008d-7400-7000-8000-000000000a4a', '01a2008d-7400-7000-8000-000000000b02',
+                                                              '01a2008d-7400-7000-8000-000000000c02', '01a2008d-7400-7000-8000-000000000c04'))
+     OR EXISTS (SELECT 1 FROM app.consent_text_version WHERE id NOT IN ('01a2008d-7400-7000-8000-000000000a49', '01a2008d-7400-7000-8000-000000000b01',
+                                                                      '01a2008d-7400-7000-8000-000000000c01', '01a2008d-7400-7000-8000-000000000c03'))
+     OR (SELECT count(*) FROM app.consent_text_version) <> 4 OR (SELECT count(*) FROM app.consent_item) <> 4
      OR EXISTS (SELECT 1 FROM app.patient)
      OR EXISTS (SELECT 1 FROM app.care_recipient) OR EXISTS (SELECT 1 FROM app.account)
      OR to_regclass('app.retention_policy') IS NOT NULL THEN

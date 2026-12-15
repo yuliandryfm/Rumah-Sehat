@@ -95,6 +95,8 @@ pub(super) struct NewConsentRecord {
     pub(super) patient_id: Option<Uuid>,
     /// Subjek akun HR perusahaan (F1-T101; kanal `corporate_portal`).
     pub(super) account_id: Option<Uuid>,
+    /// Anggota keluarga yang dinyatakan atau disetujui pemilik akun (US-108 AC1, AC2); `None` = bukti tingkat pasien.
+    pub(super) care_recipient_id: Option<Uuid>,
     pub(super) consent_text_version_id: Uuid,
     pub(super) consent_item_id: Uuid,
     pub(super) action: &'static str,
@@ -111,7 +113,7 @@ pub(super) async fn insert_record(
         "INSERT INTO app.consent_record \
            (id, patient_id, account_id, care_recipient_id, consent_text_version_id, consent_item_id, action, \
             channel, correlation_id) \
-         VALUES ($1, $2, $8, NULL, $3, $4, $5, $6, $7)",
+         VALUES ($1, $2, $8, $9, $3, $4, $5, $6, $7)",
         r.id,
         r.patient_id,
         r.consent_text_version_id,
@@ -120,6 +122,7 @@ pub(super) async fn insert_record(
         r.channel,
         r.correlation_id,
         r.account_id,
+        r.care_recipient_id,
     )
     .execute(conn)
     .await?;

@@ -417,18 +417,19 @@ async fn other_modules_read_active_text_check_selection_and_record_consent_with_
     .unwrap()
     .expect("seed berlaku");
     assert_eq!(text.consent_type, "patient_data_processing");
-    // Jenis lain tanpa versi berlaku: None, bukan galat.
-    assert!(
-        active_consent_text(
-            &pool,
-            &clock,
-            ConsentType::GuardianConsent,
-            DraftPolicy::Allow,
-        )
-        .await
-        .unwrap()
-        .is_none()
-    );
+    // Tiap jenis dibaca terpisah: persetujuan orang tua/wali = seed draf US-108 (migrasi 20261216410000), bukan
+    // versi pasien.
+    let guardian = active_consent_text(
+        &pool,
+        &clock,
+        ConsentType::GuardianConsent,
+        DraftPolicy::Allow,
+    )
+    .await
+    .unwrap()
+    .expect("seed persetujuan orang tua/wali berlaku");
+    assert_eq!(guardian.consent_type, "guardian_consent");
+    assert_ne!(guardian.version_id, text.version_id);
     let required: Vec<Uuid> = text
         .items
         .iter()

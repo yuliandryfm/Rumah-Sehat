@@ -263,6 +263,12 @@ pub(super) async fn document_photo_url(
         .await?
         .ok_or(ProfileError::NotFound)?;
     let context = audit_context(principal, ip);
+    // Foto KK anak (US-108 AC2) tersimpan berkategori `kk_photo`; tujuan berkas mengikuti jenis dokumen.
+    let purpose = match DocumentType::parse(&target.document_type) {
+        Some(DocumentType::Ktp) => UploadPurpose::KtpPhoto,
+        Some(DocumentType::Kk) => UploadPurpose::KkPhoto,
+        None => return Err(ProfileError::Internal("corrupt_row")),
+    };
     files::issue_download_url(
         &s.pool,
         s.clock.as_ref(),
@@ -271,7 +277,7 @@ pub(super) async fn document_photo_url(
         &context,
         DownloadRequest {
             stored_file_id: target.file_id,
-            purpose: UploadPurpose::KtpPhoto,
+            purpose,
             route,
             access: FileAccess::Staff {
                 roles: VERIFIER_ROLES,

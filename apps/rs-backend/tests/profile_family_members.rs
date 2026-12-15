@@ -1,0 +1,803 @@
+//! Anggota keluarga `/patient/v1` (US-108 tambah, US-109 ubah dan hapus) lewat HTTP sungguhan: router lengkap
+//! proses `api` (penegak kebijakan, validator token realm `pasien` dengan kunci realm uji, resolver akun dan penjaga
+//! sesi di atas PostgreSQL, E-05 hasil gagal lewat `AuditDenialRecorder`), PostgreSQL efemeral (role runtime
+//! `rs_api`), SeaweedFS dan Valkey efemeral. Teks persetujuan anggota keluarga = seed draf migrasi 20261216410000.
+//!
+//! Skenario: alur dewasa (KTP + pernyataan) dan anak (Kartu Keluarga + persetujuan orang tua/wali) ditentukan dari
+//! tanggal lahir (AC1, AC2, AC6); persetujuan tidak dipilih atau versi basi ditolak tanpa efek (AC3); NIK pemilik
+//! akun atau NIK ganda di akun yang sama ditolak `3216`, NIK yang sama di akun lain diterima (AC4, AC5,
+//! TC-US-108-7); ubah nama saat Disetujui kembali Menunggu verifikasi (US-109 AC1); perpindahan kelompok usia
+//! ditolak `3217`; hapus = soft delete dan tambah ulang NIK yang sama = entri baru (US-109 AC3, AC4); batas jumlah
+//! `3218`; ID milik akun lain, ID pemilik akun, dan ID tak dikenal = `404` identik (KU-03) dengan E-05 hasil gagal;
+//! audit E-15, E-13, E-10, E-16 tanpa data pribadi. Tanpa variabel database atau Docker, test GAGAL.
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing
+)] // berkas test
+
+mod common;
+mod files;
+mod identity_support;
+mod valkey_support;
+
+use authz::DenialSink;
+use common::{PASIEN_AUD, PASIEN_ISS, Resp, TestKeys, request, request_json};
+use foundation::{SystemClock, Uuid, new_id};
+use identity_support::{
+    Env, Patient, audit_events, new_family_member, new_patient, new_unconfirmed_patient,
+    synthetic_nik,
+};
+use observability::EnvSource;
+use rs_backend::access_audit::AuditDenialRecorder;
+use rs_backend::app::{AppServices, AppState, build_router};
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use sqlx::postgres::PgPoolOptions;
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::net::TcpListener;
+
+const MEMBERS: &str = "/patient/v1/family-members";
+const REQUIREMENTS: &str = "/patient/v1/family-member-requirements";
+/// Tanggal lahir dewasa dan anak (nilai uji batas usia 17 tahun, `[TIDAK DIKETAHUI]` L-08).
+const ADULT_BIRTH: &str = "1991-02-02";
+const CHILD_BIRTH: &str = "2018-05-20";
+
+static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+struct Fixture {
+    env: Env,
+    addr: SocketAddr,
+    keys: TestKeys,
+    relay: PgPool,
+}
+
+async fn relay_pool() -> PgPool {
+    let url = EnvSource::from_process()
+        .required_secret("RS_TEST_DB_RELAY_URL")
+        .unwrap_or_else(|_| {
+            panic!("RS_TEST_DB_RELAY_URL tidak diset: jalankan lewat scripts/db-ephemeral.sh")
+        });
+    PgPoolOptions::new()
+        .max_connections(2)
+        .connect(url.expose())
+        .await
+        .unwrap()
+}
+
+impl Fixture {
+    async fn new() -> Self {
+        Self::with_drafts(false).await
+    }
+
+    async fn with_drafts(reject: bool) -> Self {
+        let env = Env::start().await;
+        let keys = TestKeys::generate();
+        let mut state = AppState::new(
+            common::TYPE_BASE,
+            Vec::new(),
+            AppServices {
+                pool: env.pool.clone(),
+                clock: Arc::clone(&env.clock),
+                files: Arc::clone(&env.storage),
+                identity: Arc::new(env.services()),
+                public_content_limit: common::roomy_limiter(),
+                public_image_limit: common::roomy_limiter(),
+                consent_text_limit: common::roomy_limiter(),
+                corporate_hr: common::corporate_hr(common::unreachable_pool()),
+            },
+        );
+        if reject {
+            state = state.reject_consent_drafts();
+        }
+        let auth = common::auth_state(&keys, Arc::new(SystemClock));
+        let directory = common::account_directory(env.pool.clone());
+        let denials = DenialSink::start(
+            64,
+            2,
+            Some(Arc::new(AuditDenialRecorder::new(
+                env.pool.clone(),
+                Arc::new(SystemClock),
+            ))),
+        )
+        .unwrap();
+        let app = build_router(state, auth, directory.clone(), directory, denials).unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            app.serve_with_peer_addr(listener, std::future::pending())
+                .await
+                .unwrap();
+        });
+        Self {
+            env,
+            addr,
+            keys,
+            relay: relay_pool().await,
+        }
+    }
+
+    fn token(&self, p: &Patient) -> String {
+        common::token(&self.keys.pasien, PASIEN_ISS, PASIEN_AUD, &p.subject)
+    }
+
+    fn pool(&self) -> &PgPool {
+        &self.env.pool
+    }
+
+    async fn send(&self, method: &str, path: &str, token: &str, body: Option<&Value>) -> Resp {
+        let auth = format!("Authorization: Bearer {token}");
+        match body {
+            None => request(self.addr, method, path, &[&auth]).await,
+            Some(b) => request_json(self.addr, method, path, &[&auth], b).await,
+        }
+    }
+
+    /// Persyaratan untuk tanggal lahir `birth`: (versi teks, butir wajib).
+    async fn consent(&self, t: &str, birth: &str) -> (String, String) {
+        let r = self
+            .send(
+                "GET",
+                &format!("{REQUIREMENTS}?birth_date={birth}"),
+                t,
+                None,
+            )
+            .await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        let c = &r.json()["data"]["consent"];
+        (
+            c["consent_text_version_id"].as_str().unwrap().to_string(),
+            c["items"][0]["consent_item_id"]
+                .as_str()
+                .unwrap()
+                .to_string(),
+        )
+    }
+
+    /// Badan tambah anggota keluarga lengkap (persetujuan dipilih) dengan slot unggah baru milik `p`.
+    async fn add_body(&self, p: &Patient, birth: &str, nik: &str) -> Value {
+        let (version, item) = self.consent(&self.token(p), birth).await;
+        let slot = self.env.uploaded_slot(p.account_id).await;
+        json!({
+            "full_name": "Anggota Sintetis",
+            "relationship": if birth == CHILD_BIRTH { "child" } else { "spouse" },
+            "birth_date": birth,
+            "sex": "female",
+            "nik": nik,
+            "upload_slot_id": slot.hyphenated().to_string(),
+            "consent_text_version_id": version,
+            "accepted_consent_item_ids": [item],
+        })
+    }
+
+    async fn add(&self, p: &Patient, birth: &str, nik: &str) -> Resp {
+        let body = self.add_body(p, birth, nik).await;
+        self.send("POST", MEMBERS, &self.token(p), Some(&body))
+            .await
+    }
+
+    async fn add_ok(&self, p: &Patient, birth: &str, nik: &str) -> Uuid {
+        let r = self.add(p, birth, nik).await;
+        assert_eq!(r.status, 201, "{}", r.body);
+        r.json()["data"]["care_recipient_id"]
+            .as_str()
+            .unwrap()
+            .parse()
+            .unwrap()
+    }
+
+    async fn member_count(&self, p: &Patient) -> i64 {
+        sqlx::query_scalar!(
+            r#"SELECT count(*) AS "n!" FROM app.care_recipient cr JOIN app.patient pt ON pt.id = cr.patient_id
+               WHERE pt.account_id = $1 AND NOT cr.is_account_owner"#,
+            p.account_id
+        )
+        .fetch_one(self.pool())
+        .await
+        .unwrap()
+    }
+}
+
+fn member_path(id: Uuid) -> String {
+    format!("{MEMBERS}/{id}")
+}
+
+fn code(r: &Resp) -> String {
+    r.json()["metadata"]["rc"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string()
+}
+
+fn field_codes(r: &Resp) -> Vec<(String, String)> {
+    r.json()["metadata"]["errors"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .map(|e| {
+                    (
+                        e["field"].as_str().unwrap_or_default().to_string(),
+                        e["code"].as_str().unwrap_or_default().to_string(),
+                    )
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Dokumen permintaan efektif anggota keluarga: (jenis dokumen, kategori berkas, status).
+async fn effective_document(pool: &PgPool, member: Uuid) -> (String, String, String) {
+    let row = sqlx::query!(
+        r#"SELECT d.document_type, f.category, s.status
+           FROM app.care_recipient cr
+           JOIN app.identity_verification_request r ON r.id = cr.latest_verification_request_id
+           JOIN app.identity_document d ON d.id = r.identity_document_id
+           JOIN app.stored_file f ON f.id = d.file_id
+           JOIN app.identity_verification_request_state s ON s.identity_verification_request_id = r.id
+           WHERE cr.id = $1"#,
+        member
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    (row.document_type, row.category, row.status)
+}
+
+/// Bukti persetujuan anggota keluarga: (pasien, kode butir, kanal).
+async fn consent_records(pool: &PgPool, member: Uuid) -> Vec<(Option<Uuid>, String, String)> {
+    sqlx::query!(
+        r#"SELECT r.patient_id, i.item_code, r.channel
+           FROM app.consent_record r JOIN app.consent_item i ON i.id = r.consent_item_id
+           WHERE r.care_recipient_id = $1 AND r.action = 'granted'"#,
+        member
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap()
+    .into_iter()
+    .map(|r| (r.patient_id, r.item_code, r.channel))
+    .collect()
+}
+
+/// Persetujuan tiruan langsung di database (event v2 + proyeksi), tanpa registri NIK pemilik akun karena anggota
+/// keluarga tidak masuk registri (UP-40). Keputusan Verifikator sungguhan diuji di F1-T62.
+async fn approve_member(pool: &PgPool, member: Uuid) {
+    let request_id: Uuid = sqlx::query_scalar!(
+        r#"SELECT latest_verification_request_id AS "id!" FROM app.care_recipient WHERE id = $1"#,
+        member
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query!(
+        "INSERT INTO app.identity_verification_request_status_event \
+             (id, identity_verification_request_id, version, from_status, to_status, actor_type, correlation_id) \
+         VALUES ($1, $2, 2, 'pending', 'approved', 'rs_admin', $3)",
+        new_id(),
+        request_id,
+        new_id(),
+    )
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    sqlx::query!(
+        "UPDATE app.identity_verification_request_state SET status = 'approved', version = 2 \
+         WHERE identity_verification_request_id = $1 AND version = 1",
+        request_id
+    )
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+}
+
+/// E-05 hasil gagal di `audit_outbox` untuk subjek `subject` (dicatat asinkron oleh `DenialSink`).
+async fn e05_failures(relay: &PgPool, subject: Uuid) -> i64 {
+    for _ in 0..50 {
+        let n = sqlx::query_scalar!(
+            r#"SELECT count(*) AS "n!" FROM app.audit_outbox
+               WHERE payload ->> 'event_code' = 'e_05'
+                 AND payload -> 'subjects' -> 0 ->> 'subject_id' = $1"#,
+            subject.hyphenated().to_string(),
+        )
+        .fetch_one(relay)
+        .await
+        .unwrap();
+        if n > 0 {
+            return n;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    0
+}
+
+fn names(events: &[audit_store::StoredEvent]) -> Vec<String> {
+    events
+        .iter()
+        .map(|e| e.event.body.action_name.clone())
+        .collect()
+}
+
+// trace: TC-US-108-1, TC-US-108-6 (US-108 AC1, AC6: dewasa ditentukan dari tanggal lahir; KTP + pernyataan →
+// Menunggu verifikasi), PRD §7 E-15/E-13/E-10
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn adult_member_is_added_pending_with_statement_and_audit() {
+    let _g = SERIAL.lock().await;
+    let f = Fixture::new().await;
+    let p = new_patient(f.pool()).await;
+    let t = f.token(&p);
+
+    let r = f
+        .send(
+            "GET",
+            &format!("{REQUIREMENTS}?birth_date={ADULT_BIRTH}"),
+            &t,
+            None,
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let d = &r.json()["data"];
+    assert_eq!(d["age_group"], "adult");
+    assert_eq!(d["document_type"], "ktp");
+    assert_eq!(d["consent"]["consent_type"], "family_adult_statement");
+    assert_eq!(d["consent"]["items"][0]["is_required"], true);
+    assert!(d["consent"]["draft_notice"].is_string());
+    common::assert_sukses("GET", "/patient/v1/family-member-requirements");
+
+    let nik = synthetic_nik();
+    let r = f.add(&p, ADULT_BIRTH, &nik).await;
+    assert_eq!(r.status, 201, "{}", r.body);
+    assert_eq!(code(&r), "0000");
+    assert!(!r.body.contains(&nik), "NIK tidak pernah ada di respons");
+    let d = r.json()["data"].clone();
+    assert_eq!(d["identity_status"], "pending");
+    assert_eq!(d["age_group"], "adult");
+    assert_eq!(d["document_type"], "ktp");
+    assert_eq!(d["relationship"], "spouse");
+    assert_eq!(d["nik_last4"], nik[12..]);
+    common::assert_sukses("POST", "/patient/v1/family-members");
+    let member: Uuid = d["care_recipient_id"].as_str().unwrap().parse().unwrap();
+
+    let r = f.send("GET", MEMBERS, &t, None).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let items = r.json()["data"]["items"].as_array().unwrap().clone();
+    assert_eq!(items.len(), 1);
+    assert_eq!(
+        items[0]["care_recipient_id"],
+        member.hyphenated().to_string()
+    );
+    common::assert_sukses("GET", "/patient/v1/family-members");
+    let r = f.send("GET", &member_path(member), &t, None).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(r.json()["data"]["full_name"], "Anggota Sintetis");
+    common::assert_sukses("GET", "/patient/v1/family-members/{care_recipient_id}");
+    // Status identitas anggota keluarga juga terbaca lewat endpoint identitas yang ada (AB-05).
+    let r = f
+        .send(
+            "GET",
+            &format!("/patient/v1/care-recipients/{member}/identity"),
+            &t,
+            None,
+        )
+        .await;
+    assert_eq!(r.json()["data"]["status"], "pending", "{}", r.body);
+
+    assert_eq!(
+        effective_document(f.pool(), member).await,
+        ("ktp".into(), "ktp_photo".into(), "pending".into())
+    );
+    let patient_id: Uuid = sqlx::query_scalar!(
+        "SELECT id FROM app.patient WHERE account_id = $1",
+        p.account_id
+    )
+    .fetch_one(f.pool())
+    .await
+    .unwrap();
+    assert_eq!(
+        consent_records(f.pool(), member).await,
+        [(
+            Some(patient_id),
+            "family_adult_statement".to_string(),
+            "patient_app".to_string()
+        )]
+    );
+
+    assert_eq!(
+        names(&audit_events("e_15", member).await),
+        ["family_member_added"]
+    );
+    assert_eq!(
+        names(&audit_events("e_13", member).await),
+        ["consent_granted"]
+    );
+    assert_eq!(
+        names(&audit_events("e_10", member).await),
+        ["identity_document_submitted"]
+    );
+    let added = audit_events("e_15", member).await;
+    let body = &added[0].event.body;
+    assert_eq!(body.object_type, "family_member");
+    let json = serde_json::to_string(&body.after_values).unwrap();
+    assert!(!json.contains("Anggota"), "nama tidak disalin ke audit");
+}
+
+// trace: TC-US-108-2, TC-US-108-6 (US-108 AC2, AC6: anak → foto Kartu Keluarga + persetujuan orang tua/wali
+// tersimpan sebagai bukti, BR-104)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn child_member_uses_family_card_and_guardian_consent() {
+    let _g = SERIAL.lock().await;
+    let f = Fixture::new().await;
+    let p = new_patient(f.pool()).await;
+    let t = f.token(&p);
+    let r = f
+        .send(
+            "GET",
+            &format!("{REQUIREMENTS}?birth_date={CHILD_BIRTH}"),
+            &t,
+            None,
+        )
+        .await;
+    let d = &r.json()["data"];
+    assert_eq!(d["age_group"], "child", "{}", r.body);
+    assert_eq!(d["document_type"], "kk");
+    assert_eq!(d["consent"]["consent_type"], "guardian_consent");
+
+    let member = f.add_ok(&p, CHILD_BIRTH, &synthetic_nik()).await;
+    let r = f.send("GET", &member_path(member), &t, None).await;
+    assert_eq!(r.json()["data"]["age_group"], "child");
+    assert_eq!(r.json()["data"]["document_type"], "kk");
+    assert_eq!(
+        effective_document(f.pool(), member).await,
+        ("kk".into(), "kk_photo".into(), "pending".into())
+    );
+    let records = consent_records(f.pool(), member).await;
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].1, "guardian_consent");
+}
+
+// trace: TC-US-108-3 (US-108 AC3: tanpa pernyataan/persetujuan ditolak tanpa efek), US-104 AC3 pola versi basi
+// (3104), ST202 (penolakan bergantung data = 409, bukan 422)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn missing_or_outdated_consent_is_rejected_without_effect() {
+    let _g = SERIAL.lock().await;
+    let f = Fixture::new().await;
+    let p = new_patient(f.pool()).await;
+    let t = f.token(&p);
+
+    let mut body = f.add_body(&p, CHILD_BIRTH, &synthetic_nik()).await;
+    body["accepted_consent_item_ids"] = json!([]);
+    let r = f.send("POST", MEMBERS, &t, Some(&body)).await;
+    assert_eq!((r.status, code(&r).as_str()), (422, "1001"), "{}", r.body);
+    assert_eq!(
+        field_codes(&r),
+        [(
+            "accepted_consent_item_ids".to_string(),
+            "consent_required".to_string()
+        )]
+    );
+    common::assert_gagal("POST", "/patient/v1/family-members");
+
+    // Teks pernyataan dewasa untuk anak (jenis teks lain) dan versi tak dikenal: versi bukan yang berlaku.
+    let (adult_version, adult_item) = f.consent(&t, ADULT_BIRTH).await;
+    body["consent_text_version_id"] = json!(adult_version);
+    body["accepted_consent_item_ids"] = json!([adult_item]);
+    let r = f.send("POST", MEMBERS, &t, Some(&body)).await;
+    assert_eq!((r.status, code(&r).as_str()), (409, "3104"), "{}", r.body);
+    body["consent_text_version_id"] = json!(new_id().hyphenated().to_string());
+    let r = f.send("POST", MEMBERS, &t, Some(&body)).await;
+    assert_eq!((r.status, code(&r).as_str()), (409, "3104"), "{}", r.body);
+
+    // Isian tidak sah per field.
+    let mut bad = f.add_body(&p, ADULT_BIRTH, "12345").await;
+    bad["relationship"] = json!("tetangga");
+    let r = f.send("POST", MEMBERS, &t, Some(&bad)).await;
+    assert_eq!((r.status, code(&r).as_str()), (422, "1001"), "{}", r.body);
+    bad["relationship"] = json!("spouse");
+    bad["birth_date"] = json!("2999-01-01");
+    let r = f.send("POST", MEMBERS, &t, Some(&bad)).await;
+    assert_eq!((r.status, code(&r).as_str()), (422, "1001"), "{}", r.body);
+    let fields: Vec<String> = field_codes(&r).into_iter().map(|(f, _)| f).collect();
+    assert!(fields.contains(&"nik".to_string()), "{fields:?}");
+    assert!(fields.contains(&"birth_date".to_string()), "{fields:?}");
+    assert!(!r.body.contains("12345"), "nilai NIK tidak dipantulkan");
+
+    assert_eq!(f.member_count(&p).await, 0, "tidak ada anggota tersimpan");
+}
+
+// trace: TC-US-108-4, TC-US-108-5, TC-US-108-7 (US-108 AC4, AC5: NIK pemilik akun atau NIK ganda di akun yang
+// sama ditolak; NIK sama di akun lain diterima, UP-40)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn nik_already_in_account_is_rejected_but_other_accounts_are_allowed() {
+    let _g = SERIAL.lock().await;
+    let f = Fixture::new().await;
+    let a = new_patient(f.pool()).await;
+    let b = new_patient(f.pool()).await;
+    let ta = f.token(&a);
+
+    // NIK pemilik akun (sudah diajukan) dipakai untuk anggota keluarga.
+    let owner_nik = synthetic_nik();
+    let slot = f.env.uploaded_slot(a.account_id).await;
+    let r = f
+        .send(
+            "POST",
+            &format!(
+                "/patient/v1/care-recipients/{}/identity-submissions",
+                a.owner_care_recipient_id
+            ),
+            &ta,
+            Some(&json!({ "nik": owner_nik, "upload_slot_id": slot.hyphenated().to_string() })),
+        )
+        .await;
+    assert_eq!(r.status, 201, "{}", r.body);
+    let r = f.add(&a, ADULT_BIRTH, &owner_nik).await;
+    assert_eq!((r.status, code(&r).as_str()), (409, "3216"), "{}", r.body);
+    assert_eq!(
+        r.json()["metadata"]["message"],
+        "NIK ini sudah tercatat untuk Anda atau anggota keluarga lain di akun ini"
+    );
+
+    // NIK ganda antar-anggota keluarga, juga dewasa vs anak.
+    let nik = synthetic_nik();
+    f.add_ok(&a, ADULT_BIRTH, &nik).await;
+    let r = f.add(&a, CHILD_BIRTH, &nik).await;
+    assert_eq!((r.status, code(&r).as_str()), (409, "3216"), "{}", r.body);
+    assert_eq!(f.member_count(&a).await, 1);
+
+    // Akun lain: NIK yang sama (anggota keluarga maupun NIK pemilik akun A) diterima.
+    f.add_ok(&b, ADULT_BIRTH, &nik).await;
+    f.add_ok(&b, CHILD_BIRTH, &owner_nik).await;
+
+    // Pengajuan ulang identitas anggota keluarga dengan NIK pemilik akun juga ditolak 3216 (jalur identitas).
+    let family = new_family_member(f.pool(), a.account_id).await;
+    let slot = f.env.uploaded_slot(a.account_id).await;
+    let r = f
+        .send(
+            "POST",
+            &format!("/patient/v1/care-recipients/{family}/identity-submissions"),
+            &ta,
+            Some(&json!({ "nik": owner_nik, "upload_slot_id": slot.hyphenated().to_string() })),
+        )
+        .await;
+    assert_eq!((r.status, code(&r).as_str()), (409, "3216"), "{}", r.body);
+}
+
+// trace: TC-US-109-1 (US-109 AC1: ubah nama anggota keluarga Disetujui → Menunggu verifikasi), US-108 AC6
+// (perpindahan kelompok usia ditolak 3217), PRD §7 E-15/E-10
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn updating_approved_member_returns_to_pending() {
+    let _g = SERIAL.lock().await;
+    let f = Fixture::new().await;
+    let p = new_patient(f.pool()).await;
+    let t = f.token(&p);
+    let member = f.add_ok(&p, ADULT_BIRTH, &synthetic_nik()).await;
+    approve_member(f.pool(), member).await;
+    let r = f.send("GET", &member_path(member), &t, None).await;
+    assert_eq!(r.json()["data"]["identity_status"], "approved");
+
+    let unchanged = json!({
+        "full_name": "Anggota Sintetis",
+        "relationship": "spouse",
+        "birth_date": ADULT_BIRTH,
+        "sex": "female",
+    });
+    let r = f
+        .send("PUT", &member_path(member), &t, Some(&unchanged))
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(r.json()["data"]["identity_status"], "approved");
+    common::assert_sukses("PUT", "/patient/v1/family-members/{care_recipient_id}");
+
+    // Hubungan dan jenis kelamin saja: status tetap Disetujui.
+    let mut other = unchanged.clone();
+    other["relationship"] = json!("other");
+    other["sex"] = json!("male");
+    let r = f.send("PUT", &member_path(member), &t, Some(&other)).await;
+    assert_eq!(
+        r.json()["data"]["identity_status"],
+        "approved",
+        "{}",
+        r.body
+    );
+    assert_eq!(r.json()["data"]["relationship"], "other");
+
+    // Nama berubah: kembali Menunggu verifikasi dengan permintaan baru.
+    let mut renamed = other.clone();
+    renamed["full_name"] = json!("Anggota Sintetis Baru");
+    let r = f
+        .send("PUT", &member_path(member), &t, Some(&renamed))
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(r.json()["data"]["identity_status"], "pending");
+    assert_eq!(
+        identity_support::request_count(f.pool(), member).await,
+        2,
+        "permintaan profile_changed baru"
+    );
+
+    // Tanggal lahir yang memindahkan ke kelompok anak ditolak tanpa efek.
+    let mut younger = renamed.clone();
+    younger["birth_date"] = json!(CHILD_BIRTH);
+    let r = f
+        .send("PUT", &member_path(member), &t, Some(&younger))
+        .await;
+    assert_eq!((r.status, code(&r).as_str()), (409, "3217"), "{}", r.body);
+    common::assert_gagal("PUT", "/patient/v1/family-members/{care_recipient_id}");
+    let r = f.send("GET", &member_path(member), &t, None).await;
+    assert_eq!(r.json()["data"]["birth_date"], ADULT_BIRTH);
+
+    assert_eq!(
+        names(&audit_events("e_15", member).await),
+        [
+            "family_member_added",
+            "family_member_updated",
+            "family_member_updated"
+        ],
+        "simpan tanpa perubahan dan penolakan tidak mencatat event"
+    );
+    assert!(
+        names(&audit_events("e_10", member).await)
+            .contains(&"identity_reverification_requested".to_string())
+    );
+}
+
+// trace: TC-US-109-3, TC-US-109-4 (US-109 AC3: hapus = soft delete, E-16; AC4: tambah ulang NIK yang sama =
+// entri baru)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn delete_is_soft_and_readding_same_nik_creates_new_entry() {
+    let _g = SERIAL.lock().await;
+    let f = Fixture::new().await;
+    let p = new_patient(f.pool()).await;
+    let t = f.token(&p);
+    let nik = synthetic_nik();
+    let member = f.add_ok(&p, CHILD_BIRTH, &nik).await;
+
+    let r = f.send("DELETE", &member_path(member), &t, None).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(r.json()["data"]["items"], json!([]));
+    common::assert_sukses("DELETE", "/patient/v1/family-members/{care_recipient_id}");
+    let row = sqlx::query!(
+        "SELECT deleted_at IS NOT NULL AS \"deleted!\", delete_reason, deleted_by FROM app.care_recipient WHERE id = $1",
+        member
+    )
+    .fetch_one(f.pool())
+    .await
+    .unwrap();
+    assert!(row.deleted);
+    assert_eq!(row.delete_reason.as_deref(), Some("patient_request"));
+    assert_eq!(row.deleted_by, Some(p.account_id));
+    // Bukti persetujuan tetap ada.
+    assert_eq!(consent_records(f.pool(), member).await.len(), 1);
+
+    let r = f.send("GET", &member_path(member), &t, None).await;
+    assert_eq!((r.status, code(&r).as_str()), (404, "3001"), "{}", r.body);
+    let r = f.send("DELETE", &member_path(member), &t, None).await;
+    assert_eq!((r.status, code(&r).as_str()), (404, "3001"), "{}", r.body);
+    common::assert_gagal("DELETE", "/patient/v1/family-members/{care_recipient_id}");
+
+    let again = f.add_ok(&p, CHILD_BIRTH, &nik).await;
+    assert_ne!(again, member, "entri baru");
+    let r = f.send("GET", MEMBERS, &t, None).await;
+    assert_eq!(r.json()["data"]["items"].as_array().unwrap().len(), 1);
+
+    assert_eq!(
+        names(&audit_events("e_16", member).await),
+        ["family_member_soft_deleted"]
+    );
+    assert!(
+        names(&audit_events("e_15", member).await).contains(&"family_member_deleted".to_string())
+    );
+}
+
+// trace: KU-03 (ID anggota keluarga akun lain, ID pemilik akun sendiri, ID tak dikenal = 404 identik), ADR-012
+// butir 1, KEPUTUSAN-07 (percobaan atas data sensitif akun lain tercatat E-05 hasil gagal)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn foreign_owner_and_unknown_ids_get_identical_not_found() {
+    let _g = SERIAL.lock().await;
+    let f = Fixture::new().await;
+    let a = new_patient(f.pool()).await;
+    let b = new_patient(f.pool()).await;
+    let ta = f.token(&a);
+    let theirs = f.add_ok(&b, CHILD_BIRTH, &synthetic_nik()).await;
+    let update = json!({
+        "full_name": "Penyusup",
+        "relationship": "child",
+        "birth_date": CHILD_BIRTH,
+        "sex": "male",
+    });
+
+    let reference = f.send("GET", &member_path(new_id()), &ta, None).await;
+    assert_eq!((reference.status, code(&reference).as_str()), (404, "3001"));
+    let message = reference.json()["metadata"]["message"].clone();
+    for id in [
+        theirs.hyphenated().to_string(),
+        a.owner_care_recipient_id.hyphenated().to_string(),
+        "bukan-uuid".to_string(),
+    ] {
+        let path = format!("{MEMBERS}/{id}");
+        for (method, body) in [("GET", None), ("PUT", Some(&update)), ("DELETE", None)] {
+            let r = f.send(method, &path, &ta, body).await;
+            assert_eq!(
+                (r.status, code(&r).as_str()),
+                (404, "3001"),
+                "{method} {id}: {}",
+                r.body
+            );
+            assert_eq!(r.json()["metadata"]["message"], message);
+        }
+    }
+    common::assert_gagal("GET", "/patient/v1/family-members/{care_recipient_id}");
+    assert!(
+        e05_failures(&f.relay, theirs).await >= 1,
+        "percobaan atas anggota keluarga akun lain tercatat E-05 hasil gagal"
+    );
+    let r = f
+        .send("GET", &member_path(theirs), &f.token(&b), None)
+        .await;
+    assert_eq!(
+        r.json()["data"]["full_name"],
+        "Anggota Sintetis",
+        "tidak berubah"
+    );
+    let r = f.send("GET", MEMBERS, &ta, None).await;
+    assert_eq!(
+        r.json()["data"]["items"],
+        json!([]),
+        "daftar hanya milik sendiri"
+    );
+
+    // Tanpa token.
+    let r = request(f.addr, "GET", MEMBERS, &[]).await;
+    assert_eq!(r.status, 401, "{}", r.body);
+}
+
+// trace: US-108 AC6 (tanggal lahir tidak sah ditolak), US-101 AC1d (3206), batas jumlah (3218), KEPUTUSAN-289
+// (teks draf tidak disajikan saat draf ditolak = 503)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn requirements_validation_unconfirmed_profile_limit_and_draft_rejection() {
+    let _g = SERIAL.lock().await;
+    let f = Fixture::new().await;
+    let p = new_patient(f.pool()).await;
+    let t = f.token(&p);
+    for bad in ["2999-01-01", "20-01-2000", "1800-01-01"] {
+        let r = f
+            .send("GET", &format!("{REQUIREMENTS}?birth_date={bad}"), &t, None)
+            .await;
+        assert_eq!(
+            (r.status, code(&r).as_str()),
+            (422, "1001"),
+            "{bad}: {}",
+            r.body
+        );
+    }
+    let r = f.send("GET", REQUIREMENTS, &t, None).await;
+    assert_eq!((r.status, code(&r).as_str()), (422, "1001"), "{}", r.body);
+    common::assert_gagal("GET", "/patient/v1/family-member-requirements");
+
+    let u = new_unconfirmed_patient(f.pool()).await;
+    let r = f.add(&u, ADULT_BIRTH, &synthetic_nik()).await;
+    assert_eq!((r.status, code(&r).as_str()), (409, "3206"), "{}", r.body);
+
+    for _ in 0..20 {
+        new_family_member(f.pool(), p.account_id).await;
+    }
+    let r = f.add(&p, ADULT_BIRTH, &synthetic_nik()).await;
+    assert_eq!((r.status, code(&r).as_str()), (409, "3218"), "{}", r.body);
+    assert_eq!(f.member_count(&p).await, 20);
+    drop(f);
+
+    let strict = Fixture::with_drafts(true).await;
+    let s = new_patient(strict.pool()).await;
+    let r = strict
+        .send(
+            "GET",
+            &format!("{REQUIREMENTS}?birth_date={ADULT_BIRTH}"),
+            &strict.token(&s),
+            None,
+        )
+        .await;
+    assert_eq!((r.status, code(&r).as_str()), (503, "9003"), "{}", r.body);
+}

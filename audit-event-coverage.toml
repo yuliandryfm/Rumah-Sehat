@@ -381,6 +381,17 @@ tests = [
 ]
 
 # E-10 ubah profil dan alamat pasien, permintaan verifikasi ulang karena ubah nama/tanggal lahir, dan
+# E-15 tambah/ubah/hapus anggota keluarga, E-10 pengajuan dan verifikasi ulang identitas anggota keluarga, E-16 soft
+# delete anggota keluarga (US-108, US-109). E-13 persetujuan dipancarkan lewat privacy::api::record_granted_consent.
+[[emitter]]
+file = "apps/rs-backend/src/modules/profile/family.rs"
+codes = ["E10", "E15", "E16"]
+tests = [
+  "apps/rs-backend/tests/profile_family_members.rs::adult_member_is_added_pending_with_statement_and_audit",
+  "apps/rs-backend/tests/profile_family_members.rs::updating_approved_member_returns_to_pending",
+  "apps/rs-backend/tests/profile_family_members.rs::delete_is_soft_and_readding_same_nik_creates_new_entry",
+]
+
 # E-16 soft delete alamat, termasuk percobaan atas alamat yang tidak ditemukan (F1-T56, US-105).
 [[emitter]]
 file = "apps/rs-backend/src/modules/profile/profile_service.rs"
