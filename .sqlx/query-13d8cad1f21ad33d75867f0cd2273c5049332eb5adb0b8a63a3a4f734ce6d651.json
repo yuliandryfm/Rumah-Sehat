@@ -1,0 +1,47 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT a.email, r.created_at AS requested_at,\n                  (a.status = 'active' AND a.deleted_at IS NULL AND a.anonymized_at IS NULL\n                   AND a.account_type = 'patient'\n                   AND NOT EXISTS (SELECT 1 FROM app.patient_factor_reset_request n\n                                    WHERE n.account_id = r.account_id\n                                      AND (n.created_at, n.id) > (r.created_at, r.id))\n                   AND NOT EXISTS (SELECT 1 FROM app.patient_factor_reset_confirmation c\n                                    WHERE c.request_id = r.id)) AS \"sendable!\"\n             FROM app.patient_factor_reset_request r\n             JOIN app.account a ON a.id = r.account_id\n            WHERE r.id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "email",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "account",
+            "name": "email"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "requested_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "patient_factor_reset_request",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "sendable!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      null
+    ]
+  },
+  "hash": "13d8cad1f21ad33d75867f0cd2273c5049332eb5adb0b8a63a3a4f734ce6d651"
+}

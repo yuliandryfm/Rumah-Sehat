@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE app.identity_verification_request_state SET status = $2, version = 2 WHERE identity_verification_request_id = $1 AND version = 1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d93337e1d2df8cc67f9ed57f9f9acf86a5b87ff4ffbfc37aea1ba3285e33cf0b"
+}

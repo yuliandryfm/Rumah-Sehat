@@ -586,7 +586,8 @@ mod tests {
         // + 5 permintaan hak subjek data khusus Petugas PDP (US-1603: antrean, angka antrean, detail, mulai proses,
         //   keputusan)
         // + 3 akun pasien khusus Super Admin dan Layanan Pelanggan (US-207 AC1, AC4: cari, nonaktifkan, aktifkan kembali)
-        assert_eq!(entries.len(), 134);
+        // + 1 atur ulang verifikasi WhatsApp pasien khusus Layanan Pelanggan (US-207 AC5, KU-03: Super Admin ditolak)
+        assert_eq!(entries.len(), 135);
         for ((method, path), policy) in entries {
             assert!(path.starts_with("/backoffice/v1/"), "{path}");
             if path == "/backoffice/v1/me" {
@@ -815,6 +816,16 @@ mod tests {
                 );
                 continue;
             }
+            if path == "/backoffice/v1/patient-accounts/{account_id}/factor-resets" {
+                // trace: US-207 AC5, KU-03 (atur ulang verifikasi WhatsApp hanya Layanan Pelanggan; Super Admin ditolak)
+                assert_eq!(method, "POST", "{path}");
+                assert_eq!(
+                    policy,
+                    &Policy::rs_admin(&[authz::AdminSubRole::CustomerService]),
+                    "{path}"
+                );
+                continue;
+            }
             if path.starts_with("/backoffice/v1/patient-account") {
                 // trace: US-207 AC1 (akun pasien: Super Admin dan Layanan Pelanggan; Verifikator dan lainnya ditolak)
                 assert_eq!(method, "POST", "{path}");
@@ -868,7 +879,8 @@ mod tests {
         // + 2 pencarian dan detail klinik/lab (US-401)
         // + 1 penarikan persetujuan (US-1601 AC2, AC4) + 2 konten aplikasi tanpa login (US-1102: daftar, detail)
         // + 2 salinan data pribadi (US-1604: keadaan salinan, URL unduh)
-        assert_eq!(entries.len(), 44);
+        // + 1 kelayakan layanan per penerima (US-107) + 1 konfirmasi atur ulang faktor kedua tanpa login (US-207 AC5)
+        assert_eq!(entries.len(), 46);
         for ((method, path), policy) in entries {
             assert!(path.starts_with("/patient/v1/"), "{path}");
             match (method.as_str(), path.as_str()) {
@@ -885,6 +897,14 @@ mod tests {
                     assert_eq!(
                         policy,
                         &Policy::Public(PublicReason::PublicContent),
+                        "{path}"
+                    );
+                }
+                ("POST", "/patient/v1/factor-reset-confirmations") => {
+                    // trace: US-207 AC5 (tanpa login: pasien kehilangan faktor kedua, bukti = tautan email akun)
+                    assert_eq!(
+                        policy,
+                        &Policy::Public(PublicReason::PatientFactorReset),
                         "{path}"
                     );
                 }

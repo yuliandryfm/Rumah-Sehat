@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE app.care_recipient SET full_name = full_name WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "20c5c6561a8bab6a23686e145cf2315d4a036e71cc9b8f9e7711202cd2294896"
+}

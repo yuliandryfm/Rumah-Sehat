@@ -28,6 +28,11 @@ pub enum PublicReason {
     /// Pemulihan akses HR korporat yang kehilangan faktor kedua (A32-T13, ADR-032 butir 7.3): pengajuan dan
     /// pembatalan dengan token. Jawaban seragam, penyamaan waktu respons, batas laju (KEPUTUSAN-915).
     CorporateAccessRecovery,
+    /// Pembukaan tautan konfirmasi atur ulang faktor kedua pasien (US-207 AC5, KEPUTUSAN-204 butir 2): pasien yang
+    /// kehilangan nomor WhatsApp dan kode pemulihannya tidak dapat masuk, sehingga tautan sekali pakai (60 menit, ke
+    /// email akun) adalah satu-satunya bukti. Jawaban seragam untuk semua token tidak sah, batas laju per IP, tanpa
+    /// data akun di jawaban.
+    PatientFactorReset,
     /// Notifikasi payment gateway dari server penyedia yang tidak dapat membawa token Keycloak (ADR-033,
     /// amandemen ADR-012 butir 3, KEPUTUSAN-677; CR-057 Paket 2, TD-126). Keaslian ditentukan tanda tangan HMAC
     /// penyedia; satu rute di namespace `/webhook/<penyedia>`, badan terbatas, batas laju terpisah, jawaban

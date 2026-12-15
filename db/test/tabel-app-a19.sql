@@ -116,6 +116,8 @@ SELECT pg_temp.uji_nol('A19 trigger non-util di skema app hanya yang terdaftar d
                                              ('email_change_request', 'tg_email_change_request_server_time'),  -- F1-T57, jam server acuan masa berlaku tautan dan jendela bukti LOGIN (DD A1.10)
                                              ('email_change_confirmation', 'tg_email_change_confirmation_server_time'),  -- F1-T57, jam server penukaran tautan (DD A1.12)
                                              ('idp_session_request', 'tg_idp_session_request_server_time'),  -- US-110, jam server acuan masa tampil daftar sesi dan bukti kepemilikan (DD A1.14)
+                                             ('patient_factor_reset_request', 'tg_patient_factor_reset_request_server_time'),  -- US-207 AC5, jam server acuan masa berlaku tautan 60 menit (DD A1.16)
+                                             ('patient_factor_reset_confirmation', 'tg_patient_factor_reset_confirmation_server_time'),  -- US-207 AC5, jam server penukaran tautan dan umur konteks worker (DD A1.18)
                                              ('idp_provisioning_intent_status_event', 'tg_idp_intent_event_terminal_final'),  -- A32-T14, status niat terminal final dan rantai versi (KEPUTUSAN-1024, -1031)
                                              ('idp_provisioning_intent_state', 'tg_idp_intent_state_forward_only'),  -- A32-T14, proyeksi niat maju saja (KEPUTUSAN-1032)
                                              ('corporate_order_status_event', 'tg_co_status_event_version_chain'),  -- CR-047 Paket 2, rantai versi riwayat pesanan (KEPUTUSAN-1163)

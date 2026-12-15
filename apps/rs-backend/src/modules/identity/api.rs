@@ -114,6 +114,13 @@ pub use super::notice::{
     NoticeJobs, NoticeSender, ProviderNoticeSender, SupportText, exists_message, mask_email,
     run_notice_jobs, text_message,
 };
+// US-207 AC5: atur ulang faktor kedua pasien oleh Layanan Pelanggan.
+pub use super::notice::{FACTOR_RESET_LINK_SUBJECT, FACTOR_RESET_NOTICE_SUBJECT};
+pub use super::patient_factor_reset::{
+    FactorResetState, JOB_FACTOR_RESET_LINK, JOB_FACTOR_RESET_NOTICE,
+    MAX_REQUESTS_PER_DAY as FACTOR_RESET_MAX_REQUESTS_PER_DAY,
+    TOKEN_CHARS as FACTOR_RESET_TOKEN_CHARS,
+};
 pub use super::quota::{EmailQuota, NoticeKind};
 pub use super::rate::{
     Decision as PatientRateDecision, DistributedLimiter, RateLimitSettings,

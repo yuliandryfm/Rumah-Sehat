@@ -198,11 +198,15 @@ pub enum IntentPurpose {
     /// Pendaftaran mandiri tenaga kesehatan (US-202 bagian B1, ADR-011 butir 6 "pola yang sama" dengan pasien;
     /// migrasi 20261215100000, realm `nakes` saja): `create_user` dan `send_activation`.
     HealthWorkerSelfRegistration,
+    /// Atur ulang faktor kedua pasien yang dimulai Layanan Pelanggan dan dikonfirmasi lewat tautan email akun (US-207
+    /// AC5, KEPUTUSAN-204 butir 2, KEPUTUSAN-665; migrasi 20261215300000, realm `pasien` saja, hanya
+    /// `reset_wa_factor` dan `send_wa_reenroll`).
+    PatientFactorReset,
 }
 
 impl IntentPurpose {
     /// Semua tujuan.
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 16] = [
         Self::HrSelfRegistration,
         Self::HrInvitation,
         Self::AccountDeactivation,
@@ -218,6 +222,7 @@ impl IntentPurpose {
         Self::UserRequest,
         Self::AccountReactivation,
         Self::HealthWorkerSelfRegistration,
+        Self::PatientFactorReset,
     ];
 
     /// Nilai kolom `purpose`.
@@ -238,6 +243,7 @@ impl IntentPurpose {
             Self::UserRequest => "user_request",
             Self::AccountReactivation => "account_reactivation",
             Self::HealthWorkerSelfRegistration => "health_worker_self_registration",
+            Self::PatientFactorReset => "patient_factor_reset",
         }
     }
 
@@ -269,7 +275,9 @@ pub fn valid_combination(kind: IdpJobKind, purpose: IntentPurpose, realm: IdpRea
             P::ProvisioningCompensation | P::RegistrationExpiry | P::AdminInvitationCancellation
         ),
         K::Reconcile => purpose == P::Reconciliation,
-        K::ResetWaFactor | K::SendWaReenroll => purpose == P::HrAccessRecovery,
+        K::ResetWaFactor | K::SendWaReenroll => {
+            matches!(purpose, P::HrAccessRecovery | P::PatientFactorReset)
+        }
         K::UpdateEmail => purpose == P::EmailChange,
         K::EndOtherSessions => matches!(purpose, P::EmailChange | P::UserRequest),
         K::ListSessions | K::EndSession => purpose == P::UserRequest,
@@ -280,7 +288,11 @@ pub fn valid_combination(kind: IdpJobKind, purpose: IntentPurpose, realm: IdpRea
     );
     let patient = matches!(
         purpose,
-        P::PatientSelfRegistration | P::RegistrationExpiry | P::EmailChange | P::UserRequest
+        P::PatientSelfRegistration
+            | P::RegistrationExpiry
+            | P::EmailChange
+            | P::UserRequest
+            | P::PatientFactorReset
     );
     let admin = matches!(purpose, P::AdminInvitation | P::AdminInvitationCancellation);
     let health_worker = purpose == P::HealthWorkerSelfRegistration;
@@ -555,10 +567,23 @@ pub const RESET_EXECUTION_MAX_AGE: time::Duration = time::Duration::hours(48);
 pub const WA_RESET_DAILY_LIMIT: i64 = 5;
 
 /// Ruang nama kunci advisory transaksi batas harian reset lapis IdP (modul 01 identitas, kunci 02; physical schema
-/// §6.4). Kunci kedua [`WA_RESET_DAILY_LOCK_KEY`]: satu kunci untuk seluruh realm `korporat`.
+/// §6.4). Kunci kedua per realm ([`wa_reset_daily_lock_key`]): satu kunci untuk seluruh realm `korporat`, satu untuk
+/// realm `pasien` (US-207 AC5).
 pub const WA_RESET_DAILY_LOCK_NAMESPACE: i32 = 102;
-/// Kunci kedua batas harian reset lapis IdP.
+/// Kunci kedua batas harian reset lapis IdP realm `korporat`.
 pub const WA_RESET_DAILY_LOCK_KEY: i32 = 1;
+/// Kunci kedua batas harian reset lapis IdP realm `pasien` (US-207 AC5).
+pub const WA_RESET_DAILY_LOCK_KEY_PASIEN: i32 = 2;
+
+/// Kunci kedua advisory lock batas harian per realm niat. Realm lain tidak punya jenis reset (CHECK tujuan-realm);
+/// tetap diberi kunci sendiri supaya tidak pernah berbagi hitungan (gagal-tertutup lewat CHECK, bukan lewat kunci).
+pub fn wa_reset_daily_lock_key(realm: &str) -> i32 {
+    match realm {
+        "korporat" => WA_RESET_DAILY_LOCK_KEY,
+        "pasien" => WA_RESET_DAILY_LOCK_KEY_PASIEN,
+        _ => 3,
+    }
+}
 
 /// Riwayat append-only niat (status per versi, urut) sudah memuat status terminal di versi **mana pun**, bukan hanya
 /// versi terakhir (KEPUTUSAN-1024, syarat TD-265 butir 1). Nilai yang tidak dikenal dianggap terminal
@@ -605,6 +630,19 @@ pub fn wa_recovery_cooling_off(
 /// Sesi lain yang diakhiri paling banyak per percobaan job [`IdpJobKind::EndOtherSessions`] (anggaran 12 panggilan
 /// Admin REST per job: satu daftar sesi + paling banyak 10 `DELETE`); sisanya pada percobaan berikutnya.
 pub const EMAIL_CHANGE_SESSIONS_PER_JOB: usize = 10;
+
+/// Masa berlaku tautan konfirmasi atur ulang faktor pasien sejak pengajuan Layanan Pelanggan (US-207 AC5,
+/// KEPUTUSAN-204 butir 2: disamakan dengan tautan atur ulang password, KEPUTUSAN-06).
+pub const FACTOR_RESET_LINK_VALIDITY: time::Duration = time::Duration::minutes(60);
+
+/// Tautan konfirmasi atur ulang faktor pasien masih berlaku: `now` di [pengajuan, pengajuan + 60 menit). Keduanya jam
+/// server; pengajuan sesudah `now` (jam mundur) = tidak berlaku.
+pub fn factor_reset_link_fresh(
+    requested_at: time::OffsetDateTime,
+    now: time::OffsetDateTime,
+) -> bool {
+    now >= requested_at && now < requested_at + FACTOR_RESET_LINK_VALIDITY
+}
 
 /// Jendela event `LOGIN` bukti A4 dalam milidetik epoch, inklusif: [pengajuan − 360 detik, pengajuan + 60 detik].
 pub fn login_proof_window(requested_at: time::OffsetDateTime) -> Option<(i64, i64)> {
@@ -1469,6 +1507,70 @@ mod tests {
             reset_gate(&u, &[create], intent),
             Err(Refusal::IdpUserDisabled)
         );
+    }
+
+    // trace: US-207 AC5 (CHECK migrasi 20261215300000): reset faktor pasien hanya bertujuan `patient_factor_reset` di
+    // realm `pasien`, hanya untuk `reset_wa_factor` dan `send_wa_reenroll` (yang terakhir wajib niat asal); NEG: realm
+    // lain dan operasi lain ditolak, tujuan HR tidak berlaku di realm `pasien`.
+    #[test]
+    fn patient_factor_reset_is_pasien_reset_and_reenroll_only() {
+        use IdpJobKind as K;
+        use IntentPurpose as P;
+        for k in [K::ResetWaFactor, K::SendWaReenroll] {
+            assert!(
+                valid_combination(k, P::PatientFactorReset, IdpRealm::Pasien),
+                "{k:?}"
+            );
+            for realm in [IdpRealm::Korporat, IdpRealm::Admin] {
+                assert!(
+                    !valid_combination(k, P::PatientFactorReset, realm),
+                    "{k:?} {realm:?}"
+                );
+            }
+            assert!(
+                !valid_combination(k, P::HrAccessRecovery, IdpRealm::Pasien),
+                "{k:?}"
+            );
+        }
+        for k in IdpJobKind::ALL {
+            if !matches!(k, K::ResetWaFactor | K::SendWaReenroll) {
+                assert!(
+                    !valid_combination(k, P::PatientFactorReset, IdpRealm::Pasien),
+                    "{k:?}"
+                );
+            }
+        }
+        assert!(!K::ResetWaFactor.needs_origin(P::PatientFactorReset));
+        assert!(K::SendWaReenroll.needs_origin(P::PatientFactorReset));
+        assert_eq!(
+            activation_plan(IdpRealm::Pasien, P::PatientFactorReset),
+            None
+        );
+        assert_eq!(
+            P::parse("patient_factor_reset"),
+            Some(P::PatientFactorReset)
+        );
+    }
+
+    // trace: US-207 AC5: tautan konfirmasi berlaku 60 menit sejak pengajuan (jam server); tepat 60 menit = kedaluwarsa.
+    #[test]
+    fn factor_reset_link_is_valid_for_sixty_minutes() {
+        let t0 = time::OffsetDateTime::UNIX_EPOCH;
+        assert!(factor_reset_link_fresh(t0, t0));
+        assert!(factor_reset_link_fresh(
+            t0,
+            t0 + time::Duration::minutes(59)
+        ));
+        assert!(!factor_reset_link_fresh(
+            t0,
+            t0 + time::Duration::minutes(60)
+        ));
+        assert!(!factor_reset_link_fresh(t0, t0 + time::Duration::hours(2)));
+        // Jam mundur (pengajuan "di masa depan") = tidak berlaku (gagal-tertutup).
+        assert!(!factor_reset_link_fresh(
+            t0 + time::Duration::minutes(1),
+            t0
+        ));
     }
 
     // trace: rancangan A32-T14 §3.1 (CHECK migrasi 20261205100000): reset hanya bertujuan `hr_access_recovery` di realm

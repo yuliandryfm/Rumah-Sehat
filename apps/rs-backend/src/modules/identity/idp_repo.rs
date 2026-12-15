@@ -391,15 +391,25 @@ pub(super) enum Admission {
 ///
 /// Tanpa `reserve` (sakelar tulis mati, KEPUTUSAN-1190) hanya menghitung. Semua waktu jam server (`created_at` tiket
 /// diisi trigger).
+///
+/// Sejak US-207 AC5 batas dihitung **per realm** niat (kunci kedua [`super::idp_domain::wa_reset_daily_lock_key`]):
+/// reset faktor pasien tidak menghabiskan kuota pemulihan akses HR, dan sebaliknya.
 pub(super) async fn wa_reset_admission(
     conn: &mut PgConnection,
     intent: Uuid,
     reserve: bool,
 ) -> Result<Admission, RepoError> {
+    let realm = sqlx::query_scalar!(
+        "SELECT idp_realm FROM app.idp_provisioning_intent WHERE id = $1",
+        intent,
+    )
+    .fetch_one(&mut *conn)
+    .await
+    .map_err(map_db)?;
     sqlx::query_scalar!(
         r#"SELECT 1::int4 AS "locked!" FROM pg_advisory_xact_lock($1::int4, $2::int4)"#,
         super::idp_domain::WA_RESET_DAILY_LOCK_NAMESPACE,
-        super::idp_domain::WA_RESET_DAILY_LOCK_KEY,
+        super::idp_domain::wa_reset_daily_lock_key(&realm),
     )
     .fetch_one(&mut *conn)
     .await
@@ -419,15 +429,17 @@ pub(super) async fn wa_reset_admission(
              SELECT i.id FROM app.idp_provisioning_intent i
                JOIN app.idp_provisioning_intent_status_event e ON e.idp_provisioning_intent_id = i.id
               WHERE i.operation = 'reset_wa_factor' AND e.to_status = 'succeeded'
-                AND e.created_at > now() - interval '24 hours' AND i.id <> $1
+                AND e.created_at > now() - interval '24 hours' AND i.id <> $1 AND i.idp_realm = $2
              UNION
              SELECT a.intent_id FROM app.idp_wa_reset_admission a
-              WHERE a.created_at > now() - interval '24 hours' AND a.intent_id <> $1
+               JOIN app.idp_provisioning_intent ai ON ai.id = a.intent_id
+              WHERE a.created_at > now() - interval '24 hours' AND a.intent_id <> $1 AND ai.idp_realm = $2
                 AND NOT EXISTS (SELECT 1 FROM app.idp_provisioning_intent_status_event e
                                  WHERE e.idp_provisioning_intent_id = a.intent_id
                                    AND e.to_status IN ('rejected', 'failed'))
            ) x"#,
         intent,
+        realm,
     )
     .fetch_one(&mut *conn)
     .await

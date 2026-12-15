@@ -90,6 +90,8 @@ pub struct PatientRegistrationGuard {
     /// Batas laju pendaftaran tenaga kesehatan (`POST /practitioner/v1/registrations`, US-202 B1): anggaran sama dengan
     /// pendaftaran pasien, kunci terpisah. Waktu respons minimum, kuota email, dan enkripsi nomor memakai field di sini.
     pub health_worker_register_limiter: DistributedLimiter,
+    /// Batas laju pembukaan tautan atur ulang faktor kedua pasien per alamat IP (`1006`, US-207 AC5; tanpa login).
+    pub factor_reset_confirm_limiter: DistributedLimiter,
     /// Waktu respons minimum (900 ms sejak permintaan diterima, AC3, KEPUTUSAN-201 butir 3).
     pub min_response: Duration,
     /// Kuota email per alamat tujuan (Valkey); `None` bila belum dipasang.
@@ -134,6 +136,11 @@ impl PatientRegistrationGuard {
             ),
             health_worker_register_limiter: DistributedLimiter::new(
                 "/practitioner/v1/registrations",
+                settings,
+                valkey.clone(),
+            ),
+            factor_reset_confirm_limiter: DistributedLimiter::new(
+                "/patient/v1/factor-reset-confirmations",
                 settings,
                 valkey,
             ),

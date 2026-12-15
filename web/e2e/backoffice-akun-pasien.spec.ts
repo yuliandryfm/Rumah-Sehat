@@ -12,6 +12,12 @@
 // Dijalankan hanya lewat `bash scripts/e2e-korporat.sh backoffice-akun-pasien.spec.ts` (stack sekali pakai;
 // KEPUTUSAN-816/820), bukan oleh vitest atau scripts/verify.sh. Cuplikan desktop 1440 dan ponsel 390 hanya bila
 // E2E_CUPLIKAN_US207 diisi.
+//
+// US-207 AC5 (AP-4; KEPUTUSAN-665, ADR-030 usulan amandemen 2026-12-14b): Super Admin tidak ditawari dan API menolaknya
+// `403`; Layanan Pelanggan memulai atur ulang verifikasi WhatsApp dengan alasan, kartu menampilkan "Menunggu konfirmasi
+// pasien" dan belum ada niat IdP (nomor lama tetap berlaku sampai tautan email dibuka). Penukaran tautan, worker, dan
+// negatifnya diuji di `apps/rs-backend/tests/identity_patient_factor_reset.rs`. Cuplikan hanya bila
+// E2E_CUPLIKAN_US207_AC5 diisi.
 
 import { expect, test, type Browser, type BrowserContext, type Page } from "@playwright/test";
 import { RC } from "../packages/api-client/src/amplop.ts";
@@ -44,8 +50,8 @@ async function konteksBaru(browser: Browser): Promise<Page> {
   return k.newPage();
 }
 
-async function foto(p: Page, nama: string): Promise<void> {
-  const dir = process.env["E2E_CUPLIKAN_US207"];
+async function foto(p: Page, nama: string, variabel = "E2E_CUPLIKAN_US207"): Promise<void> {
+  const dir = process.env[variabel];
   if (dir === undefined || dir === "") return;
   await p.addStyleTag({ content: ':root{--f-sans:"Liberation Sans",Arial,sans-serif !important}' }).catch(() => undefined);
   await p.evaluate(() => document.fonts.ready);
@@ -219,13 +225,67 @@ test("AP-3: Super Admin mengaktifkan kembali; pasien dapat login lagi, token aks
   // Audit E-10 kedua aksi (sesudah relay ke database audit) tanpa alasan atau email.
   await tunggu(() => sql(E2E.dbRelay(), "SELECT count(*) FROM app.audit_outbox") === "0", "outbox audit tidak terkuras", 30_000);
   const id = { id: pasien.accountId };
-  const aksi = sql(E2E.dbAudit(), "SELECT string_agg(action_name, ',' ORDER BY occurred_at) FROM audit.audit_event WHERE object_id = :'id' AND event_code = 'e_10'", id);
+  const aksi = sql(
+    E2E.dbAudit(),
+    "SELECT string_agg(action_name, ',' ORDER BY occurred_at) FROM audit.audit_event WHERE object_id = :'id' AND event_code = 'e_10'",
+    id,
+  );
   expect(aksi).toContain("patient_account_deactivated");
   expect(aksi).toContain("patient_account_reactivated");
   expect(aksi).toContain("idp_user_disabled");
   expect(aksi).toContain("idp_user_enabled");
-  const isi = sql(E2E.dbAudit(), "SELECT coalesce(string_agg((to_jsonb(e) - 'prev_hash' - 'event_hash')::text, E'\\n'), '') FROM audit.audit_event e WHERE object_id = :'id'", id);
+  const isi = sql(
+    E2E.dbAudit(),
+    "SELECT coalesce(string_agg((to_jsonb(e) - 'prev_hash' - 'event_hash')::text, E'\\n'), '') FROM audit.audit_event e WHERE object_id = :'id'",
+    id,
+  );
   expect(isi.includes(pasien.akun.email)).toBe(false);
   expect(isi.includes("penyalahgunaan")).toBe(false);
   expect(isi.includes("dikonfirmasi")).toBe(false);
+});
+
+test("AP-4: hanya Layanan Pelanggan memulai atur ulang verifikasi WhatsApp; belum ada perubahan sampai tautan dibuka", async () => {
+  test.setTimeout(120_000);
+  const cuplikan = "E2E_CUPLIKAN_US207_AC5";
+  // Super Admin: tanpa tombol, dan API menolak 403 2003 tanpa baris permintaan.
+  await superAdmin.goto(`${E2E.backoffice()}/akun-pasien`);
+  await cariPasien(superAdmin);
+  const kartuSa = superAdmin.getByRole("article", { name: `Akun ${NAMA}` });
+  await expect(kartuSa.getByRole("heading", { name: "Verifikasi WhatsApp" })).toBeVisible();
+  await expect(kartuSa.getByRole("button", { name: "Atur ulang verifikasi WhatsApp" })).toHaveCount(0);
+  const ditolak = await bff(superAdmin, "POST", `/backoffice/v1/patient-accounts/${pasien.accountId}/factor-resets`, {
+    reason: "Tidak boleh",
+  });
+  expect(ditolak.status).toBe(403);
+  expect(rc(ditolak.teks)).toBe(RC.tidakDiizinkan);
+  const jumlah = () => q("SELECT count(*) FROM app.patient_factor_reset_request WHERE account_id = :'id'::uuid", { id: pasien.accountId });
+  expect(jumlah()).toBe("0");
+
+  await layanan.goto(`${E2E.backoffice()}/akun-pasien`);
+  await cariPasien(layanan);
+  const kartu = layanan.getByRole("article", { name: `Akun ${NAMA}` });
+  await expect(kartu.getByText(/Belum pernah diatur ulang/)).toBeVisible();
+  await foto(layanan, "40-kartu-verifikasi-wa", cuplikan);
+  await kartu.getByRole("button", { name: "Atur ulang verifikasi WhatsApp" }).click();
+  const dialog = layanan.getByRole("alertdialog", { name: `Atur ulang verifikasi WhatsApp ${NAMA}?` });
+  await expect(dialog.getByText(pasien.akun.email)).toBeVisible();
+  await expect(dialog.getByText("Jangan minta kode atau password")).toBeVisible();
+  await dialog.getByRole("button", { name: "Kirim tautan konfirmasi" }).click();
+  await expect(dialog.getByText(/Alasan wajib diisi/)).toBeVisible();
+  await foto(layanan, "41-dialog-alasan-wajib", cuplikan);
+  await dialog.getByLabel("Alasan (wajib)").fill("Ponsel hilang dan kode pemulihan tidak tersimpan, laporan telepon (uji sintetis)");
+  await foto(layanan, "42-dialog-atur-ulang", cuplikan);
+  await dialog.getByRole("button", { name: "Kirim tautan konfirmasi" }).click();
+  await expect(layanan.getByText(/Tautan konfirmasi dikirim ke/)).toBeVisible();
+  await expect(kartu.getByText("Menunggu konfirmasi pasien")).toBeVisible();
+  await expect(kartu.getByRole("button", { name: "Kirim tautan baru" })).toBeVisible();
+  await foto(layanan, "43-menunggu-konfirmasi", cuplikan);
+
+  expect(jumlah()).toBe("1");
+  // Belum ada niat IdP: nomor WhatsApp lama tetap berlaku sampai pasien membuka tautan di email akun.
+  expect(
+    q("SELECT count(*) FROM app.idp_provisioning_intent WHERE account_id = :'id'::uuid AND purpose = 'patient_factor_reset'", {
+      id: pasien.accountId,
+    }),
+  ).toBe("0");
 });

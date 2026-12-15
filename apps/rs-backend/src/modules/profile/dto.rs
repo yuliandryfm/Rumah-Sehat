@@ -2,7 +2,7 @@
 //! (coding-standards §2.5); waktu ISO 8601 dengan offset (ADR-017 butir 1); permintaan menolak field yang
 //! tidak dikenal (`deny_unknown_fields`). Nilai NIK tidak pernah ada di respons, hanya 4 digit terakhir.
 
-use super::api::{IdentityStatusView, SubmissionAccepted};
+use super::api::{IdentityStatusView, ServiceEligibility, ServiceNextStep, SubmissionAccepted};
 use crate::modules::platform::api::{UploadInstruction, UploadTicket};
 use crate::openapi::envelope_schema;
 use serde::{Deserialize, Serialize};
@@ -249,6 +249,67 @@ impl IdentityDto {
 envelope_schema!(
     /// Bentuk dokumentasi respons status identitas.
     IdentityEnvelope { data: IdentityDto }
+);
+
+/// Langkah berikutnya sebelum layanan berverifikasi dapat dipesan (US-107 AC1, AC3). Aplikasi memetakan kode ke
+/// pesan dan tautan layarnya sendiri.
+#[derive(Debug, Clone, Copy, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum ServiceNextStepDto {
+    /// Identitas disetujui: lanjut ke pemilihan jadwal (US-107 AC3).
+    ChooseSchedule,
+    /// Konfirmasi data diri pendaftaran lebih dulu (`POST /patient/v1/profile/confirmation`, US-101 AC1d).
+    ConfirmProfile,
+    /// Belum diunggah: unggah NIK dan foto dokumen identitas (`identity-submissions`, US-106).
+    UploadIdentity,
+    /// Menunggu verifikasi: tunggu keputusan Verifikator (US-201).
+    WaitForReview,
+    /// Ditolak: ajukan ulang dokumen identitas; alasan ada di `GET .../identity` (US-201 AC3).
+    ResubmitIdentity,
+}
+
+impl From<ServiceNextStep> for ServiceNextStepDto {
+    fn from(s: ServiceNextStep) -> Self {
+        match s {
+            ServiceNextStep::ChooseSchedule => Self::ChooseSchedule,
+            ServiceNextStep::ConfirmProfile => Self::ConfirmProfile,
+            ServiceNextStep::UploadIdentity => Self::UploadIdentity,
+            ServiceNextStep::WaitForReview => Self::WaitForReview,
+            ServiceNextStep::ResubmitIdentity => Self::ResubmitIdentity,
+        }
+    }
+}
+
+/// Kelayakan pemesanan layanan berverifikasi untuk satu penerima layanan (US-107, AB-01).
+#[derive(Debug, Serialize, ToSchema)]
+pub(super) struct ServiceEligibilityDto {
+    /// Penerima layanan yang diperiksa.
+    #[schema(example = "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b")]
+    pub(super) care_recipient_id: String,
+    /// Status identitas penerima layanan (AB-05).
+    pub(super) identity_status: IdentityStatusDto,
+    /// Konsultasi online, home visit, dan pendaftaran klinik/lab boleh dipesan (hanya bila `approved`).
+    pub(super) can_book: bool,
+    /// Langkah berikutnya; `choose_schedule` bila dan hanya bila `can_book`.
+    pub(super) next_step: ServiceNextStepDto,
+}
+
+impl ServiceEligibilityDto {
+    pub(super) fn from_view(v: ServiceEligibility) -> Result<Self, DtoError> {
+        Ok(Self {
+            care_recipient_id: v.care_recipient_id.hyphenated().to_string(),
+            identity_status: IdentityStatusDto::parse(v.identity_status).ok_or(DtoError)?,
+            can_book: v.can_book,
+            next_step: v.next_step.into(),
+        })
+    }
+}
+
+envelope_schema!(
+    /// Bentuk dokumentasi respons kelayakan layanan berverifikasi.
+    ServiceEligibilityEnvelope {
+        data: ServiceEligibilityDto
+    }
 );
 
 #[cfg(test)]

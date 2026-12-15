@@ -514,6 +514,46 @@ Potret satu sesi dari `GET users/{id}/sessions` Keycloak, ditulis worker IdP di 
 
 Hak A1.14–A1.15: `rs_app` S, I, D tanpa U (pengecualian kelas O, preseden A1.10–A1.13; review DBA US-110): `created_at` hanya dipaksa jam server saat INSERT, sehingga UPDATE dapat memperpanjang bukti kepemilikan atau menahan alamat IP dari penyapu, dan entri dapat dipindah ke daftar lain lewat `request_id`. Umur pakai (pola A1.9, bukan retensi ADR-013): penyapu di putaran worker IdP menghapus entri A1.15 yang permintaannya lebih tua dari 10 menit, lalu permintaan A1.14 lebih tua dari 24 jam tanpa entri dan tanpa niat `pending`, masing-masing paling banyak 500 baris per putaran. Perubahan terkait di migrasi yang sama: CHECK `idp_provisioning_intent` menambah operasi `list_sessions` dan `end_session` dengan tujuan `user_request` (realm `pasien` saja), `end_other_sessions` boleh bertujuan `user_request` tanpa niat asal. Pencabutan dari layar sesi memakai alasan baru `user_revoke` di A1.4 (CHECK `ck_session_revocation_reason_code` diperluas di migrasi yang sama; `admin_revoke` tetap khusus admin), berumur 90 hari (≥ `ssoSessionMaxLifespan` realm `pasien`).
 
+#### A1.16 `patient_factor_reset_request` (O)
+
+Permintaan atur ulang verifikasi WhatsApp pasien oleh Layanan Pelanggan (US-207 AC5; migrasi `20261215300000_identity_patient_factor_reset.sql`; ADR-030 amandemen 2026-12-14b, **Diusulkan**). Satu baris per kiriman tautan. Hanya permintaan terakhir akun (urut `created_at`, `id`) yang tautannya berlaku; berlaku 60 menit sejak `created_at`. Paling banyak 3 baris per akun per 24 jam (ditegakkan `api`).
+
+| Kolom | Tipe | Null | Kunci | Sensitivitas | Keterangan |
+| --- | --- | --- | --- | --- | --- |
+| *STD-O* (`id`, `created_at`) | | | | | `created_at` selalu jam server (trigger `tg_patient_factor_reset_request_server_time`): acuan masa berlaku 60 menit |
+| account_id | uuid | tidak | FK→account | — | Akun pasien sasaran; UQ `(id, account_id)` sasaran FK komposit konfirmasi |
+| requested_by | uuid | tidak | FK→account | — | Akun admin Layanan Pelanggan yang memulai; CHECK `requested_by <> account_id` |
+| reason | text | tidak | | Internal | Alasan petugas, 1–500 karakter sesudah trim; di audit E-04 hanya nama field |
+| correlation_id | uuid | tidak | | — | ID korelasi permintaan |
+
+Index: `ix (account_id, created_at)`, `ix (requested_by)`. Hak: kelas O menyempit, `rs_app` S, I, D tanpa UPDATE.
+
+#### A1.17 `patient_factor_reset_token` (O)
+
+Hash token tautan atur ulang (US-207 AC5). Token 32 byte CSPRNG dibuat pekerja email saat mengirim tautan ke email akun; hanya SHA-256-nya yang disimpan.
+
+| Kolom | Tipe | Null | Kunci | Sensitivitas | Keterangan |
+| --- | --- | --- | --- | --- | --- |
+| *STD-O* (`id`, `created_at`) | | | | | |
+| request_id | uuid | tidak | FK→patient_factor_reset_request | — | Permintaan pemilik token |
+| token_hash | bytea | tidak | UQ | Rahasia (hash) | SHA-256 token; CHECK tepat 32 byte |
+
+Index: `ix (request_id)`. Hak: kelas O menyempit, `rs_app` S, I, D tanpa UPDATE.
+
+#### A1.18 `patient_factor_reset_confirmation` (O)
+
+Penukaran token tautan (US-207 AC5). Sekali pakai lewat UQ `request_id`; mengikat tepat satu niat `reset_wa_factor` tujuan `patient_factor_reset` (UQ `intent_id`). Worker IdP mensyaratkan baris ini sebagai konteks eksekusi niat itu (akun sama, umur ≤ 48 jam).
+
+| Kolom | Tipe | Null | Kunci | Sensitivitas | Keterangan |
+| --- | --- | --- | --- | --- | --- |
+| *STD-O* (`id`, `created_at`) | | | | | `created_at` jam server (trigger `tg_patient_factor_reset_confirmation_server_time`) |
+| request_id | uuid | tidak | UQ, FK komposit `(request_id, account_id)`→patient_factor_reset_request | — | Permintaan yang ditukar |
+| account_id | uuid | tidak | | — | Akun pasien (FK komposit) |
+| intent_id | uuid | tidak | UQ, FK komposit `(intent_id, account_id)`→idp_provisioning_intent | — | Niat `reset_wa_factor` akun yang sama |
+| correlation_id | uuid | tidak | | — | ID korelasi permintaan |
+
+Hak: kelas O menyempit, `rs_app` S, I, D tanpa UPDATE. Umur pakai A1.16–A1.18: penyapu belum ada `[TIDAK DIKETAHUI]` (usulan TD; pola A1.10–A1.13). Perubahan terkait di migrasi yang sama: CHECK `idp_provisioning_intent` menambah tujuan `patient_factor_reset` untuk `reset_wa_factor` dan `send_wa_reenroll`, hanya realm `pasien`.
+
 ### A2. Pasien, penerima layanan, dan identitas
 
 Model penerima layanan tunggal `[KEPUTUSAN-41]`: pemilik akun dan anggota keluarga sama-sama disimpan di `care_recipient`; pemilik akun ditandai `is_account_owner`. Pesanan, dokumen identitas, persetujuan anggota keluarga, dan subjek data audit merujuk `care_recipient`. Ini menyimpang secara struktur dari PRD §8.1 (entitas Pasien dan Anggota keluarga terpisah) tanpa mengubah aturannya (lihat `docs/04-erd.md` §0).

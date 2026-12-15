@@ -6,6 +6,8 @@
 use super::admin_service::AdminActor;
 use super::patient_account::{DeactivationState, PatientAccountError, PatientAccounts};
 use super::patient_account_repo::PatientAccountRow;
+use super::patient_factor_reset::FactorResets;
+use super::patient_factor_reset_http::PatientFactorResetDto;
 use super::policy;
 use crate::app::AppState;
 use crate::http_support::{ApiFailure, ApiSuccess};
@@ -105,9 +107,14 @@ pub(super) struct PatientAccountDto {
     anonymized: bool,
     /// Keadaan penonaktifan; hanya untuk akun `inactive`, selain itu `null`.
     deactivation_state: Option<PatientDeactivationStateDto>,
+    /// Atur ulang verifikasi WhatsApp terakhir (US-207 AC5).
+    factor_reset: PatientFactorResetDto,
 }
 
-fn account_dto(r: PatientAccountRow) -> Result<PatientAccountDto, PatientAccountError> {
+fn account_dto(
+    r: PatientAccountRow,
+    factor_reset: PatientFactorResetDto,
+) -> Result<PatientAccountDto, PatientAccountError> {
     let ts = |t: time::OffsetDateTime| {
         t.format(&Rfc3339)
             .map_err(|_| PatientAccountError::Unavailable)
@@ -129,6 +136,7 @@ fn account_dto(r: PatientAccountRow) -> Result<PatientAccountDto, PatientAccount
         full_name: r.full_name,
         status_reason: r.status_reason,
         anonymized: r.anonymized,
+        factor_reset,
     })
 }
 
@@ -291,14 +299,22 @@ async fn search_patient_accounts(
         Ok(r) => r,
         Err(e) => return fail(&state, cid, e),
     };
-    let items = match rows
-        .into_iter()
-        .map(account_dto)
-        .collect::<Result<Vec<_>, _>>()
-    {
-        Ok(v) => v,
-        Err(e) => return fail(&state, cid, e),
-    };
+    let resets = FactorResets::new(state.pool(), state.clock());
+    let mut items = Vec::with_capacity(rows.len());
+    for r in rows {
+        let reset = match resets
+            .latest(r.id)
+            .await
+            .and_then(PatientFactorResetDto::from_view)
+        {
+            Ok(v) => v,
+            Err(_) => return fail(&state, cid, PatientAccountError::Unavailable),
+        };
+        match account_dto(r, reset) {
+            Ok(v) => items.push(v),
+            Err(e) => return fail(&state, cid, e),
+        }
+    }
     no_store(ApiSuccess(Success::list(items).with_correlation_id(cid)).into_response())
 }
 

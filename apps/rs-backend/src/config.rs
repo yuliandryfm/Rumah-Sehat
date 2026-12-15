@@ -1366,7 +1366,23 @@ fn email_change_notices(
             return Err(ConfigError::invalid("NOTICE_SUPPORT_CONTACT"));
         }
     }
-    Ok(EmailChangeNoticeSettings { link_url, support })
+    // US-207 AC5: URL dasar tautan konfirmasi atur ulang faktor kedua pasien; aturan sama dengan EMAIL_CHANGE_LINK_URL.
+    const RESET_NAME: &str = "PATIENT_FACTOR_RESET_LINK_URL";
+    let reset_value: String = env.optional_or(RESET_NAME, String::new())?;
+    let factor_reset_link_url = if reset_value.is_empty() {
+        None
+    } else {
+        let deploy_env: DeployEnv = env.required("DEPLOY_ENV")?;
+        Some(
+            EmailChangeLinkUrl::parse(&reset_value, deploy_env == DeployEnv::Local)
+                .map_err(|_| ConfigError::invalid(RESET_NAME))?,
+        )
+    };
+    Ok(EmailChangeNoticeSettings {
+        link_url,
+        support,
+        factor_reset_link_url,
+    })
 }
 
 /// `CORPORATE_RECOVERY_CANCEL_URL` (A32-T14 B8b): kosong = `None`; diisi = `DEPLOY_ENV` wajib dan `https://` wajib

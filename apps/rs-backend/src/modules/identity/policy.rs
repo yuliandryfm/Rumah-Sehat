@@ -27,6 +27,19 @@ pub(super) fn manage_patient_accounts() -> Policy {
     Policy::rs_admin(&[AdminSubRole::SuperAdmin, AdminSubRole::CustomerService])
 }
 
+/// Memulai atur ulang faktor kedua pasien (`/backoffice/v1/patient-accounts/{account_id}/factor-resets`, US-207 AC5):
+/// hanya Layanan Pelanggan. Super Admin dan sub-peran lain `403` (KU-03; review keamanan Checkpoint 2 B-01); use case
+/// membaca ulang sub-peran dari database (M-13).
+pub(super) fn reset_patient_factor() -> Policy {
+    Policy::rs_admin(&[AdminSubRole::CustomerService])
+}
+
+/// Membuka tautan konfirmasi atur ulang faktor kedua pasien (`POST /patient/v1/factor-reset-confirmations`, US-207
+/// AC5): tanpa login karena pasien yang kehilangan nomor WhatsApp tidak dapat masuk; token sekali pakai 60 menit.
+pub(super) fn factor_reset_confirmation() -> Policy {
+    Policy::Public(PublicReason::PatientFactorReset)
+}
+
 /// Angka antrean kerja Beranda staf (`GET /backoffice/v1/work-queue-summary`, CR-055): gabungan sub-peran yang
 /// memegang minimal satu antrean (Verifikator: verifikasi identitas, verifikasi perusahaan, pemulihan akses HR;
 /// Layanan Pelanggan: pemulihan akses HR; Keuangan dan Super Admin: persetujuan Keuangan). Sub-peran lain `403`.

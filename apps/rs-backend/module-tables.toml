@@ -18,6 +18,8 @@ tables = [
   "email_change_request", "email_change_token", "email_change_confirmation", "email_change_notice",
   # US-110 bagian pasien (ADR-030 amandemen 2026-12-13): daftar dan pengakhiran sesi aktif oleh pemilik akun.
   "idp_session_request", "idp_session_list_entry",
+  # US-207 AC5 (ADR-030 amandemen 2026-12-14b, Diusulkan): atur ulang verifikasi WhatsApp pasien oleh Layanan Pelanggan.
+  "patient_factor_reset_request", "patient_factor_reset_token", "patient_factor_reset_confirmation",
 ]
 
 [modules.profile]

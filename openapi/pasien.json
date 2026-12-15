@@ -641,6 +641,74 @@
         ]
       }
     },
+    "/patient/v1/care-recipients/{care_recipient_id}/service-eligibility": {
+      "get": {
+        "tags": [
+          "identity"
+        ],
+        "summary": "Kelayakan pemesanan layanan berverifikasi untuk penerima layanan milik pemanggil (US-107, AB-01). Dipanggil\naplikasi sebelum memulai pemesanan; server pemesanan tetap memeriksa ulang sebelum pembayaran.",
+        "description": "Konsultasi online (dokter dan psikolog), home visit, serta pendaftaran klinik dan lab hanya dapat dipesan untuk penerima layanan (pemilik akun atau anggota keluarga) yang identitasnya berstatus Disetujui (AB-01, US-107 AC1, AC3). `can_book` = `true` hanya bila `identity_status` = `approved`; selain itu aplikasi menghentikan pemesanan sebelum pembayaran dan menampilkan pesan status verifikasi dengan tautan sesuai `next_step`: `confirm_profile` (POST /patient/v1/profile/confirmation), `upload_identity` (POST .../identity-submissions), `wait_for_review` (status di GET .../identity), `resubmit_identity` (alasan di GET .../identity, lalu ajukan ulang); `choose_schedule` = lanjut ke pemilihan jadwal. Pembelian produk (obat bebas, produk kecantikan, produk kesehatan) TIDAK mewajibkan identitas dan tidak memakai endpoint ini (US-107 AC2). Tanpa audit (bukan aksi sensitif).",
+        "operationId": "identity_service_eligibility_get",
+        "parameters": [
+          {
+            "name": "care_recipient_id",
+            "in": "path",
+            "description": "ID penerima layanan (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Kelayakan dan langkah berikutnya.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceEligibilityEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Penerima layanan tidak ada atau bukan milik akun ini (KU-03).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/patient/v1/complaints": {
       "get": {
         "tags": [
@@ -2723,6 +2791,117 @@
           },
           "500": {
             "description": "Galat tak terduga.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia; coba lagi.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/patient/v1/factor-reset-confirmations": {
+      "post": {
+        "tags": [
+          "registration"
+        ],
+        "summary": "Membuka tautan konfirmasi atur ulang verifikasi WhatsApp (US-207 AC5), **tanpa login**: pasien yang kehilangan\nnomor WhatsApp dan kode pemulihannya tidak dapat masuk. Token kedaluwarsa (60 menit sejak pengajuan), sudah\ndipakai, digantikan pengajuan baru, milik akun yang tidak aktif atau yang email-nya berganti kurang dari 72 jam\nlalu, atau berbentuk salah dijawab `409` `3148` yang sama dan tidak ada yang berubah. Diterima = verifikasi\nWhatsApp diatur ulang di latar belakang (`processing`): semua sesi diakhiri, lalu email berisi tautan pendaftaran\nnomor baru (password akun wajib dimasukkan lebih dulu) dan email pemberitahuan dikirim ke email akun.",
+        "operationId": "patient_factor_reset_confirmation_create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PatientFactorResetConfirmationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Diterima: verifikasi WhatsApp sedang diatur ulang (`processing`); tunggu email tautan pendaftaran nomor baru.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PatientFactorResetConfirmedEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Tautan tidak berlaku (3148): kedaluwarsa, sudah dipakai, digantikan, akun tidak aktif, email akun baru berganti, atau berbentuk salah. Hubungi Layanan Pelanggan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Badan bukan JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Badan tidak lengkap atau bertipe salah (1001).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Lebih dari batas per alamat IP (1006).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Galat internal, termasuk pencatatan audit gagal (aksi dibatalkan).",
             "content": {
               "application/json": {
                 "schema": {
@@ -5685,6 +5864,64 @@
           "support"
         ]
       },
+      "PatientFactorResetConfirmationRequest": {
+        "type": "object",
+        "description": "Pembukaan tautan konfirmasi atur ulang verifikasi.",
+        "required": [
+          "token"
+        ],
+        "properties": {
+          "token": {
+            "type": "string",
+            "description": "Token dari fragmen tautan email (`#t=<token>`), base64url 43 karakter.",
+            "example": "q3Yd0p9m2bH7xT1cV8sK4nR6wE5aZ0jL2uF9gP3oQ1i",
+            "maxLength": 64,
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "PatientFactorResetConfirmedDto": {
+        "type": "object",
+        "description": "Tautan diterima.",
+        "required": [
+          "state"
+        ],
+        "properties": {
+          "state": {
+            "$ref": "#/components/schemas/PatientFactorResetStateDto",
+            "description": "Selalu `processing`: verifikasi WhatsApp sedang diatur ulang; tunggu email berisi tautan pendaftaran nomor baru."
+          }
+        }
+      },
+      "PatientFactorResetConfirmedEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons tautan atur ulang verifikasi diterima (202).",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/PatientFactorResetConfirmedDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "PatientFactorResetStateDto": {
+        "type": "string",
+        "description": "Keadaan atur ulang verifikasi WhatsApp terakhir akun pasien.",
+        "enum": [
+          "none",
+          "awaiting_confirmation",
+          "expired",
+          "processing",
+          "completed",
+          "failed"
+        ]
+      },
       "PatientMessageDto": {
         "type": "object",
         "description": "Satu pesan di tiket menurut pasien.",
@@ -6333,6 +6570,62 @@
           }
         },
         "additionalProperties": false
+      },
+      "ServiceEligibilityDto": {
+        "type": "object",
+        "description": "Kelayakan pemesanan layanan berverifikasi untuk satu penerima layanan (US-107, AB-01).",
+        "required": [
+          "care_recipient_id",
+          "identity_status",
+          "can_book",
+          "next_step"
+        ],
+        "properties": {
+          "can_book": {
+            "type": "boolean",
+            "description": "Konsultasi online, home visit, dan pendaftaran klinik/lab boleh dipesan (hanya bila `approved`)."
+          },
+          "care_recipient_id": {
+            "type": "string",
+            "description": "Penerima layanan yang diperiksa.",
+            "example": "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b"
+          },
+          "identity_status": {
+            "$ref": "#/components/schemas/IdentityStatusDto",
+            "description": "Status identitas penerima layanan (AB-05)."
+          },
+          "next_step": {
+            "$ref": "#/components/schemas/ServiceNextStepDto",
+            "description": "Langkah berikutnya; `choose_schedule` bila dan hanya bila `can_book`."
+          }
+        }
+      },
+      "ServiceEligibilityEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons kelayakan layanan berverifikasi.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/ServiceEligibilityDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "ServiceNextStepDto": {
+        "type": "string",
+        "description": "Langkah berikutnya sebelum layanan berverifikasi dapat dipesan (US-107 AC1, AC3). Aplikasi memetakan kode ke\npesan dan tautan layarnya sendiri.",
+        "enum": [
+          "choose_schedule",
+          "confirm_profile",
+          "upload_identity",
+          "wait_for_review",
+          "resubmit_identity"
+        ]
       },
       "SessionAppDto": {
         "type": "string",

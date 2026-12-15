@@ -147,6 +147,11 @@ export const ERROR_CODES: Readonly<Record<string, { readonly http: number; reado
   "3145": { http: 409, message: "Masih ada alokasi pembayaran yang belum dibalik" },
   "3146": { http: 409, message: "Pengirim tampak dari perusahaan lain. Centang konfirmasi lintas perusahaan lalu ulangi" },
   "3147": { http: 409, message: "Catatan ini tidak dapat Anda putuskan karena Anda yang mengajukannya. Minta Keuangan lain memutuskan" },
+  "3148": { http: 409, message: "Tautan atur ulang verifikasi tidak berlaku. Hubungi Layanan Pelanggan Ruang Sehat" },
+  "3149": {
+    http: 409,
+    message: "Email akun ini berganti kurang dari 72 jam lalu. Atur ulang lewat email belum dapat dimulai",
+  },
   "3154": { http: 409, message: "Rekening ini tidak dapat Anda putuskan karena Anda yang memasukkannya. Minta Verifikator lain memutuskan" },
   "3158": { http: 409, message: "ID settlement ini sudah dipakai rekanan lain. Periksa kembali ID dari dashboard DOKU" },
   "3160": { http: 409, message: "Klinik tidak ditemukan atau tidak aktif. Pilih klinik dari daftar" },

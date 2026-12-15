@@ -519,6 +519,7 @@ async fn start(rate_budget: u32) -> Env {
     .with_email_change(EmailChangeNoticeSettings {
         link_url: Some(EmailChangeLinkUrl::parse(LINK_BASE, false).unwrap()),
         support: SupportText::parse("Layanan Pelanggan 0800-000-000"),
+        factor_reset_link_url: None,
     });
     let valkey = ValkeyContainer::start();
     let quota = EmailQuota::new(valkey.client(Duration::from_secs(2)));

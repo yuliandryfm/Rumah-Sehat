@@ -543,6 +543,56 @@ pub(super) async fn identity_status(
     .map_err(map_db)
 }
 
+/// Bahan gerbang layanan berverifikasi (US-107): status permintaan efektif dan konfirmasi data diri akun.
+pub(super) struct EligibilityRow {
+    pub(super) status: Option<String>,
+    pub(super) profile_confirmed: bool,
+}
+
+/// Status permintaan efektif penerima layanan `care_recipient_id` beserta konfirmasi data diri pasiennya (US-107).
+/// `None` bila penerima layanan atau pasiennya tidak ada atau terhapus (ADR-003).
+pub(super) async fn service_eligibility(
+    pool: &PgPool,
+    care_recipient_id: Uuid,
+) -> Result<Option<EligibilityRow>, RepoError> {
+    sqlx::query_as!(
+        EligibilityRow,
+        r#"SELECT s.status AS "status?", p.profile_confirmed_at IS NOT NULL AS "profile_confirmed!"
+           FROM app.care_recipient cr
+           JOIN app.patient p ON p.id = cr.patient_id AND p.deleted_at IS NULL
+           LEFT JOIN app.identity_verification_request_state s
+                  ON s.identity_verification_request_id = cr.latest_verification_request_id
+           WHERE cr.id = $1 AND cr.deleted_at IS NULL"#,
+        care_recipient_id,
+    )
+    .fetch_optional(pool)
+    .await
+    .map_err(map_db)
+}
+
+/// Seperti [`service_eligibility`] di transaksi pemanggil, dengan baris penerima layanan dikunci `FOR SHARE` sampai
+/// transaksi selesai: pengajuan dan perubahan data diri yang mengganti permintaan efektif (`UPDATE care_recipient`)
+/// menunggu transaksi pemesanan (US-107).
+pub(super) async fn service_eligibility_locked(
+    conn: &mut PgConnection,
+    care_recipient_id: Uuid,
+) -> Result<Option<EligibilityRow>, RepoError> {
+    sqlx::query_as!(
+        EligibilityRow,
+        r#"SELECT s.status AS "status?", p.profile_confirmed_at IS NOT NULL AS "profile_confirmed!"
+           FROM app.care_recipient cr
+           JOIN app.patient p ON p.id = cr.patient_id AND p.deleted_at IS NULL
+           LEFT JOIN app.identity_verification_request_state s
+                  ON s.identity_verification_request_id = cr.latest_verification_request_id
+           WHERE cr.id = $1 AND cr.deleted_at IS NULL
+           FOR SHARE OF cr"#,
+        care_recipient_id,
+    )
+    .fetch_optional(conn)
+    .await
+    .map_err(map_db)
+}
+
 // ----------------------------------------------------------------------------------------------------
 // Verifikator (F1-T62, US-201).
 

@@ -108,6 +108,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/patient/v1/care-recipients/{care_recipient_id}/service-eligibility": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Kelayakan pemesanan layanan berverifikasi untuk penerima layanan milik pemanggil (US-107, AB-01). Dipanggil
+         *     aplikasi sebelum memulai pemesanan; server pemesanan tetap memeriksa ulang sebelum pembayaran.
+         * @description Konsultasi online (dokter dan psikolog), home visit, serta pendaftaran klinik dan lab hanya dapat dipesan untuk penerima layanan (pemilik akun atau anggota keluarga) yang identitasnya berstatus Disetujui (AB-01, US-107 AC1, AC3). `can_book` = `true` hanya bila `identity_status` = `approved`; selain itu aplikasi menghentikan pemesanan sebelum pembayaran dan menampilkan pesan status verifikasi dengan tautan sesuai `next_step`: `confirm_profile` (POST /patient/v1/profile/confirmation), `upload_identity` (POST .../identity-submissions), `wait_for_review` (status di GET .../identity), `resubmit_identity` (alasan di GET .../identity, lalu ajukan ulang); `choose_schedule` = lanjut ke pemilihan jadwal. Pembelian produk (obat bebas, produk kecantikan, produk kesehatan) TIDAK mewajibkan identitas dan tidak memakai endpoint ini (US-107 AC2). Tanpa audit (bukan aksi sensitif).
+         */
+        get: operations["identity_service_eligibility_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/patient/v1/complaints": {
         parameters: {
             query?: never;
@@ -501,6 +522,30 @@ export interface paths {
          *     alamat. Tautan berlaku 24 jam (AC2).
          */
         post: operations["email_verification_resend"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/patient/v1/factor-reset-confirmations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Membuka tautan konfirmasi atur ulang verifikasi WhatsApp (US-207 AC5), **tanpa login**: pasien yang kehilangan
+         *     nomor WhatsApp dan kode pemulihannya tidak dapat masuk. Token kedaluwarsa (60 menit sejak pengajuan), sudah
+         *     dipakai, digantikan pengajuan baru, milik akun yang tidak aktif atau yang email-nya berganti kurang dari 72 jam
+         *     lalu, atau berbentuk salah dijawab `409` `3148` yang sama dan tidak ada yang berubah. Diterima = verifikasi
+         *     WhatsApp diatur ulang di latar belakang (`processing`): semua sesi diakhiri, lalu email berisi tautan pendaftaran
+         *     nomor baru (password akun wajib dimasukkan lebih dulu) dan email pemberitahuan dikirim ke email akun.
+         */
+        post: operations["patient_factor_reset_confirmation_create"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1602,6 +1647,29 @@ export interface components {
          * @enum {string}
          */
         PatientAuthorDto: "patient" | "support";
+        /** @description Pembukaan tautan konfirmasi atur ulang verifikasi. */
+        PatientFactorResetConfirmationRequest: {
+            /**
+             * @description Token dari fragmen tautan email (`#t=<token>`), base64url 43 karakter.
+             * @example q3Yd0p9m2bH7xT1cV8sK4nR6wE5aZ0jL2uF9gP3oQ1i
+             */
+            token: string;
+        };
+        /** @description Tautan diterima. */
+        PatientFactorResetConfirmedDto: {
+            /** @description Selalu `processing`: verifikasi WhatsApp sedang diatur ulang; tunggu email berisi tautan pendaftaran nomor baru. */
+            state: components["schemas"]["PatientFactorResetStateDto"];
+        };
+        /** @description Bentuk dokumentasi respons tautan atur ulang verifikasi diterima (202). */
+        PatientFactorResetConfirmedEnvelope: {
+            data: components["schemas"]["PatientFactorResetConfirmedDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /**
+         * @description Keadaan atur ulang verifikasi WhatsApp terakhir akun pasien.
+         * @enum {string}
+         */
+        PatientFactorResetStateDto: "none" | "awaiting_confirmation" | "expired" | "processing" | "completed" | "failed";
         /** @description Satu pesan di tiket menurut pasien. */
         PatientMessageDto: {
             author: components["schemas"]["PatientAuthorDto"];
@@ -1877,6 +1945,31 @@ export interface components {
              */
             email: string;
         };
+        /** @description Kelayakan pemesanan layanan berverifikasi untuk satu penerima layanan (US-107, AB-01). */
+        ServiceEligibilityDto: {
+            /** @description Konsultasi online, home visit, dan pendaftaran klinik/lab boleh dipesan (hanya bila `approved`). */
+            can_book: boolean;
+            /**
+             * @description Penerima layanan yang diperiksa.
+             * @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b
+             */
+            care_recipient_id: string;
+            /** @description Status identitas penerima layanan (AB-05). */
+            identity_status: components["schemas"]["IdentityStatusDto"];
+            /** @description Langkah berikutnya; `choose_schedule` bila dan hanya bila `can_book`. */
+            next_step: components["schemas"]["ServiceNextStepDto"];
+        };
+        /** @description Bentuk dokumentasi respons kelayakan layanan berverifikasi. */
+        ServiceEligibilityEnvelope: {
+            data: components["schemas"]["ServiceEligibilityDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /**
+         * @description Langkah berikutnya sebelum layanan berverifikasi dapat dipesan (US-107 AC1, AC3). Aplikasi memetakan kode ke
+         *     pesan dan tautan layarnya sendiri.
+         * @enum {string}
+         */
+        ServiceNextStepDto: "choose_schedule" | "confirm_profile" | "upload_identity" | "wait_for_review" | "resubmit_identity";
         /**
          * @description Aplikasi pemakai sesi.
          * @enum {string}
@@ -2585,6 +2678,56 @@ export interface operations {
             };
             /** @description Tidak ada pengajuan dokumen yang menunggu, atau keputusan Verifikator tersimpan lebih dulu (3005). */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    identity_service_eligibility_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID penerima layanan (UUID). */
+                care_recipient_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Kelayakan dan langkah berikutnya. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceEligibilityEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Penerima layanan tidak ada atau bukan milik akun ini (KU-03). */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -4271,6 +4414,102 @@ export interface operations {
                 };
             };
             /** @description Galat tak terduga. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia; coba lagi. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    patient_factor_reset_confirmation_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PatientFactorResetConfirmationRequest"];
+            };
+        };
+        responses: {
+            /** @description Diterima: verifikasi WhatsApp sedang diatur ulang (`processing`); tunggu email tautan pendaftaran nomor baru. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PatientFactorResetConfirmedEnvelope"];
+                };
+            };
+            /** @description Badan permintaan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Tautan tidak berlaku (3148): kedaluwarsa, sudah dipakai, digantikan, akun tidak aktif, email akun baru berganti, atau berbentuk salah. Hubungi Layanan Pelanggan. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789). */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan bukan JSON. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan tidak lengkap atau bertipe salah (1001). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Lebih dari batas per alamat IP (1006). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Galat internal, termasuk pencatatan audit gagal (aksi dibatalkan). */
             500: {
                 headers: {
                     [name: string]: unknown;

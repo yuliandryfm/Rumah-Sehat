@@ -42,6 +42,11 @@
 //!   (`patient_account`, `patient_account_repo`, `patient_account_http`): status akun + E-10 + niat worker IdP
 //!   (`disable_user` mencabut sesi lalu menonaktifkan pengguna Keycloak; `enable_user` baru, usulan amandemen ADR-030).
 //!
+//! - US-207 AC5: atur ulang faktor kedua pasien yang dimulai Layanan Pelanggan (`patient_factor_reset`,
+//!   `patient_factor_reset_repo`, `patient_factor_reset_http`): pengajuan + E-04 + job tautan konfirmasi 60 menit ke
+//!   email akun; pembukaan tautan tanpa login mencatat niat `reset_wa_factor` tujuan `patient_factor_reset` (worker
+//!   IdP lalu `send_wa_reenroll`, tautan `rs-wa-enroll` mode pemulihan yang mewajibkan password saat ini).
+//!
 //! Endpoint HTTP lain modul ini (registrasi, keluar, kelola akun admin) menyusul di task masing-masing.
 
 mod admin_domain;
@@ -79,6 +84,9 @@ mod notice;
 mod patient_account;
 mod patient_account_http;
 mod patient_account_repo;
+mod patient_factor_reset;
+mod patient_factor_reset_http;
+mod patient_factor_reset_repo;
 mod phone_pending;
 mod policy;
 mod quota;
@@ -105,7 +113,9 @@ pub(crate) fn corporate_router() -> PolicyRouter<AppState> {
 /// US-208, hanya Super Admin) dan akun pasien (`/backoffice/v1/patient-account*`, US-207 AC1/AC4, Super Admin dan
 /// Layanan Pelanggan).
 pub(crate) fn backoffice_router() -> PolicyRouter<AppState> {
-    admin_http::router().merge(patient_account_http::router())
+    admin_http::router()
+        .merge(patient_account_http::router())
+        .merge(patient_factor_reset_http::backoffice_router())
 }
 
 /// Rute backoffice profil sesi admin (`openapi/backoffice.json`, `GET /backoffice/v1/me`, TD-89(a),
@@ -121,6 +131,7 @@ pub(crate) fn patient_router() -> PolicyRouter<AppState> {
     http::router()
         .merge(email_change_http::router())
         .merge(session_http::router())
+        .merge(patient_factor_reset_http::patient_router())
 }
 
 /// Rute API aplikasi tenaga kesehatan modul ini (`openapi/nakes.json`, `/practitioner/v1`): pendaftaran mandiri tanpa

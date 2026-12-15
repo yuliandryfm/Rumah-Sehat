@@ -192,6 +192,16 @@ tests = [
   "apps/rs-backend/tests/identity_patient_accounts_http.rs::reactivation_is_refused_after_a_failed_or_rejected_deactivation_until_deactivated_again",
 ]
 
+# E-04 atur ulang verifikasi WhatsApp pasien: dimulai Layanan Pelanggan, dikonfirmasi atau ditolak lewat tautan email
+# akun (US-207 AC5).
+[[emitter]]
+file = "apps/rs-backend/src/modules/identity/patient_factor_reset.rs"
+codes = ["E04"]
+tests = [
+  "apps/rs-backend/tests/identity_patient_factor_reset.rs::customer_service_starts_a_reset_that_takes_effect_only_from_the_account_email_link",
+  "apps/rs-backend/tests/identity_patient_factor_reset.rs::invalid_links_change_nothing",
+]
+
 # E-10/E-11 akun dan sub-peran admin (F1-T65, US-208), termasuk undangan aktivasi berhasil dan gagal.
 [[emitter]]
 file = "apps/rs-backend/src/modules/identity/admin_service.rs"

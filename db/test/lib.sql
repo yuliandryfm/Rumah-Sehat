@@ -336,7 +336,9 @@ BEGIN
                         'idp_phone_pending',                           -- CR-048 B48-T5, DD A1.9 (KEPUTUSAN-1352)
                         'email_change_request', 'email_change_token',  -- F1-T57, DD A1.10-A1.13: baris ubah
                         'email_change_confirmation', 'email_change_notice',  -- email tidak pernah diubah
-                        'idp_session_request', 'idp_session_list_entry') THEN  -- US-110, DD A1.14-A1.15: created_at jam server hanya saat INSERT
+                        'idp_session_request', 'idp_session_list_entry',  -- US-110, DD A1.14-A1.15: created_at jam server hanya saat INSERT
+                        'patient_factor_reset_request', 'patient_factor_reset_token',  -- US-207 AC5: baris atur ulang
+                        'patient_factor_reset_confirmation') THEN                       --   verifikasi tidak pernah diubah
       v_harap := array_remove(v_harap, 'rs_app:UPDATE');
     END IF;
 

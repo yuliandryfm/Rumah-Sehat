@@ -836,6 +836,70 @@ SELECT pg_temp.uji_tolak('US-207 NEG enable_user dengan niat asal (23514)', 'rs_
   $q$INSERT INTO app.idp_provisioning_intent (id, account_id, idp_realm, operation, purpose, origin_intent_id, correlation_id) VALUES ('00000000-0000-7000-8000-0000000f2074', '00000000-0000-7000-8000-00000000a002', 'pasien', 'enable_user', 'account_reactivation', '00000000-0000-7000-8000-0000000f2071', '00000000-0000-7000-8000-0000000f20ff')$q$,
   '23514', 'ck_idp_provisioning_intent_origin');
 
+-- US-207 AC5 (migrasi 20261215300000; ADR-030 amandemen 2026-12-14b Diusulkan): atur ulang verifikasi WhatsApp pasien.
+SELECT pg_temp.uji_nol('US-207 AC5 tabel atur ulang: komentar kelas O modul identitas, hak persis rs_app S,I,D (tanpa UPDATE)',
+  ARRAY(SELECT format('%s: komentar %s', t, coalesce(obj_description(t::regclass, 'pg_class'), '<tidak ada>'))
+          FROM unnest(ARRAY['app.patient_factor_reset_request','app.patient_factor_reset_token','app.patient_factor_reset_confirmation']) t
+         WHERE obj_description(t::regclass, 'pg_class') IS DISTINCT FROM 'class:O module:identitas'
+        UNION ALL
+        SELECT format('%s: hak %s', t, h) FROM (
+          SELECT t, (SELECT coalesce(string_agg(pg_get_userbyid(a.grantee) || ':' || a.privilege_type, ',' ORDER BY pg_get_userbyid(a.grantee) || ':' || a.privilege_type), '')
+                       FROM pg_class c, aclexplode(c.relacl) a WHERE c.oid = t::regclass AND a.grantee <> c.relowner) AS h
+            FROM unnest(ARRAY['app.patient_factor_reset_request','app.patient_factor_reset_token','app.patient_factor_reset_confirmation']) t) q
+         WHERE h <> 'rs_app:DELETE,rs_app:INSERT,rs_app:SELECT'));
+SELECT pg_temp.uji_nol('US-207 AC5 trigger: jam server hanya di permintaan dan konfirmasi; token tanpa trigger',
+  ARRAY(SELECT format('%s: trigger %s', t, coalesce(g, '<kosong>')) FROM (
+          SELECT t, e, (SELECT string_agg(tgname::text, ',' ORDER BY tgname) FROM pg_trigger
+                         WHERE tgrelid = t::regclass AND NOT tgisinternal) AS g
+            FROM (VALUES ('app.patient_factor_reset_request', 'tg_patient_factor_reset_request_server_time'),
+                         ('app.patient_factor_reset_confirmation', 'tg_patient_factor_reset_confirmation_server_time'),
+                         ('app.patient_factor_reset_token', NULL)) v(t, e)) q
+         WHERE g IS DISTINCT FROM e
+        UNION ALL
+        SELECT 'trigger jam server tidak sesuai: ' || tgname FROM pg_trigger
+         WHERE tgname IN ('tg_patient_factor_reset_request_server_time', 'tg_patient_factor_reset_confirmation_server_time')
+           AND NOT (tgenabled = 'O' AND tgtype = 7 AND tgnargs = 0 AND tgfoid = to_regprocedure('app.fn_patient_factor_reset_server_time()'))
+        UNION ALL
+        SELECT 'fungsi jam server tidak sesuai' WHERE NOT EXISTS (
+          SELECT 1 FROM pg_proc p
+           WHERE p.oid = to_regprocedure('app.fn_patient_factor_reset_server_time()')
+             AND p.prorettype = 'trigger'::regtype AND NOT p.prosecdef
+             AND p.proconfig = ARRAY['search_path=pg_catalog, pg_temp']
+             AND p.proowner = 'rs_migration'::regrole AND p.proacl IS NOT NULL
+             AND NOT EXISTS (SELECT 1 FROM aclexplode(p.proacl) a WHERE a.grantee <> p.proowner))));
+SELECT pg_temp.uji_boleh('US-207 AC5 rs_api INSERT niat reset_wa_factor (patient_factor_reset, pasien)', 'rs_api',
+  $q$INSERT INTO app.idp_provisioning_intent (id, account_id, idp_realm, operation, purpose, correlation_id) VALUES ('00000000-0000-7000-8000-0000000f2081', '00000000-0000-7000-8000-00000000a002', 'pasien', 'reset_wa_factor', 'patient_factor_reset', '00000000-0000-7000-8000-0000000f20ff')$q$, 1);
+SELECT pg_temp.uji_boleh('US-207 AC5 rs_api INSERT niat send_wa_reenroll (patient_factor_reset, pasien) dengan niat asal', 'rs_api',
+  $q$INSERT INTO app.idp_provisioning_intent (id, account_id, idp_realm, operation, purpose, origin_intent_id, correlation_id) VALUES ('00000000-0000-7000-8000-0000000f2082', '00000000-0000-7000-8000-00000000a002', 'pasien', 'send_wa_reenroll', 'patient_factor_reset', '00000000-0000-7000-8000-0000000f2081', '00000000-0000-7000-8000-0000000f20ff')$q$, 1);
+SELECT pg_temp.uji_tolak('US-207 AC5 NEG patient_factor_reset di realm korporat (23514)', 'rs_api',
+  $q$INSERT INTO app.idp_provisioning_intent (id, account_id, idp_realm, operation, purpose, correlation_id) VALUES ('00000000-0000-7000-8000-0000000f2083', '00000000-0000-7000-8000-00000000a002', 'korporat', 'reset_wa_factor', 'patient_factor_reset', '00000000-0000-7000-8000-0000000f20ff')$q$,
+  '23514', 'ck_idp_provisioning_intent_purpose_realm');
+SELECT pg_temp.uji_tolak('US-207 AC5 NEG patient_factor_reset untuk operasi lain (23514)', 'rs_api',
+  $q$INSERT INTO app.idp_provisioning_intent (id, account_id, idp_realm, operation, purpose, correlation_id) VALUES ('00000000-0000-7000-8000-0000000f2084', '00000000-0000-7000-8000-00000000a002', 'pasien', 'disable_user', 'patient_factor_reset', '00000000-0000-7000-8000-0000000f20ff')$q$,
+  '23514', 'ck_idp_provisioning_intent_purpose');
+SELECT pg_temp.uji_tolak('US-207 AC5 NEG hr_access_recovery di realm pasien tetap ditolak (23514)', 'rs_api',
+  $q$INSERT INTO app.idp_provisioning_intent (id, account_id, idp_realm, operation, purpose, correlation_id) VALUES ('00000000-0000-7000-8000-0000000f2085', '00000000-0000-7000-8000-00000000a002', 'pasien', 'reset_wa_factor', 'hr_access_recovery', '00000000-0000-7000-8000-0000000f20ff')$q$,
+  '23514', 'ck_idp_provisioning_intent_purpose_realm');
+SELECT pg_temp.uji_boleh('US-207 AC5 rs_api INSERT permintaan atur ulang oleh admin', 'rs_api',
+  $q$INSERT INTO app.patient_factor_reset_request (id, account_id, requested_by, reason, correlation_id) VALUES ('00000000-0000-7000-8000-0000000f2091', '00000000-0000-7000-8000-00000000a002', '00000000-0000-7000-8000-00000000a001', 'Ponsel hilang', '00000000-0000-7000-8000-0000000f20ff')$q$, 1);
+SELECT pg_temp.uji_tolak('US-207 AC5 NEG alasan kosong (23514)', 'rs_api',
+  $q$INSERT INTO app.patient_factor_reset_request (id, account_id, requested_by, reason, correlation_id) VALUES ('00000000-0000-7000-8000-0000000f2092', '00000000-0000-7000-8000-00000000a002', '00000000-0000-7000-8000-00000000a001', '   ', '00000000-0000-7000-8000-0000000f20ff')$q$,
+  '23514', 'ck_patient_factor_reset_request_reason');
+SELECT pg_temp.uji_tolak('US-207 AC5 NEG pemohon = akun sasaran (23514)', 'rs_api',
+  $q$INSERT INTO app.patient_factor_reset_request (id, account_id, requested_by, reason, correlation_id) VALUES ('00000000-0000-7000-8000-0000000f2093', '00000000-0000-7000-8000-00000000a002', '00000000-0000-7000-8000-00000000a002', 'Ponsel hilang', '00000000-0000-7000-8000-0000000f20ff')$q$,
+  '23514', 'ck_patient_factor_reset_request_not_self');
+SELECT pg_temp.uji_tolak('US-207 AC5 NEG hash token bukan 32 byte (23514)', 'rs_api',
+  $q$INSERT INTO app.patient_factor_reset_token (id, request_id, token_hash) VALUES ('00000000-0000-7000-8000-0000000f2094', '00000000-0000-7000-8000-0000000f2091', '\x00')$q$,
+  '23514', 'ck_patient_factor_reset_token_token_hash');
+SELECT pg_temp.uji_tolak('US-207 AC5 NEG konfirmasi mengikat niat akun lain (23503)', 'rs_api',
+  $q$INSERT INTO app.patient_factor_reset_confirmation (id, request_id, account_id, intent_id, correlation_id) VALUES ('00000000-0000-7000-8000-0000000f2095', '00000000-0000-7000-8000-0000000f2091', '00000000-0000-7000-8000-00000000a010', '00000000-0000-7000-8000-0000000f2081', '00000000-0000-7000-8000-0000000f20ff')$q$,
+  '23503', 'fk_patient_factor_reset_confirmation_');
+SELECT pg_temp.uji_boleh('US-207 AC5 rs_api INSERT konfirmasi yang mengikat niat akun sama', 'rs_api',
+  $q$INSERT INTO app.patient_factor_reset_confirmation (id, request_id, account_id, intent_id, correlation_id) VALUES ('00000000-0000-7000-8000-0000000f2096', '00000000-0000-7000-8000-0000000f2091', '00000000-0000-7000-8000-00000000a002', '00000000-0000-7000-8000-0000000f2081', '00000000-0000-7000-8000-0000000f20ff')$q$, 1);
+SELECT pg_temp.uji_tolak('US-207 AC5 NEG rs_api UPDATE permintaan (42501)', 'rs_api',
+  $q$UPDATE app.patient_factor_reset_request SET reason = 'ubah' WHERE id = '00000000-0000-7000-8000-0000000f2091'$q$,
+  '42501', 'permission denied');
+
 ROLLBACK;
 
 DO $$
@@ -847,7 +911,8 @@ BEGIN
      OR EXISTS (SELECT 1 FROM app.idp_phone_pending) OR EXISTS (SELECT 1 FROM app.email_change_request)
      OR EXISTS (SELECT 1 FROM app.email_change_token) OR EXISTS (SELECT 1 FROM app.email_change_confirmation)
      OR EXISTS (SELECT 1 FROM app.email_change_notice) OR EXISTS (SELECT 1 FROM app.idp_session_request)
-     OR EXISTS (SELECT 1 FROM app.idp_session_list_entry) THEN
+     OR EXISTS (SELECT 1 FROM app.idp_session_list_entry) OR EXISTS (SELECT 1 FROM app.patient_factor_reset_request)
+     OR EXISTS (SELECT 1 FROM app.patient_factor_reset_token) OR EXISTS (SELECT 1 FROM app.patient_factor_reset_confirmation) THEN
     RAISE EXCEPTION 'GAGAL pembersihan tabel-app-a1: data uji tersisa';
   END IF;
   RAISE NOTICE 'LULUS pembersihan tabel-app-a1: tidak ada data uji tersisa (ROLLBACK)';

@@ -3,8 +3,8 @@ import { amplopGalat } from "@rs/api-client/testing";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import * as halaman from "../../app/(terautentikasi)/akun-pasien/page.tsx";
-import { buatKlienAkunPasien, galatAkunPasien, type KlienAkunPasien } from "../../lib/akun-pasien/klien.ts";
-import { aksiAkun, periksaEmail, waktuWib, type AkunPasien } from "../../lib/akun-pasien/model.ts";
+import { buatKlienAkunPasien, galatAkunPasien, galatAturUlang, type KlienAkunPasien } from "../../lib/akun-pasien/klien.ts";
+import { aksiAkun, aksiAturUlang, periksaEmail, waktuWib, type AkunPasien } from "../../lib/akun-pasien/model.ts";
 import { ITEM_NAV, menuUntuk } from "../../lib/navigasi.ts";
 import { PanelAkunPasien } from "./PanelAkunPasien.tsx";
 
@@ -21,6 +21,7 @@ const akun = (o: Partial<AkunPasien> = {}): AkunPasien => ({
   registered_at: "2026-11-20T08:15:00Z",
   anonymized: false,
   deactivation_state: null,
+  factor_reset: { state: "none", requested_at: null, expires_at: null },
   ...o,
 });
 
@@ -33,6 +34,7 @@ function klienUji(o: Partial<KlienAkunPasien> = {}): KlienAkunPasien {
     cari: () => ok([akun()]),
     nonaktifkan: (id) => ok({ account_id: id, status: "inactive" }),
     aktifkan: (id) => ok({ account_id: id, status: "active" }),
+    aturUlangVerifikasi: (id) => ok({ account_id: id, request_id: ID, expires_at: "2026-12-14T04:00:00Z" }),
     ...o,
   };
 }
@@ -66,8 +68,7 @@ describe("cari akun pasien", () => {
       <PanelAkunPasien
         csrfToken="csrf"
         klien={klienUji({
-          cari: () =>
-            ok([akun({ status: "inactive", status_reason: "Laporan penyalahgunaan", deactivation_state: "completed" })]),
+          cari: () => ok([akun({ status: "inactive", status_reason: "Laporan penyalahgunaan", deactivation_state: "completed" })]),
         })}
       />,
     );
@@ -159,16 +160,95 @@ describe("penonaktifan belum tuntas atau masih diproses", () => {
   });
 
   test("penonaktifan masih diproses tidak menawarkan aksi", async () => {
-    render(
-      <PanelAkunPasien
-        csrfToken="csrf"
-        klien={klienUji({ cari: () => ok([akun({ status: "inactive", deactivation_state: "processing" })]) })}
-      />,
-    );
+    render(<PanelAkunPasien csrfToken="csrf" klien={klienUji({ cari: () => ok([akun({ status: "inactive", deactivation_state: "processing" })]) })} />);
     cariEmail();
     const kartu = await screen.findByRole("article", { name: "Akun Pasien Sintetis" });
     expect(within(kartu).getByText(/Penonaktifan masih diproses/)).toBeTruthy();
     expect(within(kartu).queryByRole("button")).toBeNull();
+  });
+});
+
+describe("atur ulang verifikasi WhatsApp (US-207 AC5)", () => {
+  const menunggu = { state: "awaiting_confirmation", requested_at: "2026-12-14T03:00:00Z", expires_at: "2026-12-14T04:00:00Z" } as const;
+
+  // trace: US-207 AC5, KU-03 (hanya Layanan Pelanggan ditawari; Super Admin tidak)
+  test("tombol hanya untuk Layanan Pelanggan pada akun aktif", async () => {
+    render(<PanelAkunPasien csrfToken="csrf" klien={klienUji()} />);
+    cariEmail();
+    let kartu = await screen.findByRole("article", { name: "Akun Pasien Sintetis" });
+    expect(within(kartu).getByText("Verifikasi WhatsApp")).toBeTruthy();
+    expect(within(kartu).queryByRole("button", { name: "Atur ulang verifikasi WhatsApp" })).toBeNull();
+    cleanup();
+    render(<PanelAkunPasien csrfToken="csrf" layananPelanggan klien={klienUji()} />);
+    cariEmail();
+    kartu = await screen.findByRole("article", { name: "Akun Pasien Sintetis" });
+    expect(within(kartu).getByRole("button", { name: "Atur ulang verifikasi WhatsApp" })).toBeTruthy();
+  });
+
+  // trace: US-207 AC5 (tautan ke email akun 60 menit; petugas tidak melihat atau mengatur kredensial; alasan wajib)
+  test("dialog menjelaskan tautan ke email akun, tanpa isian kredensial, dan mewajibkan alasan", async () => {
+    const aturUlangVerifikasi = vi.fn((id: string) => ok({ account_id: id, request_id: ID, expires_at: "2026-12-14T04:00:00Z" }));
+    const cari = vi.fn(() => ok([akun()]));
+    render(<PanelAkunPasien csrfToken="csrf" layananPelanggan klien={klienUji({ cari, aturUlangVerifikasi })} />);
+    cariEmail();
+    fireEvent.click(await screen.findByRole("button", { name: "Atur ulang verifikasi WhatsApp" }));
+    const dialog = screen.getByRole("alertdialog", { name: "Atur ulang verifikasi WhatsApp Pasien Sintetis?" });
+    expect(within(dialog).getByText(EMAIL)).toBeTruthy();
+    expect(within(dialog).getByText(/berlaku 60 menit/)).toBeTruthy();
+    expect(within(dialog).getByText(/nomor lama tetap berlaku/)).toBeTruthy();
+    expect(within(dialog).getByText("Jangan minta kode atau password")).toBeTruthy();
+    // Satu-satunya isian adalah alasan: tidak ada kolom nomor, kode, atau password.
+    expect(within(dialog).getAllByRole("textbox")).toHaveLength(1);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Kirim tautan konfirmasi" }));
+    expect(await within(dialog).findByText(/Alasan wajib diisi/)).toBeTruthy();
+    expect(aturUlangVerifikasi).not.toHaveBeenCalled();
+    fireEvent.change(within(dialog).getByLabelText("Alasan (wajib)"), { target: { value: "Ponsel hilang" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Kirim tautan konfirmasi" }));
+    await waitFor(() => {
+      expect(aturUlangVerifikasi).toHaveBeenCalledWith(ID, "Ponsel hilang");
+    });
+    expect(await screen.findByText(new RegExp(`Tautan konfirmasi dikirim ke ${EMAIL}`))).toBeTruthy();
+    expect(cari).toHaveBeenCalledTimes(2);
+  });
+
+  test("menunggu konfirmasi menampilkan batas waktu dan kirim tautan baru; diproses tanpa tombol", async () => {
+    render(<PanelAkunPasien csrfToken="csrf" layananPelanggan klien={klienUji({ cari: () => ok([akun({ factor_reset: menunggu })]) })} />);
+    cariEmail();
+    const kartu = await screen.findByRole("article", { name: "Akun Pasien Sintetis" });
+    expect(within(kartu).getByText("Menunggu konfirmasi pasien")).toBeTruthy();
+    expect(within(kartu).getByText(new RegExp(waktuWib(menunggu.expires_at)))).toBeTruthy();
+    fireEvent.click(within(kartu).getByRole("button", { name: "Kirim tautan baru" }));
+    const dialog = screen.getByRole("alertdialog");
+    expect(within(dialog).getByText(/Tautan sebelumnya tidak berlaku lagi/)).toBeTruthy();
+    cleanup();
+    render(
+      <PanelAkunPasien
+        csrfToken="csrf"
+        layananPelanggan
+        klien={klienUji({ cari: () => ok([akun({ factor_reset: { ...menunggu, state: "processing" } })]) })}
+      />,
+    );
+    cariEmail();
+    const k2 = await screen.findByRole("article", { name: "Akun Pasien Sintetis" });
+    expect(within(k2).getByText("Sedang diproses")).toBeTruthy();
+    expect(within(k2).queryByRole("button", { name: /tautan|Atur ulang/ })).toBeNull();
+  });
+
+  test("penolakan API ditampilkan per kode: 403, 3149, 3005, 429", () => {
+    expect(galatAturUlang(403, amplopGalat(RC.tidakDiizinkan)).pesan).toMatch(/Hanya Layanan Pelanggan/);
+    expect(galatAturUlang(409, amplopGalat(RC.emailAkunBaruBerganti)).pesan).toMatch(/72 jam/);
+    expect(galatAturUlang(409, amplopGalat(RC.konflikStatus)).pesan).toMatch(/akun tidak aktif/);
+    expect(galatAturUlang(429, amplopGalat(RC.terlaluBanyakPermintaan)).pesan).toMatch(/3 kali/);
+    expect(galatAturUlang(503, null).pesan).toMatch(/tidak tersedia/);
+  });
+
+  test("aksi atur ulang: bukan Layanan Pelanggan, akun tidak aktif, atau sedang diproses = tanpa aksi", () => {
+    expect(aksiAturUlang(akun(), false)).toBeNull();
+    expect(aksiAturUlang(akun(), true)).toBe("mulai");
+    expect(aksiAturUlang(akun({ status: "inactive" }), true)).toBeNull();
+    expect(aksiAturUlang(akun({ factor_reset: menunggu }), true)).toBe("kirim-ulang");
+    expect(aksiAturUlang(akun({ factor_reset: { ...menunggu, state: "processing" } }), true)).toBeNull();
+    expect(aksiAturUlang(akun({ factor_reset: { ...menunggu, state: "expired" } }), true)).toBe("mulai");
   });
 });
 
@@ -178,12 +258,8 @@ describe("model dan klien", () => {
     expect(aksiAkun(akun({ status: "inactive", deactivation_state: "completed" })).jenis).toBe("aktifkan");
     expect(aksiAkun(akun({ status: "inactive", deactivation_state: "processing" })).jenis).toBe("tidak-ada");
     expect(aksiAkun(akun({ status: "inactive", deactivation_state: "incomplete" })).jenis).toBe("nonaktifkan-lagi");
-    expect(aksiAkun(akun({ status: "inactive", deactivation_state: "incomplete", anonymized: true })).jenis).toBe(
-      "nonaktifkan-lagi",
-    );
-    expect(aksiAkun(akun({ status: "inactive", deactivation_state: "completed", anonymized: true })).jenis).toBe(
-      "tidak-ada",
-    );
+    expect(aksiAkun(akun({ status: "inactive", deactivation_state: "incomplete", anonymized: true })).jenis).toBe("nonaktifkan-lagi");
+    expect(aksiAkun(akun({ status: "inactive", deactivation_state: "completed", anonymized: true })).jenis).toBe("tidak-ada");
     expect(aksiAkun(akun({ status: "pending_activation" })).jenis).toBe("tidak-ada");
   });
 
@@ -208,12 +284,14 @@ describe("model dan klien", () => {
     expect(c.ok && c.data.length).toBe(1);
     await k.nonaktifkan(ID, " Alasan ");
     await k.aktifkan(ID, " Alasan ");
+    await k.aturUlangVerifikasi(ID, " Ponsel hilang ");
     expect(terkirim.map((t) => t.url)).toEqual([
       "http://bff.uji/backoffice/v1/patient-account-searches",
       `http://bff.uji/backoffice/v1/patient-accounts/${ID}/deactivate`,
       `http://bff.uji/backoffice/v1/patient-accounts/${ID}/reactivate`,
+      `http://bff.uji/backoffice/v1/patient-accounts/${ID}/factor-resets`,
     ]);
-    expect(terkirim.map((t) => t.body)).toEqual([{ email: EMAIL }, { reason: "Alasan" }, { reason: "Alasan" }]);
+    expect(terkirim.map((t) => t.body)).toEqual([{ email: EMAIL }, { reason: "Alasan" }, { reason: "Alasan" }, { reason: "Ponsel hilang" }]);
   });
 
   test("halaman server tanpa sesi gagal tertutup (mengalihkan ke login)", async () => {

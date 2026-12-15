@@ -34,6 +34,32 @@ export function galatAkunPasien(status: number, badan: unknown, aksi?: keyof typ
   return { ok: false, status, kode, pesan };
 }
 
+/** Pesan galat atur ulang verifikasi WhatsApp (US-207 AC5), per kode. */
+export function galatAturUlang(status: number, badan: unknown): Gagal {
+  const kode = bacaGalat(badan).kode;
+  let pesan: string;
+  if (kode === RC.csrfDitolak) {
+    pesan = "Permintaan tidak dapat diverifikasi. Muat ulang halaman lalu coba lagi.";
+  } else if (status === 403) {
+    pesan = "Hanya Layanan Pelanggan yang dapat mengatur ulang verifikasi WhatsApp pasien.";
+  } else if (kode === RC.emailAkunBaruBerganti) {
+    pesan = "Email akun ini berganti kurang dari 72 jam lalu, jadi tautan belum dapat dikirim. Ikuti prosedur verifikasi identitas pasien.";
+  } else if (status === 409 && kode === RC.konflikStatus) {
+    pesan = "Atur ulang belum dapat dimulai: akun tidak aktif, atau atur ulang sebelumnya masih diproses. Data dimuat ulang.";
+  } else if (status === 429) {
+    pesan = "Sudah 3 kali dikirim untuk akun ini dalam 24 jam. Coba lagi besok atau eskalasikan ke supervisor.";
+  } else {
+    pesan = PESAN_STATUS[status] ?? "Permintaan gagal. Coba lagi.";
+  }
+  return { ok: false, status, kode, pesan };
+}
+
+export interface HasilAturUlang {
+  readonly account_id: string;
+  readonly request_id: string;
+  readonly expires_at: string;
+}
+
 export interface HasilStatus {
   readonly account_id: string;
   readonly status: string;
@@ -46,6 +72,8 @@ export interface KlienAkunPasien {
   nonaktifkan(id: string, alasan: string): Promise<Hasil<HasilStatus>>;
   /** Mengaktifkan kembali akun pasien nonaktif dengan alasan (US-207 AC4). */
   aktifkan(id: string, alasan: string): Promise<Hasil<HasilStatus>>;
+  /** Mengirim tautan konfirmasi atur ulang verifikasi WhatsApp ke email akun (US-207 AC5, hanya Layanan Pelanggan). */
+  aturUlangVerifikasi(id: string, alasan: string): Promise<Hasil<HasilAturUlang>>;
 }
 
 interface Respons {
@@ -62,11 +90,7 @@ export function buatKlienAkunPasien(csrfToken: string, opsi: OpsiKlien = {}): Kl
     headers: { "x-csrf-token": csrfToken },
     ...(fetchBff === undefined ? {} : { fetch: (r: Request) => fetchBff(r) }),
   });
-  const kerjakan = async <T>(
-    p: Promise<Respons>,
-    ambil: (badan: unknown) => T,
-    aksi?: keyof typeof PESAN_KONFLIK,
-  ): Promise<Hasil<T>> => {
+  const kerjakan = async <T>(p: Promise<Respons>, ambil: (badan: unknown) => T, aksi?: keyof typeof PESAN_KONFLIK): Promise<Hasil<T>> => {
     let r: Respons;
     try {
       r = await p;
@@ -78,10 +102,7 @@ export function buatKlienAkunPasien(csrfToken: string, opsi: OpsiKlien = {}): Kl
   };
   return {
     cari: (email) =>
-      kerjakan(
-        c.POST("/backoffice/v1/patient-account-searches", { body: { email: email.trim() } }),
-        (b) => bacaItems(b) as readonly AkunPasien[],
-      ),
+      kerjakan(c.POST("/backoffice/v1/patient-account-searches", { body: { email: email.trim() } }), (b) => bacaItems(b) as readonly AkunPasien[]),
     nonaktifkan: (id, alasan) =>
       kerjakan(
         c.POST("/backoffice/v1/patient-accounts/{account_id}/deactivate", {
@@ -100,5 +121,18 @@ export function buatKlienAkunPasien(csrfToken: string, opsi: OpsiKlien = {}): Kl
         (b) => bacaData(b) as HasilStatus,
         "aktifkan",
       ),
+    aturUlangVerifikasi: async (id, alasan) => {
+      let r: Respons;
+      try {
+        r = await c.POST("/backoffice/v1/patient-accounts/{account_id}/factor-resets", {
+          params: { path: { account_id: id } },
+          body: { reason: alasan.trim() },
+        });
+      } catch {
+        return galatAturUlang(503, null);
+      }
+      if (!r.response.ok) return galatAturUlang(r.response.status, r.error);
+      return { ok: true, data: bacaData(r.data) as HasilAturUlang };
+    },
   };
 }

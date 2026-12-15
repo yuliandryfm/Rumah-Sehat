@@ -8,8 +8,9 @@ use super::api::{
     submit_identity_document,
 };
 use super::dto::{
-    IdentityDto, IdentityEnvelope, IdentitySubmissionRequest, KtpUploadSlotRequest, SubmissionDto,
-    SubmissionEnvelope, UploadSlotDto, UploadSlotEnvelope,
+    IdentityDto, IdentityEnvelope, IdentitySubmissionRequest, KtpUploadSlotRequest,
+    ServiceEligibilityDto, ServiceEligibilityEnvelope, SubmissionDto, SubmissionEnvelope,
+    UploadSlotDto, UploadSlotEnvelope,
 };
 use super::policy;
 use crate::app::AppState;
@@ -30,6 +31,8 @@ const STATUS_ROUTE: &str = "/patient/v1/care-recipients/{care_recipient_id}/iden
 const SUBMIT_ROUTE: &str = "/patient/v1/care-recipients/{care_recipient_id}/identity-submissions";
 const CANCEL_ROUTE: &str =
     "/patient/v1/care-recipients/{care_recipient_id}/identity-submissions/cancel";
+const ELIGIBILITY_ROUTE: &str =
+    "/patient/v1/care-recipients/{care_recipient_id}/service-eligibility";
 
 pub(super) fn router() -> PolicyRouter<AppState> {
     PolicyRouter::new()
@@ -37,6 +40,7 @@ pub(super) fn router() -> PolicyRouter<AppState> {
         .routes(policy::patient(), routes!(get_identity))
         .routes(policy::patient(), routes!(submit))
         .routes(policy::patient(), routes!(cancel))
+        .routes(policy::patient(), routes!(service_eligibility))
 }
 
 pub(super) fn fail(state: &AppState, cid: CorrelationId, e: ProfileError) -> Response {
@@ -273,4 +277,43 @@ async fn cancel(
     };
     let r = cancel_identity_submission(state.identity(), &principal, CANCEL_ROUTE, id).await;
     identity_response(&state, cid, r)
+}
+
+/// Kelayakan pemesanan layanan berverifikasi untuk penerima layanan milik pemanggil (US-107, AB-01). Dipanggil
+/// aplikasi sebelum memulai pemesanan; server pemesanan tetap memeriksa ulang sebelum pembayaran.
+#[utoipa::path(
+    get,
+    path = "/patient/v1/care-recipients/{care_recipient_id}/service-eligibility",
+    tag = "identity",
+    operation_id = "identity_service_eligibility_get",
+    description = "Konsultasi online (dokter dan psikolog), home visit, serta pendaftaran klinik dan lab hanya dapat dipesan untuk penerima layanan (pemilik akun atau anggota keluarga) yang identitasnya berstatus Disetujui (AB-01, US-107 AC1, AC3). `can_book` = `true` hanya bila `identity_status` = `approved`; selain itu aplikasi menghentikan pemesanan sebelum pembayaran dan menampilkan pesan status verifikasi dengan tautan sesuai `next_step`: `confirm_profile` (POST /patient/v1/profile/confirmation), `upload_identity` (POST .../identity-submissions), `wait_for_review` (status di GET .../identity), `resubmit_identity` (alasan di GET .../identity, lalu ajukan ulang); `choose_schedule` = lanjut ke pemilihan jadwal. Pembelian produk (obat bebas, produk kecantikan, produk kesehatan) TIDAK mewajibkan identitas dan tidak memakai endpoint ini (US-107 AC2). Tanpa audit (bukan aksi sensitif).",
+    security(("bearer" = [])),
+    params(("care_recipient_id" = String, Path, description = "ID penerima layanan (UUID).")),
+    responses(
+        (status = 200, description = "Kelayakan dan langkah berikutnya.", body = ServiceEligibilityEnvelope, content_type = "application/json"),
+        (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 404, description = "Penerima layanan tidak ada atau bukan milik akun ini (KU-03).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
+    )
+)]
+async fn service_eligibility(
+    State(state): State<AppState>,
+    Extension(cid): Extension<CorrelationId>,
+    principal: Principal,
+    Path(raw): Path<String>,
+) -> Response {
+    let id = match care_recipient_id(&raw) {
+        Ok(id) => id,
+        Err(e) => return fail(&state, cid, e),
+    };
+    let r = identity::service_eligibility(state.pool(), &principal, ELIGIBILITY_ROUTE, id)
+        .await
+        .and_then(|v| {
+            ServiceEligibilityDto::from_view(v)
+                .map_err(|_| ProfileError::Internal("service_eligibility_dto"))
+        });
+    match r {
+        Ok(d) => ApiSuccess(Success::ok(d).with_correlation_id(cid)).into_response(),
+        Err(e) => fail(&state, cid, e),
+    }
 }

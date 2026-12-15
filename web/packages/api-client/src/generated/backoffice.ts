@@ -2003,6 +2003,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/backoffice/v1/patient-accounts/{account_id}/factor-resets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Memulai atur ulang verifikasi WhatsApp akun pasien (US-207 AC5). **Hanya Layanan Pelanggan**; Super Admin dan
+         *     sub-peran lain `403` (KU-03). Tautan konfirmasi sekali pakai berlaku 60 menit dikirim ke email akun (bukan ke kanal
+         *     tempat pasien menghubungi petugas). Belum ada yang berubah sampai pasien membuka tautan itu: nomor lama tetap
+         *     berlaku. Sesudah tautan dibuka, nomor dan kode pemulihan dihapus, semua sesi diakhiri, email pemberitahuan dikirim,
+         *     dan pasien mendaftarkan nomor baru lewat tautan kedua yang mewajibkan password akun. Petugas tidak pernah melihat
+         *     atau menetapkan password, nomor, kode WhatsApp, atau kode pemulihan. Pengajuan baru membatalkan tautan sebelumnya.
+         */
+        post: operations["patient_factor_reset_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/backoffice/v1/patient-accounts/{account_id}/reactivate": {
         parameters: {
             query?: never;
@@ -4842,6 +4866,8 @@ export interface components {
             deactivation_state?: components["schemas"]["PatientDeactivationStateDto"] | null;
             /** @example pasien.sintetis@contoh.invalid */
             email: string;
+            /** @description Atur ulang verifikasi WhatsApp terakhir (US-207 AC5). */
+            factor_reset: components["schemas"]["PatientFactorResetDto"];
             /**
              * @description Nama di akun; kosong bila pasien belum mengisinya.
              * @example Pasien Sintetis
@@ -4911,6 +4937,56 @@ export interface components {
          * @enum {string}
          */
         PatientDeactivationStateDto: "processing" | "completed" | "incomplete";
+        /** @description Atur ulang verifikasi WhatsApp terakhir akun pasien. */
+        PatientFactorResetDto: {
+            /**
+             * Format: date-time
+             * @description Batas tautan konfirmasi berlaku (RFC 3339); hanya untuk `awaiting_confirmation`, selain itu `null`.
+             * @example 2026-12-14T04:00:00Z
+             */
+            expires_at?: string | null;
+            /**
+             * Format: date-time
+             * @description Waktu pengajuan terakhir (RFC 3339); `null` bila belum pernah.
+             * @example 2026-12-14T03:00:00Z
+             */
+            requested_at?: string | null;
+            state: components["schemas"]["PatientFactorResetStateDto"];
+        };
+        /** @description Permintaan memulai atur ulang verifikasi WhatsApp. */
+        PatientFactorResetRequest: {
+            /**
+             * @description Alasan, 1-500 karakter (misalnya ringkasan laporan pasien dan nomor tiket). Disimpan di pengajuan; audit hanya
+             *     mencatat nama field-nya. Jangan menulis kode, password, atau nomor WhatsApp.
+             * @example Pasien melapor ponsel hilang dan kode pemulihan tidak tersimpan (tiket telepon 14 Des)
+             */
+            reason: string;
+        };
+        /** @description Pengajuan atur ulang yang diterima. */
+        PatientFactorResetStartedDto: {
+            /** @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b */
+            account_id: string;
+            /**
+             * Format: date-time
+             * @description Batas tautan konfirmasi berlaku (RFC 3339, 60 menit sejak pengajuan).
+             * @example 2026-12-14T04:00:00Z
+             */
+            expires_at: string;
+            /** @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2c */
+            request_id: string;
+            /** @description Selalu `awaiting_confirmation`. */
+            state: components["schemas"]["PatientFactorResetStateDto"];
+        };
+        /** @description Bentuk dokumentasi respons pengajuan atur ulang verifikasi diterima (202). */
+        PatientFactorResetStartedEnvelope: {
+            data: components["schemas"]["PatientFactorResetStartedDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /**
+         * @description Keadaan atur ulang verifikasi WhatsApp terakhir akun pasien.
+         * @enum {string}
+         */
+        PatientFactorResetStateDto: "none" | "awaiting_confirmation" | "expired" | "processing" | "completed" | "failed";
         /** @description Permintaan alokasi mutasi ke satu atau beberapa invoice. */
         PaymentAllocationCreateRequest: {
             /** @description 1-20 invoice berbeda. */
@@ -15513,6 +15589,132 @@ export interface operations {
             };
             /** @description Alasan kosong atau lebih dari 500 karakter. */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Galat internal, termasuk pencatatan audit gagal (aksi dibatalkan). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    patient_factor_reset_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID akun pasien (UUID). */
+                account_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PatientFactorResetRequest"];
+            };
+        };
+        responses: {
+            /** @description Diterima: tautan konfirmasi dikirim ke email akun (`awaiting_confirmation`). */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PatientFactorResetStartedEnvelope"];
+                };
+            };
+            /** @description Badan permintaan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 2003: bukan Layanan Pelanggan (termasuk Super Admin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Akun pasien tidak ada. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3005: akun tidak aktif (pendaftaran belum selesai, nonaktif, atau dianonimkan) atau atur ulang sebelumnya masih diproses. 3149: email akun berganti kurang dari 72 jam lalu. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789). */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan bukan application/json. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Alasan kosong atau lebih dari 500 karakter. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 1006: sudah 3 pengajuan untuk akun ini dalam 24 jam. */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -47,6 +47,8 @@ use super::idp_worker_client::{
     CreateOutcome, IdpAdminCalls, IdpUserAdmin, KcSessionDetail, KcUserSnapshot,
 };
 use super::keycloak::{KeycloakClient, KeycloakError};
+use super::patient_factor_reset::JOB_FACTOR_RESET_NOTICE;
+use super::patient_factor_reset_repo as factor_reset_repo;
 use super::phone_pending::{PhoneCryptoError, PhoneOpener};
 use super::registration;
 use super::registration_expiry::{FinalizeError, finalize_expired};
@@ -1022,19 +1024,34 @@ impl IdpWorker {
         attempt: i16,
     ) -> Result<Step, &'static str> {
         let reject = |r| Ok(Step::Finish(Finish::Rejected(r)));
+        // Konteks eksekusi per tujuan: pemulihan akses HR (permintaan `executed`, KEPUTUSAN-985) atau atur ulang faktor
+        // pasien (konfirmasi tautan email akun yang mengikat niat ini, US-207 AC5). Akun konteks = akun niat, umur ≤ 48
+        // jam (jam server DB).
         let ctx = {
             let mut conn = self.pool.acquire().await.map_err(|_| "database")?;
-            corporate::recovery_execution_context(&mut conn, i.id)
-                .await
-                .map_err(|_| "database")?
+            match i.purpose {
+                IntentPurpose::HrAccessRecovery => {
+                    corporate::recovery_execution_context(&mut conn, i.id)
+                        .await
+                        .map_err(|_| "database")?
+                        .map(|c| (c.hr_account_id, c.executed_at, c.db_now))
+                }
+                IntentPurpose::PatientFactorReset => {
+                    factor_reset_repo::execution_context(&mut conn, i.id)
+                        .await
+                        .map_err(|_| "database")?
+                        .map(|c| (c.account_id, c.confirmed_at, c.db_now))
+                }
+                _ => return reject(Refusal::InvalidIntent),
+            }
         };
-        let Some(ctx) = ctx else {
+        let Some((ctx_account, executed_at, db_now)) = ctx else {
             return reject(Refusal::RecoveryNotExecuted);
         };
-        if ctx.hr_account_id != i.account_id {
+        if ctx_account != i.account_id {
             return reject(Refusal::RecoveryLinkMismatch);
         }
-        if execution_stale(ctx.executed_at, ctx.db_now) {
+        if execution_stale(executed_at, db_now) {
             return reject(Refusal::StaleExecution);
         }
         if i.account_status != "active" || i.account_deleted {
@@ -1848,6 +1865,35 @@ fn validate(row: IntentRow, kind: IdpJobKind) -> Result<Intent, (Option<Box<Inte
     Ok(intent)
 }
 
+/// Job pemberitahuan sesudah reset faktor pasien (US-207 AC5). Konfirmasi tidak ditemukan = tidak ada pemberitahuan
+/// (tidak dapat terjadi: prasyarat reset sudah membaca konfirmasi yang sama); ditandai untuk rekonsiliasi.
+async fn enqueue_factor_reset_notice(
+    conn: &mut PgConnection,
+    i: &Intent,
+    clock: &dyn Clock,
+) -> Result<(), Work> {
+    let Some(confirmation_id) = factor_reset_repo::confirmation_for_intent(conn, i.id)
+        .await
+        .map_err(|_| Work::Db)?
+    else {
+        tracing::warn!(intent_id = %i.id, "idp_factor_reset_notice_confirmation_missing");
+        return Ok(());
+    };
+    let bad = |_| Work::Db;
+    let job = NewJob::new(
+        JobType::new(JOB_FACTOR_RESET_NOTICE).map_err(bad)?,
+        JobPayload::new()
+            .with_id("confirmation_id", confirmation_id)
+            .map_err(bad)?,
+        clock.now(),
+        MaxAttempts::new(6).map_err(bad)?,
+    );
+    platform_jobs::enqueue(&mut *conn, &job)
+        .await
+        .map_err(|_| Work::Db)?;
+    Ok(())
+}
+
 fn audit_code(s: &str) -> Result<Code, Work> {
     Code::new(s).map_err(|_| Work::Audit)
 }
@@ -2126,7 +2172,7 @@ async fn write_result(
                         account_id: i.account_id,
                         realm: i.realm,
                         kind: IdpJobKind::SendWaReenroll,
-                        purpose: IntentPurpose::HrAccessRecovery,
+                        purpose: i.purpose,
                         origin_intent_id: Some(i.id),
                         actor: IntentActor::SYSTEM,
                         correlation_id: i.correlation,
@@ -2134,6 +2180,11 @@ async fn write_result(
                     clock,
                 )
                 .await?;
+                // US-207 AC5: reset faktor pasien berlaku = email pemberitahuan dengan kontak Layanan Pelanggan ke email
+                // akun, di transaksi hasil yang sama (muatan: ID konfirmasi saja).
+                if i.purpose == IntentPurpose::PatientFactorReset {
+                    enqueue_factor_reset_notice(conn, i, clock).await?;
+                }
             }
             events.push(e);
             None

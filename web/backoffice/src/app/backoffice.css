@@ -372,6 +372,9 @@ button.bo-antre-item:focus-visible { outline: none; box-shadow: var(--focus-ring
 .bo-keputusan > section:first-child { border-top: 0; }
 .bo-verif-detail h2, .bo-verif-detail h3 { margin: 0; }
 .bo-subjudul { font: 700 12px/16px var(--f-sans); text-transform: uppercase; letter-spacing: 0.08em; color: var(--c-text-secondary); margin: 0; }
+/* US-207 AC5: seksi Verifikasi WhatsApp di kartu Akun pasien, dipisah garis dari data akun. */
+.bo-verifikasi-wa { display: flex; flex-direction: column; gap: var(--s2); padding-top: var(--s4); border-top: 1px solid var(--c-border-divider); }
+.bo-verifikasi-wa p { margin: 0; }
 .bo-cek { display: flex; gap: 10px; padding: 12px 14px; border-radius: 12px; background: var(--c-warning-bg); color: var(--c-text-primary); font-size: 13px; line-height: 18px; margin: 0; } /* K12 */
 .bo-cek svg { color: var(--c-warning); flex: none; }
 .bo-setuju { background: linear-gradient(180deg, var(--c-bg-surface), var(--c-bo4h-hover)); }

@@ -17,7 +17,10 @@ use super::email_change::{
     JOB_EMAIL_TAKEN_NOTICE, TOKEN_BYTES,
 };
 use super::email_change_repo;
+use super::idp_domain::factor_reset_link_fresh;
 use super::idp_repo;
+use super::patient_factor_reset::{JOB_FACTOR_RESET_LINK, JOB_FACTOR_RESET_NOTICE};
+use super::patient_factor_reset_repo;
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use foundation::{Clock, Sensitive, Uuid, new_id};
@@ -257,6 +260,59 @@ pub fn email_changed_body(support: &SupportText) -> Sensitive<String> {
     )
 }
 
+/// Subjek tautan konfirmasi atur ulang faktor kedua pasien (US-207 AC5).
+pub const FACTOR_RESET_LINK_SUBJECT: &str =
+    "Konfirmasi atur ulang verifikasi WhatsApp akun Ruang Sehat";
+/// Subjek pemberitahuan sesudah faktor kedua pasien diatur ulang (US-207 AC5).
+pub const FACTOR_RESET_NOTICE_SUBJECT: &str =
+    "Verifikasi WhatsApp akun Ruang Sehat Anda telah diatur ulang";
+
+/// Badan tautan konfirmasi atur ulang faktor kedua (US-207 AC5; draf copy `[TIDAK DIKETAHUI]`). Tautan hanya bertahan
+/// di memori.
+pub fn factor_reset_link_body(link: &str) -> Sensitive<String> {
+    Sensitive::new(
+        [
+            "Halo,",
+            "",
+            "Layanan Pelanggan Ruang Sehat menerima permintaan mengatur ulang verifikasi WhatsApp akun Anda,",
+            "misalnya karena nomor WhatsApp dan kode pemulihan Anda hilang. Untuk melanjutkan, buka tautan",
+            "berikut di ponsel yang terpasang aplikasi Ruang Sehat:",
+            "",
+            link,
+            "",
+            "Tautan berlaku 60 menit dan hanya dapat dipakai sekali. Sesudah tautan dibuka, Anda menerima email",
+            "kedua untuk memasukkan password akun dan mendaftarkan nomor WhatsApp baru. Sampai tautan dibuka,",
+            "nomor WhatsApp lama tetap dipakai untuk masuk.",
+            "",
+            "Petugas Ruang Sehat tidak pernah meminta password, kode WhatsApp, atau kode pemulihan Anda.",
+            "Bila Anda tidak meminta ini, abaikan email ini. Akun Anda tidak akan berubah.",
+            "",
+            "Ruang Sehat",
+        ]
+        .join("\n"),
+    )
+}
+
+/// Badan pemberitahuan sesudah reset berlaku (US-207 AC5; draf copy) dengan kontak Layanan Pelanggan.
+pub fn factor_reset_notice_body(support: &SupportText) -> Sensitive<String> {
+    Sensitive::new(
+        [
+            "Halo,",
+            "",
+            "Verifikasi WhatsApp akun Ruang Sehat Anda baru saja diatur ulang atas permintaan yang Anda",
+            "konfirmasi lewat email. Nomor WhatsApp lama dan kode pemulihan tidak berlaku lagi, dan semua sesi",
+            "di perangkat Anda sudah diakhiri. Daftarkan nomor WhatsApp baru lewat tautan di email terpisah",
+            "dari Ruang Sehat (berlaku 24 jam); Anda akan diminta memasukkan password akun lebih dulu.",
+            "",
+            "Bila bukan Anda yang meminta ini, segera hubungi Layanan Pelanggan Ruang Sehat:",
+            support.0.as_str(),
+            "",
+            "Ruang Sehat",
+        ]
+        .join("\n"),
+    )
+}
+
 /// Isi email "Anda sudah punya akun" (UP-73 opsi B). Teks final menunggu persetujuan copy `[TIDAK DIKETAHUI]`;
 /// tanpa tautan, sehingga tidak ada token di email aplikasi ini (ADR-026 butir 7).
 pub const EXISTS_SUBJECT: &str = "Akun Ruang Sehat Anda sudah terdaftar";
@@ -411,6 +467,9 @@ pub struct EmailChangeNoticeSettings {
     pub link_url: Option<EmailChangeLinkUrl>,
     /// `NOTICE_SUPPORT_CONTACT` (ASCII).
     pub support: Option<SupportText>,
+    /// `PATIENT_FACTOR_RESET_LINK_URL` (US-207 AC5): URL dasar tautan konfirmasi atur ulang faktor kedua pasien
+    /// (`<url>#t=<token>`), aturan sama dengan `EMAIL_CHANGE_LINK_URL`. Tidak diisi = job tautan tidak diambil.
+    pub factor_reset_link_url: Option<EmailChangeLinkUrl>,
 }
 
 /// Handler job email aplikasi.
@@ -465,6 +524,10 @@ impl NoticeJobs {
         if self.email_change.support.is_some() {
             types.push(JobType::new(JOB_EMAIL_CHANGED_NOTICE)?);
             types.push(JobType::new(JOB_EMAIL_CHANGE_PENDING_NOTICE)?);
+            types.push(JobType::new(JOB_FACTOR_RESET_NOTICE)?);
+        }
+        if self.email_change.factor_reset_link_url.is_some() {
+            types.push(JobType::new(JOB_FACTOR_RESET_LINK)?);
         }
         Ok(types)
     }
@@ -488,6 +551,11 @@ impl NoticeJobs {
             }
             JOB_EMAIL_CHANGE_PENDING_NOTICE => {
                 self.email_change_pending(payload.id("confirmation_id"))
+                    .await
+            }
+            JOB_FACTOR_RESET_LINK => self.factor_reset_link(payload.id("request_id")).await,
+            JOB_FACTOR_RESET_NOTICE => {
+                self.factor_reset_notice(payload.id("confirmation_id"))
                     .await
             }
             _ => fail("invalid_payload"),
@@ -650,6 +718,81 @@ impl NoticeJobs {
         sent(
             self.notices
                 .send_text(&email, EMAIL_CHANGED_SUBJECT, &body)
+                .await,
+        )
+    }
+}
+
+impl NoticeJobs {
+    /// US-207 AC5: token baru (CSPRNG 32 byte, hanya SHA-256 disimpan) dan tautan konfirmasi ke email akun (dibaca dari
+    /// baris akun saat dikirim). Pengajuan yang sudah tidak berlaku (digantikan, dibuka, kedaluwarsa, akun tidak aktif)
+    /// = selesai tanpa email.
+    async fn factor_reset_link(&self, request_id: Option<Uuid>) -> JobOutcome {
+        let (Some(request_id), Some(url)) =
+            (request_id, self.email_change.factor_reset_link_url.as_ref())
+        else {
+            return fail("invalid_payload");
+        };
+        let email = match patient_factor_reset_repo::link_target(&self.pool, request_id).await {
+            Ok(Some(t))
+                if t.sendable && factor_reset_link_fresh(t.requested_at, self.clock.now()) =>
+            {
+                t.email
+            }
+            Ok(_) => {
+                tracing::info!(request_id = %request_id, "factor_reset_link_skipped");
+                return JobOutcome::Succeeded;
+            }
+            Err(_) => return retry("database"),
+        };
+        if normalize_email(&email).as_deref() != Some(email.as_str()) {
+            return fail("invalid_address");
+        }
+        let mut buf = vec![0u8; super::patient_factor_reset::TOKEN_BYTES];
+        let filled = crypto::fill_random(&mut buf);
+        let raw = crypto::secret_bytes(buf);
+        if filled.is_err() {
+            return retry("rng");
+        }
+        let token = Sensitive::new(URL_SAFE_NO_PAD.encode(raw.expose()));
+        drop(raw);
+        let hash = crypto::sha256(token.expose().as_bytes());
+        if patient_factor_reset_repo::insert_token(&self.pool, new_id(), request_id, &hash)
+            .await
+            .is_err()
+        {
+            return retry("database");
+        }
+        let body = factor_reset_link_body(&url.link(token.expose()));
+        drop(token);
+        sent(
+            self.notices
+                .send_text(&email, FACTOR_RESET_LINK_SUBJECT, &body)
+                .await,
+        )
+    }
+
+    /// US-207 AC5: pemberitahuan sesudah reset berlaku (nomor dihapus, semua sesi diakhiri) ke email akun, dengan kontak
+    /// Layanan Pelanggan. Tanpa tautan atau token.
+    async fn factor_reset_notice(&self, confirmation_id: Option<Uuid>) -> JobOutcome {
+        let (Some(confirmation_id), Some(support)) =
+            (confirmation_id, self.email_change.support.as_ref())
+        else {
+            return fail("invalid_payload");
+        };
+        let email =
+            match patient_factor_reset_repo::notice_address(&self.pool, confirmation_id).await {
+                Ok(Some(e)) => e,
+                Ok(None) => return JobOutcome::Succeeded,
+                Err(_) => return retry("database"),
+            };
+        if normalize_email(&email).as_deref() != Some(email.as_str()) {
+            return fail("invalid_address");
+        }
+        let body = factor_reset_notice_body(support);
+        sent(
+            self.notices
+                .send_text(&email, FACTOR_RESET_NOTICE_SUBJECT, &body)
                 .await,
         )
     }

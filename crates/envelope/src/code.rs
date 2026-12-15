@@ -473,6 +473,21 @@ pub mod codes {
         StatusCode::CONFLICT,
         "Catatan ini tidak dapat Anda putuskan karena Anda yang mengajukannya. Minta Keuangan lain memutuskan",
     );
+    /// Tautan konfirmasi atur ulang faktor kedua pasien tidak berlaku: kedaluwarsa (60 menit), sudah dipakai,
+    /// digantikan pengajuan baru, akun tidak aktif, email akun baru berganti, atau berbentuk salah; satu kode seragam
+    /// (US-207 AC5, KEPUTUSAN-204 butir 2); tanpa efek.
+    pub const PATIENT_FACTOR_RESET_LINK_INVALID: ResponseCode = ResponseCode::new(
+        "3148",
+        StatusCode::CONFLICT,
+        "Tautan atur ulang verifikasi tidak berlaku. Hubungi Layanan Pelanggan Ruang Sehat",
+    );
+    /// Layanan Pelanggan memulai atur ulang faktor kedua pasien yang email akunnya berganti kurang dari 72 jam lalu
+    /// (US-105 AC4g, US-207 AC5); tanpa efek.
+    pub const PATIENT_FACTOR_RESET_EMAIL_RECENTLY_CHANGED: ResponseCode = ResponseCode::new(
+        "3149",
+        StatusCode::CONFLICT,
+        "Email akun ini berganti kurang dari 72 jam lalu. Atur ulang lewat email belum dapat dimulai",
+    );
     /// Verifikator memutuskan rekening settlement klinik yang ia masukkan sendiri (US-1923 AC3; lapis DB
     /// `ck_pba_decision_four_eyes`); tanpa efek.
     pub const PARTNER_SETTLEMENT_SELF_DECISION: ResponseCode = ResponseCode::new(
@@ -573,7 +588,7 @@ pub mod codes {
     ];
 
     /// Semua kode modul; test registry mencocokkannya dengan §4 dokumen (dua arah).
-    pub const MODULE: [ResponseCode; 62] = [
+    pub const MODULE: [ResponseCode; 64] = [
         CSRF_REJECTED,
         REAUTHENTICATION_REQUIRED,
         PAYMENT_NOTIFICATION_REJECTED,
@@ -622,6 +637,8 @@ pub mod codes {
         PAYMENT_LIVE_ALLOCATIONS,
         PAYMENT_CROSS_COMPANY_UNACKNOWLEDGED,
         PAYMENT_SEPARATION_OF_DUTIES,
+        PATIENT_FACTOR_RESET_LINK_INVALID,
+        PATIENT_FACTOR_RESET_EMAIL_RECENTLY_CHANGED,
         PARTNER_SETTLEMENT_SELF_DECISION,
         PARTNER_SETTLEMENT_REF_TAKEN,
         HEALTH_WORKER_CLINIC_UNAVAILABLE,

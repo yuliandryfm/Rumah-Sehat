@@ -1,0 +1,42 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT status, anonymized_at IS NOT NULL AS \"anonymized!\", idp_subject IS NOT NULL AS \"bound!\"\n             FROM app.account\n            WHERE id = $1 AND account_type = 'patient' AND idp_realm = 'pasien' AND deleted_at IS NULL\n            FOR NO KEY UPDATE",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "account",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "anonymized!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "bound!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      null,
+      null
+    ]
+  },
+  "hash": "c0eda0066d0cc418ad4a45d88fda68edbe2cb991c31f89ebab5e538d0d27f6e4"
+}

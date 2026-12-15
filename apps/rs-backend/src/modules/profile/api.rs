@@ -8,6 +8,7 @@
 //! - F1-T60 (reference implementation US-106): pengajuan identitas ([`submit_identity_document`]),
 //!   pembatalan ([`cancel_identity_submission`]), dan status ([`identity_status`]) dengan dependensinya
 //!   dalam satu wadah [`IdentityServices`] yang dirakit aplikasi.
+//! - US-107: gerbang layanan berverifikasi ([`service_eligibility`], [`service_eligibility_in_tx`]).
 
 use super::{profile_service, repo, service, verification};
 use authz::{CareRecipientOwner, Principal};
@@ -332,6 +333,37 @@ pub async fn identity_status(
     care_recipient_id: Uuid,
 ) -> Result<IdentityStatusView, ProfileError> {
     service::status(services, principal, route, care_recipient_id).await
+}
+
+// ----------------------------------------------------------------------------------------------------
+// Gerbang layanan berverifikasi (US-107, AB-01). Dipanggil endpoint aplikasi pasien dan, kelak, modul pemesanan
+// konsultasi, home visit, serta pendaftaran klinik/lab sebelum pembayaran. Pembelian produk tidak memanggilnya
+// (US-107 AC2).
+
+/// Hasil gerbang layanan berverifikasi dan langkah berikutnya berupa kode (US-107 AC1, AC3).
+pub use super::eligibility::{ServiceEligibility, ServiceNextStep};
+
+/// US-107: apakah layanan berverifikasi boleh dipesan untuk penerima layanan `care_recipient_id` milik pemanggil.
+/// Tidak ada atau milik akun lain = `NotFound` (KU-03). Untuk pemeriksaan sebelum pemesanan dimulai; transaksi
+/// pemesanan memeriksa ulang dengan [`service_eligibility_in_tx`].
+pub async fn service_eligibility(
+    pool: &PgPool,
+    principal: &Principal,
+    route: &str,
+    care_recipient_id: Uuid,
+) -> Result<ServiceEligibility, ProfileError> {
+    super::eligibility::eligibility(pool, principal, route, care_recipient_id).await
+}
+
+/// US-107 AC1: pemeriksaan di transaksi pemesanan milik pemanggil, sebelum pembayaran dibuat. `recipient` = bukti
+/// relasi dari `authz::care_recipient_access` atas [`care_recipient_owner`]. Baris penerima layanan dikunci
+/// `FOR SHARE` sampai transaksi selesai, jadi penurunan status yang bersamaan tidak lolos. `can_book == false` wajib
+/// menghentikan pemesanan tanpa efek.
+pub async fn service_eligibility_in_tx(
+    conn: &mut PgConnection,
+    recipient: &authz::OwnedCareRecipient,
+) -> Result<ServiceEligibility, ProfileError> {
+    super::eligibility::eligibility_in_tx(conn, recipient).await
 }
 
 /// US-106 AC3 (F1-T61): slot unggah foto KTP untuk akun pemanggil (modul `platform`, ADR-018).
