@@ -159,6 +159,8 @@ pub enum SubjectKind {
     RmePatient,
     /// Peserta perusahaan yang belum tertaut ke akun pasien (`corporate_participant.id`; ADR-028 butir 7, TD-510).
     CorporateParticipant,
+    /// Tenaga kesehatan (`health_worker.id`; US-203: detail pengajuan, berkas STR/SIP, konfirmasi afiliasi).
+    HealthWorker,
 }
 
 impl SubjectKind {
@@ -167,6 +169,7 @@ impl SubjectKind {
             Self::CareRecipient => "care_recipient",
             Self::RmePatient => "rme_patient",
             Self::CorporateParticipant => "corporate_participant",
+            Self::HealthWorker => "health_worker",
         }
     }
 }
@@ -200,6 +203,15 @@ impl Subject {
         Self {
             id,
             kind: SubjectKind::CorporateParticipant,
+        }
+    }
+
+    /// Tenaga kesehatan (US-203): subjek event yang membuka atau mengubah data pribadinya (nama, nomor dan berkas
+    /// STR/SIP, konfirmasi afiliasi). Database audit menerima jenis ini sejak migrasi 20261215500000.
+    pub fn health_worker(id: Uuid) -> Self {
+        Self {
+            id,
+            kind: SubjectKind::HealthWorker,
         }
     }
 }

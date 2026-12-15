@@ -8936,6 +8936,770 @@
         ]
       }
     },
+    "/backoffice/v1/health-worker-licenses/{license_id}/document-download-url": {
+      "post": {
+        "tags": [
+          "health-worker-verification"
+        ],
+        "summary": "URL unduh berkas STR, SIP, atau dokumen penugasan berumur pendek (US-203 AC1; ADR-018 butir 3). E-05 tercatat\nsebelum URL terbit; gagal mencatat = tidak ada URL. Dokumen tanpa berkas = `404`.",
+        "operationId": "health_worker_license_document_download_url",
+        "parameters": [
+          {
+            "name": "license_id",
+            "in": "path",
+            "description": "ID dokumen izin (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "URL unduh berumur pendek.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthWorkerLicenseUrlEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan Verifikator (termasuk Super Admin).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Dokumen, pengajuan, atau berkas tidak ada.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/backoffice/v1/health-worker-verification-reasons": {
+      "get": {
+        "tags": [
+          "health-worker-verification"
+        ],
+        "summary": "Daftar alasan penolakan aktif (hanya baca; dikelola lewat migrasi data, daftar draf US-203 AC3).",
+        "operationId": "health_worker_verification_reason_list",
+        "responses": {
+          "200": {
+            "description": "Daftar alasan penolakan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthWorkerReasonsEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan Verifikator (termasuk Super Admin).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/backoffice/v1/health-worker-verifications": {
+      "get": {
+        "tags": [
+          "health-worker-verification"
+        ],
+        "summary": "Antrean pengajuan tenaga kesehatan (bawaan Menunggu verifikasi), terlama lebih dulu (US-203 AC1).",
+        "operationId": "health_worker_verification_queue",
+        "parameters": [
+          {
+            "name": "status",
+            "in": "query",
+            "description": "Status pengajuan (bawaan `pending`).",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "Status verifikasi (DD A4.1).",
+              "enum": [
+                "pending",
+                "approved",
+                "rejected"
+              ]
+            }
+          },
+          {
+            "name": "profession",
+            "in": "query",
+            "description": "Hanya profesi ini.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "Jenis tenaga kesehatan (CHECK `ck_health_worker_profession`, US-202 AC1).",
+              "enum": [
+                "doctor",
+                "psychologist",
+                "physiotherapist",
+                "medical_staff"
+              ]
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Cursor dari `data.next_cursor` halaman sebelumnya, dikirim apa adanya (opaque).",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9]{1,19}\\.[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Jumlah item (1-100, bawaan 20).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "maximum": 100,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Antrean.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthWorkerQueueEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan Verifikator (termasuk Super Admin).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Parameter tidak valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/backoffice/v1/health-worker-verifications/{health_worker_id}": {
+      "get": {
+        "tags": [
+          "health-worker-verification"
+        ],
+        "summary": "Detail pengajuan dengan nomor STR/SIP dan konfirmasi afiliasi (US-203 AC1). Membuka detail tercatat E-05 lebih dulu.",
+        "operationId": "health_worker_verification_get",
+        "parameters": [
+          {
+            "name": "health_worker_id",
+            "in": "path",
+            "description": "ID tenaga kesehatan (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Detail pengajuan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthWorkerApplicationEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan Verifikator (termasuk Super Admin).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Pengajuan tidak ada.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/backoffice/v1/health-worker-verifications/{health_worker_id}/affiliation-confirmation": {
+      "post": {
+        "tags": [
+          "health-worker-verification"
+        ],
+        "summary": "Mencatat konfirmasi afiliasi dari klinik penaung: tanggal, cara konfirmasi, nama petugas klinik (US-203 AC1).\nPencatatan ulang selama Menunggu verifikasi memperbarui catatan yang sama. Dicatat E-10.",
+        "operationId": "health_worker_verification_affiliation",
+        "parameters": [
+          {
+            "name": "health_worker_id",
+            "in": "path",
+            "description": "ID tenaga kesehatan (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HwAffiliationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Konfirmasi afiliasi tersimpan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthWorkerAffiliationEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan Verifikator (termasuk Super Admin).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Pengajuan tidak ada.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "3173: pengajuan tidak lagi Menunggu verifikasi.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Badan bukan application/json.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Tanggal bukan YYYY-MM-DD atau setelah hari ini (WIB), cara konfirmasi atau nama petugas kosong atau terlalu panjang.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/backoffice/v1/health-worker-verifications/{health_worker_id}/approve": {
+      "post": {
+        "tags": [
+          "health-worker-verification"
+        ],
+        "summary": "Menyetujui pengajuan (US-203 AC1, AC2; BR-102): tenaga kesehatan Disetujui dan dokumen terbuka Disetujui.",
+        "operationId": "health_worker_verification_approve",
+        "parameters": [
+          {
+            "name": "health_worker_id",
+            "in": "path",
+            "description": "ID tenaga kesehatan (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HwApproveRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Disetujui.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthWorkerDecisionEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan Verifikator (termasuk Super Admin).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Pengajuan tidak ada.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "3170: konfirmasi afiliasi klinik belum dicatat untuk pengajuan ini (US-203 AC2). 3171: STR atau SIP sudah berakhir (BR-102). 3172: berkas STR atau SIP belum lengkap. 3173: pengajuan sudah diputuskan (keputusan pertama menang). 3174: dokumen pengajuan berubah sejak dibuka.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "examples": {
+                  "affiliation_not_recorded": {
+                    "summary": "Konfirmasi afiliasi belum dicatat",
+                    "value": {
+                      "data": {},
+                      "metadata": {
+                        "message": "Catat konfirmasi afiliasi dari klinik sebelum menyetujui",
+                        "rc": "3170"
+                      }
+                    }
+                  },
+                  "already_decided": {
+                    "summary": "Sudah diputuskan",
+                    "value": {
+                      "data": {},
+                      "metadata": {
+                        "message": "Pengajuan tenaga kesehatan ini sudah diputuskan",
+                        "rc": "3173"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Badan bukan application/json.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Isian tidak lengkap atau bertipe salah.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/backoffice/v1/health-worker-verifications/{health_worker_id}/reject": {
+      "post": {
+        "tags": [
+          "health-worker-verification"
+        ],
+        "summary": "Menolak pengajuan dengan kode alasan dari daftar (US-203 AC3); tenaga kesehatan dapat memperbaiki pengajuan.",
+        "operationId": "health_worker_verification_reject",
+        "parameters": [
+          {
+            "name": "health_worker_id",
+            "in": "path",
+            "description": "ID tenaga kesehatan (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HwRejectRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Ditolak.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthWorkerDecisionEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan Verifikator (termasuk Super Admin).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Pengajuan tidak ada.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "3173: pengajuan sudah diputuskan (keputusan pertama menang). 3174: dokumen pengajuan berubah sejak dibuka.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Badan bukan application/json.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Alasan kosong atau di luar daftar.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/backoffice/v1/identity-verification-reasons": {
       "get": {
         "tags": [
@@ -18409,6 +19173,145 @@
         },
         "additionalProperties": false
       },
+      "HealthWorkerAffiliationEnvelope": {
+        "type": "object",
+        "description": "Respons konfirmasi afiliasi tersimpan.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/HwAffiliationRecordedDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "HealthWorkerApplicationEnvelope": {
+        "type": "object",
+        "description": "Respons detail pengajuan tenaga kesehatan.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/HwApplicationDetailDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "HealthWorkerDecisionEnvelope": {
+        "type": "object",
+        "description": "Respons keputusan verifikasi tenaga kesehatan.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/HwDecisionResultDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "HealthWorkerLicenseUrlEnvelope": {
+        "type": "object",
+        "description": "Respons URL unduh berkas dokumen izin.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/HwLicenseDocumentUrlDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "HealthWorkerQueueEnvelope": {
+        "type": "object",
+        "description": "Respons antrean verifikasi tenaga kesehatan.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/HealthWorkerQueuePage"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "HealthWorkerQueuePage": {
+        "type": "object",
+        "description": "`data` daftar berpaginasi kursor, sama dengan `envelope::ItemPage`.",
+        "required": [
+          "items",
+          "next_cursor",
+          "has_more"
+        ],
+        "properties": {
+          "has_more": {
+            "type": "boolean",
+            "description": "Apakah masih ada data setelah halaman ini."
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HwQueueItemDto"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Cursor halaman berikutnya; `null` bila tidak ada."
+          }
+        }
+      },
+      "HealthWorkerReasonList": {
+        "type": "object",
+        "description": "`data` daftar tanpa paginasi, sama dengan `envelope::ItemList`.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HwReasonDto"
+            }
+          }
+        }
+      },
+      "HealthWorkerReasonsEnvelope": {
+        "type": "object",
+        "description": "Respons daftar alasan penolakan tenaga kesehatan.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/HealthWorkerReasonList"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
       "HistoryDto": {
         "type": "object",
         "description": "Satu baris riwayat status.",
@@ -18447,6 +19350,505 @@
             "format": "int32"
           }
         }
+      },
+      "HwAffiliationDto": {
+        "type": "object",
+        "description": "Konfirmasi afiliasi yang tercatat.",
+        "required": [
+          "confirmed_on",
+          "confirmation_method",
+          "clinic_officer_name",
+          "recorded_at",
+          "current"
+        ],
+        "properties": {
+          "clinic_officer_name": {
+            "type": "string"
+          },
+          "confirmation_method": {
+            "type": "string"
+          },
+          "confirmed_on": {
+            "type": "string",
+            "format": "date"
+          },
+          "current": {
+            "type": "boolean",
+            "description": "Dicatat setelah keputusan terakhir, sehingga berlaku untuk pengajuan ini (US-203 AC2)."
+          },
+          "recorded_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Waktu dicatat atau terakhir diperbarui."
+          }
+        }
+      },
+      "HwAffiliationRecordedDto": {
+        "type": "object",
+        "description": "Konfirmasi afiliasi tersimpan.",
+        "required": [
+          "health_worker_id",
+          "recorded_at"
+        ],
+        "properties": {
+          "health_worker_id": {
+            "type": "string"
+          },
+          "recorded_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "HwAffiliationRequest": {
+        "type": "object",
+        "description": "Konfirmasi afiliasi dari klinik penaung (US-203 AC1).",
+        "required": [
+          "confirmed_on",
+          "confirmation_method",
+          "clinic_officer_name"
+        ],
+        "properties": {
+          "clinic_officer_name": {
+            "type": "string",
+            "description": "Nama petugas klinik yang mengonfirmasi (1-100 karakter).",
+            "example": "Petugas Sintetis",
+            "maxLength": 100,
+            "minLength": 1
+          },
+          "confirmation_method": {
+            "type": "string",
+            "description": "Cara konfirmasi (1-200 karakter), misalnya telepon atau email ke klinik.",
+            "example": "Telepon ke nomor resmi klinik",
+            "maxLength": 200,
+            "minLength": 1
+          },
+          "confirmed_on": {
+            "type": "string",
+            "format": "date",
+            "description": "Tanggal klinik mengonfirmasi (`YYYY-MM-DD`, tidak setelah hari ini menurut WIB).",
+            "example": "2026-12-14"
+          }
+        },
+        "additionalProperties": false
+      },
+      "HwApplicationDetailDto": {
+        "type": "object",
+        "description": "Detail pengajuan tenaga kesehatan.",
+        "required": [
+          "health_worker_id",
+          "full_name",
+          "profession",
+          "verification_status",
+          "registered_at",
+          "clinic",
+          "licenses",
+          "checks",
+          "can_decide",
+          "documents_version"
+        ],
+        "properties": {
+          "affiliation": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/HwAffiliationDto",
+                "description": "Konfirmasi afiliasi hidup; `null` bila belum pernah dicatat."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "approved_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "can_decide": {
+            "type": "boolean",
+            "description": "Pengajuan masih Menunggu verifikasi sehingga dapat diputuskan."
+          },
+          "checks": {
+            "$ref": "#/components/schemas/HwApprovalChecksDto"
+          },
+          "clinic": {
+            "$ref": "#/components/schemas/HwClinicDto"
+          },
+          "documents_version": {
+            "type": "string",
+            "description": "Token versi pengajuan; dikirim kembali saat menyetujui atau menolak."
+          },
+          "full_name": {
+            "type": "string"
+          },
+          "health_worker_id": {
+            "type": "string"
+          },
+          "last_decision": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/HwLastDecisionDto"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "licenses": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HwLicenseDto"
+            }
+          },
+          "profession": {
+            "$ref": "#/components/schemas/HwProfessionDto"
+          },
+          "registered_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "verification_status": {
+            "$ref": "#/components/schemas/HwVerificationStatusDto"
+          }
+        }
+      },
+      "HwApprovalChecksDto": {
+        "type": "object",
+        "description": "Syarat persetujuan (US-203 AC1, AC2; BR-102) untuk tampilan.",
+        "required": [
+          "documents_complete",
+          "licenses_valid",
+          "affiliation_recorded"
+        ],
+        "properties": {
+          "affiliation_recorded": {
+            "type": "boolean",
+            "description": "Konfirmasi afiliasi berlaku untuk pengajuan ini."
+          },
+          "documents_complete": {
+            "type": "boolean",
+            "description": "STR dan SIP berberkas."
+          },
+          "licenses_valid": {
+            "type": "boolean",
+            "description": "Tidak ada dokumen terbuka yang sudah berakhir."
+          }
+        }
+      },
+      "HwApproveRequest": {
+        "type": "object",
+        "description": "Persetujuan pengajuan.",
+        "required": [
+          "documents_version"
+        ],
+        "properties": {
+          "documents_version": {
+            "type": "string",
+            "description": "`documents_version` dari detail yang dilihat Verifikator (dikirim apa adanya).",
+            "example": "9f2c0e7d5b1a3c4e6f8091a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f",
+            "maxLength": 64
+          }
+        },
+        "additionalProperties": false
+      },
+      "HwClinicDto": {
+        "type": "object",
+        "description": "Klinik penaung.",
+        "required": [
+          "partner_id",
+          "active"
+        ],
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Klinik masih aktif (belum terhapus, berjenis klinik, Aktif)."
+          },
+          "city_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Kota; `null` bila rekanan tidak ditemukan."
+          },
+          "display_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Nama tampilan; `null` bila rekanan tidak ditemukan."
+          },
+          "partner_id": {
+            "type": "string"
+          }
+        }
+      },
+      "HwDecisionDto": {
+        "type": "string",
+        "description": "Jenis keputusan.",
+        "enum": [
+          "approved",
+          "rejected"
+        ]
+      },
+      "HwDecisionResultDto": {
+        "type": "object",
+        "description": "Hasil keputusan.",
+        "required": [
+          "health_worker_id",
+          "verification_status",
+          "decided_at"
+        ],
+        "properties": {
+          "decided_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "health_worker_id": {
+            "type": "string"
+          },
+          "reason_code": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Kode alasan penolakan; `null` bila disetujui."
+          },
+          "verification_status": {
+            "$ref": "#/components/schemas/HwVerificationStatusDto"
+          }
+        }
+      },
+      "HwDocumentTypeDto": {
+        "type": "string",
+        "description": "Jenis dokumen izin (DD A4.2; daftar final `[TIDAK DIKETAHUI]` L-07).",
+        "enum": [
+          "str",
+          "sip",
+          "assignment_letter"
+        ]
+      },
+      "HwLastDecisionDto": {
+        "type": "object",
+        "description": "Keputusan terakhir.",
+        "required": [
+          "decision",
+          "decided_at"
+        ],
+        "properties": {
+          "decided_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "decision": {
+            "$ref": "#/components/schemas/HwDecisionDto"
+          },
+          "reason_code": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Kode alasan penolakan; `null` bila disetujui."
+          }
+        }
+      },
+      "HwLicenseDocumentUrlDto": {
+        "type": "object",
+        "description": "URL unduh berkas dokumen izin berumur pendek (ADR-018 butir 3). URL adalah rahasia.",
+        "required": [
+          "url",
+          "expires_at",
+          "mime_type",
+          "size_bytes"
+        ],
+        "properties": {
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "mime_type": {
+            "type": "string"
+          },
+          "size_bytes": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "url": {
+            "type": "string"
+          }
+        }
+      },
+      "HwLicenseDto": {
+        "type": "object",
+        "description": "Satu dokumen izin.",
+        "required": [
+          "license_id",
+          "document_type_code",
+          "expired",
+          "has_file",
+          "review_status",
+          "added_at"
+        ],
+        "properties": {
+          "added_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "document_number": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Nomor dokumen sebagaimana diisi tenaga kesehatan."
+          },
+          "document_type_code": {
+            "$ref": "#/components/schemas/HwDocumentTypeDto"
+          },
+          "expired": {
+            "type": "boolean",
+            "description": "Tanggal berakhir sudah lewat menurut tanggal WIB."
+          },
+          "expires_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "Tanggal berakhir (wajib untuk SIP)."
+          },
+          "has_file": {
+            "type": "boolean",
+            "description": "Berkas sudah diunggah; URL unduh hanya dapat diminta bila `true`."
+          },
+          "license_id": {
+            "type": "string"
+          },
+          "review_status": {
+            "$ref": "#/components/schemas/HwReviewStatusDto"
+          }
+        }
+      },
+      "HwProfessionDto": {
+        "type": "string",
+        "description": "Jenis tenaga kesehatan (CHECK `ck_health_worker_profession`, US-202 AC1).",
+        "enum": [
+          "doctor",
+          "psychologist",
+          "physiotherapist",
+          "medical_staff"
+        ]
+      },
+      "HwQueueItemDto": {
+        "type": "object",
+        "description": "Satu pengajuan di antrean. Tanpa nomor STR/SIP.",
+        "required": [
+          "health_worker_id",
+          "full_name",
+          "profession",
+          "clinic",
+          "verification_status",
+          "registered_at",
+          "documents_complete",
+          "affiliation_recorded"
+        ],
+        "properties": {
+          "affiliation_recorded": {
+            "type": "boolean",
+            "description": "Konfirmasi afiliasi klinik sudah dicatat untuk pengajuan ini."
+          },
+          "clinic": {
+            "$ref": "#/components/schemas/HwClinicDto"
+          },
+          "documents_complete": {
+            "type": "boolean",
+            "description": "STR dan SIP sudah berberkas dan tidak ada dokumen terbuka tanpa berkas."
+          },
+          "full_name": {
+            "type": "string",
+            "example": "dr. Nakes Sintetis"
+          },
+          "health_worker_id": {
+            "type": "string"
+          },
+          "profession": {
+            "$ref": "#/components/schemas/HwProfessionDto"
+          },
+          "registered_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Waktu pendaftaran."
+          },
+          "sip_expires_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "Tanggal berakhir SIP terdekat; `null` bila belum ada SIP."
+          },
+          "verification_status": {
+            "$ref": "#/components/schemas/HwVerificationStatusDto"
+          }
+        }
+      },
+      "HwReasonDto": {
+        "type": "object",
+        "description": "Alasan penolakan aktif.",
+        "required": [
+          "code",
+          "label"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "example": "str_document_invalid"
+          },
+          "label": {
+            "type": "string"
+          }
+        }
+      },
+      "HwRejectRequest": {
+        "type": "object",
+        "description": "Penolakan pengajuan dengan kode alasan dari daftar (US-203 AC3).",
+        "required": [
+          "reason_code",
+          "documents_version"
+        ],
+        "properties": {
+          "documents_version": {
+            "type": "string",
+            "description": "`documents_version` dari detail yang dilihat Verifikator (dikirim apa adanya).",
+            "example": "9f2c0e7d5b1a3c4e6f8091a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f",
+            "maxLength": 64
+          },
+          "reason_code": {
+            "type": "string",
+            "description": "Kode alasan dari `GET /backoffice/v1/health-worker-verification-reasons`.",
+            "example": "str_document_invalid",
+            "maxLength": 64
+          }
+        },
+        "additionalProperties": false
+      },
+      "HwReviewStatusDto": {
+        "type": "string",
+        "description": "Status pemeriksaan dokumen (DD A4.2; `superseded` tidak ditampilkan).",
+        "enum": [
+          "pending",
+          "approved",
+          "rejected"
+        ]
+      },
+      "HwVerificationStatusDto": {
+        "type": "string",
+        "description": "Status verifikasi (DD A4.1).",
+        "enum": [
+          "pending",
+          "approved",
+          "rejected"
+        ]
       },
       "ImageSlotRequest": {
         "type": "object",
@@ -23553,6 +24955,10 @@
     {
       "name": "corporate-verification",
       "description": "Verifikasi perusahaan oleh Verifikator (US-1902)"
+    },
+    {
+      "name": "health-worker-verification",
+      "description": "Verifikasi tenaga kesehatan oleh Verifikator: dokumen izin, konfirmasi afiliasi klinik, setuju/tolak (US-203)"
     },
     {
       "name": "corporate-access-recovery",

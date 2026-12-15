@@ -1,0 +1,100 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id, document_type_code, document_number, expires_on, file_id, review_status, created_at FROM app.health_worker_license WHERE health_worker_id = $1 AND deleted_at IS NULL AND review_status <> 'superseded' ORDER BY document_type_code, created_at, id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "health_worker_license",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "document_type_code",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "health_worker_license",
+            "name": "document_type_code"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "document_number",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "health_worker_license",
+            "name": "document_number"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "expires_on",
+        "type_info": "Date",
+        "origin": {
+          "Table": {
+            "table": "health_worker_license",
+            "name": "expires_on"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "file_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "health_worker_license",
+            "name": "file_id"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "review_status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "health_worker_license",
+            "name": "review_status"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "health_worker_license",
+            "name": "created_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      true,
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "e803ec8cf24bbdbcddf18d20128930164cb08a38894e7998cbd2352ac44c2639"
+}

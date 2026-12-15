@@ -49,11 +49,12 @@ impl Realm {
     }
 
     /// Token akses realm ini wajib membuktikan faktor kedua di klaim `amr`: memuat `pwd` dan salah satu dari
-    /// `wa_otp` atau `rcode` (ADR-032 butir 2, KEPUTUSAN-660, TD-454). Baru realm `pasien` (CR-048 B48-T9):
-    /// nilai referensi dan mapper `amr` klien `rs-pasien-mobile` diuji `keycloak-check` (login, refresh, SSO,
-    /// autentikasi ulang). Realm `korporat` menyusul di A32-T7 (TD-224); `admin` masih TOTP tanpa `amr` (TD-450).
+    /// `wa_otp` atau `rcode` (ADR-032 butir 2, KEPUTUSAN-660, TD-454). Realm `pasien` (CR-048 B48-T9) dan `nakes`
+    /// (US-202 B2; realm turunan `pasien`, KEPUTUSAN-1741: nilai referensi `rs-wa-ref-pwd`, `rs-wa-ref-wa-otp-login`,
+    /// `rs-wa-ref-rcode` dan mapper `amr` klien `rs-nakes-mobile` sama, `REALM_WA` di `keycloak-check`). Realm
+    /// `korporat` menyusul di A32-T7 (TD-224); `admin` masih TOTP tanpa `amr` (TD-450).
     pub const fn requires_second_factor_amr(self) -> bool {
-        matches!(self, Self::Pasien)
+        matches!(self, Self::Pasien | Self::Nakes)
     }
 }
 
@@ -96,9 +97,13 @@ mod tests {
     }
 
     #[test]
-    fn only_pasien_requires_second_factor_amr_for_now() {
+    fn only_pasien_and_nakes_require_second_factor_amr_for_now() {
         for r in Realm::ALL {
-            assert_eq!(r.requires_second_factor_amr(), r == Realm::Pasien, "{r}");
+            assert_eq!(
+                r.requires_second_factor_amr(),
+                matches!(r, Realm::Pasien | Realm::Nakes),
+                "{r}"
+            );
         }
     }
 

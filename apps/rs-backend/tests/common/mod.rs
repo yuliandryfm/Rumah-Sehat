@@ -39,6 +39,8 @@ pub const PASIEN_ISS: &str = "https://auth.ruang-sehat.invalid/realms/pasien";
 pub const PASIEN_AUD: &str = "rs-patient-api";
 pub const KORPORAT_ISS: &str = "https://auth.ruang-sehat.invalid/realms/korporat";
 pub const KORPORAT_AUD: &str = "rs-corporate-api";
+pub const NAKES_ISS: &str = "https://auth.ruang-sehat.invalid/realms/nakes";
+pub const NAKES_AUD: &str = "rs-health-worker-api";
 
 pub fn workspace_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -116,11 +118,12 @@ pub fn unreachable_pool() -> PgPool {
         .unwrap()
 }
 
-/// Kunci realm uji `admin`, `pasien`, dan `korporat`.
+/// Kunci realm uji `admin`, `pasien`, `korporat`, dan `nakes`.
 pub struct TestKeys {
     pub admin: TestRealmKey,
     pub pasien: TestRealmKey,
     pub korporat: TestRealmKey,
+    pub nakes: TestRealmKey,
 }
 
 impl TestKeys {
@@ -129,12 +132,12 @@ impl TestKeys {
             admin: TestRealmKey::generate("kid-admin").unwrap(),
             pasien: TestRealmKey::generate("kid-pasien").unwrap(),
             korporat: TestRealmKey::generate("kid-korporat").unwrap(),
+            nakes: TestRealmKey::generate("kid-nakes").unwrap(),
         }
     }
 }
 
-/// Validator token realm `admin`, `pasien`, dan `korporat` (kunci uji; realm `korporat` Keycloak belum
-/// ada sebagai kode, F1-T85) seperti konfigurasi proses `api`.
+/// Validator token realm `admin`, `pasien`, `korporat`, dan `nakes` (kunci uji) seperti konfigurasi proses `api`.
 pub fn auth_state(keys: &TestKeys, clock: Arc<dyn Clock>) -> AuthState {
     let admin = RealmConfig {
         realm: Realm::Admin,
@@ -160,8 +163,16 @@ pub fn auth_state(keys: &TestKeys, clock: Arc<dyn Clock>) -> AuthState {
         authorized_parties: vec![],
         jwks: Arc::new(StaticJwks::new(jwks_document(&[keys.korporat.jwk()]))),
     };
+    let nakes = RealmConfig {
+        realm: Realm::Nakes,
+        issuer: NAKES_ISS.to_string(),
+        audiences: vec![NAKES_AUD.to_string()],
+        algorithms: vec![Algorithm::RS256],
+        authorized_parties: vec![],
+        jwks: Arc::new(StaticJwks::new(jwks_document(&[keys.nakes.jwk()]))),
+    };
     let authenticator = Authenticator::new(
-        AuthnConfig::with_defaults(Backend::RuangSehat, vec![admin, pasien, korporat]),
+        AuthnConfig::with_defaults(Backend::RuangSehat, vec![admin, pasien, korporat, nakes]),
         clock,
     )
     .unwrap();
@@ -192,8 +203,9 @@ pub fn token_with_auth_time(
     if let Some(at) = auth_time {
         claims["auth_time"] = json!(at);
     }
-    // Realm `pasien` wajib bukti faktor kedua di `amr` (TD-454), seperti token klien `rs-pasien-mobile`.
-    if iss.ends_with("/realms/pasien") {
+    // Realm `pasien` dan `nakes` wajib bukti faktor kedua di `amr` (TD-454, US-202 B2), seperti token klien
+    // `rs-pasien-mobile` dan `rs-nakes-mobile`.
+    if iss.ends_with("/realms/pasien") || iss.ends_with("/realms/nakes") {
         claims
             .as_object_mut()
             .unwrap()

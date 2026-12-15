@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Ruang Sehat: API aplikasi tenaga kesehatan",
-    "description": "Endpoint aplikasi mobile tenaga kesehatan (realm nakes). Pendaftaran mandiri dan daftar klinik penaung tanpa login (US-202). Kontrak antar-repo untuk repositori mobile (CR-019). Format respons: ADR-034.",
+    "description": "Endpoint aplikasi mobile tenaga kesehatan (realm nakes). Pendaftaran mandiri dan daftar klinik penaung tanpa login (US-202). Endpoint lain wajib token akses klien publik `rs-nakes-mobile` realm `nakes` (Authorization Code + PKCE S256, audience `rs-health-worker-api`) sesudah password lalu kode WhatsApp atau kode pemulihan; token tanpa bukti faktor kedua di klaim `amr` (`pwd` + `wa_otp`/`rcode`) ditolak `401` `2001` seperti token tidak sah lain. Kontrak antar-repo untuk repositori mobile (CR-019). Format respons: ADR-034.",
     "version": "0.1.0"
   },
   "paths": {
@@ -90,6 +90,314 @@
             }
           }
         }
+      }
+    },
+    "/practitioner/v1/license-document-upload-slots": {
+      "post": {
+        "tags": [
+          "verification"
+        ],
+        "summary": "Slot unggah berkas dokumen izin (langkah 1 dari 3): berkas diunggah langsung ke object storage, lalu dikonfirmasi\nlewat `POST /practitioner/v1/license-documents`. JPG/PNG paling besar 5.242.880 byte atau PDF paling besar\n10.485.760 byte.",
+        "operationId": "practitioner_license_document_upload_slot_create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LicenseSlotRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Slot unggah diterbitkan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PractitionerUploadSlotEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah atau tanpa bukti faktor kedua, sesi dicabut, atau aktivasi akun belum selesai (`2001`), atau akun nonaktif (`2004`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Profil tenaga kesehatan akun ini tidak ditemukan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "3161: tenaga kesehatan sudah terverifikasi; dokumen tidak dapat diganti lewat jalur ini.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Ukuran melebihi 5.242.880 byte (foto) atau 10.485.760 byte (PDF), atau badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Jenis bukan image/jpeg, image/png, atau application/pdf, PDF belum didukung server, atau badan bukan JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Isian tidak valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Kuota slot unggah per akun terlampaui (1006).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/practitioner/v1/license-documents": {
+      "post": {
+        "tags": [
+          "verification"
+        ],
+        "summary": "Mengonfirmasi unggahan berkas dokumen izin (langkah 3 dari 3): isi berkas divalidasi (jenis dari isi, ukuran, PDF\ndiperiksa konten aktif) lalu dipasang sebagai berkas dokumen jenis itu menunggu pemeriksaan Verifikator. Dokumen yang\nditolak diperbaiki dengan mengunggah berkas baru.",
+        "operationId": "practitioner_license_document_confirm",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LicenseConfirmRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Berkas tercatat; status terbaru semua dokumen.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VerificationCreatedEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah atau tanpa bukti faktor kedua, sesi dicabut, atau aktivasi akun belum selesai (`2001`), atau akun nonaktif (`2004`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Profil tidak ditemukan, atau slot unggah tidak ada, kedaluwarsa, sudah dipakai, atau milik akun lain (KU-03).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "3161: dokumen jenis itu sudah disetujui Verifikator atau tenaga kesehatan sudah terverifikasi; tanpa efek.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Berkas melebihi 5.242.880 byte (foto) atau 10.485.760 byte (PDF), atau badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Jenis berkas menurut isinya bukan JPG, PNG, atau PDF aman (PDF berkonten aktif, terenkripsi, atau rusak ditolak), atau badan bukan JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Jenis dokumen atau ID slot tidak valid, atau berkas belum diunggah.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Galat internal, termasuk pencatatan audit gagal (aksi dibatalkan).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/practitioner/v1/me/verification": {
+      "get": {
+        "tags": [
+          "verification"
+        ],
+        "summary": "Status pendaftaran dan verifikasi tenaga kesehatan pemanggil (US-202 AC2): status profil, jenis, klinik penaung,\ndan status setiap dokumen wajib (nomor disamarkan, tanggal berakhir SIP, berkas, status pemeriksaan, alasan\npenolakan).",
+        "operationId": "practitioner_verification_status_get",
+        "responses": {
+          "200": {
+            "description": "Status verifikasi dan dokumen tenaga kesehatan pemanggil.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VerificationEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah atau tanpa bukti faktor kedua, sesi dicabut, atau aktivasi akun belum selesai (`2001`), atau akun nonaktif (`2004`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Profil tenaga kesehatan akun ini tidak ditemukan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
       }
     },
     "/practitioner/v1/registrations": {
@@ -452,6 +760,188 @@
         },
         "additionalProperties": false
       },
+      "LicenseConfirmRequest": {
+        "type": "object",
+        "description": "Konfirmasi unggahan dokumen izin.",
+        "required": [
+          "document_type",
+          "upload_slot_id"
+        ],
+        "properties": {
+          "document_type": {
+            "$ref": "#/components/schemas/LicenseDocumentTypeDto"
+          },
+          "upload_slot_id": {
+            "type": "string",
+            "description": "ID slot dari `POST /practitioner/v1/license-document-upload-slots` yang berkasnya sudah diunggah.",
+            "example": "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b",
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+          }
+        },
+        "additionalProperties": false
+      },
+      "LicenseDocumentDto": {
+        "type": "object",
+        "description": "Status satu dokumen wajib. Nomor hanya empat karakter terakhir.",
+        "required": [
+          "document_type",
+          "number_last4",
+          "expires_on",
+          "file_uploaded",
+          "review_status",
+          "rejection_reason"
+        ],
+        "properties": {
+          "document_type": {
+            "$ref": "#/components/schemas/LicenseDocumentTypeDto"
+          },
+          "expires_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "Tanggal berakhir (SIP), `YYYY-MM-DD`; `null` untuk STR.",
+            "example": "2029-12-31"
+          },
+          "file_uploaded": {
+            "type": "boolean",
+            "description": "Berkas dokumen sudah diunggah dan lolos validasi isi."
+          },
+          "number_last4": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Empat karakter terakhir nomor dokumen; `null` bila nomor kosong atau terlalu pendek untuk disamarkan.",
+            "example": "6789"
+          },
+          "rejection_reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Alasan penolakan dari Verifikator (hanya bila `review_status` = `rejected`)."
+          },
+          "review_status": {
+            "$ref": "#/components/schemas/ReviewStatusDto"
+          }
+        }
+      },
+      "LicenseDocumentTypeDto": {
+        "type": "string",
+        "description": "Jenis dokumen izin wajib (PB-14: STR dan SIP; daftar final menunggu L-07).",
+        "enum": [
+          "str",
+          "sip"
+        ]
+      },
+      "LicenseSlotRequest": {
+        "type": "object",
+        "description": "Permintaan slot unggah dokumen izin.",
+        "required": [
+          "content_type",
+          "size_bytes"
+        ],
+        "properties": {
+          "content_type": {
+            "type": "string",
+            "description": "Jenis yang dinyatakan: `image/jpeg`, `image/png`, atau `application/pdf` (isi tetap diperiksa saat konfirmasi).",
+            "example": "image/jpeg"
+          },
+          "size_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Ukuran berkas (byte): maksimal 5.242.880 untuk foto dan 10.485.760 untuk PDF (NFR-SEC-08).",
+            "example": 204800,
+            "maximum": 10485760,
+            "minimum": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "PractitionerNameValueDto": {
+        "type": "object",
+        "description": "Pasangan nama-nilai (field formulir POST atau header PUT); bagian dari tanda tangan URL unggah: tanpa `Debug`.",
+        "required": [
+          "name",
+          "value"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          }
+        }
+      },
+      "PractitionerUploadMethodDto": {
+        "type": "string",
+        "description": "Cara unggah langsung ke object storage.",
+        "enum": [
+          "post",
+          "put"
+        ]
+      },
+      "PractitionerUploadSlotDto": {
+        "type": "object",
+        "description": "Slot unggah yang diterbitkan. `url`, `fields`, dan `headers` rahasia berumur pendek.",
+        "required": [
+          "upload_slot_id",
+          "expires_at",
+          "method",
+          "url",
+          "fields",
+          "headers"
+        ],
+        "properties": {
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PractitionerNameValueDto"
+            },
+            "description": "Field formulir (POST); kosong untuk PUT."
+          },
+          "headers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PractitionerNameValueDto"
+            },
+            "description": "Header wajib (PUT); kosong untuk POST."
+          },
+          "method": {
+            "$ref": "#/components/schemas/PractitionerUploadMethodDto"
+          },
+          "upload_slot_id": {
+            "type": "string",
+            "example": "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b"
+          },
+          "url": {
+            "type": "string"
+          }
+        }
+      },
+      "PractitionerUploadSlotEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons slot unggah.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/PractitionerUploadSlotDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
       "ProfessionDto": {
         "type": "string",
         "description": "Jenis tenaga kesehatan (US-202 AC1).",
@@ -460,6 +950,15 @@
           "psychologist",
           "physiotherapist",
           "medical_staff"
+        ]
+      },
+      "ReviewStatusDto": {
+        "type": "string",
+        "description": "Status pemeriksaan satu dokumen (DD A4.2 `review_status`; baris yang digantikan tidak pernah tampil).",
+        "enum": [
+          "pending",
+          "approved",
+          "rejected"
         ]
       },
       "SuccessMetadata": {
@@ -482,6 +981,82 @@
             "pattern": "^[0-9]{4}$"
           }
         }
+      },
+      "VerificationCreatedEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons dokumen tercatat.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/VerificationDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "VerificationDto": {
+        "type": "object",
+        "description": "Status pendaftaran dan verifikasi tenaga kesehatan pemanggil (US-202 AC2).",
+        "required": [
+          "verification_status",
+          "profession",
+          "clinic_id",
+          "documents",
+          "documents_complete"
+        ],
+        "properties": {
+          "clinic_id": {
+            "type": "string",
+            "description": "Klinik penaung (ID dari `GET /practitioner/v1/clinics`).",
+            "example": "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b"
+          },
+          "documents": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LicenseDocumentDto"
+            },
+            "description": "Dokumen wajib, urut `str`, `sip`."
+          },
+          "documents_complete": {
+            "type": "boolean",
+            "description": "Semua dokumen wajib sudah berberkas."
+          },
+          "profession": {
+            "$ref": "#/components/schemas/ProfessionDto"
+          },
+          "verification_status": {
+            "$ref": "#/components/schemas/VerificationStatusDto"
+          }
+        }
+      },
+      "VerificationEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons status verifikasi.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/VerificationDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "VerificationStatusDto": {
+        "type": "string",
+        "description": "Status verifikasi tenaga kesehatan (DD A4.1 `verification_status`).",
+        "enum": [
+          "pending",
+          "approved",
+          "rejected"
+        ]
       }
     },
     "securitySchemes": {
@@ -496,6 +1071,10 @@
     {
       "name": "registration",
       "description": "Pendaftaran tenaga kesehatan dan pilihan klinik penaung (US-202)"
+    },
+    {
+      "name": "verification",
+      "description": "Status verifikasi dan unggah berkas STR/SIP oleh tenaga kesehatan sendiri (US-202 AC2)"
     }
   ]
 }

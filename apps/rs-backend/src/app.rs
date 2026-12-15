@@ -20,6 +20,7 @@ use crate::modules::payment;
 use crate::modules::payment::api::PaymentNotificationServices;
 use crate::modules::platform;
 use crate::modules::platform::api::{FileStorage, ReadinessCheck};
+use crate::modules::practitioner;
 use crate::modules::privacy;
 use crate::modules::privacy::api::DraftPolicy;
 use crate::modules::profile;
@@ -388,6 +389,7 @@ pub(crate) fn backoffice_router() -> PolicyRouter<AppState> {
         .merge(identity::backoffice_profile_router())
         .merge(platform::backoffice_router())
         .merge(privacy::backoffice_router())
+        .merge(practitioner::backoffice_router())
 }
 
 /// Router API aplikasi pasien (`openapi/pasien.json`, awalan `/patient/v1`, KEPUTUSAN-120, realm `pasien`).
@@ -403,11 +405,13 @@ pub(crate) fn patient_router() -> PolicyRouter<AppState> {
 }
 
 /// Router API aplikasi tenaga kesehatan (`openapi/nakes.json`, awalan `/practitioner/v1`, KEPUTUSAN-120, realm `nakes`).
-/// US-202 bagian B1: pendaftaran mandiri dan daftar klinik penaung, keduanya tanpa login.
+/// US-202 bagian B1: pendaftaran mandiri dan daftar klinik penaung, keduanya tanpa login. Bagian B2: status verifikasi
+/// dan unggah berkas STR/SIP oleh tenaga kesehatan yang sudah login.
 pub(crate) fn practitioner_router() -> PolicyRouter<AppState> {
     PolicyRouter::with_openapi(PractitionerApiDoc::openapi())
         .merge(identity::practitioner_router())
         .merge(catalog::practitioner_router())
+        .merge(practitioner::practitioner_router())
 }
 
 /// Router API publik tanpa login (`openapi/public.json`, awalan `/v1/public/`: konten situs dan pendaftaran
@@ -587,7 +591,9 @@ mod tests {
         //   keputusan)
         // + 3 akun pasien khusus Super Admin dan Layanan Pelanggan (US-207 AC1, AC4: cari, nonaktifkan, aktifkan kembali)
         // + 1 atur ulang verifikasi WhatsApp pasien khusus Layanan Pelanggan (US-207 AC5, KU-03: Super Admin ditolak)
-        assert_eq!(entries.len(), 135);
+        // + 7 verifikasi tenaga kesehatan khusus Verifikator (US-203: antrean, detail, konfirmasi afiliasi, setujui,
+        //   tolak, URL berkas STR/SIP, daftar alasan)
+        assert_eq!(entries.len(), 142);
         for ((method, path), policy) in entries {
             assert!(path.starts_with("/backoffice/v1/"), "{path}");
             if path == "/backoffice/v1/me" {
@@ -712,6 +718,16 @@ mod tests {
                     assert_eq!(policy, &expected, "{method} {path}");
                     continue;
                 }
+            }
+            // trace: US-203 (BR-005): verifikasi tenaga kesehatan (antrean, detail, berkas STR/SIP, konfirmasi afiliasi,
+            // setuju/tolak, daftar alasan) hanya Verifikator; Super Admin dan sub-peran lain ditolak.
+            if path.starts_with("/backoffice/v1/health-worker-") {
+                assert_eq!(
+                    policy,
+                    &Policy::rs_admin(&[authz::AdminSubRole::Verifier]),
+                    "{method} {path}"
+                );
+                continue;
             }
             // trace: US-205 AC1 (TD-90): pendaftaran rekanan beserta slot dan URL unduh dokumen izin hanya Verifikator;
             // Super Admin dan sub-peran lain ditolak.
@@ -921,13 +937,14 @@ mod tests {
         }
     }
 
-    // trace: KEPUTUSAN-120, US-202 B1 (awalan /practitioner/v1; pendaftaran dan daftar klinik tanpa login)
+    // trace: KEPUTUSAN-120, US-202 B1 (awalan /practitioner/v1; pendaftaran dan daftar klinik tanpa login), US-202 B2
+    // (layanan mandiri hanya akun tenaga kesehatan realm `nakes`)
     #[test]
     fn every_practitioner_route_is_listed_with_its_public_reason() {
         let router = practitioner_router();
         let entries: Vec<_> = router.registry().iter().collect();
-        // 1 pendaftaran tenaga kesehatan + 1 daftar klinik penaung (US-202 B1)
-        assert_eq!(entries.len(), 2);
+        // 1 pendaftaran tenaga kesehatan + 1 daftar klinik penaung (US-202 B1) + 3 layanan mandiri (US-202 B2)
+        assert_eq!(entries.len(), 5);
         for ((method, path), policy) in entries {
             assert!(path.starts_with("/practitioner/v1/"), "{path}");
             match (method.as_str(), path.as_str()) {
@@ -941,6 +958,11 @@ mod tests {
                     &Policy::Public(PublicReason::PublicContent),
                     "{path}"
                 ),
+                ("GET", "/practitioner/v1/me/verification")
+                | ("POST", "/practitioner/v1/license-document-upload-slots")
+                | ("POST", "/practitioner/v1/license-documents") => {
+                    assert_eq!(policy, &Policy::health_worker(), "{path}")
+                }
                 _ => panic!("rute tenaga kesehatan tidak dikenal: {method} {path}"),
             }
         }

@@ -81,3 +81,25 @@ pub async fn selectable_clinic(
 ) -> Result<bool, CatalogError> {
     super::clinic_directory::selectable_clinic(conn, partner_id).await
 }
+
+/// Klinik penaung untuk tampilan Verifikator tenaga kesehatan (US-203 AC1): nama tampilan, kota, dan apakah masih aktif.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClinicLabel {
+    /// `partner.id`.
+    pub id: Uuid,
+    /// Nama tampilan rekanan.
+    pub display_name: String,
+    /// Kota rekanan.
+    pub city_name: String,
+    /// Masih dapat dipilih sebagai klinik penaung (belum terhapus, berjenis klinik, aktif; syarat [`selectable_clinic`]).
+    pub selectable: bool,
+}
+
+/// Label klinik `partner_ids`, termasuk rekanan terhapus lunak atau tidak aktif (pengajuan tetap menunjuk kliniknya).
+/// ID yang tidak ada tidak muncul di hasil. Hanya baca, tanpa harga atau kontak.
+pub async fn clinic_labels(
+    pool: &PgPool,
+    partner_ids: &[Uuid],
+) -> Result<Vec<ClinicLabel>, CatalogError> {
+    super::clinic_directory::clinic_labels(pool, partner_ids).await
+}

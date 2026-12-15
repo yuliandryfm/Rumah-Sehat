@@ -60,6 +60,8 @@ User menetapkan satu format respons untuk semua API (`docs/API-STANDARD.md`). Fo
 | `3154` baru | Rekening settlement klinik (CR-057 Paket 1, US-1923 AC3): pemasuk rekening tidak dapat memutuskannya sendiri | `4090154` |
 | `3158` baru | Rekening settlement klinik (CR-057 Paket 1, DD A5.4): ID settlement sedang dipakai rekening Aktif klinik lain | `4090158` |
 | `3160` baru | Pendaftaran tenaga kesehatan (US-202 AC4, KEPUTUSAN-1755): klinik penaung tidak ada atau tidak dapat dipilih, jawaban identik | `4090160` |
+| `3161` baru | Unggah dokumen izin tenaga kesehatan (US-202 AC2, B2): dokumen sudah disetujui atau tenaga kesehatan sudah terverifikasi | `4090161` |
+| `3170`–`3174` baru | Verifikasi tenaga kesehatan (US-203): konfirmasi afiliasi klinik belum dicatat, STR/SIP sudah berakhir, berkas STR/SIP belum lengkap, pengajuan sudah diputuskan, dokumen pengajuan berubah sejak dibuka; urutan sama | `4090170`–`4090174` |
 | `3201`–`3206` baru | Verifikasi identitas, urutan sama | `4090201`–`4090206` |
 | `3501`–`3503` baru | Katalog layanan, urutan sama | `4090501`–`4090503` |
 | `3701` baru | Tiket tidak dapat dibuka kembali | `4091101` |

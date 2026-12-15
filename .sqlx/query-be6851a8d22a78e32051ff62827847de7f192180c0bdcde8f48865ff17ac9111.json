@@ -1,0 +1,64 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id, partner_id, profession, verification_status FROM app.health_worker WHERE account_id = $1 AND deleted_at IS NULL",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "health_worker",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "partner_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "health_worker",
+            "name": "partner_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "profession",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "health_worker",
+            "name": "profession"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "verification_status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "health_worker",
+            "name": "verification_status"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "be6851a8d22a78e32051ff62827847de7f192180c0bdcde8f48865ff17ac9111"
+}

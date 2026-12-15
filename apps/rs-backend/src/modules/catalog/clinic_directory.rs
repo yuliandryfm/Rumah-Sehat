@@ -128,6 +128,23 @@ pub(super) async fn selectable_clinic(
     Ok(repo::is_selectable_clinic(conn, partner_id).await?)
 }
 
+/// Label klinik penaung `ids` (dipakai `api::clinic_labels`).
+pub(super) async fn clinic_labels(
+    pool: &PgPool,
+    ids: &[Uuid],
+) -> Result<Vec<super::api::ClinicLabel>, CatalogError> {
+    Ok(repo::clinic_labels(pool, ids)
+        .await?
+        .into_iter()
+        .map(|r| super::api::ClinicLabel {
+            id: r.id,
+            display_name: r.display_name,
+            city_name: r.city_name,
+            selectable: r.selectable,
+        })
+        .collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

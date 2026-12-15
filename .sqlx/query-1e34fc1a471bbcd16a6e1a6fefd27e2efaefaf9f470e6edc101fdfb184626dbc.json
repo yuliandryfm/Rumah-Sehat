@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE app.health_worker_license SET review_status = 'approved', reviewed_at = $3, reviewed_by = $2, updated_at = $3, updated_by = $2 WHERE health_worker_id = $1 AND deleted_at IS NULL AND review_status = 'pending' AND file_id IS NOT NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "1e34fc1a471bbcd16a6e1a6fefd27e2efaefaf9f470e6edc101fdfb184626dbc"
+}

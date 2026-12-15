@@ -172,6 +172,11 @@ pub enum UploadPurpose {
     /// JPG/PNG atau PDF dengan pemeriksaan konten aktif. Jenis dokumen wajib per jenis rekanan `[TIDAK DIKETAHUI]`
     /// (L-02, L-03; US-205 AC4).
     PartnerLicenseDocument,
+    /// Berkas dokumen izin tenaga kesehatan (STR, SIP) yang diunggah tenaga kesehatan sendiri setelah login pertama
+    /// (US-202 AC1/AC2 bagian B2, DD A4.2 `health_worker_license.file_id`, KEPUTUSAN-1742; ADR-018 butir 1 "dokumen
+    /// izin"). Bucket `license_document`, kategori `health_worker_license_document`. Foto JPG/PNG atau PDF dengan
+    /// pemeriksaan konten aktif (TC-US-202-3). Daftar dokumen wajib final `[TIDAK DIKETAHUI]` (L-07).
+    HealthWorkerLicenseDocument,
     /// Salinan data pribadi buatan sistem (US-1604 AC1, DD A17.5 `data_export_package`): bucket `export`, kategori
     /// `data_export`. Tidak pernah diunggah klien (slot unggah ditolak, [`Self::allows`] selalu `false`); berkas ditulis
     /// lewat `api::upload_generated_file` dan dibuka pemiliknya lewat `api::issue_download_url`.
@@ -188,6 +193,7 @@ impl UploadPurpose {
             Self::BankTransferProof => LogicalBucket::ClaimEvidence,
             Self::PartnerBankDocument => LogicalBucket::LicenseDocument,
             Self::PartnerLicenseDocument => LogicalBucket::LicenseDocument,
+            Self::HealthWorkerLicenseDocument => LogicalBucket::LicenseDocument,
             Self::DataExport => LogicalBucket::Export,
         }
     }
@@ -201,6 +207,7 @@ impl UploadPurpose {
             Self::BankTransferProof => "bank_transfer_proof",
             Self::PartnerBankDocument => "partner_bank_document",
             Self::PartnerLicenseDocument => "partner_license_document",
+            Self::HealthWorkerLicenseDocument => "health_worker_license_document",
             Self::DataExport => "data_export",
         }
     }
@@ -220,7 +227,8 @@ impl UploadPurpose {
             Self::CorporateDocument
             | Self::BankTransferProof
             | Self::PartnerBankDocument
-            | Self::PartnerLicenseDocument => true,
+            | Self::PartnerLicenseDocument
+            | Self::HealthWorkerLicenseDocument => true,
             // Berkas buatan sistem: tidak ada jalur unggah klien.
             Self::DataExport => false,
         }
@@ -542,6 +550,18 @@ mod tests {
         );
         assert!(UploadPurpose::PartnerLicenseDocument.allows(FileFormat::Pdf));
         assert!(UploadPurpose::PartnerLicenseDocument.allows(FileFormat::Jpeg));
+        // trace: US-202 AC1 B2 (berkas STR/SIP tenaga kesehatan, ADR-018 "dokumen izin"), TC-US-202-3.
+        assert_eq!(
+            UploadPurpose::HealthWorkerLicenseDocument.bucket(),
+            LogicalBucket::LicenseDocument
+        );
+        assert_eq!(
+            UploadPurpose::HealthWorkerLicenseDocument.category(),
+            "health_worker_license_document"
+        );
+        for f in [FileFormat::Jpeg, FileFormat::Png, FileFormat::Pdf] {
+            assert!(UploadPurpose::HealthWorkerLicenseDocument.allows(f));
+        }
         for b in LogicalBucket::ALL {
             assert_eq!(LogicalBucket::parse(b.as_str()), Some(b));
         }

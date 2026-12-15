@@ -99,6 +99,12 @@ SELECT pg_temp.uji_nol('A6.7 reason_code: daftar alasan penolakan perusahaan (dr
       FROM app.reason_code WHERE context = 'corporate_rejection' AND deleted_at IS NULL) s
    WHERE x <> 'nib_document_invalid,npwp_document_invalid,company_data_mismatch,authority_proof_insufficient'));
 
+SELECT pg_temp.uji_nol('A6.7 reason_code: daftar alasan penolakan tenaga kesehatan (draf) persis lima kode US-203 AC3 (migrasi data US-203)',
+  ARRAY(SELECT x FROM (
+    SELECT coalesce(string_agg(code, ',' ORDER BY id), '<kosong>') AS x
+      FROM app.reason_code WHERE context = 'health_worker_rejection' AND deleted_at IS NULL) s
+   WHERE x <> 'str_document_invalid,sip_document_invalid,assignment_letter_invalid,affiliation_not_confirmed,personal_data_mismatch'));
+
 SELECT pg_temp.uji_nol('A6.7 reason_code: index persis pk, uqp (context, code) aktif',
   ARRAY(SELECT pg_temp.uji_indeks('app.reason_code', ARRAY[
     'CREATE UNIQUE INDEX pk_reason_code ON app.reason_code USING btree (id)',
@@ -489,14 +495,17 @@ BEGIN
      OR EXISTS (SELECT 1 FROM app.identity_verification_request_state)
      OR EXISTS (SELECT 1 FROM app.account_owner_nik_registry)
      -- reason_code hanya boleh berisi data acuan migrasi data: tujuh ID seed identity_rejection (F1-T62)
-     -- dan empat ID seed corporate_rejection (F1-T104).
+     -- empat ID seed corporate_rejection (F1-T104), dan lima ID seed health_worker_rejection (US-203).
      OR (SELECT coalesce(string_agg(id::text, ',' ORDER BY id), '') FROM app.reason_code)
         <> '01a1fbb5-46b5-7438-b0a4-16ef04d0d2d7,01a1fbb5-46b6-7bc6-83f9-ba413d5ceb2f,'
         || '01a1fbb5-46b7-7d0b-a9f6-61bfc9c84ccf,01a1fbb5-46b8-72d2-8fb4-7450e115b86a,'
         || '01a1fbb5-46b9-725a-949e-815a005f99dd,01a1fbb5-46ba-7286-911f-b123e709f97f,'
         || '01a1fbb5-46bb-77b7-95ec-5a099c556716,'
         || '01a20f24-ce00-73b1-857a-14a3c9462341,01a20f24-ce01-717a-a44b-c2d779b486b7,'
-        || '01a20f24-ce02-77c5-8412-ddab61ba42b4,01a20f24-ce03-76b9-b9f6-5772c63ca9c3'
+        || '01a20f24-ce02-77c5-8412-ddab61ba42b4,01a20f24-ce03-76b9-b9f6-5772c63ca9c3,'
+        || '01a274b5-c100-7a6a-8539-05efa4830c96,01a274b5-c101-74bd-8f01-d1bcc5d9d509,'
+        || '01a274b5-c102-7df1-bdad-a40c942147b9,01a274b5-c103-72c4-be1b-c93ce7c8e7a3,'
+        || '01a274b5-c104-7c02-b708-b738837f9e08'
      OR EXISTS (SELECT 1 FROM app.data_key) OR EXISTS (SELECT 1 FROM app.stored_file) OR EXISTS (SELECT 1 FROM app.account) THEN
     RAISE EXCEPTION 'GAGAL pembersihan tabel-app-a2: data uji tersisa';
   END IF;

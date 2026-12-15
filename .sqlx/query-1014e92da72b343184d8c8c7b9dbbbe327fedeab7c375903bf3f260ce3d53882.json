@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.account (id, account_type, idp_realm, idp_subject, email, status, status_changed_at, full_name) VALUES ($1, 'health_worker', 'nakes', NULL, $2, 'pending_provisioning', now(), 'Nakes Sintetis')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "1014e92da72b343184d8c8c7b9dbbbe327fedeab7c375903bf3f260ce3d53882"
+}

@@ -24,6 +24,69 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/practitioner/v1/license-document-upload-slots": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Slot unggah berkas dokumen izin (langkah 1 dari 3): berkas diunggah langsung ke object storage, lalu dikonfirmasi
+         *     lewat `POST /practitioner/v1/license-documents`. JPG/PNG paling besar 5.242.880 byte atau PDF paling besar
+         *     10.485.760 byte.
+         */
+        post: operations["practitioner_license_document_upload_slot_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/practitioner/v1/license-documents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mengonfirmasi unggahan berkas dokumen izin (langkah 3 dari 3): isi berkas divalidasi (jenis dari isi, ukuran, PDF
+         *     diperiksa konten aktif) lalu dipasang sebagai berkas dokumen jenis itu menunggu pemeriksaan Verifikator. Dokumen yang
+         *     ditolak diperbaiki dengan mengunggah berkas baru.
+         */
+        post: operations["practitioner_license_document_confirm"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/practitioner/v1/me/verification": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Status pendaftaran dan verifikasi tenaga kesehatan pemanggil (US-202 AC2): status profil, jenis, klinik penaung,
+         *     dan status setiap dokumen wajib (nomor disamarkan, tanggal berakhir SIP, berkas, status pemeriksaan, alasan
+         *     penolakan).
+         */
+        get: operations["practitioner_verification_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/practitioner/v1/registrations": {
         parameters: {
             query?: never;
@@ -185,11 +248,92 @@ export interface components {
              */
             whatsapp_phone: string;
         };
+        /** @description Konfirmasi unggahan dokumen izin. */
+        LicenseConfirmRequest: {
+            document_type: components["schemas"]["LicenseDocumentTypeDto"];
+            /**
+             * @description ID slot dari `POST /practitioner/v1/license-document-upload-slots` yang berkasnya sudah diunggah.
+             * @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b
+             */
+            upload_slot_id: string;
+        };
+        /** @description Status satu dokumen wajib. Nomor hanya empat karakter terakhir. */
+        LicenseDocumentDto: {
+            document_type: components["schemas"]["LicenseDocumentTypeDto"];
+            /**
+             * Format: date
+             * @description Tanggal berakhir (SIP), `YYYY-MM-DD`; `null` untuk STR.
+             * @example 2029-12-31
+             */
+            expires_on: string | null;
+            /** @description Berkas dokumen sudah diunggah dan lolos validasi isi. */
+            file_uploaded: boolean;
+            /**
+             * @description Empat karakter terakhir nomor dokumen; `null` bila nomor kosong atau terlalu pendek untuk disamarkan.
+             * @example 6789
+             */
+            number_last4: string | null;
+            /** @description Alasan penolakan dari Verifikator (hanya bila `review_status` = `rejected`). */
+            rejection_reason: string | null;
+            review_status: components["schemas"]["ReviewStatusDto"];
+        };
+        /**
+         * @description Jenis dokumen izin wajib (PB-14: STR dan SIP; daftar final menunggu L-07).
+         * @enum {string}
+         */
+        LicenseDocumentTypeDto: "str" | "sip";
+        /** @description Permintaan slot unggah dokumen izin. */
+        LicenseSlotRequest: {
+            /**
+             * @description Jenis yang dinyatakan: `image/jpeg`, `image/png`, atau `application/pdf` (isi tetap diperiksa saat konfirmasi).
+             * @example image/jpeg
+             */
+            content_type: string;
+            /**
+             * Format: int64
+             * @description Ukuran berkas (byte): maksimal 5.242.880 untuk foto dan 10.485.760 untuk PDF (NFR-SEC-08).
+             * @example 204800
+             */
+            size_bytes: number;
+        };
+        /** @description Pasangan nama-nilai (field formulir POST atau header PUT); bagian dari tanda tangan URL unggah: tanpa `Debug`. */
+        PractitionerNameValueDto: {
+            name: string;
+            value: string;
+        };
+        /**
+         * @description Cara unggah langsung ke object storage.
+         * @enum {string}
+         */
+        PractitionerUploadMethodDto: "post" | "put";
+        /** @description Slot unggah yang diterbitkan. `url`, `fields`, dan `headers` rahasia berumur pendek. */
+        PractitionerUploadSlotDto: {
+            /** Format: date-time */
+            expires_at: string;
+            /** @description Field formulir (POST); kosong untuk PUT. */
+            fields: components["schemas"]["PractitionerNameValueDto"][];
+            /** @description Header wajib (PUT); kosong untuk POST. */
+            headers: components["schemas"]["PractitionerNameValueDto"][];
+            method: components["schemas"]["PractitionerUploadMethodDto"];
+            /** @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b */
+            upload_slot_id: string;
+            url: string;
+        };
+        /** @description Bentuk dokumentasi respons slot unggah. */
+        PractitionerUploadSlotEnvelope: {
+            data: components["schemas"]["PractitionerUploadSlotDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
         /**
          * @description Jenis tenaga kesehatan (US-202 AC1).
          * @enum {string}
          */
         ProfessionDto: "doctor" | "psychologist" | "physiotherapist" | "medical_staff";
+        /**
+         * @description Status pemeriksaan satu dokumen (DD A4.2 `review_status`; baris yang digantikan tidak pernah tampil).
+         * @enum {string}
+         */
+        ReviewStatusDto: "pending" | "approved" | "rejected";
         /** @description `metadata` respons sukses. */
         SuccessMetadata: {
             /**
@@ -203,6 +347,35 @@ export interface components {
              */
             rc: string;
         };
+        /** @description Bentuk dokumentasi respons dokumen tercatat. */
+        VerificationCreatedEnvelope: {
+            data: components["schemas"]["VerificationDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /** @description Status pendaftaran dan verifikasi tenaga kesehatan pemanggil (US-202 AC2). */
+        VerificationDto: {
+            /**
+             * @description Klinik penaung (ID dari `GET /practitioner/v1/clinics`).
+             * @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b
+             */
+            clinic_id: string;
+            /** @description Dokumen wajib, urut `str`, `sip`. */
+            documents: components["schemas"]["LicenseDocumentDto"][];
+            /** @description Semua dokumen wajib sudah berberkas. */
+            documents_complete: boolean;
+            profession: components["schemas"]["ProfessionDto"];
+            verification_status: components["schemas"]["VerificationStatusDto"];
+        };
+        /** @description Bentuk dokumentasi respons status verifikasi. */
+        VerificationEnvelope: {
+            data: components["schemas"]["VerificationDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /**
+         * @description Status verifikasi tenaga kesehatan (DD A4.1 `verification_status`).
+         * @enum {string}
+         */
+        VerificationStatusDto: "pending" | "approved" | "rejected";
     };
     responses: never;
     parameters: never;
@@ -248,6 +421,263 @@ export interface operations {
             };
             /** @description Batas laju per alamat IP terlampaui. */
             429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    practitioner_license_document_upload_slot_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LicenseSlotRequest"];
+            };
+        };
+        responses: {
+            /** @description Slot unggah diterbitkan. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PractitionerUploadSlotEnvelope"];
+                };
+            };
+            /** @description Badan permintaan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah atau tanpa bukti faktor kedua, sesi dicabut, atau aktivasi akun belum selesai (`2001`), atau akun nonaktif (`2004`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Profil tenaga kesehatan akun ini tidak ditemukan. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3161: tenaga kesehatan sudah terverifikasi; dokumen tidak dapat diganti lewat jalur ini. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ukuran melebihi 5.242.880 byte (foto) atau 10.485.760 byte (PDF), atau badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789). */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Jenis bukan image/jpeg, image/png, atau application/pdf, PDF belum didukung server, atau badan bukan JSON. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Isian tidak valid. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Kuota slot unggah per akun terlampaui (1006). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    practitioner_license_document_confirm: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LicenseConfirmRequest"];
+            };
+        };
+        responses: {
+            /** @description Berkas tercatat; status terbaru semua dokumen. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VerificationCreatedEnvelope"];
+                };
+            };
+            /** @description Badan permintaan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah atau tanpa bukti faktor kedua, sesi dicabut, atau aktivasi akun belum selesai (`2001`), atau akun nonaktif (`2004`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Profil tidak ditemukan, atau slot unggah tidak ada, kedaluwarsa, sudah dipakai, atau milik akun lain (KU-03). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3161: dokumen jenis itu sudah disetujui Verifikator atau tenaga kesehatan sudah terverifikasi; tanpa efek. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Berkas melebihi 5.242.880 byte (foto) atau 10.485.760 byte (PDF), atau badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789). */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Jenis berkas menurut isinya bukan JPG, PNG, atau PDF aman (PDF berkonten aktif, terenkripsi, atau rusak ditolak), atau badan bukan JSON. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Jenis dokumen atau ID slot tidak valid, atau berkas belum diunggah. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Galat internal, termasuk pencatatan audit gagal (aksi dibatalkan). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    practitioner_verification_status_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Status verifikasi dan dokumen tenaga kesehatan pemanggil. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VerificationEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah atau tanpa bukti faktor kedua, sesi dicabut, atau aktivasi akun belum selesai (`2001`), atau akun nonaktif (`2004`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Profil tenaga kesehatan akun ini tidak ditemukan. */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

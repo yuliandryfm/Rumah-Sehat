@@ -58,3 +58,29 @@ pub(super) async fn is_selectable_clinic(
     .fetch_one(conn)
     .await
 }
+
+/// Klinik penaung untuk tampilan Verifikator (US-203): nama tampilan, kota, dan apakah masih dapat dipilih, termasuk
+/// rekanan yang sudah terhapus lunak atau tidak aktif (pengajuan tetap menunjuk kliniknya).
+pub(super) struct ClinicLabelRow {
+    pub(super) id: Uuid,
+    pub(super) display_name: String,
+    pub(super) city_name: String,
+    pub(super) selectable: bool,
+}
+
+pub(super) async fn clinic_labels(
+    pool: &PgPool,
+    ids: &[Uuid],
+) -> Result<Vec<ClinicLabelRow>, sqlx::Error> {
+    sqlx::query_as!(
+        ClinicLabelRow,
+        r#"SELECT p.id, p.display_name, p.city_name,
+                  (p.deleted_at IS NULL AND p.lifecycle_status = 'active' AND p.partner_type = 'clinic')
+                    AS "selectable!"
+           FROM app.partner p
+           WHERE p.id = ANY($1::uuid[])"#,
+        ids,
+    )
+    .fetch_all(pool)
+    .await
+}

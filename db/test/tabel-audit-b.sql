@@ -63,7 +63,7 @@ SELECT pg_temp.uji_nol('B CHECK persis (event_code e_01-e_18, actor_type, subjec
       ('audit_event', 'ck_audit_event_prev_hash', 'CHECK ((octet_length(prev_hash) = 32))'),
       ('audit_event', 'ck_audit_event_event_hash', 'CHECK ((octet_length(event_hash) = 32))'),
       ('audit_event_key', 'ck_audit_event_key_seq', 'CHECK ((seq >= 1))'),
-      ('audit_event_subject', 'ck_audit_event_subject_subject_kind', 'CHECK ((subject_kind = ANY (ARRAY[''care_recipient''::text, ''rme_patient''::text, ''corporate_participant''::text])))'),
+      ('audit_event_subject', 'ck_audit_event_subject_subject_kind', 'CHECK ((subject_kind = ANY (ARRAY[''care_recipient''::text, ''rme_patient''::text, ''corporate_participant''::text, ''health_worker''::text])))'),
       ('audit_chain_anchor', 'ck_audit_chain_anchor_event_hash', 'CHECK ((octet_length(event_hash) = 32))'),
       ('audit_chain_verification', 'ck_audit_chain_verification_outcome', 'CHECK ((outcome = ANY (ARRAY[''match''::text, ''mismatch''::text, ''error''::text])))'),
       ('audit_archive_manifest', 'ck_audit_archive_manifest_boundary_event_hash', 'CHECK ((octet_length(boundary_event_hash) = 32))'),

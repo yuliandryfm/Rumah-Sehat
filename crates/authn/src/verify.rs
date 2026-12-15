@@ -39,7 +39,7 @@ pub const MAX_TOKEN_LEN: usize = 8 * 1024;
 /// Nilai klaim `typ` token akses Keycloak (SRC-531).
 const ACCESS_TOKEN_TYPE: &str = "Bearer";
 
-/// Nilai referensi `amr` eksekusi password (`infra/keycloak/realms/pasien.json`, `rs-wa-ref-pwd`).
+/// Nilai referensi `amr` eksekusi password (`infra/keycloak/realms/pasien.json` dan `nakes.json`, `rs-wa-ref-pwd`).
 const AMR_PASSWORD: &str = "pwd";
 
 /// Nilai referensi `amr` faktor kedua yang diterima: kode WhatsApp dan kode pemulihan (ADR-032 butir 2).

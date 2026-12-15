@@ -149,6 +149,25 @@ tests = [
   "apps/rs-backend/tests/identity_health_worker_registration.rs::registered_email_gets_the_same_answer_changes_nothing_and_is_audited_as_failure",
 ]
 
+# E-10 aktivasi pertama akun tenaga kesehatan saat login pertama realm `nakes`, bertenant klinik penaung (US-202 B2,
+# TD-715; dipanggil pengambil event Keycloak jobs.rs).
+[[emitter]]
+file = "apps/rs-backend/src/modules/identity/health_worker_activation.rs"
+codes = ["E10"]
+tests = [
+  "apps/rs-backend/tests/identity_keycloak_events.rs::first_health_worker_login_activates_pending_account_with_clinic_tenant",
+]
+
+# E-10 unggah berkas STR/SIP oleh tenaga kesehatan sendiri (berhasil, penggantian baris lama, dan hasil gagal validasi
+# isi), bertenant klinik penaung (US-202 B2, ADR-018; tanpa nomor STR/SIP atau data berkas).
+[[emitter]]
+file = "apps/rs-backend/src/modules/practitioner/self_service.rs"
+codes = ["E10"]
+tests = [
+  "apps/rs-backend/tests/practitioner_self_service.rs::health_worker_uploads_str_and_sip_files_replaces_a_rejected_one_with_complete_audit",
+  "apps/rs-backend/tests/practitioner_self_service.rs::rejected_uploads_foreign_or_expired_slots_and_locked_documents_change_nothing",
+]
+
 # E-04 ubah email pasien (US-105 AC4 / F1-T57, ADR-030 amandemen 2026-12-07): pengajuan, penukaran tautan, dan
 # penolakan penukaran (tanpa alamat, token, atau hash). Hasil job `idp_update_email` dicatat idp_worker.rs.
 [[emitter]]
@@ -346,6 +365,19 @@ tests = [
   "apps/rs-backend/tests/corporate_verification.rs::approval_activates_the_company_and_records_e10",
   "apps/rs-backend/tests/corporate_verification.rs::rejection_requires_an_active_listed_reason",
   "apps/rs-backend/tests/corporate_verification.rs::first_decision_wins_when_two_verifiers_decide_concurrently",
+]
+
+# E-05 membuka detail pengajuan tenaga kesehatan, E-10 konfirmasi afiliasi klinik dan keputusan Verifikator
+# (setujui/tolak; keputusan yang ditolak aturan tercatat hasil gagal), subjek `health_worker` (US-203).
+[[emitter]]
+file = "apps/rs-backend/src/modules/practitioner/review.rs"
+codes = ["E05", "E10"]
+tests = [
+  "apps/rs-backend/tests/practitioner_verification.rs::detail_shows_profile_clinic_and_licenses_and_records_e05",
+  "apps/rs-backend/tests/practitioner_verification.rs::affiliation_confirmation_is_validated_recorded_and_updated",
+  "apps/rs-backend/tests/practitioner_verification.rs::approval_requires_affiliation_complete_files_and_valid_licenses",
+  "apps/rs-backend/tests/practitioner_verification.rs::rejection_requires_a_listed_reason_and_old_affiliation_does_not_carry_over",
+  "apps/rs-backend/tests/practitioner_verification.rs::first_decision_wins_when_two_verifiers_decide_concurrently",
 ]
 
 # E-10 ubah profil dan alamat pasien, permintaan verifikasi ulang karena ubah nama/tanggal lahir, dan

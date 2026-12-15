@@ -419,8 +419,8 @@ fn token_sid(key: &TestRealmKey, realm: &str, sub: &str, sid: &str) -> String {
         "iss": iss(realm), "aud": aud(realm), "sub": sub, "typ": "Bearer",
         "sid": sid, "azp": "app", "iat": now - 5, "exp": now + 300,
     });
-    // Realm `pasien` wajib bukti faktor kedua di `amr` (TD-454).
-    if realm == "pasien" {
+    // Realm `pasien` dan `nakes` wajib bukti faktor kedua di `amr` (TD-454, US-202 B2).
+    if realm == "pasien" || realm == "nakes" {
         claims
             .as_object_mut()
             .unwrap()

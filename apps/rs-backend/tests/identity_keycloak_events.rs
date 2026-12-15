@@ -57,6 +57,7 @@ const CLIENT_ID: &str = "rs-backend-event-reader";
 const SECRET_PASIEN: &str = "rahasia-uji-pasien-0123456789abcdef";
 const SECRET_ADMIN: &str = "rahasia-uji-admin-0123456789abcdef";
 const SECRET_KORPORAT: &str = "rahasia-uji-korporat-0123456789abcdef";
+const SECRET_NAKES: &str = "rahasia-uji-nakes-0123456789abcdef";
 const HR_EMAIL: &str = "hr.uji@example.invalid";
 const FORMER_HR_EMAIL: &str = "hr.lama.uji@example.invalid";
 const PATIENT_EMAIL: &str = "budi.uji@example.invalid";
@@ -318,6 +319,10 @@ async fn start_fake() -> (Fake, SocketAddr) {
         .lock()
         .unwrap()
         .insert("korporat".into(), SECRET_KORPORAT.into());
+    kc.secrets
+        .lock()
+        .unwrap()
+        .insert("nakes".into(), SECRET_NAKES.into());
     let app = Router::new()
         .route("/realms/{realm}/protocol/openid-connect/token", post(token))
         .route("/admin/realms/{realm}/events", get(events))
@@ -458,6 +463,13 @@ fn client(addr: SocketAddr, secret_pasien: &str) -> Arc<KeycloakClient> {
         RealmCredential {
             client_id: CLIENT_ID.into(),
             secret: Sensitive::new(SECRET_KORPORAT.into()),
+        },
+    );
+    creds.insert(
+        IdpRealm::Nakes,
+        RealmCredential {
+            client_id: CLIENT_ID.into(),
+            secret: Sensitive::new(SECRET_NAKES.into()),
         },
     );
     let a: KeycloakAddress = format!("http://{addr}").parse().unwrap();
@@ -1222,7 +1234,12 @@ async fn first_patient_login_activates_pending_patient_account() {
         } else {
             "LOGIN"
         };
-        let mut ev = kc_event(t, kind, user, err, login_details(email));
+        let mail = if user == Some(inactive_kc.as_str()) {
+            "nakes-nonaktif@example.com"
+        } else {
+            email
+        };
+        let mut ev = kc_event(t, kind, user, err, login_details(mail));
         ev["clientId"] = json!("rs-pasien-mobile");
         ev
     };
@@ -1268,6 +1285,127 @@ async fn first_patient_login_activates_pending_patient_account() {
     let a = activated[0];
     assert_eq!(a["event_code"], "e_10");
     assert_eq!(a["object_id"], pending.to_string());
+    assert_eq!(a["before_values"]["status"], "pending_activation");
+    assert_eq!(a["after_values"]["status"], "active");
+    assert!(!serde_json::to_string(&mine).unwrap().contains(email));
+}
+
+/// US-202 B2 (TD-715): login pertama yang berhasil di realm `nakes` mengaktifkan akun tenaga kesehatan yang menunggu
+/// aktivasi, dengan E-10 `health_worker_account_activated` bertenant klinik penaung di transaksi yang sama dengan E-01.
+/// Status verifikasi profil tidak berubah (US-202 AC2). Login gagal, login kedua, dan akun nonaktif tidak berubah.
+#[tokio::test]
+async fn first_health_worker_login_activates_pending_account_with_clinic_tenant() {
+    let _serial = SERIAL.lock().await;
+    let e = env().await;
+    let pending_kc = new_id().hyphenated().to_string();
+    let inactive_kc = new_id().hyphenated().to_string();
+    let email = "nakes-aktivasi@example.com";
+    let pending = insert_account(&e.app, "health_worker", "nakes", &pending_kc, email).await;
+    let inactive = insert_account(
+        &e.app,
+        "health_worker",
+        "nakes",
+        &inactive_kc,
+        "nakes-nonaktif@example.com",
+    )
+    .await;
+    let clinic = new_id();
+    sqlx::query(
+        "INSERT INTO app.partner (id, legal_name, display_name, partner_type, address_line, province_name, \
+                                  city_name, time_zone, system_source, lifecycle_status, integration_status, \
+                                  integration_status_changed_at) \
+         VALUES ($1, 'Klinik Event Sintetis', 'Klinik Event Sintetis', 'clinic', 'Jl. Uji', 'DKI Jakarta', \
+                 'Jakarta Selatan', 'Asia/Jakarta', 'rme_minimal', 'active', 'not_started', now())",
+    )
+    .bind(clinic)
+    .execute(&e.app)
+    .await
+    .unwrap();
+    let profile = new_id();
+    sqlx::query(
+        "INSERT INTO app.health_worker (id, account_id, partner_id, full_name, profession, verification_status) \
+         VALUES ($1, $2, $3, 'dr. Event Sintetis', 'doctor', 'pending')",
+    )
+    .bind(profile)
+    .bind(pending)
+    .bind(clinic)
+    .execute(&e.app)
+    .await
+    .unwrap();
+    for (id, st) in [(pending, "pending_activation"), (inactive, "inactive")] {
+        sqlx::query!("UPDATE app.account SET status = $2 WHERE id = $1", id, st)
+            .execute(&e.app)
+            .await
+            .unwrap();
+    }
+    let t0 = ms(NOW) - 60_000;
+    let pk = Some(pending_kc.as_str());
+    let login = |t: i64, user: Option<&str>, err: Option<&str>| {
+        let kind = if err.is_some() {
+            "LOGIN_ERROR"
+        } else {
+            "LOGIN"
+        };
+        let mail = if user == Some(inactive_kc.as_str()) {
+            "nakes-nonaktif@example.com"
+        } else {
+            email
+        };
+        let mut ev = kc_event(t, kind, user, err, login_details(mail));
+        ev["clientId"] = json!("rs-nakes-mobile");
+        ev
+    };
+    push(
+        &e.kc,
+        "nakes",
+        login(t0, pk, Some("invalid_user_credentials")),
+    );
+    push(
+        &e.kc,
+        "nakes",
+        login(t0 + 1, Some(inactive_kc.as_str()), None),
+    );
+    push(&e.kc, "nakes", login(t0 + 2, pk, None));
+    push(&e.kc, "nakes", login(t0 + 3, pk, None));
+
+    let mut l = lock().await;
+    let clock = FixedClock::new(NOW);
+    let mut puller = Puller::new(
+        options(&[IdpRealm::Nakes], 100),
+        client(e.addr, SECRET_PASIEN),
+        clock.now(),
+    );
+    puller.round(&mut l, &e.app, &clock).await.unwrap();
+    l.release().await.unwrap();
+
+    for (id, want) in [(pending, "active"), (inactive, "inactive")] {
+        let st = sqlx::query_scalar!("SELECT status FROM app.account WHERE id = $1", id)
+            .fetch_one(&e.app)
+            .await
+            .unwrap();
+        assert_eq!(st, want);
+    }
+    let verification: String =
+        sqlx::query_scalar("SELECT verification_status FROM app.health_worker WHERE id = $1")
+            .bind(profile)
+            .fetch_one(&e.app)
+            .await
+            .unwrap();
+    assert_eq!(verification, "pending", "verifikasi profil tidak berubah");
+    let rows = outbox(&e.relay).await;
+    let mine: Vec<Value> = rows
+        .iter()
+        .filter(|r| r["object_id"] == pending.to_string() || r["object_id"] == inactive.to_string())
+        .cloned()
+        .collect();
+    audit_support::assert_events_complete(&mine, &["e_01", "e_02", "e_10"]);
+    let activated = by_action(&mine, "health_worker_account_activated");
+    assert_eq!(activated.len(), 1, "hanya login pertama yang berhasil");
+    let a = activated[0];
+    assert_eq!(a["event_code"], "e_10");
+    assert_eq!(a["object_id"], pending.to_string());
+    assert_eq!(a["actor_account_id"], pending.to_string());
+    assert_eq!(a["tenant_id"], clinic.to_string());
     assert_eq!(a["before_values"]["status"], "pending_activation");
     assert_eq!(a["after_values"]["status"], "active");
     assert!(!serde_json::to_string(&mine).unwrap().contains(email));

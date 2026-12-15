@@ -122,6 +122,15 @@ fn pasien_claims() -> Value {
     c
 }
 
+/// Token tenaga kesehatan seperti terbitan klien realm `nakes` sesudah password + kode WhatsApp (`amr`, US-202 B2).
+fn nakes_claims() -> Value {
+    let mut c = claims(NAKES_ISS, json!(NAKES_AUD));
+    let o = c.as_object_mut().unwrap();
+    o.insert("azp".into(), json!("app-nakes"));
+    o.insert("amr".into(), json!(["pwd", "wa_otp"]));
+    c
+}
+
 async fn verify(f: &Fixture, token: &str) -> Result<authn::AuthContext, AuthError> {
     f.auth.verify(token).await
 }
@@ -561,13 +570,43 @@ async fn pasien_token_without_second_factor_in_amr_is_rejected() {
             "{amr}"
         );
     }
-    // Realm lain belum mewajibkannya (korporat A32-T7, admin TOTP TD-450): tanpa `amr` atau `amr` bukan larik
-    // tetap diterima, sehingga perubahan ini tidak mengubah perilaku realm itu.
-    let mut c = claims(NAKES_ISS, json!(NAKES_AUD));
-    c["azp"] = json!("app-nakes");
-    assert!(verify(&f, &f.nakes.sign(&c).unwrap()).await.is_ok());
-    c["amr"] = json!("pwd");
-    assert!(verify(&f, &f.nakes.sign(&c).unwrap()).await.is_ok());
+    // Realm lain belum mewajibkannya (korporat A32-T7, admin TOTP TD-450): realm mesin `integrasi` tanpa `amr` tetap
+    // diterima, sehingga perubahan ini tidak mengubah perilaku realm itu.
+    let mut c = claims(INTEGRASI_ISS, json!("rs-partner-api"));
+    c.as_object_mut().unwrap().remove("sid");
+    assert!(verify(&f, &f.integrasi.sign(&c).unwrap()).await.is_ok());
+}
+
+#[tokio::test]
+async fn nakes_token_without_second_factor_in_amr_is_rejected() {
+    // US-202 B2: realm `nakes` (turunan `pasien`, KEPUTUSAN-1741) wajib `pwd` + `wa_otp`/`rcode` di `amr` seperti pasien.
+    let f = fixture();
+    for ok in [json!(["pwd", "wa_otp"]), json!(["pwd", "rcode"])] {
+        let mut c = nakes_claims();
+        c["amr"] = ok.clone();
+        assert!(verify(&f, &f.nakes.sign(&c).unwrap()).await.is_ok(), "{ok}");
+    }
+    for amr in [
+        Value::Null,
+        json!([]),
+        json!(["pwd"]),
+        json!(["wa_otp"]),
+        json!(["pwd", "otp"]),
+        json!("pwd"),
+        json!("pwd wa_otp"),
+    ] {
+        let mut c = nakes_claims();
+        if amr.is_null() {
+            c.as_object_mut().unwrap().remove("amr");
+        } else {
+            c["amr"] = amr.clone();
+        }
+        assert_eq!(
+            verify(&f, &f.nakes.sign(&c).unwrap()).await.unwrap_err(),
+            AuthError::MissingSecondFactor,
+            "{amr}"
+        );
+    }
 }
 
 #[tokio::test]
@@ -591,7 +630,7 @@ async fn missing_subject_is_rejected() {
 async fn client_outside_authorized_parties_is_rejected() {
     // Realm nakes dibatasi klien `app-nakes`.
     let f = fixture();
-    let mut c = claims(NAKES_ISS, json!(NAKES_AUD));
+    let mut c = nakes_claims();
     c["azp"] = json!("app-pasien");
     assert_eq!(
         verify(&f, &f.nakes.sign(&c).unwrap()).await.unwrap_err(),

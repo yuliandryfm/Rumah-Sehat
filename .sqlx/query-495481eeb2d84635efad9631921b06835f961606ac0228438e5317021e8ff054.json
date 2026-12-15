@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT payload AS \"payload!\" FROM app.audit_outbox\n           WHERE payload ->> 'event_code' = 'e_05' AND payload -> 'subjects' @> jsonb_build_array(jsonb_build_object('subject_id', $1::text))\n             AND payload ->> 'action_name' <> 'health_worker_application_opened'",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "payload!",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "audit_outbox",
+            "name": "payload"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "495481eeb2d84635efad9631921b06835f961606ac0228438e5317021e8ff054"
+}

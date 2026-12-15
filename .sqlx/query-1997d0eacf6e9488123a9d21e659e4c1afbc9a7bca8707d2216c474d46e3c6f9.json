@@ -1,0 +1,35 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT verification_status, approved_at IS NOT NULL AS \"approved!\" FROM app.health_worker WHERE id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "verification_status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "health_worker",
+            "name": "verification_status"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "approved!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      null
+    ]
+  },
+  "hash": "1997d0eacf6e9488123a9d21e659e4c1afbc9a7bca8707d2216c474d46e3c6f9"
+}

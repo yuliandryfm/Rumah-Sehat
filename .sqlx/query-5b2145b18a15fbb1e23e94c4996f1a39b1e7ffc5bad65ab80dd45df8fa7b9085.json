@@ -1,0 +1,52 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT l.file_id AS \"file_id!\", h.id AS health_worker_id, h.partner_id\n             FROM app.health_worker_license l\n             JOIN app.health_worker h ON h.id = l.health_worker_id\n            WHERE l.id = $1 AND l.deleted_at IS NULL AND h.deleted_at IS NULL AND l.file_id IS NOT NULL",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "file_id!",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "health_worker_license",
+            "name": "file_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "health_worker_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "health_worker",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "partner_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "health_worker",
+            "name": "partner_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "5b2145b18a15fbb1e23e94c4996f1a39b1e7ffc5bad65ab80dd45df8fa7b9085"
+}

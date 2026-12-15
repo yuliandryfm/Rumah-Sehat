@@ -114,7 +114,7 @@ describe("audience mapper klien login di realm-as-code (CR-028, TD-176)", () => 
   }
 
   it("audiens API berbeda per realm (token satu realm tidak ditujukan ke API realm lain)", () => {
-    const nilai = ["AUTH_PATIENT_AUDIENCE", "AUTH_ADMIN_AUDIENCE", "AUTH_CORPORATE_AUDIENCE"].map((n) => env[n]);
+    const nilai = ["AUTH_PATIENT_AUDIENCE", "AUTH_ADMIN_AUDIENCE", "AUTH_CORPORATE_AUDIENCE", "AUTH_HEALTH_WORKER_AUDIENCE"].map((n) => env[n]);
     expect(new Set(nilai).size).toBe(nilai.length);
   });
 });

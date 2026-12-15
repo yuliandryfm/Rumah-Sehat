@@ -1151,6 +1151,9 @@ async fn serve(config: ApiConfig) -> std::io::Result<()> {
     let corporate_jwks =
         HttpJwksSource::new(&config.corporate_realm.jwks_url, Duration::from_secs(5))
             .map_err(|_| setup_failed("auth_corporate_jwks_url"))?;
+    let health_worker_jwks =
+        HttpJwksSource::new(&config.health_worker_realm.jwks_url, Duration::from_secs(5))
+            .map_err(|_| setup_failed("auth_health_worker_jwks_url"))?;
     let authenticator = Authenticator::new(
         AuthnConfig::with_defaults(
             Backend::RuangSehat,
@@ -1181,6 +1184,16 @@ async fn serve(config: ApiConfig) -> std::io::Result<()> {
                     algorithms: vec![Algorithm::RS256],
                     authorized_parties: Vec::new(),
                     jwks: Arc::new(corporate_jwks),
+                },
+                // Realm nakes (US-202 B2): endpoint /practitioner/v1 terautentikasi, pola sama dengan realm pasien
+                // (audience sendiri, bukti faktor kedua `amr` wajib).
+                RealmConfig {
+                    realm: Realm::Nakes,
+                    issuer: config.health_worker_realm.issuer.clone(),
+                    audiences: vec![config.health_worker_realm.audience.clone()],
+                    algorithms: vec![Algorithm::RS256],
+                    authorized_parties: Vec::new(),
+                    jwks: Arc::new(health_worker_jwks),
                 },
             ],
         ),

@@ -170,6 +170,17 @@ pub async fn abandon_health_worker_of_account(
         .map_err(|_| PractitionerError::Database)
 }
 
+/// Klinik penaung profil tenaga kesehatan hidup milik `account_id` (tenant E-10 aktivasi akun, US-202 B2), di
+/// transaksi pemanggil. `None` bila akun tidak punya profil hidup.
+pub async fn clinic_of_account(
+    conn: &mut PgConnection,
+    account_id: Uuid,
+) -> Result<Option<Uuid>, PractitionerError> {
+    super::self_service::clinic_of_account(conn, account_id)
+        .await
+        .map_err(|_| PractitionerError::Database)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

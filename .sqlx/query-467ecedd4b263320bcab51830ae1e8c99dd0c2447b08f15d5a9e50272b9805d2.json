@@ -1,0 +1,52 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT decision, reason_code, created_by AS \"created_by!\" FROM app.health_worker_verification_decision\n           WHERE health_worker_id = $1 ORDER BY created_at, id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "decision",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "health_worker_verification_decision",
+            "name": "decision"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "reason_code",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "health_worker_verification_decision",
+            "name": "reason_code"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "created_by!",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "health_worker_verification_decision",
+            "name": "created_by"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      true
+    ]
+  },
+  "hash": "467ecedd4b263320bcab51830ae1e8c99dd0c2447b08f15d5a9e50272b9805d2"
+}

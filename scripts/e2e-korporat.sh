@@ -490,6 +490,9 @@ proses_api() {
     AUTH_CORPORATE_ISSUER="$KC_URL/realms/korporat" \
     AUTH_CORPORATE_JWKS_URL="$KC_URL/realms/korporat/protocol/openid-connect/certs" \
     AUTH_CORPORATE_AUDIENCE=rs-corporate-api \
+    AUTH_HEALTH_WORKER_ISSUER="$KC_URL/realms/nakes" \
+    AUTH_HEALTH_WORKER_JWKS_URL="$KC_URL/realms/nakes/protocol/openid-connect/certs" \
+    AUTH_HEALTH_WORKER_AUDIENCE=rs-health-worker-api \
     NIK_BLIND_INDEX_KV_PATH=ruang-sehat/blind-index/nik API_DEK_CACHE_TTL_SECONDS=300 API_DEK_CACHE_CAPACITY=1024 \
     OBJECT_STORAGE_ENDPOINT="$S3_URL" OBJECT_STORAGE_REGION=us-east-1 OBJECT_STORAGE_ADDRESSING=path \
     OBJECT_STORAGE_ACCESS_KEY_ID="$S3_ACCESS_KEY" OBJECT_STORAGE_SECRET_ACCESS_KEY="$S3_SECRET_KEY" \

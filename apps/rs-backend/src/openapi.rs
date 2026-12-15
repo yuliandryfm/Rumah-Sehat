@@ -158,6 +158,7 @@ pub struct OpsApiDoc;
         (name = "cms", description = "Konten (CMS) aplikasi dan situs"),
         (name = "identity-verification", description = "Verifikasi identitas oleh Verifikator (US-201)"),
         (name = "corporate-verification", description = "Verifikasi perusahaan oleh Verifikator (US-1902)"),
+        (name = "health-worker-verification", description = "Verifikasi tenaga kesehatan oleh Verifikator: dokumen izin, konfirmasi afiliasi klinik, setuju/tolak (US-203)"),
         (name = "corporate-access-recovery", description = "Pemulihan akses HR oleh Layanan Pelanggan dan Verifikator (ADR-032 butir 7.3)"),
         (name = "corporate-invoices", description = "Invoice B2B korporat: pembatalan dan invoice pengganti oleh Keuangan (US-1909 AC2, CR-047 Paket 5a)"),
         (name = "service-catalog", description = "Master jenis layanan, layanan dan harga rekanan saat onboarding (CR-047 C8, KEPUTUSAN-547)"),
@@ -180,11 +181,12 @@ pub struct BackofficeApiDoc;
 #[openapi(
     info(
         title = "Ruang Sehat: API aplikasi tenaga kesehatan",
-        description = "Endpoint aplikasi mobile tenaga kesehatan (realm nakes). Pendaftaran mandiri dan daftar klinik penaung tanpa login (US-202). Kontrak antar-repo untuk repositori mobile (CR-019). Format respons: ADR-034.",
+        description = "Endpoint aplikasi mobile tenaga kesehatan (realm nakes). Pendaftaran mandiri dan daftar klinik penaung tanpa login (US-202). Endpoint lain wajib token akses klien publik `rs-nakes-mobile` realm `nakes` (Authorization Code + PKCE S256, audience `rs-health-worker-api`) sesudah password lalu kode WhatsApp atau kode pemulihan; token tanpa bukti faktor kedua di klaim `amr` (`pwd` + `wa_otp`/`rcode`) ditolak `401` `2001` seperti token tidak sah lain. Kontrak antar-repo untuk repositori mobile (CR-019). Format respons: ADR-034.",
         version = env!("CARGO_PKG_VERSION")
     ),
     tags(
-        (name = "registration", description = "Pendaftaran tenaga kesehatan dan pilihan klinik penaung (US-202)")
+        (name = "registration", description = "Pendaftaran tenaga kesehatan dan pilihan klinik penaung (US-202)"),
+        (name = "verification", description = "Status verifikasi dan unggah berkas STR/SIP oleh tenaga kesehatan sendiri (US-202 AC2)")
     ),
     modifiers(&BearerAuth)
 )]

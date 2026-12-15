@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE app.health_worker SET verification_status = $2, approved_at = CASE WHEN $2 = 'approved' THEN $4 ELSE approved_at END, updated_at = $4, updated_by = $3 WHERE id = $1 AND deleted_at IS NULL AND verification_status = 'pending'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "de5f1b31876d5e032eeea0cd87114c950f07de89bb69f592c440d27a57abdbe1"
+}

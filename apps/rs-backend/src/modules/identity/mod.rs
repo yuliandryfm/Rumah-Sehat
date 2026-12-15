@@ -69,6 +69,7 @@ mod email_change;
 mod email_change_http;
 mod email_change_repo;
 mod error;
+mod health_worker_activation;
 mod health_worker_http;
 mod health_worker_registration;
 mod http;

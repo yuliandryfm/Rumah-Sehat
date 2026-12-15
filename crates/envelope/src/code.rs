@@ -497,6 +497,11 @@ pub mod codes {
     );
     /// ID settlement DOKU sedang dipakai rekening Aktif klinik lain (DD A5.4 CR-057,
     /// `uqp_partner_bank_account_gateway_recipient_ref_active`); tanpa efek.
+    pub const PARTNER_SETTLEMENT_REF_TAKEN: ResponseCode = ResponseCode::new(
+        "3158",
+        StatusCode::CONFLICT,
+        "ID settlement ini sudah dipakai rekanan lain. Periksa kembali ID dari dashboard DOKU",
+    );
     /// Klinik penaung pendaftaran tenaga kesehatan tidak ada, tidak aktif, terhapus, atau bukan klinik; jawaban sama
     /// untuk semua kasus (US-202 AC4, anti-enumerasi). Bergantung data, jadi 409 dan bukan 422 (pola TD-84).
     pub const HEALTH_WORKER_CLINIC_UNAVAILABLE: ResponseCode = ResponseCode::new(
@@ -504,10 +509,48 @@ pub mod codes {
         StatusCode::CONFLICT,
         "Klinik tidak ditemukan atau tidak aktif. Pilih klinik dari daftar",
     );
-    pub const PARTNER_SETTLEMENT_REF_TAKEN: ResponseCode = ResponseCode::new(
-        "3158",
+    /// Berkas dokumen izin tenaga kesehatan tidak dapat diganti: dokumen jenis itu sudah disetujui Verifikator atau
+    /// tenaga kesehatan sudah terverifikasi (US-202 AC2: melengkapi dokumen hanya saat menunggu verifikasi atau
+    /// ditolak; perpanjangan SIP US-204). Bergantung data, jadi 409 (pola TD-84); tanpa efek.
+    pub const HEALTH_WORKER_LICENSE_LOCKED: ResponseCode = ResponseCode::new(
+        "3161",
         StatusCode::CONFLICT,
-        "ID settlement ini sudah dipakai rekanan lain. Periksa kembali ID dari dashboard DOKU",
+        "Dokumen izin ini sudah disetujui dan tidak dapat diganti",
+    );
+    /// Persetujuan tenaga kesehatan tanpa konfirmasi afiliasi klinik yang dicatat untuk pengajuan ini (US-203 AC2);
+    /// tanpa efek, tercatat E-10 hasil gagal.
+    pub const HEALTH_WORKER_AFFILIATION_NOT_RECORDED: ResponseCode = ResponseCode::new(
+        "3170",
+        StatusCode::CONFLICT,
+        "Catat konfirmasi afiliasi dari klinik sebelum menyetujui",
+    );
+    /// Persetujuan tenaga kesehatan dengan STR atau SIP yang tanggal berakhirnya sudah lewat (tanggal WIB; BR-102);
+    /// tanpa efek, tercatat E-10 hasil gagal.
+    pub const HEALTH_WORKER_LICENSE_EXPIRED: ResponseCode = ResponseCode::new(
+        "3171",
+        StatusCode::CONFLICT,
+        "STR atau SIP sudah berakhir. Pengajuan tidak dapat disetujui",
+    );
+    /// Persetujuan tenaga kesehatan yang berkas STR atau SIP-nya belum diunggah (US-203 AC1 "pengajuan lengkap");
+    /// tanpa efek, tercatat E-10 hasil gagal.
+    pub const HEALTH_WORKER_DOCUMENTS_INCOMPLETE: ResponseCode = ResponseCode::new(
+        "3172",
+        StatusCode::CONFLICT,
+        "Berkas STR dan SIP belum lengkap. Pengajuan tidak dapat disetujui",
+    );
+    /// Keputusan atau pencatatan konfirmasi afiliasi atas pengajuan tenaga kesehatan yang tidak lagi Menunggu
+    /// verifikasi (keputusan pertama menang, TC-US-203-5); tanpa efek, keputusan kalah tercatat E-10 hasil gagal.
+    pub const HEALTH_WORKER_ALREADY_DECIDED: ResponseCode = ResponseCode::new(
+        "3173",
+        StatusCode::CONFLICT,
+        "Pengajuan tenaga kesehatan ini sudah diputuskan",
+    );
+    /// Keputusan atas pengajuan tenaga kesehatan yang dokumennya berubah sejak dibuka Verifikator (`documents_version`
+    /// berbeda); tanpa efek, tercatat E-10 hasil gagal.
+    pub const HEALTH_WORKER_APPLICATION_CHANGED: ResponseCode = ResponseCode::new(
+        "3174",
+        StatusCode::CONFLICT,
+        "Dokumen pengajuan berubah sejak Anda membukanya. Muat ulang lalu periksa kembali",
     );
     pub const SUBMISSION_LOCKED: ResponseCode = ResponseCode::new(
         "3201",
@@ -588,7 +631,7 @@ pub mod codes {
     ];
 
     /// Semua kode modul; test registry mencocokkannya dengan §4 dokumen (dua arah).
-    pub const MODULE: [ResponseCode; 64] = [
+    pub const MODULE: [ResponseCode; 70] = [
         CSRF_REJECTED,
         REAUTHENTICATION_REQUIRED,
         PAYMENT_NOTIFICATION_REJECTED,
@@ -642,6 +685,12 @@ pub mod codes {
         PARTNER_SETTLEMENT_SELF_DECISION,
         PARTNER_SETTLEMENT_REF_TAKEN,
         HEALTH_WORKER_CLINIC_UNAVAILABLE,
+        HEALTH_WORKER_LICENSE_LOCKED,
+        HEALTH_WORKER_AFFILIATION_NOT_RECORDED,
+        HEALTH_WORKER_LICENSE_EXPIRED,
+        HEALTH_WORKER_DOCUMENTS_INCOMPLETE,
+        HEALTH_WORKER_ALREADY_DECIDED,
+        HEALTH_WORKER_APPLICATION_CHANGED,
         SUBMISSION_LOCKED,
         NIK_UNAVAILABLE,
         OWNER_NIK_TAKEN,

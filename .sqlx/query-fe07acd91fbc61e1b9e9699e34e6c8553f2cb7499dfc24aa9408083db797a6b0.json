@@ -1,0 +1,20 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE app.health_worker_affiliation_confirmation SET confirmed_on = $3, confirmation_method = $4, clinic_officer_name = $5, updated_at = $6, updated_by = $7 WHERE id = $1 AND health_worker_id = $2 AND deleted_at IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Date",
+        "Text",
+        "Text",
+        "Timestamptz",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "fe07acd91fbc61e1b9e9699e34e6c8553f2cb7499dfc24aa9408083db797a6b0"
+}

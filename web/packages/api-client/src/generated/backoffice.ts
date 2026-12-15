@@ -1414,6 +1414,131 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/backoffice/v1/health-worker-licenses/{license_id}/document-download-url": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * URL unduh berkas STR, SIP, atau dokumen penugasan berumur pendek (US-203 AC1; ADR-018 butir 3). E-05 tercatat
+         *     sebelum URL terbit; gagal mencatat = tidak ada URL. Dokumen tanpa berkas = `404`.
+         */
+        post: operations["health_worker_license_document_download_url"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backoffice/v1/health-worker-verification-reasons": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Daftar alasan penolakan aktif (hanya baca; dikelola lewat migrasi data, daftar draf US-203 AC3). */
+        get: operations["health_worker_verification_reason_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backoffice/v1/health-worker-verifications": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Antrean pengajuan tenaga kesehatan (bawaan Menunggu verifikasi), terlama lebih dulu (US-203 AC1). */
+        get: operations["health_worker_verification_queue"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backoffice/v1/health-worker-verifications/{health_worker_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Detail pengajuan dengan nomor STR/SIP dan konfirmasi afiliasi (US-203 AC1). Membuka detail tercatat E-05 lebih dulu. */
+        get: operations["health_worker_verification_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backoffice/v1/health-worker-verifications/{health_worker_id}/affiliation-confirmation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mencatat konfirmasi afiliasi dari klinik penaung: tanggal, cara konfirmasi, nama petugas klinik (US-203 AC1).
+         *     Pencatatan ulang selama Menunggu verifikasi memperbarui catatan yang sama. Dicatat E-10.
+         */
+        post: operations["health_worker_verification_affiliation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backoffice/v1/health-worker-verifications/{health_worker_id}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Menyetujui pengajuan (US-203 AC1, AC2; BR-102): tenaga kesehatan Disetujui dan dokumen terbuka Disetujui. */
+        post: operations["health_worker_verification_approve"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backoffice/v1/health-worker-verifications/{health_worker_id}/reject": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Menolak pengajuan dengan kode alasan dari daftar (US-203 AC3); tenaga kesehatan dapat memperbaiki pengajuan. */
+        post: operations["health_worker_verification_reject"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/backoffice/v1/identity-verification-reasons": {
         parameters: {
             query?: never;
@@ -4068,6 +4193,48 @@ export interface components {
              */
             partner_note: string;
         };
+        /** @description Respons konfirmasi afiliasi tersimpan. */
+        HealthWorkerAffiliationEnvelope: {
+            data: components["schemas"]["HwAffiliationRecordedDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /** @description Respons detail pengajuan tenaga kesehatan. */
+        HealthWorkerApplicationEnvelope: {
+            data: components["schemas"]["HwApplicationDetailDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /** @description Respons keputusan verifikasi tenaga kesehatan. */
+        HealthWorkerDecisionEnvelope: {
+            data: components["schemas"]["HwDecisionResultDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /** @description Respons URL unduh berkas dokumen izin. */
+        HealthWorkerLicenseUrlEnvelope: {
+            data: components["schemas"]["HwLicenseDocumentUrlDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /** @description Respons antrean verifikasi tenaga kesehatan. */
+        HealthWorkerQueueEnvelope: {
+            data: components["schemas"]["HealthWorkerQueuePage"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /** @description `data` daftar berpaginasi kursor, sama dengan `envelope::ItemPage`. */
+        HealthWorkerQueuePage: {
+            /** @description Apakah masih ada data setelah halaman ini. */
+            has_more: boolean;
+            items: components["schemas"]["HwQueueItemDto"][];
+            /** @description Cursor halaman berikutnya; `null` bila tidak ada. */
+            next_cursor: string | null;
+        };
+        /** @description `data` daftar tanpa paginasi, sama dengan `envelope::ItemList`. */
+        HealthWorkerReasonList: {
+            items: components["schemas"]["HwReasonDto"][];
+        };
+        /** @description Respons daftar alasan penolakan tenaga kesehatan. */
+        HealthWorkerReasonsEnvelope: {
+            data: components["schemas"]["HealthWorkerReasonList"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
         /** @description Satu baris riwayat status. */
         HistoryDto: {
             /**
@@ -4082,6 +4249,204 @@ export interface components {
             /** Format: int32 */
             version: number;
         };
+        /** @description Konfirmasi afiliasi yang tercatat. */
+        HwAffiliationDto: {
+            clinic_officer_name: string;
+            confirmation_method: string;
+            /** Format: date */
+            confirmed_on: string;
+            /** @description Dicatat setelah keputusan terakhir, sehingga berlaku untuk pengajuan ini (US-203 AC2). */
+            current: boolean;
+            /**
+             * Format: date-time
+             * @description Waktu dicatat atau terakhir diperbarui.
+             */
+            recorded_at: string;
+        };
+        /** @description Konfirmasi afiliasi tersimpan. */
+        HwAffiliationRecordedDto: {
+            health_worker_id: string;
+            /** Format: date-time */
+            recorded_at: string;
+        };
+        /** @description Konfirmasi afiliasi dari klinik penaung (US-203 AC1). */
+        HwAffiliationRequest: {
+            /**
+             * @description Nama petugas klinik yang mengonfirmasi (1-100 karakter).
+             * @example Petugas Sintetis
+             */
+            clinic_officer_name: string;
+            /**
+             * @description Cara konfirmasi (1-200 karakter), misalnya telepon atau email ke klinik.
+             * @example Telepon ke nomor resmi klinik
+             */
+            confirmation_method: string;
+            /**
+             * Format: date
+             * @description Tanggal klinik mengonfirmasi (`YYYY-MM-DD`, tidak setelah hari ini menurut WIB).
+             * @example 2026-12-14
+             */
+            confirmed_on: string;
+        };
+        /** @description Detail pengajuan tenaga kesehatan. */
+        HwApplicationDetailDto: {
+            affiliation?: components["schemas"]["HwAffiliationDto"] | null;
+            /** Format: date-time */
+            approved_at?: string | null;
+            /** @description Pengajuan masih Menunggu verifikasi sehingga dapat diputuskan. */
+            can_decide: boolean;
+            checks: components["schemas"]["HwApprovalChecksDto"];
+            clinic: components["schemas"]["HwClinicDto"];
+            /** @description Token versi pengajuan; dikirim kembali saat menyetujui atau menolak. */
+            documents_version: string;
+            full_name: string;
+            health_worker_id: string;
+            last_decision?: components["schemas"]["HwLastDecisionDto"] | null;
+            licenses: components["schemas"]["HwLicenseDto"][];
+            profession: components["schemas"]["HwProfessionDto"];
+            /** Format: date-time */
+            registered_at: string;
+            verification_status: components["schemas"]["HwVerificationStatusDto"];
+        };
+        /** @description Syarat persetujuan (US-203 AC1, AC2; BR-102) untuk tampilan. */
+        HwApprovalChecksDto: {
+            /** @description Konfirmasi afiliasi berlaku untuk pengajuan ini. */
+            affiliation_recorded: boolean;
+            /** @description STR dan SIP berberkas. */
+            documents_complete: boolean;
+            /** @description Tidak ada dokumen terbuka yang sudah berakhir. */
+            licenses_valid: boolean;
+        };
+        /** @description Persetujuan pengajuan. */
+        HwApproveRequest: {
+            /**
+             * @description `documents_version` dari detail yang dilihat Verifikator (dikirim apa adanya).
+             * @example 9f2c0e7d5b1a3c4e6f8091a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f
+             */
+            documents_version: string;
+        };
+        /** @description Klinik penaung. */
+        HwClinicDto: {
+            /** @description Klinik masih aktif (belum terhapus, berjenis klinik, Aktif). */
+            active: boolean;
+            /** @description Kota; `null` bila rekanan tidak ditemukan. */
+            city_name?: string | null;
+            /** @description Nama tampilan; `null` bila rekanan tidak ditemukan. */
+            display_name?: string | null;
+            partner_id: string;
+        };
+        /**
+         * @description Jenis keputusan.
+         * @enum {string}
+         */
+        HwDecisionDto: "approved" | "rejected";
+        /** @description Hasil keputusan. */
+        HwDecisionResultDto: {
+            /** Format: date-time */
+            decided_at: string;
+            health_worker_id: string;
+            /** @description Kode alasan penolakan; `null` bila disetujui. */
+            reason_code?: string | null;
+            verification_status: components["schemas"]["HwVerificationStatusDto"];
+        };
+        /**
+         * @description Jenis dokumen izin (DD A4.2; daftar final `[TIDAK DIKETAHUI]` L-07).
+         * @enum {string}
+         */
+        HwDocumentTypeDto: "str" | "sip" | "assignment_letter";
+        /** @description Keputusan terakhir. */
+        HwLastDecisionDto: {
+            /** Format: date-time */
+            decided_at: string;
+            decision: components["schemas"]["HwDecisionDto"];
+            /** @description Kode alasan penolakan; `null` bila disetujui. */
+            reason_code?: string | null;
+        };
+        /** @description URL unduh berkas dokumen izin berumur pendek (ADR-018 butir 3). URL adalah rahasia. */
+        HwLicenseDocumentUrlDto: {
+            /** Format: date-time */
+            expires_at: string;
+            mime_type: string;
+            /** Format: int32 */
+            size_bytes: number;
+            url: string;
+        };
+        /** @description Satu dokumen izin. */
+        HwLicenseDto: {
+            /** Format: date-time */
+            added_at: string;
+            /** @description Nomor dokumen sebagaimana diisi tenaga kesehatan. */
+            document_number?: string | null;
+            document_type_code: components["schemas"]["HwDocumentTypeDto"];
+            /** @description Tanggal berakhir sudah lewat menurut tanggal WIB. */
+            expired: boolean;
+            /**
+             * Format: date
+             * @description Tanggal berakhir (wajib untuk SIP).
+             */
+            expires_on?: string | null;
+            /** @description Berkas sudah diunggah; URL unduh hanya dapat diminta bila `true`. */
+            has_file: boolean;
+            license_id: string;
+            review_status: components["schemas"]["HwReviewStatusDto"];
+        };
+        /**
+         * @description Jenis tenaga kesehatan (CHECK `ck_health_worker_profession`, US-202 AC1).
+         * @enum {string}
+         */
+        HwProfessionDto: "doctor" | "psychologist" | "physiotherapist" | "medical_staff";
+        /** @description Satu pengajuan di antrean. Tanpa nomor STR/SIP. */
+        HwQueueItemDto: {
+            /** @description Konfirmasi afiliasi klinik sudah dicatat untuk pengajuan ini. */
+            affiliation_recorded: boolean;
+            clinic: components["schemas"]["HwClinicDto"];
+            /** @description STR dan SIP sudah berberkas dan tidak ada dokumen terbuka tanpa berkas. */
+            documents_complete: boolean;
+            /** @example dr. Nakes Sintetis */
+            full_name: string;
+            health_worker_id: string;
+            profession: components["schemas"]["HwProfessionDto"];
+            /**
+             * Format: date-time
+             * @description Waktu pendaftaran.
+             */
+            registered_at: string;
+            /**
+             * Format: date
+             * @description Tanggal berakhir SIP terdekat; `null` bila belum ada SIP.
+             */
+            sip_expires_on?: string | null;
+            verification_status: components["schemas"]["HwVerificationStatusDto"];
+        };
+        /** @description Alasan penolakan aktif. */
+        HwReasonDto: {
+            /** @example str_document_invalid */
+            code: string;
+            label: string;
+        };
+        /** @description Penolakan pengajuan dengan kode alasan dari daftar (US-203 AC3). */
+        HwRejectRequest: {
+            /**
+             * @description `documents_version` dari detail yang dilihat Verifikator (dikirim apa adanya).
+             * @example 9f2c0e7d5b1a3c4e6f8091a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f
+             */
+            documents_version: string;
+            /**
+             * @description Kode alasan dari `GET /backoffice/v1/health-worker-verification-reasons`.
+             * @example str_document_invalid
+             */
+            reason_code: string;
+        };
+        /**
+         * @description Status pemeriksaan dokumen (DD A4.2; `superseded` tidak ditampilkan).
+         * @enum {string}
+         */
+        HwReviewStatusDto: "pending" | "approved" | "rejected";
+        /**
+         * @description Status verifikasi (DD A4.1).
+         * @enum {string}
+         */
+        HwVerificationStatusDto: "pending" | "approved" | "rejected";
         /** @description Permintaan slot unggah gambar konten. */
         ImageSlotRequest: {
             /**
@@ -12913,6 +13278,560 @@ export interface operations {
             };
             /** @description Bukan Keuangan atau Super Admin. */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    health_worker_license_document_download_url: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID dokumen izin (UUID). */
+                license_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description URL unduh berumur pendek. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HealthWorkerLicenseUrlEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan Verifikator (termasuk Super Admin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Dokumen, pengajuan, atau berkas tidak ada. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    health_worker_verification_reason_list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Daftar alasan penolakan. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HealthWorkerReasonsEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan Verifikator (termasuk Super Admin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    health_worker_verification_queue: {
+        parameters: {
+            query?: {
+                /** @description Status pengajuan (bawaan `pending`). */
+                status?: "pending" | "approved" | "rejected";
+                /** @description Hanya profesi ini. */
+                profession?: "doctor" | "psychologist" | "physiotherapist" | "medical_staff";
+                /** @description Cursor dari `data.next_cursor` halaman sebelumnya, dikirim apa adanya (opaque). */
+                cursor?: string;
+                /** @description Jumlah item (1-100, bawaan 20). */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Antrean. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HealthWorkerQueueEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan Verifikator (termasuk Super Admin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Parameter tidak valid. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    health_worker_verification_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID tenaga kesehatan (UUID). */
+                health_worker_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Detail pengajuan. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HealthWorkerApplicationEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan Verifikator (termasuk Super Admin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Pengajuan tidak ada. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    health_worker_verification_affiliation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID tenaga kesehatan (UUID). */
+                health_worker_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HwAffiliationRequest"];
+            };
+        };
+        responses: {
+            /** @description Konfirmasi afiliasi tersimpan. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HealthWorkerAffiliationEnvelope"];
+                };
+            };
+            /** @description Badan permintaan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan Verifikator (termasuk Super Admin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Pengajuan tidak ada. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3173: pengajuan tidak lagi Menunggu verifikasi. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789). */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan bukan application/json. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Tanggal bukan YYYY-MM-DD atau setelah hari ini (WIB), cara konfirmasi atau nama petugas kosong atau terlalu panjang. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    health_worker_verification_approve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID tenaga kesehatan (UUID). */
+                health_worker_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HwApproveRequest"];
+            };
+        };
+        responses: {
+            /** @description Disetujui. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HealthWorkerDecisionEnvelope"];
+                };
+            };
+            /** @description Badan permintaan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan Verifikator (termasuk Super Admin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Pengajuan tidak ada. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3170: konfirmasi afiliasi klinik belum dicatat untuk pengajuan ini (US-203 AC2). 3171: STR atau SIP sudah berakhir (BR-102). 3172: berkas STR atau SIP belum lengkap. 3173: pengajuan sudah diputuskan (keputusan pertama menang). 3174: dokumen pengajuan berubah sejak dibuka. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789). */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan bukan application/json. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Isian tidak lengkap atau bertipe salah. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    health_worker_verification_reject: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID tenaga kesehatan (UUID). */
+                health_worker_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HwRejectRequest"];
+            };
+        };
+        responses: {
+            /** @description Ditolak. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HealthWorkerDecisionEnvelope"];
+                };
+            };
+            /** @description Badan permintaan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan Verifikator (termasuk Super Admin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Pengajuan tidak ada. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3173: pengajuan sudah diputuskan (keputusan pertama menang). 3174: dokumen pengajuan berubah sejak dibuka. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789). */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan bukan application/json. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Alasan kosong atau di luar daftar. */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

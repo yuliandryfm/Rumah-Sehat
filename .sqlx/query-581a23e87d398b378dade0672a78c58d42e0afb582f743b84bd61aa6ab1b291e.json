@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.health_worker (id, created_at, account_id, partner_id, full_name, profession, verification_status) VALUES ($1, now() - make_interval(mins => $2), $3, $4, 'dr. Nakes Sintetis', $5, 'pending')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int4",
+        "Uuid",
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "581a23e87d398b378dade0672a78c58d42e0afb582f743b84bd61aa6ab1b291e"
+}

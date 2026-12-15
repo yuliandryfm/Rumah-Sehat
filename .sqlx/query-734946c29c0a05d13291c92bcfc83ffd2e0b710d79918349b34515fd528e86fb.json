@@ -1,0 +1,113 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT h.id, h.full_name, h.profession, h.partner_id, h.verification_status, h.created_at,\n                  (EXISTS (SELECT 1 FROM app.health_worker_license l\n                            WHERE l.health_worker_id = h.id AND l.deleted_at IS NULL\n                              AND l.review_status <> 'superseded' AND l.document_type_code = 'str'\n                              AND l.file_id IS NOT NULL)\n                   AND EXISTS (SELECT 1 FROM app.health_worker_license l\n                                WHERE l.health_worker_id = h.id AND l.deleted_at IS NULL\n                                  AND l.review_status <> 'superseded' AND l.document_type_code = 'sip'\n                                  AND l.file_id IS NOT NULL)\n                   AND NOT EXISTS (SELECT 1 FROM app.health_worker_license l\n                                    WHERE l.health_worker_id = h.id AND l.deleted_at IS NULL\n                                      AND l.review_status <> 'superseded' AND l.file_id IS NULL))\n                    AS \"documents_complete!\",\n                  (SELECT min(l.expires_on) FROM app.health_worker_license l\n                    WHERE l.health_worker_id = h.id AND l.deleted_at IS NULL\n                      AND l.review_status <> 'superseded' AND l.document_type_code = 'sip') AS sip_expires_on,\n                  EXISTS (SELECT 1 FROM app.health_worker_affiliation_confirmation c\n                           WHERE c.health_worker_id = h.id AND c.deleted_at IS NULL\n                             AND c.updated_at > coalesce((SELECT max(d.created_at)\n                                                            FROM app.health_worker_verification_decision d\n                                                           WHERE d.health_worker_id = h.id), '-infinity'))\n                    AS \"affiliation_recorded!\"\n           FROM app.health_worker h\n           WHERE h.deleted_at IS NULL AND h.verification_status = $1\n             AND ($2::text IS NULL OR h.profession = $2)\n             AND ($3::timestamptz IS NULL OR (h.created_at, h.id) > ($3, $4::uuid))\n           ORDER BY h.created_at, h.id\n           LIMIT $5",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "health_worker",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "full_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "health_worker",
+            "name": "full_name"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "profession",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "health_worker",
+            "name": "profession"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "partner_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "health_worker",
+            "name": "partner_id"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "verification_status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "health_worker",
+            "name": "verification_status"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "health_worker",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "documents_complete!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 7,
+        "name": "sip_expires_on",
+        "type_info": "Date",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 8,
+        "name": "affiliation_recorded!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Timestamptz",
+        "Uuid",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "734946c29c0a05d13291c92bcfc83ffd2e0b710d79918349b34515fd528e86fb"
+}

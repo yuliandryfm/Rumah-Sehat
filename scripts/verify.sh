@@ -285,7 +285,8 @@ schemathesis_run() { # contract test: backend efemeral di 127.0.0.1 (port acak) 
   # tidak butuh Keycloak; kuota email per alamat (Valkey) gagal-tertutup diam, jawaban tetap seragam.
   # Realm pasien (F1-T61) sama seperti realm admin: JWKS di loopback yang tidak melayani, jadi endpoint
   # /patient/v1 selalu dijawab 401 di sini; skenario bertoken diuji test integrasi. Realm korporat (F1-T100)
-  # sama: endpoint /v1/corporate selalu 401 di sini; isolasi tenant diuji tests/corporate_isolation.rs.
+  # sama: endpoint /v1/corporate selalu 401 di sini; isolasi tenant diuji tests/corporate_isolation.rs. Realm nakes
+  # (US-202 B2) sama: endpoint /practitioner/v1 terautentikasi selalu 401 di sini.
   API_DATABASE_URL="$RS_TEST_DB_APP_URL" \
     API_VALKEY_URL="redis://127.0.0.1:9" API_VALKEY_OP_TIMEOUT_MS=50 \
     AUTH_ADMIN_ISSUER="https://auth.ruang-sehat.invalid/realms/admin" \
@@ -297,6 +298,9 @@ schemathesis_run() { # contract test: backend efemeral di 127.0.0.1 (port acak) 
     AUTH_CORPORATE_ISSUER="https://auth.ruang-sehat.invalid/realms/korporat" \
     AUTH_CORPORATE_JWKS_URL="http://127.0.0.1:9/realms/korporat/protocol/openid-connect/certs" \
     AUTH_CORPORATE_AUDIENCE="rs-corporate-api" \
+    AUTH_HEALTH_WORKER_ISSUER="https://auth.ruang-sehat.invalid/realms/nakes" \
+    AUTH_HEALTH_WORKER_JWKS_URL="http://127.0.0.1:9/realms/nakes/protocol/openid-connect/certs" \
+    AUTH_HEALTH_WORKER_AUDIENCE="rs-health-worker-api" \
     OPENBAO_ADDR="$ST_BAO_ADDR" OPENBAO_TOKEN="$ST_BAO_TOKEN" \
     NIK_BLIND_INDEX_KV_PATH=ruang-sehat/blind-index/nik \
     API_DEK_CACHE_TTL_SECONDS=300 API_DEK_CACHE_CAPACITY=64 \

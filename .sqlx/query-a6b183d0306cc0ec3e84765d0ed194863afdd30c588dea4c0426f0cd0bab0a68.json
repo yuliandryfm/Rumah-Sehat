@@ -1,0 +1,20 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.health_worker_affiliation_confirmation (id, created_at, created_by, updated_at, updated_by, health_worker_id, confirmed_on, confirmation_method, clinic_officer_name) VALUES ($1, $2, $3, $2, $3, $4, $5, $6, $7)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz",
+        "Uuid",
+        "Uuid",
+        "Date",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "a6b183d0306cc0ec3e84765d0ed194863afdd30c588dea4c0426f0cd0bab0a68"
+}

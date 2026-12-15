@@ -368,7 +368,12 @@ pub fn check_payload(payload: &Json) -> Vec<Violation> {
                 is_uuid(s.get("subject_id"))
                     && matches!(
                         s.get("subject_kind").and_then(Json::as_str),
-                        Some("care_recipient" | "rme_patient" | "corporate_participant")
+                        Some(
+                            "care_recipient"
+                                | "rme_patient"
+                                | "corporate_participant"
+                                | "health_worker"
+                        )
                     )
             }) => {}
         _ => push("subjects", "shape", InvalidValue),
@@ -922,6 +927,23 @@ mod tests {
                 json!([{"subject_id": "0190f5c2-7c1a-7000-8000-000000000009", "subject_kind": "corporate_participant"}])
             )),
             []
+        );
+        // US-203: E-05 detail pengajuan tenaga kesehatan membawa subjek `health_worker`; jenis lain di luar daftar ditolak.
+        assert_eq!(
+            rules(&with(
+                with(e05.clone(), "tenant_id", tenant.clone()),
+                "subjects",
+                json!([{"subject_id": "0190f5c2-7c1a-7000-8000-00000000000a", "subject_kind": "health_worker"}])
+            )),
+            []
+        );
+        assert_eq!(
+            rules(&with(
+                e05.clone(),
+                "subjects",
+                json!([{"subject_id": "0190f5c2-7c1a-7000-8000-00000000000a", "subject_kind": "practitioner"}])
+            )),
+            [("subjects", "shape")]
         );
         for code in ["e_06", "e_07", "e_13", "e_15", "e_17"] {
             assert!(
