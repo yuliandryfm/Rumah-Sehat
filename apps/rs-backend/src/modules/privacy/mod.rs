@@ -19,6 +19,10 @@
 //! US-1601 AC2, AC4 (bagian backend): penarikan persetujuan `POST /patient/v1/consents/withdrawals`, berkas
 //! `withdraw_*`; status "Persetujuan ditarik" lewat `profile::api`. AC3 (pesanan terdampak) menunggu modul pesanan.
 //!
+//! US-104 AC4 (bagian pemberitahuan versi baru) dan TD-709: keadaan persetujuan pasien
+//! `GET /patient/v1/consent-status` dan teks versi terjadwal `GET /patient/v1/consent-texts/upcoming`, berkas
+//! `status_*`.
+//!
 //! US-1604 (bagian backend): salinan data pribadi (`/patient/v1/data-subject-requests/{request_id}/data-export`; tabel
 //! DD A17.5), berkas `export_*`.
 
@@ -48,6 +52,8 @@ mod records_http;
 mod records_service;
 mod repo;
 mod service;
+mod status_http;
+mod status_service;
 mod withdraw_http;
 mod withdraw_repo;
 mod withdraw_service;
@@ -63,6 +69,7 @@ pub(crate) fn patient_router() -> PolicyRouter<AppState> {
         .merge(grant_http::router())
         .merge(withdraw_http::router())
         .merge(export_http::router())
+        .merge(status_http::router())
 }
 
 /// Rute API backoffice modul ini (`openapi/backoffice.json`): pemrosesan permintaan hak subjek data oleh Petugas PDP

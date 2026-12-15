@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.complaint_ticket_attachment (id, created_at, created_by, complaint_ticket_message_id, file_id) VALUES ($1, $2, $3, $4, $5)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz",
+        "Uuid",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "ea594cf9b9ecd2acd3b0158f35f961aeecabb2f1ef8ed30fc55ea77f2addb014"
+}

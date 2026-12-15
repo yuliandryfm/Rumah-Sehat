@@ -64,25 +64,64 @@ pub(super) async fn active_text(
     else {
         return Ok(None);
     };
-    let content = parse_content(&v.content).map_err(|p| {
-        tracing::error!(error = p.code(), "consent_text_invalid");
-        PrivacyError::Internal("consent_content")
-    })?;
+    let content = parse_version(&v)?;
     if drafts == DraftPolicy::Reject && content.draft_notice.is_some() {
         // Production tidak menyajikan teks draf (KEPUTUSAN-289): sama dengan tidak ada versi berlaku (503),
         // isi draf tidak dibocorkan.
         tracing::error!("consent_text_draft_rejected");
         return Err(PrivacyError::Unavailable);
     }
+    with_items(conn, v, content).await.map(Some)
+}
+
+/// Versi teks persetujuan jenis `consent_type` terjadwal berikutnya (terbit, `effective_from > now` paling awal):
+/// teks yang wajib diberitahukan kepada pasien sebelum tanggal berlakunya (US-104 AC4, Pasal 21 ayat (2) UU PDP).
+/// `None` bila tidak ada. Dengan `DraftPolicy::Reject`, versi terjadwal yang masih draf dianggap belum dapat
+/// diumumkan (`None`, isi tidak dibocorkan); bila tetap draf sampai tanggal berlakunya, teks berlaku menjadi `503`
+/// (KEPUTUSAN-289) dan kesiapan production tidak terpenuhi.
+pub(super) async fn upcoming_text(
+    conn: &mut PgConnection,
+    consent_type: ConsentType,
+    now: OffsetDateTime,
+    drafts: DraftPolicy,
+) -> Result<Option<ActiveConsentText>, PrivacyError> {
+    let Some(v) = repo::upcoming_version(&mut *conn, consent_type.as_str(), now)
+        .await
+        .map_err(|_| PrivacyError::Unavailable)?
+    else {
+        return Ok(None);
+    };
+    let content = parse_version(&v)?;
+    if drafts == DraftPolicy::Reject && content.draft_notice.is_some() {
+        tracing::error!("upcoming_consent_text_draft_hidden");
+        return Ok(None);
+    }
+    with_items(conn, v, content).await.map(Some)
+}
+
+/// Isi versi yang sudah tervalidasi (`rs-consent-text/1`); isi rusak = `500`.
+fn parse_version(v: &repo::VersionRow) -> Result<ConsentContent, PrivacyError> {
+    parse_content(&v.content).map_err(|p| {
+        tracing::error!(error = p.code(), "consent_text_invalid");
+        PrivacyError::Internal("consent_content")
+    })
+}
+
+/// Versi beserta butirnya. Versi tanpa butir wajib tidak disajikan (`500`): versi itu akan meloloskan pendaftaran
+/// atau persetujuan ulang tanpa persetujuan (US-101 AC4, US-104 AC5).
+async fn with_items(
+    conn: &mut PgConnection,
+    v: repo::VersionRow,
+    content: ConsentContent,
+) -> Result<ActiveConsentText, PrivacyError> {
     let items = repo::items(&mut *conn, v.id)
         .await
         .map_err(|_| PrivacyError::Unavailable)?;
     if !items.iter().any(|i| i.is_required) {
-        // Versi tanpa butir wajib akan meloloskan pendaftaran tanpa persetujuan (US-101 AC4): tidak disajikan.
         tracing::error!("consent_text_without_required_item");
         return Err(PrivacyError::Internal("consent_items"));
     }
-    Ok(Some(ActiveConsentText {
+    Ok(ActiveConsentText {
         version_id: v.id,
         consent_type: v.consent_type,
         version_label: v.version_label,
@@ -99,7 +138,7 @@ pub(super) async fn active_text(
                 sort_order: i.sort_order,
             })
             .collect(),
-    }))
+    })
 }
 
 /// Teks persetujuan yang berlaku untuk layar pendaftaran (US-104 AC1). Tanpa versi berlaku = 503.

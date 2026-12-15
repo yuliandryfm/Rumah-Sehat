@@ -181,6 +181,10 @@ pub enum UploadPurpose {
     /// izin"). Bucket `license_document`, kategori `health_worker_license_document`. Foto JPG/PNG atau PDF dengan
     /// pemeriksaan konten aktif (TC-US-202-3). Daftar dokumen wajib final `[TIDAK DIKETAHUI]` (L-07).
     HealthWorkerLicenseDocument,
+    /// Foto lampiran tiket keluhan yang diunggah pasien (US-1103 AC1, DD A16.5 `complaint_ticket_attachment`). Bucket
+    /// `claim_evidence` (DD A16.5: "sensitivitas setara" bukti klaim), kategori `complaint_photo`, wadah retensi
+    /// `complaint_ticket`. Hanya foto JPG/PNG (PRD US-1103 AC1 "lampiran foto"), dikode ulang tanpa metadata.
+    ComplaintPhoto,
     /// Salinan data pribadi buatan sistem (US-1604 AC1, DD A17.5 `data_export_package`): bucket `export`, kategori
     /// `data_export`. Tidak pernah diunggah klien (slot unggah ditolak, [`Self::allows`] selalu `false`); berkas ditulis
     /// lewat `api::upload_generated_file` dan dibuka pemiliknya lewat `api::issue_download_url`.
@@ -198,6 +202,7 @@ impl UploadPurpose {
             Self::PartnerBankDocument => LogicalBucket::LicenseDocument,
             Self::PartnerLicenseDocument => LogicalBucket::LicenseDocument,
             Self::HealthWorkerLicenseDocument => LogicalBucket::LicenseDocument,
+            Self::ComplaintPhoto => LogicalBucket::ClaimEvidence,
             Self::DataExport => LogicalBucket::Export,
         }
     }
@@ -213,6 +218,7 @@ impl UploadPurpose {
             Self::PartnerBankDocument => "partner_bank_document",
             Self::PartnerLicenseDocument => "partner_license_document",
             Self::HealthWorkerLicenseDocument => "health_worker_license_document",
+            Self::ComplaintPhoto => "complaint_photo",
             Self::DataExport => "data_export",
         }
     }
@@ -226,7 +232,7 @@ impl UploadPurpose {
     /// perusahaan (F1-T102).
     pub fn allows(self, format: FileFormat) -> bool {
         match self {
-            Self::KtpPhoto | Self::KkPhoto | Self::ContentImage => {
+            Self::KtpPhoto | Self::KkPhoto | Self::ContentImage | Self::ComplaintPhoto => {
                 matches!(format, FileFormat::Jpeg | FileFormat::Png)
             }
             Self::CorporateDocument
@@ -575,6 +581,15 @@ mod tests {
         for f in [FileFormat::Jpeg, FileFormat::Png, FileFormat::Pdf] {
             assert!(UploadPurpose::HealthWorkerLicenseDocument.allows(f));
         }
+        // trace: US-1103 AC1 (foto lampiran keluhan: bucket bukti klaim, kategori sendiri, hanya foto).
+        assert_eq!(
+            UploadPurpose::ComplaintPhoto.bucket(),
+            LogicalBucket::ClaimEvidence
+        );
+        assert_eq!(UploadPurpose::ComplaintPhoto.category(), "complaint_photo");
+        assert!(UploadPurpose::ComplaintPhoto.allows(FileFormat::Jpeg));
+        assert!(UploadPurpose::ComplaintPhoto.allows(FileFormat::Png));
+        assert!(!UploadPurpose::ComplaintPhoto.allows(FileFormat::Pdf));
         for b in LogicalBucket::ALL {
             assert_eq!(LogicalBucket::parse(b.as_str()), Some(b));
         }

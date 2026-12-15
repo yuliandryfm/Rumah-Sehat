@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT count(*) AS \"n!\" FROM app.consent_item i\n            WHERE i.consent_text_version_id = $1 AND i.deleted_at IS NULL AND i.is_required\n              AND (SELECT r.action FROM app.consent_record r\n                    WHERE r.patient_id = $2 AND r.consent_item_id = i.id AND r.care_recipient_id IS NULL\n                    ORDER BY r.created_at DESC, r.id DESC\n                    LIMIT 1) IS DISTINCT FROM 'granted'",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "n!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "a278d6ab6cb79578105181543180be75bc700e8a4cc84d6e1f75159fb75dc379"
+}

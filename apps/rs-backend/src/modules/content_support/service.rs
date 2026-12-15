@@ -736,7 +736,7 @@ pub(super) async fn app_items(
 
 // ---------------------------------------------------------------- gambar konten (F1-T93)
 
-fn file_error(e: FileError) -> ContentError {
+pub(super) fn file_error(e: FileError) -> ContentError {
     match e {
         FileError::NotFound => ContentError::NotFound,
         FileError::TooLarge => ContentError::PayloadTooLarge,

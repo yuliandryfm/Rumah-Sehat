@@ -14,6 +14,7 @@
 
 pub mod api;
 mod app_content_http;
+mod complaint_attachment;
 mod complaint_domain;
 mod complaint_dto;
 mod complaint_http;

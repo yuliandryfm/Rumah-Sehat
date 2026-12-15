@@ -8,7 +8,9 @@ use super::complaint_service::{
     ForwardView, HistoryView, MessageView, PatientTicketView, ReplyAccepted, StaffTicketView,
     TicketCreated, TicketSummary,
 };
+use crate::modules::platform::api::{DownloadTicket, UploadInstruction, UploadTicket};
 use crate::openapi::envelope_schema;
+use foundation::Uuid;
 use serde::{Deserialize, Serialize};
 use std::fmt;
 use time::OffsetDateTime;
@@ -21,6 +23,12 @@ pub(super) struct DtoError;
 
 fn ts(t: OffsetDateTime) -> Result<String, DtoError> {
     t.format(&Rfc3339).map_err(|_| DtoError)
+}
+
+fn ids(v: Vec<Uuid>) -> Vec<String> {
+    v.into_iter()
+        .map(|id| id.hyphenated().to_string())
+        .collect()
 }
 
 /// Status tiket di kontrak: Baru, Diproses, Menunggu pasien, Selesai (US-1104 AC1).
@@ -90,7 +98,7 @@ pub(super) struct QueueParams {
 
 // ----- permintaan -----
 
-/// Pengajuan tiket (US-1103 AC1). Pesanan terkait dan lampiran foto belum didukung (AC bertahap).
+/// Pengajuan tiket (US-1103 AC1). Pesanan terkait belum didukung (AC bertahap, TD-94).
 #[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub(super) struct CreateComplaintRequest {
@@ -99,6 +107,11 @@ pub(super) struct CreateComplaintRequest {
     /// Deskripsi keluhan (1-2000 karakter). Dapat memuat data kesehatan; tidak pernah diteruskan ke rekanan.
     #[schema(max_length = 2000, example = "Pembayaran saya terpotong dua kali.")]
     pub(super) body: String,
+    /// Lampiran foto opsional: ID slot dari `POST /patient/v1/complaint-photo-upload-slots` yang berkasnya sudah
+    /// diunggah (paling banyak 3, tanpa duplikat).
+    #[serde(default)]
+    #[schema(max_items = 3)]
+    pub(super) photo_upload_slot_ids: Vec<String>,
 }
 
 impl fmt::Debug for CreateComplaintRequest {
@@ -121,6 +134,149 @@ pub(super) struct BodyRequest {
 impl fmt::Debug for BodyRequest {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("BodyRequest").finish_non_exhaustive()
+    }
+}
+
+/// Balasan pasien (US-1103 AC2) dengan lampiran foto opsional (US-1103 AC1).
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ComplaintPatientReplyRequest {
+    /// Teks (1-2000 karakter).
+    #[schema(max_length = 2000)]
+    pub(super) body: String,
+    /// Lampiran foto opsional: ID slot dari `POST /patient/v1/complaint-photo-upload-slots` yang berkasnya sudah
+    /// diunggah (paling banyak 3, tanpa duplikat).
+    #[serde(default)]
+    #[schema(max_items = 3)]
+    pub(super) photo_upload_slot_ids: Vec<String>,
+}
+
+impl fmt::Debug for ComplaintPatientReplyRequest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ComplaintPatientReplyRequest")
+            .field("photos", &self.photo_upload_slot_ids.len())
+            .finish_non_exhaustive()
+    }
+}
+
+/// Permintaan slot unggah foto lampiran keluhan.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ComplaintPhotoSlotRequest {
+    /// Jenis yang dinyatakan: `image/jpeg` atau `image/png` (isi tetap diperiksa setelah unggah).
+    #[schema(example = "image/jpeg")]
+    pub(super) content_type: String,
+    /// Ukuran berkas (byte), maksimal 5.242.880 (KEPUTUSAN-08).
+    #[schema(example = 204800, minimum = 1, maximum = 5242880)]
+    pub(super) size_bytes: u64,
+}
+
+/// Pasangan nama-nilai (field formulir POST atau header PUT); bagian dari tanda tangan URL unggah (rahasia
+/// berumur pendek, tanpa `Debug`).
+#[derive(Serialize, ToSchema)]
+pub(super) struct ComplaintPhotoNameValueDto {
+    pub(super) name: String,
+    pub(super) value: String,
+}
+
+/// Cara unggah langsung ke object storage.
+#[derive(Debug, Clone, Copy, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum ComplaintPhotoUploadMethodDto {
+    /// `multipart/form-data` POST ke `url` dengan semua `fields`, berkas sebagai field `file` terakhir.
+    Post,
+    /// `PUT` ke `url` dengan `headers` persis.
+    Put,
+}
+
+/// Slot unggah foto yang diterbitkan. `url`, `fields`, dan `headers` rahasia berumur pendek: `Debug` manual
+/// menyamarkannya.
+#[derive(Serialize, ToSchema)]
+pub(super) struct ComplaintPhotoSlotDto {
+    #[schema(example = "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b")]
+    pub(super) upload_slot_id: String,
+    #[schema(format = DateTime)]
+    pub(super) expires_at: String,
+    pub(super) method: ComplaintPhotoUploadMethodDto,
+    pub(super) url: String,
+    /// Field formulir (POST); kosong untuk PUT.
+    pub(super) fields: Vec<ComplaintPhotoNameValueDto>,
+    /// Header wajib (PUT); kosong untuk POST.
+    pub(super) headers: Vec<ComplaintPhotoNameValueDto>,
+}
+
+impl fmt::Debug for ComplaintPhotoSlotDto {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ComplaintPhotoSlotDto")
+            .field("upload_slot_id", &self.upload_slot_id)
+            .field("expires_at", &self.expires_at)
+            .field("url", &"[REDACTED]")
+            .finish_non_exhaustive()
+    }
+}
+
+fn pairs(v: Vec<(String, String)>) -> Vec<ComplaintPhotoNameValueDto> {
+    v.into_iter()
+        .map(|(name, value)| ComplaintPhotoNameValueDto { name, value })
+        .collect()
+}
+
+impl ComplaintPhotoSlotDto {
+    pub(super) fn from_ticket(t: UploadTicket) -> Result<Self, DtoError> {
+        let (method, url, fields, headers) = match t.instruction {
+            UploadInstruction::Post { url, fields } => (
+                ComplaintPhotoUploadMethodDto::Post,
+                url,
+                pairs(fields),
+                Vec::new(),
+            ),
+            UploadInstruction::Put { url, headers } => (
+                ComplaintPhotoUploadMethodDto::Put,
+                url,
+                Vec::new(),
+                pairs(headers),
+            ),
+        };
+        Ok(Self {
+            upload_slot_id: t.upload_slot_id.hyphenated().to_string(),
+            expires_at: ts(t.expires_at)?,
+            method,
+            url,
+            fields,
+            headers,
+        })
+    }
+}
+
+/// URL unduh foto lampiran berumur pendek (ADR-018 butir 3). URL rahasia: `Debug` menyamarkannya.
+#[derive(Serialize, ToSchema)]
+pub(super) struct ComplaintPhotoUrlDto {
+    pub(super) url: String,
+    #[schema(format = DateTime)]
+    pub(super) expires_at: String,
+    #[schema(example = "image/jpeg")]
+    pub(super) mime_type: String,
+    #[schema(example = 204_800)]
+    pub(super) size_bytes: i32,
+}
+
+impl fmt::Debug for ComplaintPhotoUrlDto {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ComplaintPhotoUrlDto")
+            .field("url", &"[REDACTED]")
+            .field("expires_at", &self.expires_at)
+            .finish_non_exhaustive()
+    }
+}
+
+impl ComplaintPhotoUrlDto {
+    pub(super) fn from_ticket(t: DownloadTicket) -> Result<Self, DtoError> {
+        Ok(Self {
+            url: t.url,
+            expires_at: ts(t.expires_at)?,
+            mime_type: t.mime_type,
+            size_bytes: t.size_bytes,
+        })
     }
 }
 
@@ -165,6 +321,8 @@ pub(super) struct TicketCreatedDto {
     pub(super) status: TicketStatusDto,
     #[schema(format = DateTime)]
     pub(super) created_at: String,
+    /// ID lampiran foto pesan pertama (urut masukan; kosong bila tanpa foto).
+    pub(super) photo_ids: Vec<String>,
 }
 
 impl TicketCreatedDto {
@@ -174,6 +332,7 @@ impl TicketCreatedDto {
             ticket_number: v.ticket_number,
             status: v.status.into(),
             created_at: ts(v.created_at)?,
+            photo_ids: ids(v.photo_ids),
         })
     }
 }
@@ -225,6 +384,8 @@ pub(super) struct PatientMessageDto {
     pub(super) author: PatientAuthorDto,
     /// Teks pesan; `null` bila datanya sudah dimusnahkan sesuai retensi.
     pub(super) body: Option<String>,
+    /// ID lampiran foto pesan ini; URL unduh lewat `POST .../photos/{photo_id}/download-url`.
+    pub(super) photo_ids: Vec<String>,
     #[schema(format = DateTime)]
     pub(super) created_at: String,
 }
@@ -249,6 +410,7 @@ impl PatientMessageDto {
             message_id: v.id.hyphenated().to_string(),
             author,
             body: v.body,
+            photo_ids: ids(v.attachments),
             created_at: ts(v.created_at)?,
         })
     }
@@ -295,6 +457,8 @@ pub(super) struct ReplyDto {
     pub(super) ticket_status: TicketStatusDto,
     /// Balasan membuka kembali tiket yang sudah Selesai (US-1104 AC3).
     pub(super) reopened: bool,
+    /// ID lampiran foto balasan (urut masukan; kosong bila tanpa foto).
+    pub(super) photo_ids: Vec<String>,
 }
 
 impl ReplyDto {
@@ -303,6 +467,7 @@ impl ReplyDto {
             message_id: v.message_id.hyphenated().to_string(),
             ticket_status: v.status.into(),
             reopened: v.reopened,
+            photo_ids: ids(v.photo_ids),
         }
     }
 }
@@ -329,6 +494,8 @@ pub(super) struct StaffMessageDto {
     pub(super) visible_to_partner: bool,
     /// Teks pesan; `null` bila datanya sudah dimusnahkan sesuai retensi.
     pub(super) body: Option<String>,
+    /// ID lampiran foto pesan pasien; URL unduh lewat `POST .../photos/{photo_id}/download-url` (dicatat E-05).
+    pub(super) photo_ids: Vec<String>,
     #[schema(format = DateTime)]
     pub(super) created_at: String,
 }
@@ -354,6 +521,7 @@ impl StaffMessageDto {
             author_type,
             visible_to_partner: v.visible_to_partner,
             body: v.body,
+            photo_ids: ids(v.attachments),
             created_at: ts(v.created_at)?,
         })
     }
@@ -503,6 +671,19 @@ envelope_schema!(
     }
 );
 envelope_schema!(
+    /// Bentuk dokumentasi respons slot unggah foto keluhan.
+    ComplaintPhotoSlotEnvelope {
+        data: ComplaintPhotoSlotDto,
+        created
+    }
+);
+envelope_schema!(
+    /// Bentuk dokumentasi respons URL unduh foto keluhan.
+    ComplaintPhotoUrlEnvelope {
+        data: ComplaintPhotoUrlDto
+    }
+);
+envelope_schema!(
     /// Bentuk dokumentasi respons daftar ringkasan tiket.
     TicketListEnvelope {
         page: TicketSummaryDto,
@@ -529,6 +710,7 @@ mod tests {
             author_type: "partner_response_record",
             visible_to_partner: true,
             body: Some("x".into()),
+            attachments: vec![],
         };
         assert!(PatientMessageDto::from_view(v).is_err());
     }
@@ -540,6 +722,7 @@ mod tests {
             author_type: StaffAuthorDto::Patient,
             visible_to_partner: false,
             body: Some("RAHASIA-KESEHATAN".into()),
+            photo_ids: vec![],
             created_at: "t".into(),
         };
         assert!(!format!("{dto:?}").contains("RAHASIA"));

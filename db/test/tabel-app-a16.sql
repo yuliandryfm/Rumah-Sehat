@@ -1,5 +1,5 @@
 -- db/test/tabel-app-a16.sql: test tabel A16 layanan pelanggan (complaint_ticket, _status_event, _state, _message,
--- _forward; US-1103/US-1104) di database ruang_sehat. Didahului db/test/lib.sql; dijalankan superuser setelah
+-- _forward, _attachment; US-1103/US-1104) di database ruang_sehat. Didahului db/test/lib.sql; dijalankan superuser setelah
 -- migrasi. Aturan kelas generik (T-06/T-07/T-08) di db/test/kelas-app.sql bagian A, T-01/T-20 generik di
 -- db/test/katalog.sql. Berkas ini memeriksa struktur khusus (komentar kelas, hak persis, trigger penolak) dan
 -- perilaku dengan role sungguhan (positif dan negatif). Satu transaksi yang di-ROLLBACK. Data sintetis.
@@ -13,7 +13,8 @@ SELECT pg_temp.uji_nol('A16 komentar kelas: T (tiket, pesan, penerusan), R (riwa
                        ('app.complaint_ticket_status_event', 'class:R module:konten alias:ct_status_event'),
                        ('app.complaint_ticket_state', 'class:P module:konten alias:ct_state'),
                        ('app.complaint_ticket_message', 'class:T module:konten alias:ct_message'),
-                       ('app.complaint_ticket_forward', 'class:T module:konten alias:ct_forward')) v(t, harap)
+                       ('app.complaint_ticket_forward', 'class:T module:konten alias:ct_forward'),
+                       ('app.complaint_ticket_attachment', 'class:T module:konten alias:ct_attachment')) v(t, harap)
          WHERE obj_description(t::regclass, 'pg_class') IS DISTINCT FROM harap));
 SELECT pg_temp.uji_nol('A16 hak tabel persis: T dan R rs_app S,I; P rs_app S,I,U (tanpa DELETE); tanpa relay, rotasi kunci, PUBLIC',
   ARRAY(SELECT format('%s: %s', v.t, coalesce(a.k, '<kosong>'))
@@ -21,18 +22,20 @@ SELECT pg_temp.uji_nol('A16 hak tabel persis: T dan R rs_app S,I; P rs_app S,I,U
                        ('app.complaint_ticket_status_event', 'rs_app:INSERT,rs_app:SELECT'),
                        ('app.complaint_ticket_state', 'rs_app:INSERT,rs_app:SELECT,rs_app:UPDATE'),
                        ('app.complaint_ticket_message', 'rs_app:INSERT,rs_app:SELECT'),
-                       ('app.complaint_ticket_forward', 'rs_app:INSERT,rs_app:SELECT')) v(t, harap)
+                       ('app.complaint_ticket_forward', 'rs_app:INSERT,rs_app:SELECT'),
+                       ('app.complaint_ticket_attachment', 'rs_app:INSERT,rs_app:SELECT')) v(t, harap)
           LEFT JOIN LATERAL (SELECT string_agg(CASE WHEN x.grantee = 0 THEN 'PUBLIC' ELSE pg_get_userbyid(x.grantee) END || ':' || x.privilege_type,
                                                ',' ORDER BY 1) AS k
                                FROM pg_class c, aclexplode(c.relacl) x
                               WHERE c.oid = v.t::regclass AND x.grantee <> c.relowner) a ON true
          WHERE a.k IS DISTINCT FROM v.harap));
-SELECT pg_temp.uji_nol('A16 hak per kolom pekerja privasi persis: tiket (id, created_at, patient_id, data_key_id), pesan (id, created_at, complaint_ticket_id, data_key_id), riwayat (id, note_data_key_id); tanpa UPDATE per kolom',
+SELECT pg_temp.uji_nol('A16 hak per kolom pekerja privasi persis: tiket (id, created_at, patient_id, data_key_id), pesan (id, created_at, complaint_ticket_id, data_key_id), riwayat (id, note_data_key_id), lampiran (id, created_at, complaint_ticket_message_id, file_id); tanpa UPDATE per kolom',
   ARRAY(SELECT format('%s %s %s: %s', att.attrelid::regclass, x.privilege_type, pg_get_userbyid(x.grantee),
                       string_agg(att.attname::text, ',' ORDER BY att.attname))
           FROM pg_attribute att, aclexplode(att.attacl) x
          WHERE att.attrelid = ANY (ARRAY['app.complaint_ticket', 'app.complaint_ticket_status_event', 'app.complaint_ticket_state',
-                                         'app.complaint_ticket_message', 'app.complaint_ticket_forward']::regclass[]::oid[])
+                                         'app.complaint_ticket_message', 'app.complaint_ticket_forward',
+                                         'app.complaint_ticket_attachment']::regclass[]::oid[])
            AND att.attnum > 0 AND NOT att.attisdropped
          GROUP BY att.attrelid, x.privilege_type, x.grantee
         HAVING NOT (x.privilege_type = 'SELECT' AND pg_get_userbyid(x.grantee) = 'rs_privacy_worker'
@@ -41,13 +44,16 @@ SELECT pg_temp.uji_nol('A16 hak per kolom pekerja privasi persis: tiket (id, cre
                       OR (att.attrelid = 'app.complaint_ticket_message'::regclass
                           AND string_agg(att.attname::text, ',' ORDER BY att.attname) = 'complaint_ticket_id,created_at,data_key_id,id')
                       OR (att.attrelid = 'app.complaint_ticket_status_event'::regclass
-                          AND string_agg(att.attname::text, ',' ORDER BY att.attname) = 'id,note_data_key_id')))));
+                          AND string_agg(att.attname::text, ',' ORDER BY att.attname) = 'id,note_data_key_id')
+                      OR (att.attrelid = 'app.complaint_ticket_attachment'::regclass
+                          AND string_agg(att.attname::text, ',' ORDER BY att.attname) = 'complaint_ticket_message_id,created_at,file_id,id')))));
 SELECT pg_temp.uji_nol('A16 trigger penolak UPDATE/DELETE dan TRUNCATE pada T dan R; proyeksi tanpa trigger',
   ARRAY(SELECT format('%s: %s', v.t, coalesce(g.k, '<kosong>'))
           FROM (VALUES ('app.complaint_ticket', 'tg_complaint_ticket_reject_truncate,tg_complaint_ticket_reject_ud'),
                        ('app.complaint_ticket_status_event', 'tg_ct_status_event_reject_truncate,tg_ct_status_event_reject_ud'),
                        ('app.complaint_ticket_message', 'tg_ct_message_reject_truncate,tg_ct_message_reject_ud'),
                        ('app.complaint_ticket_forward', 'tg_ct_forward_reject_truncate,tg_ct_forward_reject_ud'),
+                       ('app.complaint_ticket_attachment', 'tg_ct_attachment_reject_truncate,tg_ct_attachment_reject_ud'),
                        ('app.complaint_ticket_state', NULL)) v(t, harap)
           LEFT JOIN LATERAL (SELECT string_agg(tgname::text, ',' ORDER BY tgname) AS k FROM pg_trigger
                               WHERE tgrelid = v.t::regclass AND NOT tgisinternal) g ON true
@@ -64,11 +70,18 @@ SELECT pg_temp.uji_nol('A16 kolom persis: tiket tanpa data pribadi selain FK pas
           ('app.complaint_ticket_message',
            'id:uuid:nn,created_at:timestamp with time zone:nn,created_by:uuid:n,complaint_ticket_id:uuid:nn,author_type:text:nn,author_account_id:uuid:nn,body_enc:bytea:nn,visible_to_partner:boolean:nn,data_key_id:uuid:nn'),
           ('app.complaint_ticket_forward',
-           'id:uuid:nn,created_at:timestamp with time zone:nn,created_by:uuid:n,complaint_ticket_id:uuid:nn,partner_id:uuid:nn')) v(t, harap),
+           'id:uuid:nn,created_at:timestamp with time zone:nn,created_by:uuid:n,complaint_ticket_id:uuid:nn,partner_id:uuid:nn'),
+          ('app.complaint_ticket_attachment',
+           'id:uuid:nn,created_at:timestamp with time zone:nn,created_by:uuid:n,complaint_ticket_message_id:uuid:nn,file_id:uuid:nn')) v(t, harap),
         LATERAL (SELECT string_agg(attname || ':' || format_type(atttypid, atttypmod) || ':' || CASE WHEN attnotnull THEN 'nn' ELSE 'n' END,
                                    ',' ORDER BY attnum) AS x
                    FROM pg_attribute WHERE attrelid = v.t::regclass AND attnum > 0 AND NOT attisdropped) s
          WHERE s.x IS DISTINCT FROM v.harap));
+SELECT pg_temp.uji_nol('A16.5 index lampiran persis: pk, UQ berkas, pelayan FK pesan (DD A16.5)',
+  ARRAY(SELECT pg_temp.uji_indeks('app.complaint_ticket_attachment', ARRAY[
+    'CREATE UNIQUE INDEX pk_complaint_ticket_attachment ON app.complaint_ticket_attachment USING btree (id)',
+    'CREATE UNIQUE INDEX uq_ct_attachment_file_id ON app.complaint_ticket_attachment USING btree (file_id)',
+    'CREATE INDEX ix_ct_attachment_complaint_ticket_message_id ON app.complaint_ticket_attachment USING btree (complaint_ticket_message_id)'])));
 
 -- 2. Perilaku dengan role sungguhan. Semua di-ROLLBACK.
 BEGIN;
@@ -83,6 +96,15 @@ INSERT INTO app.data_key (id, container_type, container_id, wrapped_dek, kek_ref
   VALUES ('00000000-0000-7000-8000-0000000a1621', 'complaint_ticket', '00000000-0000-7000-8000-0000000a1631', '\x0102', 'openbao-transit:transit:rs-dek-kek:v1'),
          ('00000000-0000-7000-8000-0000000a1622', 'complaint_ticket', '00000000-0000-7000-8000-0000000a1632', '\x0102', 'openbao-transit:transit:rs-dek-kek:v1'),
          ('00000000-0000-7000-8000-0000000a1623', 'complaint_ticket', '00000000-0000-7000-8000-0000000a1633', '\x0102', 'openbao-transit:transit:rs-dek-kek:v1');
+-- Dua berkas foto keluhan tervalidasi (A19.6; ditulis modul platform di produksi).
+INSERT INTO app.stored_file (id, created_by, bucket, object_key, category, owner_account_id, container_type, container_id,
+                             mime_type, size_bytes, sha256, validated_at)
+  VALUES ('00000000-0000-7000-8000-0000000a1671', '00000000-0000-7000-8000-0000000a1601', 'claim_evidence',
+          'files/00000000-0000-7000-8000-0000000a1671', 'complaint_photo', '00000000-0000-7000-8000-0000000a1601',
+          'complaint_ticket', '00000000-0000-7000-8000-0000000a1631', 'image/jpeg', 1024, decode(repeat('ab', 32), 'hex'), now()),
+         ('00000000-0000-7000-8000-0000000a1672', '00000000-0000-7000-8000-0000000a1601', 'claim_evidence',
+          'files/00000000-0000-7000-8000-0000000a1672', 'complaint_photo', '00000000-0000-7000-8000-0000000a1601',
+          'complaint_ticket', '00000000-0000-7000-8000-0000000a1631', 'image/png', 2048, decode(repeat('cd', 32), 'hex'), now());
 RESET ROLE;
 
 SELECT pg_temp.uji_boleh('A16 rs_api membuat tiket, riwayat versi 1, proyeksi, pesan pasien, dan penerusan', 'rs_api',
@@ -172,6 +194,35 @@ SELECT pg_temp.uji_tolak('A16 NEG penerusan ganda ke rekanan yang sama', 'rs_api
   $q$INSERT INTO app.complaint_ticket_forward (id, complaint_ticket_id, partner_id)
        VALUES ('00000000-0000-7000-8000-0000000a1662', '00000000-0000-7000-8000-0000000a1631', '00000000-0000-7000-8000-0000000a16f1')$q$,
   '23505', 'uq_ct_forward_complaint_ticket_id_partner_id');
+SELECT pg_temp.uji_boleh('A16.5 rs_api melampirkan foto pada pesan pasien (US-1103 AC1)', 'rs_api',
+  $q$INSERT INTO app.complaint_ticket_attachment (id, created_by, complaint_ticket_message_id, file_id)
+       VALUES ('00000000-0000-7000-8000-0000000a1681', '00000000-0000-7000-8000-0000000a1601',
+               '00000000-0000-7000-8000-0000000a1651', '00000000-0000-7000-8000-0000000a1671')$q$);
+SELECT pg_temp.uji_tolak('A16.5 NEG satu berkas untuk dua lampiran', 'rs_api',
+  $q$INSERT INTO app.complaint_ticket_attachment (id, complaint_ticket_message_id, file_id)
+       VALUES ('00000000-0000-7000-8000-0000000a1682', '00000000-0000-7000-8000-0000000a1651', '00000000-0000-7000-8000-0000000a1671')$q$,
+  '23505', 'uq_ct_attachment_file_id');
+SELECT pg_temp.uji_tolak('A16.5 NEG lampiran untuk pesan yang tidak ada', 'rs_api',
+  $q$INSERT INTO app.complaint_ticket_attachment (id, complaint_ticket_message_id, file_id)
+       VALUES ('00000000-0000-7000-8000-0000000a1682', '00000000-0000-7000-8000-0000000affff', '00000000-0000-7000-8000-0000000a1672')$q$,
+  '23503', 'fk_ct_attachment_complaint_ticket_message_id');
+SELECT pg_temp.uji_tolak('A16.5 NEG lampiran untuk berkas yang tidak ada', 'rs_api',
+  $q$INSERT INTO app.complaint_ticket_attachment (id, complaint_ticket_message_id, file_id)
+       VALUES ('00000000-0000-7000-8000-0000000a1682', '00000000-0000-7000-8000-0000000a1651', '00000000-0000-7000-8000-0000000affff')$q$,
+  '23503', 'fk_ct_attachment_file_id');
+SELECT pg_temp.uji_tolak('A16.5 NEG rs_api UPDATE lampiran (Transaksi, ADR-004)', 'rs_api',
+  $q$UPDATE app.complaint_ticket_attachment SET file_id = '00000000-0000-7000-8000-0000000a1672'$q$, '42501',
+  'permission denied for table complaint_ticket_attachment');
+SELECT pg_temp.uji_tolak('A16.5 NEG pemilik DELETE lampiran ditolak trigger', 'rs_migration',
+  $q$DELETE FROM app.complaint_ticket_attachment$q$, '42501',
+  '^immutable_violation: DELETE on app\.complaint_ticket_attachment rejected$');
+SELECT pg_temp.uji_tolak('A16.5 NEG pemilik TRUNCATE lampiran ditolak trigger', 'rs_migration',
+  $q$TRUNCATE app.complaint_ticket_attachment$q$, '42501',
+  '^immutable_violation: TRUNCATE on app\.complaint_ticket_attachment rejected$');
+SELECT pg_temp.uji_boleh('A16.5 pekerja privasi membaca ID lampiran dan berkasnya', 'rs_privacy_worker_login',
+  $q$SELECT id, created_at, complaint_ticket_message_id, file_id FROM app.complaint_ticket_attachment$q$, 1);
+SELECT pg_temp.uji_tolak('A16.5 NEG relay audit membaca lampiran', 'rs_audit_relay_login',
+  $q$SELECT id FROM app.complaint_ticket_attachment$q$, '42501', 'permission denied for table complaint_ticket_attachment');
 SELECT pg_temp.uji_tolak('A16 NEG rs_api UPDATE tiket (Transaksi, ADR-004)', 'rs_api',
   $q$UPDATE app.complaint_ticket SET category = 'other'$q$, '42501', 'permission denied for table complaint_ticket');
 SELECT pg_temp.uji_tolak('A16 NEG rs_api DELETE proyeksi (tanpa DELETE, ADR-008)', 'rs_api',
@@ -196,7 +247,8 @@ ROLLBACK;
 DO $$
 BEGIN
   IF EXISTS (SELECT 1 FROM app.complaint_ticket) OR EXISTS (SELECT 1 FROM app.complaint_ticket_message)
-     OR EXISTS (SELECT 1 FROM app.complaint_ticket_forward) OR EXISTS (SELECT 1 FROM app.account) THEN
+     OR EXISTS (SELECT 1 FROM app.complaint_ticket_forward) OR EXISTS (SELECT 1 FROM app.complaint_ticket_attachment)
+     OR EXISTS (SELECT 1 FROM app.account) THEN
     RAISE EXCEPTION 'GAGAL pembersihan tabel-app-a16: data uji tersisa';
   END IF;
   RAISE NOTICE 'LULUS pembersihan tabel-app-a16: tidak ada data uji tersisa (ROLLBACK)';

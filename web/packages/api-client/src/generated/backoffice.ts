@@ -472,6 +472,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/backoffice/v1/complaints/{ticket_id}/photos/{photo_id}/download-url": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * URL unduh berumur pendek untuk satu foto lampiran tiket (US-1104). Akses dicatat E-05 dengan subjek pemilik tiket
+         *     dan di-commit sebelum URL diterbitkan (ADR-018 butir 3, PRD §7.1).
+         */
+        post: operations["complaint_staff_photo_download_url"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/backoffice/v1/complaints/{ticket_id}/replies": {
         parameters: {
             query?: never;
@@ -3113,6 +3133,24 @@ export interface components {
          * @enum {string}
          */
         Channel: "app" | "site" | "app_and_site";
+        /** @description URL unduh foto lampiran berumur pendek (ADR-018 butir 3). URL rahasia: `Debug` menyamarkannya. */
+        ComplaintPhotoUrlDto: {
+            /** Format: date-time */
+            expires_at: string;
+            /** @example image/jpeg */
+            mime_type: string;
+            /**
+             * Format: int32
+             * @example 204800
+             */
+            size_bytes: number;
+            url: string;
+        };
+        /** @description Bentuk dokumentasi respons URL unduh foto keluhan. */
+        ComplaintPhotoUrlEnvelope: {
+            data: components["schemas"]["ComplaintPhotoUrlDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
         /** @description Konten di backoffice (termasuk isi untuk pratinjau, US-1101 AC1). */
         ContentDto: {
             body?: string | null;
@@ -6092,6 +6130,8 @@ export interface components {
             created_at: string;
             /** @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b */
             message_id: string;
+            /** @description ID lampiran foto pesan pasien; URL unduh lewat `POST .../photos/{photo_id}/download-url` (dicatat E-05). */
+            photo_ids: string[];
             /** @description Pesan ini terlihat admin rekanan di portal (US-1203). Pesan pasien tidak pernah `true`. */
             visible_to_partner: boolean;
         };
@@ -8730,6 +8770,67 @@ export interface operations {
             };
             /** @description Batas penggunaan tercapai (1006): tiket per hari, balasan per hari, tiket terbuka, atau pesan per tiket (nilai sementara, KEPUTUSAN-568). */
             429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    complaint_staff_photo_download_url: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID tiket (UUID). */
+                ticket_id: string;
+                /** @description ID foto lampiran (UUID) dari `photo_ids` pesan. */
+                photo_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description URL unduh diterbitkan. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComplaintPhotoUrlEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Akun tanpa sub-peran Layanan Pelanggan. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Tiket atau foto tidak ada, atau foto bukan milik tiket itu. */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

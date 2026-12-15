@@ -39,6 +39,51 @@ pub(super) async fn active_version(
     .await
 }
 
+/// Versi teks jenis `consent_type` yang sudah terbit dan belum terhapus dengan `effective_from > now` paling awal:
+/// versi terjadwal berikutnya yang wajib diberitahukan sebelum tanggal berlakunya (US-104 AC4, Pasal 21 ayat (2)
+/// UU PDP). Tabel kecil (beberapa versi per jenis), tanpa indeks khusus.
+pub(super) async fn upcoming_version(
+    conn: &mut PgConnection,
+    consent_type: &str,
+    now: OffsetDateTime,
+) -> Result<Option<VersionRow>, sqlx::Error> {
+    sqlx::query_as!(
+        VersionRow,
+        "SELECT id, consent_type, version_label, content, effective_from \
+         FROM app.consent_text_version \
+         WHERE consent_type = $1 AND deleted_at IS NULL AND published_at IS NOT NULL \
+           AND effective_from > $2 \
+         ORDER BY effective_from ASC, id ASC \
+         LIMIT 1",
+        consent_type,
+        now,
+    )
+    .fetch_optional(conn)
+    .await
+}
+
+/// Jumlah butir wajib aktif versi `version_id` yang bukti terakhirnya untuk pasien `patient_id` (tingkat pasien,
+/// `care_recipient_id` kosong) bukan `granted`: belum pernah disetujui atau sudah ditarik. `0` = versi itu sudah
+/// disetujui pasien (US-104 AC4, AC5). Urutan bukti sama dengan [`latest_patient_records`] (jam server lalu `id`).
+pub(super) async fn missing_required_grants(
+    conn: &mut PgConnection,
+    version_id: Uuid,
+    patient_id: Uuid,
+) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar!(
+        r#"SELECT count(*) AS "n!" FROM app.consent_item i
+            WHERE i.consent_text_version_id = $1 AND i.deleted_at IS NULL AND i.is_required
+              AND (SELECT r.action FROM app.consent_record r
+                    WHERE r.patient_id = $2 AND r.consent_item_id = i.id AND r.care_recipient_id IS NULL
+                    ORDER BY r.created_at DESC, r.id DESC
+                    LIMIT 1) IS DISTINCT FROM 'granted'"#,
+        version_id,
+        patient_id,
+    )
+    .fetch_one(conn)
+    .await
+}
+
 /// Butir aktif satu versi, urut tampilan.
 pub(super) struct ItemRow {
     pub(super) id: Uuid,

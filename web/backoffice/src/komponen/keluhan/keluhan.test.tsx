@@ -33,6 +33,7 @@ const detail = (o: Partial<Detail> = {}): Detail => ({
       visible_to_partner: false,
       body: TEKS_KLINIS,
       created_at: "2027-03-01T01:01:00Z",
+      photo_ids: [],
     },
   ],
   forwards: [],
@@ -137,8 +138,8 @@ describe("detail tiket", () => {
       forwards: [{ partner_id: PARTNER, forwarded_at: "2027-03-01T02:00:00Z" }],
       messages: [
         ...detail().messages,
-        { message_id: "m2", author_type: "rs_admin", visible_to_partner: true, body: "Mohon konfirmasi transaksi.", created_at: "2027-03-01T02:00:00Z" },
-        { message_id: "m3", author_type: "partner_response_record", visible_to_partner: true, body: null, created_at: "2027-03-01T03:00:00Z" },
+        { message_id: "m2", author_type: "rs_admin", visible_to_partner: true, body: "Mohon konfirmasi transaksi.", created_at: "2027-03-01T02:00:00Z", photo_ids: [] },
+        { message_id: "m3", author_type: "partner_response_record", visible_to_partner: true, body: null, created_at: "2027-03-01T03:00:00Z", photo_ids: [] },
       ],
     });
     render(<DetailKeluhan csrfToken="csrf" ticketId={ID} klien={klienUji({ detail: () => ok(d) })} />);

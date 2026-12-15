@@ -427,6 +427,76 @@ pub(super) async fn insert_forward(
     Ok(())
 }
 
+/// Satu lampiran foto (A16.5) di transaksi pemanggil, bersama pesan yang dilampirinya.
+pub(super) async fn insert_attachment(
+    conn: &mut PgConnection,
+    id: Uuid,
+    created_at: OffsetDateTime,
+    created_by: Uuid,
+    message_id: Uuid,
+    file_id: Uuid,
+) -> Result<(), RepoError> {
+    sqlx::query!(
+        "INSERT INTO app.complaint_ticket_attachment \
+             (id, created_at, created_by, complaint_ticket_message_id, file_id) \
+         VALUES ($1, $2, $3, $4, $5)",
+        id,
+        created_at,
+        created_by,
+        message_id,
+        file_id,
+    )
+    .execute(conn)
+    .await
+    .map_err(map_db)?;
+    Ok(())
+}
+
+/// Satu lampiran tersimpan: ID lampiran dan pesannya.
+pub(super) struct AttachmentRow {
+    pub(super) id: Uuid,
+    pub(super) message_id: Uuid,
+}
+
+/// Lampiran semua pesan satu tiket, urut waktu lalu ID (index `ix_ct_attachment_complaint_ticket_message_id`
+/// lewat pesan tiket).
+pub(super) async fn attachments(
+    pool: &PgPool,
+    ticket_id: Uuid,
+) -> Result<Vec<AttachmentRow>, RepoError> {
+    sqlx::query_as!(
+        AttachmentRow,
+        "SELECT a.id, a.complaint_ticket_message_id AS message_id \
+         FROM app.complaint_ticket_attachment a \
+         JOIN app.complaint_ticket_message m ON m.id = a.complaint_ticket_message_id \
+         WHERE m.complaint_ticket_id = $1 \
+         ORDER BY a.created_at, a.id",
+        ticket_id,
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(map_db)
+}
+
+/// Berkas satu lampiran yang benar-benar milik tiket `ticket_id` (lampiran tiket lain = `None`, KU-03).
+pub(super) async fn attachment_file(
+    pool: &PgPool,
+    ticket_id: Uuid,
+    attachment_id: Uuid,
+) -> Result<Option<Uuid>, RepoError> {
+    sqlx::query_scalar!(
+        "SELECT a.file_id \
+         FROM app.complaint_ticket_attachment a \
+         JOIN app.complaint_ticket_message m ON m.id = a.complaint_ticket_message_id \
+         WHERE a.id = $1 AND m.complaint_ticket_id = $2",
+        attachment_id,
+        ticket_id,
+    )
+    .fetch_optional(pool)
+    .await
+    .map_err(map_db)
+}
+
 /// Keterangan satu event status yang akan ditulis.
 pub(super) struct EventDetails {
     pub(super) event_id: Uuid,

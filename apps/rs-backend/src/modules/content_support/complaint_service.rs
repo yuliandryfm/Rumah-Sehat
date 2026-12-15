@@ -21,18 +21,24 @@
 //!
 //! PRD menyatakan US-1103/US-1104 tanpa aksi sensitif (audit: tidak ada), sehingga tidak ada event audit
 //! (TD-95 mencatat pertanyaan E-05 untuk pembacaan isi oleh staf).
+//!
+//! Lampiran foto (US-1103 AC1) ikut pesan pasien: divalidasi sebelum transaksi dan dicatat di transaksi pesan
+//! (`complaint_attachment`). Pemeriksaan murah (kepemilikan, jendela 7 hari, kuota) dijalankan lebih dulu supaya
+//! permintaan yang pasti ditolak tidak memakai slot foto pasien.
 
 use super::api::ComplaintLimits;
+use super::complaint_attachment::{discard_photos, record_photos, validate_photos};
 use super::complaint_domain::{
     Actor, Category, ComplaintRules, TICKET_NUMBER_ATTEMPTS, TicketStatus, may_reopen,
     normalize_body, ticket_number,
 };
 use super::complaint_repo::{
-    self as repo, ComplaintStatusStore, EventDetails, MessageRow, NewMessage, NewTicket,
-    QueuePosition, RepoError, TicketHeader,
+    self as repo, AttachmentRow, ComplaintStatusStore, EventDetails, MessageRow, NewMessage,
+    NewTicket, QueuePosition, RepoError, TicketHeader,
 };
 use super::error::ContentError;
 use crate::modules::notification::api as notification;
+use crate::modules::platform::api::{FileStorage, ValidatedUpload};
 use crate::modules::profile::api::{self as profile, ProfileError};
 use audit::{
     Actor as AuditActor, AuditContext, AuditEvent, AuditedTxError, Code, EventCode, ObjectPolicy,
@@ -62,6 +68,7 @@ pub(super) struct Ctx<'a> {
     pub(super) pool: &'a PgPool,
     pub(super) clock: &'a dyn Clock,
     pub(super) keyring: &'a dyn DataKeyring,
+    pub(super) files: &'a FileStorage,
     pub(super) valkey: &'a Valkey,
     pub(super) limits: ComplaintLimits,
     pub(super) partner_forwarding: bool,
@@ -142,7 +149,10 @@ const FAILED_AUDIT_ATTEMPTS: usize = 3;
 
 /// Subjek data tiket = penerima layanan pemilik akun milik pasien pengaju (PRD §7.2: subjek adalah orang;
 /// `subject_kind` hanya `care_recipient`/`rme_patient`). Tanpa pemilik = galat internal (gagal-tertutup).
-async fn owner_subject(ctx: &Ctx<'_>, patient_id: Uuid) -> Result<Subject, ContentError> {
+pub(super) async fn owner_subject(
+    ctx: &Ctx<'_>,
+    patient_id: Uuid,
+) -> Result<Subject, ContentError> {
     let owner = profile::owner_care_recipient_of_patient(ctx.pool, patient_id)
         .await
         .map_err(|_| ContentError::Unavailable)?
@@ -229,7 +239,7 @@ async fn audit_staff_open(
 /// Tiket milik pasien pemanggil. Bila bukan miliknya, jawaban `NotFound` identik untuk tiket tidak ada dan tiket
 /// pasien lain (KU-03); khusus tiket pasien lain yang benar-benar ada dicatat E-05 hasil gagal (`access_denied`)
 /// atas subjek pemiliknya, tanpa mengubah jawaban.
-async fn owned_or_audit(
+pub(super) async fn owned_or_audit(
     ctx: &Ctx<'_>,
     principal: &Principal,
     ticket_id: Uuid,
@@ -351,7 +361,10 @@ fn validation(field: FieldError) -> ContentError {
 /// Pasien: akun berjenis pasien (kebijakan rute sudah menjamin; diperiksa ulang sebagai lapis kedua). Hasilnya
 /// ID akun dan ID pasien milik akun itu (dari modul profile; tabel `patient` bukan milik modul ini). Akun
 /// tanpa data pasien = `NotFound`.
-async fn require_patient(ctx: &Ctx<'_>, p: &Principal) -> Result<(Uuid, Uuid), ContentError> {
+pub(super) async fn require_patient(
+    ctx: &Ctx<'_>,
+    p: &Principal,
+) -> Result<(Uuid, Uuid), ContentError> {
     if p.account_type() != AccountType::Patient {
         return Err(ContentError::NotFound);
     }
@@ -366,7 +379,7 @@ async fn require_patient(ctx: &Ctx<'_>, p: &Principal) -> Result<(Uuid, Uuid), C
 }
 
 /// Layanan Pelanggan: admin Ruang Sehat bersub-peran Layanan Pelanggan (Super Admin tidak otomatis berhak).
-fn require_staff(p: &Principal) -> Result<Uuid, ContentError> {
+pub(super) fn require_staff(p: &Principal) -> Result<Uuid, ContentError> {
     if p.account_type() == AccountType::RsAdmin && p.has_sub_role(AdminSubRole::CustomerService) {
         Ok(p.account_id())
     } else {
@@ -449,6 +462,8 @@ pub(super) struct MessageView {
     pub(super) author_type: &'static str,
     pub(super) visible_to_partner: bool,
     pub(super) body: Option<String>,
+    /// ID lampiran foto pesan ini (US-1103 AC1), urut waktu.
+    pub(super) attachments: Vec<Uuid>,
 }
 
 impl fmt::Debug for MessageView {
@@ -503,6 +518,7 @@ fn author_label(raw: &str) -> Result<&'static str, ContentError> {
 fn open_messages(
     key: Option<&DataKey>,
     rows: Vec<MessageRow>,
+    attachments: &[AttachmentRow],
 ) -> Result<Vec<MessageView>, ContentError> {
     rows.into_iter()
         .map(|m| {
@@ -528,6 +544,11 @@ fn open_messages(
                 author_type: author_label(&m.author_type)?,
                 visible_to_partner: m.visible_to_partner,
                 body,
+                attachments: attachments
+                    .iter()
+                    .filter(|a| a.message_id == m.id)
+                    .map(|a| a.id)
+                    .collect(),
             })
         })
         .collect()
@@ -594,15 +615,19 @@ pub(super) struct TicketCreated {
     pub(super) ticket_number: String,
     pub(super) status: TicketStatus,
     pub(super) created_at: OffsetDateTime,
+    /// ID lampiran foto pesan pertama (urut masukan).
+    pub(super) photo_ids: Vec<Uuid>,
 }
 
-/// US-1103 AC1: pasien mengajukan tiket (kategori + deskripsi); status "Baru" dan nomor tiket tampil.
-/// Tiket hanya dapat dibuat untuk akun pemanggil sendiri (`patient_id` diturunkan dari akun, bukan dari masukan).
+/// US-1103 AC1: pasien mengajukan tiket (kategori + deskripsi, lampiran foto opsional); status "Baru" dan nomor
+/// tiket tampil. Tiket hanya dapat dibuat untuk akun pemanggil sendiri (`patient_id` diturunkan dari akun, bukan
+/// dari masukan). Foto divalidasi setelah batas penggunaan lolos; bila langkah sesudahnya gagal, foto dibuang.
 pub(super) async fn create_ticket(
     ctx: &Ctx<'_>,
     principal: &Principal,
     category: Category,
     body: &str,
+    photo_slots: &[Uuid],
 ) -> Result<TicketCreated, ContentError> {
     let (account_id, patient_id) = require_patient(ctx, principal).await?;
     let body = normalize_body("body", body).map_err(validation)?;
@@ -610,8 +635,38 @@ pub(super) async fn create_ticket(
     if repo::open_ticket_count(ctx.pool, patient_id).await? >= ctx.limits.open_tickets {
         return Err(ContentError::RateLimited);
     }
-    count_within(ctx, "ticket", patient_id, ctx.limits.tickets_per_day).await?;
+    if photo_slots.is_empty() {
+        count_within(ctx, "ticket", patient_id, ctx.limits.tickets_per_day).await?;
+        return create_ticket_with(ctx, principal, account_id, patient_id, category, &body, &[])
+            .await;
+    }
+    // Pra-periksa kuota tanpa menaikkannya, supaya slot foto tidak terpakai untuk tiket yang pasti ditolak.
+    peek_within(ctx, "ticket", patient_id, ctx.limits.tickets_per_day).await?;
+    let photos = validate_photos(ctx, account_id, photo_slots).await?;
+    let result = match count_within(ctx, "ticket", patient_id, ctx.limits.tickets_per_day).await {
+        Ok(()) => {
+            create_ticket_with(
+                ctx, principal, account_id, patient_id, category, &body, &photos,
+            )
+            .await
+        }
+        Err(e) => Err(e),
+    };
+    if result.is_err() {
+        discard_photos(ctx, photos).await;
+    }
+    result
+}
 
+async fn create_ticket_with(
+    ctx: &Ctx<'_>,
+    principal: &Principal,
+    account_id: Uuid,
+    patient_id: Uuid,
+    category: Category,
+    body: &str,
+    photos: &[ValidatedUpload],
+) -> Result<TicketCreated, ContentError> {
     let ticket_id = new_id();
     let message_id = new_id();
     let (key_row, key) = ctx
@@ -619,7 +674,7 @@ pub(super) async fn create_ticket(
         .create_data_key(Container::new(ContainerType::ComplaintTicket, ticket_id))
         .await
         .map_err(crypto_error)?;
-    let body_enc = seal_body(Some(&key), message_id, &body)?;
+    let body_enc = seal_body(Some(&key), message_id, body)?;
     let now = ctx.clock.now();
     let correlation_id = principal.correlation_id();
 
@@ -664,6 +719,8 @@ pub(super) async fn create_ticket(
             },
         )
         .await?;
+        let photo_ids =
+            record_photos(&mut tx, ctx, account_id, ticket_id, message_id, now, photos).await?;
         transition(
             &mut tx,
             ticket_id,
@@ -680,6 +737,7 @@ pub(super) async fn create_ticket(
             ticket_number: number,
             status: TicketStatus::New,
             created_at: now,
+            photo_ids,
         });
     }
     Err(ContentError::Internal("ticket_number_exhausted"))
@@ -724,13 +782,14 @@ pub(super) async fn own_ticket(
         ctx.limits.messages_per_ticket.saturating_mul(2),
     )
     .await?;
+    let attachments = repo::attachments(ctx.pool, ticket_id).await?;
     let key = open_ticket_key(ctx, ticket_id, header.data_key_id).await?;
     let can_reply =
         summary.status != TicketStatus::Closed || may_reopen(summary.status_since, ctx.clock.now());
     Ok(PatientTicketView {
         summary,
         can_reply,
-        messages: open_messages(key.as_ref(), rows)?,
+        messages: open_messages(key.as_ref(), rows, &attachments)?,
     })
 }
 
@@ -751,6 +810,8 @@ pub(super) struct ReplyAccepted {
     pub(super) status: TicketStatus,
     /// Balasan membuka kembali tiket Selesai (US-1104 AC3).
     pub(super) reopened: bool,
+    /// ID lampiran foto balasan (urut masukan).
+    pub(super) photo_ids: Vec<Uuid>,
 }
 
 /// US-1103 AC2 dan US-1104 AC3: pasien membalas tiketnya. Tiket "Menunggu pasien" kembali "Diproses"
@@ -761,14 +822,71 @@ pub(super) async fn patient_reply(
     principal: &Principal,
     ticket_id: Uuid,
     body: &str,
+    photo_slots: &[Uuid],
 ) -> Result<ReplyAccepted, ContentError> {
     let (account_id, patient_id) = require_patient(ctx, principal).await?;
     let body = normalize_body("body", body).map_err(validation)?;
     let header = owned_or_audit(ctx, principal, ticket_id, patient_id).await?;
+    // Pra-periksa jendela 7 hari dari kepala tiket (tanpa kunci) sebelum foto divalidasi; diperiksa ulang di
+    // transaksi setelah proyeksi dikunci.
+    if status_of(&header.status)? == TicketStatus::Closed
+        && !may_reopen(header.status_since, ctx.clock.now())
+    {
+        return Err(ContentError::ComplaintReopenWindowElapsed);
+    }
     peek_within(ctx, "reply", patient_id, ctx.limits.replies_per_day).await?;
     let key = open_ticket_key(ctx, ticket_id, header.data_key_id).await?;
     let message_id = new_id();
     let body_enc = seal_body(key.as_ref(), message_id, &body)?;
+    let photos = if photo_slots.is_empty() {
+        Vec::new()
+    } else {
+        validate_photos(ctx, account_id, photo_slots).await?
+    };
+    let result = reply_tx(
+        ctx,
+        principal,
+        &ReplyInput {
+            account_id,
+            patient_id,
+            ticket_id,
+            message_id,
+            data_key_id: header.data_key_id,
+            body_enc: &body_enc,
+        },
+        &photos,
+    )
+    .await;
+    if result.is_err() && !photos.is_empty() {
+        discard_photos(ctx, photos).await;
+    }
+    result
+}
+
+/// Masukan transaksi balasan pasien.
+struct ReplyInput<'a> {
+    account_id: Uuid,
+    patient_id: Uuid,
+    ticket_id: Uuid,
+    message_id: Uuid,
+    data_key_id: Uuid,
+    body_enc: &'a [u8],
+}
+
+async fn reply_tx(
+    ctx: &Ctx<'_>,
+    principal: &Principal,
+    input: &ReplyInput<'_>,
+    photos: &[ValidatedUpload],
+) -> Result<ReplyAccepted, ContentError> {
+    let ReplyInput {
+        account_id,
+        patient_id,
+        ticket_id,
+        message_id,
+        data_key_id,
+        body_enc,
+    } = *input;
     let now = ctx.clock.now();
 
     let mut tx = begin(ctx).await?;
@@ -797,12 +915,14 @@ pub(super) async fn patient_reply(
             ticket_id,
             author_type: "patient",
             author_account_id: account_id,
-            body_enc: &body_enc,
+            body_enc,
             visible_to_partner: false,
-            data_key_id: header.data_key_id,
+            data_key_id,
         },
     )
     .await?;
+    let photo_ids =
+        record_photos(&mut tx, ctx, account_id, ticket_id, message_id, now, photos).await?;
     let mut after = status;
     if back_to_queue {
         transition(
@@ -822,6 +942,7 @@ pub(super) async fn patient_reply(
         message_id,
         status: after,
         reopened: status == TicketStatus::Closed,
+        photo_ids,
     })
 }
 
@@ -904,6 +1025,7 @@ pub(super) async fn staff_ticket(
         ctx.limits.messages_per_ticket.saturating_mul(2),
     )
     .await?;
+    let attachments = repo::attachments(ctx.pool, ticket_id).await?;
     let forwards = repo::forwards(ctx.pool, ticket_id).await?;
     let events = repo::status_events(ctx.pool, ticket_id).await?;
     let key = open_ticket_key(ctx, ticket_id, header.data_key_id).await?;
@@ -922,7 +1044,7 @@ pub(super) async fn staff_ticket(
     Ok(StaffTicketView {
         summary,
         patient_id: header.patient_id,
-        messages: open_messages(key.as_ref(), rows)?,
+        messages: open_messages(key.as_ref(), rows, &attachments)?,
         forwards: forwards
             .into_iter()
             .map(|f| ForwardView {
@@ -1180,6 +1302,7 @@ mod tests {
             author_type: "patient",
             visible_to_partner: false,
             body: Some("RAHASIA-KESEHATAN".into()),
+            attachments: vec![],
         };
         let s = TicketSummary {
             id: new_id(),

@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE app.consent_text_version SET deleted_at = now(), deleted_by = NULL, delete_reason = 'uji', published_at = now(), updated_at = now() WHERE id = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "ee939503763bfcb7872a7fa97dd483e892762dea221e0537545878777e3fcbdf"
+}

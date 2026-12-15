@@ -44,3 +44,15 @@ pub(super) fn consent_withdrawal() -> Policy {
 pub(super) fn data_export() -> Policy {
     Policy::patient()
 }
+
+/// Keadaan persetujuan milik sendiri (US-104 AC4, TD-709): hanya akun pasien; subjek selalu pasien akun pemanggil,
+/// tanpa ID di path (ADR-012 butir 1, KU-03).
+pub(super) fn own_consent_status() -> Policy {
+    Policy::patient()
+}
+
+/// Teks versi terjadwal berikutnya (US-104 AC4): dibaca pasien yang sudah punya akun sebelum tanggal berlakunya,
+/// jadi hanya akun pasien (berbeda dengan teks berlaku yang dibaca calon pasien tanpa login).
+pub(super) fn upcoming_consent_text() -> Policy {
+    Policy::patient()
+}

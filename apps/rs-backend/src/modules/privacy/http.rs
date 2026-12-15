@@ -81,7 +81,7 @@ pub(super) struct ConsentTextDto {
 }
 
 impl ConsentTextDto {
-    fn from_text(t: ActiveConsentText) -> Result<Self, time::error::Format> {
+    pub(super) fn from_text(t: ActiveConsentText) -> Result<Self, time::error::Format> {
         Ok(Self {
             consent_text_version_id: t.version_id.to_string(),
             consent_type: t.consent_type,

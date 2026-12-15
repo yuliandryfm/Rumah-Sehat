@@ -642,7 +642,8 @@ mod tests {
         // + 1 atur ulang verifikasi WhatsApp pasien khusus Layanan Pelanggan (US-207 AC5, KU-03: Super Admin ditolak)
         // + 7 verifikasi tenaga kesehatan khusus Verifikator (US-203: antrean, detail, konfirmasi afiliasi, setujui,
         //   tolak, URL berkas STR/SIP, daftar alasan)
-        assert_eq!(entries.len(), 142);
+        // + 1 URL foto lampiran tiket keluhan khusus Layanan Pelanggan (US-1103 AC1, E-05)
+        assert_eq!(entries.len(), 143);
         for ((method, path), policy) in entries {
             assert!(path.starts_with("/backoffice/v1/"), "{path}");
             if path == "/backoffice/v1/me" {
@@ -948,7 +949,9 @@ mod tests {
         // + 2 informasi biaya MCU dan lab tanpa login (US-601: daftar, rincian)
         // + 3 pendaftaran klinik/lab (US-402: pesan; dasar US-403/US-406: daftar, detail)
         // + 6 anggota keluarga (US-108, US-109: persyaratan, daftar, tambah, detail, ubah, hapus)
-        assert_eq!(entries.len(), 57);
+        // + 2 foto lampiran tiket keluhan (US-1103 AC1: slot unggah, URL unduh)
+        // + 2 keadaan persetujuan dan teks versi terjadwal (US-104 AC4, TD-709)
+        assert_eq!(entries.len(), 61);
         for ((method, path), policy) in entries {
             assert!(path.starts_with("/patient/v1/"), "{path}");
             match (method.as_str(), path.as_str()) {

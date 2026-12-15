@@ -169,6 +169,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/patient/v1/complaint-photo-upload-slots": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Slot unggah foto lampiran keluhan (US-1103 AC1; ADR-018): URL bertanda tangan berumur pendek ke object storage.
+         *     Foto baru terlampir setelah ID slot disebut di pengajuan tiket atau balasan (isi diperiksa: JPG/PNG, metadata
+         *     dibuang).
+         */
+        post: operations["complaint_photo_upload_slot"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/patient/v1/complaints": {
         parameters: {
             query?: never;
@@ -207,6 +228,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/patient/v1/complaints/{ticket_id}/photos/{photo_id}/download-url": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * URL unduh berumur pendek untuk satu foto lampiran di tiket milik pemanggil (ADR-018 butir 3). Tiket pasien lain
+         *     atau foto yang bukan milik tiket itu dijawab 404 yang sama (KU-03).
+         */
+        post: operations["complaint_photo_download_url"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/patient/v1/complaints/{ticket_id}/replies": {
         parameters: {
             query?: never;
@@ -217,10 +258,32 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Pasien membalas tiketnya (US-1103 AC2). Tiket "Menunggu pasien" kembali "Diproses". Tiket "Selesai" dibuka
-         *     kembali bila balasan datang dalam 7 hari sejak penutupan (US-1104 AC3); lewat dari itu `3701`.
+         * Pasien membalas tiketnya (US-1103 AC2), dengan lampiran foto opsional (US-1103 AC1). Tiket "Menunggu pasien"
+         *     kembali "Diproses". Tiket "Selesai" dibuka kembali bila balasan datang dalam 7 hari sejak penutupan (US-1104 AC3);
+         *     lewat dari itu `3701`.
          */
         post: operations["complaint_reply"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/patient/v1/consent-status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Keadaan persetujuan pasien akun pemanggil (US-104 AC4, TD-709): status pemrosesan data, versi teks yang berlaku
+         *     dan apakah sudah disetujui, serta versi terjadwal berikutnya beserta tanggal berlakunya. Subjek selalu akun
+         *     pemanggil (tanpa ID di path, KU-03).
+         */
+        get: operations["consent_status_own"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -239,6 +302,26 @@ export interface paths {
          *     Pasal 21 ayat (1) UU PDP, kontak, dan butir persetujuan. Tanpa login, dengan batas laju.
          */
         get: operations["consent_text_current"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/patient/v1/consent-texts/upcoming": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Teks lengkap versi persetujuan pemrosesan data terjadwal berikutnya, untuk "Baca perubahan" sebelum tanggal
+         *     berlakunya (US-104 AC4, Pasal 21 ayat (2) UU PDP). Bentuk sama dengan `GET /patient/v1/consent-texts/current`.
+         */
+        get: operations["consent_text_upcoming"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1117,16 +1200,87 @@ export interface components {
              */
             time_zone?: string | null;
         };
-        /** @description Teks balasan (pasien, Layanan Pelanggan, atau catatan tanggapan rekanan). */
-        BodyRequest: {
-            /** @description Teks (1-2000 karakter). */
-            body: string;
-        };
         /**
          * @description Kategori keluhan (US-1103 AC1; CHECK `ck_complaint_ticket_category`).
          * @enum {string}
          */
         Category: "service" | "payment" | "account" | "other";
+        /** @description Balasan pasien (US-1103 AC2) dengan lampiran foto opsional (US-1103 AC1). */
+        ComplaintPatientReplyRequest: {
+            /** @description Teks (1-2000 karakter). */
+            body: string;
+            /**
+             * @description Lampiran foto opsional: ID slot dari `POST /patient/v1/complaint-photo-upload-slots` yang berkasnya sudah
+             *     diunggah (paling banyak 3, tanpa duplikat).
+             */
+            photo_upload_slot_ids?: string[];
+        };
+        /**
+         * @description Pasangan nama-nilai (field formulir POST atau header PUT); bagian dari tanda tangan URL unggah (rahasia
+         *     berumur pendek, tanpa `Debug`).
+         */
+        ComplaintPhotoNameValueDto: {
+            name: string;
+            value: string;
+        };
+        /**
+         * @description Slot unggah foto yang diterbitkan. `url`, `fields`, dan `headers` rahasia berumur pendek: `Debug` manual
+         *     menyamarkannya.
+         */
+        ComplaintPhotoSlotDto: {
+            /** Format: date-time */
+            expires_at: string;
+            /** @description Field formulir (POST); kosong untuk PUT. */
+            fields: components["schemas"]["ComplaintPhotoNameValueDto"][];
+            /** @description Header wajib (PUT); kosong untuk POST. */
+            headers: components["schemas"]["ComplaintPhotoNameValueDto"][];
+            method: components["schemas"]["ComplaintPhotoUploadMethodDto"];
+            /** @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b */
+            upload_slot_id: string;
+            url: string;
+        };
+        /** @description Bentuk dokumentasi respons slot unggah foto keluhan. */
+        ComplaintPhotoSlotEnvelope: {
+            data: components["schemas"]["ComplaintPhotoSlotDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /** @description Permintaan slot unggah foto lampiran keluhan. */
+        ComplaintPhotoSlotRequest: {
+            /**
+             * @description Jenis yang dinyatakan: `image/jpeg` atau `image/png` (isi tetap diperiksa setelah unggah).
+             * @example image/jpeg
+             */
+            content_type: string;
+            /**
+             * Format: int64
+             * @description Ukuran berkas (byte), maksimal 5.242.880 (KEPUTUSAN-08).
+             * @example 204800
+             */
+            size_bytes: number;
+        };
+        /**
+         * @description Cara unggah langsung ke object storage.
+         * @enum {string}
+         */
+        ComplaintPhotoUploadMethodDto: "post" | "put";
+        /** @description URL unduh foto lampiran berumur pendek (ADR-018 butir 3). URL rahasia: `Debug` menyamarkannya. */
+        ComplaintPhotoUrlDto: {
+            /** Format: date-time */
+            expires_at: string;
+            /** @example image/jpeg */
+            mime_type: string;
+            /**
+             * Format: int32
+             * @example 204800
+             */
+            size_bytes: number;
+            url: string;
+        };
+        /** @description Bentuk dokumentasi respons URL unduh foto keluhan. */
+        ComplaintPhotoUrlEnvelope: {
+            data: components["schemas"]["ComplaintPhotoUrlDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
         /**
          * @description Konfirmasi data diri pendaftaran pada login pertama setelah aktivasi (US-101 AC1d). Kirim nilai yang
          *     tampil untuk menegaskan, atau nilai yang dikoreksi. Aturan field sama dengan profil.
@@ -1292,6 +1446,24 @@ export interface components {
             /** @example (b) Tujuan pemrosesan */
             title: string;
         };
+        /** @description Keadaan persetujuan pasien akun pemanggil untuk banner aplikasi (wireframe A13 layar 5). */
+        ConsentStateDto: {
+            /** @description Versi teks pemrosesan data yang berlaku sekarang (jam server). */
+            current_version: components["schemas"]["ConsentVersionSummaryDto"];
+            /**
+             * @description `true` bila semua butir wajib versi berlaku sudah disetujui dan tidak ditarik. `false` = aplikasi meminta
+             *     pasien membaca dan menyetujui versi berlaku (`GET /patient/v1/consent-texts/current`, lalu
+             *     `POST /patient/v1/consents`) sebelum membuat pesanan baru (US-104 AC4, AC5).
+             */
+            current_version_accepted: boolean;
+            processing_status: components["schemas"]["ProcessingStatusDto"];
+            upcoming_version: components["schemas"]["ConsentVersionSummaryDto"] | null;
+        };
+        /** @description Bentuk dokumentasi respons keadaan persetujuan (ADR-034 butir 1); isi sebenarnya `envelope::Success`. */
+        ConsentStateEnvelope: {
+            data: components["schemas"]["ConsentStateDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
         /**
          * @description Status terkini butir: disetujui atau ditarik.
          * @enum {string}
@@ -1322,6 +1494,18 @@ export interface components {
         ConsentTextEnvelope: {
             data: components["schemas"]["ConsentTextDto"];
             metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /** @description Ringkasan satu versi teks persetujuan (tanpa isi). */
+        ConsentVersionSummaryDto: {
+            /** @example 01a2008d-7400-7000-8000-000000000a49 */
+            consent_text_version_id: string;
+            /**
+             * Format: date-time
+             * @example 2027-04-01T00:00:00Z
+             */
+            effective_from: string;
+            /** @example 0.1-draf */
+            version_label: string;
         };
         /** @description Hasil penarikan persetujuan. */
         ConsentWithdrawalDto: {
@@ -1409,7 +1593,7 @@ export interface components {
             /** @description Token undangan dari fragmen tautan email (base64url, 43 karakter). Tidak pernah dicatat. */
             token: string;
         };
-        /** @description Pengajuan tiket (US-1103 AC1). Pesanan terkait dan lampiran foto belum didukung (AC bertahap). */
+        /** @description Pengajuan tiket (US-1103 AC1). Pesanan terkait belum didukung (AC bertahap, TD-94). */
         CreateComplaintRequest: {
             /**
              * @description Deskripsi keluhan (1-2000 karakter). Dapat memuat data kesehatan; tidak pernah diteruskan ke rekanan.
@@ -1418,6 +1602,11 @@ export interface components {
             body: string;
             /** @description Kategori: layanan, pembayaran, akun, atau lainnya. */
             category: components["schemas"]["Category"];
+            /**
+             * @description Lampiran foto opsional: ID slot dari `POST /patient/v1/complaint-photo-upload-slots` yang berkasnya sudah
+             *     diunggah (paling banyak 3, tanpa duplikat).
+             */
+            photo_upload_slot_ids?: string[];
         };
         /** @description Isian pemesanan pendaftaran. */
         CreateRegistrationRequest: {
@@ -2031,6 +2220,8 @@ export interface components {
             created_at: string;
             /** @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b */
             message_id: string;
+            /** @description ID lampiran foto pesan ini; URL unduh lewat `POST .../photos/{photo_id}/download-url`. */
+            photo_ids: string[];
         };
         /** @description Satu klinik atau lab beserta layanannya. */
         PatientPartnerDto: {
@@ -2450,6 +2641,8 @@ export interface components {
         ReplyDto: {
             /** @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b */
             message_id: string;
+            /** @description ID lampiran foto balasan (urut masukan; kosong bila tanpa foto). */
+            photo_ids: string[];
             /** @description Balasan membuka kembali tiket yang sudah Selesai (US-1104 AC3). */
             reopened: boolean;
             /** @description Status tiket sesudah balasan. */
@@ -2610,6 +2803,8 @@ export interface components {
         TicketCreatedDto: {
             /** Format: date-time */
             created_at: string;
+            /** @description ID lampiran foto pesan pertama (urut masukan; kosong bila tanpa foto). */
+            photo_ids: string[];
             /** @description Selalu `new`. */
             status: components["schemas"]["TicketStatusDto"];
             /** @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b */
@@ -3526,6 +3721,102 @@ export interface operations {
             };
         };
     };
+    complaint_photo_upload_slot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ComplaintPhotoSlotRequest"];
+            };
+        };
+        responses: {
+            /** @description Slot unggah diterbitkan. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComplaintPhotoSlotEnvelope"];
+                };
+            };
+            /** @description Badan permintaan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Akun belum memiliki data pasien. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ukuran melebihi 5 MiB, atau badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789). */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Jenis bukan image/jpeg atau image/png, atau badan bukan JSON. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Isian tidak valid. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Batas slot unggah foto per jam tercapai (1006). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     complaint_list: {
         parameters: {
             query?: {
@@ -3618,7 +3909,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Akun belum memiliki data pasien. */
+            /** @description Akun belum memiliki data pasien, atau slot foto tidak ada, milik akun lain, kedaluwarsa, atau sudah dipakai (KU-03). */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -3627,7 +3918,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789). */
+            /** @description Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789), atau foto melebihi 5 MiB. */
             413: {
                 headers: {
                     [name: string]: unknown;
@@ -3636,7 +3927,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Badan bukan JSON. */
+            /** @description Badan bukan JSON, atau isi foto bukan JPG/PNG yang sah. */
             415: {
                 headers: {
                     [name: string]: unknown;
@@ -3645,7 +3936,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Kategori atau deskripsi tidak valid (deskripsi 1-2000 karakter). */
+            /** @description Kategori atau deskripsi tidak valid (deskripsi 1-2000 karakter), ID slot foto tidak valid/berulang/lebih dari 3, atau foto belum diunggah. */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -3724,6 +4015,58 @@ export interface operations {
             };
         };
     };
+    complaint_photo_download_url: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID tiket (UUID). */
+                ticket_id: string;
+                /** @description ID foto lampiran (UUID) dari `photo_ids` pesan. */
+                photo_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description URL unduh diterbitkan. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComplaintPhotoUrlEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Tiket atau foto tidak ada atau bukan milik akun ini (KU-03). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     complaint_reply: {
         parameters: {
             query?: never;
@@ -3736,7 +4079,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["BodyRequest"];
+                "application/json": components["schemas"]["ComplaintPatientReplyRequest"];
             };
         };
         responses: {
@@ -3767,7 +4110,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Tiket tidak ada atau bukan milik akun ini (KU-03). */
+            /** @description Tiket tidak ada atau bukan milik akun ini, atau slot foto tidak ada, milik akun lain, kedaluwarsa, atau sudah dipakai (KU-03). */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -3785,7 +4128,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789). */
+            /** @description Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789), atau foto melebihi 5 MiB. */
             413: {
                 headers: {
                     [name: string]: unknown;
@@ -3794,7 +4137,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Badan bukan JSON. */
+            /** @description Badan bukan JSON, atau isi foto bukan JPG/PNG yang sah. */
             415: {
                 headers: {
                     [name: string]: unknown;
@@ -3803,7 +4146,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Teks kosong atau lebih dari 2000 karakter. */
+            /** @description Teks kosong atau lebih dari 2000 karakter, ID slot foto tidak valid/berulang/lebih dari 3, atau foto belum diunggah. */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -3822,6 +4165,62 @@ export interface operations {
                 };
             };
             /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    consent_status_own: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Keadaan persetujuan milik pemanggil. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsentStateEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah atau bukan realm pasien, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Akun belum memiliki data pasien. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Galat tak terduga. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Belum ada versi teks yang berlaku atau layanan tidak tersedia. */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -3869,6 +4268,62 @@ export interface operations {
                 };
             };
             /** @description Belum ada versi teks yang berlaku atau layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    consent_text_upcoming: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Versi teks terjadwal berikutnya. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsentTextEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah atau bukan realm pasien, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Tidak ada versi teks terjadwal. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Galat tak terduga. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
             503: {
                 headers: {
                     [name: string]: unknown;

@@ -3015,6 +3015,92 @@
         ]
       }
     },
+    "/backoffice/v1/complaints/{ticket_id}/photos/{photo_id}/download-url": {
+      "post": {
+        "tags": [
+          "complaint"
+        ],
+        "summary": "URL unduh berumur pendek untuk satu foto lampiran tiket (US-1104). Akses dicatat E-05 dengan subjek pemilik tiket\ndan di-commit sebelum URL diterbitkan (ADR-018 butir 3, PRD §7.1).",
+        "operationId": "complaint_staff_photo_download_url",
+        "parameters": [
+          {
+            "name": "ticket_id",
+            "in": "path",
+            "description": "ID tiket (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "photo_id",
+            "in": "path",
+            "description": "ID foto lampiran (UUID) dari `photo_ids` pesan.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "URL unduh diterbitkan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComplaintPhotoUrlEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Akun tanpa sub-peran Layanan Pelanggan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Tiket atau foto tidak ada, atau foto bukan milik tiket itu.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/backoffice/v1/complaints/{ticket_id}/replies": {
       "post": {
         "tags": [
@@ -16701,6 +16787,50 @@
           "app_and_site"
         ]
       },
+      "ComplaintPhotoUrlDto": {
+        "type": "object",
+        "description": "URL unduh foto lampiran berumur pendek (ADR-018 butir 3). URL rahasia: `Debug` menyamarkannya.",
+        "required": [
+          "url",
+          "expires_at",
+          "mime_type",
+          "size_bytes"
+        ],
+        "properties": {
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "mime_type": {
+            "type": "string",
+            "example": "image/jpeg"
+          },
+          "size_bytes": {
+            "type": "integer",
+            "format": "int32",
+            "example": 204800
+          },
+          "url": {
+            "type": "string"
+          }
+        }
+      },
+      "ComplaintPhotoUrlEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons URL unduh foto keluhan.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/ComplaintPhotoUrlDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
       "ContentDto": {
         "type": "object",
         "description": "Konten di backoffice (termasuk isi untuk pratinjau, US-1101 AC1).",
@@ -23938,6 +24068,7 @@
           "message_id",
           "author_type",
           "visible_to_partner",
+          "photo_ids",
           "created_at"
         ],
         "properties": {
@@ -23958,6 +24089,13 @@
           "message_id": {
             "type": "string",
             "example": "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b"
+          },
+          "photo_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "ID lampiran foto pesan pasien; URL unduh lewat `POST .../photos/{photo_id}/download-url` (dicatat E-05)."
           },
           "visible_to_partner": {
             "type": "boolean",

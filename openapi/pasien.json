@@ -1040,6 +1040,122 @@
         ]
       }
     },
+    "/patient/v1/complaint-photo-upload-slots": {
+      "post": {
+        "tags": [
+          "complaint"
+        ],
+        "summary": "Slot unggah foto lampiran keluhan (US-1103 AC1; ADR-018): URL bertanda tangan berumur pendek ke object storage.\nFoto baru terlampir setelah ID slot disebut di pengajuan tiket atau balasan (isi diperiksa: JPG/PNG, metadata\ndibuang).",
+        "operationId": "complaint_photo_upload_slot",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ComplaintPhotoSlotRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Slot unggah diterbitkan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComplaintPhotoSlotEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Akun belum memiliki data pasien.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Ukuran melebihi 5 MiB, atau badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Jenis bukan image/jpeg atau image/png, atau badan bukan JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Isian tidak valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Batas slot unggah foto per jam tercapai (1006).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/patient/v1/complaints": {
       "get": {
         "tags": [
@@ -1167,7 +1283,7 @@
             }
           },
           "404": {
-            "description": "Akun belum memiliki data pasien.",
+            "description": "Akun belum memiliki data pasien, atau slot foto tidak ada, milik akun lain, kedaluwarsa, atau sudah dipakai (KU-03).",
             "content": {
               "application/json": {
                 "schema": {
@@ -1177,7 +1293,7 @@
             }
           },
           "413": {
-            "description": "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).",
+            "description": "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789), atau foto melebihi 5 MiB.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1187,7 +1303,7 @@
             }
           },
           "415": {
-            "description": "Badan bukan JSON.",
+            "description": "Badan bukan JSON, atau isi foto bukan JPG/PNG yang sah.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1197,7 +1313,7 @@
             }
           },
           "422": {
-            "description": "Kategori atau deskripsi tidak valid (deskripsi 1-2000 karakter).",
+            "description": "Kategori atau deskripsi tidak valid (deskripsi 1-2000 karakter), ID slot foto tidak valid/berulang/lebih dari 3, atau foto belum diunggah.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1301,12 +1417,88 @@
         ]
       }
     },
+    "/patient/v1/complaints/{ticket_id}/photos/{photo_id}/download-url": {
+      "post": {
+        "tags": [
+          "complaint"
+        ],
+        "summary": "URL unduh berumur pendek untuk satu foto lampiran di tiket milik pemanggil (ADR-018 butir 3). Tiket pasien lain\natau foto yang bukan milik tiket itu dijawab 404 yang sama (KU-03).",
+        "operationId": "complaint_photo_download_url",
+        "parameters": [
+          {
+            "name": "ticket_id",
+            "in": "path",
+            "description": "ID tiket (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "photo_id",
+            "in": "path",
+            "description": "ID foto lampiran (UUID) dari `photo_ids` pesan.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "URL unduh diterbitkan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComplaintPhotoUrlEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Tiket atau foto tidak ada atau bukan milik akun ini (KU-03).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/patient/v1/complaints/{ticket_id}/replies": {
       "post": {
         "tags": [
           "complaint"
         ],
-        "summary": "Pasien membalas tiketnya (US-1103 AC2). Tiket \"Menunggu pasien\" kembali \"Diproses\". Tiket \"Selesai\" dibuka\nkembali bila balasan datang dalam 7 hari sejak penutupan (US-1104 AC3); lewat dari itu `3701`.",
+        "summary": "Pasien membalas tiketnya (US-1103 AC2), dengan lampiran foto opsional (US-1103 AC1). Tiket \"Menunggu pasien\"\nkembali \"Diproses\". Tiket \"Selesai\" dibuka kembali bila balasan datang dalam 7 hari sejak penutupan (US-1104 AC3);\nlewat dari itu `3701`.",
         "operationId": "complaint_reply",
         "parameters": [
           {
@@ -1323,7 +1515,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/BodyRequest"
+                "$ref": "#/components/schemas/ComplaintPatientReplyRequest"
               }
             }
           },
@@ -1361,7 +1553,7 @@
             }
           },
           "404": {
-            "description": "Tiket tidak ada atau bukan milik akun ini (KU-03).",
+            "description": "Tiket tidak ada atau bukan milik akun ini, atau slot foto tidak ada, milik akun lain, kedaluwarsa, atau sudah dipakai (KU-03).",
             "content": {
               "application/json": {
                 "schema": {
@@ -1381,7 +1573,7 @@
             }
           },
           "413": {
-            "description": "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).",
+            "description": "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789), atau foto melebihi 5 MiB.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1391,7 +1583,7 @@
             }
           },
           "415": {
-            "description": "Badan bukan JSON.",
+            "description": "Badan bukan JSON, atau isi foto bukan JPG/PNG yang sah.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1401,7 +1593,7 @@
             }
           },
           "422": {
-            "description": "Teks kosong atau lebih dari 2000 karakter.",
+            "description": "Teks kosong atau lebih dari 2000 karakter, ID slot foto tidak valid/berulang/lebih dari 3, atau foto belum diunggah.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1422,6 +1614,72 @@
           },
           "503": {
             "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/patient/v1/consent-status": {
+      "get": {
+        "tags": [
+          "consent"
+        ],
+        "summary": "Keadaan persetujuan pasien akun pemanggil (US-104 AC4, TD-709): status pemrosesan data, versi teks yang berlaku\ndan apakah sudah disetujui, serta versi terjadwal berikutnya beserta tanggal berlakunya. Subjek selalu akun\npemanggil (tanpa ID di path, KU-03).",
+        "operationId": "consent_status_own",
+        "responses": {
+          "200": {
+            "description": "Keadaan persetujuan milik pemanggil.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsentStateEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah atau bukan realm pasien, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Akun belum memiliki data pasien.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Galat tak terduga.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Belum ada versi teks yang berlaku atau layanan tidak tersedia.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1487,6 +1745,72 @@
             }
           }
         }
+      }
+    },
+    "/patient/v1/consent-texts/upcoming": {
+      "get": {
+        "tags": [
+          "consent"
+        ],
+        "summary": "Teks lengkap versi persetujuan pemrosesan data terjadwal berikutnya, untuk \"Baca perubahan\" sebelum tanggal\nberlakunya (US-104 AC4, Pasal 21 ayat (2) UU PDP). Bentuk sama dengan `GET /patient/v1/consent-texts/current`.",
+        "operationId": "consent_text_upcoming",
+        "responses": {
+          "200": {
+            "description": "Versi teks terjadwal berikutnya.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsentTextEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah atau bukan realm pasien, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Tidak ada versi teks terjadwal.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Galat tak terduga.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
       }
     },
     "/patient/v1/consents": {
@@ -5396,21 +5720,6 @@
         },
         "additionalProperties": false
       },
-      "BodyRequest": {
-        "type": "object",
-        "description": "Teks balasan (pasien, Layanan Pelanggan, atau catatan tanggapan rekanan).",
-        "required": [
-          "body"
-        ],
-        "properties": {
-          "body": {
-            "type": "string",
-            "description": "Teks (1-2000 karakter).",
-            "maxLength": 2000
-          }
-        },
-        "additionalProperties": false
-      },
       "Category": {
         "type": "string",
         "description": "Kategori keluhan (US-1103 AC1; CHECK `ck_complaint_ticket_category`).",
@@ -5420,6 +5729,179 @@
           "account",
           "other"
         ]
+      },
+      "ComplaintPatientReplyRequest": {
+        "type": "object",
+        "description": "Balasan pasien (US-1103 AC2) dengan lampiran foto opsional (US-1103 AC1).",
+        "required": [
+          "body"
+        ],
+        "properties": {
+          "body": {
+            "type": "string",
+            "description": "Teks (1-2000 karakter).",
+            "maxLength": 2000
+          },
+          "photo_upload_slot_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Lampiran foto opsional: ID slot dari `POST /patient/v1/complaint-photo-upload-slots` yang berkasnya sudah\ndiunggah (paling banyak 3, tanpa duplikat).",
+            "maxItems": 3
+          }
+        },
+        "additionalProperties": false
+      },
+      "ComplaintPhotoNameValueDto": {
+        "type": "object",
+        "description": "Pasangan nama-nilai (field formulir POST atau header PUT); bagian dari tanda tangan URL unggah (rahasia\nberumur pendek, tanpa `Debug`).",
+        "required": [
+          "name",
+          "value"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          }
+        }
+      },
+      "ComplaintPhotoSlotDto": {
+        "type": "object",
+        "description": "Slot unggah foto yang diterbitkan. `url`, `fields`, dan `headers` rahasia berumur pendek: `Debug` manual\nmenyamarkannya.",
+        "required": [
+          "upload_slot_id",
+          "expires_at",
+          "method",
+          "url",
+          "fields",
+          "headers"
+        ],
+        "properties": {
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ComplaintPhotoNameValueDto"
+            },
+            "description": "Field formulir (POST); kosong untuk PUT."
+          },
+          "headers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ComplaintPhotoNameValueDto"
+            },
+            "description": "Header wajib (PUT); kosong untuk POST."
+          },
+          "method": {
+            "$ref": "#/components/schemas/ComplaintPhotoUploadMethodDto"
+          },
+          "upload_slot_id": {
+            "type": "string",
+            "example": "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b"
+          },
+          "url": {
+            "type": "string"
+          }
+        }
+      },
+      "ComplaintPhotoSlotEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons slot unggah foto keluhan.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/ComplaintPhotoSlotDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "ComplaintPhotoSlotRequest": {
+        "type": "object",
+        "description": "Permintaan slot unggah foto lampiran keluhan.",
+        "required": [
+          "content_type",
+          "size_bytes"
+        ],
+        "properties": {
+          "content_type": {
+            "type": "string",
+            "description": "Jenis yang dinyatakan: `image/jpeg` atau `image/png` (isi tetap diperiksa setelah unggah).",
+            "example": "image/jpeg"
+          },
+          "size_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Ukuran berkas (byte), maksimal 5.242.880 (KEPUTUSAN-08).",
+            "example": 204800,
+            "maximum": 5242880,
+            "minimum": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "ComplaintPhotoUploadMethodDto": {
+        "type": "string",
+        "description": "Cara unggah langsung ke object storage.",
+        "enum": [
+          "post",
+          "put"
+        ]
+      },
+      "ComplaintPhotoUrlDto": {
+        "type": "object",
+        "description": "URL unduh foto lampiran berumur pendek (ADR-018 butir 3). URL rahasia: `Debug` menyamarkannya.",
+        "required": [
+          "url",
+          "expires_at",
+          "mime_type",
+          "size_bytes"
+        ],
+        "properties": {
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "mime_type": {
+            "type": "string",
+            "example": "image/jpeg"
+          },
+          "size_bytes": {
+            "type": "integer",
+            "format": "int32",
+            "example": 204800
+          },
+          "url": {
+            "type": "string"
+          }
+        }
+      },
+      "ComplaintPhotoUrlEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons URL unduh foto keluhan.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/ComplaintPhotoUrlDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
       },
       "ConfirmProfileRequest": {
         "type": "object",
@@ -5739,6 +6221,56 @@
           }
         }
       },
+      "ConsentStateDto": {
+        "type": "object",
+        "description": "Keadaan persetujuan pasien akun pemanggil untuk banner aplikasi (wireframe A13 layar 5).",
+        "required": [
+          "processing_status",
+          "current_version",
+          "current_version_accepted",
+          "upcoming_version"
+        ],
+        "properties": {
+          "current_version": {
+            "$ref": "#/components/schemas/ConsentVersionSummaryDto",
+            "description": "Versi teks pemrosesan data yang berlaku sekarang (jam server)."
+          },
+          "current_version_accepted": {
+            "type": "boolean",
+            "description": "`true` bila semua butir wajib versi berlaku sudah disetujui dan tidak ditarik. `false` = aplikasi meminta\npasien membaca dan menyetujui versi berlaku (`GET /patient/v1/consent-texts/current`, lalu\n`POST /patient/v1/consents`) sebelum membuat pesanan baru (US-104 AC4, AC5)."
+          },
+          "processing_status": {
+            "$ref": "#/components/schemas/ProcessingStatusDto"
+          },
+          "upcoming_version": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ConsentVersionSummaryDto",
+                "description": "Versi terjadwal berikutnya yang sudah terbit, beserta tanggal berlakunya: aplikasi menampilkan pemberitahuan\n\"Teks persetujuan akan diperbarui\" sebelum tanggal itu (US-104 AC4); isi lengkap lewat\n`GET /patient/v1/consent-texts/upcoming`. `null` bila tidak ada."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "ConsentStateEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons keadaan persetujuan (ADR-034 butir 1); isi sebenarnya `envelope::Success`.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/ConsentStateDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
       "ConsentStatusDto": {
         "type": "string",
         "description": "Status terkini butir: disetujui atau ditarik.",
@@ -5816,6 +6348,30 @@
           },
           "metadata": {
             "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "ConsentVersionSummaryDto": {
+        "type": "object",
+        "description": "Ringkasan satu versi teks persetujuan (tanpa isi).",
+        "required": [
+          "consent_text_version_id",
+          "version_label",
+          "effective_from"
+        ],
+        "properties": {
+          "consent_text_version_id": {
+            "type": "string",
+            "example": "01a2008d-7400-7000-8000-000000000a49"
+          },
+          "effective_from": {
+            "type": "string",
+            "format": "date-time",
+            "example": "2027-04-01T00:00:00Z"
+          },
+          "version_label": {
+            "type": "string",
+            "example": "0.1-draf"
           }
         }
       },
@@ -5996,7 +6552,7 @@
       },
       "CreateComplaintRequest": {
         "type": "object",
-        "description": "Pengajuan tiket (US-1103 AC1). Pesanan terkait dan lampiran foto belum didukung (AC bertahap).",
+        "description": "Pengajuan tiket (US-1103 AC1). Pesanan terkait belum didukung (AC bertahap, TD-94).",
         "required": [
           "category",
           "body"
@@ -6011,6 +6567,14 @@
           "category": {
             "$ref": "#/components/schemas/Category",
             "description": "Kategori: layanan, pembayaran, akun, atau lainnya."
+          },
+          "photo_upload_slot_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Lampiran foto opsional: ID slot dari `POST /patient/v1/complaint-photo-upload-slots` yang berkasnya sudah\ndiunggah (paling banyak 3, tanpa duplikat).",
+            "maxItems": 3
           }
         },
         "additionalProperties": false
@@ -7380,6 +7944,7 @@
         "required": [
           "message_id",
           "author",
+          "photo_ids",
           "created_at"
         ],
         "properties": {
@@ -7400,6 +7965,13 @@
           "message_id": {
             "type": "string",
             "example": "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b"
+          },
+          "photo_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "ID lampiran foto pesan ini; URL unduh lewat `POST .../photos/{photo_id}/download-url`."
           }
         }
       },
@@ -8346,12 +8918,20 @@
         "required": [
           "message_id",
           "ticket_status",
-          "reopened"
+          "reopened",
+          "photo_ids"
         ],
         "properties": {
           "message_id": {
             "type": "string",
             "example": "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b"
+          },
+          "photo_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "ID lampiran foto balasan (urut masukan; kosong bila tanpa foto)."
           },
           "reopened": {
             "type": "boolean",
@@ -8698,12 +9278,20 @@
           "ticket_id",
           "ticket_number",
           "status",
-          "created_at"
+          "created_at",
+          "photo_ids"
         ],
         "properties": {
           "created_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "photo_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "ID lampiran foto pesan pertama (urut masukan; kosong bila tanpa foto)."
           },
           "status": {
             "$ref": "#/components/schemas/TicketStatusDto",
