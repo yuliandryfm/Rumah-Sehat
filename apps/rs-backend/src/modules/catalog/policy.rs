@@ -34,6 +34,14 @@ pub(super) fn patient_catalog() -> Policy {
     Policy::patient()
 }
 
+/// Informasi biaya MCU dan pemeriksaan lab (US-601 AC1 "termasuk yang belum masuk"): tanpa login, alasan konten publik
+/// (UP-21, ADR-012 butir 3) dengan batas laju konten publik per alamat IP. Isinya data rekanan dan layanan yang memang
+/// tampil ke pasien (sama dengan US-401) dan harga bayar satu angka (AB-13), tanpa data pribadi, margin, atau harga
+/// rekanan.
+pub(super) fn patient_price_info() -> Policy {
+    Policy::Public(PublicReason::PublicContent)
+}
+
 /// Katalog paket korporat: HR perusahaan **Aktif** (realm `korporat`); perusahaan Menunggu verifikasi, Ditolak,
 /// atau Nonaktif ditolak middleware (US-1905 AC4).
 pub(super) fn hr_catalog() -> Policy {

@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.inbound_idempotency_key (id, created_at, expires_at, integration_client_id, idempotency_key, request_hash, response_status, response_body) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz",
+        "Timestamptz",
+        "Uuid",
+        "Text",
+        "Bytea",
+        "Int2",
+        "Jsonb"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d165c1993b2b39b13b5c026dc2c7078cda2c841beb002d4bc0afc534a0b9b25d"
+}

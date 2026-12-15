@@ -432,8 +432,9 @@ pub(super) struct MarginColumns<'a> {
 /// Margin berlaku satu rekanan untuk SEMUA kanal (KEPUTUSAN-1310, KEPUTUSAN-1311): `margin_rule` berlaku menang
 /// (termasuk 0%); tanpa `margin_rule` berlaku dipakai margin default (persen, AB-11a). `None` bila keduanya tidak ada
 /// (tidak tampil, gagal-tertutup seperti KEPUTUSAN-552) atau kolom di luar CHECK database. Aturan yang rusak tidak
-/// pernah jatuh ke default (gagal-tertutup). Satu-satunya tempat urutan prioritas ini; jalur harga pasien (US-401,
-/// US-601, harga terkunci A8; belum dibangun, TD-431) wajib memakainya.
+/// pernah jatuh ke default (gagal-tertutup). Satu-satunya tempat urutan prioritas ini; jalur harga pasien wajib
+/// memakainya: informasi biaya US-601 (`patient_price`, KEPUTUSAN-1766) sudah; harga terkunci A8 belum dibangun
+/// (TD-431).
 pub(super) fn effective_margin(c: &MarginColumns<'_>) -> Option<(MarginSource, Margin)> {
     match c.rule_id {
         Some(id) => {

@@ -181,6 +181,13 @@ impl EncryptionContext {
         container_type: ContainerType::DataSubjectRequest,
     };
 
+    /// `integration_client.webhook_signing_secret_enc`: rahasia HMAC-SHA256 per rekanan untuk menandatangani webhook
+    /// dan panggilan sinkron keluar, wadah `integration_client` (DD A18.1, ADR-014 butir 3; US-1403).
+    pub const INTEGRATION_CLIENT_WEBHOOK_SIGNING_SECRET: Self = Self {
+        id: "integration_client.webhook_signing_secret_enc",
+        container_type: ContainerType::IntegrationClient,
+    };
+
     /// Seluruh registri. Kolom `_enc` baru wajib ditambahkan di sini pada task yang membuat kolomnya.
     pub const ALL: &'static [Self] = &[
         Self::IDENTITY_DOCUMENT_NIK,
@@ -194,6 +201,7 @@ impl EncryptionContext {
         Self::PARTNER_BANK_ACCOUNT_NUMBER,
         Self::DATA_SUBJECT_REQUEST_DETAIL,
         Self::DATA_SUBJECT_REQUEST_RESPONSE,
+        Self::INTEGRATION_CLIENT_WEBHOOK_SIGNING_SECRET,
     ];
 
     /// Pengenal logis kolom.

@@ -1154,10 +1154,28 @@ async fn serve(config: ApiConfig) -> std::io::Result<()> {
     let health_worker_jwks =
         HttpJwksSource::new(&config.health_worker_realm.jwks_url, Duration::from_secs(5))
             .map_err(|_| setup_failed("auth_health_worker_jwks_url"))?;
+    // Realm integrasi (US-1401, ADR-014 butir 3): hanya bila dikonfigurasi; tanpanya API rekanan tidak aktif (404).
+    let integration_realm = match &config.integration_realm {
+        None => None,
+        Some(realm) => {
+            let integration_jwks = HttpJwksSource::new(&realm.jwks_url, Duration::from_secs(5))
+                .map_err(|_| setup_failed("auth_integration_jwks_url"))?;
+            // Klien (`azp`) dipetakan ke rekanan lewat database di setiap permintaan, bukan daftar statis di sini.
+            Some(RealmConfig {
+                realm: Realm::Integrasi,
+                issuer: realm.issuer.clone(),
+                audiences: vec![realm.audience.clone()],
+                algorithms: vec![Algorithm::RS256],
+                authorized_parties: Vec::new(),
+                jwks: Arc::new(integration_jwks),
+            })
+        }
+    };
+    let partner_api_enabled = integration_realm.is_some();
     let authenticator = Authenticator::new(
         AuthnConfig::with_defaults(
             Backend::RuangSehat,
-            vec![
+            [
                 RealmConfig {
                     realm: Realm::Admin,
                     issuer: config.admin_realm.issuer.clone(),
@@ -1195,7 +1213,10 @@ async fn serve(config: ApiConfig) -> std::io::Result<()> {
                     authorized_parties: Vec::new(),
                     jwks: Arc::new(health_worker_jwks),
                 },
-            ],
+            ]
+            .into_iter()
+            .chain(integration_realm)
+            .collect(),
         ),
         Arc::clone(&clock),
     )
@@ -1369,6 +1390,21 @@ async fn serve(config: ApiConfig) -> std::io::Result<()> {
     let state = match audit_reader {
         Some(reader) => state.with_audit_log(reader),
         None => state,
+    };
+    // US-1401: Partner Integration API hanya bila realm `integrasi` dikonfigurasi.
+    let state = if partner_api_enabled {
+        tracing::info!(
+            per_client = config.partner_api_rate.per_source,
+            global = config.partner_api_rate.global,
+            "partner_api_loaded"
+        );
+        state.with_partner_api(
+            crate::modules::integration_gateway::api::PartnerApiServices::new(
+                config.partner_api_rate,
+            ),
+        )
+    } else {
+        state
     };
     // KEPUTUSAN-289: production juga menolak teks draf di jalur layanan, bukan hanya di probe kesiapan.
     let state = if production {

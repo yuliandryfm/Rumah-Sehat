@@ -209,7 +209,8 @@ pub struct PractitionerApiDoc;
         (name = "corporate-invitation", description = "Undangan peserta korporat: pratinjau, terima (penautan akun), tolak (US-1908)"),
         (name = "session", description = "Perangkat dan sesi aktif: daftar sesi, akhiri satu sesi, akhiri semua sesi lain (US-110)"),
         (name = "notification", description = "Kotak notifikasi di dalam aplikasi: daftar urut terbaru, belum dibaca, tandai dibaca (US-1001 AC4, CR-007)"),
-        (name = "partner-catalog", description = "Cari klinik dan lab rekanan yang aktif dan terintegrasi beserta layanannya (US-401)")
+        (name = "partner-catalog", description = "Cari klinik dan lab rekanan yang aktif dan terintegrasi beserta layanannya (US-401)"),
+        (name = "price-info", description = "Informasi biaya MCU dan pemeriksaan lab per rekanan tanpa login (US-601, US-602)")
     ),
     modifiers(&BearerAuth)
 )]
@@ -245,6 +246,22 @@ pub struct PublicApiDoc;
     )
 )]
 pub struct WebhookApiDoc;
+
+/// Dasar spesifikasi Partner Integration API v1 (`/partner/v1`, KEPUTUSAN-120; ADR-014). Dipanggil sistem rekanan
+/// dengan token akses OAuth 2.0 client credentials dari realm Keycloak `integrasi`.
+#[derive(OpenApi)]
+#[openapi(
+    info(
+        title = "Ruang Sehat: Partner Integration API v1",
+        description = "Kontrak integrasi sistem rekanan (klinik, lab, home visit, outlet) dengan Ruang Sehat (ADR-014). Autentikasi: token akses OAuth 2.0 client credentials dari realm Keycloak `integrasi` di header `Authorization: Bearer`; satu klien per rekanan, dan rekanan selalu ditentukan dari klien, tidak pernah dari isi pesan. Pesan yang mengubah data wajib membawa header `Idempotency-Key` (disimpan 7 hari): kiriman ulang dengan kunci dan isi yang sama mendapat jawaban yang sama tanpa efek kedua, kunci yang sama dengan isi berbeda dijawab 409 `3006`. Setiap pesan divalidasi utuh dan diterapkan dalam satu transaksi: satu isian salah menolak seluruh pesan (422 `1001`, `errors` per isian). Batas: badan 524.288 byte, batas laju per klien (429 `1006`). Waktu RFC 3339 dengan offset zona. Format respons: ADR-034.",
+        version = env!("CARGO_PKG_VERSION")
+    ),
+    tags(
+        (name = "partner-slots", description = "Slot dan kuota dari sistem rekanan: perubahan, snapshot per layanan, dan baca slot (US-1402)")
+    ),
+    modifiers(&BearerAuth)
+)]
+pub struct PartnerApiDoc;
 
 /// Dasar spesifikasi API korporat (HR perusahaan, realm `korporat`, `/v1/corporate/`); path dari anotasi
 /// handler modul. Dipanggil server BFF `web/korporat` (ADR-027 butir 3).
@@ -291,6 +308,10 @@ pub fn generate() -> Result<Vec<(&'static str, String)>, serde_json::Error> {
             crate::app::corporate_router().into_openapi(),
         ),
         ("webhook.json", crate::app::webhook_router().into_openapi()),
+        (
+            "partner-v1.json",
+            crate::app::partner_router().into_openapi(),
+        ),
     ];
     let mut out = Vec::with_capacity(specs.len());
     for (name, mut spec) in specs {

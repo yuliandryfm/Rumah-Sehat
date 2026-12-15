@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE app.integration_outbox SET available_at = $3, first_failed_at = coalesce(first_failed_at, $4), updated_at = $4 WHERE id = $1 AND attempt_count = $2 AND status = 'pending'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int2",
+        "Timestamptz",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e0a068b26a1dab86ae0f2484fe374f5f4e94e3a0c8939623614f5e005ecd12a4"
+}

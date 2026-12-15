@@ -8,7 +8,8 @@
 //! Skenario: antrean dengan sisa waktu, tanda mendesak 12 jam, dan lewat batas, urut batas waktu terdekat (US-1603
 //! AC1, AC2); detail dengan keterangan pemohon dan E-05 pembukaan; mulai proses, selesai dengan tanggapan, dan tolak
 //! dengan kode alasan (E-13 lengkap, tanggapan terenkripsi, pasien melihat tanggapan, US-1603 AC3, AC7); transisi tidak
-//! sah 409; penghapusan belum dapat diselesaikan (US-1605 AC3); hanya sub-peran Petugas PDP (403 untuk Super Admin dan
+//! sah 409; pemberitahuan tanggapan ke akun pemohon lewat email dan di dalam aplikasi, tidak ke pasien lain dan tanpa isi
+//! tanggapan (US-1603 AC3 lewat US-1001); penghapusan belum dapat diselesaikan (US-1605 AC3); hanya sub-peran Petugas PDP (403 untuk Super Admin dan
 //! Layanan Pelanggan, 401 untuk realm pasien); validasi masukan.
 #![allow(
     clippy::unwrap_used,
@@ -45,6 +46,7 @@ const T0: OffsetDateTime = datetime!(2027-03-01 03:00:00 UTC);
 const OWN: &str = "/patient/v1/data-subject-requests";
 const QUEUE: &str = "/backoffice/v1/data-subject-requests";
 const SUMMARY: &str = "/backoffice/v1/data-subject-request-summary";
+const NOTIFICATIONS: &str = "/patient/v1/notifications";
 
 /// Baris riwayat status: versi, status tujuan, jenis pelaku, akun pelaku, kode alasan.
 type EventRow = (i32, String, String, Option<Uuid>, Option<String>);
@@ -226,6 +228,96 @@ impl Fixture {
         .await
         .unwrap()
     }
+
+    /// Kotak notifikasi pasien `p` lewat API pasien (US-1001 AC4), terbaru dulu.
+    async fn notifications(&self, p: &Patient) -> Vec<Value> {
+        let r = self.get(NOTIFICATIONS, &self.patient_token(p)).await;
+        common::assert_envelope("GET", "/patient/v1/notifications", &r);
+        assert_eq!(r.status, 200, "{}", r.body);
+        items(&r)
+    }
+
+    /// Job email notifikasi pasien atas permintaan `request_id`: (kunci deduplikasi, payload).
+    async fn email_jobs(&self, request_id: Uuid) -> Vec<(String, Value)> {
+        sqlx::query_as(
+            "SELECT dedupe_key, payload FROM app.job \
+             WHERE job_type = 'notification_email' AND dedupe_key LIKE $1 ORDER BY created_at, id",
+        )
+        .bind(format!("%:{}:%", request_id.hyphenated()))
+        .fetch_all(&self.pool)
+        .await
+        .unwrap()
+    }
+}
+
+/// US-1603 AC3 lewat US-1001: tepat satu email (payload hanya kode kejadian dan akun pemohon) dan tepat satu
+/// notifikasi di dalam aplikasi pemohon atas permintaan `id`, tanpa teks tanggapan, nomor permintaan, atau data
+/// pemohon (AB-73); pasien lain tidak menerima apa pun.
+async fn assert_requester_notified(
+    f: &Fixture,
+    p: &Patient,
+    other: &Patient,
+    id: Uuid,
+    event: &str,
+    secrets: &[&str],
+) {
+    let jobs = f.email_jobs(id).await;
+    assert_eq!(jobs.len(), 1, "{jobs:?}");
+    let (key, payload) = &jobs[0];
+    assert_eq!(
+        key,
+        &format!(
+            "notification_email:{event}:{}:{}",
+            id.hyphenated(),
+            p.account_id.hyphenated()
+        )
+    );
+    assert_eq!(
+        payload,
+        &json!({ "event": event, "account_id": p.account_id.hyphenated().to_string() })
+    );
+    let mine: Vec<Value> = f
+        .notifications(p)
+        .await
+        .into_iter()
+        .filter(|n| n["target_id"] == id.hyphenated().to_string())
+        .collect();
+    assert_eq!(mine.len(), 1, "{mine:?}");
+    let n = &mine[0];
+    assert_eq!(n["event_type"], event);
+    assert_eq!(n["template_code"], event);
+    assert_eq!(n["target_type"], "data_subject_request");
+    assert_eq!(n["is_read"], false);
+    assert_eq!(ts(&n["created_at"]), T0);
+    let raw = format!("{n} {payload}");
+    for s in secrets {
+        assert!(!raw.contains(s), "{raw}");
+    }
+    let stored: Value = sqlx::query_scalar(
+        "SELECT params FROM app.in_app_notification WHERE target_id = $1 AND recipient_account_id = $2",
+    )
+    .bind(id)
+    .bind(p.account_id)
+    .fetch_one(&f.pool)
+    .await
+    .unwrap();
+    assert_eq!(stored, json!({}));
+    // KU-03: notifikasi milik akun pemohon saja.
+    assert!(
+        f.notifications(other)
+            .await
+            .iter()
+            .all(|n| n["target_id"] != id.hyphenated().to_string())
+    );
+    let others: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM app.in_app_notification WHERE target_id = $1 AND recipient_account_id <> $2",
+    )
+    .bind(id)
+    .bind(p.account_id)
+    .fetch_one(&f.pool)
+    .await
+    .unwrap();
+    assert_eq!(others, 0);
 }
 
 fn code(r: &Resp) -> String {
@@ -399,6 +491,9 @@ async fn privacy_officer_opens_starts_and_completes_a_request_and_the_patient_se
         )
         .await;
     assert_eq!(r.status, 422);
+    // Belum diputuskan (409 dan 422 di atas): belum ada pemberitahuan.
+    assert!(f.email_jobs(id).await.is_empty());
+    assert!(f.notifications(&p).await.is_empty());
 
     // Selesai dengan tanggapan: tersimpan terenkripsi, E-13 tanpa isi tanggapan.
     let r = f.post(&decide, &officer, Some(&complete)).await;
@@ -489,6 +584,18 @@ async fn privacy_officer_opens_starts_and_completes_a_request_and_the_patient_se
     }
     assert!(e13[2].to_string().contains("completed"));
 
+    // Pemohon diberi tahu lewat email dan di dalam aplikasi (US-1603 AC3, matriks EP-10), pasien lain tidak.
+    let other = new_patient(&f.pool).await;
+    assert_requester_notified(
+        &f,
+        &p,
+        &other,
+        id,
+        "data_subject_request_completed",
+        &[response_text, &number, "Sintetis 7", "rectification"],
+    )
+    .await;
+
     // Status akhir tidak dapat diputuskan ulang.
     let r = f
         .post(
@@ -498,6 +605,9 @@ async fn privacy_officer_opens_starts_and_completes_a_request_and_the_patient_se
         )
         .await;
     assert_eq!((r.status, code(&r).as_str()), (409, "3005"));
+    // Keputusan ulang yang ditolak tidak memberi tahu lagi.
+    assert_eq!(f.email_jobs(id).await.len(), 1);
+    assert_eq!(f.notifications(&p).await.len(), 1);
 
     // Pasien melihat tanggapan dan tahap penanganan di aplikasi (US-1603 AC3).
     let r = f.get(&format!("{OWN}/{id}"), &f.patient_token(&p)).await;
@@ -591,6 +701,8 @@ async fn rejection_requires_a_reason_and_is_recorded_with_its_code() {
     .await
     .unwrap();
     assert_eq!(count, 0);
+    // Keputusan yang ditolak validasi tidak memberi tahu.
+    assert!(f.email_jobs(id).await.is_empty());
 
     let reason = "Data rekam medis wajib disimpan sesuai ketentuan retensi.";
     let r = f
@@ -625,6 +737,18 @@ async fn rejection_requires_a_reason_and_is_recorded_with_its_code() {
     let raw = e.to_string();
     assert!(raw.contains("legal_retention_obligation"), "{raw}");
     assert!(!raw.contains("rekam medis wajib"), "{raw}");
+
+    // Penolakan juga diberitahukan ke akun pemohon (pemilik akun), bukan ke subjek anggota keluarga; tanpa alasan.
+    let other = new_patient(&f.pool).await;
+    assert_requester_notified(
+        &f,
+        &p,
+        &other,
+        id,
+        "data_subject_request_rejected",
+        &[reason, "legal_retention_obligation", "erasure", "anak saya"],
+    )
+    .await;
 
     // Pasien melihat penolakan, kodenya, dan alasannya.
     let r = f.get(&format!("{OWN}/{id}"), &f.patient_token(&p)).await;

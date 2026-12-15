@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.partner_slot\n             (id, created_at, updated_at, partner_id, service_external_id, external_id, start_at, end_at, time_zone,\n              capacity, available_count, synced_at)\n           SELECT u.id, $2, $2, $1, u.service_external_id, u.external_id, u.start_at, u.end_at, $3,\n                  u.capacity, u.available_count, $2\n             FROM unnest($4::uuid[], $5::text[], $6::text[], $7::timestamptz[], $8::timestamptz[], $9::int4[],\n                         $10::int4[])\n               AS u(id, service_external_id, external_id, start_at, end_at, capacity, available_count)\n           ON CONFLICT (partner_id, external_id) WHERE deleted_at IS NULL\n           DO UPDATE SET service_external_id = EXCLUDED.service_external_id,\n                         start_at = EXCLUDED.start_at,\n                         end_at = EXCLUDED.end_at,\n                         time_zone = EXCLUDED.time_zone,\n                         capacity = EXCLUDED.capacity,\n                         available_count = EXCLUDED.available_count,\n                         synced_at = EXCLUDED.synced_at,\n                         updated_at = EXCLUDED.updated_at",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz",
+        "Text",
+        "UuidArray",
+        "TextArray",
+        "TextArray",
+        "TimestamptzArray",
+        "TimestamptzArray",
+        "Int4Array",
+        "Int4Array"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "8c94259a8dbd0a64fccf94f17bb6a65ea1d560b8bd6f5dc200fdaf081d9f0cd1"
+}

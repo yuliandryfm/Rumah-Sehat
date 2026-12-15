@@ -11,6 +11,7 @@ mod dto;
 mod error;
 mod generated;
 mod http;
+mod integration_outbox;
 mod parameter;
 mod parameter_http;
 mod parameter_repo;

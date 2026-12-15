@@ -24,10 +24,19 @@
 //!    (US-1904 AC5, US-1916 AC2); perusahaan belum Aktif di endpoint yang mensyaratkan Aktif → `403` +
 //!    security log; pembaca gagal → `503`. Lolos → [`crate::CorporateScope`] dipasang di extensions.
 //! 9. [`AuthContext`] dan [`Principal`] dipasang di extensions, handler dijalankan.
+//!
+//! Endpoint klien integrasi rekanan ([`Policy::PartnerClient`], US-1401, ADR-014 butir 3) memakai urutan sendiri
+//! setelah langkah 1: pembaca klien tidak dipasang → `404` (API tidak diaktifkan); token tidak sah → `401` (JWKS
+//! tidak tersedia `503`); realm bukan `integrasi` → `401` + `access_denied` (`realm_not_accepted`); klien (`azp`)
+//! tidak dikenal, dicabut, atau rekanannya tidak boleh memakai API → `401` `2001`; pembaca gagal → `503`. Semua
+//! penolakan kredensial dicatat security log `partner_credential_invalid` (US-1402 AC3). Lolos → [`PartnerClient`]
+//! dipasang di extensions. Tanpa [`Principal`], resolver akun, atau penjaga sesi: klien integrasi bukan akun
+//! manusia.
 
 use crate::audit_guard;
 use crate::corporate::{CorporateScopeResolver, decide};
 use crate::denial::ClientIp;
+use crate::partner_client::{IntegrationClientResolver, PartnerClient};
 use crate::policy::Policy;
 use crate::principal::Principal;
 use crate::registry::PolicyRegistry;
@@ -50,6 +59,7 @@ pub(crate) struct EnforcerState {
     registry: PolicyRegistry,
     authentication: Option<Authentication>,
     corporate: Option<Arc<dyn CorporateScopeResolver>>,
+    partner_clients: Option<Arc<dyn IntegrationClientResolver>>,
     renderer: Arc<dyn ErrorRenderer>,
 }
 
@@ -58,12 +68,14 @@ impl EnforcerState {
         registry: PolicyRegistry,
         authentication: Option<Authentication>,
         corporate: Option<Arc<dyn CorporateScopeResolver>>,
+        partner_clients: Option<Arc<dyn IntegrationClientResolver>>,
         renderer: Arc<dyn ErrorRenderer>,
     ) -> Self {
         Self {
             registry,
             authentication,
             corporate,
+            partner_clients,
             renderer,
         }
     }
@@ -152,6 +164,7 @@ pub(crate) async fn enforce(
 
     let requirement = match policy {
         Policy::Public(_) => return next.run(req).await,
+        Policy::PartnerClient => return enforce_partner_client(&state, req, next, &route).await,
         Policy::Require(r) => r,
     };
     let Some((auth, resolver, sessions, denials)) = &state.authentication else {
@@ -279,6 +292,71 @@ pub(crate) async fn enforce(
     }
     parts.extensions.insert(ctx);
     parts.extensions.insert(principal);
+    next.run(Request::from_parts(parts, body)).await
+}
+
+/// Penegakan endpoint klien integrasi rekanan (urutan di dokumentasi modul). Tidak pernah membaca isi permintaan.
+async fn enforce_partner_client(
+    state: &EnforcerState,
+    req: Request,
+    next: Next,
+    route: &str,
+) -> Response {
+    let cid = correlation(req.extensions());
+    let Some(clients) = &state.partner_clients else {
+        // Partner Integration API tidak diaktifkan di lingkungan ini: sama dengan rute yang tidak ada.
+        return state.renderer.render(CommonError::NotFound, cid);
+    };
+    let Some((auth, _, _, _)) = &state.authentication else {
+        // Dicegah pemeriksaan saat start; bila tetap terjadi, tolak.
+        tracing::error!(route = route, "authentication_not_configured");
+        return state.renderer.render(CommonError::Internal, cid);
+    };
+    let (mut parts, body) = req.into_parts();
+    let ctx = match auth.authenticate_parts(&parts).await {
+        Ok(ctx) => ctx,
+        Err(AuthError::KeysUnavailable) => return auth.reject(&parts, AuthError::KeysUnavailable),
+        Err(e) => {
+            security::partner_credential_invalid(None, route);
+            return auth.reject(&parts, e);
+        }
+    };
+    if ctx.realm() != authn::Realm::Integrasi {
+        // Token sah dari realm akun manusia = akses ditolak (ADR-010), jawaban tetap 401 seragam.
+        security::access_denied(None, route, AccessDenial::RealmNotAccepted);
+        security::partner_credential_invalid(None, route);
+        return auth.reject(&parts, AuthError::RealmNotAccepted);
+    }
+    let Some(client_id) = ctx.client_id() else {
+        tracing::info!(
+            route = route,
+            reason = "client_id_missing",
+            "partner_client_rejected"
+        );
+        security::partner_credential_invalid(None, route);
+        return state.renderer.render(CommonError::Unauthenticated, cid);
+    };
+    let record = match clients.active_client(client_id).await {
+        Ok(Some(record)) => record,
+        Ok(None) => {
+            tracing::info!(
+                route = route,
+                reason = "client_not_active",
+                "partner_client_rejected"
+            );
+            security::partner_credential_invalid(None, route);
+            return state.renderer.render(CommonError::Unauthenticated, cid);
+        }
+        Err(_) => {
+            tracing::warn!(route = route, "partner_client_resolver_unavailable");
+            return state.renderer.render(CommonError::Unavailable, cid);
+        }
+    };
+    let client_ip = parts.extensions.get::<ClientIp>().map(|c| c.0);
+    parts
+        .extensions
+        .insert(PartnerClient::new(record, cid, client_ip));
+    parts.extensions.insert(ctx);
     next.run(Request::from_parts(parts, body)).await
 }
 

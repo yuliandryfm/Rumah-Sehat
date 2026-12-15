@@ -1,0 +1,22 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.integration_outbox (id, created_at, updated_at, event_id, partner_id, message_type, entity_type, entity_id, available_at, attempt_count, deadline_at, first_failed_at, status, correlation_id) VALUES ($1, $2, $2, $3, $4, $5, $6, $7, $2, 0, $8, NULL, 'pending', $9) ON CONFLICT (event_id) DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz",
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text",
+        "Uuid",
+        "Timestamptz",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "c96017de128165a7d049345fcdf8a858878b189fefc5c762be569535b8457e1a"
+}

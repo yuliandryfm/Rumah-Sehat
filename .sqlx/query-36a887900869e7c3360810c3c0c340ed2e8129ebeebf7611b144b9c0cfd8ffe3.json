@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE app.partner_slot SET deleted_at = $2, delete_reason = $3, updated_at = $2, synced_at = $2 WHERE partner_id = $1 AND deleted_at IS NULL AND external_id = ANY($4::text[])",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz",
+        "Text",
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "36a887900869e7c3360810c3c0c340ed2e8129ebeebf7611b144b9c0cfd8ffe3"
+}

@@ -24,6 +24,26 @@ pub fn identity_decision(approved: bool) -> Notification {
     }
 }
 
+/// Permintaan hak subjek data ditanggapi Petugas PDP (US-1603 AC3, matriks EP-10 baris "Permintaan hak subjek data
+/// ditanggapi"): diselesaikan atau ditolak. Kalimat tidak memuat jenis permintaan, nomor permintaan, isi tanggapan, atau
+/// alasan penolakan; semuanya dibaca di detail permintaan di aplikasi (salinan data pribadi US-1604 juga diunduh dari
+/// sana). Teks DRAF netral `[TIDAK DIKETAHUI]` (TD-135); wajib diganti teks yang disetujui user sebelum production.
+pub fn data_subject_request_decision(completed: bool) -> Notification {
+    if completed {
+        Notification::from_catalog(
+            "Permintaan atas data pribadi Anda sudah ditanggapi",
+            "Permintaan data pribadi sudah ditanggapi",
+            "Petugas Ruang Sehat sudah menyelesaikan permintaan Anda atas data pribadi. Buka aplikasi untuk membaca tanggapannya.",
+        )
+    } else {
+        Notification::from_catalog(
+            "Permintaan atas data pribadi Anda belum dapat dipenuhi",
+            "Permintaan data pribadi belum dapat dipenuhi",
+            "Petugas Ruang Sehat sudah menanggapi permintaan Anda atas data pribadi, tetapi permintaan itu belum dapat dipenuhi. Buka aplikasi untuk membaca tanggapan dan alasannya.",
+        )
+    }
+}
+
 /// Label tombol email HR korporat; tujuannya `Branding::app_link` pekerja email korporat (member area web).
 pub const CORPORATE_BUTTON_LABEL: &str = "Buka member area korporat";
 
@@ -92,6 +112,8 @@ pub fn all() -> Vec<Notification> {
     vec![
         identity_decision(true),
         identity_decision(false),
+        data_subject_request_decision(true),
+        data_subject_request_decision(false),
         corporate_invoice_issued(),
         corporate_legal_change_decision(true),
         corporate_legal_change_decision(false),

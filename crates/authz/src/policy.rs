@@ -117,6 +117,10 @@ pub enum Policy {
     Public(PublicReason),
     /// Login wajib, dengan syarat jenis akun dan sub-peran.
     Require(Requirement),
+    /// Klien integrasi rekanan (realm `integrasi`, OAuth 2.0 client credentials, ADR-014 butir 3): hanya di
+    /// namespace `/partner/v1/` ([`crate::PARTNER_API_PATH_PREFIX`]). Rekanan dari klien terautentikasi
+    /// ([`crate::PartnerClient`], [`crate::PartnerScope`]), tidak pernah dari isi permintaan.
+    PartnerClient,
 }
 
 impl Policy {
@@ -193,7 +197,13 @@ impl Policy {
         })
     }
 
-    /// Menambahkan admin Ruang Sehat dengan sub-peran `roles` ke kebijakan terautentikasi.
+    /// Klien integrasi rekanan realm `integrasi` (Partner Integration API v1, ADR-014 butir 3).
+    pub fn partner_client() -> Self {
+        Self::PartnerClient
+    }
+
+    /// Menambahkan admin Ruang Sehat dengan sub-peran `roles` ke kebijakan terautentikasi akun. Kebijakan publik
+    /// dan klien integrasi tidak berubah (klien integrasi tidak digabung dengan akun manusia, ADR-014 butir 3).
     #[must_use]
     pub fn or_rs_admin(self, roles: &[AdminSubRole]) -> Self {
         match self {
@@ -202,7 +212,7 @@ impl Policy {
                 r.any_sub_role.extend(roles.iter().copied());
                 Self::Require(r)
             }
-            public @ Self::Public(_) => public,
+            other @ (Self::Public(_) | Self::PartnerClient) => other,
         }
     }
 }
@@ -313,6 +323,10 @@ mod tests {
         assert_eq!(
             Policy::Public(PublicReason::Operational).or_rs_admin(&[AdminSubRole::SuperAdmin]),
             Policy::Public(PublicReason::Operational)
+        );
+        assert_eq!(
+            Policy::partner_client().or_rs_admin(&[AdminSubRole::SuperAdmin]),
+            Policy::PartnerClient
         );
     }
 }

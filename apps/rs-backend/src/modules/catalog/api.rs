@@ -12,6 +12,7 @@ use time::OffsetDateTime;
 
 pub use super::domain::{PackageKind, TaxTreatment};
 pub use super::error::CatalogError;
+pub use super::partner_slot::{PartnerSlotView, REMOVED_BY_PARTNER, SlotSyncCounts, SlotUpsert};
 pub use super::pricing::{
     CorporateQuote, CorporateQuoteError, EffectiveTaxRate, FeeTreatmentTerms, MarginSource,
     MarginTerms, PartyTax, PpnSplit, QuoteRejection, TaxProfileTerms, TaxRateError,
@@ -102,4 +103,65 @@ pub async fn clinic_labels(
     partner_ids: &[Uuid],
 ) -> Result<Vec<ClinicLabel>, CatalogError> {
     super::clinic_directory::clinic_labels(pool, partner_ids).await
+}
+
+/// Mengunci baris rekanan pemanggil untuk satu pesan sinkron Partner Integration API (US-1402) dan mengembalikan zona
+/// waktunya (AB-40). `None` = rekanan tidak ada atau terhapus lunak. Di transaksi pemanggil.
+pub async fn lock_partner_for_sync(
+    conn: &mut PgConnection,
+    scope: &authz::PartnerScope,
+) -> Result<Option<String>, CatalogError> {
+    super::partner_slot::lock_partner_for_sync(conn, scope).await
+}
+
+/// Perubahan slot dari rekanan (US-1402 AC1, DD A7.4): simpan `upserts`, hapus lunak `removals` yang aktif. Di
+/// transaksi pemanggil setelah [`lock_partner_for_sync`]; masukan sudah divalidasi pemanggil.
+pub async fn apply_slot_changes(
+    conn: &mut PgConnection,
+    scope: &authz::PartnerScope,
+    time_zone: &str,
+    synced_at: OffsetDateTime,
+    upserts: &[SlotUpsert],
+    removals: &[String],
+) -> Result<SlotSyncCounts, CatalogError> {
+    super::partner_slot::apply_slot_changes(conn, scope, time_zone, synced_at, upserts, removals)
+        .await
+}
+
+/// Snapshot slot satu layanan rekanan (ADR-014 butir 6): simpan `slots`, hapus lunak slot aktif layanan itu yang tidak
+/// dikirim. Di transaksi pemanggil setelah [`lock_partner_for_sync`].
+pub async fn replace_service_slots(
+    conn: &mut PgConnection,
+    scope: &authz::PartnerScope,
+    time_zone: &str,
+    synced_at: OffsetDateTime,
+    service_external_id: &str,
+    slots: &[SlotUpsert],
+) -> Result<SlotSyncCounts, CatalogError> {
+    super::partner_slot::replace_service_slots(
+        conn,
+        scope,
+        time_zone,
+        synced_at,
+        service_external_id,
+        slots,
+    )
+    .await
+}
+
+/// Rekanan `partner_id` boleh memakai Partner Integration API (dibaca di setiap permintaan klien integrasi, tanpa cache).
+pub async fn partner_accepts_integration(
+    pool: &PgPool,
+    partner_id: Uuid,
+) -> Result<bool, CatalogError> {
+    super::partner_slot::partner_accepts_integration(pool, partner_id).await
+}
+
+/// Slot aktif `external_id` milik rekanan pemanggil (`None` untuk slot rekanan lain, terhapus, atau tidak ada).
+pub async fn own_partner_slot(
+    pool: &PgPool,
+    scope: &authz::PartnerScope,
+    external_id: &str,
+) -> Result<Option<PartnerSlotView>, CatalogError> {
+    super::partner_slot::own_slot(pool, scope, external_id).await
 }

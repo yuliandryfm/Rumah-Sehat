@@ -38,7 +38,7 @@ impl PatientPartnerType {
         }
     }
 
-    fn parse(v: &str) -> Option<Self> {
+    pub(super) fn parse(v: &str) -> Option<Self> {
         match v {
             "clinic" => Some(Self::Clinic),
             "lab" => Some(Self::Lab),
@@ -86,7 +86,10 @@ fn invalid(field: &str, code: &str, message: &str) -> CatalogError {
 
 /// Teks pencarian: dipangkas; kosong = tanpa filter; lebih dari [`MAX_SEARCH_CHARS`] karakter ditolak. Hasilnya pola
 /// `ILIKE` "mengandung" dengan `%`, `_`, dan `\` di-escape (cocok sebagai teks biasa, tanpa wildcard dari pengguna).
-fn search_pattern(field: &str, raw: Option<&str>) -> Result<Option<String>, CatalogError> {
+pub(super) fn search_pattern(
+    field: &str,
+    raw: Option<&str>,
+) -> Result<Option<String>, CatalogError> {
     let Some(text) = raw.map(str::trim).filter(|t| !t.is_empty()) else {
         return Ok(None);
     };
@@ -109,7 +112,7 @@ fn search_pattern(field: &str, raw: Option<&str>) -> Result<Option<String>, Cata
     Ok(Some(pattern))
 }
 
-fn page_size(limit: Option<i64>) -> Result<i64, CatalogError> {
+pub(super) fn page_size(limit: Option<i64>) -> Result<i64, CatalogError> {
     match limit {
         None => Ok(DEFAULT_PAGE_SIZE),
         Some(n) if (1..=MAX_PAGE_SIZE).contains(&n) => Ok(n),
@@ -121,7 +124,7 @@ fn page_size(limit: Option<i64>) -> Result<i64, CatalogError> {
     }
 }
 
-fn cursor(raw: Option<&str>) -> Result<Option<Uuid>, CatalogError> {
+pub(super) fn cursor(raw: Option<&str>) -> Result<Option<Uuid>, CatalogError> {
     raw.map(Uuid::parse_str)
         .transpose()
         .map_err(|_| invalid("cursor", "invalid_format", "Cursor tidak valid"))

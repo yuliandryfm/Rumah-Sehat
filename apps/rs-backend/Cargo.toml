@@ -74,6 +74,14 @@ hyper-util = { version = "=0.1.21", default-features = false, features = ["tokio
 # Modul payment (US-802 slice 1): digest dan tanda tangan notifikasi DOKU dikodekan base64 standar [SRC-1122].
 # base64 0.23.1 sudah ada di Cargo.lock (crypto, authn, ses) [SRC-483]; tanpa crate baru.
 base64 = { version = "=0.23.1", default-features = false, features = ["alloc"] }
+# Gateway integrasi keluar (US-1403, ADR-014 butir 3 dan 5): HTTPS ke endpoint rekanan lewat TCP yang alamatnya sudah
+# divalidasi (pencegahan SSRF, koneksi diikat ke alamat tervalidasi) -> rustls dengan penyedia aws-lc-rs dari crate
+# `crypto` -> hyper HTTP/1 (pola crates/ses). Versi dan fitur sama dengan crates/ses dan yang sudah ada di Cargo.lock:
+# rustls 0.23.46, rustls-pki-types 1.16.0, tokio-rustls 0.26.6 [SRC-582]; tanpa crate baru. Root CA dari berkas PEM
+# (tanpa webpki-roots, [SRC-489]).
+rustls = { version = "=0.23.46", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+rustls-pki-types = { version = "=1.16.0", default-features = false, features = ["std"] }
+tokio-rustls = { version = "=0.26.6", default-features = false, features = ["aws_lc_rs", "tls12"] }
 
 [dev-dependencies]
 # Token uji dari kunci uji (coding-standards §7.2; F1-T30, F1-T33); fitur `testing` hanya lewat
@@ -88,11 +96,8 @@ ledger = { path = "../../crates/ledger" }
 ledger-store = { path = "../../crates/ledger-store", features = ["testing"] }
 # Membangun buku kerja XLSX uji impor peserta (US-1907); versi dan fitur sama dengan crates/participant-import.
 zip = { version = "=9.9.0", default-features = false, features = ["deflate"] }
-# Server SMTP tiruan ber-TLS untuk test email aplikasi lewat SMTP (CR-059); perlengkapan dari crates/smtp-submit,
-# versi dan fitur sama dengan crate itu (bukan crate baru).
-rustls = { version = "=0.23.46", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
-rustls-pki-types = { version = "=1.16.0", default-features = false, features = ["std"] }
-tokio-rustls = { version = "=0.26.6", default-features = false, features = ["aws_lc_rs", "tls12"] }
+# rustls/rustls-pki-types/tokio-rustls (server SMTP tiruan ber-TLS, CR-059) kini dependensi produksi di atas
+# (US-1403); fiturnya sama, jadi test memakai entri [dependencies].
 
 # Lint larangan ada di [workspace.lints] dan clippy.toml root (F1-T12, coding-standards §3.4).
 [lints]

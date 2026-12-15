@@ -1,0 +1,150 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH due AS ( SELECT id FROM app.integration_outbox WHERE status = 'pending' AND available_at <= $1 ORDER BY available_at LIMIT $3 FOR UPDATE SKIP LOCKED) UPDATE app.integration_outbox o SET attempt_count = o.attempt_count + 1, available_at = $2, updated_at = $1 FROM due WHERE o.id = due.id RETURNING o.id, o.event_id, o.partner_id, o.message_type, o.entity_type, o.entity_id, o.created_at, o.attempt_count, o.deadline_at, o.first_failed_at, o.correlation_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "integration_outbox",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "event_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "integration_outbox",
+            "name": "event_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "partner_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "integration_outbox",
+            "name": "partner_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "message_type",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "integration_outbox",
+            "name": "message_type"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "entity_type",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "integration_outbox",
+            "name": "entity_type"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "entity_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "integration_outbox",
+            "name": "entity_id"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "integration_outbox",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "attempt_count",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "integration_outbox",
+            "name": "attempt_count"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "deadline_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "integration_outbox",
+            "name": "deadline_at"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "first_failed_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "integration_outbox",
+            "name": "first_failed_at"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "correlation_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "integration_outbox",
+            "name": "correlation_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Timestamptz",
+        "Timestamptz",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      false
+    ]
+  },
+  "hash": "f851a49ed7ca1993d9773374eaddb94096c7b2cf5fd1868834d8907c9ce789b9"
+}

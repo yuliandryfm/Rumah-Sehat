@@ -431,3 +431,33 @@ fn office_contact_email_is_static_and_points_to_customer_service() {
     }
     assert_eq!(n.button_label(), catalog::CORPORATE_BUTTON_LABEL);
 }
+
+// trace: US-1603 AC3 (tanggapan lewat email dan aplikasi), US-1001 AC2 (isi email tanpa rincian permintaan; teks DRAF
+// TD-135)
+#[test]
+fn data_subject_request_templates_point_to_app_without_request_details() {
+    let done = catalog::data_subject_request_decision(true);
+    let rejected = catalog::data_subject_request_decision(false);
+    assert!(catalog::all().contains(&done) && catalog::all().contains(&rejected));
+    assert_ne!(done.subject(), rejected.subject());
+    for n in [done, rejected] {
+        let r = render(&n, &Recipient::anonymous(), &branding());
+        assert_eq!(
+            n.button_label(),
+            catalog::identity_decision(true).button_label()
+        );
+        let hay = format!("{} {}", r.text, n.subject()).to_lowercase();
+        // Jenis permintaan, nomor permintaan, dan isi tanggapan hanya dibaca di aplikasi.
+        for banned in [
+            "penghapusan",
+            "perbaikan",
+            "keberatan",
+            "portabilitas",
+            "pembatasan",
+            "ds-",
+            "unduh",
+        ] {
+            assert!(!hay.contains(banned), "{banned}");
+        }
+    }
+}

@@ -54,6 +54,15 @@ pub struct ApiConfig {
     /// Validasi token realm `nakes` untuk endpoint `/practitioner/v1` (US-202 B2, ADR-011 butir 3 dan 8; realm sebagai
     /// kode KEPUTUSAN-1741, audience klien `rs-nakes-mobile`).
     pub health_worker_realm: RealmAuthConfig,
+    /// Validasi token realm `integrasi` untuk Partner Integration API `/partner/v1` (US-1401, ADR-014 butir 3):
+    /// `AUTH_INTEGRATION_ISSUER`, `AUTH_INTEGRATION_JWKS_URL`, `AUTH_INTEGRATION_AUDIENCE`, ketiganya atau tidak sama
+    /// sekali (sebagian = start gagal). Tidak diisi = API rekanan tidak diaktifkan: semua rute `/partner/v1/` dijawab
+    /// `404` `3001`. Realm Keycloak `integrasi` sebagai kode belum dibuat (task terpisah).
+    pub integration_realm: Option<RealmAuthConfig>,
+    /// Anggaran batas laju Partner Integration API per menit (ADR-014 butir 7): `PARTNER_API_RATE_PER_CLIENT_PER_MINUTE`
+    /// (bawaan 120, per rekanan) dan `PARTNER_API_RATE_GLOBAL_PER_MINUTE` (bawaan 1200, seluruh rekanan). Angka teknis
+    /// awal; volume rekanan `[TIDAK DIKETAHUI]`.
+    pub partner_api_rate: RateBudget,
     /// Kunci data identitas (F1-T61, KEPUTUSAN-293): OpenBao Transit untuk DEK dan kunci blind index NIK
     /// dari OpenBao KV yang dimuat saat start (gagal cepat).
     pub identity_keys: IdentityKeysConfig,
@@ -322,6 +331,17 @@ impl ApiConfig {
                 jwks_url: env.required("AUTH_HEALTH_WORKER_JWKS_URL")?,
                 audience: env.required("AUTH_HEALTH_WORKER_AUDIENCE")?,
             },
+            integration_realm: load_integration_realm(env)?,
+            partner_api_rate: RateBudget {
+                per_source: env.optional_or(
+                    "PARTNER_API_RATE_PER_CLIENT_PER_MINUTE",
+                    crate::modules::integration_gateway::api::DEFAULT_PARTNER_API_RATE.per_source,
+                )?,
+                global: env.optional_or(
+                    "PARTNER_API_RATE_GLOBAL_PER_MINUTE",
+                    crate::modules::integration_gateway::api::DEFAULT_PARTNER_API_RATE.global,
+                )?,
+            },
             identity_keys: IdentityKeysConfig {
                 openbao_addr: env.required("OPENBAO_ADDR")?,
                 openbao_token: env.required_secret("OPENBAO_TOKEN")?,
@@ -379,6 +399,27 @@ impl ApiConfig {
             return Err(ConfigError::invalid("API_AUDIT_READER_DATABASE_URL"));
         }
         Ok(config)
+    }
+}
+
+/// Realm `integrasi` (US-1401): ketiga variabel atau tidak sama sekali.
+fn load_integration_realm(env: &EnvSource) -> Result<Option<RealmAuthConfig>, ConfigError> {
+    const ISSUER: &str = "AUTH_INTEGRATION_ISSUER";
+    const JWKS: &str = "AUTH_INTEGRATION_JWKS_URL";
+    const AUDIENCE: &str = "AUTH_INTEGRATION_AUDIENCE";
+    let issuer = optional_text(env, ISSUER)?;
+    let jwks_url = optional_text(env, JWKS)?;
+    let audience = optional_text(env, AUDIENCE)?;
+    match (issuer, jwks_url, audience) {
+        (None, None, None) => Ok(None),
+        (Some(issuer), Some(jwks_url), Some(audience)) => Ok(Some(RealmAuthConfig {
+            issuer,
+            jwks_url,
+            audience,
+        })),
+        (None, _, _) => Err(ConfigError::invalid(ISSUER)),
+        (_, None, _) => Err(ConfigError::invalid(JWKS)),
+        (_, _, None) => Err(ConfigError::invalid(AUDIENCE)),
     }
 }
 
@@ -1856,6 +1897,15 @@ mod tests {
         assert_eq!(c.patient_realm.audience, "rs-patient-api");
         assert_eq!(c.corporate_realm.audience, "rs-corporate-api");
         assert_eq!(c.health_worker_realm.audience, "rs-health-worker-api");
+        // US-1401: tanpa realm `integrasi` Partner Integration API tidak aktif.
+        assert_eq!(c.integration_realm, None);
+        assert_eq!(
+            c.partner_api_rate,
+            RateBudget {
+                per_source: 120,
+                global: 1_200
+            }
+        );
         assert_eq!(c.identity_keys.transit_mount, "transit");
         assert_eq!(c.identity_keys.transit_key, "rs-dek-kek");
         assert_eq!(c.identity_keys.blind_index_kv_mount, "secret");
@@ -2292,6 +2342,47 @@ mod tests {
             assert_eq!(e.name(), "NOTICE_CORPORATE_APP_LINK");
             assert!(!format!("{e} {e:?}").contains("rahasia"));
         }
+    }
+
+    // trace: US-1401 (ADR-014 butir 3): realm `integrasi` lengkap atau tidak sama sekali
+    #[test]
+    fn integration_realm_is_all_or_nothing() {
+        let full = [
+            (
+                "AUTH_INTEGRATION_ISSUER",
+                "https://auth.example.test/realms/integrasi",
+            ),
+            (
+                "AUTH_INTEGRATION_JWKS_URL",
+                "http://127.0.0.1:1/realms/integrasi/certs",
+            ),
+            ("AUTH_INTEGRATION_AUDIENCE", "rs-partner-api"),
+        ];
+        let c = ApiConfig::load(&api_env(&full)).unwrap();
+        let realm = c.integration_realm.unwrap();
+        assert_eq!(realm.audience, "rs-partner-api");
+        for missing in 0..full.len() {
+            let partial: Vec<_> = full
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| *i != missing)
+                .map(|(_, kv)| *kv)
+                .collect();
+            let e = ApiConfig::load(&api_env(&partial)).unwrap_err();
+            assert_eq!(e.name(), full[missing].0);
+        }
+        let c = ApiConfig::load(&api_env(&[
+            ("PARTNER_API_RATE_PER_CLIENT_PER_MINUTE", "7"),
+            ("PARTNER_API_RATE_GLOBAL_PER_MINUTE", "70"),
+        ]))
+        .unwrap();
+        assert_eq!(
+            c.partner_api_rate,
+            RateBudget {
+                per_source: 7,
+                global: 70
+            }
+        );
     }
 
     #[test]

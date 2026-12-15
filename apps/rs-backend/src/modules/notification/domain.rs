@@ -11,7 +11,7 @@ pub(super) const KEY_ACCOUNT: &str = "account_id";
 
 /// Kejadian pasien yang memicu notifikasi (daftar tertutup). Kanal per kejadian mengikuti matriks EP-10 (PRD,
 /// disesuaikan CR-007): [`Self::sends_email`] dan [`Self::shows_in_app`]. Kejadian matriks lain dipasang saat modul
-/// sumbernya ada (pembayaran, pesanan, hasil lab, klaim, tanggapan hak subjek data).
+/// sumbernya ada (pembayaran, pesanan, hasil lab, klaim).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NotificationEvent {
     /// Verifikasi identitas disetujui (US-201 AC2; matriks: email dan di dalam aplikasi).
@@ -22,14 +22,23 @@ pub enum NotificationEvent {
     /// matriks EP-10; kanal di dalam aplikasi saja sampai kanal email diputuskan pemilik produk (usulan keputusan
     /// US-1001 slice 3). Isi tanpa teks balasan (AB-73).
     ComplaintReplied,
+    /// Petugas PDP menyelesaikan permintaan hak subjek data (US-1603 AC3; matriks "Permintaan hak subjek data
+    /// ditanggapi": email dan di dalam aplikasi). Untuk permintaan akses/portabilitas, Selesai = salinan data pribadi
+    /// siap diunduh (US-1604, KEPUTUSAN-1752), sehingga tidak ada kejadian "salinan siap" tersendiri.
+    DataSubjectRequestCompleted,
+    /// Petugas PDP menolak permintaan hak subjek data (US-1603 AC3; matriks: email dan di dalam aplikasi). Isi tanpa
+    /// alasan atau teks tanggapan (dibaca di detail permintaan).
+    DataSubjectRequestRejected,
 }
 
 impl NotificationEvent {
     /// Semua kejadian.
-    pub const ALL: [Self; 3] = [
+    pub const ALL: [Self; 5] = [
         Self::IdentityApproved,
         Self::IdentityRejected,
         Self::ComplaintReplied,
+        Self::DataSubjectRequestCompleted,
+        Self::DataSubjectRequestRejected,
     ];
 
     /// Kode tetap di payload, kunci deduplikasi, dan kolom `event_type`/`template_code` kotak notifikasi.
@@ -38,6 +47,8 @@ impl NotificationEvent {
             Self::IdentityApproved => "identity_approved",
             Self::IdentityRejected => "identity_rejected",
             Self::ComplaintReplied => "complaint_replied",
+            Self::DataSubjectRequestCompleted => "data_subject_request_completed",
+            Self::DataSubjectRequestRejected => "data_subject_request_rejected",
         }
     }
 
@@ -49,7 +60,10 @@ impl NotificationEvent {
     /// Kanal email menurut matriks EP-10.
     pub(super) fn sends_email(self) -> bool {
         match self {
-            Self::IdentityApproved | Self::IdentityRejected => true,
+            Self::IdentityApproved
+            | Self::IdentityRejected
+            | Self::DataSubjectRequestCompleted
+            | Self::DataSubjectRequestRejected => true,
             Self::ComplaintReplied => false,
         }
     }
@@ -57,7 +71,11 @@ impl NotificationEvent {
     /// Kanal di dalam aplikasi menurut matriks EP-10 (CR-007: setiap kejadian pasien tampil di kotak notifikasi).
     pub(super) fn shows_in_app(self) -> bool {
         match self {
-            Self::IdentityApproved | Self::IdentityRejected | Self::ComplaintReplied => true,
+            Self::IdentityApproved
+            | Self::IdentityRejected
+            | Self::ComplaintReplied
+            | Self::DataSubjectRequestCompleted
+            | Self::DataSubjectRequestRejected => true,
         }
     }
 
@@ -66,6 +84,9 @@ impl NotificationEvent {
         match self {
             Self::IdentityApproved | Self::IdentityRejected => "identity_verification_request",
             Self::ComplaintReplied => "complaint_ticket",
+            Self::DataSubjectRequestCompleted | Self::DataSubjectRequestRejected => {
+                "data_subject_request"
+            }
         }
     }
 
@@ -75,6 +96,8 @@ impl NotificationEvent {
             Self::IdentityApproved => Some(catalog::identity_decision(true)),
             Self::IdentityRejected => Some(catalog::identity_decision(false)),
             Self::ComplaintReplied => None,
+            Self::DataSubjectRequestCompleted => Some(catalog::data_subject_request_decision(true)),
+            Self::DataSubjectRequestRejected => Some(catalog::data_subject_request_decision(false)),
         }
     }
 }
@@ -196,5 +219,27 @@ mod tests {
         assert!(NotificationEvent::IdentityApproved.sends_email());
         assert!(NotificationEvent::IdentityRejected.sends_email());
         assert!(!NotificationEvent::ComplaintReplied.sends_email());
+        assert!(NotificationEvent::DataSubjectRequestCompleted.sends_email());
+        assert!(NotificationEvent::DataSubjectRequestRejected.sends_email());
+    }
+
+    // trace: US-1603 AC3 (tanggapan lewat email dan aplikasi), matriks EP-10 "Permintaan hak subjek data ditanggapi"
+    #[test]
+    fn data_subject_request_events_use_their_own_templates_and_target() {
+        assert_eq!(
+            NotificationEvent::DataSubjectRequestCompleted.template(),
+            Some(catalog::data_subject_request_decision(true))
+        );
+        assert_eq!(
+            NotificationEvent::DataSubjectRequestRejected.template(),
+            Some(catalog::data_subject_request_decision(false))
+        );
+        for e in [
+            NotificationEvent::DataSubjectRequestCompleted,
+            NotificationEvent::DataSubjectRequestRejected,
+        ] {
+            assert_eq!(e.target_type(), "data_subject_request");
+            assert!(e.code().len() <= 64);
+        }
     }
 }

@@ -9,7 +9,8 @@
 //! setiap kanal matriks EP-10 kejadian itu di transaksi pemanggil (email lewat antrean, notifikasi di dalam aplikasi
 //! langsung ke tabel A15.1). Endpoint pasien `/patient/v1/notifications` (berkas `http`, `inbox`, `repo`): daftar
 //! urut terbaru dengan tanda dibaca, jumlah belum dibaca, tandai satu dan tandai semua dibaca (A15.2). Kejadian yang
-//! terpasang: keputusan verifikasi identitas (US-201 AC2/AC3/AC7) dan balasan tiket keluhan (US-1103 AC2).
+//! terpasang: keputusan verifikasi identitas (US-201 AC2/AC3/AC7), balasan tiket keluhan (US-1103 AC2), dan tanggapan
+//! permintaan hak subjek data (US-1603 AC3; Selesai juga berarti salinan data pribadi US-1604 siap).
 //!
 //! CR-047 Paket 4: email aplikasi ke HR korporat. `api::enqueue_corporate` menulis satu job per HR aktif perusahaan
 //! di transaksi pemanggil (muatan: kode kejadian, ID akun, ID perusahaan), antrean `notification_corporate_email`

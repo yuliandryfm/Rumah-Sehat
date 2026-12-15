@@ -1,0 +1,617 @@
+//! Handler Partner Integration API v1 (`/partner/v1`, KEPUTUSAN-120; US-1401, US-1402; ADR-014). Klien integrasi
+//! (realm `integrasi`, client credentials) dan rekanannya sudah ditegakkan middleware `authz` ([`PartnerClient`]);
+//! `partner_id` di isi pesan tidak dikenal (ditolak `422`), rekanan selalu dari kredensial (ADR-014 butir 3).
+//!
+//! Urutan pesan masuk: batas laju per rekanan (`429` `1006`), header `Idempotency-Key` (`400` `1003`),
+//! `Content-Type: application/json` (`415` `1004`), badan dibatasi 512 KiB sebelum dibaca penuh dan berbatas waktu baca
+//! (`413` `1005`), JSON (`400` `1003`), validasi seluruh isian (`422` `1001`, satu isian salah menolak seluruh pesan),
+//! lalu satu transaksi dengan kunci idempotensi (kiriman ulang = respons sama; isi berbeda `409` `3006`). Penolakan pesan
+//! rekanan terautentikasi dicatat di `integration_error_log` (US-1402 AC2) tanpa nilai dari pesan.
+
+use super::api::PartnerApiServices;
+use super::domain::{self, MAX_BODY_BYTES, RawSlot};
+use super::error::GatewayError;
+use super::repo::{self, NewErrorLog};
+use super::service::{self, Idempotency, SyncMessage};
+use crate::app::AppState;
+use crate::http_support::{ApiFailure, ApiSuccess};
+use crate::modules::catalog::api::{self as catalog, PartnerSlotView};
+use crate::openapi::{ErrorEnvelope, envelope_schema};
+use crate::rate_limit::Verdict;
+use authz::{PartnerClient, Policy, PolicyRouter};
+use axum::Extension;
+use axum::body::Bytes;
+use axum::extract::{Path, Request, State};
+use axum::http::header::{CACHE_CONTROL, CONTENT_LENGTH, CONTENT_TYPE};
+use axum::http::{HeaderMap, HeaderValue};
+use axum::response::{IntoResponse, Response};
+use envelope::{ApiError, FieldError, Success};
+use foundation::CorrelationId;
+use http_body_util::{BodyExt, LengthLimitError, Limited};
+use observability::security;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use time::format_description::well_known::Rfc3339;
+use utoipa::ToSchema;
+use utoipa_axum::routes;
+
+/// Path pesan perubahan slot.
+pub(super) const SLOT_CHANGES_ROUTE: &str = "/partner/v1/slot-changes";
+/// Pola path snapshot slot satu layanan.
+pub(super) const SLOT_SNAPSHOT_ROUTE: &str = "/partner/v1/services/{service_external_id}/slots";
+/// Pola path baca satu slot.
+pub(super) const SLOT_READ_ROUTE: &str = "/partner/v1/slots/{external_id}";
+
+/// Header kunci idempotensi (KEPUTUSAN-126).
+pub(super) const IDEMPOTENCY_KEY_HEADER: &str = "idempotency-key";
+
+pub(super) fn router() -> PolicyRouter<AppState> {
+    PolicyRouter::new()
+        .routes(Policy::partner_client(), routes!(slot_changes))
+        .routes(Policy::partner_client(), routes!(slot_snapshot))
+        .routes(Policy::partner_client(), routes!(slot_read))
+}
+
+/// Satu slot di pesan perubahan.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct SlotUpsertDto {
+    /// ID slot di sistem rekanan (unik per rekanan di antara slot aktif).
+    #[schema(
+        pattern = "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$",
+        example = "slot-20270301-0900"
+    )]
+    external_id: String,
+    /// ID layanan di sistem rekanan.
+    #[schema(pattern = "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$", example = "svc-umum")]
+    service_external_id: String,
+    /// Waktu mulai, RFC 3339 dengan offset zona.
+    #[schema(format = DateTime, example = "2027-03-01T09:00:00+07:00")]
+    start_at: String,
+    /// Waktu selesai (setelah `start_at`), RFC 3339 dengan offset zona.
+    #[schema(format = DateTime, example = "2027-03-01T09:30:00+07:00")]
+    end_at: String,
+    /// Kuota total slot (0-100000); tidak dikirim bila sistem rekanan tidak memakai kuota.
+    #[serde(default)]
+    #[schema(minimum = 0, maximum = 100000, example = 10)]
+    capacity: Option<i64>,
+    /// Sisa kuota (0-100000, tidak melebihi `capacity`).
+    #[serde(default)]
+    #[schema(minimum = 0, maximum = 100000, example = 3)]
+    available_count: Option<i64>,
+}
+
+/// Slot yang dihapus rekanan.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct SlotRemovalDto {
+    /// ID slot di sistem rekanan.
+    #[schema(
+        pattern = "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$",
+        example = "slot-20270301-1000"
+    )]
+    external_id: String,
+}
+
+/// Pesan perubahan slot: 1-500 butir gabungan `upserts` dan `removals`, ID slot tidak berulang. Tanpa `partner_id`:
+/// rekanan dari kredensial.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct SlotChangesRequest {
+    /// Slot baru atau yang berubah.
+    #[serde(default)]
+    #[schema(max_items = 500)]
+    upserts: Vec<SlotUpsertDto>,
+    /// Slot yang dihapus di sistem rekanan (ID yang tidak dikenal dilewati).
+    #[serde(default)]
+    #[schema(max_items = 500)]
+    removals: Vec<SlotRemovalDto>,
+}
+
+/// Satu slot di snapshot layanan.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct SnapshotSlotDto {
+    /// ID slot di sistem rekanan.
+    #[schema(
+        pattern = "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$",
+        example = "slot-20270301-0900"
+    )]
+    external_id: String,
+    /// Waktu mulai, RFC 3339 dengan offset zona.
+    #[schema(format = DateTime, example = "2027-03-01T09:00:00+07:00")]
+    start_at: String,
+    /// Waktu selesai (setelah `start_at`), RFC 3339 dengan offset zona.
+    #[schema(format = DateTime, example = "2027-03-01T09:30:00+07:00")]
+    end_at: String,
+    /// Kuota total slot (0-100000).
+    #[serde(default)]
+    #[schema(minimum = 0, maximum = 100000, example = 10)]
+    capacity: Option<i64>,
+    /// Sisa kuota (0-100000, tidak melebihi `capacity`).
+    #[serde(default)]
+    #[schema(minimum = 0, maximum = 100000, example = 3)]
+    available_count: Option<i64>,
+}
+
+/// Snapshot lengkap slot satu layanan (0-2000 slot). Slot aktif layanan itu yang tidak dikirim dihapus.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct SlotSnapshotRequest {
+    /// Seluruh slot layanan ini yang berlaku di sistem rekanan.
+    #[schema(max_items = 2000)]
+    slots: Vec<SnapshotSlotDto>,
+}
+
+/// Hasil satu pesan sinkron (kiriman ulang dengan kunci yang sama mengembalikan isi yang sama).
+#[derive(Debug, Serialize, ToSchema)]
+pub(super) struct SlotSyncResultDto {
+    /// Slot baru atau diperbarui.
+    #[schema(example = 1)]
+    upserted_count: u64,
+    /// Slot aktif yang dihapus.
+    #[schema(example = 0)]
+    removed_count: u64,
+    /// Waktu sinkron (jam server).
+    #[schema(format = DateTime, example = "2027-03-01T02:00:00Z")]
+    synced_at: String,
+}
+
+/// Slot aktif rekanan pemanggil.
+#[derive(Debug, Serialize, ToSchema)]
+pub(super) struct SlotDto {
+    #[schema(example = "slot-20270301-0900")]
+    external_id: String,
+    #[schema(example = "svc-umum")]
+    service_external_id: String,
+    #[schema(format = DateTime, example = "2027-03-01T02:00:00Z")]
+    start_at: String,
+    #[schema(format = DateTime, example = "2027-03-01T02:30:00Z")]
+    end_at: String,
+    /// Zona waktu rekanan (IANA), untuk tampilan jadwal.
+    #[schema(example = "Asia/Jakarta")]
+    time_zone: String,
+    #[schema(required, example = 10)]
+    capacity: Option<i32>,
+    #[schema(required, example = 3)]
+    available_count: Option<i32>,
+    /// Waktu sinkron terakhir.
+    #[schema(format = DateTime, example = "2027-03-01T02:00:00Z")]
+    synced_at: String,
+}
+
+envelope_schema!(
+    /// Hasil pesan sinkron slot.
+    SlotSyncResultEnvelope {
+        data: SlotSyncResultDto
+    }
+);
+envelope_schema!(
+    /// Slot aktif rekanan pemanggil.
+    SlotEnvelope { data: SlotDto }
+);
+
+fn no_store(mut r: Response) -> Response {
+    r.headers_mut()
+        .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    r
+}
+
+fn ok<T: Serialize>(cid: CorrelationId, d: T) -> Response {
+    no_store(ApiSuccess(Success::ok(d).with_correlation_id(cid)).into_response())
+}
+
+fn fail(state: &AppState, cid: CorrelationId, e: GatewayError) -> Response {
+    if let GatewayError::Internal(what) = &e {
+        tracing::error!(error = *what, "partner_api_failed");
+    }
+    no_store(ApiFailure::new(e, cid, state.problem_type_base()).into_response())
+}
+
+/// Detail log galat: nama isian dan kode aturan saja (DD A18.4), paling banyak 40 butir.
+fn error_detail(e: &GatewayError) -> Option<Value> {
+    let fields = e.field_errors();
+    if fields.is_empty() {
+        return None;
+    }
+    let items: Vec<Value> = fields
+        .iter()
+        .take(40)
+        .map(|f| json!({"field": f.field, "code": f.code}))
+        .collect();
+    Some(json!({"fields": items, "truncated": fields.len() > 40}))
+}
+
+/// Menolak pesan rekanan terautentikasi dan mencatatnya di log galat integrasi (US-1402 AC2). Kegagalan pencatatan tidak
+/// mengubah jawaban.
+async fn reject(
+    state: &AppState,
+    cid: CorrelationId,
+    client: &PartnerClient,
+    message_type: &'static str,
+    e: GatewayError,
+) -> Response {
+    let loggable = !matches!(
+        e,
+        GatewayError::RateLimited | GatewayError::Unavailable | GatewayError::Internal(_)
+    );
+    if loggable {
+        let code = e.response_code();
+        let status = i16::try_from(e.http_status_code()).unwrap_or(500);
+        let entry = NewErrorLog {
+            created_at: state.clock().now(),
+            partner_id: client.partner_id(),
+            message_type,
+            error_code: code.as_str(),
+            http_status: status,
+            detail: error_detail(&e),
+            correlation_id: cid,
+        };
+        if repo::insert_error_log(state.pool(), &entry).await.is_err() {
+            tracing::warn!(message_type, "integration_error_log_failed");
+        }
+    }
+    fail(state, cid, e)
+}
+
+fn services(state: &AppState) -> Result<&PartnerApiServices, GatewayError> {
+    // Penegak menjawab 404 lebih dulu bila API tidak diaktifkan; ini pertahanan berlapis.
+    state.partner_api().ok_or(GatewayError::NotFound)
+}
+
+fn rate_limit(
+    services: &PartnerApiServices,
+    client: &PartnerClient,
+    route: &str,
+) -> Result<(), GatewayError> {
+    if let Verdict::Limited { first } = services.limiter.check(client.partner_id()) {
+        if first {
+            security::rate_limited(None, route);
+        }
+        return Err(GatewayError::RateLimited);
+    }
+    Ok(())
+}
+
+fn idempotency_key(headers: &HeaderMap) -> Result<String, GatewayError> {
+    let mut values = headers.get_all(IDEMPOTENCY_KEY_HEADER).iter();
+    let (Some(v), None) = (values.next(), values.next()) else {
+        return Err(GatewayError::BadRequest);
+    };
+    let key = v.to_str().map_err(|_| GatewayError::BadRequest)?;
+    if !domain::valid_idempotency_key(key) {
+        return Err(GatewayError::BadRequest);
+    }
+    Ok(key.to_owned())
+}
+
+fn is_json(headers: &HeaderMap) -> bool {
+    headers
+        .get(CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.split(';').next())
+        .is_some_and(|m| m.trim().eq_ignore_ascii_case("application/json"))
+}
+
+/// Pesan masuk yang sudah dibaca: kunci idempotensi, hash permintaan, dan byte badan asli.
+struct Inbound {
+    key: String,
+    hash: [u8; 32],
+    body: Bytes,
+}
+
+async fn read_message(
+    services: &PartnerApiServices,
+    request: Request,
+) -> Result<Inbound, GatewayError> {
+    let (parts, body) = request.into_parts();
+    let key = idempotency_key(&parts.headers)?;
+    if !is_json(&parts.headers) {
+        return Err(GatewayError::UnsupportedMediaType);
+    }
+    let declared = parts
+        .headers
+        .get(CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.parse::<u64>().ok());
+    if declared.is_some_and(|n| n > MAX_BODY_BYTES as u64) {
+        return Err(GatewayError::PayloadTooLarge);
+    }
+    let read = tokio::time::timeout(
+        services.body_read_timeout,
+        Limited::new(body, MAX_BODY_BYTES).collect(),
+    )
+    .await;
+    let body = match read {
+        Err(_) => return Err(GatewayError::BadRequest),
+        Ok(Err(e)) if e.downcast_ref::<LengthLimitError>().is_some() => {
+            return Err(GatewayError::PayloadTooLarge);
+        }
+        Ok(Err(_)) => return Err(GatewayError::BadRequest),
+        Ok(Ok(collected)) => collected.to_bytes(),
+    };
+    let hash = domain::request_hash(parts.method.as_str(), parts.uri.path(), &body);
+    Ok(Inbound { key, hash, body })
+}
+
+/// JSON tidak sah = `400` `1003`; isian hilang, bertipe salah, atau tidak dikenal (termasuk `partner_id`) = `422` `1001`.
+fn parse<T: serde::de::DeserializeOwned>(body: &[u8]) -> Result<T, GatewayError> {
+    serde_json::from_slice(body).map_err(|e| match e.classify() {
+        serde_json::error::Category::Data => GatewayError::Validation(vec![FieldError::new(
+            "$",
+            "invalid_format",
+            "Isian tidak lengkap, bertipe salah, atau tidak dikenal",
+        )]),
+        _ => GatewayError::BadRequest,
+    })
+}
+
+macro_rules! tri {
+    ($state:expr, $cid:expr, $client:expr, $kind:expr, $e:expr) => {
+        match $e {
+            Ok(v) => v,
+            Err(e) => return reject($state, $cid, $client, $kind, e).await,
+        }
+    };
+}
+
+/// Perubahan slot dan kuota dari sistem rekanan (US-1402 AC1): slot baru atau berubah (`upserts`) dan slot yang dihapus
+/// (`removals`). Seluruh pesan diterapkan atau seluruhnya ditolak (ADR-014 butir 4). Wajib `Idempotency-Key`: kiriman
+/// ulang dengan kunci dan isi yang sama mengembalikan hasil yang sama tanpa efek kedua (kunci disimpan 7 hari).
+#[utoipa::path(
+    post,
+    path = "/partner/v1/slot-changes",
+    tag = "partner-slots",
+    operation_id = "partner_slot_changes",
+    security(("bearer" = [])),
+    params(
+        ("Idempotency-Key" = String, Header, description = "Kunci unik per pesan dari rekanan: 1-128 karakter ASCII terlihat. Dipakai ulang hanya untuk mengirim ulang pesan yang sama.")
+    ),
+    request_body(content = SlotChangesRequest, content_type = "application/json", description = "Maks. 524.288 byte."),
+    responses(
+        (status = 200, description = "Pesan diterapkan (atau kiriman ulang pesan yang sama).", body = SlotSyncResultEnvelope, content_type = "application/json"),
+        (status = 400, description = "1003: JSON tidak sah, Idempotency-Key tidak ada atau tidak sah, atau badan tidak terbaca.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 401, description = "2001: token tidak sah, bukan realm integrasi, atau klien tidak aktif.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 404, description = "3001: Partner Integration API tidak diaktifkan di lingkungan ini.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 409, description = "3006: Idempotency-Key sudah dipakai dengan isi berbeda.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 413, description = "1005: badan melebihi 524.288 byte.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 415, description = "1004: Content-Type bukan application/json.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 422, description = "1001: isian tidak valid; seluruh pesan ditolak.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 429, description = "1006: batas laju klien terlampaui.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 500, description = "9001: galat tak terduga.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "9003: layanan tidak tersedia; kirim ulang dengan kunci yang sama.", body = ErrorEnvelope, content_type = "application/json")
+    )
+)]
+async fn slot_changes(
+    State(state): State<AppState>,
+    Extension(cid): Extension<CorrelationId>,
+    client: PartnerClient,
+    request: Request,
+) -> Response {
+    const KIND: &str = "slot_changes";
+    let services = tri!(&state, cid, &client, KIND, services(&state));
+    tri!(
+        &state,
+        cid,
+        &client,
+        KIND,
+        rate_limit(services, &client, SLOT_CHANGES_ROUTE)
+    );
+    let inbound = tri!(
+        &state,
+        cid,
+        &client,
+        KIND,
+        read_message(services, request).await
+    );
+    let req: SlotChangesRequest = tri!(&state, cid, &client, KIND, parse(&inbound.body));
+    let upserts: Vec<RawSlot<'_>> = req
+        .upserts
+        .iter()
+        .map(|s| RawSlot {
+            external_id: &s.external_id,
+            service_external_id: &s.service_external_id,
+            start_at: &s.start_at,
+            end_at: &s.end_at,
+            capacity: s.capacity,
+            available_count: s.available_count,
+        })
+        .collect();
+    let removals: Vec<&str> = req
+        .removals
+        .iter()
+        .map(|r| r.external_id.as_str())
+        .collect();
+    let changes = tri!(
+        &state,
+        cid,
+        &client,
+        KIND,
+        domain::slot_changes(&upserts, &removals).map_err(GatewayError::Validation)
+    );
+    let data = tri!(
+        &state,
+        cid,
+        &client,
+        KIND,
+        service::sync(
+            state.pool(),
+            state.clock(),
+            &client,
+            Idempotency {
+                key: &inbound.key,
+                request_hash: inbound.hash,
+            },
+            SyncMessage::Changes(changes),
+        )
+        .await
+    );
+    ok(cid, data)
+}
+
+/// Snapshot lengkap slot satu layanan rekanan (ADR-014 butir 6, rekonsiliasi): slot yang dikirim disimpan, dan slot aktif
+/// layanan itu yang tidak dikirim dihapus. Snapshot kosong menghapus semua slot layanan itu. Wajib `Idempotency-Key`.
+#[utoipa::path(
+    put,
+    path = "/partner/v1/services/{service_external_id}/slots",
+    tag = "partner-slots",
+    operation_id = "partner_slot_snapshot",
+    security(("bearer" = [])),
+    params(
+        ("service_external_id" = String, Path, pattern = "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$", description = "ID layanan di sistem rekanan."),
+        ("Idempotency-Key" = String, Header, description = "Kunci unik per pesan dari rekanan: 1-128 karakter ASCII terlihat.")
+    ),
+    request_body(content = SlotSnapshotRequest, content_type = "application/json", description = "Maks. 524.288 byte."),
+    responses(
+        (status = 200, description = "Snapshot diterapkan (atau kiriman ulang pesan yang sama).", body = SlotSyncResultEnvelope, content_type = "application/json"),
+        (status = 400, description = "1003: JSON tidak sah, Idempotency-Key tidak ada atau tidak sah, atau badan tidak terbaca.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 401, description = "2001: token tidak sah, bukan realm integrasi, atau klien tidak aktif.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 404, description = "3001: Partner Integration API tidak diaktifkan di lingkungan ini.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 409, description = "3006: Idempotency-Key sudah dipakai dengan isi berbeda.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 413, description = "1005: badan melebihi 524.288 byte.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 415, description = "1004: Content-Type bukan application/json.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 422, description = "1001: isian atau ID layanan tidak valid; seluruh pesan ditolak.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 429, description = "1006: batas laju klien terlampaui.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 500, description = "9001: galat tak terduga.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "9003: layanan tidak tersedia; kirim ulang dengan kunci yang sama.", body = ErrorEnvelope, content_type = "application/json")
+    )
+)]
+async fn slot_snapshot(
+    State(state): State<AppState>,
+    Extension(cid): Extension<CorrelationId>,
+    client: PartnerClient,
+    Path(service_external_id): Path<String>,
+    request: Request,
+) -> Response {
+    const KIND: &str = "slot_snapshot";
+    let services = tri!(&state, cid, &client, KIND, services(&state));
+    tri!(
+        &state,
+        cid,
+        &client,
+        KIND,
+        rate_limit(services, &client, SLOT_SNAPSHOT_ROUTE)
+    );
+    let inbound = tri!(
+        &state,
+        cid,
+        &client,
+        KIND,
+        read_message(services, request).await
+    );
+    let req: SlotSnapshotRequest = tri!(&state, cid, &client, KIND, parse(&inbound.body));
+    let path_ok = domain::valid_external_id(&service_external_id);
+    let raw: Vec<RawSlot<'_>> = req
+        .slots
+        .iter()
+        .map(|s| RawSlot {
+            external_id: &s.external_id,
+            service_external_id: &service_external_id,
+            start_at: &s.start_at,
+            end_at: &s.end_at,
+            capacity: s.capacity,
+            available_count: s.available_count,
+        })
+        .collect();
+    let validated = match (path_ok, domain::slot_snapshot(&raw)) {
+        (true, Ok(slots)) => Ok(slots),
+        (path_ok, result) => {
+            let mut errors = Vec::new();
+            if !path_ok {
+                errors.push(FieldError::new(
+                    "service_external_id",
+                    "invalid_format",
+                    "ID layanan tidak valid",
+                ));
+            }
+            errors.extend(result.err().unwrap_or_default());
+            Err(GatewayError::Validation(errors))
+        }
+    };
+    let slots = tri!(&state, cid, &client, KIND, validated);
+    let data = tri!(
+        &state,
+        cid,
+        &client,
+        KIND,
+        service::sync(
+            state.pool(),
+            state.clock(),
+            &client,
+            Idempotency {
+                key: &inbound.key,
+                request_hash: inbound.hash,
+            },
+            SyncMessage::Snapshot {
+                service_external_id,
+                slots,
+            },
+        )
+        .await
+    );
+    ok(cid, data)
+}
+
+fn ts(t: time::OffsetDateTime) -> Result<String, GatewayError> {
+    t.format(&Rfc3339)
+        .map_err(|_| GatewayError::Internal("partner_slot_timestamp_format"))
+}
+
+fn slot_dto(v: PartnerSlotView) -> Result<SlotDto, GatewayError> {
+    Ok(SlotDto {
+        start_at: ts(v.start_at)?,
+        end_at: ts(v.end_at)?,
+        synced_at: ts(v.synced_at)?,
+        external_id: v.external_id,
+        service_external_id: v.service_external_id,
+        time_zone: v.time_zone,
+        capacity: v.capacity,
+        available_count: v.available_count,
+    })
+}
+
+/// Slot aktif milik rekanan pemanggil, untuk memeriksa hasil sinkron (US-1401 AC1: lingkungan uji). Slot rekanan lain,
+/// yang sudah dihapus, atau yang tidak ada dijawab `404` yang sama (KU-03).
+#[utoipa::path(
+    get,
+    path = "/partner/v1/slots/{external_id}",
+    tag = "partner-slots",
+    operation_id = "partner_slot_read",
+    security(("bearer" = [])),
+    params(("external_id" = String, Path, pattern = "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$", description = "ID slot di sistem rekanan.")),
+    responses(
+        (status = 200, description = "Slot aktif milik rekanan pemanggil.", body = SlotEnvelope, content_type = "application/json"),
+        (status = 401, description = "2001: token tidak sah, bukan realm integrasi, atau klien tidak aktif.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 404, description = "3001: slot tidak ada atau bukan milik rekanan ini, atau API tidak diaktifkan.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 429, description = "1006: batas laju klien terlampaui.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 500, description = "9001: galat tak terduga.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "9003: layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
+    )
+)]
+async fn slot_read(
+    State(state): State<AppState>,
+    Extension(cid): Extension<CorrelationId>,
+    client: PartnerClient,
+    Path(external_id): Path<String>,
+) -> Response {
+    let result = async {
+        let services = services(&state)?;
+        rate_limit(services, &client, SLOT_READ_ROUTE)?;
+        if !domain::valid_external_id(&external_id) {
+            return Err(GatewayError::NotFound);
+        }
+        let view = catalog::own_partner_slot(state.pool(), client.scope(), &external_id)
+            .await
+            .map_err(|e| match e {
+                catalog::CatalogError::Database => GatewayError::Unavailable,
+                _ => GatewayError::Internal("partner_slot_read"),
+            })?
+            .ok_or(GatewayError::NotFound)?;
+        slot_dto(view)
+    }
+    .await;
+    match result {
+        Ok(dto) => ok(cid, dto),
+        Err(e) => fail(&state, cid, e),
+    }
+}

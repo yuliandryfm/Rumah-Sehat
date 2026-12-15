@@ -10,8 +10,9 @@
 //! - Keputusan ([`decide`]): `in_progress → completed | rejected` dengan tanggapan tertulis wajib (A17.4, dienkripsi
 //!   DEK wadah permintaan; panggilan Transit sebelum transaksi, KEPUTUSAN-125) dan kode alasan untuk penolakan
 //!   (DD A17.2). Riwayat status, proyeksi, tanggapan, dan E-13 ditulis di satu `in_audited_tx`. Penghapusan belum dapat
-//!   dinyatakan Selesai (US-1605 AC3, L-06/PT-24). Pasien melihat tanggapan di detail permintaan (US-1603 AC3);
-//!   pemberitahuan email dan push menunggu modul notifikasi (usulan tindak lanjut).
+//!   dinyatakan Selesai (US-1605 AC3, L-06/PT-24). Pasien melihat tanggapan di detail permintaan (US-1603 AC3) dan
+//!   diberi tahu lewat email dan di dalam aplikasi (matriks EP-10, `notification::api::notify_patient`) di transaksi
+//!   yang sama; tanpa push (CR-007).
 //!
 //! Tidak pernah mencatat isi keterangan, isi tanggapan, nomor permintaan, atau ID subjek di application log.
 
@@ -26,6 +27,7 @@ use super::dsr_service::{
 };
 use super::dsr_staff_repo::{self as repo, NewResponse, QueueFilter, StaffRow};
 use super::error::RequestError;
+use crate::modules::notification::api::{NotificationEvent, notify_patient};
 use crate::modules::profile::api as profile;
 use audit::{
     Actor as AuditActor, AuditContext, AuditEvent, AuditedTxError, EventCode, FieldChange,
@@ -34,7 +36,8 @@ use audit::{
 use authz::Principal;
 use crypto::EncryptionContext;
 use envelope::{FieldError, Meta};
-use foundation::{Uuid, new_id};
+use foundation::{FixedClock, Uuid, new_id};
+use sqlx::PgConnection;
 use status_flow::TransitionError;
 use std::convert::Infallible;
 use std::fmt;
@@ -521,6 +524,7 @@ pub(super) async fn decide(
                 },
             )
             .await?;
+            notify_requester(&mut *conn, target.patient_id, request_id, decision, now).await?;
             let action = match decision {
                 Decision::Complete => COMPLETED_ACTION,
                 Decision::Reject(_) => REJECTED_ACTION,
@@ -555,6 +559,32 @@ pub(super) async fn decide(
         status: to,
         changed_at: now,
     })
+}
+
+/// US-1603 AC3 "pasien menerima tanggapan lewat email dan aplikasi" (matriks EP-10 "Permintaan hak subjek data
+/// ditanggapi", lewat US-1001): pemberitahuan ke akun pasien pemohon di transaksi keputusan, sehingga keputusan yang
+/// batal tidak memberi tahu dan keputusan yang tersimpan selalu memberi tahu (status-flow menjamin satu keputusan per
+/// permintaan). Isi hanya kode kejadian dan ID permintaan, tanpa jenis, alasan, atau teks tanggapan (AB-73). Pasien
+/// pemohon yang sudah terhapus tidak diberi tahu (keputusan tetap tersimpan, pola balasan keluhan).
+async fn notify_requester(
+    conn: &mut PgConnection,
+    patient_id: Uuid,
+    request_id: Uuid,
+    decision: Decision,
+    now: OffsetDateTime,
+) -> Result<(), RequestError> {
+    let account_id = match profile::account_id_of_patient(&mut *conn, patient_id).await {
+        Ok(Some(a)) => a,
+        Ok(None) => return Ok(()),
+        Err(_) => return Err(RequestError::Internal("dsr_decision_recipient")),
+    };
+    let event = match decision {
+        Decision::Complete => NotificationEvent::DataSubjectRequestCompleted,
+        Decision::Reject(_) => NotificationEvent::DataSubjectRequestRejected,
+    };
+    notify_patient(conn, event, account_id, request_id, &FixedClock::new(now))
+        .await
+        .map_err(|_| RequestError::Internal("dsr_decision_notification"))
 }
 
 #[cfg(test)]

@@ -751,6 +751,49 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/patient/v1/service-offers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Cari dan bandingkan biaya pemeriksaan lab dan paket MCU antar-rekanan, termasuk untuk pengguna yang belum masuk
+         *     (US-601 AC1). Satu item = satu layanan di satu rekanan yang aktif dan terintegrasi; filter `service_type_id`
+         *     membandingkan satu layanan antar-rekanan; `sort=price_asc` mengurutkan harga terendah dahulu. `patient_price_idr`
+         *     `null` = harga sementara tidak tersedia (AC3, KU-08).
+         */
+        get: operations["patient_service_offer_search"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/patient/v1/service-offers/{offer_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Rincian satu layanan di satu rekanan (US-601 AC2), juga dibuka ulang oleh aplikasi setelah pengguna masuk atau
+         *     melengkapi verifikasi agar kembali ke layanan yang sama (US-602 AC2). Layanan yang tidak ada, terhapus, paket
+         *     korporat, atau rekanannya tidak tampil dijawab 404 yang sama.
+         */
+        get: operations["patient_service_offer_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/patient/v1/session-lists": {
         parameters: {
             query?: never;
@@ -1598,7 +1641,8 @@ export interface components {
              */
             created_at: string;
             /**
-             * @description Kejadian matriks EP-10: `identity_approved`, `identity_rejected`, `complaint_replied` (daftar bertambah).
+             * @description Kejadian matriks EP-10: `identity_approved`, `identity_rejected`, `complaint_replied`,
+             *     `data_subject_request_completed`, `data_subject_request_rejected` (daftar bertambah).
              * @example identity_approved
              */
             event_type: string;
@@ -1613,13 +1657,14 @@ export interface components {
              */
             read_at: string | null;
             /**
-             * @description ID tujuan saat diketuk (pengajuan verifikasi atau tiket keluhan); `null` bila tanpa tujuan.
+             * @description ID tujuan saat diketuk (pengajuan verifikasi, tiket keluhan, atau permintaan hak subjek data); `null` bila tanpa
+             *     tujuan.
              * @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2c
              */
             target_id: string | null;
             /**
-             * @description Jenis tujuan saat diketuk: `identity_verification_request` atau `complaint_ticket` (daftar bertambah);
-             *     `null` bila tanpa tujuan.
+             * @description Jenis tujuan saat diketuk: `identity_verification_request`, `complaint_ticket`, atau `data_subject_request`
+             *     (daftar bertambah); `null` bila tanpa tujuan.
              * @example identity_verification_request
              */
             target_type: string | null;
@@ -1767,6 +1812,88 @@ export interface components {
         PatientTicketEnvelope: {
             data: components["schemas"]["PatientTicketDto"];
             metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /**
+         * @description Satu layanan di satu rekanan beserta harga bayar di aplikasi (US-601). `id`, `service_type_id`, dan `partner.id`
+         *     adalah pengenal tetap yang diteruskan ke pendaftaran (US-602).
+         */
+        PriceOfferDto: {
+            /** @description Deskripsi atau isi paket; `null` bila tidak ada. */
+            description: string | null;
+            /**
+             * @description ID pilihan layanan rekanan (sama dengan `services[].id` di `GET /patient/v1/partners/{partner_id}`).
+             * @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b
+             */
+            id: string;
+            partner: components["schemas"]["PriceOfferPartnerDto"];
+            /**
+             * Format: int64
+             * @description Harga bayar di aplikasi untuk satu orang dalam Rupiah (AB-14): satu angka = harga layanan rekanan + margin
+             *     (AB-13, KEPUTUSAN-1766), belum termasuk PPN, ongkos kirim, dan biaya transaksi yang tampil sebagai baris
+             *     terpisah saat memesan (AB-10a, AB-13). `null` = harga sementara tidak tersedia (KU-08); aplikasi tidak
+             *     menampilkan angka lama atau perkiraan.
+             */
+            patient_price_idr: number | null;
+            /**
+             * @description Nama pemeriksaan atau paket.
+             * @example Pemeriksaan darah lengkap
+             */
+            service_name: string;
+            /**
+             * @description ID jenis layanan master (sama untuk rekanan berbeda; dipakai sebagai filter perbandingan).
+             * @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2c
+             */
+            service_type_id: string;
+        };
+        /** @description Respons rincian satu layanan di satu rekanan. */
+        PriceOfferEnvelope: {
+            data: components["schemas"]["PriceOfferDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /** @description `data` daftar berpaginasi kursor, sama dengan `envelope::ItemPage`. */
+        PriceOfferPageData: {
+            /** @description Apakah masih ada data setelah halaman ini. */
+            has_more: boolean;
+            items: components["schemas"]["PriceOfferDto"][];
+            /** @description Cursor halaman berikutnya; `null` bila tidak ada. */
+            next_cursor: string | null;
+        };
+        /** @description Respons satu halaman informasi biaya. */
+        PriceOfferPageEnvelope: {
+            data: components["schemas"]["PriceOfferPageData"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /** @description Rekanan penyedia satu layanan di informasi biaya. */
+        PriceOfferPartnerDto: {
+            /** @example Jl. Contoh No. 1 */
+            address_line: string;
+            /** @example Kota Makassar */
+            city_name: string;
+            /** @example Lab Rekanan Z */
+            display_name: string;
+            /**
+             * @description ID rekanan (sama dengan `GET /patient/v1/partners/{partner_id}`).
+             * @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2d
+             */
+            id: string;
+            /**
+             * Format: double
+             * @description Lintang lokasi rekanan; `null` bila tidak diisi.
+             */
+            latitude: number | null;
+            /**
+             * Format: double
+             * @description Bujur lokasi rekanan; `null` bila tidak diisi.
+             */
+            longitude: number | null;
+            partner_type: components["schemas"]["PatientPartnerTypeDto"];
+            /** @example Sulawesi Selatan */
+            province_name: string;
+            /**
+             * @description Zona waktu lokasi rekanan (nama IANA, AB-40).
+             * @example Asia/Makassar
+             */
+            time_zone: string;
         };
         /**
          * @description Status pemrosesan data akun.
@@ -5272,6 +5399,118 @@ export interface operations {
                 };
             };
             /** @description Layanan tidak tersedia; coba lagi. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    patient_service_offer_search: {
+        parameters: {
+            query?: {
+                /** @description Bagian nama pemeriksaan atau paket (tanpa membedakan huruf besar/kecil, paling banyak 100 karakter). */
+                q?: string;
+                /** @description Bagian nama kota rekanan (tanpa membedakan huruf besar/kecil, paling banyak 100 karakter). */
+                city?: string;
+                /** @description Jenis rekanan; kosong = klinik dan lab. */
+                partner_type?: components["schemas"]["PatientPartnerTypeDto"];
+                /** @description Hanya satu jenis layanan (`service_type_id` dari hasil), untuk membandingkan layanan yang sama antar-rekanan. */
+                service_type_id?: string;
+                /** @description Urutan hasil; kosong = `name`. Cursor berlaku untuk urutan yang sama. */
+                sort?: "name" | "price_asc";
+                /** @description Cursor dari `data.next_cursor` halaman sebelumnya (UUID). */
+                cursor?: string;
+                /** @description Jumlah item (1-100, bawaan 20). */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Satu halaman layanan per rekanan, urut nama layanan lalu nama rekanan (bawaan) atau harga terendah dahulu dengan harga tidak tersedia di akhir. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PriceOfferPageEnvelope"];
+                };
+            };
+            /** @description Parameter tidak valid (jenis, teks pencarian, ID jenis layanan, urutan, cursor, atau jumlah item). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Batas laju per alamat IP terlampaui. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    patient_service_offer_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID pilihan layanan rekanan (UUID). */
+                offer_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Rincian layanan di satu rekanan. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PriceOfferEnvelope"];
+                };
+            };
+            /** @description Layanan tidak ada, tidak lagi disediakan, atau rekanannya tidak tampil. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Batas laju per alamat IP terlampaui. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
             503: {
                 headers: {
                     [name: string]: unknown;

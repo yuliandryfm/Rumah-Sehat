@@ -1,0 +1,65 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT e.url, c.id AS integration_client_id, c.webhook_signing_secret_enc AS secret_enc, c.data_key_id FROM app.partner_endpoint e JOIN app.integration_client c ON c.partner_id = e.partner_id WHERE e.partner_id = $1 AND e.endpoint_kind = $2 AND e.is_active AND e.deleted_at IS NULL AND c.status = 'active' AND c.deleted_at IS NULL",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "url",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "partner_endpoint",
+            "name": "url"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "integration_client_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "integration_client",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "secret_enc",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "integration_client",
+            "name": "webhook_signing_secret_enc"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "data_key_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "integration_client",
+            "name": "data_key_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "a44ae8ad4da4d4e684985c9fbf68441f498258e7b687e03ec1ece6fae1c600f9"
+}

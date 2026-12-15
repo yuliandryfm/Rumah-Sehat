@@ -147,8 +147,10 @@ pub(super) async fn staff_request(
     .map_err(map_db)
 }
 
-/// Subjek dan DEK permintaan di transaksi keputusan (dibaca ulang di dalam transaksi, bukan dari pembacaan sebelumnya).
+/// Pemohon, subjek, dan DEK permintaan di transaksi keputusan (dibaca ulang di dalam transaksi, bukan dari pembacaan
+/// sebelumnya). `patient_id` = pasien pemohon, penerima pemberitahuan tanggapan (US-1603 AC3).
 pub(super) struct DecisionTarget {
+    pub(super) patient_id: Uuid,
     pub(super) care_recipient_id: Uuid,
     pub(super) data_key_id: Uuid,
 }
@@ -159,7 +161,7 @@ pub(super) async fn decision_target(
 ) -> Result<Option<DecisionTarget>, RepoError> {
     sqlx::query_as!(
         DecisionTarget,
-        "SELECT care_recipient_id, data_key_id FROM app.data_subject_request WHERE id = $1",
+        "SELECT patient_id, care_recipient_id, data_key_id FROM app.data_subject_request WHERE id = $1",
         request_id,
     )
     .fetch_optional(conn)

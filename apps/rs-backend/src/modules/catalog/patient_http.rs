@@ -1,16 +1,20 @@
-//! Handler pencarian klinik dan lab untuk aplikasi pasien (`/patient/v1/partners`, realm `pasien`, US-401). Penegakan
-//! token, status akun, dan sesi oleh middleware `authz`; handler hanya mengurai query/path, memanggil satu fungsi
-//! use case, dan memetakan hasil ke envelope ADR-034.
+//! Handler pencarian klinik dan lab (`/patient/v1/partners`, realm `pasien`, US-401) dan informasi biaya MCU dan lab
+//! tanpa login (`/patient/v1/service-offers`, US-601, US-602) untuk aplikasi pasien. Penegakan token, status akun, dan
+//! sesi oleh middleware `authz`; rute informasi biaya publik dengan batas laju konten publik per alamat IP. Handler
+//! hanya mengurai query/path, memanggil satu fungsi use case, dan memetakan hasil ke envelope ADR-034.
 
 use super::error::CatalogError;
 use super::patient_catalog::{self, SearchInput};
 use super::patient_dto::{
-    PartnerSearchParams, PatientPartnerDto, PatientPartnerEnvelope, PatientPartnerPageEnvelope,
+    OfferSearchParams, PartnerSearchParams, PatientPartnerDto, PatientPartnerEnvelope,
+    PatientPartnerPageEnvelope, PriceOfferDto, PriceOfferEnvelope, PriceOfferPageEnvelope,
 };
+use super::patient_price::{self, OfferSearchInput};
 use super::policy;
 use crate::app::AppState;
-use crate::http_support::{ApiFailure, ApiSuccess};
+use crate::http_support::{ApiFailure, ApiSuccess, ClientAddr};
 use crate::openapi::ErrorEnvelope;
+use crate::rate_limit::Verdict;
 use authz::PolicyRouter;
 use axum::Extension;
 use axum::extract::rejection::QueryRejection;
@@ -18,12 +22,31 @@ use axum::extract::{Path, Query, State};
 use axum::response::{IntoResponse, Response};
 use envelope::{FieldError, Success};
 use foundation::{CorrelationId, Uuid};
+use observability::security;
 use utoipa_axum::routes;
 
 pub(super) fn router() -> PolicyRouter<AppState> {
     PolicyRouter::new()
         .routes(policy::patient_catalog(), routes!(search_partners))
         .routes(policy::patient_catalog(), routes!(partner_detail))
+        .routes(policy::patient_price_info(), routes!(search_offers))
+        .routes(policy::patient_price_info(), routes!(offer_detail))
+}
+
+const OFFERS_ROUTE: &str = "/patient/v1/service-offers";
+const OFFER_ROUTE: &str = "/patient/v1/service-offers/{offer_id}";
+
+/// Batas laju konten publik per alamat IP (ADR-027 butir 5), sebelum query/path dibaca.
+fn public_limit(state: &AppState, addr: &ClientAddr, route: &str) -> Result<(), CatalogError> {
+    match state.public_content_limit().check(addr.0) {
+        Verdict::Allowed => Ok(()),
+        Verdict::Limited { first } => {
+            if first {
+                security::rate_limited(None, route);
+            }
+            Err(CatalogError::RateLimited)
+        }
+    }
 }
 
 const READ_401: &str = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.";
@@ -118,6 +141,92 @@ async fn partner_detail(
     match r {
         Ok(p) => ApiSuccess(Success::ok(PatientPartnerDto::from(p)).with_correlation_id(cid))
             .into_response(),
+        Err(e) => fail(&state, cid, e),
+    }
+}
+
+/// Cari dan bandingkan biaya pemeriksaan lab dan paket MCU antar-rekanan, termasuk untuk pengguna yang belum masuk
+/// (US-601 AC1). Satu item = satu layanan di satu rekanan yang aktif dan terintegrasi; filter `service_type_id`
+/// membandingkan satu layanan antar-rekanan; `sort=price_asc` mengurutkan harga terendah dahulu. `patient_price_idr`
+/// `null` = harga sementara tidak tersedia (AC3, KU-08).
+#[utoipa::path(
+    get,
+    path = "/patient/v1/service-offers",
+    tag = "price-info",
+    operation_id = "patient_service_offer_search",
+    params(OfferSearchParams),
+    responses(
+        (status = 200, description = "Satu halaman layanan per rekanan, urut nama layanan lalu nama rekanan (bawaan) atau harga terendah dahulu dengan harga tidak tersedia di akhir.", body = PriceOfferPageEnvelope, content_type = "application/json"),
+        (status = 422, description = "Parameter tidak valid (jenis, teks pencarian, ID jenis layanan, urutan, cursor, atau jumlah item).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 429, description = "Batas laju per alamat IP terlampaui.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
+    )
+)]
+async fn search_offers(
+    State(state): State<AppState>,
+    Extension(cid): Extension<CorrelationId>,
+    addr: ClientAddr,
+    params: Result<Query<OfferSearchParams>, QueryRejection>,
+) -> Response {
+    let r = async {
+        public_limit(&state, &addr, OFFERS_ROUTE)?;
+        let Query(p) = params.map_err(|_| query_error())?;
+        patient_price::search_offers(
+            state.pool(),
+            &OfferSearchInput {
+                partner_type: p.partner_type.map(Into::into),
+                city: p.city.as_deref(),
+                service: p.q.as_deref(),
+                service_type_id: p.service_type_id.as_deref(),
+                sort: p.sort.map(Into::into).unwrap_or_default(),
+                cursor: p.cursor.as_deref(),
+                limit: p.limit,
+            },
+        )
+        .await
+    }
+    .await;
+    match r {
+        Ok((items, meta)) => {
+            let items: Vec<PriceOfferDto> = items.into_iter().map(Into::into).collect();
+            ApiSuccess(Success::page(items, meta).with_correlation_id(cid)).into_response()
+        }
+        Err(e) => fail(&state, cid, e),
+    }
+}
+
+/// Rincian satu layanan di satu rekanan (US-601 AC2), juga dibuka ulang oleh aplikasi setelah pengguna masuk atau
+/// melengkapi verifikasi agar kembali ke layanan yang sama (US-602 AC2). Layanan yang tidak ada, terhapus, paket
+/// korporat, atau rekanannya tidak tampil dijawab 404 yang sama.
+#[utoipa::path(
+    get,
+    path = "/patient/v1/service-offers/{offer_id}",
+    tag = "price-info",
+    operation_id = "patient_service_offer_get",
+    params(("offer_id" = String, Path, description = "ID pilihan layanan rekanan (UUID).")),
+    responses(
+        (status = 200, description = "Rincian layanan di satu rekanan.", body = PriceOfferEnvelope, content_type = "application/json"),
+        (status = 404, description = "Layanan tidak ada, tidak lagi disediakan, atau rekanannya tidak tampil.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 429, description = "Batas laju per alamat IP terlampaui.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
+    )
+)]
+async fn offer_detail(
+    State(state): State<AppState>,
+    Extension(cid): Extension<CorrelationId>,
+    addr: ClientAddr,
+    Path(raw): Path<String>,
+) -> Response {
+    let r = async {
+        public_limit(&state, &addr, OFFER_ROUTE)?;
+        let id = Uuid::parse_str(&raw).map_err(|_| CatalogError::NotFound)?;
+        patient_price::offer_detail(state.pool(), id).await
+    }
+    .await;
+    match r {
+        Ok(o) => {
+            ApiSuccess(Success::ok(PriceOfferDto::from(o)).with_correlation_id(cid)).into_response()
+        }
         Err(e) => fail(&state, cid, e),
     }
 }

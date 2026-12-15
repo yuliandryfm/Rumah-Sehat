@@ -3892,6 +3892,196 @@
         }
       }
     },
+    "/patient/v1/service-offers": {
+      "get": {
+        "tags": [
+          "price-info"
+        ],
+        "summary": "Cari dan bandingkan biaya pemeriksaan lab dan paket MCU antar-rekanan, termasuk untuk pengguna yang belum masuk\n(US-601 AC1). Satu item = satu layanan di satu rekanan yang aktif dan terintegrasi; filter `service_type_id`\nmembandingkan satu layanan antar-rekanan; `sort=price_asc` mengurutkan harga terendah dahulu. `patient_price_idr`\n`null` = harga sementara tidak tersedia (AC3, KU-08).",
+        "operationId": "patient_service_offer_search",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Bagian nama pemeriksaan atau paket (tanpa membedakan huruf besar/kecil, paling banyak 100 karakter).",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 100
+            }
+          },
+          {
+            "name": "city",
+            "in": "query",
+            "description": "Bagian nama kota rekanan (tanpa membedakan huruf besar/kecil, paling banyak 100 karakter).",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 100
+            }
+          },
+          {
+            "name": "partner_type",
+            "in": "query",
+            "description": "Jenis rekanan; kosong = klinik dan lab.",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/PatientPartnerTypeDto"
+            }
+          },
+          {
+            "name": "service_type_id",
+            "in": "query",
+            "description": "Hanya satu jenis layanan (`service_type_id` dari hasil), untuk membandingkan layanan yang sama antar-rekanan.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "Urutan hasil; kosong = `name`. Cursor berlaku untuk urutan yang sama.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "Urutan informasi biaya (US-601 AC1).",
+              "enum": [
+                "name",
+                "price_asc"
+              ]
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Cursor dari `data.next_cursor` halaman sebelumnya (UUID).",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Jumlah item (1-100, bawaan 20).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "maximum": 100,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Satu halaman layanan per rekanan, urut nama layanan lalu nama rekanan (bawaan) atau harga terendah dahulu dengan harga tidak tersedia di akhir.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PriceOfferPageEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Parameter tidak valid (jenis, teks pencarian, ID jenis layanan, urutan, cursor, atau jumlah item).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Batas laju per alamat IP terlampaui.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/patient/v1/service-offers/{offer_id}": {
+      "get": {
+        "tags": [
+          "price-info"
+        ],
+        "summary": "Rincian satu layanan di satu rekanan (US-601 AC2), juga dibuka ulang oleh aplikasi setelah pengguna masuk atau\nmelengkapi verifikasi agar kembali ke layanan yang sama (US-602 AC2). Layanan yang tidak ada, terhapus, paket\nkorporat, atau rekanannya tidak tampil dijawab 404 yang sama.",
+        "operationId": "patient_service_offer_get",
+        "parameters": [
+          {
+            "name": "offer_id",
+            "in": "path",
+            "description": "ID pilihan layanan rekanan (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Rincian layanan di satu rekanan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PriceOfferEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Layanan tidak ada, tidak lagi disediakan, atau rekanannya tidak tampil.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Batas laju per alamat IP terlampaui.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/patient/v1/session-lists": {
       "post": {
         "tags": [
@@ -5769,7 +5959,7 @@
           },
           "event_type": {
             "type": "string",
-            "description": "Kejadian matriks EP-10: `identity_approved`, `identity_rejected`, `complaint_replied` (daftar bertambah).",
+            "description": "Kejadian matriks EP-10: `identity_approved`, `identity_rejected`, `complaint_replied`,\n`data_subject_request_completed`, `data_subject_request_rejected` (daftar bertambah).",
             "example": "identity_approved"
           },
           "is_read": {
@@ -5794,7 +5984,7 @@
               "string",
               "null"
             ],
-            "description": "ID tujuan saat diketuk (pengajuan verifikasi atau tiket keluhan); `null` bila tanpa tujuan.",
+            "description": "ID tujuan saat diketuk (pengajuan verifikasi, tiket keluhan, atau permintaan hak subjek data); `null` bila tanpa\ntujuan.",
             "example": "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2c"
           },
           "target_type": {
@@ -5802,7 +5992,7 @@
               "string",
               "null"
             ],
-            "description": "Jenis tujuan saat diketuk: `identity_verification_request` atau `complaint_ticket` (daftar bertambah);\n`null` bila tanpa tujuan.",
+            "description": "Jenis tujuan saat diketuk: `identity_verification_request`, `complaint_ticket`, atau `data_subject_request`\n(daftar bertambah); `null` bila tanpa tujuan.",
             "example": "identity_verification_request"
           },
           "template_code": {
@@ -6163,6 +6353,175 @@
           },
           "metadata": {
             "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "PriceOfferDto": {
+        "type": "object",
+        "description": "Satu layanan di satu rekanan beserta harga bayar di aplikasi (US-601). `id`, `service_type_id`, dan `partner.id`\nadalah pengenal tetap yang diteruskan ke pendaftaran (US-602).",
+        "required": [
+          "id",
+          "service_type_id",
+          "service_name",
+          "description",
+          "partner",
+          "patient_price_idr"
+        ],
+        "properties": {
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Deskripsi atau isi paket; `null` bila tidak ada."
+          },
+          "id": {
+            "type": "string",
+            "description": "ID pilihan layanan rekanan (sama dengan `services[].id` di `GET /patient/v1/partners/{partner_id}`).",
+            "example": "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b"
+          },
+          "partner": {
+            "$ref": "#/components/schemas/PriceOfferPartnerDto"
+          },
+          "patient_price_idr": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Harga bayar di aplikasi untuk satu orang dalam Rupiah (AB-14): satu angka = harga layanan rekanan + margin\n(AB-13, KEPUTUSAN-1766), belum termasuk PPN, ongkos kirim, dan biaya transaksi yang tampil sebagai baris\nterpisah saat memesan (AB-10a, AB-13). `null` = harga sementara tidak tersedia (KU-08); aplikasi tidak\nmenampilkan angka lama atau perkiraan."
+          },
+          "service_name": {
+            "type": "string",
+            "description": "Nama pemeriksaan atau paket.",
+            "example": "Pemeriksaan darah lengkap"
+          },
+          "service_type_id": {
+            "type": "string",
+            "description": "ID jenis layanan master (sama untuk rekanan berbeda; dipakai sebagai filter perbandingan).",
+            "example": "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2c"
+          }
+        }
+      },
+      "PriceOfferEnvelope": {
+        "type": "object",
+        "description": "Respons rincian satu layanan di satu rekanan.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/PriceOfferDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "PriceOfferPageData": {
+        "type": "object",
+        "description": "`data` daftar berpaginasi kursor, sama dengan `envelope::ItemPage`.",
+        "required": [
+          "items",
+          "next_cursor",
+          "has_more"
+        ],
+        "properties": {
+          "has_more": {
+            "type": "boolean",
+            "description": "Apakah masih ada data setelah halaman ini."
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PriceOfferDto"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Cursor halaman berikutnya; `null` bila tidak ada."
+          }
+        }
+      },
+      "PriceOfferPageEnvelope": {
+        "type": "object",
+        "description": "Respons satu halaman informasi biaya.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/PriceOfferPageData"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "PriceOfferPartnerDto": {
+        "type": "object",
+        "description": "Rekanan penyedia satu layanan di informasi biaya.",
+        "required": [
+          "id",
+          "display_name",
+          "partner_type",
+          "address_line",
+          "city_name",
+          "province_name",
+          "time_zone",
+          "latitude",
+          "longitude"
+        ],
+        "properties": {
+          "address_line": {
+            "type": "string",
+            "example": "Jl. Contoh No. 1"
+          },
+          "city_name": {
+            "type": "string",
+            "example": "Kota Makassar"
+          },
+          "display_name": {
+            "type": "string",
+            "example": "Lab Rekanan Z"
+          },
+          "id": {
+            "type": "string",
+            "description": "ID rekanan (sama dengan `GET /patient/v1/partners/{partner_id}`).",
+            "example": "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2d"
+          },
+          "latitude": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Lintang lokasi rekanan; `null` bila tidak diisi."
+          },
+          "longitude": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Bujur lokasi rekanan; `null` bila tidak diisi."
+          },
+          "partner_type": {
+            "$ref": "#/components/schemas/PatientPartnerTypeDto"
+          },
+          "province_name": {
+            "type": "string",
+            "example": "Sulawesi Selatan"
+          },
+          "time_zone": {
+            "type": "string",
+            "description": "Zona waktu lokasi rekanan (nama IANA, AB-40).",
+            "example": "Asia/Makassar"
           }
         }
       },
@@ -7184,6 +7543,10 @@
     {
       "name": "partner-catalog",
       "description": "Cari klinik dan lab rekanan yang aktif dan terintegrasi beserta layanannya (US-401)"
+    },
+    {
+      "name": "price-info",
+      "description": "Informasi biaya MCU dan pemeriksaan lab per rekanan tanpa login (US-601, US-602)"
     }
   ]
 }

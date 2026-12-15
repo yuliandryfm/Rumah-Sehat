@@ -19,6 +19,7 @@ use rs_backend::http_support::EnvelopeRenderer;
 use rs_backend::modules::identity::api::{
     AccountDirectory, CorporateHrAccounts, ProvisionerNotConfigured,
 };
+use rs_backend::modules::integration_gateway::api::PartnerApiServices;
 use rs_backend::modules::platform::api::{FileStorage, FileStorageConfig, ReadinessCheck};
 use rs_backend::modules::profile::api::IdentityServices;
 use rs_backend::rate_limit::{RateBudget, RateLimiter};
@@ -41,6 +42,8 @@ pub const KORPORAT_ISS: &str = "https://auth.ruang-sehat.invalid/realms/korporat
 pub const KORPORAT_AUD: &str = "rs-corporate-api";
 pub const NAKES_ISS: &str = "https://auth.ruang-sehat.invalid/realms/nakes";
 pub const NAKES_AUD: &str = "rs-health-worker-api";
+pub const INTEGRASI_ISS: &str = "https://auth.ruang-sehat.invalid/realms/integrasi";
+pub const INTEGRASI_AUD: &str = "rs-partner-api";
 
 pub fn workspace_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -118,12 +121,13 @@ pub fn unreachable_pool() -> PgPool {
         .unwrap()
 }
 
-/// Kunci realm uji `admin`, `pasien`, `korporat`, dan `nakes`.
+/// Kunci realm uji `admin`, `pasien`, `korporat`, `nakes`, dan `integrasi`.
 pub struct TestKeys {
     pub admin: TestRealmKey,
     pub pasien: TestRealmKey,
     pub korporat: TestRealmKey,
     pub nakes: TestRealmKey,
+    pub integrasi: TestRealmKey,
 }
 
 impl TestKeys {
@@ -133,11 +137,13 @@ impl TestKeys {
             pasien: TestRealmKey::generate("kid-pasien").unwrap(),
             korporat: TestRealmKey::generate("kid-korporat").unwrap(),
             nakes: TestRealmKey::generate("kid-nakes").unwrap(),
+            integrasi: TestRealmKey::generate("kid-integrasi").unwrap(),
         }
     }
 }
 
-/// Validator token realm `admin`, `pasien`, `korporat`, dan `nakes` (kunci uji) seperti konfigurasi proses `api`.
+/// Validator token realm `admin`, `pasien`, `korporat`, `nakes`, dan `integrasi` (kunci uji; realm `integrasi` Keycloak
+/// belum ada sebagai kode, US-1401) seperti konfigurasi proses `api` dengan Partner Integration API aktif.
 pub fn auth_state(keys: &TestKeys, clock: Arc<dyn Clock>) -> AuthState {
     let admin = RealmConfig {
         realm: Realm::Admin,
@@ -171,8 +177,19 @@ pub fn auth_state(keys: &TestKeys, clock: Arc<dyn Clock>) -> AuthState {
         authorized_parties: vec![],
         jwks: Arc::new(StaticJwks::new(jwks_document(&[keys.nakes.jwk()]))),
     };
+    let integrasi = RealmConfig {
+        realm: Realm::Integrasi,
+        issuer: INTEGRASI_ISS.to_string(),
+        audiences: vec![INTEGRASI_AUD.to_string()],
+        algorithms: vec![Algorithm::RS256],
+        authorized_parties: vec![],
+        jwks: Arc::new(StaticJwks::new(jwks_document(&[keys.integrasi.jwk()]))),
+    };
     let authenticator = Authenticator::new(
-        AuthnConfig::with_defaults(Backend::RuangSehat, vec![admin, pasien, korporat, nakes]),
+        AuthnConfig::with_defaults(
+            Backend::RuangSehat,
+            vec![admin, pasien, korporat, nakes, integrasi],
+        ),
         clock,
     )
     .unwrap();
@@ -212,6 +229,17 @@ pub fn token_with_auth_time(
             .insert("amr".into(), json!(["pwd", "wa_otp"]));
     }
     key.sign(&claims).unwrap()
+}
+
+/// Token akses klien integrasi rekanan (realm `integrasi`, gaya Keycloak client credentials: `azp` = client ID, tanpa
+/// `sid`), berlaku 5 menit dari jam sistem.
+pub fn client_token(key: &TestRealmKey, client_id: &str) -> String {
+    let now = SystemClock.now().unix_timestamp();
+    key.sign(&json!({
+        "iss": INTEGRASI_ISS, "aud": INTEGRASI_AUD, "sub": format!("service-account-{client_id}"), "typ": "Bearer",
+        "azp": client_id, "iat": now - 5, "exp": now + 300,
+    }))
+    .unwrap()
 }
 
 /// Resolver yang tidak mengenal akun mana pun (untuk test endpoint publik).
@@ -294,6 +322,12 @@ pub async fn spawn(readiness: Vec<Arc<dyn ReadinessCheck>>) -> SocketAddr {
             consent_text_limit: roomy_limiter(),
         },
     );
+    // Partner Integration API aktif supaya endpoint `/partner/v1/` ikut sapuan 401 (tanpa database: klien tidak pernah
+    // dicari karena token sudah ditolak).
+    let state = state.with_partner_api(PartnerApiServices::new(RateBudget {
+        per_source: 10_000,
+        global: 10_000,
+    }));
     spawn_app(
         state,
         auth_state(&keys, clock),

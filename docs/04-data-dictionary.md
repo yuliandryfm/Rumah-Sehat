@@ -1158,6 +1158,8 @@ Slot dan kuota klinik, lab, dan home visit dari sistem rekanan, sebagai instan b
 
 Index: `UQp (partner_id, external_id) WHERE deleted_at IS NULL`; `ix (partner_service_id, start_at) WHERE deleted_at IS NULL`.
 
+Catatan implementasi US-1402 (migrasi `20261215900000`, usulan menunggu keputusan; TD-90 belum diputuskan): kolom `partner_service_id` belum dibuat karena A7.1 `partner_service` dan A7.9 `partner_service_offer` masih menunggu TD-90. Sebagai gantinya `service_external_id` (text, tidak NULL; ID layanan di sistem rekanan, tanpa FK) dan index `ix (partner_id, service_external_id, start_at) WHERE deleted_at IS NULL`. Tambahan CHECK: `external_id` dan `service_external_id` `^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$`, `available_count <= capacity` bila keduanya ada. `time_zone` diisi server dari `partner.time_zone`. Pemetaan ke layanan Ruang Sehat ditambahkan setelah TD-90 diputuskan.
+
 #### A7.5 `product` (M)
 
 Salinan katalog outlet. Produk yang ditandai obat resep ditolak saat penerimaan dan tidak disimpan (US-702 AC3, BR-032). Sumber: BR-030–BR-033, US-701, US-702.
@@ -2140,7 +2142,7 @@ Isi kotak notifikasi di dalam aplikasi. Menyimpan kode templat dan parameter, bu
 | target_type | text | ya | | — | Tujuan saat diketuk (misalnya `patient_order`) |
 | target_id | uuid | ya | | — | |
 
-Index: `ix (recipient_account_id, created_at DESC)` (urut terbaru, US-1001 AC4).
+Index: `ix (recipient_account_id, created_at DESC, id DESC)` (urut terbaru, US-1001 AC4; `id DESC` pemecah seri cursor, pola A16.1, sesuai migrasi `20261213700000_notification_in_app.sql`, TD-703).
 
 #### A15.2 `in_app_notification_read` (L)
 
@@ -2150,6 +2152,8 @@ Penanda sudah dibaca, sebagai baris baru yang tidak diubah (ADR-016 butir 5). Su
 | --- | --- | --- | --- | --- | --- |
 | *STD-L* | | | | | `created_at` = waktu dibaca |
 | in_app_notification_id | uuid | tidak | FK→in_app_notification, UQ | — | |
+
+Retensi (PT-24, `[TIDAK DIKETAHUI]` masa simpannya): FK ke `in_app_notification` tanpa `ON DELETE` (NO ACTION), sehingga pekerja privasi wajib menghapus baris `in_app_notification_read` sebelum baris notifikasinya (TD-703).
 
 #### A15.3 `email_delivery` (L)
 
@@ -2376,6 +2380,8 @@ URL webhook dan URL pemeriksaan ketersediaan sinkron milik rekanan (ADR-014 §2)
 
 Index: `UQp (partner_id, endpoint_kind) WHERE deleted_at IS NULL`.
 
+Catatan implementasi US-1403 (migrasi `20261216100000`): CHECK `url` HTTPS 9-2048 karakter ASCII terlihat tanpa `@` dan `#`; pemeriksaan SSRF lengkap (alamat hasil resolve publik, koneksi diikat ke alamat tervalidasi, redirect tidak diikuti) di aplikasi saat disimpan (`integration_gateway::api::validate_partner_endpoint_url`) dan saat dipanggil. Rekanan dianggap terkonfigurasi untuk satu jenis bila ada URL aktif jenis itu dan klien integrasi `active` (A18.1); selain itu operasi keluar menjawab KU-08 tanpa menulis apa pun.
+
 #### A18.3 `inbound_idempotency_key` (O)
 
 Kunci idempotensi pesan masuk, disimpan 7 hari; pesan ulang mendapat respons yang sama (ADR-014 §4, NFR-INT-01).
@@ -2409,6 +2415,8 @@ Galat integrasi masuk dan keluar, tanpa data pribadi. Dipakai untuk jumlah galat
 
 Index: `ix (partner_id, created_at)`; `ix (patient_order_id)`.
 
+Catatan implementasi US-1401/US-1402 (migrasi `20261215900000`): A18.1, A18.3, dan A18.4 dibuat. A18.4 tanpa `patient_order_id` dan index-nya (tabel `patient_order` belum ada; ditambahkan task US-1404). `error_code` berisi kode respons ADR-034 empat digit (KEPUTUSAN-741 mengganti RFC 9457), CHECK `^[0-9]{4}$`. Usulan: kredensial salah atau klien tidak dikenal hanya dicatat di security log (`partner_credential_invalid`), tidak di tabel ini, supaya permintaan tanpa autentikasi tidak dapat memicu tulisan database; baris dengan `partner_id` NULL disisakan untuk arah keluar. A18.3: CHECK kunci `^[!-~]{1,128}$`, `request_hash` 32 byte (SHA-256 metode, path, dan badan asli), `response_body` objek maks. 16 KiB.
+
 #### A18.5 `outbound_delivery_attempt` (L)
 
 Setiap percobaan mengirim webhook ke rekanan (ADR-014 §4, US-1403).
@@ -2425,6 +2433,8 @@ Setiap percobaan mengirim webhook ke rekanan (ADR-014 §4, US-1403).
 | http_status | smallint | ya | | — | |
 
 Index: `ix (event_id)`; `ix (partner_id, created_at)`; `ix (patient_order_id)`.
+
+Catatan implementasi US-1403 (migrasi `20261216100000`): tanpa `patient_order_id` dan index-nya (tabel `patient_order` belum ada; ditambahkan bersama US-402). CHECK `message_type` kode, `attempt_no >= 1`, `http_status` 100-599; hak dan trigger kelas L seperti A18.4 (alias `outbound_attempt`, kategori `pending_pt_24`). Percobaan yang gagal sebelum terkirim (alamat ditolak, tidak dapat dihubungi, isi tidak dapat disusun) juga dicatat dengan `outcome = error`.
 
 #### A18.6 `partner_integration_health` (O)
 
@@ -2477,6 +2487,8 @@ Pesan keluar ke rekanan, dikirim minimal sekali dengan `event_id` unik (ADR-014 
 | updated_at | timestamptz | tidak | | — | |
 
 Index: `ix (status, available_at)`.
+
+Catatan implementasi US-1403 (migrasi `20261216100000`, usulan): milik modul `platform` (coding-standards §1.3). Tanpa `patient_order_id`, `payload_enc`, dan `data_key_id` (tabel `patient_order` belum ada dan belum ada jenis pesan yang perlu isi beku; ditambahkan pemakai pertama bila perlu). Tambahan `correlation_id uuid NOT NULL` (coding-standards §4.2). CHECK `message_type`/`entity_type` kode `^[a-z][a-z0-9_]{0,63}$`, `attempt_count >= 0`; index tambahan `ix (partner_id)` pelayan FK. Pengambilan memakai sewa: `attempt_count + 1` dan `available_at = now + sewa` dalam satu transaksi `FOR UPDATE SKIP LOCKED`; hasil dicatat dengan syarat `attempt_count` sama. Baris `delivered`/`abandoned` belum dihapus (job pembersih menyusul) supaya modul pemilik pesanan dapat membaca hasil akhir.
 
 #### A19.3 `notification_outbox` (O)
 

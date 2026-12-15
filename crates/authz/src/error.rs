@@ -64,6 +64,14 @@ pub enum PolicySetupError {
         /// Pola path.
         path: String,
     },
+    /// Endpoint klien integrasi rekanan di luar namespace `/partner/v1/`, atau endpoint lain di namespace itu
+    /// (ADR-014 butir 3, KEPUTUSAN-120).
+    PartnerNamespace {
+        /// Metode HTTP.
+        method: String,
+        /// Pola path.
+        path: String,
+    },
     /// Ada endpoint terautentikasi tetapi validator token atau resolver akun tidak dipasang.
     MissingAuthentication,
     /// Kebijakan membutuhkan realm yang tidak diterima validator token.
@@ -108,6 +116,11 @@ impl fmt::Display for PolicySetupError {
                 f,
                 "endpoint {method} {path} melanggar namespace korporat (HR hanya di /v1/corporate/, \
                  dan namespace itu hanya untuk HR atau publik)"
+            ),
+            Self::PartnerNamespace { method, path } => write!(
+                f,
+                "endpoint {method} {path} melanggar namespace Partner Integration API (klien integrasi hanya di \
+                 /partner/v1/, dan namespace itu hanya untuk klien integrasi)"
             ),
             Self::MissingCorporateScope => f.write_str(
                 "ada endpoint HR perusahaan tetapi pembaca keanggotaan perusahaan tidak dipasang",

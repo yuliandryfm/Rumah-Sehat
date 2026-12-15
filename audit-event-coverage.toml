@@ -648,3 +648,13 @@ codes = ["E03"]
 tests = [
   "apps/rs-backend/tests/identity_session_list.rs::patient_lists_and_ends_sessions",
 ]
+
+# E-17 pengiriman pesan berisi data pribadi ke sistem rekanan oleh pekerja outbox integrasi keluar (US-1403, ADR-014
+# butir 9): satu event per percobaan yang terkirim, tanpa isi pesan.
+[[emitter]]
+file = "apps/rs-backend/src/modules/integration_gateway/outbound_service.rs"
+codes = ["E17"]
+tests = [
+  "apps/rs-backend/tests/integration_gateway_outbound.rs::the_worker_retries_with_backoff_and_the_partner_never_receives_a_new_event_id",
+  "apps/rs-backend/tests/integration_gateway_outbound.rs::exhausted_or_unsendable_messages_are_abandoned_without_being_sent",
+]

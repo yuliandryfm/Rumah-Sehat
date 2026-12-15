@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE app.integration_outbox SET status = $3, updated_at = $4 WHERE id = $1 AND attempt_count = $2 AND status = 'pending'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int2",
+        "Text",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "7bb3e3c3cfda9e8082efac047a83be0168f1375f008d93bdcadcb402460a7f83"
+}

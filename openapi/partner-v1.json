@@ -1,0 +1,808 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Ruang Sehat: Partner Integration API v1",
+    "description": "Kontrak integrasi sistem rekanan (klinik, lab, home visit, outlet) dengan Ruang Sehat (ADR-014). Autentikasi: token akses OAuth 2.0 client credentials dari realm Keycloak `integrasi` di header `Authorization: Bearer`; satu klien per rekanan, dan rekanan selalu ditentukan dari klien, tidak pernah dari isi pesan. Pesan yang mengubah data wajib membawa header `Idempotency-Key` (disimpan 7 hari): kiriman ulang dengan kunci dan isi yang sama mendapat jawaban yang sama tanpa efek kedua, kunci yang sama dengan isi berbeda dijawab 409 `3006`. Setiap pesan divalidasi utuh dan diterapkan dalam satu transaksi: satu isian salah menolak seluruh pesan (422 `1001`, `errors` per isian). Batas: badan 524.288 byte, batas laju per klien (429 `1006`). Waktu RFC 3339 dengan offset zona. Format respons: ADR-034.",
+    "version": "0.1.0"
+  },
+  "paths": {
+    "/partner/v1/services/{service_external_id}/slots": {
+      "put": {
+        "tags": [
+          "partner-slots"
+        ],
+        "summary": "Snapshot lengkap slot satu layanan rekanan (ADR-014 butir 6, rekonsiliasi): slot yang dikirim disimpan, dan slot aktif\nlayanan itu yang tidak dikirim dihapus. Snapshot kosong menghapus semua slot layanan itu. Wajib `Idempotency-Key`.",
+        "operationId": "partner_slot_snapshot",
+        "parameters": [
+          {
+            "name": "service_external_id",
+            "in": "path",
+            "description": "ID layanan di sistem rekanan.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "Kunci unik per pesan dari rekanan: 1-128 karakter ASCII terlihat.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "Maks. 524.288 byte.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SlotSnapshotRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Snapshot diterapkan (atau kiriman ulang pesan yang sama).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SlotSyncResultEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "1003: JSON tidak sah, Idempotency-Key tidak ada atau tidak sah, atau badan tidak terbaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "2001: token tidak sah, bukan realm integrasi, atau klien tidak aktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "3001: Partner Integration API tidak diaktifkan di lingkungan ini.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "3006: Idempotency-Key sudah dipakai dengan isi berbeda.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "1005: badan melebihi 524.288 byte.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "1004: Content-Type bukan application/json.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "1001: isian atau ID layanan tidak valid; seluruh pesan ditolak.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "1006: batas laju klien terlampaui.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "9001: galat tak terduga.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "9003: layanan tidak tersedia; kirim ulang dengan kunci yang sama.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/partner/v1/slot-changes": {
+      "post": {
+        "tags": [
+          "partner-slots"
+        ],
+        "summary": "Perubahan slot dan kuota dari sistem rekanan (US-1402 AC1): slot baru atau berubah (`upserts`) dan slot yang dihapus\n(`removals`). Seluruh pesan diterapkan atau seluruhnya ditolak (ADR-014 butir 4). Wajib `Idempotency-Key`: kiriman\nulang dengan kunci dan isi yang sama mengembalikan hasil yang sama tanpa efek kedua (kunci disimpan 7 hari).",
+        "operationId": "partner_slot_changes",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "Kunci unik per pesan dari rekanan: 1-128 karakter ASCII terlihat. Dipakai ulang hanya untuk mengirim ulang pesan yang sama.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "Maks. 524.288 byte.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SlotChangesRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Pesan diterapkan (atau kiriman ulang pesan yang sama).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SlotSyncResultEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "1003: JSON tidak sah, Idempotency-Key tidak ada atau tidak sah, atau badan tidak terbaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "2001: token tidak sah, bukan realm integrasi, atau klien tidak aktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "3001: Partner Integration API tidak diaktifkan di lingkungan ini.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "3006: Idempotency-Key sudah dipakai dengan isi berbeda.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "1005: badan melebihi 524.288 byte.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "1004: Content-Type bukan application/json.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "1001: isian tidak valid; seluruh pesan ditolak.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "1006: batas laju klien terlampaui.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "9001: galat tak terduga.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "9003: layanan tidak tersedia; kirim ulang dengan kunci yang sama.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/partner/v1/slots/{external_id}": {
+      "get": {
+        "tags": [
+          "partner-slots"
+        ],
+        "summary": "Slot aktif milik rekanan pemanggil, untuk memeriksa hasil sinkron (US-1401 AC1: lingkungan uji). Slot rekanan lain,\nyang sudah dihapus, atau yang tidak ada dijawab `404` yang sama (KU-03).",
+        "operationId": "partner_slot_read",
+        "parameters": [
+          {
+            "name": "external_id",
+            "in": "path",
+            "description": "ID slot di sistem rekanan.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Slot aktif milik rekanan pemanggil.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SlotEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "2001: token tidak sah, bukan realm integrasi, atau klien tidak aktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "3001: slot tidak ada atau bukan milik rekanan ini, atau API tidak diaktifkan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "1006: batas laju klien terlampaui.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "9001: galat tak terduga.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "9003: layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "EmptyData": {
+        "type": "object",
+        "description": "Objek kosong: `data` pada respons galat."
+      },
+      "ErrorEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons galat (ADR-034). Isi sebenarnya dibangun `envelope::ErrorBody`; test\n`tests/openapi_schema_drift.rs` menjaga keduanya sama.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/EmptyData"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/ErrorMetadata"
+          }
+        }
+      },
+      "ErrorMetadata": {
+        "type": "object",
+        "description": "`metadata` respons galat.",
+        "required": [
+          "rc",
+          "message"
+        ],
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FieldErrorSchema"
+            },
+            "description": "Galat per isian; hanya pada galat validasi."
+          },
+          "message": {
+            "type": "string",
+            "description": "Pesan Bahasa Indonesia untuk kode itu.",
+            "example": "Data tidak ditemukan"
+          },
+          "rc": {
+            "type": "string",
+            "description": "Kode respons 4 digit (docs/05-response-codes.md).",
+            "example": "3001",
+            "pattern": "^[0-9]{4}$"
+          }
+        }
+      },
+      "FieldErrorSchema": {
+        "type": "object",
+        "description": "Satu galat per isian (`errors[]`), sama dengan `envelope::FieldError`.",
+        "required": [
+          "field",
+          "code",
+          "message"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "Kode galat isian, snake_case Inggris.",
+            "example": "invalid_format"
+          },
+          "field": {
+            "type": "string",
+            "description": "Path isian.",
+            "example": "email"
+          },
+          "message": {
+            "type": "string",
+            "description": "Pesan Bahasa Indonesia untuk pengguna.",
+            "example": "Format email tidak valid"
+          }
+        }
+      },
+      "SlotChangesRequest": {
+        "type": "object",
+        "description": "Pesan perubahan slot: 1-500 butir gabungan `upserts` dan `removals`, ID slot tidak berulang. Tanpa `partner_id`:\nrekanan dari kredensial.",
+        "properties": {
+          "removals": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SlotRemovalDto"
+            },
+            "description": "Slot yang dihapus di sistem rekanan (ID yang tidak dikenal dilewati).",
+            "maxItems": 500
+          },
+          "upserts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SlotUpsertDto"
+            },
+            "description": "Slot baru atau yang berubah.",
+            "maxItems": 500
+          }
+        },
+        "additionalProperties": false
+      },
+      "SlotDto": {
+        "type": "object",
+        "description": "Slot aktif rekanan pemanggil.",
+        "required": [
+          "external_id",
+          "service_external_id",
+          "start_at",
+          "end_at",
+          "time_zone",
+          "capacity",
+          "available_count",
+          "synced_at"
+        ],
+        "properties": {
+          "available_count": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "example": 3
+          },
+          "capacity": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "example": 10
+          },
+          "end_at": {
+            "type": "string",
+            "format": "date-time",
+            "example": "2027-03-01T02:30:00Z"
+          },
+          "external_id": {
+            "type": "string",
+            "example": "slot-20270301-0900"
+          },
+          "service_external_id": {
+            "type": "string",
+            "example": "svc-umum"
+          },
+          "start_at": {
+            "type": "string",
+            "format": "date-time",
+            "example": "2027-03-01T02:00:00Z"
+          },
+          "synced_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Waktu sinkron terakhir.",
+            "example": "2027-03-01T02:00:00Z"
+          },
+          "time_zone": {
+            "type": "string",
+            "description": "Zona waktu rekanan (IANA), untuk tampilan jadwal.",
+            "example": "Asia/Jakarta"
+          }
+        }
+      },
+      "SlotEnvelope": {
+        "type": "object",
+        "description": "Slot aktif rekanan pemanggil.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/SlotDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "SlotRemovalDto": {
+        "type": "object",
+        "description": "Slot yang dihapus rekanan.",
+        "required": [
+          "external_id"
+        ],
+        "properties": {
+          "external_id": {
+            "type": "string",
+            "description": "ID slot di sistem rekanan.",
+            "example": "slot-20270301-1000",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+          }
+        },
+        "additionalProperties": false
+      },
+      "SlotSnapshotRequest": {
+        "type": "object",
+        "description": "Snapshot lengkap slot satu layanan (0-2000 slot). Slot aktif layanan itu yang tidak dikirim dihapus.",
+        "required": [
+          "slots"
+        ],
+        "properties": {
+          "slots": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SnapshotSlotDto"
+            },
+            "description": "Seluruh slot layanan ini yang berlaku di sistem rekanan.",
+            "maxItems": 2000
+          }
+        },
+        "additionalProperties": false
+      },
+      "SlotSyncResultDto": {
+        "type": "object",
+        "description": "Hasil satu pesan sinkron (kiriman ulang dengan kunci yang sama mengembalikan isi yang sama).",
+        "required": [
+          "upserted_count",
+          "removed_count",
+          "synced_at"
+        ],
+        "properties": {
+          "removed_count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Slot aktif yang dihapus.",
+            "example": 0,
+            "minimum": 0
+          },
+          "synced_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Waktu sinkron (jam server).",
+            "example": "2027-03-01T02:00:00Z"
+          },
+          "upserted_count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Slot baru atau diperbarui.",
+            "example": 1,
+            "minimum": 0
+          }
+        }
+      },
+      "SlotSyncResultEnvelope": {
+        "type": "object",
+        "description": "Hasil pesan sinkron slot.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/SlotSyncResultDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "SlotUpsertDto": {
+        "type": "object",
+        "description": "Satu slot di pesan perubahan.",
+        "required": [
+          "external_id",
+          "service_external_id",
+          "start_at",
+          "end_at"
+        ],
+        "properties": {
+          "available_count": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Sisa kuota (0-100000, tidak melebihi `capacity`).",
+            "example": 3,
+            "maximum": 100000,
+            "minimum": 0
+          },
+          "capacity": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Kuota total slot (0-100000); tidak dikirim bila sistem rekanan tidak memakai kuota.",
+            "example": 10,
+            "maximum": 100000,
+            "minimum": 0
+          },
+          "end_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Waktu selesai (setelah `start_at`), RFC 3339 dengan offset zona.",
+            "example": "2027-03-01T09:30:00+07:00"
+          },
+          "external_id": {
+            "type": "string",
+            "description": "ID slot di sistem rekanan (unik per rekanan di antara slot aktif).",
+            "example": "slot-20270301-0900",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+          },
+          "service_external_id": {
+            "type": "string",
+            "description": "ID layanan di sistem rekanan.",
+            "example": "svc-umum",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+          },
+          "start_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Waktu mulai, RFC 3339 dengan offset zona.",
+            "example": "2027-03-01T09:00:00+07:00"
+          }
+        },
+        "additionalProperties": false
+      },
+      "SnapshotSlotDto": {
+        "type": "object",
+        "description": "Satu slot di snapshot layanan.",
+        "required": [
+          "external_id",
+          "start_at",
+          "end_at"
+        ],
+        "properties": {
+          "available_count": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Sisa kuota (0-100000, tidak melebihi `capacity`).",
+            "example": 3,
+            "maximum": 100000,
+            "minimum": 0
+          },
+          "capacity": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Kuota total slot (0-100000).",
+            "example": 10,
+            "maximum": 100000,
+            "minimum": 0
+          },
+          "end_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Waktu selesai (setelah `start_at`), RFC 3339 dengan offset zona.",
+            "example": "2027-03-01T09:30:00+07:00"
+          },
+          "external_id": {
+            "type": "string",
+            "description": "ID slot di sistem rekanan.",
+            "example": "slot-20270301-0900",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+          },
+          "start_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Waktu mulai, RFC 3339 dengan offset zona.",
+            "example": "2027-03-01T09:00:00+07:00"
+          }
+        },
+        "additionalProperties": false
+      },
+      "SuccessMetadata": {
+        "type": "object",
+        "description": "`metadata` respons sukses.",
+        "required": [
+          "rc",
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "type": "string",
+            "description": "Pesan Bahasa Indonesia.",
+            "example": "Berhasil"
+          },
+          "rc": {
+            "type": "string",
+            "description": "Selalu `0000` pada respons sukses; beda 200/201/202 hanya di status HTTP.",
+            "example": "0000",
+            "pattern": "^[0-9]{4}$"
+          }
+        }
+      }
+    },
+    "securitySchemes": {
+      "bearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT"
+      }
+    }
+  },
+  "tags": [
+    {
+      "name": "partner-slots",
+      "description": "Slot dan kuota dari sistem rekanan: perubahan, snapshot per layanan, dan baca slot (US-1402)"
+    }
+  ]
+}

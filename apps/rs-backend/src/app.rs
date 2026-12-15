@@ -15,6 +15,8 @@ use crate::modules::identity;
 use crate::modules::identity::api::{
     AccountDirectory, AdminAccounts, CorporateHrAccounts, PatientRegistrationGuard,
 };
+use crate::modules::integration_gateway;
+use crate::modules::integration_gateway::api::{IntegrationClientDirectory, PartnerApiServices};
 use crate::modules::notification;
 use crate::modules::payment;
 use crate::modules::payment::api::PaymentNotificationServices;
@@ -26,8 +28,8 @@ use crate::modules::privacy::api::DraftPolicy;
 use crate::modules::profile;
 use crate::modules::profile::api::IdentityServices;
 use crate::openapi::{
-    BackofficeApiDoc, CorporateApiDoc, OpsApiDoc, PatientApiDoc, PractitionerApiDoc, PublicApiDoc,
-    WebhookApiDoc,
+    BackofficeApiDoc, CorporateApiDoc, OpsApiDoc, PartnerApiDoc, PatientApiDoc, PractitionerApiDoc,
+    PublicApiDoc, WebhookApiDoc,
 };
 use crate::rate_limit::{RateBudget, RateLimiter};
 use crate::response_guard::response_guard;
@@ -118,6 +120,7 @@ pub struct AppState {
     partner_settlement_keyring: Option<Arc<dyn crypto::DataKeyring>>,
     data_subject_request_keyring: Option<Arc<dyn crypto::DataKeyring>>,
     payment_notifications: Option<Arc<PaymentNotificationServices>>,
+    partner_api: Option<Arc<PartnerApiServices>>,
     session_revocations: Option<Arc<AccountDirectory>>,
 }
 
@@ -155,6 +158,7 @@ impl AppState {
             partner_settlement_keyring: None,
             data_subject_request_keyring: None,
             payment_notifications: None,
+            partner_api: None,
             session_revocations: None,
         }
     }
@@ -177,6 +181,19 @@ impl AppState {
     pub fn with_payment_notifications(mut self, services: PaymentNotificationServices) -> Self {
         self.payment_notifications = Some(Arc::new(services));
         self
+    }
+
+    /// Memasang Partner Integration API v1 (US-1401, ADR-014): rute `/partner/v1/` dan pembaca klien integrasi di
+    /// penegak. Wajib disertai realm `integrasi` di validator token (start gagal bila tidak). Tanpa pemasangan semua rute
+    /// `/partner/v1/` menjawab `404` `3001` seperti rute tidak dikenal.
+    #[must_use]
+    pub fn with_partner_api(mut self, services: PartnerApiServices) -> Self {
+        self.partner_api = Some(Arc::new(services));
+        self
+    }
+
+    pub(crate) fn partner_api(&self) -> Option<&PartnerApiServices> {
+        self.partner_api.as_deref()
     }
 
     /// Memasang pemulihan akses HR (A32-T13); tanpa pemasangan endpointnya menjawab `503`.
@@ -437,6 +454,13 @@ pub(crate) fn webhook_router() -> PolicyRouter<AppState> {
     PolicyRouter::with_openapi(WebhookApiDoc::openapi()).merge(payment::webhook_router())
 }
 
+/// Router Partner Integration API v1 (`openapi/partner-v1.json`, awalan `/partner/v1`, KEPUTUSAN-120; realm `integrasi`,
+/// ADR-014 butir 3). Rekanan dari kredensial klien, tidak pernah dari isi pesan.
+pub(crate) fn partner_router() -> PolicyRouter<AppState> {
+    PolicyRouter::with_openapi(PartnerApiDoc::openapi())
+        .merge(integration_gateway::partner_router())
+}
+
 /// Endpoint terdaftar di namespace API korporat `/v1/corporate/` beserta kebijakannya (F1-T100, ADR-028
 /// butir 1). Dipakai harness isolasi `tests/corporate_isolation.rs`, yang gagal bila ada endpoint di sini
 /// tanpa kasus harness (H-18).
@@ -460,8 +484,8 @@ pub fn non_corporate_authenticated_endpoints() -> Vec<EndpointKey> {
         .collect()
 }
 
-/// Semua rute proses `api` (ops, backoffice, pasien, tenaga kesehatan, publik, korporat, webhook), masing-masing dengan
-/// kebijakannya.
+/// Semua rute proses `api` (ops, backoffice, pasien, tenaga kesehatan, publik, korporat, webhook, rekanan), masing-masing
+/// dengan kebijakannya.
 pub(crate) fn all_routes() -> PolicyRouter<AppState> {
     PolicyRouter::new()
         .merge(ops_router())
@@ -471,6 +495,7 @@ pub(crate) fn all_routes() -> PolicyRouter<AppState> {
         .merge(public_router())
         .merge(corporate_router())
         .merge(webhook_router())
+        .merge(partner_router())
 }
 
 /// Memasang [`ClientIp`] untuk field "Sumber" audit (PRD §7.2), E-05 penolakan, dan batas laju per sumber. Dasarnya
@@ -505,6 +530,8 @@ async fn client_ip_middleware(
 ///   `sessions` (modul identity `AccountDirectory`, F1-T33), dan `denials` (E-05 hasil gagal, F1-T38).
 /// - Endpoint HR perusahaan memakai pembaca keanggotaan aktif modul `corporate` di atas pool aplikasi
 ///   ([`CorporateDirectory`], F1-T100, ADR-028 butir 1).
+/// - Endpoint klien integrasi rekanan (`/partner/v1/`) memakai pembaca klien modul `integration_gateway`
+///   ([`IntegrationClientDirectory`], US-1401) bila Partner Integration API dipasang ([`AppState::with_partner_api`]).
 /// - Middleware korelasi dan IP klien dipasang terakhir dengan `EnforcedRouter::layer`, sehingga membungkus
 ///   penegak dan `MatchedPath` tersedia. Penangan galat global (`response_guard`, ADR-034) berada di antaranya. Router hasil `finish` tertutup untuk penambahan rute (TD-15).
 pub fn build_router(
@@ -517,9 +544,14 @@ pub fn build_router(
     let corporate = Arc::new(CorporateDirectory::new(state.pool().clone()));
     let proxies = Arc::clone(&state.trusted_proxies);
     let renderer = EnvelopeRenderer::new(state.problem_type_base());
-    let (router, _spec) = all_routes().finish(
-        Enforcement::new(auth, resolver, sessions, denials).with_corporate_scopes(corporate),
-    )?;
+    let mut enforcement =
+        Enforcement::new(auth, resolver, sessions, denials).with_corporate_scopes(corporate);
+    if state.partner_api.is_some() {
+        enforcement = enforcement.with_partner_clients(Arc::new(IntegrationClientDirectory::new(
+            state.pool().clone(),
+        )));
+    }
+    let (router, _spec) = all_routes().finish(enforcement)?;
     Ok(router
         .with_state(state)
         .layer(axum::middleware::from_fn_with_state(
@@ -896,10 +928,19 @@ mod tests {
         // + 1 penarikan persetujuan (US-1601 AC2, AC4) + 2 konten aplikasi tanpa login (US-1102: daftar, detail)
         // + 2 salinan data pribadi (US-1604: keadaan salinan, URL unduh)
         // + 1 kelayakan layanan per penerima (US-107) + 1 konfirmasi atur ulang faktor kedua tanpa login (US-207 AC5)
-        assert_eq!(entries.len(), 46);
+        // + 2 informasi biaya MCU dan lab tanpa login (US-601: daftar, rincian)
+        assert_eq!(entries.len(), 48);
         for ((method, path), policy) in entries {
             assert!(path.starts_with("/patient/v1/"), "{path}");
             match (method.as_str(), path.as_str()) {
+                ("GET", "/patient/v1/service-offers" | "/patient/v1/service-offers/{offer_id}") => {
+                    // trace: US-601 AC1 (informasi biaya terbuka untuk pengguna yang belum masuk)
+                    assert_eq!(
+                        policy,
+                        &Policy::Public(PublicReason::PublicContent),
+                        "{path}"
+                    );
+                }
                 ("GET", "/patient/v1/contents" | "/patient/v1/contents/{content_id}") => {
                     // trace: US-1102 AC1 (konten tayang terbuka untuk pengguna yang belum masuk)
                     assert_eq!(
@@ -1028,6 +1069,45 @@ mod tests {
             .filter(|(_, p)| **p == Policy::Public(PublicReason::PaymentGatewayNotification))
             .count();
         assert_eq!(users, 1);
+    }
+
+    // trace: US-1401 AC1, ADR-014 butir 3, KEPUTUSAN-120: tiga endpoint Partner Integration API v1, semuanya klien
+    // integrasi; kebijakan klien integrasi tidak dipakai di luar /partner/v1/.
+    #[test]
+    fn partner_router_is_partner_clients_only() {
+        let router = partner_router();
+        let mut entries: Vec<_> = router
+            .registry()
+            .iter()
+            .map(|((m, p), policy)| (m.clone(), p.clone(), policy.clone()))
+            .collect();
+        entries.sort_by(|a, b| (&a.0, &a.1).cmp(&(&b.0, &b.1)));
+        assert_eq!(
+            entries,
+            vec![
+                (
+                    "GET".to_string(),
+                    "/partner/v1/slots/{external_id}".to_string(),
+                    Policy::PartnerClient
+                ),
+                (
+                    "POST".to_string(),
+                    "/partner/v1/slot-changes".to_string(),
+                    Policy::PartnerClient
+                ),
+                (
+                    "PUT".to_string(),
+                    "/partner/v1/services/{service_external_id}/slots".to_string(),
+                    Policy::PartnerClient
+                ),
+            ]
+        );
+        let users = all_routes()
+            .registry()
+            .iter()
+            .filter(|(_, p)| **p == Policy::PartnerClient)
+            .count();
+        assert_eq!(users, 3);
     }
 
     // trace: ADR-028 butir 1, US-1904 AC3 (endpoint korporat hanya untuk HR, awalan /v1/corporate/)

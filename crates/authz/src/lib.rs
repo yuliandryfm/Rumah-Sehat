@@ -25,8 +25,12 @@
 //!   keanggotaan aktif yang dibaca [`CorporateScopeResolver`] di setiap permintaan; objek perusahaan lain
 //!   `404` ([`corporate_object`]).
 //!
-//! Belum di sini (task lain): relasi penugasan, cakupan tenant `PartnerScope` (KEPUTUSAN-128), kebijakan
-//! klien realm `integrasi` (ADR-014), akses data sensitif peserta korporat (ADR-028 butir 3).
+//! - Klien integrasi rekanan (US-1401, ADR-014 butir 3): token realm `integrasi` hanya di namespace `/partner/v1/`
+//!   ([`Policy::partner_client`]); klien dipetakan ke rekanan oleh [`IntegrationClientResolver`] di setiap
+//!   permintaan; cakupan [`PartnerScope`] (KEPUTUSAN-128) dari kredensial, tidak pernah dari isi permintaan.
+//!
+//! Belum di sini (task lain): relasi penugasan, cakupan `PartnerScope` untuk admin rekanan realm `admin`, akses data
+//! sensitif peserta korporat (ADR-028 butir 3).
 
 mod audit_guard;
 mod corporate;
@@ -34,6 +38,7 @@ mod denial;
 mod enforce;
 mod error;
 mod object;
+mod partner_client;
 mod policy;
 mod principal;
 mod registry;
@@ -55,6 +60,10 @@ pub use error::{AuthzError, PolicySetupError};
 pub use object::{
     CareRecipientOwner, OwnedCareRecipient, Sensitivity, care_recipient_access, deny_action,
     visible_object, visible_sensitive_object,
+};
+pub use partner_client::{
+    IntegrationClientFuture, IntegrationClientRecord, IntegrationClientResolver,
+    PARTNER_API_PATH_PREFIX, PartnerClient, PartnerScope, is_partner_api_path,
 };
 pub use policy::{Policy, PublicReason, Requirement};
 pub use principal::{

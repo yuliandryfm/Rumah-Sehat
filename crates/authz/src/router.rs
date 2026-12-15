@@ -16,6 +16,7 @@ use crate::corporate::{CorporateScopeResolver, is_corporate_path};
 use crate::denial::DenialSink;
 use crate::enforce::{EnforcerState, deny_fallback, enforce};
 use crate::error::PolicySetupError;
+use crate::partner_client::{IntegrationClientResolver, is_partner_api_path};
 use crate::policy::Policy;
 use crate::principal::{PrincipalResolver, SessionGuard};
 use crate::registry::{PolicyRegistry, check_coverage, operations};
@@ -46,6 +47,7 @@ pub(crate) type Authentication = (
 pub struct Enforcement {
     authentication: Option<Authentication>,
     corporate: Option<Arc<dyn CorporateScopeResolver>>,
+    partner_clients: Option<Arc<dyn IntegrationClientResolver>>,
     renderer: Arc<dyn ErrorRenderer>,
 }
 
@@ -56,6 +58,7 @@ impl Enforcement {
         Self {
             authentication: None,
             corporate: None,
+            partner_clients: None,
             renderer,
         }
     }
@@ -73,6 +76,7 @@ impl Enforcement {
         Self {
             authentication: Some((auth, resolver, sessions, denials)),
             corporate: None,
+            partner_clients: None,
             renderer,
         }
     }
@@ -83,6 +87,16 @@ impl Enforcement {
     #[must_use]
     pub fn with_corporate_scopes(mut self, resolver: Arc<dyn CorporateScopeResolver>) -> Self {
         self.corporate = Some(resolver);
+        self
+    }
+
+    /// Pembaca klien integrasi rekanan untuk endpoint [`Policy::partner_client`] (US-1401, ADR-014 butir 3). Wajib
+    /// disertai validator token yang menerima realm `integrasi` ([`PolicySetupError::RealmNotConfigured`]). Tanpa
+    /// ini, endpoint klien integrasi dijawab `404` `3001` (Partner Integration API tidak diaktifkan di lingkungan
+    /// itu).
+    #[must_use]
+    pub fn with_partner_clients(mut self, resolver: Arc<dyn IntegrationClientResolver>) -> Self {
+        self.partner_clients = Some(resolver);
         self
     }
 }
@@ -194,6 +208,28 @@ where
         check_coverage(&spec, &self.registry)?;
 
         for ((method, path), policy) in self.registry.iter() {
+            // Namespace Partner Integration API (ADR-014 butir 3, KEPUTUSAN-120): klien integrasi hanya di
+            // /partner/v1/, dan namespace itu hanya untuk klien integrasi (tanpa endpoint publik atau akun manusia).
+            if matches!(policy, Policy::PartnerClient) != is_partner_api_path(path) {
+                return Err(PolicySetupError::PartnerNamespace {
+                    method: method.clone(),
+                    path: path.clone(),
+                });
+            }
+            if matches!(policy, Policy::PartnerClient) && enforcement.partner_clients.is_some() {
+                let Some((auth, _, _, _)) = &enforcement.authentication else {
+                    return Err(PolicySetupError::MissingAuthentication);
+                };
+                if !auth
+                    .authenticator()
+                    .realms()
+                    .contains(&authn::Realm::Integrasi)
+                {
+                    return Err(PolicySetupError::RealmNotConfigured {
+                        realm: authn::Realm::Integrasi.as_str(),
+                    });
+                }
+            }
             let Policy::Require(req) = policy else {
                 continue;
             };
@@ -229,6 +265,7 @@ where
             self.registry,
             enforcement.authentication,
             enforcement.corporate,
+            enforcement.partner_clients,
             enforcement.renderer,
         ));
         let router = router

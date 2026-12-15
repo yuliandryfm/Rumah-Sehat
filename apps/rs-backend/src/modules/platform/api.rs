@@ -4,6 +4,7 @@
 //!   dan pencatatan `stored_file` di transaksi milik pemanggil;
 //! - URL unduh berumur pendek setelah otorisasi dan E-05 (F1-T30, ADR-018 butir 3): [`issue_download_url`].
 //! - nilai parameter bisnis yang berlaku pada satu instan (US-812 AC2): [`business_parameter_at`].
+//! - outbox integrasi keluar `integration_outbox` (DD A19.2, US-1403) untuk modul `integration_gateway`.
 //!
 //! Alur berkas (tiga langkah ADR-018 konsekuensi): (1) [`create_upload_slot`] → klien mengunggah langsung ke
 //! object storage dengan [`UploadInstruction`]; (2) [`validate_upload`] di luar transaksi database
@@ -49,6 +50,12 @@ pub use super::error::{FileError, ParameterError};
 pub use super::generated::{
     GeneratedFile, GeneratedFormat, MAX_GENERATED_FILE_BYTES, record_generated_file,
     upload_generated_file,
+};
+pub use super::integration_outbox::{
+    ClaimedIntegrationMessage, IntegrationMessageFinal, IntegrationMessageState,
+    IntegrationOutboxError, NewIntegrationMessage, claim_integration_messages,
+    enqueue_integration_message, finish_integration_message, integration_message_state,
+    reschedule_integration_message,
 };
 pub use super::parameter::{ParameterKey, ParameterUnit};
 pub use super::parameter_service::ParameterValue;
