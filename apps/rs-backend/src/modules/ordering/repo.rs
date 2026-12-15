@@ -1,0 +1,408 @@
+//! SQL modul `ordering` atas tabel miliknya saja (`patient_order`, `order_status_event`, `order_state`, `appointment`,
+//! `order_price_quote`, `inventory_hold`; `order_status_transition` hanya dirujuk FK). Tabel T dan R hanya `INSERT`
+//! (ADR-004); proyeksi lewat jalur tulis status (`status_flow`).
+
+use super::domain::OrderStatus;
+use foundation::{CorrelationId, Uuid};
+use sqlx::{PgConnection, PgPool};
+use status_flow::{Appended, Current, StatusStore, Step};
+use time::OffsetDateTime;
+
+/// Galat repository.
+#[derive(Debug)]
+pub(super) enum RepoError {
+    /// Kunci idempotensi pasien sudah dipakai pesanan lain (`uq_patient_order_patient_id_client_request_id`).
+    RequestTaken,
+    /// Baris tidak sesuai harapan (nilai di luar daftar).
+    Corrupt,
+    /// Database tidak tersedia.
+    Unavailable,
+    /// Galat lain (constraint tak terduga); hanya nama constraint ke log.
+    Other,
+}
+
+fn map_db(e: sqlx::Error) -> RepoError {
+    if matches!(
+        e,
+        sqlx::Error::PoolTimedOut | sqlx::Error::PoolClosed | sqlx::Error::Io(_)
+    ) {
+        return RepoError::Unavailable;
+    }
+    let constraint = e.as_database_error().and_then(|d| d.constraint());
+    if constraint == Some("uq_patient_order_patient_id_client_request_id") {
+        return RepoError::RequestTaken;
+    }
+    tracing::error!(constraint = constraint.unwrap_or("-"), "ordering_db_failed");
+    RepoError::Other
+}
+
+/// Isian pesanan tersimpan untuk membandingkan kiriman ulang (KU-05).
+pub(super) struct StoredRequest {
+    pub(super) order_id: Uuid,
+    pub(super) care_recipient_id: Option<Uuid>,
+    pub(super) offer_id: Uuid,
+    pub(super) slot_external_id: String,
+    pub(super) unit_price_idr: i64,
+}
+
+/// Pesanan pendaftaran untuk kunci idempotensi `client_request_id` milik pasien.
+pub(super) async fn stored_request(
+    pool: &PgPool,
+    patient_id: Uuid,
+    client_request_id: Uuid,
+) -> Result<Option<StoredRequest>, RepoError> {
+    sqlx::query_as!(
+        StoredRequest,
+        "SELECT o.id AS order_id, o.care_recipient_id, a.partner_service_offer_id AS offer_id, \
+                a.partner_slot_external_id AS slot_external_id, q.unit_price_idr \
+           FROM app.patient_order o \
+           JOIN app.appointment a ON a.patient_order_id = o.id \
+           JOIN app.order_price_quote q ON q.patient_order_id = o.id \
+          WHERE o.patient_id = $1 AND o.client_request_id = $2",
+        patient_id,
+        client_request_id,
+    )
+    .fetch_optional(pool)
+    .await
+    .map_err(map_db)
+}
+
+/// Baris baru `patient_order`.
+pub(super) struct NewOrder<'a> {
+    pub(super) id: Uuid,
+    pub(super) account_id: Uuid,
+    pub(super) order_number: &'a str,
+    pub(super) order_kind: &'static str,
+    pub(super) patient_id: Uuid,
+    pub(super) care_recipient_id: Uuid,
+    pub(super) partner_id: Uuid,
+    pub(super) client_request_id: Uuid,
+}
+
+/// `false` = nomor pesanan bentrok (dibangkitkan ulang pemanggil, skema fisik §8).
+pub(super) async fn insert_order(
+    conn: &mut PgConnection,
+    o: &NewOrder<'_>,
+) -> Result<bool, RepoError> {
+    let n = sqlx::query!(
+        "INSERT INTO app.patient_order \
+             (id, created_by, order_number, order_kind, patient_id, care_recipient_id, partner_id, client_request_id) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8) \
+         ON CONFLICT ON CONSTRAINT uq_patient_order_order_number DO NOTHING",
+        o.id,
+        o.account_id,
+        o.order_number,
+        o.order_kind,
+        o.patient_id,
+        o.care_recipient_id,
+        o.partner_id,
+        o.client_request_id,
+    )
+    .execute(&mut *conn)
+    .await
+    .map_err(map_db)?
+    .rows_affected();
+    Ok(n == 1)
+}
+
+/// Baris baru `appointment`.
+pub(super) struct NewAppointment<'a> {
+    pub(super) id: Uuid,
+    pub(super) account_id: Uuid,
+    pub(super) order_id: Uuid,
+    pub(super) order_kind: &'static str,
+    pub(super) partner_id: Uuid,
+    pub(super) offer_id: Uuid,
+    pub(super) service_external_id: &'a str,
+    pub(super) slot_external_id: &'a str,
+    pub(super) service_name: &'a str,
+    pub(super) start_at: OffsetDateTime,
+    pub(super) end_at: OffsetDateTime,
+    pub(super) time_zone: &'a str,
+    pub(super) check_in_code: &'a str,
+}
+
+/// `false` = kode check-in bentrok (dibangkitkan ulang pemanggil).
+pub(super) async fn insert_appointment(
+    conn: &mut PgConnection,
+    a: &NewAppointment<'_>,
+) -> Result<bool, RepoError> {
+    let n = sqlx::query!(
+        "INSERT INTO app.appointment \
+             (id, created_by, patient_order_id, order_kind, partner_id, partner_service_offer_id, \
+              partner_service_external_id, partner_slot_external_id, service_name_snapshot, scheduled_start_at, \
+              scheduled_end_at, time_zone, check_in_code) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) \
+         ON CONFLICT ON CONSTRAINT uq_appointment_check_in_code DO NOTHING",
+        a.id,
+        a.account_id,
+        a.order_id,
+        a.order_kind,
+        a.partner_id,
+        a.offer_id,
+        a.service_external_id,
+        a.slot_external_id,
+        a.service_name,
+        a.start_at,
+        a.end_at,
+        a.time_zone,
+        a.check_in_code,
+    )
+    .execute(&mut *conn)
+    .await
+    .map_err(map_db)?
+    .rows_affected();
+    Ok(n == 1)
+}
+
+/// Baris baru `order_price_quote` (tanpa PPN: `tax_pending` selalu true).
+pub(super) struct NewQuote {
+    pub(super) id: Uuid,
+    pub(super) account_id: Uuid,
+    pub(super) order_id: Uuid,
+    pub(super) offer_id: Uuid,
+    pub(super) partner_service_price_id: Uuid,
+    pub(super) margin_rule_id: Option<Uuid>,
+    pub(super) default_margin_id: Option<Uuid>,
+    pub(super) margin_type: &'static str,
+    pub(super) margin_percent_bp: Option<i32>,
+    pub(super) margin_fixed_idr: Option<i64>,
+    pub(super) unit_partner_price_idr: i64,
+    pub(super) unit_margin_idr: i64,
+    pub(super) unit_price_idr: i64,
+}
+
+pub(super) async fn insert_quote(conn: &mut PgConnection, q: &NewQuote) -> Result<(), RepoError> {
+    sqlx::query!(
+        "INSERT INTO app.order_price_quote \
+             (id, created_by, patient_order_id, partner_service_offer_id, partner_service_price_id, margin_rule_id, \
+              default_margin_id, margin_type, margin_percent_bp, margin_fixed_idr, unit_partner_price_idr, \
+              unit_margin_idr, unit_price_idr, tax_pending) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, true)",
+        q.id,
+        q.account_id,
+        q.order_id,
+        q.offer_id,
+        q.partner_service_price_id,
+        q.margin_rule_id,
+        q.default_margin_id,
+        q.margin_type,
+        q.margin_percent_bp,
+        q.margin_fixed_idr,
+        q.unit_partner_price_idr,
+        q.unit_margin_idr,
+        q.unit_price_idr,
+    )
+    .execute(&mut *conn)
+    .await
+    .map_err(map_db)?;
+    Ok(())
+}
+
+/// Baris baru `inventory_hold` jenis `partner_slot`.
+pub(super) struct NewHold<'a> {
+    pub(super) id: Uuid,
+    pub(super) order_id: Uuid,
+    pub(super) partner_id: Uuid,
+    pub(super) slot_external_id: &'a str,
+    pub(super) partner_hold_ref: &'a str,
+    pub(super) created_at: OffsetDateTime,
+    pub(super) expires_at: OffsetDateTime,
+}
+
+pub(super) async fn insert_hold(conn: &mut PgConnection, h: &NewHold<'_>) -> Result<(), RepoError> {
+    sqlx::query!(
+        "INSERT INTO app.inventory_hold \
+             (id, created_at, expires_at, hold_kind, patient_order_id, partner_id, partner_slot_external_id, quantity, \
+              partner_hold_ref) \
+         VALUES ($1, $2, $3, 'partner_slot', $4, $5, $6, 1, $7)",
+        h.id,
+        h.created_at,
+        h.expires_at,
+        h.order_id,
+        h.partner_id,
+        h.slot_external_id,
+        h.partner_hold_ref,
+    )
+    .execute(&mut *conn)
+    .await
+    .map_err(map_db)?;
+    Ok(())
+}
+
+/// Jalur tulis status satu pesanan (ADR-008 butir 2) dengan pelaku pasien.
+pub(super) struct OrderStatusStore<'c> {
+    pub(super) conn: &'c mut PgConnection,
+    pub(super) order_id: Uuid,
+    pub(super) order_kind: &'static str,
+    pub(super) event_id: Uuid,
+    pub(super) actor_account_id: Uuid,
+    pub(super) correlation_id: CorrelationId,
+}
+
+impl StatusStore<OrderStatus> for OrderStatusStore<'_> {
+    type Error = RepoError;
+
+    async fn current(&mut self) -> Result<Option<Current<OrderStatus>>, RepoError> {
+        let row = sqlx::query!(
+            "SELECT status, version FROM app.order_state WHERE patient_order_id = $1",
+            self.order_id,
+        )
+        .fetch_optional(&mut *self.conn)
+        .await
+        .map_err(map_db)?;
+        row.map(|r| {
+            Ok(Current {
+                status: OrderStatus::parse(&r.status).ok_or(RepoError::Corrupt)?,
+                version: r.version,
+            })
+        })
+        .transpose()
+    }
+
+    async fn append(&mut self, step: Step<OrderStatus>) -> Result<Appended, RepoError> {
+        let n = sqlx::query!(
+            "INSERT INTO app.order_status_event \
+                 (id, patient_order_id, order_kind, version, from_status, to_status, actor_type, actor_account_id, \
+                  correlation_id) \
+             VALUES ($1, $2, $3, $4, $5, $6, 'patient', $7, $8) \
+             ON CONFLICT ON CONSTRAINT uq_order_status_event_patient_order_id_version DO NOTHING",
+            self.event_id,
+            self.order_id,
+            self.order_kind,
+            step.version,
+            step.from.map(OrderStatus::as_str),
+            step.to.as_str(),
+            self.actor_account_id,
+            self.correlation_id.as_uuid(),
+        )
+        .execute(&mut *self.conn)
+        .await
+        .map_err(map_db)?
+        .rows_affected();
+        Ok(if n == 1 {
+            Appended::Inserted
+        } else {
+            Appended::Lost
+        })
+    }
+
+    async fn project(&mut self, step: Step<OrderStatus>) -> Result<bool, RepoError> {
+        let n = if step.version == 1 {
+            sqlx::query!(
+                "INSERT INTO app.order_state (patient_order_id, status, version) VALUES ($1, $2, 1)",
+                self.order_id,
+                step.to.as_str(),
+            )
+            .execute(&mut *self.conn)
+            .await
+        } else {
+            sqlx::query!(
+                "UPDATE app.order_state SET status = $2, version = $3, updated_at = now() \
+                  WHERE patient_order_id = $1 AND version = $4",
+                self.order_id,
+                step.to.as_str(),
+                step.version,
+                step.version.saturating_sub(1),
+            )
+            .execute(&mut *self.conn)
+            .await
+        }
+        .map_err(map_db)?
+        .rows_affected();
+        Ok(n == 1)
+    }
+}
+
+/// Satu pesanan pendaftaran untuk tampilan pasien.
+pub(super) struct OrderRow {
+    pub(super) order_id: Uuid,
+    pub(super) order_number: String,
+    pub(super) order_kind: String,
+    pub(super) care_recipient_id: Option<Uuid>,
+    pub(super) partner_id: Uuid,
+    pub(super) created_at: OffsetDateTime,
+    pub(super) status: String,
+    pub(super) offer_id: Uuid,
+    pub(super) service_name: String,
+    pub(super) scheduled_start_at: OffsetDateTime,
+    pub(super) scheduled_end_at: OffsetDateTime,
+    pub(super) time_zone: String,
+    pub(super) check_in_code: String,
+    pub(super) unit_price_idr: i64,
+    pub(super) tax_pending: bool,
+    pub(super) hold_expires_at: Option<OffsetDateTime>,
+}
+
+/// Pesanan pendaftaran `order_id` milik pasien `patient_id` (`None` bila tidak ada atau milik pasien lain).
+pub(super) async fn own_order(
+    pool: &PgPool,
+    patient_id: Uuid,
+    order_id: Uuid,
+) -> Result<Option<OrderRow>, RepoError> {
+    sqlx::query_as!(
+        OrderRow,
+        r#"SELECT o.id AS order_id, o.order_number, o.order_kind, o.care_recipient_id, o.partner_id, o.created_at,
+                  s.status, a.partner_service_offer_id AS offer_id, a.service_name_snapshot AS service_name,
+                  a.scheduled_start_at, a.scheduled_end_at, a.time_zone, a.check_in_code,
+                  q.unit_price_idr, q.tax_pending, h.expires_at AS "hold_expires_at?"
+             FROM app.patient_order o
+             JOIN app.order_state s ON s.patient_order_id = o.id
+             JOIN app.appointment a ON a.patient_order_id = o.id
+             JOIN app.order_price_quote q ON q.patient_order_id = o.id
+             LEFT JOIN app.inventory_hold h ON h.patient_order_id = o.id
+            WHERE o.id = $1 AND o.patient_id = $2
+              AND o.order_kind IN ('clinic_registration', 'lab_registration')"#,
+        order_id,
+        patient_id,
+    )
+    .fetch_optional(pool)
+    .await
+    .map_err(map_db)
+}
+
+/// Filter daftar riwayat pendaftaran (US-406).
+pub(super) struct ListFilter<'a> {
+    pub(super) patient_id: Uuid,
+    pub(super) care_recipient_id: Option<Uuid>,
+    pub(super) status: Option<&'a str>,
+    /// Pesanan terakhir halaman sebelumnya (milik pasien yang sama); urutan `(created_at, id)` menurun.
+    pub(super) after: Option<Uuid>,
+    pub(super) fetch: i64,
+}
+
+/// Riwayat pendaftaran klinik/lab pasien, terbaru dulu. Cursor yang bukan pesanan pasien ini = halaman kosong.
+pub(super) async fn list_own(
+    pool: &PgPool,
+    f: &ListFilter<'_>,
+) -> Result<Vec<OrderRow>, RepoError> {
+    sqlx::query_as!(
+        OrderRow,
+        r#"SELECT o.id AS order_id, o.order_number, o.order_kind, o.care_recipient_id, o.partner_id, o.created_at,
+                  s.status, a.partner_service_offer_id AS offer_id, a.service_name_snapshot AS service_name,
+                  a.scheduled_start_at, a.scheduled_end_at, a.time_zone, a.check_in_code,
+                  q.unit_price_idr, q.tax_pending, h.expires_at AS "hold_expires_at?"
+             FROM app.patient_order o
+             JOIN app.order_state s ON s.patient_order_id = o.id
+             JOIN app.appointment a ON a.patient_order_id = o.id
+             JOIN app.order_price_quote q ON q.patient_order_id = o.id
+             LEFT JOIN app.inventory_hold h ON h.patient_order_id = o.id
+            WHERE o.patient_id = $1
+              AND o.order_kind IN ('clinic_registration', 'lab_registration')
+              AND ($2::uuid IS NULL OR o.care_recipient_id = $2)
+              AND ($3::text IS NULL OR s.status = $3)
+              AND ($4::uuid IS NULL
+                   OR (o.created_at, o.id) < (SELECT c.created_at, c.id FROM app.patient_order c
+                                               WHERE c.id = $4 AND c.patient_id = $1))
+            ORDER BY o.created_at DESC, o.id DESC
+            LIMIT $5"#,
+        f.patient_id,
+        f.care_recipient_id,
+        f.status,
+        f.after,
+        f.fetch,
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(map_db)
+}

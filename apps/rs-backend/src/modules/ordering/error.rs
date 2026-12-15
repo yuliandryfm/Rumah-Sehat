@@ -1,0 +1,123 @@
+//! Galat domain modul `ordering` (coding-standards §3.2) dan pemetaannya ke kode respons ADR-034.
+
+use crate::modules::integration_gateway::api::OutboundError;
+use envelope::{ApiError, FieldError, ResponseCode, codes};
+use std::fmt;
+
+/// Galat pemesanan. Tidak pernah memuat isi permintaan, data penerima layanan, atau harga.
+#[derive(Debug)]
+pub enum OrderingError {
+    /// Header `Idempotency-Key` tidak ada atau bukan UUID, atau badan bukan JSON yang dapat dibaca (400 `1003`).
+    BadRequest,
+    /// Badan tanpa `Content-Type: application/json` (415).
+    UnsupportedMediaType,
+    /// Badan melewati batas ukuran (413 `1005`).
+    PayloadTooLarge,
+    /// Isian tidak valid (422 `1001`).
+    Validation(Vec<FieldError>),
+    /// Pesanan, penerima layanan, atau pilihan layanan tidak ada **atau** tidak boleh diakses (404 `3001`, KU-03).
+    NotFound,
+    /// Kunci idempotensi sama dengan isian berbeda (409 `3006`, KU-05).
+    IdempotencyKeyReused,
+    /// Identitas penerima layanan belum "Disetujui" (409 `3207`, US-107 AC1).
+    IdentityNotApproved,
+    /// Slot tidak lagi tersedia (409 `3208`, KU-09).
+    SlotUnavailable,
+    /// Harga bayar berbeda dari yang ditampilkan (409 `3209`, AB-15).
+    PriceChanged,
+    /// Harga bayar atau parameter PB-07 belum tersedia (503 `9003`, KU-08 / gagal-tertutup).
+    Unavailable,
+    /// Pemeriksaan sinkron ke rekanan gagal (KU-08: `9003`, `4001`, `4002`, atau `9001`).
+    Partner(OutboundError),
+    /// PostgreSQL tidak tersedia (503 `9003`).
+    Database,
+    /// Galat tak terduga (500); sumbernya hanya untuk log.
+    Internal(&'static str),
+}
+
+impl fmt::Display for OrderingError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::BadRequest => f.write_str("permintaan tidak dapat dibaca"),
+            Self::UnsupportedMediaType => f.write_str("jenis media tidak didukung"),
+            Self::PayloadTooLarge => f.write_str("permintaan terlalu besar"),
+            Self::Validation(_) => f.write_str("data tidak valid"),
+            Self::NotFound => f.write_str("data tidak ditemukan"),
+            Self::IdempotencyKeyReused => {
+                f.write_str("kunci idempotensi dipakai dengan isi berbeda")
+            }
+            Self::IdentityNotApproved => f.write_str("identitas penerima layanan belum disetujui"),
+            Self::SlotUnavailable => f.write_str("slot tidak tersedia"),
+            Self::PriceChanged => f.write_str("harga berubah"),
+            Self::Unavailable => f.write_str("harga atau parameter belum tersedia"),
+            Self::Partner(e) => write!(f, "rekanan: {e}"),
+            Self::Database => f.write_str("database tidak tersedia"),
+            Self::Internal(what) => write!(f, "galat internal: {what}"),
+        }
+    }
+}
+
+impl std::error::Error for OrderingError {}
+
+impl ApiError for OrderingError {
+    fn response_code(&self) -> ResponseCode {
+        match self {
+            Self::BadRequest => codes::BAD_REQUEST,
+            Self::UnsupportedMediaType => codes::UNSUPPORTED_MEDIA_TYPE,
+            Self::PayloadTooLarge => codes::PAYLOAD_TOO_LARGE,
+            Self::Validation(_) => codes::INVALID,
+            Self::NotFound => codes::NOT_FOUND,
+            Self::IdempotencyKeyReused => codes::IDEMPOTENCY_KEY_REUSED,
+            Self::IdentityNotApproved => codes::SERVICE_IDENTITY_NOT_APPROVED,
+            Self::SlotUnavailable => codes::ORDER_SLOT_UNAVAILABLE,
+            Self::PriceChanged => codes::ORDER_PRICE_CHANGED,
+            Self::Unavailable | Self::Database => codes::UNAVAILABLE,
+            Self::Partner(e) => e.response_code(),
+            Self::Internal(_) => codes::INTERNAL,
+        }
+    }
+
+    fn field_errors(&self) -> &[FieldError] {
+        match self {
+            Self::Validation(e) => e,
+            _ => &[],
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // trace: US-402 (KU-05 3006, US-107 3207, KU-09 3208, AB-15 3209, KU-08 9003/4001/4002)
+    #[test]
+    fn errors_map_to_registered_codes() {
+        let cases = [
+            (OrderingError::IdempotencyKeyReused, "3006", 409),
+            (OrderingError::IdentityNotApproved, "3207", 409),
+            (OrderingError::SlotUnavailable, "3208", 409),
+            (OrderingError::PriceChanged, "3209", 409),
+            (OrderingError::NotFound, "3001", 404),
+            (OrderingError::Unavailable, "9003", 503),
+            (
+                OrderingError::Partner(OutboundError::NotConfigured),
+                "9003",
+                503,
+            ),
+            (
+                OrderingError::Partner(OutboundError::Timeout { transmitted: true }),
+                "4001",
+                504,
+            ),
+            (
+                OrderingError::Partner(OutboundError::Rejected { status: 500 }),
+                "4002",
+                502,
+            ),
+        ];
+        for (e, rc, http) in cases {
+            assert_eq!(e.response_code().as_str(), rc, "{e}");
+            assert_eq!(e.http_status().as_u16(), http, "{e}");
+        }
+    }
+}

@@ -18,6 +18,8 @@ use crate::modules::identity::api::{
 use crate::modules::integration_gateway;
 use crate::modules::integration_gateway::api::{IntegrationClientDirectory, PartnerApiServices};
 use crate::modules::notification;
+use crate::modules::ordering;
+use crate::modules::ordering::api::RegistrationOutbound;
 use crate::modules::payment;
 use crate::modules::payment::api::PaymentNotificationServices;
 use crate::modules::platform;
@@ -121,6 +123,7 @@ pub struct AppState {
     data_subject_request_keyring: Option<Arc<dyn crypto::DataKeyring>>,
     payment_notifications: Option<Arc<PaymentNotificationServices>>,
     partner_api: Option<Arc<PartnerApiServices>>,
+    registration_outbound: Option<Arc<RegistrationOutbound>>,
     session_revocations: Option<Arc<AccountDirectory>>,
 }
 
@@ -159,6 +162,7 @@ impl AppState {
             data_subject_request_keyring: None,
             payment_notifications: None,
             partner_api: None,
+            registration_outbound: None,
             session_revocations: None,
         }
     }
@@ -194,6 +198,18 @@ impl AppState {
 
     pub(crate) fn partner_api(&self) -> Option<&PartnerApiServices> {
         self.partner_api.as_deref()
+    }
+
+    /// Memasang port keluar pemeriksaan sinkron ke rekanan untuk pemesanan pendaftaran klinik/lab (US-402, ADR-014
+    /// butir 2). Tanpa pemasangan pemesanan dijawab KU-08 (`9003`) tanpa efek, sama dengan rekanan belum terhubung.
+    #[must_use]
+    pub fn with_registration_outbound(mut self, outbound: RegistrationOutbound) -> Self {
+        self.registration_outbound = Some(Arc::new(outbound));
+        self
+    }
+
+    pub(crate) fn registration_outbound(&self) -> Option<&RegistrationOutbound> {
+        self.registration_outbound.as_deref()
     }
 
     /// Memasang pemulihan akses HR (A32-T13); tanpa pemasangan endpointnya menjawab `503`.
@@ -419,6 +435,7 @@ pub(crate) fn patient_router() -> PolicyRouter<AppState> {
         .merge(corporate::patient_router())
         .merge(notification::patient_router())
         .merge(catalog::patient_router())
+        .merge(ordering::patient_router())
 }
 
 /// Router API aplikasi tenaga kesehatan (`openapi/nakes.json`, awalan `/practitioner/v1`, KEPUTUSAN-120, realm `nakes`).
@@ -929,7 +946,8 @@ mod tests {
         // + 2 salinan data pribadi (US-1604: keadaan salinan, URL unduh)
         // + 1 kelayakan layanan per penerima (US-107) + 1 konfirmasi atur ulang faktor kedua tanpa login (US-207 AC5)
         // + 2 informasi biaya MCU dan lab tanpa login (US-601: daftar, rincian)
-        assert_eq!(entries.len(), 48);
+        // + 3 pendaftaran klinik/lab (US-402: pesan; dasar US-403/US-406: daftar, detail)
+        assert_eq!(entries.len(), 51);
         for ((method, path), policy) in entries {
             assert!(path.starts_with("/patient/v1/"), "{path}");
             match (method.as_str(), path.as_str()) {

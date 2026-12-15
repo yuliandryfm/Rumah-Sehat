@@ -579,6 +579,25 @@ pub mod codes {
         StatusCode::CONFLICT,
         "Konfirmasi data diri Anda terlebih dahulu sebelum melanjutkan",
     );
+    /// Gerbang layanan berverifikasi (US-107 AC1, TD-720): penerima layanan yang identitasnya belum "Disetujui" tidak dapat
+    /// dipesankan konsultasi, home visit, atau pendaftaran klinik/lab. Pertama dipakai US-402.
+    pub const SERVICE_IDENTITY_NOT_APPROVED: ResponseCode = ResponseCode::new(
+        "3207",
+        StatusCode::CONFLICT,
+        "Identitas penerima layanan belum disetujui",
+    );
+    /// Slot yang dipilih tidak lagi tersedia menurut sistem rekanan (KU-09, US-402 AC1).
+    pub const ORDER_SLOT_UNAVAILABLE: ResponseCode = ResponseCode::new(
+        "3208",
+        StatusCode::CONFLICT,
+        "Jadwal yang dipilih sudah tidak tersedia. Pilih jadwal lain",
+    );
+    /// Harga bayar berbeda dari harga yang ditampilkan ke pasien (AB-15, US-402 AC1).
+    pub const ORDER_PRICE_CHANGED: ResponseCode = ResponseCode::new(
+        "3209",
+        StatusCode::CONFLICT,
+        "Harga layanan berubah. Muat ulang harga terbaru sebelum memesan",
+    );
     pub const SERVICE_CODE_TAKEN: ResponseCode = ResponseCode::new(
         "3501",
         StatusCode::CONFLICT,
@@ -631,7 +650,7 @@ pub mod codes {
     ];
 
     /// Semua kode modul; test registry mencocokkannya dengan §4 dokumen (dua arah).
-    pub const MODULE: [ResponseCode; 70] = [
+    pub const MODULE: [ResponseCode; 73] = [
         CSRF_REJECTED,
         REAUTHENTICATION_REQUIRED,
         PAYMENT_NOTIFICATION_REJECTED,
@@ -697,6 +716,9 @@ pub mod codes {
         ALREADY_DECIDED,
         SEPARATION_OF_DUTIES,
         PROFILE_NOT_CONFIRMED,
+        SERVICE_IDENTITY_NOT_APPROVED,
+        ORDER_SLOT_UNAVAILABLE,
+        ORDER_PRICE_CHANGED,
         SERVICE_CODE_TAKEN,
         PRICE_CHANGED_CONCURRENTLY,
         SERVICE_TYPE_IN_USE,

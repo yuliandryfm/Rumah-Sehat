@@ -129,6 +129,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/patient/v1/clinic-lab-registrations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Riwayat pendaftaran klinik/lab milik pemanggil, terbaru dulu (dasar US-406). */
+        get: operations["clinic_lab_registration_list"];
+        put?: never;
+        /**
+         * Memesan pendaftaran klinik atau lab (US-402 AC1). Slot diperiksa dan ditahan di sistem rekanan selama PB-07, lalu
+         *     pesanan berstatus "Menunggu pembayaran" dengan ringkasan harga (tanpa PPN; tindakan tambahan dibayar di luar
+         *     aplikasi, AB-16). Pembayaran dibuat terpisah (US-802). Kiriman ulang dengan `Idempotency-Key` dan isian yang sama
+         *     mengembalikan pesanan yang sama (`200`).
+         */
+        post: operations["clinic_lab_registration_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/patient/v1/clinic-lab-registrations/{order_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Detail pendaftaran milik pemanggil (dasar US-403 dan US-406). Kode check-in hanya ada saat "Terkonfirmasi". */
+        get: operations["clinic_lab_registration_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/patient/v1/complaints": {
         parameters: {
             query?: never;
@@ -1272,6 +1312,30 @@ export interface components {
             /** @description Kategori: layanan, pembayaran, akun, atau lainnya. */
             category: components["schemas"]["Category"];
         };
+        /** @description Isian pemesanan pendaftaran. */
+        CreateRegistrationRequest: {
+            /**
+             * @description Penerima layanan milik akun pemanggil (UUID) yang identitasnya sudah "Disetujui" (US-107).
+             * @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b
+             */
+            care_recipient_id: string;
+            /**
+             * Format: int64
+             * @description Harga bayar satu orang yang ditampilkan ke pasien (Rupiah, tanpa PPN). Berbeda dari harga saat ini = `3209`.
+             * @example 105000
+             */
+            quoted_price_idr: number;
+            /**
+             * @description Pilihan layanan rekanan (`service_offer_id` dari pencarian US-401).
+             * @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2c
+             */
+            service_offer_id: string;
+            /**
+             * @description ID slot di sistem rekanan (`slot_id` dari daftar jadwal rekanan).
+             * @example slot-20270301-0900
+             */
+            slot_id: string;
+        };
         /** @description Ketersediaan salinan data pribadi satu permintaan (US-1604 AC2). */
         DataExportAvailabilityDto: {
             /** @description Batas akhir unduh (permintaan Selesai + 7 hari); `null` bila belum Selesai atau bukan jenis salinan. */
@@ -1688,6 +1752,20 @@ export interface components {
             metadata: components["schemas"]["SuccessMetadata"];
         };
         /**
+         * @description Status pendaftaran (DD §0.9; label PRD §3.6).
+         * @enum {string}
+         */
+        OrderStatusDto: "awaiting_payment" | "confirmed" | "expired" | "cancelled_by_patient" | "cancelled_by_partner" | "cancelled_by_system" | "checked_in" | "patient_no_show" | "completed";
+        /** @description Rekanan pemberi layanan. */
+        PartnerDto: {
+            address_line: string;
+            city_name: string;
+            name: string;
+            /** @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2e */
+            partner_id: string;
+            province_name: string;
+        };
+        /**
          * @description Pengirim pesan menurut pasien.
          * @enum {string}
          */
@@ -2003,6 +2081,89 @@ export interface components {
         /** @description Bentuk dokumentasi respons pendaftaran diterima (ADR-034 butir 1). */
         RegistrationAcceptedEnvelope: {
             data: components["schemas"]["RegistrationAcceptedDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /** @description Bentuk dokumentasi respons pendaftaran baru. */
+        RegistrationCreatedEnvelope: {
+            data: components["schemas"]["RegistrationDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /** @description Pendaftaran klinik/lab milik pemanggil. */
+        RegistrationDto: {
+            /** @description Penerima layanan; `null` bila sudah dihapus dari akun. */
+            care_recipient_id: string | null;
+            /**
+             * @description Kode check-in 8 karakter (US-403); hanya saat `confirmed`.
+             * @example 2HQ8WN4K
+             */
+            check_in_code: string | null;
+            /** Format: date-time */
+            created_at: string;
+            kind: components["schemas"]["RegistrationKindDto"];
+            /** @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2d */
+            order_id: string;
+            /**
+             * @description Nomor pesanan yang dibaca manusia (`RS-YYMMDD-XXXXXX`).
+             * @example RS-270301-2HQ8WN
+             */
+            order_number: string;
+            partner: components["schemas"]["PartnerDto"] | null;
+            /**
+             * Format: date-time
+             * @description Batas waktu pembayaran (slot ditahan sampai waktu ini, PB-07); hanya saat `awaiting_payment`.
+             */
+            payment_due_at: string | null;
+            /**
+             * Format: int64
+             * @description Harga bayar per orang (Rupiah) tanpa PPN dan tanpa biaya metode pembayaran. Tindakan tambahan di lokasi dibayar
+             *     di luar aplikasi (AB-16).
+             * @example 105000
+             */
+            price_idr: number;
+            /**
+             * Format: date-time
+             * @description Akhir jadwal.
+             */
+            scheduled_end_at: string;
+            /**
+             * Format: date-time
+             * @description Mulai jadwal.
+             */
+            scheduled_start_at: string;
+            /** @description Nama layanan saat dipesan. */
+            service_name: string;
+            /** @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2e */
+            service_offer_id: string;
+            status: components["schemas"]["OrderStatusDto"];
+            /** @description `true` = PPN belum dihitung (pengaturan pajak belum ditetapkan, KEPUTUSAN-669); total final saat pembayaran. */
+            tax_pending: boolean;
+            /**
+             * @description Zona waktu tampilan jadwal (IANA) dari rekanan.
+             * @example Asia/Jakarta
+             */
+            time_zone: string;
+        };
+        /** @description Bentuk dokumentasi respons pendaftaran (dibuat atau kiriman ulang). */
+        RegistrationEnvelope: {
+            data: components["schemas"]["RegistrationDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /**
+         * @description Jenis pendaftaran.
+         * @enum {string}
+         */
+        RegistrationKindDto: "clinic_registration" | "lab_registration";
+        /** @description `data` daftar berpaginasi kursor, sama dengan `envelope::ItemPage`. */
+        RegistrationListData: {
+            /** @description Apakah masih ada data setelah halaman ini. */
+            has_more: boolean;
+            items: components["schemas"]["RegistrationDto"][];
+            /** @description Cursor halaman berikutnya; `null` bila tidak ada. */
+            next_cursor: string | null;
+        };
+        /** @description Bentuk dokumentasi respons riwayat pendaftaran. */
+        RegistrationListEnvelope: {
+            data: components["schemas"]["RegistrationListData"];
             metadata: components["schemas"]["SuccessMetadata"];
         };
         /**
@@ -2854,6 +3015,247 @@ export interface operations {
                 };
             };
             /** @description Penerima layanan tidak ada atau bukan milik akun ini (KU-03). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    clinic_lab_registration_list: {
+        parameters: {
+            query?: {
+                /** @description Hanya pendaftaran untuk penerima layanan ini (milik akun pemanggil; milik akun lain = `3001`). */
+                care_recipient_id?: string;
+                /** @description Hanya pendaftaran berstatus ini. */
+                status?: components["schemas"]["OrderStatusDto"];
+                /** @description Cursor dari `data.next_cursor` halaman sebelumnya (UUID). */
+                cursor?: string;
+                /** @description Jumlah item (1-100, bawaan 20). */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Daftar pendaftaran milik pemanggil. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RegistrationListEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3001: penerima layanan bukan milik akun ini (KU-03). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Parameter tidak valid. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    clinic_lab_registration_create: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description UUID per maksud memesan; dipakai ulang hanya untuk mengirim ulang isian yang sama (KU-05). */
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateRegistrationRequest"];
+            };
+        };
+        responses: {
+            /** @description Kiriman ulang dengan Idempotency-Key dan isian yang sama: pendaftaran yang sudah ada. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RegistrationEnvelope"];
+                };
+            };
+            /** @description Pendaftaran dibuat; status awaiting_payment, slot ditahan sampai payment_due_at. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RegistrationCreatedEnvelope"];
+                };
+            };
+            /** @description 1003: Idempotency-Key tidak ada atau bukan UUID, atau badan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3001: penerima layanan bukan milik akun ini atau tidak ada, atau layanan tidak ada/tidak tampil (KU-03). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3006: Idempotency-Key sudah dipakai dengan isian berbeda. 3207: identitas penerima layanan belum disetujui (US-107). 3208: jadwal tidak lagi tersedia (KU-09). 3209: harga berubah; muat ulang harga (AB-15). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan permintaan terlalu besar. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan bukan JSON. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Isian tidak valid. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 4002: sistem rekanan tidak merespons dengan benar (KU-08). Tidak ada pesanan. */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 9003: rekanan belum terhubung, harga atau parameter belum tersedia, atau layanan tidak tersedia (KU-08). Tidak ada pesanan. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 4001: sistem rekanan melewati batas waktu 5 detik (KU-08). Tidak ada pesanan. */
+            504: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    clinic_lab_registration_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID pesanan (UUID). */
+                order_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Detail pendaftaran. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RegistrationEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3001: pendaftaran tidak ada atau bukan milik akun ini (KU-03). */
             404: {
                 headers: {
                     [name: string]: unknown;

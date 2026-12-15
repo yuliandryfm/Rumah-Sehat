@@ -63,6 +63,7 @@ User menetapkan satu format respons untuk semua API (`docs/API-STANDARD.md`). Fo
 | `3161` baru | Unggah dokumen izin tenaga kesehatan (US-202 AC2, B2): dokumen sudah disetujui atau tenaga kesehatan sudah terverifikasi | `4090161` |
 | `3170`–`3174` baru | Verifikasi tenaga kesehatan (US-203): konfirmasi afiliasi klinik belum dicatat, STR/SIP sudah berakhir, berkas STR/SIP belum lengkap, pengajuan sudah diputuskan, dokumen pengajuan berubah sejak dibuka; urutan sama | `4090170`–`4090174` |
 | `3201`–`3206` baru | Verifikasi identitas, urutan sama | `4090201`–`4090206` |
+| `3207`–`3209` baru | Pemesanan pendaftaran klinik/lab (US-402): identitas penerima layanan belum disetujui (gerbang US-107, TD-720), jadwal tidak lagi tersedia (KU-09), harga berubah (AB-15); urutan sama | `4090207`–`4090209` |
 | `3501`–`3503` baru | Katalog layanan, urutan sama | `4090501`–`4090503` |
 | `3701` baru | Tiket tidak dapat dibuka kembali | `4091101` |
 | `3702` baru | Penerusan tiket ke rekanan belum diaktifkan | `4031101` |

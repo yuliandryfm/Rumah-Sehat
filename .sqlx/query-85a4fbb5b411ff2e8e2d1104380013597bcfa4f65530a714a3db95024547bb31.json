@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.order_price_quote (id, created_by, patient_order_id, partner_service_offer_id, partner_service_price_id, margin_rule_id, default_margin_id, margin_type, margin_percent_bp, margin_fixed_idr, unit_partner_price_idr, unit_margin_idr, unit_price_idr, tax_pending) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, true)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Int4",
+        "Int8",
+        "Int8",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "85a4fbb5b411ff2e8e2d1104380013597bcfa4f65530a714a3db95024547bb31"
+}

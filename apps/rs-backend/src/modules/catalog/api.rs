@@ -13,6 +13,9 @@ use time::OffsetDateTime;
 pub use super::domain::{PackageKind, TaxTreatment};
 pub use super::error::CatalogError;
 pub use super::partner_slot::{PartnerSlotView, REMOVED_BY_PARTNER, SlotSyncCounts, SlotUpsert};
+pub use super::patient_booking::{
+    BookingPartnerType, OfferUnitPrice, PartnerCard, RegistrationOffer,
+};
 pub use super::pricing::{
     CorporateQuote, CorporateQuoteError, EffectiveTaxRate, FeeTreatmentTerms, MarginSource,
     MarginTerms, PartyTax, PpnSplit, QuoteRejection, TaxProfileTerms, TaxRateError,
@@ -164,4 +167,35 @@ pub async fn own_partner_slot(
     external_id: &str,
 ) -> Result<Option<PartnerSlotView>, CatalogError> {
     super::partner_slot::own_slot(pool, scope, external_id).await
+}
+
+/// US-402: pilihan layanan `offer_id` yang tampil ke pasien (syarat US-401/US-601) beserta harga bayar satu orang
+/// (KEPUTUSAN-1766, tanpa PPN). `None` = tidak ada atau tidak tampil (pemanggil menjawab `3001`).
+pub async fn registration_offer(
+    pool: &PgPool,
+    offer_id: Uuid,
+) -> Result<Option<RegistrationOffer>, CatalogError> {
+    super::patient_booking::registration_offer(pool, offer_id).await
+}
+
+/// US-402 (AB-15): harga bayar satu orang dari harga rekanan terbaru `unit_partner_price_idr` dengan margin `base`.
+pub fn quote_with_partner_price(
+    base: &OfferUnitPrice,
+    unit_partner_price_idr: i64,
+) -> Option<OfferUnitPrice> {
+    super::patient_booking::quote_with_partner_price(base, unit_partner_price_idr)
+}
+
+/// US-402: slot aktif `external_id` milik rekanan `partner_id` (dari pilihan layanan, bukan masukan pasien).
+pub async fn booking_slot(
+    pool: &PgPool,
+    partner_id: Uuid,
+    external_id: &str,
+) -> Result<Option<PartnerSlotView>, CatalogError> {
+    super::patient_booking::booking_slot(pool, partner_id, external_id).await
+}
+
+/// US-403/US-406: nama dan alamat rekanan `ids`, termasuk yang terhapus lunak atau tidak aktif.
+pub async fn partner_cards(pool: &PgPool, ids: &[Uuid]) -> Result<Vec<PartnerCard>, CatalogError> {
+    super::patient_booking::partner_cards(pool, ids).await
 }

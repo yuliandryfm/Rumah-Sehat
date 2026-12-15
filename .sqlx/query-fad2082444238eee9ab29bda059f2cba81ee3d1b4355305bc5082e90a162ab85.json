@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE app.order_state SET status = $2, version = $3, updated_at = now() WHERE patient_order_id = $1 AND version = $4",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Int4",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "fad2082444238eee9ab29bda059f2cba81ee3d1b4355305bc5082e90a162ab85"
+}

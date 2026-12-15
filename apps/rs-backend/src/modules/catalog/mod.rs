@@ -15,7 +15,8 @@
 //! rekanan + margin berlaku untuk satu orang (KEPUTUSAN-1766). US-202 bagian B1:
 //! daftar klinik penaung aktif untuk pendaftaran tenaga kesehatan (`clinic_directory`). US-1402: slot dan kuota dari
 //! sistem rekanan (`partner_slot`, A7.4), ditulis modul `integration_gateway` lewat `api` dengan `authz::PartnerScope`.
-//! Submodul privat; hanya `api` yang terlihat dari luar.
+//! US-402: pilihan layanan, harga satu orang, slot, dan kartu rekanan untuk pemesanan pendaftaran klinik/lab oleh modul
+//! `ordering` (`patient_booking`). Submodul privat; hanya `api` yang terlihat dari luar.
 
 pub mod api;
 mod clinic_directory;
@@ -34,6 +35,7 @@ mod onboarding_dto;
 mod onboarding_http;
 mod onboarding_repo;
 mod partner_slot;
+mod patient_booking;
 mod patient_catalog;
 mod patient_dto;
 mod patient_http;

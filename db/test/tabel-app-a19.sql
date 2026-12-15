@@ -122,6 +122,8 @@ SELECT pg_temp.uji_nol('A19 trigger non-util di skema app hanya yang terdaftar d
                                              ('idp_provisioning_intent_state', 'tg_idp_intent_state_forward_only'),  -- A32-T14, proyeksi niat maju saja (KEPUTUSAN-1032)
                                              ('corporate_order_status_event', 'tg_co_status_event_version_chain'),  -- CR-047 Paket 2, rantai versi riwayat pesanan (KEPUTUSAN-1163)
                                              ('corporate_order_state', 'tg_co_state_forward_only'),  -- CR-047 Paket 2, proyeksi pesanan maju saja (KEPUTUSAN-1163)
+                                             ('order_status_event', 'tg_order_status_event_version_chain'),  -- US-402, rantai versi riwayat pesanan pasien (pola KEPUTUSAN-1031)
+                                             ('order_state', 'tg_order_state_forward_only'),  -- US-402, proyeksi pesanan pasien maju saja (pola KEPUTUSAN-1032)
                                              ('b2b_invoice', 'tg_b2b_invoice_from_price_lock'),  -- CR-047 Paket 5a, nominal dari harga terkunci dan pengganti atas invoice Dibatalkan (KEPUTUSAN-1325)
                                              ('b2b_invoice_status_event', 'tg_b2b_inv_status_event_version_chain'),  -- CR-047 Paket 5a, rantai versi, Dibatalkan final (KEPUTUSAN-1325)
                                              ('b2b_invoice_state', 'tg_b2b_inv_state_forward_only'),  -- CR-047 Paket 5a, proyeksi invoice maju saja (KEPUTUSAN-1325)

@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.appointment (id, created_by, patient_order_id, order_kind, partner_id, partner_service_offer_id, partner_service_external_id, partner_slot_external_id, service_name_snapshot, scheduled_start_at, scheduled_end_at, time_zone, check_in_code) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) ON CONFLICT ON CONSTRAINT uq_appointment_check_in_code DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text",
+        "Text",
+        "Timestamptz",
+        "Timestamptz",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "5ddd9eed4c673e068f74564fc372d6855ff349991fe46526a68629979cfbea6f"
+}

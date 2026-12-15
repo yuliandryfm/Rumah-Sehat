@@ -442,15 +442,18 @@ async fn business_rules_are_enforced_with_registered_codes() {
     assert_rejection_audited(&f.relay, sa, sa, "self_role_change").await;
 
     // AC7: Auditor aktif terakhir. Pastikan hanya satu Auditor aktif dengan menonaktifkan sisa.
+    // Auditor uji dibuat dulu, lalu semua Auditor lain dinonaktifkan tepat sebelum permintaan: Auditor dari test lain
+    // yang dibuat di antara keduanya tidak lagi membuat aturan "Auditor aktif terakhir" lolos (flaky di verify penuh).
+    let (auditor, _) = f.admin(&[AdminSubRole::Auditor]).await;
     sqlx::query!(
         "UPDATE app.account SET status = 'inactive', status_reason = 'uji', status_changed_at = now() \
-         WHERE id IN (SELECT account_id FROM app.rs_admin_role \
-                      WHERE sub_role = 'auditor' AND deleted_at IS NULL)"
+         WHERE id <> $1 AND status = 'active' AND id IN (SELECT account_id FROM app.rs_admin_role \
+                      WHERE sub_role = 'auditor' AND deleted_at IS NULL)",
+        auditor
     )
     .execute(&f.pool)
     .await
     .unwrap();
-    let (auditor, _) = f.admin(&[AdminSubRole::Auditor]).await;
     let r = f
         .put(
             &auditor.hyphenated().to_string(),
@@ -847,15 +850,18 @@ async fn last_active_auditor_cannot_be_deactivated_over_http() {
     let _serial = AUDITORS.lock().await;
     let f = Fixture::new(true).await;
     let (_sa, token) = f.admin(&[AdminSubRole::SuperAdmin]).await;
+    // Auditor uji dibuat dulu, lalu semua Auditor lain dinonaktifkan tepat sebelum permintaan: Auditor dari test lain
+    // yang dibuat di antara keduanya tidak lagi membuat aturan "Auditor aktif terakhir" lolos (flaky di verify penuh).
+    let (auditor, _) = f.admin(&[AdminSubRole::Auditor]).await;
     sqlx::query!(
         "UPDATE app.account SET status = 'inactive', status_reason = 'uji', status_changed_at = now() \
-         WHERE id IN (SELECT account_id FROM app.rs_admin_role \
-                      WHERE sub_role = 'auditor' AND deleted_at IS NULL)"
+         WHERE id <> $1 AND status = 'active' AND id IN (SELECT account_id FROM app.rs_admin_role \
+                      WHERE sub_role = 'auditor' AND deleted_at IS NULL)",
+        auditor
     )
     .execute(&f.pool)
     .await
     .unwrap();
-    let (auditor, _) = f.admin(&[AdminSubRole::Auditor]).await;
     let r = f
         .deactivate(
             &auditor.hyphenated().to_string(),

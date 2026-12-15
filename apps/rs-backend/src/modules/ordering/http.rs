@@ -1,0 +1,291 @@
+//! Handler pendaftaran klinik/lab pasien (`/patient/v1/clinic-lab-registrations`, US-402; detail dan riwayat dasar
+//! US-403/US-406). Token, status akun, dan sesi ditegakkan middleware `authz` sebelum handler; handler hanya mengurai
+//! DTO, memanggil satu fungsi service, dan memetakan hasil ke envelope ADR-034. Respons tidak disimpan cache.
+
+use super::domain;
+use super::dto::{
+    CreateRegistrationRequest, ListParams, RegistrationCreatedEnvelope, RegistrationDto,
+    RegistrationEnvelope, RegistrationListEnvelope,
+};
+use super::error::OrderingError;
+use super::policy;
+use super::service::{self as svc, Ctx, ListQuery};
+use crate::app::AppState;
+use crate::http_support::{ApiFailure, ApiSuccess};
+use crate::openapi::ErrorEnvelope;
+use authz::{PolicyRouter, Principal};
+use axum::Extension;
+use axum::extract::rejection::{JsonRejection, QueryRejection};
+use axum::extract::{Json, Path, Query, State};
+use axum::http::header::CACHE_CONTROL;
+use axum::http::{HeaderMap, HeaderValue};
+use axum::response::{IntoResponse, Response};
+use envelope::{FieldError, Success};
+use foundation::{CorrelationId, Uuid};
+use utoipa_axum::routes;
+
+/// Header kunci idempotensi dari aplikasi (KU-05): UUID per maksud memesan, dipakai ulang saat mengirim ulang.
+const IDEMPOTENCY_KEY_HEADER: &str = "idempotency-key";
+
+pub(super) fn patient_router() -> PolicyRouter<AppState> {
+    PolicyRouter::new()
+        .routes(policy::patient(), routes!(create, list))
+        .routes(policy::patient(), routes!(detail))
+}
+
+fn fail(state: &AppState, cid: CorrelationId, e: OrderingError) -> Response {
+    // Hanya nama bagian: tanpa ID penerima layanan, harga, atau isi permintaan di log.
+    match &e {
+        OrderingError::Internal(what) => tracing::error!(error = *what, "registration_failed"),
+        OrderingError::Partner(p) => {
+            tracing::warn!(error = %p, "registration_partner_check_failed")
+        }
+        _ => {}
+    }
+    ApiFailure::new(e, cid, state.problem_type_base()).into_response()
+}
+
+fn no_store(mut r: Response) -> Response {
+    r.headers_mut()
+        .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    r
+}
+
+fn dto_error<E>(_: E) -> OrderingError {
+    OrderingError::Internal("registration_dto")
+}
+
+fn ctx(state: &AppState) -> Ctx<'_> {
+    Ctx {
+        pool: state.pool(),
+        clock: state.clock(),
+        outbound: state.registration_outbound(),
+    }
+}
+
+fn body_error(e: &JsonRejection) -> OrderingError {
+    match e {
+        e if crate::http_support::json_body_too_large(e) => OrderingError::PayloadTooLarge,
+        JsonRejection::MissingJsonContentType(_) => OrderingError::UnsupportedMediaType,
+        JsonRejection::JsonDataError(_) => OrderingError::Validation(vec![FieldError::new(
+            "$",
+            "invalid_format",
+            "Isian tidak lengkap, bertipe salah, atau tidak dikenal",
+        )]),
+        _ => OrderingError::BadRequest,
+    }
+}
+
+/// Tepat satu header `Idempotency-Key` berisi UUID; selain itu `1003`.
+fn idempotency_key(headers: &HeaderMap) -> Result<Uuid, OrderingError> {
+    let mut values = headers.get_all(IDEMPOTENCY_KEY_HEADER).iter();
+    let (Some(v), None) = (values.next(), values.next()) else {
+        return Err(OrderingError::BadRequest);
+    };
+    v.to_str()
+        .ok()
+        .and_then(|s| Uuid::parse_str(s).ok())
+        .ok_or(OrderingError::BadRequest)
+}
+
+fn uuid_field(raw: &str, field: &str, message: &str) -> Result<Uuid, FieldError> {
+    Uuid::parse_str(raw).map_err(|_| FieldError::new(field, "invalid_format", message))
+}
+
+fn parse_request(
+    req: &CreateRegistrationRequest,
+) -> Result<domain::RegistrationRequest, OrderingError> {
+    let cr = uuid_field(
+        &req.care_recipient_id,
+        "care_recipient_id",
+        "ID penerima layanan tidak valid",
+    );
+    let offer = uuid_field(
+        &req.service_offer_id,
+        "service_offer_id",
+        "ID layanan tidak valid",
+    );
+    match (cr, offer) {
+        (Ok(cr), Ok(offer)) => domain::validate(cr, offer, &req.slot_id, req.quoted_price_idr)
+            .map_err(OrderingError::Validation),
+        (cr, offer) => {
+            let mut errors: Vec<FieldError> =
+                [cr.err(), offer.err()].into_iter().flatten().collect();
+            if let Err(more) =
+                domain::validate(Uuid::nil(), Uuid::nil(), &req.slot_id, req.quoted_price_idr)
+            {
+                errors.extend(more);
+            }
+            Err(OrderingError::Validation(errors))
+        }
+    }
+}
+
+macro_rules! tri {
+    ($state:expr, $cid:expr, $e:expr) => {
+        match $e {
+            Ok(v) => v,
+            Err(e) => return fail($state, $cid, e),
+        }
+    };
+}
+
+/// Memesan pendaftaran klinik atau lab (US-402 AC1). Slot diperiksa dan ditahan di sistem rekanan selama PB-07, lalu
+/// pesanan berstatus "Menunggu pembayaran" dengan ringkasan harga (tanpa PPN; tindakan tambahan dibayar di luar
+/// aplikasi, AB-16). Pembayaran dibuat terpisah (US-802). Kiriman ulang dengan `Idempotency-Key` dan isian yang sama
+/// mengembalikan pesanan yang sama (`200`).
+#[utoipa::path(
+    post,
+    path = "/patient/v1/clinic-lab-registrations",
+    tag = "clinic-lab-registration",
+    operation_id = "clinic_lab_registration_create",
+    security(("bearer" = [])),
+    params(
+        ("Idempotency-Key" = String, Header, description = "UUID per maksud memesan; dipakai ulang hanya untuk mengirim ulang isian yang sama (KU-05).")
+    ),
+    request_body(content = CreateRegistrationRequest, content_type = "application/json"),
+    responses(
+        (status = 201, description = "Pendaftaran dibuat; status awaiting_payment, slot ditahan sampai payment_due_at.", body = RegistrationCreatedEnvelope, content_type = "application/json"),
+        (status = 200, description = "Kiriman ulang dengan Idempotency-Key dan isian yang sama: pendaftaran yang sudah ada.", body = RegistrationEnvelope, content_type = "application/json"),
+        (status = 400, description = "1003: Idempotency-Key tidak ada atau bukan UUID, atau badan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 404, description = "3001: penerima layanan bukan milik akun ini atau tidak ada, atau layanan tidak ada/tidak tampil (KU-03).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 409, description = "3006: Idempotency-Key sudah dipakai dengan isian berbeda. 3207: identitas penerima layanan belum disetujui (US-107). 3208: jadwal tidak lagi tersedia (KU-09). 3209: harga berubah; muat ulang harga (AB-15).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 413, description = "Badan permintaan terlalu besar.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 415, description = "Badan bukan JSON.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 422, description = "Isian tidak valid.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 502, description = "4002: sistem rekanan tidak merespons dengan benar (KU-08). Tidak ada pesanan.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "9003: rekanan belum terhubung, harga atau parameter belum tersedia, atau layanan tidak tersedia (KU-08). Tidak ada pesanan.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 504, description = "4001: sistem rekanan melewati batas waktu 5 detik (KU-08). Tidak ada pesanan.", body = ErrorEnvelope, content_type = "application/json")
+    )
+)]
+async fn create(
+    State(state): State<AppState>,
+    Extension(cid): Extension<CorrelationId>,
+    principal: Principal,
+    headers: HeaderMap,
+    body: Result<Json<CreateRegistrationRequest>, JsonRejection>,
+) -> Response {
+    let Json(req) = tri!(&state, cid, body.map_err(|e| body_error(&e)));
+    let key = tri!(&state, cid, idempotency_key(&headers));
+    let req = tri!(&state, cid, parse_request(&req));
+    let (view, created) = tri!(
+        &state,
+        cid,
+        svc::create(&ctx(&state), &principal, key, req).await
+    );
+    let dto = tri!(
+        &state,
+        cid,
+        RegistrationDto::from_view(view).map_err(dto_error)
+    );
+    let success = if created {
+        Success::created(dto)
+    } else {
+        Success::ok(dto)
+    };
+    no_store(ApiSuccess(success.with_correlation_id(cid)).into_response())
+}
+
+/// Riwayat pendaftaran klinik/lab milik pemanggil, terbaru dulu (dasar US-406).
+#[utoipa::path(
+    get,
+    path = "/patient/v1/clinic-lab-registrations",
+    tag = "clinic-lab-registration",
+    operation_id = "clinic_lab_registration_list",
+    security(("bearer" = [])),
+    params(ListParams),
+    responses(
+        (status = 200, description = "Daftar pendaftaran milik pemanggil.", body = RegistrationListEnvelope, content_type = "application/json"),
+        (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 404, description = "3001: penerima layanan bukan milik akun ini (KU-03).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 422, description = "Parameter tidak valid.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
+    )
+)]
+async fn list(
+    State(state): State<AppState>,
+    Extension(cid): Extension<CorrelationId>,
+    principal: Principal,
+    params: Result<Query<ListParams>, QueryRejection>,
+) -> Response {
+    let invalid = |field: &str| {
+        OrderingError::Validation(vec![FieldError::new(
+            field,
+            "invalid_format",
+            "Parameter tidak valid",
+        )])
+    };
+    let Query(p) = tri!(&state, cid, params.map_err(|_| invalid("$query")));
+    let care_recipient_id = tri!(
+        &state,
+        cid,
+        p.care_recipient_id
+            .as_deref()
+            .map(Uuid::parse_str)
+            .transpose()
+            .map_err(|_| invalid("care_recipient_id"))
+    );
+    let after = tri!(
+        &state,
+        cid,
+        p.cursor
+            .as_deref()
+            .map(Uuid::parse_str)
+            .transpose()
+            .map_err(|_| invalid("cursor"))
+    );
+    let q = ListQuery {
+        care_recipient_id,
+        status: p.status.map(Into::into),
+        after,
+        limit: p.limit,
+    };
+    let (items, meta) = tri!(&state, cid, svc::list(&ctx(&state), &principal, q).await);
+    let data = tri!(
+        &state,
+        cid,
+        items
+            .into_iter()
+            .map(RegistrationDto::from_view)
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(dto_error)
+    );
+    no_store(ApiSuccess(Success::page(data, meta).with_correlation_id(cid)).into_response())
+}
+
+/// Detail pendaftaran milik pemanggil (dasar US-403 dan US-406). Kode check-in hanya ada saat "Terkonfirmasi".
+#[utoipa::path(
+    get,
+    path = "/patient/v1/clinic-lab-registrations/{order_id}",
+    tag = "clinic-lab-registration",
+    operation_id = "clinic_lab_registration_get",
+    security(("bearer" = [])),
+    params(("order_id" = String, Path, description = "ID pesanan (UUID).")),
+    responses(
+        (status = 200, description = "Detail pendaftaran.", body = RegistrationEnvelope, content_type = "application/json"),
+        (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 404, description = "3001: pendaftaran tidak ada atau bukan milik akun ini (KU-03).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
+    )
+)]
+async fn detail(
+    State(state): State<AppState>,
+    Extension(cid): Extension<CorrelationId>,
+    principal: Principal,
+    Path(raw): Path<String>,
+) -> Response {
+    // ID bukan UUID = tidak ada (404, sama dengan milik orang lain, KU-03).
+    let id = tri!(
+        &state,
+        cid,
+        Uuid::parse_str(&raw).map_err(|_| OrderingError::NotFound)
+    );
+    let view = tri!(&state, cid, svc::detail(&ctx(&state), &principal, id).await);
+    let dto = tri!(
+        &state,
+        cid,
+        RegistrationDto::from_view(view).map_err(dto_error)
+    );
+    no_store(ApiSuccess(Success::ok(dto).with_correlation_id(cid)).into_response())
+}

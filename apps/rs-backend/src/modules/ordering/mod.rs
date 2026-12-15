@@ -1,0 +1,23 @@
+//! Modul `ordering` (kode modul 06 "Pemesanan", docs/04-arsitektur.md §3; label database `module:pemesanan`).
+//! US-402: pasien memesan pendaftaran klinik atau lab (`POST /patient/v1/clinic-lab-registrations`): slot ditahan
+//! di sistem rekanan selama PB-07 lewat pemeriksaan sinkron (ADR-014 butir 2), pesanan "Menunggu pembayaran" dengan
+//! salinan harga tanpa PPN, dan event E-09. Detail dan riwayat pesanan pasien (dasar US-403 dan US-406). Pembayaran
+//! (US-802, PT-36), pengiriman pesanan ke rekanan (US-1403), dan kedaluwarsa penahanan menyusul di task masing-masing.
+//! Modul kritis T1 (harga dan penahanan rekanan). Submodul privat (coding-standards §1.3); hanya `api` terlihat.
+
+pub mod api;
+mod domain;
+mod dto;
+mod error;
+mod http;
+mod policy;
+mod repo;
+mod service;
+
+use crate::app::AppState;
+use authz::PolicyRouter;
+
+/// Rute aplikasi pasien modul ini (`/patient/v1`, `openapi/pasien.json`).
+pub(crate) fn patient_router() -> PolicyRouter<AppState> {
+    http::patient_router()
+}

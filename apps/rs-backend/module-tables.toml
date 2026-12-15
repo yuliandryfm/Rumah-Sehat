@@ -197,6 +197,14 @@ tables = [
   "payment_method_fee",
 ]
 
+# Pemesanan (kode modul 06; US-402): pesanan pendaftaran klinik/lab, riwayat status, appointment, salinan harga
+# tanpa PPN, dan penahanan slot rekanan (DD A8.1-A8.3, A8.9, A10.1; order_price_quote usulan di luar DD).
+[modules.ordering]
+tables = [
+  "order_status_transition", "patient_order", "order_status_event", "order_state", "appointment",
+  "order_price_quote", "inventory_hold",
+]
+
 # Halaman Audit Log (US-1502; kode modul 14): hanya membaca database audit lewat crate audit-store (login
 # rs_audit_reader_login), tanpa tabel database aplikasi.
 [modules.audit_log]
