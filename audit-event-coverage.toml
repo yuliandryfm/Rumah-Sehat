@@ -717,3 +717,19 @@ codes = ["E09"]
 tests = [
   "apps/rs-backend/tests/corporate_order_schedule.rs::paid_order_is_forwarded_to_the_clinic_then_scheduled_and_visible_to_hr_and_linked_participants",
 ]
+
+# US-1925 AC1-AC4: catatan penyelesaian kasus khusus (E-08 dicatat, disetujui/ditolak, pembalik); tanpa ringkasan.
+[[emitter]]
+file = "apps/rs-backend/src/modules/corporate/manual_settlement/note.rs"
+codes = ["E08"]
+tests = [
+  "apps/rs-backend/tests/corporate_manual_settlement.rs::settlement_notes_need_a_second_finance_and_are_corrected_by_reversal",
+]
+
+# US-1925 AC5-AC8: penutupan manual pesanan (E-08 pengajuan dan keputusan, E-09 pesanan Ditutup manual); tanpa alasan.
+[[emitter]]
+file = "apps/rs-backend/src/modules/corporate/manual_settlement/closure.rs"
+codes = ["E08", "E09"]
+tests = [
+  "apps/rs-backend/tests/corporate_manual_settlement.rs::approved_manual_closure_closes_the_order_and_leaves_the_invoice_paid",
+]

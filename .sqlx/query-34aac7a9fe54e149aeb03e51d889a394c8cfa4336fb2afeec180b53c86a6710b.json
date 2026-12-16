@@ -1,0 +1,32 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.b2b_manual_settlement_note_decision (id, created_by, b2b_manual_settlement_note_id, decision, entered_by) VALUES ($1, $2, $3, $4, $5) RETURNING created_at",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "b2b_manual_settlement_note_decision",
+            "name": "created_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "34aac7a9fe54e149aeb03e51d889a394c8cfa4336fb2afeec180b53c86a6710b"
+}

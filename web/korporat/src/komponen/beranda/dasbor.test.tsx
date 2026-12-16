@@ -27,7 +27,7 @@ const SAYA: Saya = { company: { legal_name: "PT Contoh Sintetis", status: "activ
 const KOSONG: RingkasanBeranda = {
   as_of_date: "2026-12-07",
   unpaid_invoices: { count: 0, total_idr: 0, overdue_count: 0, nearest_due_date: null, items: [] },
-  orders: { awaiting_payment: 0, paid_awaiting_schedule: 0, scheduled: 0, completed: 0, cancelled: 0 },
+  orders: { awaiting_payment: 0, paid_awaiting_schedule: 0, scheduled: 0, completed: 0, cancelled: 0, closed_manually: 0 },
   order_value_this_year: { year: 2026, total_idr: 0 },
   participants: { active_count: 0, group_count: 0 },
   hr_team: { active_count: 1 },
@@ -53,7 +53,7 @@ const ISI: RingkasanBeranda = {
     nearest_due_date: "2026-12-04",
     items: [invoice(), invoice({ b2b_invoice_id: "019b0000-0000-7000-8000-000000000002", invoice_number: "INV-RS-2026-000102", service_name: "Vaksin influenza", due_date: "2026-12-14", total_idr: 12_210_000, status: "issued" })],
   },
-  orders: { awaiting_payment: 2, paid_awaiting_schedule: 1, scheduled: 1, completed: 3, cancelled: 0 },
+  orders: { awaiting_payment: 2, paid_awaiting_schedule: 1, scheduled: 1, completed: 3, cancelled: 0, closed_manually: 0 },
   order_value_this_year: { year: 2026, total_idr: 85_470_000 },
   participants: { active_count: 1240, group_count: 6 },
   hr_team: { active_count: 3 },

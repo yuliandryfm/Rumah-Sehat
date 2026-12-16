@@ -62,7 +62,7 @@ const RINGKASAN: RingkasanBeranda = {
       },
     ],
   },
-  orders: { awaiting_payment: 1, paid_awaiting_schedule: 0, scheduled: 0, completed: 0, cancelled: 0 },
+  orders: { awaiting_payment: 1, paid_awaiting_schedule: 0, scheduled: 0, completed: 0, cancelled: 0, closed_manually: 0 },
   order_value_this_year: { year: 2026, total_idr: 18_315_000 },
   participants: { active_count: 25, group_count: 1 },
   hr_team: { active_count: 2 },

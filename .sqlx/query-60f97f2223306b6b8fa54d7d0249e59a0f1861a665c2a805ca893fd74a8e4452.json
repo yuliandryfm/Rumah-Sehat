@@ -1,0 +1,208 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT c.id, c.created_at, c.requested_by, c.corporate_order_id, c.corporate_client_id, c.from_status,\n                  c.from_version, c.b2b_manual_settlement_note_id AS note_id, c.reason_enc, c.data_key_id,\n                  d.decision AS \"decision?\", d.decided_by AS \"decided_by?\", d.created_at AS \"decided_at?\",\n                  s.status AS order_status,\n                  inv.invoice_number AS \"invoice_number?\", inv.company_legal_name AS \"company_legal_name?\"\n           FROM app.corporate_order_manual_closure c\n           JOIN app.corporate_order_state s ON s.corporate_order_id = c.corporate_order_id\n           LEFT JOIN app.corporate_order_manual_closure_decision d ON d.corporate_order_manual_closure_id = c.id\n           LEFT JOIN LATERAL (\n             SELECT i.invoice_number, i.company_legal_name FROM app.b2b_invoice i\n             WHERE i.corporate_order_id = c.corporate_order_id\n             ORDER BY i.issued_at DESC, i.id DESC LIMIT 1) inv ON true\n           WHERE c.id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "corporate_order_manual_closure",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "corporate_order_manual_closure",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "requested_by",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "corporate_order_manual_closure",
+            "name": "requested_by"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "corporate_order_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "corporate_order_manual_closure",
+            "name": "corporate_order_id"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "corporate_client_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "corporate_order_manual_closure",
+            "name": "corporate_client_id"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "from_status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "corporate_order_manual_closure",
+            "name": "from_status"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "from_version",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "corporate_order_manual_closure",
+            "name": "from_version"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "note_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "corporate_order_manual_closure",
+            "name": "b2b_manual_settlement_note_id"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "reason_enc",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "corporate_order_manual_closure",
+            "name": "reason_enc"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "data_key_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "corporate_order_manual_closure",
+            "name": "data_key_id"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "decision?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "corporate_order_manual_closure_decision",
+            "name": "decision"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "decided_by?",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "corporate_order_manual_closure_decision",
+            "name": "decided_by"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "decided_at?",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "corporate_order_manual_closure_decision",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "order_status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "corporate_order_state",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 14,
+        "name": "invoice_number?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "b2b_invoice",
+            "name": "invoice_number"
+          }
+        }
+      },
+      {
+        "ordinal": 15,
+        "name": "company_legal_name?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "b2b_invoice",
+            "name": "company_legal_name"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      true,
+      true,
+      true,
+      false,
+      true,
+      true
+    ]
+  },
+  "hash": "60f97f2223306b6b8fa54d7d0249e59a0f1861a665c2a805ca893fd74a8e4452"
+}

@@ -1338,6 +1338,9 @@ async fn serve(config: ApiConfig) -> std::io::Result<()> {
     ));
     // CR-057 Paket 1: rekening settlement rekanan memakai keyring DEK yang sama (wadah `partner_bank_account`).
     let state = state.with_partner_settlement(Arc::clone(&dek_keyring));
+    // US-1925: catatan penyelesaian kasus khusus dan penutupan manual memakai keyring DEK yang sama (wadah
+    // `manual_settlement_note`, `order_manual_closure`).
+    let state = state.with_manual_settlement(Arc::clone(&dek_keyring));
     // US-1602: permintaan hak subjek data memakai keyring DEK yang sama (wadah `data_subject_request`).
     let state = state.with_data_subject_requests(Arc::clone(&dek_keyring));
     let state = state.with_complaints(ComplaintServices::new(

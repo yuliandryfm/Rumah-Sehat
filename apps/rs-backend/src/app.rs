@@ -121,6 +121,7 @@ pub struct AppState {
     corporate_billing: Arc<CorporateBilling>,
     corporate_invitations: Arc<CorporateInvitations>,
     partner_settlement_keyring: Option<Arc<dyn crypto::DataKeyring>>,
+    manual_settlement_keyring: Option<Arc<dyn crypto::DataKeyring>>,
     data_subject_request_keyring: Option<Arc<dyn crypto::DataKeyring>>,
     payment_notifications: Option<Arc<PaymentNotificationServices>>,
     corporate_payments: Option<Arc<CorporatePayments>>,
@@ -173,6 +174,7 @@ impl AppState {
             corporate_billing: Arc::new(CorporateBilling::inactive()),
             corporate_invitations: Arc::new(CorporateInvitations::inactive()),
             partner_settlement_keyring: None,
+            manual_settlement_keyring: None,
             data_subject_request_keyring: None,
             payment_notifications: None,
             corporate_payments: None,
@@ -263,6 +265,15 @@ impl AppState {
     #[must_use]
     pub fn with_partner_settlement(mut self, keyring: Arc<dyn crypto::DataKeyring>) -> Self {
         self.partner_settlement_keyring = Some(keyring);
+        self
+    }
+
+    /// Memasang keyring DEK catatan penyelesaian kasus khusus dan penutupan manual pesanan korporat (US-1925, wadah
+    /// `manual_settlement_note` dan `order_manual_closure`). Tanpa pemasangan, mencatat dan mengajukan menjawab `503`,
+    /// bukan menyimpan teks bebas tanpa enkripsi.
+    #[must_use]
+    pub fn with_manual_settlement(mut self, keyring: Arc<dyn crypto::DataKeyring>) -> Self {
+        self.manual_settlement_keyring = Some(keyring);
         self
     }
 
@@ -387,6 +398,10 @@ impl AppState {
 
     pub(crate) fn partner_settlement_keyring(&self) -> Option<Arc<dyn crypto::DataKeyring>> {
         self.partner_settlement_keyring.clone()
+    }
+
+    pub(crate) fn manual_settlement_keyring(&self) -> Option<Arc<dyn crypto::DataKeyring>> {
+        self.manual_settlement_keyring.clone()
     }
 
     pub(crate) fn data_subject_request_keyring(&self) -> Option<&dyn crypto::DataKeyring> {
@@ -679,7 +694,9 @@ mod tests {
         // + 2 daftar dan detail pesanan korporat khusus Layanan Pelanggan (layar penjadwalan TD-738, penanda klinik
         //   tanpa integrasi TD-740(f))
         // + 2 nomor faktur pajak klinik khusus Keuangan (US-1926 AC4-AC5, KEPUTUSAN-1637: catat, balik)
-        assert_eq!(entries.len(), 148);
+        // + 11 catatan penyelesaian kasus khusus dan penutupan manual pesanan khusus Keuangan (US-1925: antrean kasus,
+        //   daftar, catat, detail, keputusan, pembalik, URL bukti; daftar, ajukan, detail, keputusan penutupan)
+        assert_eq!(entries.len(), 159);
         for ((method, path), policy) in entries {
             assert!(path.starts_with("/backoffice/v1/"), "{path}");
             if path == "/backoffice/v1/me" {
@@ -883,6 +900,18 @@ mod tests {
                     Policy::rs_admin(&[authz::AdminSubRole::Finance])
                 };
                 assert_eq!(policy, &expected, "{method} {path}");
+                continue;
+            }
+            // trace: US-1925 AC2, AC3, AC7 (mencatat, mengajukan, memutuskan, membaca, dan membuka bukti hanya
+            // Keuangan; Super Admin ditolak karena AC6 menyebut "Keuangan lain yang bukan pengaju").
+            if path.starts_with("/backoffice/v1/manual-settlement-")
+                || path.starts_with("/backoffice/v1/corporate-order-manual-closures")
+            {
+                assert_eq!(
+                    policy,
+                    &Policy::rs_admin(&[authz::AdminSubRole::Finance]),
+                    "{method} {path}"
+                );
                 continue;
             }
             if path.starts_with("/backoffice/v1/corporate-invoices") {

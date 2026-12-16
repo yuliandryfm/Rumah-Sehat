@@ -6814,7 +6814,8 @@
           "paid_awaiting_schedule",
           "scheduled",
           "completed",
-          "cancelled"
+          "cancelled",
+          "closed_manually"
         ]
       },
       "CreateComplaintRequest": {

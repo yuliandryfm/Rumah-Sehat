@@ -1,0 +1,25 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.b2b_manual_settlement_note (id, created_by, case_kind, b2b_invoice_id, corporate_client_id, b2b_payment_receipt_id, amount_idr, counterparty_kind, summary_enc, data_key_id, evidence_stored_file_id, reverses_id) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Int8",
+        "Text",
+        "Bytea",
+        "Uuid",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "f765827a3c08b38cd322ebeda08f8609c809be07904a8373f6dfe6725cdc0416"
+}

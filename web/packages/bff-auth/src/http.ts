@@ -161,6 +161,8 @@ export const ERROR_CODES: Readonly<Record<string, { readonly http: number; reado
   "3153": { http: 409, message: "Invoice ini tidak dapat dibayar" },
   "3154": { http: 409, message: "Rekening ini tidak dapat Anda putuskan karena Anda yang memasukkannya. Minta Verifikator lain memutuskan" },
   "3155": { http: 409, message: "Biaya metode pembayaran berubah. Periksa rincian terbaru lalu bayar lagi" },
+  "3156": { http: 409, message: "Pesanan ini tidak dapat ditutup manual pada statusnya saat ini" },
+  "3157": { http: 409, message: "Pesanan ini sudah punya pengajuan penutupan yang menunggu persetujuan" },
   "3158": { http: 409, message: "ID settlement ini sudah dipakai rekanan lain. Periksa kembali ID dari dashboard DOKU" },
   "3160": { http: 409, message: "Klinik tidak ditemukan atau tidak aktif. Pilih klinik dari daftar" },
   "3161": { http: 409, message: "Dokumen izin ini sudah disetujui dan tidak dapat diganti" },

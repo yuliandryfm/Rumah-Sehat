@@ -9,7 +9,11 @@
 //! - [`enqueue_order_scheduled`] (US-1917 AC1): dipanggil penetapan jadwal (`schedule::set`) di transaksi yang sama
 //!   saat pesanan menjadi Terjadwal. Isi: pesanan, paket, jadwal, lokasi, dan **data peserta minimal**; setiap kiriman
 //!   yang mungkin sampai ke rekanan dicatat E-17 tanpa isi oleh pekerja outbox (ADR-014 butir 9, ADR-028 butir 5).
-//! - [`CorporateOrderComposer`]: penyusun isi kedua pesan untuk pekerja outbox `integration_gateway` (tanda tangan,
+//! - [`enqueue_order_closed`] (US-1925 AC6): dipanggil persetujuan penutupan manual (`manual_closure`) di transaksi
+//!   yang sama saat pesanan menjadi "Ditutup manual". Memakai jenis pesan pembatalan yang sudah ada (`order_cancelled`,
+//!   rekanan menghentikan pelaksanaan dan melepas slot) dengan `reason_code` `closed_manually`; isi hanya rujukan
+//!   pesanan, tanpa nominal, alasan internal Keuangan, atau data peserta (minimisasi ADR-028 butir 5), tanpa E-17.
+//! - [`CorporateOrderComposer`]: penyusun isi ketiga pesan untuk pekerja outbox `integration_gateway` (tanda tangan,
 //!   idempotensi `event_id`, percobaan ulang ADR-014 butir 4 ada di pekerja itu).
 //!
 //! Baris outbox hanya berisi rujukan (`corporate_order`, ID pesanan); isi disusun saat dikirim dari data terkini, jadi
@@ -157,6 +161,53 @@ pub(in crate::modules::corporate) async fn enqueue_order_scheduled(
         now,
     )
     .await
+}
+
+/// Menulis pesan "pesanan ditutup" (jenis `order_cancelled`, `reason_code` `closed_manually`) untuk pesanan `order_id`
+/// milik `client_id` ke outbox di transaksi persetujuan penutupan manual `conn` (US-1925 AC6, penerusan US-1917). Tanpa
+/// batas waktu: dicoba sampai diterima.
+pub(in crate::modules::corporate) async fn enqueue_order_closed(
+    conn: &mut PgConnection,
+    client_id: Uuid,
+    order_id: Uuid,
+    correlation_id: CorrelationId,
+    now: OffsetDateTime,
+) -> Result<PaidMessage, PaidMessageError> {
+    enqueue(
+        conn,
+        client_id,
+        order_id,
+        OutboundMessageType::OrderCancelled,
+        None,
+        correlation_id,
+        now,
+    )
+    .await
+}
+
+/// Kode alasan pesan `order_cancelled` untuk pesanan korporat yang Ditutup manual (US-1925 AC6).
+const CLOSED_MANUALLY_REASON: &str = "closed_manually";
+
+/// Pesanan Ditutup manual beserta rekanan pelaksananya (US-1925 AC6). Pesanan dengan status lain tidak dikirim.
+async fn closed_order_partner(pool: &PgPool, order_id: Uuid) -> Result<Option<Uuid>, sqlx::Error> {
+    sqlx::query_scalar!(
+        r#"SELECT o.partner_id
+           FROM app.corporate_order o
+           JOIN app.corporate_order_state st ON st.corporate_order_id = o.id AND st.status = 'closed_manually'
+           WHERE o.id = $1"#,
+        order_id,
+    )
+    .fetch_optional(pool)
+    .await
+}
+
+/// Isi pesan pesanan ditutup: rujukan pesanan dan kode alasan saja (tanpa nominal, alasan internal, atau peserta).
+fn compose_closed_data(order_id: Uuid) -> serde_json::Value {
+    json!({
+        "order_kind": "corporate",
+        "corporate_order_id": order_id.hyphenated().to_string(),
+        "reason_code": CLOSED_MANUALLY_REASON,
+    })
 }
 
 /// Isi pesan pesanan korporat terbayar (tanpa data pribadi).
@@ -396,6 +447,27 @@ impl CorporateOrderComposer {
     }
 }
 
+impl CorporateOrderComposer {
+    async fn closed(
+        &self,
+        pool: &PgPool,
+        message: &QueuedMessage,
+    ) -> Result<ComposedMessage, ComposeError> {
+        let partner_id = closed_order_partner(pool, message.entity_id)
+            .await
+            .map_err(|_| ComposeError::Unavailable)?
+            .ok_or(ComposeError::Gone)?;
+        if partner_id != message.partner_id {
+            tracing::error!(event_id = %message.event_id, "corporate_order_message_partner_mismatch");
+            return Err(ComposeError::Gone);
+        }
+        Ok(ComposedMessage {
+            data: Sensitive::new(compose_closed_data(message.entity_id)),
+            disclosure: None,
+        })
+    }
+}
+
 impl OutboundComposer for CorporateOrderComposer {
     fn compose<'a>(&'a self, pool: &'a PgPool, message: &'a QueuedMessage) -> ComposeFuture<'a> {
         Box::pin(async move {
@@ -405,7 +477,7 @@ impl OutboundComposer for CorporateOrderComposer {
             match message.message_type {
                 OutboundMessageType::OrderPaid => self.paid(pool, message).await,
                 OutboundMessageType::OrderScheduled => self.scheduled(pool, message).await,
-                OutboundMessageType::OrderCancelled => Err(ComposeError::Gone),
+                OutboundMessageType::OrderCancelled => self.closed(pool, message).await,
             }
         })
     }
@@ -515,6 +587,19 @@ mod tests {
             );
             assert_eq!(s["birth_date"], "1990-02-03");
         }
+    }
+
+    // trace: US-1925 AC6 (klinik diberi tahu lewat saluran penerusan pesanan; tanpa nominal, alasan, atau peserta)
+    #[test]
+    fn the_closed_message_carries_only_the_order_reference_and_reason_code() {
+        let id = new_id();
+        let data = compose_closed_data(id);
+        assert_eq!(
+            keys(&data),
+            ["corporate_order_id", "order_kind", "reason_code"]
+        );
+        assert_eq!(data["reason_code"], "closed_manually");
+        assert_eq!(data["corporate_order_id"], id.hyphenated().to_string());
     }
 
     // trace: US-1917 AC1 (E-17 tanpa isi: jenis data + subjek peserta), ADR-014 butir 9

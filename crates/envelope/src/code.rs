@@ -521,6 +521,21 @@ pub mod codes {
         StatusCode::CONFLICT,
         "Biaya metode pembayaran berubah. Periksa rincian terbaru lalu bayar lagi",
     );
+    /// Pesanan korporat tidak dapat ditutup manual pada statusnya saat ini: bukan Lunas, menunggu jadwal atau Terjadwal
+    /// (Menunggu pembayaran, Selesai, Dibatalkan, sudah Ditutup manual), atau status berubah di antara pengajuan dan
+    /// persetujuan (US-1925 AC8, KEPUTUSAN-1639); tanpa efek.
+    pub const CORPORATE_ORDER_CLOSURE_NOT_ALLOWED: ResponseCode = ResponseCode::new(
+        "3156",
+        StatusCode::CONFLICT,
+        "Pesanan ini tidak dapat ditutup manual pada statusnya saat ini",
+    );
+    /// Pesanan korporat sudah punya pengajuan penutupan manual yang menunggu persetujuan (US-1925 AC8,
+    /// KEPUTUSAN-1639); tanpa efek.
+    pub const CORPORATE_ORDER_CLOSURE_PENDING: ResponseCode = ResponseCode::new(
+        "3157",
+        StatusCode::CONFLICT,
+        "Pesanan ini sudah punya pengajuan penutupan yang menunggu persetujuan",
+    );
     /// Verifikator memutuskan rekening settlement klinik yang ia masukkan sendiri (US-1923 AC3; lapis DB
     /// `ck_pba_decision_four_eyes`); tanpa efek.
     pub const PARTNER_SETTLEMENT_SELF_DECISION: ResponseCode = ResponseCode::new(
@@ -737,7 +752,7 @@ pub mod codes {
     ];
 
     /// Semua kode modul; test registry mencocokkannya dengan §4 dokumen (dua arah).
-    pub const MODULE: [ResponseCode; 86] = [
+    pub const MODULE: [ResponseCode; 88] = [
         CSRF_REJECTED,
         REAUTHENTICATION_REQUIRED,
         PAYMENT_NOTIFICATION_REJECTED,
@@ -793,6 +808,8 @@ pub mod codes {
         CORPORATE_PAYMENT_INSTRUCTION_ACTIVE,
         CORPORATE_INVOICE_NOT_PAYABLE,
         CORPORATE_PAYMENT_FEE_CHANGED,
+        CORPORATE_ORDER_CLOSURE_NOT_ALLOWED,
+        CORPORATE_ORDER_CLOSURE_PENDING,
         PARTNER_SETTLEMENT_SELF_DECISION,
         PARTNER_SETTLEMENT_REF_TAKEN,
         HEALTH_WORKER_CLINIC_UNAVAILABLE,

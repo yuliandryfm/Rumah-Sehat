@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT o.partner_id\n           FROM app.corporate_order o\n           JOIN app.corporate_order_state st ON st.corporate_order_id = o.id AND st.status = 'closed_manually'\n           WHERE o.id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "partner_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "corporate_order",
+            "name": "partner_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "87c948def7663cda09125abdec675a5d7561d92aea0f107b36fdd255634ee139"
+}

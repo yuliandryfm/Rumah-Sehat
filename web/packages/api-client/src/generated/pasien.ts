@@ -1705,7 +1705,7 @@ export interface components {
          * @description Status pesanan korporat (UP-80).
          * @enum {string}
          */
-        CorporateOrderStatusDto: "awaiting_payment" | "paid_awaiting_schedule" | "scheduled" | "completed" | "cancelled";
+        CorporateOrderStatusDto: "awaiting_payment" | "paid_awaiting_schedule" | "scheduled" | "completed" | "cancelled" | "closed_manually";
         /** @description Pengajuan tiket (US-1103 AC1). Pesanan terkait belum didukung (AC bertahap, TD-94). */
         CreateComplaintRequest: {
             /**

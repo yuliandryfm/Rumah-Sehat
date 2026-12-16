@@ -73,7 +73,7 @@ export function identitasHr(s: Saya): { readonly nama: string } | undefined {
 
 /** Jumlah semua pesanan (semua status UP-80) dari hitungan server. */
 export function jumlahPesanan(o: RingkasanBeranda["orders"]): number {
-  return o.awaiting_payment + o.paid_awaiting_schedule + o.scheduled + o.completed + o.cancelled;
+  return o.awaiting_payment + o.paid_awaiting_schedule + o.scheduled + o.completed + o.cancelled + o.closed_manually;
 }
 
 /** Rincian pesanan per status yang tidak nol, urutan UP-80, misalnya `2 menunggu pembayaran · 1 terjadwal`. */
@@ -84,6 +84,7 @@ export function rincianPesanan(o: RingkasanBeranda["orders"]): string {
     [o.scheduled, "terjadwal"],
     [o.completed, "selesai"],
     [o.cancelled, "dibatalkan"],
+    [o.closed_manually, "ditutup manual"],
   ];
   const isi = bagian.filter(([n]) => n > 0).map(([n, t]) => `${String(n)} ${t}`);
   return isi.length === 0 ? "Belum ada pesanan" : isi.join(" · ");

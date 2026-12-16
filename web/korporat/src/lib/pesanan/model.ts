@@ -4,7 +4,8 @@ import type { StatusInvoice, StatusPesanan } from "./klien.ts";
 /**
  * Nama status pesanan persis seperti PRD (UP-80, US-1906 AC2) dan nada badge usulan brief web korporat KR-25
  * (`[USULAN-DESAIN]`): Menunggu pembayaran = peringatan; Lunas, menunggu jadwal = info; Terjadwal = info;
- * Selesai = sukses; Dibatalkan = netral. Badge selalu bersimbol dan bertulisan (A1), bukan warna saja.
+ * Selesai = sukses; Dibatalkan = netral; Ditutup manual (US-1925 AC9, UP-80 CR-057) = netral seperti Dibatalkan. Badge
+ * selalu bersimbol dan bertulisan (A1), bukan warna saja.
  */
 export const LABEL_STATUS_PESANAN: Record<StatusPesanan, { readonly label: string; readonly tone: BadgeTone }> = {
   awaiting_payment: { label: "Menunggu pembayaran", tone: "warning" },
@@ -12,6 +13,7 @@ export const LABEL_STATUS_PESANAN: Record<StatusPesanan, { readonly label: strin
   scheduled: { label: "Terjadwal", tone: "info" },
   completed: { label: "Selesai", tone: "success" },
   cancelled: { label: "Dibatalkan", tone: "neutral" },
+  closed_manually: { label: "Ditutup manual", tone: "neutral" },
 };
 
 /** Status yang belum dikenal klien (mis. nilai baru dari server): tidak ditebak, tampil netral. */

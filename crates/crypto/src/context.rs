@@ -52,11 +52,15 @@ pub enum ContainerType {
     StatusNote,
     /// Satu permintaan pemulihan akses HR korporat (ADR-032 butir 12; KEPUTUSAN-903).
     CorporateAccessRecovery,
+    /// Satu catatan penyelesaian kasus khusus pembayaran korporat (US-1925 AC1; DD A22, §16.1 5B).
+    ManualSettlementNote,
+    /// Satu pengajuan penutupan manual pesanan korporat (US-1925 AC5; DD A22, §16.1 5B).
+    OrderManualClosure,
 }
 
 impl ContainerType {
     /// Semua nilai, urut sesuai CHECK di migrasi.
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 13] = [
         Self::ConsultationChat,
         Self::ConsultationClinical,
         Self::LabResult,
@@ -68,6 +72,8 @@ impl ContainerType {
         Self::DataSubjectRequest,
         Self::StatusNote,
         Self::CorporateAccessRecovery,
+        Self::ManualSettlementNote,
+        Self::OrderManualClosure,
     ];
 
     /// Nilai teks di kolom `data_key.container_type`.
@@ -84,6 +90,8 @@ impl ContainerType {
             Self::DataSubjectRequest => "data_subject_request",
             Self::StatusNote => "status_note",
             Self::CorporateAccessRecovery => "corporate_access_recovery",
+            Self::ManualSettlementNote => "manual_settlement_note",
+            Self::OrderManualClosure => "order_manual_closure",
         }
     }
 
@@ -188,6 +196,20 @@ impl EncryptionContext {
         container_type: ContainerType::IntegrationClient,
     };
 
+    /// `b2b_manual_settlement_note.summary_enc`: ringkasan penyelesaian kasus khusus di luar aplikasi yang ditulis Keuangan
+    /// (teks bebas, dapat memuat nama orang), wadah `manual_settlement_note` (DD A22; US-1925 AC1).
+    pub const MANUAL_SETTLEMENT_NOTE_SUMMARY: Self = Self {
+        id: "b2b_manual_settlement_note.summary_enc",
+        container_type: ContainerType::ManualSettlementNote,
+    };
+
+    /// `corporate_order_manual_closure.reason_enc`: alasan internal Keuangan menutup pesanan secara manual (teks bebas,
+    /// dapat memuat nama orang; HR tidak melihatnya), wadah `order_manual_closure` (DD A22; US-1925 AC5, AC9).
+    pub const ORDER_MANUAL_CLOSURE_REASON: Self = Self {
+        id: "corporate_order_manual_closure.reason_enc",
+        container_type: ContainerType::OrderManualClosure,
+    };
+
     /// Seluruh registri. Kolom `_enc` baru wajib ditambahkan di sini pada task yang membuat kolomnya.
     pub const ALL: &'static [Self] = &[
         Self::IDENTITY_DOCUMENT_NIK,
@@ -202,6 +224,8 @@ impl EncryptionContext {
         Self::DATA_SUBJECT_REQUEST_DETAIL,
         Self::DATA_SUBJECT_REQUEST_RESPONSE,
         Self::INTEGRATION_CLIENT_WEBHOOK_SIGNING_SECRET,
+        Self::MANUAL_SETTLEMENT_NOTE_SUMMARY,
+        Self::ORDER_MANUAL_CLOSURE_REASON,
     ];
 
     /// Pengenal logis kolom.

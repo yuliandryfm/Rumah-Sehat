@@ -1,0 +1,256 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT n.id, n.created_at, n.created_by, n.case_kind, n.b2b_invoice_id, n.corporate_client_id,\n                  i.invoice_number AS \"invoice_number?\", i.company_legal_name AS \"company_legal_name?\",\n                  n.b2b_payment_receipt_id, n.amount_idr, n.counterparty_kind, n.reverses_id,\n                  n.summary_enc, n.data_key_id, n.evidence_stored_file_id,\n                  d.decision AS \"decision?\", d.created_by AS \"decided_by?\", d.created_at AS \"decided_at?\",\n                  rv.id AS \"reversal_id?\", rv.decision AS \"reversal_decision?\"\n           FROM app.b2b_manual_settlement_note n\n           LEFT JOIN app.b2b_invoice i ON i.id = n.b2b_invoice_id\n           LEFT JOIN app.b2b_manual_settlement_note_decision d ON d.b2b_manual_settlement_note_id = n.id\n           LEFT JOIN LATERAL (\n             SELECT r.id, rd.decision\n             FROM app.b2b_manual_settlement_note r\n             LEFT JOIN app.b2b_manual_settlement_note_decision rd ON rd.b2b_manual_settlement_note_id = r.id\n             WHERE r.reverses_id = n.id AND rd.decision IS DISTINCT FROM 'rejected'\n             ORDER BY r.created_at DESC, r.id DESC\n             LIMIT 1) rv ON true\n           WHERE n.id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "b2b_manual_settlement_note",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "b2b_manual_settlement_note",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "created_by",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "b2b_manual_settlement_note",
+            "name": "created_by"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "case_kind",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "b2b_manual_settlement_note",
+            "name": "case_kind"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "b2b_invoice_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "b2b_manual_settlement_note",
+            "name": "b2b_invoice_id"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "corporate_client_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "b2b_manual_settlement_note",
+            "name": "corporate_client_id"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "invoice_number?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "b2b_invoice",
+            "name": "invoice_number"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "company_legal_name?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "b2b_invoice",
+            "name": "company_legal_name"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "b2b_payment_receipt_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "b2b_manual_settlement_note",
+            "name": "b2b_payment_receipt_id"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "amount_idr",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "b2b_manual_settlement_note",
+            "name": "amount_idr"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "counterparty_kind",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "b2b_manual_settlement_note",
+            "name": "counterparty_kind"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "reverses_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "b2b_manual_settlement_note",
+            "name": "reverses_id"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "summary_enc",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "b2b_manual_settlement_note",
+            "name": "summary_enc"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "data_key_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "b2b_manual_settlement_note",
+            "name": "data_key_id"
+          }
+        }
+      },
+      {
+        "ordinal": 14,
+        "name": "evidence_stored_file_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "b2b_manual_settlement_note",
+            "name": "evidence_stored_file_id"
+          }
+        }
+      },
+      {
+        "ordinal": 15,
+        "name": "decision?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "b2b_manual_settlement_note_decision",
+            "name": "decision"
+          }
+        }
+      },
+      {
+        "ordinal": 16,
+        "name": "decided_by?",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "b2b_manual_settlement_note_decision",
+            "name": "created_by"
+          }
+        }
+      },
+      {
+        "ordinal": 17,
+        "name": "decided_at?",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "b2b_manual_settlement_note_decision",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 18,
+        "name": "reversal_id?",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "b2b_manual_settlement_note",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 19,
+        "name": "reversal_decision?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "b2b_manual_settlement_note_decision",
+            "name": "decision"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "28969cca6b0840a60d819b0b67360792431daa363ef248a28a16cb82f6c91dd9"
+}

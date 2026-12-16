@@ -873,7 +873,7 @@ SELECT pg_temp.uji_nol('A20 pesanan: trigger persis (penolak T/R, rantai versi r
   ARRAY(SELECT format('%s: %s', v.t, coalesce(s.x, '<kosong>'))
           FROM (VALUES
             ('corporate_order', 'tg_corporate_order_reject_truncate,tg_corporate_order_reject_ud'),
-            ('corporate_order_status_event', 'tg_co_status_event_reject_truncate,tg_co_status_event_reject_ud,tg_co_status_event_version_chain'),
+            ('corporate_order_status_event', 'tg_co_status_event_closed_manually,tg_co_status_event_reject_truncate,tg_co_status_event_reject_ud,tg_co_status_event_version_chain'),
             ('corporate_order_state', 'tg_co_state_forward_only')) v(t, harap)
           LEFT JOIN LATERAL (
             SELECT string_agg(tgname::text, ',' ORDER BY tgname) AS x FROM pg_trigger

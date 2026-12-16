@@ -60,6 +60,8 @@ User menetapkan satu format respons untuk semua API (`docs/API-STANDARD.md`). Fo
 | `3150`–`3153` baru | Pembayaran invoice korporat lewat payment gateway (CR-057 Paket 3, US-1921): metode tidak tersedia untuk invoice, pembayaran belum dapat dibuat (gagal-tertutup, 409 karena bergantung data/konfigurasi), masih ada instruksi aktif, invoice tidak dapat dibayar; urutan sama | `4090150`–`4090153` |
 | `3154` baru | Rekening settlement klinik (CR-057 Paket 1, US-1923 AC3): pemasuk rekening tidak dapat memutuskannya sendiri | `4090154` |
 | `3155` baru | Pembayaran invoice korporat (CR-057 Paket 3, US-1921 AC9): biaya metode berubah sejak ditampilkan | `4090155` |
+| `3156` baru | Penutupan manual pesanan korporat (CR-057 Paket 5B, US-1925 AC8): status pesanan tidak memungkinkan penutupan atau berubah sejak diajukan | `4090156` |
+| `3157` baru | Penutupan manual pesanan korporat (CR-057 Paket 5B, US-1925 AC8): sudah ada pengajuan yang menunggu persetujuan | `4090157` |
 | `3158` baru | Rekening settlement klinik (CR-057 Paket 1, DD A5.4): ID settlement sedang dipakai rekening Aktif klinik lain | `4090158` |
 | `3160` baru | Pendaftaran tenaga kesehatan (US-202 AC4, KEPUTUSAN-1755): klinik penaung tidak ada atau tidak dapat dipilih, jawaban identik | `4090160` |
 | `3161` baru | Unggah dokumen izin tenaga kesehatan (US-202 AC2, B2): dokumen sudah disetujui atau tenaga kesehatan sudah terverifikasi | `4090161` |

@@ -63,6 +63,8 @@ export const RC = {
   invoiceTidakDapatDibayar: "3153",
   rekeningSettlementPemasukMemutuskan: "3154",
   biayaMetodeBerubah: "3155",
+  penutupanTidakDiizinkan: "3156",
+  penutupanMenunggu: "3157",
   idSettlementDipakai: "3158",
   nakesAfiliasiBelumDicatat: "3170",
   nakesIzinBerakhir: "3171",

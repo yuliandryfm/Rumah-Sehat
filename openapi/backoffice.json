@@ -7822,6 +7822,370 @@
         ]
       }
     },
+    "/backoffice/v1/corporate-order-manual-closures": {
+      "get": {
+        "tags": [
+          "manual-settlement"
+        ],
+        "summary": "Daftar pengajuan penutupan manual terbaru dulu, paling banyak 100 (tanpa alasan).",
+        "operationId": "corporate_order_manual_closure_list",
+        "responses": {
+          "200": {
+            "description": "Daftar pengajuan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ManualClosureListEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan Keuangan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "manual-settlement"
+        ],
+        "summary": "Mengajukan penutupan manual pesanan \"Lunas, menunggu jadwal\" atau \"Terjadwal\" yang kasusnya sudah diselesaikan di\nluar aplikasi (US-1925 AC5, AC7, AC8): menunggu persetujuan orang kedua; status pesanan belum berubah.",
+        "operationId": "corporate_order_manual_closure_request",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ManualClosureCreateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Pengajuan tersimpan, menunggu persetujuan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ManualClosureResultEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan Keuangan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "3156: pesanan tidak berstatus Lunas, menunggu jadwal atau Terjadwal. 3157: pesanan sudah punya pengajuan yang menunggu.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Badan bukan application/json.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "1001: alasan kosong atau lebih dari 1.000 karakter, nomor invoice atau catatan tidak ditemukan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan atau penyimpanan kunci tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/backoffice/v1/corporate-order-manual-closures/{closure_id}": {
+      "get": {
+        "tags": [
+          "manual-settlement"
+        ],
+        "summary": "Detail pengajuan penutupan beserta alasannya (hanya Keuangan).",
+        "operationId": "corporate_order_manual_closure_detail",
+        "parameters": [
+          {
+            "name": "closure_id",
+            "in": "path",
+            "description": "ID pengajuan (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Detail pengajuan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ManualClosureDetailEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan Keuangan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Pengajuan tidak ditemukan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan atau penyimpanan kunci tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/backoffice/v1/corporate-order-manual-closures/{closure_id}/decision": {
+      "post": {
+        "tags": [
+          "manual-settlement"
+        ],
+        "summary": "Keputusan orang kedua atas pengajuan penutupan (US-1925 AC6, AC7, AC8). Menyetujui menutup pesanan \"Ditutup manual\"\ndalam satu transaksi beraudit, memberi tahu klinik pelaksana, dan menjadwalkan email ke HR tanpa nominal; invoice\ntetap Lunas.",
+        "operationId": "corporate_order_manual_closure_decide",
+        "parameters": [
+          {
+            "name": "closure_id",
+            "in": "path",
+            "description": "ID pengajuan (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ManualSettlementDecisionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Keputusan tercatat.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ManualClosureResultEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan Keuangan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Pengajuan tidak ditemukan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "3005: pengajuan sudah diputuskan. 3147: Anda pengaju. 3156: status pesanan berubah sejak diajukan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Badan bukan application/json.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Isian tidak valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/backoffice/v1/corporate-orders": {
       "get": {
         "tags": [
@@ -10861,6 +11225,650 @@
           },
           "503": {
             "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/backoffice/v1/manual-settlement-cases": {
+      "get": {
+        "tags": [
+          "manual-settlement"
+        ],
+        "summary": "Antrean kasus Keuangan: penerimaan dana payment gateway yang tidak melunasi invoice otomatis (nominal berbeda, dana\nganda, dana sesudah batal, invoice sudah dibayar transfer manual), terbaru dulu, paling banyak 100 (US-1925 AC1,\nUS-1922 AC4).",
+        "operationId": "manual_settlement_case_list",
+        "responses": {
+          "200": {
+            "description": "Antrean kasus.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ManualSettlementCaseListEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan Keuangan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/backoffice/v1/manual-settlement-notes": {
+      "get": {
+        "tags": [
+          "manual-settlement"
+        ],
+        "summary": "Daftar catatan penyelesaian terbaru dulu, paling banyak 100 (tanpa ringkasan).",
+        "operationId": "manual_settlement_note_list",
+        "responses": {
+          "200": {
+            "description": "Daftar catatan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ManualSettlementNoteListEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan Keuangan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "manual-settlement"
+        ],
+        "summary": "Mencatat penyelesaian kasus khusus yang dikerjakan di luar aplikasi beserta bukti (US-1925 AC1): menunggu\npersetujuan orang kedua. Status invoice dan pesanan tidak berubah; aplikasi tidak memindahkan uang.",
+        "operationId": "manual_settlement_note_record",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ManualSettlementNoteCreateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Catatan tersimpan, menunggu persetujuan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ManualSettlementNoteResultEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan Keuangan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Slot unggah bukti tidak ditemukan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Badan permintaan atau berkas melebihi batas.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Badan bukan application/json, atau isi berkas bukan JPG/PNG/PDF yang aman.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Isian tidak valid (per field), termasuk nomor invoice atau kasus antrean tidak ditemukan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan atau penyimpanan kunci tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/backoffice/v1/manual-settlement-notes/{note_id}": {
+      "get": {
+        "tags": [
+          "manual-settlement"
+        ],
+        "summary": "Detail catatan beserta ringkasan penyelesaian (hanya Keuangan).",
+        "operationId": "manual_settlement_note_detail",
+        "parameters": [
+          {
+            "name": "note_id",
+            "in": "path",
+            "description": "ID catatan (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Detail catatan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ManualSettlementNoteDetailEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan Keuangan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Catatan tidak ditemukan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan atau penyimpanan kunci tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/backoffice/v1/manual-settlement-notes/{note_id}/decision": {
+      "post": {
+        "tags": [
+          "manual-settlement"
+        ],
+        "summary": "Keputusan orang kedua atas catatan yang menunggu (US-1925 AC2). Pencatat tidak boleh memutuskan.",
+        "operationId": "manual_settlement_note_decide",
+        "parameters": [
+          {
+            "name": "note_id",
+            "in": "path",
+            "description": "ID catatan (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ManualSettlementDecisionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Keputusan tercatat.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ManualSettlementNoteResultEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan Keuangan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Catatan tidak ditemukan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "3005: catatan sudah diputuskan. 3147: Anda pencatat catatan ini.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Badan bukan application/json.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Isian tidak valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/backoffice/v1/manual-settlement-notes/{note_id}/evidence-download-url": {
+      "post": {
+        "tags": [
+          "manual-settlement"
+        ],
+        "summary": "URL unduh bukti penyelesaian berumur pendek, hanya Keuangan (US-1925 AC3, ADR-018). Pembukaan dicatat (E-05)\nsebelum URL terbit; URL adalah rahasia.",
+        "operationId": "manual_settlement_evidence_download_url",
+        "parameters": [
+          {
+            "name": "note_id",
+            "in": "path",
+            "description": "ID catatan (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "URL unduh berumur pendek.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentUrlEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan Keuangan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Catatan atau berkas tidak ditemukan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/backoffice/v1/manual-settlement-notes/{note_id}/reversal": {
+      "post": {
+        "tags": [
+          "manual-settlement"
+        ],
+        "summary": "Catatan pembalik atas catatan asal yang disetujui (US-1925 AC4, ADR-004): menyalin kasus asal dan merujuknya;\nmenunggu persetujuan orang kedua.",
+        "operationId": "manual_settlement_note_reverse",
+        "parameters": [
+          {
+            "name": "note_id",
+            "in": "path",
+            "description": "ID catatan asal (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ManualSettlementReversalRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Pembalik tersimpan, menunggu persetujuan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ManualSettlementNoteResultEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan Keuangan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Catatan atau slot unggah tidak ditemukan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "3005: catatan asal belum disetujui, sudah punya pembalik hidup, atau sendiri pembalik.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Badan permintaan atau berkas melebihi batas.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Badan bukan application/json, atau isi berkas bukan JPG/PNG/PDF yang aman.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Isian tidak valid (per field).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan atau penyimpanan kunci tidak tersedia.",
             "content": {
               "application/json": {
                 "schema": {
@@ -18499,7 +19507,8 @@
           "paid_awaiting_schedule",
           "scheduled",
           "completed",
-          "cancelled"
+          "cancelled",
+          "closed_manually"
         ]
       },
       "CorporatePaymentMethodFeeRequest": {
@@ -20150,7 +21159,8 @@
           "paid_awaiting_schedule",
           "scheduled",
           "completed",
-          "cancelled"
+          "cancelled",
+          "closed_manually"
         ]
       },
       "ForwardDto": {
@@ -21430,6 +22440,649 @@
           "partner",
           "product"
         ]
+      },
+      "ManualClosureCreateRequest": {
+        "type": "object",
+        "description": "Permintaan pengajuan penutupan manual (AC5).",
+        "required": [
+          "invoice_number",
+          "reason"
+        ],
+        "properties": {
+          "invoice_number": {
+            "type": "string",
+            "description": "Nomor invoice pesanan yang akan ditutup.",
+            "example": "INV/2026/12/000123"
+          },
+          "manual_settlement_note_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Catatan penyelesaian yang dirujuk; opsional.",
+            "example": "01890a5d-ac96-774b-bcce-b302099a8057"
+          },
+          "reason": {
+            "type": "string",
+            "description": "Alasan penutupan, 1–1.000 karakter (AC7). Disimpan terenkripsi; tidak tampil ke HR.",
+            "maxLength": 1000,
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "ManualClosureDetailDto": {
+        "type": "object",
+        "description": "Detail pengajuan penutupan: data pengajuan dan alasannya (hanya Keuangan; HR tidak pernah melihat alasan, AC9).",
+        "required": [
+          "closure"
+        ],
+        "properties": {
+          "closure": {
+            "$ref": "#/components/schemas/ManualClosureDto"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Alasan penutupan; `null` bila kunci datanya sudah dimusnahkan (retensi)."
+          }
+        }
+      },
+      "ManualClosureDetailEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons detail pengajuan penutupan.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/ManualClosureDetailDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "ManualClosureDto": {
+        "type": "object",
+        "description": "Satu pengajuan penutupan manual (tanpa alasan).",
+        "required": [
+          "id",
+          "created_at",
+          "requested_by_me",
+          "corporate_order_id",
+          "from_status",
+          "order_status",
+          "status",
+          "decided_by_me"
+        ],
+        "properties": {
+          "company_legal_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": "PT Contoh Sehat Sejahtera"
+          },
+          "corporate_order_id": {
+            "type": "string",
+            "example": "01890a5d-ac96-774b-bcce-b302099a8057"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "decided_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "decided_by_me": {
+            "type": "boolean"
+          },
+          "from_status": {
+            "$ref": "#/components/schemas/ManualClosureOrderStatusDto",
+            "description": "Status pesanan saat diajukan."
+          },
+          "id": {
+            "type": "string",
+            "example": "01890a5d-ac96-774b-bcce-b302099a8057"
+          },
+          "invoice_number": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Nomor invoice berlaku pesanan.",
+            "example": "INV/2026/12/000123"
+          },
+          "manual_settlement_note_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Catatan penyelesaian yang dirujuk (AC5); opsional.",
+            "example": "01890a5d-ac96-774b-bcce-b302099a8057"
+          },
+          "order_status": {
+            "$ref": "#/components/schemas/ManualClosureOrderStatusDto",
+            "description": "Status pesanan terkini."
+          },
+          "requested_by_me": {
+            "type": "boolean",
+            "description": "Pemanggil adalah pengaju (tidak boleh memutuskan)."
+          },
+          "status": {
+            "$ref": "#/components/schemas/ManualSettlementApprovalStatusDto"
+          }
+        }
+      },
+      "ManualClosureListData": {
+        "type": "object",
+        "description": "`data` daftar tanpa paginasi, sama dengan `envelope::ItemList`.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ManualClosureDto"
+            }
+          }
+        }
+      },
+      "ManualClosureListEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons daftar pengajuan penutupan.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/ManualClosureListData"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "ManualClosureOrderStatusDto": {
+        "type": "string",
+        "description": "Status pesanan korporat (UP-80) pada penutupan manual.",
+        "enum": [
+          "awaiting_payment",
+          "paid_awaiting_schedule",
+          "scheduled",
+          "completed",
+          "cancelled",
+          "closed_manually"
+        ]
+      },
+      "ManualClosureResultDto": {
+        "type": "object",
+        "description": "Hasil pengajuan atau keputusan penutupan.",
+        "required": [
+          "id",
+          "status",
+          "order_status"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "example": "01890a5d-ac96-774b-bcce-b302099a8057"
+          },
+          "order_status": {
+            "$ref": "#/components/schemas/ManualClosureOrderStatusDto"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ManualSettlementApprovalStatusDto"
+          }
+        }
+      },
+      "ManualClosureResultEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons pengajuan atau keputusan penutupan.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/ManualClosureResultDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "ManualSettlementApprovalStatusDto": {
+        "type": "string",
+        "description": "Status catatan atau pengajuan penutupan.",
+        "enum": [
+          "pending_approval",
+          "approved",
+          "rejected"
+        ]
+      },
+      "ManualSettlementAssessmentDto": {
+        "type": "string",
+        "description": "Penilaian penerimaan dana dari payment gateway (US-1922 AC4).",
+        "enum": [
+          "amount_mismatch",
+          "duplicate_after_capture",
+          "after_cancellation",
+          "manual_transfer_present"
+        ]
+      },
+      "ManualSettlementCaseDto": {
+        "type": "object",
+        "description": "Satu kasus antrean Keuangan: penerimaan dana yang tidak melunasi invoice otomatis.",
+        "required": [
+          "id",
+          "received_at",
+          "amount_idr",
+          "assessment",
+          "invoice_number",
+          "company_legal_name",
+          "noted"
+        ],
+        "properties": {
+          "amount_idr": {
+            "type": "integer",
+            "format": "int64",
+            "example": 1110000,
+            "minimum": 1
+          },
+          "assessment": {
+            "$ref": "#/components/schemas/ManualSettlementAssessmentDto"
+          },
+          "company_legal_name": {
+            "type": "string",
+            "example": "PT Contoh Sehat Sejahtera"
+          },
+          "id": {
+            "type": "string",
+            "description": "ID penerimaan dana (dipakai `b2b_payment_receipt_id` saat mencatat).",
+            "example": "01890a5d-ac96-774b-bcce-b302099a8057"
+          },
+          "invoice_number": {
+            "type": "string",
+            "example": "INV/2026/12/000123"
+          },
+          "noted": {
+            "type": "boolean",
+            "description": "Sudah ada catatan penyelesaian yang tidak ditolak untuk kasus ini."
+          },
+          "received_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "ManualSettlementCaseKindDto": {
+        "type": "string",
+        "description": "Jenis kasus penyelesaian (US-1925 AC1).",
+        "enum": [
+          "duplicate_payment",
+          "amount_mismatch",
+          "after_cancellation",
+          "split_failed",
+          "post_payment_settlement"
+        ]
+      },
+      "ManualSettlementCaseListData": {
+        "type": "object",
+        "description": "`data` daftar tanpa paginasi, sama dengan `envelope::ItemList`.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ManualSettlementCaseDto"
+            }
+          }
+        }
+      },
+      "ManualSettlementCaseListEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons antrean kasus.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/ManualSettlementCaseListData"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "ManualSettlementCounterpartyDto": {
+        "type": "string",
+        "description": "Pihak terkait kasus (US-1925 AC1).",
+        "enum": [
+          "company",
+          "partner",
+          "gateway"
+        ]
+      },
+      "ManualSettlementDecisionDto": {
+        "type": "string",
+        "description": "Keputusan orang kedua.",
+        "enum": [
+          "approve",
+          "reject"
+        ]
+      },
+      "ManualSettlementDecisionRequest": {
+        "type": "object",
+        "description": "Permintaan keputusan orang kedua.",
+        "required": [
+          "decision"
+        ],
+        "properties": {
+          "decision": {
+            "$ref": "#/components/schemas/ManualSettlementDecisionDto"
+          }
+        },
+        "additionalProperties": false
+      },
+      "ManualSettlementNoteCreateRequest": {
+        "type": "object",
+        "description": "Permintaan mencatat penyelesaian kasus (AC1).",
+        "required": [
+          "case_kind",
+          "amount_idr",
+          "counterparty_kind",
+          "summary",
+          "upload_slot_id"
+        ],
+        "properties": {
+          "amount_idr": {
+            "type": "integer",
+            "format": "int64",
+            "example": 1100000,
+            "maximum": 999999999999,
+            "minimum": 1
+          },
+          "b2b_payment_receipt_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "ID kasus antrean (penerimaan dana) yang diselesaikan; opsional.",
+            "example": "01890a5d-ac96-774b-bcce-b302099a8057"
+          },
+          "case_kind": {
+            "$ref": "#/components/schemas/ManualSettlementCaseKindDto"
+          },
+          "counterparty_kind": {
+            "$ref": "#/components/schemas/ManualSettlementCounterpartyDto"
+          },
+          "invoice_number": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Nomor invoice terkait; kosong untuk dana tanpa invoice. Bila `b2b_payment_receipt_id` diisi, harus sama dengan\ninvoice kasus antrean.",
+            "example": "INV/2026/12/000123"
+          },
+          "summary": {
+            "type": "string",
+            "description": "Ringkasan penyelesaian di luar aplikasi, 1–1.000 karakter. Disimpan terenkripsi; tidak masuk log maupun audit.",
+            "maxLength": 1000,
+            "minLength": 1
+          },
+          "upload_slot_id": {
+            "type": "string",
+            "description": "Slot unggah bukti (`POST /backoffice/v1/bank-transfer-proof-upload-slots`).",
+            "example": "01890a5d-ac96-774b-bcce-b302099a8057"
+          }
+        },
+        "additionalProperties": false
+      },
+      "ManualSettlementNoteDetailDto": {
+        "type": "object",
+        "description": "Detail catatan: data catatan dan ringkasan penyelesaian.",
+        "required": [
+          "note"
+        ],
+        "properties": {
+          "note": {
+            "$ref": "#/components/schemas/ManualSettlementNoteDto"
+          },
+          "summary": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Ringkasan penyelesaian di luar aplikasi; `null` bila kunci datanya sudah dimusnahkan (retensi)."
+          }
+        }
+      },
+      "ManualSettlementNoteDetailEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons detail catatan.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/ManualSettlementNoteDetailDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "ManualSettlementNoteDto": {
+        "type": "object",
+        "description": "Satu catatan penyelesaian (tanpa ringkasan).",
+        "required": [
+          "id",
+          "created_at",
+          "created_by_me",
+          "case_kind",
+          "amount_idr",
+          "counterparty_kind",
+          "status",
+          "decided_by_me"
+        ],
+        "properties": {
+          "amount_idr": {
+            "type": "integer",
+            "format": "int64",
+            "example": 1100000,
+            "minimum": 1
+          },
+          "b2b_payment_receipt_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": "01890a5d-ac96-774b-bcce-b302099a8057"
+          },
+          "case_kind": {
+            "$ref": "#/components/schemas/ManualSettlementCaseKindDto"
+          },
+          "company_legal_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": "PT Contoh Sehat Sejahtera"
+          },
+          "counterparty_kind": {
+            "$ref": "#/components/schemas/ManualSettlementCounterpartyDto"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "created_by_me": {
+            "type": "boolean",
+            "description": "Pemanggil adalah pencatat (tidak boleh memutuskan)."
+          },
+          "decided_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "decided_by_me": {
+            "type": "boolean",
+            "description": "Pemanggil adalah penyetuju atau penolak."
+          },
+          "id": {
+            "type": "string",
+            "example": "01890a5d-ac96-774b-bcce-b302099a8057"
+          },
+          "invoice_number": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": "INV/2026/12/000123"
+          },
+          "reversal": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ManualSettlementReversalRefDto",
+                "description": "Pembalik hidup atas catatan ini; kosong bila tidak ada."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reverses_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Catatan asal yang dibalik oleh catatan ini (AC4); kosong untuk catatan asal.",
+            "example": "01890a5d-ac96-774b-bcce-b302099a8057"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ManualSettlementApprovalStatusDto"
+          }
+        }
+      },
+      "ManualSettlementNoteListData": {
+        "type": "object",
+        "description": "`data` daftar tanpa paginasi, sama dengan `envelope::ItemList`.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ManualSettlementNoteDto"
+            }
+          }
+        }
+      },
+      "ManualSettlementNoteListEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons daftar catatan.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/ManualSettlementNoteListData"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "ManualSettlementNoteResultDto": {
+        "type": "object",
+        "description": "Hasil pencatatan atau keputusan catatan.",
+        "required": [
+          "id",
+          "status"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "example": "01890a5d-ac96-774b-bcce-b302099a8057"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ManualSettlementApprovalStatusDto"
+          }
+        }
+      },
+      "ManualSettlementNoteResultEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons pencatatan atau keputusan catatan.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/ManualSettlementNoteResultDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "ManualSettlementReversalRefDto": {
+        "type": "object",
+        "description": "Pembalik hidup (menunggu atau disetujui) atas catatan asal.",
+        "required": [
+          "id",
+          "status"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "example": "01890a5d-ac96-774b-bcce-b302099a8057"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ManualSettlementApprovalStatusDto"
+          }
+        }
+      },
+      "ManualSettlementReversalRequest": {
+        "type": "object",
+        "description": "Permintaan catatan pembalik (AC4).",
+        "required": [
+          "summary",
+          "upload_slot_id"
+        ],
+        "properties": {
+          "summary": {
+            "type": "string",
+            "description": "Alasan koreksi, 1–1.000 karakter. Disimpan terenkripsi.",
+            "maxLength": 1000,
+            "minLength": 1
+          },
+          "upload_slot_id": {
+            "type": "string",
+            "description": "Slot unggah bukti koreksi.",
+            "example": "01890a5d-ac96-774b-bcce-b302099a8057"
+          }
+        },
+        "additionalProperties": false
       },
       "MarginRuleDto": {
         "type": "object",
@@ -26125,6 +27778,10 @@
     {
       "name": "corporate-order-schedule",
       "description": "Penetapan jadwal pesanan korporat setelah invoice lunas (US-1911)"
+    },
+    {
+      "name": "manual-settlement",
+      "description": "Catatan penyelesaian kasus khusus dan penutupan manual pesanan korporat oleh Keuangan, empat mata (US-1925)"
     },
     {
       "name": "service-catalog",

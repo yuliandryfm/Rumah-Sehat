@@ -52,6 +52,7 @@ const STATUS_PESANAN: Record<string, Label> = {
   scheduled: { label: "Terjadwal", tone: "info" },
   completed: { label: "Selesai", tone: "neutral" },
   cancelled: { label: "Dibatalkan", tone: "neutral" },
+  closed_manually: { label: "Ditutup manual", tone: "neutral" },
 };
 
 export function labelStatusPesanan(status: string): Label {

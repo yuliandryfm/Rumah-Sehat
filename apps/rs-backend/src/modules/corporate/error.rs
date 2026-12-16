@@ -115,6 +115,10 @@ pub enum CorporateError {
     InvoiceNotPayable,
     /// Biaya metode berubah sejak ditampilkan (409 `3155`, US-1921 AC9).
     PaymentFeeChanged,
+    /// Pesanan tidak dapat ditutup manual pada statusnya (409 `3156`, US-1925 AC8).
+    OrderClosureNotAllowed,
+    /// Pesanan sudah punya pengajuan penutupan manual yang menunggu (409 `3157`, US-1925 AC8).
+    OrderClosurePending,
     /// Payment gateway melewati batas waktu (504 `4001`, US-1921 AC7).
     UpstreamTimeout,
     /// Payment gateway menolak atau menjawab tidak sah (502 `4002`, US-1921 AC7).
@@ -189,6 +193,8 @@ impl fmt::Display for CorporateError {
             Self::PaymentInstructionActive => f.write_str("instruksi pembayaran masih aktif"),
             Self::InvoiceNotPayable => f.write_str("invoice tidak dapat dibayar"),
             Self::PaymentFeeChanged => f.write_str("biaya metode berubah"),
+            Self::OrderClosureNotAllowed => f.write_str("pesanan tidak dapat ditutup manual"),
+            Self::OrderClosurePending => f.write_str("pengajuan penutupan masih menunggu"),
             Self::UpstreamTimeout => f.write_str("payment gateway melewati batas waktu"),
             Self::UpstreamBadGateway => f.write_str("payment gateway tidak menjawab dengan benar"),
             Self::TaxInvoiceRefActive => f.write_str("nomor faktur pajak masih berlaku"),
@@ -259,6 +265,8 @@ impl ApiError for CorporateError {
             Self::PaymentInstructionActive => codes::CORPORATE_PAYMENT_INSTRUCTION_ACTIVE,
             Self::InvoiceNotPayable => codes::CORPORATE_INVOICE_NOT_PAYABLE,
             Self::PaymentFeeChanged => codes::CORPORATE_PAYMENT_FEE_CHANGED,
+            Self::OrderClosureNotAllowed => codes::CORPORATE_ORDER_CLOSURE_NOT_ALLOWED,
+            Self::OrderClosurePending => codes::CORPORATE_ORDER_CLOSURE_PENDING,
             Self::UpstreamTimeout => codes::UPSTREAM_TIMEOUT,
             Self::UpstreamBadGateway => codes::UPSTREAM_BAD_GATEWAY,
             Self::TaxInvoiceRefActive => codes::CORPORATE_TAX_INVOICE_REF_ACTIVE,
@@ -338,6 +346,8 @@ mod tests {
             (CorporateError::PaymentInstructionActive, "3152"),
             (CorporateError::InvoiceNotPayable, "3153"),
             (CorporateError::PaymentFeeChanged, "3155"),
+            (CorporateError::OrderClosureNotAllowed, "3156"),
+            (CorporateError::OrderClosurePending, "3157"),
             (CorporateError::UpstreamTimeout, "4001"),
             (CorporateError::UpstreamBadGateway, "4002"),
             (CorporateError::TaxInvoiceRefActive, "3260"),

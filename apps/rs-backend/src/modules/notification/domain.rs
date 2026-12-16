@@ -132,17 +132,21 @@ pub enum CorporateNotificationEvent {
     OfficeContactChanged,
     /// Invoice korporat Lunas lewat payment gateway (CR-057 Paket 3, US-1922 AC1): dijadwalkan di transaksi pelunasan.
     InvoicePaid,
+    /// Pesanan korporat Ditutup manual setelah persetujuan orang kedua (US-1925 AC6): dijadwalkan di transaksi
+    /// persetujuan. Tanpa nominal dan tanpa alasan internal Keuangan.
+    OrderClosedManually,
 }
 
 impl CorporateNotificationEvent {
     /// Semua kejadian.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::InvoiceIssued,
         Self::InvoicePaid,
         Self::LegalChangeApproved,
         Self::LegalChangeRejected,
         Self::SuperAdminAssigned,
         Self::OfficeContactChanged,
+        Self::OrderClosedManually,
     ];
 
     /// Kode tetap di payload dan kunci deduplikasi.
@@ -154,6 +158,7 @@ impl CorporateNotificationEvent {
             Self::SuperAdminAssigned => "corporate_super_admin_assigned",
             Self::OfficeContactChanged => "corporate_office_contact_changed",
             Self::InvoicePaid => "corporate_invoice_paid",
+            Self::OrderClosedManually => "corporate_order_closed_manually",
         }
     }
 
@@ -171,6 +176,7 @@ impl CorporateNotificationEvent {
             Self::SuperAdminAssigned => catalog::corporate_super_admin_assigned(),
             Self::OfficeContactChanged => catalog::corporate_office_contact_changed(),
             Self::InvoicePaid => catalog::corporate_invoice_paid(),
+            Self::OrderClosedManually => catalog::corporate_order_closed_manually(),
         }
     }
 }

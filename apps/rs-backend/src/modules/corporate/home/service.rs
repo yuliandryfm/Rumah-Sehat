@@ -58,6 +58,7 @@ pub(super) struct OrderCounts {
     pub(super) scheduled: i64,
     pub(super) completed: i64,
     pub(super) cancelled: i64,
+    pub(super) closed_manually: i64,
 }
 
 /// Satu invoice belum lunas.
@@ -124,6 +125,7 @@ fn order_counts(rows: Vec<repo::OrderStatusCountRow>) -> Result<OrderCounts, Cor
                 CorporateOrderStatus::Scheduled => &mut c.scheduled,
                 CorporateOrderStatus::Completed => &mut c.completed,
                 CorporateOrderStatus::Cancelled => &mut c.cancelled,
+                CorporateOrderStatus::ClosedManually => &mut c.closed_manually,
             };
         *slot = r.n;
     }
@@ -267,6 +269,7 @@ mod tests {
             row("scheduled", 4),
             row("completed", 1),
             row("cancelled", 5),
+            row("closed_manually", 6),
         ])
         .unwrap();
         assert_eq!(
@@ -277,6 +280,7 @@ mod tests {
                 scheduled: 4,
                 completed: 1,
                 cancelled: 5,
+                closed_manually: 6,
             }
         );
         assert_eq!(order_counts(Vec::new()).unwrap(), OrderCounts::default());

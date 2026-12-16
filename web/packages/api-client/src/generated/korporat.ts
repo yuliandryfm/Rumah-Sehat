@@ -1175,6 +1175,12 @@ export interface components {
             cancelled: number;
             /**
              * Format: int64
+             * @description Ditutup manual (US-1925 AC9).
+             * @example 0
+             */
+            closed_manually: number;
+            /**
+             * Format: int64
              * @example 0
              */
             completed: number;
@@ -2104,7 +2110,7 @@ export interface components {
          * @description Status pesanan korporat (UP-80).
          * @enum {string}
          */
-        CorporateOrderStatusDto: "awaiting_payment" | "paid_awaiting_schedule" | "scheduled" | "completed" | "cancelled";
+        CorporateOrderStatusDto: "awaiting_payment" | "paid_awaiting_schedule" | "scheduled" | "completed" | "cancelled" | "closed_manually";
         /** @description Satu pesanan di daftar pesanan perusahaan Anda. */
         CorporateOrderSummaryDto: {
             /** @example 01890a5d-ac96-774b-bcce-b302099a8057 */

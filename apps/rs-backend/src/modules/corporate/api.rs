@@ -99,7 +99,8 @@ pub use super::staff_home::{
 ///
 /// Dibatalkan (US-1920) tidak dapat ditulis lewat jalur ini ([`OrderTransitionError::ActorNotAllowed`]): pembatalan
 /// wajib membatalkan invoice berlaku di transaksi yang sama, jadi hanya use case pembatalan pesanan modul ini yang
-/// menulisnya (KEPUTUSAN-1434).
+/// menulisnya (KEPUTUSAN-1434). Ditutup manual (US-1925) juga tidak: hanya use case penutupan manual modul ini yang
+/// menulisnya bersama keputusan persetujuan orang kedua (KEPUTUSAN-1639).
 pub async fn record_corporate_order_status(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     order_id: Uuid,
@@ -108,7 +109,10 @@ pub async fn record_corporate_order_status(
     actor: OrderActor,
     correlation_id: foundation::CorrelationId,
 ) -> Result<status_flow::Step<CorporateOrderStatus>, OrderTransitionError> {
-    if to == CorporateOrderStatus::Cancelled {
+    if matches!(
+        to,
+        CorporateOrderStatus::Cancelled | CorporateOrderStatus::ClosedManually
+    ) {
         return Err(OrderTransitionError::ActorNotAllowed);
     }
     super::order::service::transition(

@@ -97,7 +97,9 @@ describe("model pesanan", () => {
       "Terjadwal=info",
       "Selesai=success",
       "Dibatalkan=neutral",
+      "Ditutup manual=neutral",
     ]);
+    expect(labelStatusPesanan("closed_manually")).toEqual({ label: "Ditutup manual", tone: "neutral" });
     expect(labelStatusPesanan("overdue")).toEqual({ label: "Status belum diketahui", tone: "neutral" });
     expect(labelStatusPesanan("toString")).toEqual({ label: "Status belum diketahui", tone: "neutral" });
     expect(labelLokasi("onsite")).toBe("On-site (di kantor perusahaan)");

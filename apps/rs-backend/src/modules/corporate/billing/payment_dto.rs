@@ -143,6 +143,8 @@ pub(super) enum FinanceOrderStatusDto {
     Scheduled,
     Completed,
     Cancelled,
+    /// Ditutup manual (US-1925 AC6).
+    ClosedManually,
 }
 
 impl From<CorporateOrderStatus> for FinanceOrderStatusDto {
@@ -153,6 +155,7 @@ impl From<CorporateOrderStatus> for FinanceOrderStatusDto {
             CorporateOrderStatus::Scheduled => Self::Scheduled,
             CorporateOrderStatus::Completed => Self::Completed,
             CorporateOrderStatus::Cancelled => Self::Cancelled,
+            CorporateOrderStatus::ClosedManually => Self::ClosedManually,
         }
     }
 }

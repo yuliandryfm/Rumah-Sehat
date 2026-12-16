@@ -156,6 +156,15 @@ pub(super) fn finance_payment_approvals() -> Policy {
     Policy::rs_admin(FINANCE_APPROVER_ROLES)
 }
 
+/// Catatan penyelesaian kasus khusus dan penutupan manual pesanan (`/backoffice/v1/manual-settlement-*`,
+/// `/backoffice/v1/corporate-order-manual-closures*`, `/backoffice/v1/corporate-orders/{id}/manual-closures`; US-1925):
+/// mencatat, mengajukan, memutuskan, membaca, dan membuka bukti hanya Keuangan (AC2, AC3, AC7 "akun tanpa sub-peran
+/// Keuangan ditolak 403"). Berbeda dari keputusan mutasi (KEPUTUSAN-1543), Super Admin tidak memutuskan: AC6 menyebut
+/// "Keuangan lain yang bukan pengaju". Sub-peran lain termasuk Super Admin `403`.
+pub(super) fn finance_manual_settlement() -> Policy {
+    Policy::rs_admin(&[AdminSubRole::Finance])
+}
+
 /// Ringkasan invoice B2B lewat jatuh tempo lintas perusahaan untuk Beranda staf
 /// (`GET /backoffice/v1/overdue-invoice-summary`, CR-055): Keuangan atau Super Admin (keputusan pemilik "B"
 /// 2026-12-08). Daftar dan detail invoice tetap hanya Keuangan ([`finance_invoices`], [`finance_payments`]).

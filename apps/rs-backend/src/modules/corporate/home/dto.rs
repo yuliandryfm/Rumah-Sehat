@@ -172,6 +172,9 @@ pub(super) struct CorporateHomeOrderCountsDto {
     completed: i64,
     #[schema(minimum = 0, example = 0)]
     cancelled: i64,
+    /// Ditutup manual (US-1925 AC9).
+    #[schema(minimum = 0, example = 0)]
+    closed_manually: i64,
 }
 
 /// Nilai pesanan tahun kalender berjalan (WIB).
@@ -237,6 +240,7 @@ impl CorporateHomeSummaryDto {
                 scheduled: v.orders.scheduled,
                 completed: v.orders.completed,
                 cancelled: v.orders.cancelled,
+                closed_manually: v.orders.closed_manually,
             },
             order_value_this_year: CorporateHomeOrderValueDto {
                 year: v.order_value_year,

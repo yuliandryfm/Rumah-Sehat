@@ -46,6 +46,7 @@ mod home;
 mod http;
 mod invitation;
 mod legal_change;
+mod manual_settlement;
 mod order;
 mod participant;
 mod policy;
@@ -109,6 +110,7 @@ pub(crate) fn backoffice_router() -> PolicyRouter<AppState> {
         .merge(recovery_staff_http::router())
         .merge(billing::backoffice_router())
         .merge(order::backoffice_router())
+        .merge(manual_settlement::backoffice_router())
         .merge(legal_change::backoffice_router())
         .merge(directory::backoffice_router())
         .merge(status_change::backoffice_router())

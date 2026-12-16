@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT EXISTS (\n             SELECT 1 FROM app.corporate_order_manual_closure c\n             WHERE c.corporate_order_id = $1\n               AND NOT EXISTS (SELECT 1 FROM app.corporate_order_manual_closure_decision d\n                                WHERE d.corporate_order_manual_closure_id = c.id)) AS \"exists!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "exists!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "247de32150ce243b2887d205e81e1cda9593a648bbcbc1f758633310a845726d"
+}

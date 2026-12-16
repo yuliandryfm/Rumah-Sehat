@@ -17,16 +17,20 @@ pub enum CorporateOrderStatus {
     Completed,
     /// Dibatalkan.
     Cancelled,
+    /// Ditutup manual: kasus sesudah bayar diselesaikan di luar aplikasi, ditutup Keuangan dengan persetujuan orang
+    /// kedua (UP-80 CR-057, US-1925 AC6, `[USER]` Q5 = A, KEPUTUSAN-1638, KEPUTUSAN-1639). Terminal.
+    ClosedManually,
 }
 
 impl CorporateOrderStatus {
     /// Semua status, urutan UP-80.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::AwaitingPayment,
         Self::PaidAwaitingSchedule,
         Self::Scheduled,
         Self::Completed,
         Self::Cancelled,
+        Self::ClosedManually,
     ];
 
     /// Kode di database.
@@ -37,6 +41,7 @@ impl CorporateOrderStatus {
             Self::Scheduled => "scheduled",
             Self::Completed => "completed",
             Self::Cancelled => "cancelled",
+            Self::ClosedManually => "closed_manually",
         }
     }
 
@@ -82,6 +87,8 @@ impl LocationKind {
 ///   pesanan belum terjadwal (US-1910, jawaban user Q3 = A 2026-12-07; KEPUTUSAN-1549);
 /// - Menunggu pembayaran → Dibatalkan: HR membatalkan pesanan yang belum dibayar (US-1920 AC1, `[USER]` Q51-1 = A,
 ///   KEPUTUSAN-1430, KEPUTUSAN-1434). Dibatalkan final: tidak ada transisi keluar.
+/// - Lunas, menunggu jadwal atau Terjadwal → Ditutup manual: penutupan manual oleh Keuangan yang disetujui orang kedua
+///   (US-1925 AC6, `[USER]` Q5 = A, KEPUTUSAN-1639). Ditutup manual final: tidak ada transisi keluar.
 ///
 /// Selesai, pembatalan setelah pembayaran (refund), dan pembalikan status lain menunggu PT-63 (UP-80 "transisi lengkap
 /// setelah PT-63"; US-1906 AC6, US-1920 AC3), jadi ditolak (gagal-tertutup, TD-350). Pelaku per transisi diperiksa use
@@ -98,6 +105,10 @@ impl TransitionRules<CorporateOrderStatus> for OrderRules {
                 | (Some(S::PaidAwaitingSchedule), S::Scheduled)
                 | (Some(S::PaidAwaitingSchedule), S::AwaitingPayment)
                 | (Some(S::AwaitingPayment), S::Cancelled)
+                | (
+                    Some(S::PaidAwaitingSchedule | S::Scheduled),
+                    S::ClosedManually
+                )
         )
     }
 }
@@ -124,6 +135,8 @@ pub(in crate::modules::corporate) enum ActorKind {
 /// - → Dibatalkan: hanya HR perusahaan pemilik (US-1920 AC1, KEPUTUSAN-1434: pembatalan sebelum dibayar oleh HR;
 ///   pembatalan oleh Layanan Pelanggan atau Keuangan dan refund tidak ada di rilis ini, PT-63).
 /// - → Selesai: belum ada transisinya (PT-63, TD-350), jadi tidak ada pelaku yang boleh.
+/// - → Ditutup manual: hanya admin Ruang Sehat (Keuangan penyetuju pengajuan penutupan, US-1925 AC6; database
+///   menegakkan pelaku = penyetuju keputusan yang cocok, `ck_co_status_event_closed_manually`).
 /// - → Menunggu pembayaran dari Lunas, menunggu jadwal: hanya admin Ruang Sehat (Keuangan, pembalik alokasi yang
 ///   disetujui orang kedua, KEPUTUSAN-1549). Karena status tujuan sama dengan pesanan baru, pelaku untuk tujuan ini
 ///   dibedakan menurut status asal di [`actor_may_from`].
@@ -137,7 +150,7 @@ pub(in crate::modules::corporate) fn actor_may(to: CorporateOrderStatus, actor: 
         ) | (
             S::PaidAwaitingSchedule,
             ActorKind::RsAdmin | ActorKind::System
-        ) | (S::Scheduled, ActorKind::RsAdmin)
+        ) | (S::Scheduled | S::ClosedManually, ActorKind::RsAdmin)
             | (S::Cancelled, ActorKind::CorporateAdmin)
     )
 }
@@ -177,7 +190,8 @@ mod tests {
                 "paid_awaiting_schedule",
                 "scheduled",
                 "completed",
-                "cancelled"
+                "cancelled",
+                "closed_manually"
             ]
         );
         for s in CorporateOrderStatus::ALL {
@@ -210,6 +224,7 @@ mod tests {
             (S::PaidAwaitingSchedule, A::System),
             (S::Scheduled, A::RsAdmin),
             (S::Cancelled, A::CorporateAdmin),
+            (S::ClosedManually, A::RsAdmin),
         ];
         for to in S::ALL {
             for actor in [A::CorporateAdmin, A::RsAdmin, A::System] {
@@ -233,6 +248,8 @@ mod tests {
             (Some(S::PaidAwaitingSchedule), S::Scheduled),
             (Some(S::PaidAwaitingSchedule), S::AwaitingPayment),
             (Some(S::AwaitingPayment), S::Cancelled),
+            (Some(S::PaidAwaitingSchedule), S::ClosedManually),
+            (Some(S::Scheduled), S::ClosedManually),
         ];
         let froms = std::iter::once(None).chain(S::ALL.into_iter().map(Some));
         for from in froms {
@@ -260,7 +277,13 @@ mod tests {
                 actor == A::RsAdmin,
                 "{actor:?}"
             );
-            for from in [S::AwaitingPayment, S::Scheduled, S::Completed, S::Cancelled] {
+            for from in [
+                S::AwaitingPayment,
+                S::Scheduled,
+                S::Completed,
+                S::Cancelled,
+                S::ClosedManually,
+            ] {
                 assert!(
                     !actor_may_from(Some(from), S::AwaitingPayment, actor),
                     "{from:?} {actor:?}"

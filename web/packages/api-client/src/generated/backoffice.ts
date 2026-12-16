@@ -1213,6 +1213,65 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/backoffice/v1/corporate-order-manual-closures": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Daftar pengajuan penutupan manual terbaru dulu, paling banyak 100 (tanpa alasan). */
+        get: operations["corporate_order_manual_closure_list"];
+        put?: never;
+        /**
+         * Mengajukan penutupan manual pesanan "Lunas, menunggu jadwal" atau "Terjadwal" yang kasusnya sudah diselesaikan di
+         *     luar aplikasi (US-1925 AC5, AC7, AC8): menunggu persetujuan orang kedua; status pesanan belum berubah.
+         */
+        post: operations["corporate_order_manual_closure_request"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backoffice/v1/corporate-order-manual-closures/{closure_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Detail pengajuan penutupan beserta alasannya (hanya Keuangan). */
+        get: operations["corporate_order_manual_closure_detail"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backoffice/v1/corporate-order-manual-closures/{closure_id}/decision": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Keputusan orang kedua atas pengajuan penutupan (US-1925 AC6, AC7, AC8). Menyetujui menutup pesanan "Ditutup manual"
+         *     dalam satu transaksi beraudit, memberi tahu klinik pelaksana, dan menjadwalkan email ke HR tanpa nominal; invoice
+         *     tetap Lunas.
+         */
+        post: operations["corporate_order_manual_closure_decide"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/backoffice/v1/corporate-orders": {
         parameters: {
             query?: never;
@@ -1763,6 +1822,122 @@ export interface paths {
         put?: never;
         /** Menolak pengajuan dengan alasan dari daftar (US-201 AC3, AC3a, AC5; AC7 dengan `nik_unavailable`). */
         post: operations["identity_verification_reject"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backoffice/v1/manual-settlement-cases": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Antrean kasus Keuangan: penerimaan dana payment gateway yang tidak melunasi invoice otomatis (nominal berbeda, dana
+         *     ganda, dana sesudah batal, invoice sudah dibayar transfer manual), terbaru dulu, paling banyak 100 (US-1925 AC1,
+         *     US-1922 AC4).
+         */
+        get: operations["manual_settlement_case_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backoffice/v1/manual-settlement-notes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Daftar catatan penyelesaian terbaru dulu, paling banyak 100 (tanpa ringkasan). */
+        get: operations["manual_settlement_note_list"];
+        put?: never;
+        /**
+         * Mencatat penyelesaian kasus khusus yang dikerjakan di luar aplikasi beserta bukti (US-1925 AC1): menunggu
+         *     persetujuan orang kedua. Status invoice dan pesanan tidak berubah; aplikasi tidak memindahkan uang.
+         */
+        post: operations["manual_settlement_note_record"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backoffice/v1/manual-settlement-notes/{note_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Detail catatan beserta ringkasan penyelesaian (hanya Keuangan). */
+        get: operations["manual_settlement_note_detail"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backoffice/v1/manual-settlement-notes/{note_id}/decision": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Keputusan orang kedua atas catatan yang menunggu (US-1925 AC2). Pencatat tidak boleh memutuskan. */
+        post: operations["manual_settlement_note_decide"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backoffice/v1/manual-settlement-notes/{note_id}/evidence-download-url": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * URL unduh bukti penyelesaian berumur pendek, hanya Keuangan (US-1925 AC3, ADR-018). Pembukaan dicatat (E-05)
+         *     sebelum URL terbit; URL adalah rahasia.
+         */
+        post: operations["manual_settlement_evidence_download_url"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backoffice/v1/manual-settlement-notes/{note_id}/reversal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Catatan pembalik atas catatan asal yang disetujui (US-1925 AC4, ADR-004): menyalin kasus asal dan merujuknya;
+         *     menunggu persetujuan orang kedua.
+         */
+        post: operations["manual_settlement_note_reverse"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3728,7 +3903,7 @@ export interface components {
          * @description Status pesanan korporat (UP-80).
          * @enum {string}
          */
-        CorporateOrderStatusDto: "awaiting_payment" | "paid_awaiting_schedule" | "scheduled" | "completed" | "cancelled";
+        CorporateOrderStatusDto: "awaiting_payment" | "paid_awaiting_schedule" | "scheduled" | "completed" | "cancelled" | "closed_manually";
         /** @description Tarif baru satu metode segmen korporat (US-1927 AC1). */
         CorporatePaymentMethodFeeRequest: {
             charged_to: components["schemas"]["CorporateChargedToDto"];
@@ -4475,7 +4650,7 @@ export interface components {
          * @description Status pesanan korporat (UP-80) pada detail invoice Keuangan.
          * @enum {string}
          */
-        FinanceOrderStatusDto: "awaiting_payment" | "paid_awaiting_schedule" | "scheduled" | "completed" | "cancelled";
+        FinanceOrderStatusDto: "awaiting_payment" | "paid_awaiting_schedule" | "scheduled" | "completed" | "cancelled" | "closed_manually";
         /** @description Satu penerusan ke rekanan. */
         ForwardDto: {
             /** Format: date-time */
@@ -4983,6 +5158,257 @@ export interface components {
          * @enum {string}
          */
         LinkTargetType: "article" | "service" | "partner" | "product";
+        /** @description Permintaan pengajuan penutupan manual (AC5). */
+        ManualClosureCreateRequest: {
+            /**
+             * @description Nomor invoice pesanan yang akan ditutup.
+             * @example INV/2026/12/000123
+             */
+            invoice_number: string;
+            /**
+             * @description Catatan penyelesaian yang dirujuk; opsional.
+             * @example 01890a5d-ac96-774b-bcce-b302099a8057
+             */
+            manual_settlement_note_id?: string | null;
+            /** @description Alasan penutupan, 1–1.000 karakter (AC7). Disimpan terenkripsi; tidak tampil ke HR. */
+            reason: string;
+        };
+        /** @description Detail pengajuan penutupan: data pengajuan dan alasannya (hanya Keuangan; HR tidak pernah melihat alasan, AC9). */
+        ManualClosureDetailDto: {
+            closure: components["schemas"]["ManualClosureDto"];
+            /** @description Alasan penutupan; `null` bila kunci datanya sudah dimusnahkan (retensi). */
+            reason?: string | null;
+        };
+        /** @description Bentuk dokumentasi respons detail pengajuan penutupan. */
+        ManualClosureDetailEnvelope: {
+            data: components["schemas"]["ManualClosureDetailDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /** @description Satu pengajuan penutupan manual (tanpa alasan). */
+        ManualClosureDto: {
+            /** @example PT Contoh Sehat Sejahtera */
+            company_legal_name?: string | null;
+            /** @example 01890a5d-ac96-774b-bcce-b302099a8057 */
+            corporate_order_id: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            decided_at?: string | null;
+            decided_by_me: boolean;
+            /** @description Status pesanan saat diajukan. */
+            from_status: components["schemas"]["ManualClosureOrderStatusDto"];
+            /** @example 01890a5d-ac96-774b-bcce-b302099a8057 */
+            id: string;
+            /**
+             * @description Nomor invoice berlaku pesanan.
+             * @example INV/2026/12/000123
+             */
+            invoice_number?: string | null;
+            /**
+             * @description Catatan penyelesaian yang dirujuk (AC5); opsional.
+             * @example 01890a5d-ac96-774b-bcce-b302099a8057
+             */
+            manual_settlement_note_id?: string | null;
+            /** @description Status pesanan terkini. */
+            order_status: components["schemas"]["ManualClosureOrderStatusDto"];
+            /** @description Pemanggil adalah pengaju (tidak boleh memutuskan). */
+            requested_by_me: boolean;
+            status: components["schemas"]["ManualSettlementApprovalStatusDto"];
+        };
+        /** @description `data` daftar tanpa paginasi, sama dengan `envelope::ItemList`. */
+        ManualClosureListData: {
+            items: components["schemas"]["ManualClosureDto"][];
+        };
+        /** @description Bentuk dokumentasi respons daftar pengajuan penutupan. */
+        ManualClosureListEnvelope: {
+            data: components["schemas"]["ManualClosureListData"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /**
+         * @description Status pesanan korporat (UP-80) pada penutupan manual.
+         * @enum {string}
+         */
+        ManualClosureOrderStatusDto: "awaiting_payment" | "paid_awaiting_schedule" | "scheduled" | "completed" | "cancelled" | "closed_manually";
+        /** @description Hasil pengajuan atau keputusan penutupan. */
+        ManualClosureResultDto: {
+            /** @example 01890a5d-ac96-774b-bcce-b302099a8057 */
+            id: string;
+            order_status: components["schemas"]["ManualClosureOrderStatusDto"];
+            status: components["schemas"]["ManualSettlementApprovalStatusDto"];
+        };
+        /** @description Bentuk dokumentasi respons pengajuan atau keputusan penutupan. */
+        ManualClosureResultEnvelope: {
+            data: components["schemas"]["ManualClosureResultDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /**
+         * @description Status catatan atau pengajuan penutupan.
+         * @enum {string}
+         */
+        ManualSettlementApprovalStatusDto: "pending_approval" | "approved" | "rejected";
+        /**
+         * @description Penilaian penerimaan dana dari payment gateway (US-1922 AC4).
+         * @enum {string}
+         */
+        ManualSettlementAssessmentDto: "amount_mismatch" | "duplicate_after_capture" | "after_cancellation" | "manual_transfer_present";
+        /** @description Satu kasus antrean Keuangan: penerimaan dana yang tidak melunasi invoice otomatis. */
+        ManualSettlementCaseDto: {
+            /**
+             * Format: int64
+             * @example 1110000
+             */
+            amount_idr: number;
+            assessment: components["schemas"]["ManualSettlementAssessmentDto"];
+            /** @example PT Contoh Sehat Sejahtera */
+            company_legal_name: string;
+            /**
+             * @description ID penerimaan dana (dipakai `b2b_payment_receipt_id` saat mencatat).
+             * @example 01890a5d-ac96-774b-bcce-b302099a8057
+             */
+            id: string;
+            /** @example INV/2026/12/000123 */
+            invoice_number: string;
+            /** @description Sudah ada catatan penyelesaian yang tidak ditolak untuk kasus ini. */
+            noted: boolean;
+            /** Format: date-time */
+            received_at: string;
+        };
+        /**
+         * @description Jenis kasus penyelesaian (US-1925 AC1).
+         * @enum {string}
+         */
+        ManualSettlementCaseKindDto: "duplicate_payment" | "amount_mismatch" | "after_cancellation" | "split_failed" | "post_payment_settlement";
+        /** @description `data` daftar tanpa paginasi, sama dengan `envelope::ItemList`. */
+        ManualSettlementCaseListData: {
+            items: components["schemas"]["ManualSettlementCaseDto"][];
+        };
+        /** @description Bentuk dokumentasi respons antrean kasus. */
+        ManualSettlementCaseListEnvelope: {
+            data: components["schemas"]["ManualSettlementCaseListData"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /**
+         * @description Pihak terkait kasus (US-1925 AC1).
+         * @enum {string}
+         */
+        ManualSettlementCounterpartyDto: "company" | "partner" | "gateway";
+        /**
+         * @description Keputusan orang kedua.
+         * @enum {string}
+         */
+        ManualSettlementDecisionDto: "approve" | "reject";
+        /** @description Permintaan keputusan orang kedua. */
+        ManualSettlementDecisionRequest: {
+            decision: components["schemas"]["ManualSettlementDecisionDto"];
+        };
+        /** @description Permintaan mencatat penyelesaian kasus (AC1). */
+        ManualSettlementNoteCreateRequest: {
+            /**
+             * Format: int64
+             * @example 1100000
+             */
+            amount_idr: number;
+            /**
+             * @description ID kasus antrean (penerimaan dana) yang diselesaikan; opsional.
+             * @example 01890a5d-ac96-774b-bcce-b302099a8057
+             */
+            b2b_payment_receipt_id?: string | null;
+            case_kind: components["schemas"]["ManualSettlementCaseKindDto"];
+            counterparty_kind: components["schemas"]["ManualSettlementCounterpartyDto"];
+            /**
+             * @description Nomor invoice terkait; kosong untuk dana tanpa invoice. Bila `b2b_payment_receipt_id` diisi, harus sama dengan
+             *     invoice kasus antrean.
+             * @example INV/2026/12/000123
+             */
+            invoice_number?: string | null;
+            /** @description Ringkasan penyelesaian di luar aplikasi, 1–1.000 karakter. Disimpan terenkripsi; tidak masuk log maupun audit. */
+            summary: string;
+            /**
+             * @description Slot unggah bukti (`POST /backoffice/v1/bank-transfer-proof-upload-slots`).
+             * @example 01890a5d-ac96-774b-bcce-b302099a8057
+             */
+            upload_slot_id: string;
+        };
+        /** @description Detail catatan: data catatan dan ringkasan penyelesaian. */
+        ManualSettlementNoteDetailDto: {
+            note: components["schemas"]["ManualSettlementNoteDto"];
+            /** @description Ringkasan penyelesaian di luar aplikasi; `null` bila kunci datanya sudah dimusnahkan (retensi). */
+            summary?: string | null;
+        };
+        /** @description Bentuk dokumentasi respons detail catatan. */
+        ManualSettlementNoteDetailEnvelope: {
+            data: components["schemas"]["ManualSettlementNoteDetailDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /** @description Satu catatan penyelesaian (tanpa ringkasan). */
+        ManualSettlementNoteDto: {
+            /**
+             * Format: int64
+             * @example 1100000
+             */
+            amount_idr: number;
+            /** @example 01890a5d-ac96-774b-bcce-b302099a8057 */
+            b2b_payment_receipt_id?: string | null;
+            case_kind: components["schemas"]["ManualSettlementCaseKindDto"];
+            /** @example PT Contoh Sehat Sejahtera */
+            company_legal_name?: string | null;
+            counterparty_kind: components["schemas"]["ManualSettlementCounterpartyDto"];
+            /** Format: date-time */
+            created_at: string;
+            /** @description Pemanggil adalah pencatat (tidak boleh memutuskan). */
+            created_by_me: boolean;
+            /** Format: date-time */
+            decided_at?: string | null;
+            /** @description Pemanggil adalah penyetuju atau penolak. */
+            decided_by_me: boolean;
+            /** @example 01890a5d-ac96-774b-bcce-b302099a8057 */
+            id: string;
+            /** @example INV/2026/12/000123 */
+            invoice_number?: string | null;
+            reversal?: components["schemas"]["ManualSettlementReversalRefDto"] | null;
+            /**
+             * @description Catatan asal yang dibalik oleh catatan ini (AC4); kosong untuk catatan asal.
+             * @example 01890a5d-ac96-774b-bcce-b302099a8057
+             */
+            reverses_id?: string | null;
+            status: components["schemas"]["ManualSettlementApprovalStatusDto"];
+        };
+        /** @description `data` daftar tanpa paginasi, sama dengan `envelope::ItemList`. */
+        ManualSettlementNoteListData: {
+            items: components["schemas"]["ManualSettlementNoteDto"][];
+        };
+        /** @description Bentuk dokumentasi respons daftar catatan. */
+        ManualSettlementNoteListEnvelope: {
+            data: components["schemas"]["ManualSettlementNoteListData"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /** @description Hasil pencatatan atau keputusan catatan. */
+        ManualSettlementNoteResultDto: {
+            /** @example 01890a5d-ac96-774b-bcce-b302099a8057 */
+            id: string;
+            status: components["schemas"]["ManualSettlementApprovalStatusDto"];
+        };
+        /** @description Bentuk dokumentasi respons pencatatan atau keputusan catatan. */
+        ManualSettlementNoteResultEnvelope: {
+            data: components["schemas"]["ManualSettlementNoteResultDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /** @description Pembalik hidup (menunggu atau disetujui) atas catatan asal. */
+        ManualSettlementReversalRefDto: {
+            /** @example 01890a5d-ac96-774b-bcce-b302099a8057 */
+            id: string;
+            status: components["schemas"]["ManualSettlementApprovalStatusDto"];
+        };
+        /** @description Permintaan catatan pembalik (AC4). */
+        ManualSettlementReversalRequest: {
+            /** @description Alasan koreksi, 1–1.000 karakter. Disimpan terenkripsi. */
+            summary: string;
+            /**
+             * @description Slot unggah bukti koreksi.
+             * @example 01890a5d-ac96-774b-bcce-b302099a8057
+             */
+            upload_slot_id: string;
+        };
         /** @description Satu baris riwayat margin rekanan (US-809 AC1). */
         MarginRuleDto: {
             /** Format: date-time */
@@ -12804,6 +13230,298 @@ export interface operations {
             };
         };
     };
+    corporate_order_manual_closure_list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Daftar pengajuan. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ManualClosureListEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan Keuangan. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    corporate_order_manual_closure_request: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ManualClosureCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description Pengajuan tersimpan, menunggu persetujuan. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ManualClosureResultEnvelope"];
+                };
+            };
+            /** @description Badan permintaan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan Keuangan. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3156: pesanan tidak berstatus Lunas, menunggu jadwal atau Terjadwal. 3157: pesanan sudah punya pengajuan yang menunggu. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan bukan application/json. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 1001: alasan kosong atau lebih dari 1.000 karakter, nomor invoice atau catatan tidak ditemukan. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan atau penyimpanan kunci tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    corporate_order_manual_closure_detail: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID pengajuan (UUID). */
+                closure_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Detail pengajuan. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ManualClosureDetailEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan Keuangan. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Pengajuan tidak ditemukan. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan atau penyimpanan kunci tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    corporate_order_manual_closure_decide: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID pengajuan (UUID). */
+                closure_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ManualSettlementDecisionRequest"];
+            };
+        };
+        responses: {
+            /** @description Keputusan tercatat. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ManualClosureResultEnvelope"];
+                };
+            };
+            /** @description Badan permintaan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan Keuangan. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Pengajuan tidak ditemukan. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3005: pengajuan sudah diputuskan. 3147: Anda pengaju. 3156: status pesanan berubah sejak diajukan. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan bukan application/json. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Isian tidak valid. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     corporate_order_list_backoffice: {
         parameters: {
             query?: {
@@ -15072,6 +15790,521 @@ export interface operations {
                 };
             };
             /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    manual_settlement_case_list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Antrean kasus. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ManualSettlementCaseListEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan Keuangan. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    manual_settlement_note_list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Daftar catatan. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ManualSettlementNoteListEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan Keuangan. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    manual_settlement_note_record: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ManualSettlementNoteCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description Catatan tersimpan, menunggu persetujuan. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ManualSettlementNoteResultEnvelope"];
+                };
+            };
+            /** @description Badan permintaan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan Keuangan. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Slot unggah bukti tidak ditemukan. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan permintaan atau berkas melebihi batas. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan bukan application/json, atau isi berkas bukan JPG/PNG/PDF yang aman. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Isian tidak valid (per field), termasuk nomor invoice atau kasus antrean tidak ditemukan. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan atau penyimpanan kunci tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    manual_settlement_note_detail: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID catatan (UUID). */
+                note_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Detail catatan. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ManualSettlementNoteDetailEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan Keuangan. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Catatan tidak ditemukan. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan atau penyimpanan kunci tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    manual_settlement_note_decide: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID catatan (UUID). */
+                note_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ManualSettlementDecisionRequest"];
+            };
+        };
+        responses: {
+            /** @description Keputusan tercatat. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ManualSettlementNoteResultEnvelope"];
+                };
+            };
+            /** @description Badan permintaan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan Keuangan. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Catatan tidak ditemukan. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3005: catatan sudah diputuskan. 3147: Anda pencatat catatan ini. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan bukan application/json. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Isian tidak valid. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    manual_settlement_evidence_download_url: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID catatan (UUID). */
+                note_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description URL unduh berumur pendek. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentUrlEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan Keuangan. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Catatan atau berkas tidak ditemukan. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    manual_settlement_note_reverse: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID catatan asal (UUID). */
+                note_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ManualSettlementReversalRequest"];
+            };
+        };
+        responses: {
+            /** @description Pembalik tersimpan, menunggu persetujuan. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ManualSettlementNoteResultEnvelope"];
+                };
+            };
+            /** @description Badan permintaan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan Keuangan. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Catatan atau slot unggah tidak ditemukan. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3005: catatan asal belum disetujui, sudah punya pembalik hidup, atau sendiri pembalik. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan permintaan atau berkas melebihi batas. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan bukan application/json, atau isi berkas bukan JPG/PNG/PDF yang aman. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Isian tidak valid (per field). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan atau penyimpanan kunci tidak tersedia. */
             503: {
                 headers: {
                     [name: string]: unknown;

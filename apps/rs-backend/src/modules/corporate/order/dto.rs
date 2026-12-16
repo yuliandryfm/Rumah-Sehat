@@ -36,6 +36,9 @@ pub(super) enum CorporateOrderStatusDto {
     Completed,
     /// Dibatalkan.
     Cancelled,
+    /// Ditutup manual (US-1925 AC9): pesanan sesudah bayar yang diselesaikan di luar aplikasi; tidak dapat dijadwalkan
+    /// atau dibatalkan. Alasan internal Keuangan tidak ditampilkan ke HR.
+    ClosedManually,
 }
 
 impl From<CorporateOrderStatus> for CorporateOrderStatusDto {
@@ -46,6 +49,7 @@ impl From<CorporateOrderStatus> for CorporateOrderStatusDto {
             CorporateOrderStatus::Scheduled => Self::Scheduled,
             CorporateOrderStatus::Completed => Self::Completed,
             CorporateOrderStatus::Cancelled => Self::Cancelled,
+            CorporateOrderStatus::ClosedManually => Self::ClosedManually,
         }
     }
 }
@@ -58,6 +62,7 @@ impl From<CorporateOrderStatusDto> for CorporateOrderStatus {
             CorporateOrderStatusDto::Scheduled => Self::Scheduled,
             CorporateOrderStatusDto::Completed => Self::Completed,
             CorporateOrderStatusDto::Cancelled => Self::Cancelled,
+            CorporateOrderStatusDto::ClosedManually => Self::ClosedManually,
         }
     }
 }

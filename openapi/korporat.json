@@ -5915,7 +5915,8 @@
           "paid_awaiting_schedule",
           "scheduled",
           "completed",
-          "cancelled"
+          "cancelled",
+          "closed_manually"
         ],
         "properties": {
           "awaiting_payment": {
@@ -5927,6 +5928,13 @@
           "cancelled": {
             "type": "integer",
             "format": "int64",
+            "example": 0,
+            "minimum": 0
+          },
+          "closed_manually": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Ditutup manual (US-1925 AC9).",
             "example": 0,
             "minimum": 0
           },
@@ -7883,7 +7891,8 @@
           "paid_awaiting_schedule",
           "scheduled",
           "completed",
-          "cancelled"
+          "cancelled",
+          "closed_manually"
         ]
       },
       "CorporateOrderSummaryDto": {

@@ -133,6 +133,19 @@ pub fn corporate_office_contact_changed() -> Notification {
     )
 }
 
+/// Pesanan korporat ditutup manual oleh tim Ruang Sehat setelah kasusnya diselesaikan di luar aplikasi (US-1925 AC6;
+/// kejadian `corporate_order_closed_manually`, `[USER]` Q5 = A, KEPUTUSAN-1638). Tanpa nominal, nomor invoice, dan
+/// alasan internal Keuangan (AC6 "email tanpa nominal", AC9 "HR tidak melihat alasan internal"); status dibaca HR di
+/// menu Pesanan member area. Teks DRAF netral; wajib diganti teks yang disetujui user sebelum production (TD-420).
+pub fn corporate_order_closed_manually() -> Notification {
+    Notification::with_button(
+        "Pesanan layanan korporat Anda ditutup",
+        "Pesanan layanan korporat ditutup",
+        "Salah satu pesanan layanan perusahaan Anda telah ditutup oleh tim Ruang Sehat setelah penyelesaiannya disepakati. Pesanan ini tidak akan dijadwalkan atau dilaksanakan. Statusnya dapat dilihat di menu Pesanan pada member area korporat Ruang Sehat. Bila ada pertanyaan, hubungi Layanan Pelanggan Ruang Sehat.",
+        CORPORATE_BUTTON_LABEL,
+    )
+}
+
 /// Seluruh templat katalog (untuk test lintas templat).
 pub fn all() -> Vec<Notification> {
     vec![
@@ -147,5 +160,6 @@ pub fn all() -> Vec<Notification> {
         corporate_legal_change_decision(false),
         corporate_super_admin_assigned(),
         corporate_office_contact_changed(),
+        corporate_order_closed_manually(),
     ]
 }

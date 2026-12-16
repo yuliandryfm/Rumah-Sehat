@@ -183,6 +183,12 @@ export function DetailPesanan({ csrfToken, id, klien, arahkan }: DetailPesananPr
           Buat pesanan pengganti bila Anda masih memerlukan layanan ini.
         </Alert>
       ) : null}
+      {data.status === "closed_manually" ? (
+        <Alert variant="info" title="Pesanan ditutup oleh tim Ruang Sehat">
+          Penyelesaian pesanan ini sudah disepakati dengan tim Ruang Sehat, jadi pesanan tidak akan dijadwalkan atau
+          dilaksanakan. Hubungi Layanan Pelanggan Ruang Sehat bila ada pertanyaan.
+        </Alert>
+      ) : null}
       {galatBatal === null ? null : (
         <Alert variant="danger" title="Pesanan tidak dibatalkan">
           {galatBatal.pesan}

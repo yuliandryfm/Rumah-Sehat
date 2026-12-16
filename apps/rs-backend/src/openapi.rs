@@ -162,6 +162,7 @@ pub struct OpsApiDoc;
         (name = "corporate-access-recovery", description = "Pemulihan akses HR oleh Layanan Pelanggan dan Verifikator (ADR-032 butir 7.3)"),
         (name = "corporate-invoices", description = "Invoice B2B korporat: pembatalan dan invoice pengganti oleh Keuangan (US-1909 AC2, CR-047 Paket 5a)"),
         (name = "corporate-order-schedule", description = "Penetapan jadwal pesanan korporat setelah invoice lunas (US-1911)"),
+        (name = "manual-settlement", description = "Catatan penyelesaian kasus khusus dan penutupan manual pesanan korporat oleh Keuangan, empat mata (US-1925)"),
         (name = "service-catalog", description = "Master jenis layanan, layanan dan harga rekanan saat onboarding (CR-047 C8, KEPUTUSAN-547)"),
         (name = "complaint", description = "Tiket keluhan oleh Layanan Pelanggan (US-1104)"),
         (name = "data-subject-request", description = "Permintaan hak subjek data UU PDP oleh Petugas PDP: antrean menurut batas waktu, detail, mulai proses, dan keputusan dengan tanggapan (US-1603)"),

@@ -1,0 +1,95 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT r.id, r.created_at, r.amount_idr, r.assessment, i.invoice_number, i.company_legal_name,\n                  EXISTS (SELECT 1 FROM app.b2b_manual_settlement_note n\n                           WHERE n.b2b_payment_receipt_id = r.id AND n.reverses_id IS NULL\n                             AND NOT EXISTS (SELECT 1 FROM app.b2b_manual_settlement_note_decision d\n                                              WHERE d.b2b_manual_settlement_note_id = n.id\n                                                AND d.decision = 'rejected')) AS \"noted!\"\n           FROM app.b2b_payment_receipt r\n           JOIN app.b2b_invoice i ON i.id = r.b2b_invoice_id\n           WHERE r.assessment <> 'capturable'\n           ORDER BY r.created_at DESC, r.id DESC\n           LIMIT $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "b2b_payment_receipt",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "b2b_payment_receipt",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "amount_idr",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "b2b_payment_receipt",
+            "name": "amount_idr"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "assessment",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "b2b_payment_receipt",
+            "name": "assessment"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "invoice_number",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "b2b_invoice",
+            "name": "invoice_number"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "company_legal_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "b2b_invoice",
+            "name": "company_legal_name"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "noted!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      null
+    ]
+  },
+  "hash": "82638591cd12767a76558954a7b2e876826b6fbf87673de9cc2627f1189dabbd"
+}

@@ -22,6 +22,7 @@ const pesanan = (o: Partial<RingkasanBeranda["orders"]> = {}): RingkasanBeranda[
   scheduled: 0,
   completed: 0,
   cancelled: 0,
+  closed_manually: 0,
   ...o,
 });
 
@@ -99,6 +100,13 @@ describe("angka pesanan dari hitungan server", () => {
     const o = pesanan({ awaiting_payment: 2, scheduled: 1, cancelled: 3 });
     expect(jumlahPesanan(o)).toBe(6);
     expect(rincianPesanan(o)).toBe("2 menunggu pembayaran · 1 terjadwal · 3 dibatalkan");
+  });
+
+  // trace: US-1925 AC9 (pesanan "Ditutup manual" ikut dihitung dan disebut)
+  test("pesanan ditutup manual ikut dihitung", () => {
+    const o = pesanan({ scheduled: 1, closed_manually: 2 });
+    expect(jumlahPesanan(o)).toBe(3);
+    expect(rincianPesanan(o)).toBe("1 terjadwal · 2 ditutup manual");
   });
 
   test("tanpa pesanan", () => {
