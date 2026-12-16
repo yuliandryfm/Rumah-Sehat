@@ -5,6 +5,8 @@
 use super::confirm::QuoteView;
 use super::domain::{CorporateOrderStatus, LocationKind};
 use super::participants::{OrderParticipantItem, PreviewItem, PreviewView};
+use super::patient_services::PatientServiceView;
+use super::schedule::ScheduleView;
 use super::selection::{CountStatus, Selection};
 use super::service::{HistoryView, LockedPriceView, OrderDetailView, OrderView};
 use crate::modules::catalog::api::{PackageKind, PartyTax, TaxTreatment};
@@ -152,8 +154,121 @@ pub(super) struct CorporateOrderDetailDto {
     /// Pilihan peserta saat konfirmasi (CR-051 P4, US-1906 AC2). Kosong untuk pesanan sebelum CR-051 yang tidak punya
     /// daftar peserta beku (KEPUTUSAN-1427).
     participant_selection: Option<CorporateOrderParticipantSelectionDto>,
+    /// Jadwal pelaksanaan (US-1911 AC1); kosong selama pesanan belum Terjadwal.
+    schedule: Option<CorporateOrderScheduleDto>,
     /// Linimasa status, terlama dulu.
     status_history: Vec<CorporateOrderStatusChangeDto>,
+}
+
+/// Jadwal pelaksanaan pesanan korporat (US-1911 AC1, AB-40). Jam ditampilkan dalam zona waktu `time_zone` dengan label
+/// zonanya (mis. "10.00 WITA").
+#[derive(Debug, Serialize, ToSchema)]
+pub(super) struct CorporateOrderScheduleDto {
+    /// Saat mulai pelaksanaan (RFC 3339).
+    #[schema(format = DateTime, example = "2027-01-20T01:00:00Z")]
+    starts_at: String,
+    /// Zona waktu lokasi rekanan pelaksana (nama IANA: `Asia/Jakarta` WIB, `Asia/Makassar` WITA, `Asia/Jayapura` WIT).
+    #[schema(example = "Asia/Makassar")]
+    time_zone: String,
+    /// Alamat pelaksanaan: alamat on-site pesanan, atau alamat rekanan untuk lokasi di rekanan.
+    #[schema(example = "Jl. Contoh Raya No. 10, Denpasar, Bali")]
+    location_address: String,
+    /// Saat jadwal ditetapkan.
+    #[schema(format = DateTime)]
+    scheduled_at: String,
+}
+
+impl CorporateOrderScheduleDto {
+    pub(super) fn from_view(v: ScheduleView) -> Result<Self, CorporateError> {
+        Ok(Self {
+            starts_at: ts(v.starts_at)?,
+            time_zone: v.time_zone,
+            location_address: v.location_address,
+            scheduled_at: ts(v.scheduled_at)?,
+        })
+    }
+}
+
+/// Permintaan penetapan jadwal pesanan korporat oleh admin Ruang Sehat (US-1911 AC1).
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct CorporateOrderScheduleRequest {
+    /// Saat mulai pelaksanaan (RFC 3339 dengan offset, mis. `2027-01-20T09:00:00+08:00`), wajib setelah saat ini. Jadwal
+    /// ditampilkan dalam zona waktu rekanan pelaksana (AB-40).
+    #[schema(format = DateTime, example = "2027-01-20T09:00:00+08:00")]
+    pub(super) starts_at: String,
+}
+
+/// Hasil penetapan jadwal.
+#[derive(Debug, Serialize, ToSchema)]
+pub(super) struct CorporateOrderScheduledDto {
+    #[schema(example = "01890a5d-ac96-774b-bcce-b302099a8057")]
+    corporate_order_id: String,
+    status: CorporateOrderStatusDto,
+    schedule: CorporateOrderScheduleDto,
+}
+
+impl CorporateOrderScheduledDto {
+    pub(super) fn new(order_id: foundation::Uuid, v: ScheduleView) -> Result<Self, CorporateError> {
+        Ok(Self {
+            corporate_order_id: order_id.hyphenated().to_string(),
+            status: CorporateOrderStatus::Scheduled.into(),
+            schedule: CorporateOrderScheduleDto::from_view(v)?,
+        })
+    }
+}
+
+/// Parameter daftar layanan korporat peserta.
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+#[serde(deny_unknown_fields)]
+pub(super) struct PatientCorporateServiceListParams {
+    /// Kursor halaman berikutnya dari `meta.next_cursor`.
+    pub(super) cursor: Option<String>,
+    /// Jumlah item per halaman (1-100, bawaan 20).
+    #[param(minimum = 1, maximum = 100)]
+    pub(super) limit: Option<i64>,
+}
+
+/// Satu layanan korporat yang ditautkan peserta (US-1911 AC3): perusahaan, paket, rekanan, status, dan jadwal.
+#[derive(Debug, Serialize, ToSchema)]
+pub(super) struct PatientCorporateServiceDto {
+    #[schema(example = "01890a5d-ac96-774b-bcce-b302099a8057")]
+    corporate_order_id: String,
+    /// Saat peserta menautkan undangan.
+    #[schema(format = DateTime)]
+    linked_at: String,
+    /// Nama perusahaan pemesan.
+    #[schema(example = "PT Contoh Sejahtera")]
+    company_name: String,
+    /// Nama paket saat pesanan dikonfirmasi.
+    #[schema(example = "Paket MCU dasar")]
+    service_name: String,
+    /// Nama rekanan pelaksana saat pesanan dikonfirmasi.
+    #[schema(example = "Klinik Contoh Sehat")]
+    partner_name: String,
+    status: CorporateOrderStatusDto,
+    location_kind: CorporateOrderLocationDto,
+    /// Jadwal pelaksanaan; kosong selama belum dijadwalkan.
+    schedule: Option<CorporateOrderScheduleDto>,
+}
+
+impl PatientCorporateServiceDto {
+    pub(super) fn from_view(v: PatientServiceView) -> Result<Self, CorporateError> {
+        Ok(Self {
+            corporate_order_id: v.order_id.hyphenated().to_string(),
+            linked_at: ts(v.linked_at)?,
+            company_name: v.company_name,
+            service_name: v.service_name,
+            partner_name: v.partner_name,
+            status: v.status.into(),
+            location_kind: v.location_kind.into(),
+            schedule: v
+                .schedule
+                .map(CorporateOrderScheduleDto::from_view)
+                .transpose()?,
+        })
+    }
 }
 
 /// Rincian harga yang dikunci saat konfirmasi (US-1906 AC1-AC2, AB-81). PPN sebagai baris terpisah (AB-10a).
@@ -508,6 +623,21 @@ envelope_schema!(
 );
 
 envelope_schema!(
+    /// Bentuk dokumentasi respons penetapan jadwal pesanan korporat.
+    CorporateOrderScheduledEnvelope {
+        data: CorporateOrderScheduledDto
+    }
+);
+
+envelope_schema!(
+    /// Bentuk dokumentasi respons daftar layanan korporat peserta.
+    PatientCorporateServiceListEnvelope {
+        page: PatientCorporateServiceDto,
+        PatientCorporateServicePageData
+    }
+);
+
+envelope_schema!(
     /// Bentuk dokumentasi respons daftar pesanan korporat.
     CorporateOrderListEnvelope {
         page: CorporateOrderSummaryDto,
@@ -581,6 +711,10 @@ impl CorporateOrderDetailDto {
                     })
                 })
                 .collect::<Result<_, CorporateError>>()?,
+            schedule: v
+                .schedule
+                .map(CorporateOrderScheduleDto::from_view)
+                .transpose()?,
         })
     }
 }

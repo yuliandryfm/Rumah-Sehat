@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.corporate_client (id, legal_name, nib, npwp, office_address, office_phone, status, origin) VALUES ($1, $2, $3, $4, 'Jl. Uji Gateway No. 1', '0210000000', 'active', 'self_registered')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "4a7ca7dc0672aa069fd75341815de59477bc85adcab3f162d16891a9f48d4a76"
+}

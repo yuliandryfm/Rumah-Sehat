@@ -99,6 +99,21 @@ pub(super) async fn order_owner(
     .await
 }
 
+/// Rekanan pelaksana pesanan `order_id` milik perusahaan `client_id` di transaksi pemanggil (selain itu `None`).
+pub(in crate::modules::corporate) async fn order_partner(
+    conn: &mut PgConnection,
+    client_id: Uuid,
+    order_id: Uuid,
+) -> Result<Option<Uuid>, sqlx::Error> {
+    sqlx::query_scalar!(
+        "SELECT partner_id FROM app.corporate_order WHERE id = $1 AND corporate_client_id = $2",
+        order_id,
+        client_id,
+    )
+    .fetch_optional(conn)
+    .await
+}
+
 /// Pesanan `order_id` milik perusahaan `client_id` (selain itu `None`).
 pub(super) async fn find_order(
     pool: &PgPool,

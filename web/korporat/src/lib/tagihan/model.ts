@@ -6,6 +6,10 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const NOMOR = /^IV-[0-9]{6}-[0-9A-HJKMNP-TV-Z]{6}$/;
 export const rujukanSah = (rujukan: string): boolean => UUID.test(rujukan) || NOMOR.test(rujukan);
 
+/** Referensi pembayaran `KP-YYMMDD-XXXXXX` (ADR-036 butir 6, alfabet sama dengan nomor invoice); selain itu tidak diteruskan. */
+const REFERENSI_BAYAR = /^KP-[0-9]{6}-[0-9A-HJKMNP-TV-Z]{6}$/;
+export const referensiBayarSah = (referensi: string): boolean => REFERENSI_BAYAR.test(referensi);
+
 /**
  * Tampilan rekening tujuan di detail invoice: bank, pemilik, dan nomor rekening LENGKAP dari salinan invoice (PRD US-1909
  * AC1; `[USER]` Telegram 2026-12-06, KEPUTUSAN-1392, mengganti penanda brief KR-28). Bila keputusan itu berubah, cukup ubah

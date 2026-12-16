@@ -7,6 +7,13 @@ export type RingkasanInvoice = S["CorporateInvoiceSummaryDto"];
 export type DetailInvoice = S["CorporateInvoiceDetailDto"];
 export type BarisInvoice = S["CorporateInvoiceLineDto"];
 export type RekeningInvoice = S["CorporateInvoiceBankAccountDto"];
+export type PilihanBayar = S["CorporateInvoicePaymentOptionsDto"];
+export type MetodeBayar = S["CorporatePaymentMethodDto"];
+export type PercobaanBayar = S["CorporatePaymentAttemptDto"];
+export type InstruksiBayar = S["CorporatePaymentInstructionDto"];
+export type SimulasiBayar = S["CorporatePaymentSimulationDto"];
+/** Hasil pilihan pengguna demo di halaman bayar tiruan (KEPUTUSAN-1773). */
+export type HasilSimulasi = S["CorporatePaymentSimulationOutcomeDto"];
 
 export type { Gagal, Hasil, HalamanApi };
 
@@ -26,6 +33,19 @@ export interface KlienTagihan {
   detail(rujukan: string): Promise<Hasil<DetailInvoice>>;
   /** PDF invoice (US-1909 AC3); server mencatat unduhan (E-12) sebelum berkas dikirim. */
   unduh(rujukan: string): Promise<Hasil<BerkasInvoice>>;
+  /** Metode pembayaran gateway beserta biaya dan nominal dari server, serta percobaan terakhir (US-1921 AC1-AC3). */
+  pilihanBayar(rujukan: string): Promise<Hasil<PilihanBayar>>;
+  /**
+   * Membuat instruksi pembayaran DOKU (US-1921 AC2-AC9). `kunci` = UUID per tindakan "Bayar": kiriman ulang dengan kunci
+   * sama tidak membuat instruksi kedua.
+   */
+  bayar(rujukan: string, metode: MetodeBayar, kunci: string): Promise<Hasil<InstruksiBayar>>;
+  /** Mengambil ulang tautan instruksi aktif (US-1921 AC6). */
+  lanjutkan(rujukan: string): Promise<Hasil<InstruksiBayar>>;
+  /** SIMULASI (demo, KEPUTUSAN-1773): rincian halaman bayar tiruan; di luar mode simulasi server menjawab 404. */
+  simulasi(referensi: string): Promise<Hasil<SimulasiBayar>>;
+  /** SIMULASI: menjalankan hasil pembayaran pilihan pengguna demo lewat jalur notifikasi server yang sama. */
+  hasilSimulasi(referensi: string, hasil: HasilSimulasi): Promise<Hasil<SimulasiBayar>>;
 }
 
 interface Respons {
@@ -72,6 +92,42 @@ export function buatKlienTagihan(csrfToken: string, opsi: OpsiKlien = {}): Klien
       ),
     detail: (rujukan) =>
       kerjakan(c.GET("/v1/corporate/invoices/{b2b_invoice_id}", { params: { path: { b2b_invoice_id: rujukan } } }), (r) => bacaData(r.data) as DetailInvoice),
+    pilihanBayar: (rujukan) =>
+      kerjakan(
+        c.GET("/v1/corporate/invoices/{b2b_invoice_id}/payment-options", { params: { path: { b2b_invoice_id: rujukan } } }),
+        (r) => bacaData(r.data) as PilihanBayar,
+      ),
+    bayar: (rujukan, metode, kunci) =>
+      kerjakan(
+        c.POST("/v1/corporate/invoices/{b2b_invoice_id}/payment-attempts", {
+          params: { path: { b2b_invoice_id: rujukan } },
+          body: {
+            idempotency_key: kunci,
+            method_code: metode.method_code,
+            payment_method_fee_id: metode.payment_method_fee_id,
+            fee_idr: metode.fee_idr,
+          },
+        }),
+        (r) => bacaData(r.data) as InstruksiBayar,
+      ),
+    lanjutkan: (rujukan) =>
+      kerjakan(
+        c.POST("/v1/corporate/invoices/{b2b_invoice_id}/payment-instruction-resumes", { params: { path: { b2b_invoice_id: rujukan } } }),
+        (r) => bacaData(r.data) as InstruksiBayar,
+      ),
+    simulasi: (referensi) =>
+      kerjakan(
+        c.GET("/v1/corporate/payment-simulations/{gateway_order_ref}", { params: { path: { gateway_order_ref: referensi } } }),
+        (r) => bacaData(r.data) as SimulasiBayar,
+      ),
+    hasilSimulasi: (referensi, hasil) =>
+      kerjakan(
+        c.POST("/v1/corporate/payment-simulations/{gateway_order_ref}/outcomes", {
+          params: { path: { gateway_order_ref: referensi } },
+          body: { outcome: hasil },
+        }),
+        (r) => bacaData(r.data) as SimulasiBayar,
+      ),
     unduh: async (rujukan) => {
       const f = fetchBff ?? fetch;
       let r: Response;

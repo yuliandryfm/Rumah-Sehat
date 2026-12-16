@@ -138,6 +138,12 @@ SELECT pg_temp.uji_nol('A19 trigger non-util di skema app hanya yang terdaftar d
                                              ('corporate_participant_group', 'tg_corporate_participant_group_identity_immutable'),  -- CR-051 P3, identitas dan tenant grup tetap, hapus lunak tidak dibalik
                                              ('corporate_participant_group_member', 'tg_corporate_participant_group_member_identity_immutable'),  -- CR-051 P3, grup, peserta, dan tenant keanggotaan tetap, hapus lunak tidak dibalik
                                              ('participant_import_batch', 'tg_participant_import_batch_server_time'),  -- CR-051 P5, jam server konfirmasi impor (acuan retensi)
+                                             ('b2b_payment_attempt', 'tg_b2b_pay_attempt_invoice_guard'),  -- CR-057 P3A, percobaan hanya atas invoice Terbit, nominal = total, sebelum jatuh tempo (physical schema §16 3A)
+                                             ('b2b_payment_attempt_status_event', 'tg_b2b_pay_attempt_status_event_chain'),  -- CR-057 P3A, rantai versi riwayat percobaan
+                                             ('b2b_payment_attempt_state', 'tg_b2b_pay_attempt_state_forward_only'),  -- CR-057 P3A, proyeksi percobaan maju saja
+                                             ('b2b_fund_split_instruction_line', 'tg_b2b_split_line_account_guard'),  -- CR-057 P3A, split hanya ke rekening settlement Aktif (ADR-036 butir 2)
+                                             ('b2b_payment_capture', 'tg_b2b_pay_capture_guard'),  -- CR-057 P3B, tangkapan hanya dari penerimaan capturable bernominal invoice
+                                             ('corporate_order_schedule', 'tg_co_schedule_requires_paid'),  -- US-1911 AC2, jadwal hanya untuk pesanan Terjadwal berinvoice Lunas (AB-83)
                                              ('corporate_invitation_status_event', 'tg_corp_inv_status_event_version_chain'),  -- US-1908, rantai versi riwayat undangan peserta
                                              ('corporate_invitation_state', 'tg_corp_inv_state_forward_only'),  -- US-1908, proyeksi undangan maju saja
                                              ('partner_bank_account', 'tg_partner_bank_account_guard'),  -- CR-057 P1A, kolom rekening tetap dan transisi status hanya lewat keputusan Verifikator (ADR-036 butir 12)

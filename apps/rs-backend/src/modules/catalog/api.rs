@@ -16,6 +16,7 @@ pub use super::partner_slot::{PartnerSlotView, REMOVED_BY_PARTNER, SlotSyncCount
 pub use super::patient_booking::{
     BookingPartnerType, OfferUnitPrice, PartnerCard, RegistrationOffer,
 };
+pub use super::payment_target::{CorporatePaymentTarget, SettlementAccount};
 pub use super::pricing::{
     CorporateQuote, CorporateQuoteError, EffectiveTaxRate, FeeTreatmentTerms, MarginSource,
     MarginTerms, PartyTax, PpnSplit, QuoteRejection, TaxProfileTerms, TaxRateError,
@@ -198,4 +199,26 @@ pub async fn booking_slot(
 /// US-403/US-406: nama dan alamat rekanan `ids`, termasuk yang terhapus lunak atau tidak aktif.
 pub async fn partner_cards(pool: &PgPool, ids: &[Uuid]) -> Result<Vec<PartnerCard>, CatalogError> {
     super::patient_booking::partner_cards(pool, ids).await
+}
+
+/// Kesiapan rekanan `partner_id` untuk pembayaran invoice korporat lewat payment gateway (CR-057 Paket 3, US-1921 AC8):
+/// rekening settlement Aktif beserta ID settlement DOKU, penanda perjanjian korporat yang berlaku, dan apakah perlakuan
+/// PPN biaya layanan pembayaran sudah diisi (ADR-036 butir 2, 4, 9; TD-646). Satu pernyataan pada `conn`; tidak menulis
+/// apa pun.
+pub async fn corporate_payment_target(
+    conn: &mut PgConnection,
+    partner_id: Uuid,
+) -> Result<CorporatePaymentTarget, CatalogError> {
+    super::payment_target::corporate_payment_target(conn, partner_id)
+        .await
+        .map_err(|_| CatalogError::Database)
+}
+
+/// Zona waktu rekanan pelaksana (nama IANA, AB-40) untuk jadwal pesanan korporat (US-1911 AC1), dibaca di transaksi
+/// pemanggil tanpa kunci baris. `None` = rekanan tidak ada.
+pub async fn partner_time_zone(
+    conn: &mut PgConnection,
+    partner_id: Uuid,
+) -> Result<Option<String>, CatalogError> {
+    super::patient_booking::partner_time_zone(conn, partner_id).await
 }

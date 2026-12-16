@@ -1,0 +1,183 @@
+//! Handler jadwal pesanan korporat (US-1911):
+//! - `PUT /backoffice/v1/corporate-orders/{corporate_order_id}/schedule` (realm `admin`, kebijakan
+//!   `policy::order_scheduler`): penetapan jadwal setelah invoice lunas (AC1, AC2). Lihat `schedule.rs`.
+//! - `GET /patient/v1/corporate-services` (realm `pasien`, kebijakan `policy::patient_corporate_services`): layanan
+//!   korporat yang ditautkan peserta beserta jadwalnya (AC3). Lihat `patient_services.rs`.
+//!
+//! Respons `no-store`.
+
+use super::dto::{
+    CorporateOrderScheduleRequest, CorporateOrderScheduledDto, CorporateOrderScheduledEnvelope,
+    PatientCorporateServiceDto, PatientCorporateServiceListEnvelope,
+    PatientCorporateServiceListParams,
+};
+use super::{patient_services, schedule};
+use crate::app::AppState;
+use crate::http_support::{ApiFailure, ApiSuccess};
+use crate::modules::corporate::domain::QueueCursor;
+use crate::modules::corporate::error::CorporateError;
+use crate::modules::corporate::policy;
+use crate::openapi::ErrorEnvelope;
+use authz::{PolicyRouter, Principal};
+use axum::extract::rejection::{JsonRejection, QueryRejection};
+use axum::extract::{Path, Query, State};
+use axum::http::HeaderValue;
+use axum::http::header::CACHE_CONTROL;
+use axum::response::{IntoResponse, Response};
+use axum::{Extension, Json};
+use envelope::{FieldError, Success};
+use foundation::{CorrelationId, Uuid};
+use time::OffsetDateTime;
+use time::format_description::well_known::Rfc3339;
+use utoipa_axum::routes;
+
+pub(super) fn backoffice_router() -> PolicyRouter<AppState> {
+    PolicyRouter::new().routes(policy::order_scheduler(), routes!(set_schedule))
+}
+
+pub(super) fn patient_router() -> PolicyRouter<AppState> {
+    PolicyRouter::new().routes(
+        policy::patient_corporate_services(),
+        routes!(list_patient_services),
+    )
+}
+
+fn no_store(mut r: Response) -> Response {
+    r.headers_mut()
+        .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    r
+}
+
+fn fail(state: &AppState, cid: CorrelationId, e: CorporateError) -> Response {
+    if let CorporateError::Internal(what) = &e {
+        tracing::error!(error = *what, "corporate_order_schedule_request_failed");
+    }
+    no_store(ApiFailure::new(e, cid, state.problem_type_base()).into_response())
+}
+
+fn invalid_starts_at() -> CorporateError {
+    CorporateError::Validation(vec![FieldError::new(
+        "starts_at",
+        "invalid_format",
+        "Waktu mulai wajib diisi dalam format tanggal dan jam RFC 3339 dengan zona waktu",
+    )])
+}
+
+fn body_error(e: &JsonRejection) -> CorporateError {
+    match e {
+        e if crate::http_support::json_body_too_large(e) => CorporateError::PayloadTooLarge,
+        JsonRejection::MissingJsonContentType(_) => CorporateError::UnsupportedMediaType,
+        JsonRejection::JsonDataError(_) => invalid_starts_at(),
+        _ => CorporateError::BadRequest,
+    }
+}
+
+/// Menetapkan jadwal pelaksanaan pesanan korporat yang invoicenya sudah Lunas (US-1911 AC1, AC2; AB-83): pesanan menjadi
+/// Terjadwal dan HR serta peserta tertaut melihat tanggal, jam dalam zona waktu rekanan pelaksana (AB-40), dan lokasi.
+/// Pihak dan cara konfirmasi rekanan `[TIDAK DIKETAHUI]` (PT-63): admin mencatat jadwal yang sudah dikonfirmasi klinik.
+/// Satu jadwal per pesanan; perubahan jadwal belum tersedia (PT-63).
+#[utoipa::path(
+    put,
+    path = "/backoffice/v1/corporate-orders/{corporate_order_id}/schedule",
+    tag = "corporate-order-schedule",
+    operation_id = "corporate_order_schedule_set",
+    security(("bearer" = [])),
+    params(("corporate_order_id" = String, Path, description = "ID pesanan korporat (UUID).")),
+    request_body(content = CorporateOrderScheduleRequest, content_type = "application/json"),
+    responses(
+        (status = 200, description = "Jadwal tersimpan; pesanan Terjadwal.", body = CorporateOrderScheduledEnvelope, content_type = "application/json"),
+        (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 401, description = "Belum login, token tidak sah, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 403, description = "Bukan Layanan Pelanggan.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 404, description = "Pesanan tidak ditemukan.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 409, description = "3175: pesanan belum lunas (AB-83). 3005: pesanan tidak dapat dijadwalkan pada status ini (sudah Terjadwal, Dibatalkan, atau Selesai) atau sedang diubah bersamaan.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 413, description = "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 415, description = "Badan bukan application/json.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 422, description = "Waktu mulai tidak valid, tidak setelah saat ini, atau field tidak dikenal.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
+    )
+)]
+async fn set_schedule(
+    State(state): State<AppState>,
+    Extension(cid): Extension<CorrelationId>,
+    principal: Principal,
+    Path(raw): Path<String>,
+    body: Result<Json<CorporateOrderScheduleRequest>, JsonRejection>,
+) -> Response {
+    let Json(req) = match body {
+        Ok(b) => b,
+        Err(e) => return fail(&state, cid, body_error(&e)),
+    };
+    let r = async {
+        let id = Uuid::parse_str(&raw).map_err(|_| CorporateError::NotFound)?;
+        let starts_at =
+            OffsetDateTime::parse(&req.starts_at, &Rfc3339).map_err(|_| invalid_starts_at())?;
+        let view = schedule::set(state.pool(), state.clock(), &principal, id, starts_at).await?;
+        CorporateOrderScheduledDto::new(id, view)
+    }
+    .await;
+    match r {
+        Ok(d) => no_store(ApiSuccess(Success::ok(d).with_correlation_id(cid)).into_response()),
+        Err(e) => fail(&state, cid, e),
+    }
+}
+
+/// Layanan korporat yang Anda tautkan lewat undangan perusahaan, penautan terbaru dulu (US-1911 AC3): perusahaan,
+/// paket, rekanan, status pesanan, dan jadwal (tanggal, jam dalam zona waktu `time_zone`, lokasi) bila sudah
+/// dijadwalkan. Tanpa harga dan data peserta lain.
+#[utoipa::path(
+    get,
+    path = "/patient/v1/corporate-services",
+    tag = "corporate-service",
+    operation_id = "patient_corporate_service_list",
+    security(("bearer" = [])),
+    params(PatientCorporateServiceListParams),
+    responses(
+        (status = 200, description = "Daftar layanan korporat Anda.", body = PatientCorporateServiceListEnvelope, content_type = "application/json"),
+        (status = 401, description = "Belum login, token tidak sah, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 403, description = "Bukan akun pasien.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 422, description = "Parameter tidak valid (cursor atau limit).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
+    )
+)]
+async fn list_patient_services(
+    State(state): State<AppState>,
+    Extension(cid): Extension<CorrelationId>,
+    principal: Principal,
+    params: Result<Query<PatientCorporateServiceListParams>, QueryRejection>,
+) -> Response {
+    let r = async {
+        let Query(p) = params.map_err(|_| {
+            CorporateError::Validation(vec![FieldError::new(
+                "$query",
+                "invalid_format",
+                "Parameter tidak valid",
+            )])
+        })?;
+        let cursor = match p.cursor.as_deref().map(QueueCursor::parse) {
+            None => None,
+            Some(Some(c)) => Some(c),
+            Some(None) => {
+                return Err(CorporateError::Validation(vec![FieldError::new(
+                    "cursor",
+                    "invalid_format",
+                    "Cursor tidak valid",
+                )]));
+            }
+        };
+        let (items, meta) =
+            patient_services::list(state.pool(), principal.account_id(), cursor, p.limit).await?;
+        let items = items
+            .into_iter()
+            .map(PatientCorporateServiceDto::from_view)
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok((items, meta))
+    }
+    .await;
+    match r {
+        Ok((d, meta)) => {
+            no_store(ApiSuccess(Success::page(d, meta).with_correlation_id(cid)).into_response())
+        }
+        Err(e) => fail(&state, cid, e),
+    }
+}

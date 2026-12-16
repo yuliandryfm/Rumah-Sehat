@@ -27,6 +27,11 @@ pub use super::doku_checkout::{
     DokuTransport, STATUS_PATH_PREFIX as DOKU_STATUS_PATH_PREFIX, SettlementValueEncoding,
     TransportError, TransportFuture,
 };
+/// DOKU tiruan untuk demo (KEPUTUSAN-1773): hanya lewat konfigurasi eksplisit, ditolak di production.
+pub use super::doku_simulation::{
+    DokuSimulation, DokuSimulationError, REQUEST_ID_PREFIX as SIMULATION_REQUEST_ID_PREFIX,
+    SIMULATION_PROVIDER, SimulatedOutcome, valid_page_url as valid_simulation_page_url,
+};
 pub use super::domain::{
     AttemptRules, AttemptStatus, Lateness, NonPositiveAmount, NotificationEffect, ReceiptFacts,
     ReceiptOutcome, assess_receipt, notification_effect,

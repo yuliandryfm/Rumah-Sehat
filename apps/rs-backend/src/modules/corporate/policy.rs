@@ -17,6 +17,11 @@ pub(super) const FINANCE_APPROVER_ROLES: &[AdminSubRole] =
 pub(super) const OVERDUE_SUMMARY_ROLES: &[AdminSubRole] =
     &[AdminSubRole::Finance, AdminSubRole::SuperAdmin];
 
+/// Penetapan jadwal pesanan korporat setelah lunas (US-1911 AC1). Pihak yang menetapkan jadwal `[TIDAK DIKETAHUI]`
+/// (PT-63); usulan teknis menunggu jawaban pemilik: Layanan Pelanggan, karena brief web korporat KR-37 mengarahkan
+/// perubahan jadwal lewat Layanan Pelanggan dan PRD §2.3 memberi Layanan Pelanggan akses baca data peserta.
+pub(super) const ORDER_SCHEDULER_ROLES: &[AdminSubRole] = &[AdminSubRole::CustomerService];
+
 /// Pemanggil admin Ruang Sehat yang memegang salah satu `roles` (pemeriksaan yang sama dengan middleware kebijakan).
 pub(super) fn holds_any(principal: &Principal, roles: &[AdminSubRole]) -> bool {
     principal.account_type() == AccountType::RsAdmin
@@ -156,4 +161,16 @@ pub(super) fn finance_payment_approvals() -> Policy {
 /// 2026-12-08). Daftar dan detail invoice tetap hanya Keuangan ([`finance_invoices`], [`finance_payments`]).
 pub(super) fn overdue_invoice_summary() -> Policy {
     Policy::rs_admin(OVERDUE_SUMMARY_ROLES)
+}
+
+/// Penetapan jadwal pesanan korporat (`PUT /backoffice/v1/corporate-orders/{corporate_order_id}/schedule`, US-1911):
+/// admin Ruang Sehat bersub-peran [`ORDER_SCHEDULER_ROLES`]. Sub-peran lain termasuk Super Admin `403`, realm lain `401`.
+pub(super) fn order_scheduler() -> Policy {
+    Policy::rs_admin(ORDER_SCHEDULER_ROLES)
+}
+
+/// Layanan korporat peserta di aplikasi pasien (`GET /patient/v1/corporate-services`, US-1911 AC3): hanya akun
+/// berjenis pasien (realm `pasien`); data dibatasi ke pesanan yang ditautkan akun pemanggil sendiri.
+pub(super) fn patient_corporate_services() -> Policy {
+    Policy::patient()
 }

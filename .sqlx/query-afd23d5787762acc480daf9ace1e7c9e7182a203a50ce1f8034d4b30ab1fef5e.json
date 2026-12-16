@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.tax_rate (id, tax_code, rate_bp, effective_from, deleted_at, delete_reason) VALUES ($1, 'ppn', 1100, now(), now(), 'fixture gateway')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "afd23d5787762acc480daf9ace1e7c9e7182a203a50ce1f8034d4b30ab1fef5e"
+}

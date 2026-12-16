@@ -896,7 +896,7 @@
             }
           },
           "409": {
-            "description": "3006: Idempotency-Key sudah dipakai dengan isian berbeda. 3207: identitas penerima layanan belum disetujui (US-107). 3208: jadwal tidak lagi tersedia (KU-09). 3209: harga berubah; muat ulang harga (AB-15).",
+            "description": "3006: Idempotency-Key sudah dipakai dengan isian berbeda. 3207: identitas penerima layanan belum disetujui (US-107). 3220: versi teks persetujuan pemrosesan data yang berlaku belum disetujui (US-104 AC5). 3221: persetujuan ditarik (US-1601 AC2). 3222: pemrosesan dibatasi (US-1603 AC6). 3208: jadwal tidak lagi tersedia (KU-09). 3209: harga berubah; muat ulang harga (AB-15).",
             "content": {
               "application/json": {
                 "schema": {
@@ -2003,6 +2003,72 @@
         ]
       }
     },
+    "/patient/v1/consents/withdrawal-impact": {
+      "get": {
+        "tags": [
+          "consent"
+        ],
+        "summary": "Pesanan milik pemanggil yang terdampak bila butir persetujuan utama ditarik (US-1601 AC3). Ditampilkan sebelum\npasien mengonfirmasi penarikan (`POST /patient/v1/consents/withdrawals`): pesanan terjadwal terbayar yang belum\ndimulai akan dibatalkan dengan aturan pembatalan pasien; pesanan produk yang sudah dibayar tetap diselesaikan sampai\nditerima. Penarikan butir tambahan tidak memengaruhi pesanan (US-1601 AC4). Subjek selalu akun pemanggil.",
+        "operationId": "consent_withdrawal_impact",
+        "responses": {
+          "200": {
+            "description": "Pesanan terdampak milik pemanggil (bisa kosong).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WithdrawalImpactEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah atau bukan realm pasien, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Akun belum memiliki data pasien.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Galat tak terduga.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/patient/v1/consents/withdrawals": {
       "post": {
         "tags": [
@@ -2617,6 +2683,95 @@
           },
           "429": {
             "description": "Batas penggunaan tercapai (1006).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/patient/v1/corporate-services": {
+      "get": {
+        "tags": [
+          "corporate-service"
+        ],
+        "summary": "Layanan korporat yang Anda tautkan lewat undangan perusahaan, penautan terbaru dulu (US-1911 AC3): perusahaan,\npaket, rekanan, status pesanan, dan jadwal (tanggal, jam dalam zona waktu `time_zone`, lokasi) bila sudah\ndijadwalkan. Tanpa harga dan data peserta lain.",
+        "operationId": "patient_corporate_service_list",
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Kursor halaman berikutnya dari `meta.next_cursor`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Jumlah item per halaman (1-100, bawaan 20).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "maximum": 100,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Daftar layanan korporat Anda.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PatientCorporateServiceListEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan akun pasien.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Parameter tidak valid (cursor atau limit).",
             "content": {
               "application/json": {
                 "schema": {
@@ -5720,6 +5875,66 @@
         },
         "additionalProperties": false
       },
+      "AffectedOrderDto": {
+        "type": "object",
+        "description": "Satu pesanan terjadwal terbayar yang belum dimulai.",
+        "required": [
+          "order_id",
+          "order_number",
+          "kind",
+          "care_recipient_id",
+          "service_name",
+          "scheduled_start_at",
+          "scheduled_end_at",
+          "time_zone",
+          "effect"
+        ],
+        "properties": {
+          "care_recipient_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Penerima layanan; `null` bila sudah dihapus dari akun."
+          },
+          "effect": {
+            "$ref": "#/components/schemas/WithdrawalEffectDto"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ScheduledOrderKindDto"
+          },
+          "order_id": {
+            "type": "string",
+            "example": "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2d"
+          },
+          "order_number": {
+            "type": "string",
+            "description": "Nomor pesanan yang dibaca manusia (`RS-YYMMDD-XXXXXX`).",
+            "example": "RS-270301-2HQ8WN"
+          },
+          "scheduled_end_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Akhir jadwal.",
+            "example": "2027-03-02T02:30:00Z"
+          },
+          "scheduled_start_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Mulai jadwal.",
+            "example": "2027-03-02T02:00:00Z"
+          },
+          "service_name": {
+            "type": "string",
+            "description": "Nama layanan saat dipesan."
+          },
+          "time_zone": {
+            "type": "string",
+            "description": "Zona waktu rekanan (IANA).",
+            "example": "Asia/Jakarta"
+          }
+        }
+      },
       "Category": {
         "type": "string",
         "description": "Kategori keluhan (US-1103 AC1; CHECK `ck_complaint_ticket_category`).",
@@ -6549,6 +6764,58 @@
           }
         },
         "additionalProperties": false
+      },
+      "CorporateOrderLocationDto": {
+        "type": "string",
+        "description": "Lokasi pelaksanaan.",
+        "enum": [
+          "onsite",
+          "partner_site"
+        ]
+      },
+      "CorporateOrderScheduleDto": {
+        "type": "object",
+        "description": "Jadwal pelaksanaan pesanan korporat (US-1911 AC1, AB-40). Jam ditampilkan dalam zona waktu `time_zone` dengan label\nzonanya (mis. \"10.00 WITA\").",
+        "required": [
+          "starts_at",
+          "time_zone",
+          "location_address",
+          "scheduled_at"
+        ],
+        "properties": {
+          "location_address": {
+            "type": "string",
+            "description": "Alamat pelaksanaan: alamat on-site pesanan, atau alamat rekanan untuk lokasi di rekanan.",
+            "example": "Jl. Contoh Raya No. 10, Denpasar, Bali"
+          },
+          "scheduled_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Saat jadwal ditetapkan."
+          },
+          "starts_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Saat mulai pelaksanaan (RFC 3339).",
+            "example": "2027-01-20T01:00:00Z"
+          },
+          "time_zone": {
+            "type": "string",
+            "description": "Zona waktu lokasi rekanan pelaksana (nama IANA: `Asia/Jakarta` WIB, `Asia/Makassar` WITA, `Asia/Jayapura` WIT).",
+            "example": "Asia/Makassar"
+          }
+        }
+      },
+      "CorporateOrderStatusDto": {
+        "type": "string",
+        "description": "Status pesanan korporat (UP-80).",
+        "enum": [
+          "awaiting_payment",
+          "paid_awaiting_schedule",
+          "scheduled",
+          "completed",
+          "cancelled"
+        ]
       },
       "CreateComplaintRequest": {
         "type": "object",
@@ -7880,6 +8147,106 @@
           "support"
         ]
       },
+      "PatientCorporateServiceDto": {
+        "type": "object",
+        "description": "Satu layanan korporat yang ditautkan peserta (US-1911 AC3): perusahaan, paket, rekanan, status, dan jadwal.",
+        "required": [
+          "corporate_order_id",
+          "linked_at",
+          "company_name",
+          "service_name",
+          "partner_name",
+          "status",
+          "location_kind"
+        ],
+        "properties": {
+          "company_name": {
+            "type": "string",
+            "description": "Nama perusahaan pemesan.",
+            "example": "PT Contoh Sejahtera"
+          },
+          "corporate_order_id": {
+            "type": "string",
+            "example": "01890a5d-ac96-774b-bcce-b302099a8057"
+          },
+          "linked_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Saat peserta menautkan undangan."
+          },
+          "location_kind": {
+            "$ref": "#/components/schemas/CorporateOrderLocationDto"
+          },
+          "partner_name": {
+            "type": "string",
+            "description": "Nama rekanan pelaksana saat pesanan dikonfirmasi.",
+            "example": "Klinik Contoh Sehat"
+          },
+          "schedule": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CorporateOrderScheduleDto",
+                "description": "Jadwal pelaksanaan; kosong selama belum dijadwalkan."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "service_name": {
+            "type": "string",
+            "description": "Nama paket saat pesanan dikonfirmasi.",
+            "example": "Paket MCU dasar"
+          },
+          "status": {
+            "$ref": "#/components/schemas/CorporateOrderStatusDto"
+          }
+        }
+      },
+      "PatientCorporateServiceListEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons daftar layanan korporat peserta.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/PatientCorporateServicePageData"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "PatientCorporateServicePageData": {
+        "type": "object",
+        "description": "`data` daftar berpaginasi kursor, sama dengan `envelope::ItemPage`.",
+        "required": [
+          "items",
+          "next_cursor",
+          "has_more"
+        ],
+        "properties": {
+          "has_more": {
+            "type": "boolean",
+            "description": "Apakah masih ada data setelah halaman ini."
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PatientCorporateServiceDto"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Cursor halaman berikutnya; `null` bila tidak ada."
+          }
+        }
+      },
       "PatientFactorResetConfirmationRequest": {
         "type": "object",
         "description": "Pembukaan tautan konfirmasi atur ulang verifikasi.",
@@ -8976,6 +9343,14 @@
         },
         "additionalProperties": false
       },
+      "ScheduledOrderKindDto": {
+        "type": "string",
+        "description": "Jenis pesanan terjadwal.",
+        "enum": [
+          "clinic_registration",
+          "lab_registration"
+        ]
+      },
       "ServiceEligibilityDto": {
         "type": "object",
         "description": "Kelayakan pemesanan layanan berverifikasi untuk satu penerima layanan (US-107, AB-01).",
@@ -9581,6 +9956,45 @@
         "description": "ID butir persetujuan (UUID bertanda hubung).",
         "example": "01a2008d-7400-7000-8000-000000000a4a",
         "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+      },
+      "WithdrawalEffectDto": {
+        "type": "string",
+        "description": "Akibat penarikan butir utama atas pesanan.",
+        "enum": [
+          "cancelled_with_patient_cancellation_rules"
+        ]
+      },
+      "WithdrawalImpactDto": {
+        "type": "object",
+        "description": "Pesanan yang terdampak bila butir persetujuan utama ditarik (US-1601 AC3).",
+        "required": [
+          "affected_orders"
+        ],
+        "properties": {
+          "affected_orders": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AffectedOrderDto"
+            },
+            "description": "Pesanan terjadwal terbayar yang belum dimulai, jadwal terdekat dulu. Kosong = tidak ada pesanan terdampak."
+          }
+        }
+      },
+      "WithdrawalImpactEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons pesanan terdampak penarikan persetujuan (ADR-034 butir 1).",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/WithdrawalImpactDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
       }
     },
     "securitySchemes": {
@@ -9615,6 +10029,10 @@
     {
       "name": "corporate-invitation",
       "description": "Undangan peserta korporat: pratinjau, terima (penautan akun), tolak (US-1908)"
+    },
+    {
+      "name": "corporate-service",
+      "description": "Layanan korporat yang ditautkan peserta beserta jadwalnya (US-1911 AC3)"
     },
     {
       "name": "session",

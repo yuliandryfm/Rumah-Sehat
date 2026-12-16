@@ -13,13 +13,24 @@ import {
   type DetailInvoice,
   type HalamanApi,
   type KlienTagihan,
+  type MetodeBayar,
+  type PilihanBayar,
   type RingkasanInvoice,
+  type SimulasiBayar,
 } from "../../lib/tagihan/klien.ts";
-import { PENANDA_REKENING, TAMPILKAN_REKENING_LENGKAP, TEKS_PESANAN_DIBUAT, ruteInvoice, rujukanSah } from "../../lib/tagihan/model.ts";
+import {
+  PENANDA_REKENING,
+  TAMPILKAN_REKENING_LENGKAP,
+  TEKS_PESANAN_DIBUAT,
+  referensiBayarSah,
+  ruteInvoice,
+  rujukanSah,
+} from "../../lib/tagihan/model.ts";
 import { PesananDibuat } from "../pesanan/PesananDibuat.tsx";
 import { DaftarTagihan } from "./DaftarTagihan.tsx";
 import { DetailTagihan } from "./DetailTagihan.tsx";
 import { RekeningTujuan } from "./RekeningTujuan.tsx";
+import { SimulasiPembayaran } from "./SimulasiPembayaran.tsx";
 
 beforeAll(() => {
   document.documentElement.lang = "id";
@@ -86,7 +97,25 @@ const halaman = (items: readonly RingkasanInvoice[], nextCursor: string | null =
 const ok = <T,>(data: T) => Promise.resolve({ ok: true as const, data });
 const gagal = (status: number, kode: string) => Promise.resolve(galat(status, amplopGalat(kode)));
 const tidakDipakai = () => Promise.reject(new Error("tidak dipanggil"));
-const klien = (o: Partial<KlienTagihan>): KlienTagihan => ({ daftar: tidakDipakai, detail: tidakDipakai, unduh: tidakDipakai, ...o });
+const pilihanKosong = (o: Partial<PilihanBayar> = {}): PilihanBayar => ({
+  b2b_invoice_id: ID,
+  invoice_amount_idr: 3_052_500,
+  payable: true,
+  methods: [],
+  attempt: null,
+  ...o,
+});
+const klien = (o: Partial<KlienTagihan>): KlienTagihan => ({
+  daftar: tidakDipakai,
+  detail: tidakDipakai,
+  unduh: tidakDipakai,
+  pilihanBayar: () => ok(pilihanKosong()),
+  bayar: tidakDipakai,
+  lanjutkan: tidakDipakai,
+  simulasi: tidakDipakai,
+  hasilSimulasi: tidakDipakai,
+  ...o,
+});
 
 const json = (status: number, badan: unknown) =>
   Promise.resolve(new Response(JSON.stringify(badan), { status, headers: { "content-type": "application/json" } }));
@@ -393,5 +422,215 @@ describe("PesananDibuat (KR-24)", () => {
     render(<PesananDibuat csrfToken="c" id={PESANAN} klien={klienPesanan(() => gagal(404, RC.tidakDitemukan))} />, dalamMain);
     expect(await screen.findByRole("heading", { level: 1, name: "Data tidak ditemukan" })).toBeTruthy();
     expect(screen.queryByRole("link", { name: "Lihat invoice" })).toBeNull();
+  });
+});
+
+// Nilai biaya sintetis untuk test (bukan tarif sungguhan; tarif berasal dari server, Paket 1C).
+const QRIS: MetodeBayar = {
+  payment_method_fee_id: "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a31",
+  method_code: "QRIS",
+  display_name: "QRIS",
+  fee_idr: 0,
+  amount_idr: 3_052_500,
+};
+const VA: MetodeBayar = {
+  payment_method_fee_id: "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a32",
+  method_code: "VIRTUAL_ACCOUNT_CONTOH",
+  display_name: "Virtual Account Bank Contoh",
+  fee_idr: 4_000,
+  amount_idr: 3_056_500,
+};
+
+describe("pembayaran invoice lewat payment gateway (CR-057 Paket 3, US-1921)", () => {
+  test("rincian biaya dari server; Bayar mengirim metode, tarif, dan kunci lalu membuka halaman pembayaran", async () => {
+    const bayar = vi.fn<KlienTagihan["bayar"]>(() =>
+      ok({
+        attempt: {
+          b2b_payment_attempt_id: ID_LAMA,
+          method_code: "VIRTUAL_ACCOUNT_CONTOH",
+          invoice_amount_idr: 3_052_500,
+          fee_idr: 4_000,
+          amount_idr: 3_056_500,
+          status: "instruction_issued" as const,
+          created_at: "2026-12-10T03:00:00Z",
+          expires_at: "2026-12-10T04:00:00Z",
+        },
+        redirect_url: "https://sandbox.doku.com/checkout-link-v2/uji",
+      }),
+    );
+    const buka = vi.fn();
+    const { container } = render(
+      <DetailTagihan
+        csrfToken="c"
+        rujukan={NOMOR}
+        bukaHalamanBayar={buka}
+        buatKunci={() => "kunci-uji"}
+        klien={klien({ detail: () => ok(detail()), pilihanBayar: () => ok(pilihanKosong({ methods: [QRIS, VA] })), bayar })}
+      />,
+      dalamMain,
+    );
+    const grup = await screen.findByRole("group", { name: "Metode pembayaran" });
+    expect(within(grup).getByRole<HTMLInputElement>("radio", { name: "QRIS" }).checked).toBe(true);
+    fireEvent.click(within(grup).getByRole("radio", { name: "Virtual Account Bank Contoh" }));
+    const rincian = screen.getByLabelText("Rincian pembayaran");
+    expect(rincian.textContent).toContain("4.000");
+    expect(rincian.textContent).toContain("3.056.500");
+    fireEvent.click(screen.getByRole("button", { name: /Bayar/ }));
+    await waitFor(() => {
+      expect(buka).toHaveBeenCalledWith("https://sandbox.doku.com/checkout-link-v2/uji");
+    });
+    expect(bayar).toHaveBeenCalledWith(ID, VA, "kunci-uji");
+    expect(await pelanggaranA11y(container)).toEqual([]);
+  });
+
+  test("biaya berubah (3155): pesan dari kode dan rincian dimuat ulang; timeout memakai kunci yang sama", async () => {
+    let muat = 0;
+    const pilihanBayar = vi.fn(() => {
+      muat += 1;
+      return ok(pilihanKosong({ methods: [QRIS] }));
+    });
+    const bayar = vi
+      .fn<KlienTagihan["bayar"]>()
+      .mockImplementationOnce(() => gagal(504, RC.gatewayTimeout))
+      .mockImplementationOnce(() => gagal(409, RC.biayaMetodeBerubah));
+    let n = 0;
+    render(
+      <DetailTagihan
+        csrfToken="c"
+        rujukan={NOMOR}
+        bukaHalamanBayar={vi.fn()}
+        buatKunci={() => `kunci-${String(++n)}`}
+        klien={klien({ detail: () => ok(detail()), pilihanBayar, bayar })}
+      />,
+      dalamMain,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: /Bayar/ }));
+    expect(await screen.findByText(/tidak akan dibuat dua kali/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /Bayar/ }));
+    expect(await screen.findByText(/Biaya metode pembayaran berubah/)).toBeTruthy();
+    expect(bayar.mock.calls.map((c) => c[2])).toEqual(["kunci-1", "kunci-1"]);
+    await waitFor(() => {
+      expect(muat).toBe(2);
+    });
+  });
+
+  test("instruksi aktif: Lanjutkan pembayaran; tanpa metode: info tanpa angka tarif; invoice Dibatalkan: tanpa panel", async () => {
+    const lanjutkan = vi.fn(() =>
+      ok({
+        attempt: {
+          b2b_payment_attempt_id: ID_LAMA,
+          method_code: "QRIS",
+          invoice_amount_idr: 3_052_500,
+          fee_idr: 0,
+          amount_idr: 3_052_500,
+          status: "instruction_issued" as const,
+          created_at: "2026-12-10T03:00:00Z",
+          expires_at: "2026-12-10T04:00:00Z",
+        },
+        redirect_url: "https://sandbox.doku.com/checkout-link-v2/aktif",
+      }),
+    );
+    const buka = vi.fn();
+    const aktif = pilihanKosong({
+      methods: [QRIS],
+      attempt: {
+        b2b_payment_attempt_id: ID_LAMA,
+        method_code: "QRIS",
+        invoice_amount_idr: 3_052_500,
+        fee_idr: 0,
+        amount_idr: 3_052_500,
+        status: "instruction_issued",
+        created_at: "2026-12-10T03:00:00Z",
+        expires_at: "2026-12-10T04:00:00Z",
+      },
+    });
+    render(
+      <DetailTagihan
+        csrfToken="c"
+        rujukan={NOMOR}
+        bukaHalamanBayar={buka}
+        klien={klien({ detail: () => ok(detail()), pilihanBayar: () => ok(aktif), lanjutkan })}
+      />,
+      dalamMain,
+    );
+    expect(await screen.findByText("Menunggu pembayaran")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Lanjutkan pembayaran" }));
+    await waitFor(() => {
+      expect(buka).toHaveBeenCalledWith("https://sandbox.doku.com/checkout-link-v2/aktif");
+    });
+    cleanup();
+    render(<DetailTagihan csrfToken="c" rujukan={NOMOR} klien={klien({ detail: () => ok(detail()) })} />, dalamMain);
+    expect(await screen.findByText("Pembayaran online belum tersedia")).toBeTruthy();
+    cleanup();
+    const pilihanBayar = vi.fn(() => ok(pilihanKosong()));
+    render(
+      <DetailTagihan csrfToken="c" rujukan={NOMOR} klien={klien({ detail: () => ok(detail({ status: "cancelled" })), pilihanBayar })} />,
+      dalamMain,
+    );
+    expect(await screen.findByText("Invoice ini sudah dibatalkan")).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Pembayaran" })).toBeNull();
+    expect(pilihanBayar).not.toHaveBeenCalled();
+  });
+});
+
+const REF = "KP-261210-7K3QXP";
+const simulasi = (status: SimulasiBayar["attempt"]["status"]): SimulasiBayar => ({
+  gateway_order_ref: REF,
+  b2b_invoice_id: ID,
+  invoice_number: NOMOR,
+  attempt: {
+    b2b_payment_attempt_id: ID_LAMA,
+    method_code: "QRIS",
+    invoice_amount_idr: 3_052_500,
+    fee_idr: 0,
+    amount_idr: 3_052_500,
+    status,
+    created_at: "2026-12-10T03:00:00Z",
+    expires_at: "2026-12-10T04:00:00Z",
+  },
+});
+
+describe("halaman bayar tiruan SIMULASI (KEPUTUSAN-1773)", () => {
+  test("berlabel SIMULASI; pilihan hasil dikirim ke server lalu status terbaru ditampilkan", async () => {
+    const hasilSimulasi = vi.fn<KlienTagihan["hasilSimulasi"]>(() => ok(simulasi("captured")));
+    const { container } = render(
+      <SimulasiPembayaran csrfToken="c" referensi={REF} klien={klien({ simulasi: () => ok(simulasi("instruction_issued")), hasilSimulasi })} />,
+      dalamMain,
+    );
+    expect(await screen.findByText("SIMULASI: bukan halaman pembayaran sungguhan")).toBeTruthy();
+    expect(screen.getByText("SIMULASI")).toBeTruthy();
+    expect(screen.getAllByText("3.052.500", { exact: false }).length).toBeGreaterThan(0);
+    expect(screen.getByText("KP-261210-7K3QXP")).toBeTruthy();
+    const tombol = screen.getAllByRole("button").map((b) => b.textContent);
+    expect(tombol).toEqual(["Simulasikan pembayaran berhasil", "Simulasikan pembayaran gagal", "Simulasikan batas waktu habis"]);
+    expect(await pelanggaranA11y(container)).toEqual([]);
+    fireEvent.click(screen.getByRole("button", { name: "Simulasikan pembayaran berhasil" }));
+    expect(await screen.findByText("Pembayaran simulasi diterima dan invoice berstatus Lunas.")).toBeTruthy();
+    expect(hasilSimulasi).toHaveBeenCalledWith(REF, "paid");
+    expect(screen.queryByRole("button", { name: /Simulasikan/ })).toBeNull();
+  });
+
+  test("hasil kedua (3005) tampil dari kode; mode simulasi mati (404) = Data tidak ditemukan", async () => {
+    render(
+      <SimulasiPembayaran
+        csrfToken="c"
+        referensi={REF}
+        klien={klien({ simulasi: () => ok(simulasi("instruction_issued")), hasilSimulasi: () => gagal(409, RC.konflikStatus) })}
+      />,
+      dalamMain,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Simulasikan pembayaran gagal" }));
+    expect(await screen.findByText(/tidak lagi menunggu/)).toBeTruthy();
+    cleanup();
+    render(<SimulasiPembayaran csrfToken="c" referensi={REF} klien={klien({ simulasi: () => gagal(404, RC.tidakDitemukan) })} />, dalamMain);
+    expect(await screen.findByText("Data tidak ditemukan")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Simulasikan/ })).toBeNull();
+  });
+
+  test("referensi pembayaran hanya bentuk KP-YYMMDD-XXXXXX", () => {
+    expect(referensiBayarSah(REF)).toBe(true);
+    for (const salah of ["", "KP-26121-7K3QXP", "KP-261210-7K3QXI", "kp-261210-7k3qxp", "KP-261210-7K3QXP/../x", NOMOR]) {
+      expect(referensiBayarSah(salah)).toBe(false);
+    }
   });
 });

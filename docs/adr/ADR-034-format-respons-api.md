@@ -57,14 +57,18 @@ User menetapkan satu format respons untuk semua API (`docs/API-STANDARD.md`). Fo
 | `3139` baru | Undangan peserta korporat (US-1908): undangan peserta tidak dapat dikirim ulang saat ini | `4090139` |
 | `3140`–`3147` baru | Mutasi bank dan pelunasan (US-1910): mutasi sudah tercatat, alokasi melebihi sisa mutasi, alokasi melebihi sisa tagihan, invoice tidak menerima pembayaran, pembalik alokasi ditolak (pesanan sudah terjadwal), mutasi masih punya alokasi, lintas perusahaan belum dikonfirmasi, pemisahan tugas (penyetuju = pencatat); urutan sama | `4090140`–`4090147` |
 | `3148`–`3149` baru | Atur ulang verifikasi WhatsApp pasien (US-207 AC5): tautan konfirmasi tidak berlaku (tidak dikenal, digantikan, kedaluwarsa, sudah dipakai, atau akun tidak aktif); email akun berganti kurang dari 72 jam lalu; urutan sama | `4090148`–`4090149` |
+| `3150`–`3153` baru | Pembayaran invoice korporat lewat payment gateway (CR-057 Paket 3, US-1921): metode tidak tersedia untuk invoice, pembayaran belum dapat dibuat (gagal-tertutup, 409 karena bergantung data/konfigurasi), masih ada instruksi aktif, invoice tidak dapat dibayar; urutan sama | `4090150`–`4090153` |
 | `3154` baru | Rekening settlement klinik (CR-057 Paket 1, US-1923 AC3): pemasuk rekening tidak dapat memutuskannya sendiri | `4090154` |
+| `3155` baru | Pembayaran invoice korporat (CR-057 Paket 3, US-1921 AC9): biaya metode berubah sejak ditampilkan | `4090155` |
 | `3158` baru | Rekening settlement klinik (CR-057 Paket 1, DD A5.4): ID settlement sedang dipakai rekening Aktif klinik lain | `4090158` |
 | `3160` baru | Pendaftaran tenaga kesehatan (US-202 AC4, KEPUTUSAN-1755): klinik penaung tidak ada atau tidak dapat dipilih, jawaban identik | `4090160` |
 | `3161` baru | Unggah dokumen izin tenaga kesehatan (US-202 AC2, B2): dokumen sudah disetujui atau tenaga kesehatan sudah terverifikasi | `4090161` |
 | `3170`–`3174` baru | Verifikasi tenaga kesehatan (US-203): konfirmasi afiliasi klinik belum dicatat, STR/SIP sudah berakhir, berkas STR/SIP belum lengkap, pengajuan sudah diputuskan, dokumen pengajuan berubah sejak dibuka; urutan sama | `4090170`–`4090174` |
+| `3175` baru | Penjadwalan pesanan korporat (US-1911 AC2, AB-83): pesanan belum lunas | `4090175` |
 | `3201`–`3206` baru | Verifikasi identitas, urutan sama | `4090201`–`4090206` |
 | `3207`–`3209` baru | Pemesanan pendaftaran klinik/lab (US-402): identitas penerima layanan belum disetujui (gerbang US-107, TD-720), jadwal tidak lagi tersedia (KU-09), harga berubah (AB-15); urutan sama | `4090207`–`4090209` |
 | `3216`–`3218` baru | Anggota keluarga (US-108, US-109): NIK sudah tercatat di akun yang sama, perubahan tanggal lahir memindahkan kelompok usia, batas jumlah anggota keluarga; urutan sama | `4090216`–`4090218` |
+| `3220`–`3222` baru | Gerbang persetujuan dan status pemrosesan pemesanan (US-104 AC4/AC5, US-1601 AC2, US-1603 AC6; TD-736, TD-708): versi teks persetujuan berlaku belum disetujui, persetujuan ditarik, pemrosesan dibatasi; urutan sama | `4090220`–`4090222` |
 | `3501`–`3503` baru | Katalog layanan, urutan sama | `4090501`–`4090503` |
 | `3701` baru | Tiket tidak dapat dibuka kembali | `4091101` |
 | `3702` baru | Penerusan tiket ke rekanan belum diaktifkan | `4031101` |

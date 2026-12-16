@@ -358,6 +358,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/patient/v1/consents/withdrawal-impact": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Pesanan milik pemanggil yang terdampak bila butir persetujuan utama ditarik (US-1601 AC3). Ditampilkan sebelum
+         *     pasien mengonfirmasi penarikan (`POST /patient/v1/consents/withdrawals`): pesanan terjadwal terbayar yang belum
+         *     dimulai akan dibatalkan dengan aturan pembatalan pasien; pesanan produk yang sudah dibayar tetap diselesaikan sampai
+         *     diterima. Penarikan butir tambahan tidak memengaruhi pesanan (US-1601 AC4). Subjek selalu akun pemanggil.
+         */
+        get: operations["consent_withdrawal_impact"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/patient/v1/consents/withdrawals": {
         parameters: {
             query?: never;
@@ -473,6 +495,27 @@ export interface paths {
          *     sama tanpa nama perusahaan (AC5). Email akun berbeda dari email undangan = `3137` (AC4).
          */
         post: operations["corporate_invitation_preview"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/patient/v1/corporate-services": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Layanan korporat yang Anda tautkan lewat undangan perusahaan, penautan terbaru dulu (US-1911 AC3): perusahaan,
+         *     paket, rekanan, status pesanan, dan jadwal (tanggal, jam dalam zona waktu `time_zone`, lokasi) bila sudah
+         *     dijadwalkan. Tanpa harga dan data peserta lain.
+         */
+        get: operations["patient_corporate_service_list"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1200,6 +1243,39 @@ export interface components {
              */
             time_zone?: string | null;
         };
+        /** @description Satu pesanan terjadwal terbayar yang belum dimulai. */
+        AffectedOrderDto: {
+            /** @description Penerima layanan; `null` bila sudah dihapus dari akun. */
+            care_recipient_id: string | null;
+            effect: components["schemas"]["WithdrawalEffectDto"];
+            kind: components["schemas"]["ScheduledOrderKindDto"];
+            /** @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2d */
+            order_id: string;
+            /**
+             * @description Nomor pesanan yang dibaca manusia (`RS-YYMMDD-XXXXXX`).
+             * @example RS-270301-2HQ8WN
+             */
+            order_number: string;
+            /**
+             * Format: date-time
+             * @description Akhir jadwal.
+             * @example 2027-03-02T02:30:00Z
+             */
+            scheduled_end_at: string;
+            /**
+             * Format: date-time
+             * @description Mulai jadwal.
+             * @example 2027-03-02T02:00:00Z
+             */
+            scheduled_start_at: string;
+            /** @description Nama layanan saat dipesan. */
+            service_name: string;
+            /**
+             * @description Zona waktu rekanan (IANA).
+             * @example Asia/Jakarta
+             */
+            time_zone: string;
+        };
         /**
          * @description Kategori keluhan (US-1103 AC1; CHECK `ck_complaint_ticket_category`).
          * @enum {string}
@@ -1593,6 +1669,43 @@ export interface components {
             /** @description Token undangan dari fragmen tautan email (base64url, 43 karakter). Tidak pernah dicatat. */
             token: string;
         };
+        /**
+         * @description Lokasi pelaksanaan.
+         * @enum {string}
+         */
+        CorporateOrderLocationDto: "onsite" | "partner_site";
+        /**
+         * @description Jadwal pelaksanaan pesanan korporat (US-1911 AC1, AB-40). Jam ditampilkan dalam zona waktu `time_zone` dengan label
+         *     zonanya (mis. "10.00 WITA").
+         */
+        CorporateOrderScheduleDto: {
+            /**
+             * @description Alamat pelaksanaan: alamat on-site pesanan, atau alamat rekanan untuk lokasi di rekanan.
+             * @example Jl. Contoh Raya No. 10, Denpasar, Bali
+             */
+            location_address: string;
+            /**
+             * Format: date-time
+             * @description Saat jadwal ditetapkan.
+             */
+            scheduled_at: string;
+            /**
+             * Format: date-time
+             * @description Saat mulai pelaksanaan (RFC 3339).
+             * @example 2027-01-20T01:00:00Z
+             */
+            starts_at: string;
+            /**
+             * @description Zona waktu lokasi rekanan pelaksana (nama IANA: `Asia/Jakarta` WIB, `Asia/Makassar` WITA, `Asia/Jayapura` WIT).
+             * @example Asia/Makassar
+             */
+            time_zone: string;
+        };
+        /**
+         * @description Status pesanan korporat (UP-80).
+         * @enum {string}
+         */
+        CorporateOrderStatusDto: "awaiting_payment" | "paid_awaiting_schedule" | "scheduled" | "completed" | "cancelled";
         /** @description Pengajuan tiket (US-1103 AC1). Pesanan terkait belum didukung (AC bertahap, TD-94). */
         CreateComplaintRequest: {
             /**
@@ -2188,6 +2301,47 @@ export interface components {
          * @enum {string}
          */
         PatientAuthorDto: "patient" | "support";
+        /** @description Satu layanan korporat yang ditautkan peserta (US-1911 AC3): perusahaan, paket, rekanan, status, dan jadwal. */
+        PatientCorporateServiceDto: {
+            /**
+             * @description Nama perusahaan pemesan.
+             * @example PT Contoh Sejahtera
+             */
+            company_name: string;
+            /** @example 01890a5d-ac96-774b-bcce-b302099a8057 */
+            corporate_order_id: string;
+            /**
+             * Format: date-time
+             * @description Saat peserta menautkan undangan.
+             */
+            linked_at: string;
+            location_kind: components["schemas"]["CorporateOrderLocationDto"];
+            /**
+             * @description Nama rekanan pelaksana saat pesanan dikonfirmasi.
+             * @example Klinik Contoh Sehat
+             */
+            partner_name: string;
+            schedule?: components["schemas"]["CorporateOrderScheduleDto"] | null;
+            /**
+             * @description Nama paket saat pesanan dikonfirmasi.
+             * @example Paket MCU dasar
+             */
+            service_name: string;
+            status: components["schemas"]["CorporateOrderStatusDto"];
+        };
+        /** @description Bentuk dokumentasi respons daftar layanan korporat peserta. */
+        PatientCorporateServiceListEnvelope: {
+            data: components["schemas"]["PatientCorporateServicePageData"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /** @description `data` daftar berpaginasi kursor, sama dengan `envelope::ItemPage`. */
+        PatientCorporateServicePageData: {
+            /** @description Apakah masih ada data setelah halaman ini. */
+            has_more: boolean;
+            items: components["schemas"]["PatientCorporateServiceDto"][];
+            /** @description Cursor halaman berikutnya; `null` bila tidak ada. */
+            next_cursor: string | null;
+        };
         /** @description Pembukaan tautan konfirmasi atur ulang verifikasi. */
         PatientFactorResetConfirmationRequest: {
             /**
@@ -2661,6 +2815,11 @@ export interface components {
              */
             email: string;
         };
+        /**
+         * @description Jenis pesanan terjadwal.
+         * @enum {string}
+         */
+        ScheduledOrderKindDto: "clinic_registration" | "lab_registration";
         /** @description Kelayakan pemesanan layanan berverifikasi untuk satu penerima layanan (US-107, AB-01). */
         ServiceEligibilityDto: {
             /** @description Konsultasi online, home visit, dan pendaftaran klinik/lab boleh dipesan (hanya bila `approved`). */
@@ -2939,6 +3098,21 @@ export interface components {
          * @example 01a2008d-7400-7000-8000-000000000a4a
          */
         WithdrawItemRef: string;
+        /**
+         * @description Akibat penarikan butir utama atas pesanan.
+         * @enum {string}
+         */
+        WithdrawalEffectDto: "cancelled_with_patient_cancellation_rules";
+        /** @description Pesanan yang terdampak bila butir persetujuan utama ditarik (US-1601 AC3). */
+        WithdrawalImpactDto: {
+            /** @description Pesanan terjadwal terbayar yang belum dimulai, jadwal terdekat dulu. Kosong = tidak ada pesanan terdampak. */
+            affected_orders: components["schemas"]["AffectedOrderDto"][];
+        };
+        /** @description Bentuk dokumentasi respons pesanan terdampak penarikan persetujuan (ADR-034 butir 1). */
+        WithdrawalImpactEnvelope: {
+            data: components["schemas"]["WithdrawalImpactDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
     };
     responses: never;
     parameters: never;
@@ -3606,7 +3780,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description 3006: Idempotency-Key sudah dipakai dengan isian berbeda. 3207: identitas penerima layanan belum disetujui (US-107). 3208: jadwal tidak lagi tersedia (KU-09). 3209: harga berubah; muat ulang harga (AB-15). */
+            /** @description 3006: Idempotency-Key sudah dipakai dengan isian berbeda. 3207: identitas penerima layanan belum disetujui (US-107). 3220: versi teks persetujuan pemrosesan data yang berlaku belum disetujui (US-104 AC5). 3221: persetujuan ditarik (US-1601 AC2). 3222: pemrosesan dibatasi (US-1603 AC6). 3208: jadwal tidak lagi tersedia (KU-09). 3209: harga berubah; muat ulang harga (AB-15). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -4495,6 +4669,62 @@ export interface operations {
             };
         };
     };
+    consent_withdrawal_impact: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Pesanan terdampak milik pemanggil (bisa kosong). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WithdrawalImpactEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah atau bukan realm pasien, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Akun belum memiliki data pasien. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Galat tak terduga. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     consent_withdraw: {
         parameters: {
             query?: never;
@@ -4995,6 +5225,67 @@ export interface operations {
             };
             /** @description Batas penggunaan tercapai (1006). */
             429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    patient_corporate_service_list: {
+        parameters: {
+            query?: {
+                /** @description Kursor halaman berikutnya dari `meta.next_cursor`. */
+                cursor?: string;
+                /** @description Jumlah item per halaman (1-100, bawaan 20). */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Daftar layanan korporat Anda. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PatientCorporateServiceListEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan akun pasien. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Parameter tidak valid (cursor atau limit). */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

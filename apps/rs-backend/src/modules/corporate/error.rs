@@ -58,6 +58,8 @@ pub enum CorporateError {
     /// Pembatalan pesanan: invoice berlakunya sudah punya alokasi pembayaran hidup, termasuk sebagian (409 `3133`,
     /// US-1920 AC4, KEPUTUSAN-1434).
     OrderHasPayment,
+    /// Penetapan jadwal pesanan yang belum lunas (409 `3175`, US-1911 AC2, AB-83).
+    OrderNotPaid,
     /// `quote_id` sudah dipakai untuk pesanan dengan isian berbeda atau perusahaan lain (409 `3006`, KU-05).
     IdempotencyConflict,
     /// Penagihan korporat belum aktif: rekening tujuan invoice belum dikonfigurasi (409 `3124`, KEPUTUSAN-1321).
@@ -103,6 +105,20 @@ pub enum CorporateError {
     InvitationResendLimited,
     /// Undangan peserta tidak dapat dikirim ulang saat ini (409 `3139`, US-1908 AC1b).
     InvitationNotResendable,
+    /// Metode pembayaran tidak tersedia untuk invoice ini (409 `3150`, US-1921 AC8).
+    PaymentMethodUnavailable,
+    /// Pembayaran gateway belum dapat dibuat (409 `3151`, ADR-036 butir 2).
+    PaymentNotReady,
+    /// Masih ada instruksi pembayaran aktif (409 `3152`, US-1921 AC6, US-1920 AC10, US-1909 AC8).
+    PaymentInstructionActive,
+    /// Invoice tidak dapat dibayar (409 `3153`, US-1921 AC4).
+    InvoiceNotPayable,
+    /// Biaya metode berubah sejak ditampilkan (409 `3155`, US-1921 AC9).
+    PaymentFeeChanged,
+    /// Payment gateway melewati batas waktu (504 `4001`, US-1921 AC7).
+    UpstreamTimeout,
+    /// Payment gateway menolak atau menjawab tidak sah (502 `4002`, US-1921 AC7).
+    UpstreamBadGateway,
     /// Transisi status kalah bersaing atau tidak sah (409 `3005`, AB-36).
     StatusConflict,
     /// Batas laju pendaftaran terlampaui (429).
@@ -140,6 +156,7 @@ impl fmt::Display for CorporateError {
             Self::OrderTaxRateNotSet => f.write_str("pengaturan pajak belum lengkap"),
             Self::OrderQuoteChanged => f.write_str("ringkasan pesanan berubah"),
             Self::OrderHasPayment => f.write_str("pesanan sudah menerima pembayaran"),
+            Self::OrderNotPaid => f.write_str("pesanan belum lunas"),
             Self::OrderParticipantsChanged => f.write_str("daftar peserta pesanan berubah"),
             Self::ParticipantImportChanged => f.write_str("pratinjau impor peserta berubah"),
             Self::IdempotencyConflict => f.write_str("quote_id dipakai dengan isi berbeda"),
@@ -165,6 +182,13 @@ impl fmt::Display for CorporateError {
             Self::InvitationEmailMismatch => f.write_str("email undangan berbeda"),
             Self::InvitationResendLimited => f.write_str("batas kirim ulang undangan"),
             Self::InvitationNotResendable => f.write_str("undangan tidak dapat dikirim ulang"),
+            Self::PaymentMethodUnavailable => f.write_str("metode pembayaran tidak tersedia"),
+            Self::PaymentNotReady => f.write_str("pembayaran gateway belum siap"),
+            Self::PaymentInstructionActive => f.write_str("instruksi pembayaran masih aktif"),
+            Self::InvoiceNotPayable => f.write_str("invoice tidak dapat dibayar"),
+            Self::PaymentFeeChanged => f.write_str("biaya metode berubah"),
+            Self::UpstreamTimeout => f.write_str("payment gateway melewati batas waktu"),
+            Self::UpstreamBadGateway => f.write_str("payment gateway tidak menjawab dengan benar"),
             Self::StatusConflict => f.write_str("konflik status"),
             Self::RateLimited => f.write_str("batas laju"),
             Self::File(e) => write!(f, "berkas: {e}"),
@@ -201,6 +225,7 @@ impl ApiError for CorporateError {
             Self::OrderParticipantsChanged => codes::CORPORATE_ORDER_PARTICIPANTS_CHANGED,
             Self::ParticipantImportChanged => codes::CORPORATE_PARTICIPANT_IMPORT_CHANGED,
             Self::OrderHasPayment => codes::CORPORATE_ORDER_HAS_PAYMENT,
+            Self::OrderNotPaid => codes::CORPORATE_ORDER_NOT_PAID,
             Self::IdempotencyConflict => codes::IDEMPOTENCY_KEY_REUSED,
             Self::BillingInactive => codes::CORPORATE_BILLING_INACTIVE,
             Self::InvoiceCompanyDeleted => codes::CORPORATE_INVOICE_COMPANY_DELETED,
@@ -226,6 +251,13 @@ impl ApiError for CorporateError {
             Self::InvitationEmailMismatch => codes::CORPORATE_INVITATION_EMAIL_MISMATCH,
             Self::InvitationResendLimited => codes::CORPORATE_INVITATION_RESEND_LIMITED,
             Self::InvitationNotResendable => codes::CORPORATE_INVITATION_NOT_RESENDABLE,
+            Self::PaymentMethodUnavailable => codes::CORPORATE_PAYMENT_METHOD_UNAVAILABLE,
+            Self::PaymentNotReady => codes::CORPORATE_PAYMENT_NOT_READY,
+            Self::PaymentInstructionActive => codes::CORPORATE_PAYMENT_INSTRUCTION_ACTIVE,
+            Self::InvoiceNotPayable => codes::CORPORATE_INVOICE_NOT_PAYABLE,
+            Self::PaymentFeeChanged => codes::CORPORATE_PAYMENT_FEE_CHANGED,
+            Self::UpstreamTimeout => codes::UPSTREAM_TIMEOUT,
+            Self::UpstreamBadGateway => codes::UPSTREAM_BAD_GATEWAY,
             Self::StatusConflict => codes::STATUS_CONFLICT,
             Self::RateLimited => codes::RATE_LIMITED,
             Self::File(e) => e.response_code(),
@@ -297,6 +329,13 @@ mod tests {
             (CorporateError::InvitationEmailMismatch, "3137"),
             (CorporateError::InvitationResendLimited, "3138"),
             (CorporateError::InvitationNotResendable, "3139"),
+            (CorporateError::PaymentMethodUnavailable, "3150"),
+            (CorporateError::PaymentNotReady, "3151"),
+            (CorporateError::PaymentInstructionActive, "3152"),
+            (CorporateError::InvoiceNotPayable, "3153"),
+            (CorporateError::PaymentFeeChanged, "3155"),
+            (CorporateError::UpstreamTimeout, "4001"),
+            (CorporateError::UpstreamBadGateway, "4002"),
             (CorporateError::StatusConflict, "3005"),
             (CorporateError::RateLimited, "1006"),
             (CorporateError::File(FileError::NotFound), "3001"),

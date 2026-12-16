@@ -1,0 +1,163 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT o.id AS corporate_order_id, r.created_at AS linked_at, c.legal_name AS company_name,\n                  l.service_name AS \"service_name?\", l.partner_name AS \"partner_name?\", st.status,\n                  o.location_kind, o.onsite_address, o.partner_id,\n                  sc.starts_at AS \"starts_at?\", sc.time_zone AS \"time_zone?\", sc.created_at AS \"scheduled_at?\"\n           FROM app.corporate_invitation_response r\n           JOIN app.corporate_invitation i\n             ON i.id = r.corporate_invitation_id AND i.corporate_client_id = r.corporate_client_id\n           JOIN app.corporate_order o\n             ON o.id = i.corporate_order_id AND o.corporate_client_id = i.corporate_client_id\n           JOIN app.corporate_order_state st\n             ON st.corporate_order_id = o.id AND st.corporate_client_id = o.corporate_client_id\n           JOIN app.corporate_client c ON c.id = o.corporate_client_id\n           LEFT JOIN app.corporate_order_price_lock l ON l.corporate_order_id = o.id\n           LEFT JOIN app.corporate_order_schedule sc\n             ON sc.corporate_order_id = o.id AND sc.corporate_client_id = o.corporate_client_id\n           WHERE r.account_id = $1 AND r.decision = 'accepted'\n             AND ($2::timestamptz IS NULL OR (r.created_at, o.id) < ($2, $3))\n           ORDER BY r.created_at DESC, o.id DESC\n           LIMIT $4",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "corporate_order_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "corporate_order",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "linked_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "corporate_invitation_response",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "company_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "corporate_client",
+            "name": "legal_name"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "service_name?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "corporate_order_price_lock",
+            "name": "service_name"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "partner_name?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "corporate_order_price_lock",
+            "name": "partner_name"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "corporate_order_state",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "location_kind",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "corporate_order",
+            "name": "location_kind"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "onsite_address",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "corporate_order",
+            "name": "onsite_address"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "partner_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "corporate_order",
+            "name": "partner_id"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "starts_at?",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "corporate_order_schedule",
+            "name": "starts_at"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "time_zone?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "corporate_order_schedule",
+            "name": "time_zone"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "scheduled_at?",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "corporate_order_schedule",
+            "name": "created_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz",
+        "Uuid",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "6bed63b7059137af960707f8c6675f266356651de4fe2203544682be0f51a019"
+}

@@ -1,0 +1,36 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT amount_idr, payload_sanitized ->> 'transaction_status' AS \"transaction_status?\"\n             FROM app.payment_gateway_notification\n            WHERE gateway_payment_ref = $1 AND starts_with(gateway_event_id, $2)\n            ORDER BY created_at DESC, id DESC\n            LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "amount_idr",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "payment_gateway_notification",
+            "name": "amount_idr"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "transaction_status?",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      true,
+      null
+    ]
+  },
+  "hash": "edc8f7ba1119ad0b09dd08d204b6fafd626d2bf2f95365b83d7ed47657949ad3"
+}

@@ -1,0 +1,54 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT a.id AS \"account_id?\", a.gateway_recipient_ref AS \"settlement_ref?\",\n                  coalesce((SELECT g.in_effect FROM app.partner_corporate_agreement g\n                             WHERE g.partner_id = $1 AND g.deleted_at IS NULL AND g.effective_from <= now()\n                             ORDER BY g.effective_from DESC LIMIT 1), false) AS \"agreement_in_effect!\",\n                  EXISTS (SELECT 1 FROM app.corporate_fee_tax_treatment f\n                           WHERE f.fee_kind = 'payment_fee' AND f.deleted_at IS NULL\n                             AND f.effective_from <= now()) AS \"payment_fee_tax_set!\"\n           FROM (SELECT 1) one\n           LEFT JOIN app.partner_bank_account a\n                  ON a.partner_id = $1 AND a.approval_status = 'active' AND a.deleted_at IS NULL",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "account_id?",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "partner_bank_account",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "settlement_ref?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "partner_bank_account",
+            "name": "gateway_recipient_ref"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "agreement_in_effect!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "payment_fee_tax_set!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      true,
+      true,
+      null,
+      null
+    ]
+  },
+  "hash": "9a10c6db7a01cded5712754d56275c0bf46fa9f18df08826a2d878018ea3c1fc"
+}

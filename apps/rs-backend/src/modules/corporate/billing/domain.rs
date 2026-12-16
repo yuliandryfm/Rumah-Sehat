@@ -77,6 +77,8 @@ pub(in crate::modules::corporate) enum InvoiceActorKind {
     /// Admin Ruang Sehat (sub-peran diperiksa kebijakan rute dan [`may_cancel`]). Pelaku sistem (job lewat jatuh
     /// tempo) ditambah Paket 5b.
     RsAdmin,
+    /// Proses sistem: pelunasan otomatis dari payment gateway (CR-057 Paket 3, US-1922 AC1). Hanya → Lunas.
+    System,
 }
 
 /// Tabel pelaku per transisi invoice (KEPUTUSAN-1325), gagal-tertutup:
@@ -85,7 +87,9 @@ pub(in crate::modules::corporate) enum InvoiceActorKind {
 /// - → Dibatalkan: admin Ruang Sehat (Keuangan, `[USER]` 2026-12-06), atau HR hanya lewat pembatalan pesanan
 ///   ([`InvoiceActorKind::CorporateAdminCancellingOrder`], US-1920 AC1, perluasan oleh `[USER]` Q51-1 = A,
 ///   KEPUTUSAN-1434); HR biasa tidak;
-/// - → Lunas: hanya admin Ruang Sehat (Keuangan/penyetuju orang kedua, US-1910 AC2, AC7).
+/// - → Lunas: admin Ruang Sehat (Keuangan/penyetuju orang kedua, data lama US-1910 AC2, AC7) atau proses sistem
+///   (pelunasan otomatis dari payment gateway setelah cek status DOKU cocok, US-1922 AC1, ADR-036 butir 7; penegakan
+///   database `ck_b2b_inv_state_paid_capture`).
 ///
 /// Kembali ke Terbit dari Lunas hanya admin Ruang Sehat; karena tujuannya sama dengan invoice baru, pelaku dibedakan
 /// menurut status asal di [`actor_may_from`].
@@ -97,6 +101,7 @@ pub(in crate::modules::corporate) fn actor_may(to: InvoiceStatus, actor: Invoice
         (S::Issued, A::CorporateAdmin | A::RsAdmin)
             | (S::Cancelled | S::Paid, A::RsAdmin)
             | (S::Cancelled, A::CorporateAdminCancellingOrder)
+            | (S::Paid, A::System)
     )
 }
 
@@ -263,7 +268,7 @@ mod tests {
     }
 
     // trace: US-1906 AC2 (HR menerbitkan lewat konfirmasi), US-1909 AC2 ([USER] 2026-12-06: hanya Keuangan membatalkan),
-    // US-1920 AC1 (HR membatalkan hanya lewat pembatalan pesanan, KEPUTUSAN-1434)
+    // US-1920 AC1 (HR membatalkan hanya lewat pembatalan pesanan, KEPUTUSAN-1434), US-1922 AC1 (sistem hanya → Lunas)
     #[test]
     fn only_documented_actors_may_move_an_invoice() {
         use InvoiceActorKind as A;
@@ -274,12 +279,14 @@ mod tests {
             (S::Cancelled, A::RsAdmin),
             (S::Cancelled, A::CorporateAdminCancellingOrder),
             (S::Paid, A::RsAdmin),
+            (S::Paid, A::System),
         ];
         for to in S::ALL {
             for actor in [
                 A::CorporateAdmin,
                 A::CorporateAdminCancellingOrder,
                 A::RsAdmin,
+                A::System,
             ] {
                 assert_eq!(
                     actor_may(to, actor),

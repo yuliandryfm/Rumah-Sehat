@@ -679,3 +679,29 @@ codes = ["E09"]
 tests = [
   "apps/rs-backend/tests/ordering_clinic_lab_registration.rs::patient_books_a_clinic_slot_held_awaiting_payment_with_audit",
 ]
+
+# CR-057 Paket 3 (US-1921, US-1922): E-08 percobaan pembayaran gateway (dibuat, instruksi terbit, gagal, kedaluwarsa,
+# tertangkap) dan penerimaan dana untuk antrean Keuangan; E-08 invoice Lunas dan E-09 pesanan Lunas oleh pelaku sistem.
+# Bertenant perusahaan, tanpa ID settlement, referensi DOKU, URL halaman pembayaran, dan rekening. DOKU tiruan untuk demo
+# (KEPUTUSAN-1773) memakai pemancar yang sama.
+[[emitter]]
+file = "apps/rs-backend/src/modules/corporate/billing/gateway_payment.rs"
+codes = ["E08"]
+tests = [
+  "apps/rs-backend/tests/corporate_gateway_payments.rs::hr_pays_with_qris_and_the_invoice_is_settled_only_after_the_status_check",
+]
+
+[[emitter]]
+file = "apps/rs-backend/src/modules/corporate/billing/gateway_payment_sink.rs"
+codes = ["E08", "E09"]
+tests = [
+  "apps/rs-backend/tests/corporate_gateway_payments.rs::hr_pays_with_qris_and_the_invoice_is_settled_only_after_the_status_check",
+]
+
+# E-09 penetapan jadwal pesanan korporat oleh Layanan Pelanggan (US-1911 AC1; pelaku PT-63 usulan teknis).
+[[emitter]]
+file = "apps/rs-backend/src/modules/corporate/order/schedule.rs"
+codes = ["E09"]
+tests = [
+  "apps/rs-backend/tests/corporate_order_schedule.rs::paid_order_is_forwarded_to_the_clinic_then_scheduled_and_visible_to_hr_and_linked_participants",
+]

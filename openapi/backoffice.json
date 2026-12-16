@@ -7589,6 +7589,143 @@
         ]
       }
     },
+    "/backoffice/v1/corporate-orders/{corporate_order_id}/schedule": {
+      "put": {
+        "tags": [
+          "corporate-order-schedule"
+        ],
+        "summary": "Menetapkan jadwal pelaksanaan pesanan korporat yang invoicenya sudah Lunas (US-1911 AC1, AC2; AB-83): pesanan menjadi\nTerjadwal dan HR serta peserta tertaut melihat tanggal, jam dalam zona waktu rekanan pelaksana (AB-40), dan lokasi.\nPihak dan cara konfirmasi rekanan `[TIDAK DIKETAHUI]` (PT-63): admin mencatat jadwal yang sudah dikonfirmasi klinik.\nSatu jadwal per pesanan; perubahan jadwal belum tersedia (PT-63).",
+        "operationId": "corporate_order_schedule_set",
+        "parameters": [
+          {
+            "name": "corporate_order_id",
+            "in": "path",
+            "description": "ID pesanan korporat (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CorporateOrderScheduleRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Jadwal tersimpan; pesanan Terjadwal.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CorporateOrderScheduledEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan Layanan Pelanggan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Pesanan tidak ditemukan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "3175: pesanan belum lunas (AB-83). 3005: pesanan tidak dapat dijadwalkan pada status ini (sudah Terjadwal, Dibatalkan, atau Selesai) atau sedang diubah bersamaan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Badan bukan application/json.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Waktu mulai tidak valid, tidak setelah saat ini, atau field tidak dikenal.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/backoffice/v1/corporate-payment-method-fees": {
       "get": {
         "tags": [
@@ -17621,6 +17758,103 @@
           }
         }
       },
+      "CorporateOrderScheduleDto": {
+        "type": "object",
+        "description": "Jadwal pelaksanaan pesanan korporat (US-1911 AC1, AB-40). Jam ditampilkan dalam zona waktu `time_zone` dengan label\nzonanya (mis. \"10.00 WITA\").",
+        "required": [
+          "starts_at",
+          "time_zone",
+          "location_address",
+          "scheduled_at"
+        ],
+        "properties": {
+          "location_address": {
+            "type": "string",
+            "description": "Alamat pelaksanaan: alamat on-site pesanan, atau alamat rekanan untuk lokasi di rekanan.",
+            "example": "Jl. Contoh Raya No. 10, Denpasar, Bali"
+          },
+          "scheduled_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Saat jadwal ditetapkan."
+          },
+          "starts_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Saat mulai pelaksanaan (RFC 3339).",
+            "example": "2027-01-20T01:00:00Z"
+          },
+          "time_zone": {
+            "type": "string",
+            "description": "Zona waktu lokasi rekanan pelaksana (nama IANA: `Asia/Jakarta` WIB, `Asia/Makassar` WITA, `Asia/Jayapura` WIT).",
+            "example": "Asia/Makassar"
+          }
+        }
+      },
+      "CorporateOrderScheduleRequest": {
+        "type": "object",
+        "description": "Permintaan penetapan jadwal pesanan korporat oleh admin Ruang Sehat (US-1911 AC1).",
+        "required": [
+          "starts_at"
+        ],
+        "properties": {
+          "starts_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Saat mulai pelaksanaan (RFC 3339 dengan offset, mis. `2027-01-20T09:00:00+08:00`), wajib setelah saat ini. Jadwal\nditampilkan dalam zona waktu rekanan pelaksana (AB-40).",
+            "example": "2027-01-20T09:00:00+08:00"
+          }
+        },
+        "additionalProperties": false
+      },
+      "CorporateOrderScheduledDto": {
+        "type": "object",
+        "description": "Hasil penetapan jadwal.",
+        "required": [
+          "corporate_order_id",
+          "status",
+          "schedule"
+        ],
+        "properties": {
+          "corporate_order_id": {
+            "type": "string",
+            "example": "01890a5d-ac96-774b-bcce-b302099a8057"
+          },
+          "schedule": {
+            "$ref": "#/components/schemas/CorporateOrderScheduleDto"
+          },
+          "status": {
+            "$ref": "#/components/schemas/CorporateOrderStatusDto"
+          }
+        }
+      },
+      "CorporateOrderScheduledEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons penetapan jadwal pesanan korporat.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/CorporateOrderScheduledDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "CorporateOrderStatusDto": {
+        "type": "string",
+        "description": "Status pesanan korporat (UP-80).",
+        "enum": [
+          "awaiting_payment",
+          "paid_awaiting_schedule",
+          "scheduled",
+          "completed",
+          "cancelled"
+        ]
+      },
       "CorporatePaymentMethodFeeRequest": {
         "type": "object",
         "description": "Tarif baru satu metode segmen korporat (US-1927 AC1).",
@@ -25105,6 +25339,10 @@
     {
       "name": "corporate-invoices",
       "description": "Invoice B2B korporat: pembatalan dan invoice pengganti oleh Keuangan (US-1909 AC2, CR-047 Paket 5a)"
+    },
+    {
+      "name": "corporate-order-schedule",
+      "description": "Penetapan jadwal pesanan korporat setelah invoice lunas (US-1911)"
     },
     {
       "name": "service-catalog",

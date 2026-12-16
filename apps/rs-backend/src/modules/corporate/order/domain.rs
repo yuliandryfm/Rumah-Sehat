@@ -116,9 +116,9 @@ pub(in crate::modules::corporate) enum ActorKind {
 /// Tabel pelaku per transisi (KEPUTUSAN-1164), gagal-tertutup:
 /// - → Menunggu pembayaran (pesanan baru, versi 1; `OrderRules` hanya mengizinkannya dari "belum berstatus"): hanya HR
 ///   perusahaan, karena HR yang mengonfirmasi pesanan (US-1906 AC2 "Given HR mengonfirmasi").
-/// - → Lunas, menunggu jadwal: hanya admin Ruang Sehat (Keuangan), karena Lunas lahir dari alokasi mutasi yang dicatat
-///   Keuangan dan disetujui orang kedua (US-1910 AC2, AC6, AC7); bukan sistem dan bukan HR. Aturan orang kedua
-///   ditegakkan use case pelunasan (Paket 6).
+/// - → Lunas, menunggu jadwal: admin Ruang Sehat (Keuangan; data lama: alokasi mutasi yang disetujui orang kedua,
+///   US-1910 AC2, AC6, AC7) atau proses sistem (pelunasan otomatis dari payment gateway setelah cek status DOKU cocok,
+///   CR-057 Paket 3, US-1922 AC1, ADR-036 butir 7); bukan HR.
 /// - → Terjadwal: pihak yang menetapkan jadwal `[TIDAK DIKETAHUI]` (US-1911 AC1 "pihak dan cara konfirmasi rekanan:
 ///   PT-63"); tidak ada dokumen yang mengizinkan sistem atau rekanan, jadi hanya admin Ruang Sehat.
 /// - → Dibatalkan: hanya HR perusahaan pemilik (US-1920 AC1, KEPUTUSAN-1434: pembatalan sebelum dibayar oleh HR;
@@ -134,8 +134,10 @@ pub(in crate::modules::corporate) fn actor_may(to: CorporateOrderStatus, actor: 
         (
             S::AwaitingPayment,
             ActorKind::CorporateAdmin | ActorKind::RsAdmin
-        ) | (S::PaidAwaitingSchedule, ActorKind::RsAdmin)
-            | (S::Scheduled, ActorKind::RsAdmin)
+        ) | (
+            S::PaidAwaitingSchedule,
+            ActorKind::RsAdmin | ActorKind::System
+        ) | (S::Scheduled, ActorKind::RsAdmin)
             | (S::Cancelled, ActorKind::CorporateAdmin)
     )
 }
@@ -196,7 +198,7 @@ mod tests {
     }
 
     // trace: US-1906 AC2, US-1910 AC2/AC6/AC7, US-1911 AC1 (PT-63 [TIDAK DIKETAHUI]); KEPUTUSAN-1164; US-1920 AC1
-    // (hanya HR membatalkan, KEPUTUSAN-1434)
+    // (hanya HR membatalkan, KEPUTUSAN-1434); US-1922 AC1 (sistem → Lunas, menunggu jadwal setelah cek status DOKU)
     #[test]
     fn only_documented_actors_may_move_an_order() {
         use ActorKind as A;
@@ -205,6 +207,7 @@ mod tests {
             (S::AwaitingPayment, A::CorporateAdmin),
             (S::AwaitingPayment, A::RsAdmin),
             (S::PaidAwaitingSchedule, A::RsAdmin),
+            (S::PaidAwaitingSchedule, A::System),
             (S::Scheduled, A::RsAdmin),
             (S::Cancelled, A::CorporateAdmin),
         ];

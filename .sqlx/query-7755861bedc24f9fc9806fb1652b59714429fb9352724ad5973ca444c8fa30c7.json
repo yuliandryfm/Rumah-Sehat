@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.partner_endpoint (id, partner_id, endpoint_kind, url, is_active) VALUES ($1, $2, 'webhook', 'https://klinik.example.com/webhook', true)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "7755861bedc24f9fc9806fb1652b59714429fb9352724ad5973ca444c8fa30c7"
+}

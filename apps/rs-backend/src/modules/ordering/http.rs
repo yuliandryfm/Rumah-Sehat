@@ -60,6 +60,7 @@ fn ctx(state: &AppState) -> Ctx<'_> {
         pool: state.pool(),
         clock: state.clock(),
         outbound: state.registration_outbound(),
+        drafts: state.consent_draft_policy(),
     }
 }
 
@@ -150,7 +151,7 @@ macro_rules! tri {
         (status = 400, description = "1003: Idempotency-Key tidak ada atau bukan UUID, atau badan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 404, description = "3001: penerima layanan bukan milik akun ini atau tidak ada, atau layanan tidak ada/tidak tampil (KU-03).", body = ErrorEnvelope, content_type = "application/json"),
-        (status = 409, description = "3006: Idempotency-Key sudah dipakai dengan isian berbeda. 3207: identitas penerima layanan belum disetujui (US-107). 3208: jadwal tidak lagi tersedia (KU-09). 3209: harga berubah; muat ulang harga (AB-15).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 409, description = "3006: Idempotency-Key sudah dipakai dengan isian berbeda. 3207: identitas penerima layanan belum disetujui (US-107). 3220: versi teks persetujuan pemrosesan data yang berlaku belum disetujui (US-104 AC5). 3221: persetujuan ditarik (US-1601 AC2). 3222: pemrosesan dibatasi (US-1603 AC6). 3208: jadwal tidak lagi tersedia (KU-09). 3209: harga berubah; muat ulang harga (AB-15).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 413, description = "Badan permintaan terlalu besar.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 415, description = "Badan bukan JSON.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 422, description = "Isian tidak valid.", body = ErrorEnvelope, content_type = "application/json"),

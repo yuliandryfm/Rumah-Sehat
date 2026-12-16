@@ -73,6 +73,49 @@ export function labelLokasi(lokasi: string): string {
   return "-";
 }
 
+/**
+ * Singkatan zona waktu Indonesia untuk zona IANA lokasi pelaksanaan (AB-40: jam tampil di zona lokasi, misalnya
+ * "10.00 WITA"). Zona lain tidak ditebak: tampil nama IANA-nya.
+ */
+export const ZONA_INDONESIA: Readonly<Record<string, string>> = {
+  "Asia/Jakarta": "WIB",
+  "Asia/Pontianak": "WIB",
+  "Asia/Makassar": "WITA",
+  "Asia/Jayapura": "WIT",
+};
+
+/** Label zona untuk teks jadwal; zona tidak dikenal tampil apa adanya. */
+export const labelZona = (zona: string): string => (Object.hasOwn(ZONA_INDONESIA, zona) ? (ZONA_INDONESIA[zona] ?? zona) : zona);
+
+/**
+ * Tanggal dan jam pelaksanaan di zona lokasi (US-1911 AC1, AB-40): `{ tanggal: "Senin, 11 Januari 2027", jam:
+ * "10.00 WITA" }`. Waktu atau zona yang tidak dapat dibaca = `null` (tidak ditebak).
+ */
+export function formatJadwal(iso: string, zona: string): { readonly tanggal: string; readonly jam: string } | null {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return null;
+  try {
+    const tanggal = new Intl.DateTimeFormat("id-ID", {
+      timeZone: zona,
+      weekday: "long",
+      day: "numeric",
+      month: "long",
+      year: "numeric",
+    }).format(d);
+    const jam = new Intl.DateTimeFormat("id-ID", {
+      timeZone: zona,
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+    })
+      .format(d)
+      .replace(":", ".");
+    return { tanggal, jam: `${jam} ${labelZona(zona)}` };
+  } catch {
+    return null;
+  }
+}
+
 /** Jumlah peserta untuk teks, misalnya `25 orang`. */
 export const teksJumlahPeserta = (n: number): string => `${String(n)} orang`;
 

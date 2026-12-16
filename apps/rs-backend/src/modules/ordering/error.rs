@@ -21,6 +21,12 @@ pub enum OrderingError {
     IdempotencyKeyReused,
     /// Identitas penerima layanan belum "Disetujui" (409 `3207`, US-107 AC1).
     IdentityNotApproved,
+    /// Versi teks persetujuan berlaku belum disetujui pasien (409 `3220`, US-104 AC4, AC5).
+    ConsentNotAccepted,
+    /// Akun berstatus "Persetujuan ditarik" (409 `3221`, US-1601 AC2).
+    ConsentWithdrawn,
+    /// Akun berstatus "Pemrosesan dibatasi" (409 `3222`, US-1603 AC6).
+    ProcessingRestricted,
     /// Slot tidak lagi tersedia (409 `3208`, KU-09).
     SlotUnavailable,
     /// Harga bayar berbeda dari yang ditampilkan (409 `3209`, AB-15).
@@ -47,6 +53,9 @@ impl fmt::Display for OrderingError {
                 f.write_str("kunci idempotensi dipakai dengan isi berbeda")
             }
             Self::IdentityNotApproved => f.write_str("identitas penerima layanan belum disetujui"),
+            Self::ConsentNotAccepted => f.write_str("persetujuan versi berlaku belum diberikan"),
+            Self::ConsentWithdrawn => f.write_str("persetujuan ditarik"),
+            Self::ProcessingRestricted => f.write_str("pemrosesan dibatasi"),
             Self::SlotUnavailable => f.write_str("slot tidak tersedia"),
             Self::PriceChanged => f.write_str("harga berubah"),
             Self::Unavailable => f.write_str("harga atau parameter belum tersedia"),
@@ -69,6 +78,9 @@ impl ApiError for OrderingError {
             Self::NotFound => codes::NOT_FOUND,
             Self::IdempotencyKeyReused => codes::IDEMPOTENCY_KEY_REUSED,
             Self::IdentityNotApproved => codes::SERVICE_IDENTITY_NOT_APPROVED,
+            Self::ConsentNotAccepted => codes::BOOKING_CONSENT_NOT_ACCEPTED,
+            Self::ConsentWithdrawn => codes::BOOKING_CONSENT_WITHDRAWN,
+            Self::ProcessingRestricted => codes::BOOKING_PROCESSING_RESTRICTED,
             Self::SlotUnavailable => codes::ORDER_SLOT_UNAVAILABLE,
             Self::PriceChanged => codes::ORDER_PRICE_CHANGED,
             Self::Unavailable | Self::Database => codes::UNAVAILABLE,
@@ -89,12 +101,16 @@ impl ApiError for OrderingError {
 mod tests {
     use super::*;
 
-    // trace: US-402 (KU-05 3006, US-107 3207, KU-09 3208, AB-15 3209, KU-08 9003/4001/4002)
+    // trace: US-402 (KU-05 3006, US-107 3207, KU-09 3208, AB-15 3209, KU-08 9003/4001/4002), US-104 AC5 3220,
+    // US-1601 AC2 3221, US-1603 AC6 3222
     #[test]
     fn errors_map_to_registered_codes() {
         let cases = [
             (OrderingError::IdempotencyKeyReused, "3006", 409),
             (OrderingError::IdentityNotApproved, "3207", 409),
+            (OrderingError::ConsentNotAccepted, "3220", 409),
+            (OrderingError::ConsentWithdrawn, "3221", 409),
+            (OrderingError::ProcessingRestricted, "3222", 409),
             (OrderingError::SlotUnavailable, "3208", 409),
             (OrderingError::PriceChanged, "3209", 409),
             (OrderingError::NotFound, "3001", 404),

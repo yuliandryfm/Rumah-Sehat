@@ -9,6 +9,7 @@ import { formatTanggal, labelBarisPajak, labelStatusInvoice, rutePesanan } from 
 import { buatKlienTagihan, type BerkasInvoice, type DetailInvoice, type Gagal, type KlienTagihan } from "../../lib/tagihan/klien.ts";
 import { ruteInvoice } from "../../lib/tagihan/model.ts";
 import { formatWib } from "../../lib/verifikasi/model.ts";
+import { PembayaranInvoice } from "./PembayaranInvoice.tsx";
 import { RekeningTujuan } from "./RekeningTujuan.tsx";
 
 export interface DetailTagihanProps {
@@ -19,6 +20,8 @@ export interface DetailTagihanProps {
   readonly klien?: KlienTagihan;
   readonly arahkan?: (url: string) => void;
   readonly simpan?: (berkas: BerkasInvoice) => void;
+  readonly bukaHalamanBayar?: (url: string) => void;
+  readonly buatKunci?: () => string;
 }
 
 /** Menyimpan berkas lewat tautan sementara (`blob:`); URL dilepas ±1 detik kemudian supaya peramban sempat memulai unduhan. */
@@ -42,7 +45,7 @@ function simpanBawaan(berkas: BerkasInvoice): void {
  * baris paket tanpa peserta (AB-87), pajak, total, rekening tujuan, dan rujukan invoice pengganti. Unduh = PDF dari
  * server yang berisi data sama. Invoice perusahaan lain tampil sama persis dengan yang tidak ada (KR-14, US-1909 AC4).
  */
-export function DetailTagihan({ csrfToken, rujukan, klien, arahkan, simpan }: DetailTagihanProps) {
+export function DetailTagihan({ csrfToken, rujukan, klien, arahkan, simpan, bukaHalamanBayar, buatKunci }: DetailTagihanProps) {
   const api = useMemo(() => klien ?? buatKlienTagihan(csrfToken), [klien, csrfToken]);
   const [data, setData] = useState<DetailInvoice | null>(null);
   const [galat, setGalat] = useState<Gagal | null>(null);
@@ -231,6 +234,16 @@ export function DetailTagihan({ csrfToken, rujukan, klien, arahkan, simpan }: De
               <dd>{data.company.office_address}</dd>
             </dl>
           </section>
+          {/* Pembayaran lewat payment gateway (CR-057 Paket 3, US-1921): tidak untuk invoice Dibatalkan. */}
+          {data.status === "cancelled" ? null : (
+            <PembayaranInvoice
+              api={api}
+              invoiceId={data.b2b_invoice_id}
+              galatAkses={setGalat}
+              {...(bukaHalamanBayar === undefined ? {} : { bukaHalamanBayar })}
+              {...(buatKunci === undefined ? {} : { buatKunci })}
+            />
+          )}
           {/* Invoice Dibatalkan tidak dibayar: blok rekening tujuan tidak tampil (US-1920 AC9). */}
           {data.status === "cancelled" ? null : <RekeningTujuan rekening={data.bank_account} />}
         </div>

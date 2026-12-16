@@ -534,6 +534,8 @@ pub(in crate::modules::corporate) enum InvoiceActor {
     CorporateAdminCancellingOrder(Uuid),
     /// Admin Ruang Sehat (Keuangan).
     RsAdmin(Uuid),
+    /// Proses sistem: pelunasan otomatis dari payment gateway (US-1922 AC1, ADR-036 butir 7). Hanya ke Lunas.
+    System,
 }
 
 impl InvoiceActor {
@@ -545,24 +547,27 @@ impl InvoiceActor {
                 InvoiceActorKind::CorporateAdminCancellingOrder
             }
             Self::RsAdmin(_) => InvoiceActorKind::RsAdmin,
+            Self::System => InvoiceActorKind::System,
         }
     }
 
-    /// ID akun pelaku.
-    pub(in crate::modules::corporate) fn account_id(self) -> Uuid {
+    /// ID akun pelaku; `None` untuk proses sistem.
+    pub(in crate::modules::corporate) fn account_id(self) -> Option<Uuid> {
         match self {
             Self::CorporateAdmin(a) | Self::CorporateAdminCancellingOrder(a) | Self::RsAdmin(a) => {
-                a
+                Some(a)
             }
+            Self::System => None,
         }
     }
 
-    fn columns(self) -> (&'static str, Uuid) {
+    fn columns(self) -> (&'static str, Option<Uuid>) {
         match self {
             Self::CorporateAdmin(a) | Self::CorporateAdminCancellingOrder(a) => {
-                ("corporate_admin", a)
+                ("corporate_admin", Some(a))
             }
-            Self::RsAdmin(a) => ("rs_admin", a),
+            Self::RsAdmin(a) => ("rs_admin", Some(a)),
+            Self::System => ("system", None),
         }
     }
 }

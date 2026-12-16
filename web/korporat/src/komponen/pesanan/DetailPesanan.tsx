@@ -8,6 +8,7 @@ import { buatKlienPesanan, type DetailPesanan as Detail, type Gagal, type KlienP
 import { formatRupiah } from "../../lib/katalog/model.ts";
 import {
   bisaDibatalkan,
+  formatJadwal,
   formatTanggal,
   labelBarisPajak,
   labelLokasi,
@@ -43,6 +44,41 @@ export interface DetailPesananProps {
  * "Dibatalkan" tampil dan tombol "Buat pesanan pengganti" membuka wizard berisi isian pesanan ini (AC2). Penolakan
  * server (sudah dibayar `3133`, status lain `3005`) mengarahkan ke Layanan Pelanggan lalu detail dimuat ulang (AC3, AC4).
  */
+/**
+ * Panel jadwal pelaksanaan (US-1911 AC1): tampil setelah lunas. Sebelum dijadwalkan, HR diberi tahu bahwa jadwal
+ * dikonfirmasi bersama klinik (pihak dan cara konfirmasi PT-63 `[TIDAK DIKETAHUI]`, jadi tanpa janji tenggat); setelah
+ * Terjadwal, tanggal dan jam tampil di zona lokasi (AB-40) beserta alamat.
+ */
+function JadwalPelaksanaan({ data }: { readonly data: Detail }) {
+  const jadwal = data.schedule ?? null;
+  if (jadwal === null) {
+    if (data.status !== "paid_awaiting_schedule") return null;
+    return (
+      <section aria-labelledby="judul-jadwal-pesanan" className="kp-panel">
+        <h2 id="judul-jadwal-pesanan">Jadwal pelaksanaan</h2>
+        <p>
+          Invoice sudah lunas. Ruang Sehat sedang mengonfirmasi jadwal pelaksanaan dengan {data.partner_name}. Jadwal
+          akan tampil di sini dan di aplikasi peserta setelah ditetapkan.
+        </p>
+      </section>
+    );
+  }
+  const waktu = formatJadwal(jadwal.starts_at, jadwal.time_zone);
+  return (
+    <section aria-labelledby="judul-jadwal-pesanan" className="kp-panel">
+      <h2 id="judul-jadwal-pesanan">Jadwal pelaksanaan</h2>
+      <dl className="kp-profil">
+        <dt>Tanggal</dt>
+        <dd>{waktu === null ? "-" : waktu.tanggal}</dd>
+        <dt>Jam mulai</dt>
+        <dd>{waktu === null ? "-" : waktu.jam}</dd>
+        <dt>Lokasi</dt>
+        <dd>{jadwal.location_address}</dd>
+      </dl>
+    </section>
+  );
+}
+
 export function DetailPesanan({ csrfToken, id, klien, arahkan }: DetailPesananProps) {
   const api = useMemo(() => klien ?? buatKlienPesanan(csrfToken), [klien, csrfToken]);
   const [data, setData] = useState<Detail | null>(null);
@@ -181,6 +217,7 @@ export function DetailPesanan({ csrfToken, id, klien, arahkan }: DetailPesananPr
               <dd>{formatWib(data.created_at)}</dd>
             </dl>
           </section>
+          <JadwalPelaksanaan data={data} />
           <section aria-labelledby="judul-riwayat-pesanan" className="kp-panel">
             <h2 id="judul-riwayat-pesanan">Riwayat status</h2>
             <ol className="kp-linimasa" aria-label="Riwayat status pesanan">

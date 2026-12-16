@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.partner_service_price (id, partner_service_offer_id, price_idr, min_participants, max_participants, effective_from, deleted_at, delete_reason) VALUES ($1, $2, 100000, 1, 100, now(), now(), 'fixture jadwal')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "f56f0231d126185c4068deb1ce49fa5e67b33739c81a68231232611e2b14d83e"
+}

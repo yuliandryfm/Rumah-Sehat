@@ -17,6 +17,7 @@
 
 use super::config::CorporateBilling;
 use super::domain::{CANCEL_APPROVAL, CancelReason, InvoiceStatus, may_cancel};
+use super::gateway_payment_repo;
 use super::payment_repo;
 use super::repo::{self, InvoiceActor};
 use super::service::{
@@ -109,6 +110,14 @@ pub(super) async fn replace(
                 > 0
             {
                 return Err(CorporateError::PaymentLiveAllocations);
+            }
+            // US-1909 AC8 (CR-057): invoice dengan instruksi pembayaran gateway aktif tidak dibatalkan atau diganti
+            // sampai instruksi berakhir (lapis DB: ck_b2b_inv_state_cancel_attempt).
+            if gateway_payment_repo::live_attempt_exists(&mut *conn, locked.id)
+                .await
+                .map_err(|_| CorporateError::Database)?
+            {
+                return Err(CorporateError::PaymentInstructionActive);
             }
             // TD-443 (keputusan orkestrator Q3 = A, KEPUTUSAN-1373): perusahaan yang sudah dihapus lunak tidak mendapat
             // invoice pengganti; ditolak SEBELUM pembatalan sehingga invoice lama tetap berlaku. Baris perusahaan

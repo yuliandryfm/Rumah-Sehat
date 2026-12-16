@@ -20,7 +20,7 @@ use super::error::CatalogError;
 use super::partner_slot::PartnerSlotView;
 use super::pricing::{self, MarginColumns};
 use foundation::Uuid;
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
 
 /// Jenis rekanan pemberi layanan pendaftaran.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -241,6 +241,20 @@ pub(super) async fn partner_cards(
         ids,
     )
     .fetch_all(pool)
+    .await?)
+}
+
+/// Zona waktu rekanan `partner_id` (nama IANA, AB-40), termasuk rekanan terhapus lunak (pesanan tetap menunjuk
+/// rekanannya). `None` = rekanan tidak ada. Hanya baca, tanpa kunci baris.
+pub(super) async fn partner_time_zone(
+    conn: &mut PgConnection,
+    partner_id: Uuid,
+) -> Result<Option<String>, CatalogError> {
+    Ok(sqlx::query_scalar!(
+        "SELECT time_zone FROM app.partner WHERE id = $1",
+        partner_id,
+    )
+    .fetch_optional(conn)
     .await?)
 }
 

@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.care_recipient (id, patient_id, is_account_owner, relationship, full_name, birth_date, sex) VALUES ($1, $2, true, NULL, 'Peserta Jadwal', DATE '1990-01-01', 'female')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "9816c9ed4f149de492a590cff7cbcd433d6ccf75cc02c9ad7f563772098aaafa"
+}

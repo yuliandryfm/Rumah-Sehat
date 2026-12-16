@@ -797,7 +797,8 @@ async fn status_write_path_rejects_cross_tenant_or_non_hr_creator() {
     );
 }
 
-// trace: review CR-047 Paket 2 (keamanan CATATAN-1); US-1910 AC2/AC6 (Keuangan, disetujui orang kedua), US-1911 AC1
+// trace: review CR-047 Paket 2 (keamanan CATATAN-1); US-1910 AC2/AC6 (Keuangan, disetujui orang kedua), US-1922 AC1
+// (sistem boleh ke Lunas, CR-057 Paket 3), US-1911 AC1
 // (pihak penjadwal PT-63 [TIDAK DIKETAHUI], gagal-tertutup ke admin Ruang Sehat); KEPUTUSAN-1164
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn status_write_path_rejects_hr_or_system_marking_paid_or_scheduled() {
@@ -806,20 +807,19 @@ async fn status_write_path_rejects_hr_or_system_marking_paid_or_scheduled() {
     let (offer, partner, _, _) = insert_offer(&w.app).await;
     let (admin, _) = insert_admin(&w.app).await;
     let order = insert_order(&w.app, a.client, a.hr_account, (offer, partner), None, 5).await;
-    for actor in [OrderActor::CorporateAdmin(a.hr_account), OrderActor::System] {
-        assert_eq!(
-            transition(
-                &w.app,
-                order,
-                a.client,
-                CorporateOrderStatus::PaidAwaitingSchedule,
-                actor
-            )
-            .await,
-            Err(OrderTransitionError::ActorNotAllowed),
-            "{actor:?}"
-        );
-    }
+    // Sistem boleh ke Lunas sejak CR-057 Paket 3 (pelunasan payment gateway setelah cek status DOKU, US-1922 AC1;
+    // `domain::only_documented_actors_may_move_an_order`); HR tetap ditolak.
+    assert_eq!(
+        transition(
+            &w.app,
+            order,
+            a.client,
+            CorporateOrderStatus::PaidAwaitingSchedule,
+            OrderActor::CorporateAdmin(a.hr_account)
+        )
+        .await,
+        Err(OrderTransitionError::ActorNotAllowed)
+    );
     assert_eq!(event_count(&w.app, order).await, 1);
     assert_eq!(
         transition(

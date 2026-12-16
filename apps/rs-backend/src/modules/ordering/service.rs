@@ -4,13 +4,17 @@
 //! Urutan `create` (KEPUTUSAN-125: tidak ada HTTP ke pihak ketiga selama transaksi database terbuka):
 //! 1. Kunci idempotensi (KU-05): pesanan pasien dengan kunci yang sama → isian sama = pesanan itu (tanpa efek),
 //!    isian berbeda = `3006`.
-//! 2. Relasi penerima layanan (KU-03, `3001`), gerbang identitas US-107 (`3207`), pilihan layanan tampil (`3001`),
+//! 2. Gerbang persetujuan pasien (`privacy::api::booking_consent_gate`): "Persetujuan ditarik" `3221`, "Pemrosesan
+//!    dibatasi" `3222` (US-1601 AC2, US-1603 AC6, TD-708), versi teks berlaku belum disetujui `3220` (US-104 AC5,
+//!    TD-736). Relasi penerima layanan (KU-03, `3001`), gerbang identitas US-107 (`3207`), pilihan layanan tampil (`3001`),
 //!    harga bayar satu orang = harga yang ditampilkan (`3209`), slot ada di salinan A7.4 dan belum lewat (`3208`),
 //!    PB-07 berlaku (gagal-tertutup `9003`). Semua tanpa efek.
 //! 3. Pemeriksaan sinkron dan penahanan di sistem rekanan lewat [`PartnerOutboundPort`] dengan batas waktu (ADR-014
 //!    butir 2 dan 5): belum terhubung, habis waktu, atau jawaban salah → KU-08 tanpa menulis apa pun; tidak tersedia
 //!    → `3208`; harga rekanan menghasilkan harga bayar lain → `3209` (AB-15).
-//! 4. Satu transaksi beraudit: gerbang US-107 diulang dengan kunci baris penerima layanan, lalu `patient_order`,
+//! 4. Satu transaksi beraudit: gerbang persetujuan diulang sesudah kunci advisory persetujuan per pasien
+//!    (`booking_consent_gate_in_tx`, berurutan dengan penarikan dan persetujuan ulang), gerbang US-107 diulang dengan
+//!    kunci baris penerima layanan, lalu `patient_order`,
 //!    status versi 1 "Menunggu pembayaran" lewat `status_flow`, `appointment` (dengan kode check-in), salinan harga
 //!    tanpa PPN, `inventory_hold` sampai PB-07, dan event E-09.
 //!
@@ -31,6 +35,7 @@ use crate::modules::integration_gateway::api::{
     PartnerOutboundPort, SYNC_CHECK_TIMEOUT,
 };
 use crate::modules::platform::api::{self as platform, ParameterKey, ParameterUnit};
+use crate::modules::privacy::api::{self as privacy, BookingConsent, DraftPolicy, PrivacyError};
 use crate::modules::profile::api::{self as profile, ProfileError};
 use audit::{
     Actor, AuditContext, AuditEvent, AuditedTxError, Code, EventCode, FieldChange, FieldRule,
@@ -85,6 +90,8 @@ pub(super) struct Ctx<'a> {
     pub(super) pool: &'a PgPool,
     pub(super) clock: &'a dyn Clock,
     pub(super) outbound: Option<&'a RegistrationOutbound>,
+    /// Kebijakan teks persetujuan draf (production menolak, KEPUTUSAN-289) untuk gerbang persetujuan.
+    pub(super) drafts: DraftPolicy,
 }
 
 /// Pesanan pendaftaran untuk tampilan pasien.
@@ -115,6 +122,23 @@ fn profile_err(e: ProfileError) -> OrderingError {
         ProfileError::NotFound => OrderingError::NotFound,
         ProfileError::Database => OrderingError::Database,
         _ => OrderingError::Internal("profile"),
+    }
+}
+
+fn privacy_err(e: PrivacyError) -> OrderingError {
+    match e {
+        PrivacyError::Unavailable | PrivacyError::RateLimited => OrderingError::Database,
+        PrivacyError::Internal(what) => OrderingError::Internal(what),
+    }
+}
+
+/// Keputusan gerbang persetujuan → galat pemesanan tanpa efek (US-104 AC5, US-1601 AC2, US-1603 AC6).
+fn consent_gate(gate: BookingConsent) -> Result<(), OrderingError> {
+    match gate {
+        BookingConsent::Allowed => Ok(()),
+        BookingConsent::ConsentWithdrawn => Err(OrderingError::ConsentWithdrawn),
+        BookingConsent::ProcessingRestricted => Err(OrderingError::ProcessingRestricted),
+        BookingConsent::CurrentVersionNotAccepted => Err(OrderingError::ConsentNotAccepted),
     }
 }
 
@@ -362,6 +386,7 @@ struct Booking {
     hold: PartnerHold,
     now: OffsetDateTime,
     hold_until: OffsetDateTime,
+    drafts: DraftPolicy,
 }
 
 fn quote_columns(
@@ -388,6 +413,12 @@ async fn write_booking(
     principal: &Principal,
     b: &Booking,
 ) -> Result<Uuid, TxError> {
+    // Gerbang persetujuan diulang sesudah kunci advisory per pasien (penarikan atau persetujuan ulang bersamaan
+    // berjalan berurutan dengan transaksi ini).
+    let gate = privacy::booking_consent_gate_in_tx(conn, b.patient_id, b.now, b.drafts)
+        .await
+        .map_err(privacy_err)?;
+    consent_gate(gate)?;
     // US-107 diulang dengan kunci baris penerima layanan (status identitas dapat berubah sejak pemeriksaan awal).
     let eligibility = profile::service_eligibility_in_tx(conn, &b.recipient)
         .await
@@ -510,6 +541,11 @@ pub(super) async fn create(
     if let Some(existing) = replay(ctx, patient_id, key, &req).await? {
         return Ok((existing, false));
     }
+    // US-104 AC5, US-1601 AC2, US-1603 AC6: sebelum data penerima layanan dibaca dan sebelum rekanan dihubungi.
+    let gate = privacy::booking_consent_gate(ctx.pool, ctx.clock, ctx.drafts, patient_id)
+        .await
+        .map_err(privacy_err)?;
+    consent_gate(gate)?;
     let recipient = owned_recipient(ctx, principal, ROUTE_CREATE, req.care_recipient_id).await?;
     let eligibility =
         profile::service_eligibility(ctx.pool, principal, ROUTE_CREATE, req.care_recipient_id)
@@ -576,6 +612,7 @@ pub(super) async fn create(
         hold: held.hold,
         now,
         hold_until,
+        drafts: ctx.drafts,
     };
     let context = AuditContext::new(
         principal.correlation_id(),
@@ -739,6 +776,61 @@ pub(super) async fn list(
             has_more,
         },
     ))
+}
+
+/// Batas baris pesanan terdampak (tanpa paginasi): lebih dari ini = galat, peringatan tidak dipotong diam-diam.
+const SCHEDULED_MAX: i64 = 200;
+
+/// Pesanan terjadwal yang sudah dibayar dan belum dimulai (pendaftaran klinik/lab "Terkonfirmasi"): yang akan
+/// dibatalkan dengan aturan pembatalan pasien bila butir persetujuan utama ditarik (US-1601 AC3).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScheduledPaidOrder {
+    /// ID pesanan.
+    pub order_id: Uuid,
+    /// Nomor pesanan yang dibaca manusia.
+    pub order_number: String,
+    /// `clinic_registration` | `lab_registration`.
+    pub order_kind: &'static str,
+    /// Penerima layanan.
+    pub care_recipient_id: Option<Uuid>,
+    /// Nama layanan (salinan saat memesan).
+    pub service_name: String,
+    /// Jadwal mulai.
+    pub scheduled_start_at: OffsetDateTime,
+    /// Jadwal selesai.
+    pub scheduled_end_at: OffsetDateTime,
+    /// Zona waktu rekanan (IANA).
+    pub time_zone: String,
+}
+
+/// US-1601 AC3: pesanan terjadwal terbayar yang belum dimulai milik pasien `patient_id`, jadwal terdekat dulu.
+/// Pemanggil (modul `privacy`) sudah memastikan `patient_id` milik akun pemanggil.
+pub async fn scheduled_paid_orders(
+    pool: &PgPool,
+    patient_id: Uuid,
+) -> Result<Vec<ScheduledPaidOrder>, OrderingError> {
+    let rows = repo::confirmed_scheduled(pool, patient_id, SCHEDULED_MAX.saturating_add(1))
+        .await
+        .map_err(repo_err)?;
+    if i64::try_from(rows.len()).unwrap_or(i64::MAX) > SCHEDULED_MAX {
+        return Err(OrderingError::Internal("scheduled_orders_over_limit"));
+    }
+    rows.into_iter()
+        .map(|r| {
+            let kind = RegistrationKind::parse(&r.order_kind)
+                .ok_or(OrderingError::Internal("order_kind"))?;
+            Ok(ScheduledPaidOrder {
+                order_id: r.order_id,
+                order_number: r.order_number,
+                order_kind: kind.as_str(),
+                care_recipient_id: r.care_recipient_id,
+                service_name: r.service_name,
+                scheduled_start_at: r.scheduled_start_at,
+                scheduled_end_at: r.scheduled_end_at,
+                time_zone: r.time_zone,
+            })
+        })
+        .collect()
 }
 
 #[cfg(test)]

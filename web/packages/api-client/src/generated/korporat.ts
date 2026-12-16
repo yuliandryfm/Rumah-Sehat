@@ -336,6 +336,67 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/corporate/invoices/{b2b_invoice_id}/payment-attempts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Bayar invoice perusahaan Anda dengan metode terpilih (US-1921 AC2-AC9): membuat instruksi pembayaran DOKU dan
+         *     mengembalikan tautan halaman pembayarannya. Invoice baru Lunas setelah pembayaran dikonfirmasi payment gateway.
+         */
+        post: operations["corporate_invoice_payment_start"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/corporate/invoices/{b2b_invoice_id}/payment-instruction-resumes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Lanjutkan instruksi pembayaran aktif invoice perusahaan Anda (US-1921 AC6): mengambil ulang tautan halaman pembayaran
+         *     yang sama tanpa membuat instruksi baru.
+         */
+        post: operations["corporate_invoice_payment_resume"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/corporate/invoices/{b2b_invoice_id}/payment-options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Pilihan pembayaran invoice perusahaan Anda (US-1921 AC1-AC3, AC8): metode yang dapat dipilih beserta biaya dan
+         *     nominal yang dihitung server, serta status percobaan terakhir. Metode yang belum dapat dipakai tidak ditampilkan
+         *     (tanpa sebab internal).
+         */
+        get: operations["corporate_invoice_payment_options"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/corporate/me": {
         parameters: {
             query?: never;
@@ -778,6 +839,47 @@ export interface paths {
          *     grup; datanya disimpan sesuai retensi. Dicatat E-16.
          */
         post: operations["corporate_participant_delete"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/corporate/payment-simulations/{gateway_order_ref}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * SIMULASI (demo, KEPUTUSAN-1773): rincian halaman bayar tiruan untuk referensi pembayaran perusahaan Anda. Hanya aktif
+         *     bila server berjalan dalam mode simulasi pembayaran (tidak pernah di production); selain itu `404`.
+         */
+        get: operations["corporate_payment_simulation_view"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/corporate/payment-simulations/{gateway_order_ref}/outcomes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * SIMULASI (demo, KEPUTUSAN-1773): pilih hasil pembayaran (berhasil, gagal, atau kedaluwarsa). Hasil dijalankan lewat
+         *     notifikasi bertanda tangan dan cek status yang sama dengan payment gateway sungguhan; invoice Lunas hanya bila
+         *     pembayaran berhasil terkonfirmasi. Hanya aktif dalam mode simulasi pembayaran; selain itu `404`.
+         */
+        post: operations["corporate_payment_simulation_outcome"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1319,6 +1421,23 @@ export interface components {
             /** @description Cursor halaman berikutnya; `null` bila tidak ada. */
             next_cursor: string | null;
         };
+        /** @description Pilihan pembayaran satu invoice. */
+        CorporateInvoicePaymentOptionsDto: {
+            attempt?: components["schemas"]["CorporatePaymentAttemptDto"] | null;
+            /** @example 01890a5d-ac96-774b-bcce-b302099a8055 */
+            b2b_invoice_id: string;
+            /** Format: int64 */
+            invoice_amount_idr: number;
+            /** @description Metode yang dapat dipilih; kosong = invoice belum dapat dibayar lewat payment gateway. */
+            methods: components["schemas"]["CorporatePaymentMethodDto"][];
+            /** @description Invoice Terbit, belum lewat jatuh tempo, dan pesanannya Menunggu pembayaran. */
+            payable: boolean;
+        };
+        /** @description Bentuk dokumentasi respons pilihan pembayaran invoice. */
+        CorporateInvoicePaymentOptionsEnvelope: {
+            data: components["schemas"]["CorporateInvoicePaymentOptionsDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
         /**
          * @description Status invoice B2B (UP-80).
          * @enum {string}
@@ -1548,6 +1667,7 @@ export interface components {
              */
             partner_name: string;
             price?: components["schemas"]["CorporateOrderLockedPriceDto"] | null;
+            schedule?: components["schemas"]["CorporateOrderScheduleDto"] | null;
             /**
              * @description Nama paket saat ini (jenis layanan di master Ruang Sehat, dibaca langsung; salinan nama saat
              *     konfirmasi menyusul bersama harga terkunci, TD-353).
@@ -1935,6 +2055,33 @@ export interface components {
             participant_group_ids?: string[] | null;
             /** @description `participant_set_version` dari pratinjau. Daftar peserta berubah sejak pratinjau = `3131`. */
             participant_set_version: string;
+        };
+        /**
+         * @description Jadwal pelaksanaan pesanan korporat (US-1911 AC1, AB-40). Jam ditampilkan dalam zona waktu `time_zone` dengan label
+         *     zonanya (mis. "10.00 WITA").
+         */
+        CorporateOrderScheduleDto: {
+            /**
+             * @description Alamat pelaksanaan: alamat on-site pesanan, atau alamat rekanan untuk lokasi di rekanan.
+             * @example Jl. Contoh Raya No. 10, Denpasar, Bali
+             */
+            location_address: string;
+            /**
+             * Format: date-time
+             * @description Saat jadwal ditetapkan.
+             */
+            scheduled_at: string;
+            /**
+             * Format: date-time
+             * @description Saat mulai pelaksanaan (RFC 3339).
+             * @example 2027-01-20T01:00:00Z
+             */
+            starts_at: string;
+            /**
+             * @description Zona waktu lokasi rekanan pelaksana (nama IANA: `Asia/Jakarta` WIB, `Asia/Makassar` WITA, `Asia/Jayapura` WIT).
+             * @example Asia/Makassar
+             */
+            time_zone: string;
         };
         /** @description Satu langkah linimasa status pesanan. */
         CorporateOrderStatusChangeDto: {
@@ -2418,6 +2565,112 @@ export interface components {
              * @example 1
              */
             version: number;
+        };
+        /** @description Percobaan pembayaran (tanpa referensi penyedia). */
+        CorporatePaymentAttemptDto: {
+            /** Format: int64 */
+            amount_idr: number;
+            /** @example 01890a5d-ac96-774b-bcce-b302099a8062 */
+            b2b_payment_attempt_id: string;
+            /** Format: date-time */
+            created_at: string;
+            /**
+             * Format: date-time
+             * @description Batas waktu pembayaran instruksi (tidak pernah melewati akhir hari jatuh tempo invoice, WIB).
+             */
+            expires_at: string;
+            /** Format: int64 */
+            fee_idr: number;
+            /** Format: int64 */
+            invoice_amount_idr: number;
+            method_code: string;
+            /** @description Status efektif: instruksi yang lewat masa berlaku tampil `expired`. */
+            status: components["schemas"]["CorporatePaymentAttemptStatusDto"];
+        };
+        /** @description Isian pembuatan percobaan pembayaran. */
+        CorporatePaymentAttemptRequest: {
+            /**
+             * Format: int64
+             * @description Biaya yang ditampilkan dan disetujui HR.
+             */
+            fee_idr: number;
+            /**
+             * @description UUID dibuat klien per tindakan "Bayar". Kiriman ulang dengan kunci dan isian sama mengembalikan instruksi yang
+             *     sama; isian berbeda = `3006`.
+             * @example 01890a5d-ac96-774b-bcce-b302099a8063
+             */
+            idempotency_key: string;
+            /** @example QRIS */
+            method_code: string;
+            /** @example 01890a5d-ac96-774b-bcce-b302099a8061 */
+            payment_method_fee_id: string;
+        };
+        /**
+         * @description Status percobaan pembayaran untuk HR.
+         * @enum {string}
+         */
+        CorporatePaymentAttemptStatusDto: "created" | "instruction_issued" | "captured" | "expired" | "failed";
+        /** @description Instruksi pembayaran: tautan halaman pembayaran DOKU (jangan disimpan atau dicatat). */
+        CorporatePaymentInstructionDto: {
+            attempt: components["schemas"]["CorporatePaymentAttemptDto"];
+            /**
+             * @description Tautan halaman pembayaran DOKU Checkout.
+             * @example https://sandbox.doku.com/checkout-link-v2/contoh
+             */
+            redirect_url: string;
+        };
+        /** @description Bentuk dokumentasi respons instruksi pembayaran. */
+        CorporatePaymentInstructionEnvelope: {
+            data: components["schemas"]["CorporatePaymentInstructionDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /** @description Satu metode pembayaran yang dapat dipilih, dengan biaya dan nominal yang dihitung server dari tarif berlaku. */
+        CorporatePaymentMethodDto: {
+            /**
+             * Format: int64
+             * @description Nominal yang dibayar = total invoice + biaya.
+             */
+            amount_idr: number;
+            display_name: string;
+            /**
+             * Format: int64
+             * @description Biaya layanan pembayaran yang dibayar perusahaan (Rp0 untuk QRIS).
+             */
+            fee_idr: number;
+            /** @example QRIS */
+            method_code: string;
+            /**
+             * @description Tarif yang dipakai (dikirim kembali saat membayar; tarif berubah = `3155`).
+             * @example 01890a5d-ac96-774b-bcce-b302099a8061
+             */
+            payment_method_fee_id: string;
+        };
+        /** @description Halaman bayar tiruan (KEPUTUSAN-1773): rincian percobaan simulasi. */
+        CorporatePaymentSimulationDto: {
+            attempt: components["schemas"]["CorporatePaymentAttemptDto"];
+            /** @example 01890a5d-ac96-774b-bcce-b302099a8055 */
+            b2b_invoice_id: string;
+            /**
+             * @description Referensi pembayaran (`KP-YYMMDD-XXXXXX`).
+             * @example KP-270310-ABCDEF
+             */
+            gateway_order_ref: string;
+            /** @example IV-270301-ABCDEF */
+            invoice_number: string;
+        };
+        /** @description Bentuk dokumentasi respons halaman bayar tiruan. */
+        CorporatePaymentSimulationEnvelope: {
+            data: components["schemas"]["CorporatePaymentSimulationDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /**
+         * @description Hasil pembayaran yang dipilih di halaman bayar tiruan.
+         * @enum {string}
+         */
+        CorporatePaymentSimulationOutcomeDto: "paid" | "failed" | "expired";
+        /** @description Isian hasil simulasi. */
+        CorporatePaymentSimulationOutcomeRequest: {
+            outcome: components["schemas"]["CorporatePaymentSimulationOutcomeDto"];
         };
         /** @description Satu baris PPN per pihak. Tanpa NPWP dan ID profil (data internal). */
         CorporateQuoteTaxLineDto: {
@@ -4097,6 +4350,277 @@ export interface operations {
             };
             /** @description Galat internal, termasuk event E-12 gagal dicatat (tidak ada berkas). */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    corporate_invoice_payment_start: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID invoice (UUID) atau nomor invoice (IV-YYMMDD-XXXXXX). */
+                b2b_invoice_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CorporatePaymentAttemptRequest"];
+            };
+        };
+        responses: {
+            /** @description Instruksi pembayaran (baru atau kiriman ulang dengan kunci yang sama). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CorporatePaymentInstructionEnvelope"];
+                };
+            };
+            /** @description Badan permintaan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, akun atau perusahaan nonaktif (`2004`), aktivasi akun belum selesai (`2007`), atau keanggotaan dicabut. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Perusahaan belum Aktif (menunggu verifikasi atau ditolak). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Invoice tidak ditemukan. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3151: pembayaran belum dapat dibuat (rekening klinik, perjanjian, tarif, atau konfigurasi pembayaran belum siap). 3150: metode tidak tersedia untuk invoice ini. 3152: masih ada instruksi pembayaran aktif. 3153: invoice tidak dapat dibayar (Lunas, Dibatalkan, lewat jatuh tempo, digantikan, atau pesanannya Dibatalkan). 3155: biaya metode berubah; periksa rincian terbaru. 3006: kunci idempotensi sudah dipakai dengan isian berbeda. 3005: status sedang berubah bersamaan; coba lagi. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan permintaan terlalu besar. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan bukan application/json. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Isian tidak valid atau field tidak dikenal. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 4002: payment gateway menolak atau tidak menjawab dengan benar. */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 9003: layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 4001: payment gateway melewati batas waktu; kirim ulang dengan kunci yang sama. */
+            504: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    corporate_invoice_payment_resume: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID invoice (UUID) atau nomor invoice (IV-YYMMDD-XXXXXX). */
+                b2b_invoice_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Instruksi pembayaran aktif. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CorporatePaymentInstructionEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, akun atau perusahaan nonaktif (`2004`), aktivasi akun belum selesai (`2007`), atau keanggotaan dicabut. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Perusahaan belum Aktif (menunggu verifikasi atau ditolak). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Invoice tidak ditemukan. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3005: tidak ada instruksi aktif (kedaluwarsa, gagal, atau belum dibuat). 3153: invoice sudah Lunas. 3151: pembayaran belum dapat dibuat. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 4002: payment gateway menolak atau tidak menjawab dengan benar. */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 9003: layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 4001: payment gateway melewati batas waktu. */
+            504: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    corporate_invoice_payment_options: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID invoice (UUID) atau nomor invoice (IV-YYMMDD-XXXXXX). */
+                b2b_invoice_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Pilihan pembayaran. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CorporateInvoicePaymentOptionsEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, akun atau perusahaan nonaktif (`2004`), aktivasi akun belum selesai (`2007`), atau keanggotaan dicabut. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Perusahaan belum Aktif (menunggu verifikasi atau ditolak). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Invoice tidak ditemukan. */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -6537,6 +7061,191 @@ export interface operations {
             };
             /** @description Layanan tidak tersedia. */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    corporate_payment_simulation_view: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Referensi pembayaran (KP-YYMMDD-XXXXXX). */
+                gateway_order_ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Rincian pembayaran simulasi. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CorporatePaymentSimulationEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, akun atau perusahaan nonaktif (`2004`), aktivasi akun belum selesai (`2007`), atau keanggotaan dicabut. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Perusahaan belum Aktif (menunggu verifikasi atau ditolak). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Mode simulasi tidak aktif atau referensi tidak ditemukan. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 9003: layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    corporate_payment_simulation_outcome: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Referensi pembayaran (KP-YYMMDD-XXXXXX). */
+                gateway_order_ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CorporatePaymentSimulationOutcomeRequest"];
+            };
+        };
+        responses: {
+            /** @description Hasil diterapkan; rincian terbaru. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CorporatePaymentSimulationEnvelope"];
+                };
+            };
+            /** @description Badan permintaan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, akun atau perusahaan nonaktif (`2004`), aktivasi akun belum selesai (`2007`), atau keanggotaan dicabut. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Perusahaan belum Aktif (menunggu verifikasi atau ditolak). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Mode simulasi tidak aktif atau referensi tidak ditemukan. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3005: pembayaran tidak lagi menunggu (sudah dibayar, gagal, atau kedaluwarsa). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan permintaan terlalu besar. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan bukan application/json. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Isian tidak valid atau field tidak dikenal. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 4002: cek status payment gateway gagal. */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 9003: layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 4001: cek status payment gateway melewati batas waktu. */
+            504: {
                 headers: {
                     [name: string]: unknown;
                 };

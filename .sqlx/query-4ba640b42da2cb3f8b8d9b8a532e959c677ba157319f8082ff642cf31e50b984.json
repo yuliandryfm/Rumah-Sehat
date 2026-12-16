@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.payment_gateway_notification (id, gateway_event_id, event_type, gateway_payment_ref, amount_idr, payload_sanitized) VALUES ($1, $2, 'payment_succeeded', $3, $4, '{}'::jsonb)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "4ba640b42da2cb3f8b8d9b8a532e959c677ba157319f8082ff642cf31e50b984"
+}

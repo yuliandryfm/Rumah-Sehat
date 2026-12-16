@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT assessment FROM app.b2b_payment_receipt WHERE b2b_invoice_id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "assessment",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "b2b_payment_receipt",
+            "name": "assessment"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "59dbc135f56436dd5c7e23a93345efec43bc6e00f649eb22ff6c9a4399374c17"
+}

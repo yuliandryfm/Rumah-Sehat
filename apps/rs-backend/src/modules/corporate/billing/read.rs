@@ -135,7 +135,7 @@ fn page_size(limit: Option<i64>) -> Result<i64, CorporateError> {
 }
 
 /// Pertahanan berlapis: middleware kebijakan `corporate_hr` sudah hanya meloloskan perusahaan Aktif.
-fn require_active(scope: &CorporateScope) -> Result<(), CorporateError> {
+pub(super) fn require_active(scope: &CorporateScope) -> Result<(), CorporateError> {
     if scope.client_status() == CorporateClientStatus::Active {
         Ok(())
     } else {

@@ -17,7 +17,15 @@
 //! `records_*`.
 //!
 //! US-1601 AC2, AC4 (bagian backend): penarikan persetujuan `POST /patient/v1/consents/withdrawals`, berkas
-//! `withdraw_*`; status "Persetujuan ditarik" lewat `profile::api`. AC3 (pesanan terdampak) menunggu modul pesanan.
+//! `withdraw_*`; status "Persetujuan ditarik" lewat `profile::api`. AC3 (pesanan terdampak): berkas `impact_*`.
+//!
+//! US-104 AC4 (bagian pemberitahuan versi baru) dan TD-709: keadaan persetujuan pasien
+//! `GET /patient/v1/consent-status` dan teks versi terjadwal `GET /patient/v1/consent-texts/upcoming`, berkas
+//! `status_*`.
+//!
+//! US-104 AC5 (TD-736) dan US-1601 AC2 / US-1603 AC6 (TD-708): gerbang persetujuan untuk pemesanan baru di
+//! `privacy::api` (`booking_consent_gate`, `booking_consent_gate_in_tx`), berkas `gate_service`. US-1601 AC3
+//! (TD-709): pesanan terdampak sebelum penarikan `GET /patient/v1/consents/withdrawal-impact`, berkas `impact_*`.
 //!
 //! US-104 AC4 (bagian pemberitahuan versi baru) dan TD-709: keadaan persetujuan pasien
 //! `GET /patient/v1/consent-status` dan teks versi terjadwal `GET /patient/v1/consent-texts/upcoming`, berkas
@@ -43,10 +51,13 @@ mod export_dto;
 mod export_http;
 mod export_repo;
 mod export_service;
+mod gate_service;
 mod grant_http;
 mod grant_repo;
 mod grant_service;
 mod http;
+mod impact_http;
+mod impact_service;
 mod policy;
 mod records_http;
 mod records_service;
@@ -70,6 +81,7 @@ pub(crate) fn patient_router() -> PolicyRouter<AppState> {
         .merge(withdraw_http::router())
         .merge(export_http::router())
         .merge(status_http::router())
+        .merge(impact_http::router())
 }
 
 /// Rute API backoffice modul ini (`openapi/backoffice.json`): pemrosesan permintaan hak subjek data oleh Petugas PDP

@@ -1172,6 +1172,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/backoffice/v1/corporate-orders/{corporate_order_id}/schedule": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Menetapkan jadwal pelaksanaan pesanan korporat yang invoicenya sudah Lunas (US-1911 AC1, AC2; AB-83): pesanan menjadi
+         *     Terjadwal dan HR serta peserta tertaut melihat tanggal, jam dalam zona waktu rekanan pelaksana (AB-40), dan lokasi.
+         *     Pihak dan cara konfirmasi rekanan `[TIDAK DIKETAHUI]` (PT-63): admin mencatat jadwal yang sudah dikonfirmasi klinik.
+         *     Satu jadwal per pesanan; perubahan jadwal belum tersedia (PT-63).
+         */
+        put: operations["corporate_order_schedule_set"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/backoffice/v1/corporate-payment-method-fees": {
         parameters: {
             query?: never;
@@ -3469,6 +3491,60 @@ export interface components {
             name: string;
             value: string;
         };
+        /**
+         * @description Jadwal pelaksanaan pesanan korporat (US-1911 AC1, AB-40). Jam ditampilkan dalam zona waktu `time_zone` dengan label
+         *     zonanya (mis. "10.00 WITA").
+         */
+        CorporateOrderScheduleDto: {
+            /**
+             * @description Alamat pelaksanaan: alamat on-site pesanan, atau alamat rekanan untuk lokasi di rekanan.
+             * @example Jl. Contoh Raya No. 10, Denpasar, Bali
+             */
+            location_address: string;
+            /**
+             * Format: date-time
+             * @description Saat jadwal ditetapkan.
+             */
+            scheduled_at: string;
+            /**
+             * Format: date-time
+             * @description Saat mulai pelaksanaan (RFC 3339).
+             * @example 2027-01-20T01:00:00Z
+             */
+            starts_at: string;
+            /**
+             * @description Zona waktu lokasi rekanan pelaksana (nama IANA: `Asia/Jakarta` WIB, `Asia/Makassar` WITA, `Asia/Jayapura` WIT).
+             * @example Asia/Makassar
+             */
+            time_zone: string;
+        };
+        /** @description Permintaan penetapan jadwal pesanan korporat oleh admin Ruang Sehat (US-1911 AC1). */
+        CorporateOrderScheduleRequest: {
+            /**
+             * Format: date-time
+             * @description Saat mulai pelaksanaan (RFC 3339 dengan offset, mis. `2027-01-20T09:00:00+08:00`), wajib setelah saat ini. Jadwal
+             *     ditampilkan dalam zona waktu rekanan pelaksana (AB-40).
+             * @example 2027-01-20T09:00:00+08:00
+             */
+            starts_at: string;
+        };
+        /** @description Hasil penetapan jadwal. */
+        CorporateOrderScheduledDto: {
+            /** @example 01890a5d-ac96-774b-bcce-b302099a8057 */
+            corporate_order_id: string;
+            schedule: components["schemas"]["CorporateOrderScheduleDto"];
+            status: components["schemas"]["CorporateOrderStatusDto"];
+        };
+        /** @description Bentuk dokumentasi respons penetapan jadwal pesanan korporat. */
+        CorporateOrderScheduledEnvelope: {
+            data: components["schemas"]["CorporateOrderScheduledDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /**
+         * @description Status pesanan korporat (UP-80).
+         * @enum {string}
+         */
+        CorporateOrderStatusDto: "awaiting_payment" | "paid_awaiting_schedule" | "scheduled" | "completed" | "cancelled";
         /** @description Tarif baru satu metode segmen korporat (US-1927 AC1). */
         CorporatePaymentMethodFeeRequest: {
             charged_to: components["schemas"]["CorporateChargedToDto"];
@@ -12287,6 +12363,114 @@ export interface operations {
             };
             /** @description Galat internal, termasuk pencatatan audit gagal (aksi dibatalkan). */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    corporate_order_schedule_set: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID pesanan korporat (UUID). */
+                corporate_order_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CorporateOrderScheduleRequest"];
+            };
+        };
+        responses: {
+            /** @description Jadwal tersimpan; pesanan Terjadwal. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CorporateOrderScheduledEnvelope"];
+                };
+            };
+            /** @description Badan permintaan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan Layanan Pelanggan. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Pesanan tidak ditemukan. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3175: pesanan belum lunas (AB-83). 3005: pesanan tidak dapat dijadwalkan pada status ini (sudah Terjadwal, Dibatalkan, atau Selesai) atau sedang diubah bersamaan. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789). */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan bukan application/json. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Waktu mulai tidak valid, tidak setelah saat ini, atau field tidak dikenal. */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

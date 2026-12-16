@@ -211,7 +211,10 @@ pub(in crate::modules::corporate) async fn issue_in_tx(
     let term = billing.payment_term_days();
     let due = due_date(issue_date, term).ok_or(CorporateError::Internal("invoice_due_date"))?;
     let invoice_id = new_id();
-    let created_by = req.actor.account_id();
+    let created_by = req
+        .actor
+        .account_id()
+        .ok_or(CorporateError::Internal("invoice_actor"))?;
     let mut number = None;
     for _ in 0..NUMBER_ATTEMPTS {
         let mut random = [0u8; 6];

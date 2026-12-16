@@ -57,13 +57,19 @@ export const RC = {
   pemisahanTugasPembayaran: "3147",
   tautanAturUlangVerifikasiTidakBerlaku: "3148",
   emailAkunBaruBerganti: "3149",
+  metodeBayarTidakTersedia: "3150",
+  pembayaranBelumSiap: "3151",
+  instruksiBayarAktif: "3152",
+  invoiceTidakDapatDibayar: "3153",
   rekeningSettlementPemasukMemutuskan: "3154",
+  biayaMetodeBerubah: "3155",
   idSettlementDipakai: "3158",
   nakesAfiliasiBelumDicatat: "3170",
   nakesIzinBerakhir: "3171",
   nakesBerkasBelumLengkap: "3172",
   nakesSudahDiputuskan: "3173",
   nakesPengajuanBerubah: "3174",
+  pesananBelumLunas: "3175",
   kunciIdempotensiDipakai: "3006",
   nikTerpakai: "3203",
   sudahDiputuskan: "3204",
@@ -72,6 +78,8 @@ export const RC = {
   hargaBerubah: "3502",
   layananMasihDipilih: "3503",
   penerusanTiketNonaktif: "3702",
+  gatewayTimeout: "4001",
+  gatewayGagal: "4002",
 } as const;
 
 /** Galat satu isian (`errors[]`). Bidang yang tidak berupa teks dilewati. */

@@ -125,6 +125,10 @@ pub struct ApiConfig {
     /// tidak aktif (`404` `3001`). Di `DEPLOY_ENV=production` diisi = start gagal sampai uji sandbox DOKU (TD-125) dan
     /// gerbang G-25 terpenuhi.
     pub payment_notifications: Option<DokuNotificationSettings>,
+    /// Pembayaran invoice korporat lewat payment gateway (CR-057 Paket 3, ADR-036). `None` = tidak dipasang (HR tidak
+    /// ditawari metode, `409` `3151`). Saat ini hanya mode simulasi (KEPUTUSAN-1773); lihat
+    /// [`CorporatePaymentSettings`].
+    pub corporate_payments: Option<CorporatePaymentSettings>,
 }
 
 /// Konfigurasi rute notifikasi DOKU (ADR-033). Client-Id dan Secret Key hanya dari OpenBao KV v2 (field `client_id` dan
@@ -147,6 +151,51 @@ pub struct DokuNotificationSettings {
 }
 
 /// Konfigurasi rute notifikasi DOKU; `None` bila `DOKU_NOTIFICATION_KV_PATH` tidak diisi.
+/// Pembayaran invoice korporat lewat payment gateway (CR-057 Paket 3). Mode simulasi = DOKU tiruan untuk demo
+/// (KEPUTUSAN-1773).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CorporatePaymentSettings {
+    /// URL halaman bayar tiruan di web korporat (tanpa referensi; referensi `KP-` ditambahkan di belakang).
+    pub simulation_page_url: String,
+    /// Batas atas masa berlaku instruksi pembayaran (menit); bawaan 60 = bawaan DOKU Checkout `[SRC-1947]`.
+    pub max_instruction_minutes: u32,
+}
+
+/// `CORPORATE_PAYMENT_GATEWAY`: `off` (bawaan) atau `simulation`. Nilai lain ditolak (termasuk `doku`: transport HTTPS
+/// DOKU belum ada, TD-636). `simulation` di `DEPLOY_ENV=production` = start gagal (KEPUTUSAN-1773).
+fn load_corporate_payments(
+    env: &EnvSource,
+    deploy_env: DeployEnv,
+) -> Result<Option<CorporatePaymentSettings>, ConfigError> {
+    use crate::modules::corporate::api::MAX_INSTRUCTION_MINUTES;
+    use crate::modules::payment::api::valid_simulation_page_url;
+    const MODE: &str = "CORPORATE_PAYMENT_GATEWAY";
+    const PAGE: &str = "DOKU_SIMULATION_PAGE_URL";
+    const MINUTES: &str = "CORPORATE_PAYMENT_MAX_INSTRUCTION_MINUTES";
+    match optional_text(env, MODE)?.as_deref() {
+        None | Some("off") => return Ok(None),
+        Some("simulation") => {}
+        Some(_) => return Err(ConfigError::invalid(MODE)),
+    }
+    // KEPUTUSAN-1773: DOKU tiruan tidak pernah berjalan di production.
+    if deploy_env == DeployEnv::Production {
+        return Err(ConfigError::invalid(MODE));
+    }
+    let simulation_page_url =
+        optional_text(env, PAGE)?.ok_or_else(|| ConfigError::invalid(PAGE))?;
+    if !valid_simulation_page_url(&simulation_page_url) {
+        return Err(ConfigError::invalid(PAGE));
+    }
+    let max_instruction_minutes: u32 = env.optional_or(MINUTES, 60)?;
+    if !(1..=MAX_INSTRUCTION_MINUTES).contains(&max_instruction_minutes) {
+        return Err(ConfigError::invalid(MINUTES));
+    }
+    Ok(Some(CorporatePaymentSettings {
+        simulation_page_url,
+        max_instruction_minutes,
+    }))
+}
+
 fn load_doku_notifications(
     env: &EnvSource,
     deploy_env: DeployEnv,
@@ -373,6 +422,7 @@ impl ApiConfig {
             corporate_billing: load_corporate_billing(env, deploy_env)?,
             corporate_invitations: load_invitation_settings(env)?,
             payment_notifications: load_doku_notifications(env, deploy_env)?,
+            corporate_payments: load_corporate_payments(env, deploy_env)?,
             audit_reader_database_url: match env.required_secret("API_AUDIT_READER_DATABASE_URL") {
                 Ok(url) => Some(url),
                 Err(e) if e.kind() == ConfigErrorKind::Missing => None,
@@ -2004,6 +2054,86 @@ mod tests {
         assert_eq!(
             (e.kind(), e.name()),
             (ConfigErrorKind::Invalid, "DOKU_NOTIFICATION_KV_PATH")
+        );
+    }
+
+    // trace: KEPUTUSAN-1773 (DOKU tiruan hanya lewat konfigurasi eksplisit; start gagal di production)
+    #[test]
+    fn corporate_payment_simulation_is_explicit_bounded_and_forbidden_in_production() {
+        let staging = [
+            ("DEPLOY_ENV", "staging"),
+            (
+                "OBJECT_STORAGE_ENDPOINT",
+                "https://objek.ruang-sehat.invalid",
+            ),
+        ];
+        assert_eq!(
+            ApiConfig::load(&api_env(&staging))
+                .unwrap()
+                .corporate_payments,
+            None
+        );
+        let mut off = staging.to_vec();
+        off.push(("CORPORATE_PAYMENT_GATEWAY", "off"));
+        assert_eq!(
+            ApiConfig::load(&api_env(&off)).unwrap().corporate_payments,
+            None
+        );
+        let mut on = staging.to_vec();
+        on.push(("CORPORATE_PAYMENT_GATEWAY", "simulation"));
+        on.push((
+            "DOKU_SIMULATION_PAGE_URL",
+            "https://korporat.demo.invalid/tagihan/simulasi-pembayaran",
+        ));
+        let s = ApiConfig::load(&api_env(&on))
+            .unwrap()
+            .corporate_payments
+            .unwrap();
+        assert_eq!(s.max_instruction_minutes, 60);
+        assert_eq!(
+            s.simulation_page_url,
+            "https://korporat.demo.invalid/tagihan/simulasi-pembayaran"
+        );
+        for (name, bad) in [
+            ("CORPORATE_PAYMENT_GATEWAY", "doku"),
+            ("CORPORATE_PAYMENT_GATEWAY", "SIMULATION"),
+            ("DOKU_SIMULATION_PAGE_URL", "/tagihan/simulasi"),
+            ("DOKU_SIMULATION_PAGE_URL", "https://x/y?a=1"),
+            ("CORPORATE_PAYMENT_MAX_INSTRUCTION_MINUTES", "0"),
+            ("CORPORATE_PAYMENT_MAX_INSTRUCTION_MINUTES", "1000000"),
+        ] {
+            let mut v: Vec<_> = on.iter().filter(|(n, _)| *n != name).copied().collect();
+            v.push((name, bad));
+            let e = ApiConfig::load(&api_env(&v)).unwrap_err();
+            assert_eq!((e.kind(), e.name()), (ConfigErrorKind::Invalid, name));
+        }
+        let no_page: Vec<_> = on
+            .iter()
+            .filter(|(n, _)| *n != "DOKU_SIMULATION_PAGE_URL")
+            .copied()
+            .collect();
+        let e = ApiConfig::load(&api_env(&no_page)).unwrap_err();
+        assert_eq!(
+            (e.kind(), e.name()),
+            (ConfigErrorKind::Invalid, "DOKU_SIMULATION_PAGE_URL")
+        );
+        let prod = [
+            ("DEPLOY_ENV", "production"),
+            (
+                "OBJECT_STORAGE_ENDPOINT",
+                "https://objek.ruang-sehat.invalid",
+            ),
+            ("TRUSTED_PROXY_CIDRS", "172.30.0.10/32"),
+            ("CORPORATE_PAYMENT_GATEWAY", "simulation"),
+            (
+                "DOKU_SIMULATION_PAGE_URL",
+                "https://korporat.ruang-sehat.invalid/tagihan/simulasi-pembayaran",
+            ),
+        ];
+        let e = ApiConfig::load(&api_env(&prod)).unwrap_err();
+        assert_eq!(
+            (e.kind(), e.name()),
+            (ConfigErrorKind::Invalid, "CORPORATE_PAYMENT_GATEWAY")
         );
     }
 

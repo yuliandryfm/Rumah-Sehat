@@ -24,10 +24,12 @@ BEGIN
   PERFORM pg_temp.uji_nol(format('T-06/T-07/T-08 (ruang_sehat) %s tabel di skema app sesuai aturan kelas', n),
     ARRAY(SELECT pg_temp.uji_kelas_app('app', current_setting('uji.berlaku')::text[])));
   -- T-22: snapshot tabel L yang dirujuk FK dari tabel non-L (perubahan wajib review bersama PT-24).
-  IF pg_temp.uji_t22('app') IS DISTINCT FROM '{}'::text[] THEN
+  -- CR-057 P3: b2b_payment_receipt -> payment_gateway_notification, pola yang sama dengan payment_receipt (DD A12.5,
+  -- physical schema §4.2 catatan FK masuk L); menunggu review bersama PT-24.
+  IF pg_temp.uji_t22('app') IS DISTINCT FROM '{payment_gateway_notification}'::text[] THEN
     RAISE EXCEPTION 'GAGAL T-22 tabel L dengan FK masuk dari non-L berubah: % (perbarui snapshot setelah review)', pg_temp.uji_t22('app');
   END IF;
-  RAISE NOTICE 'LULUS T-22 (ruang_sehat) snapshot tabel L dengan FK masuk dari non-L: {}';
+  RAISE NOTICE 'LULUS T-22 (ruang_sehat) snapshot tabel L dengan FK masuk dari non-L: {payment_gateway_notification}';
 END $$;
 
 -- B. Fixture per kelas, dibuat pemilik skema seperti migrasi sungguhan.

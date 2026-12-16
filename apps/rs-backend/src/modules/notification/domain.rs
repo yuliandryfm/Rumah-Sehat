@@ -121,12 +121,15 @@ pub enum CorporateNotificationEvent {
     SuperAdminAssigned,
     /// Alamat/telepon kantor diubah Super Admin HR (CR-054 P2 Bagian A, KEPUTUSAN-1618, TD-605).
     OfficeContactChanged,
+    /// Invoice korporat Lunas lewat payment gateway (CR-057 Paket 3, US-1922 AC1): dijadwalkan di transaksi pelunasan.
+    InvoicePaid,
 }
 
 impl CorporateNotificationEvent {
     /// Semua kejadian.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::InvoiceIssued,
+        Self::InvoicePaid,
         Self::LegalChangeApproved,
         Self::LegalChangeRejected,
         Self::SuperAdminAssigned,
@@ -141,6 +144,7 @@ impl CorporateNotificationEvent {
             Self::LegalChangeRejected => "corporate_legal_change_rejected",
             Self::SuperAdminAssigned => "corporate_super_admin_assigned",
             Self::OfficeContactChanged => "corporate_office_contact_changed",
+            Self::InvoicePaid => "corporate_invoice_paid",
         }
     }
 
@@ -157,6 +161,7 @@ impl CorporateNotificationEvent {
             Self::LegalChangeRejected => catalog::corporate_legal_change_decision(false),
             Self::SuperAdminAssigned => catalog::corporate_super_admin_assigned(),
             Self::OfficeContactChanged => catalog::corporate_office_contact_changed(),
+            Self::InvoicePaid => catalog::corporate_invoice_paid(),
         }
     }
 }

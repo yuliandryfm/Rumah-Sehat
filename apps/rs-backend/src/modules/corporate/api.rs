@@ -29,6 +29,12 @@ pub use super::billing::config::{
     BankAccount, BankAccountError, CorporateBilling, DEFAULT_PAYMENT_TERM_DAYS,
     MAX_PAYMENT_TERM_DAYS,
 };
+/// Pembayaran invoice korporat lewat payment gateway (CR-057 Paket 3): layanan HR dan penerima kanal korporat job
+/// notifikasi.
+pub use super::billing::gateway_payment_config::{
+    CorporatePayments, CorporatePaymentsConfigError, MAX_INSTRUCTION_MINUTES,
+};
+pub use super::billing::gateway_payment_sink::CorporatePaymentSink;
 pub use super::correction::CompanyCorrectionInput;
 pub use super::domain::QueueCursor;
 pub use super::error::CorporateError;
@@ -42,6 +48,7 @@ pub use super::invitation::worker::{
 };
 pub use super::invitation::{CorporateInvitations, INVITATION_ANSWER_BUDGET};
 pub use super::order::domain::CorporateOrderStatus;
+pub use super::order::partner_message::{CORPORATE_ORDER_ENTITY, CorporateOrderComposer};
 pub use super::order::repo::OrderActor;
 pub use super::order::service::OrderTransitionError;
 pub use super::recovery_domain::RecoveryTimings;

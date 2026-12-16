@@ -15,6 +15,7 @@ import {
 import { formatRupiah } from "../../lib/katalog/model.ts";
 import {
   LABEL_STATUS_PESANAN,
+  formatJadwal,
   formatTanggal,
   labelLokasi,
   labelStatusInvoice,
@@ -102,6 +103,15 @@ describe("model pesanan", () => {
     expect(labelLokasi("onsite")).toBe("On-site (di kantor perusahaan)");
     expect(labelLokasi("partner_site")).toBe("Di rekanan");
     expect(labelLokasi("online")).toBe("-");
+  });
+  // trace: US-1911 AC1, AB-40 (jam di zona lokasi, misalnya "10.00 WITA")
+  test("jadwal tampil di zona lokasi dengan singkatan WIB/WITA/WIT; zona tak dikenal tidak ditebak", () => {
+    expect(formatJadwal("2027-01-11T02:00:00Z", "Asia/Makassar")).toEqual({ tanggal: "Senin, 11 Januari 2027", jam: "10.00 WITA" });
+    expect(formatJadwal("2027-01-11T02:00:00Z", "Asia/Jakarta")?.jam).toBe("09.00 WIB");
+    expect(formatJadwal("2027-01-11T02:00:00Z", "Asia/Jayapura")?.jam).toBe("11.00 WIT");
+    expect(formatJadwal("2027-01-11T02:00:00Z", "Asia/Singapore")?.jam).toBe("10.00 Asia/Singapore");
+    expect(formatJadwal("bukan-waktu", "Asia/Makassar")).toBeNull();
+    expect(formatJadwal("2027-01-11T02:00:00Z", "Zona/Rusak")).toBeNull();
   });
   test("negatif: rute detail meng-encode ID sehingga tidak membentuk jalur lain", () => {
     expect(rutePesanan(ID)).toBe(`/pesanan/${ID}`);
@@ -270,6 +280,36 @@ describe("DetailPesanan", () => {
     // Jalan kembali lewat jejak halaman di kepala (tinjauan visual 2026-12-07), bukan tautan "Kembali" kedua.
     expect(screen.queryByRole("link", { name: "Kembali ke daftar pesanan" })).toBeNull();
     expect(document.body.textContent).not.toMatch(/Rp|margin|harga/i);
+  });
+  // trace: US-1911 AC1 (HR melihat tanggal, jam zona lokasi, dan lokasi setelah Terjadwal)
+  test("pesanan terjadwal menampilkan tanggal, jam di zona lokasi, dan alamat pelaksanaan", async () => {
+    const d = detail({
+      status: "scheduled",
+      location_kind: "partner_site",
+      schedule: {
+        starts_at: "2027-01-11T02:00:00Z",
+        time_zone: "Asia/Makassar",
+        location_address: "Jl. Contoh Raya No. 10, Denpasar, Bali",
+        scheduled_at: "2026-12-20T03:00:00Z",
+      },
+    });
+    render(<DetailPesanan csrfToken="c" id={ID} klien={klien({ detail: () => ok(d) })} />);
+    const panel = await screen.findByRole("region", { name: "Jadwal pelaksanaan" });
+    expect(within(panel).getByText("Senin, 11 Januari 2027")).toBeTruthy();
+    expect(within(panel).getByText("10.00 WITA")).toBeTruthy();
+    expect(within(panel).getByText("Jl. Contoh Raya No. 10, Denpasar, Bali")).toBeTruthy();
+    expect(screen.getByText("Terjadwal", { selector: ".rs-badge span" })).toBeTruthy();
+  });
+  test("lunas tanpa jadwal: panel menjelaskan jadwal sedang dikonfirmasi; sebelum lunas panel tidak tampil", async () => {
+    const { unmount } = render(
+      <DetailPesanan csrfToken="c" id={ID} klien={klien({ detail: () => ok(detail({ status: "paid_awaiting_schedule", schedule: null })) })} />,
+    );
+    const panel = await screen.findByRole("region", { name: "Jadwal pelaksanaan" });
+    expect(panel.textContent).toMatch(/mengonfirmasi jadwal pelaksanaan/);
+    unmount();
+    render(<DetailPesanan csrfToken="c" id={ID} klien={klien({ detail: () => ok(detail({ status: "awaiting_payment" })) })} />);
+    await screen.findByRole("heading", { level: 1, name: "Paket MCU dasar" });
+    expect(screen.queryByRole("region", { name: "Jadwal pelaksanaan" })).toBeNull();
   });
   // trace: US-1906 AC2 (setiap pesanan terkonfirmasi punya invoice), US-1909, UP-80 (nama status invoice)
   test("invoice yang berlaku tampil dengan nomor, status UP-80, tanggal terbit, jatuh tempo, dan total", async () => {

@@ -406,3 +406,42 @@ pub(super) async fn list_own(
     .await
     .map_err(map_db)
 }
+
+/// Pesanan pendaftaran terjadwal yang sudah dibayar dan belum dimulai (status "Terkonfirmasi") milik pasien.
+pub(super) struct ScheduledRow {
+    pub(super) order_id: Uuid,
+    pub(super) order_number: String,
+    pub(super) order_kind: String,
+    pub(super) care_recipient_id: Option<Uuid>,
+    pub(super) service_name: String,
+    pub(super) scheduled_start_at: OffsetDateTime,
+    pub(super) scheduled_end_at: OffsetDateTime,
+    pub(super) time_zone: String,
+}
+
+/// Pendaftaran klinik/lab pasien `patient_id` berstatus `confirmed`, jadwal terdekat dulu, paling banyak `fetch` baris
+/// (US-1601 AC3).
+pub(super) async fn confirmed_scheduled(
+    pool: &PgPool,
+    patient_id: Uuid,
+    fetch: i64,
+) -> Result<Vec<ScheduledRow>, RepoError> {
+    sqlx::query_as!(
+        ScheduledRow,
+        r#"SELECT o.id AS order_id, o.order_number, o.order_kind, o.care_recipient_id,
+                  a.service_name_snapshot AS service_name, a.scheduled_start_at, a.scheduled_end_at, a.time_zone
+             FROM app.patient_order o
+             JOIN app.order_state s ON s.patient_order_id = o.id
+             JOIN app.appointment a ON a.patient_order_id = o.id
+            WHERE o.patient_id = $1
+              AND o.order_kind IN ('clinic_registration', 'lab_registration')
+              AND s.status = 'confirmed'
+            ORDER BY a.scheduled_start_at ASC, o.id ASC
+            LIMIT $2"#,
+        patient_id,
+        fetch,
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(map_db)
+}

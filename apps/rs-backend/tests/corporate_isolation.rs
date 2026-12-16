@@ -432,6 +432,45 @@ const PRODUCTION_CASES: &[Case] = &[
         path: "/v1/corporate/participant-imports",
         probe: Probe::Hr { body: None },
     },
+    // CR-057 Paket 3 (US-1921, KEPUTUSAN-1773): pembayaran invoice lewat payment gateway dan halaman bayar DOKU tiruan.
+    // Proses harness memasang layanan pembayaran mode SIMULASI (tanpa itu rute simulasi `404` untuk semua orang dan
+    // pembanding positif tidak bermakna). `{b2b_invoice_id}` = invoice fixture; `{gateway_order_ref}` = referensi `KP-`
+    // (string, [`Tenant::refs`]) percobaan fixture milik kedua perusahaan yang sudah Kedaluwarsa (rekening settlement
+    // klinik Aktif ada, perjanjian korporat tidak ada). Kepemilikan diperiksa sebelum isian dinilai (isian dengan ID
+    // perusahaan yang diselipkan harness = `422` hanya untuk pemilik), jadi percobaan A = `404` `3001` tanpa efek.
+    // Pembanding positif (HR B atas objeknya sendiri, tanpa mengubah data): pilihan pembayaran `200` (tanpa metode,
+    // perjanjian belum berlaku); bayar `409` `3151` (pembayaran belum siap); lanjutkan instruksi `409` `3005` (percobaan
+    // terakhir Kedaluwarsa); rincian simulasi `200`; hasil simulasi `409` `3005` (tidak lagi menunggu). Alur bayar lengkap,
+    // referensi perusahaan lain, dan mode simulasi mati di `corporate_gateway_payments.rs`.
+    Case {
+        method: "GET",
+        path: "/v1/corporate/invoices/{b2b_invoice_id}/payment-options",
+        probe: Probe::Hr { body: None },
+    },
+    Case {
+        method: "POST",
+        path: "/v1/corporate/invoices/{b2b_invoice_id}/payment-attempts",
+        probe: Probe::Hr {
+            body: Some(payment_attempt_body),
+        },
+    },
+    Case {
+        method: "POST",
+        path: "/v1/corporate/invoices/{b2b_invoice_id}/payment-instruction-resumes",
+        probe: Probe::Hr { body: None },
+    },
+    Case {
+        method: "GET",
+        path: "/v1/corporate/payment-simulations/{gateway_order_ref}",
+        probe: Probe::Hr { body: None },
+    },
+    Case {
+        method: "POST",
+        path: "/v1/corporate/payment-simulations/{gateway_order_ref}/outcomes",
+        probe: Probe::Hr {
+            body: Some(simulation_outcome_body),
+        },
+    },
     // CR-051 P6 (US-1920 AC7): pembatalan pesanan dengan `{corporate_order_id}` milik kedua perusahaan fixture (pesanan
     // perusahaan lain `404` `3001`, tanpa efek pada pesanan dan invoice B; sidik data B tidak berubah). Tanpa badan;
     // query yang diselipkan harness diabaikan (perusahaan dari keanggotaan sesi). Sengaja kasus TERAKHIR: pembanding
@@ -443,6 +482,22 @@ const PRODUCTION_CASES: &[Case] = &[
         probe: Probe::Hr { body: None },
     },
 ];
+
+/// Isi bayar invoice yang sah bentuknya (kunci idempotensi unik per panggilan). ID tarif sembarang: pembanding positif
+/// berhenti di `3151` (perjanjian korporat klinik fixture tidak ada) sebelum tarif dibandingkan.
+fn payment_attempt_body(_t: &Tenant) -> Value {
+    json!({
+        "idempotency_key": new_id().to_string(),
+        "method_code": "QRIS",
+        "payment_method_fee_id": new_id().to_string(),
+        "fee_idr": 0,
+    })
+}
+
+/// Isi hasil halaman bayar tiruan yang sah.
+fn simulation_outcome_body(_t: &Tenant) -> Value {
+    json!({ "outcome": "paid" })
+}
 
 /// Isi buat grup yang sah, ID dan nama unik per panggilan.
 fn group_create_body(_t: &Tenant) -> Value {
@@ -646,6 +701,8 @@ struct Tenant {
     npwp: String,
     /// Objek milik perusahaan ini per nama parameter path (`corporate_member_id`, ...).
     ids: HashMap<&'static str, Uuid>,
+    /// Referensi string (bukan UUID) milik perusahaan ini per nama parameter path (`gateway_order_ref`).
+    refs: HashMap<&'static str, String>,
 }
 
 impl Tenant {
@@ -662,6 +719,7 @@ impl Tenant {
             self.npwp.clone(),
         ];
         m.extend(self.ids.values().map(Uuid::to_string));
+        m.extend(self.refs.values().cloned());
         m
     }
 }
@@ -728,14 +786,17 @@ async fn seed_tenant_with(pool: &PgPool, tag: &str, status: &str) -> Tenant {
     let (client_id, legal_name, nib, npwp) = insert_client(pool, status, tag).await;
     let (account_id, subject, email, member_id) = insert_hr(pool, client_id).await;
     let mut ids = HashMap::from([("corporate_member_id", member_id)]);
+    let mut refs = HashMap::new();
     if status == "active" {
         ids.insert("request_id", seed_recovery_request(pool, client_id).await);
         let order = seed_order(pool, client_id, account_id).await;
         ids.insert("corporate_order_id", order);
-        ids.insert(
-            "b2b_invoice_id",
-            seed_invoice(pool, client_id, account_id, order).await,
-        );
+        let invoice = seed_invoice(pool, client_id, account_id, order).await;
+        ids.insert("b2b_invoice_id", invoice);
+        let (attempt, reference) =
+            seed_payment_attempt(pool, client_id, account_id, order, invoice).await;
+        ids.insert(PAYMENT_ATTEMPT_KEY, attempt);
+        refs.insert("gateway_order_ref", reference);
         let participant = seed_participant(pool, client_id, account_id).await;
         seed_order_snapshot(pool, client_id, order, participant).await;
         ids.insert("corporate_participant_id", participant);
@@ -779,6 +840,7 @@ async fn seed_tenant_with(pool: &PgPool, tag: &str, status: &str) -> Tenant {
         nib,
         npwp,
         ids,
+        refs,
     }
 }
 
@@ -1084,6 +1146,158 @@ async fn seed_invoice(pool: &PgPool, client_id: Uuid, hr_account: Uuid, order: U
     invoice
 }
 
+/// Kunci [`Tenant::ids`] percobaan pembayaran fixture (bukan parameter path; ikut penanda kebocoran).
+const PAYMENT_ATTEMPT_KEY: &str = "b2b_payment_attempt_id";
+
+/// Alfabet referensi `KP-` (Crockford, tanpa I, L, O, U; KEPUTUSAN-1320).
+const REF_ALPHABET: &[u8] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+
+/// CR-057 Paket 3: percobaan pembayaran DOKU tiruan (`doku_simulation`) untuk invoice fixture yang sudah Kedaluwarsa
+/// (dibuat 2 jam lalu, berlaku sampai 1 jam lalu; riwayat dibuat -> kedaluwarsa), dengan rekening settlement Aktif
+/// klinik fixture dan tarif virtual account korporat sintetis yang baru berlaku jauh di masa depan (kode acak, sehingga
+/// tidak pernah ditawarkan ke test lain). Mengembalikan (ID percobaan, referensi `KP-`). Data sintetis.
+async fn seed_payment_attempt(
+    pool: &PgPool,
+    client_id: Uuid,
+    hr_account: Uuid,
+    order: Uuid,
+    invoice: Uuid,
+) -> (Uuid, String) {
+    let (fee, file, key, account, attempt) = (new_id(), new_id(), new_id(), new_id(), new_id());
+    let method = format!("VIRTUAL_ACCOUNT_ISO{}", random_hex(4).to_uppercase());
+    sqlx::query!(
+        "INSERT INTO app.payment_method_fee (id, segment, method_code, display_name, fee_type, fixed_idr, charged_to, \
+                                             effective_from) \
+         VALUES ($1, 'corporate', $2, 'Virtual Account Isolasi', 'fixed', 4000, 'payer', now() + interval '50 years')",
+        fee,
+        method,
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    let partner = sqlx::query_scalar!(
+        "SELECT partner_id FROM app.corporate_order WHERE id = $1",
+        order
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    let settlement_ref = format!("SBA-ISO-{}", random_hex(6).to_uppercase());
+    sqlx::query!(
+        "INSERT INTO app.stored_file (id, bucket, object_key, category, mime_type, size_bytes, sha256, validated_at) \
+         VALUES ($1, 'license_document', $2, 'partner_bank_document', 'application/pdf', 10, '\\x00', now())",
+        file,
+        format!("uji-isolasi/{}", random_hex(12)),
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query!(
+        "INSERT INTO app.data_key (id, container_type, container_id, wrapped_dek, kek_ref) \
+         VALUES ($1, 'partner_bank_account', $2, '\\x0102', 'openbao-transit:transit:rs-dek-kek:v1')",
+        key,
+        account,
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query!(
+        "INSERT INTO app.partner_bank_account \
+             (id, created_by, partner_id, bank_code, account_holder_name, account_number_enc, account_number_last4, \
+              data_key_id, gateway_recipient_ref, ownership_document_file_id, approval_status) \
+         VALUES ($1, $2, $3, 'Bank Sintetis', 'PT Klinik Sintetis', $4, '1234', $5, $6, $7, 'active')",
+        account,
+        hr_account,
+        partner,
+        [vec![1u8], vec![0u8; 28]].concat(),
+        key,
+        settlement_ref,
+        file,
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    let mut raw = [0u8; 6];
+    crypto::fill_random(&mut raw).unwrap();
+    let suffix: String = raw
+        .iter()
+        .map(|b| char::from(REF_ALPHABET[usize::from(*b) % REF_ALPHABET.len()]))
+        .collect();
+    let reference = sqlx::query_scalar!(
+        r#"WITH t AS (SELECT now() - interval '2 hours' AS created_at)
+           INSERT INTO app.b2b_payment_attempt
+               (id, created_at, created_by, b2b_invoice_id, corporate_client_id, idempotency_key, gateway_provider,
+                gateway_order_ref, method_code, payment_method_fee_id, invoice_amount_idr, fee_idr, amount_idr,
+                qris_mdr_idr, due_minutes, expires_at)
+           SELECT $1, t.created_at, $2, $3, $4, $5, 'doku_simulation',
+                  'KP-' || to_char(t.created_at AT TIME ZONE 'Asia/Jakarta', 'YYMMDD') || '-' || $6, $7, $8,
+                  1221000, 4000, 1225000, 0, 60, t.created_at + interval '1 hour'
+           FROM t
+           RETURNING gateway_order_ref"#,
+        attempt,
+        hr_account,
+        invoice,
+        client_id,
+        new_id(),
+        suffix,
+        method,
+        fee,
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    sqlx::query!(
+        "INSERT INTO app.b2b_fund_split_instruction_line \
+             (id, b2b_payment_attempt_id, attempt_amount_idr, partner_id, partner_bank_account_id, \
+              bank_account_settlement_id, split_type, value_idr) \
+         VALUES ($1, $2, 1225000, $3, $4, $5, 'FIX', 1110000)",
+        new_id(),
+        attempt,
+        partner,
+        account,
+        settlement_ref,
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    for (version, from, to) in [(1, None, "created"), (2, Some("created"), "expired")] {
+        sqlx::query!(
+            "INSERT INTO app.b2b_payment_attempt_status_event \
+                 (id, b2b_payment_attempt_id, version, from_status, to_status, actor_type, correlation_id) \
+             VALUES ($1, $2, $3, $4, $5, 'system', $6)",
+            new_id(),
+            attempt,
+            version,
+            from,
+            to,
+            new_id(),
+        )
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+    sqlx::query!(
+        "INSERT INTO app.b2b_payment_attempt_state (b2b_payment_attempt_id, status, version, b2b_invoice_id, \
+                                                    corporate_client_id) \
+         VALUES ($1, 'created', 1, $2, $3)",
+        attempt,
+        invoice,
+        client_id,
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query!(
+        "UPDATE app.b2b_payment_attempt_state SET status = 'expired', version = 2, updated_at = now() \
+         WHERE b2b_payment_attempt_id = $1",
+        attempt,
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    (attempt, reference)
+}
+
 // ===== mesin harness =====
 
 struct Harness<'a> {
@@ -1121,12 +1335,14 @@ fn fill_path(path: &str, tenant: &Tenant) -> Result<(String, bool), String> {
             .map(|e| start + e)
             .ok_or_else(|| format!("pola path rusak: {path}"))?;
         let name = &rest[start + 1..end];
-        let id = tenant
+        let value = tenant
             .ids
             .get(name)
+            .map(Uuid::to_string)
+            .or_else(|| tenant.refs.get(name).cloned())
             .ok_or_else(|| format!("fixture tanpa objek untuk parameter {{{name}}} di {path}"))?;
         out.push_str(&rest[..start]);
-        out.push_str(&id.to_string());
+        out.push_str(&value);
         rest = &rest[end + 1..];
         has_params = true;
     }
@@ -1415,6 +1631,23 @@ fn app_state(pool: &PgPool) -> AppState {
             )
             .unwrap(),
         ),
+    )
+    // CR-057 Paket 3: layanan pembayaran korporat mode SIMULASI (KEPUTUSAN-1773), supaya rute halaman bayar tiruan aktif
+    // dan pembanding positif pembayaran mencapai objek. Tidak ada panggilan DOKU sungguhan.
+    .with_corporate_payments(
+        rs_backend::modules::corporate::api::CorporatePayments::simulated(
+            pool.clone(),
+            Arc::new(SystemClock),
+            Arc::new(
+                rs_backend::modules::payment::api::DokuSimulation::new(
+                    pool.clone(),
+                    "http://localhost:3002/tagihan/simulasi-pembayaran",
+                )
+                .unwrap(),
+            ),
+            60,
+        )
+        .unwrap(),
     )
 }
 

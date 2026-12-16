@@ -8,6 +8,16 @@
 //! layanan tidak tampil `3001`, rekanan belum terhubung KU-08 tanpa efek, rekanan habis waktu `4001`, slot diambil orang
 //! lain `3208`, harga berubah (tampilan maupun jawaban rekanan) `3209`, kiriman ulang idempoten dan `3006`, pasien lain
 //! tidak dapat membaca pesanan, dan riwayat terfilter. Tanpa variabel database, test GAGAL (tidak dilewati).
+//!
+//! Gerbang persetujuan (US-104 AC5, US-1601 AC2, US-1603 AC6; TD-736, TD-708): akun "Persetujuan ditarik" `3221` dan
+//! "Pemrosesan dibatasi" `3222`, versi teks berlaku belum disetujui `3220` (juga versi baru setelah tanggal
+//! berlakunya), semuanya tanpa efek dan tanpa panggilan rekanan; perubahan yang terjadi selama pemeriksaan rekanan
+//! tertangkap pemeriksaan ulang di transaksi. Pesanan terdampak penarikan (US-1601 AC3) lewat
+//! `GET /patient/v1/consents/withdrawal-impact`.
+//!
+//! Pasien uji menyetujui versi teks `patient_data_processing` yang berlaku menurut jam sistem (versi seed). Versi uji
+//! gerbang versi baru berlaku 2201 (jam aplikasi tetap), rentang yang tidak dipakai test berkas lain (2090-2099,
+//! 2301-2999), dan tidak menjadi versi berlaku bagi test yang memakai jam sistem.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -19,7 +29,7 @@ mod audit_support;
 mod common;
 
 use common::{PASIEN_AUD, PASIEN_ISS, Resp, TestKeys, token};
-use foundation::{CorrelationId, SystemClock, Uuid, new_id};
+use foundation::{Clock, CorrelationId, FixedClock, SystemClock, Uuid, new_id};
 use observability::EnvSource;
 use rs_backend::app::{AppServices, AppState};
 use rs_backend::modules::integration_gateway::api::{
@@ -34,10 +44,12 @@ use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use time::OffsetDateTime;
+use time::macros::datetime;
 
 static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 const PATH: &str = "/patient/v1/clinic-lab-registrations";
+const IMPACT: &str = "/patient/v1/consents/withdrawal-impact";
 const PARTNER_PRICE: i64 = 100_000;
 /// Margin rekanan 10% (sintetis) → harga bayar 110.000.
 const MARGIN_BP: i32 = 1_000;
@@ -77,14 +89,30 @@ enum Mode {
     Hang,
 }
 
+/// Perubahan persetujuan yang dijalankan adaptor palsu selama pemeriksaan sinkron (sesudah pemeriksaan awal, sebelum
+/// transaksi pemesanan), untuk menguji pemeriksaan ulang di transaksi.
+#[derive(Clone, Copy)]
+enum Interfere {
+    /// Status pemrosesan pasien diubah ke nilai ini.
+    Status(Uuid, &'static str),
+    /// Bukti `withdrawn` untuk setiap butir wajib versi seed milik pasien (status pemrosesan tetap `normal`).
+    WithdrawRequired(Uuid),
+}
+
 struct FakeOutbound {
     mode: Mutex<Mode>,
     calls: Mutex<Vec<(Uuid, AvailabilityRequest)>>,
+    interfere: Mutex<Option<Interfere>>,
+    app: PgPool,
 }
 
 impl FakeOutbound {
     fn set(&self, m: Mode) {
         *self.mode.lock().unwrap() = m;
+    }
+
+    fn interfere(&self, i: Option<Interfere>) {
+        *self.interfere.lock().unwrap() = i;
     }
 
     fn calls(&self) -> usize {
@@ -104,7 +132,18 @@ impl PartnerOutboundPort for FakeOutbound {
             .lock()
             .unwrap()
             .push((partner_id, request.clone()));
+        let interfere = *self.interfere.lock().unwrap();
+        let app = self.app.clone();
         Box::pin(async move {
+            match interfere {
+                Some(Interfere::Status(patient, status)) => {
+                    set_processing_status(&app, patient, status).await;
+                }
+                Some(Interfere::WithdrawRequired(patient)) => {
+                    record_seed_consent(&app, patient, "withdrawn").await;
+                }
+                None => {}
+            }
             match mode {
                 Mode::Hold(price) => Ok(AvailabilityOutcome::Held {
                     hold: PartnerHold::restore(
@@ -152,8 +191,64 @@ struct World {
 
 struct Patient {
     account_id: Uuid,
+    patient_id: Uuid,
     token: String,
     owner: Uuid,
+}
+
+/// Status pemrosesan pasien langsung di tabel (jalur tulis sungguhan diuji di `privacy_consent_withdrawal`).
+async fn set_processing_status(app: &PgPool, patient: Uuid, status: &str) {
+    sqlx::query(
+        "UPDATE app.patient SET processing_status = $2, processing_status_changed_at = now() WHERE id = $1",
+    )
+    .bind(patient)
+    .bind(status)
+    .execute(app)
+    .await
+    .unwrap();
+}
+
+/// Butir wajib versi `patient_data_processing` yang berlaku pada `at` (urutan sama dengan `privacy` repo).
+async fn required_items_at(app: &PgPool, at: OffsetDateTime) -> Vec<(Uuid, Uuid)> {
+    sqlx::query_as(
+        "SELECT i.consent_text_version_id, i.id FROM app.consent_item i \
+          WHERE i.deleted_at IS NULL AND i.is_required AND i.consent_text_version_id = \
+                (SELECT v.id FROM app.consent_text_version v \
+                  WHERE v.consent_type = 'patient_data_processing' AND v.deleted_at IS NULL \
+                    AND v.published_at IS NOT NULL AND v.effective_from <= $1 \
+                  ORDER BY v.effective_from DESC, v.id DESC LIMIT 1)",
+    )
+    .bind(at)
+    .fetch_all(app)
+    .await
+    .unwrap()
+}
+
+/// Bukti tingkat pasien (role `rs_app`: INSERT saja, ADR-004).
+async fn record_consent(app: &PgPool, patient: Uuid, version: Uuid, item: Uuid, action: &str) {
+    sqlx::query(
+        "INSERT INTO app.consent_record \
+           (id, patient_id, consent_text_version_id, consent_item_id, action, channel, correlation_id) \
+         VALUES ($1, $2, $3, $4, $5, 'patient_app', $6)",
+    )
+    .bind(new_id())
+    .bind(patient)
+    .bind(version)
+    .bind(item)
+    .bind(action)
+    .bind(new_id())
+    .execute(app)
+    .await
+    .unwrap();
+}
+
+/// Bukti `action` untuk setiap butir wajib versi yang berlaku menurut jam sistem (versi seed).
+async fn record_seed_consent(app: &PgPool, patient: Uuid, action: &str) {
+    let items = required_items_at(app, SystemClock.now()).await;
+    assert!(!items.is_empty(), "versi teks berlaku tanpa butir wajib");
+    for (version, item) in items {
+        record_consent(app, patient, version, item, action).await;
+    }
 }
 
 struct Offer {
@@ -163,6 +258,11 @@ struct Offer {
 }
 
 async fn world(with_port: bool) -> World {
+    world_with(with_port, Arc::new(SystemClock)).await
+}
+
+/// Aplikasi dengan jam aplikasi `clock`; token tetap divalidasi dengan jam sistem.
+async fn world_with(with_port: bool, clock: Arc<dyn Clock>) -> World {
     let app = pool("RS_TEST_DB_APP_URL").await;
     let relay = pool("RS_TEST_DB_RELAY_URL").await;
     let keys = TestKeys::generate();
@@ -170,13 +270,15 @@ async fn world(with_port: bool) -> World {
     let fake = Arc::new(FakeOutbound {
         mode: Mutex::new(Mode::Hold(PARTNER_PRICE)),
         calls: Mutex::new(Vec::new()),
+        interfere: Mutex::new(None),
+        app: app.clone(),
     });
     let mut state = AppState::new(
         common::TYPE_BASE,
         Vec::new(),
         AppServices {
             pool: app.clone(),
-            clock: Arc::new(SystemClock),
+            clock,
             identity: common::unused_identity_services(app.clone(), Arc::clone(&files)),
             files,
             public_content_limit: common::roomy_limiter(),
@@ -211,8 +313,16 @@ fn rc(r: &Resp) -> String {
 }
 
 impl World {
-    /// Pasien dengan pemilik akun berstatus identitas `identity` (`None` = belum pernah mengajukan).
+    /// Pasien dengan pemilik akun berstatus identitas `identity` (`None` = belum pernah mengajukan) yang sudah
+    /// menyetujui versi teks persetujuan yang berlaku (US-104 AC5).
     async fn patient(&self, identity: Option<&str>) -> Patient {
+        let p = self.patient_without_consent(identity).await;
+        record_seed_consent(&self.app, p.patient_id, "granted").await;
+        p
+    }
+
+    /// Pasien tanpa bukti persetujuan apa pun.
+    async fn patient_without_consent(&self, identity: Option<&str>) -> Patient {
         let (account_id, patient, owner) = (new_id(), new_id(), new_id());
         let sub = format!("pasien-pesan-{}", random_hex(8));
         sqlx::query(
@@ -248,6 +358,7 @@ impl World {
         }
         Patient {
             account_id,
+            patient_id: patient,
             token: token(&self.keys.pasien, PASIEN_ISS, PASIEN_AUD, &sub),
             owner,
         }
@@ -356,6 +467,11 @@ impl World {
 
     /// Klinik aktif terintegrasi dengan satu pilihan layanan berharga 1 orang, margin rekanan 10%, dan satu slot besok.
     async fn offer(&self, lifecycle: &str) -> Offer {
+        self.offer_at(lifecycle, None).await
+    }
+
+    /// Seperti [`World::offer`], dengan slot mulai `start` (`None` = besok menurut jam database).
+    async fn offer_at(&self, lifecycle: &str, start: Option<OffsetDateTime>) -> Offer {
         let (partner_id, service, offer_id) = (new_id(), new_id(), new_id());
         let name = format!("Klinik Pesan {}", random_hex(4));
         sqlx::query(
@@ -412,12 +528,13 @@ impl World {
         sqlx::query(
             "INSERT INTO app.partner_slot (id, partner_id, service_external_id, external_id, start_at, end_at, time_zone, \
                                            capacity, available_count, synced_at) \
-             VALUES ($1, $2, 'svc-umum', $3, now() + interval '1 day', now() + interval '1 day 30 minutes', \
-                     'Asia/Jakarta', 4, 2, now())",
+             VALUES ($1, $2, 'svc-umum', $3, COALESCE($4, now() + interval '1 day'), \
+                     COALESCE($4, now() + interval '1 day') + interval '30 minutes', 'Asia/Jakarta', 4, 2, now())",
         )
         .bind(new_id())
         .bind(partner_id)
         .bind(&slot)
+        .bind(start)
         .execute(&self.app)
         .await
         .unwrap();
@@ -819,4 +936,338 @@ async fn another_patient_cannot_read_the_order() {
         .get(&other, &format!("{PATH}?care_recipient_id={}", p.owner))
         .await;
     assert_eq!((r.status, rc(&r).as_str()), (404, "3001"), "{}", r.body);
+}
+
+impl World {
+    async fn impact(&self, bearer: Option<&str>) -> Resp {
+        let auth = bearer.map(|t| format!("Authorization: Bearer {t}"));
+        let headers: Vec<&str> = auth.iter().map(String::as_str).collect();
+        let r = common::request(self.addr, "GET", IMPACT, &headers).await;
+        common::assert_envelope("GET", IMPACT, &r);
+        r
+    }
+
+    /// Pesanan `order` menjadi "Terkonfirmasi" lewat jalur tulis status (versi 2, pelaku sistem; pembayaran belum ada).
+    async fn confirm(&self, order: Uuid) {
+        let kind: String =
+            sqlx::query_scalar("SELECT order_kind FROM app.patient_order WHERE id = $1")
+                .bind(order)
+                .fetch_one(&self.app)
+                .await
+                .unwrap();
+        sqlx::query(
+            "INSERT INTO app.order_status_event \
+               (id, patient_order_id, order_kind, version, from_status, to_status, actor_type, correlation_id) \
+             VALUES ($1, $2, $3, 2, 'awaiting_payment', 'confirmed', 'system', $4)",
+        )
+        .bind(new_id())
+        .bind(order)
+        .bind(kind)
+        .bind(new_id())
+        .execute(&self.app)
+        .await
+        .unwrap();
+        sqlx::query(
+            "UPDATE app.order_state SET status = 'confirmed', version = 2, updated_at = now() \
+              WHERE patient_order_id = $1 AND version = 1",
+        )
+        .bind(order)
+        .execute(&self.app)
+        .await
+        .unwrap();
+    }
+}
+
+// trace: US-1601 AC2 ("pemesanan baru ditolak" saat Persetujuan ditarik → 3221), US-1603 AC6 (Pemrosesan dibatasi,
+// efek sama → 3222), TD-708; TC-US-1601-3; tanpa efek dan tanpa pemeriksaan ke rekanan; persetujuan kembali memulihkan
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn withdrawn_or_restricted_account_cannot_book_and_nothing_is_written() {
+    let _g = SERIAL.lock().await;
+    let w = world(true).await;
+    let o = w.offer("active").await;
+    for (status, code) in [("consent_withdrawn", "3221"), ("restricted", "3222")] {
+        let p = w.patient(Some("approved")).await;
+        set_processing_status(&w.app, p.patient_id, status).await;
+        let r = w.book(&p, &key(), &body(p.owner, &o, PRICE)).await;
+        assert_eq!(
+            (r.status, rc(&r).as_str()),
+            (409, code),
+            "{status}: {}",
+            r.body
+        );
+        assert_eq!(w.writes(p.account_id).await, 0, "{status}");
+        // Gerbang akun diperiksa sebelum data penerima layanan dibaca.
+        let r = w.book(&p, &key(), &body(new_id(), &o, PRICE)).await;
+        assert_eq!(
+            (r.status, rc(&r).as_str()),
+            (409, code),
+            "{status}: {}",
+            r.body
+        );
+    }
+    assert_eq!(w.fake.calls(), 0);
+
+    // Kembali normal (persetujuan diberikan kembali): pemesanan berjalan.
+    let p = w.patient(Some("approved")).await;
+    set_processing_status(&w.app, p.patient_id, "consent_withdrawn").await;
+    set_processing_status(&w.app, p.patient_id, "normal").await;
+    let r = w.book(&p, &key(), &body(p.owner, &o, PRICE)).await;
+    assert_eq!((r.status, rc(&r).as_str()), (201, "0000"), "{}", r.body);
+    assert_eq!(w.fake.calls(), 1);
+    common::assert_gagal("POST", "/patient/v1/clinic-lab-registrations");
+}
+
+// trace: US-104 AC5 (tidak menyetujui → layanan tidak dapat dipesan), TD-736 (3220); butir wajib belum pernah
+// disetujui atau sudah ditarik = belum disetujui; tanpa efek dan tanpa pemeriksaan ke rekanan
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn patient_without_current_consent_is_refused_3220_without_writes() {
+    let _g = SERIAL.lock().await;
+    let w = world(true).await;
+    let o = w.offer("active").await;
+
+    let never = w.patient_without_consent(Some("approved")).await;
+    let r = w.book(&never, &key(), &body(never.owner, &o, PRICE)).await;
+    assert_eq!((r.status, rc(&r).as_str()), (409, "3220"), "{}", r.body);
+    assert_eq!(w.writes(never.account_id).await, 0);
+
+    // Butir wajib ditarik (bukti terakhir `withdrawn`) meski status pemrosesan masih normal.
+    let withdrawn = w.patient(Some("approved")).await;
+    record_seed_consent(&w.app, withdrawn.patient_id, "withdrawn").await;
+    let r = w
+        .book(&withdrawn, &key(), &body(withdrawn.owner, &o, PRICE))
+        .await;
+    assert_eq!((r.status, rc(&r).as_str()), (409, "3220"), "{}", r.body);
+    assert_eq!(w.writes(withdrawn.account_id).await, 0);
+
+    // Bukti untuk penerima layanan (bukan tingkat pasien) tidak dihitung sebagai persetujuan pasien.
+    let recipient_only = w.patient_without_consent(Some("approved")).await;
+    for (version, item) in required_items_at(&w.app, SystemClock.now()).await {
+        sqlx::query(
+            "INSERT INTO app.consent_record \
+               (id, patient_id, care_recipient_id, consent_text_version_id, consent_item_id, action, channel, \
+                correlation_id) \
+             VALUES ($1, $2, $3, $4, $5, 'granted', 'patient_app', $6)",
+        )
+        .bind(new_id())
+        .bind(recipient_only.patient_id)
+        .bind(recipient_only.owner)
+        .bind(version)
+        .bind(item)
+        .bind(new_id())
+        .execute(&w.app)
+        .await
+        .unwrap();
+    }
+    let r = w
+        .book(
+            &recipient_only,
+            &key(),
+            &body(recipient_only.owner, &o, PRICE),
+        )
+        .await;
+    assert_eq!((r.status, rc(&r).as_str()), (409, "3220"), "{}", r.body);
+    assert_eq!(w.writes(recipient_only.account_id).await, 0);
+    assert_eq!(w.fake.calls(), 0);
+
+    // Disetujui kembali: pemesanan berjalan.
+    record_seed_consent(&w.app, withdrawn.patient_id, "granted").await;
+    let r = w
+        .book(&withdrawn, &key(), &body(withdrawn.owner, &o, PRICE))
+        .await;
+    assert_eq!((r.status, rc(&r).as_str()), (201, "0000"), "{}", r.body);
+}
+
+// trace: US-104 AC4 ("Setelah tanggal berlaku, pasien diminta menyetujui versi baru sebelum dapat memesan"), AC5,
+// TC-US-104-9; versi berlaku menurut jam aplikasi (KEPUTUSAN-131); butir opsional tidak menentukan
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn new_consent_version_must_be_accepted_before_booking_after_its_effective_date() {
+    let _g = SERIAL.lock().await;
+    let effective = datetime!(2201-01-01 00:00:00 UTC);
+    let clock = Arc::new(FixedClock::new(datetime!(2201-06-01 00:00:00 UTC)));
+    let w = world_with(true, clock).await;
+    let version = new_id();
+    let sections: Vec<_> = rs_backend::modules::privacy::api::REQUIRED_SECTIONS
+        .iter()
+        .map(|c| json!({"code": c, "title": format!("Judul {c}"), "body": "Isi sintetis"}))
+        .collect();
+    let content = json!({
+        "format": "rs-consent-text/1",
+        "sections": sections,
+        "contact": {"title": "Kontak", "body": "Kontak sintetis"},
+    });
+    sqlx::query(
+        "INSERT INTO app.consent_text_version (id, consent_type, version_label, content, effective_from) \
+         VALUES ($1, 'patient_data_processing', $2, $3, $4)",
+    )
+    .bind(version)
+    .bind(format!("uji-pesan-{}", version.simple()))
+    .bind(content.to_string())
+    .bind(effective)
+    .execute(&w.app)
+    .await
+    .unwrap();
+    let (required, optional) = (new_id(), new_id());
+    for (item, code, req, order) in [
+        (required, "data_processing", true, 1_i16),
+        (optional, "marketing", false, 2_i16),
+    ] {
+        sqlx::query(
+            "INSERT INTO app.consent_item (id, consent_text_version_id, item_code, label, is_primary, is_required, \
+                                           sort_order) \
+             VALUES ($1, $2, $3, 'Butir sintetis', $4, $4, $5)",
+        )
+        .bind(item)
+        .bind(version)
+        .bind(code)
+        .bind(req)
+        .bind(order)
+        .execute(&w.app)
+        .await
+        .unwrap();
+    }
+    sqlx::query(
+        "UPDATE app.consent_text_version SET published_at = $2, updated_at = $2 WHERE id = $1",
+    )
+    .bind(version)
+    .bind(effective - time::Duration::days(30))
+    .execute(&w.app)
+    .await
+    .unwrap();
+
+    let o = w
+        .offer_at("active", Some(datetime!(2201-06-02 02:00:00 UTC)))
+        .await;
+    // Pasien hanya menyetujui versi lama (seed): ditolak sebelum menghubungi rekanan.
+    let p = w.patient(Some("approved")).await;
+    let r = w.book(&p, &key(), &body(p.owner, &o, PRICE)).await;
+    assert_eq!((r.status, rc(&r).as_str()), (409, "3220"), "{}", r.body);
+    assert_eq!(w.writes(p.account_id).await, 0);
+    assert_eq!(w.fake.calls(), 0);
+
+    // Butir opsional saja tidak cukup.
+    record_consent(&w.app, p.patient_id, version, optional, "granted").await;
+    let r = w.book(&p, &key(), &body(p.owner, &o, PRICE)).await;
+    assert_eq!((r.status, rc(&r).as_str()), (409, "3220"), "{}", r.body);
+    assert_eq!(w.fake.calls(), 0);
+
+    // Butir wajib versi baru disetujui: gerbang lolos dan pemesanan berjalan.
+    record_consent(&w.app, p.patient_id, version, required, "granted").await;
+    let r = w.book(&p, &key(), &body(p.owner, &o, PRICE)).await;
+    assert_eq!((r.status, rc(&r).as_str()), (201, "0000"), "{}", r.body);
+    assert_eq!(w.fake.calls(), 1);
+}
+
+// trace: TD-736/TD-708 pemeriksaan ulang di transaksi pemesanan (pola US-107 `service_eligibility_in_tx`): penarikan
+// yang terjadi selama pemeriksaan sinkron ke rekanan tetap menghentikan pemesanan tanpa menulis apa pun
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn consent_change_during_partner_check_is_caught_inside_the_transaction() {
+    let _g = SERIAL.lock().await;
+    let w = world(true).await;
+    let o = w.offer("active").await;
+
+    let p = w.patient(Some("approved")).await;
+    w.fake
+        .interfere(Some(Interfere::Status(p.patient_id, "consent_withdrawn")));
+    let r = w.book(&p, &key(), &body(p.owner, &o, PRICE)).await;
+    assert_eq!((r.status, rc(&r).as_str()), (409, "3221"), "{}", r.body);
+    assert_eq!(w.writes(p.account_id).await, 0);
+    assert_eq!(w.fake.calls(), 1);
+
+    let q = w.patient(Some("approved")).await;
+    w.fake
+        .interfere(Some(Interfere::WithdrawRequired(q.patient_id)));
+    let r = w.book(&q, &key(), &body(q.owner, &o, PRICE)).await;
+    assert_eq!((r.status, rc(&r).as_str()), (409, "3220"), "{}", r.body);
+    assert_eq!(w.writes(q.account_id).await, 0);
+    assert_eq!(w.fake.calls(), 2);
+    w.fake.interfere(None);
+}
+
+// trace: US-1601 AC3 (sebelum konfirmasi penarikan: pesanan terjadwal terbayar akan dibatalkan dengan aturan
+// pembatalan pasien), TC-US-1601-4, TD-709; hanya milik pemanggil (KU-03); hanya baca
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn withdrawal_impact_lists_only_the_callers_confirmed_registrations() {
+    let _g = SERIAL.lock().await;
+    let w = world(true).await;
+    let o = w.offer("active").await;
+    let p = w.patient(Some("approved")).await;
+    let other = w.patient(Some("approved")).await;
+
+    // Belum ada pesanan: daftar kosong.
+    let r = w.impact(Some(&p.token)).await;
+    assert_eq!((r.status, rc(&r).as_str()), (200, "0000"), "{}", r.body);
+    assert_eq!(r.header("cache-control"), Some("no-store"));
+    assert_eq!(r.json()["data"]["affected_orders"], json!([]));
+
+    let mut orders = Vec::new();
+    for who in [&p, &p, &other] {
+        let r = w.book(who, &key(), &body(who.owner, &o, PRICE)).await;
+        assert_eq!(r.status, 201, "{}", r.body);
+        orders.push(r.json()["data"].clone());
+    }
+    let id = |d: &Value| -> Uuid { d["order_id"].as_str().unwrap().parse().unwrap() };
+    // Satu pesanan pemanggil terkonfirmasi (terbayar), satu masih menunggu pembayaran; pesanan pasien lain
+    // terkonfirmasi.
+    w.confirm(id(&orders[0])).await;
+    w.confirm(id(&orders[2])).await;
+
+    let r = w.impact(Some(&p.token)).await;
+    assert_eq!((r.status, rc(&r).as_str()), (200, "0000"), "{}", r.body);
+    let items = r.json()["data"]["affected_orders"]
+        .as_array()
+        .unwrap()
+        .clone();
+    assert_eq!(items.len(), 1, "{items:?}");
+    let it = &items[0];
+    assert_eq!(it["order_id"], orders[0]["order_id"]);
+    assert_eq!(it["order_number"], orders[0]["order_number"]);
+    assert_eq!(it["kind"], "clinic_registration");
+    assert_eq!(it["care_recipient_id"], p.owner.hyphenated().to_string());
+    assert_eq!(it["service_name"], "Konsultasi dokter umum");
+    assert_eq!(it["scheduled_start_at"], orders[0]["scheduled_start_at"]);
+    assert_eq!(it["time_zone"], "Asia/Jakarta");
+    assert_eq!(it["effect"], "cancelled_with_patient_cancellation_rules");
+    // Hanya baca: status pesanan tidak berubah.
+    let status: String =
+        sqlx::query_scalar("SELECT status FROM app.order_state WHERE patient_order_id = $1")
+            .bind(id(&orders[0]))
+            .fetch_one(&w.app)
+            .await
+            .unwrap();
+    assert_eq!(status, "confirmed");
+
+    let r = w.impact(Some(&other.token)).await;
+    let theirs = r.json()["data"]["affected_orders"]
+        .as_array()
+        .unwrap()
+        .clone();
+    assert_eq!(theirs.len(), 1);
+    assert_eq!(theirs[0]["order_id"], orders[2]["order_id"]);
+    common::assert_sukses("GET", "/patient/v1/consents/withdrawal-impact");
+
+    // Negatif: tanpa token 401; akun pasien tanpa data pasien 404.
+    let r = w.impact(None).await;
+    assert_eq!((r.status, rc(&r).as_str()), (401, "2001"), "{}", r.body);
+    let bare = new_id();
+    let bare_sub = format!("pasien-tanpa-data-{}", random_hex(8));
+    sqlx::query(
+        "INSERT INTO app.account (id, account_type, idp_realm, idp_subject, email, status, status_changed_at) \
+         VALUES ($1, 'patient', 'pasien', $2, $3, 'active', now())",
+    )
+    .bind(bare)
+    .bind(&bare_sub)
+    .bind(format!("{bare_sub}@example.com"))
+    .execute(&w.app)
+    .await
+    .unwrap();
+    let r = w
+        .impact(Some(&token(
+            &w.keys.pasien,
+            PASIEN_ISS,
+            PASIEN_AUD,
+            &bare_sub,
+        )))
+        .await;
+    assert_eq!((r.status, rc(&r).as_str()), (404, "3001"), "{}", r.body);
+    common::assert_gagal("GET", "/patient/v1/consents/withdrawal-impact");
 }

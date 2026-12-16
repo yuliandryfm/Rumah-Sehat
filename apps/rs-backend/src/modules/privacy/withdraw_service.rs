@@ -20,10 +20,11 @@
 //!   advisory transaksi per pasien.
 //! - Bukti baru (hanya INSERT, ADR-004), perubahan status, dan event E-13 (per bukti, ditambah satu untuk perubahan
 //!   status) ditulis bersama di satu `audit::in_audited_tx` (ADR-009 butir 2), kanal `patient_app`.
-//! - Di luar cakupan (menunggu): pembatalan pesanan terjadwal dan pemberitahuan pesanan terdampak sebelum konfirmasi
-//!   (AC3, modul pesanan belum ada; RF-02 menunggu L-08/L-14), serta gerbang akses "hanya riwayat, hak subjek data,
-//!   dan persetujuan ulang" dan penghentian kiriman ke rekanan/kanal notifikasi (AC2; status tersedia lewat
-//!   `profile::api::processing_status` untuk gerbang modul pemakai).
+//! - Pesanan terdampak sebelum konfirmasi (AC3) dibaca lewat `GET /patient/v1/consents/withdrawal-impact`
+//!   (`impact_service`); pemesanan baru ditolak lewat `privacy::api::booking_consent_gate` (`gate_service`).
+//! - Di luar cakupan (menunggu): pembatalan pesanan terjadwal saat penarikan dikonfirmasi (AC3; RF-01/RF-02 menunggu
+//!   L-08/L-14 dan modul pembayaran), gerbang akses lain selain pemesanan, dan penghentian kiriman ke rekanan/kanal
+//!   notifikasi (AC2; status tersedia lewat `profile::api::processing_status` untuk gerbang modul pemakai).
 
 use super::error::RequestError;
 use super::grant_repo;

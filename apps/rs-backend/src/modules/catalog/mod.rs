@@ -41,6 +41,7 @@ mod patient_dto;
 mod patient_http;
 mod patient_price;
 mod patient_repo;
+mod payment_target;
 mod policy;
 mod pricing;
 mod repo;

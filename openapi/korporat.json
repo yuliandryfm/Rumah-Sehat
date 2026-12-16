@@ -1628,6 +1628,347 @@
         ]
       }
     },
+    "/v1/corporate/invoices/{b2b_invoice_id}/payment-attempts": {
+      "post": {
+        "tags": [
+          "corporate-invoices"
+        ],
+        "summary": "Bayar invoice perusahaan Anda dengan metode terpilih (US-1921 AC2-AC9): membuat instruksi pembayaran DOKU dan\nmengembalikan tautan halaman pembayarannya. Invoice baru Lunas setelah pembayaran dikonfirmasi payment gateway.",
+        "operationId": "corporate_invoice_payment_start",
+        "parameters": [
+          {
+            "name": "b2b_invoice_id",
+            "in": "path",
+            "description": "ID invoice (UUID) atau nomor invoice (IV-YYMMDD-XXXXXX).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CorporatePaymentAttemptRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Instruksi pembayaran (baru atau kiriman ulang dengan kunci yang sama).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CorporatePaymentInstructionEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, akun atau perusahaan nonaktif (`2004`), aktivasi akun belum selesai (`2007`), atau keanggotaan dicabut.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Perusahaan belum Aktif (menunggu verifikasi atau ditolak).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Invoice tidak ditemukan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "3151: pembayaran belum dapat dibuat (rekening klinik, perjanjian, tarif, atau konfigurasi pembayaran belum siap). 3150: metode tidak tersedia untuk invoice ini. 3152: masih ada instruksi pembayaran aktif. 3153: invoice tidak dapat dibayar (Lunas, Dibatalkan, lewat jatuh tempo, digantikan, atau pesanannya Dibatalkan). 3155: biaya metode berubah; periksa rincian terbaru. 3006: kunci idempotensi sudah dipakai dengan isian berbeda. 3005: status sedang berubah bersamaan; coba lagi.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Badan permintaan terlalu besar.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Badan bukan application/json.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Isian tidak valid atau field tidak dikenal.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "4002: payment gateway menolak atau tidak menjawab dengan benar.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "9003: layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "4001: payment gateway melewati batas waktu; kirim ulang dengan kunci yang sama.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/v1/corporate/invoices/{b2b_invoice_id}/payment-instruction-resumes": {
+      "post": {
+        "tags": [
+          "corporate-invoices"
+        ],
+        "summary": "Lanjutkan instruksi pembayaran aktif invoice perusahaan Anda (US-1921 AC6): mengambil ulang tautan halaman pembayaran\nyang sama tanpa membuat instruksi baru.",
+        "operationId": "corporate_invoice_payment_resume",
+        "parameters": [
+          {
+            "name": "b2b_invoice_id",
+            "in": "path",
+            "description": "ID invoice (UUID) atau nomor invoice (IV-YYMMDD-XXXXXX).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Instruksi pembayaran aktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CorporatePaymentInstructionEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, akun atau perusahaan nonaktif (`2004`), aktivasi akun belum selesai (`2007`), atau keanggotaan dicabut.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Perusahaan belum Aktif (menunggu verifikasi atau ditolak).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Invoice tidak ditemukan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "3005: tidak ada instruksi aktif (kedaluwarsa, gagal, atau belum dibuat). 3153: invoice sudah Lunas. 3151: pembayaran belum dapat dibuat.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "4002: payment gateway menolak atau tidak menjawab dengan benar.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "9003: layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "4001: payment gateway melewati batas waktu.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/v1/corporate/invoices/{b2b_invoice_id}/payment-options": {
+      "get": {
+        "tags": [
+          "corporate-invoices"
+        ],
+        "summary": "Pilihan pembayaran invoice perusahaan Anda (US-1921 AC1-AC3, AC8): metode yang dapat dipilih beserta biaya dan\nnominal yang dihitung server, serta status percobaan terakhir. Metode yang belum dapat dipakai tidak ditampilkan\n(tanpa sebab internal).",
+        "operationId": "corporate_invoice_payment_options",
+        "parameters": [
+          {
+            "name": "b2b_invoice_id",
+            "in": "path",
+            "description": "ID invoice (UUID) atau nomor invoice (IV-YYMMDD-XXXXXX).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Pilihan pembayaran.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CorporateInvoicePaymentOptionsEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, akun atau perusahaan nonaktif (`2004`), aktivasi akun belum selesai (`2007`), atau keanggotaan dicabut.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Perusahaan belum Aktif (menunggu verifikasi atau ditolak).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Invoice tidak ditemukan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/v1/corporate/me": {
       "get": {
         "tags": [
@@ -4764,6 +5105,240 @@
         ]
       }
     },
+    "/v1/corporate/payment-simulations/{gateway_order_ref}": {
+      "get": {
+        "tags": [
+          "corporate-invoices"
+        ],
+        "summary": "SIMULASI (demo, KEPUTUSAN-1773): rincian halaman bayar tiruan untuk referensi pembayaran perusahaan Anda. Hanya aktif\nbila server berjalan dalam mode simulasi pembayaran (tidak pernah di production); selain itu `404`.",
+        "operationId": "corporate_payment_simulation_view",
+        "parameters": [
+          {
+            "name": "gateway_order_ref",
+            "in": "path",
+            "description": "Referensi pembayaran (KP-YYMMDD-XXXXXX).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Rincian pembayaran simulasi.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CorporatePaymentSimulationEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, akun atau perusahaan nonaktif (`2004`), aktivasi akun belum selesai (`2007`), atau keanggotaan dicabut.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Perusahaan belum Aktif (menunggu verifikasi atau ditolak).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Mode simulasi tidak aktif atau referensi tidak ditemukan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "9003: layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/v1/corporate/payment-simulations/{gateway_order_ref}/outcomes": {
+      "post": {
+        "tags": [
+          "corporate-invoices"
+        ],
+        "summary": "SIMULASI (demo, KEPUTUSAN-1773): pilih hasil pembayaran (berhasil, gagal, atau kedaluwarsa). Hasil dijalankan lewat\nnotifikasi bertanda tangan dan cek status yang sama dengan payment gateway sungguhan; invoice Lunas hanya bila\npembayaran berhasil terkonfirmasi. Hanya aktif dalam mode simulasi pembayaran; selain itu `404`.",
+        "operationId": "corporate_payment_simulation_outcome",
+        "parameters": [
+          {
+            "name": "gateway_order_ref",
+            "in": "path",
+            "description": "Referensi pembayaran (KP-YYMMDD-XXXXXX).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CorporatePaymentSimulationOutcomeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Hasil diterapkan; rincian terbaru.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CorporatePaymentSimulationEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, akun atau perusahaan nonaktif (`2004`), aktivasi akun belum selesai (`2007`), atau keanggotaan dicabut.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Perusahaan belum Aktif (menunggu verifikasi atau ditolak).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Mode simulasi tidak aktif atau referensi tidak ditemukan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "3005: pembayaran tidak lagi menunggu (sudah dibayar, gagal, atau kedaluwarsa).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Badan permintaan terlalu besar.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Badan bukan application/json.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Isian tidak valid atau field tidak dikenal.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "4002: cek status payment gateway gagal.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "9003: layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "4001: cek status payment gateway melewati batas waktu.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/v1/corporate/verification-resubmissions": {
       "post": {
         "tags": [
@@ -5847,6 +6422,64 @@
           }
         }
       },
+      "CorporateInvoicePaymentOptionsDto": {
+        "type": "object",
+        "description": "Pilihan pembayaran satu invoice.",
+        "required": [
+          "b2b_invoice_id",
+          "invoice_amount_idr",
+          "payable",
+          "methods"
+        ],
+        "properties": {
+          "attempt": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CorporatePaymentAttemptDto",
+                "description": "Percobaan terakhir, bila ada."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "b2b_invoice_id": {
+            "type": "string",
+            "example": "01890a5d-ac96-774b-bcce-b302099a8055"
+          },
+          "invoice_amount_idr": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "methods": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CorporatePaymentMethodDto"
+            },
+            "description": "Metode yang dapat dipilih; kosong = invoice belum dapat dibayar lewat payment gateway."
+          },
+          "payable": {
+            "type": "boolean",
+            "description": "Invoice Terbit, belum lewat jatuh tempo, dan pesanannya Menunggu pembayaran."
+          }
+        }
+      },
+      "CorporateInvoicePaymentOptionsEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons pilihan pembayaran invoice.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/CorporateInvoicePaymentOptionsDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
       "CorporateInvoiceStatusDto": {
         "type": "string",
         "description": "Status invoice B2B (UP-80).",
@@ -6351,6 +6984,17 @@
               {
                 "$ref": "#/components/schemas/CorporateOrderLockedPriceDto",
                 "description": "Harga yang dikunci saat HR mengonfirmasi (AB-81). Selalu ada untuk pesanan yang dibuat lewat konfirmasi."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "schedule": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CorporateOrderScheduleDto",
+                "description": "Jadwal pelaksanaan (US-1911 AC1); kosong selama pesanan belum Terjadwal."
               },
               {
                 "type": "null"
@@ -7129,6 +7773,39 @@
           }
         },
         "additionalProperties": false
+      },
+      "CorporateOrderScheduleDto": {
+        "type": "object",
+        "description": "Jadwal pelaksanaan pesanan korporat (US-1911 AC1, AB-40). Jam ditampilkan dalam zona waktu `time_zone` dengan label\nzonanya (mis. \"10.00 WITA\").",
+        "required": [
+          "starts_at",
+          "time_zone",
+          "location_address",
+          "scheduled_at"
+        ],
+        "properties": {
+          "location_address": {
+            "type": "string",
+            "description": "Alamat pelaksanaan: alamat on-site pesanan, atau alamat rekanan untuk lokasi di rekanan.",
+            "example": "Jl. Contoh Raya No. 10, Denpasar, Bali"
+          },
+          "scheduled_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Saat jadwal ditetapkan."
+          },
+          "starts_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Saat mulai pelaksanaan (RFC 3339).",
+            "example": "2027-01-20T01:00:00Z"
+          },
+          "time_zone": {
+            "type": "string",
+            "description": "Zona waktu lokasi rekanan pelaksana (nama IANA: `Asia/Jakarta` WIB, `Asia/Makassar` WITA, `Asia/Jayapura` WIT).",
+            "example": "Asia/Makassar"
+          }
+        }
       },
       "CorporateOrderStatusChangeDto": {
         "type": "object",
@@ -8188,6 +8865,231 @@
             "description": "`version` dari detail peserta. Berbeda dari versi tersimpan = `3127`.",
             "example": 1,
             "minimum": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "CorporatePaymentAttemptDto": {
+        "type": "object",
+        "description": "Percobaan pembayaran (tanpa referensi penyedia).",
+        "required": [
+          "b2b_payment_attempt_id",
+          "method_code",
+          "invoice_amount_idr",
+          "fee_idr",
+          "amount_idr",
+          "status",
+          "created_at",
+          "expires_at"
+        ],
+        "properties": {
+          "amount_idr": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "b2b_payment_attempt_id": {
+            "type": "string",
+            "example": "01890a5d-ac96-774b-bcce-b302099a8062"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Batas waktu pembayaran instruksi (tidak pernah melewati akhir hari jatuh tempo invoice, WIB)."
+          },
+          "fee_idr": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "invoice_amount_idr": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "method_code": {
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/CorporatePaymentAttemptStatusDto",
+            "description": "Status efektif: instruksi yang lewat masa berlaku tampil `expired`."
+          }
+        }
+      },
+      "CorporatePaymentAttemptRequest": {
+        "type": "object",
+        "description": "Isian pembuatan percobaan pembayaran.",
+        "required": [
+          "idempotency_key",
+          "method_code",
+          "payment_method_fee_id",
+          "fee_idr"
+        ],
+        "properties": {
+          "fee_idr": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Biaya yang ditampilkan dan disetujui HR."
+          },
+          "idempotency_key": {
+            "type": "string",
+            "description": "UUID dibuat klien per tindakan \"Bayar\". Kiriman ulang dengan kunci dan isian sama mengembalikan instruksi yang\nsama; isian berbeda = `3006`.",
+            "example": "01890a5d-ac96-774b-bcce-b302099a8063"
+          },
+          "method_code": {
+            "type": "string",
+            "example": "QRIS"
+          },
+          "payment_method_fee_id": {
+            "type": "string",
+            "example": "01890a5d-ac96-774b-bcce-b302099a8061"
+          }
+        },
+        "additionalProperties": false
+      },
+      "CorporatePaymentAttemptStatusDto": {
+        "type": "string",
+        "description": "Status percobaan pembayaran untuk HR.",
+        "enum": [
+          "created",
+          "instruction_issued",
+          "captured",
+          "expired",
+          "failed"
+        ]
+      },
+      "CorporatePaymentInstructionDto": {
+        "type": "object",
+        "description": "Instruksi pembayaran: tautan halaman pembayaran DOKU (jangan disimpan atau dicatat).",
+        "required": [
+          "attempt",
+          "redirect_url"
+        ],
+        "properties": {
+          "attempt": {
+            "$ref": "#/components/schemas/CorporatePaymentAttemptDto"
+          },
+          "redirect_url": {
+            "type": "string",
+            "description": "Tautan halaman pembayaran DOKU Checkout.",
+            "example": "https://sandbox.doku.com/checkout-link-v2/contoh"
+          }
+        }
+      },
+      "CorporatePaymentInstructionEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons instruksi pembayaran.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/CorporatePaymentInstructionDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "CorporatePaymentMethodDto": {
+        "type": "object",
+        "description": "Satu metode pembayaran yang dapat dipilih, dengan biaya dan nominal yang dihitung server dari tarif berlaku.",
+        "required": [
+          "payment_method_fee_id",
+          "method_code",
+          "display_name",
+          "fee_idr",
+          "amount_idr"
+        ],
+        "properties": {
+          "amount_idr": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Nominal yang dibayar = total invoice + biaya."
+          },
+          "display_name": {
+            "type": "string"
+          },
+          "fee_idr": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Biaya layanan pembayaran yang dibayar perusahaan (Rp0 untuk QRIS)."
+          },
+          "method_code": {
+            "type": "string",
+            "example": "QRIS"
+          },
+          "payment_method_fee_id": {
+            "type": "string",
+            "description": "Tarif yang dipakai (dikirim kembali saat membayar; tarif berubah = `3155`).",
+            "example": "01890a5d-ac96-774b-bcce-b302099a8061"
+          }
+        }
+      },
+      "CorporatePaymentSimulationDto": {
+        "type": "object",
+        "description": "Halaman bayar tiruan (KEPUTUSAN-1773): rincian percobaan simulasi.",
+        "required": [
+          "gateway_order_ref",
+          "b2b_invoice_id",
+          "invoice_number",
+          "attempt"
+        ],
+        "properties": {
+          "attempt": {
+            "$ref": "#/components/schemas/CorporatePaymentAttemptDto"
+          },
+          "b2b_invoice_id": {
+            "type": "string",
+            "example": "01890a5d-ac96-774b-bcce-b302099a8055"
+          },
+          "gateway_order_ref": {
+            "type": "string",
+            "description": "Referensi pembayaran (`KP-YYMMDD-XXXXXX`).",
+            "example": "KP-270310-ABCDEF"
+          },
+          "invoice_number": {
+            "type": "string",
+            "example": "IV-270301-ABCDEF"
+          }
+        }
+      },
+      "CorporatePaymentSimulationEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons halaman bayar tiruan.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/CorporatePaymentSimulationDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "CorporatePaymentSimulationOutcomeDto": {
+        "type": "string",
+        "description": "Hasil pembayaran yang dipilih di halaman bayar tiruan.",
+        "enum": [
+          "paid",
+          "failed",
+          "expired"
+        ]
+      },
+      "CorporatePaymentSimulationOutcomeRequest": {
+        "type": "object",
+        "description": "Isian hasil simulasi.",
+        "required": [
+          "outcome"
+        ],
+        "properties": {
+          "outcome": {
+            "$ref": "#/components/schemas/CorporatePaymentSimulationOutcomeDto"
           }
         },
         "additionalProperties": false

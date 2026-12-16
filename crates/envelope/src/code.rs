@@ -488,6 +488,39 @@ pub mod codes {
         StatusCode::CONFLICT,
         "Email akun ini berganti kurang dari 72 jam lalu. Atur ulang lewat email belum dapat dimulai",
     );
+    /// Metode pembayaran tidak tersedia untuk invoice ini: tarif tidak berlaku, perlakuan PPN biaya layanan pembayaran
+    /// belum diatur, atau penjaga split menolak (US-1921 AC8, ADR-036 butir 2). Tanpa sebab internal ke HR; tanpa efek.
+    pub const CORPORATE_PAYMENT_METHOD_UNAVAILABLE: ResponseCode = ResponseCode::new(
+        "3150",
+        StatusCode::CONFLICT,
+        "Metode pembayaran ini tidak tersedia untuk invoice ini. Pilih metode lain",
+    );
+    /// Pembayaran belum dapat dibuat: rekening settlement klinik, perjanjian, atau konfigurasi pembayaran belum siap
+    /// (gagal-tertutup ADR-036 butir 2, US-1921 AC8). Bergantung data, jadi 409; tanpa efek.
+    pub const CORPORATE_PAYMENT_NOT_READY: ResponseCode = ResponseCode::new(
+        "3151",
+        StatusCode::CONFLICT,
+        "Pembayaran belum dapat dibuat. Coba lagi nanti atau hubungi Layanan Pelanggan",
+    );
+    /// Invoice masih punya instruksi pembayaran aktif: memilih metode lain, membatalkan pesanan, atau menerbitkan invoice
+    /// pengganti ditolak sampai instruksi berakhir (US-1921 AC6, US-1920 AC10, US-1909 AC8); tanpa efek.
+    pub const CORPORATE_PAYMENT_INSTRUCTION_ACTIVE: ResponseCode = ResponseCode::new(
+        "3152",
+        StatusCode::CONFLICT,
+        "Masih ada instruksi pembayaran aktif untuk invoice ini. Lanjutkan instruksi tersebut atau tunggu sampai berakhir",
+    );
+    /// Invoice Lunas, Dibatalkan, lewat jatuh tempo, digantikan, atau pesanannya Dibatalkan (US-1921 AC4); tanpa efek.
+    pub const CORPORATE_INVOICE_NOT_PAYABLE: ResponseCode = ResponseCode::new(
+        "3153",
+        StatusCode::CONFLICT,
+        "Invoice ini tidak dapat dibayar",
+    );
+    /// Biaya metode berubah sejak ditampilkan (US-1921 AC9); tanpa efek, HR menyetujui ulang.
+    pub const CORPORATE_PAYMENT_FEE_CHANGED: ResponseCode = ResponseCode::new(
+        "3155",
+        StatusCode::CONFLICT,
+        "Biaya metode pembayaran berubah. Periksa rincian terbaru lalu bayar lagi",
+    );
     /// Verifikator memutuskan rekening settlement klinik yang ia masukkan sendiri (US-1923 AC3; lapis DB
     /// `ck_pba_decision_four_eyes`); tanpa efek.
     pub const PARTNER_SETTLEMENT_SELF_DECISION: ResponseCode = ResponseCode::new(
@@ -551,6 +584,13 @@ pub mod codes {
         "3174",
         StatusCode::CONFLICT,
         "Dokumen pengajuan berubah sejak Anda membukanya. Muat ulang lalu periksa kembali",
+    );
+    /// Jadwal pesanan korporat ditetapkan sebelum invoice pesanan Lunas: pesanan masih Menunggu pembayaran (US-1911 AC2,
+    /// AB-83). Bergantung data, jadi 409; tanpa efek. Status lain yang tidak dapat dijadwalkan memakai `3005`.
+    pub const CORPORATE_ORDER_NOT_PAID: ResponseCode = ResponseCode::new(
+        "3175",
+        StatusCode::CONFLICT,
+        "Pesanan belum lunas. Jadwal hanya dapat ditetapkan setelah invoice lunas",
     );
     pub const SUBMISSION_LOCKED: ResponseCode = ResponseCode::new(
         "3201",
@@ -618,6 +658,26 @@ pub mod codes {
         StatusCode::CONFLICT,
         "Jumlah anggota keluarga sudah mencapai batas. Hapus anggota keluarga yang tidak dipakai lebih dulu",
     );
+    /// Gerbang persetujuan pemesanan (US-104 AC4, AC5; TD-736): pasien belum menyetujui semua butir wajib versi teks
+    /// persetujuan pemrosesan data yang berlaku; tanpa efek.
+    pub const BOOKING_CONSENT_NOT_ACCEPTED: ResponseCode = ResponseCode::new(
+        "3220",
+        StatusCode::CONFLICT,
+        "Setujui persetujuan pemrosesan data versi terbaru sebelum memesan layanan",
+    );
+    /// Gerbang status pemrosesan pemesanan (US-1601 AC2, TD-708): akun berstatus "Persetujuan ditarik"; tanpa efek.
+    pub const BOOKING_CONSENT_WITHDRAWN: ResponseCode = ResponseCode::new(
+        "3221",
+        StatusCode::CONFLICT,
+        "Persetujuan pemrosesan data Anda sudah ditarik. Berikan persetujuan kembali untuk memesan layanan",
+    );
+    /// Gerbang status pemrosesan pemesanan (US-1603 AC6, US-1601 AC2, TD-708): akun berstatus "Pemrosesan dibatasi";
+    /// tanpa efek.
+    pub const BOOKING_PROCESSING_RESTRICTED: ResponseCode = ResponseCode::new(
+        "3222",
+        StatusCode::CONFLICT,
+        "Pemrosesan data Anda sedang dibatasi sehingga layanan belum dapat dipesan",
+    );
     pub const SERVICE_CODE_TAKEN: ResponseCode = ResponseCode::new(
         "3501",
         StatusCode::CONFLICT,
@@ -670,7 +730,7 @@ pub mod codes {
     ];
 
     /// Semua kode modul; test registry mencocokkannya dengan §4 dokumen (dua arah).
-    pub const MODULE: [ResponseCode; 76] = [
+    pub const MODULE: [ResponseCode; 85] = [
         CSRF_REJECTED,
         REAUTHENTICATION_REQUIRED,
         PAYMENT_NOTIFICATION_REJECTED,
@@ -721,6 +781,11 @@ pub mod codes {
         PAYMENT_SEPARATION_OF_DUTIES,
         PATIENT_FACTOR_RESET_LINK_INVALID,
         PATIENT_FACTOR_RESET_EMAIL_RECENTLY_CHANGED,
+        CORPORATE_PAYMENT_METHOD_UNAVAILABLE,
+        CORPORATE_PAYMENT_NOT_READY,
+        CORPORATE_PAYMENT_INSTRUCTION_ACTIVE,
+        CORPORATE_INVOICE_NOT_PAYABLE,
+        CORPORATE_PAYMENT_FEE_CHANGED,
         PARTNER_SETTLEMENT_SELF_DECISION,
         PARTNER_SETTLEMENT_REF_TAKEN,
         HEALTH_WORKER_CLINIC_UNAVAILABLE,
@@ -730,6 +795,7 @@ pub mod codes {
         HEALTH_WORKER_DOCUMENTS_INCOMPLETE,
         HEALTH_WORKER_ALREADY_DECIDED,
         HEALTH_WORKER_APPLICATION_CHANGED,
+        CORPORATE_ORDER_NOT_PAID,
         SUBMISSION_LOCKED,
         NIK_UNAVAILABLE,
         OWNER_NIK_TAKEN,
@@ -742,6 +808,9 @@ pub mod codes {
         NIK_ALREADY_IN_ACCOUNT,
         FAMILY_AGE_GROUP_CHANGED,
         FAMILY_MEMBER_LIMIT,
+        BOOKING_CONSENT_NOT_ACCEPTED,
+        BOOKING_CONSENT_WITHDRAWN,
+        BOOKING_PROCESSING_RESTRICTED,
         SERVICE_CODE_TAKEN,
         PRICE_CHANGED_CONCURRENTLY,
         SERVICE_TYPE_IN_USE,

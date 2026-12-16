@@ -13,6 +13,7 @@
 //! ([`InvoiceActor::CorporateAdminCancellingOrder`]); baris invoice tidak pernah diubah (ADR-004).
 
 use super::domain::{CancelReason, InvoiceStatus};
+use super::gateway_payment_repo;
 use super::payment_repo;
 use super::repo::{self, InvoiceActor};
 use super::service::{self, transition_error};
@@ -83,6 +84,14 @@ pub(in crate::modules::corporate) async fn ensure_cancellable(
         > 0
     {
         return Err(CorporateError::OrderHasPayment);
+    }
+    // US-1920 AC10 (CR-057): selama instruksi pembayaran gateway aktif, pesanan tidak dibatalkan (dana bisa sedang
+    // masuk). Lapis DB: ck_b2b_inv_state_cancel_attempt.
+    if gateway_payment_repo::live_attempt_exists(&mut *conn, invoice.id)
+        .await
+        .map_err(db)?
+    {
+        return Err(CorporateError::PaymentInstructionActive);
     }
     match repo::company_deleted(&mut *conn, client_id)
         .await

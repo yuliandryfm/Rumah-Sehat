@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.b2b_payment_attempt_status_event (id, b2b_payment_attempt_id, version, from_status, to_status, actor_type, correlation_id) VALUES ($1, $2, $3, $4, $5, 'system', $6)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Int4",
+        "Text",
+        "Text",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "c244b1c66d6e768d06553e264f119804ea273c1709a265a6e4eb153541e2daab"
+}

@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.b2b_payment_attempt (id, created_by, b2b_invoice_id, corporate_client_id, idempotency_key, gateway_provider, gateway_order_ref, method_code, payment_method_fee_id, invoice_amount_idr, fee_idr, amount_idr, qris_mdr_idr, due_minutes, expires_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text",
+        "Text",
+        "Uuid",
+        "Int8",
+        "Int8",
+        "Int8",
+        "Int8",
+        "Int4",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e312ca93cd90c6162dfe2b08831a3e9353cf845517b0db6c4642eeb8e1e8ec2d"
+}

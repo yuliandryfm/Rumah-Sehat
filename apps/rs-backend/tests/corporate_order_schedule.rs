@@ -1,0 +1,1126 @@
+//! US-1911 "Penjadwalan setelah lunas": T1 penagihan (ADR-015, ADR-036), gateway integrasi (ADR-014), audit (ADR-009),
+//! isolasi tenant (ADR-028). Proses `api` lengkap (router produksi) terhadap PostgreSQL 18 sekali pakai
+//! (`scripts/db-ephemeral.sh`, role runtime `rs_api`). Pelunasan memakai jalur sungguhan CR-057 Paket 3: HR membayar
+//! lewat API, DOKU diganti tiruan [`FakeGateway`], notifikasi diproses `NotificationProcessor` dengan penerima kanal
+//! korporat (pola `corporate_gateway_payments.rs`; fixture disalin karena berkas test tidak berbagi modul).
+//!
+//! Positif: pelunasan menulis "pesanan terbayar" ke outbox integrasi di transaksi yang sama (AC4) dan pekerja outbox
+//! mengirimnya bertanda tangan dengan isi minimal tanpa data peserta; Layanan Pelanggan menetapkan jadwal (AC1) lalu
+//! HR melihat jadwal di detail pesanan dan peserta tertaut melihatnya di aplikasi pasien (AC3); E-09 tercatat.
+//!
+//! Negatif: jadwal sebelum lunas `409 3175` (AC2) tanpa efek, jadwal kedua `409 3005`, waktu lampau `422 1001`, bukan
+//! Layanan Pelanggan `403`, realm HR `401`, pesanan tidak ada/ID rusak `404`, HR perusahaan lain melihat `404 3001` yang
+//! sama dengan tidak ada, pasien tidak tertaut tidak melihat pesanan, klinik tanpa integrasi aktif tidak mendapat baris
+//! outbox tetapi invoice tetap Lunas.
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing
+)] // berkas test
+
+mod audit_support;
+mod common;
+mod files;
+
+use common::{
+    ADMIN_AUD, ADMIN_ISS, KORPORAT_AUD, KORPORAT_ISS, PASIEN_AUD, PASIEN_ISS, Resp, TestKeys, token,
+};
+use files::random_hex;
+use foundation::{Clock, CorrelationId, Idr, Sensitive, SystemClock, Uuid, new_id};
+use observability::EnvSource;
+use rs_backend::app::{AppServices, AppState};
+use rs_backend::modules::corporate::api::{
+    BankAccount, CorporateBilling, CorporateOrderComposer, CorporatePaymentSink, CorporatePayments,
+};
+use rs_backend::modules::integration_gateway::api::{
+    AvailabilityOutcome, AvailabilityRequest, Delivery, DeliveryReceipt, DeliverySettings,
+    DeliveryWorker, OutboundError, OutboundFuture, PartnerOutboundPort,
+};
+use rs_backend::modules::payment::api::{
+    CreatePayment, CreatedPayment, GatewayError, GatewayFuture, GatewayOrderRef,
+    GatewayPaymentStatus, GatewayStatusReport, NotificationProcessor, PaymentGateway,
+    PaymentInstruction, ProcessOutcome, SinkOutcome,
+};
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use sqlx::postgres::PgPoolOptions;
+use std::net::SocketAddr;
+use std::sync::{Arc, Mutex};
+
+const TEST_ACCOUNT: &str = "0000054321";
+const INVOICE_TOTAL: i64 = 1_221_000;
+/// Waktu berlaku tetap tarif QRIS uji (sama dengan `corporate_gateway_payments.rs`; baris bersama idempoten).
+const QRIS_FROM: &str = "2020-01-01T00:00:00Z";
+
+async fn pool(var: &str) -> PgPool {
+    let url = EnvSource::from_process()
+        .required_secret(var)
+        .unwrap_or_else(|_| panic!("{var} tidak diset: jalankan lewat scripts/db-ephemeral.sh"));
+    PgPoolOptions::new()
+        .max_connections(8)
+        .connect(url.expose())
+        .await
+        .unwrap()
+}
+
+/// Tiruan DOKU Checkout minimal: instruksi selalu terbit; cek status menyatakan dibayar penuh.
+struct FakeGateway;
+
+impl PaymentGateway for FakeGateway {
+    fn provider(&self) -> &'static str {
+        "doku"
+    }
+
+    fn create_payment<'a>(
+        &'a self,
+        request: &'a CreatePayment,
+    ) -> GatewayFuture<'a, CreatedPayment> {
+        Box::pin(async move {
+            Ok(CreatedPayment {
+                gateway_session_ref: format!("sesi-{}", request.idempotency_key.simple()),
+                instruction: PaymentInstruction::RedirectUrl(Sensitive::new(format!(
+                    "https://sandbox.doku.com/checkout-link-v2/{}",
+                    request.payment_ref.as_str()
+                ))),
+                expires_at: None,
+                replayed: false,
+            })
+        })
+    }
+
+    fn cancel_payment<'a>(&'a self, _r: &'a GatewayOrderRef) -> GatewayFuture<'a, ()> {
+        Box::pin(async { Err(GatewayError::Unsupported) })
+    }
+
+    fn payment_status<'a>(
+        &'a self,
+        r: &'a GatewayOrderRef,
+    ) -> GatewayFuture<'a, GatewayStatusReport> {
+        Box::pin(async move {
+            Ok(GatewayStatusReport {
+                payment_ref: r.clone(),
+                status: GatewayPaymentStatus::Paid,
+                amount: Some(Idr::new(INVOICE_TOTAL)),
+                transaction_ref: Some(format!("trx-{}", random_hex(4))),
+            })
+        })
+    }
+}
+
+/// Port keluar palsu: mencatat setiap pengiriman, selalu diterima.
+#[derive(Default)]
+struct FakePort {
+    sent: Mutex<Vec<(Uuid, Uuid, Value)>>,
+}
+
+impl PartnerOutboundPort for FakePort {
+    fn check_availability<'a>(
+        &'a self,
+        _partner_id: Uuid,
+        _request: &'a AvailabilityRequest,
+        _correlation_id: CorrelationId,
+    ) -> OutboundFuture<'a, AvailabilityOutcome> {
+        Box::pin(async { Err(OutboundError::NotConfigured) })
+    }
+
+    fn send_order<'a>(&'a self, d: &'a Delivery) -> OutboundFuture<'a, DeliveryReceipt> {
+        self.sent
+            .lock()
+            .unwrap()
+            .push((d.event_id, d.partner_id, d.data.expose().clone()));
+        Box::pin(async { Ok(DeliveryReceipt { http_status: 200 }) })
+    }
+
+    fn send_cancellation<'a>(&'a self, _d: &'a Delivery) -> OutboundFuture<'a, DeliveryReceipt> {
+        Box::pin(async { Err(OutboundError::NotConfigured) })
+    }
+}
+
+struct World {
+    addr: SocketAddr,
+    keys: TestKeys,
+    app: PgPool,
+    owner: PgPool,
+    relay: PgPool,
+}
+
+struct Company {
+    client: Uuid,
+    hr_account: Uuid,
+    hr: String,
+    legal_name: String,
+}
+
+struct Billed {
+    order: Uuid,
+    invoice: Uuid,
+    partner: Uuid,
+}
+
+async fn world() -> World {
+    let app = pool("RS_TEST_DB_APP_URL").await;
+    let owner = pool("RS_TEST_DB_OWNER_URL").await;
+    let relay = pool("RS_TEST_DB_RELAY_URL").await;
+    sqlx::query(
+        "INSERT INTO app.payment_method_fee (id, segment, method_code, display_name, fee_type, percent_bp, \
+             charged_to, effective_from) \
+         VALUES ($1, 'corporate', 'QRIS', 'QRIS', 'percent', 70, 'partner_share', $2::timestamptz) \
+         ON CONFLICT (segment, method_code, effective_from) WHERE deleted_at IS NULL DO NOTHING",
+    )
+    .bind(new_id())
+    .bind(QRIS_FROM)
+    .execute(&owner)
+    .await
+    .unwrap();
+    // Perlakuan PPN biaya layanan pembayaran (ADR-036 butir 4): baris berlaku bersama.
+    sqlx::query(
+        "INSERT INTO app.corporate_fee_tax_treatment (id, fee_kind, tax_treatment, effective_from) \
+         VALUES ($1, 'payment_fee', 'taxable', now())",
+    )
+    .bind(new_id())
+    .execute(&app)
+    .await
+    .unwrap();
+    let keys = TestKeys::generate();
+    let files = Arc::new(common::unused_file_storage());
+    let state = AppState::new(
+        common::TYPE_BASE,
+        Vec::new(),
+        AppServices {
+            pool: app.clone(),
+            clock: Arc::new(SystemClock),
+            identity: common::unused_identity_services(app.clone(), Arc::clone(&files)),
+            files,
+            public_content_limit: common::roomy_limiter(),
+            public_image_limit: common::roomy_limiter(),
+            consent_text_limit: common::roomy_limiter(),
+            corporate_hr: common::corporate_hr(app.clone()),
+        },
+    )
+    .with_corporate_billing(
+        CorporateBilling::active(
+            BankAccount::new("Bank Contoh Uji", "PT Ruang Sehat Uji", TEST_ACCOUNT).unwrap(),
+            14,
+        )
+        .unwrap(),
+    )
+    .with_corporate_payments(
+        CorporatePayments::new(
+            app.clone(),
+            Arc::new(SystemClock),
+            Arc::new(FakeGateway) as Arc<dyn PaymentGateway>,
+            60,
+        )
+        .unwrap(),
+    );
+    let auth = common::auth_state(&keys, Arc::new(SystemClock));
+    let directory = common::account_directory(app.clone());
+    let addr = common::spawn_app(state, auth, directory.clone(), directory).await;
+    World {
+        addr,
+        keys,
+        app,
+        owner,
+        relay,
+    }
+}
+
+fn rc(r: &Resp) -> String {
+    r.json()["metadata"]["rc"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string()
+}
+
+fn schedule_path(order: impl std::fmt::Display) -> String {
+    format!("/backoffice/v1/corporate-orders/{order}/schedule")
+}
+
+fn order_path(order: Uuid) -> String {
+    format!("/v1/corporate/orders/{order}")
+}
+
+const SERVICES_PATH: &str = "/patient/v1/corporate-services";
+
+fn invoice_suffix() -> String {
+    const ALPHABET: &[u8] = b"23456789ABCDEFGHJKMNPQRSTVWXYZ";
+    let mut b = [0u8; 6];
+    crypto::fill_random(&mut b).unwrap();
+    b.iter()
+        .map(|x| char::from(ALPHABET[usize::from(*x) % ALPHABET.len()]))
+        .collect()
+}
+
+impl World {
+    fn bearer(&self, realm: &str, sub: &str) -> String {
+        let t = match realm {
+            "admin" => token(&self.keys.admin, ADMIN_ISS, ADMIN_AUD, sub),
+            "korporat" => token(&self.keys.korporat, KORPORAT_ISS, KORPORAT_AUD, sub),
+            _ => token(&self.keys.pasien, PASIEN_ISS, PASIEN_AUD, sub),
+        };
+        format!("Authorization: Bearer {t}")
+    }
+
+    async fn get(&self, realm: &str, sub: &str, path: &str) -> Resp {
+        common::request(self.addr, "GET", path, &[&self.bearer(realm, sub)]).await
+    }
+
+    async fn put(&self, realm: &str, sub: &str, path: &str, body: &Value) -> Resp {
+        common::request_json(self.addr, "PUT", path, &[&self.bearer(realm, sub)], body).await
+    }
+
+    async fn post(&self, realm: &str, sub: &str, path: &str, body: &Value) -> Resp {
+        common::request_json(self.addr, "POST", path, &[&self.bearer(realm, sub)], body).await
+    }
+
+    /// Admin Ruang Sehat aktif dengan sub-peran `roles`; mengembalikan subjek token.
+    async fn admin(&self, roles: &[&str]) -> String {
+        let id = new_id();
+        let sub = format!("uji-jadwal-{}", id.simple());
+        sqlx::query!(
+            "INSERT INTO app.account (id, account_type, idp_realm, idp_subject, email, status, status_changed_at, full_name) \
+             VALUES ($1, 'rs_admin', 'admin', $2, $3, 'active', now(), 'Admin Sintetis')",
+            id,
+            sub,
+            format!("{sub}@example.com"),
+        )
+        .execute(&self.app)
+        .await
+        .unwrap();
+        for r in roles {
+            sqlx::query!(
+                "INSERT INTO app.rs_admin_role (id, account_id, sub_role) VALUES ($1, $2, $3)",
+                new_id(),
+                id,
+                *r,
+            )
+            .execute(&self.app)
+            .await
+            .unwrap();
+        }
+        sub
+    }
+
+    async fn company(&self) -> Company {
+        let client = new_id();
+        let legal_name = format!("PT Jadwal Sintetis {}", random_hex(4).to_uppercase());
+        sqlx::query!(
+            "INSERT INTO app.corporate_client (id, legal_name, nib, npwp, office_address, office_phone, status, origin) \
+             VALUES ($1, $2, $3, $4, 'Jl. Uji Jadwal No. 1', '0210000000', 'active', 'self_registered')",
+            client,
+            legal_name,
+            format!("NIB{}", random_hex(8)),
+            format!("NPWP{}", random_hex(8)),
+        )
+        .execute(&self.app)
+        .await
+        .unwrap();
+        let hr_account = new_id();
+        let hr = format!("hr-jadwal-{}", random_hex(8));
+        sqlx::query!(
+            "INSERT INTO app.account (id, account_type, idp_realm, idp_subject, email, status, status_changed_at) \
+             VALUES ($1, 'corporate_admin', 'korporat', $2, $3, 'active', now())",
+            hr_account,
+            hr,
+            format!("{hr}@example.com"),
+        )
+        .execute(&self.app)
+        .await
+        .unwrap();
+        sqlx::query!(
+            "INSERT INTO app.corporate_member (id, account_id, corporate_client_id) VALUES ($1, $2, $3)",
+            new_id(),
+            hr_account,
+            client,
+        )
+        .execute(&self.app)
+        .await
+        .unwrap();
+        Company {
+            client,
+            hr_account,
+            hr,
+            legal_name,
+        }
+    }
+
+    /// Pesanan Menunggu pembayaran di klinik WITA + invoice Terbit Rp1.221.000; klinik siap dibayar lewat gateway
+    /// (rekening settlement Aktif dan perjanjian korporat berlaku). Pola `corporate_gateway_payments.rs`.
+    async fn invoice(&self, c: &Company) -> Billed {
+        let (partner, st, offer, order) = (new_id(), new_id(), new_id(), new_id());
+        sqlx::query!(
+            "INSERT INTO app.partner (id, legal_name, display_name, partner_type, address_line, province_name, \
+                                      city_name, time_zone, system_source, lifecycle_status, integration_status, \
+                                      integration_status_changed_at) \
+             VALUES ($1, $2, $2, 'clinic', 'Jl. Contoh Raya No. 10', 'Bali', 'Denpasar', 'Asia/Makassar', \
+                     'own_system', 'active', 'active', now())",
+            partner,
+            format!("Klinik Jadwal {}", random_hex(4)),
+        )
+        .execute(&self.app)
+        .await
+        .unwrap();
+        sqlx::query!(
+            "INSERT INTO app.service_type (id, code, name, package_kind) VALUES ($1, $2, $3, 'mass_mcu')",
+            st,
+            format!("mcu_{}", random_hex(4)),
+            format!("Paket MCU Jadwal {}", random_hex(4)),
+        )
+        .execute(&self.app)
+        .await
+        .unwrap();
+        sqlx::query!(
+            "INSERT INTO app.partner_service_offer (id, partner_id, service_type_id) VALUES ($1, $2, $3)",
+            offer,
+            partner,
+            st,
+        )
+        .execute(&self.app)
+        .await
+        .unwrap();
+        sqlx::query!(
+            "INSERT INTO app.corporate_order (id, created_by, corporate_client_id, partner_service_offer_id, partner_id, \
+                                              location_kind, participant_count) \
+             VALUES ($1, $2, $3, $4, $5, 'partner_site', 10)",
+            order,
+            c.hr_account,
+            c.client,
+            offer,
+            partner,
+        )
+        .execute(&self.app)
+        .await
+        .unwrap();
+        sqlx::query!(
+            "INSERT INTO app.corporate_order_status_event \
+                 (id, corporate_order_id, version, to_status, actor_type, actor_account_id, correlation_id) \
+             VALUES ($1, $2, 1, 'awaiting_payment', 'corporate_admin', $3, $4)",
+            new_id(),
+            order,
+            c.hr_account,
+            new_id(),
+        )
+        .execute(&self.app)
+        .await
+        .unwrap();
+        sqlx::query!(
+            "INSERT INTO app.corporate_order_state (corporate_order_id, status, version, corporate_client_id) \
+             VALUES ($1, 'awaiting_payment', 1, $2)",
+            order,
+            c.client,
+        )
+        .execute(&self.app)
+        .await
+        .unwrap();
+        let (price, margin, rate, invoice) = (new_id(), new_id(), new_id(), new_id());
+        sqlx::query!(
+            "INSERT INTO app.partner_service_price (id, partner_service_offer_id, price_idr, min_participants, \
+                                                    max_participants, effective_from, deleted_at, delete_reason) \
+             VALUES ($1, $2, 100000, 1, 100, now(), now(), 'fixture jadwal')",
+            price,
+            offer,
+        )
+        .execute(&self.app)
+        .await
+        .unwrap();
+        sqlx::query!(
+            "INSERT INTO app.margin_rule (id, partner_id, margin_type, percent_bp, effective_from, deleted_at, delete_reason) \
+             VALUES ($1, $2, 'percent', 1000, now(), now(), 'fixture jadwal')",
+            margin,
+            partner,
+        )
+        .execute(&self.app)
+        .await
+        .unwrap();
+        sqlx::query!(
+            "INSERT INTO app.tax_rate (id, tax_code, rate_bp, effective_from, deleted_at, delete_reason) \
+             VALUES ($1, 'ppn', 1100, now(), now(), 'fixture jadwal')",
+            rate,
+        )
+        .execute(&self.app)
+        .await
+        .unwrap();
+        let mut tax_tx = self.app.begin().await.unwrap();
+        sqlx::query!(
+            "INSERT INTO app.corporate_order_price_lock \
+                 (id, created_by, corporate_order_id, quote_id, priced_at, partner_service_offer_id, partner_id, \
+                  service_name, partner_name, partner_service_price_id, partner_unit_price_idr, margin_rule_id, \
+                  margin_type, margin_percent_bp, unit_margin_idr, unit_price_idr, min_participants, max_participants, \
+                  billed_participants, subtotal_idr, tax_treatment, tax_rate_id, tax_rate_bp, tax_base_idr, tax_idr, \
+                  partner_tax_idr, platform_tax_idr, total_idr) \
+             VALUES ($1, $2, $3, $4, now(), $5, $6, 'Paket MCU Jadwal', 'Klinik Jadwal', $7, 100000, $8, 'percent', \
+                     1000, 10000, 110000, 1, 100, 10, 1100000, 'taxable', $9, 1100, 1100000, 121000, 110000, 11000, \
+                     1221000)",
+            new_id(),
+            c.hr_account,
+            order,
+            new_id(),
+            offer,
+            partner,
+            price,
+            margin,
+            rate,
+        )
+        .execute(&mut *tax_tx)
+        .await
+        .unwrap();
+        common::fixture_tax_lock(&mut tax_tx, order).await;
+        tax_tx.commit().await.unwrap();
+        sqlx::query!(
+            "INSERT INTO app.b2b_invoice \
+                 (id, created_by, invoice_number, corporate_client_id, corporate_order_id, issued_at, issue_date, \
+                  payment_term_days, due_date, company_legal_name, company_npwp, company_office_address, bank_name, \
+                  bank_account_holder, bank_account_number, subtotal_idr, tax_treatment, tax_rate_bp, tax_idr, total_idr) \
+             SELECT $1, $2, 'IV-' || to_char(d.day, 'YYMMDD') || '-' || $3, c.id, $4, now(), d.day, 14, d.day + 14, \
+                    c.legal_name, c.npwp, c.office_address, 'Bank Contoh Uji', 'PT Ruang Sehat Uji', $6, \
+                    1100000, 'taxable', 1100, 121000, 1221000 \
+             FROM app.corporate_client c, (SELECT (now() AT TIME ZONE 'Asia/Jakarta')::date AS day) d \
+             WHERE c.id = $5",
+            invoice,
+            c.hr_account,
+            invoice_suffix(),
+            order,
+            c.client,
+            TEST_ACCOUNT,
+        )
+        .execute(&self.app)
+        .await
+        .unwrap();
+        sqlx::query!(
+            "INSERT INTO app.b2b_invoice_line (id, created_by, b2b_invoice_id, line_no, description, quantity, \
+                                               unit_price_idr, amount_idr) \
+             VALUES ($1, $2, $3, 1, 'Paket MCU Jadwal', 10, 110000, 1100000)",
+            new_id(),
+            c.hr_account,
+            invoice,
+        )
+        .execute(&self.app)
+        .await
+        .unwrap();
+        sqlx::query!(
+            "INSERT INTO app.b2b_invoice_status_event \
+                 (id, b2b_invoice_id, version, to_status, actor_type, actor_account_id, correlation_id) \
+             VALUES ($1, $2, 1, 'issued', 'corporate_admin', $3, $4)",
+            new_id(),
+            invoice,
+            c.hr_account,
+            new_id(),
+        )
+        .execute(&self.app)
+        .await
+        .unwrap();
+        sqlx::query!(
+            "INSERT INTO app.b2b_invoice_state (b2b_invoice_id, status, version, corporate_client_id) \
+             VALUES ($1, 'issued', 1, $2)",
+            invoice,
+            c.client,
+        )
+        .execute(&self.app)
+        .await
+        .unwrap();
+        self.settlement_account(partner, c.hr_account).await;
+        sqlx::query!(
+            "INSERT INTO app.partner_corporate_agreement (id, partner_id, in_effect, effective_from) \
+             VALUES ($1, $2, true, now())",
+            new_id(),
+            partner,
+        )
+        .execute(&self.app)
+        .await
+        .unwrap();
+        Billed {
+            order,
+            invoice,
+            partner,
+        }
+    }
+
+    /// Rekening settlement Aktif klinik (baris sintetis; DEK dan dokumen kepemilikan tiruan).
+    async fn settlement_account(&self, partner: Uuid, created_by: Uuid) {
+        let (file, key, account) = (new_id(), new_id(), new_id());
+        sqlx::query!(
+            "INSERT INTO app.stored_file (id, bucket, object_key, category, mime_type, size_bytes, sha256, validated_at) \
+             VALUES ($1, 'license_document', $2, 'partner_bank_document', 'application/pdf', 10, $3, now())",
+            file,
+            format!("uji-jadwal-{}", random_hex(8)),
+            random_hex(32).into_bytes()[..32].to_vec(),
+        )
+        .execute(&self.app)
+        .await
+        .unwrap();
+        sqlx::query!(
+            "INSERT INTO app.data_key (id, container_type, container_id, wrapped_dek, kek_ref) \
+             VALUES ($1, 'partner_bank_account', $2, '\\x0102', 'openbao-transit:transit:rs-dek-kek:v1')",
+            key,
+            account,
+        )
+        .execute(&self.app)
+        .await
+        .unwrap();
+        sqlx::query!(
+            "INSERT INTO app.partner_bank_account \
+                 (id, created_by, partner_id, bank_code, account_holder_name, account_number_enc, account_number_last4, \
+                  data_key_id, gateway_recipient_ref, ownership_document_file_id, approval_status) \
+             VALUES ($1, $2, $3, 'Bank Sintetis', 'PT Klinik Sintetis', $4, '1234', $5, $6, $7, 'active')",
+            account,
+            created_by,
+            partner,
+            [vec![1u8], vec![0u8; 28]].concat(),
+            key,
+            format!("SBA-JDW-{}", random_hex(6).to_uppercase()),
+            file,
+        )
+        .execute(&self.app)
+        .await
+        .unwrap();
+    }
+
+    /// Klinik terintegrasi: klien integrasi aktif dan URL webhook aktif (rahasia tiruan; tidak dibuka saat antre).
+    async fn integrate(&self, partner: Uuid) {
+        let (client, key) = (new_id(), new_id());
+        sqlx::query!(
+            "INSERT INTO app.data_key (id, container_type, container_id, wrapped_dek, kek_ref) \
+             VALUES ($1, 'integration_client', $2, '\\x0102', 'openbao-transit:transit:rs-dek-kek:v1')",
+            key,
+            client,
+        )
+        .execute(&self.app)
+        .await
+        .unwrap();
+        sqlx::query!(
+            "INSERT INTO app.integration_client (id, partner_id, idp_client_id, webhook_signing_secret_enc, data_key_id, \
+                                                 secret_rotated_at, status) \
+             VALUES ($1, $2, $3, $4, $5, now(), 'active')",
+            client,
+            partner,
+            format!("uji-jadwal-{}", client.simple()),
+            [vec![1u8], vec![0u8; 60]].concat(),
+            key,
+        )
+        .execute(&self.app)
+        .await
+        .unwrap();
+        sqlx::query!(
+            "INSERT INTO app.partner_endpoint (id, partner_id, endpoint_kind, url, is_active) \
+             VALUES ($1, $2, 'webhook', 'https://klinik.example.com/webhook', true)",
+            new_id(),
+            partner,
+        )
+        .execute(&self.app)
+        .await
+        .unwrap();
+    }
+
+    /// HR membayar invoice dengan QRIS lewat API, lalu notifikasi berhasil diproses job (cek status DOKU tiruan cocok).
+    async fn pay(&self, c: &Company, b: &Billed) -> ProcessOutcome {
+        let fee: Uuid = sqlx::query_scalar(
+            "SELECT id FROM app.payment_method_fee WHERE segment = 'corporate' AND method_code = 'QRIS' \
+               AND effective_from = $1::timestamptz AND deleted_at IS NULL",
+        )
+        .bind(QRIS_FROM)
+        .fetch_one(&self.owner)
+        .await
+        .unwrap();
+        let r = self
+            .post(
+                "korporat",
+                &c.hr,
+                &format!("/v1/corporate/invoices/{}/payment-attempts", b.invoice),
+                &json!({
+                    "idempotency_key": new_id().hyphenated().to_string(),
+                    "method_code": "QRIS",
+                    "payment_method_fee_id": fee.hyphenated().to_string(),
+                    "fee_idr": 0,
+                }),
+            )
+            .await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        let attempt: Uuid = r.json()["data"]["attempt"]["b2b_payment_attempt_id"]
+            .as_str()
+            .unwrap()
+            .parse()
+            .unwrap();
+        let reference: String = sqlx::query_scalar(
+            "SELECT gateway_order_ref FROM app.b2b_payment_attempt WHERE id = $1",
+        )
+        .bind(attempt)
+        .fetch_one(&self.app)
+        .await
+        .unwrap();
+        let id = new_id();
+        sqlx::query!(
+            "INSERT INTO app.payment_gateway_notification \
+                 (id, gateway_event_id, event_type, gateway_payment_ref, amount_idr, payload_sanitized) \
+             VALUES ($1, $2, 'payment_succeeded', $3, $4, '{}'::jsonb)",
+            id,
+            format!("doku:{}", new_id()),
+            reference,
+            INVOICE_TOTAL,
+        )
+        .execute(&self.app)
+        .await
+        .unwrap();
+        NotificationProcessor::new(
+            self.app.clone(),
+            Arc::new(FakeGateway) as Arc<dyn PaymentGateway>,
+        )
+        .with_corporate_sink(Arc::new(CorporatePaymentSink::new(
+            self.app.clone(),
+            Arc::new(SystemClock),
+        )))
+        .process(id)
+        .await
+    }
+
+    async fn order_status(&self, order: Uuid) -> String {
+        sqlx::query_scalar!(
+            "SELECT status FROM app.corporate_order_state WHERE corporate_order_id = $1",
+            order,
+        )
+        .fetch_one(&self.app)
+        .await
+        .unwrap()
+    }
+
+    async fn outbox_for(&self, order: Uuid) -> Vec<(Uuid, Uuid, String)> {
+        sqlx::query_as(
+            "SELECT event_id, partner_id, message_type FROM app.integration_outbox \
+             WHERE entity_type = 'corporate_order' AND entity_id = $1",
+        )
+        .bind(order)
+        .fetch_all(&self.app)
+        .await
+        .unwrap()
+    }
+
+    async fn schedule_rows(&self, order: Uuid) -> i64 {
+        sqlx::query_scalar!(
+            r#"SELECT count(*) AS "n!" FROM app.corporate_order_schedule WHERE corporate_order_id = $1"#,
+            order,
+        )
+        .fetch_one(&self.app)
+        .await
+        .unwrap()
+    }
+
+    /// Akun pasien yang menautkan undangan pesanan `order` (peserta beku + undangan + jawaban diterima). `linked` =
+    /// false membuat peserta yang menolak undangan.
+    async fn linked_patient(&self, c: &Company, order: Uuid, linked: bool) -> String {
+        let (account, patient, recipient, participant, snapshot, invitation) =
+            (new_id(), new_id(), new_id(), new_id(), new_id(), new_id());
+        let sub = format!("pasien-jadwal-{}", random_hex(8));
+        let email = format!("{sub}@example.com");
+        sqlx::query!(
+            "INSERT INTO app.account (id, account_type, idp_realm, idp_subject, email, status, status_changed_at) \
+             VALUES ($1, 'patient', 'pasien', $2, $3, 'active', now())",
+            account,
+            sub,
+            email,
+        )
+        .execute(&self.app)
+        .await
+        .unwrap();
+        sqlx::query!(
+            "INSERT INTO app.patient (id, account_id, processing_status) VALUES ($1, $2, 'normal')",
+            patient,
+            account,
+        )
+        .execute(&self.app)
+        .await
+        .unwrap();
+        sqlx::query!(
+            "INSERT INTO app.care_recipient (id, patient_id, is_account_owner, relationship, full_name, birth_date, sex) \
+             VALUES ($1, $2, true, NULL, 'Peserta Jadwal', DATE '1990-01-01', 'female')",
+            recipient,
+            patient,
+        )
+        .execute(&self.app)
+        .await
+        .unwrap();
+        sqlx::query!(
+            "INSERT INTO app.corporate_participant (id, corporate_client_id, full_name, email, birth_date) \
+             VALUES ($1, $2, 'Peserta Jadwal', $3, DATE '1990-01-01')",
+            participant,
+            c.client,
+            email,
+        )
+        .execute(&self.app)
+        .await
+        .unwrap();
+        sqlx::query!(
+            "INSERT INTO app.corporate_order_participant (id, corporate_order_id, corporate_client_id, \
+                                                         corporate_participant_id, full_name, email, birth_date) \
+             VALUES ($1, $2, $3, $4, 'Peserta Jadwal', $5, DATE '1990-01-01')",
+            snapshot,
+            order,
+            c.client,
+            participant,
+            email,
+        )
+        .execute(&self.app)
+        .await
+        .unwrap();
+        sqlx::query!(
+            "INSERT INTO app.corporate_invitation (id, corporate_client_id, corporate_order_id, corporate_participant_id, \
+                                                  expires_at) \
+             VALUES ($1, $2, $3, $4, now() + interval '7 days')",
+            invitation,
+            c.client,
+            order,
+            participant,
+        )
+        .execute(&self.app)
+        .await
+        .unwrap();
+        let (decision, care) = if linked {
+            ("accepted", Some(recipient))
+        } else {
+            ("declined", None)
+        };
+        sqlx::query!(
+            "INSERT INTO app.corporate_invitation_response (id, corporate_invitation_id, corporate_client_id, decision, \
+                                                           account_id, care_recipient_id) \
+             VALUES ($1, $2, $3, $4, $5, $6)",
+            new_id(),
+            invitation,
+            c.client,
+            decision,
+            account,
+            care,
+        )
+        .execute(&self.app)
+        .await
+        .unwrap();
+        sub
+    }
+
+    async fn events_of(&self, id: Uuid) -> Vec<Value> {
+        sqlx::query_scalar!(
+            r#"SELECT payload AS "payload!" FROM app.audit_outbox
+               WHERE payload ->> 'object_id' = $1 ORDER BY occurred_at, id"#,
+            id.to_string(),
+        )
+        .fetch_all(&self.relay)
+        .await
+        .unwrap()
+    }
+}
+
+fn future_start() -> String {
+    // Tujuh hari dari sekarang pukul 09.00 WITA (UTC+8), dibulatkan ke menit.
+    let at = SystemClock.now() + time::Duration::days(7);
+    let local = at
+        .to_offset(time::macros::offset!(+8))
+        .replace_time(time::macros::time!(9:00));
+    local
+        .format(&time::format_description::well_known::Rfc3339)
+        .unwrap()
+}
+
+// trace: US-1911 AC1, AC2, AC3, AC4; AB-40, AB-83; ADR-014 butir 2-4; ADR-036 butir 7; KEPUTUSAN-1164 (pelaku admin
+// Ruang Sehat); isolasi tenant ADR-028 (KU-03)
+#[tokio::test]
+async fn paid_order_is_forwarded_to_the_clinic_then_scheduled_and_visible_to_hr_and_linked_participants()
+ {
+    let w = world().await;
+    let c = w.company().await;
+    let other = w.company().await;
+    let b = w.invoice(&c).await;
+    w.integrate(b.partner).await;
+    let cs = w.admin(&["customer_service"]).await;
+    let start = future_start();
+
+    // AC2: sebelum lunas ditolak 3175 tanpa efek.
+    let r = w
+        .put(
+            "admin",
+            &cs,
+            &schedule_path(b.order),
+            &json!({"starts_at": start}),
+        )
+        .await;
+    assert_eq!((r.status, rc(&r)), (409, "3175".into()), "{}", r.body);
+    common::assert_gagal(
+        "PUT",
+        "/backoffice/v1/corporate-orders/{corporate_order_id}/schedule",
+    );
+    assert_eq!(w.order_status(b.order).await, "awaiting_payment");
+    assert_eq!(w.schedule_rows(b.order).await, 0);
+    assert!(w.outbox_for(b.order).await.is_empty());
+
+    // AC4: pelunasan menulis "pesanan terbayar" ke outbox di transaksi yang sama.
+    assert_eq!(
+        w.pay(&c, &b).await,
+        ProcessOutcome::Delivered {
+            channel: "corporate",
+            outcome: SinkOutcome::Applied
+        }
+    );
+    assert_eq!(w.order_status(b.order).await, "paid_awaiting_schedule");
+    let outbox = w.outbox_for(b.order).await;
+    assert_eq!(outbox.len(), 1, "{outbox:?}");
+    let (event_id, partner_id, message_type) = outbox[0].clone();
+    assert_eq!(
+        (partner_id, message_type.as_str()),
+        (b.partner, "order_paid")
+    );
+
+    // Pekerja outbox (ADR-014 butir 4) mengirimnya dengan penyusun pesanan korporat: isi minimal tanpa data peserta.
+    let port = Arc::new(FakePort::default());
+    let worker = DeliveryWorker::new(
+        w.app.clone(),
+        Arc::new(SystemClock) as Arc<dyn Clock>,
+        Arc::clone(&port) as Arc<dyn PartnerOutboundPort>,
+        Arc::new(CorporateOrderComposer),
+        DeliverySettings::adr_014().unwrap(),
+    );
+    // Antrean bersama test lain: ulang sampai pesan ini terkirim (paling banyak beberapa putaran).
+    for _ in 0..20 {
+        if port.sent.lock().unwrap().iter().any(|s| s.0 == event_id) {
+            break;
+        }
+        worker.run_once().await.unwrap();
+    }
+    let sent: Vec<(Uuid, Uuid, Value)> = port
+        .sent
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|s| s.0 == event_id)
+        .cloned()
+        .collect();
+    assert_eq!(sent.len(), 1, "pesan pesanan terbayar terkirim sekali");
+    let data = &sent[0].2;
+    assert_eq!(sent[0].1, b.partner);
+    assert_eq!(data["corporate_order_id"], json!(b.order.to_string()));
+    assert_eq!(data["order_kind"], json!("corporate"));
+    assert_eq!(data["payment_status"], json!("paid"));
+    assert_eq!(data["billed_participants"], json!(10));
+    assert_eq!(data["location"]["kind"], json!("partner_site"));
+    let text = data.to_string();
+    assert!(
+        !text.contains(&c.legal_name) && !text.contains("Peserta"),
+        "{text}"
+    );
+    let delivered: String =
+        sqlx::query_scalar("SELECT status FROM app.integration_outbox WHERE event_id = $1")
+            .bind(event_id)
+            .fetch_one(&w.app)
+            .await
+            .unwrap();
+    assert_eq!(delivered, "delivered");
+
+    // Peserta tertaut sebelum dijadwalkan: pesanan tampil tanpa jadwal (AC3).
+    let participant = w.linked_patient(&c, b.order, true).await;
+    let declined = w.linked_patient(&c, b.order, false).await;
+    let r = w.get("pasien", &participant, SERVICES_PATH).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    common::assert_sukses("GET", "/patient/v1/corporate-services");
+    assert_eq!(r.header("cache-control"), Some("no-store"));
+    let items = r.json()["data"]["items"].clone();
+    assert_eq!(items.as_array().unwrap().len(), 1, "{items}");
+    assert_eq!(items[0]["status"], json!("paid_awaiting_schedule"));
+    assert!(items[0]["schedule"].is_null());
+
+    // Negatif penetapan: bukan Layanan Pelanggan 403, realm HR 401, waktu lampau 422, ID tidak ada/rusak 404.
+    for roles in [&["finance"][..], &["super_admin"][..], &["verifier"][..]] {
+        let s = w.admin(roles).await;
+        let r = w
+            .put(
+                "admin",
+                &s,
+                &schedule_path(b.order),
+                &json!({"starts_at": start}),
+            )
+            .await;
+        assert_eq!(
+            (r.status, rc(&r)),
+            (403, "2003".into()),
+            "{roles:?} {}",
+            r.body
+        );
+    }
+    let r = w
+        .put(
+            "korporat",
+            &c.hr,
+            &schedule_path(b.order),
+            &json!({"starts_at": start}),
+        )
+        .await;
+    assert_eq!(r.status, 401, "{}", r.body);
+    let r = w
+        .put(
+            "admin",
+            &cs,
+            &schedule_path(b.order),
+            &json!({"starts_at": "2020-01-01T09:00:00+08:00"}),
+        )
+        .await;
+    assert_eq!((r.status, rc(&r)), (422, "1001".into()), "{}", r.body);
+    assert_eq!(
+        r.json()["metadata"]["errors"][0]["field"],
+        json!("starts_at")
+    );
+    for bad in [
+        json!({"starts_at": "besok pagi"}),
+        json!({"starts_at": start, "extra": 1}),
+        json!({}),
+    ] {
+        let r = w.put("admin", &cs, &schedule_path(b.order), &bad).await;
+        assert_eq!((r.status, rc(&r)), (422, "1001".into()), "{bad} {}", r.body);
+    }
+    for id in [new_id().to_string(), "bukan-uuid".to_string()] {
+        let r = w
+            .put(
+                "admin",
+                &cs,
+                &schedule_path(&id),
+                &json!({"starts_at": start}),
+            )
+            .await;
+        assert_eq!((r.status, rc(&r)), (404, "3001".into()), "{}", r.body);
+    }
+    assert_eq!(w.schedule_rows(b.order).await, 0);
+    assert_eq!(w.order_status(b.order).await, "paid_awaiting_schedule");
+
+    // AC1: Layanan Pelanggan menetapkan jadwal; pesanan Terjadwal; zona rekanan (WITA) dan alamat rekanan.
+    let r = w
+        .put(
+            "admin",
+            &cs,
+            &schedule_path(b.order),
+            &json!({"starts_at": start}),
+        )
+        .await;
+    assert_eq!((r.status, rc(&r)), (200, "0000".into()), "{}", r.body);
+    common::assert_sukses(
+        "PUT",
+        "/backoffice/v1/corporate-orders/{corporate_order_id}/schedule",
+    );
+    assert_eq!(r.header("cache-control"), Some("no-store"));
+    let d = r.json()["data"].clone();
+    assert_eq!(d["status"], json!("scheduled"));
+    assert_eq!(d["schedule"]["time_zone"], json!("Asia/Makassar"));
+    assert_eq!(
+        d["schedule"]["location_address"],
+        json!("Jl. Contoh Raya No. 10, Denpasar, Bali")
+    );
+    let starts_at = d["schedule"]["starts_at"].as_str().unwrap().to_string();
+    let parse = |s: &str| {
+        time::OffsetDateTime::parse(s, &time::format_description::well_known::Rfc3339).unwrap()
+    };
+    assert_eq!(parse(&starts_at), parse(&start));
+    assert_eq!(w.order_status(b.order).await, "scheduled");
+
+    // Jadwal kedua: 3005 tanpa efek (perubahan jadwal PT-63).
+    let r = w
+        .put(
+            "admin",
+            &cs,
+            &schedule_path(b.order),
+            &json!({"starts_at": start}),
+        )
+        .await;
+    assert_eq!((r.status, rc(&r)), (409, "3005".into()), "{}", r.body);
+    assert_eq!(w.schedule_rows(b.order).await, 1);
+
+    // AC1: HR melihat jadwal di detail pesanan; HR perusahaan lain 404 yang sama dengan tidak ada.
+    let r = w.get("korporat", &c.hr, &order_path(b.order)).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let d = r.json()["data"].clone();
+    assert_eq!(d["status"], json!("scheduled"));
+    assert_eq!(d["schedule"]["starts_at"], json!(starts_at));
+    assert_eq!(d["schedule"]["time_zone"], json!("Asia/Makassar"));
+    let r = w.get("korporat", &other.hr, &order_path(b.order)).await;
+    let missing = w.get("korporat", &other.hr, &order_path(new_id())).await;
+    assert_eq!((r.status, rc(&r)), (404, "3001".into()));
+    assert_eq!((missing.status, rc(&missing)), (404, "3001".into()));
+    assert_eq!(
+        r.json()["metadata"]["message"],
+        missing.json()["metadata"]["message"]
+    );
+
+    // AC3: peserta tertaut melihat jadwal; peserta yang menolak dan pasien lain tidak melihat pesanan ini.
+    let r = w.get("pasien", &participant, SERVICES_PATH).await;
+    let items = r.json()["data"]["items"].clone();
+    assert_eq!(items[0]["status"], json!("scheduled"));
+    assert_eq!(items[0]["company_name"], json!(c.legal_name));
+    assert_eq!(items[0]["schedule"]["starts_at"], json!(starts_at));
+    assert_eq!(items[0]["schedule"]["time_zone"], json!("Asia/Makassar"));
+    assert_eq!(items[0]["location_kind"], json!("partner_site"));
+    let r = w.get("pasien", &declined, SERVICES_PATH).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(r.json()["data"]["items"], json!([]));
+    let r = w.get("korporat", &c.hr, SERVICES_PATH).await;
+    assert_eq!(
+        r.status, 401,
+        "realm HR tidak boleh membaca endpoint pasien"
+    );
+
+    // Audit: E-09 corporate_order_scheduled bertenant perusahaan, tanpa nilai mentah.
+    let events = w.events_of(b.order).await;
+    let scheduled: Vec<Value> = events
+        .into_iter()
+        .filter(|e| e["action_name"] == json!("corporate_order_scheduled"))
+        .collect();
+    assert_eq!(scheduled.len(), 1, "{scheduled:?}");
+    let client = c.client.to_string();
+    audit_support::assert_corporate_events_clean(
+        &scheduled,
+        &["e_09"],
+        Some(&client),
+        &[&c.legal_name, "Jl. Contoh Raya"],
+    );
+}
+
+// trace: US-1911 AC4 (klinik tanpa integrasi aktif: PT-74 [TIDAK DIKETAHUI]); US-1922 AC1 (pelunasan tetap tersimpan)
+#[tokio::test]
+async fn a_clinic_without_an_active_integration_gets_no_outbox_row_but_the_invoice_is_still_paid() {
+    let w = world().await;
+    let c = w.company().await;
+    let b = w.invoice(&c).await;
+    assert_eq!(
+        w.pay(&c, &b).await,
+        ProcessOutcome::Delivered {
+            channel: "corporate",
+            outcome: SinkOutcome::Applied
+        }
+    );
+    assert_eq!(w.order_status(b.order).await, "paid_awaiting_schedule");
+    let invoice: String = sqlx::query_scalar!(
+        "SELECT status FROM app.b2b_invoice_state WHERE b2b_invoice_id = $1",
+        b.invoice,
+    )
+    .fetch_one(&w.app)
+    .await
+    .unwrap();
+    assert_eq!(invoice, "paid");
+    assert!(w.outbox_for(b.order).await.is_empty());
+}
+
+// trace: US-1911 AC2 lapis DB (penjaga AB-83 tg_co_schedule_requires_paid): pesanan belum Terjadwal/Lunas ditolak walau
+// aplikasi keliru
+#[tokio::test]
+async fn the_database_rejects_a_schedule_for_an_unpaid_order() {
+    let w = world().await;
+    let c = w.company().await;
+    let b = w.invoice(&c).await;
+    let e = sqlx::query(
+        "INSERT INTO app.corporate_order_schedule (id, created_by, corporate_order_id, corporate_client_id, starts_at, \
+                                                   time_zone) \
+         VALUES ($1, $2, $3, $4, now() + interval '7 days', 'Asia/Makassar')",
+    )
+    .bind(new_id())
+    .bind(c.hr_account)
+    .bind(b.order)
+    .bind(c.client)
+    .execute(&w.app)
+    .await
+    .unwrap_err();
+    assert_eq!(
+        e.as_database_error().and_then(|d| d.constraint()),
+        Some("ck_co_schedule_order_scheduled")
+    );
+}

@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.b2b_payment_capture (id, b2b_payment_receipt_id, b2b_payment_attempt_id, b2b_invoice_id, corporate_client_id, invoice_amount_idr) VALUES ($1, $2, $3, $4, $5, $6)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "83a49d06a4390a188706a607f5226714a8655a39c65abf2fd5696ba877cc3ab0"
+}

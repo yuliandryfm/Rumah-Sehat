@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.b2b_invoice_line (id, created_by, b2b_invoice_id, line_no, description, quantity, unit_price_idr, amount_idr) VALUES ($1, $2, $3, 1, 'Paket MCU Jadwal', 10, 110000, 1100000)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d40b0cb9c1aa9149d49d8da50cadf83d99dcc0e7a52d72f52edc20964ffd5391"
+}

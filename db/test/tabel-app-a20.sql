@@ -2740,3 +2740,70 @@ BEGIN
   END IF;
   RAISE NOTICE 'LULUS pembersihan tabel-app-a20 US-1916: tidak ada data uji tersisa (ROLLBACK)';
 END $$;
+
+-- 14. US-1911 (migrasi 20261216900000; AB-40, AB-83): corporate_order_schedule (T), jadwal pelaksanaan pesanan korporat.
+-- Aturan kelas T generik juga diperiksa kelas-app.sql; penjaga AB-83 terdaftar di tabel-app-a19.sql.
+SELECT pg_temp.uji_nol('A20 US-1911: komentar kelas T, hak persis rs_app S,I, FK persis, trigger persis',
+  ARRAY(SELECT format('komentar: %s', coalesce(obj_description('app.corporate_order_schedule'::regclass, 'pg_class'), '<tidak ada>'))
+         WHERE obj_description('app.corporate_order_schedule'::regclass, 'pg_class') IS DISTINCT FROM 'class:T module:korporat alias:co_schedule'
+        UNION ALL
+        SELECT format('hak: %s', coalesce(a.k, '<kosong>'))
+          FROM (SELECT string_agg(CASE WHEN x.grantee = 0 THEN 'PUBLIC' ELSE pg_get_userbyid(x.grantee) END || ':' || x.privilege_type,
+                                  ',' ORDER BY 1) AS k
+                  FROM pg_class c, aclexplode(c.relacl) x
+                 WHERE c.oid = 'app.corporate_order_schedule'::regclass AND x.grantee <> c.relowner) a
+         WHERE a.k IS DISTINCT FROM 'rs_app:INSERT,rs_app:SELECT'
+        UNION ALL
+        SELECT format('FK: %s', coalesce(f.x, '<kosong>'))
+          FROM (SELECT string_agg(conname || '=' || pg_get_constraintdef(oid), ';' ORDER BY conname) AS x FROM pg_constraint
+                 WHERE conrelid = 'app.corporate_order_schedule'::regclass AND contype = 'f') f
+         WHERE f.x IS DISTINCT FROM
+           'fk_co_schedule_created_by=FOREIGN KEY (created_by) REFERENCES app.account(id);'
+           || 'fk_co_schedule_order_client=FOREIGN KEY (corporate_order_id, corporate_client_id) REFERENCES app.corporate_order(id, corporate_client_id)'
+        UNION ALL
+        SELECT format('trigger: %s', coalesce(s.x, '<kosong>'))
+          FROM (SELECT string_agg(tgname::text, ',' ORDER BY tgname) AS x FROM pg_trigger
+                 WHERE tgrelid = 'app.corporate_order_schedule'::regclass AND NOT tgisinternal) s
+         WHERE s.x IS DISTINCT FROM 'tg_co_schedule_requires_paid,tg_corporate_order_schedule_reject_truncate,tg_corporate_order_schedule_reject_ud'));
+
+BEGIN;
+SET LOCAL ROLE rs_migration;
+INSERT INTO app.account (id, account_type, idp_realm, idp_subject, email, status, status_changed_at, full_name) VALUES
+  ('00000000-0000-7000-8000-0000000a5f01', 'corporate_admin', 'korporat', 'sub-a20-jadwal-hr', 'a20-jadwal-hr@contoh.invalid', 'active', now(), NULL),
+  ('00000000-0000-7000-8000-0000000a5f02', 'rs_admin', 'admin', 'sub-a20-jadwal-cs', 'a20-jadwal-cs@contoh.invalid', 'active', now(), 'Layanan Pelanggan Sintetis');
+INSERT INTO app.corporate_client (id, legal_name, nib, npwp, office_address, office_phone, status, origin) VALUES
+  ('00000000-0000-7000-8000-0000000a5f11', 'PT Jadwal Sintetis', '9900000000501', '9900000000000501', 'Jl. Uji Jadwal 1', '0210000501', 'active', 'self_registered');
+INSERT INTO app.partner (id, legal_name, display_name, partner_type, address_line, province_name, city_name, time_zone, system_source, lifecycle_status, integration_status, integration_status_changed_at) VALUES
+  ('00000000-0000-7000-8000-0000000a5f21', 'PT Klinik Jadwal Sintetis', 'Klinik Jadwal', 'clinic', 'Jl. Uji 5', 'Bali', 'Denpasar', 'Asia/Makassar', 'own_system', 'active', 'active', now());
+INSERT INTO app.service_type (id, code, name, package_kind) VALUES
+  ('00000000-0000-7000-8000-0000000a5f31', 'mcu_jadwal_uji', 'MCU jadwal uji', 'mass_mcu');
+INSERT INTO app.partner_service_offer (id, partner_id, service_type_id) VALUES
+  ('00000000-0000-7000-8000-0000000a5f41', '00000000-0000-7000-8000-0000000a5f21', '00000000-0000-7000-8000-0000000a5f31');
+INSERT INTO app.corporate_order (id, created_by, corporate_client_id, partner_service_offer_id, partner_id, location_kind, participant_count) VALUES
+  ('00000000-0000-7000-8000-0000000a5f51', '00000000-0000-7000-8000-0000000a5f01', '00000000-0000-7000-8000-0000000a5f11',
+   '00000000-0000-7000-8000-0000000a5f41', '00000000-0000-7000-8000-0000000a5f21', 'partner_site', 5);
+INSERT INTO app.corporate_order_status_event (id, corporate_order_id, version, to_status, actor_type, actor_account_id, correlation_id) VALUES
+  ('00000000-0000-7000-8000-0000000a5f61', '00000000-0000-7000-8000-0000000a5f51', 1, 'awaiting_payment', 'corporate_admin',
+   '00000000-0000-7000-8000-0000000a5f01', '00000000-0000-7000-8000-0000000a5f62');
+INSERT INTO app.corporate_order_state (corporate_order_id, status, version, corporate_client_id) VALUES
+  ('00000000-0000-7000-8000-0000000a5f51', 'awaiting_payment', 1, '00000000-0000-7000-8000-0000000a5f11');
+RESET ROLE;
+SELECT pg_temp.uji_tolak('A20 NEG US-1911 AC2: jadwal untuk pesanan yang belum Terjadwal/Lunas ditolak penjaga AB-83', 'rs_api',
+  'INSERT INTO app.corporate_order_schedule (id, created_by, corporate_order_id, corporate_client_id, starts_at, time_zone) VALUES (''00000000-0000-7000-8000-0000000a5f71'', ''00000000-0000-7000-8000-0000000a5f02'', ''00000000-0000-7000-8000-0000000a5f51'', ''00000000-0000-7000-8000-0000000a5f11'', now() + interval ''7 days'', ''Asia/Makassar'')',
+  '23514', 'ck_co_schedule_order_scheduled');
+SELECT pg_temp.uji_tolak('A20 NEG US-1911: rs_api UPDATE jadwal (Transaksi, ADR-004)', 'rs_api',
+  'UPDATE app.corporate_order_schedule SET time_zone = ''Asia/Jakarta''', '42501', 'permission denied for table corporate_order_schedule');
+SELECT pg_temp.uji_tolak('A20 NEG US-1911: rs_api DELETE jadwal', 'rs_api',
+  'DELETE FROM app.corporate_order_schedule', '42501', 'permission denied for table corporate_order_schedule');
+SELECT pg_temp.uji_tolak('A20 NEG US-1911: pemilik TRUNCATE jadwal ditolak trigger', 'rs_migration',
+  'TRUNCATE app.corporate_order_schedule', '42501', '^immutable_violation: TRUNCATE on app\.corporate_order_schedule rejected$');
+ROLLBACK;
+
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM app.corporate_order_schedule) OR EXISTS (SELECT 1 FROM app.corporate_order)
+     OR EXISTS (SELECT 1 FROM app.account) THEN
+    RAISE EXCEPTION 'GAGAL pembersihan tabel-app-a20 US-1911: data uji tersisa';
+  END IF;
+  RAISE NOTICE 'LULUS pembersihan tabel-app-a20 US-1911: tidak ada data uji tersisa (ROLLBACK)';
+END $$;

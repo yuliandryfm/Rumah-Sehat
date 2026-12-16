@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.payment_method_fee (id, segment, method_code, display_name, fee_type, fixed_idr, charged_to, effective_from) VALUES ($1, 'corporate', $2, 'Virtual Account Isolasi', 'fixed', 4000, 'payer', now() + interval '50 years')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "525632156e9641bf811d71e4d96f96b625969aa7e89578d0713548e6ec5b39aa"
+}

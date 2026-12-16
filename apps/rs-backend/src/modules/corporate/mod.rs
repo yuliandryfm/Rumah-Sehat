@@ -93,10 +93,13 @@ pub(crate) fn corporate_router() -> PolicyRouter<AppState> {
         .merge(invitation::router())
 }
 
-/// Rute aplikasi pasien (`/patient/v1/corporate-invitation-*`, `openapi/pasien.json`, US-1908): jawaban peserta atas
-/// undangan perusahaan sesudah login di realm `pasien`.
+/// Rute aplikasi pasien (`openapi/pasien.json`): jawaban peserta atas undangan perusahaan sesudah login di realm
+/// `pasien` (`/patient/v1/corporate-invitation-*`, US-1908) dan layanan korporat peserta tertaut beserta jadwalnya
+/// (`/patient/v1/corporate-services`, US-1911 AC3).
 pub(crate) fn patient_router() -> PolicyRouter<AppState> {
-    invitation::patient_router()
+    PolicyRouter::new()
+        .merge(invitation::patient_router())
+        .merge(order::patient_router())
 }
 
 /// Rute backoffice verifikasi perusahaan (`/backoffice/v1`, realm `admin`, sub-peran Verifikator).
@@ -105,6 +108,7 @@ pub(crate) fn backoffice_router() -> PolicyRouter<AppState> {
         .merge(admin_create_http::router())
         .merge(recovery_staff_http::router())
         .merge(billing::backoffice_router())
+        .merge(order::backoffice_router())
         .merge(legal_change::backoffice_router())
         .merge(directory::backoffice_router())
         .merge(status_change::backoffice_router())

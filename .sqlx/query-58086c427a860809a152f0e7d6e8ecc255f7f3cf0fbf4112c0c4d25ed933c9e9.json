@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE app.b2b_payment_attempt_state SET status = $2, version = $3, updated_at = now() WHERE b2b_payment_attempt_id = $1 AND version = $3 - 1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "58086c427a860809a152f0e7d6e8ecc255f7f3cf0fbf4112c0c4d25ed933c9e9"
+}

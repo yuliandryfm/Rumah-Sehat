@@ -60,6 +60,19 @@ pub fn corporate_invoice_issued() -> Notification {
     )
 }
 
+/// Invoice korporat Lunas lewat payment gateway (CR-057 Paket 3, US-1922 AC1; kejadian `corporate_invoice_paid`). Tanpa
+/// nominal, nomor invoice, metode, atau referensi pembayaran: rinciannya dibaca HR di member area (pola
+/// `corporate_invoice_issued`, ancaman B2B-03). Teks DRAF netral; wajib diganti teks yang disetujui user sebelum
+/// production (TD-420).
+pub fn corporate_invoice_paid() -> Notification {
+    Notification::with_button(
+        "Pembayaran invoice layanan korporat sudah diterima",
+        "Pembayaran invoice sudah diterima",
+        "Pembayaran invoice pesanan layanan perusahaan Anda sudah kami terima dan invoice berstatus Lunas. Rinciannya dapat dilihat di menu Tagihan pada member area korporat Ruang Sehat.",
+        CORPORATE_BUTTON_LABEL,
+    )
+}
+
 /// Pengajuan perubahan nama badan usaha, NIB, atau NPWP diputuskan Verifikator (CR-054 P2 Bagian B; jawaban pemilik Q4,
 /// KEPUTUSAN-1600: email ke semua HR aktif tanpa NPWP). Kalimat tidak memuat nama, NIB, NPWP, atau alasan; rinciannya
 /// dibaca di Profil perusahaan member area. Teks DRAF netral; wajib diganti teks yang disetujui user sebelum production
@@ -115,6 +128,7 @@ pub fn all() -> Vec<Notification> {
         data_subject_request_decision(true),
         data_subject_request_decision(false),
         corporate_invoice_issued(),
+        corporate_invoice_paid(),
         corporate_legal_change_decision(true),
         corporate_legal_change_decision(false),
         corporate_super_admin_assigned(),

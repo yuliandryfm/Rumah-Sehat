@@ -6,12 +6,21 @@
 //! Lewat jatuh tempo diturunkan saat dibaca (KEPUTUSAN-1371, tanpa job). Jurnal tidak diposting (TD-130, TD-131,
 //! KEPUTUSAN-707; TD-442). CR-055: ringkasan invoice lewat jatuh tempo (`http.rs`, `read.rs`) dan angka antrean/keputusan
 //! persetujuan Keuangan untuk Beranda staf (`staff_home.rs`). CR-051 P6 (US-1920): sisi invoice pembatalan pesanan oleh HR
-//! (`order_cancel.rs`, dipanggil `order::cancel`).
+//! (`order_cancel.rs`, dipanggil `order::cancel`). CR-057 Paket 3 (US-1921, US-1922): pembayaran HR lewat payment
+//! gateway (`gateway_payment*.rs`), pelunasan otomatis oleh penerima kanal korporat (`gateway_payment_sink.rs`), dan
+//! halaman bayar DOKU tiruan untuk demo (`gateway_payment_sim.rs`, KEPUTUSAN-1773).
 
 pub(super) mod config;
 mod document;
 pub(super) mod domain;
 pub(super) mod dto;
+mod gateway_payment;
+pub(super) mod gateway_payment_config;
+pub(super) mod gateway_payment_domain;
+mod gateway_payment_http;
+pub(super) mod gateway_payment_repo;
+mod gateway_payment_sim;
+pub(super) mod gateway_payment_sink;
 mod hr_http;
 mod http;
 pub(super) mod order_cancel;
@@ -34,7 +43,7 @@ pub(super) fn backoffice_router() -> PolicyRouter<AppState> {
     http::router().merge(payment_http::router())
 }
 
-/// Rute HR invoice B2B (`/v1/corporate/invoices*`).
+/// Rute HR invoice B2B (`/v1/corporate/invoices*`), termasuk pembayaran lewat payment gateway (CR-057 Paket 3).
 pub(super) fn corporate_router() -> PolicyRouter<AppState> {
-    hr_http::router()
+    hr_http::router().merge(gateway_payment_http::router())
 }

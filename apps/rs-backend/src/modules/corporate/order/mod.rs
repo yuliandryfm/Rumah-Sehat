@@ -4,7 +4,8 @@
 //! (`POST /v1/corporate/orders`) dengan harga terkunci `corporate_order_price_lock` (`confirm.rs`, `quote.rs`); invoice
 //! milik Paket 5. CR-051 P4: pratinjau peserta pilihan grup dan snapshot peserta saat konfirmasi (`participants.rs`,
 //! `selection.rs`, `participant_repo.rs`). CR-051 P6 (US-1920): pembatalan pesanan oleh HR sebelum dibayar
-//! (`cancel.rs`, bersama `billing::order_cancel`). Hanya [`router`] dan item yang diekspor ulang `corporate::api` yang terlihat di
+//! (`cancel.rs`, bersama `billing::order_cancel`). US-1911: penetapan jadwal setelah lunas oleh admin Ruang Sehat
+//! (`schedule.rs`) dan layanan korporat peserta di aplikasi pasien (`patient_services.rs`), rute di `schedule_http.rs`. Hanya [`router`] dan item yang diekspor ulang `corporate::api` yang terlihat di
 //! luar submodul.
 
 mod cancel;
@@ -14,8 +15,12 @@ mod dto;
 mod http;
 mod participant_repo;
 mod participants;
+pub(super) mod partner_message;
+mod patient_services;
 mod quote;
 pub(super) mod repo;
+pub(super) mod schedule;
+mod schedule_http;
 mod selection;
 pub(super) mod service;
 
@@ -27,4 +32,14 @@ use authz::PolicyRouter;
 /// Rute HR pesanan korporat.
 pub(super) fn router() -> PolicyRouter<AppState> {
     http::router()
+}
+
+/// Rute backoffice pesanan korporat (penetapan jadwal, US-1911).
+pub(super) fn backoffice_router() -> PolicyRouter<AppState> {
+    schedule_http::backoffice_router()
+}
+
+/// Rute aplikasi pasien pesanan korporat (layanan korporat peserta dan jadwalnya, US-1911 AC3).
+pub(super) fn patient_router() -> PolicyRouter<AppState> {
+    schedule_http::patient_router()
 }

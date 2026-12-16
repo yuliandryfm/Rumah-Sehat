@@ -1387,6 +1387,37 @@ async fn serve(config: ApiConfig) -> std::io::Result<()> {
             )
         }
     };
+    // CR-057 Paket 3 (KEPUTUSAN-1773): pembayaran invoice korporat hanya dalam mode simulasi (DOKU tiruan); mode itu
+    // sudah ditolak saat memuat konfigurasi di production. Tanpa konfigurasi = tidak dipasang (`409` `3151`).
+    let state = match &config.corporate_payments {
+        None => {
+            tracing::info!("corporate_payments_not_configured");
+            state
+        }
+        Some(settings) => {
+            let pool = state.pool().clone();
+            let clock = state.shared_clock();
+            let simulation = Arc::new(
+                crate::modules::payment::api::DokuSimulation::new(
+                    pool.clone(),
+                    &settings.simulation_page_url,
+                )
+                .map_err(|_| setup_failed("corporate_payment_simulation"))?,
+            );
+            let payments = crate::modules::corporate::api::CorporatePayments::simulated(
+                pool,
+                clock,
+                simulation,
+                settings.max_instruction_minutes,
+            )
+            .map_err(|_| setup_failed("corporate_payments"))?;
+            tracing::warn!(
+                max_instruction_minutes = settings.max_instruction_minutes,
+                "corporate_payments_simulation_mode"
+            );
+            state.with_corporate_payments(payments)
+        }
+    };
     let state = match audit_reader {
         Some(reader) => state.with_audit_log(reader),
         None => state,

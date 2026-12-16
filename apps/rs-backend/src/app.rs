@@ -10,7 +10,7 @@ use crate::modules::content_support::api::ComplaintServices;
 use crate::modules::corporate;
 use crate::modules::corporate::api::CorporateDirectory;
 use crate::modules::corporate::api::CorporateRecoveryServices;
-use crate::modules::corporate::api::{CorporateBilling, CorporateInvitations};
+use crate::modules::corporate::api::{CorporateBilling, CorporateInvitations, CorporatePayments};
 use crate::modules::identity;
 use crate::modules::identity::api::{
     AccountDirectory, AdminAccounts, CorporateHrAccounts, PatientRegistrationGuard,
@@ -122,6 +122,7 @@ pub struct AppState {
     partner_settlement_keyring: Option<Arc<dyn crypto::DataKeyring>>,
     data_subject_request_keyring: Option<Arc<dyn crypto::DataKeyring>>,
     payment_notifications: Option<Arc<PaymentNotificationServices>>,
+    corporate_payments: Option<Arc<CorporatePayments>>,
     partner_api: Option<Arc<PartnerApiServices>>,
     registration_outbound: Option<Arc<RegistrationOutbound>>,
     session_revocations: Option<Arc<AccountDirectory>>,
@@ -161,6 +162,7 @@ impl AppState {
             partner_settlement_keyring: None,
             data_subject_request_keyring: None,
             payment_notifications: None,
+            corporate_payments: None,
             partner_api: None,
             registration_outbound: None,
             session_revocations: None,
@@ -177,6 +179,14 @@ impl AppState {
 
     pub(crate) fn session_revocations(&self) -> Option<&AccountDirectory> {
         self.session_revocations.as_deref()
+    }
+
+    /// Memasang pembayaran invoice korporat lewat payment gateway (CR-057 Paket 3, ADR-036). Tanpa pemasangan HR tidak
+    /// ditawari metode dan pembuatan pembayaran menjawab `409` `3151` (gagal-tertutup).
+    #[must_use]
+    pub fn with_corporate_payments(mut self, payments: CorporatePayments) -> Self {
+        self.corporate_payments = Some(Arc::new(payments));
+        self
     }
 
     /// Memasang rute notifikasi payment gateway (CR-057 Paket 2A, ADR-033). Tanpa pemasangan (tanpa Secret Key) rute
@@ -336,6 +346,10 @@ impl AppState {
     /// Jam server yang dapat dipindahkan ke future transaksi beraudit (`audit::in_audited_tx` menuntut nilai milik).
     pub(crate) fn shared_clock(&self) -> Arc<dyn Clock> {
         Arc::clone(&self.services.clock)
+    }
+
+    pub(crate) fn corporate_payments(&self) -> Option<&CorporatePayments> {
+        self.corporate_payments.as_deref()
     }
 
     pub(crate) fn payment_notifications(&self) -> Option<&PaymentNotificationServices> {
@@ -643,7 +657,8 @@ mod tests {
         // + 7 verifikasi tenaga kesehatan khusus Verifikator (US-203: antrean, detail, konfirmasi afiliasi, setujui,
         //   tolak, URL berkas STR/SIP, daftar alasan)
         // + 1 URL foto lampiran tiket keluhan khusus Layanan Pelanggan (US-1103 AC1, E-05)
-        assert_eq!(entries.len(), 143);
+        // + 1 penetapan jadwal pesanan korporat khusus Layanan Pelanggan (US-1911 AC1, PT-63 usulan teknis)
+        assert_eq!(entries.len(), 144);
         for ((method, path), policy) in entries {
             assert!(path.starts_with("/backoffice/v1/"), "{path}");
             if path == "/backoffice/v1/me" {
@@ -911,6 +926,9 @@ mod tests {
             } else if path.starts_with("/backoffice/v1/complaints") {
                 // trace: US-1104 (tiket keluhan hanya Layanan Pelanggan, default deny)
                 authz::AdminSubRole::CustomerService
+            } else if path.starts_with("/backoffice/v1/corporate-orders/") {
+                // trace: US-1911 AC1 (penetapan jadwal pesanan korporat: Layanan Pelanggan, usulan teknis PT-63)
+                authz::AdminSubRole::CustomerService
             } else if path.starts_with("/backoffice/v1/identity-verification")
                 || path.starts_with("/backoffice/v1/corporate-verification")
                 || path.starts_with("/backoffice/v1/corporate-clients")
@@ -951,7 +969,9 @@ mod tests {
         // + 6 anggota keluarga (US-108, US-109: persyaratan, daftar, tambah, detail, ubah, hapus)
         // + 2 foto lampiran tiket keluhan (US-1103 AC1: slot unggah, URL unduh)
         // + 2 keadaan persetujuan dan teks versi terjadwal (US-104 AC4, TD-709)
-        assert_eq!(entries.len(), 61);
+        // + 1 pesanan terdampak penarikan persetujuan (US-1601 AC3, TD-709)
+        // + 1 layanan korporat peserta tertaut beserta jadwal (US-1911 AC3)
+        assert_eq!(entries.len(), 63);
         for ((method, path), policy) in entries {
             assert!(path.starts_with("/patient/v1/"), "{path}");
             match (method.as_str(), path.as_str()) {
@@ -1145,8 +1165,10 @@ mod tests {
         // peserta beku pesanan (CR-051 P4, US-1906), + pratinjau dan konfirmasi impor peserta CSV (CR-051 P5, US-1907),
         // + Profil perusahaan (CR-054 paket 1), + pembatalan pesanan oleh HR (CR-051 P6, US-1920), + ubah peran HR dan
         // ubah kontak kantor (CR-054 paket 2, Super Admin HR), + slot dan pengajuan perubahan data legal (CR-054 P2
-        // Bagian B, Super Admin HR), + kirim ulang undangan peserta pesanan (US-1908)
-        assert_eq!(entries.len(), 46);
+        // Bagian B, Super Admin HR), + kirim ulang undangan peserta pesanan (US-1908), + 3 pembayaran invoice lewat
+        // payment gateway (CR-057 Paket 3, US-1921: pilihan, buat, lanjutkan) dan 2 halaman bayar tiruan (KEPUTUSAN-1773;
+        // 404 di luar mode simulasi)
+        assert_eq!(entries.len(), 51);
         for ((_method, path), policy) in entries {
             assert!(is_corporate_path(path), "{path}");
             assert!(
@@ -1154,7 +1176,7 @@ mod tests {
                 "{path}"
             );
         }
-        assert_eq!(corporate_endpoints().len(), 46);
+        assert_eq!(corporate_endpoints().len(), 51);
     }
 
     #[test]

@@ -113,6 +113,8 @@ tables = [
   "corporate_order_price_lock",
   # PPN per pihak terkunci saat konfirmasi (CR-057 Paket 1B, US-1926 AC2, ADR-036 butir 4).
   "corporate_order_tax_lock",
+  # Jadwal pelaksanaan pesanan korporat setelah lunas (US-1911, submodul corporate/order).
+  "corporate_order_schedule",
   # Invoice B2B (CR-047 Paket 5a, submodul corporate/billing, ADR-029 butir 1).
   "b2b_invoice",
   "b2b_invoice_line",
@@ -124,6 +126,14 @@ tables = [
   "b2b_payment_allocation",
   "b2b_payment_allocation_status_event",
   "b2b_payment_allocation_state",
+  # Pembayaran invoice lewat payment gateway (CR-057 Paket 3, US-1921/US-1922, submodul corporate/billing).
+  "b2b_payment_attempt",
+  "b2b_payment_attempt_gateway_ref",
+  "b2b_payment_attempt_status_event",
+  "b2b_payment_attempt_state",
+  "b2b_fund_split_instruction_line",
+  "b2b_payment_receipt",
+  "b2b_payment_capture",
   # Peserta perusahaan (CR-051 US-1918, submodul corporate/participant).
   "corporate_participant",
   # Grup peserta dan keanggotaannya (CR-051 P3, US-1919, submodul corporate/participant).

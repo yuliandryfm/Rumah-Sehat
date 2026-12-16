@@ -78,6 +78,8 @@ pub(super) struct OrderDetailView {
     pub(super) selection: Option<Selection>,
     /// Grup snapshot `(ID, nama saat konfirmasi)`.
     pub(super) groups: Vec<(Uuid, String)>,
+    /// Jadwal pelaksanaan (US-1911 AC1); `None` selama belum Terjadwal.
+    pub(super) schedule: Option<super::schedule::ScheduleView>,
 }
 
 pub(super) fn db_error(_: sqlx::Error) -> CorporateError {
@@ -249,6 +251,7 @@ pub(super) async fn detail(
     let invoice =
         billing::current_invoice(pool, client_id, order_id, wib_date(clock.now())).await?;
     let participants = stored_selection(pool, client_id, order_id).await?;
+    let schedule = super::schedule::find(pool, client_id, order_id).await?;
     let labels = labels(pool, std::slice::from_ref(&row)).await?;
     let mut order = to_view(row, &labels)?;
     // Status dari riwayat yang sama dengan linimasa (review DBA C9): kepala detail dan langkah terakhir linimasa tidak
@@ -264,6 +267,7 @@ pub(super) async fn detail(
         history,
         selection: participants.selection,
         groups: participants.groups,
+        schedule,
     })
 }
 

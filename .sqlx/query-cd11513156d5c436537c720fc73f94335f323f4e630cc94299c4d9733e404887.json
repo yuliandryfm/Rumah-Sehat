@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.partner_corporate_agreement (id, partner_id, in_effect, effective_from) VALUES ($1, $2, true, now())",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "cd11513156d5c436537c720fc73f94335f323f4e630cc94299c4d9733e404887"
+}

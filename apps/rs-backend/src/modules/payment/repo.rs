@@ -94,3 +94,30 @@ pub(super) async fn notification_by_id(
         amount_idr: r.amount_idr,
     }))
 }
+
+/// Notifikasi terakhir untuk satu referensi pembayaran yang `gateway_event_id`-nya berawalan `event_prefix` (DOKU tiruan
+/// KEPUTUSAN-1773: jawaban cek status simulasi dibaca dari notifikasi simulasi terakhir).
+pub(super) struct LatestNotification {
+    pub(super) amount_idr: Option<i64>,
+    pub(super) transaction_status: Option<String>,
+}
+
+/// Lihat [`LatestNotification`].
+pub(super) async fn latest_notification_for_ref(
+    conn: &mut PgConnection,
+    gateway_payment_ref: &str,
+    event_prefix: &str,
+) -> Result<Option<LatestNotification>, sqlx::Error> {
+    sqlx::query_as!(
+        LatestNotification,
+        r#"SELECT amount_idr, payload_sanitized ->> 'transaction_status' AS "transaction_status?"
+             FROM app.payment_gateway_notification
+            WHERE gateway_payment_ref = $1 AND starts_with(gateway_event_id, $2)
+            ORDER BY created_at DESC, id DESC
+            LIMIT 1"#,
+        gateway_payment_ref,
+        event_prefix,
+    )
+    .fetch_optional(conn)
+    .await
+}

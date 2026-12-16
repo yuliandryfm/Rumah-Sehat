@@ -21,6 +21,7 @@ use authz::PolicyRouter;
 pub mod api;
 mod doku;
 mod doku_checkout;
+mod doku_simulation;
 mod domain;
 mod error;
 mod fee;

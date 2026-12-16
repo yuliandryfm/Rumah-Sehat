@@ -56,3 +56,9 @@ pub(super) fn own_consent_status() -> Policy {
 pub(super) fn upcoming_consent_text() -> Policy {
     Policy::patient()
 }
+
+/// Pesanan terdampak penarikan persetujuan milik sendiri (US-1601 AC3): hanya akun pasien; subjek selalu pasien akun
+/// pemanggil, tanpa ID di path (ADR-012 butir 1, KU-03).
+pub(super) fn withdrawal_impact() -> Policy {
+    Policy::patient()
+}
