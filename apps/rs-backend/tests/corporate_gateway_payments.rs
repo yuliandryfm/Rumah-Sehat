@@ -28,13 +28,14 @@ mod audit_support;
 mod common;
 mod files;
 
-use common::{KORPORAT_AUD, KORPORAT_ISS, Resp, TestKeys, token};
+use common::{ADMIN_AUD, ADMIN_ISS, KORPORAT_AUD, KORPORAT_ISS, Resp, TestKeys, token};
 use files::random_hex;
-use foundation::{Idr, Sensitive, SystemClock, Uuid, new_id};
+use foundation::{FixedClock, Idr, Sensitive, SystemClock, Uuid, new_id};
 use observability::EnvSource;
 use rs_backend::app::{AppServices, AppState};
 use rs_backend::modules::corporate::api::{
-    BankAccount, CorporateBilling, CorporatePaymentSink, CorporatePayments,
+    ActualFeeSource, BankAccount, CaptureFee, CorporateBilling, CorporatePaymentSink,
+    CorporatePayments, scheduled_reconciliation,
 };
 use rs_backend::modules::payment::api::{
     CreatePayment, CreatedPayment, DokuSimulation, GatewayError, GatewayFuture, GatewayOrderRef,
@@ -227,6 +228,29 @@ impl Fees {
     }
 }
 
+/// Laporan biaya aktual penyedia tiruan (US-1924 AC4): hanya referensi yang diisi test; lainnya belum tersedia.
+#[derive(Default)]
+struct FeeReport(Mutex<HashMap<String, i64>>);
+
+impl FeeReport {
+    fn set(&self, reference: &str, fee: i64) {
+        self.0.lock().unwrap().insert(reference.to_string(), fee);
+    }
+}
+
+impl ActualFeeSource for FeeReport {
+    fn actual_fee<'a>(&'a self, capture: &'a CaptureFee) -> GatewayFuture<'a, Option<Idr>> {
+        let fee = self
+            .0
+            .lock()
+            .unwrap()
+            .get(capture.payment_ref.as_str())
+            .copied()
+            .map(Idr::new);
+        Box::pin(async move { Ok(fee) })
+    }
+}
+
 struct World {
     addr: SocketAddr,
     keys: TestKeys,
@@ -234,6 +258,7 @@ struct World {
     relay: PgPool,
     gateway: Arc<FakeGateway>,
     fees: Fees,
+    fee_report: Arc<FeeReport>,
 }
 
 struct Company {
@@ -294,6 +319,7 @@ async fn world_with(payments: Payments) -> World {
         .unwrap(),
     );
     let clock = Arc::new(SystemClock);
+    let fee_report = Arc::new(FeeReport::default());
     let state = match payments {
         Payments::Off => state,
         Payments::Fake => state.with_corporate_payments(
@@ -303,7 +329,8 @@ async fn world_with(payments: Payments) -> World {
                 Arc::clone(&gateway) as Arc<dyn PaymentGateway>,
                 60,
             )
-            .unwrap(),
+            .unwrap()
+            .with_fee_source(Arc::clone(&fee_report) as Arc<dyn ActualFeeSource>),
         ),
         Payments::Simulation => state.with_corporate_payments(
             CorporatePayments::simulated(
@@ -325,6 +352,7 @@ async fn world_with(payments: Payments) -> World {
         relay,
         gateway,
         fees,
+        fee_report,
     }
 }
 
@@ -1061,8 +1089,9 @@ impl World {
         .unwrap();
         sqlx::query(
             "INSERT INTO app.b2b_payment_receipt (id, b2b_payment_attempt_id, b2b_invoice_id, corporate_client_id, \
-                 payment_gateway_notification_id, amount_idr, status_check_confirmed_at, assessment) \
-             VALUES ($1, $2, $3, $4, $5, $6, now(), 'capturable')",
+                 payment_gateway_notification_id, confirmation_source, amount_idr, status_check_confirmed_at, \
+                 assessment) \
+             VALUES ($1, $2, $3, $4, $5, 'notification', $6, now(), 'capturable')",
         )
         .bind(receipt)
         .bind(attempt)
@@ -1975,4 +2004,424 @@ async fn simulation_routes_are_not_found_outside_simulation_mode() {
     let c2 = off.company().await;
     let r = off.hr_get(&c2, &sim_path(&reference)).await;
     assert_eq!((r.status, rc(&r)), (404, "3001".into()), "{}", r.body);
+}
+
+// ----------------------------------------------------------------------------------- US-1924 rekonsiliasi harian
+
+const RECON_PATH: &str = "/backoffice/v1/corporate-payment-reconciliations";
+
+impl World {
+    /// Admin Ruang Sehat aktif dengan sub-peran `roles`; mengembalikan header bearer.
+    async fn admin_with(&self, roles: &[&str]) -> String {
+        let id = self.admin_account().await;
+        for r in roles {
+            sqlx::query(
+                "INSERT INTO app.rs_admin_role (id, account_id, sub_role) VALUES ($1, $2, $3)",
+            )
+            .bind(new_id())
+            .bind(id)
+            .bind(*r)
+            .execute(&self.app)
+            .await
+            .unwrap();
+        }
+        let sub = format!("uji-keu-gw-{}", id.simple());
+        format!(
+            "Authorization: Bearer {}",
+            token(&self.keys.admin, ADMIN_ISS, ADMIN_AUD, &sub)
+        )
+    }
+
+    async fn reconcile(&self, bearer: &str) -> Resp {
+        common::request_json(self.addr, "POST", RECON_PATH, &[bearer], &json!({})).await
+    }
+
+    async fn receipt_source(&self, reference: &str) -> (String, bool) {
+        sqlx::query_as(
+            "SELECT r.confirmation_source, r.payment_gateway_notification_id IS NULL \
+             FROM app.b2b_payment_receipt r \
+             JOIN app.b2b_payment_attempt a ON a.id = r.b2b_payment_attempt_id WHERE a.gateway_order_ref = $1",
+        )
+        .bind(reference)
+        .fetch_one(&self.app)
+        .await
+        .unwrap()
+    }
+
+    /// Nilai uang yang dikunci saat bayar dan tidak boleh berubah oleh rekonsiliasi (AC4): total invoice, nominal dan
+    /// biaya percobaan, MDR QRIS, dan bagian klinik di instruksi split.
+    async fn locked_money(&self, invoice: Uuid) -> (i64, i64, i64, i64, i64) {
+        sqlx::query_as(
+            "SELECT v.total_idr, a.amount_idr, a.fee_idr, a.qris_mdr_idr, \
+                    (SELECT coalesce(sum(l.value_idr), 0)::int8 FROM app.b2b_fund_split_instruction_line l \
+                      WHERE l.b2b_payment_attempt_id = a.id) \
+             FROM app.b2b_invoice v JOIN app.b2b_payment_attempt a ON a.b2b_invoice_id = v.id WHERE v.id = $1",
+        )
+        .bind(invoice)
+        .fetch_one(&self.app)
+        .await
+        .unwrap()
+    }
+
+    async fn attempt_id_of(&self, reference: &str) -> String {
+        let id: Uuid = sqlx::query_scalar(
+            "SELECT id FROM app.b2b_payment_attempt WHERE gateway_order_ref = $1",
+        )
+        .bind(reference)
+        .fetch_one(&self.app)
+        .await
+        .unwrap();
+        id.hyphenated().to_string()
+    }
+}
+
+/// Item putaran untuk percobaan `attempt` dan jenis pemeriksaan `kind` (hanya baris milik test ini yang diperiksa;
+/// putaran juga memeriksa percobaan test lain di database yang sama).
+fn recon_item<'a>(detail: &'a Value, attempt: &str, kind: &str) -> Option<&'a Value> {
+    detail["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["b2b_payment_attempt_id"] == json!(attempt) && i["check_kind"] == json!(kind))
+}
+
+// trace: US-1924 AC1 (cek status percobaan belum final, temuan untuk Keuangan), AC4 (selisih biaya hanya ditandai),
+// ADR-036 butir 8; negatif: bukan Keuangan 403 (termasuk Super Admin), tanpa login 401, putaran tidak ada 404
+#[tokio::test]
+async fn finance_runs_the_reconciliation_and_reads_the_findings() {
+    let w = world().await;
+    let c = w.company().await;
+    // Percobaan aktif yang belum dibayar.
+    let b1 = w.invoice(&c, true).await;
+    let (pending, _, _) = w.pay_qris(&c, b1.invoice).await;
+    // Percobaan yang gagal menurut penyedia.
+    let b2 = w.invoice(&c, true).await;
+    let failed_ref = w.attempt_sql(&c, b2.invoice, 60).await.unwrap();
+    w.gateway
+        .set_status(&failed_ref, GatewayPaymentStatus::Failed, None);
+    let failed = w.attempt_id_of(&failed_ref).await;
+    // Tangkapan hari ini dengan biaya aktual DOKU berbeda dari MDR terkunci.
+    let b3 = w.invoice(&c, true).await;
+    let (captured, cap_ref, _) = w.pay_qris(&c, b3.invoice).await;
+    w.gateway
+        .set_status(&cap_ref, GatewayPaymentStatus::Paid, Some(INVOICE_TOTAL));
+    let out = w.notify(&cap_ref, INVOICE_TOTAL).await;
+    assert_eq!(
+        out,
+        ProcessOutcome::Delivered {
+            channel: "corporate",
+            outcome: SinkOutcome::Applied
+        }
+    );
+    w.fee_report.set(&cap_ref, QRIS_MDR + 440);
+    let money_before = w.locked_money(b3.invoice).await;
+
+    // Negatif: tanpa login 401; bukan Keuangan 403 (Super Admin, Layanan Pelanggan, tanpa sub-peran).
+    let r = common::request_json(w.addr, "POST", RECON_PATH, &[], &json!({})).await;
+    assert_eq!(r.status, 401, "{}", r.body);
+    let roles: [&[&str]; 3] = [&["super_admin"], &["customer_service"], &[]];
+    for role in roles {
+        let other = w.admin_with(role).await;
+        let r = w.reconcile(&other).await;
+        assert_eq!(r.status, 403, "{role:?} {}", r.body);
+        let r = common::request(w.addr, "GET", RECON_PATH, &[&other]).await;
+        assert_eq!(r.status, 403, "{role:?} {}", r.body);
+        let path = format!("{RECON_PATH}/{}", new_id());
+        let r = common::request(w.addr, "GET", &path, &[&other]).await;
+        assert_eq!(r.status, 403, "{role:?} {}", r.body);
+    }
+
+    let finance = w.admin_with(&["finance"]).await;
+    let r = w.reconcile(&finance).await;
+    assert_eq!((r.status, rc(&r)), (201, "0000".into()), "{}", r.body);
+    common::assert_sukses("POST", "/backoffice/v1/corporate-payment-reconciliations");
+    assert_eq!(r.header("cache-control"), Some("no-store"));
+    let d = r.json()["data"].clone();
+    let run_id = d["run"]["reconciliation_run_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_eq!(d["run"]["trigger_kind"], json!("manual"));
+    assert_eq!(d["run"]["gateway_provider"], json!("doku"));
+    assert_eq!(d["run"]["journal_matching_available"], json!(false));
+    assert_eq!(d["run"]["split_report_available"], json!(false));
+    assert!(d["run"]["warning_count"].as_i64().unwrap() >= 1, "{d}");
+
+    let i = recon_item(&d, &pending, "status_check").unwrap();
+    assert_eq!(
+        (
+            &i["finding"],
+            &i["severity"],
+            &i["gateway_status"],
+            &i["attempt_status"]
+        ),
+        (
+            &json!("gateway_pending"),
+            &json!("info"),
+            &json!("pending"),
+            &json!("instruction_issued")
+        )
+    );
+    assert_eq!(i["invoice_number"].as_str().unwrap().len(), 16);
+    assert_eq!(i["company_legal_name"], json!(c.legal_name));
+    let i = recon_item(&d, &failed, "status_check").unwrap();
+    assert_eq!(
+        (&i["finding"], &i["severity"], &i["gateway_status"]),
+        (&json!("gateway_not_paid"), &json!("info"), &json!("failed"))
+    );
+    // Percobaan yang sudah lunas tidak dicek status lagi; tangkapannya dibandingkan biayanya.
+    assert!(recon_item(&d, &captured, "status_check").is_none());
+    let i = recon_item(&d, &captured, "capture").unwrap();
+    assert_eq!(
+        (&i["finding"], &i["severity"]),
+        (&json!("fee_difference"), &json!("warning"))
+    );
+    assert_eq!(
+        (
+            &i["locked_fee_idr"],
+            &i["actual_fee_idr"],
+            &i["fee_difference_idr"]
+        ),
+        (&json!(QRIS_MDR), &json!(QRIS_MDR + 440), &json!(440))
+    );
+    assert!(i["gateway_status"].is_null());
+    // AC4: tagihan HR, biaya, MDR, dan bagian klinik tidak berubah; status tetap Lunas.
+    assert_eq!(w.locked_money(b3.invoice).await, money_before);
+    assert_eq!(
+        w.statuses(&b3).await,
+        ("paid".into(), "paid_awaiting_schedule".into())
+    );
+    assert_eq!(
+        w.statuses(&b1).await,
+        ("issued".into(), "awaiting_payment".into())
+    );
+    assert_eq!(w.counts(b1.invoice).await, (1, 0, 0));
+    assert_eq!(w.counts(b2.invoice).await, (1, 0, 0));
+
+    // Daftar dan detail.
+    let r = common::request(w.addr, "GET", RECON_PATH, &[&finance]).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    common::assert_sukses("GET", "/backoffice/v1/corporate-payment-reconciliations");
+    assert_eq!(r.header("cache-control"), Some("no-store"));
+    assert!(
+        r.json()["data"]["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|x| x["reconciliation_run_id"] == json!(run_id))
+    );
+    let path = format!("{RECON_PATH}/{run_id}");
+    let r = common::request(w.addr, "GET", &path, &[&finance]).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    common::assert_sukses(
+        "GET",
+        "/backoffice/v1/corporate-payment-reconciliations/{reconciliation_run_id}",
+    );
+    assert_eq!(r.json()["data"]["run"], d["run"]);
+    for missing in [new_id().to_string(), "bukan-uuid".to_string()] {
+        let path = format!("{RECON_PATH}/{missing}");
+        let r = common::request(w.addr, "GET", &path, &[&finance]).await;
+        assert_eq!(r.status, 404, "{}", r.body);
+    }
+
+    // Audit E-08 oleh Keuangan, tanpa referensi DOKU, nama perusahaan, atau nominal.
+    let ev = w.events_of(&run_id).await;
+    assert_eq!(actions(&ev), ["b2b_payment_reconciliation_recorded"]);
+    audit_support::assert_event_complete(&ev[0], "e_08");
+    assert_eq!(ev[0]["actor_type"], json!("account"), "{}", ev[0]);
+    let text = ev[0].to_string();
+    for banned in [cap_ref.as_str(), failed_ref.as_str(), c.legal_name.as_str()] {
+        assert!(!text.contains(banned), "{banned}: {text}");
+    }
+}
+
+// trace: US-1924 AC2 (dana tanpa notifikasi diproses idempoten seperti US-1922, tanpa pelunasan ganda), US-1922 AC4
+// (nominal berbeda tidak mengubah status), ADR-036 butir 8 (peringatan tinggi)
+#[tokio::test]
+async fn funds_found_by_the_status_check_settle_once_and_a_late_notification_is_a_no_op() {
+    let w = world().await;
+    let c = w.company().await;
+    let finance = w.admin_with(&["finance"]).await;
+    // Dana masuk di DOKU, notifikasi tidak pernah tiba.
+    let b = w.invoice(&c, true).await;
+    let (attempt, reference, _) = w.pay_qris(&c, b.invoice).await;
+    w.gateway
+        .set_status(&reference, GatewayPaymentStatus::Paid, Some(INVOICE_TOTAL));
+    // Dana dengan nominal berbeda.
+    let b2 = w.invoice(&c, true).await;
+    let (attempt2, reference2, _) = w.pay_qris(&c, b2.invoice).await;
+    w.gateway
+        .set_status(&reference2, GatewayPaymentStatus::Paid, Some(1_000));
+    // Dana dikembalikan.
+    let b3 = w.invoice(&c, true).await;
+    let refunded_ref = w.attempt_sql(&c, b3.invoice, 60).await.unwrap();
+    w.gateway
+        .set_status(&refunded_ref, GatewayPaymentStatus::Refunded, None);
+    let refunded = w.attempt_id_of(&refunded_ref).await;
+
+    let r = w.reconcile(&finance).await;
+    assert_eq!(r.status, 201, "{}", r.body);
+    let d = r.json()["data"].clone();
+    assert!(d["run"]["high_count"].as_i64().unwrap() >= 3, "{d}");
+    let i = recon_item(&d, &attempt, "status_check").unwrap();
+    assert_eq!(
+        (
+            &i["finding"],
+            &i["severity"],
+            &i["gateway_status"],
+            &i["gateway_amount_idr"]
+        ),
+        (
+            &json!("settled_without_notification"),
+            &json!("high"),
+            &json!("paid"),
+            &json!(INVOICE_TOTAL)
+        )
+    );
+    assert_eq!(
+        w.statuses(&b).await,
+        ("paid".into(), "paid_awaiting_schedule".into())
+    );
+    assert_eq!(w.counts(b.invoice).await, (1, 1, 1));
+    assert_eq!(
+        w.receipt_source(&reference).await,
+        ("status_check".into(), true)
+    );
+    let i = recon_item(&d, &attempt2, "status_check").unwrap();
+    assert_eq!(
+        (&i["finding"], &i["severity"], &i["gateway_amount_idr"]),
+        (
+            &json!("receipt_without_notification"),
+            &json!("high"),
+            &json!(1_000)
+        )
+    );
+    assert_eq!(
+        w.statuses(&b2).await,
+        ("issued".into(), "awaiting_payment".into())
+    );
+    assert_eq!(w.counts(b2.invoice).await, (1, 1, 0));
+    assert_eq!(w.assessment_of(&reference2).await, "amount_mismatch");
+    let i = recon_item(&d, &refunded, "status_check").unwrap();
+    assert_eq!(
+        (&i["finding"], &i["severity"], &i["gateway_status"]),
+        (
+            &json!("gateway_refunded"),
+            &json!("high"),
+            &json!("refunded")
+        )
+    );
+    assert_eq!(w.counts(b3.invoice).await, (1, 0, 0));
+
+    // Notifikasi yang tiba terlambat untuk dana yang sama: tanpa efek (tanpa pelunasan ganda).
+    let out = w.notify(&reference, INVOICE_TOTAL).await;
+    assert_eq!(
+        out,
+        ProcessOutcome::Delivered {
+            channel: "corporate",
+            outcome: SinkOutcome::AlreadyApplied
+        }
+    );
+    assert_eq!(w.counts(b.invoice).await, (1, 1, 1));
+
+    // Putaran berikutnya: percobaan berpenerimaan tidak dicek ulang; tangkapan tanpa laporan biaya = belum tersedia.
+    let r = w.reconcile(&finance).await;
+    assert_eq!(r.status, 201, "{}", r.body);
+    let d = r.json()["data"].clone();
+    assert!(recon_item(&d, &attempt, "status_check").is_none());
+    assert!(recon_item(&d, &attempt2, "status_check").is_none());
+    let i = recon_item(&d, &attempt, "capture").unwrap();
+    assert_eq!(
+        (
+            &i["finding"],
+            &i["severity"],
+            &i["actual_fee_idr"],
+            &i["fee_difference_idr"]
+        ),
+        (
+            &json!("fee_unavailable"),
+            &json!("info"),
+            &Value::Null,
+            &Value::Null
+        )
+    );
+    assert_eq!(w.counts(b.invoice).await, (1, 1, 1));
+
+    // Audit pelunasan lewat rekonsiliasi: bertenant, sumber konfirmasi tercatat, tanpa referensi DOKU.
+    let ev = w.events_of(&attempt).await;
+    assert!(actions(&ev).contains(&"b2b_payment_attempt_captured".to_string()));
+    assert!(ev.iter().any(|e| e.to_string().contains("status_check")));
+    let client = c.client.to_string();
+    audit_support::assert_corporate_events_clean(
+        &ev,
+        &["e_08", "e_09"],
+        Some(&client),
+        &[TEST_ACCOUNT, &c.legal_name, &reference, "SBA-UJI-"],
+    );
+}
+
+// trace: US-1924 AC1 (job harian satu kali per tanggal bisnis = kemarin WIB, aktor sistem; putaran bersamaan tidak
+// menggandakan)
+#[tokio::test]
+async fn scheduled_run_is_recorded_once_per_business_date() {
+    let w = world().await;
+    // Tanggal acak jauh di depan supaya tanggal bisnis tidak dipakai test lain di database yang sama.
+    let mut b = [0u8; 2];
+    crypto::fill_random(&mut b).unwrap();
+    let day = i64::from(u16::from_le_bytes(b) % 20_000);
+    let at = time::macros::datetime!(2040-01-01 03:00 UTC) + time::Duration::days(day);
+    let clock = Arc::new(FixedClock::new(at));
+    let payments = CorporatePayments::new(
+        w.app.clone(),
+        Arc::clone(&clock) as Arc<dyn foundation::Clock>,
+        Arc::clone(&w.gateway) as Arc<dyn PaymentGateway>,
+        60,
+    )
+    .unwrap();
+    let s = scheduled_reconciliation(&w.app, clock.as_ref(), &payments)
+        .await
+        .unwrap()
+        .expect("putaran pertama tercatat");
+    // 03.00 UTC = 10.00 WIB; tanggal bisnis = kemarin WIB.
+    let today_wib = at
+        .to_offset(time::UtcOffset::from_hms(7, 0, 0).unwrap())
+        .date();
+    assert_eq!(s.business_date, today_wib.previous_day().unwrap());
+    assert_eq!(
+        scheduled_reconciliation(&w.app, clock.as_ref(), &payments)
+            .await
+            .unwrap(),
+        None
+    );
+    // Dua putaran bersamaan untuk hari berikutnya: tepat satu tercatat (UQ parsial per tanggal bisnis).
+    clock.set(at + time::Duration::days(1));
+    let (x, y) = tokio::join!(
+        scheduled_reconciliation(&w.app, clock.as_ref(), &payments),
+        scheduled_reconciliation(&w.app, clock.as_ref(), &payments)
+    );
+    let recorded = [x.unwrap(), y.unwrap()];
+    assert_eq!(recorded.iter().filter(|r| r.is_some()).count(), 1);
+    let n: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM app.b2b_payment_reconciliation_run \
+         WHERE trigger_kind = 'scheduled' AND business_date = ANY($1)",
+    )
+    .bind(vec![s.business_date, today_wib])
+    .fetch_one(&w.app)
+    .await
+    .unwrap();
+    assert_eq!(n, 2);
+    let ev = w.events_of(&s.id.hyphenated().to_string()).await;
+    assert_eq!(actions(&ev), ["b2b_payment_reconciliation_recorded"]);
+    audit_support::assert_event_complete(&ev[0], "e_08");
+    assert_eq!(ev[0]["actor_type"], json!("system"), "{}", ev[0]);
+}
+
+// trace: US-1924 (gagal-tertutup): tanpa pembayaran gateway terpasang, Jalankan sekarang = 409 3151 tanpa efek
+#[tokio::test]
+async fn manual_reconciliation_fails_closed_without_gateway_payments() {
+    let w = world_with(Payments::Off).await;
+    let finance = w.admin_with(&["finance"]).await;
+    let r = w.reconcile(&finance).await;
+    assert_eq!((r.status, rc(&r)), (409, "3151".into()), "{}", r.body);
+    common::assert_gagal("POST", "/backoffice/v1/corporate-payment-reconciliations");
 }

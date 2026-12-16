@@ -467,6 +467,7 @@ fn run_worker(config: WorkerConfig) -> ExitCode {
     let corporate_notification = config.notice_email.clone();
     let invitation_email = config.notice_email.clone();
     let invitation_worker = config.corporate_invitation_worker.clone();
+    let corporate_payments = config.corporate_payments.clone();
     let expiry = config.registration_expiry;
     let recovery_settings = crate::modules::corporate::api::RecoveryWorkerSettings::new(
         config.corporate_recovery_enabled,
@@ -762,6 +763,56 @@ fn run_worker(config: WorkerConfig) -> ExitCode {
                 }
             }
         };
+        // Rekonsiliasi harian pembayaran korporat (US-1924): mati bila pembayaran korporat tidak dikonfigurasi. Saat ini
+        // hanya DOKU tiruan (KEPUTUSAN-1773; status dibaca dari database, sama dengan proses API). Putaran terjadwal unik
+        // per tanggal bisnis (UQ parsial), aman dijalankan semua instans worker.
+        let reconciliation_loop = match corporate_payments {
+            None => {
+                tracing::info!("corporate_reconciliation_disabled");
+                None
+            }
+            Some(settings) => {
+                let Ok(pool) = PgPoolOptions::new()
+                    .max_connections(2)
+                    .acquire_timeout(Duration::from_secs(5))
+                    .connect_lazy(directory_url.expose())
+                else {
+                    tracing::error!("worker_database_url_invalid");
+                    return false;
+                };
+                let Ok(simulation) = crate::modules::payment::api::DokuSimulation::new(
+                    pool.clone(),
+                    &settings.simulation_page_url,
+                ) else {
+                    tracing::error!("corporate_reconciliation_simulation_invalid");
+                    return false;
+                };
+                let Ok(payments) = crate::modules::corporate::api::CorporatePayments::simulated(
+                    pool.clone(),
+                    Arc::clone(&clock),
+                    Arc::new(simulation),
+                    settings.max_instruction_minutes,
+                ) else {
+                    tracing::error!("corporate_reconciliation_payments_invalid");
+                    return false;
+                };
+                tracing::warn!("corporate_reconciliation_simulation_mode");
+                Some(
+                    crate::modules::corporate::api::run_reconciliation_scheduler(
+                        pool,
+                        Arc::clone(&clock),
+                        Arc::new(payments),
+                        Duration::from_secs(600),
+                    ),
+                )
+            }
+        };
+        let reconciliation_loop = async move {
+            match reconciliation_loop {
+                Some(l) => l.await,
+                None => std::future::pending::<()>().await,
+            }
+        };
         let poll = idp_config.poll_interval();
         let idp_loop = async move {
             match idp {
@@ -780,6 +831,7 @@ fn run_worker(config: WorkerConfig) -> ExitCode {
             () = recovery_loop => {}
             () = recovery_notice_loop => {}
             () = invitation_loop => {}
+            () = reconciliation_loop => {}
             () = shutdown_signal() => {}
         }
         true

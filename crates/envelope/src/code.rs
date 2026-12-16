@@ -700,6 +700,20 @@ pub mod codes {
         StatusCode::CONFLICT,
         "Invoice ini sudah punya nomor faktur pajak yang berlaku. Batalkan nomor itu dulu sebelum mencatat nomor baru",
     );
+    /// Rekap atau pencatatan kehadiran peserta untuk pesanan korporat yang belum Terjadwal atau Selesai (US-1912 AC1,
+    /// US-1917 AC4, KEPUTUSAN-1788). Bergantung status pesanan, jadi 409; tanpa efek.
+    pub const CORPORATE_ATTENDANCE_UNAVAILABLE: ResponseCode = ResponseCode::new(
+        "3290",
+        StatusCode::CONFLICT,
+        "Kehadiran peserta tersedia setelah pesanan terjadwal",
+    );
+    /// Kehadiran peserta dicatat sebelum hari layanan (tanggal jadwal di zona waktu klinik pelaksana; KEPUTUSAN-1788
+    /// "Hadir" = datang dan pemeriksaan dimulai pada hari layanan). Tanpa efek.
+    pub const CORPORATE_ATTENDANCE_BEFORE_SERVICE_DAY: ResponseCode = ResponseCode::new(
+        "3291",
+        StatusCode::CONFLICT,
+        "Kehadiran baru dapat dicatat mulai hari pelaksanaan",
+    );
     pub const SERVICE_CODE_TAKEN: ResponseCode = ResponseCode::new(
         "3501",
         StatusCode::CONFLICT,
@@ -752,7 +766,7 @@ pub mod codes {
     ];
 
     /// Semua kode modul; test registry mencocokkannya dengan §4 dokumen (dua arah).
-    pub const MODULE: [ResponseCode; 88] = [
+    pub const MODULE: [ResponseCode; 90] = [
         CSRF_REJECTED,
         REAUTHENTICATION_REQUIRED,
         PAYMENT_NOTIFICATION_REJECTED,
@@ -836,6 +850,8 @@ pub mod codes {
         BOOKING_CONSENT_WITHDRAWN,
         BOOKING_PROCESSING_RESTRICTED,
         CORPORATE_TAX_INVOICE_REF_ACTIVE,
+        CORPORATE_ATTENDANCE_UNAVAILABLE,
+        CORPORATE_ATTENDANCE_BEFORE_SERVICE_DAY,
         SERVICE_CODE_TAKEN,
         PRICE_CHANGED_CONCURRENTLY,
         SERVICE_TYPE_IN_USE,

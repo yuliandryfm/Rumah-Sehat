@@ -115,6 +115,8 @@ tables = [
   "corporate_order_tax_lock",
   # Jadwal pelaksanaan pesanan korporat setelah lunas (US-1911, submodul corporate/order).
   "corporate_order_schedule",
+  # Kehadiran peserta pesanan korporat (US-1912, US-1917 AC4, KEPUTUSAN-1788, submodul corporate/order).
+  "corporate_order_attendance",
   # Invoice B2B (CR-047 Paket 5a, submodul corporate/billing, ADR-029 butir 1).
   "b2b_invoice",
   "b2b_invoice_line",
@@ -142,6 +144,9 @@ tables = [
   "b2b_manual_settlement_note_decision",
   "corporate_order_manual_closure",
   "corporate_order_manual_closure_decision",
+  # Rekonsiliasi harian pembayaran gateway (CR-057 Paket 5, US-1924, submodul corporate/billing).
+  "b2b_payment_reconciliation_run",
+  "b2b_payment_reconciliation_item",
   # Peserta perusahaan (CR-051 US-1918, submodul corporate/participant).
   "corporate_participant",
   # Grup peserta dan keanggotaannya (CR-051 P3, US-1919, submodul corporate/participant).
@@ -158,6 +163,8 @@ tables = [
   "corporate_invitation_status_event",
   "corporate_invitation_state",
   "corporate_invitation_response",
+  # Bukti persetujuan berbagi ringkasan hasil oleh peserta tertaut (US-1913, submodul corporate/share_consent).
+  "corporate_share_consent_record",
 ]
 
 # A5.1 partner, A6.1 margin_rule, A7.8-A7.10 service_type, partner_service_offer, partner_service_price (CR-047 C8,

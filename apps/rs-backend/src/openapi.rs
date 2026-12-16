@@ -161,7 +161,7 @@ pub struct OpsApiDoc;
         (name = "health-worker-verification", description = "Verifikasi tenaga kesehatan oleh Verifikator: dokumen izin, konfirmasi afiliasi klinik, setuju/tolak (US-203)"),
         (name = "corporate-access-recovery", description = "Pemulihan akses HR oleh Layanan Pelanggan dan Verifikator (ADR-032 butir 7.3)"),
         (name = "corporate-invoices", description = "Invoice B2B korporat: pembatalan dan invoice pengganti oleh Keuangan (US-1909 AC2, CR-047 Paket 5a)"),
-        (name = "corporate-order-schedule", description = "Penetapan jadwal pesanan korporat setelah invoice lunas (US-1911)"),
+        (name = "corporate-order-schedule", description = "Penetapan jadwal pesanan korporat setelah invoice lunas (US-1911) dan pencatatan kehadiran peserta dari laporan klinik (US-1912)"),
         (name = "manual-settlement", description = "Catatan penyelesaian kasus khusus dan penutupan manual pesanan korporat oleh Keuangan, empat mata (US-1925)"),
         (name = "service-catalog", description = "Master jenis layanan, layanan dan harga rekanan saat onboarding (CR-047 C8, KEPUTUSAN-547)"),
         (name = "complaint", description = "Tiket keluhan oleh Layanan Pelanggan (US-1104)"),
@@ -261,7 +261,8 @@ pub struct WebhookApiDoc;
         version = env!("CARGO_PKG_VERSION")
     ),
     tags(
-        (name = "partner-slots", description = "Slot dan kuota dari sistem rekanan: perubahan, snapshot per layanan, dan baca slot (US-1402)")
+        (name = "partner-slots", description = "Slot dan kuota dari sistem rekanan: perubahan, snapshot per layanan, dan baca slot (US-1402)"),
+        (name = "partner-corporate-orders", description = "Kehadiran peserta pesanan korporat dari klinik pelaksana (US-1917 AC4, US-1912)")
     ),
     modifiers(&BearerAuth)
 )]

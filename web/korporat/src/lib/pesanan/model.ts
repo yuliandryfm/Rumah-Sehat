@@ -146,6 +146,23 @@ export const bisaDibatalkan = (status: string): boolean => status === "awaiting_
 /** Tab peserta detail pesanan (KR-26, CR-051 §6.3): snapshot peserta saat konfirmasi. */
 export const rutePesertaPesanan = (id: string): string => `${rutePesanan(id)}/peserta`;
 
+/** Tab Kehadiran detail pesanan (US-1912). */
+export const ruteKehadiranPesanan = (id: string): string => `${rutePesanan(id)}/kehadiran`;
+
+/** Label status kehadiran (US-1912 AC1; definisi "Hadir" KEPUTUSAN-1788). Status tak dikenal = netral. */
+export const LABEL_STATUS_KEHADIRAN: Readonly<Record<string, { readonly label: string; readonly tone: BadgeTone }>> = {
+  attended: { label: "Hadir", tone: "success" },
+  absent: { label: "Tidak hadir", tone: "danger" },
+  not_recorded: { label: "Belum dicatat", tone: "neutral" },
+};
+
+export function labelStatusKehadiran(status: string): { readonly label: string; readonly tone: BadgeTone } {
+  return Object.hasOwn(LABEL_STATUS_KEHADIRAN, status) ? (LABEL_STATUS_KEHADIRAN[status] ?? STATUS_TIDAK_DIKENAL) : STATUS_TIDAK_DIKENAL;
+}
+
+/** Kehadiran dapat direkap untuk pesanan Terjadwal atau Selesai (US-1912 AC1). */
+export const adaRekapKehadiran = (status: string): boolean => status === "scheduled" || status === "completed";
+
 /** Nama langkah wizard pesanan (CR-051 U-8a, KEPUTUSAN-1417), urut. */
 export const LANGKAH_WIZARD = ["Layanan", "Lokasi", "Peserta", "Ringkasan"] as const;
 

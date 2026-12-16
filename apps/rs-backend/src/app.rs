@@ -696,7 +696,9 @@ mod tests {
         // + 2 nomor faktur pajak klinik khusus Keuangan (US-1926 AC4-AC5, KEPUTUSAN-1637: catat, balik)
         // + 11 catatan penyelesaian kasus khusus dan penutupan manual pesanan khusus Keuangan (US-1925: antrean kasus,
         //   daftar, catat, detail, keputusan, pembalik, URL bukti; daftar, ajukan, detail, keputusan penutupan)
-        assert_eq!(entries.len(), 159);
+        // + 2 kehadiran peserta pesanan korporat khusus Layanan Pelanggan (US-1912, KEPUTUSAN-1788: daftar, catat)
+        // + 3 rekonsiliasi pembayaran korporat khusus Keuangan (US-1924: daftar, jalankan sekarang, detail)
+        assert_eq!(entries.len(), 164);
         for ((method, path), policy) in entries {
             assert!(path.starts_with("/backoffice/v1/"), "{path}");
             if path == "/backoffice/v1/me" {
@@ -902,6 +904,26 @@ mod tests {
                 assert_eq!(policy, &expected, "{method} {path}");
                 continue;
             }
+            if path.starts_with("/backoffice/v1/corporate-payment-reconciliations") {
+                // trace: US-1924 AC1 (laporan rekonsiliasi untuk Keuangan; ADR-036 butir 8)
+                if path == "/backoffice/v1/corporate-payment-reconciliations" {
+                    assert!(method == "GET" || method == "POST", "{method} {path}");
+                } else {
+                    assert_eq!(
+                        (method.as_str(), path.as_str()),
+                        (
+                            "GET",
+                            "/backoffice/v1/corporate-payment-reconciliations/{reconciliation_run_id}"
+                        )
+                    );
+                }
+                assert_eq!(
+                    policy,
+                    &Policy::rs_admin(&[authz::AdminSubRole::Finance]),
+                    "{method} {path}"
+                );
+                continue;
+            }
             // trace: US-1925 AC2, AC3, AC7 (mencatat, mengajukan, memutuskan, membaca, dan membuka bukti hanya
             // Keuangan; Super Admin ditolak karena AC6 menyebut "Keuangan lain yang bukan pengaju").
             if path.starts_with("/backoffice/v1/manual-settlement-")
@@ -979,7 +1001,7 @@ mod tests {
                 authz::AdminSubRole::CustomerService
             } else if path.starts_with("/backoffice/v1/corporate-orders") {
                 // trace: US-1911 AC1 (daftar, detail, dan penetapan jadwal pesanan korporat: Layanan Pelanggan, usulan
-                // teknis PT-63; Super Admin ditolak)
+                // teknis PT-63; Super Admin ditolak); US-1912 (kehadiran dari laporan klinik, KEPUTUSAN-1788)
                 authz::AdminSubRole::CustomerService
             } else if path.starts_with("/backoffice/v1/identity-verification")
                 || path.starts_with("/backoffice/v1/corporate-verification")
@@ -1023,7 +1045,8 @@ mod tests {
         // + 2 keadaan persetujuan dan teks versi terjadwal (US-104 AC4, TD-709)
         // + 1 pesanan terdampak penarikan persetujuan (US-1601 AC3, TD-709)
         // + 1 layanan korporat peserta tertaut beserta jadwal (US-1911 AC3)
-        assert_eq!(entries.len(), 63);
+        // + 2 persetujuan berbagi ringkasan hasil oleh peserta tertaut (US-1913: baca, beri/tarik)
+        assert_eq!(entries.len(), 65);
         for ((method, path), policy) in entries {
             assert!(path.starts_with("/patient/v1/"), "{path}");
             match (method.as_str(), path.as_str()) {
@@ -1165,8 +1188,8 @@ mod tests {
         assert_eq!(users, 1);
     }
 
-    // trace: US-1401 AC1, ADR-014 butir 3, KEPUTUSAN-120: tiga endpoint Partner Integration API v1, semuanya klien
-    // integrasi; kebijakan klien integrasi tidak dipakai di luar /partner/v1/.
+    // trace: US-1401 AC1, ADR-014 butir 3, KEPUTUSAN-120: empat endpoint Partner Integration API v1 (termasuk kehadiran
+    // peserta korporat, US-1917 AC4), semuanya klien integrasi; kebijakan klien integrasi tidak dipakai di luar /partner/v1/.
     #[test]
     fn partner_router_is_partner_clients_only() {
         let router = partner_router();
@@ -1186,6 +1209,11 @@ mod tests {
                 ),
                 (
                     "POST".to_string(),
+                    "/partner/v1/corporate-attendance".to_string(),
+                    Policy::PartnerClient
+                ),
+                (
+                    "POST".to_string(),
                     "/partner/v1/slot-changes".to_string(),
                     Policy::PartnerClient
                 ),
@@ -1201,7 +1229,7 @@ mod tests {
             .iter()
             .filter(|(_, p)| **p == Policy::PartnerClient)
             .count();
-        assert_eq!(users, 3);
+        assert_eq!(users, 4);
     }
 
     // trace: ADR-028 butir 1, US-1904 AC3 (endpoint korporat hanya untuk HR, awalan /v1/corporate/)
@@ -1219,8 +1247,8 @@ mod tests {
         // ubah kontak kantor (CR-054 paket 2, Super Admin HR), + slot dan pengajuan perubahan data legal (CR-054 P2
         // Bagian B, Super Admin HR), + kirim ulang undangan peserta pesanan (US-1908), + 3 pembayaran invoice lewat
         // payment gateway (CR-057 Paket 3, US-1921: pilihan, buat, lanjutkan) dan 2 halaman bayar tiruan (KEPUTUSAN-1773;
-        // 404 di luar mode simulasi)
-        assert_eq!(entries.len(), 51);
+        // 404 di luar mode simulasi), + rekap dan ekspor CSV kehadiran peserta pesanan (US-1912)
+        assert_eq!(entries.len(), 53);
         for ((_method, path), policy) in entries {
             assert!(is_corporate_path(path), "{path}");
             assert!(
@@ -1228,7 +1256,7 @@ mod tests {
                 "{path}"
             );
         }
-        assert_eq!(corporate_endpoints().len(), 51);
+        assert_eq!(corporate_endpoints().len(), 53);
     }
 
     #[test]

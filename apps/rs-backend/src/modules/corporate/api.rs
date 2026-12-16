@@ -35,6 +35,12 @@ pub use super::billing::gateway_payment_config::{
     CorporatePayments, CorporatePaymentsConfigError, MAX_INSTRUCTION_MINUTES,
 };
 pub use super::billing::gateway_payment_sink::CorporatePaymentSink;
+/// Rekonsiliasi harian pembayaran korporat (CR-057 Paket 5, US-1924): job harian di `rs-backend worker` dan port biaya
+/// aktual penyedia (PT-36).
+pub use super::billing::reconciliation::{
+    ActualFeeSource, CaptureFee, ReconciliationError, RunSummary, SimulatedFeeSource,
+    UnknownFeeSource, run_reconciliation_scheduler, scheduled_reconciliation,
+};
 pub use super::correction::CompanyCorrectionInput;
 pub use super::domain::QueueCursor;
 pub use super::error::CorporateError;
@@ -47,6 +53,11 @@ pub use super::invitation::worker::{
     InvitationRoundReport, InvitationWorkerSettings, invitation_round, run_invitation_worker,
 };
 pub use super::invitation::{CorporateInvitations, INVITATION_ANSWER_BUDGET};
+/// Kehadiran peserta pesanan korporat dari klinik pelaksana lewat Partner Integration API (US-1917 AC4, KEPUTUSAN-1788).
+pub use super::order::attendance::{
+    AttendanceCounts, AttendanceStatus, MAX_PARTNER_RECORDS, PartnerAttendanceError,
+    PartnerAttendanceRecord, record_partner_attendance, validate_partner_records,
+};
 pub use super::order::domain::CorporateOrderStatus;
 pub use super::order::partner_message::{CORPORATE_ORDER_ENTITY, CorporateOrderComposer};
 pub use super::order::repo::OrderActor;

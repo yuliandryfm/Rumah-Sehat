@@ -22,6 +22,11 @@ pub(super) const OVERDUE_SUMMARY_ROLES: &[AdminSubRole] =
 /// perubahan jadwal lewat Layanan Pelanggan dan PRD §2.3 memberi Layanan Pelanggan akses baca data peserta.
 pub(super) const ORDER_SCHEDULER_ROLES: &[AdminSubRole] = &[AdminSubRole::CustomerService];
 
+/// Pencatatan kehadiran peserta pesanan korporat dari laporan klinik tanpa integrasi (US-1912, KEPUTUSAN-1788 "tim
+/// Ruang Sehat mencatat manual di Back Office"): PRD tidak menyebut sub-peran, jadi mengikuti Layanan Pelanggan
+/// (KEPUTUSAN-1781/1782, penangan pesanan klinik belum terintegrasi).
+pub(super) const ATTENDANCE_RECORDER_ROLES: &[AdminSubRole] = &[AdminSubRole::CustomerService];
+
 /// Pemanggil admin Ruang Sehat yang memegang salah satu `roles` (pemeriksaan yang sama dengan middleware kebijakan).
 pub(super) fn holds_any(principal: &Principal, roles: &[AdminSubRole]) -> bool {
     principal.account_type() == AccountType::RsAdmin
@@ -185,8 +190,23 @@ pub(super) fn order_desk() -> Policy {
     Policy::rs_admin(ORDER_SCHEDULER_ROLES)
 }
 
+/// Daftar dan pencatatan kehadiran peserta di backoffice (`/backoffice/v1/corporate-orders/{corporate_order_id}/attendance`,
+/// US-1912, KEPUTUSAN-1788): admin Ruang Sehat bersub-peran [`ATTENDANCE_RECORDER_ROLES`]. Sub-peran lain termasuk Super
+/// Admin `403`, realm lain `401`.
+pub(super) fn attendance_recorder() -> Policy {
+    Policy::rs_admin(ATTENDANCE_RECORDER_ROLES)
+}
+
 /// Layanan korporat peserta di aplikasi pasien (`GET /patient/v1/corporate-services`, US-1911 AC3): hanya akun
 /// berjenis pasien (realm `pasien`); data dibatasi ke pesanan yang ditautkan akun pemanggil sendiri.
 pub(super) fn patient_corporate_services() -> Policy {
+    Policy::patient()
+}
+
+/// Persetujuan berbagi ringkasan hasil oleh peserta tertaut (`GET`/`PUT /patient/v1/corporate-services/
+/// {corporate_order_id}/result-sharing-consent`, US-1913; ADR-028 butir 3): hanya akun berjenis pasien (realm `pasien`).
+/// Hak atas pesanan tertentu (hanya akun yang menautkan peserta pesanan itu) diperiksa di service; HR, admin, dan akun
+/// pasien lain tidak dapat memberi atau menarik (AC3).
+pub(super) fn patient_share_consent() -> Policy {
     Policy::patient()
 }

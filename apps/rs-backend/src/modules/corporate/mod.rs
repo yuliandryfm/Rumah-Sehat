@@ -29,6 +29,7 @@
 //! CR-054 paket 2 Bagian B: submodul `legal_change/` pengajuan perubahan data legal dan penetapan Super Admin HR.
 //! US-1908: submodul `invitation/` undangan peserta pesanan, kirim ulang HR, jawaban peserta (realm `pasien`), pekerja email.
 //! US-1916 K1 (TD-39): submodul `directory/` daftar perusahaan untuk Verifikator (`/backoffice/v1/corporate-client-summaries`).
+//! US-1913: submodul `share_consent/` persetujuan berbagi ringkasan hasil oleh peserta tertaut (realm `pasien`).
 
 mod admin_create;
 mod admin_create_http;
@@ -67,6 +68,7 @@ mod recovery_worker_repo;
 mod registration;
 mod registration_http;
 mod repo;
+mod share_consent;
 mod staff_home;
 mod status_change;
 mod verification;
@@ -96,11 +98,13 @@ pub(crate) fn corporate_router() -> PolicyRouter<AppState> {
 
 /// Rute aplikasi pasien (`openapi/pasien.json`): jawaban peserta atas undangan perusahaan sesudah login di realm
 /// `pasien` (`/patient/v1/corporate-invitation-*`, US-1908) dan layanan korporat peserta tertaut beserta jadwalnya
-/// (`/patient/v1/corporate-services`, US-1911 AC3).
+/// (`/patient/v1/corporate-services`, US-1911 AC3), serta persetujuan berbagi ringkasan hasil oleh peserta tertaut
+/// (`/patient/v1/corporate-services/{corporate_order_id}/result-sharing-consent`, US-1913).
 pub(crate) fn patient_router() -> PolicyRouter<AppState> {
     PolicyRouter::new()
         .merge(invitation::patient_router())
         .merge(order::patient_router())
+        .merge(share_consent::patient_router())
 }
 
 /// Rute backoffice verifikasi perusahaan (`/backoffice/v1`, realm `admin`, sub-peran Verifikator).

@@ -29,6 +29,16 @@ export type PesertaPesanan = S["CorporateOrderParticipantDto"];
 export type PilihanPesertaPesanan = S["CorporateOrderParticipantSelectionDto"];
 export type UndanganPeserta = S["CorporateInvitationDto"];
 export type StatusUndangan = S["CorporateInvitationStatusDto"];
+export type RekapKehadiran = S["CorporateAttendanceRecapDto"];
+export type PesertaKehadiran = S["CorporateAttendanceItemDto"];
+export type StatusKehadiran = S["CorporateAttendanceStatusDto"];
+type IsiEksporKehadiran = S["CorporateAttendanceExportDto"];
+
+/** Berkas CSV rekap kehadiran: isi dan nama berkas dari server (`Content-Disposition`). */
+export interface BerkasKehadiran {
+  readonly isi: Blob;
+  readonly namaBerkas: string;
+}
 
 /** Galat ringkasan/konfirmasi: galat umum ditambah pesan per isian dari server (`errors[]`, ADR-034). */
 export interface GagalPesanan extends Gagal {
@@ -90,6 +100,9 @@ const PESAN_STATUS_UNDANGAN: Record<number, string> = {
   503: "Kirim ulang undangan belum tersedia. Coba lagi nanti atau hubungi Layanan Pelanggan.",
 };
 
+/** Rekap kehadiran (US-1912): pesanan belum Terjadwal atau Selesai dijawab `409` `3290`. */
+export const KODE_KEHADIRAN_BELUM_TERSEDIA = RC.kehadiranBelumTersedia;
+
 const PESAN_STATUS_PESANAN: Record<number, string> = {
   404: "Layanan atau grup peserta ini tidak tersedia lagi. Pilih ulang layanan atau grup.",
   422: "Periksa isian yang ditandai lalu coba lagi.",
@@ -142,6 +155,13 @@ export interface KlienPesanan {
    * email peserta di daftar pesanan. Mengembalikan status undangan terbaru.
    */
   kirimUlangUndangan(id: string, pesertaId: string): Promise<Hasil<UndanganPeserta>>;
+  /**
+   * Rekap kehadiran satu pesanan (US-1912 AC1, AC2): jumlah seluruh pesanan dan satu halaman peserta urut nama. Server
+   * mencatat pembukaan (E-05). `409` `3290` = pesanan belum Terjadwal atau Selesai.
+   */
+  kehadiran(id: string, cursor?: string): Promise<Hasil<RekapKehadiran>>;
+  /** CSV rekap kehadiran seluruh peserta (US-1912 AC3); server mencatat unduhan (E-12) sebelum isi dikirim. */
+  unduhKehadiran(id: string): Promise<Hasil<BerkasKehadiran>>;
 }
 
 /** Klien dari browser lewat BFF; token CSRF sesi di `X-CSRF-Token` (token OIDC tidak ada di browser). */
@@ -202,6 +222,27 @@ export function buatKlienPesanan(csrfToken: string, opsi: OpsiKlien = {}): Klien
     return { ok: true, data: bacaData(r.data) as UndanganPeserta };
   };
   return {
+    kehadiran: (id, cursor) =>
+      kerjakan(
+        c.GET("/v1/corporate/orders/{corporate_order_id}/attendance", {
+          params: {
+            path: { corporate_order_id: id },
+            query: { limit: UKURAN_HALAMAN_PESERTA, ...(cursor === undefined ? {} : { cursor }) },
+          },
+        }),
+        (r) => bacaData(r.data) as RekapKehadiran,
+      ),
+    unduhKehadiran: async (id) => {
+      const h = await kerjakan(
+        c.GET("/v1/corporate/orders/{corporate_order_id}/attendance-export", { params: { path: { corporate_order_id: id } } }),
+        (r) => bacaData(r.data) as IsiEksporKehadiran,
+      );
+      if (!h.ok) return h;
+      // Isi CSV dikirim di amplop JSON (ADR-034); hanya jenis CSV dan nama berkas aman yang diterima.
+      if (!h.data.content_type.startsWith("text/csv")) return galat(502, null);
+      const nama = /^[A-Za-z0-9._-]{1,100}$/.test(h.data.file_name) ? h.data.file_name : "kehadiran.csv";
+      return { ok: true, data: { isi: new Blob([h.data.content], { type: "text/csv;charset=utf-8" }), namaBerkas: nama } };
+    },
     kirimUlangUndangan: (id, pesertaId) =>
       undang(
         c.POST("/v1/corporate/orders/{corporate_order_id}/participants/{corporate_participant_id}/invitation-resends", {

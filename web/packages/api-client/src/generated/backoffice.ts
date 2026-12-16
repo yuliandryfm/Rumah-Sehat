@@ -1314,6 +1314,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/backoffice/v1/corporate-orders/{corporate_order_id}/attendance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Peserta satu pesanan korporat dengan kehadiran berlaku, untuk Layanan Pelanggan yang mencatat kehadiran dari laporan
+         *     klinik tanpa integrasi (KEPUTUSAN-1788). Nama, tanggal lahir, dan nomor induk karyawan untuk mencocokkan laporan;
+         *     tanpa kontak. Pembukaan tercatat di audit. Hanya pesanan Terjadwal atau Selesai.
+         */
+        get: operations["corporate_order_attendance_backoffice"];
+        put?: never;
+        /**
+         * Catat kehadiran peserta dari laporan klinik pelaksana yang belum terintegrasi (KEPUTUSAN-1788): hadir (peserta datang
+         *     dan pemeriksaan dimulai pada hari layanan) atau tidak hadir. Mulai hari pelaksanaan; koreksi dicatat sebagai catatan
+         *     baru yang menggantikan catatan sebelumnya. Satu catatan salah menolak seluruh permintaan. Tercatat di audit.
+         */
+        post: operations["corporate_order_attendance_record"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/backoffice/v1/corporate-orders/{corporate_order_id}/schedule": {
         parameters: {
             query?: never;
@@ -1354,6 +1380,49 @@ export interface paths {
          *     lama dan baru. QRIS hanya dapat dibebankan ke bagian klinik (AC2, `1001`); metode non-QRIS ke pembayar.
          */
         post: operations["corporate_payment_method_fee_set"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backoffice/v1/corporate-payment-reconciliations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Putaran rekonsiliasi pembayaran korporat terbaru dulu (paling banyak 60): tanggal bisnis, jenis putaran, jumlah
+         *     percobaan dan tangkapan yang diperiksa, serta jumlah temuan `warning` dan `high` (US-1924 AC1).
+         */
+        get: operations["corporate_payment_reconciliation_list"];
+        put?: never;
+        /**
+         * Menjalankan rekonsiliasi sekarang untuk hari ini WIB (US-1924 AC1, AC2, AC4): cek status ke payment gateway untuk
+         *     percobaan yang belum final, mencatat dana yang ditemukan tanpa notifikasi lewat jalur pelunasan yang sama dengan
+         *     notifikasi (idempoten, tanpa pelunasan ganda), dan membandingkan biaya aktual dengan tarif terkunci untuk tangkapan
+         *     hari ini tanpa mengubah tagihan HR atau bagian klinik. Job harian menjalankan hal yang sama untuk kemarin WIB.
+         */
+        post: operations["corporate_payment_reconciliation_run"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backoffice/v1/corporate-payment-reconciliations/{reconciliation_run_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Detail satu putaran rekonsiliasi: ringkasan dan semua temuan, tingkat tertinggi dulu (US-1924 AC1, AC2, AC4). */
+        get: operations["corporate_payment_reconciliation_detail"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2917,6 +2986,26 @@ export interface components {
              */
             upload_slot_id: string;
         };
+        /** @description Hasil pencatatan. */
+        AttendanceRecordedDto: {
+            /**
+             * Format: int64
+             * @description Peserta yang status kehadirannya baru dicatat atau berubah.
+             * @example 3
+             */
+            recorded_count: number;
+            /**
+             * Format: int64
+             * @description Peserta yang statusnya sama dengan yang sudah tercatat (tidak ditulis ulang).
+             * @example 0
+             */
+            unchanged_count: number;
+        };
+        /** @description Hasil pencatatan kehadiran. */
+        AttendanceRecordedEnvelope: {
+            data: components["schemas"]["AttendanceRecordedDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
         /** @description Detail satu event: semua field PRD §7.2 dengan nilai termasking sesuai §7.3 (US-1502 AC2). */
         AuditEventDetailDto: {
             action_name: string;
@@ -3061,6 +3150,72 @@ export interface components {
             data: components["schemas"]["AuditSyncStatusDto"];
             metadata: components["schemas"]["SuccessMetadata"];
         };
+        /** @description Satu peserta di daftar kehadiran Back Office: data minimal untuk mencocokkan laporan klinik. */
+        BackofficeAttendanceItemDto: {
+            attendance_status: components["schemas"]["CorporateAttendanceStatusDto"];
+            /**
+             * Format: date
+             * @example 1990-04-12
+             */
+            birth_date: string;
+            /**
+             * @description Nomor induk karyawan; `null` bila tidak diisi.
+             * @example EMP-0012
+             */
+            employee_number: string | null;
+            /** @example Siti Rahma */
+            full_name: string;
+            /**
+             * @description ID peserta dalam pesanan ini (sama dengan `participant_ref` yang diteruskan ke klinik).
+             * @example 01890a5d-ac96-774b-bcce-b302099a8057
+             */
+            participant_ref: string;
+            /**
+             * Format: date-time
+             * @description Waktu kehadiran berlaku dicatat (RFC 3339); `null` bila belum dicatat.
+             * @example 2027-03-01T02:15:00Z
+             */
+            recorded_at: string | null;
+            recorded_by: components["schemas"]["BackofficeAttendanceSourceDto"] | null;
+        };
+        /** @description Daftar kehadiran pesanan untuk Layanan Pelanggan. */
+        BackofficeAttendanceListDto: {
+            counts: components["schemas"]["CorporateAttendanceCountsDto"];
+            has_more: boolean;
+            items: components["schemas"]["BackofficeAttendanceItemDto"][];
+            /** @description Cursor halaman berikutnya; `null` bila tidak ada. */
+            next_cursor: string | null;
+            /** @description Hari pelaksanaan sudah tiba sehingga kehadiran dapat dicatat. */
+            recordable: boolean;
+        };
+        /** @description Daftar kehadiran pesanan (Back Office). */
+        BackofficeAttendanceListEnvelope: {
+            data: components["schemas"]["BackofficeAttendanceListDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /** @description Satu catatan kehadiran. */
+        BackofficeAttendanceRecordDto: {
+            /**
+             * @description `participant_ref` dari daftar kehadiran pesanan ini.
+             * @example 01890a5d-ac96-774b-bcce-b302099a8057
+             */
+            participant_ref: string;
+            status: components["schemas"]["BackofficeAttendanceRecordStatusDto"];
+        };
+        /**
+         * @description Status yang dicatat dari laporan klinik.
+         * @enum {string}
+         */
+        BackofficeAttendanceRecordStatusDto: "attended" | "absent";
+        /** @description Catatan kehadiran dari laporan klinik: 1-100 peserta, masing-masing sekali. */
+        BackofficeAttendanceRequest: {
+            records: components["schemas"]["BackofficeAttendanceRecordDto"][];
+        };
+        /**
+         * @description Pencatat kehadiran berlaku.
+         * @enum {string}
+         */
+        BackofficeAttendanceSourceDto: "partner" | "backoffice";
         /** @description Detail pesanan korporat di backoffice: ringkasan, zona waktu klinik untuk isian jadwal, jadwal, dan linimasa. */
         BackofficeCorporateOrderDetailDto: {
             order: components["schemas"]["BackofficeCorporateOrderSummaryDto"];
@@ -3618,6 +3773,35 @@ export interface components {
             effective_from?: string | null;
             in_effect: boolean;
         };
+        /** @description Jumlah peserta per status kehadiran untuk seluruh pesanan. */
+        CorporateAttendanceCountsDto: {
+            /**
+             * Format: int64
+             * @example 2
+             */
+            absent: number;
+            /**
+             * Format: int64
+             * @example 18
+             */
+            attended: number;
+            /**
+             * Format: int64
+             * @example 5
+             */
+            not_recorded: number;
+            /**
+             * Format: int64
+             * @description Semua peserta pesanan.
+             * @example 25
+             */
+            total: number;
+        };
+        /**
+         * @description Status kehadiran peserta (US-1912 AC1).
+         * @enum {string}
+         */
+        CorporateAttendanceStatusDto: "attended" | "absent" | "not_recorded";
         /**
          * @description Pihak yang menanggung biaya metode di segmen korporat: `payer` = ditambahkan ke tagihan HR (non-QRIS),
          *     `partner_share` = dipotong dari bagian klinik (hanya QRIS, US-1927 AC2).
@@ -6380,6 +6564,181 @@ export interface components {
              */
             trigger_type: string;
         };
+        /**
+         * @description Status percobaan saat diperiksa (sebelum rekonsiliasi mencatat dana).
+         * @enum {string}
+         */
+        ReconciliationAttemptStatusDto: "created" | "instruction_issued" | "captured" | "expired" | "failed";
+        /**
+         * @description Jenis pemeriksaan.
+         * @enum {string}
+         */
+        ReconciliationCheckKindDto: "status_check" | "capture";
+        /**
+         * @description Temuan.
+         * @enum {string}
+         */
+        ReconciliationFindingDto: "gateway_pending" | "gateway_not_paid" | "gateway_refunded" | "status_check_failed" | "settled_without_notification" | "receipt_without_notification" | "already_recorded" | "settlement_failed" | "fee_matched" | "fee_difference" | "fee_unavailable";
+        /**
+         * @description Status menurut penyedia.
+         * @enum {string}
+         */
+        ReconciliationGatewayStatusDto: "pending" | "paid" | "failed" | "expired" | "cancelled" | "refunded" | "unknown";
+        /** @description Satu temuan. */
+        ReconciliationItemDto: {
+            /**
+             * Format: int64
+             * @description Biaya aktual penyedia bila tersedia. Hanya `capture`.
+             * @example 4440
+             */
+            actual_fee_idr?: number | null;
+            /**
+             * Format: int64
+             * @description Jumlah yang ditagihkan ke penyedia (Rupiah).
+             * @example 3056500
+             */
+            amount_idr: number;
+            attempt_status: components["schemas"]["ReconciliationAttemptStatusDto"];
+            /** @example 01890a5d-ac96-774b-bcce-b302099a8059 */
+            b2b_invoice_id: string;
+            /** @example 01890a5d-ac96-774b-bcce-b302099a8058 */
+            b2b_payment_attempt_id: string;
+            check_kind: components["schemas"]["ReconciliationCheckKindDto"];
+            /**
+             * @description Nama perusahaan (salinan saat invoice terbit).
+             * @example PT Contoh Sejahtera
+             */
+            company_legal_name: string;
+            /**
+             * Format: int64
+             * @description Biaya aktual dikurangi biaya terkunci (positif = penyedia memotong lebih besar). Hanya bila keduanya ada.
+             * @example 440
+             */
+            fee_difference_idr?: number | null;
+            finding: components["schemas"]["ReconciliationFindingDto"];
+            /**
+             * Format: int64
+             * @description Nominal dibayar menurut penyedia (hanya status `paid`).
+             * @example 3056500
+             */
+            gateway_amount_idr?: number | null;
+            /**
+             * @description Referensi pembayaran di penyedia.
+             * @example KP-261215-5M8RTQ
+             */
+            gateway_order_ref: string;
+            gateway_status?: components["schemas"]["ReconciliationGatewayStatusDto"] | null;
+            /** @example IV-261206-7K3QXP */
+            invoice_number: string;
+            /**
+             * Format: int64
+             * @description Biaya terkunci (non-QRIS: biaya yang dibayar HR; QRIS: potongan MDR dari bagian klinik). Hanya `capture`.
+             * @example 4000
+             */
+            locked_fee_idr?: number | null;
+            /** @example QRIS */
+            method_code: string;
+            severity: components["schemas"]["ReconciliationSeverityDto"];
+        };
+        /** @description Bentuk dokumentasi respons putaran rekonsiliasi yang baru dijalankan. */
+        ReconciliationRunCreatedEnvelope: {
+            data: components["schemas"]["ReconciliationRunDetailDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /** @description Detail putaran: ringkasan dan semua temuan (tingkat tertinggi dulu). */
+        ReconciliationRunDetailDto: {
+            items: components["schemas"]["ReconciliationItemDto"][];
+            run: components["schemas"]["ReconciliationRunDto"];
+        };
+        /** @description Bentuk dokumentasi respons detail putaran rekonsiliasi. */
+        ReconciliationRunDetailEnvelope: {
+            data: components["schemas"]["ReconciliationRunDetailDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /** @description Ringkasan satu putaran rekonsiliasi. */
+        ReconciliationRunDto: {
+            /**
+             * Format: date
+             * @description Tanggal bisnis WIB.
+             * @example 2026-12-15
+             */
+            business_date: string;
+            /**
+             * Format: int32
+             * @example 4
+             */
+            checked_attempt_count: number;
+            /**
+             * Format: int32
+             * @example 12
+             */
+            checked_capture_count: number;
+            /**
+             * Format: date-time
+             * @example 2026-12-15T17:10:00Z
+             */
+            finished_at: string;
+            /**
+             * @description Penyedia yang diperiksa; `doku_simulation` = DOKU tiruan (KEPUTUSAN-1773), bukan dana sungguhan.
+             * @example doku_simulation
+             */
+            gateway_provider: string;
+            /**
+             * Format: int32
+             * @example 0
+             */
+            high_count: number;
+            /** @description Pencocokan tangkapan dengan jurnal tersedia. Selalu `false` sampai jurnal pelunasan korporat diposting. */
+            journal_matching_available: boolean;
+            /**
+             * Format: date-time
+             * @description Akhir periode tangkapan (eksklusif).
+             * @example 2026-12-15T17:00:00Z
+             */
+            period_end: string;
+            /**
+             * Format: date-time
+             * @description Awal periode tangkapan (inklusif).
+             * @example 2026-12-14T17:00:00Z
+             */
+            period_start: string;
+            /** @example 01890a5d-ac96-774b-bcce-b302099a8057 */
+            reconciliation_run_id: string;
+            /** @description Perbandingan laporan split tersedia. Selalu `false` sampai sumber laporan diketahui. */
+            split_report_available: boolean;
+            /**
+             * Format: date-time
+             * @example 2026-12-15T17:09:58Z
+             */
+            started_at: string;
+            trigger_kind: components["schemas"]["ReconciliationTriggerDto"];
+            /** @description Batas per putaran tercapai; sisanya diperiksa pada putaran berikutnya. */
+            truncated: boolean;
+            /**
+             * Format: int32
+             * @example 1
+             */
+            warning_count: number;
+        };
+        /** @description `data` daftar tanpa paginasi, sama dengan `envelope::ItemList`. */
+        ReconciliationRunListData: {
+            items: components["schemas"]["ReconciliationRunDto"][];
+        };
+        /** @description Bentuk dokumentasi respons daftar putaran rekonsiliasi. */
+        ReconciliationRunListEnvelope: {
+            data: components["schemas"]["ReconciliationRunListData"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /**
+         * @description Tingkat temuan: `high` = peringatan tinggi (dana tanpa notifikasi, dana dikembalikan, pencatatan gagal).
+         * @enum {string}
+         */
+        ReconciliationSeverityDto: "info" | "warning" | "high";
+        /**
+         * @description Jenis putaran.
+         * @enum {string}
+         */
+        ReconciliationTriggerDto: "scheduled" | "manual";
         /** @description Isian pencatatan permintaan oleh Layanan Pelanggan. */
         RecordRecoveryRequest: {
             channel: components["schemas"]["StaffChannelDto"];
@@ -13644,6 +14003,214 @@ export interface operations {
             };
         };
     };
+    corporate_order_attendance_backoffice: {
+        parameters: {
+            query?: {
+                /** @description Cursor dari `data.next_cursor` halaman sebelumnya (opaque). */
+                cursor?: string;
+                /** @description Jumlah item (1-100, bawaan 20). */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description ID pesanan korporat (UUID). */
+                corporate_order_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Daftar kehadiran. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BackofficeAttendanceListEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan Layanan Pelanggan. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Pesanan tidak ditemukan. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3290: pesanan belum Terjadwal atau Selesai. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Parameter tidak valid (cursor atau limit). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Galat internal, termasuk pencatatan audit gagal (tanpa data). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    corporate_order_attendance_record: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID pesanan korporat (UUID). */
+                corporate_order_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BackofficeAttendanceRequest"];
+            };
+        };
+        responses: {
+            /** @description Kehadiran tersimpan (atau tidak ada perubahan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AttendanceRecordedEnvelope"];
+                };
+            };
+            /** @description Badan permintaan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan Layanan Pelanggan. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Pesanan tidak ditemukan. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3290: pesanan belum Terjadwal atau Selesai. 3291: hari pelaksanaan belum tiba. 3005: kehadiran sedang dicatat bersamaan; coba lagi. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789). */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan bukan application/json. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Isian tidak valid: jumlah catatan, rujukan peserta tidak valid, berulang, atau bukan peserta pesanan ini, status tidak dikenal, atau field tidak dikenal. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Galat internal. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     corporate_order_schedule_set: {
         parameters: {
             query?: never;
@@ -13877,6 +14444,168 @@ export interface operations {
             };
             /** @description 1001: isian tidak valid (kode metode, komponen tarif, QRIS dibebankan ke pembayar, tanggal lampau). */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    corporate_payment_reconciliation_list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Daftar putaran. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReconciliationRunListEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan Keuangan. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    corporate_payment_reconciliation_run: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Putaran tercatat beserta temuannya. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReconciliationRunCreatedEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan Keuangan. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3151: pembayaran lewat payment gateway belum dikonfigurasi; tidak ada yang diperiksa. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    corporate_payment_reconciliation_detail: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID putaran (UUID). */
+                reconciliation_run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Detail putaran. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReconciliationRunDetailEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan Keuangan. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Putaran tidak ditemukan. */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

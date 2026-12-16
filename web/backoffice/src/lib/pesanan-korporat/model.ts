@@ -105,3 +105,18 @@ export function formatJadwal(iso: string, zona: string): string {
 export const labelLokasi = (l: string): string => (l === "onsite" ? "On-site (di kantor perusahaan)" : l === "partner_site" ? "Di rekanan" : "-");
 
 export const rutePesanan = (id: string): string => `/pesanan-korporat/${encodeURIComponent(id)}`;
+
+/** Label status kehadiran peserta (US-1912; "Hadir" = datang dan pemeriksaan dimulai pada hari layanan, KEPUTUSAN-1788). */
+export const LABEL_STATUS_KEHADIRAN: Readonly<Record<string, { readonly label: string; readonly tone: BadgeTone }>> = {
+  attended: { label: "Hadir", tone: "success" },
+  absent: { label: "Tidak hadir", tone: "danger" },
+  not_recorded: { label: "Belum dicatat", tone: "neutral" },
+};
+
+export function labelStatusKehadiran(status: string): { readonly label: string; readonly tone: BadgeTone } {
+  return (Object.hasOwn(LABEL_STATUS_KEHADIRAN, status) ? LABEL_STATUS_KEHADIRAN[status] : undefined) ?? { label: "Status belum diketahui", tone: "neutral" };
+}
+
+/** Pencatat kehadiran berlaku. */
+export const labelPencatatKehadiran = (pencatat: string | null | undefined): string =>
+  pencatat === "partner" ? "Sistem klinik" : pencatat === "backoffice" ? "Layanan Pelanggan" : "-";

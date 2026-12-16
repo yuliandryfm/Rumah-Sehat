@@ -2798,6 +2798,218 @@
         ]
       }
     },
+    "/patient/v1/corporate-services/{corporate_order_id}/result-sharing-consent": {
+      "get": {
+        "tags": [
+          "corporate-service"
+        ],
+        "summary": "Persetujuan berbagi ringkasan hasil untuk layanan korporat yang Anda tautkan (US-1913 AC1): perusahaan penerima,\nteks persetujuan yang berlaku (tujuan dan jenis ringkasan; draf sampai L-18), dan keputusan terakhir Anda. Bawaan\ntidak berbagi. Pesanan yang tidak Anda tautkan = `404`.",
+        "operationId": "patient_corporate_result_sharing_consent_get",
+        "parameters": [
+          {
+            "name": "corporate_order_id",
+            "in": "path",
+            "description": "ID pesanan korporat (UUID) dari daftar layanan korporat.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Keadaan persetujuan berbagi.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResultSharingConsentEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan akun pasien.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "3001: pesanan tidak ada atau tidak ditautkan akun ini (KU-03).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia (termasuk teks persetujuan belum tersedia).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "corporate-service"
+        ],
+        "summary": "Beri atau tarik persetujuan berbagi ringkasan hasil (US-1913 AC2). Bukti tersimpan per versi teks; penarikan\nberlaku ke depan. Keputusan yang sama atas versi yang sama tidak dicatat ulang. Versi teks bukan versi berlaku =\n`409 3106`.",
+        "operationId": "patient_corporate_result_sharing_consent_put",
+        "parameters": [
+          {
+            "name": "corporate_order_id",
+            "in": "path",
+            "description": "ID pesanan korporat (UUID) dari daftar layanan korporat.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResultSharingConsentRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Keputusan tersimpan (atau sudah sama).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResultSharingConsentEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan akun pasien.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "3001: pesanan tidak ada atau tidak ditautkan akun ini (KU-03).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "3106: teks persetujuan telah berubah; muat ulang lalu putuskan kembali.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Badan permintaan terlalu besar.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Badan bukan application/json.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Isian tidak valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia (termasuk teks persetujuan belum tersedia).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/patient/v1/data-subject-requests": {
       "get": {
         "tags": [
@@ -9343,6 +9555,178 @@
           }
         },
         "additionalProperties": false
+      },
+      "ResultSharingConsentDto": {
+        "type": "object",
+        "description": "Keadaan persetujuan berbagi ringkasan hasil untuk satu layanan korporat peserta.",
+        "required": [
+          "corporate_order_id",
+          "company_name",
+          "sharing",
+          "decision",
+          "decided_at",
+          "decided_text_version_id",
+          "text"
+        ],
+        "properties": {
+          "company_name": {
+            "type": "string",
+            "description": "Perusahaan penerima ringkasan (AC1).",
+            "example": "PT Contoh Sintetis"
+          },
+          "corporate_order_id": {
+            "type": "string",
+            "example": "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2d"
+          },
+          "decided_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Waktu keputusan terakhir."
+          },
+          "decided_text_version_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Versi teks yang menjadi dasar keputusan terakhir (dapat berbeda dari `text` bila versi baru sudah terbit)."
+          },
+          "decision": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ResultSharingDecisionDto",
+                "description": "Keputusan terakhir; `null` = belum pernah memutuskan."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sharing": {
+            "type": "boolean",
+            "description": "`true` hanya bila keputusan terakhir memberi persetujuan; bawaan `false` (AC1)."
+          },
+          "text": {
+            "$ref": "#/components/schemas/ResultSharingTextDto"
+          }
+        }
+      },
+      "ResultSharingConsentEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons persetujuan berbagi ringkasan hasil (ADR-034 butir 1).",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/ResultSharingConsentDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "ResultSharingConsentRequest": {
+        "type": "object",
+        "description": "Memberi atau menarik persetujuan berbagi ringkasan hasil (AC2). Kirim versi teks yang ditampilkan dari\n`GET .../result-sharing-consent`.",
+        "required": [
+          "consent_text_version_id",
+          "decision"
+        ],
+        "properties": {
+          "consent_text_version_id": {
+            "type": "string",
+            "description": "`text.consent_text_version_id` yang ditampilkan kepada peserta.",
+            "example": "01a2008d-7400-7000-8000-000000000d01",
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+          },
+          "decision": {
+            "$ref": "#/components/schemas/ResultSharingDecisionDto"
+          }
+        },
+        "additionalProperties": false
+      },
+      "ResultSharingDecisionDto": {
+        "type": "string",
+        "description": "Keputusan peserta.",
+        "enum": [
+          "granted",
+          "withdrawn"
+        ]
+      },
+      "ResultSharingTextDto": {
+        "type": "object",
+        "description": "Teks persetujuan berbagi ringkasan yang berlaku.",
+        "required": [
+          "consent_text_version_id",
+          "version_label",
+          "sections",
+          "contact_title",
+          "contact_body",
+          "checkbox_label"
+        ],
+        "properties": {
+          "checkbox_label": {
+            "type": "string",
+            "description": "Label kotak centang persetujuan. Kotak tidak tercentang otomatis (AC1)."
+          },
+          "consent_text_version_id": {
+            "type": "string",
+            "example": "01a2008d-7400-7000-8000-000000000d01"
+          },
+          "contact_body": {
+            "type": "string"
+          },
+          "contact_title": {
+            "type": "string",
+            "example": "Kontak Ruang Sehat"
+          },
+          "draft_notice": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Penanda teks draf yang belum final (`null` untuk teks final; teks final menunggu L-18)."
+          },
+          "sections": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ResultSharingTextSectionDto"
+            },
+            "description": "Tujuh bagian, urut (a)-(g); jenis ringkasan dan tujuan ada di bagian `data_types` dan `purpose`."
+          },
+          "version_label": {
+            "type": "string",
+            "example": "0.1-draf"
+          }
+        }
+      },
+      "ResultSharingTextSectionDto": {
+        "type": "object",
+        "description": "Satu bagian teks persetujuan.",
+        "required": [
+          "code",
+          "title",
+          "body"
+        ],
+        "properties": {
+          "body": {
+            "type": "string",
+            "description": "Teks biasa (bukan HTML)."
+          },
+          "code": {
+            "type": "string",
+            "description": "Kode tetap bagian Pasal 21 ayat (1) UU PDP (`legal_basis`, `purpose`, `data_types`, `document_retention`,\n`collected_information`, `processing_period`, `subject_rights`).",
+            "example": "purpose"
+          },
+          "title": {
+            "type": "string",
+            "example": "(b) Tujuan pemrosesan"
+          }
+        }
       },
       "ScheduledOrderKindDto": {
         "type": "string",

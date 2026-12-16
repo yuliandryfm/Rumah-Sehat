@@ -7,6 +7,11 @@ type S = BackofficeComponents["schemas"];
 export type PesananKorporat = S["BackofficeCorporateOrderSummaryDto"];
 export type DetailPesananKorporat = S["BackofficeCorporateOrderDetailDto"];
 export type HasilJadwal = S["CorporateOrderScheduledDto"];
+export type DaftarKehadiran = S["BackofficeAttendanceListDto"];
+export type PesertaKehadiran = S["BackofficeAttendanceItemDto"];
+export type HasilCatatKehadiran = S["AttendanceRecordedDto"];
+/** Status yang dapat dicatat dari laporan klinik (KEPUTUSAN-1788). */
+export type StatusCatatKehadiran = "attended" | "absent";
 
 export interface Gagal {
   readonly ok: false;
@@ -28,6 +33,8 @@ export interface Halaman {
 const PESAN_KODE: Record<string, string> = {
   [RC.csrfDitolak]: "Permintaan tidak dapat diverifikasi. Muat ulang halaman lalu coba lagi.",
   [RC.pesananBelumLunas]: "Pesanan belum lunas, jadi belum dapat dijadwalkan.",
+  [RC.kehadiranBelumTersedia]: "Kehadiran hanya dapat dicatat untuk pesanan Terjadwal atau Selesai.",
+  [RC.kehadiranSebelumHariLayanan]: "Kehadiran baru dapat dicatat mulai hari pelaksanaan.",
   [RC.konflikStatus]: "Pesanan ini sudah tidak dapat dijadwalkan (status berubah, misalnya sudah terjadwal atau dibatalkan). Muat ulang halaman.",
 };
 
@@ -53,6 +60,13 @@ export interface KlienPesananKorporat {
   detail(id: string): Promise<Hasil<DetailPesananKorporat>>;
   /** Menetapkan jadwal (US-1911 AC1); `mulai` RFC 3339 dengan offset zona klinik. */
   jadwalkan(id: string, mulai: string): Promise<Hasil<HasilJadwal>>;
+  /** Peserta pesanan dengan kehadiran berlaku (US-1912, KEPUTUSAN-1788); server mencatat pembukaan (E-05). */
+  kehadiran(id: string, cursor?: string): Promise<Hasil<DaftarKehadiran>>;
+  /** Mencatat kehadiran dari laporan klinik tanpa integrasi; satu catatan salah menolak semuanya. */
+  catatKehadiran(
+    id: string,
+    catatan: readonly { readonly participant_ref: string; readonly status: StatusCatatKehadiran }[],
+  ): Promise<Hasil<HasilCatatKehadiran>>;
 }
 
 interface Respons {
@@ -91,6 +105,21 @@ export function buatKlienPesananKorporat(csrfToken: string, opsi: OpsiKlien = {}
       kerjakan(
         c.GET("/backoffice/v1/corporate-orders/{corporate_order_id}", { params: { path: { corporate_order_id: id } } }),
         (r) => bacaData(r.data) as DetailPesananKorporat,
+      ),
+    kehadiran: (id, cursor) =>
+      kerjakan(
+        c.GET("/backoffice/v1/corporate-orders/{corporate_order_id}/attendance", {
+          params: { path: { corporate_order_id: id }, query: { limit: 100, ...(cursor === undefined ? {} : { cursor }) } },
+        }),
+        (r) => bacaData(r.data) as DaftarKehadiran,
+      ),
+    catatKehadiran: (id, catatan) =>
+      kerjakan(
+        c.POST("/backoffice/v1/corporate-orders/{corporate_order_id}/attendance", {
+          params: { path: { corporate_order_id: id } },
+          body: { records: catatan.map((x) => ({ participant_ref: x.participant_ref, status: x.status })) },
+        }),
+        (r) => bacaData(r.data) as HasilCatatKehadiran,
       ),
     jadwalkan: (id, mulai) =>
       kerjakan(

@@ -6,6 +6,7 @@ import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 import {
   buatKlienPesananKorporat,
   galatPesanan,
+  type DaftarKehadiran,
   type DetailPesananKorporat as Detail,
   type HasilJadwal,
   type KlienPesananKorporat,
@@ -69,7 +70,43 @@ const detail = (o: Partial<PesananKorporat> = {}, d: Partial<Detail> = {}): Deta
 
 const ok = <T,>(data: T) => Promise.resolve({ ok: true as const, data });
 const tidakDipakai = () => Promise.reject(new Error("tidak dipanggil"));
-const klien = (o: Partial<KlienPesananKorporat>): KlienPesananKorporat => ({ daftar: tidakDipakai, detail: tidakDipakai, jadwalkan: tidakDipakai, ...o });
+const REF_A = "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a31";
+const REF_B = "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a32";
+const daftarKehadiran = (o: Partial<DaftarKehadiran> = {}): DaftarKehadiran => ({
+  counts: { total: 2, attended: 1, absent: 0, not_recorded: 1 },
+  recordable: true,
+  items: [
+    {
+      participant_ref: REF_A,
+      full_name: "Andi Pratama",
+      birth_date: "1990-04-12",
+      employee_number: "EMP-001",
+      attendance_status: "attended",
+      recorded_by: "partner",
+      recorded_at: "2027-01-20T02:15:00Z",
+    },
+    {
+      participant_ref: REF_B,
+      full_name: "Bunga Lestari",
+      birth_date: "1992-08-01",
+      employee_number: null,
+      attendance_status: "not_recorded",
+      recorded_by: null,
+      recorded_at: null,
+    },
+  ],
+  next_cursor: null,
+  has_more: false,
+  ...o,
+});
+const klien = (o: Partial<KlienPesananKorporat>): KlienPesananKorporat => ({
+  daftar: tidakDipakai,
+  detail: tidakDipakai,
+  jadwalkan: tidakDipakai,
+  kehadiran: () => ok(daftarKehadiran()),
+  catatKehadiran: tidakDipakai,
+  ...o,
+});
 const json = (status: number, badan: unknown) =>
   Promise.resolve(new Response(JSON.stringify(badan), { status, headers: { "content-type": "application/json" } }));
 
@@ -277,5 +314,77 @@ describe("DetailPesananKorporat", () => {
     render(<DetailPesananKorporat csrfToken="c" pesananId={ID} klien={klien({ detail: () => ok(detail({}, { partner_time_zone: "Europe/Berlin" })) })} />);
     expect(await screen.findByText("Zona waktu klinik tidak dikenal")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Tetapkan jadwal" })).toBeNull();
+  });
+});
+
+describe("kehadiran peserta (US-1912, KEPUTUSAN-1788)", () => {
+  const terjadwal = () => detail({ status: "scheduled" });
+
+  // trace: US-1912, KEPUTUSAN-1788 (Layanan Pelanggan mencatat dari laporan klinik; hanya perubahan dikirim)
+  test("Layanan Pelanggan mencatat kehadiran: hanya perubahan dikirim, pencatat sistem klinik tampil", async () => {
+    const catatKehadiran = vi.fn(() => ok({ recorded_count: 2, unchanged_count: 0 }));
+    const { container } = render(
+      <DetailPesananKorporat csrfToken="c" pesananId={ID} klien={klien({ detail: () => ok(terjadwal()), catatKehadiran })} />,
+    );
+    expect(await screen.findByRole("heading", { name: "Kehadiran peserta" })).toBeTruthy();
+    expect(await screen.findByText("Hadir 1 · Tidak hadir 0 · Belum dicatat 1 dari 2 peserta.")).toBeTruthy();
+    expect(screen.getByText(/Sistem klinik ·/)).toBeTruthy();
+    expect(screen.getByText("Lahir 12/04/1990")).toBeTruthy();
+    expect(await pelanggaranA11y(container)).toEqual([]);
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Simpan kehadiran" }).disabled).toBe(true);
+    // Memilih status yang sama dengan yang tercatat bukan perubahan.
+    fireEvent.click(screen.getByRole("combobox", { name: "Kehadiran Andi Pratama" }));
+    fireEvent.click(within(screen.getByRole("listbox")).getByRole("option", { name: "Hadir" }));
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Simpan kehadiran" }).disabled).toBe(true);
+    fireEvent.click(screen.getByRole("combobox", { name: "Kehadiran Andi Pratama" }));
+    fireEvent.click(within(screen.getByRole("listbox")).getByRole("option", { name: "Tidak hadir" }));
+    fireEvent.click(screen.getByRole("combobox", { name: "Kehadiran Bunga Lestari" }));
+    fireEvent.click(within(screen.getByRole("listbox")).getByRole("option", { name: "Hadir" }));
+    fireEvent.click(screen.getByRole("button", { name: "Simpan kehadiran (2)" }));
+    await waitFor(() => {
+      expect(catatKehadiran).toHaveBeenCalledWith(ID, [
+        { participant_ref: REF_A, status: "absent" },
+        { participant_ref: REF_B, status: "attended" },
+      ]);
+    });
+    expect(await screen.findByText(/Kehadiran 2 peserta tersimpan/)).toBeTruthy();
+  });
+
+  test("negatif: sebelum hari pelaksanaan pilihan nonaktif tanpa tombol simpan; 409 3291 dari server tampil", async () => {
+    render(
+      <DetailPesananKorporat
+        csrfToken="c"
+        pesananId={ID}
+        klien={klien({ detail: () => ok(terjadwal()), kehadiran: () => ok(daftarKehadiran({ recordable: false })) })}
+      />,
+    );
+    expect(await screen.findByText("Belum hari pelaksanaan")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Simpan kehadiran/ })).toBeNull();
+    expect(galatPesanan(409, amplopGalat(RC.kehadiranSebelumHariLayanan)).pesan).toBe(
+      "Kehadiran baru dapat dicatat mulai hari pelaksanaan.",
+    );
+    expect(galatPesanan(409, amplopGalat(RC.kehadiranBelumTersedia)).pesan).toBe(
+      "Kehadiran hanya dapat dicatat untuk pesanan Terjadwal atau Selesai.",
+    );
+    expect(galatPesanan(403, null).pesan).toBe("Menu ini hanya untuk sub-peran Layanan Pelanggan.");
+  });
+
+  test("pesanan belum Terjadwal tidak memuat kehadiran", async () => {
+    const kehadiran = vi.fn(() => ok(daftarKehadiran()));
+    render(<DetailPesananKorporat csrfToken="c" pesananId={ID} klien={klien({ detail: () => ok(detail()), kehadiran })} />);
+    await screen.findByRole("button", { name: "Tetapkan jadwal" });
+    expect(screen.queryByRole("heading", { name: "Kehadiran peserta" })).toBeNull();
+    expect(kehadiran).not.toHaveBeenCalled();
+  });
+
+  test("klien memanggil rute kehadiran backoffice dengan badan records", async () => {
+    const f = vi.fn<(r: Request) => Promise<Response>>(() => json(200, amplop({ recorded_count: 1, unchanged_count: 0 })));
+    const api = buatKlienPesananKorporat("csrf", { fetch: f as unknown as typeof fetch, basis: "http://bff.invalid/bff" });
+    const h = await api.catatKehadiran(ID, [{ participant_ref: REF_A, status: "attended" }]);
+    expect(h.ok).toBe(true);
+    const req = f.mock.calls[0]?.[0];
+    expect(req?.method).toBe("POST");
+    expect(new URL(req?.url ?? "").pathname).toBe(`/bff/backoffice/v1/corporate-orders/${ID}/attendance`);
+    expect(await req?.json()).toEqual({ records: [{ participant_ref: REF_A, status: "attended" }] });
   });
 });

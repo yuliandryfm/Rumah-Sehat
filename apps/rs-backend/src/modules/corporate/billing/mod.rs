@@ -10,6 +10,8 @@
 //! gateway (`gateway_payment*.rs`), pelunasan otomatis oleh penerima kanal korporat (`gateway_payment_sink.rs`), dan
 //! halaman bayar DOKU tiruan untuk demo (`gateway_payment_sim.rs`, KEPUTUSAN-1773). CR-057 Paket 4A (US-1926 AC4-AC5):
 //! nomor faktur pajak klinik dicatat Keuangan atas invoice Lunas, koreksi lewat pembalik (`tax_invoice_ref.rs`).
+//! CR-057 Paket 5 (US-1924): rekonsiliasi harian pembayaran gateway (`reconciliation*.rs`; job harian di `rs-backend
+//! worker`, laporan Keuangan di backoffice).
 
 pub(super) mod config;
 mod document;
@@ -31,6 +33,11 @@ mod payment_dto;
 mod payment_http;
 mod payment_repo;
 mod read;
+pub(super) mod reconciliation;
+mod reconciliation_domain;
+mod reconciliation_dto;
+mod reconciliation_http;
+mod reconciliation_repo;
 mod replace;
 pub(super) mod repo;
 pub(super) mod service;
@@ -42,7 +49,9 @@ use authz::PolicyRouter;
 
 /// Rute backoffice invoice B2B dan mutasi bank/pelunasan (Keuangan; US-1909, US-1910).
 pub(super) fn backoffice_router() -> PolicyRouter<AppState> {
-    http::router().merge(payment_http::router())
+    http::router()
+        .merge(payment_http::router())
+        .merge(reconciliation_http::router())
 }
 
 /// Rute HR invoice B2B (`/v1/corporate/invoices*`), termasuk pembayaran lewat payment gateway (CR-057 Paket 3).

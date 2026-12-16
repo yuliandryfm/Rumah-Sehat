@@ -1,5 +1,6 @@
 //! Galat Partner Integration API dan pemetaannya ke kode umum terdaftar (coding-standards §3.2,
-//! docs/05-response-codes.md §3). Tanpa kode modul baru: semua kasus US-1401/US-1402 tertampung kode umum.
+//! docs/05-response-codes.md §3). Kasus US-1401/US-1402 tertampung kode umum; kehadiran peserta korporat (US-1917 AC4)
+//! memakai kode modul korporat `3290`/`3291` yang sama dengan Back Office.
 
 use envelope::{ApiError, FieldError, ResponseCode, codes};
 use std::fmt;
@@ -20,6 +21,10 @@ pub(super) enum GatewayError {
     NotFound,
     /// Kunci idempotensi sudah dipakai dengan isi berbeda (409 `3006`, KEPUTUSAN-126).
     IdempotencyConflict,
+    /// Kehadiran untuk pesanan yang tidak Terjadwal atau Selesai (409 `3290`, US-1912 AC1).
+    AttendanceUnavailable,
+    /// Kehadiran sebelum hari layanan (409 `3291`, KEPUTUSAN-1788).
+    AttendanceBeforeServiceDay,
     /// Batas laju per klien rekanan terlampaui (429 `1006`, ADR-014 butir 7).
     RateLimited,
     /// Database tidak tersedia (503 `9003`); rekanan mencoba lagi dengan kunci yang sama.
@@ -46,6 +51,8 @@ impl fmt::Display for GatewayError {
             Self::IdempotencyConflict => {
                 f.write_str("kunci idempotensi dipakai dengan isi berbeda")
             }
+            Self::AttendanceUnavailable => f.write_str("kehadiran belum tersedia"),
+            Self::AttendanceBeforeServiceDay => f.write_str("hari layanan belum tiba"),
             Self::RateLimited => f.write_str("terlalu banyak permintaan"),
             Self::Unavailable => f.write_str("layanan tidak tersedia"),
             Self::Internal(what) => write!(f, "galat internal: {what}"),
@@ -64,6 +71,8 @@ impl ApiError for GatewayError {
             Self::Validation(_) => codes::INVALID,
             Self::NotFound => codes::NOT_FOUND,
             Self::IdempotencyConflict => codes::IDEMPOTENCY_KEY_REUSED,
+            Self::AttendanceUnavailable => codes::CORPORATE_ATTENDANCE_UNAVAILABLE,
+            Self::AttendanceBeforeServiceDay => codes::CORPORATE_ATTENDANCE_BEFORE_SERVICE_DAY,
             Self::RateLimited => codes::RATE_LIMITED,
             Self::Unavailable => codes::UNAVAILABLE,
             Self::Internal(_) => codes::INTERNAL,
@@ -92,6 +101,8 @@ mod tests {
             (GatewayError::Validation(vec![]), "1001", 422),
             (GatewayError::NotFound, "3001", 404),
             (GatewayError::IdempotencyConflict, "3006", 409),
+            (GatewayError::AttendanceUnavailable, "3290", 409),
+            (GatewayError::AttendanceBeforeServiceDay, "3291", 409),
             (GatewayError::RateLimited, "1006", 429),
             (GatewayError::Unavailable, "9003", 503),
             (GatewayError::Internal("x"), "9001", 500),

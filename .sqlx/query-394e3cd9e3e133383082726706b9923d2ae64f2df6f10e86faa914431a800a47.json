@@ -1,0 +1,35 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.corporate_share_consent_record (id, corporate_client_id, corporate_order_id, corporate_participant_id, corporate_invitation_id, consent_text_version_id, action, channel, correlation_id) VALUES ($1, $2, $3, $4, $5, $6, $7, 'patient_app', $8) RETURNING created_at",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "corporate_share_consent_record",
+            "name": "created_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "394e3cd9e3e133383082726706b9923d2ae64f2df6f10e86faa914431a800a47"
+}

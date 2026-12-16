@@ -6,7 +6,10 @@
 //! metode tanpa tarif berlaku tidak ditawarkan (US-1927 AC3, tanpa angka tarif di kode).
 
 use super::gateway_payment_sink::CorporatePaymentSink;
-use crate::modules::payment::api::{DokuSimulation, NotificationProcessor, PaymentGateway};
+use super::reconciliation::{ActualFeeSource, SimulatedFeeSource, UnknownFeeSource};
+use crate::modules::payment::api::{
+    DokuSimulation, NotificationProcessor, PaymentConfirmationSink, PaymentGateway,
+};
 use foundation::Clock;
 use sqlx::PgPool;
 use std::fmt;
@@ -35,6 +38,8 @@ pub struct CorporatePayments {
     gateway: Arc<dyn PaymentGateway>,
     max_instruction_minutes: u32,
     processor: Arc<NotificationProcessor>,
+    sink: Arc<CorporatePaymentSink>,
+    fee_source: Arc<dyn ActualFeeSource>,
     simulation: Option<Arc<DokuSimulation>>,
 }
 
@@ -67,14 +72,24 @@ impl CorporatePayments {
     ) -> Result<Self, CorporatePaymentsConfigError> {
         check_minutes(max_instruction_minutes)?;
         let sink = Arc::new(CorporatePaymentSink::new(pool.clone(), clock));
-        let processor =
-            NotificationProcessor::new(pool, Arc::clone(&gateway)).with_corporate_sink(sink);
+        let processor = NotificationProcessor::new(pool, Arc::clone(&gateway))
+            .with_corporate_sink(Arc::clone(&sink) as Arc<dyn PaymentConfirmationSink>);
         Ok(Self {
             gateway,
             max_instruction_minutes,
             processor: Arc::new(processor),
+            sink,
+            fee_source: Arc::new(UnknownFeeSource),
             simulation: None,
         })
+    }
+
+    /// Sumber biaya aktual penyedia untuk rekonsiliasi (US-1924 AC4). Bawaan: belum diketahui (PT-36); mode simulasi:
+    /// biaya = tarif terkunci.
+    #[must_use]
+    pub fn with_fee_source(mut self, fee_source: Arc<dyn ActualFeeSource>) -> Self {
+        self.fee_source = fee_source;
+        self
     }
 
     /// Mode simulasi (KEPUTUSAN-1773): DOKU tiruan sebagai adaptor penyedia, dan halaman bayar demo diaktifkan. Pemanggil
@@ -86,9 +101,18 @@ impl CorporatePayments {
         max_instruction_minutes: u32,
     ) -> Result<Self, CorporatePaymentsConfigError> {
         let gateway: Arc<dyn PaymentGateway> = simulation.clone();
-        let mut payments = Self::new(pool, clock, gateway, max_instruction_minutes)?;
+        let mut payments = Self::new(pool, clock, gateway, max_instruction_minutes)?
+            .with_fee_source(Arc::new(SimulatedFeeSource));
         payments.simulation = Some(simulation);
         Ok(payments)
+    }
+
+    pub(super) fn sink(&self) -> &CorporatePaymentSink {
+        self.sink.as_ref()
+    }
+
+    pub(super) fn fee_source(&self) -> &dyn ActualFeeSource {
+        self.fee_source.as_ref()
     }
 
     pub(super) fn gateway(&self) -> &dyn PaymentGateway {

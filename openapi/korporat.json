@@ -2983,6 +2983,231 @@
         ]
       }
     },
+    "/v1/corporate/orders/{corporate_order_id}/attendance": {
+      "get": {
+        "tags": [
+          "corporate-orders"
+        ],
+        "summary": "Rekap kehadiran peserta satu pesanan perusahaan Anda yang Terjadwal atau Selesai (US-1912 AC1, AC2): jumlah hadir,\ntidak hadir, dan belum dicatat untuk seluruh pesanan, lalu peserta urut nama dengan status undangan dan status\nkehadiran. Kehadiran dicatat klinik pelaksana (lewat integrasi) atau Layanan Pelanggan dari laporan klinik. Tanpa\nnilai hasil, berkas hasil, catatan pemeriksa, atau penanda turunan hasil. Pembukaan tercatat di audit. Pesanan\nperusahaan lain dijawab sama dengan pesanan yang tidak ada (KU-03).",
+        "operationId": "corporate_order_attendance_recap",
+        "parameters": [
+          {
+            "name": "corporate_order_id",
+            "in": "path",
+            "description": "ID pesanan (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Cursor dari `data.next_cursor` halaman sebelumnya (opaque).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Jumlah item (1-100, bawaan 20).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "maximum": 100,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Rekap kehadiran.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CorporateAttendanceRecapEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, akun atau perusahaan nonaktif (`2004`), aktivasi akun belum selesai (`2007`), atau keanggotaan dicabut.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Perusahaan belum Aktif (menunggu verifikasi atau ditolak).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Pesanan tidak ditemukan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "3290: pesanan belum Terjadwal atau Selesai.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Parameter tidak valid (cursor atau limit).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Galat internal, termasuk pencatatan audit gagal (tanpa data).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/v1/corporate/orders/{corporate_order_id}/attendance-export": {
+      "get": {
+        "tags": [
+          "corporate-orders"
+        ],
+        "summary": "Unduh rekap kehadiran satu pesanan perusahaan Anda sebagai CSV (US-1912 AC3): nama, nomor induk karyawan, status\nundangan, dan status kehadiran seluruh peserta pesanan, hanya peserta perusahaan Anda. Sel yang dapat dibaca\nspreadsheet sebagai rumus diberi awalan `'`. Unduhan tercatat di audit sebelum isi dikirim; berkas tidak disimpan\ndi server.",
+        "operationId": "corporate_order_attendance_export",
+        "parameters": [
+          {
+            "name": "corporate_order_id",
+            "in": "path",
+            "description": "ID pesanan (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Isi berkas CSV rekap kehadiran (tanpa cache).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CorporateAttendanceExportEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, akun atau perusahaan nonaktif (`2004`), aktivasi akun belum selesai (`2007`), atau keanggotaan dicabut.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Perusahaan belum Aktif (menunggu verifikasi atau ditolak).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Pesanan tidak ditemukan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "3290: pesanan belum Terjadwal atau Selesai.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Galat internal, termasuk pencatatan audit gagal (tidak ada berkas).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/v1/corporate/orders/{corporate_order_id}/cancel": {
       "post": {
         "tags": [
@@ -5636,6 +5861,183 @@
             "description": "Waktu pengajuan terakhir (berubah saat diajukan ulang)."
           }
         }
+      },
+      "CorporateAttendanceCountsDto": {
+        "type": "object",
+        "description": "Jumlah peserta per status kehadiran untuk seluruh pesanan.",
+        "required": [
+          "total",
+          "attended",
+          "absent",
+          "not_recorded"
+        ],
+        "properties": {
+          "absent": {
+            "type": "integer",
+            "format": "int64",
+            "example": 2
+          },
+          "attended": {
+            "type": "integer",
+            "format": "int64",
+            "example": 18
+          },
+          "not_recorded": {
+            "type": "integer",
+            "format": "int64",
+            "example": 5
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Semua peserta pesanan.",
+            "example": 25
+          }
+        }
+      },
+      "CorporateAttendanceExportDto": {
+        "type": "object",
+        "description": "Isi berkas CSV rekap kehadiran di dalam amplop JSON (ADR-034; daftar endpoint berkas non-JSON hanya berubah dengan\npersetujuan user, jadi berkas dikirim sebagai teks dan disimpan browser sebagai `.csv`).",
+        "required": [
+          "file_name",
+          "content_type",
+          "content"
+        ],
+        "properties": {
+          "content": {
+            "type": "string",
+            "description": "Isi CSV (UTF-8 dengan BOM, baris CRLF, RFC 4180); sel yang dapat dibaca spreadsheet sebagai rumus diberi awalan `'`."
+          },
+          "content_type": {
+            "type": "string",
+            "description": "Jenis isi berkas.",
+            "example": "text/csv; charset=utf-8"
+          },
+          "file_name": {
+            "type": "string",
+            "description": "Nama berkas yang disarankan (huruf, angka, dan tanda hubung).",
+            "example": "kehadiran-1a2b3c4d.csv"
+          }
+        }
+      },
+      "CorporateAttendanceExportEnvelope": {
+        "type": "object",
+        "description": "Berkas CSV rekap kehadiran.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/CorporateAttendanceExportDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "CorporateAttendanceItemDto": {
+        "type": "object",
+        "description": "Satu peserta di rekap kehadiran HR. Tanpa kontak, data akun pasien, maupun data hasil pemeriksaan.",
+        "required": [
+          "participant_id",
+          "full_name",
+          "employee_number",
+          "invitation",
+          "attendance_status",
+          "attendance_recorded_at"
+        ],
+        "properties": {
+          "attendance_recorded_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Waktu kehadiran terakhir dicatat (RFC 3339); `null` bila belum dicatat.",
+            "example": "2027-03-01T02:15:00Z"
+          },
+          "attendance_status": {
+            "$ref": "#/components/schemas/CorporateAttendanceStatusDto"
+          },
+          "employee_number": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Nomor induk karyawan; `null` bila tidak diisi.",
+            "example": "EMP-0012"
+          },
+          "full_name": {
+            "type": "string",
+            "example": "Siti Rahma"
+          },
+          "invitation": {
+            "$ref": "#/components/schemas/CorporateInvitationDto"
+          },
+          "participant_id": {
+            "type": "string",
+            "description": "ID peserta perusahaan.",
+            "example": "01890a5d-ac96-774b-bcce-b302099a8057"
+          }
+        }
+      },
+      "CorporateAttendanceRecapDto": {
+        "type": "object",
+        "description": "Rekap kehadiran satu pesanan: jumlah seluruh pesanan dan satu halaman peserta urut nama.",
+        "required": [
+          "counts",
+          "items",
+          "next_cursor",
+          "has_more"
+        ],
+        "properties": {
+          "counts": {
+            "$ref": "#/components/schemas/CorporateAttendanceCountsDto"
+          },
+          "has_more": {
+            "type": "boolean",
+            "description": "Apakah masih ada peserta setelah halaman ini."
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CorporateAttendanceItemDto"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Cursor halaman berikutnya; `null` bila tidak ada."
+          }
+        }
+      },
+      "CorporateAttendanceRecapEnvelope": {
+        "type": "object",
+        "description": "Rekap kehadiran pesanan.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/CorporateAttendanceRecapDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "CorporateAttendanceStatusDto": {
+        "type": "string",
+        "description": "Status kehadiran peserta (US-1912 AC1).",
+        "enum": [
+          "attended",
+          "absent",
+          "not_recorded"
+        ]
       },
       "CorporateCompanyContactDto": {
         "type": "object",

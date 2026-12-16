@@ -4,6 +4,30 @@
  */
 
 export interface paths {
+    "/partner/v1/corporate-attendance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Kehadiran peserta pesanan korporat yang dilaksanakan rekanan pemanggil (US-1917 AC4, US-1912; KEPUTUSAN-1788):
+         *     `attended` = peserta datang dan pemeriksaan dimulai pada hari layanan, `absent` = tidak hadir. Peserta dirujuk dengan
+         *     `participant_ref` dari pesan `order_scheduled`. Hanya untuk pesanan Terjadwal atau Selesai dan mulai hari pelaksanaan
+         *     (tanggal jadwal di zona waktu jadwal). Mengirim status lain untuk peserta yang sama menggantikan catatan sebelumnya
+         *     (koreksi). Rujukan yang tidak dikenal, termasuk peserta pesanan rekanan lain, menolak seluruh pesan dengan jawaban
+         *     yang sama (ADR-014 butir 3). Wajib `Idempotency-Key` (kunci disimpan 7 hari). Tanpa data kesehatan.
+         */
+        post: operations["partner_corporate_attendance"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/partner/v1/services/{service_external_id}/slots": {
         parameters: {
             query?: never;
@@ -112,6 +136,53 @@ export interface components {
              */
             message: string;
         };
+        /** @description Kehadiran satu peserta. */
+        PartnerAttendanceRecordDto: {
+            /**
+             * @description `participants[].participant_ref` dari pesan `order_scheduled` (ID peserta dalam pesanan itu).
+             * @example 01890a5d-ac96-774b-bcce-b302099a8057
+             */
+            participant_ref: string;
+            status: components["schemas"]["PartnerAttendanceStatusDto"];
+        };
+        /**
+         * @description Pesan kehadiran peserta pesanan korporat: 1-500 catatan, setiap `participant_ref` sekali, boleh lintas pesanan
+         *     selama semuanya pesanan yang dilaksanakan rekanan pemanggil. Tanpa `partner_id`: rekanan dari kredensial.
+         */
+        PartnerAttendanceRequest: {
+            records: components["schemas"]["PartnerAttendanceRecordDto"][];
+        };
+        /** @description Hasil pesan kehadiran (kiriman ulang dengan kunci yang sama mengembalikan isi yang sama). */
+        PartnerAttendanceResultDto: {
+            /**
+             * Format: date-time
+             * @description Waktu pesan diterima (jam server).
+             * @example 2027-03-01T02:00:00Z
+             */
+            received_at: string;
+            /**
+             * Format: int64
+             * @description Peserta yang kehadirannya baru dicatat atau berubah.
+             * @example 3
+             */
+            recorded_count: number;
+            /**
+             * Format: int64
+             * @description Peserta yang statusnya sama dengan yang sudah tercatat.
+             * @example 0
+             */
+            unchanged_count: number;
+        };
+        /** @description Hasil pesan kehadiran. */
+        PartnerAttendanceResultEnvelope: {
+            data: components["schemas"]["PartnerAttendanceResultDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /**
+         * @description Status kehadiran yang dicatat klinik (KEPUTUSAN-1788).
+         * @enum {string}
+         */
+        PartnerAttendanceStatusDto: "attended" | "absent";
         /**
          * @description Pesan perubahan slot: 1-500 butir gabungan `upserts` dan `removals`, ID slot tidak berulang. Tanpa `partner_id`:
          *     rekanan dari kredensial.
@@ -295,6 +366,124 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    partner_corporate_attendance: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Kunci unik per pesan dari rekanan: 1-128 karakter ASCII terlihat. Dipakai ulang hanya untuk mengirim ulang pesan yang sama. */
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Maks. 524.288 byte. */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PartnerAttendanceRequest"];
+            };
+        };
+        responses: {
+            /** @description Kehadiran tersimpan (atau kiriman ulang pesan yang sama, atau tidak ada perubahan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PartnerAttendanceResultEnvelope"];
+                };
+            };
+            /** @description 1003: JSON tidak sah, Idempotency-Key tidak ada atau tidak sah, atau badan tidak terbaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 2001: token tidak sah, bukan realm integrasi, atau klien tidak aktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3001: Partner Integration API tidak diaktifkan di lingkungan ini. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3006: Idempotency-Key sudah dipakai dengan isi berbeda. 3290: pesanan peserta belum Terjadwal atau Selesai. 3291: hari pelaksanaan belum tiba. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 1005: badan melebihi 524.288 byte. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 1004: Content-Type bukan application/json. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 1001: isian tidak valid (jumlah catatan, rujukan bukan UUID, berulang, atau tidak dikenal untuk rekanan ini, status tidak dikenal); seluruh pesan ditolak. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 1006: batas laju klien terlampaui. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 9001: galat tak terduga. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 9003: layanan tidak tersedia; kirim ulang dengan kunci yang sama. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     partner_slot_snapshot: {
         parameters: {
             query?: never;

@@ -50,8 +50,8 @@ pub use super::http::{
 };
 pub use super::notification_job::{
     ConfirmedPayment, JOB_TYPE as NOTIFICATION_JOB_TYPE, NotBuiltSink, NotificationProcessor,
-    PaymentConfirmationSink, ProcessOutcome, SinkFuture, SinkOutcome, SinkUnavailable,
-    job_types as notification_job_types,
+    PaymentConfirmationSink, ProcessOutcome, SinkFuture, SinkOutcome, SinkUnavailable, StatusCheck,
+    check_payment_status, job_types as notification_job_types,
 };
 pub use super::reference::{GatewayOrderRef, InvalidOrderRef, PaymentChannel, classify};
 pub use super::service::Ingested;

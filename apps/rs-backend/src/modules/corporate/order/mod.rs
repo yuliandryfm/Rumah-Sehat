@@ -5,9 +5,12 @@
 //! milik Paket 5. CR-051 P4: pratinjau peserta pilihan grup dan snapshot peserta saat konfirmasi (`participants.rs`,
 //! `selection.rs`, `participant_repo.rs`). CR-051 P6 (US-1920): pembatalan pesanan oleh HR sebelum dibayar
 //! (`cancel.rs`, bersama `billing::order_cancel`). US-1911: penetapan jadwal setelah lunas oleh admin Ruang Sehat
-//! (`schedule.rs`), daftar dan detail backoffice dengan penanda klinik tanpa integrasi aktif (`backoffice.rs`, TD-740(f)), dan layanan korporat peserta di aplikasi pasien (`patient_services.rs`), rute di `schedule_http.rs`. Hanya [`router`] dan item yang diekspor ulang `corporate::api` yang terlihat di
+//! (`schedule.rs`), daftar dan detail backoffice dengan penanda klinik tanpa integrasi aktif (`backoffice.rs`, TD-740(f)), dan layanan korporat peserta di aplikasi pasien (`patient_services.rs`), rute di `schedule_http.rs`. US-1912/US-1917 AC4: kehadiran peserta (`attendance.rs`, rute HR dan backoffice di
+//! `attendance_http.rs`; pesan rekanan lewat `corporate::api::record_partner_attendance`). Hanya [`router`] dan item yang diekspor ulang `corporate::api` yang terlihat di
 //! luar submodul.
 
+pub(super) mod attendance;
+mod attendance_http;
 mod backoffice;
 mod cancel;
 mod confirm;
@@ -32,12 +35,14 @@ use authz::PolicyRouter;
 
 /// Rute HR pesanan korporat.
 pub(super) fn router() -> PolicyRouter<AppState> {
-    http::router()
+    http::router().merge(attendance_http::hr_router())
 }
 
 /// Rute backoffice pesanan korporat (daftar, detail, dan penetapan jadwal, US-1911).
 pub(super) fn backoffice_router() -> PolicyRouter<AppState> {
-    schedule_http::backoffice_router()
+    PolicyRouter::new()
+        .merge(schedule_http::backoffice_router())
+        .merge(attendance_http::backoffice_router())
 }
 
 /// Rute aplikasi pasien pesanan korporat (layanan korporat peserta dan jadwalnya, US-1911 AC3).

@@ -72,6 +72,8 @@ pub(in crate::modules::corporate) static ATTEMPT_POLICY: ObjectPolicy = ObjectPo
         FieldRule::value("amount_idr"),
         FieldRule::value("reason_code"),
         FieldRule::value("assessment"),
+        // US-1924 AC2: `notification` atau `status_check` (dana yang ditemukan rekonsiliasi tanpa notifikasi).
+        FieldRule::value("confirmation_source"),
     ],
 );
 

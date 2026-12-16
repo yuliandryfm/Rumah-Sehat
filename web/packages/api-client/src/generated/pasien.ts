@@ -522,6 +522,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/patient/v1/corporate-services/{corporate_order_id}/result-sharing-consent": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Persetujuan berbagi ringkasan hasil untuk layanan korporat yang Anda tautkan (US-1913 AC1): perusahaan penerima,
+         *     teks persetujuan yang berlaku (tujuan dan jenis ringkasan; draf sampai L-18), dan keputusan terakhir Anda. Bawaan
+         *     tidak berbagi. Pesanan yang tidak Anda tautkan = `404`.
+         */
+        get: operations["patient_corporate_result_sharing_consent_get"];
+        /**
+         * Beri atau tarik persetujuan berbagi ringkasan hasil (US-1913 AC2). Bukti tersimpan per versi teks; penarikan
+         *     berlaku ke depan. Keputusan yang sama atas versi yang sama tidak dicatat ulang. Versi teks bukan versi berlaku =
+         *     `409 3106`.
+         */
+        put: operations["patient_corporate_result_sharing_consent_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/patient/v1/data-subject-requests": {
         parameters: {
             query?: never;
@@ -2815,6 +2841,78 @@ export interface components {
              * @example pasien.contoh@example.com
              */
             email: string;
+        };
+        /** @description Keadaan persetujuan berbagi ringkasan hasil untuk satu layanan korporat peserta. */
+        ResultSharingConsentDto: {
+            /**
+             * @description Perusahaan penerima ringkasan (AC1).
+             * @example PT Contoh Sintetis
+             */
+            company_name: string;
+            /** @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2d */
+            corporate_order_id: string;
+            /**
+             * Format: date-time
+             * @description Waktu keputusan terakhir.
+             */
+            decided_at: string | null;
+            /** @description Versi teks yang menjadi dasar keputusan terakhir (dapat berbeda dari `text` bila versi baru sudah terbit). */
+            decided_text_version_id: string | null;
+            decision: components["schemas"]["ResultSharingDecisionDto"] | null;
+            /** @description `true` hanya bila keputusan terakhir memberi persetujuan; bawaan `false` (AC1). */
+            sharing: boolean;
+            text: components["schemas"]["ResultSharingTextDto"];
+        };
+        /** @description Bentuk dokumentasi respons persetujuan berbagi ringkasan hasil (ADR-034 butir 1). */
+        ResultSharingConsentEnvelope: {
+            data: components["schemas"]["ResultSharingConsentDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /**
+         * @description Memberi atau menarik persetujuan berbagi ringkasan hasil (AC2). Kirim versi teks yang ditampilkan dari
+         *     `GET .../result-sharing-consent`.
+         */
+        ResultSharingConsentRequest: {
+            /**
+             * @description `text.consent_text_version_id` yang ditampilkan kepada peserta.
+             * @example 01a2008d-7400-7000-8000-000000000d01
+             */
+            consent_text_version_id: string;
+            decision: components["schemas"]["ResultSharingDecisionDto"];
+        };
+        /**
+         * @description Keputusan peserta.
+         * @enum {string}
+         */
+        ResultSharingDecisionDto: "granted" | "withdrawn";
+        /** @description Teks persetujuan berbagi ringkasan yang berlaku. */
+        ResultSharingTextDto: {
+            /** @description Label kotak centang persetujuan. Kotak tidak tercentang otomatis (AC1). */
+            checkbox_label: string;
+            /** @example 01a2008d-7400-7000-8000-000000000d01 */
+            consent_text_version_id: string;
+            contact_body: string;
+            /** @example Kontak Ruang Sehat */
+            contact_title: string;
+            /** @description Penanda teks draf yang belum final (`null` untuk teks final; teks final menunggu L-18). */
+            draft_notice?: string | null;
+            /** @description Tujuh bagian, urut (a)-(g); jenis ringkasan dan tujuan ada di bagian `data_types` dan `purpose`. */
+            sections: components["schemas"]["ResultSharingTextSectionDto"][];
+            /** @example 0.1-draf */
+            version_label: string;
+        };
+        /** @description Satu bagian teks persetujuan. */
+        ResultSharingTextSectionDto: {
+            /** @description Teks biasa (bukan HTML). */
+            body: string;
+            /**
+             * @description Kode tetap bagian Pasal 21 ayat (1) UU PDP (`legal_basis`, `purpose`, `data_types`, `document_retention`,
+             *     `collected_information`, `processing_period`, `subject_rights`).
+             * @example purpose
+             */
+            code: string;
+            /** @example (b) Tujuan pemrosesan */
+            title: string;
         };
         /**
          * @description Jenis pesanan terjadwal.
@@ -5295,6 +5393,173 @@ export interface operations {
                 };
             };
             /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    patient_corporate_result_sharing_consent_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID pesanan korporat (UUID) dari daftar layanan korporat. */
+                corporate_order_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Keadaan persetujuan berbagi. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResultSharingConsentEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan akun pasien. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3001: pesanan tidak ada atau tidak ditautkan akun ini (KU-03). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia (termasuk teks persetujuan belum tersedia). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    patient_corporate_result_sharing_consent_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID pesanan korporat (UUID) dari daftar layanan korporat. */
+                corporate_order_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResultSharingConsentRequest"];
+            };
+        };
+        responses: {
+            /** @description Keputusan tersimpan (atau sudah sama). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResultSharingConsentEnvelope"];
+                };
+            };
+            /** @description Badan permintaan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan akun pasien. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3001: pesanan tidak ada atau tidak ditautkan akun ini (KU-03). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3106: teks persetujuan telah berubah; muat ulang lalu putuskan kembali. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan permintaan terlalu besar. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan bukan application/json. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Isian tidak valid. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia (termasuk teks persetujuan belum tersedia). */
             503: {
                 headers: {
                     [name: string]: unknown;

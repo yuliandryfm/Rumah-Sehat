@@ -45,6 +45,9 @@ pub enum ConsentType {
     GuardianConsent,
     /// Persetujuan HR perusahaan saat mendaftarkan perusahaan (US-1901 AC1, F1-T101; PRD L-20).
     CorporateHrRegistration,
+    /// Persetujuan peserta korporat tertaut untuk membagikan ringkasan hasil ke perusahaan pemesan (US-1913, ADR-028
+    /// butir 3). Bukti dicatat modul Korporat di `corporate_share_consent_record`, bukan `consent_record`.
+    CorporateResultSharing,
 }
 
 impl ConsentType {
@@ -55,6 +58,7 @@ impl ConsentType {
             Self::FamilyAdultStatement => "family_adult_statement",
             Self::GuardianConsent => "guardian_consent",
             Self::CorporateHrRegistration => "corporate_hr_registration",
+            Self::CorporateResultSharing => "corporate_result_sharing",
         }
     }
 }

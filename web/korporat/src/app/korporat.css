@@ -598,6 +598,7 @@ h1, h2, h3 { font-family: var(--f-heading); }
 
 .kp-ubin-grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--s4); }
 .kp-ubin-grid--2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.kp-ubin-grid--3 { grid-template-columns: repeat(3, minmax(0, 1fr)); } /* US-1912: hadir, tidak hadir, belum dicatat */
 .kp-ubin { display: flex; align-items: flex-start; gap: var(--s4); min-width: 0; padding: var(--s5); background: var(--c-bg-surface); border-radius: var(--r-panel); box-shadow: var(--e1); }
 .kp-ubin__ikon { flex: none; width: 48px; height: 48px; display: grid; place-items: center; border-radius: var(--r-kp-butir); }
 .kp-ubin--teal .kp-ubin__ikon { background: var(--c-mint); color: var(--c-primary-strong); } /* K6 di atas mint */
@@ -659,6 +660,7 @@ h1, h2, h3 { font-family: var(--f-heading); }
 
 @media (max-width: 1199px) {
   .kp-ubin-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .kp-ubin-grid--3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .kp-layanan-grid { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 767px) {
@@ -813,3 +815,4 @@ h1, h2, h3 { font-family: var(--f-heading); }
 .kp-undangan__ket { color: var(--c-text-secondary); font-size: var(--t-caption-size); line-height: var(--t-caption-line); }
 /* Tombol teks sejajar kiri dengan badge (padding tombol dikompensasi), target sentuh tetap tinggi kontrol. */
 .kp-undangan__aksi { margin-inline-start: calc(-1 * var(--s4)); white-space: nowrap; }
+@media (max-width: 599px) { .kp-ubin-grid--3 { grid-template-columns: minmax(0, 1fr); } } /* US-1912: ubin kehadiran bertumpuk di ponsel */

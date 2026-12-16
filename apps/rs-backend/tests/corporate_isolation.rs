@@ -313,6 +313,19 @@ const PRODUCTION_CASES: &[Case] = &[
         path: "/v1/corporate/orders/{corporate_order_id}/participants/{corporate_participant_id}/invitation-resends",
         probe: Probe::Hr { body: None },
     },
+    // US-1912: rekap dan ekspor CSV kehadiran dengan `{corporate_order_id}` milik kedua perusahaan fixture (pesanan
+    // perusahaan lain `404` `3001`, tanpa event audit dan tanpa berkas). Pesanan fixture Menunggu pembayaran, jadi
+    // pembanding positif dijawab `409` `3290` tanpa data. Rekap, ekspor, audit, dan pencatatan di `corporate_attendance.rs`.
+    Case {
+        method: "GET",
+        path: "/v1/corporate/orders/{corporate_order_id}/attendance",
+        probe: Probe::Hr { body: None },
+    },
+    Case {
+        method: "GET",
+        path: "/v1/corporate/orders/{corporate_order_id}/attendance-export",
+        probe: Probe::Hr { body: None },
+    },
     Case {
         method: "GET",
         path: "/v1/corporate/invoices",

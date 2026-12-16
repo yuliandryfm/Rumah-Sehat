@@ -7,6 +7,9 @@
 //! (`413` `1005`), JSON (`400` `1003`), validasi seluruh isian (`422` `1001`, satu isian salah menolak seluruh pesan),
 //! lalu satu transaksi dengan kunci idempotensi (kiriman ulang = respons sama; isi berbeda `409` `3006`). Penolakan pesan
 //! rekanan terautentikasi dicatat di `integration_error_log` (US-1402 AC2) tanpa nilai dari pesan.
+//!
+//! US-1917 AC4 (KEPUTUSAN-1788): `POST /partner/v1/corporate-attendance` memakai urutan yang sama; isinya dicatat modul
+//! korporat (`corporate::api::record_partner_attendance`) di transaksi beraudit yang sama dengan kunci idempotensi.
 
 use super::api::PartnerApiServices;
 use super::domain::{self, MAX_BODY_BYTES, RawSlot};
@@ -16,6 +19,7 @@ use super::service::{self, Idempotency, SyncMessage};
 use crate::app::AppState;
 use crate::http_support::{ApiFailure, ApiSuccess};
 use crate::modules::catalog::api::{self as catalog, PartnerSlotView};
+use crate::modules::corporate::api as corporate;
 use crate::openapi::{ErrorEnvelope, envelope_schema};
 use crate::rate_limit::Verdict;
 use authz::{PartnerClient, Policy, PolicyRouter};
@@ -26,7 +30,7 @@ use axum::http::header::{CACHE_CONTROL, CONTENT_LENGTH, CONTENT_TYPE};
 use axum::http::{HeaderMap, HeaderValue};
 use axum::response::{IntoResponse, Response};
 use envelope::{ApiError, FieldError, Success};
-use foundation::CorrelationId;
+use foundation::{CorrelationId, Uuid};
 use http_body_util::{BodyExt, LengthLimitError, Limited};
 use observability::security;
 use serde::{Deserialize, Serialize};
@@ -42,6 +46,9 @@ pub(super) const SLOT_SNAPSHOT_ROUTE: &str = "/partner/v1/services/{service_exte
 /// Pola path baca satu slot.
 pub(super) const SLOT_READ_ROUTE: &str = "/partner/v1/slots/{external_id}";
 
+/// Path pesan kehadiran peserta pesanan korporat (US-1917 AC4).
+pub(super) const CORPORATE_ATTENDANCE_ROUTE: &str = "/partner/v1/corporate-attendance";
+
 /// Header kunci idempotensi (KEPUTUSAN-126).
 pub(super) const IDEMPOTENCY_KEY_HEADER: &str = "idempotency-key";
 
@@ -50,6 +57,7 @@ pub(super) fn router() -> PolicyRouter<AppState> {
         .routes(Policy::partner_client(), routes!(slot_changes))
         .routes(Policy::partner_client(), routes!(slot_snapshot))
         .routes(Policy::partner_client(), routes!(slot_read))
+        .routes(Policy::partner_client(), routes!(corporate_attendance))
 }
 
 /// Satu slot di pesan perubahan.
@@ -614,4 +622,163 @@ async fn slot_read(
         Ok(dto) => ok(cid, dto),
         Err(e) => fail(&state, cid, e),
     }
+}
+
+/// Status kehadiran yang dicatat klinik (KEPUTUSAN-1788).
+#[derive(Debug, Clone, Copy, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum PartnerAttendanceStatusDto {
+    /// Hadir: peserta datang dan pemeriksaan dimulai pada hari layanan.
+    Attended,
+    /// Tidak hadir.
+    Absent,
+}
+
+impl From<PartnerAttendanceStatusDto> for corporate::AttendanceStatus {
+    fn from(s: PartnerAttendanceStatusDto) -> Self {
+        match s {
+            PartnerAttendanceStatusDto::Attended => Self::Attended,
+            PartnerAttendanceStatusDto::Absent => Self::Absent,
+        }
+    }
+}
+
+/// Kehadiran satu peserta.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct PartnerAttendanceRecordDto {
+    /// `participants[].participant_ref` dari pesan `order_scheduled` (ID peserta dalam pesanan itu).
+    #[schema(example = "01890a5d-ac96-774b-bcce-b302099a8057")]
+    participant_ref: String,
+    status: PartnerAttendanceStatusDto,
+}
+
+/// Pesan kehadiran peserta pesanan korporat: 1-500 catatan, setiap `participant_ref` sekali, boleh lintas pesanan
+/// selama semuanya pesanan yang dilaksanakan rekanan pemanggil. Tanpa `partner_id`: rekanan dari kredensial.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct PartnerAttendanceRequest {
+    #[schema(min_items = 1, max_items = 500)]
+    records: Vec<PartnerAttendanceRecordDto>,
+}
+
+/// Hasil pesan kehadiran (kiriman ulang dengan kunci yang sama mengembalikan isi yang sama).
+#[derive(Debug, Serialize, ToSchema)]
+pub(super) struct PartnerAttendanceResultDto {
+    /// Peserta yang kehadirannya baru dicatat atau berubah.
+    #[schema(example = 3)]
+    recorded_count: u64,
+    /// Peserta yang statusnya sama dengan yang sudah tercatat.
+    #[schema(example = 0)]
+    unchanged_count: u64,
+    /// Waktu pesan diterima (jam server).
+    #[schema(format = DateTime, example = "2027-03-01T02:00:00Z")]
+    received_at: String,
+}
+
+envelope_schema!(
+    /// Hasil pesan kehadiran.
+    PartnerAttendanceResultEnvelope {
+        data: PartnerAttendanceResultDto
+    }
+);
+
+fn attendance_records(
+    req: PartnerAttendanceRequest,
+) -> Result<Vec<corporate::PartnerAttendanceRecord>, GatewayError> {
+    let mut errors = Vec::new();
+    let mut out = Vec::with_capacity(req.records.len());
+    for (i, r) in req.records.into_iter().enumerate() {
+        match Uuid::parse_str(&r.participant_ref) {
+            Ok(id) => out.push(corporate::PartnerAttendanceRecord {
+                participant_ref: id,
+                status: r.status.into(),
+            }),
+            Err(_) => errors.push(FieldError::new(
+                format!("records[{i}].participant_ref"),
+                "invalid_format",
+                "Rujukan peserta bukan UUID",
+            )),
+        }
+    }
+    if errors.is_empty() {
+        corporate::validate_partner_records(&out).map_err(GatewayError::Validation)?;
+        Ok(out)
+    } else {
+        Err(GatewayError::Validation(errors))
+    }
+}
+
+/// Kehadiran peserta pesanan korporat yang dilaksanakan rekanan pemanggil (US-1917 AC4, US-1912; KEPUTUSAN-1788):
+/// `attended` = peserta datang dan pemeriksaan dimulai pada hari layanan, `absent` = tidak hadir. Peserta dirujuk dengan
+/// `participant_ref` dari pesan `order_scheduled`. Hanya untuk pesanan Terjadwal atau Selesai dan mulai hari pelaksanaan
+/// (tanggal jadwal di zona waktu jadwal). Mengirim status lain untuk peserta yang sama menggantikan catatan sebelumnya
+/// (koreksi). Rujukan yang tidak dikenal, termasuk peserta pesanan rekanan lain, menolak seluruh pesan dengan jawaban
+/// yang sama (ADR-014 butir 3). Wajib `Idempotency-Key` (kunci disimpan 7 hari). Tanpa data kesehatan.
+#[utoipa::path(
+    post,
+    path = "/partner/v1/corporate-attendance",
+    tag = "partner-corporate-orders",
+    operation_id = "partner_corporate_attendance",
+    security(("bearer" = [])),
+    params(
+        ("Idempotency-Key" = String, Header, description = "Kunci unik per pesan dari rekanan: 1-128 karakter ASCII terlihat. Dipakai ulang hanya untuk mengirim ulang pesan yang sama.")
+    ),
+    request_body(content = PartnerAttendanceRequest, content_type = "application/json", description = "Maks. 524.288 byte."),
+    responses(
+        (status = 200, description = "Kehadiran tersimpan (atau kiriman ulang pesan yang sama, atau tidak ada perubahan).", body = PartnerAttendanceResultEnvelope, content_type = "application/json"),
+        (status = 400, description = "1003: JSON tidak sah, Idempotency-Key tidak ada atau tidak sah, atau badan tidak terbaca.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 401, description = "2001: token tidak sah, bukan realm integrasi, atau klien tidak aktif.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 404, description = "3001: Partner Integration API tidak diaktifkan di lingkungan ini.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 409, description = "3006: Idempotency-Key sudah dipakai dengan isi berbeda. 3290: pesanan peserta belum Terjadwal atau Selesai. 3291: hari pelaksanaan belum tiba.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 413, description = "1005: badan melebihi 524.288 byte.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 415, description = "1004: Content-Type bukan application/json.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 422, description = "1001: isian tidak valid (jumlah catatan, rujukan bukan UUID, berulang, atau tidak dikenal untuk rekanan ini, status tidak dikenal); seluruh pesan ditolak.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 429, description = "1006: batas laju klien terlampaui.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 500, description = "9001: galat tak terduga.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "9003: layanan tidak tersedia; kirim ulang dengan kunci yang sama.", body = ErrorEnvelope, content_type = "application/json")
+    )
+)]
+async fn corporate_attendance(
+    State(state): State<AppState>,
+    Extension(cid): Extension<CorrelationId>,
+    client: PartnerClient,
+    request: Request,
+) -> Response {
+    const KIND: &str = "corporate_attendance";
+    let services = tri!(&state, cid, &client, KIND, services(&state));
+    tri!(
+        &state,
+        cid,
+        &client,
+        KIND,
+        rate_limit(services, &client, CORPORATE_ATTENDANCE_ROUTE)
+    );
+    let inbound = tri!(
+        &state,
+        cid,
+        &client,
+        KIND,
+        read_message(services, request).await
+    );
+    let req: PartnerAttendanceRequest = tri!(&state, cid, &client, KIND, parse(&inbound.body));
+    let records = tri!(&state, cid, &client, KIND, attendance_records(req));
+    let data = tri!(
+        &state,
+        cid,
+        &client,
+        KIND,
+        service::record_attendance(
+            state.pool(),
+            state.clock(),
+            &client,
+            Idempotency {
+                key: &inbound.key,
+                request_hash: inbound.hash,
+            },
+            records,
+        )
+        .await
+    );
+    ok(cid, data)
 }

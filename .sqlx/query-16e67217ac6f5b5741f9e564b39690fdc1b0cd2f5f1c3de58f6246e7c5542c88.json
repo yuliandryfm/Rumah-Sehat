@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.b2b_payment_reconciliation_item (id, b2b_payment_reconciliation_run_id, b2b_payment_attempt_id, b2b_invoice_id, corporate_client_id, check_kind, attempt_status, gateway_status, gateway_amount_idr, finding, severity, locked_fee_idr, actual_fee_idr) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text",
+        "Text",
+        "Int8",
+        "Text",
+        "Text",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "16e67217ac6f5b5741f9e564b39690fdc1b0cd2f5f1c3de58f6246e7c5542c88"
+}

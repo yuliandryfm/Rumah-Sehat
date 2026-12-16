@@ -148,8 +148,10 @@ SELECT pg_temp.uji_nol('A19 trigger non-util di skema app hanya yang terdaftar d
                                              ('b2b_manual_settlement_note', 'tg_b2b_manual_note_reversal_guard'),  -- US-1925 AC4, pembalik hanya atas catatan asal disetujui, satu pembalik hidup
                                              ('corporate_order_manual_closure', 'tg_co_manual_closure_guard'),  -- US-1925 AC5, AC8, pengajuan dari status terkini, satu menunggu per pesanan
                                              ('corporate_order_status_event', 'tg_co_status_event_closed_manually'),  -- US-1925 AC8, Ditutup manual hanya lewat keputusan cocok, terminal (KEPUTUSAN-1639)
+                                             ('corporate_order_attendance', 'tg_co_attendance_guard'),  -- US-1912/US-1917 AC4, kehadiran hanya untuk pesanan Terjadwal/Selesai sejak hari layanan, catatan rekanan hanya oleh rekanan pelaksana (KEPUTUSAN-1788)
                                              ('corporate_invitation_status_event', 'tg_corp_inv_status_event_version_chain'),  -- US-1908, rantai versi riwayat undangan peserta
                                              ('corporate_invitation_state', 'tg_corp_inv_state_forward_only'),  -- US-1908, proyeksi undangan maju saja
+                                             ('corporate_share_consent_record', 'tg_corporate_share_consent_record_server_time'),  -- US-1913, jam server bukti persetujuan berbagi (urutan keputusan)
                                              ('partner_bank_account', 'tg_partner_bank_account_guard'),  -- CR-057 P1A, kolom rekening tetap dan transisi status hanya lewat keputusan Verifikator (ADR-036 butir 12)
                                              ('corporate_order_tax_lock', 'tg_co_tax_lock_matches_price_lock'),  -- CR-057 P1B, kunci pajak = pengaturan berlaku saat harga dikunci (US-1926 AC2)
                                              ('corporate_order_price_lock', 'tg_co_price_lock_requires_tax_lock'),  -- CR-057 P1B, harga terkunci wajib punya kunci pajak (tertunda)

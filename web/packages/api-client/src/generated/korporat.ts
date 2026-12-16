@@ -582,6 +582,51 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/corporate/orders/{corporate_order_id}/attendance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Rekap kehadiran peserta satu pesanan perusahaan Anda yang Terjadwal atau Selesai (US-1912 AC1, AC2): jumlah hadir,
+         *     tidak hadir, dan belum dicatat untuk seluruh pesanan, lalu peserta urut nama dengan status undangan dan status
+         *     kehadiran. Kehadiran dicatat klinik pelaksana (lewat integrasi) atau Layanan Pelanggan dari laporan klinik. Tanpa
+         *     nilai hasil, berkas hasil, catatan pemeriksa, atau penanda turunan hasil. Pembukaan tercatat di audit. Pesanan
+         *     perusahaan lain dijawab sama dengan pesanan yang tidak ada (KU-03).
+         */
+        get: operations["corporate_order_attendance_recap"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/corporate/orders/{corporate_order_id}/attendance-export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Unduh rekap kehadiran satu pesanan perusahaan Anda sebagai CSV (US-1912 AC3): nama, nomor induk karyawan, status
+         *     undangan, dan status kehadiran seluruh peserta pesanan, hanya peserta perusahaan Anda. Sel yang dapat dibaca
+         *     spreadsheet sebagai rumus diberi awalan `'`. Unduhan tercatat di audit sebelum isi dikirim; berkas tidak disimpan
+         *     di server.
+         */
+        get: operations["corporate_order_attendance_export"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/corporate/orders/{corporate_order_id}/cancel": {
         parameters: {
             query?: never;
@@ -1016,6 +1061,95 @@ export interface components {
              */
             submitted_at: string;
         };
+        /** @description Jumlah peserta per status kehadiran untuk seluruh pesanan. */
+        CorporateAttendanceCountsDto: {
+            /**
+             * Format: int64
+             * @example 2
+             */
+            absent: number;
+            /**
+             * Format: int64
+             * @example 18
+             */
+            attended: number;
+            /**
+             * Format: int64
+             * @example 5
+             */
+            not_recorded: number;
+            /**
+             * Format: int64
+             * @description Semua peserta pesanan.
+             * @example 25
+             */
+            total: number;
+        };
+        /**
+         * @description Isi berkas CSV rekap kehadiran di dalam amplop JSON (ADR-034; daftar endpoint berkas non-JSON hanya berubah dengan
+         *     persetujuan user, jadi berkas dikirim sebagai teks dan disimpan browser sebagai `.csv`).
+         */
+        CorporateAttendanceExportDto: {
+            /** @description Isi CSV (UTF-8 dengan BOM, baris CRLF, RFC 4180); sel yang dapat dibaca spreadsheet sebagai rumus diberi awalan `'`. */
+            content: string;
+            /**
+             * @description Jenis isi berkas.
+             * @example text/csv; charset=utf-8
+             */
+            content_type: string;
+            /**
+             * @description Nama berkas yang disarankan (huruf, angka, dan tanda hubung).
+             * @example kehadiran-1a2b3c4d.csv
+             */
+            file_name: string;
+        };
+        /** @description Berkas CSV rekap kehadiran. */
+        CorporateAttendanceExportEnvelope: {
+            data: components["schemas"]["CorporateAttendanceExportDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /** @description Satu peserta di rekap kehadiran HR. Tanpa kontak, data akun pasien, maupun data hasil pemeriksaan. */
+        CorporateAttendanceItemDto: {
+            /**
+             * Format: date-time
+             * @description Waktu kehadiran terakhir dicatat (RFC 3339); `null` bila belum dicatat.
+             * @example 2027-03-01T02:15:00Z
+             */
+            attendance_recorded_at: string | null;
+            attendance_status: components["schemas"]["CorporateAttendanceStatusDto"];
+            /**
+             * @description Nomor induk karyawan; `null` bila tidak diisi.
+             * @example EMP-0012
+             */
+            employee_number: string | null;
+            /** @example Siti Rahma */
+            full_name: string;
+            invitation: components["schemas"]["CorporateInvitationDto"];
+            /**
+             * @description ID peserta perusahaan.
+             * @example 01890a5d-ac96-774b-bcce-b302099a8057
+             */
+            participant_id: string;
+        };
+        /** @description Rekap kehadiran satu pesanan: jumlah seluruh pesanan dan satu halaman peserta urut nama. */
+        CorporateAttendanceRecapDto: {
+            counts: components["schemas"]["CorporateAttendanceCountsDto"];
+            /** @description Apakah masih ada peserta setelah halaman ini. */
+            has_more: boolean;
+            items: components["schemas"]["CorporateAttendanceItemDto"][];
+            /** @description Cursor halaman berikutnya; `null` bila tidak ada. */
+            next_cursor: string | null;
+        };
+        /** @description Rekap kehadiran pesanan. */
+        CorporateAttendanceRecapEnvelope: {
+            data: components["schemas"]["CorporateAttendanceRecapDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /**
+         * @description Status kehadiran peserta (US-1912 AC1).
+         * @enum {string}
+         */
+        CorporateAttendanceStatusDto: "attended" | "absent" | "not_recorded";
         /** @description Kontak kantor setelah perubahan. */
         CorporateCompanyContactDto: {
             /**
@@ -5457,6 +5591,174 @@ export interface operations {
             };
             /** @description Pesanan tidak ditemukan. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    corporate_order_attendance_recap: {
+        parameters: {
+            query?: {
+                /** @description Cursor dari `data.next_cursor` halaman sebelumnya (opaque). */
+                cursor?: string;
+                /** @description Jumlah item (1-100, bawaan 20). */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description ID pesanan (UUID). */
+                corporate_order_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Rekap kehadiran. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CorporateAttendanceRecapEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, akun atau perusahaan nonaktif (`2004`), aktivasi akun belum selesai (`2007`), atau keanggotaan dicabut. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Perusahaan belum Aktif (menunggu verifikasi atau ditolak). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Pesanan tidak ditemukan. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3290: pesanan belum Terjadwal atau Selesai. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Parameter tidak valid (cursor atau limit). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Galat internal, termasuk pencatatan audit gagal (tanpa data). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    corporate_order_attendance_export: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID pesanan (UUID). */
+                corporate_order_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Isi berkas CSV rekap kehadiran (tanpa cache). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CorporateAttendanceExportEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, akun atau perusahaan nonaktif (`2004`), aktivasi akun belum selesai (`2007`), atau keanggotaan dicabut. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Perusahaan belum Aktif (menunggu verifikasi atau ditolak). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Pesanan tidak ditemukan. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3290: pesanan belum Terjadwal atau Selesai. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Galat internal, termasuk pencatatan audit gagal (tidak ada berkas). */
+            500: {
                 headers: {
                     [name: string]: unknown;
                 };

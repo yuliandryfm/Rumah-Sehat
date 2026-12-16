@@ -78,7 +78,7 @@ SELECT pg_temp.uji_nol('A3 FK persis DD A3 (butir -> versi; bukti -> pasien, pen
          WHERE c.n <> e.harap));
 SELECT pg_temp.uji_nol('A3 CHECK persis DD (consent_type, action, channel) dan subjek bukti pasien XOR akun HR (F1-T101)',
   ARRAY(SELECT x FROM (VALUES
-      ('app.consent_text_version', 'ck_consent_text_version_consent_type', 'CHECK ((consent_type = ANY (ARRAY[''patient_data_processing''::text, ''family_adult_statement''::text, ''guardian_consent''::text, ''corporate_hr_registration''::text])))'),
+      ('app.consent_text_version', 'ck_consent_text_version_consent_type', 'CHECK ((consent_type = ANY (ARRAY[''patient_data_processing''::text, ''family_adult_statement''::text, ''guardian_consent''::text, ''corporate_hr_registration''::text, ''corporate_result_sharing''::text])))'),
       ('app.consent_record', 'ck_consent_record_action', 'CHECK ((action = ANY (ARRAY[''granted''::text, ''withdrawn''::text])))'),
       ('app.consent_record', 'ck_consent_record_channel', 'CHECK ((channel = ANY (ARRAY[''patient_app''::text, ''backoffice''::text, ''corporate_portal''::text])))'),
       ('app.consent_record', 'ck_consent_record_subject', 'CHECK (((patient_id IS NOT NULL) <> (account_id IS NOT NULL)))'),
@@ -386,13 +386,16 @@ ROLLBACK;
 DO $$
 BEGIN
   -- Seed versi draf migrasi 20261126200000 (F1-T49, pasien), 20261126310000 (F1-T101, HR; KEPUTUSAN-289), dan
-  -- 20261216410000 (US-108, pernyataan dewasa dan persetujuan orang tua/wali) adalah data rujukan, bukan data uji.
+  -- 20261216410000 (US-108, pernyataan dewasa dan persetujuan orang tua/wali), dan 20261217600000 (US-1913, persetujuan
+  -- berbagi ringkasan hasil peserta korporat) adalah data rujukan, bukan data uji.
   IF EXISTS (SELECT 1 FROM app.consent_record)
      OR EXISTS (SELECT 1 FROM app.consent_item WHERE id NOT IN ('01a2008d-7400-7000-8000-000000000a4a', '01a2008d-7400-7000-8000-000000000b02',
-                                                              '01a2008d-7400-7000-8000-000000000c02', '01a2008d-7400-7000-8000-000000000c04'))
+                                                              '01a2008d-7400-7000-8000-000000000c02', '01a2008d-7400-7000-8000-000000000c04',
+                                                              '01a2008d-7400-7000-8000-000000000d02'))
      OR EXISTS (SELECT 1 FROM app.consent_text_version WHERE id NOT IN ('01a2008d-7400-7000-8000-000000000a49', '01a2008d-7400-7000-8000-000000000b01',
-                                                                      '01a2008d-7400-7000-8000-000000000c01', '01a2008d-7400-7000-8000-000000000c03'))
-     OR (SELECT count(*) FROM app.consent_text_version) <> 4 OR (SELECT count(*) FROM app.consent_item) <> 4
+                                                                      '01a2008d-7400-7000-8000-000000000c01', '01a2008d-7400-7000-8000-000000000c03',
+                                                                      '01a2008d-7400-7000-8000-000000000d01'))
+     OR (SELECT count(*) FROM app.consent_text_version) <> 5 OR (SELECT count(*) FROM app.consent_item) <> 5
      OR EXISTS (SELECT 1 FROM app.patient)
      OR EXISTS (SELECT 1 FROM app.care_recipient) OR EXISTS (SELECT 1 FROM app.account)
      OR to_regclass('app.retention_policy') IS NOT NULL THEN

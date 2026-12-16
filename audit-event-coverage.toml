@@ -647,6 +647,15 @@ tests = [
   "apps/rs-backend/tests/corporate_invitations.rs::refusals_are_neutral_and_never_link",
 ]
 
+# US-1913: E-13 beri/tarik persetujuan berbagi ringkasan hasil oleh peserta tertaut; bertenant perusahaan, bersubjek
+# peserta dan penerima layanan; nilai hanya kode aksi.
+[[emitter]]
+file = "apps/rs-backend/src/modules/corporate/share_consent/service.rs"
+codes = ["E13"]
+tests = [
+  "apps/rs-backend/tests/corporate_share_consent.rs::linked_participant_grants_then_withdraws_with_evidence_per_text_version",
+]
+
 [[emitter]]
 file = "apps/rs-backend/src/modules/corporate/invitation/service.rs"
 codes = ["E18"]
@@ -708,6 +717,17 @@ file = "apps/rs-backend/src/modules/corporate/billing/gateway_payment_sink.rs"
 codes = ["E08", "E09"]
 tests = [
   "apps/rs-backend/tests/corporate_gateway_payments.rs::hr_pays_with_qris_and_the_invoice_is_settled_only_after_the_status_check",
+  "apps/rs-backend/tests/corporate_gateway_payments.rs::funds_found_by_the_status_check_settle_once_and_a_late_notification_is_a_no_op",
+]
+
+# E-08 putaran rekonsiliasi harian pembayaran korporat (US-1924; job harian = aktor sistem, manual = Keuangan). Lintas
+# perusahaan tanpa tenant; hanya jumlah dan kode, tanpa referensi DOKU, nominal, dan nama perusahaan.
+[[emitter]]
+file = "apps/rs-backend/src/modules/corporate/billing/reconciliation.rs"
+codes = ["E08"]
+tests = [
+  "apps/rs-backend/tests/corporate_gateway_payments.rs::finance_runs_the_reconciliation_and_reads_the_findings",
+  "apps/rs-backend/tests/corporate_gateway_payments.rs::scheduled_run_is_recorded_once_per_business_date",
 ]
 
 # E-09 penetapan jadwal pesanan korporat oleh Layanan Pelanggan (US-1911 AC1; pelaku PT-63 usulan teknis).
@@ -732,4 +752,14 @@ file = "apps/rs-backend/src/modules/corporate/manual_settlement/closure.rs"
 codes = ["E08", "E09"]
 tests = [
   "apps/rs-backend/tests/corporate_manual_settlement.rs::approved_manual_closure_closes_the_order_and_leaves_the_invoice_paid",
+]
+
+# US-1912 / US-1917 AC4 (KEPUTUSAN-1788): kehadiran peserta pesanan korporat. E-09 per pesanan dan status saat klinik
+# pelaksana (Partner Integration API) atau Layanan Pelanggan mencatat; E-05 saat HR atau Layanan Pelanggan membuka rekap;
+# E-12 saat HR mengunduh CSV. Subjek = peserta, tanpa nama.
+[[emitter]]
+file = "apps/rs-backend/src/modules/corporate/order/attendance.rs"
+codes = ["E05", "E09", "E12"]
+tests = [
+  "apps/rs-backend/tests/corporate_attendance.rs::clinic_and_customer_service_record_attendance_and_hr_sees_the_recap_and_csv",
 ]

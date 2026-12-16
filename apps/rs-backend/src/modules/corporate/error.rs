@@ -125,6 +125,10 @@ pub enum CorporateError {
     UpstreamBadGateway,
     /// Invoice sudah punya nomor faktur pajak berlaku (409 `3260`, US-1926 AC4).
     TaxInvoiceRefActive,
+    /// Kehadiran peserta: pesanan belum Terjadwal atau Selesai (409 `3290`, US-1912 AC1).
+    AttendanceUnavailable,
+    /// Kehadiran peserta dicatat sebelum hari layanan (409 `3291`, KEPUTUSAN-1788).
+    AttendanceBeforeServiceDay,
     /// Transisi status kalah bersaing atau tidak sah (409 `3005`, AB-36).
     StatusConflict,
     /// Batas laju pendaftaran terlampaui (429).
@@ -198,6 +202,8 @@ impl fmt::Display for CorporateError {
             Self::UpstreamTimeout => f.write_str("payment gateway melewati batas waktu"),
             Self::UpstreamBadGateway => f.write_str("payment gateway tidak menjawab dengan benar"),
             Self::TaxInvoiceRefActive => f.write_str("nomor faktur pajak masih berlaku"),
+            Self::AttendanceUnavailable => f.write_str("kehadiran belum tersedia"),
+            Self::AttendanceBeforeServiceDay => f.write_str("hari layanan belum tiba"),
             Self::StatusConflict => f.write_str("konflik status"),
             Self::RateLimited => f.write_str("batas laju"),
             Self::File(e) => write!(f, "berkas: {e}"),
@@ -270,6 +276,8 @@ impl ApiError for CorporateError {
             Self::UpstreamTimeout => codes::UPSTREAM_TIMEOUT,
             Self::UpstreamBadGateway => codes::UPSTREAM_BAD_GATEWAY,
             Self::TaxInvoiceRefActive => codes::CORPORATE_TAX_INVOICE_REF_ACTIVE,
+            Self::AttendanceUnavailable => codes::CORPORATE_ATTENDANCE_UNAVAILABLE,
+            Self::AttendanceBeforeServiceDay => codes::CORPORATE_ATTENDANCE_BEFORE_SERVICE_DAY,
             Self::StatusConflict => codes::STATUS_CONFLICT,
             Self::RateLimited => codes::RATE_LIMITED,
             Self::File(e) => e.response_code(),
@@ -351,6 +359,8 @@ mod tests {
             (CorporateError::UpstreamTimeout, "4001"),
             (CorporateError::UpstreamBadGateway, "4002"),
             (CorporateError::TaxInvoiceRefActive, "3260"),
+            (CorporateError::AttendanceUnavailable, "3290"),
+            (CorporateError::AttendanceBeforeServiceDay, "3291"),
             (CorporateError::StatusConflict, "3005"),
             (CorporateError::RateLimited, "1006"),
             (CorporateError::File(FileError::NotFound), "3001"),

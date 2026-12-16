@@ -1,0 +1,37 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT st.status,\n                  ($3::timestamptz AT TIME ZONE s.time_zone)::date >= (s.starts_at AT TIME ZONE s.time_zone)::date\n                    AS \"service_day_reached?\"\n           FROM app.corporate_order_state st\n           LEFT JOIN app.corporate_order_schedule s\n             ON s.corporate_order_id = st.corporate_order_id AND s.corporate_client_id = st.corporate_client_id\n           WHERE st.corporate_order_id = $1 AND st.corporate_client_id = $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "corporate_order_state",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "service_day_reached?",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      false,
+      null
+    ]
+  },
+  "hash": "3b383de0f158bbb441c1b5b0c5d683185018ddafe0e9db636237eeb409873120"
+}

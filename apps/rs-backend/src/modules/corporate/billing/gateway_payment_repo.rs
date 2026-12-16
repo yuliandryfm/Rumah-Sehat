@@ -556,7 +556,10 @@ pub(super) struct NewReceipt<'a> {
     pub(super) attempt_id: Uuid,
     pub(super) invoice_id: Uuid,
     pub(super) client_id: Uuid,
-    pub(super) notification_id: Uuid,
+    /// `None` hanya bersama sumber `status_check` (US-1924 AC2; CHECK `ck_b2b_pay_receipt_source_notification`).
+    pub(super) notification_id: Option<Uuid>,
+    /// `notification` atau `status_check`.
+    pub(super) confirmation_source: &'a str,
     pub(super) transaction_ref: Option<&'a str>,
     pub(super) amount_idr: i64,
     pub(super) confirmed_at: OffsetDateTime,
@@ -570,13 +573,14 @@ pub(super) async fn insert_receipt(
     sqlx::query!(
         "INSERT INTO app.b2b_payment_receipt \
              (id, b2b_payment_attempt_id, b2b_invoice_id, corporate_client_id, payment_gateway_notification_id, \
-              gateway_transaction_ref, amount_idr, status_check_confirmed_at, assessment) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+              confirmation_source, gateway_transaction_ref, amount_idr, status_check_confirmed_at, assessment) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
         r.id,
         r.attempt_id,
         r.invoice_id,
         r.client_id,
         r.notification_id,
+        r.confirmation_source,
         r.transaction_ref,
         r.amount_idr,
         r.confirmed_at,

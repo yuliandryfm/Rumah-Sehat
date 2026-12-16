@@ -1,0 +1,153 @@
+"use client";
+
+import { Alert, Badge, Button, Card, Icon } from "@rs/ui";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { buatKlienRekonsiliasi, type Gagal, type KlienRekonsiliasi, type PutaranRekonsiliasi } from "../../lib/rekonsiliasi/klien.ts";
+import { labelPemicu, labelPenyedia, ringkasTingkat, ruteRekonsiliasi } from "../../lib/rekonsiliasi/model.ts";
+import { formatTanggal, formatWib } from "../../lib/verifikasi/model.ts";
+import { Halaman } from "../Halaman.tsx";
+import { BatasRekonsiliasi } from "./BatasRekonsiliasi.tsx";
+
+export interface DaftarRekonsiliasiProps {
+  readonly csrfToken: string;
+  /** Hanya untuk test. */
+  readonly klien?: KlienRekonsiliasi;
+  /** Hanya untuk test (navigasi ke detail sesudah Jalankan sekarang). */
+  readonly buka?: (href: string) => void;
+}
+
+/**
+ * Rekonsiliasi harian pembayaran korporat untuk Keuangan (US-1924 AC1, AC2, AC4): putaran job harian (kemarin WIB) dan
+ * putaran yang dijalankan Keuangan, terbaru dulu, dengan jumlah temuan per tingkat. "Jalankan sekarang" memeriksa hari
+ * ini lalu membuka hasilnya. Otorisasi di API Rust.
+ */
+export function DaftarRekonsiliasi({ csrfToken, klien, buka }: DaftarRekonsiliasiProps) {
+  const api = useMemo(() => klien ?? buatKlienRekonsiliasi(csrfToken), [klien, csrfToken]);
+  const router = useRouter();
+  const [item, setItem] = useState<readonly PutaranRekonsiliasi[] | null>(null);
+  const [galat, setGalat] = useState<Gagal | null>(null);
+  const [galatAksi, setGalatAksi] = useState<Gagal | null>(null);
+  const [sibuk, setSibuk] = useState(false);
+
+  const muat = useCallback(async () => {
+    const h = await api.daftar();
+    if (h.ok) {
+      setItem(h.data);
+      setGalat(null);
+    } else setGalat(h);
+  }, [api]);
+
+  useEffect(() => {
+    void muat();
+  }, [muat]);
+
+  const jalankan = async (): Promise<void> => {
+    if (sibuk) return;
+    setSibuk(true);
+    setGalatAksi(null);
+    const h = await api.jalankan();
+    setSibuk(false);
+    if (!h.ok) {
+      setGalatAksi(h);
+      return;
+    }
+    const href = ruteRekonsiliasi(h.data.run.reconciliation_run_id);
+    if (buka === undefined) router.push(href);
+    else buka(href);
+  };
+
+  const terakhir = item?.[0];
+  const simulasi = item?.some((p) => labelPenyedia(p.gateway_provider).simulasi) ?? false;
+
+  return (
+    <Halaman
+      judul="Rekonsiliasi pembayaran"
+      remah={<span>Keuangan</span>}
+      bantu="Pencocokan harian pembayaran invoice korporat lewat payment gateway. Job harian memeriksa kemarin (WIB) secara otomatis; Jalankan sekarang memeriksa hari ini sampai saat ini. Waktu dalam WIB."
+      samping={
+        <Button onClick={() => void jalankan()} loading={sibuk} loadingLabel="Memeriksa...">
+          <Icon name="schedule" size={18} />
+          Jalankan sekarang
+        </Button>
+      }
+    >
+      {galatAksi === null ? null : (
+        <Alert variant={galatAksi.kode === null ? "danger" : "warning"} title="Rekonsiliasi tidak dijalankan">
+          {galatAksi.pesan}
+        </Alert>
+      )}
+      {simulasi ? (
+        <Alert variant="info" title="Mode simulasi">
+          Server ini memakai DOKU simulasi untuk demo. Putaran berlabel SIMULASI tidak menyangkut dana sungguhan.
+        </Alert>
+      ) : null}
+      <BatasRekonsiliasi jurnal={terakhir?.journal_matching_available ?? false} split={terakhir?.split_report_available ?? false} />
+      {galat === null ? null : (
+        <Alert variant="danger" title="Daftar rekonsiliasi gagal dimuat">
+          {galat.pesan}
+        </Alert>
+      )}
+      {item === null && galat === null ? (
+        <Card loading aria-label="Memuat rekonsiliasi" />
+      ) : item !== null && item.length === 0 ? (
+        <Card>
+          <h2>Belum ada putaran rekonsiliasi</h2>
+          <p>Job harian mencatat putaran pertama setelah tengah malam WIB. Anda juga dapat menjalankannya sekarang.</p>
+        </Card>
+      ) : item === null ? null : (
+        <div className="bo-tabel-bungkus">
+          <table className="bo-tabel">
+            <caption className="bo-sr">Putaran rekonsiliasi pembayaran korporat, terbaru di atas</caption>
+            <thead>
+              <tr>
+                <th scope="col">Tanggal bisnis</th>
+                <th scope="col">Jenis</th>
+                <th scope="col" className="bo-kanan">
+                  Percobaan dicek
+                </th>
+                <th scope="col" className="bo-kanan">
+                  Pelunasan dibandingkan
+                </th>
+                <th scope="col">Temuan</th>
+                <th scope="col">Selesai</th>
+              </tr>
+            </thead>
+            <tbody>
+              {item.map((p) => {
+                const t = ringkasTingkat(p.high_count, p.warning_count);
+                const penyedia = labelPenyedia(p.gateway_provider);
+                return (
+                  <tr key={p.reconciliation_run_id}>
+                    <th scope="row">
+                      <Link href={ruteRekonsiliasi(p.reconciliation_run_id)} prefetch={false}>
+                        {formatTanggal(p.business_date)}
+                      </Link>
+                      <span className="bo-sub">{penyedia.label}</span>
+                    </th>
+                    <td>
+                      {labelPemicu(p.trigger_kind)}
+                      {penyedia.simulasi ? (
+                        <span className="bo-sub">
+                          <Badge tone="info">SIMULASI</Badge>
+                        </span>
+                      ) : null}
+                    </td>
+                    <td className="bo-kanan bo-angka">{p.checked_attempt_count}</td>
+                    <td className="bo-kanan bo-angka">{p.checked_capture_count}</td>
+                    <td>
+                      <Badge tone={t.tone}>{t.label}</Badge>
+                      {p.truncated ? <span className="bo-sub">Sebagian; sisanya putaran berikutnya</span> : null}
+                    </td>
+                    <td>{formatWib(p.finished_at)}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </Halaman>
+  );
+}

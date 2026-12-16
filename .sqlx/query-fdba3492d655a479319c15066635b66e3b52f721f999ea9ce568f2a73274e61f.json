@@ -1,0 +1,78 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT a.id, a.b2b_invoice_id, a.corporate_client_id, a.gateway_order_ref, s.status FROM app.b2b_payment_attempt a JOIN app.b2b_payment_attempt_state s ON s.b2b_payment_attempt_id = a.id WHERE a.gateway_provider = $1 AND (s.status IN ('created','instruction_issued') OR (s.status = 'expired' AND a.expires_at > $2)) AND NOT EXISTS (SELECT 1 FROM app.b2b_payment_receipt r WHERE r.b2b_payment_attempt_id = a.id) ORDER BY a.created_at, a.id LIMIT $3",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "b2b_payment_attempt",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "b2b_invoice_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "b2b_payment_attempt",
+            "name": "b2b_invoice_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "corporate_client_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "b2b_payment_attempt",
+            "name": "corporate_client_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "gateway_order_ref",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "b2b_payment_attempt",
+            "name": "gateway_order_ref"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "b2b_payment_attempt_state",
+            "name": "status"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Timestamptz",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "fdba3492d655a479319c15066635b66e3b52f721f999ea9ce568f2a73274e61f"
+}

@@ -1,0 +1,172 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id, trigger_kind, business_date, period_start, period_end, started_at, finished_at, gateway_provider, checked_attempt_count, checked_capture_count, warning_count, high_count, truncated FROM app.b2b_payment_reconciliation_run ORDER BY created_at DESC, id DESC LIMIT $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "b2b_payment_reconciliation_run",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "trigger_kind",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "b2b_payment_reconciliation_run",
+            "name": "trigger_kind"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "business_date",
+        "type_info": "Date",
+        "origin": {
+          "Table": {
+            "table": "b2b_payment_reconciliation_run",
+            "name": "business_date"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "period_start",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "b2b_payment_reconciliation_run",
+            "name": "period_start"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "period_end",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "b2b_payment_reconciliation_run",
+            "name": "period_end"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "started_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "b2b_payment_reconciliation_run",
+            "name": "started_at"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "finished_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "b2b_payment_reconciliation_run",
+            "name": "finished_at"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "gateway_provider",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "b2b_payment_reconciliation_run",
+            "name": "gateway_provider"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "checked_attempt_count",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "b2b_payment_reconciliation_run",
+            "name": "checked_attempt_count"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "checked_capture_count",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "b2b_payment_reconciliation_run",
+            "name": "checked_capture_count"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "warning_count",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "b2b_payment_reconciliation_run",
+            "name": "warning_count"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "high_count",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "b2b_payment_reconciliation_run",
+            "name": "high_count"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "truncated",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "b2b_payment_reconciliation_run",
+            "name": "truncated"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "5ff5dbb0914065c399a47e83340f54bd540e787fea8a1398c31340805bfc4476"
+}

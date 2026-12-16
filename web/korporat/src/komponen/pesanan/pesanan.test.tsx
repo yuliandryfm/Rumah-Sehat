@@ -9,7 +9,9 @@ import {
   buatKlienPesanan,
   type DetailPesanan as Detail,
   type HalamanApi,
+  type BerkasKehadiran,
   type KlienPesanan,
+  type RekapKehadiran,
   type RingkasanPesanan,
 } from "../../lib/pesanan/klien.ts";
 import { formatRupiah } from "../../lib/katalog/model.ts";
@@ -19,11 +21,14 @@ import {
   formatTanggal,
   labelLokasi,
   labelStatusInvoice,
+  labelStatusKehadiran,
   labelStatusPesanan,
+  ruteKehadiranPesanan,
   rutePesanan,
 } from "../../lib/pesanan/model.ts";
 import { DaftarPesanan } from "./DaftarPesanan.tsx";
 import { DetailPesanan } from "./DetailPesanan.tsx";
+import { KehadiranPesanan } from "./KehadiranPesanan.tsx";
 
 beforeAll(() => {
   document.documentElement.lang = "id";
@@ -83,6 +88,8 @@ const klien = (o: Partial<KlienPesanan>): KlienPesanan => ({
   peserta: tidakDipakai,
   batalkan: tidakDipakai,
   kirimUlangUndangan: tidakDipakai,
+  kehadiran: tidakDipakai,
+  unduhKehadiran: tidakDipakai,
   ...o,
 });
 
@@ -499,5 +506,124 @@ describe("Batalkan pesanan (US-1920)", () => {
     const b = render(<DetailPesanan csrfToken="c" id={ID} klien={klien({ detail: () => ok(batal) })} />, dalamMain);
     await screen.findByRole("heading", { level: 2, name: "Pesanan pengganti" });
     expect(await pelanggaranA11y(b.container)).toEqual([]);
+  });
+});
+
+describe("KehadiranPesanan (US-1912)", () => {
+  const P1 = "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1c01";
+  const P2 = "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1c02";
+  const undangan = { status: "accepted" as const, invited_at: "2026-12-07T03:00:00Z", expires_at: "2026-12-10T03:00:00Z", resend_available: false };
+  const rekap = (o: Partial<RekapKehadiran> = {}): RekapKehadiran => ({
+    counts: { total: 25, attended: 18, absent: 2, not_recorded: 5 },
+    items: [
+      { participant_id: P1, full_name: "Andi Wijaya", employee_number: "KRY-001", invitation: undangan, attendance_status: "attended", attendance_recorded_at: "2027-01-20T02:15:00Z" },
+      { participant_id: P2, full_name: "Budi Santoso", employee_number: null, invitation: undangan, attendance_status: "not_recorded", attendance_recorded_at: null },
+    ],
+    next_cursor: null,
+    has_more: false,
+    ...o,
+  });
+  const terjadwal = detail({ status: "scheduled" });
+
+  test("model: label kehadiran AC1, status tak dikenal netral; rute tab ter-encode", () => {
+    expect(["attended", "absent", "not_recorded"].map((s) => labelStatusKehadiran(s).label)).toEqual(["Hadir", "Tidak hadir", "Belum dicatat"]);
+    expect(labelStatusKehadiran("result_ready")).toEqual({ label: "Status belum diketahui", tone: "neutral" });
+    expect(labelStatusKehadiran("toString").label).toBe("Status belum diketahui");
+    expect(ruteKehadiranPesanan("../x")).toBe("/pesanan/..%2Fx/kehadiran");
+  });
+
+  // trace: US-1912 AC1, AC2, AC3, AC5
+  test("jumlah seluruh pesanan, daftar tanpa data hasil, dan unduh CSV", async () => {
+    const simpan = vi.fn<(b: BerkasKehadiran) => void>();
+    const unduhKehadiran = vi.fn(() => ok({ isi: new Blob(["a"]), namaBerkas: "kehadiran-1a2b3c4d.csv" }));
+    const { container } = render(
+      <KehadiranPesanan csrfToken="c" id={ID} simpan={simpan} klien={klien({ detail: () => ok(terjadwal), kehadiran: () => ok(rekap()), unduhKehadiran })} />,
+      dalamMain,
+    );
+    const ringkas = await screen.findByRole("list", { name: "Jumlah peserta per status kehadiran" });
+    expect(within(ringkas).getAllByRole("listitem").map((li) => li.textContent)).toEqual([
+      "Hadir18dari 25 peserta",
+      "Tidak hadir2dari 25 peserta",
+      "Belum dicatat5dari 25 peserta",
+    ]);
+    const tabel = screen.getByRole("table", { name: "Kehadiran peserta" });
+    expect(within(tabel).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["Nama", "Nomor induk karyawan", "Undangan", "Kehadiran"]);
+    expect(within(tabel).getByRole("row", { name: /Andi Wijaya/ }).textContent).toContain("Hadir");
+    expect(within(tabel).getByRole("row", { name: /Budi Santoso/ }).textContent).toContain("Belum dicatat");
+    expect(screen.getByRole("link", { name: "Kehadiran" }).getAttribute("aria-current")).toBe("page");
+    expect(container.textContent).not.toMatch(/hasil pemeriksaan:|ringkasan hasil|PDF/i);
+    expect(await pelanggaranA11y(container)).toEqual([]);
+    fireEvent.click(screen.getByRole("button", { name: "Unduh CSV" }));
+    await waitFor(() => {
+      expect(simpan).toHaveBeenCalledTimes(1);
+    });
+    expect(simpan.mock.calls[0]?.[0]?.namaBerkas).toBe("kehadiran-1a2b3c4d.csv");
+    expect(unduhKehadiran).toHaveBeenCalledWith(ID);
+  });
+
+  test("pesanan belum Terjadwal: penjelasan tanpa memanggil rekap; 409 3290 dari server diperlakukan sama", async () => {
+    const kehadiran = vi.fn(() => ok(rekap()));
+    render(<KehadiranPesanan csrfToken="c" id={ID} klien={klien({ detail: () => ok(detail()), kehadiran })} />, dalamMain);
+    expect(await screen.findByText("Rekap kehadiran belum tersedia")).toBeTruthy();
+    expect(kehadiran).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "Unduh CSV" })).toBeNull();
+    cleanup();
+    render(
+      <KehadiranPesanan
+        csrfToken="c"
+        id={ID}
+        klien={klien({ detail: () => ok(terjadwal), kehadiran: () => Promise.resolve(galat(409, amplopGalat(RC.kehadiranBelumTersedia))) })}
+      />,
+      dalamMain,
+    );
+    expect(await screen.findByText("Rekap kehadiran belum tersedia")).toBeTruthy();
+  });
+
+  // trace: US-1912 AC4 (pesanan perusahaan lain = tidak ditemukan)
+  test("negatif: pesanan perusahaan lain tampil sebagai data tidak ditemukan; galat unduh tampil tanpa berkas", async () => {
+    render(
+      <KehadiranPesanan csrfToken="c" id={ID} klien={klien({ detail: () => Promise.resolve(galat(404, amplopGalat(RC.tidakDitemukan))) })} />,
+      dalamMain,
+    );
+    expect(await screen.findByRole("heading", { name: "Data tidak ditemukan" })).toBeTruthy();
+    cleanup();
+    const simpan = vi.fn();
+    render(
+      <KehadiranPesanan
+        csrfToken="c"
+        id={ID}
+        simpan={simpan}
+        klien={klien({ detail: () => ok(terjadwal), kehadiran: () => ok(rekap()), unduhKehadiran: () => Promise.resolve(galat(503, null)) })}
+      />,
+      dalamMain,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Unduh CSV" }));
+    expect(await screen.findByText("Berkas tidak dapat diunduh")).toBeTruthy();
+    expect(simpan).not.toHaveBeenCalled();
+  });
+
+  test("klien: rekap dan CSV lewat BFF dengan CSRF; jenis berkas selain CSV dan nama berkas tak aman ditolak", async () => {
+    const dipanggil: string[] = [];
+    let ekspor = { file_name: "kehadiran-1a2b3c4d.csv", content_type: "text/csv; charset=utf-8", content: "Nama\r\n" };
+    const f = vi.fn((r: Request) => {
+      const u = new URL(r.url);
+      dipanggil.push(`${r.method} ${u.pathname}${u.search} csrf=${r.headers.get("x-csrf-token") ?? ""}`);
+      return json(200, amplop(u.pathname.endsWith("attendance-export") ? ekspor : rekap()));
+    });
+    const k = buatKlienPesanan("c", { fetch: f as unknown as typeof fetch, basis: "http://bff.invalid/bff" });
+    const r = await k.kehadiran(ID, "k1");
+    expect(r.ok && r.data.counts.total).toBe(25);
+    const b = await k.unduhKehadiran(ID);
+    expect(b.ok && b.data.namaBerkas).toBe("kehadiran-1a2b3c4d.csv");
+    expect(b.ok && (await b.data.isi.text())).toBe("Nama\r\n");
+    expect(dipanggil).toEqual([
+      `GET /bff/v1/corporate/orders/${ID}/attendance?limit=50&cursor=k1 csrf=c`,
+      `GET /bff/v1/corporate/orders/${ID}/attendance-export csrf=c`,
+    ]);
+    ekspor = { ...ekspor, file_name: "../x.csv" };
+    const n = await k.unduhKehadiran(ID);
+    expect(n.ok && n.data.namaBerkas).toBe("kehadiran.csv");
+    ekspor = { ...ekspor, content_type: "text/html" };
+    expect(await k.unduhKehadiran(ID)).toMatchObject({ ok: false, status: 502 });
   });
 });

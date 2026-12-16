@@ -165,6 +165,8 @@ const pesanan = (o: Partial<KlienPesanan>): KlienPesanan => ({
   peserta: tidakDipakai,
   batalkan: tidakDipakai,
   kirimUlangUndangan: tidakDipakai,
+  kehadiran: tidakDipakai,
+  unduhKehadiran: tidakDipakai,
   ...o,
 });
 

@@ -8361,6 +8361,279 @@
         ]
       }
     },
+    "/backoffice/v1/corporate-orders/{corporate_order_id}/attendance": {
+      "get": {
+        "tags": [
+          "corporate-order-schedule"
+        ],
+        "summary": "Peserta satu pesanan korporat dengan kehadiran berlaku, untuk Layanan Pelanggan yang mencatat kehadiran dari laporan\nklinik tanpa integrasi (KEPUTUSAN-1788). Nama, tanggal lahir, dan nomor induk karyawan untuk mencocokkan laporan;\ntanpa kontak. Pembukaan tercatat di audit. Hanya pesanan Terjadwal atau Selesai.",
+        "operationId": "corporate_order_attendance_backoffice",
+        "parameters": [
+          {
+            "name": "corporate_order_id",
+            "in": "path",
+            "description": "ID pesanan korporat (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Cursor dari `data.next_cursor` halaman sebelumnya (opaque).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Jumlah item (1-100, bawaan 20).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "maximum": 100,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Daftar kehadiran.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackofficeAttendanceListEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan Layanan Pelanggan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Pesanan tidak ditemukan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "3290: pesanan belum Terjadwal atau Selesai.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Parameter tidak valid (cursor atau limit).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Galat internal, termasuk pencatatan audit gagal (tanpa data).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "corporate-order-schedule"
+        ],
+        "summary": "Catat kehadiran peserta dari laporan klinik pelaksana yang belum terintegrasi (KEPUTUSAN-1788): hadir (peserta datang\ndan pemeriksaan dimulai pada hari layanan) atau tidak hadir. Mulai hari pelaksanaan; koreksi dicatat sebagai catatan\nbaru yang menggantikan catatan sebelumnya. Satu catatan salah menolak seluruh permintaan. Tercatat di audit.",
+        "operationId": "corporate_order_attendance_record",
+        "parameters": [
+          {
+            "name": "corporate_order_id",
+            "in": "path",
+            "description": "ID pesanan korporat (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BackofficeAttendanceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Kehadiran tersimpan (atau tidak ada perubahan).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AttendanceRecordedEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan Layanan Pelanggan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Pesanan tidak ditemukan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "3290: pesanan belum Terjadwal atau Selesai. 3291: hari pelaksanaan belum tiba. 3005: kehadiran sedang dicatat bersamaan; coba lagi.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Badan bukan application/json.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Isian tidak valid: jumlah catatan, rujukan peserta tidak valid, berulang, atau bukan peserta pesanan ini, status tidak dikenal, atau field tidak dikenal.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Galat internal.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/backoffice/v1/corporate-orders/{corporate_order_id}/schedule": {
       "put": {
         "tags": [
@@ -8642,6 +8915,203 @@
           },
           "422": {
             "description": "1001: isian tidak valid (kode metode, komponen tarif, QRIS dibebankan ke pembayar, tanggal lampau).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/backoffice/v1/corporate-payment-reconciliations": {
+      "get": {
+        "tags": [
+          "corporate-invoices"
+        ],
+        "summary": "Putaran rekonsiliasi pembayaran korporat terbaru dulu (paling banyak 60): tanggal bisnis, jenis putaran, jumlah\npercobaan dan tangkapan yang diperiksa, serta jumlah temuan `warning` dan `high` (US-1924 AC1).",
+        "operationId": "corporate_payment_reconciliation_list",
+        "responses": {
+          "200": {
+            "description": "Daftar putaran.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReconciliationRunListEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan Keuangan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "corporate-invoices"
+        ],
+        "summary": "Menjalankan rekonsiliasi sekarang untuk hari ini WIB (US-1924 AC1, AC2, AC4): cek status ke payment gateway untuk\npercobaan yang belum final, mencatat dana yang ditemukan tanpa notifikasi lewat jalur pelunasan yang sama dengan\nnotifikasi (idempoten, tanpa pelunasan ganda), dan membandingkan biaya aktual dengan tarif terkunci untuk tangkapan\nhari ini tanpa mengubah tagihan HR atau bagian klinik. Job harian menjalankan hal yang sama untuk kemarin WIB.",
+        "operationId": "corporate_payment_reconciliation_run",
+        "responses": {
+          "201": {
+            "description": "Putaran tercatat beserta temuannya.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReconciliationRunCreatedEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan Keuangan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "3151: pembayaran lewat payment gateway belum dikonfigurasi; tidak ada yang diperiksa.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/backoffice/v1/corporate-payment-reconciliations/{reconciliation_run_id}": {
+      "get": {
+        "tags": [
+          "corporate-invoices"
+        ],
+        "summary": "Detail satu putaran rekonsiliasi: ringkasan dan semua temuan, tingkat tertinggi dulu (US-1924 AC1, AC2, AC4).",
+        "operationId": "corporate_payment_reconciliation_detail",
+        "parameters": [
+          {
+            "name": "reconciliation_run_id",
+            "in": "path",
+            "description": "ID putaran (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Detail putaran.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReconciliationRunDetailEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan Keuangan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Putaran tidak ditemukan.",
             "content": {
               "application/json": {
                 "schema": {
@@ -17177,6 +17647,46 @@
         },
         "additionalProperties": false
       },
+      "AttendanceRecordedDto": {
+        "type": "object",
+        "description": "Hasil pencatatan.",
+        "required": [
+          "recorded_count",
+          "unchanged_count"
+        ],
+        "properties": {
+          "recorded_count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Peserta yang status kehadirannya baru dicatat atau berubah.",
+            "example": 3,
+            "minimum": 0
+          },
+          "unchanged_count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Peserta yang statusnya sama dengan yang sudah tercatat (tidak ditulis ulang).",
+            "example": 0,
+            "minimum": 0
+          }
+        }
+      },
+      "AttendanceRecordedEnvelope": {
+        "type": "object",
+        "description": "Hasil pencatatan kehadiran.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/AttendanceRecordedDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
       "AuditEventDetailDto": {
         "type": "object",
         "description": "Detail satu event: semua field PRD §7.2 dengan nilai termasking sesuai §7.3 (US-1502 AC2).",
@@ -17574,6 +18084,171 @@
             "$ref": "#/components/schemas/SuccessMetadata"
           }
         }
+      },
+      "BackofficeAttendanceItemDto": {
+        "type": "object",
+        "description": "Satu peserta di daftar kehadiran Back Office: data minimal untuk mencocokkan laporan klinik.",
+        "required": [
+          "participant_ref",
+          "full_name",
+          "birth_date",
+          "employee_number",
+          "attendance_status",
+          "recorded_by",
+          "recorded_at"
+        ],
+        "properties": {
+          "attendance_status": {
+            "$ref": "#/components/schemas/CorporateAttendanceStatusDto"
+          },
+          "birth_date": {
+            "type": "string",
+            "format": "date",
+            "example": "1990-04-12"
+          },
+          "employee_number": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Nomor induk karyawan; `null` bila tidak diisi.",
+            "example": "EMP-0012"
+          },
+          "full_name": {
+            "type": "string",
+            "example": "Siti Rahma"
+          },
+          "participant_ref": {
+            "type": "string",
+            "description": "ID peserta dalam pesanan ini (sama dengan `participant_ref` yang diteruskan ke klinik).",
+            "example": "01890a5d-ac96-774b-bcce-b302099a8057"
+          },
+          "recorded_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Waktu kehadiran berlaku dicatat (RFC 3339); `null` bila belum dicatat.",
+            "example": "2027-03-01T02:15:00Z"
+          },
+          "recorded_by": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BackofficeAttendanceSourceDto",
+                "description": "Pencatat kehadiran berlaku; `null` bila belum dicatat."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "BackofficeAttendanceListDto": {
+        "type": "object",
+        "description": "Daftar kehadiran pesanan untuk Layanan Pelanggan.",
+        "required": [
+          "counts",
+          "recordable",
+          "items",
+          "next_cursor",
+          "has_more"
+        ],
+        "properties": {
+          "counts": {
+            "$ref": "#/components/schemas/CorporateAttendanceCountsDto"
+          },
+          "has_more": {
+            "type": "boolean"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BackofficeAttendanceItemDto"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Cursor halaman berikutnya; `null` bila tidak ada."
+          },
+          "recordable": {
+            "type": "boolean",
+            "description": "Hari pelaksanaan sudah tiba sehingga kehadiran dapat dicatat."
+          }
+        }
+      },
+      "BackofficeAttendanceListEnvelope": {
+        "type": "object",
+        "description": "Daftar kehadiran pesanan (Back Office).",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/BackofficeAttendanceListDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "BackofficeAttendanceRecordDto": {
+        "type": "object",
+        "description": "Satu catatan kehadiran.",
+        "required": [
+          "participant_ref",
+          "status"
+        ],
+        "properties": {
+          "participant_ref": {
+            "type": "string",
+            "description": "`participant_ref` dari daftar kehadiran pesanan ini.",
+            "example": "01890a5d-ac96-774b-bcce-b302099a8057"
+          },
+          "status": {
+            "$ref": "#/components/schemas/BackofficeAttendanceRecordStatusDto"
+          }
+        },
+        "additionalProperties": false
+      },
+      "BackofficeAttendanceRecordStatusDto": {
+        "type": "string",
+        "description": "Status yang dicatat dari laporan klinik.",
+        "enum": [
+          "attended",
+          "absent"
+        ]
+      },
+      "BackofficeAttendanceRequest": {
+        "type": "object",
+        "description": "Catatan kehadiran dari laporan klinik: 1-100 peserta, masing-masing sekali.",
+        "required": [
+          "records"
+        ],
+        "properties": {
+          "records": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BackofficeAttendanceRecordDto"
+            },
+            "maxItems": 100,
+            "minItems": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "BackofficeAttendanceSourceDto": {
+        "type": "string",
+        "description": "Pencatat kehadiran berlaku.",
+        "enum": [
+          "partner",
+          "backoffice"
+        ]
       },
       "BackofficeCorporateOrderDetailDto": {
         "type": "object",
@@ -18940,6 +19615,48 @@
           }
         },
         "additionalProperties": false
+      },
+      "CorporateAttendanceCountsDto": {
+        "type": "object",
+        "description": "Jumlah peserta per status kehadiran untuk seluruh pesanan.",
+        "required": [
+          "total",
+          "attended",
+          "absent",
+          "not_recorded"
+        ],
+        "properties": {
+          "absent": {
+            "type": "integer",
+            "format": "int64",
+            "example": 2
+          },
+          "attended": {
+            "type": "integer",
+            "format": "int64",
+            "example": 18
+          },
+          "not_recorded": {
+            "type": "integer",
+            "format": "int64",
+            "example": 5
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Semua peserta pesanan.",
+            "example": 25
+          }
+        }
+      },
+      "CorporateAttendanceStatusDto": {
+        "type": "string",
+        "description": "Status kehadiran peserta (US-1912 AC1).",
+        "enum": [
+          "attended",
+          "absent",
+          "not_recorded"
+        ]
       },
       "CorporateChargedToDto": {
         "type": "string",
@@ -25476,6 +26193,363 @@
           }
         }
       },
+      "ReconciliationAttemptStatusDto": {
+        "type": "string",
+        "description": "Status percobaan saat diperiksa (sebelum rekonsiliasi mencatat dana).",
+        "enum": [
+          "created",
+          "instruction_issued",
+          "captured",
+          "expired",
+          "failed"
+        ]
+      },
+      "ReconciliationCheckKindDto": {
+        "type": "string",
+        "description": "Jenis pemeriksaan.",
+        "enum": [
+          "status_check",
+          "capture"
+        ]
+      },
+      "ReconciliationFindingDto": {
+        "type": "string",
+        "description": "Temuan.",
+        "enum": [
+          "gateway_pending",
+          "gateway_not_paid",
+          "gateway_refunded",
+          "status_check_failed",
+          "settled_without_notification",
+          "receipt_without_notification",
+          "already_recorded",
+          "settlement_failed",
+          "fee_matched",
+          "fee_difference",
+          "fee_unavailable"
+        ]
+      },
+      "ReconciliationGatewayStatusDto": {
+        "type": "string",
+        "description": "Status menurut penyedia.",
+        "enum": [
+          "pending",
+          "paid",
+          "failed",
+          "expired",
+          "cancelled",
+          "refunded",
+          "unknown"
+        ]
+      },
+      "ReconciliationItemDto": {
+        "type": "object",
+        "description": "Satu temuan.",
+        "required": [
+          "b2b_payment_attempt_id",
+          "b2b_invoice_id",
+          "invoice_number",
+          "company_legal_name",
+          "gateway_order_ref",
+          "method_code",
+          "amount_idr",
+          "check_kind",
+          "attempt_status",
+          "finding",
+          "severity"
+        ],
+        "properties": {
+          "actual_fee_idr": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Biaya aktual penyedia bila tersedia. Hanya `capture`.",
+            "example": 4440
+          },
+          "amount_idr": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Jumlah yang ditagihkan ke penyedia (Rupiah).",
+            "example": 3056500
+          },
+          "attempt_status": {
+            "$ref": "#/components/schemas/ReconciliationAttemptStatusDto"
+          },
+          "b2b_invoice_id": {
+            "type": "string",
+            "example": "01890a5d-ac96-774b-bcce-b302099a8059"
+          },
+          "b2b_payment_attempt_id": {
+            "type": "string",
+            "example": "01890a5d-ac96-774b-bcce-b302099a8058"
+          },
+          "check_kind": {
+            "$ref": "#/components/schemas/ReconciliationCheckKindDto"
+          },
+          "company_legal_name": {
+            "type": "string",
+            "description": "Nama perusahaan (salinan saat invoice terbit).",
+            "example": "PT Contoh Sejahtera"
+          },
+          "fee_difference_idr": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Biaya aktual dikurangi biaya terkunci (positif = penyedia memotong lebih besar). Hanya bila keduanya ada.",
+            "example": 440
+          },
+          "finding": {
+            "$ref": "#/components/schemas/ReconciliationFindingDto"
+          },
+          "gateway_amount_idr": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Nominal dibayar menurut penyedia (hanya status `paid`).",
+            "example": 3056500
+          },
+          "gateway_order_ref": {
+            "type": "string",
+            "description": "Referensi pembayaran di penyedia.",
+            "example": "KP-261215-5M8RTQ"
+          },
+          "gateway_status": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ReconciliationGatewayStatusDto",
+                "description": "Hanya cek status yang berhasil dibaca."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "invoice_number": {
+            "type": "string",
+            "example": "IV-261206-7K3QXP"
+          },
+          "locked_fee_idr": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Biaya terkunci (non-QRIS: biaya yang dibayar HR; QRIS: potongan MDR dari bagian klinik). Hanya `capture`.",
+            "example": 4000
+          },
+          "method_code": {
+            "type": "string",
+            "example": "QRIS"
+          },
+          "severity": {
+            "$ref": "#/components/schemas/ReconciliationSeverityDto"
+          }
+        }
+      },
+      "ReconciliationRunCreatedEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons putaran rekonsiliasi yang baru dijalankan.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/ReconciliationRunDetailDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "ReconciliationRunDetailDto": {
+        "type": "object",
+        "description": "Detail putaran: ringkasan dan semua temuan (tingkat tertinggi dulu).",
+        "required": [
+          "run",
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReconciliationItemDto"
+            }
+          },
+          "run": {
+            "$ref": "#/components/schemas/ReconciliationRunDto"
+          }
+        }
+      },
+      "ReconciliationRunDetailEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons detail putaran rekonsiliasi.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/ReconciliationRunDetailDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "ReconciliationRunDto": {
+        "type": "object",
+        "description": "Ringkasan satu putaran rekonsiliasi.",
+        "required": [
+          "reconciliation_run_id",
+          "trigger_kind",
+          "business_date",
+          "period_start",
+          "period_end",
+          "started_at",
+          "finished_at",
+          "gateway_provider",
+          "checked_attempt_count",
+          "checked_capture_count",
+          "warning_count",
+          "high_count",
+          "truncated",
+          "journal_matching_available",
+          "split_report_available"
+        ],
+        "properties": {
+          "business_date": {
+            "type": "string",
+            "format": "date",
+            "description": "Tanggal bisnis WIB.",
+            "example": "2026-12-15"
+          },
+          "checked_attempt_count": {
+            "type": "integer",
+            "format": "int32",
+            "example": 4,
+            "minimum": 0
+          },
+          "checked_capture_count": {
+            "type": "integer",
+            "format": "int32",
+            "example": 12,
+            "minimum": 0
+          },
+          "finished_at": {
+            "type": "string",
+            "format": "date-time",
+            "example": "2026-12-15T17:10:00Z"
+          },
+          "gateway_provider": {
+            "type": "string",
+            "description": "Penyedia yang diperiksa; `doku_simulation` = DOKU tiruan (KEPUTUSAN-1773), bukan dana sungguhan.",
+            "example": "doku_simulation"
+          },
+          "high_count": {
+            "type": "integer",
+            "format": "int32",
+            "example": 0,
+            "minimum": 0
+          },
+          "journal_matching_available": {
+            "type": "boolean",
+            "description": "Pencocokan tangkapan dengan jurnal tersedia. Selalu `false` sampai jurnal pelunasan korporat diposting."
+          },
+          "period_end": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Akhir periode tangkapan (eksklusif).",
+            "example": "2026-12-15T17:00:00Z"
+          },
+          "period_start": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Awal periode tangkapan (inklusif).",
+            "example": "2026-12-14T17:00:00Z"
+          },
+          "reconciliation_run_id": {
+            "type": "string",
+            "example": "01890a5d-ac96-774b-bcce-b302099a8057"
+          },
+          "split_report_available": {
+            "type": "boolean",
+            "description": "Perbandingan laporan split tersedia. Selalu `false` sampai sumber laporan diketahui."
+          },
+          "started_at": {
+            "type": "string",
+            "format": "date-time",
+            "example": "2026-12-15T17:09:58Z"
+          },
+          "trigger_kind": {
+            "$ref": "#/components/schemas/ReconciliationTriggerDto"
+          },
+          "truncated": {
+            "type": "boolean",
+            "description": "Batas per putaran tercapai; sisanya diperiksa pada putaran berikutnya."
+          },
+          "warning_count": {
+            "type": "integer",
+            "format": "int32",
+            "example": 1,
+            "minimum": 0
+          }
+        }
+      },
+      "ReconciliationRunListData": {
+        "type": "object",
+        "description": "`data` daftar tanpa paginasi, sama dengan `envelope::ItemList`.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReconciliationRunDto"
+            }
+          }
+        }
+      },
+      "ReconciliationRunListEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons daftar putaran rekonsiliasi.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/ReconciliationRunListData"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "ReconciliationSeverityDto": {
+        "type": "string",
+        "description": "Tingkat temuan: `high` = peringatan tinggi (dana tanpa notifikasi, dana dikembalikan, pencatatan gagal).",
+        "enum": [
+          "info",
+          "warning",
+          "high"
+        ]
+      },
+      "ReconciliationTriggerDto": {
+        "type": "string",
+        "description": "Jenis putaran.",
+        "enum": [
+          "scheduled",
+          "manual"
+        ]
+      },
       "RecordRecoveryRequest": {
         "type": "object",
         "description": "Isian pencatatan permintaan oleh Layanan Pelanggan.",
@@ -27777,7 +28851,7 @@
     },
     {
       "name": "corporate-order-schedule",
-      "description": "Penetapan jadwal pesanan korporat setelah invoice lunas (US-1911)"
+      "description": "Penetapan jadwal pesanan korporat setelah invoice lunas (US-1911) dan pencatatan kehadiran peserta dari laporan klinik (US-1912)"
     },
     {
       "name": "manual-settlement",

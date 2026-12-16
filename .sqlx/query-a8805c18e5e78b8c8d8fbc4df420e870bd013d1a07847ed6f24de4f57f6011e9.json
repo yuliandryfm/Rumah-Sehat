@@ -1,0 +1,196 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT i.b2b_payment_attempt_id, i.b2b_invoice_id, v.invoice_number, v.company_legal_name, a.gateway_order_ref, a.method_code, a.amount_idr, i.check_kind, i.attempt_status, i.gateway_status, i.gateway_amount_idr, i.finding, i.severity, i.locked_fee_idr, i.actual_fee_idr FROM app.b2b_payment_reconciliation_item i JOIN app.b2b_payment_attempt a ON a.id = i.b2b_payment_attempt_id JOIN app.b2b_invoice v ON v.id = i.b2b_invoice_id AND v.corporate_client_id = i.corporate_client_id WHERE i.b2b_payment_reconciliation_run_id = $1 ORDER BY CASE i.severity WHEN 'high' THEN 0 WHEN 'warning' THEN 1 ELSE 2 END, i.check_kind DESC, a.created_at, i.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "b2b_payment_attempt_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "b2b_payment_reconciliation_item",
+            "name": "b2b_payment_attempt_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "b2b_invoice_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "b2b_payment_reconciliation_item",
+            "name": "b2b_invoice_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "invoice_number",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "b2b_invoice",
+            "name": "invoice_number"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "company_legal_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "b2b_invoice",
+            "name": "company_legal_name"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "gateway_order_ref",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "b2b_payment_attempt",
+            "name": "gateway_order_ref"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "method_code",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "b2b_payment_attempt",
+            "name": "method_code"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "amount_idr",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "b2b_payment_attempt",
+            "name": "amount_idr"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "check_kind",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "b2b_payment_reconciliation_item",
+            "name": "check_kind"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "attempt_status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "b2b_payment_reconciliation_item",
+            "name": "attempt_status"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "gateway_status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "b2b_payment_reconciliation_item",
+            "name": "gateway_status"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "gateway_amount_idr",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "b2b_payment_reconciliation_item",
+            "name": "gateway_amount_idr"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "finding",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "b2b_payment_reconciliation_item",
+            "name": "finding"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "severity",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "b2b_payment_reconciliation_item",
+            "name": "severity"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "locked_fee_idr",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "b2b_payment_reconciliation_item",
+            "name": "locked_fee_idr"
+          }
+        }
+      },
+      {
+        "ordinal": 14,
+        "name": "actual_fee_idr",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "b2b_payment_reconciliation_item",
+            "name": "actual_fee_idr"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      false,
+      false,
+      true,
+      true
+    ]
+  },
+  "hash": "a8805c18e5e78b8c8d8fbc4df420e870bd013d1a07847ed6f24de4f57f6011e9"
+}

@@ -174,7 +174,7 @@ fn last4(number: &str) -> String {
     number.get(n.saturating_sub(4)..).unwrap_or("").to_string()
 }
 
-fn actor(principal: &Principal) -> Result<Actor, CorporateError> {
+pub(super) fn actor(principal: &Principal) -> Result<Actor, CorporateError> {
     let code = |v: &str| Code::new(v).map_err(|_| CorporateError::Internal("actor"));
     let roles = principal
         .sub_roles()
@@ -188,7 +188,10 @@ fn actor(principal: &Principal) -> Result<Actor, CorporateError> {
     ))
 }
 
-fn context(principal: &Principal, route: &'static str) -> Result<AuditContext, CorporateError> {
+pub(super) fn context(
+    principal: &Principal,
+    route: &'static str,
+) -> Result<AuditContext, CorporateError> {
     let ip = principal.client_ip().ok_or_else(|| {
         tracing::error!(route = route, "client_ip_missing");
         CorporateError::Internal("client_ip_missing")

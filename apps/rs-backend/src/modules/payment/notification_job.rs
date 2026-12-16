@@ -74,10 +74,12 @@ pub fn job_types() -> Result<Vec<JobType>, JobError> {
 }
 
 /// Pembayaran yang terkonfirmasi: notifikasi sah ber-HMAC + cek status DOKU `SUCCESS` dengan referensi dan nominal
-/// yang sama. Tanpa konstruktor publik (TD-127 G1).
+/// yang sama, atau (rekonsiliasi US-1924 AC2) cek status DOKU `SUCCESS` bernominal yang dipanggil modul ini sendiri
+/// lewat [`check_payment_status`] untuk dana yang tidak pernah dikabarkan notifikasi. Tanpa konstruktor publik
+/// (TD-127 G1): satu-satunya jalan lahir adalah jawaban adaptor penyedia atas panggilan cek status.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConfirmedPayment {
-    notification_id: Uuid,
+    notification_id: Option<Uuid>,
     provider: &'static str,
     payment_ref: GatewayOrderRef,
     amount: Idr,
@@ -85,8 +87,9 @@ pub struct ConfirmedPayment {
 }
 
 impl ConfirmedPayment {
-    /// ID baris `payment_gateway_notification`.
-    pub fn notification_id(&self) -> Uuid {
+    /// ID baris `payment_gateway_notification`; `None` = dana ditemukan lewat cek status rekonsiliasi tanpa notifikasi
+    /// (US-1924 AC2).
+    pub fn notification_id(&self) -> Option<Uuid> {
         self.notification_id
     }
 
@@ -171,13 +174,74 @@ pub(super) fn assess_status(
                 return StatusVerdict::Contradicted(Contradiction::AmountMismatch);
             }
             StatusVerdict::Confirmed(ConfirmedPayment {
-                notification_id,
+                notification_id: Some(notification_id),
                 provider,
                 payment_ref: report.payment_ref,
                 amount: notified_amount,
                 transaction_ref: report.transaction_ref,
             })
         }
+    }
+}
+
+/// Hasil cek status rekonsiliasi untuk satu referensi (US-1924 AC1, AC2; ADR-036 butir 8).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StatusCheck {
+    /// Dibayar menurut penyedia dengan nominal terbaca: siap diserahkan ke penerima kanal (idempoten per percobaan).
+    Paid(ConfirmedPayment),
+    /// Belum final (`PENDING` atau tidak dikenal).
+    NotFinal(GatewayPaymentStatus),
+    /// Final tanpa dana: gagal, kedaluwarsa, atau dibatalkan.
+    NotPaid(GatewayPaymentStatus),
+    /// Dana dikembalikan di penyedia.
+    Refunded,
+    /// Dibayar tetapi nominal tidak ada atau tidak sah (gagal-tertutup: tidak pernah dianggap dibayar).
+    PaidWithoutAmount,
+    /// Panggilan gagal (tidak terjangkau, habis waktu, ditolak, jawaban tidak terbaca).
+    Failed(GatewayError),
+}
+
+/// Cek status ke penyedia tanpa notifikasi (rekonsiliasi harian, US-1924 AC1, AC2). Satu-satunya jalan lahir
+/// [`ConfirmedPayment`] tanpa notifikasi: jawaban `Paid` bernominal dari adaptor penyedia untuk referensi yang sama.
+/// Pemanggil wajib memanggilnya tanpa transaksi database terbuka (KEPUTUSAN-125).
+pub async fn check_payment_status(
+    gateway: &dyn PaymentGateway,
+    payment_ref: &GatewayOrderRef,
+) -> StatusCheck {
+    match gateway.payment_status(payment_ref).await {
+        Ok(report) => assess_reconciliation(gateway.provider(), payment_ref, report),
+        Err(e) => StatusCheck::Failed(e),
+    }
+}
+
+/// Menilai jawaban cek status rekonsiliasi (murni).
+fn assess_reconciliation(
+    provider: &'static str,
+    asked: &GatewayOrderRef,
+    report: GatewayStatusReport,
+) -> StatusCheck {
+    // Adaptor sudah memastikan referensi jawaban sama; diperiksa lagi (gagal-tertutup).
+    if &report.payment_ref != asked {
+        return StatusCheck::Failed(GatewayError::InvalidResponse);
+    }
+    match report.status {
+        GatewayPaymentStatus::Pending | GatewayPaymentStatus::Unknown => {
+            StatusCheck::NotFinal(report.status)
+        }
+        GatewayPaymentStatus::Failed
+        | GatewayPaymentStatus::Expired
+        | GatewayPaymentStatus::Cancelled => StatusCheck::NotPaid(report.status),
+        GatewayPaymentStatus::Refunded => StatusCheck::Refunded,
+        GatewayPaymentStatus::Paid => match report.amount.filter(|a| a.get() > 0) {
+            None => StatusCheck::PaidWithoutAmount,
+            Some(amount) => StatusCheck::Paid(ConfirmedPayment {
+                notification_id: None,
+                provider,
+                payment_ref: report.payment_ref,
+                amount,
+                transaction_ref: report.transaction_ref,
+            }),
+        },
     }
 }
 
@@ -538,6 +602,58 @@ mod tests {
             ProcessOutcome::Rejected("status_check_not_paid").job_outcome(),
             JobOutcome::Fail(_)
         ));
+    }
+
+    // trace: US-1924 AC2 (dana tanpa notifikasi hanya terkonfirmasi dari jawaban Paid bernominal untuk referensi sama)
+    #[test]
+    fn reconciliation_status_check_confirms_only_paid_with_amount() {
+        let StatusCheck::Paid(c) = assess_reconciliation(
+            "doku",
+            &kp(),
+            report(GatewayPaymentStatus::Paid, Some(1_050_000)),
+        ) else {
+            panic!("harus dibayar");
+        };
+        assert_eq!(c.notification_id(), None);
+        assert_eq!(c.amount(), Idr::new(1_050_000));
+        for amount in [None, Some(0), Some(-1)] {
+            assert_eq!(
+                assess_reconciliation("doku", &kp(), report(GatewayPaymentStatus::Paid, amount)),
+                StatusCheck::PaidWithoutAmount,
+                "{amount:?}"
+            );
+        }
+        assert_eq!(
+            assess_reconciliation(
+                "doku",
+                &kp(),
+                report(GatewayPaymentStatus::Refunded, Some(1))
+            ),
+            StatusCheck::Refunded
+        );
+        for s in [
+            GatewayPaymentStatus::Failed,
+            GatewayPaymentStatus::Expired,
+            GatewayPaymentStatus::Cancelled,
+        ] {
+            assert_eq!(
+                assess_reconciliation("doku", &kp(), report(s, Some(1_050_000))),
+                StatusCheck::NotPaid(s)
+            );
+        }
+        for s in [GatewayPaymentStatus::Pending, GatewayPaymentStatus::Unknown] {
+            assert_eq!(
+                assess_reconciliation("doku", &kp(), report(s, Some(1_050_000))),
+                StatusCheck::NotFinal(s)
+            );
+        }
+        let mut other = report(GatewayPaymentStatus::Paid, Some(1_050_000));
+        other.payment_ref =
+            GatewayOrderRef::parse("KP-270301-AAAAAA").unwrap_or_else(|_| unreachable!());
+        assert_eq!(
+            assess_reconciliation("doku", &kp(), other),
+            StatusCheck::Failed(GatewayError::InvalidResponse)
+        );
     }
 
     #[test]

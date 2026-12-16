@@ -254,7 +254,7 @@ async fn corporate_payment_is_confirmed_only_after_matching_status_check() {
         .find(|c| c.payment_ref().as_str() == invoice)
         .unwrap();
     assert_eq!(c.amount(), Idr::new(1_050_000));
-    assert_eq!(c.notification_id(), id);
+    assert_eq!(c.notification_id(), Some(id));
     assert_eq!(c.provider(), "doku");
 }
 

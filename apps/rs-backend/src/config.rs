@@ -1408,6 +1408,10 @@ pub struct WorkerConfig {
     pub email_change_notices: crate::modules::identity::api::EmailChangeNoticeSettings,
     /// Pekerja email undangan peserta korporat (US-1908, lihat `load_invitation_worker`). `None` = pengiriman mati.
     pub corporate_invitation_worker: Option<InvitationWorkerSettings>,
+    /// Rekonsiliasi harian pembayaran korporat (US-1924): penyedia yang sama dengan `ApiConfig::corporate_payments`
+    /// (variabel yang sama). `None` = job harian mati. Mode simulasi menuntut `DEPLOY_ENV` terisi dan bukan
+    /// `production` (KEPUTUSAN-1773; gagal-tertutup).
+    pub corporate_payments: Option<CorporatePaymentSettings>,
 }
 
 impl WorkerConfig {
@@ -1428,8 +1432,24 @@ impl WorkerConfig {
             corporate_recovery_cancel_url: recovery_cancel_url(env)?,
             email_change_notices: email_change_notices(env)?,
             corporate_invitation_worker: load_invitation_worker(env)?,
+            corporate_payments: load_worker_corporate_payments(env)?,
         })
     }
+}
+
+/// Pembayaran korporat untuk job rekonsiliasi worker (US-1924). `DEPLOY_ENV` worker boleh tidak diisi selama
+/// `CORPORATE_PAYMENT_GATEWAY` mati; bila hidup, `DEPLOY_ENV` wajib dan aturan [`load_corporate_payments`] berlaku.
+fn load_worker_corporate_payments(
+    env: &EnvSource,
+) -> Result<Option<CorporatePaymentSettings>, ConfigError> {
+    if matches!(
+        optional_text(env, "CORPORATE_PAYMENT_GATEWAY")?.as_deref(),
+        None | Some("off")
+    ) {
+        return Ok(None);
+    }
+    let deploy_env: DeployEnv = env.required("DEPLOY_ENV")?;
+    load_corporate_payments(env, deploy_env)
 }
 
 /// `EMAIL_CHANGE_LINK_URL` dan `NOTICE_SUPPORT_CONTACT` untuk email ubah email pasien (F1-T57). URL diisi tetapi tidak
@@ -1747,6 +1767,65 @@ mod tests {
         let c = WorkerConfig::load(&EnvSource::from_pairs(with_realm)).unwrap();
         assert!(c.idp.enabled());
         assert!(!format!("{c:?}").contains("token-uji-sintetis-worker"));
+    }
+
+    // trace: US-1924 AC1, KEPUTUSAN-1773 (job rekonsiliasi worker: penyedia sama dengan API; simulasi menuntut
+    // DEPLOY_ENV non-production, gagal-tertutup)
+    #[test]
+    fn worker_reconciliation_follows_corporate_payment_mode_and_fails_closed() {
+        let base = [
+            (
+                "WORKER_DATABASE_URL",
+                "postgres://rs_worker@127.0.0.1/ruang_sehat",
+            ),
+            ("WORKER_VALKEY_URL", "redis://127.0.0.1:16379"),
+            ("KEYCLOAK_ADMIN_URL", "http://127.0.0.1:18080"),
+            ("KEYCLOAK_EVENT_SECRET_PASIEN", "s1"),
+            ("KEYCLOAK_EVENT_SECRET_ADMIN", "s2"),
+            ("KEYCLOAK_EVENT_SECRET_KORPORAT", "s3"),
+            ("NOTICE_SUPPORT_CONTACT", "Layanan Pelanggan"),
+        ];
+        let load = |extra: &[(&'static str, &'static str)]| {
+            let mut v = base.to_vec();
+            v.extend_from_slice(extra);
+            WorkerConfig::load(&EnvSource::from_pairs(v))
+        };
+        assert_eq!(load(&[]).unwrap().corporate_payments, None);
+        assert_eq!(
+            load(&[("CORPORATE_PAYMENT_GATEWAY", "off")])
+                .unwrap()
+                .corporate_payments,
+            None
+        );
+        let page = (
+            "DOKU_SIMULATION_PAGE_URL",
+            "https://korporat.demo.invalid/tagihan/simulasi-pembayaran",
+        );
+        let on = ("CORPORATE_PAYMENT_GATEWAY", "simulation");
+        let e = load(&[on, page]).unwrap_err();
+        assert_eq!(
+            (e.kind(), e.name()),
+            (ConfigErrorKind::Missing, "DEPLOY_ENV")
+        );
+        let e = load(&[on, page, ("DEPLOY_ENV", "production")]).unwrap_err();
+        assert_eq!(
+            (e.kind(), e.name()),
+            (ConfigErrorKind::Invalid, "CORPORATE_PAYMENT_GATEWAY")
+        );
+        let e = load(&[
+            ("CORPORATE_PAYMENT_GATEWAY", "doku"),
+            ("DEPLOY_ENV", "staging"),
+        ])
+        .unwrap_err();
+        assert_eq!(
+            (e.kind(), e.name()),
+            (ConfigErrorKind::Invalid, "CORPORATE_PAYMENT_GATEWAY")
+        );
+        let s = load(&[on, page, ("DEPLOY_ENV", "staging")])
+            .unwrap()
+            .corporate_payments
+            .unwrap();
+        assert_eq!(s.max_instruction_minutes, 60);
     }
 
     fn otp_env(set: &[(&'static str, &'static str)], drop: &[&str]) -> EnvSource {

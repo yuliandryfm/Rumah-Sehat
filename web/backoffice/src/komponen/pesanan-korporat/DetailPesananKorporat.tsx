@@ -17,6 +17,7 @@ import {
 } from "../../lib/pesanan-korporat/model.ts";
 import { formatWib } from "../../lib/verifikasi/model.ts";
 import { KonfirmasiAksi } from "../pemulihan/KonfirmasiAksi.tsx";
+import { KehadiranPesananKorporat } from "./KehadiranPesananKorporat.tsx";
 import { Halaman } from "../Halaman.tsx";
 
 export interface DetailPesananKorporatProps {
@@ -30,7 +31,8 @@ export interface DetailPesananKorporatProps {
  * Detail pesanan korporat dan penetapan jadwal untuk Layanan Pelanggan (US-1911 AC1, AC2; TD-738). Jadwal diisi dalam
  * zona waktu klinik pelaksana (AB-40) dan hanya untuk pesanan Lunas, menunggu jadwal; satu jadwal per pesanan, tidak
  * dapat diubah sesudah disimpan (PT-63). Klinik yang integrasinya tidak Aktif diberi pemberitahuan: pesanan dan jadwal
- * tidak diteruskan otomatis ke sistem klinik (TD-740(f)). Otorisasi dan aturan lunas tetap di API Rust.
+ * tidak diteruskan otomatis ke sistem klinik (TD-740(f)). Pesanan Terjadwal atau Selesai menampilkan pencatatan kehadiran
+ * dari laporan klinik (US-1912, KEPUTUSAN-1788). Otorisasi dan aturan lunas tetap di API Rust.
  */
 export function DetailPesananKorporat({ csrfToken, pesananId, klien }: DetailPesananKorporatProps) {
   const api = useMemo(() => klien ?? buatKlienPesananKorporat(csrfToken), [klien, csrfToken]);
@@ -273,6 +275,7 @@ export function DetailPesananKorporat({ csrfToken, pesananId, klien }: DetailPes
           </ol>
         </div>
       </div>
+      {o.status === "scheduled" || o.status === "completed" ? <KehadiranPesananKorporat klien={api} pesananId={o.corporate_order_id} /> : null}
     </Halaman>
   );
 }

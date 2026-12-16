@@ -3,7 +3,9 @@
 //!
 //! Dipanggil `payment::NotificationProcessor` hanya untuk [`ConfirmedPayment`]: notifikasi ber-HMAC sah yang dibenarkan
 //! cek status DOKU (status dibayar, referensi dan nominal sama). Notifikasi palsu atau tanpa cek status yang cocok tidak
-//! pernah sampai ke sini (TD-127 G1: tanpa konstruktor publik).
+//! pernah sampai ke sini (TD-127 G1: tanpa konstruktor publik). Rekonsiliasi harian (US-1924 AC2, `reconciliation.rs`)
+//! memakai jalur yang sama lewat `CorporatePaymentSink::apply_detailed` untuk dana yang ditemukan cek status tanpa
+//! notifikasi: penerimaan bersumber `status_check` tanpa notifikasi, idempoten per percobaan seperti notifikasi ganda.
 //!
 //! Satu transaksi `audit::in_audited_tx`:
 //! 1. percobaan menurut referensi `KP-`; tidak dikenal = ditolak permanen (`attempt_unknown`);
@@ -118,8 +120,27 @@ impl CorporatePaymentSink {
     }
 
     async fn apply(&self, payment: &ConfirmedPayment) -> Result<SinkOutcome, SinkUnavailable> {
+        Ok(match self.apply_detailed(payment).await? {
+            Applied::Recorded(_) => SinkOutcome::Applied,
+            Applied::Duplicate => SinkOutcome::AlreadyApplied,
+            Applied::Refused(code) => SinkOutcome::Refused(code),
+        })
+    }
+
+    /// Seperti [`PaymentConfirmationSink::confirm`], dengan penilaian dana yang tercatat (rekonsiliasi US-1924 AC2
+    /// memakainya untuk membedakan pelunasan dari penerimaan untuk antrean Keuangan).
+    pub(super) async fn apply_detailed(
+        &self,
+        payment: &ConfirmedPayment,
+    ) -> Result<Applied, SinkUnavailable> {
         let reference = payment.payment_ref().as_str().to_owned();
         let notification_id = payment.notification_id();
+        // US-1924 AC2: dana yang ditemukan cek status rekonsiliasi tanpa notifikasi.
+        let source = if notification_id.is_some() {
+            SOURCE_NOTIFICATION
+        } else {
+            SOURCE_STATUS_CHECK
+        };
         let received = payment.amount();
         let transaction_ref = payment.transaction_ref().map(str::to_owned);
         let now = self.clock.now();
@@ -177,6 +198,7 @@ impl CorporatePaymentSink {
                         invoice_id,
                         client_id,
                         notification_id,
+                        confirmation_source: source,
                         transaction_ref: transaction_ref.as_deref(),
                         amount_idr: received.get(),
                         confirmed_at: now,
@@ -187,6 +209,12 @@ impl CorporatePaymentSink {
                 .map_err(db)?;
                 let actor = Actor::system();
                 let mut events: Vec<AuditEvent> = Vec::new();
+                // US-1924 AC2: jejak audit membedakan dana yang ditemukan cek status rekonsiliasi tanpa notifikasi.
+                let source_change = FieldChange::new(
+                    "confirmation_source",
+                    None,
+                    Some(code_value(source).map_err(|_| Fail::Refused("audit_value"))?),
+                );
                 if assessment != Assessment::Capturable {
                     events.push(
                         AuditEvent::new(
@@ -205,7 +233,8 @@ impl CorporatePaymentSink {
                                 code_value(assessment.as_str())
                                     .map_err(|_| Fail::Refused("audit_value"))?,
                             ),
-                        )),
+                        ))
+                        .change(source_change),
                     );
                     return Ok(((assessment, invoice_id), events));
                 }
@@ -243,7 +272,8 @@ impl CorporatePaymentSink {
                         AttemptStatus::Captured,
                         None,
                     )
-                    .map_err(|_| Fail::Refused("audit_event"))?,
+                    .map_err(|_| Fail::Refused("audit_event"))?
+                    .change(source_change),
                 );
                 let mut sp = conn.begin().await.map_err(db)?;
                 let inv_step = invoice_service::transition(
@@ -350,35 +380,60 @@ impl CorporatePaymentSink {
                 if assessment == Assessment::Capturable {
                     tracing::info!(
                         b2b_invoice_id = %invoice_id,
-                        notification_id = %notification_id,
+                        notification_id = notification_id.map(tracing::field::display),
+                        confirmation_source = source,
                         "corporate_invoice_paid_by_gateway"
                     );
                 } else {
                     // Antrean Keuangan (US-1922 AC4, US-1925): tanpa nominal dan referensi.
                     tracing::warn!(
                         b2b_invoice_id = %invoice_id,
-                        notification_id = %notification_id,
+                        notification_id = notification_id.map(tracing::field::display),
+                        confirmation_source = source,
                         assessment = assessment.as_str(),
                         "corporate_payment_receipt_needs_finance"
                     );
                 }
-                Ok(SinkOutcome::Applied)
+                Ok(Applied::Recorded(assessment))
             }
-            Err(AuditedTxError::Work(Fail::AlreadyApplied)) => Ok(SinkOutcome::AlreadyApplied),
+            Err(AuditedTxError::Work(Fail::AlreadyApplied)) => Ok(Applied::Duplicate),
             Err(AuditedTxError::Work(Fail::Refused(code))) => {
-                tracing::error!(notification_id = %notification_id, reason = code, "corporate_payment_refused");
-                Ok(SinkOutcome::Refused(code))
+                tracing::error!(
+                    notification_id = notification_id.map(tracing::field::display),
+                    reason = code,
+                    "corporate_payment_refused"
+                );
+                Ok(Applied::Refused(code))
             }
             Err(AuditedTxError::Work(Fail::Unavailable)) => Err(SinkUnavailable),
             Err(AuditedTxError::Database { sqlstate }) => {
                 if lock_conflict_code(sqlstate.as_deref()) {
-                    tracing::info!(notification_id = %notification_id, "corporate_payment_lock_conflict");
+                    tracing::info!(
+                        notification_id = notification_id.map(tracing::field::display),
+                        "corporate_payment_lock_conflict"
+                    );
                 }
                 Err(SinkUnavailable)
             }
             Err(AuditedTxError::Audit(_)) => Err(SinkUnavailable),
         }
     }
+}
+
+/// Sumber konfirmasi penerimaan (`b2b_payment_receipt.confirmation_source`, CHECK
+/// `ck_b2b_pay_receipt_confirmation_source`).
+const SOURCE_NOTIFICATION: &str = "notification";
+const SOURCE_STATUS_CHECK: &str = "status_check";
+
+/// Hasil penerima dengan penilaian dana.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Applied {
+    /// Penerimaan baru tercatat; [`Assessment::Capturable`] = invoice Lunas.
+    Recorded(Assessment),
+    /// Penerimaan untuk percobaan ini sudah ada (notifikasi atau rekonsiliasi lain lebih dulu).
+    Duplicate,
+    /// Ditolak permanen (kode tetap).
+    Refused(&'static str),
 }
 
 impl PaymentConfirmationSink for CorporatePaymentSink {

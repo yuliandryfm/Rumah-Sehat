@@ -68,6 +68,7 @@ User menetapkan satu format respons untuk semua API (`docs/API-STANDARD.md`). Fo
 | `3170`–`3174` baru | Verifikasi tenaga kesehatan (US-203): konfirmasi afiliasi klinik belum dicatat, STR/SIP sudah berakhir, berkas STR/SIP belum lengkap, pengajuan sudah diputuskan, dokumen pengajuan berubah sejak dibuka; urutan sama | `4090170`–`4090174` |
 | `3175` baru | Penjadwalan pesanan korporat (US-1911 AC2, AB-83): pesanan belum lunas | `4090175` |
 | `3260` baru | Nomor faktur pajak klinik (US-1926 AC4, CR-057 Paket 4A): invoice sudah punya nomor faktur pajak berlaku | `4090260` |
+| `3290`–`3291` baru | Kehadiran peserta pesanan korporat (US-1912, US-1917 AC4, KEPUTUSAN-1788): pesanan belum Terjadwal atau Selesai, pencatatan sebelum hari layanan; urutan sama | `4090290`–`4090291` |
 | `3201`–`3206` baru | Verifikasi identitas, urutan sama | `4090201`–`4090206` |
 | `3207`–`3209` baru | Pemesanan pendaftaran klinik/lab (US-402): identitas penerima layanan belum disetujui (gerbang US-107, TD-720), jadwal tidak lagi tersedia (KU-09), harga berubah (AB-15); urutan sama | `4090207`–`4090209` |
 | `3216`–`3218` baru | Anggota keluarga (US-108, US-109): NIK sudah tercatat di akun yang sama, perubahan tanggal lahir memindahkan kelompok usia, batas jumlah anggota keluarga; urutan sama | `4090216`–`4090218` |

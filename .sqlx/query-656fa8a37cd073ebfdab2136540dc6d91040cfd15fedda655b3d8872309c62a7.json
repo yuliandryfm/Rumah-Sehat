@@ -1,0 +1,89 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT i.id AS invitation_id, i.corporate_client_id, i.corporate_order_id, i.corporate_participant_id,\n                  r.care_recipient_id AS \"care_recipient_id!\", c.legal_name AS company_name\n           FROM app.corporate_invitation_response r\n           JOIN app.corporate_invitation i\n             ON i.id = r.corporate_invitation_id AND i.corporate_client_id = r.corporate_client_id\n           JOIN app.corporate_client c ON c.id = i.corporate_client_id\n           WHERE r.account_id = $1 AND r.decision = 'accepted' AND r.care_recipient_id IS NOT NULL\n             AND i.corporate_order_id = $2\n           ORDER BY r.created_at, r.id\n           LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "invitation_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "corporate_invitation",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "corporate_client_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "corporate_invitation",
+            "name": "corporate_client_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "corporate_order_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "corporate_invitation",
+            "name": "corporate_order_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "corporate_participant_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "corporate_invitation",
+            "name": "corporate_participant_id"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "care_recipient_id!",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "corporate_invitation_response",
+            "name": "care_recipient_id"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "company_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "corporate_client",
+            "name": "legal_name"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      true,
+      false
+    ]
+  },
+  "hash": "656fa8a37cd073ebfdab2136540dc6d91040cfd15fedda655b3d8872309c62a7"
+}
