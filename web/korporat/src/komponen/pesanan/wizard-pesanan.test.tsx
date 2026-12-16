@@ -345,6 +345,21 @@ describe("WizardPesanan", () => {
     expect(ringkas).not.toHaveBeenCalled();
   });
 
+  test("negatif: pratinjau gagal 3122 (pajak belum lengkap) membuat Lanjut menampilkan galat di atas, tidak diam", async () => {
+    const PESAN = "Pesanan belum dapat dibuat karena pengaturan pajak belum lengkap. Hubungi kami";
+    const ringkas = vi.fn(() => ok(ringkasan()));
+    renderWizard(pesanan({ pratinjau: () => gagal(409, "3122", PESAN), ringkas }));
+    await judulLangkah("Lokasi pelaksanaan");
+    lanjut("Lanjut ke peserta");
+    await screen.findByText("Pratinjau peserta tidak dapat dimuat");
+    lanjut("Lanjut ke ringkasan");
+    const atas = await screen.findByText("Belum dapat melanjutkan");
+    expect(atas).toBeTruthy();
+    expect(screen.getAllByText(PESAN).length).toBe(2);
+    expect(document.activeElement?.textContent).toBe("Peserta");
+    expect(ringkas).not.toHaveBeenCalled();
+  });
+
   test("ringkasan memakai sidik pratinjau tanpa jumlah ketik; konfirmasi wajib centang lalu ke layar pesanan dibuat; klik ganda satu permintaan", async () => {
     const ringkas = vi.fn((isian: IsianPesanan) => ok(ringkasan({ catalog_item_id: isian.catalog_item_id })));
     let selesai: (v: { ok: true; data: { pesanan: DetailPesanan; baru: boolean } }) => void = () => undefined;

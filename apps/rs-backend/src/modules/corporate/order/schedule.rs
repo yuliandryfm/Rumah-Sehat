@@ -16,13 +16,17 @@
 //! 5. pesanan → Terjadwal (pelaku admin Ruang Sehat) lewat `status_flow` di savepoint, lalu baris
 //!    `corporate_order_schedule` dengan zona waktu rekanan pelaksana (AB-40). Penjaga database
 //!    `tg_co_schedule_requires_paid` menolak jadwal tanpa status Terjadwal dan invoice Lunas (lapis kedua AB-83);
-//! 6. event E-09 `corporate_order_scheduled` bertenant perusahaan: status asal dan tujuan, tanpa alamat dan peserta.
+//! 6. pesan `order_scheduled` ke outbox integrasi untuk rekanan pelaksana (US-1917 AC1, `partner_message`): isi beserta
+//!    data peserta minimal disusun saat dikirim, E-17 dicatat pekerja outbox. Rekanan tanpa integrasi aktif = tanpa
+//!    baris outbox + peringatan log, jadwal tetap tersimpan (PT-74);
+//! 7. event E-09 `corporate_order_scheduled` bertenant perusahaan: status asal dan tujuan, tanpa alamat dan peserta.
 //!
 //! Belum dibangun (menunggu keputusan, tidak dikarang): ubah jadwal, jadwal per sesi, penolakan rekanan, preferensi
-//! jadwal dari HR, dan email jadwal ke HR/peserta (PT-63); penerusan pesanan Terjadwal ke rekanan (US-1917).
+//! jadwal dari HR, dan email jadwal ke HR/peserta (PT-63).
 
 use super::confirm::ORDER_POLICY;
 use super::domain::{CorporateOrderStatus, LocationKind};
+use super::partner_message::{self, PaidMessage, PaidMessageError};
 use super::repo::{self as order_repo, OrderActor};
 use super::service::{self, OrderTransitionError, db_error};
 use crate::modules::catalog::api as catalog;
@@ -301,7 +305,8 @@ pub(super) async fn set(
         );
         return Err(CorporateError::Forbidden);
     }
-    validate_starts_at(starts_at, clock.now())?;
+    let now = clock.now();
+    validate_starts_at(starts_at, now)?;
     let ip = principal.client_ip().ok_or_else(|| {
         tracing::error!(route = SCHEDULE_ROUTE, "client_ip_missing");
         CorporateError::Internal("client_ip_missing")
@@ -353,6 +358,31 @@ pub(super) async fn set(
             )
             .await
             .map_err(db_error)?;
+            // US-1917 AC1: penerusan pesanan Terjadwal ke rekanan pelaksana lewat outbox di transaksi yang sama.
+            match partner_message::enqueue_order_scheduled(
+                &mut *conn,
+                client_id,
+                order_id,
+                starts_at,
+                correlation_id,
+                now,
+            )
+            .await
+            {
+                Ok(PaidMessage::Queued) => {}
+                // PT-74 `[TIDAK DIKETAHUI]`: jadwal sudah dikonfirmasi dengan klinik di luar sistem, jadi penjadwalan
+                // tetap tersimpan; penerusan untuk klinik tanpa integrasi aktif ditindaklanjuti manual (TD-738).
+                Ok(PaidMessage::PartnerNotIntegrated) => {
+                    tracing::warn!(
+                        corporate_order_id = %order_id,
+                        "corporate_order_forward_partner_not_integrated"
+                    );
+                }
+                Err(PaidMessageError::Unavailable) => return Err(CorporateError::Database),
+                Err(PaidMessageError::Invalid) => {
+                    return Err(CorporateError::Internal("partner_message_invalid"));
+                }
+            }
             let events = vec![scheduled_event(
                 tx_actor,
                 &context,

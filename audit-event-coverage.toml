@@ -668,6 +668,8 @@ codes = ["E17"]
 tests = [
   "apps/rs-backend/tests/integration_gateway_outbound.rs::the_worker_retries_with_backoff_and_the_partner_never_receives_a_new_event_id",
   "apps/rs-backend/tests/integration_gateway_outbound.rs::exhausted_or_unsendable_messages_are_abandoned_without_being_sent",
+  # US-1917: penerusan pesanan korporat Terjadwal dengan data peserta minimal.
+  "apps/rs-backend/tests/corporate_order_schedule.rs::a_scheduled_order_is_forwarded_to_its_clinic_with_minimal_participant_data_and_e17",
 ]
 
 # US-402 (pendaftaran klinik/lab): E-09 pesanan pasien dibuat "Menunggu pembayaran" (PRD US-402 "Audit: E-08, E-09";

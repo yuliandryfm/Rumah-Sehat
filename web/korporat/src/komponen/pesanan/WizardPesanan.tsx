@@ -358,7 +358,16 @@ export function WizardPesanan({
         setIsianGalat({ participant_group_ids: PESAN_PILIH_PESERTA });
         return;
       }
-      if (data === null || pratinjau?.memuat === true) return;
+      if (pratinjau?.memuat === true) return;
+      if (data === null) {
+        // Pratinjau gagal (misalnya `3122` pengaturan pajak belum lengkap): Lanjut tidak boleh diam. Galat ditampilkan
+        // di atas langkah dan fokus ke judul (browser menggulir ke sana), supaya terlihat meski peringatan di bawah daftar grup tidak.
+        if (pratinjau?.galat) {
+          setGalat(pratinjau.galat);
+          judulLangkah.current?.focus();
+        }
+        return;
+      }
       if (data.count_status === "above_maximum") {
         setIsianGalat({ participant_group_ids: PESAN_DI_ATAS_MAKSIMUM });
         return;

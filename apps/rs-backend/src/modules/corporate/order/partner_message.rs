@@ -1,23 +1,55 @@
-//! Pesan "pesanan terbayar" pesanan korporat ke klinik pelaksana (US-1911 AC4; ADR-014 butir 2 dengan catatan
-//! 2026-12-09, ADR-036 butir 7). Modul kritis T1 (gateway integrasi ADR-014; penagihan ADR-036).
+//! Pesan keluar pesanan korporat ke klinik pelaksana lewat outbox integrasi (ADR-014 butir 2 dengan catatan 2026-12-09
+//! dan 2026-12-16, ADR-036 butir 7). Modul kritis T1 (gateway integrasi ADR-014; penagihan ADR-036; data peserta
+//! ADR-028 butir 5).
 //!
-//! - [`enqueue_order_paid`]: dipanggil penerima pelunasan payment gateway (`billing::gateway_payment_sink`) di transaksi
-//!   pelunasan yang sama, sebelum penjadwalan. Baris outbox hanya berisi rujukan (`corporate_order`, ID pesanan); isi
-//!   disusun saat dikirim. Rekanan tanpa URL webhook atau klien integrasi aktif = tidak ada baris outbox, pelunasan
-//!   tetap berjalan (lihat [`PaidMessage::PartnerNotIntegrated`]).
-//! - [`CorporateOrderComposer`]: penyusun isi untuk pekerja outbox `integration_gateway` (tanda tangan, idempotensi
-//!   `event_id`, percobaan ulang ADR-014 butir 4 ada di pekerja itu).
+//! - [`enqueue_order_paid`] (US-1911 AC4): dipanggil penerima pelunasan payment gateway
+//!   (`billing::gateway_payment_sink`) di transaksi pelunasan yang sama, sebelum penjadwalan. Isi minimal (catatan
+//!   ADR-014 2026-12-09): pesanan, paket, lokasi, jumlah peserta ditagih, dan status lunas; tanpa data pribadi, tanpa
+//!   E-17.
+//! - [`enqueue_order_scheduled`] (US-1917 AC1): dipanggil penetapan jadwal (`schedule::set`) di transaksi yang sama
+//!   saat pesanan menjadi Terjadwal. Isi: pesanan, paket, jadwal, lokasi, dan **data peserta minimal**; setiap kiriman
+//!   yang mungkin sampai ke rekanan dicatat E-17 tanpa isi oleh pekerja outbox (ADR-014 butir 9, ADR-028 butir 5).
+//! - [`CorporateOrderComposer`]: penyusun isi kedua pesan untuk pekerja outbox `integration_gateway` (tanda tangan,
+//!   idempotensi `event_id`, percobaan ulang ADR-014 butir 4 ada di pekerja itu).
 //!
-//! Isi minimal (catatan ADR-014 2026-12-09): pesanan, paket, lokasi, jumlah peserta ditagih, dan status lunas. Data
-//! peserta TIDAK dikirim di sini: data peserta yang diteruskan ke rekanan mengikuti US-1917 (PT-74, L-17), jadi pesan
-//! ini tanpa data pribadi dan tanpa E-17. Nama perusahaan, kontak lokasi on-site, dan ID layanan di sistem rekanan tidak
-//! dikirim karena tidak disebut dokumen `[TIDAK DIKETAHUI]`.
+//! Baris outbox hanya berisi rujukan (`corporate_order`, ID pesanan); isi disusun saat dikirim dari data terkini, jadi
+//! peserta yang dihapus atau dianonimkan setelah penjadwalan tidak ikut terkirim. Rekanan tanpa URL webhook atau klien
+//! integrasi aktif = tidak ada baris outbox, transaksi pemanggil tetap berjalan (lihat [`PaidMessage::PartnerNotIntegrated`]).
+//!
+//! ## Kontrak `order_scheduled` (US-1917; badan webhook ADR-014: `event_id`, `message_type`, `occurred_at`, `data`)
+//!
+//! | Field `data` | Tipe | Isi |
+//! | --- | --- | --- |
+//! | `order_kind` | string | selalu `corporate` |
+//! | `corporate_order_id` | UUID | ID pesanan (sama dengan pesan `order_paid`) |
+//! | `service_name` | string | nama layanan/paket terkunci saat konfirmasi |
+//! | `schedule.starts_at` | RFC 3339 UTC | waktu mulai yang ditetapkan (US-1911 AC1) |
+//! | `schedule.time_zone` | string IANA | zona lokasi rekanan saat dijadwalkan (AB-40) |
+//! | `location.kind` | `onsite` \| `partner_site` | lokasi pelaksanaan |
+//! | `location.address` | string \| null | alamat on-site; `null` untuk lokasi di rekanan |
+//! | `billed_participants` | integer | jumlah peserta ditagih |
+//! | `participants[].participant_ref` | UUID | ID peserta **dalam pesanan ini** (baris snapshot), bukan ID peserta perusahaan: tidak dapat ditautkan antarpesanan atau antarrekanan (threat model INT-07 "ID pseudonim per rekanan"); rujukan untuk kehadiran/hasil yang kelak diterima kembali (US-1917 AC4) |
+//! | `participants[].full_name` | string, **data pribadi** | nama peserta |
+//! | `participants[].birth_date` | `YYYY-MM-DD`, **data pribadi** | tanggal lahir peserta |
+//!
+//! **Data peserta minimal `[TIDAK DIKETAHUI]` (L-17, PT-74).** Himpunan di atas adalah usulan teknis minimisasi
+//! (ADR-028 butir 5, ADR-014 butir 9): nama dan tanggal lahir cukup bagi klinik untuk mengenali peserta di lokasi
+//! (konfirmasi identitas, US-1915 AC4). Email, nomor HP, nomor induk karyawan (CR-051 §6.5: tidak dikirim kecuali L-17
+//! menetapkannya), NIK (PT-66), nama perusahaan, dan grup TIDAK dikirim. Penambahan field hanya setelah L-17 dijawab.
+//! Data peserta nyata tetap menunggu G-26 (ADR-028 Konsekuensi; TD-144); pekerja outbox belum dipasang di proses
+//! production (TD-732/TD-738).
+//!
+//! Belum dibangun (menunggu keputusan, tidak dikarang): perilaku saat rekanan menolak atau tidak menerima sampai batas
+//! waktu (US-1917 AC2, PT-63; kini dicoba ulang ADR-014 butir 4 sampai jadwal mulai lalu `abandoned`); penerimaan
+//! kehadiran, ringkasan, dan hasil (US-1917 AC4: PT-64, PT-65, US-901); jalur RME (PT-74).
 
+use super::confirm::ORDER_POLICY;
 use super::repo;
 use crate::modules::integration_gateway::api::{
-    ComposeError, ComposeFuture, ComposedMessage, OutboundComposer, OutboundError, OutboundMessage,
-    OutboundMessageType, QueuedMessage, enqueue_partner_message,
+    ComposeError, ComposeFuture, ComposedDisclosure, ComposedMessage, OutboundComposer,
+    OutboundError, OutboundMessage, OutboundMessageType, QueuedMessage, enqueue_partner_message,
 };
+use audit::{Code, Subject};
 use foundation::{CorrelationId, Sensitive, Uuid, new_id};
 use serde_json::json;
 use sqlx::{PgConnection, PgPool};
@@ -27,14 +59,14 @@ use time::format_description::well_known::Rfc3339;
 /// Jenis entitas rujukan baris outbox pesanan korporat.
 pub const CORPORATE_ORDER_ENTITY: &str = "corporate_order";
 
-/// Hasil penulisan pesan "pesanan terbayar".
+/// Hasil penulisan pesan ke outbox ("pesanan terbayar" atau "pesanan terjadwal").
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::modules::corporate) enum PaidMessage {
     /// Tertulis di outbox di transaksi pemanggil.
     Queued,
     /// Klinik belum punya URL webhook aktif atau klien integrasi aktif (mis. rekanan pengguna RME, PT-74): tidak ada
-    /// baris outbox. Perlakuannya `[TIDAK DIKETAHUI]`; pemanggil mencatat peringatan dan pelunasan tetap tersimpan
-    /// (dana sudah diterima DOKU; menolak pelunasan tidak mengembalikannya).
+    /// baris outbox. Perlakuannya `[TIDAK DIKETAHUI]`; pemanggil mencatat peringatan dan transaksinya tetap tersimpan
+    /// (pelunasan: dana sudah diterima DOKU; penjadwalan: jadwal sudah dikonfirmasi dengan klinik di luar sistem).
     PartnerNotIntegrated,
 }
 
@@ -47,12 +79,14 @@ pub(in crate::modules::corporate) enum PaidMessageError {
     Invalid,
 }
 
-/// Menulis pesan "pesanan terbayar" untuk pesanan `order_id` milik `client_id` ke outbox di transaksi `conn` (US-1911
-/// AC4). Rekanan tujuan dibaca dari baris pesanan, bukan dari masukan.
-pub(in crate::modules::corporate) async fn enqueue_order_paid(
+/// Menulis satu pesan `kind` untuk pesanan `order_id` milik `client_id` ke outbox di transaksi `conn`. Rekanan tujuan
+/// dibaca dari baris pesanan, bukan dari masukan (ADR-014 butir 3).
+async fn enqueue(
     conn: &mut PgConnection,
     client_id: Uuid,
     order_id: Uuid,
+    kind: OutboundMessageType,
+    deadline_at: Option<OffsetDateTime>,
     correlation_id: CorrelationId,
     now: OffsetDateTime,
 ) -> Result<PaidMessage, PaidMessageError> {
@@ -63,13 +97,11 @@ pub(in crate::modules::corporate) async fn enqueue_order_paid(
     let msg = OutboundMessage {
         event_id: new_id(),
         partner_id,
-        message_type: OutboundMessageType::OrderPaid,
+        message_type: kind,
         entity_type: CORPORATE_ORDER_ENTITY,
         entity_id: order_id,
         hold: None,
-        // Batas percobaan ADR-014 butir 4 adalah jadwal mulai; pesanan korporat belum berjadwal saat lunas, jadi tanpa
-        // batas (dicoba sampai diterima; peringatan 30 menit NFR-INT-03 dari keadaan outbox).
-        deadline_at: None,
+        deadline_at,
         correlation_id,
     };
     match enqueue_partner_message(conn, &msg, now).await {
@@ -80,8 +112,56 @@ pub(in crate::modules::corporate) async fn enqueue_order_paid(
     }
 }
 
+/// Menulis pesan "pesanan terbayar" untuk pesanan `order_id` milik `client_id` ke outbox di transaksi `conn` (US-1911
+/// AC4).
+pub(in crate::modules::corporate) async fn enqueue_order_paid(
+    conn: &mut PgConnection,
+    client_id: Uuid,
+    order_id: Uuid,
+    correlation_id: CorrelationId,
+    now: OffsetDateTime,
+) -> Result<PaidMessage, PaidMessageError> {
+    // Batas percobaan ADR-014 butir 4 adalah jadwal mulai; pesanan korporat belum berjadwal saat lunas, jadi tanpa batas
+    // (dicoba sampai diterima; peringatan 30 menit NFR-INT-03 dari keadaan outbox).
+    enqueue(
+        conn,
+        client_id,
+        order_id,
+        OutboundMessageType::OrderPaid,
+        None,
+        correlation_id,
+        now,
+    )
+    .await
+}
+
+/// Menulis pesan "pesanan terjadwal" (penerusan pesanan beserta data peserta minimal, US-1917 AC1) untuk pesanan
+/// `order_id` milik `client_id` ke outbox di transaksi penjadwalan `conn`. Percobaan ulang berjalan sampai diterima atau
+/// sampai `starts_at` (ADR-014 butir 4 "layanan terjadwal"); sesudahnya pesan dihentikan dan perlakuannya
+/// `[TIDAK DIKETAHUI]` (US-1917 AC2, PT-63).
+pub(in crate::modules::corporate) async fn enqueue_order_scheduled(
+    conn: &mut PgConnection,
+    client_id: Uuid,
+    order_id: Uuid,
+    starts_at: OffsetDateTime,
+    correlation_id: CorrelationId,
+    now: OffsetDateTime,
+) -> Result<PaidMessage, PaidMessageError> {
+    enqueue(
+        conn,
+        client_id,
+        order_id,
+        OutboundMessageType::OrderScheduled,
+        Some(starts_at),
+        correlation_id,
+        now,
+    )
+    .await
+}
+
 /// Isi pesan pesanan korporat terbayar (tanpa data pribadi).
 struct PaidOrderRow {
+    partner_id: Uuid,
     location_kind: String,
     onsite_address: Option<String>,
     service_name: String,
@@ -93,7 +173,7 @@ async fn paid_order(pool: &PgPool, order_id: Uuid) -> Result<Option<PaidOrderRow
     // Invoice berlaku Lunas dan waktu Lunas dari riwayat status invoice; pesanan tanpa invoice Lunas tidak dikirim.
     sqlx::query_as!(
         PaidOrderRow,
-        r#"SELECT o.location_kind, o.onsite_address, l.service_name, l.billed_participants,
+        r#"SELECT o.partner_id, o.location_kind, o.onsite_address, l.service_name, l.billed_participants,
                   e.created_at AS paid_at
            FROM app.corporate_order o
            JOIN app.corporate_order_price_lock l ON l.corporate_order_id = o.id
@@ -127,26 +207,206 @@ fn compose_data(order_id: Uuid, row: &PaidOrderRow) -> Result<serde_json::Value,
     }))
 }
 
+/// Pesanan Terjadwal beserta jadwalnya (US-1917). Pesanan yang tidak lagi Terjadwal (Selesai, Ditutup manual) tidak
+/// dikirim: data peserta hanya diteruskan selama layanan masih akan dilaksanakan (minimisasi ADR-028 butir 5).
+struct ScheduledOrderRow {
+    corporate_client_id: Uuid,
+    partner_id: Uuid,
+    location_kind: String,
+    onsite_address: Option<String>,
+    service_name: String,
+    billed_participants: i32,
+    starts_at: OffsetDateTime,
+    time_zone: String,
+}
+
+async fn scheduled_order(
+    pool: &PgPool,
+    order_id: Uuid,
+) -> Result<Option<ScheduledOrderRow>, sqlx::Error> {
+    sqlx::query_as!(
+        ScheduledOrderRow,
+        r#"SELECT o.corporate_client_id, o.partner_id, o.location_kind, o.onsite_address, l.service_name,
+                  l.billed_participants, s.starts_at, s.time_zone
+           FROM app.corporate_order o
+           JOIN app.corporate_order_state st ON st.corporate_order_id = o.id AND st.status = 'scheduled'
+           JOIN app.corporate_order_price_lock l ON l.corporate_order_id = o.id
+           JOIN app.corporate_order_schedule s
+             ON s.corporate_order_id = o.id AND s.corporate_client_id = o.corporate_client_id
+           WHERE o.id = $1"#,
+        order_id,
+    )
+    .fetch_optional(pool)
+    .await
+}
+
+/// Data peserta minimal satu baris snapshot pesanan (lihat tabel kontrak di dokumentasi modul).
+struct ForwardedParticipant {
+    /// ID baris snapshot `corporate_order_participant` (`participant_ref`).
+    id: Uuid,
+    /// ID peserta perusahaan: hanya untuk subjek E-17, tidak dikirim.
+    corporate_participant_id: Uuid,
+    full_name: String,
+    birth_date: time::Date,
+}
+
+/// Peserta pesanan `order_id` milik `client_id` yang belum dihapus atau dianonimkan (KU-04), urut nama.
+async fn forwarded_participants(
+    pool: &PgPool,
+    client_id: Uuid,
+    order_id: Uuid,
+) -> Result<Vec<ForwardedParticipant>, sqlx::Error> {
+    sqlx::query_as!(
+        ForwardedParticipant,
+        r#"SELECT id, corporate_participant_id, full_name, birth_date
+           FROM app.corporate_order_participant
+           WHERE corporate_order_id = $1 AND corporate_client_id = $2
+             AND deleted_at IS NULL AND anonymized_at IS NULL
+           ORDER BY lower(full_name), id"#,
+        order_id,
+        client_id,
+    )
+    .fetch_all(pool)
+    .await
+}
+
+/// Jenis data pribadi yang dimuat pesan `order_scheduled` (E-17 `disclosure_data_categories`).
+const SCHEDULED_DATA_CATEGORIES: [&str; 2] = ["full_name", "birth_date"];
+
+fn compose_scheduled_data(
+    order_id: Uuid,
+    row: &ScheduledOrderRow,
+    participants: &[ForwardedParticipant],
+) -> Result<serde_json::Value, ComposeError> {
+    let starts_at = row
+        .starts_at
+        .to_offset(time::UtcOffset::UTC)
+        .format(&Rfc3339)
+        .map_err(|_| ComposeError::Gone)?;
+    let date = time::macros::format_description!("[year]-[month]-[day]");
+    let participants = participants
+        .iter()
+        .map(|p| {
+            Ok(json!({
+                "participant_ref": p.id.hyphenated().to_string(),
+                "full_name": p.full_name,
+                "birth_date": p.birth_date.format(date).map_err(|_| ComposeError::Gone)?,
+            }))
+        })
+        .collect::<Result<Vec<_>, ComposeError>>()?;
+    Ok(json!({
+        "order_kind": "corporate",
+        "corporate_order_id": order_id.hyphenated().to_string(),
+        "service_name": row.service_name,
+        "schedule": {
+            "starts_at": starts_at,
+            "time_zone": row.time_zone,
+        },
+        "location": {
+            "kind": row.location_kind,
+            "address": row.onsite_address,
+        },
+        "billed_participants": row.billed_participants,
+        "participants": participants,
+    }))
+}
+
+/// Pengungkapan E-17 pesan `order_scheduled`: objek pesanan, jenis data, dan subjek setiap peserta yang dikirim.
+fn scheduled_disclosure(
+    participants: &[ForwardedParticipant],
+) -> Result<Option<ComposedDisclosure>, ComposeError> {
+    if participants.is_empty() {
+        return Ok(None);
+    }
+    // Satu event E-17 memuat semua subjek; di atas batas pustaka audit, event tidak dapat dicatat sehingga pesan tidak
+    // boleh dikirim (gagal-tertutup).
+    if participants.len() > audit::MAX_SUBJECTS {
+        tracing::error!(
+            count = participants.len(),
+            "corporate_order_forward_too_many_subjects"
+        );
+        return Err(ComposeError::Gone);
+    }
+    let data_categories = SCHEDULED_DATA_CATEGORIES
+        .iter()
+        .map(|c| Code::new(c).map_err(|_| ComposeError::Gone))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(Some(ComposedDisclosure {
+        object: &ORDER_POLICY,
+        data_categories,
+        subjects: participants
+            .iter()
+            .map(|p| Subject::corporate_participant(p.corporate_participant_id))
+            .collect(),
+    }))
+}
+
 /// Penyusun isi pesan pesanan korporat untuk pekerja outbox (`integration_gateway::api::DeliveryWorker`).
+///
+/// Pertahanan ADR-014 butir 3 (US-1917 AC3): isi hanya disusun bila rekanan tujuan baris outbox sama dengan rekanan
+/// pelaksana pada baris pesanan; selain itu pesan dihentikan tanpa dikirim.
 #[derive(Debug, Default)]
 pub struct CorporateOrderComposer;
+
+impl CorporateOrderComposer {
+    async fn paid(
+        &self,
+        pool: &PgPool,
+        message: &QueuedMessage,
+    ) -> Result<ComposedMessage, ComposeError> {
+        let row = paid_order(pool, message.entity_id)
+            .await
+            .map_err(|_| ComposeError::Unavailable)?
+            .ok_or(ComposeError::Gone)?;
+        if row.partner_id != message.partner_id {
+            tracing::error!(event_id = %message.event_id, "corporate_order_message_partner_mismatch");
+            return Err(ComposeError::Gone);
+        }
+        Ok(ComposedMessage {
+            data: Sensitive::new(compose_data(message.entity_id, &row)?),
+            disclosure: None,
+        })
+    }
+
+    async fn scheduled(
+        &self,
+        pool: &PgPool,
+        message: &QueuedMessage,
+    ) -> Result<ComposedMessage, ComposeError> {
+        let row = scheduled_order(pool, message.entity_id)
+            .await
+            .map_err(|_| ComposeError::Unavailable)?
+            .ok_or(ComposeError::Gone)?;
+        if row.partner_id != message.partner_id {
+            tracing::error!(event_id = %message.event_id, "corporate_order_message_partner_mismatch");
+            return Err(ComposeError::Gone);
+        }
+        let participants = forwarded_participants(pool, row.corporate_client_id, message.entity_id)
+            .await
+            .map_err(|_| ComposeError::Unavailable)?;
+        let disclosure = scheduled_disclosure(&participants)?;
+        Ok(ComposedMessage {
+            data: Sensitive::new(compose_scheduled_data(
+                message.entity_id,
+                &row,
+                &participants,
+            )?),
+            disclosure,
+        })
+    }
+}
 
 impl OutboundComposer for CorporateOrderComposer {
     fn compose<'a>(&'a self, pool: &'a PgPool, message: &'a QueuedMessage) -> ComposeFuture<'a> {
         Box::pin(async move {
-            if message.entity_type != CORPORATE_ORDER_ENTITY
-                || message.message_type != OutboundMessageType::OrderPaid
-            {
+            if message.entity_type != CORPORATE_ORDER_ENTITY {
                 return Err(ComposeError::Gone);
             }
-            let row = paid_order(pool, message.entity_id)
-                .await
-                .map_err(|_| ComposeError::Unavailable)?
-                .ok_or(ComposeError::Gone)?;
-            Ok(ComposedMessage {
-                data: Sensitive::new(compose_data(message.entity_id, &row)?),
-                disclosure: None,
-            })
+            match message.message_type {
+                OutboundMessageType::OrderPaid => self.paid(pool, message).await,
+                OutboundMessageType::OrderScheduled => self.scheduled(pool, message).await,
+                OutboundMessageType::OrderCancelled => Err(ComposeError::Gone),
+            }
         })
     }
 }
@@ -162,6 +422,7 @@ mod tests {
     fn the_paid_message_carries_only_the_minimal_order_facts() {
         let id = new_id();
         let row = PaidOrderRow {
+            partner_id: new_id(),
             location_kind: "onsite".into(),
             onsite_address: Some("Jl. Contoh No. 1".into()),
             service_name: "Paket MCU dasar".into(),
@@ -192,5 +453,78 @@ mod tests {
         assert_eq!(data["billed_participants"], 25);
         assert_eq!(data["location"]["address"], "Jl. Contoh No. 1");
         assert_eq!(data["paid_at"], "2027-01-05T02:00:00Z");
+    }
+
+    fn keys(v: &serde_json::Value) -> Vec<String> {
+        let mut k: Vec<String> = v.as_object().unwrap().keys().cloned().collect();
+        k.sort_unstable();
+        k
+    }
+
+    fn participant(name: &str) -> ForwardedParticipant {
+        ForwardedParticipant {
+            id: new_id(),
+            corporate_participant_id: new_id(),
+            full_name: name.into(),
+            birth_date: time::macros::date!(1990 - 02 - 03),
+        }
+    }
+
+    // trace: US-1917 AC1 (data peserta minimal, usulan teknis atas L-17: nama + tanggal lahir + ID per pesanan;
+    // tanpa email, HP, nomor induk karyawan, NIK, perusahaan, grup), ADR-028 butir 5, threat model INT-07
+    #[test]
+    fn the_scheduled_message_carries_the_schedule_and_only_the_minimal_participant_fields() {
+        let id = new_id();
+        let row = ScheduledOrderRow {
+            corporate_client_id: new_id(),
+            partner_id: new_id(),
+            location_kind: "partner_site".into(),
+            onsite_address: None,
+            service_name: "Paket MCU dasar".into(),
+            billed_participants: 10,
+            starts_at: datetime!(2027-01-12 09:00 +08:00),
+            time_zone: "Asia/Makassar".into(),
+        };
+        let people = [participant("Budi Santoso"), participant("Ani Lestari")];
+        let data = compose_scheduled_data(id, &row, &people).unwrap();
+        assert_eq!(
+            keys(&data),
+            [
+                "billed_participants",
+                "corporate_order_id",
+                "location",
+                "order_kind",
+                "participants",
+                "schedule",
+                "service_name"
+            ]
+        );
+        assert_eq!(data["schedule"]["starts_at"], "2027-01-12T01:00:00Z");
+        assert_eq!(data["schedule"]["time_zone"], "Asia/Makassar");
+        assert!(data["location"]["address"].is_null());
+        let sent = data["participants"].as_array().unwrap();
+        assert_eq!(sent.len(), 2);
+        for (p, s) in people.iter().zip(sent) {
+            assert_eq!(keys(s), ["birth_date", "full_name", "participant_ref"]);
+            // ID per pesanan, bukan ID peserta perusahaan (tidak dapat ditautkan antarpesanan).
+            assert_eq!(s["participant_ref"], p.id.hyphenated().to_string());
+            assert!(
+                !data
+                    .to_string()
+                    .contains(&p.corporate_participant_id.to_string())
+            );
+            assert_eq!(s["birth_date"], "1990-02-03");
+        }
+    }
+
+    // trace: US-1917 AC1 (E-17 tanpa isi: jenis data + subjek peserta), ADR-014 butir 9
+    #[test]
+    fn the_disclosure_names_the_categories_and_every_participant_as_subject() {
+        assert!(scheduled_disclosure(&[]).unwrap().is_none());
+        let people = [participant("Budi Santoso"), participant("Ani Lestari")];
+        let d = scheduled_disclosure(&people).unwrap().unwrap();
+        let cats: Vec<&str> = d.data_categories.iter().map(Code::as_str).collect();
+        assert_eq!(cats, SCHEDULED_DATA_CATEGORIES);
+        assert_eq!(d.subjects.len(), 2);
     }
 }

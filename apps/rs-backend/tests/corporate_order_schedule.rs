@@ -12,6 +12,10 @@
 //! Layanan Pelanggan `403`, realm HR `401`, pesanan tidak ada/ID rusak `404`, HR perusahaan lain melihat `404 3001` yang
 //! sama dengan tidak ada, pasien tidak tertaut tidak melihat pesanan, klinik tanpa integrasi aktif tidak mendapat baris
 //! outbox tetapi invoice tetap Lunas.
+//!
+//! US-1917 (penerusan pesanan Terjadwal ke rekanan pelaksana): penjadwalan menulis `order_scheduled`; pekerja outbox
+//! mengirim data peserta minimal ke rekanan pelaksana saja dengan E-17 tanpa isi; baris yang menunjuk rekanan lain
+//! dihentikan tanpa dikirim (AC3); klinik tanpa integrasi aktif tidak mendapat baris (PT-74).
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -112,6 +116,13 @@ impl PaymentGateway for FakeGateway {
 #[derive(Default)]
 struct FakePort {
     sent: Mutex<Vec<(Uuid, Uuid, Value)>>,
+}
+
+/// Satu port untuk semua test berkas ini: outbox dipakai bersama, jadi pekerja test lain dapat mengirim pesan test ini
+/// lebih dulu; catatan kiriman tetap terkumpul di satu tempat (dicari per `event_id`).
+fn shared_port() -> Arc<FakePort> {
+    static PORT: std::sync::OnceLock<Arc<FakePort>> = std::sync::OnceLock::new();
+    Arc::clone(PORT.get_or_init(|| Arc::new(FakePort::default())))
 }
 
 impl PartnerOutboundPort for FakePort {
@@ -867,7 +878,7 @@ async fn paid_order_is_forwarded_to_the_clinic_then_scheduled_and_visible_to_hr_
     );
 
     // Pekerja outbox (ADR-014 butir 4) mengirimnya dengan penyusun pesanan korporat: isi minimal tanpa data peserta.
-    let port = Arc::new(FakePort::default());
+    let port = shared_port();
     let worker = DeliveryWorker::new(
         w.app.clone(),
         Arc::new(SystemClock) as Arc<dyn Clock>,
@@ -1073,6 +1084,18 @@ async fn paid_order_is_forwarded_to_the_clinic_then_scheduled_and_visible_to_hr_
         Some(&client),
         &[&c.legal_name, "Jl. Contoh Raya"],
     );
+
+    // US-1917: penjadwalan juga mengantrekan `order_scheduled`; dikirim di sini supaya antrean bersama tidak
+    // menyisakan baris tertunda bagi test pekerja outbox lain (isi diperiksa di test penerusan).
+    let scheduled: Uuid = sqlx::query_scalar(
+        "SELECT event_id FROM app.integration_outbox \
+         WHERE entity_id = $1 AND message_type = 'order_scheduled'",
+    )
+    .bind(b.order)
+    .fetch_one(&w.app)
+    .await
+    .unwrap();
+    assert_eq!(drain_until(&w, &worker, scheduled).await, "delivered");
 }
 
 // trace: US-1911 AC4 (klinik tanpa integrasi aktif: PT-74 [TIDAK DIKETAHUI]); US-1922 AC1 (pelunasan tetap tersimpan)
@@ -1123,4 +1146,258 @@ async fn the_database_rejects_a_schedule_for_an_unpaid_order() {
         e.as_database_error().and_then(|d| d.constraint()),
         Some("ck_co_schedule_order_scheduled")
     );
+}
+
+impl World {
+    /// Peserta perusahaan + baris snapshot pesanan `order` (data sintetis). `deleted` = snapshot terhapus lunak.
+    async fn order_participant(
+        &self,
+        c: &Company,
+        order: Uuid,
+        name: &str,
+        employee_number: &str,
+        deleted: bool,
+    ) -> (Uuid, Uuid) {
+        let (participant, snapshot) = (new_id(), new_id());
+        let email = format!("peserta-{}@example.com", random_hex(6));
+        sqlx::query!(
+            "INSERT INTO app.corporate_participant (id, corporate_client_id, full_name, email, birth_date) \
+             VALUES ($1, $2, $3, $4, DATE '1988-07-21')",
+            participant,
+            c.client,
+            name,
+            email,
+        )
+        .execute(&self.app)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO app.corporate_order_participant (id, corporate_order_id, corporate_client_id, \
+                 corporate_participant_id, full_name, email, phone, birth_date, employee_number, deleted_at, \
+                 delete_reason) \
+             VALUES ($1, $2, $3, $4, $5, $6, '+6281234567890', DATE '1988-07-21', $7, \
+                     CASE WHEN $8 THEN now() END, CASE WHEN $8 THEN 'uji hapus' END)",
+        )
+        .bind(snapshot)
+        .bind(order)
+        .bind(c.client)
+        .bind(participant)
+        .bind(name)
+        .bind(&email)
+        .bind(employee_number)
+        .bind(deleted)
+        .execute(&self.app)
+        .await
+        .unwrap();
+        (participant, snapshot)
+    }
+
+    async fn outbox_status(&self, event_id: Uuid) -> String {
+        sqlx::query_scalar("SELECT status FROM app.integration_outbox WHERE event_id = $1")
+            .bind(event_id)
+            .fetch_one(&self.app)
+            .await
+            .unwrap()
+    }
+
+    async fn e17_of(&self, order: Uuid) -> Vec<Value> {
+        sqlx::query_scalar(
+            "SELECT payload FROM app.audit_outbox WHERE payload->>'event_code' = 'e_17' \
+               AND payload->>'object_id' = $1 ORDER BY occurred_at, id",
+        )
+        .bind(order.hyphenated().to_string())
+        .fetch_all(&self.relay)
+        .await
+        .unwrap()
+    }
+}
+
+/// Menjalankan pekerja outbox sampai `event_id` diproses (terkirim atau dihentikan); antrean dipakai bersama test lain.
+async fn drain_until(w: &World, worker: &DeliveryWorker, event_id: Uuid) -> String {
+    for _ in 0..40 {
+        let status = w.outbox_status(event_id).await;
+        if status != "pending" {
+            return status;
+        }
+        worker.run_once().await.unwrap();
+    }
+    w.outbox_status(event_id).await
+}
+
+// trace: US-1917 AC1 (pesanan Terjadwal diteruskan lewat Partner Integration API dengan data peserta minimal, E-17
+// tanpa isi), AC3 (negatif: rekanan lain tidak menerima data peserta pesanan itu, ADR-014 butir 3), ADR-014 butir 2,
+// 4, 9; ADR-028 butir 5; threat model INT-07
+#[tokio::test]
+async fn a_scheduled_order_is_forwarded_to_its_clinic_with_minimal_participant_data_and_e17() {
+    let w = world().await;
+    let c = w.company().await;
+    let b = w.invoice(&c).await;
+    let elsewhere = w.invoice(&w.company().await).await;
+    w.integrate(b.partner).await;
+    assert_eq!(
+        w.pay(&c, &b).await,
+        ProcessOutcome::Delivered {
+            channel: "corporate",
+            outcome: SinkOutcome::Applied
+        }
+    );
+    let (budi, budi_ref) = w
+        .order_participant(&c, b.order, "Budi Santoso Uji", "KRY-7781", false)
+        .await;
+    let (ani, ani_ref) = w
+        .order_participant(&c, b.order, "Ani Lestari Uji", "KRY-7782", false)
+        .await;
+    let (_, gone_ref) = w
+        .order_participant(&c, b.order, "Citra Terhapus Uji", "KRY-7783", true)
+        .await;
+
+    // Penjadwalan menulis `order_scheduled` di transaksi yang sama, dengan batas percobaan = waktu mulai.
+    let cs = w.admin(&["customer_service"]).await;
+    let start = future_start();
+    let r = w
+        .put(
+            "admin",
+            &cs,
+            &schedule_path(b.order),
+            &json!({"starts_at": start}),
+        )
+        .await;
+    assert_eq!((r.status, rc(&r)), (200, "0000".into()), "{}", r.body);
+    let rows: Vec<(Uuid, Uuid, Option<time::OffsetDateTime>)> = sqlx::query_as(
+        "SELECT event_id, partner_id, deadline_at FROM app.integration_outbox \
+         WHERE entity_type = 'corporate_order' AND entity_id = $1 AND message_type = 'order_scheduled'",
+    )
+    .bind(b.order)
+    .fetch_all(&w.app)
+    .await
+    .unwrap();
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    let (event_id, partner_id, deadline) = rows[0];
+    assert_eq!(partner_id, b.partner);
+    let parse = |s: &str| {
+        time::OffsetDateTime::parse(s, &time::format_description::well_known::Rfc3339).unwrap()
+    };
+    assert_eq!(deadline, Some(parse(&start)));
+
+    // AC3 (negatif): baris outbox yang menunjuk rekanan lain untuk pesanan ini dihentikan tanpa dikirim.
+    let foreign = new_id();
+    sqlx::query(
+        "INSERT INTO app.integration_outbox (id, event_id, partner_id, message_type, entity_type, entity_id, \
+                                             available_at, attempt_count, status, correlation_id) \
+         VALUES ($1, $2, $3, 'order_scheduled', 'corporate_order', $4, now(), 0, 'pending', $5)",
+    )
+    .bind(new_id())
+    .bind(foreign)
+    .bind(elsewhere.partner)
+    .bind(b.order)
+    .bind(new_id())
+    .execute(&w.app)
+    .await
+    .unwrap();
+
+    let port = shared_port();
+    let worker = DeliveryWorker::new(
+        w.app.clone(),
+        Arc::new(SystemClock) as Arc<dyn Clock>,
+        Arc::clone(&port) as Arc<dyn PartnerOutboundPort>,
+        Arc::new(CorporateOrderComposer),
+        DeliverySettings::adr_014().unwrap(),
+    );
+    assert_eq!(drain_until(&w, &worker, event_id).await, "delivered");
+    assert_eq!(drain_until(&w, &worker, foreign).await, "abandoned");
+    let sent = port.sent.lock().unwrap().clone();
+    assert!(
+        !sent
+            .iter()
+            .any(|s| s.0 == foreign || s.1 == elsewhere.partner),
+        "rekanan lain tidak boleh menerima data peserta"
+    );
+    let mine: Vec<&(Uuid, Uuid, Value)> = sent.iter().filter(|s| s.0 == event_id).collect();
+    assert_eq!(mine.len(), 1);
+    assert_eq!(mine[0].1, b.partner);
+
+    // AC1: isi = pesanan, jadwal, lokasi, dan peserta minimal (nama, tanggal lahir, ID per pesanan); peserta terhapus
+    // tidak ikut; email, HP, nomor induk karyawan, ID peserta perusahaan, dan nama perusahaan tidak dikirim.
+    let data = &mine[0].2;
+    assert_eq!(data["corporate_order_id"], json!(b.order.to_string()));
+    assert_eq!(data["order_kind"], json!("corporate"));
+    assert_eq!(data["schedule"]["time_zone"], json!("Asia/Makassar"));
+    assert_eq!(
+        parse(data["schedule"]["starts_at"].as_str().unwrap()),
+        parse(&start)
+    );
+    assert_eq!(data["location"]["kind"], json!("partner_site"));
+    assert_eq!(
+        data["participants"],
+        json!([
+            {"participant_ref": ani_ref.to_string(), "full_name": "Ani Lestari Uji", "birth_date": "1988-07-21"},
+            {"participant_ref": budi_ref.to_string(), "full_name": "Budi Santoso Uji", "birth_date": "1988-07-21"},
+        ])
+    );
+    let text = data.to_string();
+    for absent in [
+        "@".to_string(),
+        "+62".to_string(),
+        "KRY-77".to_string(),
+        "Citra".to_string(),
+        gone_ref.to_string(),
+        budi.to_string(),
+        ani.to_string(),
+        c.legal_name.clone(),
+    ] {
+        assert!(!text.contains(&absent), "{absent} bocor ke rekanan: {text}");
+    }
+
+    // E-17: satu event untuk kiriman yang diterima, rekanan pelaksana sebagai tenant, jenis data tanpa isi, subjek
+    // peserta perusahaan; kiriman yang dihentikan tidak mengungkap apa pun.
+    let events = w.e17_of(b.order).await;
+    assert_eq!(events.len(), 1, "{events:?}");
+    let e = &events[0];
+    audit_support::assert_event_complete(e, "e_17");
+    assert_eq!(e["action_name"], json!("partner_message_sent"));
+    assert_eq!(e["disclosure_recipient"], json!("partner_system"));
+    assert_eq!(
+        e["disclosure_data_categories"],
+        json!(["full_name", "birth_date"])
+    );
+    assert_eq!(e["tenant_id"], json!(b.partner.to_string()));
+    assert_eq!(e["outcome"], json!("success"));
+    let dump = e.to_string();
+    for raw in ["Budi", "Ani Lestari", "1988-07-21", "KRY-77"] {
+        assert!(!dump.contains(raw), "isi pesan bocor ke audit: {raw}");
+    }
+    assert!(
+        dump.contains(&budi.to_string()) && dump.contains(&ani.to_string()),
+        "{dump}"
+    );
+}
+
+// trace: US-1917 AC1 (klinik tanpa integrasi aktif saat dijadwalkan: PT-74 [TIDAK DIKETAHUI]); jadwal tetap tersimpan
+// tanpa baris outbox `order_scheduled`
+#[tokio::test]
+async fn scheduling_for_a_clinic_without_an_active_integration_queues_no_forwarding() {
+    let w = world().await;
+    let c = w.company().await;
+    let b = w.invoice(&c).await;
+    assert_eq!(
+        w.pay(&c, &b).await,
+        ProcessOutcome::Delivered {
+            channel: "corporate",
+            outcome: SinkOutcome::Applied
+        }
+    );
+    w.order_participant(&c, b.order, "Dewi Uji", "KRY-7790", false)
+        .await;
+    let cs = w.admin(&["customer_service"]).await;
+    let r = w
+        .put(
+            "admin",
+            &cs,
+            &schedule_path(b.order),
+            &json!({"starts_at": future_start()}),
+        )
+        .await;
+    assert_eq!((r.status, rc(&r)), (200, "0000".into()), "{}", r.body);
+    assert_eq!(w.order_status(b.order).await, "scheduled");
+    assert!(w.outbox_for(b.order).await.is_empty());
 }
