@@ -4,14 +4,20 @@
 //! - `GET /patient/v1/corporate-services` (realm `pasien`, kebijakan `policy::patient_corporate_services`): layanan
 //!   korporat yang ditautkan peserta beserta jadwalnya (AC3). Lihat `patient_services.rs`.
 //!
+//! - `GET /backoffice/v1/corporate-orders` dan `GET /backoffice/v1/corporate-orders/{corporate_order_id}` (realm `admin`,
+//!   kebijakan `policy::order_desk`): daftar dan detail pesanan lintas perusahaan untuk layar penjadwalan, dengan
+//!   penanda klinik tanpa integrasi aktif (TD-740(f)). Lihat `backoffice.rs`.
+//!
 //! Respons `no-store`.
 
 use super::dto::{
-    CorporateOrderScheduleRequest, CorporateOrderScheduledDto, CorporateOrderScheduledEnvelope,
-    PatientCorporateServiceDto, PatientCorporateServiceListEnvelope,
-    PatientCorporateServiceListParams,
+    BackofficeCorporateOrderDetailDto, BackofficeCorporateOrderDetailEnvelope,
+    BackofficeCorporateOrderListEnvelope, BackofficeCorporateOrderListParams,
+    BackofficeCorporateOrderSummaryDto, CorporateOrderScheduleRequest, CorporateOrderScheduledDto,
+    CorporateOrderScheduledEnvelope, PatientCorporateServiceDto,
+    PatientCorporateServiceListEnvelope, PatientCorporateServiceListParams,
 };
-use super::{patient_services, schedule};
+use super::{backoffice, patient_services, schedule};
 use crate::app::AppState;
 use crate::http_support::{ApiFailure, ApiSuccess};
 use crate::modules::corporate::domain::QueueCursor;
@@ -32,7 +38,10 @@ use time::format_description::well_known::Rfc3339;
 use utoipa_axum::routes;
 
 pub(super) fn backoffice_router() -> PolicyRouter<AppState> {
-    PolicyRouter::new().routes(policy::order_scheduler(), routes!(set_schedule))
+    PolicyRouter::new()
+        .routes(policy::order_desk(), routes!(list_backoffice_orders))
+        .routes(policy::order_desk(), routes!(backoffice_order))
+        .routes(policy::order_scheduler(), routes!(set_schedule))
 }
 
 pub(super) fn patient_router() -> PolicyRouter<AppState> {
@@ -122,6 +131,103 @@ async fn set_schedule(
     }
 }
 
+fn query_error() -> CorporateError {
+    CorporateError::Validation(vec![FieldError::new(
+        "$query",
+        "invalid_format",
+        "Parameter tidak valid",
+    )])
+}
+
+fn parse_cursor(raw: Option<&str>) -> Result<Option<QueueCursor>, CorporateError> {
+    match raw.map(QueueCursor::parse) {
+        None => Ok(None),
+        Some(Some(c)) => Ok(Some(c)),
+        Some(None) => Err(CorporateError::Validation(vec![FieldError::new(
+            "cursor",
+            "invalid_format",
+            "Cursor tidak valid",
+        )])),
+    }
+}
+
+/// Pesanan korporat semua perusahaan untuk Layanan Pelanggan, terbaru dulu, dapat disaring menurut status terkini
+/// (`status=paid_awaiting_schedule` = antrean penjadwalan). Setiap pesanan membawa status integrasi klinik pelaksana:
+/// `partner_integration.forwarded_automatically = false` berarti pesanan tidak diteruskan otomatis ke sistem klinik
+/// (integrasi klinik tidak Aktif). Tanpa harga, invoice, dan data peserta.
+#[utoipa::path(
+    get,
+    path = "/backoffice/v1/corporate-orders",
+    tag = "corporate-order-schedule",
+    operation_id = "corporate_order_list_backoffice",
+    security(("bearer" = [])),
+    params(BackofficeCorporateOrderListParams),
+    responses(
+        (status = 200, description = "Daftar pesanan korporat.", body = BackofficeCorporateOrderListEnvelope, content_type = "application/json"),
+        (status = 401, description = "Belum login, token tidak sah, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 403, description = "Bukan Layanan Pelanggan.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 422, description = "Parameter tidak valid (status, cursor, atau limit).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
+    )
+)]
+async fn list_backoffice_orders(
+    State(state): State<AppState>,
+    Extension(cid): Extension<CorrelationId>,
+    params: Result<Query<BackofficeCorporateOrderListParams>, QueryRejection>,
+) -> Response {
+    let r = async {
+        let Query(p) = params.map_err(|_| query_error())?;
+        let cursor = parse_cursor(p.cursor.as_deref())?;
+        let (items, meta) =
+            backoffice::list(state.pool(), p.status.map(Into::into), cursor, p.limit).await?;
+        let items = items
+            .into_iter()
+            .map(BackofficeCorporateOrderSummaryDto::from_view)
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok((items, meta))
+    }
+    .await;
+    match r {
+        Ok((d, meta)) => {
+            no_store(ApiSuccess(Success::page(d, meta).with_correlation_id(cid)).into_response())
+        }
+        Err(e) => fail(&state, cid, e),
+    }
+}
+
+/// Detail pesanan korporat untuk Layanan Pelanggan: ringkasan dengan status integrasi klinik pelaksana, zona waktu
+/// klinik untuk isian jadwal (AB-40), jadwal bila ada, dan linimasa status.
+#[utoipa::path(
+    get,
+    path = "/backoffice/v1/corporate-orders/{corporate_order_id}",
+    tag = "corporate-order-schedule",
+    operation_id = "corporate_order_detail_backoffice",
+    security(("bearer" = [])),
+    params(("corporate_order_id" = String, Path, description = "ID pesanan korporat (UUID).")),
+    responses(
+        (status = 200, description = "Detail pesanan korporat.", body = BackofficeCorporateOrderDetailEnvelope, content_type = "application/json"),
+        (status = 401, description = "Belum login, token tidak sah, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 403, description = "Bukan Layanan Pelanggan.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 404, description = "Pesanan tidak ditemukan.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
+    )
+)]
+async fn backoffice_order(
+    State(state): State<AppState>,
+    Extension(cid): Extension<CorrelationId>,
+    Path(raw): Path<String>,
+) -> Response {
+    let r = async {
+        let id = Uuid::parse_str(&raw).map_err(|_| CorporateError::NotFound)?;
+        BackofficeCorporateOrderDetailDto::from_view(backoffice::detail(state.pool(), id).await?)
+    }
+    .await;
+    match r {
+        Ok(d) => no_store(ApiSuccess(Success::ok(d).with_correlation_id(cid)).into_response()),
+        Err(e) => fail(&state, cid, e),
+    }
+}
+
 /// Layanan korporat yang Anda tautkan lewat undangan perusahaan, penautan terbaru dulu (US-1911 AC3): perusahaan,
 /// paket, rekanan, status pesanan, dan jadwal (tanggal, jam dalam zona waktu `time_zone`, lokasi) bila sudah
 /// dijadwalkan. Tanpa harga dan data peserta lain.
@@ -147,24 +253,8 @@ async fn list_patient_services(
     params: Result<Query<PatientCorporateServiceListParams>, QueryRejection>,
 ) -> Response {
     let r = async {
-        let Query(p) = params.map_err(|_| {
-            CorporateError::Validation(vec![FieldError::new(
-                "$query",
-                "invalid_format",
-                "Parameter tidak valid",
-            )])
-        })?;
-        let cursor = match p.cursor.as_deref().map(QueueCursor::parse) {
-            None => None,
-            Some(Some(c)) => Some(c),
-            Some(None) => {
-                return Err(CorporateError::Validation(vec![FieldError::new(
-                    "cursor",
-                    "invalid_format",
-                    "Cursor tidak valid",
-                )]));
-            }
-        };
+        let Query(p) = params.map_err(|_| query_error())?;
+        let cursor = parse_cursor(p.cursor.as_deref())?;
         let (items, meta) =
             patient_services::list(state.pool(), principal.account_id(), cursor, p.limit).await?;
         let items = items

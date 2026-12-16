@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT DISTINCT e.partner_id AS \"partner_id!\"\n           FROM app.partner_endpoint e\n           JOIN app.integration_client c ON c.partner_id = e.partner_id\n          WHERE e.partner_id = ANY($1) AND e.endpoint_kind = $2 AND e.is_active AND e.deleted_at IS NULL\n            AND c.status = 'active' AND c.deleted_at IS NULL",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "partner_id!",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "partner_endpoint",
+            "name": "partner_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "UuidArray",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "c361b76c4d7c53170594b246c84adb86d4fbebf3547833facacd2f16c25a9e90"
+}

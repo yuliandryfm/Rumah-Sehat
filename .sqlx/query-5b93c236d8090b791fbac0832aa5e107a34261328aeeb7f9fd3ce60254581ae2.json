@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT count(*) AS \"n!\" FROM app.account a JOIN app.rs_admin_role r ON r.account_id = a.id WHERE a.id <> $1 AND a.status = 'active' AND r.sub_role = 'auditor' AND r.deleted_at IS NULL",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "n!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "5b93c236d8090b791fbac0832aa5e107a34261328aeeb7f9fd3ce60254581ae2"
+}

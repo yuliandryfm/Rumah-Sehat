@@ -13,6 +13,8 @@
 //!   (bukan dari masukan) + ID slot di sistem rekanan.
 //! - [`partner_cards`]: nama dan alamat rekanan untuk riwayat pesanan, termasuk rekanan yang kemudian terhapus atau
 //!   tidak aktif (riwayat tetap menunjuk rekanannya).
+//! - [`partner_integrations`]: status integrasi rekanan pelaksana pesanan korporat untuk penanda backoffice (pesanan ke
+//!   klinik tanpa integrasi aktif tidak diteruskan otomatis, TD-740(f)).
 
 use super::api::{MarginSource, MarginTerms};
 use super::domain::{self, Margin};
@@ -255,6 +257,29 @@ pub(super) async fn partner_time_zone(
         partner_id,
     )
     .fetch_optional(conn)
+    .await?)
+}
+
+/// Status integrasi rekanan untuk tampilan pesanan korporat di backoffice.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PartnerIntegration {
+    /// `partner.id`.
+    pub id: Uuid,
+    /// `partner.integration_status` (CHECK DD A5.1: `not_started`, `testing`, `active`, `disrupted`, `inactive`).
+    pub integration_status: String,
+}
+
+/// Status integrasi rekanan `ids`, termasuk yang terhapus lunak atau tidak aktif. ID yang tidak ada tidak muncul.
+pub(super) async fn partner_integrations(
+    pool: &PgPool,
+    ids: &[Uuid],
+) -> Result<Vec<PartnerIntegration>, CatalogError> {
+    Ok(sqlx::query_as!(
+        PartnerIntegration,
+        "SELECT id, integration_status FROM app.partner WHERE id = ANY($1)",
+        ids,
+    )
+    .fetch_all(pool)
     .await?)
 }
 

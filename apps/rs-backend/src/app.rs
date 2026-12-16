@@ -658,7 +658,9 @@ mod tests {
         //   tolak, URL berkas STR/SIP, daftar alasan)
         // + 1 URL foto lampiran tiket keluhan khusus Layanan Pelanggan (US-1103 AC1, E-05)
         // + 1 penetapan jadwal pesanan korporat khusus Layanan Pelanggan (US-1911 AC1, PT-63 usulan teknis)
-        assert_eq!(entries.len(), 144);
+        // + 2 daftar dan detail pesanan korporat khusus Layanan Pelanggan (layar penjadwalan TD-738, penanda klinik
+        //   tanpa integrasi TD-740(f))
+        assert_eq!(entries.len(), 146);
         for ((method, path), policy) in entries {
             assert!(path.starts_with("/backoffice/v1/"), "{path}");
             if path == "/backoffice/v1/me" {
@@ -926,8 +928,9 @@ mod tests {
             } else if path.starts_with("/backoffice/v1/complaints") {
                 // trace: US-1104 (tiket keluhan hanya Layanan Pelanggan, default deny)
                 authz::AdminSubRole::CustomerService
-            } else if path.starts_with("/backoffice/v1/corporate-orders/") {
-                // trace: US-1911 AC1 (penetapan jadwal pesanan korporat: Layanan Pelanggan, usulan teknis PT-63)
+            } else if path.starts_with("/backoffice/v1/corporate-orders") {
+                // trace: US-1911 AC1 (daftar, detail, dan penetapan jadwal pesanan korporat: Layanan Pelanggan, usulan
+                // teknis PT-63; Super Admin ditolak)
                 authz::AdminSubRole::CustomerService
             } else if path.starts_with("/backoffice/v1/identity-verification")
                 || path.starts_with("/backoffice/v1/corporate-verification")

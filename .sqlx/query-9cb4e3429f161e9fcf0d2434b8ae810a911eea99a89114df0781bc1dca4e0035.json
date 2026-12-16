@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.corporate_order (id, created_by, corporate_client_id, partner_service_offer_id, partner_id, location_kind, onsite_address, participant_count) VALUES ($1, $2, $3, $4, $5, 'onsite', 'Jl. Kantor Sintetis No. 5, Denpasar', 12)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "9cb4e3429f161e9fcf0d2434b8ae810a911eea99a89114df0781bc1dca4e0035"
+}

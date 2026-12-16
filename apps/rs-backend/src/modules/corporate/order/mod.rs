@@ -5,9 +5,10 @@
 //! milik Paket 5. CR-051 P4: pratinjau peserta pilihan grup dan snapshot peserta saat konfirmasi (`participants.rs`,
 //! `selection.rs`, `participant_repo.rs`). CR-051 P6 (US-1920): pembatalan pesanan oleh HR sebelum dibayar
 //! (`cancel.rs`, bersama `billing::order_cancel`). US-1911: penetapan jadwal setelah lunas oleh admin Ruang Sehat
-//! (`schedule.rs`) dan layanan korporat peserta di aplikasi pasien (`patient_services.rs`), rute di `schedule_http.rs`. Hanya [`router`] dan item yang diekspor ulang `corporate::api` yang terlihat di
+//! (`schedule.rs`), daftar dan detail backoffice dengan penanda klinik tanpa integrasi aktif (`backoffice.rs`, TD-740(f)), dan layanan korporat peserta di aplikasi pasien (`patient_services.rs`), rute di `schedule_http.rs`. Hanya [`router`] dan item yang diekspor ulang `corporate::api` yang terlihat di
 //! luar submodul.
 
+mod backoffice;
 mod cancel;
 mod confirm;
 pub(super) mod domain;
@@ -34,7 +35,7 @@ pub(super) fn router() -> PolicyRouter<AppState> {
     http::router()
 }
 
-/// Rute backoffice pesanan korporat (penetapan jadwal, US-1911).
+/// Rute backoffice pesanan korporat (daftar, detail, dan penetapan jadwal, US-1911).
 pub(super) fn backoffice_router() -> PolicyRouter<AppState> {
     schedule_http::backoffice_router()
 }

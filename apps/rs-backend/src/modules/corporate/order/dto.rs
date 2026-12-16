@@ -2,6 +2,9 @@
 //! CR-047 Paket 2 dan 3). Harga yang keluar hanya harga per peserta, jumlah, PPN, dan total; margin, harga rekanan,
 //! dan pembagian PPN tidak pernah ada di respons (AB-13). Tanpa data pribadi.
 
+use super::backoffice::{
+    BackofficeOrderDetailView, BackofficeOrderView, PartnerForwarding, PartnerIntegrationStatus,
+};
 use super::confirm::QuoteView;
 use super::domain::{CorporateOrderStatus, LocationKind};
 use super::participants::{OrderParticipantItem, PreviewItem, PreviewView};
@@ -20,7 +23,7 @@ use time::format_description::well_known::Rfc3339;
 use utoipa::{IntoParams, ToSchema};
 
 /// Status pesanan korporat (UP-80).
-#[derive(Debug, Clone, Copy, Serialize, ToSchema)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum CorporateOrderStatusDto {
     /// Menunggu pembayaran.
@@ -43,6 +46,18 @@ impl From<CorporateOrderStatus> for CorporateOrderStatusDto {
             CorporateOrderStatus::Scheduled => Self::Scheduled,
             CorporateOrderStatus::Completed => Self::Completed,
             CorporateOrderStatus::Cancelled => Self::Cancelled,
+        }
+    }
+}
+
+impl From<CorporateOrderStatusDto> for CorporateOrderStatus {
+    fn from(s: CorporateOrderStatusDto) -> Self {
+        match s {
+            CorporateOrderStatusDto::AwaitingPayment => Self::AwaitingPayment,
+            CorporateOrderStatusDto::PaidAwaitingSchedule => Self::PaidAwaitingSchedule,
+            CorporateOrderStatusDto::Scheduled => Self::Scheduled,
+            CorporateOrderStatusDto::Completed => Self::Completed,
+            CorporateOrderStatusDto::Cancelled => Self::Cancelled,
         }
     }
 }
@@ -217,6 +232,182 @@ impl CorporateOrderScheduledDto {
         })
     }
 }
+
+/// Status integrasi klinik pelaksana (DD A5.1, US-1405).
+#[derive(Debug, Clone, Copy, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum PartnerIntegrationStatusDto {
+    /// Belum.
+    NotStarted,
+    /// Uji.
+    Testing,
+    /// Aktif.
+    Active,
+    /// Terganggu.
+    Disrupted,
+    /// Nonaktif.
+    Inactive,
+}
+
+impl From<PartnerIntegrationStatus> for PartnerIntegrationStatusDto {
+    fn from(s: PartnerIntegrationStatus) -> Self {
+        match s {
+            PartnerIntegrationStatus::NotStarted => Self::NotStarted,
+            PartnerIntegrationStatus::Testing => Self::Testing,
+            PartnerIntegrationStatus::Active => Self::Active,
+            PartnerIntegrationStatus::Disrupted => Self::Disrupted,
+            PartnerIntegrationStatus::Inactive => Self::Inactive,
+        }
+    }
+}
+
+/// Integrasi klinik pelaksana saat dibaca (TD-740(f)).
+#[derive(Debug, Serialize, ToSchema)]
+pub(super) struct CorporateOrderPartnerIntegrationDto {
+    status: PartnerIntegrationStatusDto,
+    /// Klinik punya URL webhook aktif dan klien integrasi aktif (syarat pesanan ditulis ke antrean kirim).
+    outbound_configured: bool,
+    /// `true` hanya bila integrasi klinik Aktif DAN `outbound_configured`: pesanan diteruskan otomatis ke sistem klinik.
+    /// `false`: pesanan TIDAK diteruskan otomatis ke sistem klinik.
+    forwarded_automatically: bool,
+}
+
+impl From<PartnerForwarding> for CorporateOrderPartnerIntegrationDto {
+    fn from(f: PartnerForwarding) -> Self {
+        Self {
+            status: f.status.into(),
+            outbound_configured: f.configured,
+            forwarded_automatically: f.forwards_automatically(),
+        }
+    }
+}
+
+/// Parameter daftar pesanan korporat backoffice.
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+#[serde(deny_unknown_fields)]
+pub(super) struct BackofficeCorporateOrderListParams {
+    /// Saring menurut status terkini (mis. `paid_awaiting_schedule` untuk pesanan yang menunggu jadwal); kosong = semua.
+    pub(super) status: Option<CorporateOrderStatusDto>,
+    /// Cursor dari `data.next_cursor` halaman sebelumnya (opaque).
+    pub(super) cursor: Option<String>,
+    /// Jumlah item (1-100, bawaan 20).
+    #[param(minimum = 1, maximum = 100)]
+    pub(super) limit: Option<i64>,
+}
+
+/// Satu pesanan korporat di backoffice (semua perusahaan). Tanpa harga, invoice, dan data peserta.
+#[derive(Debug, Serialize, ToSchema)]
+pub(super) struct BackofficeCorporateOrderSummaryDto {
+    #[schema(example = "01890a5d-ac96-774b-bcce-b302099a8057")]
+    corporate_order_id: String,
+    #[schema(format = DateTime)]
+    created_at: String,
+    status: CorporateOrderStatusDto,
+    #[schema(example = "01890a5d-ac96-774b-bcce-b302099a8059")]
+    corporate_client_id: String,
+    /// Nama legal perusahaan pemesan saat ini.
+    #[schema(example = "PT Contoh Sejahtera")]
+    company_legal_name: String,
+    /// Nama paket (salinan saat konfirmasi).
+    #[schema(example = "Paket MCU dasar")]
+    service_name: String,
+    package_kind: Option<PackageKind>,
+    /// Nama klinik pelaksana (salinan saat konfirmasi).
+    #[schema(example = "Klinik Sehat Sentosa")]
+    partner_name: String,
+    location_kind: CorporateOrderLocationDto,
+    /// Alamat pelaksanaan; hanya untuk lokasi `onsite`.
+    #[schema(example = "Jl. Contoh Raya No. 10, Jakarta Pusat")]
+    onsite_address: Option<String>,
+    /// Jumlah peserta yang dipesan.
+    #[schema(minimum = 1, example = 25)]
+    participant_count: i32,
+    partner_integration: CorporateOrderPartnerIntegrationDto,
+    /// Saat mulai pelaksanaan bila sudah dijadwalkan (RFC 3339).
+    #[schema(format = DateTime)]
+    schedule_starts_at: Option<String>,
+    /// Zona waktu jadwal (nama IANA) bila sudah dijadwalkan.
+    #[schema(example = "Asia/Makassar")]
+    schedule_time_zone: Option<String>,
+}
+
+impl BackofficeCorporateOrderSummaryDto {
+    pub(super) fn from_view(v: BackofficeOrderView) -> Result<Self, CorporateError> {
+        let o = v.order;
+        let (schedule_starts_at, schedule_time_zone) = match v.schedule {
+            Some(s) => (Some(ts(s.starts_at)?), Some(s.time_zone)),
+            None => (None, None),
+        };
+        Ok(Self {
+            corporate_order_id: o.id.hyphenated().to_string(),
+            created_at: ts(o.created_at)?,
+            status: o.status.into(),
+            corporate_client_id: v.corporate_client_id.hyphenated().to_string(),
+            company_legal_name: v.company_legal_name,
+            service_name: o.service_name,
+            package_kind: o.package_kind,
+            partner_name: o.partner_name,
+            location_kind: o.location_kind.into(),
+            onsite_address: o.onsite_address,
+            participant_count: o.participant_count,
+            partner_integration: v.integration.into(),
+            schedule_starts_at,
+            schedule_time_zone,
+        })
+    }
+}
+
+/// Detail pesanan korporat di backoffice: ringkasan, zona waktu klinik untuk isian jadwal, jadwal, dan linimasa.
+#[derive(Debug, Serialize, ToSchema)]
+pub(super) struct BackofficeCorporateOrderDetailDto {
+    order: BackofficeCorporateOrderSummaryDto,
+    /// Zona waktu klinik pelaksana saat ini (nama IANA, AB-40); jadwal baru ditetapkan dan ditampilkan di zona ini.
+    #[schema(example = "Asia/Makassar")]
+    partner_time_zone: String,
+    /// Jadwal pelaksanaan; kosong selama pesanan belum Terjadwal.
+    schedule: Option<CorporateOrderScheduleDto>,
+    /// Linimasa status, terlama dulu.
+    status_history: Vec<CorporateOrderStatusChangeDto>,
+}
+
+impl BackofficeCorporateOrderDetailDto {
+    pub(super) fn from_view(v: BackofficeOrderDetailView) -> Result<Self, CorporateError> {
+        Ok(Self {
+            order: BackofficeCorporateOrderSummaryDto::from_view(v.summary)?,
+            partner_time_zone: v.partner_time_zone,
+            schedule: v
+                .schedule
+                .map(CorporateOrderScheduleDto::from_view)
+                .transpose()?,
+            status_history: v
+                .history
+                .into_iter()
+                .map(|h| {
+                    Ok(CorporateOrderStatusChangeDto {
+                        status: h.status.into(),
+                        changed_at: ts(h.changed_at)?,
+                    })
+                })
+                .collect::<Result<_, CorporateError>>()?,
+        })
+    }
+}
+
+envelope_schema!(
+    /// Bentuk dokumentasi respons daftar pesanan korporat backoffice.
+    BackofficeCorporateOrderListEnvelope {
+        page: BackofficeCorporateOrderSummaryDto,
+        BackofficeCorporateOrderPageData
+    }
+);
+
+envelope_schema!(
+    /// Bentuk dokumentasi respons detail pesanan korporat backoffice.
+    BackofficeCorporateOrderDetailEnvelope {
+        data: BackofficeCorporateOrderDetailDto
+    }
+);
 
 /// Parameter daftar layanan korporat peserta.
 #[derive(Debug, Deserialize, IntoParams)]

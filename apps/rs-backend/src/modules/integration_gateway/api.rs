@@ -23,7 +23,7 @@ pub use super::outbound_http::PartnerHttpClient;
 pub use super::outbound_service::{
     ComposeError, ComposeFuture, ComposedDisclosure, ComposedMessage, DeliveryReport,
     DeliverySettings, DeliveryWorker, HttpsPartnerOutbound, OutboundComposer, OutboundMessage,
-    QueuedMessage, enqueue_partner_message,
+    QueuedMessage, enqueue_partner_message, partners_with_outbound_config,
 };
 
 /// Pemeriksaan URL endpoint rekanan saat disimpan (ADR-014 butir 3): sintaks [`parse_endpoint_url`] lalu semua alamat

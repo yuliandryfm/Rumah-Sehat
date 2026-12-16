@@ -31,6 +31,29 @@ pub(super) struct OutboundConfigRow {
     pub(super) data_key_id: Uuid,
 }
 
+/// Rekanan di antara `partner_ids` yang punya URL `kind` aktif dan klien integrasi aktif: predikat "terkonfigurasi" yang
+/// dipakai penulisan outbox ([`super::outbound_service::enqueue_partner_message`]) dan penanda pesanan korporat di
+/// backoffice, supaya keduanya tidak menyimpang (TD-740(f)). Predikat WAJIB sama dengan [`outbound_config`] (pembaca
+/// URL dan rahasia saat kirim).
+pub(super) async fn configured_partners(
+    conn: &mut PgConnection,
+    partner_ids: &[Uuid],
+    kind: EndpointKind,
+) -> Result<Vec<Uuid>, RepoError> {
+    sqlx::query_scalar!(
+        r#"SELECT DISTINCT e.partner_id AS "partner_id!"
+           FROM app.partner_endpoint e
+           JOIN app.integration_client c ON c.partner_id = e.partner_id
+          WHERE e.partner_id = ANY($1) AND e.endpoint_kind = $2 AND e.is_active AND e.deleted_at IS NULL
+            AND c.status = 'active' AND c.deleted_at IS NULL"#,
+        partner_ids,
+        kind.as_str(),
+    )
+    .fetch_all(conn)
+    .await
+    .map_err(map_db)
+}
+
 /// URL `kind` aktif rekanan beserta rahasia klien aktifnya; `None` = belum dikonfigurasi.
 pub(super) async fn outbound_config(
     conn: &mut PgConnection,

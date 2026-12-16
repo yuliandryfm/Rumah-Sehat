@@ -157,6 +157,102 @@ pub(super) async fn status_history(
     .await
 }
 
+/// Satu pesanan untuk daftar backoffice lintas perusahaan (US-1911, TD-738 layar penjadwalan): pesanan, perusahaan
+/// pemilik, rekanan pelaksana, dan jadwal bila ada. Tanpa harga dan data peserta.
+pub(super) struct BackofficeOrderRow {
+    pub(super) id: Uuid,
+    pub(super) created_at: OffsetDateTime,
+    pub(super) corporate_client_id: Uuid,
+    pub(super) company_legal_name: String,
+    pub(super) partner_id: Uuid,
+    pub(super) partner_service_offer_id: Uuid,
+    pub(super) location_kind: String,
+    pub(super) onsite_address: Option<String>,
+    pub(super) participant_count: i32,
+    pub(super) status: String,
+    pub(super) locked_service_name: Option<String>,
+    pub(super) locked_partner_name: Option<String>,
+    pub(super) starts_at: Option<OffsetDateTime>,
+    pub(super) time_zone: Option<String>,
+}
+
+impl BackofficeOrderRow {
+    /// Bagian pesanan dalam bentuk baris HR (penyusun tampilan yang sama, [`super::service`]).
+    pub(super) fn order_row(&self) -> OrderRow {
+        OrderRow {
+            id: self.id,
+            created_at: self.created_at,
+            partner_service_offer_id: self.partner_service_offer_id,
+            location_kind: self.location_kind.clone(),
+            onsite_address: self.onsite_address.clone(),
+            participant_count: self.participant_count,
+            status: self.status.clone(),
+            locked_service_name: self.locked_service_name.clone(),
+            locked_partner_name: self.locked_partner_name.clone(),
+        }
+    }
+}
+
+/// Pesanan semua perusahaan, terbaru dulu, sesudah kursor bila ada, dapat disaring menurut status terkini (`status`
+/// kode UP-80). Hanya untuk rute backoffice (tanpa filter tenant, kebijakan rute membatasi sub-peran).
+pub(super) async fn list_all_orders(
+    pool: &PgPool,
+    status: Option<&str>,
+    after_created_at: Option<OffsetDateTime>,
+    after_id: Option<Uuid>,
+    limit: i64,
+) -> Result<Vec<BackofficeOrderRow>, sqlx::Error> {
+    sqlx::query_as!(
+        BackofficeOrderRow,
+        r#"SELECT o.id, o.created_at, o.corporate_client_id, c.legal_name AS company_legal_name, o.partner_id,
+                  o.partner_service_offer_id, o.location_kind, o.onsite_address, o.participant_count, s.status,
+                  l.service_name AS "locked_service_name?", l.partner_name AS "locked_partner_name?",
+                  sc.starts_at AS "starts_at?", sc.time_zone AS "time_zone?"
+           FROM app.corporate_order o
+           JOIN app.corporate_order_state s
+             ON s.corporate_order_id = o.id AND s.corporate_client_id = o.corporate_client_id
+           JOIN app.corporate_client c ON c.id = o.corporate_client_id
+           LEFT JOIN app.corporate_order_price_lock l ON l.corporate_order_id = o.id
+           LEFT JOIN app.corporate_order_schedule sc
+             ON sc.corporate_order_id = o.id AND sc.corporate_client_id = o.corporate_client_id
+           WHERE ($1::text IS NULL OR s.status = $1)
+             AND ($2::timestamptz IS NULL OR $3::uuid IS NULL OR (o.created_at, o.id) < ($2, $3))
+           ORDER BY o.created_at DESC, o.id DESC
+           LIMIT $4"#,
+        status,
+        after_created_at,
+        after_id,
+        limit,
+    )
+    .fetch_all(pool)
+    .await
+}
+
+/// Satu pesanan `order_id` dari perusahaan mana pun (rute backoffice), dalam bentuk baris daftar backoffice.
+pub(super) async fn find_any_order(
+    pool: &PgPool,
+    order_id: Uuid,
+) -> Result<Option<BackofficeOrderRow>, sqlx::Error> {
+    sqlx::query_as!(
+        BackofficeOrderRow,
+        r#"SELECT o.id, o.created_at, o.corporate_client_id, c.legal_name AS company_legal_name, o.partner_id,
+                  o.partner_service_offer_id, o.location_kind, o.onsite_address, o.participant_count, s.status,
+                  l.service_name AS "locked_service_name?", l.partner_name AS "locked_partner_name?",
+                  sc.starts_at AS "starts_at?", sc.time_zone AS "time_zone?"
+           FROM app.corporate_order o
+           JOIN app.corporate_order_state s
+             ON s.corporate_order_id = o.id AND s.corporate_client_id = o.corporate_client_id
+           JOIN app.corporate_client c ON c.id = o.corporate_client_id
+           LEFT JOIN app.corporate_order_price_lock l ON l.corporate_order_id = o.id
+           LEFT JOIN app.corporate_order_schedule sc
+             ON sc.corporate_order_id = o.id AND sc.corporate_client_id = o.corporate_client_id
+           WHERE o.id = $1"#,
+        order_id,
+    )
+    .fetch_optional(pool)
+    .await
+}
+
 /// Pelaku transisi status pesanan (STD-R `actor_type`/`actor_account_id`). Pelaku rekanan (`partner_admin`,
 /// `partner_system`) menunggu PT-63 (TD-350) sehingga belum ada variannya.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

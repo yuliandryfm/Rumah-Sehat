@@ -441,26 +441,47 @@ async fn business_rules_are_enforced_with_registered_codes() {
     assert_eq!(active_roles(&f.pool, sa).await, ["super_admin"]);
     assert_rejection_audited(&f.relay, sa, sa, "self_role_change").await;
 
-    // AC7: Auditor aktif terakhir. Pastikan hanya satu Auditor aktif dengan menonaktifkan sisa.
-    // Auditor uji dibuat dulu, lalu semua Auditor lain dinonaktifkan tepat sebelum permintaan: Auditor dari test lain
-    // yang dibuat di antara keduanya tidak lagi membuat aturan "Auditor aktif terakhir" lolos (flaky di verify penuh).
-    let (auditor, _) = f.admin(&[AdminSubRole::Auditor]).await;
-    sqlx::query!(
-        "UPDATE app.account SET status = 'inactive', status_reason = 'uji', status_changed_at = now() \
-         WHERE id <> $1 AND status = 'active' AND id IN (SELECT account_id FROM app.rs_admin_role \
-                      WHERE sub_role = 'auditor' AND deleted_at IS NULL)",
-        auditor
-    )
-    .execute(&f.pool)
-    .await
-    .unwrap();
-    let r = f
-        .put(
-            &auditor.hyphenated().to_string(),
-            &token,
-            &json!({"sub_roles": ["content"]}),
+    // AC7: Auditor aktif terakhir. Auditor uji dibuat dulu, lalu semua Auditor lain dinonaktifkan tepat sebelum
+    // permintaan.
+    // Biner test lain (proses terpisah, mutex `AUDITORS` tidak berlaku) dapat membuat Auditor aktif di antara
+    // penonaktifan dan permintaan. Jawaban 200 hanya diterima sebagai "ulangi" bila memang ada Auditor aktif lain saat
+    // itu; tanpa Auditor lain, 200 = aturan AC7 rusak dan test gagal.
+    let mut attempt = 0;
+    let (auditor, r) = loop {
+        attempt += 1;
+        let (auditor, _) = f.admin(&[AdminSubRole::Auditor]).await;
+        sqlx::query!(
+            "UPDATE app.account SET status = 'inactive', status_reason = 'uji', status_changed_at = now() \
+             WHERE id <> $1 AND status = 'active' AND id IN (SELECT account_id FROM app.rs_admin_role \
+                          WHERE sub_role = 'auditor' AND deleted_at IS NULL)",
+            auditor
         )
-        .await;
+        .execute(&f.pool)
+        .await
+        .unwrap();
+        let r = f
+            .put(
+                &auditor.hyphenated().to_string(),
+                &token,
+                &json!({"sub_roles": ["content"]}),
+            )
+            .await;
+        if r.status == 200 {
+            let others = other_active_auditors(&f.pool, auditor).await;
+            assert!(
+                others > 0,
+                "Auditor aktif terakhir boleh dicabut: {}",
+                r.body
+            );
+            assert!(
+                attempt < 5,
+                "Auditor dari test lain terus muncul: {}",
+                r.body
+            );
+            continue;
+        }
+        break (auditor, r);
+    };
     assert_eq!((r.status, code(&r).as_str()), (409, "3103"), "{}", r.body);
     assert_eq!(active_roles(&f.pool, auditor).await, ["auditor"]);
     assert_rejection_audited(&f.relay, auditor, sa, "last_auditor").await;
@@ -850,28 +871,61 @@ async fn last_active_auditor_cannot_be_deactivated_over_http() {
     let _serial = AUDITORS.lock().await;
     let f = Fixture::new(true).await;
     let (_sa, token) = f.admin(&[AdminSubRole::SuperAdmin]).await;
-    // Auditor uji dibuat dulu, lalu semua Auditor lain dinonaktifkan tepat sebelum permintaan: Auditor dari test lain
-    // yang dibuat di antara keduanya tidak lagi membuat aturan "Auditor aktif terakhir" lolos (flaky di verify penuh).
-    let (auditor, _) = f.admin(&[AdminSubRole::Auditor]).await;
-    sqlx::query!(
-        "UPDATE app.account SET status = 'inactive', status_reason = 'uji', status_changed_at = now() \
-         WHERE id <> $1 AND status = 'active' AND id IN (SELECT account_id FROM app.rs_admin_role \
-                      WHERE sub_role = 'auditor' AND deleted_at IS NULL)",
-        auditor
-    )
-    .execute(&f.pool)
-    .await
-    .unwrap();
-    let r = f
-        .deactivate(
-            &auditor.hyphenated().to_string(),
-            &token,
-            &json!({"reason": "Pindah tugas"}),
+    // Auditor uji dibuat dulu, lalu semua Auditor lain dinonaktifkan tepat sebelum permintaan. Auditor dari biner test
+    // lain yang muncul di antaranya membuat 200 sah; itu hanya diterima sebagai "ulangi" bila memang ada Auditor aktif
+    // lain (lihat `business_rules_are_enforced_with_registered_codes`).
+    let mut attempt = 0;
+    let (auditor, r) = loop {
+        attempt += 1;
+        let (auditor, _) = f.admin(&[AdminSubRole::Auditor]).await;
+        sqlx::query!(
+            "UPDATE app.account SET status = 'inactive', status_reason = 'uji', status_changed_at = now() \
+             WHERE id <> $1 AND status = 'active' AND id IN (SELECT account_id FROM app.rs_admin_role \
+                          WHERE sub_role = 'auditor' AND deleted_at IS NULL)",
+            auditor
         )
-        .await;
+        .execute(&f.pool)
+        .await
+        .unwrap();
+        let r = f
+            .deactivate(
+                &auditor.hyphenated().to_string(),
+                &token,
+                &json!({"reason": "Pindah tugas"}),
+            )
+            .await;
+        if r.status == 200 {
+            let others = other_active_auditors(&f.pool, auditor).await;
+            assert!(
+                others > 0,
+                "Auditor aktif terakhir boleh dinonaktifkan: {}",
+                r.body
+            );
+            assert!(
+                attempt < 5,
+                "Auditor dari test lain terus muncul: {}",
+                r.body
+            );
+            continue;
+        }
+        break (auditor, r);
+    };
     assert_eq!(r.status, 409, "{}", r.body);
     assert_eq!(code(&r), "3103");
     assert_eq!(f.status(auditor).await, "active");
+}
+
+/// Jumlah Auditor aktif selain `auditor` (untuk membedakan 200 sah karena Auditor dari biner test lain dari aturan
+/// "Auditor aktif terakhir" yang rusak).
+async fn other_active_auditors(pool: &PgPool, auditor: Uuid) -> i64 {
+    sqlx::query_scalar!(
+        "SELECT count(*) AS \"n!\" FROM app.account a JOIN app.rs_admin_role r ON r.account_id = a.id \
+         WHERE a.id <> $1 AND a.status = 'active' AND r.sub_role = 'auditor' AND r.deleted_at IS NULL",
+        auditor
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap()
 }
 
 async fn cancel_invitation(addr: SocketAddr, target: &str, token: &str) -> Resp {

@@ -345,10 +345,14 @@ pub async fn enqueue_partner_message(
     if !valid_code(msg.entity_type) {
         return Err(OutboundError::InvalidRequest);
     }
-    let configured = repo::outbound_config(conn, msg.partner_id, EndpointKind::Webhook)
-        .await
-        .map_err(|_| OutboundError::Internal)?;
-    if configured.is_none() {
+    let configured = repo::configured_partners(
+        conn,
+        std::slice::from_ref(&msg.partner_id),
+        EndpointKind::Webhook,
+    )
+    .await
+    .map_err(|_| OutboundError::Internal)?;
+    if !configured.contains(&msg.partner_id) {
         return Err(OutboundError::NotConfigured);
     }
     platform::enqueue_integration_message(
@@ -367,6 +371,23 @@ pub async fn enqueue_partner_message(
     .await
     .map(|_| ())
     .map_err(|_| OutboundError::Internal)
+}
+
+/// Rekanan di antara `partner_ids` yang pesannya ditulis ke outbox oleh [`enqueue_partner_message`] (URL webhook aktif
+/// dan klien integrasi aktif; predikat yang sama, jadi tidak pernah menyimpang). Rekanan lain dijawab
+/// [`OutboundError::NotConfigured`] oleh `enqueue_partner_message`. Hanya baca, satu query.
+pub async fn partners_with_outbound_config(
+    pool: &PgPool,
+    partner_ids: &[Uuid],
+) -> Result<std::collections::HashSet<Uuid>, OutboundError> {
+    if partner_ids.is_empty() {
+        return Ok(std::collections::HashSet::new());
+    }
+    let mut conn = pool.acquire().await.map_err(|_| OutboundError::Internal)?;
+    repo::configured_partners(&mut conn, partner_ids, EndpointKind::Webhook)
+        .await
+        .map(|ids| ids.into_iter().collect())
+        .map_err(|_| OutboundError::Internal)
 }
 
 /// Pesan antre yang isinya perlu disusun.

@@ -169,6 +169,13 @@ pub(super) fn order_scheduler() -> Policy {
     Policy::rs_admin(ORDER_SCHEDULER_ROLES)
 }
 
+/// Daftar dan detail pesanan korporat lintas perusahaan di backoffice (`GET /backoffice/v1/corporate-orders*`, layar
+/// penjadwalan US-1911 AC1, TD-738): sub-peran yang sama dengan penetap jadwal ([`ORDER_SCHEDULER_ROLES`]), supaya yang
+/// membaca antrean adalah yang menjadwalkan. Sub-peran lain termasuk Super Admin `403`, realm lain `401`.
+pub(super) fn order_desk() -> Policy {
+    Policy::rs_admin(ORDER_SCHEDULER_ROLES)
+}
+
 /// Layanan korporat peserta di aplikasi pasien (`GET /patient/v1/corporate-services`, US-1911 AC3): hanya akun
 /// berjenis pasien (realm `pasien`); data dibatasi ke pesanan yang ditautkan akun pemanggil sendiri.
 pub(super) fn patient_corporate_services() -> Policy {

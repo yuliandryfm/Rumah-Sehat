@@ -14,7 +14,7 @@ pub use super::domain::{PackageKind, TaxTreatment};
 pub use super::error::CatalogError;
 pub use super::partner_slot::{PartnerSlotView, REMOVED_BY_PARTNER, SlotSyncCounts, SlotUpsert};
 pub use super::patient_booking::{
-    BookingPartnerType, OfferUnitPrice, PartnerCard, RegistrationOffer,
+    BookingPartnerType, OfferUnitPrice, PartnerCard, PartnerIntegration, RegistrationOffer,
 };
 pub use super::payment_target::{CorporatePaymentTarget, SettlementAccount};
 pub use super::pricing::{
@@ -199,6 +199,15 @@ pub async fn booking_slot(
 /// US-403/US-406: nama dan alamat rekanan `ids`, termasuk yang terhapus lunak atau tidak aktif.
 pub async fn partner_cards(pool: &PgPool, ids: &[Uuid]) -> Result<Vec<PartnerCard>, CatalogError> {
     super::patient_booking::partner_cards(pool, ids).await
+}
+
+/// Status integrasi rekanan `ids` (`partner.integration_status`) untuk penanda pesanan korporat di backoffice: rekanan
+/// tanpa status `active` tidak menerima penerusan pesanan otomatis. Termasuk rekanan terhapus lunak atau tidak aktif.
+pub async fn partner_integrations(
+    pool: &PgPool,
+    ids: &[Uuid],
+) -> Result<Vec<PartnerIntegration>, CatalogError> {
+    super::patient_booking::partner_integrations(pool, ids).await
 }
 
 /// Kesiapan rekanan `partner_id` untuk pembayaran invoice korporat lewat payment gateway (CR-057 Paket 3, US-1921 AC8):

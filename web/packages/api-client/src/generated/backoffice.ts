@@ -1172,6 +1172,48 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/backoffice/v1/corporate-orders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Pesanan korporat semua perusahaan untuk Layanan Pelanggan, terbaru dulu, dapat disaring menurut status terkini
+         *     (`status=paid_awaiting_schedule` = antrean penjadwalan). Setiap pesanan membawa status integrasi klinik pelaksana:
+         *     `partner_integration.forwarded_automatically = false` berarti pesanan tidak diteruskan otomatis ke sistem klinik
+         *     (integrasi klinik tidak Aktif). Tanpa harga, invoice, dan data peserta.
+         */
+        get: operations["corporate_order_list_backoffice"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backoffice/v1/corporate-orders/{corporate_order_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Detail pesanan korporat untuk Layanan Pelanggan: ringkasan dengan status integrasi klinik pelaksana, zona waktu
+         *     klinik untuk isian jadwal (AB-40), jadwal bila ada, dan linimasa status.
+         */
+        get: operations["corporate_order_detail_backoffice"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/backoffice/v1/corporate-orders/{corporate_order_id}/schedule": {
         parameters: {
             query?: never;
@@ -2803,6 +2845,85 @@ export interface components {
             data: components["schemas"]["AuditSyncStatusDto"];
             metadata: components["schemas"]["SuccessMetadata"];
         };
+        /** @description Detail pesanan korporat di backoffice: ringkasan, zona waktu klinik untuk isian jadwal, jadwal, dan linimasa. */
+        BackofficeCorporateOrderDetailDto: {
+            order: components["schemas"]["BackofficeCorporateOrderSummaryDto"];
+            /**
+             * @description Zona waktu klinik pelaksana saat ini (nama IANA, AB-40); jadwal baru ditetapkan dan ditampilkan di zona ini.
+             * @example Asia/Makassar
+             */
+            partner_time_zone: string;
+            schedule?: components["schemas"]["CorporateOrderScheduleDto"] | null;
+            /** @description Linimasa status, terlama dulu. */
+            status_history: components["schemas"]["CorporateOrderStatusChangeDto"][];
+        };
+        /** @description Bentuk dokumentasi respons detail pesanan korporat backoffice. */
+        BackofficeCorporateOrderDetailEnvelope: {
+            data: components["schemas"]["BackofficeCorporateOrderDetailDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /** @description Bentuk dokumentasi respons daftar pesanan korporat backoffice. */
+        BackofficeCorporateOrderListEnvelope: {
+            data: components["schemas"]["BackofficeCorporateOrderPageData"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /** @description `data` daftar berpaginasi kursor, sama dengan `envelope::ItemPage`. */
+        BackofficeCorporateOrderPageData: {
+            /** @description Apakah masih ada data setelah halaman ini. */
+            has_more: boolean;
+            items: components["schemas"]["BackofficeCorporateOrderSummaryDto"][];
+            /** @description Cursor halaman berikutnya; `null` bila tidak ada. */
+            next_cursor: string | null;
+        };
+        /** @description Satu pesanan korporat di backoffice (semua perusahaan). Tanpa harga, invoice, dan data peserta. */
+        BackofficeCorporateOrderSummaryDto: {
+            /**
+             * @description Nama legal perusahaan pemesan saat ini.
+             * @example PT Contoh Sejahtera
+             */
+            company_legal_name: string;
+            /** @example 01890a5d-ac96-774b-bcce-b302099a8059 */
+            corporate_client_id: string;
+            /** @example 01890a5d-ac96-774b-bcce-b302099a8057 */
+            corporate_order_id: string;
+            /** Format: date-time */
+            created_at: string;
+            location_kind: components["schemas"]["CorporateOrderLocationDto"];
+            /**
+             * @description Alamat pelaksanaan; hanya untuk lokasi `onsite`.
+             * @example Jl. Contoh Raya No. 10, Jakarta Pusat
+             */
+            onsite_address?: string | null;
+            package_kind?: components["schemas"]["PackageKind"] | null;
+            /**
+             * Format: int32
+             * @description Jumlah peserta yang dipesan.
+             * @example 25
+             */
+            participant_count: number;
+            partner_integration: components["schemas"]["CorporateOrderPartnerIntegrationDto"];
+            /**
+             * @description Nama klinik pelaksana (salinan saat konfirmasi).
+             * @example Klinik Sehat Sentosa
+             */
+            partner_name: string;
+            /**
+             * Format: date-time
+             * @description Saat mulai pelaksanaan bila sudah dijadwalkan (RFC 3339).
+             */
+            schedule_starts_at?: string | null;
+            /**
+             * @description Zona waktu jadwal (nama IANA) bila sudah dijadwalkan.
+             * @example Asia/Makassar
+             */
+            schedule_time_zone?: string | null;
+            /**
+             * @description Nama paket (salinan saat konfirmasi).
+             * @example Paket MCU dasar
+             */
+            service_name: string;
+            status: components["schemas"]["CorporateOrderStatusDto"];
+        };
         /** @description Bentuk dokumentasi respons daftar invoice Keuangan. */
         BackofficeInvoiceListEnvelope: {
             data: components["schemas"]["BackofficeInvoicePageData"];
@@ -3492,6 +3613,22 @@ export interface components {
             value: string;
         };
         /**
+         * @description Lokasi pelaksanaan.
+         * @enum {string}
+         */
+        CorporateOrderLocationDto: "onsite" | "partner_site";
+        /** @description Integrasi klinik pelaksana saat dibaca (TD-740(f)). */
+        CorporateOrderPartnerIntegrationDto: {
+            /**
+             * @description `true` hanya bila integrasi klinik Aktif DAN `outbound_configured`: pesanan diteruskan otomatis ke sistem klinik.
+             *     `false`: pesanan TIDAK diteruskan otomatis ke sistem klinik.
+             */
+            forwarded_automatically: boolean;
+            /** @description Klinik punya URL webhook aktif dan klien integrasi aktif (syarat pesanan ditulis ke antrean kirim). */
+            outbound_configured: boolean;
+            status: components["schemas"]["PartnerIntegrationStatusDto"];
+        };
+        /**
          * @description Jadwal pelaksanaan pesanan korporat (US-1911 AC1, AB-40). Jam ditampilkan dalam zona waktu `time_zone` dengan label
          *     zonanya (mis. "10.00 WITA").
          */
@@ -3539,6 +3676,12 @@ export interface components {
         CorporateOrderScheduledEnvelope: {
             data: components["schemas"]["CorporateOrderScheduledDto"];
             metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /** @description Satu langkah linimasa status pesanan. */
+        CorporateOrderStatusChangeDto: {
+            /** Format: date-time */
+            changed_at: string;
+            status: components["schemas"]["CorporateOrderStatusDto"];
         };
         /**
          * @description Status pesanan korporat (UP-80).
@@ -5108,6 +5251,11 @@ export interface components {
             /** @example clinic */
             partner_type: string;
         };
+        /**
+         * @description Status integrasi klinik pelaksana (DD A5.1, US-1405).
+         * @enum {string}
+         */
+        PartnerIntegrationStatusDto: "not_started" | "testing" | "active" | "disrupted" | "inactive";
         /** @description `data` daftar tanpa paginasi, sama dengan `envelope::ItemList`. */
         PartnerListData: {
             items: components["schemas"]["PartnerDto"][];
@@ -12363,6 +12511,128 @@ export interface operations {
             };
             /** @description Galat internal, termasuk pencatatan audit gagal (aksi dibatalkan). */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    corporate_order_list_backoffice: {
+        parameters: {
+            query?: {
+                /** @description Saring menurut status terkini (mis. `paid_awaiting_schedule` untuk pesanan yang menunggu jadwal); kosong = semua. */
+                status?: components["schemas"]["CorporateOrderStatusDto"];
+                /** @description Cursor dari `data.next_cursor` halaman sebelumnya (opaque). */
+                cursor?: string;
+                /** @description Jumlah item (1-100, bawaan 20). */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Daftar pesanan korporat. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BackofficeCorporateOrderListEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan Layanan Pelanggan. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Parameter tidak valid (status, cursor, atau limit). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    corporate_order_detail_backoffice: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID pesanan korporat (UUID). */
+                corporate_order_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Detail pesanan korporat. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BackofficeCorporateOrderDetailEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan Layanan Pelanggan. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Pesanan tidak ditemukan. */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

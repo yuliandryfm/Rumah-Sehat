@@ -1,0 +1,107 @@
+import type { BadgeTone } from "@rs/ui";
+
+export { labelStatusPesanan } from "../mutasi/model.ts";
+
+/** Status pesanan korporat (UP-80) untuk saringan daftar, urutan UP-80. */
+export const STATUS_PESANAN = ["awaiting_payment", "paid_awaiting_schedule", "scheduled", "completed", "cancelled"] as const;
+export type StatusPesanan = (typeof STATUS_PESANAN)[number];
+
+/** Nilai `?status` dari URL yang dikenal; selain itu `undefined` (semua status, tidak menebak). */
+export function saringanStatusDariUrl(nilai: string | string[] | undefined): StatusPesanan | undefined {
+  return typeof nilai === "string" && (STATUS_PESANAN as readonly string[]).includes(nilai) ? (nilai as StatusPesanan) : undefined;
+}
+
+/** Status integrasi klinik persis DD A5.1 (US-1405): Belum, Uji, Aktif, Terganggu, Nonaktif. Tidak dikenal tampil apa adanya. */
+const STATUS_INTEGRASI: Readonly<Record<string, string>> = {
+  not_started: "Belum",
+  testing: "Uji",
+  active: "Aktif",
+  disrupted: "Terganggu",
+  inactive: "Nonaktif",
+};
+
+export const labelStatusIntegrasi = (s: string): string => STATUS_INTEGRASI[s] ?? "Belum diketahui";
+
+/**
+ * Penanda penerusan pesanan ke sistem klinik (TD-740(f)). Hanya integrasi Aktif yang terkonfigurasi yang diteruskan otomatis
+ * (keputusan server, `forwarded_automatically`); selain itu
+ * penanda peringatan. Teks netral: tidak menyebut proses penanganan karena belum ditetapkan dokumen (PT-74).
+ */
+export function penandaPenerusan(otomatis: boolean): { readonly label: string; readonly tone: BadgeTone } {
+  return otomatis ? { label: "Diteruskan otomatis", tone: "success" } : { label: "Tidak diteruskan otomatis", tone: "warning" };
+}
+
+/** Integrasi klinik pelaksana dari API: status DD A5.1 dan konfigurasi keluar (URL webhook + klien integrasi aktif). */
+export interface IntegrasiKlinik {
+  readonly status: string;
+  readonly outbound_configured: boolean;
+  readonly forwarded_automatically: boolean;
+}
+
+/** Status integrasi Aktif tetapi konfigurasi keluar belum ada (pesanan tidak masuk antrean kirim). */
+const aktifTanpaKonfigurasi = (i: IntegrasiKlinik): boolean => i.status === "active" && !i.outbound_configured;
+
+/** Keterangan singkat di bawah penanda: status integrasi, atau "Integrasi belum dikonfigurasi" bila Aktif tanpa konfigurasi. */
+export function keteranganIntegrasi(i: IntegrasiKlinik): string {
+  return aktifTanpaKonfigurasi(i) ? "Integrasi belum dikonfigurasi" : `Integrasi: ${labelStatusIntegrasi(i.status)}`;
+}
+
+/** Kalimat pemberitahuan pesanan yang tidak diteruskan otomatis (detail dan layar penjadwalan). */
+export function teksTanpaIntegrasi(klinik: string, i: IntegrasiKlinik): string {
+  const sebab = aktifTanpaKonfigurasi(i)
+    ? `Integrasi ${klinik} berstatus Aktif tetapi belum dikonfigurasi (alamat penerima pesan atau klien integrasi belum aktif).`
+    : `Status integrasi ${klinik}: ${labelStatusIntegrasi(i.status)}.`;
+  return `${sebab} Pesanan ini dan jadwalnya tidak diteruskan otomatis ke sistem klinik. Hubungi klinik secara manual dan kirimkan daftar peserta.`;
+}
+
+/**
+ * Selisih UTC zona waktu Indonesia (tanpa musim panas) untuk menyusun waktu mulai RFC 3339 dari isian tanggal dan jam di
+ * zona klinik (AB-40). Zona lain tidak ditebak.
+ */
+const OFFSET_ZONA: Readonly<Record<string, { readonly offset: string; readonly label: string }>> = {
+  "Asia/Jakarta": { offset: "+07:00", label: "WIB" },
+  "Asia/Pontianak": { offset: "+07:00", label: "WIB" },
+  "Asia/Makassar": { offset: "+08:00", label: "WITA" },
+  "Asia/Jayapura": { offset: "+09:00", label: "WIT" },
+};
+
+/** Singkatan zona (WIB/WITA/WIT); zona tidak dikenal tampil nama IANA-nya. */
+export const labelZona = (zona: string): string => OFFSET_ZONA[zona]?.label ?? zona;
+
+/** Zona jadwal dapat dipakai di isian (zona Indonesia yang dikenal). */
+export const zonaDikenal = (zona: string): boolean => Object.hasOwn(OFFSET_ZONA, zona);
+
+/**
+ * Waktu mulai RFC 3339 dari tanggal `YYYY-MM-DD` dan jam `HH:MM` di zona klinik, misalnya `2027-01-20T09:00:00+08:00`.
+ * Isian tidak lengkap, bentuk salah, atau zona tidak dikenal = `null`.
+ */
+export function susunWaktuMulai(tanggal: string, jam: string, zona: string): string | null {
+  const z = OFFSET_ZONA[zona];
+  if (z === undefined || !/^\d{4}-\d{2}-\d{2}$/.test(tanggal) || !/^\d{2}:\d{2}$/.test(jam)) return null;
+  const [t, b, h] = tanggal.split("-").map(Number);
+  const [j, m] = jam.split(":").map(Number);
+  if (t === undefined || b === undefined || h === undefined || j === undefined || m === undefined || j > 23 || m > 59) return null;
+  // Tanggal mustahil (mis. 31 Februari) tidak digeser ke bulan berikutnya.
+  const cek = new Date(Date.UTC(t, b - 1, h));
+  if (cek.getUTCFullYear() !== t || cek.getUTCMonth() !== b - 1 || cek.getUTCDate() !== h) return null;
+  const iso = `${tanggal}T${jam}:00${z.offset}`;
+  return Number.isNaN(new Date(iso).getTime()) ? null : iso;
+}
+
+/** Tanggal dan jam di zona lokasi: `"Senin, 11 Januari 2027 · 10.00 WITA"`. Tidak dapat dibaca = `"-"`. */
+export function formatJadwal(iso: string, zona: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "-";
+  try {
+    const tanggal = new Intl.DateTimeFormat("id-ID", { timeZone: zona, weekday: "long", day: "numeric", month: "long", year: "numeric" }).format(d);
+    const jam = new Intl.DateTimeFormat("id-ID", { timeZone: zona, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(d).replace(":", ".");
+    return `${tanggal} · ${jam} ${labelZona(zona)}`;
+  } catch {
+    return "-";
+  }
+}
+
+/** Lokasi pelaksanaan (KR-25, sama dengan web korporat); kode tidak dikenal = "-". */
+export const labelLokasi = (l: string): string => (l === "onsite" ? "On-site (di kantor perusahaan)" : l === "partner_site" ? "Di rekanan" : "-");
+
+export const rutePesanan = (id: string): string => `/pesanan-korporat/${encodeURIComponent(id)}`;

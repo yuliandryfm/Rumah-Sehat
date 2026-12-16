@@ -108,7 +108,7 @@ pub(super) fn require_active(scope: &CorporateScope) -> Result<(), CorporateErro
     }
 }
 
-fn page_size(limit: Option<i64>) -> Result<i64, CorporateError> {
+pub(super) fn page_size(limit: Option<i64>) -> Result<i64, CorporateError> {
     match limit {
         None => Ok(DEFAULT_PAGE_SIZE),
         Some(n) if (1..=MAX_PAGE_SIZE).contains(&n) => Ok(n),
@@ -120,7 +120,7 @@ fn page_size(limit: Option<i64>) -> Result<i64, CorporateError> {
     }
 }
 
-async fn labels(
+pub(super) async fn labels(
     pool: &PgPool,
     rows: &[OrderRow],
 ) -> Result<HashMap<Uuid, OfferLabel>, CorporateError> {
@@ -138,7 +138,10 @@ async fn labels(
         .collect())
 }
 
-fn to_view(r: OrderRow, labels: &HashMap<Uuid, OfferLabel>) -> Result<OrderView, CorporateError> {
+pub(super) fn to_view(
+    r: OrderRow,
+    labels: &HashMap<Uuid, OfferLabel>,
+) -> Result<OrderView, CorporateError> {
     let label = labels
         .get(&r.partner_service_offer_id)
         .ok_or_else(|| corrupt("offer_missing"))?;

@@ -7589,6 +7589,181 @@
         ]
       }
     },
+    "/backoffice/v1/corporate-orders": {
+      "get": {
+        "tags": [
+          "corporate-order-schedule"
+        ],
+        "summary": "Pesanan korporat semua perusahaan untuk Layanan Pelanggan, terbaru dulu, dapat disaring menurut status terkini\n(`status=paid_awaiting_schedule` = antrean penjadwalan). Setiap pesanan membawa status integrasi klinik pelaksana:\n`partner_integration.forwarded_automatically = false` berarti pesanan tidak diteruskan otomatis ke sistem klinik\n(integrasi klinik tidak Aktif). Tanpa harga, invoice, dan data peserta.",
+        "operationId": "corporate_order_list_backoffice",
+        "parameters": [
+          {
+            "name": "status",
+            "in": "query",
+            "description": "Saring menurut status terkini (mis. `paid_awaiting_schedule` untuk pesanan yang menunggu jadwal); kosong = semua.",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/CorporateOrderStatusDto"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Cursor dari `data.next_cursor` halaman sebelumnya (opaque).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Jumlah item (1-100, bawaan 20).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "maximum": 100,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Daftar pesanan korporat.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackofficeCorporateOrderListEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan Layanan Pelanggan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Parameter tidak valid (status, cursor, atau limit).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/backoffice/v1/corporate-orders/{corporate_order_id}": {
+      "get": {
+        "tags": [
+          "corporate-order-schedule"
+        ],
+        "summary": "Detail pesanan korporat untuk Layanan Pelanggan: ringkasan dengan status integrasi klinik pelaksana, zona waktu\nklinik untuk isian jadwal (AB-40), jadwal bila ada, dan linimasa status.",
+        "operationId": "corporate_order_detail_backoffice",
+        "parameters": [
+          {
+            "name": "corporate_order_id",
+            "in": "path",
+            "description": "ID pesanan korporat (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Detail pesanan korporat.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackofficeCorporateOrderDetailEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan Layanan Pelanggan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Pesanan tidak ditemukan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/backoffice/v1/corporate-orders/{corporate_order_id}/schedule": {
       "put": {
         "tags": [
@@ -16159,6 +16334,198 @@
           }
         }
       },
+      "BackofficeCorporateOrderDetailDto": {
+        "type": "object",
+        "description": "Detail pesanan korporat di backoffice: ringkasan, zona waktu klinik untuk isian jadwal, jadwal, dan linimasa.",
+        "required": [
+          "order",
+          "partner_time_zone",
+          "status_history"
+        ],
+        "properties": {
+          "order": {
+            "$ref": "#/components/schemas/BackofficeCorporateOrderSummaryDto"
+          },
+          "partner_time_zone": {
+            "type": "string",
+            "description": "Zona waktu klinik pelaksana saat ini (nama IANA, AB-40); jadwal baru ditetapkan dan ditampilkan di zona ini.",
+            "example": "Asia/Makassar"
+          },
+          "schedule": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CorporateOrderScheduleDto",
+                "description": "Jadwal pelaksanaan; kosong selama pesanan belum Terjadwal."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status_history": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CorporateOrderStatusChangeDto"
+            },
+            "description": "Linimasa status, terlama dulu."
+          }
+        }
+      },
+      "BackofficeCorporateOrderDetailEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons detail pesanan korporat backoffice.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/BackofficeCorporateOrderDetailDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "BackofficeCorporateOrderListEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons daftar pesanan korporat backoffice.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/BackofficeCorporateOrderPageData"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "BackofficeCorporateOrderPageData": {
+        "type": "object",
+        "description": "`data` daftar berpaginasi kursor, sama dengan `envelope::ItemPage`.",
+        "required": [
+          "items",
+          "next_cursor",
+          "has_more"
+        ],
+        "properties": {
+          "has_more": {
+            "type": "boolean",
+            "description": "Apakah masih ada data setelah halaman ini."
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BackofficeCorporateOrderSummaryDto"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Cursor halaman berikutnya; `null` bila tidak ada."
+          }
+        }
+      },
+      "BackofficeCorporateOrderSummaryDto": {
+        "type": "object",
+        "description": "Satu pesanan korporat di backoffice (semua perusahaan). Tanpa harga, invoice, dan data peserta.",
+        "required": [
+          "corporate_order_id",
+          "created_at",
+          "status",
+          "corporate_client_id",
+          "company_legal_name",
+          "service_name",
+          "partner_name",
+          "location_kind",
+          "participant_count",
+          "partner_integration"
+        ],
+        "properties": {
+          "company_legal_name": {
+            "type": "string",
+            "description": "Nama legal perusahaan pemesan saat ini.",
+            "example": "PT Contoh Sejahtera"
+          },
+          "corporate_client_id": {
+            "type": "string",
+            "example": "01890a5d-ac96-774b-bcce-b302099a8059"
+          },
+          "corporate_order_id": {
+            "type": "string",
+            "example": "01890a5d-ac96-774b-bcce-b302099a8057"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "location_kind": {
+            "$ref": "#/components/schemas/CorporateOrderLocationDto"
+          },
+          "onsite_address": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Alamat pelaksanaan; hanya untuk lokasi `onsite`.",
+            "example": "Jl. Contoh Raya No. 10, Jakarta Pusat"
+          },
+          "package_kind": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PackageKind"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "participant_count": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Jumlah peserta yang dipesan.",
+            "example": 25,
+            "minimum": 1
+          },
+          "partner_integration": {
+            "$ref": "#/components/schemas/CorporateOrderPartnerIntegrationDto"
+          },
+          "partner_name": {
+            "type": "string",
+            "description": "Nama klinik pelaksana (salinan saat konfirmasi).",
+            "example": "Klinik Sehat Sentosa"
+          },
+          "schedule_starts_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Saat mulai pelaksanaan bila sudah dijadwalkan (RFC 3339)."
+          },
+          "schedule_time_zone": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Zona waktu jadwal (nama IANA) bila sudah dijadwalkan.",
+            "example": "Asia/Makassar"
+          },
+          "service_name": {
+            "type": "string",
+            "description": "Nama paket (salinan saat konfirmasi).",
+            "example": "Paket MCU dasar"
+          },
+          "status": {
+            "$ref": "#/components/schemas/CorporateOrderStatusDto"
+          }
+        }
+      },
       "BackofficeInvoiceListEnvelope": {
         "type": "object",
         "description": "Bentuk dokumentasi respons daftar invoice Keuangan.",
@@ -17758,6 +18125,36 @@
           }
         }
       },
+      "CorporateOrderLocationDto": {
+        "type": "string",
+        "description": "Lokasi pelaksanaan.",
+        "enum": [
+          "onsite",
+          "partner_site"
+        ]
+      },
+      "CorporateOrderPartnerIntegrationDto": {
+        "type": "object",
+        "description": "Integrasi klinik pelaksana saat dibaca (TD-740(f)).",
+        "required": [
+          "status",
+          "outbound_configured",
+          "forwarded_automatically"
+        ],
+        "properties": {
+          "forwarded_automatically": {
+            "type": "boolean",
+            "description": "`true` hanya bila integrasi klinik Aktif DAN `outbound_configured`: pesanan diteruskan otomatis ke sistem klinik.\n`false`: pesanan TIDAK diteruskan otomatis ke sistem klinik."
+          },
+          "outbound_configured": {
+            "type": "boolean",
+            "description": "Klinik punya URL webhook aktif dan klien integrasi aktif (syarat pesanan ditulis ke antrean kirim)."
+          },
+          "status": {
+            "$ref": "#/components/schemas/PartnerIntegrationStatusDto"
+          }
+        }
+      },
       "CorporateOrderScheduleDto": {
         "type": "object",
         "description": "Jadwal pelaksanaan pesanan korporat (US-1911 AC1, AB-40). Jam ditampilkan dalam zona waktu `time_zone` dengan label\nzonanya (mis. \"10.00 WITA\").",
@@ -17841,6 +18238,23 @@
           },
           "metadata": {
             "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "CorporateOrderStatusChangeDto": {
+        "type": "object",
+        "description": "Satu langkah linimasa status pesanan.",
+        "required": [
+          "status",
+          "changed_at"
+        ],
+        "properties": {
+          "changed_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "status": {
+            "$ref": "#/components/schemas/CorporateOrderStatusDto"
           }
         }
       },
@@ -21539,6 +21953,17 @@
             "example": "clinic"
           }
         }
+      },
+      "PartnerIntegrationStatusDto": {
+        "type": "string",
+        "description": "Status integrasi klinik pelaksana (DD A5.1, US-1405).",
+        "enum": [
+          "not_started",
+          "testing",
+          "active",
+          "disrupted",
+          "inactive"
+        ]
       },
       "PartnerListData": {
         "type": "object",
