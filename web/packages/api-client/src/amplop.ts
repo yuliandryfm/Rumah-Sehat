@@ -70,6 +70,7 @@ export const RC = {
   nakesSudahDiputuskan: "3173",
   nakesPengajuanBerubah: "3174",
   pesananBelumLunas: "3175",
+  fakturPajakMasihBerlaku: "3260",
   kunciIdempotensiDipakai: "3006",
   nikTerpakai: "3203",
   sudahDiputuskan: "3204",

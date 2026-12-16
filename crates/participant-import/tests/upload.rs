@@ -51,6 +51,7 @@ fn rules() -> Rules<'static> {
         date_format: DateFormat::YearMonthDay,
         today: Date::from_calendar_date(2026, Month::December, 1).unwrap(),
         max_age_years: NonZeroU16::new(120),
+        min_age_years: None,
         nik: NikPolicy::Discard,
     }
 }
@@ -542,15 +543,15 @@ fn quotes_are_unescaped_and_deep_quoting_terminates() {
     let out = rows("\"A \"\"B\"\" C\",a@x.test,,1990-01-01\n\"A, B\",b@x.test,,1990-01-01");
     assert_eq!(issues(&out.rows[0]), [(Field::Name, Reason::InvalidFormat)]);
     assert_eq!(valid(&out.rows[1]).name.expose(), "A, B");
-    // Dua juta tanda kutip: genap = sel sah, ganjil = kutip tidak ditutup.
+    // Tanda kutip sebanyak plafon sel (TD-143): genap = sel sah, ganjil = kutip tidak ditutup.
     let big = Limits {
-        max_bytes: n(4_000_000),
-        max_cell_bytes: n(4_000_000),
+        max_bytes: n(ceiling::MAX_BYTES),
+        max_cell_bytes: n(ceiling::MAX_CELL_BYTES),
         ..limits()
     };
     for (count, expect) in [
-        (2_000_000, None),
-        (2_000_001, Some(FileError::Malformed { row: 2 })),
+        (4_000, None),
+        (4_001, Some(FileError::Malformed { row: 2 })),
     ] {
         let f = format!("{HEAD}{},a@x.test,,1990-01-01", "\"".repeat(count));
         assert_eq!(parse(f.as_bytes(), &big, &rules()).err(), expect);
@@ -594,6 +595,207 @@ fn every_limit_is_enforced_at_its_exact_boundary() {
 fn an_unclosed_quote_stops_at_the_cell_limit() {
     let f = format!("{HEAD}\"{}", "A\n".repeat(3000));
     assert_eq!(fail(f), FileError::CellTooLong { row: 2 });
+}
+
+// trace: TD-143 (plafon keras untuk batas dan umur dari pemanggil; ditolak sebelum berkas dibaca)
+#[test]
+fn limits_and_ages_above_the_hard_ceilings_are_refused() {
+    let file = format!("{HEAD}A,a@x.test,,1990-01-01");
+    let refused = |l: Limits, r: Rules<'_>| parse(file.as_bytes(), &l, &r).unwrap_err();
+    let at_ceiling = Limits {
+        max_bytes: n(ceiling::MAX_BYTES),
+        max_rows: n(ceiling::MAX_ROWS),
+        max_columns: n(ceiling::MAX_COLUMNS),
+        max_cell_bytes: n(ceiling::MAX_CELL_BYTES),
+        archive: ArchiveLimits {
+            max_entries: n(ceiling::MAX_ENTRIES),
+            max_unpacked_bytes: n(ceiling::MAX_UNPACKED_BYTES),
+            max_ratio: n(ceiling::MAX_RATIO),
+            max_entry_bytes: n(ceiling::MAX_UNPACKED_BYTES),
+            max_shared_strings_bytes: n(ceiling::MAX_UNPACKED_BYTES),
+            max_styles_bytes: n(ceiling::MAX_UNPACKED_BYTES),
+            max_style_attribute_bytes: n(ceiling::MAX_STYLE_ATTRIBUTE_BYTES),
+            max_style_records: n(ceiling::MAX_STYLE_RECORDS),
+            max_style_copy_bytes: n(ceiling::MAX_UNPACKED_BYTES),
+            max_cell_text_bytes: n(ceiling::MAX_UNPACKED_BYTES),
+        },
+    };
+    assert!(parse(file.as_bytes(), &at_ceiling, &rules()).is_ok());
+    let a = at_ceiling.archive;
+    let arc = |archive: ArchiveLimits| Limits {
+        archive,
+        ..at_ceiling
+    };
+    let bytes = n(ceiling::MAX_UNPACKED_BYTES + 1);
+    let over: Vec<Limits> = vec![
+        Limits {
+            max_bytes: n(ceiling::MAX_BYTES + 1),
+            ..at_ceiling
+        },
+        Limits {
+            max_rows: n(ceiling::MAX_ROWS + 1),
+            ..at_ceiling
+        },
+        Limits {
+            max_columns: n(ceiling::MAX_COLUMNS + 1),
+            ..at_ceiling
+        },
+        Limits {
+            max_cell_bytes: n(ceiling::MAX_CELL_BYTES + 1),
+            ..at_ceiling
+        },
+        arc(ArchiveLimits {
+            max_entries: n(ceiling::MAX_ENTRIES + 1),
+            ..a
+        }),
+        arc(ArchiveLimits {
+            max_ratio: n(ceiling::MAX_RATIO + 1),
+            ..a
+        }),
+        arc(ArchiveLimits {
+            max_style_attribute_bytes: n(ceiling::MAX_STYLE_ATTRIBUTE_BYTES + 1),
+            ..a
+        }),
+        arc(ArchiveLimits {
+            max_style_records: n(ceiling::MAX_STYLE_RECORDS + 1),
+            ..a
+        }),
+        arc(ArchiveLimits {
+            max_unpacked_bytes: bytes,
+            ..a
+        }),
+        arc(ArchiveLimits {
+            max_entry_bytes: bytes,
+            ..a
+        }),
+        arc(ArchiveLimits {
+            max_shared_strings_bytes: bytes,
+            ..a
+        }),
+        arc(ArchiveLimits {
+            max_styles_bytes: bytes,
+            ..a
+        }),
+        arc(ArchiveLimits {
+            max_style_copy_bytes: bytes,
+            ..a
+        }),
+        arc(ArchiveLimits {
+            max_cell_text_bytes: bytes,
+            ..a
+        }),
+    ];
+    for l in over {
+        assert_eq!(refused(l, rules()), FileError::InvalidRules, "{l:?}");
+    }
+    let age = |max: Option<u16>, min: Option<u16>| Rules {
+        max_age_years: max.and_then(NonZeroU16::new),
+        min_age_years: min.and_then(NonZeroU16::new),
+        ..rules()
+    };
+    let ok = |r: Rules<'_>| parse(file.as_bytes(), &limits(), &r).is_ok();
+    assert!(ok(age(Some(ceiling::MAX_AGE_YEARS), Some(18))));
+    assert!(ok(age(None, Some(ceiling::MAX_AGE_YEARS))));
+    for (max, min) in [
+        (Some(ceiling::MAX_AGE_YEARS + 1), None),
+        (None, Some(ceiling::MAX_AGE_YEARS + 1)),
+        (Some(18), Some(18)),
+        (Some(17), Some(18)),
+    ] {
+        assert_eq!(
+            refused(limits(), age(max, min)),
+            FileError::InvalidRules,
+            "{max:?} {min:?}"
+        );
+    }
+}
+
+// trace: US-1907 AC13 (batas usia anak dari pemanggil; usulan tolak di bawah 18 tahun menunggu owner, PT-77)
+#[test]
+fn rows_below_the_minimum_age_are_rejected_per_field() {
+    // Hari ini 2026-12-01: lahir 2008-12-01 tepat 18 tahun.
+    let r = Rules {
+        min_age_years: NonZeroU16::new(18),
+        ..rules()
+    };
+    let file = format!(
+        "{HEAD}Dewasa,a@x.test,,2008-12-01\nAnak,b@x.test,,2008-12-02\nBayi,c@x.test,,2026-12-01\nLama,d@x.test,,1800-01-01\n"
+    );
+    let out = parse(file.as_bytes(), &limits(), &r).unwrap();
+    assert!(matches!(out.rows[0].outcome, Outcome::Valid(_)));
+    assert_eq!(issues(&out.rows[1]), [(Field::BirthDate, Reason::Underage)]);
+    assert_eq!(issues(&out.rows[2]), [(Field::BirthDate, Reason::Underage)]);
+    assert_eq!(issues(&out.rows[3]), [(Field::BirthDate, Reason::TooOld)]);
+    assert_eq!(Reason::Underage.code(), "underage");
+    // Baris anak tetap memegang emailnya (AC5, KEPUTUSAN-722 b): baris berikut dengan email sama ganda.
+    let file = format!("{HEAD}Anak,b@x.test,,2010-01-01\nAnak Dua,b@x.test,,1990-01-01\n");
+    let out = parse(file.as_bytes(), &limits(), &r).unwrap();
+    assert_eq!(
+        issues(&out.rows[1]),
+        [(Field::Email, Reason::Duplicate { first_row: 2 })]
+    );
+    // Tanpa batas dari pemanggil, umur minimum tidak diperiksa.
+    assert_eq!(rows("Anak,b@x.test,,2026-11-30").counts.valid, 1);
+}
+
+// trace: TD-589 (alias header: huruf besar, spasi putih tepi, spasi atau garis bawah di dalam nama kolom)
+#[test]
+fn header_spacing_case_and_aliases_are_recognized() {
+    let r = Rules {
+        headers: HeaderNames {
+            name: &["nama", "nama_lengkap"],
+            ..HEADERS
+        },
+        ..rules()
+    };
+    for head in [
+        "Nama,Email,Nomor HP,Tanggal Lahir,Nomor Induk Karyawan",
+        " NAMA LENGKAP ,\u{a0}email\t,nomor   hp,tanggal__lahir,nomor_induk karyawan",
+        "\"Nama Lengkap\",EMAIL,Nomor_HP,TANGGAL LAHIR,nomor induk karyawan",
+    ] {
+        let file = format!("{head}\nSiti Uji,s@x.test,081234567890,1990-01-01,KRY-1\n");
+        let out = parse(file.as_bytes(), &limits(), &r).unwrap_or_else(|e| panic!("{head}: {e}"));
+        let p = valid(&out.rows[0]);
+        assert_eq!(p.phone.as_ref().unwrap().expose(), "+6281234567890");
+        assert_eq!(p.employee_number.as_ref().unwrap().expose(), "KRY-1");
+        assert!(out.discarded_columns.is_empty(), "{head}");
+    }
+    // Ejaan lain tidak ditebak; "nama" dan "nama lengkap" sekaligus = kolom ganda.
+    for (head, err) in [
+        (
+            "namalengkap,email,tanggal_lahir",
+            FileError::HeaderNotRecognized,
+        ),
+        ("nama,e-mail,tanggal_lahir", FileError::HeaderNotRecognized),
+        ("nama,email,tgl_lahir", FileError::HeaderNotRecognized),
+        (
+            "nama,Nama Lengkap,email,tanggal_lahir",
+            FileError::DuplicateHeader(Field::Name),
+        ),
+        (
+            "nama,nomor hp,Nomor_HP,tanggal_lahir",
+            FileError::DuplicateHeader(Field::Phone),
+        ),
+    ] {
+        let file = format!("{head}\nA,a@x.test,1990-01-01,x\n");
+        assert_eq!(
+            parse(file.as_bytes(), &limits(), &r).unwrap_err(),
+            err,
+            "{head}"
+        );
+    }
+    // Nama dari pemanggil yang menjadi sama setelah dinormalkan ditolak.
+    let clash = Rules {
+        headers: HeaderNames {
+            name: &["nama lengkap", "Nama_Lengkap"],
+            ..HEADERS
+        },
+        ..rules()
+    };
+    assert_eq!(
+        parse(HEAD.as_bytes(), &limits(), &clash).unwrap_err(),
+        FileError::InvalidRules
+    );
 }
 
 #[test]

@@ -1,0 +1,32 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT o.id AS \"order_id!\"\n             FROM app.appointment a\n             JOIN app.patient_order o ON o.id = a.patient_order_id\n             JOIN app.order_state s ON s.patient_order_id = o.id\n             JOIN app.order_status_event e ON e.patient_order_id = o.id AND e.version = s.version\n            WHERE a.scheduled_start_at > $1\n              AND a.scheduled_start_at <= $2\n              AND s.status = 'confirmed'\n              AND EXISTS (\n                    SELECT 1\n                      FROM unnest($3::text[], $4::bigint[]) AS p(reminder_key, lead_secs)\n                     WHERE a.scheduled_start_at - p.lead_secs::double precision * interval '1 second' <= $1\n                       AND a.scheduled_start_at - p.lead_secs::double precision * interval '1 second' >= e.created_at\n                       AND NOT EXISTS (SELECT 1 FROM app.order_reminder r\n                                        WHERE r.patient_order_id = o.id AND r.reminder_key = p.reminder_key))\n            ORDER BY a.scheduled_start_at ASC, o.id ASC\n            LIMIT $5",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "order_id!",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "patient_order",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Timestamptz",
+        "Timestamptz",
+        "TextArray",
+        "Int8Array",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "0dfc09eeba5c0230e06321b177443c76b06a38773805560fd5cc7eaa04ce2483"
+}

@@ -57,6 +57,7 @@ fn rules() -> Rules<'static> {
         date_format: DateFormat::YearMonthDay,
         today: Date::from_calendar_date(2026, Month::December, 1).unwrap(),
         max_age_years: NonZeroU16::new(120),
+        min_age_years: None,
         nik: NikPolicy::Discard,
     }
 }
@@ -383,9 +384,10 @@ fn date_systems_and_date_formats_are_honoured() {
         *valid(&out.rows[0]).birth_date.expose(),
         date(1990, Month::January, 1)
     );
-    // Angka tanpa gaya tanggal bukan tanggal; serial masa depan dan tanggal sebelum batas umur ditolak per field.
+    // Angka tanpa gaya tanggal bukan tanggal (jebakan Excel, TD-589); serial masa depan dan tanggal sebelum batas umur
+    // ditolak per field.
     for (v, reason) in [
-        (V::Num("32874"), Reason::InvalidFormat),
+        (V::Num("32874"), Reason::NumberCell),
         (V::Date("73051"), Reason::InFuture),
         (V::Date("1"), Reason::TooOld),
         (V::Iso("1990-13-01"), Reason::InvalidFormat),
@@ -395,8 +397,10 @@ fn date_systems_and_date_formats_are_honoured() {
     }
 }
 
+// trace: TD-589, TD-622 (jebakan Excel: nomor HP dan tanggal sebagai angka, angka 16 digit atau lebih ditolak per sel,
+// tidak diperbaiki diam-diam)
 #[test]
-fn long_numbers_keep_every_digit() {
+fn numeric_phones_dates_and_long_numbers_are_rejected_not_repaired() {
     let key = |b: u8| SecretBytes::new(vec![b; 32].into());
     let keyring = NikBlindIndexKeyring::new(vec![(1, key(7))]).unwrap();
     let with_nik = Rules {
@@ -405,19 +409,65 @@ fn long_numbers_keep_every_digit() {
     };
     let mut head = header();
     head.push(Some(V::Inline("nik")));
+    let row = |email: &'static str,
+               phone: V<'static>,
+               birth: V<'static>,
+               emp: V<'static>,
+               nik: V<'static>| {
+        vec![
+            Some(V::Inline("Siti Uji")),
+            Some(V::Inline(email)),
+            Some(phone),
+            Some(birth),
+            Some(emp),
+            Some(nik),
+        ]
+    };
     let rows = vec![
         (1, head),
+        // Nol depan hilang (0812... diketik sebagai angka) dan NIK 16 digit sebagai angka (digit ke-16 jadi 0 di Excel).
         (
             2,
-            vec![
-                Some(V::Inline("Siti Uji")),
-                Some(V::Inline("s@x.test")),
-                // Nol depan hilang di Excel: tidak diperbaiki (aturan sama dengan CSV, TD-589).
-                Some(V::Num("81234567890")),
-                Some(V::Iso("1990-01-01")),
-                Some(V::Num("9876543210")),
-                Some(V::Num("3201234567890123")),
-            ],
+            row(
+                "a@x.test",
+                V::Num("81234567890"),
+                V::Iso("1990-01-01"),
+                V::Num("9876543210"),
+                V::Num("3201234567890120"),
+            ),
+        ),
+        // `+62...` diketik tanpa format teks menjadi angka; serial tanggal tanpa gaya tanggal.
+        (
+            3,
+            row(
+                "b@x.test",
+                V::Num("6281234567891"),
+                V::Num("32874"),
+                V::Inline("KRY-3"),
+                V::Inline("3201234567890124"),
+            ),
+        ),
+        // Nomor HP dan nomor induk karyawan 16 digit sebagai angka.
+        (
+            4,
+            row(
+                "c@x.test",
+                V::Num("1234567890123456"),
+                V::Date("32874"),
+                V::Num("1000000000000000"),
+                V::Inline("3201234567890125"),
+            ),
+        ),
+        // Nomor HP teks, tanggal bergaya tanggal, nomor induk 15 digit sebagai angka: sah, digit utuh.
+        (
+            5,
+            row(
+                "d@x.test",
+                V::Inline("081234567893"),
+                V::Date("32874"),
+                V::Num("999999999999999"),
+                V::Inline("3201234567890123"),
+            ),
         ),
     ];
     let out = parse(
@@ -428,43 +478,37 @@ fn long_numbers_keep_every_digit() {
     .unwrap();
     assert_eq!(
         issues(&out.rows[0]),
-        [(Field::Phone, Reason::InvalidFormat)]
+        [
+            (Field::Phone, Reason::NumberCell),
+            (Field::Nik, Reason::ImpreciseNumber)
+        ]
     );
-    // Bukti NIK utuh tanpa notasi ilmiah: baris yang sama dengan NIK teks memberi blind index yang sama.
-    let mut text_rows = rows;
-    if let Some(Some(v)) = text_rows[1].1.get_mut(5) {
-        *v = V::Inline("3201234567890123");
-    }
-    if let Some(Some(v)) = text_rows[1].1.get_mut(2) {
-        *v = V::Inline("081234567890");
-    }
-    let as_text = parse(
-        &Book::raw(&[], sheet_xml(&text_rows)).bytes(),
-        &limits(),
-        &with_nik,
-    )
-    .unwrap();
-    let p = valid(&as_text.rows[0]);
-    assert_eq!(p.employee_number.as_ref().unwrap().expose(), "9876543210");
-    let mut num_rows = text_rows;
-    if let Some(Some(v)) = num_rows[1].1.get_mut(5) {
-        *v = V::Num("3201234567890123");
-    }
-    let as_num = parse(
-        &Book::raw(&[], sheet_xml(&num_rows)).bytes(),
-        &limits(),
-        &with_nik,
-    )
-    .unwrap();
     assert_eq!(
-        valid(&as_num.rows[0])
-            .nik
-            .as_ref()
-            .unwrap()
-            .blind_index
-            .value,
-        p.nik.as_ref().unwrap().blind_index.value
+        issues(&out.rows[1]),
+        [
+            (Field::Phone, Reason::NumberCell),
+            (Field::BirthDate, Reason::NumberCell)
+        ]
     );
+    assert_eq!(
+        issues(&out.rows[2]),
+        [
+            (Field::Phone, Reason::ImpreciseNumber),
+            (Field::EmployeeNumber, Reason::ImpreciseNumber)
+        ]
+    );
+    let p = valid(&out.rows[3]);
+    assert_eq!(p.phone.as_ref().unwrap().expose(), "+6281234567893");
+    assert_eq!(
+        p.employee_number.as_ref().unwrap().expose(),
+        "999999999999999"
+    );
+    assert_eq!(*p.birth_date.expose(), date(1990, Month::January, 1));
+    assert_eq!(Reason::NumberCell.code(), "number_cell");
+    assert_eq!(Reason::ImpreciseNumber.code(), "number_precision");
+    // Debug tanpa isi sel.
+    let all = format!("{out:?}");
+    assert!(!all.contains("81234567890") && !all.contains("3201234567890120"));
 }
 
 // trace: US-1907 AC3, AC4, AC5, AC10

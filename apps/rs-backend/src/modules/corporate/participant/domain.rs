@@ -79,6 +79,7 @@ fn message(f: Field, r: Reason) -> &'static str {
         (Field::BirthDate, Reason::Required) => "Tanggal lahir wajib diisi",
         (Field::BirthDate, Reason::InFuture) => "Tanggal lahir tidak boleh di masa depan",
         (Field::BirthDate, Reason::TooOld) => "Tanggal lahir tidak boleh lebih dari 120 tahun lalu",
+        (Field::BirthDate, Reason::Underage) => "Peserta di bawah 18 tahun belum dapat ditambahkan",
         (Field::BirthDate, _) => "Tanggal lahir harus tanggal sah berformat TTTT-BB-HH",
         (Field::EmployeeNumber, Reason::TooLong) => {
             "Nomor induk karyawan paling banyak 50 karakter"
@@ -94,7 +95,10 @@ fn reason_code(r: Reason) -> &'static str {
     match r {
         Reason::Required => "required",
         Reason::TooLong | Reason::InFuture | Reason::TooOld => "out_of_range",
+        Reason::Underage => "underage",
         Reason::ControlCharacter
+        | Reason::NumberCell
+        | Reason::ImpreciseNumber
         | Reason::InvalidFormat
         | Reason::ColumnCount
         | Reason::Duplicate { .. } => "invalid_format",
@@ -110,6 +114,7 @@ fn to_field_error(i: &Issue) -> FieldError {
 }
 
 /// Memeriksa isian (US-1918 AC4, AC6). Semua galat per field dikumpulkan (KU-01). `today_wib` = tanggal WIB hari ini.
+/// Batas usia anak sama dengan impor (US-1918 AC4 = US-1907 AC13, [`super::import_domain::PARTICIPANT_MIN_AGE_YEARS`]).
 pub(super) fn validate(
     raw: &RawParticipant<'_>,
     today_wib: Date,
@@ -121,7 +126,12 @@ pub(super) fn validate(
         birth_date: raw.birth_date,
         employee_number: raw.employee_number,
     };
-    let result = validate_entry(&input, today_wib, NonZeroU16::new(MAX_AGE_YEARS));
+    let result = validate_entry(
+        &input,
+        today_wib,
+        NonZeroU16::new(MAX_AGE_YEARS),
+        super::import_domain::participant_min_age_years(),
+    );
     let nik_sent = raw.nik.is_some_and(|n| !n.trim().is_empty());
     match result {
         Ok(e) if !nik_sent => Ok(ParticipantData {
@@ -474,6 +484,26 @@ mod tests {
         let e = validate(&raw(None, None), today()).unwrap_err();
         assert_eq!(e[0].field, "contact");
         assert_eq!(e[0].code, "required");
+    }
+
+    // trace: US-1918 AC4 = US-1907 AC13 (`[USER]` owner 2026-12-16): di bawah 18 tahun ditolak per field, tepat 18 diterima
+    #[test]
+    fn minors_are_rejected_on_the_form_with_a_clear_message() {
+        let with_birth = |b: &'static str| RawParticipant {
+            birth_date: b,
+            ..raw(Some("a@b.co"), None)
+        };
+        assert!(validate(&with_birth("2008-12-07"), today()).is_ok());
+        let e = validate(&with_birth("2008-12-08"), today()).unwrap_err();
+        assert_eq!(e.len(), 1);
+        assert_eq!(
+            (e[0].field.as_str(), e[0].code.as_str()),
+            ("birth_date", "underage")
+        );
+        assert_eq!(
+            e[0].message,
+            "Peserta di bawah 18 tahun belum dapat ditambahkan"
+        );
     }
 
     // trace: KEPUTUSAN-1422 (email: huruf pertama + *** + domain; HP: 4 digit terakhir)

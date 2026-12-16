@@ -85,6 +85,7 @@ const detail = (o: Partial<DetailInvoice> = {}): DetailInvoice => ({
   bank_account: { bank_name: "Bank Contoh", account_holder: "PT Ruang Sehat", account_number: REKENING },
   replaces: null,
   replaced_by: null,
+  tax_invoice: null,
   ...o,
 });
 
@@ -301,6 +302,26 @@ describe("DetailTagihan", () => {
     // Baris invoice tidak menyebut peserta dan tidak ada margin (AB-87, AB-13).
     expect(teks).not.toMatch(/margin|@/i);
     expect(await pelanggaranA11y(container)).toEqual([]);
+  });
+
+  test("US-1926 AC4: nomor dan tanggal faktur pajak klinik tampil bila sudah dicatat; tanpa nomor tidak ada barisnya", async () => {
+    const { container } = render(
+      <DetailTagihan
+        csrfToken="c"
+        rujukan={ID}
+        klien={klien({ detail: () => ok(detail({ status: "paid", tax_invoice: { tax_invoice_number: "010.000-26.12345678", tax_invoice_date: "2026-12-15" } })) })}
+      />,
+      dalamMain,
+    );
+    expect(await screen.findByText("010.000-26.12345678")).toBeTruthy();
+    const teks = document.body.textContent;
+    expect(teks).toContain("Nomor faktur pajak klinik");
+    expect(teks).toContain("15 Desember 2026");
+    expect(await pelanggaranA11y(container)).toEqual([]);
+    cleanup();
+    render(<DetailTagihan csrfToken="c" rujukan={ID} klien={klien({ detail: () => ok(detail({ status: "paid" })) })} />, dalamMain);
+    expect(await screen.findByRole("heading", { level: 1, name: `Invoice ${NOMOR}` })).toBeTruthy();
+    expect(document.body.textContent).not.toContain("Nomor faktur pajak klinik");
   });
 
   test("Lewat jatuh tempo tampil sebagai status saja, tanpa sanksi yang dikarang (PT-63)", async () => {

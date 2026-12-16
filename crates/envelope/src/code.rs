@@ -678,6 +678,13 @@ pub mod codes {
         StatusCode::CONFLICT,
         "Pemrosesan data Anda sedang dibatasi sehingga layanan belum dapat dipesan",
     );
+    /// Nomor faktur pajak klinik dicatat saat invoice sudah punya nomor berlaku (US-1926 AC4, CR-057 Paket 4A): satu
+    /// nomor berlaku per invoice; nomor lama dibatalkan lewat baris pembalik dulu. Bergantung data, jadi 409; tanpa efek.
+    pub const CORPORATE_TAX_INVOICE_REF_ACTIVE: ResponseCode = ResponseCode::new(
+        "3260",
+        StatusCode::CONFLICT,
+        "Invoice ini sudah punya nomor faktur pajak yang berlaku. Batalkan nomor itu dulu sebelum mencatat nomor baru",
+    );
     pub const SERVICE_CODE_TAKEN: ResponseCode = ResponseCode::new(
         "3501",
         StatusCode::CONFLICT,
@@ -730,7 +737,7 @@ pub mod codes {
     ];
 
     /// Semua kode modul; test registry mencocokkannya dengan §4 dokumen (dua arah).
-    pub const MODULE: [ResponseCode; 85] = [
+    pub const MODULE: [ResponseCode; 86] = [
         CSRF_REJECTED,
         REAUTHENTICATION_REQUIRED,
         PAYMENT_NOTIFICATION_REJECTED,
@@ -811,6 +818,7 @@ pub mod codes {
         BOOKING_CONSENT_NOT_ACCEPTED,
         BOOKING_CONSENT_WITHDRAWN,
         BOOKING_PROCESSING_RESTRICTED,
+        CORPORATE_TAX_INVOICE_REF_ACTIVE,
         SERVICE_CODE_TAKEN,
         PRICE_CHANGED_CONCURRENTLY,
         SERVICE_TYPE_IN_USE,

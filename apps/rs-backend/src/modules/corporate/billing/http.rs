@@ -2,13 +2,18 @@
 //! (pembatalan + invoice pengganti oleh Keuangan, US-1909 AC2; CR-047 Paket 5a) dan `GET /backoffice/v1/corporate-invoices`
 //! (daftar invoice lintas perusahaan untuk halaman Keuangan, TD-441; CR-047 Paket 5b). Kebijakan `policy::finance_invoices` (realm `admin`,
 //! sub-peran Keuangan; lainnya `403`, realm lain `401`, oleh middleware). CR-055: `GET /backoffice/v1/overdue-invoice-summary`
-//! (kartu Beranda staf) dengan kebijakan `policy::overdue_invoice_summary` (Keuangan atau Super Admin). Respons `no-store`.
+//! (kartu Beranda staf) dengan kebijakan `policy::overdue_invoice_summary` (Keuangan atau Super Admin). CR-057 Paket 4A
+//! (US-1926 AC4-AC5): `POST .../{b2b_invoice_id}/tax-invoice-refs` dan `.../tax-invoice-refs/{tax_invoice_ref_id}/reversal`
+//! (nomor faktur pajak klinik, kebijakan `policy::finance_invoices`). Respons `no-store`.
 
 use super::dto::{
     BackofficeInvoiceListEnvelope, BackofficeInvoiceListParams, BackofficeInvoiceSummaryDto,
     InvoiceReplacementDto, InvoiceReplacementEnvelope, InvoiceReplacementRequest,
-    OverdueInvoiceSummaryDto, OverdueInvoiceSummaryEnvelope,
+    OverdueInvoiceSummaryDto, OverdueInvoiceSummaryEnvelope, TaxInvoiceRefCreateRequest,
+    TaxInvoiceRefCreatedEnvelope, TaxInvoiceRefDto, TaxInvoiceRefReversedEnvelope,
 };
+use super::payment_dto::parse_date;
+use super::tax_invoice_ref::{self, NewTaxInvoiceRef};
 use super::{payment, read, replace};
 use crate::app::AppState;
 use crate::http_support::{ApiFailure, ApiSuccess};
@@ -33,6 +38,8 @@ pub(super) fn router() -> PolicyRouter<AppState> {
     PolicyRouter::new()
         .routes(policy::finance_invoices(), routes!(list_invoices))
         .routes(policy::finance_invoices(), routes!(replace_invoice))
+        .routes(policy::finance_invoices(), routes!(record_tax_invoice_ref))
+        .routes(policy::finance_invoices(), routes!(reverse_tax_invoice_ref))
         .routes(policy::overdue_invoice_summary(), routes!(overdue_summary))
 }
 
@@ -221,6 +228,117 @@ async fn overdue_summary(
     .await;
     match r {
         Ok(d) => no_store(ApiSuccess(Success::ok(d).with_correlation_id(cid)).into_response()),
+        Err(e) => fail(&state, cid, e),
+    }
+}
+
+fn tax_body_error(e: &JsonRejection) -> CorporateError {
+    match e {
+        e if crate::http_support::json_body_too_large(e) => CorporateError::PayloadTooLarge,
+        JsonRejection::MissingJsonContentType(_) => CorporateError::UnsupportedMediaType,
+        JsonRejection::JsonDataError(_) => CorporateError::Validation(vec![FieldError::new(
+            "$body",
+            "invalid_format",
+            "Isian tidak valid atau ada isian yang tidak dikenal",
+        )]),
+        _ => CorporateError::BadRequest,
+    }
+}
+
+/// Mencatat nomor faktur pajak yang diterbitkan klinik pelaksana di luar aplikasi atas invoice Lunas (US-1926 AC4).
+/// Satu nomor berlaku per invoice; koreksi lewat pembalik lalu catat nomor baru. Tercatat E-08. Aplikasi tidak
+/// menerbitkan faktur pajak DJP.
+#[utoipa::path(
+    post,
+    path = "/backoffice/v1/corporate-invoices/{b2b_invoice_id}/tax-invoice-refs",
+    tag = "corporate-invoices",
+    operation_id = "corporate_invoice_tax_invoice_ref_record",
+    security(("bearer" = [])),
+    params(("b2b_invoice_id" = String, Path, description = "ID invoice (UUID).")),
+    request_body(content = TaxInvoiceRefCreateRequest, content_type = "application/json"),
+    responses(
+        (status = 201, description = "Nomor faktur pajak tercatat dan berlaku.", body = TaxInvoiceRefCreatedEnvelope, content_type = "application/json"),
+        (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 401, description = "Belum login, token tidak sah, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 403, description = "Bukan Keuangan.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 404, description = "Invoice tidak ditemukan.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 409, description = "3005: invoice belum Lunas (US-1926 AC5). 3260: invoice sudah punya nomor faktur pajak yang berlaku.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 413, description = "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 415, description = "Badan bukan application/json.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 422, description = "Nomor atau tanggal faktur tidak valid, atau field tidak dikenal.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
+    )
+)]
+async fn record_tax_invoice_ref(
+    State(state): State<AppState>,
+    Extension(cid): Extension<CorrelationId>,
+    principal: Principal,
+    Path(raw): Path<String>,
+    body: Result<Json<TaxInvoiceRefCreateRequest>, JsonRejection>,
+) -> Response {
+    let Json(req) = match body {
+        Ok(b) => b,
+        Err(e) => return fail(&state, cid, tax_body_error(&e)),
+    };
+    let r = async {
+        let id = Uuid::parse_str(&raw).map_err(|_| CorporateError::NotFound)?;
+        let v = tax_invoice_ref::record(
+            state.pool(),
+            state.clock(),
+            &principal,
+            id,
+            NewTaxInvoiceRef {
+                number: req.tax_invoice_number,
+                date: parse_date(&req.tax_invoice_date),
+            },
+        )
+        .await?;
+        TaxInvoiceRefDto::new(v, principal.account_id())
+    }
+    .await;
+    match r {
+        Ok(d) => no_store(ApiSuccess(Success::created(d).with_correlation_id(cid)).into_response()),
+        Err(e) => fail(&state, cid, e),
+    }
+}
+
+/// Membalik nomor faktur pajak yang berlaku (koreksi, US-1926 AC4): baris asal tidak diubah, baris pembalik
+/// ditambahkan (ADR-004). Nomor yang dibalik tidak lagi tampil ke HR. Tercatat E-08.
+#[utoipa::path(
+    post,
+    path = "/backoffice/v1/corporate-invoices/{b2b_invoice_id}/tax-invoice-refs/{tax_invoice_ref_id}/reversal",
+    tag = "corporate-invoices",
+    operation_id = "corporate_invoice_tax_invoice_ref_reverse",
+    security(("bearer" = [])),
+    params(
+        ("b2b_invoice_id" = String, Path, description = "ID invoice (UUID)."),
+        ("tax_invoice_ref_id" = String, Path, description = "ID nomor faktur pajak yang dibalik (UUID).")
+    ),
+    responses(
+        (status = 201, description = "Nomor faktur pajak dibalik.", body = TaxInvoiceRefReversedEnvelope, content_type = "application/json"),
+        (status = 401, description = "Belum login, token tidak sah, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 403, description = "Bukan Keuangan.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 404, description = "Invoice atau nomor faktur pajak tidak ditemukan di invoice itu.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 409, description = "3005: nomor faktur pajak sudah dibalik.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
+    )
+)]
+async fn reverse_tax_invoice_ref(
+    State(state): State<AppState>,
+    Extension(cid): Extension<CorrelationId>,
+    principal: Principal,
+    Path((raw_invoice, raw_ref)): Path<(String, String)>,
+) -> Response {
+    let r = async {
+        let invoice = Uuid::parse_str(&raw_invoice).map_err(|_| CorporateError::NotFound)?;
+        let tax_ref = Uuid::parse_str(&raw_ref).map_err(|_| CorporateError::NotFound)?;
+        let v = tax_invoice_ref::reverse(state.pool(), state.clock(), &principal, invoice, tax_ref)
+            .await?;
+        TaxInvoiceRefDto::new(v, principal.account_id())
+    }
+    .await;
+    match r {
+        Ok(d) => no_store(ApiSuccess(Success::created(d).with_correlation_id(cid)).into_response()),
         Err(e) => fail(&state, cid, e),
     }
 }

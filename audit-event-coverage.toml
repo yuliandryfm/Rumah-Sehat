@@ -573,6 +573,16 @@ tests = [
   "apps/rs-backend/tests/corporate_bank_payments.rs::cross_company_allocation_needs_an_acknowledgement_recorded_in_audit",
 ]
 
+# US-1926 AC4 (CR-057 Paket 4A, KEPUTUSAN-1637): E-08 pencatatan nomor faktur pajak klinik dan pembaliknya oleh
+# Keuangan, bertenant perusahaan invoice, objek = baris nomor faktur. Payload: ID invoice dan ID baris yang dibalik;
+# nomor dan tanggal faktur hanya nama field (PRD §7.3).
+[[emitter]]
+file = "apps/rs-backend/src/modules/corporate/billing/tax_invoice_ref.rs"
+codes = ["E08"]
+tests = [
+  "apps/rs-backend/tests/corporate_tax_invoice_refs.rs::finance_records_and_corrects_a_tax_invoice_number_shown_to_hr_with_e08",
+]
+
 # E-12 unduhan PDF invoice B2B oleh HR (CR-047 Paket 5b, US-1909 AC3, KEPUTUSAN-1372): dicatat sebelum berkas dikirim,
 # bertenant perusahaan, objek = ID invoice; tanpa nomor invoice, NPWP, nama, atau rekening. Invoice perusahaan lain atau
 # tidak ada = 404 tanpa event.

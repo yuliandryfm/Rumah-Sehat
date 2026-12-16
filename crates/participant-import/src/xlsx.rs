@@ -25,10 +25,33 @@ use zip::{CompressionMethod, ZipArchive};
 /// Rasio kompresi hanya diperiksa untuk entri yang terurai sedikitnya sebesar ini; entri kecil wajar berasio tinggi.
 const RATIO_FLOOR_BYTES: usize = 64 * 1024;
 
+/// Angka bulat sebesar ini (16 digit) atau lebih tidak dapat dipercaya: Excel menyimpan paling banyak 15 digit bermakna,
+/// sehingga digit ke-16 dan seterusnya sudah diganti nol saat diketik (TD-622). Di bawahnya f64 tepat.
+const PRECISE_NUMBER_LIMIT: f64 = 1e15;
+
+/// Asal teks sel, untuk jebakan format Excel (TD-589, TD-622). CSV selalu [`CellKind::Text`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum CellKind {
+    /// Teks, tanggal bergaya tanggal (sudah diubah ke format pemanggil), boolean, atau galat.
+    #[default]
+    Text,
+    /// Sel angka (termasuk serial tanggal tanpa gaya tanggal) di bawah [`PRECISE_NUMBER_LIMIT`].
+    Number,
+    /// Sel angka 16 digit atau lebih (atau bukan angka hingga).
+    ImpreciseNumber,
+}
+
+/// Satu baris data lembar: nomor baris lembar, teks sel, dan asal setiap sel (panjang sama).
+pub(crate) struct SheetRow {
+    pub(crate) number: usize,
+    pub(crate) cells: Vec<Cow<'static, str>>,
+    pub(crate) kinds: Vec<CellKind>,
+}
+
 /// Lembar yang sudah dibaca: header (baris 1) dan baris data tidak kosong beserta nomor baris lembarnya.
 pub(crate) struct Sheet {
     pub(crate) header: Vec<Cow<'static, str>>,
-    pub(crate) rows: Vec<(usize, Vec<Cow<'static, str>>)>,
+    pub(crate) rows: Vec<SheetRow>,
 }
 
 /// ZIP dikenali dari isi (tanda tangan header lokal, arsip kosong, atau arsip berbentang).
@@ -66,7 +89,7 @@ pub(crate) fn read(
             return Err(FileError::XlsxMalformed);
         }
         last = Some(pos);
-        let Some(text) = text_of(cell.get_value(), date_format) else {
+        let Some((text, kind)) = text_of(cell.get_value(), date_format) else {
             continue;
         };
         let row = usize::try_from(pos.0)
@@ -84,58 +107,87 @@ pub(crate) fn read(
         if text_bytes > limits.archive.max_cell_text_bytes.get() {
             return Err(FileError::ArchiveLimit);
         }
-        let target = if row == 1 {
-            &mut sheet.header
-        } else {
-            if sheet.rows.last().is_none_or(|(r, _)| *r != row) {
-                if sheet.rows.len() >= limits.max_rows.get() {
-                    return Err(FileError::TooManyRows);
-                }
-                sheet.rows.push((row, Vec::new()));
+        if row == 1 {
+            put(&mut sheet.header, column, Cow::Owned(text));
+            continue;
+        }
+        if sheet.rows.last().is_none_or(|r| r.number != row) {
+            if sheet.rows.len() >= limits.max_rows.get() {
+                return Err(FileError::TooManyRows);
             }
-            match sheet.rows.last_mut() {
-                Some((_, cells)) => cells,
-                None => return Err(FileError::XlsxMalformed),
-            }
+            sheet.rows.push(SheetRow {
+                number: row,
+                cells: Vec::new(),
+                kinds: Vec::new(),
+            });
+        }
+        let Some(target) = sheet.rows.last_mut() else {
+            return Err(FileError::XlsxMalformed);
         };
-        if target.len() <= column {
-            target.resize(column + 1, Cow::Borrowed(""));
-        }
-        if let Some(slot) = target.get_mut(column) {
-            *slot = Cow::Owned(text);
-        }
+        put(&mut target.cells, column, Cow::Owned(text));
+        put(&mut target.kinds, column, kind);
     }
     // Baris data dilebarkan ke lebar header supaya sel kosong di ujung tidak dianggap kolom kurang; sel berisi di luar
     // header tetap membuat baris lebih lebar dan ditandai jumlah kolom (sama dengan CSV).
     let width = sheet.header.len();
-    for (_, cells) in &mut sheet.rows {
-        if cells.len() < width {
-            cells.resize(width, Cow::Borrowed(""));
+    for r in &mut sheet.rows {
+        if r.cells.len() < width {
+            r.cells.resize(width, Cow::Borrowed(""));
         }
+        r.kinds.resize(r.cells.len(), CellKind::Text);
     }
     Ok(sheet)
 }
 
-/// Teks sel; `None` untuk sel kosong.
-fn text_of(value: &DataRef<'_>, date_format: DateFormat) -> Option<String> {
-    let text = match value {
+/// Menaruh `value` di kolom `column`, melebarkan dengan nilai bawaan bila perlu.
+fn put<T: Clone + Default>(target: &mut Vec<T>, column: usize, value: T) {
+    if target.len() <= column {
+        target.resize(column + 1, T::default());
+    }
+    if let Some(slot) = target.get_mut(column) {
+        *slot = value;
+    }
+}
+
+/// Asal sel angka: di bawah [`PRECISE_NUMBER_LIMIT`] = [`CellKind::Number`].
+fn number_kind(f: f64) -> CellKind {
+    if f.is_finite() && f.abs() < PRECISE_NUMBER_LIMIT {
+        CellKind::Number
+    } else {
+        CellKind::ImpreciseNumber
+    }
+}
+
+/// Teks dan asal sel; `None` untuk sel kosong.
+fn text_of(value: &DataRef<'_>, date_format: DateFormat) -> Option<(String, CellKind)> {
+    let (text, kind) = match value {
         DataRef::Empty => return None,
-        DataRef::String(s) => s.clone(),
-        DataRef::SharedString(s) => (*s).to_owned(),
-        DataRef::Int(i) => i.to_string(),
-        DataRef::Float(f) => number(*f),
-        DataRef::Bool(b) => if *b { "TRUE" } else { "FALSE" }.to_owned(),
+        DataRef::String(s) => (s.clone(), CellKind::Text),
+        DataRef::SharedString(s) => ((*s).to_owned(), CellKind::Text),
+        DataRef::Int(i) => {
+            let kind = if i.unsigned_abs() < 1_000_000_000_000_000 {
+                CellKind::Number
+            } else {
+                CellKind::ImpreciseNumber
+            };
+            (i.to_string(), kind)
+        }
+        DataRef::Float(f) => (number(*f), number_kind(*f)),
+        DataRef::Bool(b) => (if *b { "TRUE" } else { "FALSE" }.to_owned(), CellKind::Text),
         DataRef::DateTime(d) if d.is_datetime() => {
             let (year, month, day, ..) = d.to_ymd_hms_milli();
-            date_text(year, month, day, date_format)
+            (date_text(year, month, day, date_format), CellKind::Text)
         }
-        DataRef::DateTime(d) => number(d.as_f64()),
-        DataRef::DateTimeIso(s) => iso_date(s, date_format).unwrap_or_else(|| s.clone()),
-        DataRef::DurationIso(s) => s.clone(),
-        DataRef::Error(e) => e.to_string(),
+        DataRef::DateTime(d) => (number(d.as_f64()), number_kind(d.as_f64())),
+        DataRef::DateTimeIso(s) => (
+            iso_date(s, date_format).unwrap_or_else(|| s.clone()),
+            CellKind::Text,
+        ),
+        DataRef::DurationIso(s) => (s.clone(), CellKind::Text),
+        DataRef::Error(e) => (e.to_string(), CellKind::Text),
     };
     // Sel berisi spasi putih saja sama dengan kosong (CSV: baris kosong tidak dihitung).
-    (!text.trim().is_empty()).then_some(text)
+    (!text.trim().is_empty()).then_some((text, kind))
 }
 
 /// Angka tanpa notasi ilmiah: `Display` f64 Rust tidak pernah memakai eksponen. Bilangan bulat tanpa `.0`.
@@ -441,6 +493,21 @@ mod tests {
         assert_eq!(number(0.000_000_1), "0.0000001");
         assert_eq!(number(-0.0), "0");
         assert_eq!(number(12.5), "12.5");
+    }
+
+    // trace: TD-622 (angka 16 digit atau lebih tidak dapat dipercaya)
+    #[test]
+    fn numbers_from_sixteen_digits_are_imprecise() {
+        assert_eq!(number_kind(999_999_999_999_999.0), CellKind::Number);
+        assert_eq!(number_kind(-999_999_999_999_999.0), CellKind::Number);
+        assert_eq!(number_kind(81_234_567_890.0), CellKind::Number);
+        assert_eq!(number_kind(1e15), CellKind::ImpreciseNumber);
+        assert_eq!(
+            number_kind(3_201_234_567_890_120.0),
+            CellKind::ImpreciseNumber
+        );
+        assert_eq!(number_kind(f64::NAN), CellKind::ImpreciseNumber);
+        assert_eq!(number_kind(f64::INFINITY), CellKind::ImpreciseNumber);
     }
 
     #[test]

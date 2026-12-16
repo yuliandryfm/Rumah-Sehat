@@ -202,10 +202,196 @@ pub(super) fn validate(
     }
 }
 
+/// Satu lingkup pengingat jadwal PB-08 (`reminder_1`, `reminder_2`; DD A6.3) dengan nilai yang berlaku.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct ReminderSlot {
+    /// Lingkup PB-08 (kolom `order_reminder.reminder_key`).
+    pub(super) key: &'static str,
+    /// Jarak pengingat sebelum jadwal mulai.
+    pub(super) lead: time::Duration,
+    /// Baris `business_parameter` yang dipakai (DD §0.8 butir 4).
+    pub(super) parameter_id: foundation::Uuid,
+}
+
+/// Keputusan untuk satu lingkup pengingat yang jatuh tempo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct ReminderDecision {
+    pub(super) slot: ReminderSlot,
+    /// Waktu pengingat = jadwal mulai dikurangi `slot.lead`.
+    pub(super) due_at: OffsetDateTime,
+    /// `true` = dikirim; `false` = dilewati (pengingat lain yang lebih dekat ke jadwal dikirim sekarang).
+    pub(super) send: bool,
+}
+
+/// US-1002: pengingat jadwal untuk satu pesanan "Terkonfirmasi" pada `now`. Pemanggil sudah memastikan status masih
+/// "Terkonfirmasi" (AC3: layanan dibatalkan tidak diingatkan).
+///
+/// Satu lingkup jatuh tempo bila waktunya (`start - lead`) sudah tiba (`<= now`), jadwal belum mulai (`now < start`),
+/// lingkup itu belum pernah diputuskan (`recorded`), dan waktunya **tidak** lebih awal dari saat pesanan terkonfirmasi
+/// (AC2: pengingat yang waktunya sudah lewat saat pemesanan dikonfirmasi tidak dikirim). Bila beberapa lingkup jatuh
+/// tempo sekaligus (pekerja tertunda), hanya yang paling dekat ke jadwal yang dikirim; sisanya dilewati supaya pasien
+/// tidak menerima dua pengingat bersamaan dan pengingat lama tidak menyusul belakangan.
+pub(super) fn plan_reminders(
+    start: OffsetDateTime,
+    confirmed_at: OffsetDateTime,
+    now: OffsetDateTime,
+    slots: &[ReminderSlot],
+    recorded: &[String],
+) -> Vec<ReminderDecision> {
+    if now >= start {
+        return Vec::new();
+    }
+    let mut due: Vec<(OffsetDateTime, ReminderSlot)> = slots
+        .iter()
+        .filter(|s| !recorded.iter().any(|r| r == s.key))
+        .filter_map(|s| start.checked_sub(s.lead).map(|at| (at, *s)))
+        .filter(|(at, _)| *at >= confirmed_at && *at <= now)
+        .collect();
+    due.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.key.cmp(b.1.key)));
+    let last = due.len().saturating_sub(1);
+    due.into_iter()
+        .enumerate()
+        .map(|(i, (due_at, slot))| ReminderDecision {
+            slot,
+            due_at,
+            send: i == last,
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use time::macros::datetime;
+
+    fn slots() -> [ReminderSlot; 2] {
+        let id = foundation::new_id();
+        [
+            ReminderSlot {
+                key: "reminder_1",
+                lead: time::Duration::hours(24),
+                parameter_id: id,
+            },
+            ReminderSlot {
+                key: "reminder_2",
+                lead: time::Duration::hours(1),
+                parameter_id: id,
+            },
+        ]
+    }
+
+    fn sent(plan: &[ReminderDecision]) -> Vec<&'static str> {
+        plan.iter().filter(|d| d.send).map(|d| d.slot.key).collect()
+    }
+
+    fn skipped(plan: &[ReminderDecision]) -> Vec<&'static str> {
+        plan.iter()
+            .filter(|d| !d.send)
+            .map(|d| d.slot.key)
+            .collect()
+    }
+
+    // trace: US-1002 AC1 (PB-08 24 jam dan 1 jam sebelum jadwal), TC-US-1002-1, idempoten per lingkup
+    #[test]
+    fn reminders_fire_at_their_lead_time_once() {
+        let start = datetime!(2027-03-02 09:00:00 +7);
+        let confirmed = datetime!(2027-02-25 10:00:00 +7);
+        let s = slots();
+        let before = start - time::Duration::hours(24) - time::Duration::seconds(1);
+        assert!(plan_reminders(start, confirmed, before, &s, &[]).is_empty());
+        let at24 = start - time::Duration::hours(24);
+        let p = plan_reminders(start, confirmed, at24, &s, &[]);
+        assert_eq!((sent(&p), skipped(&p)), (vec!["reminder_1"], vec![]));
+        assert_eq!(p.first().map(|d| d.due_at), Some(at24));
+        let done = ["reminder_1".to_string()];
+        let mid = start - time::Duration::hours(5);
+        assert!(plan_reminders(start, confirmed, mid, &s, &done).is_empty());
+        let at1 = start - time::Duration::hours(1);
+        let p = plan_reminders(start, confirmed, at1, &s, &done);
+        assert_eq!((sent(&p), skipped(&p)), (vec!["reminder_2"], vec![]));
+        let all = ["reminder_1".to_string(), "reminder_2".to_string()];
+        assert!(plan_reminders(start, confirmed, at1, &s, &all).is_empty());
+    }
+
+    // trace: US-1002 AC2 (dipesan setelah waktu pengingat pertama lewat: hanya pengingat yang belum lewat), TC-US-1002-2
+    // (dipesan 23 jam sebelum jadwal: hanya pengingat 1 jam; 30 menit sebelum jadwal: tidak ada pengingat)
+    #[test]
+    fn reminder_passed_before_confirmation_is_never_sent() {
+        let start = datetime!(2027-03-02 09:00:00 +7);
+        let s0 = slots();
+        let at23 = start - time::Duration::hours(23);
+        let p = plan_reminders(start, at23, start - time::Duration::minutes(59), &s0, &[]);
+        assert_eq!((sent(&p), skipped(&p)), (vec!["reminder_2"], vec![]));
+        let at30 = start - time::Duration::minutes(30);
+        for now in [at30, start - time::Duration::minutes(1)] {
+            assert!(plan_reminders(start, at30, now, &s0, &[]).is_empty());
+        }
+        let confirmed = start - time::Duration::hours(10);
+        let s = slots();
+        for now in [
+            confirmed,
+            start - time::Duration::hours(2),
+            start - time::Duration::minutes(61),
+        ] {
+            assert!(plan_reminders(start, confirmed, now, &s, &[]).is_empty());
+        }
+        let p = plan_reminders(
+            start,
+            confirmed,
+            start - time::Duration::minutes(30),
+            &s,
+            &[],
+        );
+        assert_eq!((sent(&p), skipped(&p)), (vec!["reminder_2"], vec![]));
+        // Batas: waktu pengingat sama dengan saat terkonfirmasi tetap dikirim.
+        let p = plan_reminders(
+            start,
+            start - time::Duration::hours(24),
+            start - time::Duration::hours(23),
+            &s,
+            &[],
+        );
+        assert_eq!(sent(&p), vec!["reminder_1"]);
+    }
+
+    // trace: US-1002 (pekerja tertunda: hanya pengingat terdekat; yang lama dilewati), jadwal sudah mulai
+    #[test]
+    fn overdue_reminders_collapse_into_the_latest_and_nothing_after_start() {
+        let start = datetime!(2027-03-02 09:00:00 +7);
+        let confirmed = start - time::Duration::days(3);
+        let s = slots();
+        let p = plan_reminders(
+            start,
+            confirmed,
+            start - time::Duration::minutes(20),
+            &s,
+            &[],
+        );
+        assert_eq!(
+            (sent(&p), skipped(&p)),
+            (vec!["reminder_2"], vec!["reminder_1"])
+        );
+        assert!(plan_reminders(start, confirmed, start, &s, &[]).is_empty());
+        assert!(
+            plan_reminders(start, confirmed, start + time::Duration::hours(1), &s, &[]).is_empty()
+        );
+        // Lingkup dengan jarak sama: satu dikirim, satu dilewati (deterministik).
+        let mut same = slots();
+        if let Some(x) = same.get_mut(1) {
+            x.lead = time::Duration::hours(24);
+        }
+        let p = plan_reminders(
+            start,
+            confirmed,
+            start - time::Duration::hours(2),
+            &same,
+            &[],
+        );
+        assert_eq!(
+            (sent(&p), skipped(&p)),
+            (vec!["reminder_2"], vec!["reminder_1"])
+        );
+    }
 
     // trace: skema fisik §8 (KEPUTUSAN-107): RS-YYMMDD-XXXXXX tanggal WIB; kode check-in 8 karakter
     #[test]

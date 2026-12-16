@@ -170,6 +170,15 @@ export function DetailTagihan({ csrfToken, rujukan, klien, arahkan, simpan, buka
               </dd>
               <dt>Diterbitkan</dt>
               <dd>{formatWib(data.issued_at)}</dd>
+              {/* US-1926 AC4: faktur pajak diterbitkan klinik di luar aplikasi; nomornya dicatat Keuangan Ruang Sehat. */}
+              {data.tax_invoice === null || data.tax_invoice === undefined ? null : (
+                <>
+                  <dt>Nomor faktur pajak klinik</dt>
+                  <dd>{data.tax_invoice.tax_invoice_number}</dd>
+                  <dt>Tanggal faktur pajak</dt>
+                  <dd>{formatTanggal(data.tax_invoice.tax_invoice_date)}</dd>
+                </>
+              )}
             </dl>
           </section>
           <section aria-labelledby="judul-rincian-tagihan" className="kp-panel">

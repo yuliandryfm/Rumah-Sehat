@@ -53,18 +53,19 @@ pub(super) struct NotificationDto {
     #[schema(example = "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b")]
     notification_id: String,
     /// Kejadian matriks EP-10: `identity_approved`, `identity_rejected`, `complaint_replied`,
-    /// `data_subject_request_completed`, `data_subject_request_rejected` (daftar bertambah).
+    /// `data_subject_request_completed`, `data_subject_request_rejected`, `appointment_reminder` (daftar bertambah).
     #[schema(example = "identity_approved")]
     event_type: String,
     /// Kode templat teks yang ditampilkan aplikasi.
     #[schema(example = "identity_approved")]
     template_code: String,
-    /// Jenis tujuan saat diketuk: `identity_verification_request`, `complaint_ticket`, atau `data_subject_request`
-    /// (daftar bertambah); `null` bila tanpa tujuan.
+    /// Jenis tujuan saat diketuk: `identity_verification_request`, `complaint_ticket`, `data_subject_request`, atau
+    /// `patient_order` (pesanan; untuk pendaftaran klinik/lab dibuka lewat detail pendaftaran) (daftar bertambah);
+    /// `null` bila tanpa tujuan.
     #[schema(required, example = "identity_verification_request")]
     target_type: Option<String>,
-    /// ID tujuan saat diketuk (pengajuan verifikasi, tiket keluhan, atau permintaan hak subjek data); `null` bila tanpa
-    /// tujuan.
+    /// ID tujuan saat diketuk (pengajuan verifikasi, tiket keluhan, permintaan hak subjek data, atau pesanan); `null`
+    /// bila tanpa tujuan.
     #[schema(required, example = "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2c")]
     target_id: Option<String>,
     /// Waktu kejadian (jam server).

@@ -12,6 +12,7 @@
 
 use super::domain::{InvoiceStatus, effective_status, wib_date};
 use super::repo::{self, InvoiceDetailRow, InvoiceListRow};
+use super::tax_invoice_ref::{self, ActiveTaxInvoiceRef};
 use crate::modules::corporate::domain::QueueCursor;
 use crate::modules::corporate::error::CorporateError;
 use authz::{CorporateClientStatus, CorporateScope, corporate_object};
@@ -110,6 +111,8 @@ pub(super) struct InvoiceDetailView {
     pub(super) total_idr: i64,
     pub(super) replaces: Option<InvoiceLinkView>,
     pub(super) replaced_by: Option<InvoiceLinkView>,
+    /// Nomor faktur pajak klinik yang berlaku, bila sudah dicatat Keuangan (US-1926 AC4).
+    pub(super) tax_invoice: Option<ActiveTaxInvoiceRef>,
 }
 
 fn db(_: sqlx::Error) -> CorporateError {
@@ -322,6 +325,7 @@ fn link(id: Option<Uuid>, number: Option<String>) -> Option<InvoiceLinkView> {
 fn detail_view(
     r: InvoiceDetailRow,
     lines: Vec<InvoiceLineView>,
+    tax_invoice: Option<ActiveTaxInvoiceRef>,
     today: Date,
 ) -> Result<InvoiceDetailView, CorporateError> {
     Ok(InvoiceDetailView {
@@ -347,6 +351,7 @@ fn detail_view(
         tax_rate_bp: r.tax_rate_bp,
         tax_idr: r.tax_idr,
         total_idr: r.total_idr,
+        tax_invoice,
     })
 }
 
@@ -376,7 +381,8 @@ pub(super) async fn load_detail(
     if lines.is_empty() {
         return Err(corrupt("lines_empty"));
     }
-    detail_view(row, lines, wib_date(clock.now()))
+    let tax_invoice = tax_invoice_ref::active_for_company(pool, client_id, id).await?;
+    detail_view(row, lines, tax_invoice, wib_date(clock.now()))
 }
 
 /// Detail invoice perusahaan pemanggil dengan ID atau nomor (KR-28).

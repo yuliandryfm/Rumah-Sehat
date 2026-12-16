@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT tax_invoice_number AS \"n!\" FROM app.b2b_invoice_tax_invoice_ref WHERE id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "n!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "b2b_invoice_tax_invoice_ref",
+            "name": "tax_invoice_number"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "0e0a8c2adfd974fd475ff775537ef25bf60d8ad3816f62888213b81e7a462623"
+}

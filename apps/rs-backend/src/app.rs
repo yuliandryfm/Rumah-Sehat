@@ -112,6 +112,7 @@ pub struct AppState {
     registration: Arc<RegistrationGuard>,
     patient_registration: Arc<PatientRegistrationGuard>,
     corporate_resubmission_limit: Arc<RateLimiter<Uuid>>,
+    participant_import_limit: Arc<RateLimiter<Uuid>>,
     trusted_proxies: Arc<TrustedProxies>,
     complaints: Option<Arc<ComplaintServices>>,
     audit_log: Option<Arc<AuditLogReader>>,
@@ -137,6 +138,15 @@ pub const CORPORATE_RESUBMISSION_BUDGET: RateBudget = RateBudget {
     global: 300,
 };
 
+/// Anggaran batas laju pratinjau dan konfirmasi impor peserta per akun HR (US-1907, TD-589): 30 per akun dan 300
+/// seluruh akun per menit, dihitung bersama karena keduanya mengurai berkas sampai 2 MiB. Alur wajar (pratinjau,
+/// perbaiki berkas, pratinjau ulang, muat ulang otomatis sesudah `3132`, konfirmasi) jauh di bawahnya; penguraian
+/// bersamaan tetap dibatasi 2 slot (KEPUTUSAN-1649). Angka teknis keputusan implementasi, bukan angka PRD.
+pub const CORPORATE_PARTICIPANT_IMPORT_BUDGET: RateBudget = RateBudget {
+    per_source: 30,
+    global: 300,
+};
+
 impl AppState {
     /// `problem_type_base` adalah awalan URI `type` respons galat; `readiness` pemeriksaan kesiapan.
     pub fn new(
@@ -152,6 +162,9 @@ impl AppState {
             registration: Arc::new(RegistrationGuard::standard()),
             patient_registration: Arc::new(PatientRegistrationGuard::standard()),
             corporate_resubmission_limit: Arc::new(RateLimiter::new(CORPORATE_RESUBMISSION_BUDGET)),
+            participant_import_limit: Arc::new(RateLimiter::new(
+                CORPORATE_PARTICIPANT_IMPORT_BUDGET,
+            )),
             trusted_proxies: Arc::new(TrustedProxies::none()),
             complaints: None,
             audit_log: None,
@@ -413,6 +426,11 @@ impl AppState {
         &self.corporate_resubmission_limit
     }
 
+    /// Batas laju pratinjau dan konfirmasi impor peserta per akun HR (TD-589).
+    pub(crate) fn participant_import_limit(&self) -> &RateLimiter<Uuid> {
+        &self.participant_import_limit
+    }
+
     pub(crate) fn consent_text_limit(&self) -> &RateLimiter {
         &self.services.consent_text_limit
     }
@@ -660,7 +678,8 @@ mod tests {
         // + 1 penetapan jadwal pesanan korporat khusus Layanan Pelanggan (US-1911 AC1, PT-63 usulan teknis)
         // + 2 daftar dan detail pesanan korporat khusus Layanan Pelanggan (layar penjadwalan TD-738, penanda klinik
         //   tanpa integrasi TD-740(f))
-        assert_eq!(entries.len(), 146);
+        // + 2 nomor faktur pajak klinik khusus Keuangan (US-1926 AC4-AC5, KEPUTUSAN-1637: catat, balik)
+        assert_eq!(entries.len(), 148);
         for ((method, path), policy) in entries {
             assert!(path.starts_with("/backoffice/v1/"), "{path}");
             if path == "/backoffice/v1/me" {
@@ -868,7 +887,8 @@ mod tests {
             }
             if path.starts_with("/backoffice/v1/corporate-invoices") {
                 // trace: US-1909 AC2, KEPUTUSAN-1327 ([USER] 2026-12-06: pembatalan + pengganti hanya Keuangan);
-                // daftar (GET persis di jalur koleksi) juga hanya Keuangan (CR-047 Paket 5b, KEPUTUSAN-1377)
+                // daftar (GET persis di jalur koleksi) juga hanya Keuangan (CR-047 Paket 5b, KEPUTUSAN-1377);
+                // nomor faktur pajak klinik dan pembaliknya hanya Keuangan (US-1926 AC4-AC5, KEPUTUSAN-1637)
                 if method == "GET" {
                     assert_eq!(path, "/backoffice/v1/corporate-invoices", "{path}");
                 } else {

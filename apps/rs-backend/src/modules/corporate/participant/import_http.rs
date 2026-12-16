@@ -2,7 +2,8 @@
 //! tanpa penyimpanan) dan `POST /v1/corporate/participant-imports` (konfirmasi). Badan = berkas CSV atau XLSX apa adanya
 //! (`Content-Type: text/csv` atau jenis media XLSX; jenis dikenali dari isi; paling besar 2.097.152 byte, PB-23);
 //! parameter di query. Kebijakan
-//! `policy::hr_participants` (HR perusahaan Aktif). Urutan pemeriksaan: jenis media (`415`), parameter (`422`), grup
+//! `policy::hr_participants` (HR perusahaan Aktif). Urutan pemeriksaan: jenis media (`415`), batas laju per akun (`429`,
+//! TD-589), parameter (`422`), grup
 //! tujuan milik perusahaan (`404`, AC14), baru badan dibaca dan diurai. Semua respons `no-store`. Kedua rute terdaftar
 //! di harness isolasi `tests/corporate_isolation.rs` (H-18).
 
@@ -14,7 +15,7 @@ use super::import_dto::{
     CorporateParticipantImportPreviewDto, CorporateParticipantImportPreviewEnvelope,
     CorporateParticipantImportPreviewParams,
 };
-use super::import_service::{self, ConfirmInput, ConfirmOutcome};
+use super::import_service::{self, CONFIRM_ROUTE, ConfirmInput, ConfirmOutcome, PREVIEW_ROUTE};
 use crate::app::AppState;
 use crate::http_support::ApiSuccess;
 use crate::modules::corporate::error::CorporateError;
@@ -104,6 +105,7 @@ fn body_error(e: &BytesRejection) -> CorporateError {
         (status = 413, description = "Berkas melebihi 2.097.152 byte (PB-23).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 415, description = "Badan bukan `text/csv` atau XLSX, atau isi berkas berupa dokumen Office lama (.xls), Excel terkunci password, atau ZIP yang bukan buku kerja XLSX (mis. .xlsb, .ods).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 422, description = "Parameter tidak valid, atau seluruh berkas ditolak (isian `file`: bukan UTF-8, rusak, Excel rusak atau bermakro, isi Excel terlalu besar setelah dibuka, DTD, header tidak dikenali, tanpa baris, lebih dari 2.000 baris).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 429, description = "1006: terlalu banyak pratinjau dan konfirmasi impor dari akun ini (30 per menit, dihitung bersama).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
     )
 )]
@@ -117,6 +119,7 @@ async fn preview_participant_import(
 ) -> Response {
     let r = async {
         require_supported_media(&headers)?;
+        import_service::check_rate(state.participant_import_limit(), &scope, PREVIEW_ROUTE)?;
         let Query(p) = params.map_err(query_error)?;
         let bytes = match body {
             Ok(b) => b,
@@ -125,7 +128,7 @@ async fn preview_participant_import(
                 import_service::check_group_only(
                     state.pool(),
                     &scope,
-                    import_service::PREVIEW_ROUTE,
+                    PREVIEW_ROUTE,
                     p.participant_group_id.as_deref(),
                 )
                 .await?;
@@ -168,11 +171,12 @@ async fn preview_participant_import(
         (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 401, description = "Belum login, token tidak sah, sesi dicabut, akun atau perusahaan nonaktif (`2004`), aktivasi akun belum selesai (`2007`), atau keanggotaan dicabut.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 403, description = "Perusahaan belum Aktif (menunggu verifikasi atau ditolak).", body = ErrorEnvelope, content_type = "application/json"),
-        (status = 404, description = "Grup tujuan tidak ditemukan, sudah dihapus, atau milik perusahaan lain; tidak ada yang tersimpan.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 404, description = "Grup tujuan tidak ditemukan, sudah dihapus, atau milik perusahaan lain, atau ID impor milik perusahaan lain; tidak ada yang tersimpan.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 409, description = "3132: hasil per baris berubah sejak pratinjau (peserta atau anggota grup berubah, atau berkas berbeda); muat pratinjau baru. 3006: ID impor sudah dipakai dengan grup atau berkas berbeda.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 413, description = "Berkas melebihi 2.097.152 byte (PB-23).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 415, description = "Badan bukan `text/csv` atau XLSX, atau isi berkas berupa dokumen Office lama (.xls), Excel terkunci password, atau ZIP yang bukan buku kerja XLSX (mis. .xlsb, .ods).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 422, description = "Parameter tidak valid, seluruh berkas ditolak (isian `file`), atau tidak ada peserta baru maupun anggota grup baru (`nothing_to_import`).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 429, description = "1006: terlalu banyak pratinjau dan konfirmasi impor dari akun ini (30 per menit, dihitung bersama).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
     )
 )]
@@ -186,6 +190,7 @@ async fn confirm_participant_import(
 ) -> Response {
     let r = async {
         require_supported_media(&headers)?;
+        import_service::check_rate(state.participant_import_limit(), &scope, CONFIRM_ROUTE)?;
         let Query(p) = params.map_err(query_error)?;
         let bytes = match body {
             Ok(b) => b,
@@ -193,7 +198,7 @@ async fn confirm_participant_import(
                 import_service::check_group_only(
                     state.pool(),
                     &scope,
-                    import_service::CONFIRM_ROUTE,
+                    CONFIRM_ROUTE,
                     p.participant_group_id.as_deref(),
                 )
                 .await?;

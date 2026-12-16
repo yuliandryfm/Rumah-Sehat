@@ -29,16 +29,20 @@ pub enum NotificationEvent {
     /// Petugas PDP menolak permintaan hak subjek data (US-1603 AC3; matriks: email dan di dalam aplikasi). Isi tanpa
     /// alasan atau teks tanggapan (dibaca di detail permintaan).
     DataSubjectRequestRejected,
+    /// Pengingat jadwal layanan terjadwal "Terkonfirmasi" (US-1002 AC1; matriks "Pengingat jadwal (PB-08)": email dan
+    /// di dalam aplikasi). Entitas = pesanan; isi tanpa nama layanan, rekanan, atau waktu (dibaca di detail pesanan).
+    AppointmentReminder,
 }
 
 impl NotificationEvent {
     /// Semua kejadian.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::IdentityApproved,
         Self::IdentityRejected,
         Self::ComplaintReplied,
         Self::DataSubjectRequestCompleted,
         Self::DataSubjectRequestRejected,
+        Self::AppointmentReminder,
     ];
 
     /// Kode tetap di payload, kunci deduplikasi, dan kolom `event_type`/`template_code` kotak notifikasi.
@@ -49,6 +53,7 @@ impl NotificationEvent {
             Self::ComplaintReplied => "complaint_replied",
             Self::DataSubjectRequestCompleted => "data_subject_request_completed",
             Self::DataSubjectRequestRejected => "data_subject_request_rejected",
+            Self::AppointmentReminder => "appointment_reminder",
         }
     }
 
@@ -63,7 +68,8 @@ impl NotificationEvent {
             Self::IdentityApproved
             | Self::IdentityRejected
             | Self::DataSubjectRequestCompleted
-            | Self::DataSubjectRequestRejected => true,
+            | Self::DataSubjectRequestRejected
+            | Self::AppointmentReminder => true,
             Self::ComplaintReplied => false,
         }
     }
@@ -75,7 +81,8 @@ impl NotificationEvent {
             | Self::IdentityRejected
             | Self::ComplaintReplied
             | Self::DataSubjectRequestCompleted
-            | Self::DataSubjectRequestRejected => true,
+            | Self::DataSubjectRequestRejected
+            | Self::AppointmentReminder => true,
         }
     }
 
@@ -87,6 +94,7 @@ impl NotificationEvent {
             Self::DataSubjectRequestCompleted | Self::DataSubjectRequestRejected => {
                 "data_subject_request"
             }
+            Self::AppointmentReminder => "patient_order",
         }
     }
 
@@ -98,6 +106,7 @@ impl NotificationEvent {
             Self::ComplaintReplied => None,
             Self::DataSubjectRequestCompleted => Some(catalog::data_subject_request_decision(true)),
             Self::DataSubjectRequestRejected => Some(catalog::data_subject_request_decision(false)),
+            Self::AppointmentReminder => Some(catalog::appointment_reminder()),
         }
     }
 }
@@ -246,5 +255,15 @@ mod tests {
             assert_eq!(e.target_type(), "data_subject_request");
             assert!(e.code().len() <= 64);
         }
+    }
+
+    // trace: US-1002 AC1 (matriks EP-10 "Pengingat jadwal (PB-08)": email dan di dalam aplikasi; tujuan = pesanan)
+    #[test]
+    fn appointment_reminder_uses_email_and_inbox_and_targets_the_order() {
+        let e = NotificationEvent::AppointmentReminder;
+        assert!(e.sends_email() && e.shows_in_app());
+        assert_eq!(e.template(), Some(catalog::appointment_reminder()));
+        assert_eq!(e.target_type(), "patient_order");
+        assert_eq!(NotificationEvent::parse("appointment_reminder"), Some(e));
     }
 }

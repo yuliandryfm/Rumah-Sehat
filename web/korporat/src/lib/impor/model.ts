@@ -37,10 +37,10 @@ export function unduhTemplat(dok: Document = document): void {
 
 /** Kolom berkas yang dikenali, urut templat (KEPUTUSAN-721 usulan, KEPUTUSAN-1429). */
 export const KOLOM_BERKAS: readonly { readonly nama: string; readonly wajib: string; readonly ket: string }[] = [
-  { nama: "nama", wajib: "Wajib", ket: "Nama lengkap karyawan." },
+  { nama: "nama", wajib: "Wajib", ket: "Nama lengkap karyawan. Header \"Nama Lengkap\" juga diterima." },
   { nama: "email", wajib: "Email atau nomor HP", ket: "Salah satu dari email atau nomor HP wajib diisi." },
-  { nama: "nomor_hp", wajib: "Email atau nomor HP", ket: "Contoh 081234567890 atau +6281234567890." },
-  { nama: "tanggal_lahir", wajib: "Wajib", ket: "Format TTTT-BB-HH, contoh 1990-05-17. Di Excel boleh berupa sel tanggal." },
+  { nama: "nomor_hp", wajib: "Email atau nomor HP", ket: "Contoh 081234567890 atau +6281234567890. Di Excel, format kolom ini sebagai Teks agar angka 0 di depan tidak hilang." },
+  { nama: "tanggal_lahir", wajib: "Wajib", ket: "Format TTTT-BB-HH, contoh 1990-05-17. Di Excel boleh berupa sel tanggal. Peserta harus berusia 18 tahun atau lebih." },
   { nama: "nomor_induk_karyawan", wajib: "Opsional", ket: "Nomor induk dari sistem HR Anda." },
 ];
 
@@ -77,6 +77,7 @@ const ALASAN: Record<string, string> = {
   control_character: "berisi karakter yang tidak diizinkan",
   in_future: "tidak boleh setelah hari ini",
   too_old: "lebih dari 120 tahun lalu",
+  number_precision: "lebih dari 15 digit sehingga Excel mengubah digit terakhirnya. Format kolomnya sebagai Teks, lalu ketik ulang",
   column_count: "jumlah kolomnya tidak sama dengan header",
   matches_multiple: "email, nomor HP, dan nomor induknya menunjuk peserta tersimpan yang berbeda",
 };
@@ -85,6 +86,13 @@ const ALASAN: Record<string, string> = {
 export function teksGalatBaris(field: string, code: string, barisPertama: number | null | undefined): string {
   if (field === "contact" && code === "required") return "Email atau nomor HP wajib diisi salah satu";
   if (field === "row" && code === "column_count") return "Jumlah kolom tidak sama dengan header";
+  if (field === "birth_date" && code === "underage") return "Peserta di bawah 18 tahun belum dapat diimpor";
+  if (field === "phone" && code === "number_cell") {
+    return "Nomor HP terbaca sebagai angka di Excel sehingga 0 atau + di depannya hilang. Format kolom nomor_hp sebagai Teks, lalu ketik ulang";
+  }
+  if (field === "birth_date" && code === "number_cell") {
+    return "Tanggal lahir terbaca sebagai angka di Excel. Format kolom tanggal_lahir sebagai Tanggal, atau ketik TTTT-BB-HH";
+  }
   if (field === "row" && code === "matches_multiple") return `Email, nomor HP, dan nomor induknya menunjuk peserta tersimpan yang berbeda`;
   const label = LABEL_FIELD[field] ?? "Isian";
   if (code === "duplicate") {

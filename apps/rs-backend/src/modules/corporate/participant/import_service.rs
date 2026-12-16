@@ -23,7 +23,11 @@
 //! membuka data tersimpan (hanya ID peserta yang cocok dan nama field yang berbeda), sehingga tanpa E-05.
 //!
 //! **Kiriman ganda** (KU-05): `participant_import_id` (UUIDv7) dari klien. ID yang sudah dipakai perusahaan yang sama
-//! dengan grup dan berkas sama = hasil yang tersimpan (`200`, tanpa efek dan tanpa event); selain itu `409` `3006`.
+//! dengan grup dan berkas sama = hasil yang tersimpan (`200`, tanpa efek dan tanpa event); grup atau berkas berbeda
+//! `409` `3006`; ID batch milik perusahaan lain `404` `3001` tercatat di security log (AC8).
+//!
+//! **Batas laju** (TD-589): pratinjau dan konfirmasi berbagi anggaran per akun HR
+//! ([`crate::app::CORPORATE_PARTICIPANT_IMPORT_BUDGET`]); lewat = `429` `1006` sebelum grup atau berkas diproses.
 
 use super::domain::ParticipantData;
 use super::group_repo;
@@ -39,14 +43,16 @@ use super::service::{
 use crate::modules::corporate::billing::domain::wib_date;
 use crate::modules::corporate::error::CorporateError;
 use crate::modules::platform::api::FileError as PlatformFileError;
+use crate::rate_limit::{RateLimiter, Verdict};
 use audit::{
     AuditEvent, AuditedTxError, Code, EventCode, FieldChange, FieldRule, ObjectPolicy, ObjectRef,
     Outcome, Value, in_audited_tx,
 };
-use authz::CorporateScope;
+use authz::{CorporateScope, corporate_object};
 use axum::body::Bytes;
 use envelope::FieldError;
 use foundation::{Clock, Uuid, new_id};
+use observability::security;
 use participant_import::{FileError, ParsedUpload};
 use sqlx::PgPool;
 use std::collections::HashSet;
@@ -94,6 +100,22 @@ pub(super) struct Confirmed {
 pub(super) enum ConfirmOutcome {
     New(Confirmed),
     Replayed(Confirmed),
+}
+
+/// Batas laju penguraian berkas per akun HR (TD-589): pratinjau dan konfirmasi berbagi satu anggaran karena keduanya
+/// mengurai berkas. Diperiksa sebelum grup, database, atau penguraian; security log sekali per jendela.
+pub(super) fn check_rate(
+    limiter: &RateLimiter<Uuid>,
+    scope: &CorporateScope,
+    route: &'static str,
+) -> Result<(), CorporateError> {
+    if let Verdict::Limited { first } = limiter.check(scope.account_id()) {
+        if first {
+            security::rate_limited(Some(scope.account_id()), route);
+        }
+        return Err(CorporateError::RateLimited);
+    }
+    Ok(())
 }
 
 /// Galat isian `participant_group_id` (bukan UUID).
@@ -319,10 +341,11 @@ fn counts_of(b: &BatchRow) -> ImportCounts {
     }
 }
 
-/// Keputusan KU-05 atas ID batch yang sudah ada: hasil tersimpan atau konflik `3006`.
+/// Keputusan KU-05 atas ID batch yang sudah ada: hasil tersimpan atau konflik `3006`. Batch perusahaan lain = `404`
+/// tercatat lewat `authz::corporate_object` (AC8: batch perusahaan lain tidak dapat dibuka atau dipakai).
 async fn replay(
     pool: &PgPool,
-    client_id: Uuid,
+    scope: &CorporateScope,
     id: Uuid,
     group_id: Option<Uuid>,
     digest: &[u8; 32],
@@ -330,8 +353,9 @@ async fn replay(
     let Some(b) = repo::batch_by_id_any_company(pool, id).await.map_err(db)? else {
         return Ok(None);
     };
-    if b.corporate_client_id == client_id
-        && b.corporate_participant_group_id == group_id
+    let b = corporate_object(scope, CONFIRM_ROUTE, Some(b), |b| b.corporate_client_id)
+        .map_err(|_| CorporateError::NotFound)?;
+    if b.corporate_participant_group_id == group_id
         && b.request_sha256.as_slice() == digest.as_slice()
     {
         Ok(Some(Confirmed {
@@ -406,7 +430,7 @@ pub(super) async fn confirm(
     };
     let client_id = scope.corporate_client_id();
     let digest = request_digest(group_param, bytes);
-    if let Some(done) = replay(pool, client_id, id, group_param, &digest).await? {
+    if let Some(done) = replay(pool, scope, id, group_param, &digest).await? {
         return Ok(ConfirmOutcome::Replayed(done));
     }
     let group_id = checked_group(pool, scope, CONFIRM_ROUTE, input.participant_group_id).await?;
@@ -548,7 +572,7 @@ pub(super) async fn confirm(
         Ok(c) => Ok(ConfirmOutcome::New(c)),
         // Kalah bersaing atas ID batch yang sama: transaksi sudah batal; diputuskan seperti kiriman ulang.
         Err(AuditedTxError::Work(CorporateError::IdempotencyConflict)) => {
-            match replay(pool, client_id, id, group_id, &digest).await? {
+            match replay(pool, scope, id, group_id, &digest).await? {
                 Some(c) => Ok(ConfirmOutcome::Replayed(c)),
                 None => Err(CorporateError::Internal("participant_import_id_race")),
             }
@@ -556,7 +580,7 @@ pub(super) async fn confirm(
         // Kiriman bersamaan dengan ID sama yang menunggu kunci melihat hasil kiriman pertama sebagai "data berubah"
         // (atau bentrok unik peserta); bila batch ID ini sudah tersimpan, jawab seperti kiriman ulang (KU-05).
         Err(AuditedTxError::Work(CorporateError::ParticipantImportChanged)) => {
-            match replay(pool, client_id, id, group_id, &digest).await? {
+            match replay(pool, scope, id, group_id, &digest).await? {
                 Some(c) => Ok(ConfirmOutcome::Replayed(c)),
                 None => Err(CorporateError::ParticipantImportChanged),
             }

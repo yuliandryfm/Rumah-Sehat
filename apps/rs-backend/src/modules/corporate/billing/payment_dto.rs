@@ -3,7 +3,7 @@
 //! URL unduh berumur pendek (AC8). Nama staf tidak ditampilkan (batas modul, TD-562): pelaku ditandai `*_by_me`.
 
 use super::domain::{InvoiceStatus, effective_status};
-use super::dto::{CorporateInvoiceStatusDto, date};
+use super::dto::{CorporateInvoiceStatusDto, TaxInvoiceRefDto, date};
 use super::payment::{
     AllocationDecisionOutcome, AllocationLine, AllocationResult, DestinationView, EntryDetail,
     FinanceInvoiceDetail, RecordOutcome,
@@ -927,6 +927,9 @@ pub(super) struct FinanceInvoiceDetailDto {
     /// Dibayar sebagian = ditandai untuk tindak lanjut (AC3).
     payment_progress: PaymentProgressDto,
     allocations: Vec<PaymentAllocationDto>,
+    /// Nomor faktur pajak klinik yang dicatat Keuangan beserta yang sudah dibalik, terbaru dulu (US-1926 AC4). Paling
+    /// banyak satu berstatus `active`.
+    tax_invoice_refs: Vec<TaxInvoiceRefDto>,
 }
 
 impl FinanceInvoiceDetailDto {
@@ -981,6 +984,11 @@ impl FinanceInvoiceDetailDto {
                 .allocations
                 .into_iter()
                 .map(|a| PaymentAllocationDto::new(a, me))
+                .collect::<Result<_, _>>()?,
+            tax_invoice_refs: d
+                .tax_invoice_refs
+                .into_iter()
+                .map(|t| TaxInvoiceRefDto::new(t, me))
                 .collect::<Result<_, _>>()?,
         })
     }

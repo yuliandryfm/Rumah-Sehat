@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT o.id FROM app.b2b_invoice_tax_invoice_ref o WHERE o.b2b_invoice_id = $1 AND o.reverses_id IS NULL AND NOT EXISTS (SELECT 1 FROM app.b2b_invoice_tax_invoice_ref r WHERE r.reverses_id = o.id)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "b2b_invoice_tax_invoice_ref",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "55f25f2127c05ea6968f30db1816a5205357be55577958ba3f60ec0bc1c3befe"
+}

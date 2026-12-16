@@ -1,0 +1,33 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.b2b_invoice_tax_invoice_ref (id, created_by, b2b_invoice_id, corporate_client_id, tax_invoice_number, tax_invoice_date) VALUES ($1, $2, $3, $4, $5, $6) RETURNING created_at",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "b2b_invoice_tax_invoice_ref",
+            "name": "created_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Date"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "9d2de5e7724d5703c9052c6e2d94f138e2aee93b4fb5c8d84030b9580ea6ce3b"
+}

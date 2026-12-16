@@ -5,8 +5,10 @@
 use super::domain::{CancelReason, InvoiceStatus};
 use super::read::{InvoiceDetailView, InvoiceLinkView, InvoiceSummaryView, OverdueSummaryView};
 use super::service::{CurrentInvoiceView, IssuedInvoice};
+use super::tax_invoice_ref::{ActiveTaxInvoiceRef, TaxInvoiceRefView};
 use crate::modules::corporate::error::CorporateError;
 use crate::openapi::envelope_schema;
+use foundation::Uuid;
 use serde::{Deserialize, Serialize};
 use time::Date;
 use time::macros::format_description;
@@ -481,6 +483,27 @@ pub(super) struct CorporateInvoiceDetailDto {
     replaces: Option<CorporateInvoiceLinkDto>,
     /// Invoice pengganti bila invoice ini Dibatalkan dan diganti.
     replaced_by: Option<CorporateInvoiceLinkDto>,
+    /// Faktur pajak yang diterbitkan klinik pelaksana di luar aplikasi, bila nomornya sudah dicatat Keuangan Ruang Sehat
+    /// (US-1926 AC4). Invoice ini sendiri bukan faktur pajak.
+    tax_invoice: Option<CorporateInvoiceTaxInvoiceDto>,
+}
+
+/// Nomor dan tanggal faktur pajak klinik yang berlaku (US-1926 AC4).
+#[derive(Debug, Serialize, ToSchema)]
+pub(super) struct CorporateInvoiceTaxInvoiceDto {
+    #[schema(example = "010.000-26.12345678", max_length = 64)]
+    tax_invoice_number: String,
+    #[schema(format = Date, example = "2026-12-15")]
+    tax_invoice_date: String,
+}
+
+impl CorporateInvoiceTaxInvoiceDto {
+    fn new(t: ActiveTaxInvoiceRef) -> Result<Self, CorporateError> {
+        Ok(Self {
+            tax_invoice_number: t.number,
+            tax_invoice_date: date(t.date)?,
+        })
+    }
 }
 
 impl CorporateInvoiceDetailDto {
@@ -531,9 +554,97 @@ impl CorporateInvoiceDetailDto {
             },
             replaces: v.replaces.map(Into::into),
             replaced_by: v.replaced_by.map(Into::into),
+            tax_invoice: v
+                .tax_invoice
+                .map(CorporateInvoiceTaxInvoiceDto::new)
+                .transpose()?,
         })
     }
 }
+
+// ===== CR-057 Paket 4A (US-1926 AC4-AC5): nomor faktur pajak klinik oleh Keuangan =====
+
+/// Permintaan mencatat nomor faktur pajak klinik atas invoice Lunas.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct TaxInvoiceRefCreateRequest {
+    /// Nomor faktur pajak dari klinik (spasi tepi dipangkas): 1-64 karakter huruf, angka, titik, tanda hubung, atau
+    /// garis miring. Format resmi menunggu konsultan pajak (PT-73).
+    #[schema(example = "010.000-26.12345678", max_length = 64)]
+    pub(super) tax_invoice_number: String,
+    /// Tanggal faktur pajak (WIB), tidak setelah hari ini.
+    #[schema(format = Date, example = "2026-12-15")]
+    pub(super) tax_invoice_date: String,
+}
+
+/// Status nomor faktur pajak.
+#[derive(Debug, Clone, Copy, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub(in crate::modules::corporate) enum TaxInvoiceRefStatusDto {
+    /// Berlaku (tampil di invoice HR dan unduhannya).
+    Active,
+    /// Dibalik (koreksi); tidak tampil ke HR.
+    Reversed,
+}
+
+/// Satu nomor faktur pajak klinik beserta pembaliknya, untuk Keuangan.
+#[derive(Debug, Serialize, ToSchema)]
+pub(in crate::modules::corporate) struct TaxInvoiceRefDto {
+    #[schema(example = "01890a5d-ac96-774b-bcce-b302099a8059")]
+    tax_invoice_ref_id: String,
+    #[schema(example = "010.000-26.12345678", max_length = 64)]
+    tax_invoice_number: String,
+    #[schema(format = Date, example = "2026-12-15")]
+    tax_invoice_date: String,
+    status: TaxInvoiceRefStatusDto,
+    #[schema(format = DateTime)]
+    recorded_at: String,
+    /// Dicatat oleh akun pemanggil (tanpa nama admin, KEPUTUSAN-1657).
+    recorded_by_me: bool,
+    #[schema(format = DateTime)]
+    reversed_at: Option<String>,
+    /// Dibalik oleh akun pemanggil; `null` bila belum dibalik.
+    reversed_by_me: Option<bool>,
+}
+
+impl TaxInvoiceRefDto {
+    pub(super) fn new(v: TaxInvoiceRefView, me: Uuid) -> Result<Self, CorporateError> {
+        let ts = |t: time::OffsetDateTime| {
+            t.format(&time::format_description::well_known::Rfc3339)
+                .map_err(|_| CorporateError::Internal("timestamp"))
+        };
+        Ok(Self {
+            tax_invoice_ref_id: v.id.hyphenated().to_string(),
+            tax_invoice_number: v.number,
+            tax_invoice_date: date(v.date)?,
+            status: if v.reversed_at.is_some() {
+                TaxInvoiceRefStatusDto::Reversed
+            } else {
+                TaxInvoiceRefStatusDto::Active
+            },
+            recorded_at: ts(v.recorded_at)?,
+            recorded_by_me: v.recorded_by == me,
+            reversed_at: v.reversed_at.map(ts).transpose()?,
+            reversed_by_me: v.reversed_by.map(|by| by == me),
+        })
+    }
+}
+
+envelope_schema!(
+    /// Bentuk dokumentasi respons nomor faktur pajak yang dicatat.
+    TaxInvoiceRefCreatedEnvelope {
+        data: TaxInvoiceRefDto,
+        created
+    }
+);
+
+envelope_schema!(
+    /// Bentuk dokumentasi respons nomor faktur pajak yang dibalik.
+    TaxInvoiceRefReversedEnvelope {
+        data: TaxInvoiceRefDto,
+        created
+    }
+);
 
 envelope_schema!(
     /// Bentuk dokumentasi respons daftar invoice perusahaan Anda.

@@ -77,12 +77,14 @@ fn take<T>(issues: &mut Vec<Issue>, field: Field, r: Result<T, Reason>) -> Optio
 }
 
 /// Memeriksa satu peserta. Semua galat field dikumpulkan (KU-01); email dan nomor HP sama-sama kosong =
-/// [`Field::Contact`] [`Reason::Required`]. `max_age_years` = umur maksimum (US-105 AC1a: 120); usia anak tidak
-/// diperiksa (PT-77, sama dengan US-1907 AC13).
+/// [`Field::Contact`] [`Reason::Required`]. `max_age_years` = umur maksimum (US-105 AC1a: 120); `min_age_years` = batas
+/// usia anak (US-1918 AC4 "sama dengan US-1907 AC13"; `None` = tidak diperiksa), aturan yang sama dengan
+/// [`crate::Rules::min_age_years`].
 pub fn validate_entry(
     input: &EntryInput<'_>,
     today: Date,
     max_age_years: Option<NonZeroU16>,
+    min_age_years: Option<NonZeroU16>,
 ) -> Result<Entry, Vec<Issue>> {
     let mut issues = Vec::new();
     let name = take(&mut issues, Field::Name, fields::name(input.name));
@@ -112,7 +114,13 @@ pub fn validate_entry(
     let birth = if fields::blank(raw_birth) {
         Err(Reason::Required)
     } else {
-        fields::birth_date(raw_birth, DateFormat::YearMonthDay, today, max_age_years)
+        fields::birth_date(
+            raw_birth,
+            DateFormat::YearMonthDay,
+            today,
+            max_age_years,
+            min_age_years,
+        )
     };
     let birth_date = take(&mut issues, Field::BirthDate, birth);
     let employee = take(
@@ -178,6 +186,7 @@ mod tests {
             ),
             today(),
             NonZeroU16::new(120),
+            None,
         );
         let Ok(e) = e else {
             panic!("harus sah");
@@ -211,6 +220,7 @@ mod tests {
             ),
             today(),
             NonZeroU16::new(120),
+            None,
         );
         assert_eq!(
             fields_of(r),
@@ -231,7 +241,8 @@ mod tests {
             fields_of(validate_entry(
                 &input("Budi", Some("  "), None, "1990-01-01", None),
                 today(),
-                NonZeroU16::new(120)
+                NonZeroU16::new(120),
+                None
             )),
             vec![(Field::Contact, "required")]
         );
@@ -239,7 +250,8 @@ mod tests {
             fields_of(validate_entry(
                 &input("Budi", Some("a@b.co"), None, "1906-12-06", None),
                 today(),
-                NonZeroU16::new(120)
+                NonZeroU16::new(120),
+                None
             )),
             vec![(Field::BirthDate, "too_old")]
         );
@@ -247,7 +259,8 @@ mod tests {
             validate_entry(
                 &input("Budi", Some("a@b.co"), None, "1906-12-07", None),
                 today(),
-                NonZeroU16::new(120)
+                NonZeroU16::new(120),
+                None
             )
             .is_ok()
         );
@@ -255,7 +268,8 @@ mod tests {
             fields_of(validate_entry(
                 &input(" ", None, Some("081234567890"), "", None),
                 today(),
-                NonZeroU16::new(120)
+                NonZeroU16::new(120),
+                None
             )),
             vec![(Field::Name, "required"), (Field::BirthDate, "required")]
         );
@@ -263,12 +277,37 @@ mod tests {
             fields_of(validate_entry(
                 &input("Bu\u{7}di", None, Some("081234567890"), "1990-02-30", None),
                 today(),
-                NonZeroU16::new(120)
+                NonZeroU16::new(120),
+                None
             )),
             vec![
                 (Field::Name, "control_character"),
                 (Field::BirthDate, "invalid_format")
             ]
+        );
+    }
+
+    // trace: US-1918 AC4 = US-1907 AC13 (`[USER]` owner 2026-12-16: di bawah 18 tahun ditolak; tepat 18 tahun diterima)
+    #[test]
+    fn minimum_age_applies_to_the_form_too() {
+        let check = |birth: &str| {
+            fields_of(validate_entry(
+                &input("Budi", Some("a@b.co"), None, birth, None),
+                today(),
+                NonZeroU16::new(120),
+                NonZeroU16::new(18),
+            ))
+        };
+        assert!(check("2008-12-07").is_empty());
+        assert_eq!(check("2008-12-08"), vec![(Field::BirthDate, "underage")]);
+        assert!(
+            validate_entry(
+                &input("Budi", Some("a@b.co"), None, "2020-01-01", None),
+                today(),
+                NonZeroU16::new(120),
+                None
+            )
+            .is_ok()
         );
     }
 
@@ -286,6 +325,7 @@ mod tests {
             validate_entry(
                 &input("Budi", Some("a@b.co"), None, "1990-01-01", Some("  ")),
                 today(),
+                None,
                 None
             )
             .is_ok_and(|e| e.employee_number.is_none())

@@ -1,0 +1,72 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT o.tax_invoice_number AS \"number!\", o.tax_invoice_date AS \"date!\", o.created_at, o.created_by,\n                          EXISTS (SELECT 1 FROM app.b2b_invoice_tax_invoice_ref r WHERE r.reverses_id = o.id) AS \"reversed!\"\n                   FROM app.b2b_invoice_tax_invoice_ref o\n                   WHERE o.id = $1 AND o.b2b_invoice_id = $2 AND o.reverses_id IS NULL",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "number!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "b2b_invoice_tax_invoice_ref",
+            "name": "tax_invoice_number"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "date!",
+        "type_info": "Date",
+        "origin": {
+          "Table": {
+            "table": "b2b_invoice_tax_invoice_ref",
+            "name": "tax_invoice_date"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "b2b_invoice_tax_invoice_ref",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "created_by",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "b2b_invoice_tax_invoice_ref",
+            "name": "created_by"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "reversed!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      true,
+      true,
+      false,
+      false,
+      null
+    ]
+  },
+  "hash": "a2dc21388fb98cf20aa3713c303c17cab4c89d1a365c2b1000669b082c80fb38"
+}

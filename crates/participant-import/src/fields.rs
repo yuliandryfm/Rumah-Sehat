@@ -84,11 +84,14 @@ pub(crate) fn nik(s: &str) -> Result<Nik, Reason> {
     Nik::parse(s).map_err(|_| Reason::InvalidFormat)
 }
 
+/// Tanggal lahir: format, bukan masa depan, tidak lebih tua dari `max_age`, dan bila `min_age` ada, umurnya sudah
+/// `min_age` tahun (lahir tepat `min_age` tahun lalu hari ini = cukup umur; US-1907 AC13).
 pub(crate) fn birth_date(
     s: &str,
     format: DateFormat,
     today: Date,
     max_age: Option<NonZeroU16>,
+    min_age: Option<NonZeroU16>,
 ) -> Result<Date, Reason> {
     let date = parse_date(s, format).ok_or(Reason::InvalidFormat)?;
     if date > today {
@@ -96,6 +99,9 @@ pub(crate) fn birth_date(
     }
     if max_age.is_some_and(|y| date < years_before(today, i32::from(y.get()))) {
         return Err(Reason::TooOld);
+    }
+    if min_age.is_some_and(|y| date > years_before(today, i32::from(y.get()))) {
+        return Err(Reason::Underage);
     }
     Ok(date)
 }
@@ -221,7 +227,7 @@ mod tests {
     #[test]
     fn dates_are_strict_and_bounded() {
         let today = Date::from_calendar_date(2028, Month::February, 29).unwrap();
-        let iso = |s: &str, age| birth_date(s, DateFormat::YearMonthDay, today, age);
+        let iso = |s: &str, age| birth_date(s, DateFormat::YearMonthDay, today, age, None);
         let age = NonZeroU16::new(3);
         assert!(iso("2028-02-29", None).is_ok());
         assert_eq!(iso("2028-03-01", None), Err(Reason::InFuture));
@@ -246,12 +252,40 @@ mod tests {
         ] {
             assert_eq!(iso(bad, None), Err(Reason::InvalidFormat), "{bad}");
         }
-        let dmy = |s: &str| birth_date(s, DateFormat::DayMonthYear, today, None);
+        let dmy = |s: &str| birth_date(s, DateFormat::DayMonthYear, today, None, None);
         assert_eq!(
             dmy("01/02/2020").unwrap(),
             Date::from_calendar_date(2020, Month::February, 1).unwrap()
         );
         assert!(dmy("01/13/2020").is_err() && dmy("2020-02-01").is_err());
+    }
+
+    // trace: US-1907 AC13 (batas usia anak dari pemanggil; lahir tepat N tahun lalu = cukup umur)
+    #[test]
+    fn minimum_age_rejects_only_those_below_it() {
+        let today = Date::from_calendar_date(2026, Month::December, 16).unwrap();
+        let min = |s: &str, age| {
+            birth_date(
+                s,
+                DateFormat::YearMonthDay,
+                today,
+                NonZeroU16::new(120),
+                NonZeroU16::new(age),
+            )
+        };
+        assert!(min("2008-12-16", 18).is_ok());
+        assert!(min("1990-01-01", 18).is_ok());
+        assert_eq!(min("2008-12-17", 18), Err(Reason::Underage));
+        assert_eq!(min("2026-12-16", 18), Err(Reason::Underage));
+        assert_eq!(min("2026-12-17", 18), Err(Reason::InFuture));
+        assert_eq!(min("1900-01-01", 18), Err(Reason::TooOld));
+        // 29 Februari: umur 18 tercapai 28 Februari di tahun bukan kabisat (sama dengan `years_before`).
+        let leap = Date::from_calendar_date(2027, Month::February, 28).unwrap();
+        let born =
+            |s: &str| birth_date(s, DateFormat::YearMonthDay, leap, None, NonZeroU16::new(18));
+        assert!(born("2009-02-28").is_ok());
+        assert_eq!(born("2009-03-01"), Err(Reason::Underage));
+        assert!(birth_date("2026-01-01", DateFormat::YearMonthDay, today, None, None).is_ok());
     }
 
     #[test]

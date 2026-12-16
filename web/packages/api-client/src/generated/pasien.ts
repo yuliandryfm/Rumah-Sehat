@@ -2237,7 +2237,7 @@ export interface components {
             created_at: string;
             /**
              * @description Kejadian matriks EP-10: `identity_approved`, `identity_rejected`, `complaint_replied`,
-             *     `data_subject_request_completed`, `data_subject_request_rejected` (daftar bertambah).
+             *     `data_subject_request_completed`, `data_subject_request_rejected`, `appointment_reminder` (daftar bertambah).
              * @example identity_approved
              */
             event_type: string;
@@ -2252,14 +2252,15 @@ export interface components {
              */
             read_at: string | null;
             /**
-             * @description ID tujuan saat diketuk (pengajuan verifikasi, tiket keluhan, atau permintaan hak subjek data); `null` bila tanpa
-             *     tujuan.
+             * @description ID tujuan saat diketuk (pengajuan verifikasi, tiket keluhan, permintaan hak subjek data, atau pesanan); `null`
+             *     bila tanpa tujuan.
              * @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2c
              */
             target_id: string | null;
             /**
-             * @description Jenis tujuan saat diketuk: `identity_verification_request`, `complaint_ticket`, atau `data_subject_request`
-             *     (daftar bertambah); `null` bila tanpa tujuan.
+             * @description Jenis tujuan saat diketuk: `identity_verification_request`, `complaint_ticket`, `data_subject_request`, atau
+             *     `patient_order` (pesanan; untuk pendaftaran klinik/lab dibuka lewat detail pendaftaran) (daftar bertambah);
+             *     `null` bila tanpa tujuan.
              * @example identity_verification_request
              */
             target_type: string | null;

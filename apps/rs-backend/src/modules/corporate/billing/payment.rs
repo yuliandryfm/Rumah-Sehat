@@ -1571,6 +1571,8 @@ pub(super) async fn open_invoices(
 pub(super) struct FinanceInvoiceDetail {
     pub(super) invoice: repo::FinanceInvoiceRow,
     pub(super) allocations: Vec<repo::AllocationRow>,
+    /// Nomor faktur pajak klinik beserta pembaliknya, terbaru dulu (US-1926 AC4).
+    pub(super) tax_invoice_refs: Vec<super::tax_invoice_ref::TaxInvoiceRefView>,
 }
 
 pub(super) async fn finance_invoice(
@@ -1582,9 +1584,11 @@ pub(super) async fn finance_invoice(
         .map_err(db)?
         .ok_or(CorporateError::NotFound)?;
     let allocations = repo::allocations(pool, None, Some(id)).await.map_err(db)?;
+    let tax_invoice_refs = super::tax_invoice_ref::history(pool, id).await?;
     Ok(FinanceInvoiceDetail {
         invoice,
         allocations,
+        tax_invoice_refs,
     })
 }
 

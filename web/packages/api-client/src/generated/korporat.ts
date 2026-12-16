@@ -1357,6 +1357,7 @@ export interface components {
              * @example 305250
              */
             tax_idr: number;
+            tax_invoice?: components["schemas"]["CorporateInvoiceTaxInvoiceDto"] | null;
             /**
              * Format: int32
              * @description Tarif PPN dalam basis poin (1100 = 11%).
@@ -1478,6 +1479,16 @@ export interface components {
              * @example 3052500
              */
             total_idr: number;
+        };
+        /** @description Nomor dan tanggal faktur pajak klinik yang berlaku (US-1926 AC4). */
+        CorporateInvoiceTaxInvoiceDto: {
+            /**
+             * Format: date
+             * @example 2026-12-15
+             */
+            tax_invoice_date: string;
+            /** @example 010.000-26.12345678 */
+            tax_invoice_number: string;
         };
         /**
          * @description Perlakuan PPN baris pajak (sama dengan harga terkunci).
@@ -6476,6 +6487,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description 1006: terlalu banyak pratinjau dan konfirmasi impor dari akun ini (30 per menit, dihitung bersama). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             /** @description Layanan tidak tersedia. */
             503: {
                 headers: {
@@ -6558,7 +6578,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Grup tujuan tidak ditemukan, sudah dihapus, atau milik perusahaan lain; tidak ada yang tersimpan. */
+            /** @description Grup tujuan tidak ditemukan, sudah dihapus, atau milik perusahaan lain, atau ID impor milik perusahaan lain; tidak ada yang tersimpan. */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -6596,6 +6616,15 @@ export interface operations {
             };
             /** @description Parameter tidak valid, seluruh berkas ditolak (isian `file`), atau tidak ada peserta baru maupun anggota grup baru (`nothing_to_import`). */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 1006: terlalu banyak pratinjau dan konfirmasi impor dari akun ini (30 per menit, dihitung bersama). */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };

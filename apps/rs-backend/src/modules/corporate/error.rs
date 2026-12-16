@@ -119,6 +119,8 @@ pub enum CorporateError {
     UpstreamTimeout,
     /// Payment gateway menolak atau menjawab tidak sah (502 `4002`, US-1921 AC7).
     UpstreamBadGateway,
+    /// Invoice sudah punya nomor faktur pajak berlaku (409 `3260`, US-1926 AC4).
+    TaxInvoiceRefActive,
     /// Transisi status kalah bersaing atau tidak sah (409 `3005`, AB-36).
     StatusConflict,
     /// Batas laju pendaftaran terlampaui (429).
@@ -189,6 +191,7 @@ impl fmt::Display for CorporateError {
             Self::PaymentFeeChanged => f.write_str("biaya metode berubah"),
             Self::UpstreamTimeout => f.write_str("payment gateway melewati batas waktu"),
             Self::UpstreamBadGateway => f.write_str("payment gateway tidak menjawab dengan benar"),
+            Self::TaxInvoiceRefActive => f.write_str("nomor faktur pajak masih berlaku"),
             Self::StatusConflict => f.write_str("konflik status"),
             Self::RateLimited => f.write_str("batas laju"),
             Self::File(e) => write!(f, "berkas: {e}"),
@@ -258,6 +261,7 @@ impl ApiError for CorporateError {
             Self::PaymentFeeChanged => codes::CORPORATE_PAYMENT_FEE_CHANGED,
             Self::UpstreamTimeout => codes::UPSTREAM_TIMEOUT,
             Self::UpstreamBadGateway => codes::UPSTREAM_BAD_GATEWAY,
+            Self::TaxInvoiceRefActive => codes::CORPORATE_TAX_INVOICE_REF_ACTIVE,
             Self::StatusConflict => codes::STATUS_CONFLICT,
             Self::RateLimited => codes::RATE_LIMITED,
             Self::File(e) => e.response_code(),
@@ -336,6 +340,7 @@ mod tests {
             (CorporateError::PaymentFeeChanged, "3155"),
             (CorporateError::UpstreamTimeout, "4001"),
             (CorporateError::UpstreamBadGateway, "4002"),
+            (CorporateError::TaxInvoiceRefActive, "3260"),
             (CorporateError::StatusConflict, "3005"),
             (CorporateError::RateLimited, "1006"),
             (CorporateError::File(FileError::NotFound), "3001"),

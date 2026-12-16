@@ -1,6 +1,7 @@
 //! SQL modul `ordering` atas tabel miliknya saja (`patient_order`, `order_status_event`, `order_state`, `appointment`,
 //! `order_price_quote`, `inventory_hold`; `order_status_transition` hanya dirujuk FK). Tabel T dan R hanya `INSERT`
-//! (ADR-004); proyeksi lewat jalur tulis status (`status_flow`).
+//! (ADR-004); proyeksi lewat jalur tulis status (`status_flow`). Catatan pengingat jadwal `order_reminder` (US-1002,
+//! kelas T) juga hanya `INSERT`.
 
 use super::domain::OrderStatus;
 use foundation::{CorrelationId, Uuid};
@@ -444,4 +445,127 @@ pub(super) async fn confirmed_scheduled(
     .fetch_all(pool)
     .await
     .map_err(map_db)
+}
+
+/// Pesanan "Terkonfirmasi" yang jadwalnya dalam `(now, horizon]` dan punya lingkup pengingat PB-08 (`keys`, jarak
+/// `lead_secs` detik, berpasangan) yang waktunya sudah tiba, tidak lebih awal dari saat terkonfirmasi, dan belum
+/// diputuskan (US-1002). Jadwal terdekat dulu, paling banyak `fetch` ID. Aturan akhirnya tetap di
+/// `domain::plan_reminders`, di transaksi yang mengunci proyeksi status.
+pub(super) async fn reminder_candidates(
+    pool: &PgPool,
+    now: OffsetDateTime,
+    horizon: OffsetDateTime,
+    keys: &[String],
+    lead_secs: &[i64],
+    fetch: i64,
+) -> Result<Vec<Uuid>, RepoError> {
+    sqlx::query_scalar!(
+        r#"SELECT o.id AS "order_id!"
+             FROM app.appointment a
+             JOIN app.patient_order o ON o.id = a.patient_order_id
+             JOIN app.order_state s ON s.patient_order_id = o.id
+             JOIN app.order_status_event e ON e.patient_order_id = o.id AND e.version = s.version
+            WHERE a.scheduled_start_at > $1
+              AND a.scheduled_start_at <= $2
+              AND s.status = 'confirmed'
+              AND EXISTS (
+                    SELECT 1
+                      FROM unnest($3::text[], $4::bigint[]) AS p(reminder_key, lead_secs)
+                     WHERE a.scheduled_start_at - p.lead_secs::double precision * interval '1 second' <= $1
+                       AND a.scheduled_start_at - p.lead_secs::double precision * interval '1 second' >= e.created_at
+                       AND NOT EXISTS (SELECT 1 FROM app.order_reminder r
+                                        WHERE r.patient_order_id = o.id AND r.reminder_key = p.reminder_key))
+            ORDER BY a.scheduled_start_at ASC, o.id ASC
+            LIMIT $5"#,
+        now,
+        horizon,
+        keys,
+        lead_secs,
+        fetch,
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(map_db)
+}
+
+/// Pesanan "Terkonfirmasi" yang proyeksi statusnya dikunci untuk keputusan pengingat.
+pub(super) struct ReminderTarget {
+    pub(super) patient_id: Uuid,
+    pub(super) scheduled_start_at: OffsetDateTime,
+    /// Waktu event status yang berlaku (transisi ke "Terkonfirmasi").
+    pub(super) confirmed_at: OffsetDateTime,
+}
+
+/// Mengunci proyeksi status pesanan `order_id` bila masih "Terkonfirmasi" (`FOR UPDATE ... SKIP LOCKED`): transisi
+/// status bersamaan (pembatalan) menunggu transaksi pengingat, atau baris dilewati bila sedang dikunci pihak lain.
+/// `None` = tidak lagi "Terkonfirmasi" atau sedang dikunci (dicoba putaran berikutnya).
+pub(super) async fn lock_reminder_target(
+    conn: &mut PgConnection,
+    order_id: Uuid,
+) -> Result<Option<ReminderTarget>, RepoError> {
+    sqlx::query_as!(
+        ReminderTarget,
+        r#"SELECT o.patient_id, a.scheduled_start_at, e.created_at AS confirmed_at
+             FROM app.order_state s
+             JOIN app.patient_order o ON o.id = s.patient_order_id
+             JOIN app.appointment a ON a.patient_order_id = o.id
+             JOIN app.order_status_event e ON e.patient_order_id = o.id AND e.version = s.version
+            WHERE s.patient_order_id = $1
+              AND s.status = 'confirmed'
+              FOR UPDATE OF s SKIP LOCKED"#,
+        order_id,
+    )
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(map_db)
+}
+
+/// Lingkup pengingat yang sudah diputuskan untuk pesanan `order_id`.
+pub(super) async fn recorded_reminders(
+    conn: &mut PgConnection,
+    order_id: Uuid,
+) -> Result<Vec<String>, RepoError> {
+    sqlx::query_scalar!(
+        "SELECT reminder_key FROM app.order_reminder WHERE patient_order_id = $1",
+        order_id,
+    )
+    .fetch_all(&mut *conn)
+    .await
+    .map_err(map_db)
+}
+
+/// Baris baru `order_reminder`.
+pub(super) struct NewReminder<'a> {
+    pub(super) id: Uuid,
+    pub(super) created_at: OffsetDateTime,
+    pub(super) order_id: Uuid,
+    pub(super) reminder_key: &'a str,
+    pub(super) sent: bool,
+    pub(super) due_at: OffsetDateTime,
+    pub(super) parameter_id: Uuid,
+}
+
+/// Mencatat keputusan pengingat; `false` = lingkup itu sudah diputuskan transaksi lain (tanpa efek).
+pub(super) async fn insert_reminder(
+    conn: &mut PgConnection,
+    r: &NewReminder<'_>,
+) -> Result<bool, RepoError> {
+    let n = sqlx::query!(
+        "INSERT INTO app.order_reminder \
+             (id, created_at, patient_order_id, reminder_key, outcome, due_at, business_parameter_id) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7) \
+         ON CONFLICT ON CONSTRAINT uq_order_reminder_patient_order_id_reminder_key DO NOTHING",
+        r.id,
+        r.created_at,
+        r.order_id,
+        r.reminder_key,
+        if r.sent { "sent" } else { "skipped" },
+        r.due_at,
+        r.parameter_id,
+    )
+    .execute(&mut *conn)
+    .await
+    .map_err(map_db)?
+    .rows_affected();
+    Ok(n == 1)
 }

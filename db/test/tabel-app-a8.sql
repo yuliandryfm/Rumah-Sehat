@@ -271,12 +271,102 @@ SELECT pg_temp.uji_boleh('A8.9 rs_api menghapus penahanan berakhir (kelas O)', '
   'DELETE FROM app.inventory_hold WHERE id = ''00000000-0000-7000-8000-0000000a8601''', 1);
 ROLLBACK;
 
+-- 3. order_reminder (US-1002, migrasi 20261217100000; T usulan di luar DD): struktur, hak, trigger, dan perilaku.
+SELECT pg_temp.uji_nol('order_reminder komentar kelas, hak persis (T: rs_app S,I), dan trigger penolak',
+  ARRAY(SELECT format('kelas: %s', coalesce(obj_description('app.order_reminder'::regclass, 'pg_class'), '<tidak ada>'))
+         WHERE obj_description('app.order_reminder'::regclass, 'pg_class') IS DISTINCT FROM 'class:T module:pemesanan'
+        UNION ALL
+        SELECT format('hak: %s', coalesce(a.k, '<kosong>'))
+          FROM (SELECT string_agg(g, ',' ORDER BY g) AS k
+                  FROM (SELECT CASE WHEN x.grantee = 0 THEN 'PUBLIC' ELSE pg_get_userbyid(x.grantee) END || ':' || x.privilege_type AS g
+                          FROM pg_class c, aclexplode(c.relacl) x
+                         WHERE c.oid = 'app.order_reminder'::regclass AND x.grantee <> c.relowner) h) a
+         WHERE a.k IS DISTINCT FROM 'rs_app:INSERT,rs_app:SELECT'
+        UNION ALL
+        SELECT format('hak per kolom %s', att.attname) FROM pg_attribute att
+         WHERE att.attrelid = 'app.order_reminder'::regclass AND att.attnum > 0 AND att.attacl IS NOT NULL
+        UNION ALL
+        SELECT x FROM (
+          SELECT format('%s.%s', tgrelid::regclass, tgname) AS x FROM pg_trigger
+           WHERE tgrelid = 'app.order_reminder'::regclass AND NOT tgisinternal
+          EXCEPT
+          SELECT unnest(ARRAY['app.order_reminder.tg_order_reminder_reject_ud',
+                              'app.order_reminder.tg_order_reminder_reject_truncate'])) d
+        UNION ALL
+        SELECT format('jumlah trigger %s', count(*)) FROM pg_trigger
+         WHERE tgrelid = 'app.order_reminder'::regclass AND NOT tgisinternal
+        HAVING count(*) <> 2));
+
+BEGIN;
+SET LOCAL ROLE rs_migration;
+INSERT INTO app.account (id, account_type, idp_realm, idp_subject, email, status, status_changed_at)
+  VALUES ('00000000-0000-7000-8000-0000000a8701', 'patient', 'pasien', 'sub-a8-pengingat', 'a8-pengingat@contoh.invalid', 'active', now());
+INSERT INTO app.patient (id, account_id, processing_status)
+  VALUES ('00000000-0000-7000-8000-0000000a8711', '00000000-0000-7000-8000-0000000a8701', 'normal');
+INSERT INTO app.care_recipient (id, patient_id, is_account_owner, full_name, birth_date, sex)
+  VALUES ('00000000-0000-7000-8000-0000000a8721', '00000000-0000-7000-8000-0000000a8711', true, 'Pasien Sintetis Pengingat', '1990-01-01', 'male');
+INSERT INTO app.partner (id, legal_name, display_name, partner_type, address_line, province_name, city_name, time_zone,
+                         system_source, lifecycle_status, integration_status, integration_status_changed_at) VALUES
+  ('00000000-0000-7000-8000-0000000a8731', 'PT Klinik Sintetis Pengingat', 'Klinik Pengingat', 'clinic', 'Jl. Uji 10',
+   'DKI Jakarta', 'Jakarta Selatan', 'Asia/Jakarta', 'own_system', 'active', 'active', now());
+INSERT INTO app.patient_order (id, order_number, order_kind, patient_id, care_recipient_id, partner_id, client_request_id)
+  VALUES ('00000000-0000-7000-8000-0000000a8741', 'RS-270301-2HQ8WR', 'clinic_registration', '00000000-0000-7000-8000-0000000a8711',
+          '00000000-0000-7000-8000-0000000a8721', '00000000-0000-7000-8000-0000000a8731', '00000000-0000-7000-8000-0000000a87f1');
+RESET ROLE;
+
+SELECT pg_temp.uji_boleh('order_reminder rs_api mencatat pengingat reminder_1 terkirim dengan baris PB-08', 'rs_api',
+  'INSERT INTO app.order_reminder (id, patient_order_id, reminder_key, outcome, due_at, business_parameter_id) VALUES '
+  || '(''00000000-0000-7000-8000-0000000a8751'', ''00000000-0000-7000-8000-0000000a8741'', ''reminder_1'', ''sent'', now(), '
+  || '(SELECT id FROM app.business_parameter WHERE param_code = ''pb_08'' AND scope_key = ''reminder_1'' AND deleted_at IS NULL '
+  || 'ORDER BY effective_from DESC LIMIT 1))', 1);
+SELECT pg_temp.uji_boleh('order_reminder lingkup yang sama dari transaksi lain tidak disisipkan (ON CONFLICT)', 'rs_api',
+  'INSERT INTO app.order_reminder (id, patient_order_id, reminder_key, outcome, due_at, business_parameter_id) '
+  || 'SELECT ''00000000-0000-7000-8000-0000000a8752'', patient_order_id, reminder_key, ''skipped'', due_at, business_parameter_id '
+  || 'FROM app.order_reminder WHERE id = ''00000000-0000-7000-8000-0000000a8751'' '
+  || 'ON CONFLICT ON CONSTRAINT uq_order_reminder_patient_order_id_reminder_key DO NOTHING', 0);
+SELECT pg_temp.uji_tolak('order_reminder NEG lingkup di luar PB-08', 'rs_api',
+  'INSERT INTO app.order_reminder (id, patient_order_id, reminder_key, outcome, due_at, business_parameter_id) '
+  || 'SELECT ''00000000-0000-7000-8000-0000000a8753'', patient_order_id, ''reminder_3'', outcome, due_at, business_parameter_id '
+  || 'FROM app.order_reminder WHERE id = ''00000000-0000-7000-8000-0000000a8751''',
+  '23514', 'ck_order_reminder_reminder_key');
+SELECT pg_temp.uji_tolak('order_reminder NEG hasil di luar sent/skipped', 'rs_api',
+  'INSERT INTO app.order_reminder (id, patient_order_id, reminder_key, outcome, due_at, business_parameter_id) '
+  || 'SELECT ''00000000-0000-7000-8000-0000000a8753'', patient_order_id, ''reminder_2'', ''queued'', due_at, business_parameter_id '
+  || 'FROM app.order_reminder WHERE id = ''00000000-0000-7000-8000-0000000a8751''',
+  '23514', 'ck_order_reminder_outcome');
+SELECT pg_temp.uji_tolak('order_reminder NEG pelaku akun (pengingat selalu oleh sistem)', 'rs_api',
+  'INSERT INTO app.order_reminder (id, created_by, patient_order_id, reminder_key, outcome, due_at, business_parameter_id) '
+  || 'SELECT ''00000000-0000-7000-8000-0000000a8753'', ''00000000-0000-7000-8000-0000000a8701'', patient_order_id, ''reminder_2'', '
+  || 'outcome, due_at, business_parameter_id FROM app.order_reminder WHERE id = ''00000000-0000-7000-8000-0000000a8751''',
+  '23514', 'ck_order_reminder_created_by');
+SELECT pg_temp.uji_tolak('order_reminder NEG pesanan tidak ada', 'rs_api',
+  'INSERT INTO app.order_reminder (id, patient_order_id, reminder_key, outcome, due_at, business_parameter_id) '
+  || 'SELECT ''00000000-0000-7000-8000-0000000a8753'', ''00000000-0000-7000-8000-0000000a87ff'', ''reminder_2'', outcome, due_at, '
+  || 'business_parameter_id FROM app.order_reminder WHERE id = ''00000000-0000-7000-8000-0000000a8751''',
+  '23503', 'fk_order_reminder_patient_order_id');
+SELECT pg_temp.uji_tolak('order_reminder NEG baris parameter tidak ada', 'rs_api',
+  'INSERT INTO app.order_reminder (id, patient_order_id, reminder_key, outcome, due_at, business_parameter_id) VALUES '
+  || '(''00000000-0000-7000-8000-0000000a8753'', ''00000000-0000-7000-8000-0000000a8741'', ''reminder_2'', ''sent'', now(), '
+  || '''00000000-0000-7000-8000-0000000a87fe'')',
+  '23503', 'fk_order_reminder_business_parameter_id');
+SELECT pg_temp.uji_tolak('order_reminder NEG rs_api UPDATE (kelas T, ADR-004)', 'rs_api',
+  'UPDATE app.order_reminder SET outcome = ''skipped''', '42501', 'permission denied for table order_reminder');
+SELECT pg_temp.uji_tolak('order_reminder NEG rs_api DELETE (kelas T)', 'rs_api',
+  'DELETE FROM app.order_reminder', '42501', 'permission denied for table order_reminder');
+SELECT pg_temp.uji_tolak('order_reminder NEG pemilik UPDATE ditolak trigger', 'rs_migration',
+  'UPDATE app.order_reminder SET outcome = outcome', '42501', '^immutable_violation: UPDATE on app\.order_reminder rejected$');
+SELECT pg_temp.uji_tolak('order_reminder NEG pekerja privasi membaca', 'rs_privacy_worker_login',
+  'SELECT outcome FROM app.order_reminder', '42501', 'permission denied for table order_reminder');
+ROLLBACK;
+
 DO $$
 BEGIN
   IF EXISTS (SELECT 1 FROM app.patient_order) OR EXISTS (SELECT 1 FROM app.order_status_event)
      OR EXISTS (SELECT 1 FROM app.order_state) OR EXISTS (SELECT 1 FROM app.appointment)
      OR EXISTS (SELECT 1 FROM app.order_price_quote) OR EXISTS (SELECT 1 FROM app.inventory_hold)
-     OR EXISTS (SELECT 1 FROM app.partner WHERE id = '00000000-0000-7000-8000-0000000a8031') THEN
+     OR EXISTS (SELECT 1 FROM app.order_reminder)
+     OR EXISTS (SELECT 1 FROM app.partner WHERE id = '00000000-0000-7000-8000-0000000a8031')
+     OR EXISTS (SELECT 1 FROM app.partner WHERE id = '00000000-0000-7000-8000-0000000a8731') THEN
     RAISE EXCEPTION 'GAGAL pembersihan tabel-app-a8: data uji tersisa';
   END IF;
   RAISE NOTICE 'LULUS pembersihan tabel-app-a8: tidak ada data uji tersisa (ROLLBACK)';

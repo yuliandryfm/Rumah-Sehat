@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT reminder_key FROM app.order_reminder WHERE patient_order_id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "reminder_key",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "order_reminder",
+            "name": "reminder_key"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "a9bf5b7b1662b9e99222d4139e29378485c92191c52fcc8db1e4c1c743d0c01a"
+}

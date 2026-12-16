@@ -207,6 +207,13 @@ describe("model impor", () => {
     expect(teksGalatBaris("contact", "required", null)).toBe("Email atau nomor HP wajib diisi salah satu");
     expect(teksGalatBaris("row", "matches_multiple", null)).toMatch(/peserta tersimpan yang berbeda/);
     expect(teksGalatBaris("x", "y", null)).toBe("Isian tidak valid");
+    // US-1907 AC13 (`[USER]` 18 tahun), TD-589/TD-622 (jebakan Excel): kalimat dari kode, tanpa isi sel.
+    expect(teksGalatBaris("birth_date", "underage", null)).toBe("Peserta di bawah 18 tahun belum dapat diimpor");
+    expect(teksGalatBaris("phone", "number_cell", null)).toMatch(/format kolom nomor_hp sebagai Teks/i);
+    expect(teksGalatBaris("birth_date", "number_cell", null)).toMatch(/sebagai Tanggal/);
+    expect(teksGalatBaris("employee_number", "number_precision", null)).toBe(
+      "Nomor induk karyawan lebih dari 15 digit sehingga Excel mengubah digit terakhirnya. Format kolomnya sebagai Teks, lalu ketik ulang",
+    );
     expect(teksBeda(["full_name", "phone"])).toBe("Berbeda dari data tersimpan (nama, nomor HP); data tersimpan tidak diubah");
     expect(teksBeda([])).toBeNull();
   });

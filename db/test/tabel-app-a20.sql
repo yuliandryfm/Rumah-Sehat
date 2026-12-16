@@ -5,7 +5,8 @@
 -- Bagian 6 (CR-047 Paket 5a): b2b_invoice (T), b2b_invoice_line (T), b2b_invoice_status_event (R), b2b_invoice_state (P).
 -- Bagian 7 (CR-051 P1): corporate_participant (M). Bagian 8 (CR-051 P3): corporate_participant_group (M),
 -- corporate_participant_group_member (M). Bagian 9 (CR-051 P4): corporate_order_participant (MS), corporate_order_group_snapshot (T).
--- Bagian 10 (CR-051 P5): participant_import_batch (L).
+-- Bagian 10 (CR-051 P5): participant_import_batch (L). Bagian 15 (US-1926 AC4-AC5, CR-057 Paket 4A): struktur
+-- b2b_invoice_tax_invoice_ref (T); perilakunya diuji di blok bagian 6 atas invoice yang Lunas lalu kembali Terbit.
 -- Didahului db/test/lib.sql; dijalankan superuser setelah migrasi. Aturan kelas generik (T-06/T-07/T-08) di
 -- db/test/kelas-app.sql bagian A, T-01/T-20 generik di db/test/katalog.sql. Berkas ini memeriksa struktur khusus
 -- (komentar kelas, kolom, hak tabel persis, index, FK, CHECK, trigger) dan perilaku dengan role sungguhan
@@ -1429,6 +1430,10 @@ SELECT pg_temp.uji_boleh('A20 alokasi menunggu persetujuan v1 dan proyeksinya', 
 SELECT pg_temp.uji_tolak('A20 NEG alokasi melebihi sisa invoice (Q2 = b, kelebihan tetap di mutasi)', 'rs_api',
   $q$INSERT INTO app.b2b_payment_allocation_state (b2b_payment_allocation_id, status, version, bank_statement_entry_id, b2b_invoice_id, amount_idr) VALUES ('00000000-0000-7000-8000-0000000a2332', 'pending_approval', 1, '00000000-0000-7000-8000-0000000a2321', '00000000-0000-7000-8000-0000000a22a3', 100)$q$,
   '23514', 'ck_b2b_pay_alloc_invoice_amount');
+-- US-1926 AC5 (migrasi 20261217200000): nomor faktur pajak atas invoice yang belum Lunas ditolak penjaga.
+SELECT pg_temp.uji_tolak('A20 NEG US-1926 AC5: nomor faktur pajak atas invoice Terbit (belum Lunas)', 'rs_api',
+  $q$INSERT INTO app.b2b_invoice_tax_invoice_ref (id, created_by, b2b_invoice_id, corporate_client_id, tax_invoice_number, tax_invoice_date, reverses_id) VALUES ('00000000-0000-7000-8000-0000000a23e1', '00000000-0000-7000-8000-0000000a2301', '00000000-0000-7000-8000-0000000a22a3', '00000000-0000-7000-8000-0000000a2211', '010.000-26.00000001', '2026-12-10', NULL)$q$,
+  '23514', 'ck_b2b_tax_inv_ref_invoice_paid');
 SELECT pg_temp.uji_tolak('A20 NEG invoice Lunas sebelum alokasi Berlaku = total', 'rs_api',
   $q$WITH e AS (INSERT INTO app.b2b_invoice_status_event (id, b2b_invoice_id, version, from_status, to_status, actor_type, actor_account_id, correlation_id) VALUES ('00000000-0000-7000-8000-0000000a2352', '00000000-0000-7000-8000-0000000a22a3', 2, 'issued', 'paid', 'rs_admin', '00000000-0000-7000-8000-0000000a2301', '00000000-0000-7000-8000-0000000a22c1') RETURNING b2b_invoice_id) UPDATE app.b2b_invoice_state s SET status = 'paid', version = 2 FROM e WHERE s.b2b_invoice_id = e.b2b_invoice_id AND s.version = 1$q$,
   '23514', 'ck_b2b_inv_state_paid_allocations');
@@ -1442,6 +1447,49 @@ SELECT pg_temp.uji_boleh('A20 orang kedua menyetujui alokasi', 'rs_api',
   $q$WITH e AS (INSERT INTO app.b2b_payment_allocation_status_event (id, b2b_payment_allocation_id, version, from_status, to_status, reason_code, actor_account_id, correlation_id) VALUES ('00000000-0000-7000-8000-0000000a2373', '00000000-0000-7000-8000-0000000a2331', 2, 'pending_approval', 'effective', NULL, '00000000-0000-7000-8000-0000000a2301', '00000000-0000-7000-8000-0000000a22c1') RETURNING b2b_payment_allocation_id) UPDATE app.b2b_payment_allocation_state s SET status = 'effective', version = 2 FROM e WHERE s.b2b_payment_allocation_id = e.b2b_payment_allocation_id AND s.version = 1$q$, 1);
 SELECT pg_temp.uji_boleh('A20 invoice Lunas setelah alokasi Berlaku = total (AC2)', 'rs_api',
   $q$WITH e AS (INSERT INTO app.b2b_invoice_status_event (id, b2b_invoice_id, version, from_status, to_status, actor_type, actor_account_id, correlation_id) VALUES ('00000000-0000-7000-8000-0000000a2352', '00000000-0000-7000-8000-0000000a22a3', 2, 'issued', 'paid', 'rs_admin', '00000000-0000-7000-8000-0000000a2301', '00000000-0000-7000-8000-0000000a22c1') RETURNING b2b_invoice_id) UPDATE app.b2b_invoice_state s SET status = 'paid', version = 2 FROM e WHERE s.b2b_invoice_id = e.b2b_invoice_id AND s.version = 1$q$, 1);
+-- US-1926 AC4-AC5 (migrasi 20261217200000): nomor faktur pajak klinik atas invoice Lunas a22a3; nilai sintetis.
+SELECT pg_temp.uji_tolak(format('A20 NEG US-1926 nomor faktur: %s', v.label), 'rs_api', v.stmt, v.state, v.pola)
+  FROM (VALUES
+    ('baris asal tanpa tanggal', $q$INSERT INTO app.b2b_invoice_tax_invoice_ref (id, created_by, b2b_invoice_id, corporate_client_id, tax_invoice_number, tax_invoice_date, reverses_id) VALUES ('00000000-0000-7000-8000-0000000a23e1', '00000000-0000-7000-8000-0000000a2301', '00000000-0000-7000-8000-0000000a22a3', '00000000-0000-7000-8000-0000000a2211', '010.000-26.00000001', NULL, NULL)$q$, '23514', 'ck_b2b_tax_inv_ref_shape'),
+    ('nomor lebih dari 64 karakter', $q$INSERT INTO app.b2b_invoice_tax_invoice_ref (id, created_by, b2b_invoice_id, corporate_client_id, tax_invoice_number, tax_invoice_date, reverses_id) VALUES ('00000000-0000-7000-8000-0000000a23e1', '00000000-0000-7000-8000-0000000a2301', '00000000-0000-7000-8000-0000000a22a3', '00000000-0000-7000-8000-0000000a2211', repeat('1', 65), '2026-12-10', NULL)$q$, '23514', 'ck_b2b_tax_inv_ref_number'),
+    ('nomor kosong', $q$INSERT INTO app.b2b_invoice_tax_invoice_ref (id, created_by, b2b_invoice_id, corporate_client_id, tax_invoice_number, tax_invoice_date, reverses_id) VALUES ('00000000-0000-7000-8000-0000000a23e1', '00000000-0000-7000-8000-0000000a2301', '00000000-0000-7000-8000-0000000a22a3', '00000000-0000-7000-8000-0000000a2211', '', '2026-12-10', NULL)$q$, '23514', 'ck_b2b_tax_inv_ref_number'),
+    ('nomor berspasi tepi', $q$INSERT INTO app.b2b_invoice_tax_invoice_ref (id, created_by, b2b_invoice_id, corporate_client_id, tax_invoice_number, tax_invoice_date, reverses_id) VALUES ('00000000-0000-7000-8000-0000000a23e1', '00000000-0000-7000-8000-0000000a2301', '00000000-0000-7000-8000-0000000a22a3', '00000000-0000-7000-8000-0000000a2211', ' 010.000-26.00000001', '2026-12-10', NULL)$q$, '23514', 'ck_b2b_tax_inv_ref_number'),
+    ('invoice perusahaan lain (FK komposit tenant)', $q$INSERT INTO app.b2b_invoice_tax_invoice_ref (id, created_by, b2b_invoice_id, corporate_client_id, tax_invoice_number, tax_invoice_date, reverses_id) VALUES ('00000000-0000-7000-8000-0000000a23e1', '00000000-0000-7000-8000-0000000a2301', '00000000-0000-7000-8000-0000000a22a3', '00000000-0000-7000-8000-0000000a2212', '010.000-26.00000001', '2026-12-10', NULL)$q$, '23503',
+     'fk_b2b_tax_inv_ref_b2b_invoice_id_corporate_client_id'),
+    ('pembalik atas baris yang tidak ada', $q$INSERT INTO app.b2b_invoice_tax_invoice_ref (id, created_by, b2b_invoice_id, corporate_client_id, tax_invoice_number, tax_invoice_date, reverses_id) VALUES ('00000000-0000-7000-8000-0000000a23e1', '00000000-0000-7000-8000-0000000a2301', '00000000-0000-7000-8000-0000000a22a3', '00000000-0000-7000-8000-0000000a2211', NULL, NULL, '00000000-0000-7000-8000-0000000a23e3')$q$, '23503',
+     'fk_b2b_tax_inv_ref_reverses_id_b2b_invoice_id')
+  ) v(label, stmt, state, pola);
+SELECT pg_temp.uji_boleh('A20 US-1926 AC4: rs_api mencatat nomor faktur pajak (64 karakter) atas invoice Lunas', 'rs_api',
+  $q$INSERT INTO app.b2b_invoice_tax_invoice_ref (id, created_by, b2b_invoice_id, corporate_client_id, tax_invoice_number, tax_invoice_date, reverses_id) VALUES ('00000000-0000-7000-8000-0000000a23e1', '00000000-0000-7000-8000-0000000a2301', '00000000-0000-7000-8000-0000000a22a3', '00000000-0000-7000-8000-0000000a2211', repeat('7', 64), '2026-12-10', NULL)$q$, 1);
+SELECT pg_temp.uji_tolak('A20 NEG US-1926: nomor berlaku kedua untuk invoice yang sama', 'rs_api',
+  $q$INSERT INTO app.b2b_invoice_tax_invoice_ref (id, created_by, b2b_invoice_id, corporate_client_id, tax_invoice_number, tax_invoice_date, reverses_id) VALUES ('00000000-0000-7000-8000-0000000a23e2', '00000000-0000-7000-8000-0000000a2301', '00000000-0000-7000-8000-0000000a22a3', '00000000-0000-7000-8000-0000000a2211', '010.000-26.00000001', '2026-12-10', NULL)$q$,
+  '23514', 'ck_b2b_tax_inv_ref_one_active');
+SELECT pg_temp.uji_tolak('A20 NEG US-1926: pembalik membawa nomor', 'rs_api',
+  $q$INSERT INTO app.b2b_invoice_tax_invoice_ref (id, created_by, b2b_invoice_id, corporate_client_id, tax_invoice_number, tax_invoice_date, reverses_id) VALUES ('00000000-0000-7000-8000-0000000a23e2', '00000000-0000-7000-8000-0000000a2301', '00000000-0000-7000-8000-0000000a22a3', '00000000-0000-7000-8000-0000000a2211', '010.000-26.00000001', '2026-12-10', '00000000-0000-7000-8000-0000000a23e1')$q$,
+  '23514', 'ck_b2b_tax_inv_ref_shape');
+SELECT pg_temp.uji_tolak('A20 NEG US-1926: pembalik di invoice lain dari baris asalnya (FK komposit)', 'rs_api',
+  $q$INSERT INTO app.b2b_invoice_tax_invoice_ref (id, created_by, b2b_invoice_id, corporate_client_id, tax_invoice_number, tax_invoice_date, reverses_id) VALUES ('00000000-0000-7000-8000-0000000a23e2', '00000000-0000-7000-8000-0000000a2301', '00000000-0000-7000-8000-0000000a22a1', '00000000-0000-7000-8000-0000000a2211', NULL, NULL, '00000000-0000-7000-8000-0000000a23e1')$q$,
+  '23503', 'fk_b2b_tax_inv_ref_reverses_id_b2b_invoice_id');
+SELECT pg_temp.uji_tolak('A20 NEG US-1926: baris membalik dirinya sendiri', 'rs_api',
+  $q$INSERT INTO app.b2b_invoice_tax_invoice_ref (id, created_by, b2b_invoice_id, corporate_client_id, tax_invoice_number, tax_invoice_date, reverses_id) VALUES ('00000000-0000-7000-8000-0000000a23e2', '00000000-0000-7000-8000-0000000a2301', '00000000-0000-7000-8000-0000000a22a3', '00000000-0000-7000-8000-0000000a2211', NULL, NULL, '00000000-0000-7000-8000-0000000a23e2')$q$,
+  '23514', 'ck_b2b_tax_inv_ref_not_self');
+SELECT pg_temp.uji_boleh('A20 US-1926 AC4: koreksi lewat baris pembalik', 'rs_api',
+  $q$INSERT INTO app.b2b_invoice_tax_invoice_ref (id, created_by, b2b_invoice_id, corporate_client_id, tax_invoice_number, tax_invoice_date, reverses_id) VALUES ('00000000-0000-7000-8000-0000000a23e2', '00000000-0000-7000-8000-0000000a2301', '00000000-0000-7000-8000-0000000a22a3', '00000000-0000-7000-8000-0000000a2211', NULL, NULL, '00000000-0000-7000-8000-0000000a23e1')$q$, 1);
+SELECT pg_temp.uji_tolak('A20 NEG US-1926: pembalik kedua atas baris asal yang sama', 'rs_api',
+  $q$INSERT INTO app.b2b_invoice_tax_invoice_ref (id, created_by, b2b_invoice_id, corporate_client_id, tax_invoice_number, tax_invoice_date, reverses_id) VALUES ('00000000-0000-7000-8000-0000000a23e4', '00000000-0000-7000-8000-0000000a2301', '00000000-0000-7000-8000-0000000a22a3', '00000000-0000-7000-8000-0000000a2211', NULL, NULL, '00000000-0000-7000-8000-0000000a23e1')$q$,
+  '23505', 'uq_b2b_tax_inv_ref_reverses_id');
+SELECT pg_temp.uji_tolak('A20 NEG US-1926: pembalik atas baris pembalik', 'rs_api',
+  $q$INSERT INTO app.b2b_invoice_tax_invoice_ref (id, created_by, b2b_invoice_id, corporate_client_id, tax_invoice_number, tax_invoice_date, reverses_id) VALUES ('00000000-0000-7000-8000-0000000a23e4', '00000000-0000-7000-8000-0000000a2301', '00000000-0000-7000-8000-0000000a22a3', '00000000-0000-7000-8000-0000000a2211', NULL, NULL, '00000000-0000-7000-8000-0000000a23e2')$q$,
+  '23514', 'ck_b2b_tax_inv_ref_reverses_original');
+SELECT pg_temp.uji_boleh('A20 US-1926 AC4: nomor baru setelah nomor lama dibalik', 'rs_api',
+  $q$INSERT INTO app.b2b_invoice_tax_invoice_ref (id, created_by, b2b_invoice_id, corporate_client_id, tax_invoice_number, tax_invoice_date, reverses_id) VALUES ('00000000-0000-7000-8000-0000000a23e3', '00000000-0000-7000-8000-0000000a2301', '00000000-0000-7000-8000-0000000a22a3', '00000000-0000-7000-8000-0000000a2211', '010.000-26.00000002', '2026-12-10', NULL)$q$, 1);
+SELECT pg_temp.uji_tolak('A20 NEG US-1926: rs_api UPDATE nomor faktur (Transaksi, ADR-004)', 'rs_api',
+  'UPDATE app.b2b_invoice_tax_invoice_ref SET tax_invoice_date = ''2026-12-11''', '42501',
+  'permission denied for table b2b_invoice_tax_invoice_ref');
+SELECT pg_temp.uji_tolak('A20 NEG US-1926: rs_api DELETE nomor faktur', 'rs_api',
+  'DELETE FROM app.b2b_invoice_tax_invoice_ref', '42501', 'permission denied for table b2b_invoice_tax_invoice_ref');
+SELECT pg_temp.uji_tolak('A20 NEG US-1926: pemilik TRUNCATE nomor faktur ditolak trigger', 'rs_migration',
+  'TRUNCATE app.b2b_invoice_tax_invoice_ref', '42501', '^immutable_violation: TRUNCATE on app\.b2b_invoice_tax_invoice_ref rejected$');
 SELECT pg_temp.uji_boleh('A20 pembalik alokasi diminta (menunggu orang kedua)', 'rs_api',
   $q$WITH e AS (INSERT INTO app.b2b_payment_allocation_status_event (id, b2b_payment_allocation_id, version, from_status, to_status, reason_code, actor_account_id, correlation_id) VALUES ('00000000-0000-7000-8000-0000000a2374', '00000000-0000-7000-8000-0000000a2331', 3, 'effective', 'reversal_pending', 'wrong_invoice', '00000000-0000-7000-8000-0000000a2202', '00000000-0000-7000-8000-0000000a22c1') RETURNING b2b_payment_allocation_id) UPDATE app.b2b_payment_allocation_state s SET status = 'reversal_pending', version = 3 FROM e WHERE s.b2b_payment_allocation_id = e.b2b_payment_allocation_id AND s.version = 2$q$, 1);
 SELECT pg_temp.uji_tolak('A20 NEG alokasi Berlaku invoice Lunas dibalik tanpa memundurkan invoice (Q3 = A)', 'rs_api',
@@ -1449,6 +1497,12 @@ SELECT pg_temp.uji_tolak('A20 NEG alokasi Berlaku invoice Lunas dibalik tanpa me
   '23514', 'ck_b2b_pay_alloc_invoice_paid');
 SELECT pg_temp.uji_boleh('A20 invoice Lunas kembali Terbit (pembalik disetujui, Q3 = A)', 'rs_api',
   $q$WITH e AS (INSERT INTO app.b2b_invoice_status_event (id, b2b_invoice_id, version, from_status, to_status, actor_type, actor_account_id, correlation_id) VALUES ('00000000-0000-7000-8000-0000000a2353', '00000000-0000-7000-8000-0000000a22a3', 3, 'paid', 'issued', 'rs_admin', '00000000-0000-7000-8000-0000000a2301', '00000000-0000-7000-8000-0000000a22c1') RETURNING b2b_invoice_id) UPDATE app.b2b_invoice_state s SET status = 'issued', version = 3 FROM e WHERE s.b2b_invoice_id = e.b2b_invoice_id AND s.version = 2$q$, 1);
+-- US-1926: invoice yang kembali Terbit tidak menerima nomor baru, tetapi nomor berlakunya tetap dapat dikoreksi.
+SELECT pg_temp.uji_tolak('A20 NEG US-1926 AC5: nomor faktur atas invoice yang kembali Terbit', 'rs_api',
+  $q$INSERT INTO app.b2b_invoice_tax_invoice_ref (id, created_by, b2b_invoice_id, corporate_client_id, tax_invoice_number, tax_invoice_date, reverses_id) VALUES ('00000000-0000-7000-8000-0000000a23e4', '00000000-0000-7000-8000-0000000a2301', '00000000-0000-7000-8000-0000000a22a3', '00000000-0000-7000-8000-0000000a2211', '010.000-26.00000003', '2026-12-10', NULL)$q$,
+  '23514', 'ck_b2b_tax_inv_ref_invoice_paid');
+SELECT pg_temp.uji_boleh('A20 US-1926: pembalik nomor berlaku atas invoice yang kembali Terbit', 'rs_api',
+  $q$INSERT INTO app.b2b_invoice_tax_invoice_ref (id, created_by, b2b_invoice_id, corporate_client_id, tax_invoice_number, tax_invoice_date, reverses_id) VALUES ('00000000-0000-7000-8000-0000000a23e4', '00000000-0000-7000-8000-0000000a2301', '00000000-0000-7000-8000-0000000a22a3', '00000000-0000-7000-8000-0000000a2211', NULL, NULL, '00000000-0000-7000-8000-0000000a23e3')$q$, 1);
 SELECT pg_temp.uji_tolak('A20 NEG peminta pembalik menyetujuinya sendiri', 'rs_api',
   $q$INSERT INTO app.b2b_payment_allocation_status_event (id, b2b_payment_allocation_id, version, from_status, to_status, reason_code, actor_account_id, correlation_id) VALUES ('00000000-0000-7000-8000-0000000a2375', '00000000-0000-7000-8000-0000000a2331', 4, 'reversal_pending', 'reversed', NULL, '00000000-0000-7000-8000-0000000a2202', '00000000-0000-7000-8000-0000000a22c1')$q$,
   '23514', 'ck_b2b_pay_alloc_status_event_four_eyes');
@@ -2807,3 +2861,40 @@ BEGIN
   END IF;
   RAISE NOTICE 'LULUS pembersihan tabel-app-a20 US-1911: tidak ada data uji tersisa (ROLLBACK)';
 END $$;
+
+-- 15. US-1926 AC4-AC5 (migrasi 20261217200000; CR-057 Paket 4A, KEPUTUSAN-1637): b2b_invoice_tax_invoice_ref (T), nomor
+-- faktur pajak klinik per invoice Lunas dengan baris pembalik. Aturan kelas T generik juga diperiksa kelas-app.sql;
+-- penjaga terdaftar di tabel-app-a19.sql; perilaku (Lunas, satu nomor berlaku, pembalik) di blok bagian 6.
+SELECT pg_temp.uji_nol('A20 US-1926: komentar kelas T, hak persis rs_app S,I, FK persis, CHECK persis, trigger persis',
+  ARRAY(SELECT format('komentar: %s', coalesce(obj_description('app.b2b_invoice_tax_invoice_ref'::regclass, 'pg_class'), '<tidak ada>'))
+         WHERE obj_description('app.b2b_invoice_tax_invoice_ref'::regclass, 'pg_class') IS DISTINCT FROM 'class:T module:korporat alias:b2b_tax_inv_ref'
+        UNION ALL
+        SELECT format('hak: %s', coalesce(a.k, '<kosong>'))
+          FROM (SELECT string_agg(CASE WHEN x.grantee = 0 THEN 'PUBLIC' ELSE pg_get_userbyid(x.grantee) END || ':' || x.privilege_type,
+                                  ',' ORDER BY 1) AS k
+                  FROM pg_class c, aclexplode(c.relacl) x
+                 WHERE c.oid = 'app.b2b_invoice_tax_invoice_ref'::regclass AND x.grantee <> c.relowner) a
+         WHERE a.k IS DISTINCT FROM 'rs_app:INSERT,rs_app:SELECT'
+        UNION ALL
+        SELECT format('FK: %s', coalesce(f.x, '<kosong>'))
+          FROM (SELECT string_agg(conname || '=' || pg_get_constraintdef(oid), ';' ORDER BY conname) AS x FROM pg_constraint
+                 WHERE conrelid = 'app.b2b_invoice_tax_invoice_ref'::regclass AND contype = 'f') f
+         WHERE f.x IS DISTINCT FROM
+           'fk_b2b_tax_inv_ref_b2b_invoice_id_corporate_client_id=FOREIGN KEY (b2b_invoice_id, corporate_client_id) REFERENCES app.b2b_invoice(id, corporate_client_id);'
+           || 'fk_b2b_tax_inv_ref_created_by=FOREIGN KEY (created_by) REFERENCES app.account(id);'
+           || 'fk_b2b_tax_inv_ref_reverses_id_b2b_invoice_id=FOREIGN KEY (reverses_id, b2b_invoice_id) REFERENCES app.b2b_invoice_tax_invoice_ref(id, b2b_invoice_id)'
+        UNION ALL
+        SELECT format('CHECK/UQ: %s', coalesce(k.x, '<kosong>'))
+          FROM (SELECT string_agg(conname, ',' ORDER BY conname) AS x FROM pg_constraint
+                 WHERE conrelid = 'app.b2b_invoice_tax_invoice_ref'::regclass AND contype IN ('c', 'u')) k
+         WHERE k.x IS DISTINCT FROM
+           'ck_b2b_tax_inv_ref_not_self,ck_b2b_tax_inv_ref_number,ck_b2b_tax_inv_ref_shape,uq_b2b_tax_inv_ref_id_b2b_invoice_id,uq_b2b_tax_inv_ref_reverses_id'
+        UNION ALL
+        SELECT format('trigger: %s', coalesce(s.x, '<kosong>'))
+          FROM (SELECT string_agg(tgname::text, ',' ORDER BY tgname) AS x FROM pg_trigger
+                 WHERE tgrelid = 'app.b2b_invoice_tax_invoice_ref'::regclass AND NOT tgisinternal) s
+         WHERE s.x IS DISTINCT FROM 'tg_b2b_invoice_tax_invoice_ref_reject_truncate,tg_b2b_invoice_tax_invoice_ref_reject_ud,tg_b2b_tax_inv_ref_guard'
+        UNION ALL
+        SELECT 'fungsi penjaga bukan SECURITY INVOKER atau dapat dieksekusi PUBLIC'
+          FROM pg_proc p WHERE p.oid = 'app.fn_b2b_tax_inv_ref_guard()'::regprocedure
+           AND (p.prosecdef OR has_function_privilege('public', p.oid, 'EXECUTE'))));

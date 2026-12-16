@@ -4317,6 +4317,16 @@
               }
             }
           },
+          "429": {
+            "description": "1006: terlalu banyak pratinjau dan konfirmasi impor dari akun ini (30 per menit, dihitung bersama).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
           "503": {
             "description": "Layanan tidak tersedia.",
             "content": {
@@ -4438,7 +4448,7 @@
             }
           },
           "404": {
-            "description": "Grup tujuan tidak ditemukan, sudah dihapus, atau milik perusahaan lain; tidak ada yang tersimpan.",
+            "description": "Grup tujuan tidak ditemukan, sudah dihapus, atau milik perusahaan lain, atau ID impor milik perusahaan lain; tidak ada yang tersimpan.",
             "content": {
               "application/json": {
                 "schema": {
@@ -4479,6 +4489,16 @@
           },
           "422": {
             "description": "Parameter tidak valid, seluruh berkas ditolak (isian `file`), atau tidak ada peserta baru maupun anggota grup baru (`nothing_to_import`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "1006: terlalu banyak pratinjau dan konfirmasi impor dari akun ini (30 per menit, dihitung bersama).",
             "content": {
               "application/json": {
                 "schema": {
@@ -6290,6 +6310,17 @@
             "format": "int64",
             "example": 305250
           },
+          "tax_invoice": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CorporateInvoiceTaxInvoiceDto",
+                "description": "Faktur pajak yang diterbitkan klinik pelaksana di luar aplikasi, bila nomornya sudah dicatat Keuangan Ruang Sehat\n(US-1926 AC4). Invoice ini sendiri bukan faktur pajak."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "tax_rate_bp": {
             "type": "integer",
             "format": "int32",
@@ -6547,6 +6578,26 @@
             "type": "integer",
             "format": "int64",
             "example": 3052500
+          }
+        }
+      },
+      "CorporateInvoiceTaxInvoiceDto": {
+        "type": "object",
+        "description": "Nomor dan tanggal faktur pajak klinik yang berlaku (US-1926 AC4).",
+        "required": [
+          "tax_invoice_number",
+          "tax_invoice_date"
+        ],
+        "properties": {
+          "tax_invoice_date": {
+            "type": "string",
+            "format": "date",
+            "example": "2026-12-15"
+          },
+          "tax_invoice_number": {
+            "type": "string",
+            "example": "010.000-26.12345678",
+            "maxLength": 64
           }
         }
       },

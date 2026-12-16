@@ -1168,3 +1168,209 @@ async fn xlsx_is_previewed_and_confirmed_and_dangerous_workbooks_are_rejected() 
     assert_eq!(w.participants(a.client).await, 1);
     assert_eq!(w.batches(a.client).await, 1);
 }
+
+/// Tanggal lahir `years` tahun sebelum tanggal WIB hari ini (aturan tanggal aplikasi: `billing::domain::wib_date`),
+/// ditambah `days` hari, sebagai `YYYY-MM-DD`.
+fn wib_birth(years: i32, days: i64) -> String {
+    use foundation::Clock as _;
+    let today = SystemClock
+        .now()
+        .to_offset(time::UtcOffset::from_hms(7, 0, 0).unwrap())
+        .date();
+    let year = today.year() - years;
+    let d = today.replace_year(year).unwrap_or_else(|_| {
+        time::Date::from_calendar_date(year, time::Month::February, 28).unwrap()
+    }) + time::Duration::days(days);
+    format!("{:04}-{:02}-{:02}", d.year(), u8::from(d.month()), d.day())
+}
+
+// trace: US-1907 AC8 (CR-051): ID impor (batch) milik perusahaan lain = 404 tanpa efek dan tanpa bocor hasil; AC7 (tabel
+// batch hanya jumlah dan sidik, tanpa kolom isi baris)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn foreign_import_batch_is_not_found_and_batches_hold_no_row_content() {
+    let w = world().await;
+    let a = w.company("BatchA").await;
+    let b = w.company("BatchB").await;
+    let csv = format!("{HEAD}Ani Batch,ani.batch@contoh.co.id,,1990-01-01,\r\n");
+    let p = w.preview(&a.hr, None, csv.as_bytes()).await;
+    let version = p["preview_version"].as_str().unwrap().to_string();
+    let id = new_id().to_string();
+    let r = w
+        .csv(&a.hr, &confirm_path(&id, &version, None), csv.as_bytes())
+        .await;
+    assert_eq!(r.status, 201, "{}", r.body);
+
+    // HR B memakai ID batch A (berkas sama, sidik A atau sidik B sendiri): 404 seperti tidak ada, bukan hasil A.
+    let pb = w.preview(&b.hr, None, csv.as_bytes()).await;
+    for v in [version.as_str(), pb["preview_version"].as_str().unwrap()] {
+        let r = w
+            .csv(&b.hr, &confirm_path(&id, v, None), csv.as_bytes())
+            .await;
+        assert_eq!((r.status, rc(&r)), (404, "3001".into()), "{}", r.body);
+        assert!(!r.body.contains(&a.client.to_string()) && !r.body.contains("counts"));
+    }
+    assert_eq!(w.participants(b.client).await, 0);
+    assert_eq!(w.batches(b.client).await, 0);
+    assert_eq!(w.batches(a.client).await, 1);
+    // Pemilik tetap mendapat kiriman ulangnya.
+    let again = w
+        .csv(&a.hr, &confirm_path(&id, &version, None), csv.as_bytes())
+        .await;
+    assert_eq!(again.status, 200, "{}", again.body);
+
+    // AC7: batch hanya menyimpan jumlah, grup, pembuat, waktu, dan sidik kiriman; tidak ada kolom isi berkas.
+    let columns: Vec<String> = sqlx::query_scalar(
+        "SELECT column_name::text FROM information_schema.columns \
+         WHERE table_schema = 'app' AND table_name = 'participant_import_batch'",
+    )
+    .fetch_all(&w.app)
+    .await
+    .unwrap();
+    assert!(!columns.is_empty());
+    for c in &columns {
+        assert!(
+            c.ends_with("_count")
+                || c.ends_with("_id")
+                || c.ends_with("_at")
+                || c.ends_with("_by")
+                || c == "id"
+                || c == "request_sha256",
+            "kolom tak terduga: {c}"
+        );
+    }
+}
+
+// trace: US-1907 AC13 (`[USER]` owner AC13 = A 2026-12-16: di bawah 18 tahun ditolak, tepat 18 tahun hari ini WIB
+// diterima), US-1918 AC4 (formulir memakai aturan yang sama), TD-589 (alias header, jebakan Excel nomor HP/tanggal
+// sebagai angka), TD-622 (angka 16 digit)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn minors_excel_number_traps_and_header_aliases() {
+    let w = world().await;
+    let a = w.company("Umur").await;
+    let adult = wib_birth(18, 0);
+    let minor = wib_birth(18, 1);
+    let csv = format!(
+        "Nama Lengkap;Email;Nomor HP;Tanggal Lahir;Nomor Induk Karyawan\r\n\
+         Tepat Delapan Belas;tepat@contoh.co.id;;{adult};\r\n\
+         Kurang Sehari;kurang@contoh.co.id;;{minor};\r\n"
+    );
+    let p = w.preview(&a.hr, None, csv.as_bytes()).await;
+    assert_eq!(statuses(&p), ["new", "invalid"]);
+    assert_eq!(p["discarded_columns"], json!([]));
+    assert_eq!(
+        p["rows"][1]["issues"],
+        json!([{"field": "birth_date", "code": "underage", "first_row": null}])
+    );
+    assert!(!serde_json::to_string(&p).unwrap().contains(&minor));
+    let r = w
+        .csv(
+            &a.hr,
+            &confirm_path(
+                &new_id().to_string(),
+                p["preview_version"].as_str().unwrap(),
+                None,
+            ),
+            csv.as_bytes(),
+        )
+        .await;
+    assert_eq!(r.status, 201, "{}", r.body);
+    assert_eq!(w.participants(a.client).await, 1);
+
+    // Formulir tambah satu peserta (US-1918 AC4 = US-1907 AC13): aturan yang sama.
+    let form = |birth: &str| {
+        json!({
+            "corporate_participant_id": new_id().to_string(),
+            "full_name": "Peserta Formulir",
+            "email": format!("form{}@contoh.co.id", random_hex(4)),
+            "birth_date": birth,
+        })
+    };
+    let r = w.send(&a.hr, "POST", PARTICIPANTS, &form(&minor)).await;
+    assert_eq!(r.status, 422, "{}", r.body);
+    assert_eq!(
+        field_codes(&r),
+        [("birth_date".to_string(), "underage".to_string())]
+    );
+    assert!(
+        r.body
+            .contains("Peserta di bawah 18 tahun belum dapat ditambahkan")
+    );
+    let r = w.send(&a.hr, "POST", PARTICIPANTS, &form(&adult)).await;
+    assert_eq!(r.status, 201, "{}", r.body);
+
+    // XLSX: nomor HP sebagai angka (0 depan hilang), tanggal lahir serial tanpa gaya tanggal, nomor induk 16 digit.
+    let head = format!(
+        r#"<row r="1">{}{}{}{}{}</row>"#,
+        text_cell("A1", "Nama"),
+        text_cell("B1", "Email"),
+        text_cell("C1", "Nomor HP"),
+        text_cell("D1", "Tanggal Lahir"),
+        text_cell("E1", "Nomor Induk Karyawan")
+    );
+    let sheet = format!(
+        r#"{head}<row r="2">{}{}<c r="C2"><v>81234567801</v></c>{}</row><row r="3">{}{}{}<c r="D3"><v>32874</v></c></row><row r="4">{}{}{}{}<c r="E4"><v>1234567890123456</v></c></row>"#,
+        text_cell("A2", "Excel Satu"),
+        text_cell("B2", "excel1@contoh.co.id"),
+        text_cell("D2", "1990-01-01"),
+        text_cell("A3", "Excel Dua"),
+        text_cell("B3", "excel2@contoh.co.id"),
+        text_cell("C3", "081234567802"),
+        text_cell("A4", "Excel Tiga"),
+        text_cell("B4", "excel3@contoh.co.id"),
+        text_cell("C4", "081234567803"),
+        text_cell("D4", "1990-01-01"),
+    );
+    let r = w
+        .raw(&a.hr, PREVIEWS, XLSX, &workbook(&sheet, SHEET_TYPE, &[]))
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let p = r.json()["data"].clone();
+    assert_eq!(statuses(&p), ["invalid", "invalid", "invalid"]);
+    let issues: Vec<Value> = p["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["issues"].clone())
+        .collect();
+    assert_eq!(
+        issues,
+        [
+            json!([{"field": "phone", "code": "number_cell", "first_row": null}]),
+            json!([{"field": "birth_date", "code": "number_cell", "first_row": null}]),
+            json!([{"field": "employee_number", "code": "number_precision", "first_row": null}]),
+        ]
+    );
+    assert!(!r.body.contains("81234567801") && !r.body.contains("1234567890123456"));
+}
+
+// trace: TD-589 (batas laju per akun HR untuk pratinjau dan konfirmasi impor, dihitung bersama; `429` `1006`; akun lain
+// tidak terpengaruh)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn import_previews_and_confirms_are_rate_limited_per_account() {
+    let w = world().await;
+    let a = w.company("Laju").await;
+    let b = w.company("LajuB").await;
+    let csv = format!("{HEAD}Ani Laju,ani.laju@contoh.co.id,,1990-01-01,\r\n");
+    let budget = rs_backend::app::CORPORATE_PARTICIPANT_IMPORT_BUDGET.per_source;
+    for i in 0..budget {
+        let r = w.csv(&a.hr, PREVIEWS, csv.as_bytes()).await;
+        assert_eq!(r.status, 200, "{i}: {}", r.body);
+    }
+    let r = w.csv(&a.hr, PREVIEWS, csv.as_bytes()).await;
+    assert_eq!((r.status, rc(&r)), (429, "1006".into()), "{}", r.body);
+    common::assert_gagal("POST", "/v1/corporate/participant-import-previews");
+    // Konfirmasi memakai anggaran yang sama: ditolak sebelum berkas diproses, tanpa efek.
+    let r = w
+        .csv(
+            &a.hr,
+            &confirm_path(&new_id().to_string(), &"0".repeat(64), None),
+            csv.as_bytes(),
+        )
+        .await;
+    assert_eq!((r.status, rc(&r)), (429, "1006".into()), "{}", r.body);
+    common::assert_gagal("POST", "/v1/corporate/participant-imports");
+    assert_eq!(w.batches(a.client).await, 0);
+    // Akun HR lain tidak terpengaruh.
+    let p = w.preview(&b.hr, None, csv.as_bytes()).await;
+    assert_eq!(statuses(&p), ["new"]);
+}

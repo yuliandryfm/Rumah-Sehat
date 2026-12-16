@@ -3,11 +3,14 @@
 //! Tanpa I/O dan tanpa jam sistem: menerima hasil urai `participant-import` dan peserta tersimpan yang cocok, lalu
 //! menyusun rencana per baris, jumlah, dan sidik pratinjau.
 //!
-//! - Aturan berkas (KEPUTUSAN-721 usulan, KEPUTUSAN-782, KEPUTUSAN-1429): header `nama`, `email`, `nomor_hp`,
-//!   `tanggal_lahir`, `nomor_induk_karyawan` (opsional), `nik` (dibuang sampai PT-66, KEPUTUSAN-1428); pemisah koma
-//!   atau titik koma (yang pertama membuat header dikenali); tanggal `YYYY-MM-DD`; umur maksimum 120 tahun (US-105
-//!   AC1a); paling banyak 2.000 baris dan 2.097.152 byte (PB-23). Kolom dan sel dibatasi [`import_limits`]. Berkas CSV
-//!   atau XLSX (lembar pertama), dikenali dari isi; XLSX tunduk pada batas arsip (AC11).
+//! - Aturan berkas (KEPUTUSAN-721 usulan, KEPUTUSAN-782, KEPUTUSAN-1429): header `nama` (atau `nama lengkap`, label
+//!   formulir peserta US-1918), `email`, `nomor_hp`, `tanggal_lahir`, `nomor_induk_karyawan` (opsional), `nik` (dibuang
+//!   sampai PT-66, KEPUTUSAN-1428), tanpa beda huruf dan spasi/garis bawah (`Nomor HP` = `nomor_hp`, TD-589); pemisah
+//!   koma atau titik koma (yang pertama membuat header dikenali); tanggal `YYYY-MM-DD`; umur maksimum 120 tahun (US-105
+//!   AC1a); umur minimum [`participant_min_age_years`] (AC13, `[USER]` 18 tahun); paling banyak 2.000 baris dan 2.097.152
+//!   byte (PB-23). Kolom dan sel dibatasi [`import_limits`]. Berkas CSV atau XLSX (lembar pertama), dikenali dari isi;
+//!   XLSX tunduk pada batas arsip (AC11) dan jebakan format Excel (sel angka di nomor HP/tanggal lahir, angka 16 digit
+//!   atau lebih) ditolak per field (TD-589, TD-622).
 //! - Pencocokan dengan peserta tersimpan (KEPUTUSAN-1431, KEPUTUSAN-1433): semua pengenal yang terisi di baris (email,
 //!   nomor HP, nomor induk karyawan tanpa beda huruf) harus menunjuk satu peserta aktif yang sama. Tidak menunjuk siapa
 //!   pun = peserta baru; satu = "sudah terdaftar" (data tersimpan tidak diubah, field yang berbeda hanya disebut
@@ -59,9 +62,23 @@ const MAX_CELL_TEXT_BYTES: usize = 8_388_608;
 /// US-105 AC1a.
 const MAX_AGE_YEARS: u16 = 120;
 
-/// Header yang diterima (KEPUTUSAN-721 usulan, KEPUTUSAN-1429). Dicocokkan tanpa beda huruf besar ASCII.
+/// **US-1907 AC13 (PT-77): peserta di bawah 18 tahun ditolak** `[USER]` (jawaban owner AC13 = A, Telegram 2026-12-16
+/// 05:22 UTC; peserta anak belum didukung di rilis pertama karena persetujuan wali UU PDP belum ada alurnya). Umur
+/// dihitung terhadap tanggal WIB hari ini: tepat 18 tahun hari ini diterima. Baris ditolak per field `birth_date` kode
+/// `underage` ("Peserta di bawah 18 tahun belum dapat diimpor"). Satu-satunya tempat aturan ini diputuskan, dipakai
+/// juga formulir tambah/ubah satu peserta (US-1918 AC4, "sama dengan US-1907 AC13") lewat `domain.rs`.
+pub(super) const PARTICIPANT_MIN_AGE_YEARS: Option<u16> = Some(18);
+
+/// Umur minimum peserta impor ([`PARTICIPANT_MIN_AGE_YEARS`]).
+pub(super) fn participant_min_age_years() -> Option<NonZeroU16> {
+    PARTICIPANT_MIN_AGE_YEARS.and_then(NonZeroU16::new)
+}
+
+/// Header yang diterima (KEPUTUSAN-721 usulan, KEPUTUSAN-1429). Dicocokkan tanpa beda huruf besar ASCII, spasi putih
+/// tepi dibuang, dan spasi atau garis bawah di dalam nama disamakan (TD-589). Alias hanya `nama lengkap` (label isian
+/// nama di formulir peserta US-1918); ejaan lain tidak ditebak.
 pub(super) const HEADERS: HeaderNames<'static> = HeaderNames {
-    name: &["nama"],
+    name: &["nama", "nama_lengkap"],
     email: &["email"],
     phone: &["nomor_hp"],
     birth_date: &["tanggal_lahir"],
@@ -100,6 +117,7 @@ pub(super) fn import_rules(today_wib: Date) -> Rules<'static> {
         date_format: DateFormat::YearMonthDay,
         today: today_wib,
         max_age_years: NonZeroU16::new(MAX_AGE_YEARS),
+        min_age_years: participant_min_age_years(),
         nik: NikPolicy::Discard,
     }
 }
@@ -674,6 +692,36 @@ mod tests {
         assert!(parse_preview_version(&base).is_some());
         assert!(parse_preview_version(&base.to_uppercase()).is_none());
         assert!(parse_preview_version("abc").is_none());
+    }
+
+    // trace: US-1907 AC13 (`[USER]` owner AC13 = A 2026-12-16: tolak di bawah 18 tahun; tepat 18 tahun hari ini diterima)
+    #[test]
+    fn minors_are_rejected_by_the_single_age_rule() {
+        assert_eq!(PARTICIPANT_MIN_AGE_YEARS, Some(18));
+        // Hari ini 2026-12-08: lahir 2008-12-08 tepat 18 tahun.
+        let p = parsed("Dewasa,a@contoh.co.id,,2008-12-08,\nRemaja,b@contoh.co.id,,2008-12-09,\n");
+        let plan = plan(&p, &[], &HashSet::new(), false);
+        assert_eq!(kinds(&plan), ["new", "invalid"]);
+        let RowPlan::Invalid(i) = &plan.rows[1].plan else {
+            panic!()
+        };
+        assert_eq!(
+            i.as_slice(),
+            [RowIssue {
+                field: "birth_date",
+                code: "underage",
+                first_row: None
+            }]
+        );
+    }
+
+    // trace: TD-589 (alias header: label formulir "Nama lengkap", spasi dan huruf besar)
+    #[test]
+    fn form_labels_are_accepted_as_headers() {
+        let text = "Nama Lengkap,Email,Nomor HP,Tanggal Lahir,Nomor Induk Karyawan\nAni,ani@contoh.co.id,,1990-01-01,\n";
+        let p = parse(text.as_bytes(), &import_limits(), &import_rules(today())).unwrap();
+        assert_eq!(p.counts.valid, 1);
+        assert!(p.discarded_columns.is_empty());
     }
 
     // trace: US-1907 AC6, AC12 (baris galat tidak membawa isi; nama berawalan rumus ditolak)

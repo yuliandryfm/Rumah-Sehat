@@ -17,9 +17,16 @@
 //!   (KEPUTUSAN-774). Sesudah itu berlaku aturan nama pasien US-105 AC1a (KEPUTUSAN-775): awalan `=`, `+`, `@`
 //!   menolak baris; awalan tanda hubung diterima sebagai teks dan dinetralkan saat ekspor lewat
 //!   `csv_safe::cell` (AC6). Sebelum ekspor berisi nama dipasang: TD-142.
-//! - Batas dari pemanggil tidak punya plafon keras di sini (TD-143).
-//! - Batas usia anak (AC13) TIDAK diperiksa: `[TIDAK DIKETAHUI]` (PT-77, L-08). Pemanggil wajib memutuskannya
-//!   sebelum mengimpor.
+//! - Batas dari pemanggil punya plafon keras [`ceiling`] (TD-143): batas di atas plafon, atau umur minimum yang tidak
+//!   lebih kecil dari umur maksimum, = [`FileError::InvalidRules`] sebelum byte apa pun dibaca.
+//! - Batas usia anak (AC13, PT-77, L-08) diberikan pemanggil lewat [`Rules::min_age_years`]: `Some(n)` menolak baris
+//!   yang umurnya di bawah `n` tahun ([`Reason::Underage`]); `None` = tidak diperiksa.
+//! - Jebakan Excel (TD-589, TD-622): sel angka XLSX di kolom nomor HP atau tanggal lahir (nol depan atau `+` hilang,
+//!   serial tanggal tanpa gaya tanggal) ditolak [`Reason::NumberCell`]; sel angka 16 digit atau lebih di kolom mana
+//!   pun yang dibaca ditolak [`Reason::ImpreciseNumber`] karena Excel hanya menyimpan 15 digit bermakna. Keduanya
+//!   meminta HR memformat kolom sebagai teks, bukan memperbaiki nilai diam-diam.
+//! - Header dicocokkan setelah spasi putih tepi dibuang, huruf ASCII dikecilkan, dan setiap deret spasi putih atau
+//!   garis bawah di dalamnya disamakan menjadi satu garis bawah (`Nomor HP` = `nomor_hp`).
 //! - Duplikat dalam berkas memakai email, nomor HP, nomor induk karyawan (tanpa beda huruf), dan NIK. Pencocokan dengan
 //!   peserta tersimpan di perusahaan yang sama (bagian kedua AC5, CR-051 KEPUTUSAN-1420/1433) diperiksa pemanggil.
 //! - [`validate_entry`] memakai aturan field yang sama untuk satu peserta dari formulir menu Peserta (CR-051
@@ -43,7 +50,34 @@ use std::fmt;
 use std::num::{NonZeroU16, NonZeroUsize};
 use time::Date;
 
-/// Batas sumber daya; semuanya wajib diisi pemanggil (PB-23). Sengaja tanpa `Default`.
+/// Plafon keras untuk nilai dari pemanggil (TD-143). Batas teknis pencegah salah konfigurasi (misalnya PB-23 yang diubah
+/// Super Admin ke angka sangat besar), bukan angka bisnis: beberapa kali nilai yang dipakai backend (2 MiB, 2.000 baris,
+/// 32 kolom, 1.024 byte per sel, umur 120 tahun; batas arsip KEPUTUSAN-1648).
+pub mod ceiling {
+    /// Ukuran berkas.
+    pub const MAX_BYTES: usize = 8 * 1024 * 1024;
+    /// Baris data.
+    pub const MAX_ROWS: usize = 10_000;
+    /// Kolom per baris.
+    pub const MAX_COLUMNS: usize = 256;
+    /// Byte per sel.
+    pub const MAX_CELL_BYTES: usize = 4_096;
+    /// Umur (tahun), untuk umur maksimum maupun minimum.
+    pub const MAX_AGE_YEARS: u16 = 150;
+    /// Entri arsip XLSX.
+    pub const MAX_ENTRIES: usize = 1_024;
+    /// Byte terurai seluruh arsip, juga plafon setiap batas byte arsip lainnya.
+    pub const MAX_UNPACKED_BYTES: usize = 64 * 1024 * 1024;
+    /// Rasio kompresi.
+    pub const MAX_RATIO: usize = 1_000;
+    /// Nilai atribut `styles.xml`.
+    pub const MAX_STYLE_ATTRIBUTE_BYTES: usize = 4_096;
+    /// Rekaman gaya per jenis.
+    pub const MAX_STYLE_RECORDS: usize = 16_384;
+}
+
+/// Batas sumber daya; semuanya wajib diisi pemanggil (PB-23). Sengaja tanpa `Default`. Setiap nilai dibatasi
+/// [`ceiling`].
 #[derive(Debug, Clone, Copy)]
 pub struct Limits {
     /// Ukuran berkas (byte), termasuk BOM.
@@ -133,6 +167,9 @@ pub struct Rules<'a> {
     pub today: Date,
     /// Umur maksimum; `None` = tidak diperiksa.
     pub max_age_years: Option<NonZeroU16>,
+    /// Umur minimum (batas usia anak, US-1907 AC13, PT-77): baris yang umurnya di bawah ini ditolak
+    /// [`Reason::Underage`]; `None` = tidak diperiksa. Harus lebih kecil dari `max_age_years` bila keduanya ada.
+    pub min_age_years: Option<NonZeroU16>,
     pub nik: NikPolicy<'a>,
 }
 
@@ -165,6 +202,14 @@ pub enum Reason {
     InFuture,
     /// Tanggal lahir melewati umur maksimum dari pemanggil.
     TooOld,
+    /// Umur di bawah umur minimum dari pemanggil (batas usia anak, US-1907 AC13).
+    Underage,
+    /// XLSX: sel angka di kolom nomor HP atau tanggal lahir (nol depan atau `+` hilang, serial tanggal tanpa gaya
+    /// tanggal); kolom harus berformat teks atau tanggal (TD-589).
+    NumberCell,
+    /// XLSX: sel angka 16 digit atau lebih; Excel hanya menyimpan 15 digit bermakna sehingga nilainya tidak dapat
+    /// dipercaya (TD-622).
+    ImpreciseNumber,
     /// Jumlah kolom berbeda dari header.
     ColumnCount,
     /// Sama dengan baris sebelumnya di berkas ini.
@@ -183,6 +228,9 @@ impl Reason {
             Self::ControlCharacter => "control_character",
             Self::InFuture => "in_future",
             Self::TooOld => "too_old",
+            Self::Underage => "underage",
+            Self::NumberCell => "number_cell",
+            Self::ImpreciseNumber => "number_precision",
             Self::ColumnCount => "column_count",
             Self::Duplicate { .. } => "duplicate",
         }
@@ -258,7 +306,8 @@ pub struct ParsedUpload {
 /// Galat seluruh berkas (AC3), tanpa isi.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FileError {
-    /// Aturan pemanggil tidak sah (nama header kosong atau dipakai dua kali, tanpa pemisah).
+    /// Aturan pemanggil tidak sah (nama header kosong atau dipakai dua kali, tanpa pemisah, batas di atas [`ceiling`],
+    /// atau umur minimum tidak lebih kecil dari umur maksimum).
     InvalidRules,
     TooLarge,
     Empty,

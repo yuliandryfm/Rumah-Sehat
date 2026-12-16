@@ -134,6 +134,8 @@ tables = [
   "b2b_fund_split_instruction_line",
   "b2b_payment_receipt",
   "b2b_payment_capture",
+  # Nomor faktur pajak klinik per invoice Lunas (US-1926 AC4-AC5, CR-057 Paket 4A, submodul corporate/billing).
+  "b2b_invoice_tax_invoice_ref",
   # Peserta perusahaan (CR-051 US-1918, submodul corporate/participant).
   "corporate_participant",
   # Grup peserta dan keanggotaannya (CR-051 P3, US-1919, submodul corporate/participant).
@@ -214,7 +216,7 @@ tables = [
 [modules.ordering]
 tables = [
   "order_status_transition", "patient_order", "order_status_event", "order_state", "appointment",
-  "order_price_quote", "inventory_hold",
+  "order_price_quote", "inventory_hold", "order_reminder",
 ]
 
 # Halaman Audit Log (US-1502; kode modul 14): hanya membaca database audit lewat crate audit-store (login

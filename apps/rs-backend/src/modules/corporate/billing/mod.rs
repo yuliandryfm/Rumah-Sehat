@@ -8,7 +8,8 @@
 //! persetujuan Keuangan untuk Beranda staf (`staff_home.rs`). CR-051 P6 (US-1920): sisi invoice pembatalan pesanan oleh HR
 //! (`order_cancel.rs`, dipanggil `order::cancel`). CR-057 Paket 3 (US-1921, US-1922): pembayaran HR lewat payment
 //! gateway (`gateway_payment*.rs`), pelunasan otomatis oleh penerima kanal korporat (`gateway_payment_sink.rs`), dan
-//! halaman bayar DOKU tiruan untuk demo (`gateway_payment_sim.rs`, KEPUTUSAN-1773).
+//! halaman bayar DOKU tiruan untuk demo (`gateway_payment_sim.rs`, KEPUTUSAN-1773). CR-057 Paket 4A (US-1926 AC4-AC5):
+//! nomor faktur pajak klinik dicatat Keuangan atas invoice Lunas, koreksi lewat pembalik (`tax_invoice_ref.rs`).
 
 pub(super) mod config;
 mod document;
@@ -34,6 +35,7 @@ mod replace;
 pub(super) mod repo;
 pub(super) mod service;
 pub(super) mod staff_home;
+mod tax_invoice_ref;
 
 use crate::app::AppState;
 use authz::PolicyRouter;

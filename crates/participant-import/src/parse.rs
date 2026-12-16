@@ -1,10 +1,10 @@
 //! Pemeriksaan berkas, pengenalan header, validasi baris, dan duplikat dalam berkas.
 
 use crate::scan::Scanner;
-use crate::xlsx;
+use crate::xlsx::{self, CellKind};
 use crate::{
     Counts, Field, FileError, Issue, Limits, NikPolicy, Outcome, ParsedUpload, Participant,
-    ParticipantNik, Reason, Row, Rules, fields,
+    ParticipantNik, Reason, Row, Rules, ceiling, fields,
 };
 use crypto::BLIND_INDEX_LEN;
 use foundation::Sensitive;
@@ -37,7 +37,7 @@ struct Seen {
 
 /// Mengurai dan memvalidasi satu berkas CSV atau XLSX (US-1907 AC3, AC4, AC5 dalam berkas, AC6, AC10, AC11, AC12).
 pub fn parse(bytes: &[u8], limits: &Limits, rules: &Rules<'_>) -> Result<ParsedUpload, FileError> {
-    if !rules_ok(rules) {
+    if !rules_ok(rules) || !limits_ok(limits) {
         return Err(FileError::InvalidRules);
     }
     if bytes.len() > limits.max_bytes.get() {
@@ -47,39 +47,66 @@ pub fn parse(bytes: &[u8], limits: &Limits, rules: &Rules<'_>) -> Result<ParsedU
         let sheet = xlsx::read(bytes, limits, rules.date_format)?;
         let columns = recognize(&sheet.header, rules)?;
         let mut rows = sheet.rows.into_iter();
-        return collect(columns, limits, rules, |cells| {
-            Ok(rows.next().map(|(number, row)| {
-                *cells = row;
-                number
+        return collect(columns, limits, rules, |cells, kinds| {
+            Ok(rows.next().map(|row| {
+                *cells = row.cells;
+                *kinds = row.kinds;
+                row.number
             }))
         });
     }
     let text = checked_text(bytes)?;
     let (mut scanner, columns) = open(text, limits, rules)?;
-    collect(columns, limits, rules, |cells| {
+    collect(columns, limits, rules, |cells, _| {
         Ok(scanner.read(cells)?.then_some(scanner.row))
     })
 }
 
-/// Memvalidasi setiap baris data dari `next` (mengisi sel, mengembalikan nomor baris; `None` = habis).
+/// Semua batas dari pemanggil di bawah plafon keras (TD-143).
+fn limits_ok(l: &Limits) -> bool {
+    let a = &l.archive;
+    let bytes = ceiling::MAX_UNPACKED_BYTES;
+    l.max_bytes.get() <= ceiling::MAX_BYTES
+        && l.max_rows.get() <= ceiling::MAX_ROWS
+        && l.max_columns.get() <= ceiling::MAX_COLUMNS
+        && l.max_cell_bytes.get() <= ceiling::MAX_CELL_BYTES
+        && a.max_entries.get() <= ceiling::MAX_ENTRIES
+        && a.max_ratio.get() <= ceiling::MAX_RATIO
+        && a.max_style_attribute_bytes.get() <= ceiling::MAX_STYLE_ATTRIBUTE_BYTES
+        && a.max_style_records.get() <= ceiling::MAX_STYLE_RECORDS
+        && [
+            a.max_unpacked_bytes,
+            a.max_entry_bytes,
+            a.max_shared_strings_bytes,
+            a.max_styles_bytes,
+            a.max_style_copy_bytes,
+            a.max_cell_text_bytes,
+        ]
+        .iter()
+        .all(|v| v.get() <= bytes)
+}
+
+/// Memvalidasi setiap baris data dari `next` (mengisi sel dan asal sel, mengembalikan nomor baris; `None` = habis).
+/// CSV tidak mengisi asal sel: semua dianggap teks.
 fn collect<'a>(
     columns: Columns,
     limits: &Limits,
     rules: &Rules<'_>,
-    mut next: impl FnMut(&mut Vec<Cow<'a, str>>) -> Result<Option<usize>, FileError>,
+    mut next: impl FnMut(&mut Vec<Cow<'a, str>>, &mut Vec<CellKind>) -> Result<Option<usize>, FileError>,
 ) -> Result<ParsedUpload, FileError> {
     let mut seen = Seen::default();
     let mut cells = Vec::new();
+    let mut kinds = Vec::new();
     let mut rows = Vec::new();
     let mut counts = Counts::default();
-    while let Some(number) = next(&mut cells)? {
+    while let Some(number) = next(&mut cells, &mut kinds)? {
         if cells.iter().all(|c| fields::blank(c)) {
             continue;
         }
         if rows.len() >= limits.max_rows.get() {
             return Err(FileError::TooManyRows);
         }
-        let outcome = validate(&cells, &columns, rules, &mut seen, number)?;
+        let outcome = validate(&cells, &kinds, &columns, rules, &mut seen, number)?;
         match outcome {
             Outcome::Valid(_) => counts.valid += 1,
             Outcome::Invalid(_) => counts.invalid += 1,
@@ -98,8 +125,23 @@ fn collect<'a>(
     })
 }
 
+/// Kunci header: spasi putih tepi dibuang, huruf ASCII dikecilkan, dan setiap deret spasi putih atau garis bawah di
+/// dalamnya menjadi satu garis bawah (`" Nomor  HP "` = `nomor_hp`; TD-589 alias header).
 fn header_key(s: &str) -> String {
-    fields::trim(s).to_ascii_lowercase()
+    let mut out = String::with_capacity(s.len());
+    let mut gap = false;
+    for c in s.chars() {
+        if c.is_whitespace() || c == '_' {
+            gap = true;
+            continue;
+        }
+        if gap && !out.is_empty() {
+            out.push('_');
+        }
+        gap = false;
+        out.push(c.to_ascii_lowercase());
+    }
+    out
 }
 
 fn header_table<'a>(rules: &Rules<'a>) -> [(Field, &'a [&'a str]); 6] {
@@ -127,7 +169,18 @@ fn rules_ok(rules: &Rules<'_>) -> bool {
     let has_empty = all.iter().any(String::is_empty);
     all.sort_unstable();
     all.dedup();
-    all.len() == total && !has_empty && !rules.delimiters.is_empty()
+    let age_ok =
+        |a: Option<std::num::NonZeroU16>| a.is_none_or(|y| y.get() <= ceiling::MAX_AGE_YEARS);
+    let ages_ordered = match (rules.min_age_years, rules.max_age_years) {
+        (Some(min), Some(max)) => min < max,
+        _ => true,
+    };
+    all.len() == total
+        && !has_empty
+        && !rules.delimiters.is_empty()
+        && age_ok(rules.max_age_years)
+        && age_ok(rules.min_age_years)
+        && ages_ordered
 }
 
 /// Teks CSV. Ukuran sudah diperiksa dan ZIP sudah dipisahkan; jenis ditentukan dari isi, bukan ekstensi (ADR-028
@@ -244,8 +297,30 @@ fn required<T>(s: &str, rule: impl FnOnce(&str) -> Result<T, Reason>) -> Result<
     }
 }
 
+/// Jebakan format Excel (TD-589, TD-622): angka 16 digit atau lebih di kolom mana pun yang dibaca; sel angka di kolom
+/// nomor HP (nol depan atau `+` sudah hilang) atau tanggal lahir (serial tanpa gaya tanggal). Nilai tidak diperbaiki.
+fn excel_trap(kind: CellKind, field: Field) -> Option<Reason> {
+    match (kind, field) {
+        (CellKind::ImpreciseNumber, _) => Some(Reason::ImpreciseNumber),
+        (CellKind::Number, Field::Phone | Field::BirthDate) => Some(Reason::NumberCell),
+        _ => None,
+    }
+}
+
+/// Aturan field didahului pemeriksaan jebakan Excel sel itu.
+fn guarded<T>(
+    trap: Option<Reason>,
+    rule: impl FnOnce(&str) -> Result<T, Reason>,
+) -> impl FnOnce(&str) -> Result<T, Reason> {
+    move |s| match trap {
+        Some(reason) => Err(reason),
+        None => rule(s),
+    }
+}
+
 fn validate(
     cells: &[Cow<'_, str>],
+    kinds: &[CellKind],
     columns: &Columns,
     rules: &Rules<'_>,
     seen: &mut Seen,
@@ -265,27 +340,62 @@ fn validate(
             .and_then(|i| cells.get(i))
             .map_or("", |c| fields::trim(c))
     };
+    let trap = |column: Option<usize>, field: Field| {
+        let kind = column
+            .and_then(|i| kinds.get(i))
+            .copied()
+            .unwrap_or_default();
+        excel_trap(kind, field)
+    };
     let (raw_email, raw_phone) = (raw(columns.email), raw(columns.phone));
-    let name = take(&mut issues, Field::Name, fields::name(raw(columns.name)));
+    let name = required(
+        raw(columns.name),
+        guarded(trap(columns.name, Field::Name), fields::name),
+    );
+    let name = take(&mut issues, Field::Name, name);
     if fields::blank(raw_email) && fields::blank(raw_phone) {
         issues.push(Issue {
             field: Field::Contact,
             reason: Reason::Required,
         });
     }
-    let email = optional(raw_email, fields::email);
+    let email = optional(
+        raw_email,
+        guarded(trap(columns.email, Field::Email), fields::email),
+    );
     let email = take(&mut issues, Field::Email, email).flatten();
-    let phone = optional(raw_phone, fields::phone);
+    let phone = optional(
+        raw_phone,
+        guarded(trap(columns.phone, Field::Phone), fields::phone),
+    );
     let phone = take(&mut issues, Field::Phone, phone).flatten();
-    let birth = required(raw(columns.birth_date), |s| {
-        fields::birth_date(s, rules.date_format, rules.today, rules.max_age_years)
-    });
+    let birth = required(
+        raw(columns.birth_date),
+        guarded(trap(columns.birth_date, Field::BirthDate), |s| {
+            fields::birth_date(
+                s,
+                rules.date_format,
+                rules.today,
+                rules.max_age_years,
+                rules.min_age_years,
+            )
+        }),
+    );
     let birth_date = take(&mut issues, Field::BirthDate, birth);
-    let employee = optional(raw(columns.employee_number), crate::entry::employee_number);
+    let employee = optional(
+        raw(columns.employee_number),
+        guarded(
+            trap(columns.employee_number, Field::EmployeeNumber),
+            crate::entry::employee_number,
+        ),
+    );
     let employee_number = take(&mut issues, Field::EmployeeNumber, employee).flatten();
     let mut nik = None;
     if let NikPolicy::Required(keyring) = rules.nik {
-        let parsed = required(raw(columns.nik), fields::nik);
+        let parsed = required(
+            raw(columns.nik),
+            guarded(trap(columns.nik, Field::Nik), fields::nik),
+        );
         if let Some(value) = take(&mut issues, Field::Nik, parsed) {
             let blind_index = keyring.compute(&value).map_err(|_| FileError::NikIndex)?;
             nik = Some(ParticipantNik {

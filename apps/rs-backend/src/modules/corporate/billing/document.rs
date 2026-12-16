@@ -4,7 +4,8 @@
 //!   atau tidak ada = `404`, tanpa berkas dan tanpa event audit).
 //! - Isi sama dengan detail di layar (US-1909 AC1): nomor, status, tanggal terbit, jatuh tempo, data perusahaan
 //!   (salinan saat terbit), baris paket tanpa peserta (AB-87), subtotal, pajak, total, rekening tujuan (salinan saat
-//!   terbit, KEPUTUSAN-1323), rujukan invoice yang digantikan atau penggantinya. Tanpa margin dan harga rekanan (AB-13).
+//!   terbit, KEPUTUSAN-1323), rujukan invoice yang digantikan atau penggantinya, dan nomor serta tanggal faktur pajak
+//!   klinik yang berlaku bila sudah dicatat Keuangan (US-1926 AC4). Tanpa margin dan harga rekanan (AB-13).
 //! - Berkas dibentuk di memori lewat crate `pdf-text` (tanpa dependensi, keputusan orkestrator Q1 = B). Karakter di luar
 //!   Latin-1 diganti `?`.
 //! - E-12 `b2b_invoice_downloaded` (PRD §7.1 E-12 "Ekspor atau unduh data") bertenant perusahaan dicatat di transaksi
@@ -239,6 +240,11 @@ pub(super) fn render(v: &InvoiceDetailView, made_at: OffsetDateTime) -> Vec<u8> 
     if let Some(new) = &v.replaced_by {
         w.pair("Digantikan oleh invoice", &new.number);
     }
+    // US-1926 AC4: rujukan faktur pajak yang diterbitkan klinik di luar aplikasi, bila sudah dicatat Keuangan.
+    if let Some(t) = &v.tax_invoice {
+        w.pair("Nomor faktur pajak klinik", &t.number);
+        w.pair("Tanggal faktur pajak", &tanggal(t.date));
+    }
     w.gap(8);
     w.text(12, Font::Bold, "Ditagihkan kepada");
     for l in wrap(&v.company_legal_name, 80) {
@@ -431,6 +437,7 @@ mod tests {
                 number: "IV-261205-AAAAAA".into(),
             }),
             replaced_by: None,
+            tax_invoice: None,
         }
     }
 
@@ -472,6 +479,28 @@ mod tests {
         // Escape literal: nama perusahaan dengan ( ) \ tidak merusak string.
         let raw = b"(PT Contoh \\(Uji\\) \\\\ Sintetis ??)";
         assert!(pdf.windows(raw.len()).any(|w| w == raw));
+    }
+
+    // trace: US-1926 AC4 (nomor faktur pajak klinik tampil di unduhan bila sudah dicatat; tanpa nomor = tanpa baris)
+    #[test]
+    fn invoice_pdf_prints_the_clinic_tax_invoice_number_only_when_recorded() {
+        let without = render(&view(), datetime!(2026-12-21 06:05:00 UTC));
+        assert!(!contains(&without, "Nomor faktur pajak klinik"));
+        let mut v = view();
+        v.status = InvoiceStatus::Paid;
+        v.tax_invoice = Some(super::super::tax_invoice_ref::ActiveTaxInvoiceRef {
+            number: "010.000-26.12345678".into(),
+            date: date!(2026 - 12 - 15),
+        });
+        let pdf = render(&v, datetime!(2026-12-21 06:05:00 UTC));
+        for s in [
+            "Nomor faktur pajak klinik",
+            "010.000-26.12345678",
+            "Tanggal faktur pajak",
+            "15 Desember 2026",
+        ] {
+            assert!(contains(&pdf, s), "{s}");
+        }
     }
 
     // trace: US-1909 AC6 (AB-87: baris invoice tanpa peserta), AB-13 (tanpa margin dan harga rekanan)

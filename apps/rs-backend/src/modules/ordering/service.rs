@@ -263,7 +263,7 @@ async fn replay(
     own_order(ctx, patient_id, stored.order_id).await.map(Some)
 }
 
-fn parameter_duration(value: i64, unit: ParameterUnit) -> Option<time::Duration> {
+pub(super) fn parameter_duration(value: i64, unit: ParameterUnit) -> Option<time::Duration> {
     let secs_per = match unit {
         ParameterUnit::Minute => 60,
         ParameterUnit::Hour => 3_600,

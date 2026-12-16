@@ -44,6 +44,19 @@ pub fn data_subject_request_decision(completed: bool) -> Notification {
     }
 }
 
+/// Pengingat jadwal layanan terjadwal yang sudah terkonfirmasi (US-1002 AC1, matriks EP-10 baris "Pengingat jadwal
+/// (PB-08)"). Dikirim pada waktu PB-08 (nilai awal 24 jam dan 1 jam sebelum jadwal, dapat diubah Super Admin), jadi
+/// kalimat tidak menyebut sisa waktu. Tanpa nama layanan, rekanan, penerima layanan, atau waktu jadwal (AB-73); rinciannya
+/// dibaca di detail pesanan di aplikasi. Teks DRAF netral `[TIDAK DIKETAHUI]` (TD-135); wajib diganti teks yang disetujui
+/// user sebelum production.
+pub fn appointment_reminder() -> Notification {
+    Notification::from_catalog(
+        "Pengingat jadwal layanan Anda",
+        "Jadwal layanan Anda segera tiba",
+        "Anda memiliki jadwal layanan yang sudah terkonfirmasi dan akan segera dimulai. Buka aplikasi untuk melihat waktu, lokasi, dan kode check-in Anda.",
+    )
+}
+
 /// Label tombol email HR korporat; tujuannya `Branding::app_link` pekerja email korporat (member area web).
 pub const CORPORATE_BUTTON_LABEL: &str = "Buka member area korporat";
 
@@ -127,6 +140,7 @@ pub fn all() -> Vec<Notification> {
         identity_decision(false),
         data_subject_request_decision(true),
         data_subject_request_decision(false),
+        appointment_reminder(),
         corporate_invoice_issued(),
         corporate_invoice_paid(),
         corporate_legal_change_decision(true),

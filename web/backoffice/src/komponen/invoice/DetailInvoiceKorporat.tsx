@@ -2,7 +2,8 @@
 
 import { Alert, Card, Icon, StatTile } from "@rs/ui";
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import type { KlienFaktur } from "../../lib/invoice/faktur.ts";
 import { labelStatusInvoice } from "../../lib/invoice/model.ts";
 import { formatRupiah } from "../../lib/katalog/model.ts";
 import { buatKlienMutasi, type DetailInvoice, type Gagal, type KlienMutasi } from "../../lib/mutasi/klien.ts";
@@ -10,30 +11,38 @@ import { labelProgresBayar, labelStatusCatatan, labelStatusPesanan } from "../..
 import { formatTanggal } from "../../lib/verifikasi/model.ts";
 import { Penanda } from "../mutasi/bersama.tsx";
 import { Halaman } from "../Halaman.tsx";
+import { FakturPajakInvoice } from "./FakturPajakInvoice.tsx";
 
 export interface DetailInvoiceKorporatProps {
   readonly csrfToken: string;
   readonly invoiceId: string;
   /** Hanya untuk test. */
   readonly klien?: KlienMutasi;
+  /** Hanya untuk test. */
+  readonly klienFaktur?: KlienFaktur;
 }
 
 /**
  * Detail invoice B2B untuk Keuangan (US-1910 AC4): total, dibayar (alokasi Berlaku), menunggu persetujuan, sisa
  * tagihan, penanda Dibayar sebagian, daftar pembayaran per mutasi, dan status pesanan. Invoice Lunas hanya bila total
- * alokasi Berlaku sama dengan total invoice (diputuskan server).
+ * alokasi Berlaku sama dengan total invoice (diputuskan server). Nomor faktur pajak klinik dicatat dan dikoreksi di panel
+ * "Faktur pajak klinik" (US-1926 AC4-AC5).
  */
-export function DetailInvoiceKorporat({ csrfToken, invoiceId, klien }: DetailInvoiceKorporatProps) {
+export function DetailInvoiceKorporat({ csrfToken, invoiceId, klien, klienFaktur }: DetailInvoiceKorporatProps) {
   const api = useMemo(() => klien ?? buatKlienMutasi(csrfToken), [klien, csrfToken]);
   const [d, setD] = useState<DetailInvoice | null>(null);
   const [galat, setGalat] = useState<Gagal | null>(null);
 
-  useEffect(() => {
+  const muat = useCallback(() => {
     void api.invoice(invoiceId).then((h) => {
       if (h.ok) setD(h.data);
       else setGalat(h);
     });
   }, [api, invoiceId]);
+
+  useEffect(() => {
+    muat();
+  }, [muat]);
 
   if (galat !== null) {
     return galat.status === 404 ? (
@@ -146,6 +155,14 @@ export function DetailInvoiceKorporat({ csrfToken, invoiceId, klien }: DetailInv
           <p className="rs-field__hint">HR melihat status pesanan ini di Web Korporat.</p>
         </div>
       </div>
+      <FakturPajakInvoice
+        csrfToken={csrfToken}
+        invoiceId={d.b2b_invoice_id}
+        statusInvoice={d.status}
+        faktur={d.tax_invoice_refs}
+        onBerubah={muat}
+        {...(klienFaktur === undefined ? {} : { klien: klienFaktur })}
+      />
     </Halaman>
   );
 }

@@ -1084,6 +1084,47 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/backoffice/v1/corporate-invoices/{b2b_invoice_id}/tax-invoice-refs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mencatat nomor faktur pajak yang diterbitkan klinik pelaksana di luar aplikasi atas invoice Lunas (US-1926 AC4).
+         *     Satu nomor berlaku per invoice; koreksi lewat pembalik lalu catat nomor baru. Tercatat E-08. Aplikasi tidak
+         *     menerbitkan faktur pajak DJP.
+         */
+        post: operations["corporate_invoice_tax_invoice_ref_record"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backoffice/v1/corporate-invoices/{b2b_invoice_id}/tax-invoice-refs/{tax_invoice_ref_id}/reversal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Membalik nomor faktur pajak yang berlaku (koreksi, US-1926 AC4): baris asal tidak diubah, baris pembalik
+         *     ditambahkan (ADR-004). Nomor yang dibalik tidak lagi tampil ke HR. Tercatat E-08.
+         */
+        post: operations["corporate_invoice_tax_invoice_ref_reverse"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/backoffice/v1/corporate-legal-change-requests": {
         parameters: {
             query?: never;
@@ -4415,6 +4456,11 @@ export interface components {
             /** @description Terbit yang melewati jatuh tempo tampil `overdue`. */
             status: components["schemas"]["CorporateInvoiceStatusDto"];
             /**
+             * @description Nomor faktur pajak klinik yang dicatat Keuangan beserta yang sudah dibalik, terbaru dulu (US-1926 AC4). Paling
+             *     banyak satu berstatus `active`.
+             */
+            tax_invoice_refs: components["schemas"]["TaxInvoiceRefDto"][];
+            /**
              * Format: int64
              * @example 3052500
              */
@@ -6494,6 +6540,57 @@ export interface components {
          * @enum {string}
          */
         SystemSource: "own_system" | "rme_minimal";
+        /** @description Permintaan mencatat nomor faktur pajak klinik atas invoice Lunas. */
+        TaxInvoiceRefCreateRequest: {
+            /**
+             * Format: date
+             * @description Tanggal faktur pajak (WIB), tidak setelah hari ini.
+             * @example 2026-12-15
+             */
+            tax_invoice_date: string;
+            /**
+             * @description Nomor faktur pajak dari klinik (spasi tepi dipangkas): 1-64 karakter huruf, angka, titik, tanda hubung, atau
+             *     garis miring. Format resmi menunggu konsultan pajak (PT-73).
+             * @example 010.000-26.12345678
+             */
+            tax_invoice_number: string;
+        };
+        /** @description Bentuk dokumentasi respons nomor faktur pajak yang dicatat. */
+        TaxInvoiceRefCreatedEnvelope: {
+            data: components["schemas"]["TaxInvoiceRefDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /** @description Satu nomor faktur pajak klinik beserta pembaliknya, untuk Keuangan. */
+        TaxInvoiceRefDto: {
+            /** Format: date-time */
+            recorded_at: string;
+            /** @description Dicatat oleh akun pemanggil (tanpa nama admin, KEPUTUSAN-1657). */
+            recorded_by_me: boolean;
+            /** Format: date-time */
+            reversed_at?: string | null;
+            /** @description Dibalik oleh akun pemanggil; `null` bila belum dibalik. */
+            reversed_by_me?: boolean | null;
+            status: components["schemas"]["TaxInvoiceRefStatusDto"];
+            /**
+             * Format: date
+             * @example 2026-12-15
+             */
+            tax_invoice_date: string;
+            /** @example 010.000-26.12345678 */
+            tax_invoice_number: string;
+            /** @example 01890a5d-ac96-774b-bcce-b302099a8059 */
+            tax_invoice_ref_id: string;
+        };
+        /** @description Bentuk dokumentasi respons nomor faktur pajak yang dibalik. */
+        TaxInvoiceRefReversedEnvelope: {
+            data: components["schemas"]["TaxInvoiceRefDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /**
+         * @description Status nomor faktur pajak.
+         * @enum {string}
+         */
+        TaxInvoiceRefStatusDto: "active" | "reversed";
         /** @description Satu baris profil pajak (berlaku atau mendatang). NPWP hanya 4 digit terakhir. */
         TaxProfileDto: {
             /** Format: date-time */
@@ -12118,6 +12215,184 @@ export interface operations {
             };
             /** @description Alasan pembatalan tidak valid atau field tidak dikenal. */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    corporate_invoice_tax_invoice_ref_record: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID invoice (UUID). */
+                b2b_invoice_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TaxInvoiceRefCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description Nomor faktur pajak tercatat dan berlaku. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaxInvoiceRefCreatedEnvelope"];
+                };
+            };
+            /** @description Badan permintaan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan Keuangan. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Invoice tidak ditemukan. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3005: invoice belum Lunas (US-1926 AC5). 3260: invoice sudah punya nomor faktur pajak yang berlaku. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789). */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan bukan application/json. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Nomor atau tanggal faktur tidak valid, atau field tidak dikenal. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    corporate_invoice_tax_invoice_ref_reverse: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID invoice (UUID). */
+                b2b_invoice_id: string;
+                /** @description ID nomor faktur pajak yang dibalik (UUID). */
+                tax_invoice_ref_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Nomor faktur pajak dibalik. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaxInvoiceRefReversedEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan Keuangan. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Invoice atau nomor faktur pajak tidak ditemukan di invoice itu. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3005: nomor faktur pajak sudah dibalik. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
