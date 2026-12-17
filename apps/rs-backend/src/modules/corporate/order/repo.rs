@@ -158,7 +158,8 @@ pub(super) async fn status_history(
 }
 
 /// Satu pesanan untuk daftar backoffice lintas perusahaan (US-1911, TD-738 layar penjadwalan): pesanan, perusahaan
-/// pemilik, rekanan pelaksana, dan jadwal bila ada. Tanpa harga dan data peserta.
+/// pemilik, rekanan pelaksana, dan jadwal berlaku bila ada (perubahan terakhir, atau jadwal awal). Tanpa harga dan data
+/// peserta.
 pub(super) struct BackofficeOrderRow {
     pub(super) id: Uuid,
     pub(super) created_at: OffsetDateTime,
@@ -207,7 +208,8 @@ pub(super) async fn list_all_orders(
         r#"SELECT o.id, o.created_at, o.corporate_client_id, c.legal_name AS company_legal_name, o.partner_id,
                   o.partner_service_offer_id, o.location_kind, o.onsite_address, o.participant_count, s.status,
                   l.service_name AS "locked_service_name?", l.partner_name AS "locked_partner_name?",
-                  sc.starts_at AS "starts_at?", sc.time_zone AS "time_zone?"
+                  COALESCE(ch.starts_at, sc.starts_at) AS "starts_at?",
+                  COALESCE(ch.time_zone, sc.time_zone) AS "time_zone?"
            FROM app.corporate_order o
            JOIN app.corporate_order_state s
              ON s.corporate_order_id = o.id AND s.corporate_client_id = o.corporate_client_id
@@ -215,6 +217,10 @@ pub(super) async fn list_all_orders(
            LEFT JOIN app.corporate_order_price_lock l ON l.corporate_order_id = o.id
            LEFT JOIN app.corporate_order_schedule sc
              ON sc.corporate_order_id = o.id AND sc.corporate_client_id = o.corporate_client_id
+           LEFT JOIN LATERAL (
+             SELECT c.starts_at, c.time_zone FROM app.corporate_order_schedule_change c
+              WHERE c.corporate_order_id = o.id AND c.corporate_client_id = o.corporate_client_id
+              ORDER BY c.revision DESC LIMIT 1) ch ON true
            WHERE ($1::text IS NULL OR s.status = $1)
              AND ($2::timestamptz IS NULL OR $3::uuid IS NULL OR (o.created_at, o.id) < ($2, $3))
            ORDER BY o.created_at DESC, o.id DESC
@@ -238,7 +244,8 @@ pub(super) async fn find_any_order(
         r#"SELECT o.id, o.created_at, o.corporate_client_id, c.legal_name AS company_legal_name, o.partner_id,
                   o.partner_service_offer_id, o.location_kind, o.onsite_address, o.participant_count, s.status,
                   l.service_name AS "locked_service_name?", l.partner_name AS "locked_partner_name?",
-                  sc.starts_at AS "starts_at?", sc.time_zone AS "time_zone?"
+                  COALESCE(ch.starts_at, sc.starts_at) AS "starts_at?",
+                  COALESCE(ch.time_zone, sc.time_zone) AS "time_zone?"
            FROM app.corporate_order o
            JOIN app.corporate_order_state s
              ON s.corporate_order_id = o.id AND s.corporate_client_id = o.corporate_client_id
@@ -246,6 +253,10 @@ pub(super) async fn find_any_order(
            LEFT JOIN app.corporate_order_price_lock l ON l.corporate_order_id = o.id
            LEFT JOIN app.corporate_order_schedule sc
              ON sc.corporate_order_id = o.id AND sc.corporate_client_id = o.corporate_client_id
+           LEFT JOIN LATERAL (
+             SELECT c.starts_at, c.time_zone FROM app.corporate_order_schedule_change c
+              WHERE c.corporate_order_id = o.id AND c.corporate_client_id = o.corporate_client_id
+              ORDER BY c.revision DESC LIMIT 1) ch ON true
            WHERE o.id = $1"#,
         order_id,
     )

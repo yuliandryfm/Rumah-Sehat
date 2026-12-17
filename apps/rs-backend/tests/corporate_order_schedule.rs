@@ -1401,3 +1401,569 @@ async fn scheduling_for_a_clinic_without_an_active_integration_queues_no_forward
     assert_eq!(w.order_status(b.order).await, "scheduled");
     assert!(w.outbox_for(b.order).await.is_empty());
 }
+
+// ------------------------------------------------------------------ perubahan jadwal (KEPUTUSAN-1791, PT-63 sebagian)
+
+fn change_path(order: impl std::fmt::Display) -> String {
+    format!("/backoffice/v1/corporate-orders/{order}/schedule-changes")
+}
+
+fn backoffice_order_path(order: Uuid) -> String {
+    format!("/backoffice/v1/corporate-orders/{order}")
+}
+
+/// Waktu mulai `days` hari dari sekarang pukul `hour`.00 WITA (UTC+8).
+fn start_in(days: i64, hour: u8) -> String {
+    let at = SystemClock.now() + time::Duration::days(days);
+    let local = at
+        .to_offset(time::macros::offset!(+8))
+        .replace_time(time::Time::from_hms(hour, 0, 0).unwrap());
+    local
+        .format(&time::format_description::well_known::Rfc3339)
+        .unwrap()
+}
+
+fn same_instant(a: &Value, b: &str) -> bool {
+    let p = |s: &str| {
+        time::OffsetDateTime::parse(s, &time::format_description::well_known::Rfc3339).unwrap()
+    };
+    a.as_str().map(p) == Some(p(b))
+}
+
+fn change_body(start: &str, reason: &str, expected: i64) -> Value {
+    json!({"starts_at": start, "reason_code": reason, "expected_revision": expected})
+}
+
+impl World {
+    async fn account_of(&self, sub: &str) -> Uuid {
+        sqlx::query_scalar("SELECT id FROM app.account WHERE idp_subject = $1")
+            .bind(sub)
+            .fetch_one(&self.app)
+            .await
+            .unwrap()
+    }
+
+    async fn change_rows(&self, order: Uuid) -> i64 {
+        sqlx::query_scalar(
+            "SELECT count(*) FROM app.corporate_order_schedule_change WHERE corporate_order_id = $1",
+        )
+        .bind(order)
+        .fetch_one(&self.app)
+        .await
+        .unwrap()
+    }
+
+    async fn outbox_of_type(&self, order: Uuid, message_type: &str) -> Vec<Uuid> {
+        sqlx::query_scalar(
+            "SELECT event_id FROM app.integration_outbox \
+             WHERE entity_type = 'corporate_order' AND entity_id = $1 AND message_type = $2 \
+             ORDER BY created_at, id",
+        )
+        .bind(order)
+        .bind(message_type)
+        .fetch_all(&self.app)
+        .await
+        .unwrap()
+    }
+
+    /// Mengirim semua pesan keluar pesanan `order` berjenis `kinds` (antrean bersama tidak menyisakan baris tertunda).
+    async fn deliver_all(&self, worker: &DeliveryWorker, order: Uuid, kinds: &[&str]) {
+        for kind in kinds {
+            for e in self.outbox_of_type(order, kind).await {
+                assert_eq!(drain_until(self, worker, e).await, "delivered", "{kind}");
+            }
+        }
+    }
+
+    async fn forwarding_issue(&self, cs: &str, order: Uuid) -> Value {
+        let r = self.get("admin", cs, &backoffice_order_path(order)).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        r.json()["data"]["order"]["forwarding_issue"].clone()
+    }
+}
+
+fn delivery_worker(w: &World) -> DeliveryWorker {
+    DeliveryWorker::new(
+        w.app.clone(),
+        Arc::new(SystemClock) as Arc<dyn Clock>,
+        Arc::clone(&shared_port()) as Arc<dyn PartnerOutboundPort>,
+        Arc::new(CorporateOrderComposer),
+        DeliverySettings::adr_014().unwrap(),
+    )
+}
+
+// trace: KEPUTUSAN-1791 ([USER] jawaban A: Layanan Pelanggan mengubah jadwal sesudah Terjadwal; jadwal ulang dicatat; HR
+// dan peserta diberi tahu), US-1911 AC1 (HR dan peserta tertaut melihat jadwal), US-1917 AC1 (penerusan ke klinik
+// terintegrasi), ADR-004 (baris baru, tanpa UPDATE), ADR-009 (E-09 tanpa teks bebas), isolasi tenant ADR-028
+#[tokio::test]
+async fn customer_service_reschedules_a_scheduled_order_and_hr_participants_and_the_clinic_are_told()
+ {
+    let w = world().await;
+    let worker = delivery_worker(&w);
+    let c = w.company().await;
+    let other = w.company().await;
+    let b = w.invoice(&c).await;
+    w.integrate(b.partner).await;
+    let cs = w.admin(&["customer_service"]).await;
+    let moved = start_in(14, 10);
+    let path = change_path(b.order);
+
+    // Negatif status: belum Terjadwal (Menunggu pembayaran, lalu Lunas menunggu jadwal) = 409 3005 tanpa efek.
+    let r = w
+        .post(
+            "admin",
+            &cs,
+            &path,
+            &change_body(&moved, "clinic_declined", 0),
+        )
+        .await;
+    assert_eq!((r.status, rc(&r)), (409, "3005".into()), "{}", r.body);
+    common::assert_gagal(
+        "POST",
+        "/backoffice/v1/corporate-orders/{corporate_order_id}/schedule-changes",
+    );
+    assert_eq!(
+        w.pay(&c, &b).await,
+        ProcessOutcome::Delivered {
+            channel: "corporate",
+            outcome: SinkOutcome::Applied
+        }
+    );
+    let r = w
+        .post(
+            "admin",
+            &cs,
+            &path,
+            &change_body(&moved, "clinic_declined", 0),
+        )
+        .await;
+    assert_eq!((r.status, rc(&r)), (409, "3005".into()), "{}", r.body);
+    let participant = w.linked_patient(&c, b.order, true).await;
+    let participant_account = w.account_of(&participant).await;
+    let start = future_start();
+    let r = w
+        .put(
+            "admin",
+            &cs,
+            &schedule_path(b.order),
+            &json!({"starts_at": start}),
+        )
+        .await;
+    assert_eq!((r.status, rc(&r)), (200, "0000".into()), "{}", r.body);
+    assert_eq!(r.json()["data"]["schedule"]["revision"], json!(0));
+    w.deliver_all(&worker, b.order, &["order_paid", "order_scheduled"])
+        .await;
+
+    // Negatif peran: Keuangan, Verifikator, Super Admin 403; token HR 401; pesanan tidak ada/ID rusak 404.
+    for roles in [&["finance"][..], &["super_admin"][..], &["verifier"][..]] {
+        let s = w.admin(roles).await;
+        let r = w
+            .post(
+                "admin",
+                &s,
+                &path,
+                &change_body(&moved, "clinic_declined", 0),
+            )
+            .await;
+        assert_eq!(
+            (r.status, rc(&r)),
+            (403, "2003".into()),
+            "{roles:?} {}",
+            r.body
+        );
+    }
+    let r = w
+        .post(
+            "korporat",
+            &c.hr,
+            &path,
+            &change_body(&moved, "clinic_declined", 0),
+        )
+        .await;
+    assert_eq!(r.status, 401, "{}", r.body);
+    for id in [new_id().to_string(), "bukan-uuid".to_string()] {
+        let r = w
+            .post(
+                "admin",
+                &cs,
+                &change_path(&id),
+                &change_body(&moved, "clinic_declined", 0),
+            )
+            .await;
+        assert_eq!((r.status, rc(&r)), (404, "3001".into()), "{}", r.body);
+    }
+    // Negatif isian: waktu lampau, sama dengan jadwal berlaku, revisi negatif; sebab tidak dikenal, field kurang/lebih.
+    for (bad, field) in [
+        (
+            change_body("2020-01-01T09:00:00+08:00", "clinic_declined", 0),
+            "starts_at",
+        ),
+        (change_body(&start, "clinic_declined", 0), "starts_at"),
+        (
+            change_body(&moved, "clinic_declined", -1),
+            "expected_revision",
+        ),
+    ] {
+        let r = w.post("admin", &cs, &path, &bad).await;
+        assert_eq!((r.status, rc(&r)), (422, "1001".into()), "{bad} {}", r.body);
+        assert_eq!(
+            r.json()["metadata"]["errors"][0]["field"],
+            json!(field),
+            "{bad}"
+        );
+    }
+    for bad in [
+        change_body(&moved, "other", 0),
+        json!({"starts_at": moved, "reason_code": "company_request"}),
+        json!({"starts_at": moved, "reason_code": "company_request", "expected_revision": 0, "reason": "teks"}),
+        json!({"starts_at": "besok", "reason_code": "company_request", "expected_revision": 0}),
+    ] {
+        let r = w.post("admin", &cs, &path, &bad).await;
+        assert_eq!((r.status, rc(&r)), (422, "1001".into()), "{bad} {}", r.body);
+    }
+    // Revisi dari masa depan: 409 3005 tanpa efek.
+    let r = w
+        .post(
+            "admin",
+            &cs,
+            &path,
+            &change_body(&moved, "clinic_declined", 1),
+        )
+        .await;
+    assert_eq!((r.status, rc(&r)), (409, "3005".into()), "{}", r.body);
+    assert_eq!(w.change_rows(b.order).await, 0);
+
+    // Perubahan: revisi 1, status tetap Terjadwal, jadwal baru di zona klinik.
+    let r = w
+        .post(
+            "admin",
+            &cs,
+            &path,
+            &change_body(&moved, "clinic_declined", 0),
+        )
+        .await;
+    assert_eq!((r.status, rc(&r)), (200, "0000".into()), "{}", r.body);
+    common::assert_sukses(
+        "POST",
+        "/backoffice/v1/corporate-orders/{corporate_order_id}/schedule-changes",
+    );
+    assert_eq!(r.header("cache-control"), Some("no-store"));
+    let d = r.json()["data"].clone();
+    assert_eq!(d["status"], json!("scheduled"));
+    assert_eq!(d["schedule"]["revision"], json!(1));
+    assert!(same_instant(&d["schedule"]["starts_at"], &moved), "{d}");
+    assert_eq!(d["schedule"]["time_zone"], json!("Asia/Makassar"));
+    assert!(d["schedule"]["changed_at"].is_string());
+    assert_eq!(w.order_status(b.order).await, "scheduled");
+    assert_eq!(w.change_rows(b.order).await, 1);
+
+    // Pemutaran ulang idempoten: permintaan sama persis = 200 jadwal sama, tanpa baris, pesan, atau audit baru.
+    let replay = w
+        .post(
+            "admin",
+            &cs,
+            &path,
+            &change_body(&moved, "clinic_declined", 0),
+        )
+        .await;
+    assert_eq!(
+        (replay.status, rc(&replay)),
+        (200, "0000".into()),
+        "{}",
+        replay.body
+    );
+    assert_eq!(replay.json()["data"]["schedule"], d["schedule"]);
+    assert_eq!(w.change_rows(b.order).await, 1);
+    // Bukan pemutaran ulang (sebab lain dengan revisi usang): 3005.
+    let r = w
+        .post(
+            "admin",
+            &cs,
+            &path,
+            &change_body(&moved, "company_request", 0),
+        )
+        .await;
+    assert_eq!((r.status, rc(&r)), (409, "3005".into()), "{}", r.body);
+    assert_eq!(
+        w.outbox_of_type(b.order, "order_rescheduled").await.len(),
+        1
+    );
+
+    // HR: jadwal baru dan perubahan tanpa sebab; HR perusahaan lain 404 yang sama dengan tidak ada.
+    let r = w.get("korporat", &c.hr, &order_path(b.order)).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let hr = r.json()["data"].clone();
+    assert_eq!(hr["status"], json!("scheduled"));
+    assert!(same_instant(&hr["schedule"]["starts_at"], &moved), "{hr}");
+    assert_eq!(hr["schedule"]["revision"], json!(1));
+    let changes = hr["schedule_changes"].as_array().unwrap().clone();
+    assert_eq!(changes.len(), 1, "{hr}");
+    assert_eq!(changes[0]["revision"], json!(1));
+    assert!(same_instant(&changes[0]["previous_starts_at"], &start));
+    assert!(same_instant(&changes[0]["starts_at"], &moved));
+    assert!(changes[0].get("reason_code").is_none(), "{hr}");
+    assert!(
+        !r.body.contains("clinic_declined"),
+        "sebab perubahan adalah catatan internal"
+    );
+    let r = w.get("korporat", &other.hr, &order_path(b.order)).await;
+    assert_eq!((r.status, rc(&r)), (404, "3001".into()));
+
+    // Backoffice: perubahan beserta sebabnya.
+    let r = w.get("admin", &cs, &backoffice_order_path(b.order)).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let bo = r.json()["data"].clone();
+    assert_eq!(
+        bo["schedule_changes"][0]["reason_code"],
+        json!("clinic_declined")
+    );
+    assert_eq!(bo["schedule"]["revision"], json!(1));
+    assert!(same_instant(&bo["order"]["schedule_starts_at"], &moved));
+
+    // Peserta tertaut melihat jadwal baru dan menerima notifikasi (email + di dalam aplikasi).
+    let r = w.get("pasien", &participant, SERVICES_PATH).await;
+    let items = r.json()["data"]["items"].clone();
+    assert!(
+        same_instant(&items[0]["schedule"]["starts_at"], &moved),
+        "{items}"
+    );
+    assert_eq!(items[0]["schedule"]["revision"], json!(1));
+    let inbox: Vec<(String, Option<String>, Option<Uuid>)> = sqlx::query_as(
+        "SELECT event_type, target_type, target_id FROM app.in_app_notification \
+          WHERE recipient_account_id = $1 ORDER BY created_at, id",
+    )
+    .bind(participant_account)
+    .fetch_all(&w.app)
+    .await
+    .unwrap();
+    assert_eq!(
+        inbox,
+        vec![(
+            "corporate_service_rescheduled".to_string(),
+            Some("corporate_service".to_string()),
+            Some(b.order)
+        )]
+    );
+    let patient_mail: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM app.job WHERE dedupe_key = $1")
+            .bind(format!(
+                "notification_email:corporate_service_rescheduled:{}:{}",
+                b.order, participant_account
+            ))
+            .fetch_one(&w.app)
+            .await
+            .unwrap();
+    assert_eq!(patient_mail, 1);
+    // HR aktif: satu email per HR; payload hanya kode dan ID (tanpa jadwal atau sebab).
+    let hr_jobs: Vec<String> =
+        sqlx::query_scalar("SELECT payload::text FROM app.job WHERE dedupe_key = $1")
+            .bind(format!(
+                "notification_corporate_email:corporate_order_rescheduled:{}:{}",
+                b.order, c.hr_account
+            ))
+            .fetch_all(&w.app)
+            .await
+            .unwrap();
+    assert_eq!(hr_jobs.len(), 1);
+    assert!(!hr_jobs[0].contains("clinic_declined") && !hr_jobs[0].contains("Makassar"));
+
+    // Klinik terintegrasi: `order_rescheduled` berisi jadwal berlaku, revisi, dan data peserta minimal; E-17 tercatat.
+    let e17_before = w.e17_of(b.order).await.len();
+    let event = w.outbox_of_type(b.order, "order_rescheduled").await[0];
+    assert_eq!(drain_until(&w, &worker, event).await, "delivered");
+    let sent: Vec<Value> = shared_port()
+        .sent
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|s| s.0 == event)
+        .map(|s| s.2.clone())
+        .collect();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0]["schedule"]["revision"], json!(1));
+    assert!(same_instant(&sent[0]["schedule"]["starts_at"], &moved));
+    assert_eq!(sent[0]["participants"].as_array().unwrap().len(), 1);
+    assert!(!sent[0].to_string().contains("clinic_declined"));
+    assert_eq!(w.e17_of(b.order).await.len(), e17_before + 1);
+
+    // Perubahan kedua dari revisi 1 (permintaan perusahaan).
+    let again = start_in(21, 8);
+    let r = w
+        .post(
+            "admin",
+            &cs,
+            &path,
+            &change_body(&again, "company_request", 1),
+        )
+        .await;
+    assert_eq!((r.status, rc(&r)), (200, "0000".into()), "{}", r.body);
+    assert_eq!(r.json()["data"]["schedule"]["revision"], json!(2));
+    assert_eq!(w.change_rows(b.order).await, 2);
+    w.deliver_all(&worker, b.order, &["order_rescheduled"])
+        .await;
+
+    // Audit: dua E-09 corporate_order_rescheduled bertenant perusahaan, tanpa nilai mentah (nama, alamat).
+    let events: Vec<Value> = w
+        .events_of(b.order)
+        .await
+        .into_iter()
+        .filter(|e| e["action_name"] == json!("corporate_order_rescheduled"))
+        .collect();
+    assert_eq!(events.len(), 2, "{events:?}");
+    let client = c.client.to_string();
+    audit_support::assert_corporate_events_clean(
+        &events,
+        &["e_09"],
+        Some(&client),
+        &[&c.legal_name, "Jl. Contoh Raya", "Peserta Jadwal"],
+    );
+}
+
+// trace: US-1917 AC2 dan TD-740(a) (klinik menolak atau tidak menerima sampai batas waktu: pesanan ditandai untuk
+// tindak lanjut Layanan Pelanggan, ADR-014 butir 4 "gagal terus 30 menit"), KEPUTUSAN-1791 (Layanan Pelanggan lalu
+// mengubah jadwal; pesan perubahan yang diterima klinik menutup penanda)
+#[tokio::test]
+async fn an_undelivered_clinic_message_flags_the_order_until_a_later_message_is_delivered() {
+    let w = world().await;
+    let worker = delivery_worker(&w);
+    let c = w.company().await;
+    let b = w.invoice(&c).await;
+    w.integrate(b.partner).await;
+    let cs = w.admin(&["customer_service"]).await;
+    assert_eq!(
+        w.pay(&c, &b).await,
+        ProcessOutcome::Delivered {
+            channel: "corporate",
+            outcome: SinkOutcome::Applied
+        }
+    );
+    let r = w
+        .put(
+            "admin",
+            &cs,
+            &schedule_path(b.order),
+            &json!({"starts_at": future_start()}),
+        )
+        .await;
+    assert_eq!((r.status, rc(&r)), (200, "0000".into()), "{}", r.body);
+    w.deliver_all(&worker, b.order, &["order_paid", "order_scheduled"])
+        .await;
+    assert!(w.forwarding_issue(&cs, b.order).await.is_null());
+
+    // Klinik tidak menerima `order_scheduled` sampai jadwal mulai: pesan dihentikan, pesanan perlu tindak lanjut.
+    let scheduled = w.outbox_of_type(b.order, "order_scheduled").await[0];
+    sqlx::query("UPDATE app.integration_outbox SET status = 'abandoned' WHERE event_id = $1")
+        .bind(scheduled)
+        .execute(&w.app)
+        .await
+        .unwrap();
+    assert_eq!(
+        w.forwarding_issue(&cs, b.order).await,
+        json!("delivery_abandoned")
+    );
+    // Penanda juga tampil di daftar (saringan Terjadwal; data bersama test lain, jadi dicari per halaman).
+    let mut cursor: Option<String> = None;
+    let found = loop {
+        let list = match &cursor {
+            Some(k) => {
+                format!("/backoffice/v1/corporate-orders?status=scheduled&limit=100&cursor={k}")
+            }
+            None => "/backoffice/v1/corporate-orders?status=scheduled&limit=100".to_string(),
+        };
+        let r = w.get("admin", &cs, &list).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        let page = r.json()["data"].clone();
+        if let Some(item) = page["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|i| i["corporate_order_id"] == json!(b.order.to_string()))
+        {
+            break item.clone();
+        }
+        cursor = page["next_cursor"].as_str().map(str::to_string);
+        assert!(cursor.is_some(), "pesanan tidak ditemukan di daftar");
+    };
+    assert_eq!(found["forwarding_issue"], json!("delivery_abandoned"));
+
+    // Layanan Pelanggan mengubah jadwal setelah menghubungi klinik dan HR: pesan baru menunggu kirim, penanda hilang.
+    let r = w
+        .post(
+            "admin",
+            &cs,
+            &change_path(b.order),
+            &change_body(&start_in(10, 9), "clinic_declined", 0),
+        )
+        .await;
+    assert_eq!((r.status, rc(&r)), (200, "0000".into()), "{}", r.body);
+    assert!(w.forwarding_issue(&cs, b.order).await.is_null());
+
+    // Pesan perubahan gagal terus sedikitnya 30 menit (mis. klinik menolak dengan 4xx): perlu tindak lanjut.
+    let rescheduled = w.outbox_of_type(b.order, "order_rescheduled").await[0];
+    sqlx::query(
+        // `available_at` dimajukan agar worker pengiriman test lain di biner ini tidak mengambil pesan ini.
+        "UPDATE app.integration_outbox SET first_failed_at = now() - interval '31 minutes', \
+         available_at = now() + interval '1 day' WHERE event_id = $1",
+    )
+    .bind(rescheduled)
+    .execute(&w.app)
+    .await
+    .unwrap();
+    assert_eq!(
+        w.forwarding_issue(&cs, b.order).await,
+        json!("delivery_failing")
+    );
+
+    // Pesan akhirnya diterima klinik: penanda hilang; antrean bersama tidak menyisakan baris tertunda.
+    sqlx::query("UPDATE app.integration_outbox SET available_at = now() WHERE event_id = $1")
+        .bind(rescheduled)
+        .execute(&w.app)
+        .await
+        .unwrap();
+    assert_eq!(drain_until(&w, &worker, rescheduled).await, "delivered");
+    assert!(w.forwarding_issue(&cs, b.order).await.is_null());
+}
+
+// trace: KEPUTUSAN-1791 (klinik tanpa integrasi aktif: perubahan jadwal tetap tersimpan tanpa baris outbox; Layanan
+// Pelanggan menghubungi klinik secara manual), PT-74
+#[tokio::test]
+async fn rescheduling_for_a_clinic_without_an_active_integration_queues_no_forwarding() {
+    let w = world().await;
+    let c = w.company().await;
+    let b = w.invoice(&c).await;
+    let cs = w.admin(&["customer_service"]).await;
+    assert_eq!(
+        w.pay(&c, &b).await,
+        ProcessOutcome::Delivered {
+            channel: "corporate",
+            outcome: SinkOutcome::Applied
+        }
+    );
+    let r = w
+        .put(
+            "admin",
+            &cs,
+            &schedule_path(b.order),
+            &json!({"starts_at": future_start()}),
+        )
+        .await;
+    assert_eq!((r.status, rc(&r)), (200, "0000".into()), "{}", r.body);
+    let r = w
+        .post(
+            "admin",
+            &cs,
+            &change_path(b.order),
+            &change_body(&start_in(12, 13), "company_request", 0),
+        )
+        .await;
+    assert_eq!((r.status, rc(&r)), (200, "0000".into()), "{}", r.body);
+    assert_eq!(r.json()["data"]["schedule"]["revision"], json!(1));
+    assert!(w.outbox_for(b.order).await.is_empty());
+    let r = w.get("admin", &cs, &backoffice_order_path(b.order)).await;
+    let d = r.json()["data"].clone();
+    assert_eq!(
+        d["order"]["partner_integration"]["forwarded_automatically"],
+        json!(false)
+    );
+    assert!(d["order"]["forwarding_issue"].is_null());
+}

@@ -15,8 +15,10 @@ import {
 import {
   formatJadwal,
   keteranganIntegrasi,
+  labelSebabUbahJadwal,
   labelStatusIntegrasi,
   penandaPenerusan,
+  penandaTindakLanjut,
   saringanStatusDariUrl,
   susunWaktuMulai,
   teksTanpaIntegrasi,
@@ -54,6 +56,7 @@ const pesanan = (o: Partial<PesananKorporat> = {}): PesananKorporat => ({
   partner_integration: { status: "active", outbound_configured: true, forwarded_automatically: true },
   schedule_starts_at: null,
   schedule_time_zone: null,
+  forwarding_issue: null,
   ...o,
 });
 
@@ -65,6 +68,7 @@ const detail = (o: Partial<PesananKorporat> = {}, d: Partial<Detail> = {}): Deta
     { status: "awaiting_payment", changed_at: "2027-01-05T02:00:00Z" },
     { status: "paid_awaiting_schedule", changed_at: "2027-01-06T03:00:00Z" },
   ],
+  schedule_changes: [],
   ...d,
 });
 
@@ -105,6 +109,7 @@ const klien = (o: Partial<KlienPesananKorporat>): KlienPesananKorporat => ({
   jadwalkan: tidakDipakai,
   kehadiran: () => ok(daftarKehadiran()),
   catatKehadiran: tidakDipakai,
+  ubahJadwal: tidakDipakai,
   ...o,
 });
 const json = (status: number, badan: unknown) =>
@@ -149,13 +154,20 @@ describe("model dan klien pesanan korporat backoffice", () => {
     const hasil: HasilJadwal = {
       corporate_order_id: ID,
       status: "scheduled",
-      schedule: { starts_at: "2027-01-20T01:00:00Z", time_zone: "Asia/Makassar", location_address: "Jl. Contoh", scheduled_at: "2027-01-07T01:00:00Z" },
+      schedule: {
+        starts_at: "2027-01-20T01:00:00Z",
+        time_zone: "Asia/Makassar",
+        location_address: "Jl. Contoh",
+        scheduled_at: "2027-01-07T01:00:00Z",
+        revision: 0,
+        changed_at: null,
+      },
     };
     const f = vi.fn(async (r: Request) => {
       const u = new URL(r.url);
-      const badan = r.method === "PUT" ? await r.text() : "";
+      const badan = r.method === "GET" ? "" : await r.text();
       dipanggil.push(`${r.method} ${u.pathname}${u.search} csrf=${r.headers.get("x-csrf-token") ?? "-"} ${badan}`.trim());
-      if (r.method === "PUT") return json(200, amplop(hasil));
+      if (r.method !== "GET") return json(200, amplop(hasil));
       return u.pathname.endsWith("corporate-orders") ? json(200, amplopDaftar([pesanan()], { has_more: false })) : json(200, amplop(detail()));
     });
     const k = buatKlienPesananKorporat("c", { fetch: f as unknown as typeof fetch, basis: "http://bff.invalid/bff" });
@@ -163,10 +175,12 @@ describe("model dan klien pesanan korporat backoffice", () => {
     expect(h.ok && h.data.items).toEqual([pesanan()]);
     expect((await k.detail(ID)).ok).toBe(true);
     expect((await k.jadwalkan(ID, "2027-01-20T09:00:00+08:00")).ok).toBe(true);
+    expect((await k.ubahJadwal(ID, "2027-01-27T10:00:00+08:00", "clinic_declined", 0)).ok).toBe(true);
     expect(dipanggil).toEqual([
       "GET /bff/backoffice/v1/corporate-orders?limit=20&status=paid_awaiting_schedule csrf=c",
       `GET /bff/backoffice/v1/corporate-orders/${ID} csrf=c`,
       `PUT /bff/backoffice/v1/corporate-orders/${ID}/schedule csrf=c {"starts_at":"2027-01-20T09:00:00+08:00"}`,
+      `POST /bff/backoffice/v1/corporate-orders/${ID}/schedule-changes csrf=c {"starts_at":"2027-01-27T10:00:00+08:00","reason_code":"clinic_declined","expected_revision":0}`,
     ]);
   });
 
@@ -181,6 +195,30 @@ describe("model dan klien pesanan korporat backoffice", () => {
     expect(g.isian).toEqual({ starts_at: "Waktu mulai harus setelah saat ini" });
     const k = buatKlienPesananKorporat("c", { fetch: (() => Promise.reject(new Error("x"))) as unknown as typeof fetch, basis: "http://bff.invalid/bff" });
     expect(await k.daftar()).toMatchObject({ ok: false, status: 503 });
+  });
+
+  test("perubahan jadwal: sebab berkode berlabel; 3005/3175/3157 punya teks sendiri; penanda tindak lanjut gagal-tertutup", async () => {
+    expect(["clinic_declined", "company_request", "lain"].map(labelSebabUbahJadwal)).toEqual([
+      "Klinik menolak atau tidak dapat melaksanakan",
+      "Permintaan perusahaan",
+      "Sebab tidak dikenal",
+    ]);
+    expect(penandaTindakLanjut(null)).toBeNull();
+    expect(penandaTindakLanjut(undefined)).toBeNull();
+    expect(penandaTindakLanjut("delivery_abandoned")?.keterangan).toBe("Pesan ke klinik dihentikan tanpa diterima");
+    expect(penandaTindakLanjut("delivery_failing")?.keterangan).toBe("Klinik belum menerima pesan sejak 30 menit atau lebih");
+    expect(penandaTindakLanjut("kode_baru")?.label).toBe("Perlu tindak lanjut");
+    const gagal = (status: number, kode: string) =>
+      buatKlienPesananKorporat("c", { fetch: (() => json(status, amplopGalat(kode))) as unknown as typeof fetch, basis: "http://bff.invalid/bff" }).ubahJadwal(
+        ID,
+        "2027-01-27T10:00:00+08:00",
+        "company_request",
+        1,
+      );
+    expect(await gagal(409, RC.konflikStatus)).toMatchObject({ ok: false, pesan: expect.stringMatching(/baru saja diubah orang lain/) as unknown });
+    expect(await gagal(409, RC.pesananBelumLunas)).toMatchObject({ pesan: expect.stringMatching(/tidak berstatus Lunas/) as unknown });
+    expect(await gagal(409, RC.penutupanMenunggu)).toMatchObject({ pesan: expect.stringMatching(/ditutup manual oleh Keuangan/) as unknown });
+    expect(await gagal(403, RC.tidakDiizinkan)).toMatchObject({ pesan: "Menu ini hanya untuk sub-peran Layanan Pelanggan." });
   });
 });
 
@@ -241,6 +279,35 @@ describe("DaftarPesananKorporat", () => {
     });
   });
 
+  test("pesan ke klinik tidak diterima: baris ditandai 'Perlu tindak lanjut' dan jumlahnya diberitahukan; tanpa pelanggaran a11y", async () => {
+    const daftar = vi.fn(() =>
+      ok({
+        items: [
+          pesanan({
+            status: "scheduled",
+            schedule_starts_at: "2099-01-20T01:00:00Z",
+            schedule_time_zone: "Asia/Makassar",
+            forwarding_issue: "delivery_abandoned",
+          }),
+          pesanan({ corporate_order_id: "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2e", company_legal_name: "PT Lancar Jaya" }),
+        ],
+        hasMore: false,
+        nextCursor: null,
+      }),
+    );
+    const { container } = render(<DaftarPesananKorporat csrfToken="c" klien={klien({ daftar })} />);
+    await screen.findByText("PT Lancar Jaya");
+    const baris = screen.getByText("PT Contoh Sejahtera").closest("tr");
+    if (baris === null) throw new Error("baris tidak ada");
+    expect(within(baris).getByText("Perlu tindak lanjut")).toBeTruthy();
+    expect(within(baris).getByText("Pesan ke klinik dihentikan tanpa diterima")).toBeTruthy();
+    const lancar = screen.getByText("PT Lancar Jaya").closest("tr");
+    if (lancar === null) throw new Error("baris tidak ada");
+    expect(within(lancar).queryByText("Perlu tindak lanjut")).toBeNull();
+    expect(screen.getByText(/^1 pesanan di daftar ini belum diterima sistem klinik/)).toBeTruthy();
+    expect(await pelanggaranA11y(container)).toEqual([]);
+  });
+
   test("negatif: galat daftar tampil sebagai pesan, bukan isi respons", async () => {
     const daftar = vi.fn(() => Promise.resolve(galatPesanan(403, amplopGalat(RC.tidakDiizinkan))));
     render(<DaftarPesananKorporat csrfToken="c" klien={klien({ daftar })} />);
@@ -253,11 +320,20 @@ describe("DetailPesananKorporat", () => {
     const tanpa = detail({ partner_integration: { status: "disrupted", outbound_configured: true, forwarded_automatically: false } });
     const terjadwal = detail(
       { status: "scheduled", partner_integration: { status: "disrupted", outbound_configured: true, forwarded_automatically: false } },
-      { schedule: { starts_at: "2099-01-20T01:00:00Z", time_zone: "Asia/Makassar", location_address: "Jl. Contoh Raya No. 10, Denpasar", scheduled_at: "2027-01-07T01:00:00Z" } },
+      {
+        schedule: {
+          starts_at: "2099-01-20T01:00:00Z",
+          time_zone: "Asia/Makassar",
+          location_address: "Jl. Contoh Raya No. 10, Denpasar",
+          scheduled_at: "2027-01-07T01:00:00Z",
+          revision: 0,
+          changed_at: null,
+        },
+      },
     );
     const muat = vi.fn().mockReturnValueOnce(ok(tanpa)).mockReturnValue(ok(terjadwal));
     const jadwalkan = vi.fn(() =>
-      ok<HasilJadwal>({ corporate_order_id: ID, status: "scheduled", schedule: terjadwal.schedule ?? { starts_at: "", time_zone: "", location_address: "", scheduled_at: "" } }),
+      ok<HasilJadwal>({ corporate_order_id: ID, status: "scheduled", schedule: terjadwal.schedule ?? { starts_at: "", time_zone: "", location_address: "", scheduled_at: "", revision: 0, changed_at: null } }),
     );
     const { container } = render(<DetailPesananKorporat csrfToken="c" pesananId={ID} klien={klien({ detail: muat, jadwalkan })} />);
     expect(await screen.findByText("Klinik belum terintegrasi")).toBeTruthy();
@@ -314,6 +390,94 @@ describe("DetailPesananKorporat", () => {
     render(<DetailPesananKorporat csrfToken="c" pesananId={ID} klien={klien({ detail: () => ok(detail({}, { partner_time_zone: "Europe/Berlin" })) })} />);
     expect(await screen.findByText("Zona waktu klinik tidak dikenal")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Tetapkan jadwal" })).toBeNull();
+  });
+
+  const jadwalAwal = {
+    starts_at: "2099-01-20T01:00:00Z",
+    time_zone: "Asia/Makassar",
+    location_address: "Jl. Contoh Raya No. 10, Denpasar",
+    scheduled_at: "2027-01-07T01:00:00Z",
+    revision: 0,
+    changed_at: null,
+  };
+
+  test("pesanan Terjadwal: jadwal diubah dengan sebab dan konfirmasi; riwayat perubahan beserta sebab tampil; tanpa pelanggaran a11y", async () => {
+    const sebelum = detail({ status: "scheduled" }, { schedule: jadwalAwal });
+    const sesudah = detail(
+      { status: "scheduled" },
+      {
+        schedule: { ...jadwalAwal, starts_at: "2099-01-27T02:00:00Z", revision: 1, changed_at: "2027-01-10T03:00:00Z" },
+        schedule_changes: [
+          {
+            revision: 1,
+            changed_at: "2027-01-10T03:00:00Z",
+            starts_at: "2099-01-27T02:00:00Z",
+            previous_starts_at: "2099-01-20T01:00:00Z",
+            time_zone: "Asia/Makassar",
+            reason_code: "clinic_declined",
+          },
+        ],
+      },
+    );
+    const muat = vi.fn().mockReturnValueOnce(ok(sebelum)).mockReturnValue(ok(sesudah));
+    const ubahJadwal = vi.fn(() => ok<HasilJadwal>({ corporate_order_id: ID, status: "scheduled", schedule: sesudah.schedule ?? jadwalAwal }));
+    const { container } = render(<DetailPesananKorporat csrfToken="c" pesananId={ID} klien={klien({ detail: muat, ubahJadwal })} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Ubah jadwal" }));
+    expect(screen.queryByText(/tidak dapat diubah setelah disimpan/)).toBeNull();
+    expect(await pelanggaranA11y(container)).toEqual([]);
+
+    // Negatif: tanpa sebab = galat sebab; waktu sama dengan jadwal sekarang = galat isian; API tidak dipanggil.
+    fireEvent.change(screen.getByLabelText("Tanggal pelaksanaan baru"), { target: { value: "2099-01-20" } });
+    fireEvent.change(screen.getByLabelText("Jam mulai baru (WITA)"), { target: { value: "09:00" } });
+    fireEvent.click(screen.getByRole("button", { name: "Lanjutkan" }));
+    expect(await screen.findByText("Waktu mulai sama dengan jadwal sekarang.")).toBeTruthy();
+    expect(screen.getByText("Pilih sebab perubahan jadwal.")).toBeTruthy();
+    expect(ubahJadwal).not.toHaveBeenCalled();
+
+    fireEvent.change(screen.getByLabelText("Tanggal pelaksanaan baru"), { target: { value: "2099-01-27" } });
+    fireEvent.change(screen.getByLabelText("Jam mulai baru (WITA)"), { target: { value: "10:00" } });
+    fireEvent.click(screen.getByLabelText("Klinik menolak atau tidak dapat melaksanakan"));
+    fireEvent.click(screen.getByRole("button", { name: "Lanjutkan" }));
+    expect(await screen.findByText(/Sebab: Klinik menolak atau tidak dapat melaksanakan\. HR dan peserta tertaut diberi tahu\./)).toBeTruthy();
+    expect(screen.getByText(/Perubahan diteruskan otomatis ke sistem klinik\./)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Simpan perubahan" }));
+    await waitFor(() => {
+      expect(ubahJadwal).toHaveBeenCalledWith(ID, "2099-01-27T10:00:00+08:00", "clinic_declined", 0);
+    });
+    expect(await screen.findByText(/Jadwal diubah menjadi .*10\.00 WITA\. HR dan peserta tertaut diberi tahu\./)).toBeTruthy();
+    const riwayat = screen.getByRole("list", { name: "Riwayat perubahan jadwal" });
+    expect(within(riwayat).getByText(/Sebab: Klinik menolak atau tidak dapat melaksanakan/)).toBeTruthy();
+    expect(screen.getByText("Terakhir diubah")).toBeTruthy();
+  });
+
+  test("negatif: 3005 saat mengubah jadwal tampil sebagai galat aksi; pesanan Selesai tidak dapat diubah", async () => {
+    const ubahJadwal = vi.fn(() => Promise.resolve(galatPesanan(409, amplopGalat(RC.konflikStatus), true)));
+    render(<DetailPesananKorporat csrfToken="c" pesananId={ID} klien={klien({ detail: () => ok(detail({ status: "scheduled" }, { schedule: jadwalAwal })), ubahJadwal })} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Ubah jadwal" }));
+    fireEvent.change(screen.getByLabelText("Tanggal pelaksanaan baru"), { target: { value: "2099-02-03" } });
+    fireEvent.change(screen.getByLabelText("Jam mulai baru (WITA)"), { target: { value: "08:00" } });
+    fireEvent.click(screen.getByLabelText("Permintaan perusahaan"));
+    fireEvent.click(screen.getByRole("button", { name: "Lanjutkan" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Simpan perubahan" }));
+    expect(await screen.findByText("Jadwal tidak diubah")).toBeTruthy();
+    expect(screen.getByText(/baru saja diubah orang lain/)).toBeTruthy();
+    cleanup();
+    render(<DetailPesananKorporat csrfToken="c" pesananId={ID} klien={klien({ detail: () => ok(detail({ status: "completed" }, { schedule: jadwalAwal })) })} />);
+    await screen.findByText("Waktu mulai");
+    expect(screen.queryByRole("button", { name: "Ubah jadwal" })).toBeNull();
+  });
+
+  test("pesan ke klinik tidak diterima: pemberitahuan tindak lanjut berisi langkah, tanpa isi teknis", async () => {
+    render(
+      <DetailPesananKorporat
+        csrfToken="c"
+        pesananId={ID}
+        klien={klien({ detail: () => ok(detail({ status: "scheduled", forwarding_issue: "delivery_failing" }, { schedule: jadwalAwal })) })}
+      />,
+    );
+    expect(await screen.findByText("Perlu tindak lanjut: pesan ke klinik belum diterima")).toBeTruthy();
+    expect(screen.getByText(/Hubungi Klinik Sehat Sentosa untuk memastikan pesanan dan jadwal diterima\./)).toBeTruthy();
+    expect(screen.getByText(/minta Keuangan mengajukan penutupan manual/)).toBeTruthy();
   });
 });
 

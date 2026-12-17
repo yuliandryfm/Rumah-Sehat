@@ -1,0 +1,77 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT s.starts_at AS original_starts_at, ch.revision AS \"revision?\", ch.starts_at AS \"starts_at?\",\n                  ch.reason_code AS \"reason_code?\", ch.created_by AS \"created_by?\"\n           FROM app.corporate_order_schedule s\n           LEFT JOIN LATERAL (\n             SELECT c.revision, c.starts_at, c.reason_code, c.created_by FROM app.corporate_order_schedule_change c\n              WHERE c.corporate_order_id = s.corporate_order_id AND c.corporate_client_id = s.corporate_client_id\n              ORDER BY c.revision DESC LIMIT 1) ch ON true\n           WHERE s.corporate_order_id = $1 AND s.corporate_client_id = $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "original_starts_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "corporate_order_schedule",
+            "name": "starts_at"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "revision?",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "corporate_order_schedule_change",
+            "name": "revision"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "starts_at?",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "corporate_order_schedule_change",
+            "name": "starts_at"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "reason_code?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "corporate_order_schedule_change",
+            "name": "reason_code"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "created_by?",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "corporate_order_schedule_change",
+            "name": "created_by"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "1163592786359544125747a09354db6213f3dcb1402095ebf3699e96919a5ccf"
+}

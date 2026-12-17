@@ -394,6 +394,10 @@ pub enum OutboundMessageType {
     /// Pesanan terjadwal beserta jadwal dan data peserta minimal untuk rekanan pelaksana (US-1917 AC1, pesanan
     /// korporat). Dikirim lewat [`PartnerOutboundPort::send_order`].
     OrderScheduled,
+    /// Jadwal pesanan korporat Terjadwal diubah Layanan Pelanggan (KEPUTUSAN-1791): isi sama dengan
+    /// [`Self::OrderScheduled`] untuk jadwal berlaku ditambah nomor revisi jadwal, sehingga satu pesan cukup bagi klinik
+    /// walau pesan sebelumnya tidak sampai. Dikirim lewat [`PartnerOutboundPort::send_order`].
+    OrderRescheduled,
 }
 
 impl OutboundMessageType {
@@ -403,14 +407,20 @@ impl OutboundMessageType {
             Self::OrderPaid => "order_paid",
             Self::OrderCancelled => "order_cancelled",
             Self::OrderScheduled => "order_scheduled",
+            Self::OrderRescheduled => "order_rescheduled",
         }
     }
 
     /// Mengurai nilai tersimpan.
     pub fn parse(raw: &str) -> Option<Self> {
-        [Self::OrderPaid, Self::OrderCancelled, Self::OrderScheduled]
-            .into_iter()
-            .find(|t| t.as_str() == raw)
+        [
+            Self::OrderPaid,
+            Self::OrderCancelled,
+            Self::OrderScheduled,
+            Self::OrderRescheduled,
+        ]
+        .into_iter()
+        .find(|t| t.as_str() == raw)
     }
 }
 

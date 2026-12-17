@@ -9,6 +9,10 @@
 //! - [`enqueue_order_scheduled`] (US-1917 AC1): dipanggil penetapan jadwal (`schedule::set`) di transaksi yang sama
 //!   saat pesanan menjadi Terjadwal. Isi: pesanan, paket, jadwal, lokasi, dan **data peserta minimal**; setiap kiriman
 //!   yang mungkin sampai ke rekanan dicatat E-17 tanpa isi oleh pekerja outbox (ADR-014 butir 9, ADR-028 butir 5).
+//! - [`enqueue_order_rescheduled`] (KEPUTUSAN-1791, PT-63 sebagian): dipanggil perubahan jadwal oleh Layanan Pelanggan
+//!   (`schedule_change`) di transaksi yang sama. Jenis `order_rescheduled`; isi = isi `order_scheduled` untuk jadwal
+//!   berlaku ditambah `schedule.revision` (1, 2, ...), termasuk data peserta minimal dan E-17, sehingga satu pesan cukup
+//!   bagi klinik walau pesan jadwal sebelumnya tidak sampai (penanda tindak lanjut membaca pesan terakhir saja).
 //! - [`enqueue_order_closed`] (US-1925 AC6): dipanggil persetujuan penutupan manual (`manual_closure`) di transaksi
 //!   yang sama saat pesanan menjadi "Ditutup manual". Memakai jenis pesan pembatalan yang sudah ada (`order_cancelled`,
 //!   rekanan menghentikan pelaksanaan dan melepas slot) dengan `reason_code` `closed_manually`; isi hanya rujukan
@@ -36,6 +40,9 @@
 //! | `participants[].full_name` | string, **data pribadi** | nama peserta |
 //! | `participants[].birth_date` | `YYYY-MM-DD`, **data pribadi** | tanggal lahir peserta |
 //!
+//! `order_rescheduled` (KEPUTUSAN-1791): field sama persis, `schedule` berisi jadwal berlaku setelah perubahan dan
+//! ditambah `schedule.revision` (integer >= 1, naik per perubahan; pesan dengan revisi lebih kecil sudah usang).
+//!
 //! **Data peserta minimal `[TIDAK DIKETAHUI]` (L-17, PT-74).** Himpunan di atas adalah usulan teknis minimisasi
 //! (ADR-028 butir 5, ADR-014 butir 9): nama dan tanggal lahir cukup bagi klinik untuk mengenali peserta di lokasi
 //! (konfirmasi identitas, US-1915 AC4). Email, nomor HP, nomor induk karyawan (CR-051 §6.5: tidak dikirim kecuali L-17
@@ -43,8 +50,11 @@
 //! Data peserta nyata tetap menunggu G-26 (ADR-028 Konsekuensi; TD-144); pekerja outbox belum dipasang di proses
 //! production (TD-732/TD-738).
 //!
-//! Belum dibangun (menunggu keputusan, tidak dikarang): perilaku saat rekanan menolak atau tidak menerima sampai batas
-//! waktu (US-1917 AC2, PT-63; kini dicoba ulang ADR-014 butir 4 sampai jadwal mulai lalu `abandoned`); penerimaan
+//! Rekanan menolak atau tidak menerima sampai batas waktu (US-1917 AC2, TD-740(a)): pesan dicoba ulang ADR-014 butir 4
+//! sampai jadwal mulai lalu `abandoned`; pesanan yang pesan terakhirnya gagal terus 30 menit atau `abandoned` ditandai
+//! untuk tindak lanjut Layanan Pelanggan di backoffice (`backoffice.rs`), yang menghubungi klinik dan HR lalu mengubah
+//! jadwal atau meminta Keuangan menutup pesanan (KEPUTUSAN-1791). Belum dibangun (tidak dikarang): pesan masuk penolakan
+//! dari rekanan (kontraknya tidak ditetapkan dokumen); penerimaan
 //! kehadiran, ringkasan, dan hasil (US-1917 AC4: PT-64, PT-65, US-901); jalur RME (PT-74).
 
 use super::confirm::ORDER_POLICY;
@@ -163,6 +173,29 @@ pub(in crate::modules::corporate) async fn enqueue_order_scheduled(
     .await
 }
 
+/// Menulis pesan "jadwal pesanan diubah" (`order_rescheduled`, KEPUTUSAN-1791) untuk pesanan `order_id` milik
+/// `client_id` ke outbox di transaksi perubahan jadwal `conn`. Isi sama dengan `order_scheduled` untuk jadwal berlaku
+/// beserta nomor revisinya; percobaan ulang sampai diterima atau sampai `starts_at` baru (ADR-014 butir 4).
+pub(in crate::modules::corporate) async fn enqueue_order_rescheduled(
+    conn: &mut PgConnection,
+    client_id: Uuid,
+    order_id: Uuid,
+    starts_at: OffsetDateTime,
+    correlation_id: CorrelationId,
+    now: OffsetDateTime,
+) -> Result<PaidMessage, PaidMessageError> {
+    enqueue(
+        conn,
+        client_id,
+        order_id,
+        OutboundMessageType::OrderRescheduled,
+        Some(starts_at),
+        correlation_id,
+        now,
+    )
+    .await
+}
+
 /// Menulis pesan "pesanan ditutup" (jenis `order_cancelled`, `reason_code` `closed_manually`) untuk pesanan `order_id`
 /// milik `client_id` ke outbox di transaksi persetujuan penutupan manual `conn` (US-1925 AC6, penerusan US-1917). Tanpa
 /// batas waktu: dicoba sampai diterima.
@@ -269,6 +302,8 @@ struct ScheduledOrderRow {
     billed_participants: i32,
     starts_at: OffsetDateTime,
     time_zone: String,
+    /// Revisi jadwal berlaku (0 = jadwal awal; KEPUTUSAN-1791).
+    revision: i32,
 }
 
 async fn scheduled_order(
@@ -278,12 +313,17 @@ async fn scheduled_order(
     sqlx::query_as!(
         ScheduledOrderRow,
         r#"SELECT o.corporate_client_id, o.partner_id, o.location_kind, o.onsite_address, l.service_name,
-                  l.billed_participants, s.starts_at, s.time_zone
+                  l.billed_participants, COALESCE(ch.starts_at, s.starts_at) AS "starts_at!",
+                  COALESCE(ch.time_zone, s.time_zone) AS "time_zone!", COALESCE(ch.revision, 0) AS "revision!"
            FROM app.corporate_order o
            JOIN app.corporate_order_state st ON st.corporate_order_id = o.id AND st.status = 'scheduled'
            JOIN app.corporate_order_price_lock l ON l.corporate_order_id = o.id
            JOIN app.corporate_order_schedule s
              ON s.corporate_order_id = o.id AND s.corporate_client_id = o.corporate_client_id
+           LEFT JOIN LATERAL (
+             SELECT c.starts_at, c.time_zone, c.revision FROM app.corporate_order_schedule_change c
+              WHERE c.corporate_order_id = o.id AND c.corporate_client_id = o.corporate_client_id
+              ORDER BY c.revision DESC LIMIT 1) ch ON true
            WHERE o.id = $1"#,
         order_id,
     )
@@ -328,6 +368,7 @@ fn compose_scheduled_data(
     order_id: Uuid,
     row: &ScheduledOrderRow,
     participants: &[ForwardedParticipant],
+    rescheduled: bool,
 ) -> Result<serde_json::Value, ComposeError> {
     let starts_at = row
         .starts_at
@@ -345,7 +386,7 @@ fn compose_scheduled_data(
             }))
         })
         .collect::<Result<Vec<_>, ComposeError>>()?;
-    Ok(json!({
+    let mut data = json!({
         "order_kind": "corporate",
         "corporate_order_id": order_id.hyphenated().to_string(),
         "service_name": row.service_name,
@@ -359,7 +400,14 @@ fn compose_scheduled_data(
         },
         "billed_participants": row.billed_participants,
         "participants": participants,
-    }))
+    });
+    if rescheduled {
+        // Nomor revisi jadwal berlaku (1, 2, ...): klinik memakai yang terbesar bila pesan tiba tidak berurutan.
+        if let Some(schedule) = data.get_mut("schedule").and_then(|v| v.as_object_mut()) {
+            schedule.insert("revision".into(), json!(row.revision));
+        }
+    }
+    Ok(data)
 }
 
 /// Pengungkapan E-17 pesan `order_scheduled`: objek pesanan, jenis data, dan subjek setiap peserta yang dikirim.
@@ -423,6 +471,7 @@ impl CorporateOrderComposer {
         &self,
         pool: &PgPool,
         message: &QueuedMessage,
+        rescheduled: bool,
     ) -> Result<ComposedMessage, ComposeError> {
         let row = scheduled_order(pool, message.entity_id)
             .await
@@ -441,6 +490,7 @@ impl CorporateOrderComposer {
                 message.entity_id,
                 &row,
                 &participants,
+                rescheduled,
             )?),
             disclosure,
         })
@@ -476,7 +526,8 @@ impl OutboundComposer for CorporateOrderComposer {
             }
             match message.message_type {
                 OutboundMessageType::OrderPaid => self.paid(pool, message).await,
-                OutboundMessageType::OrderScheduled => self.scheduled(pool, message).await,
+                OutboundMessageType::OrderScheduled => self.scheduled(pool, message, false).await,
+                OutboundMessageType::OrderRescheduled => self.scheduled(pool, message, true).await,
                 OutboundMessageType::OrderCancelled => self.closed(pool, message).await,
             }
         })
@@ -556,9 +607,10 @@ mod tests {
             billed_participants: 10,
             starts_at: datetime!(2027-01-12 09:00 +08:00),
             time_zone: "Asia/Makassar".into(),
+            revision: 0,
         };
         let people = [participant("Budi Santoso"), participant("Ani Lestari")];
-        let data = compose_scheduled_data(id, &row, &people).unwrap();
+        let data = compose_scheduled_data(id, &row, &people, false).unwrap();
         assert_eq!(
             keys(&data),
             [
@@ -587,6 +639,37 @@ mod tests {
             );
             assert_eq!(s["birth_date"], "1990-02-03");
         }
+    }
+
+    // trace: KEPUTUSAN-1791 (perubahan jadwal diteruskan ke klinik pelaksana): isi sama dengan order_scheduled untuk
+    // jadwal berlaku + revisi jadwal; tanpa sebab perubahan
+    #[test]
+    fn the_rescheduled_message_is_the_scheduled_message_plus_the_schedule_revision() {
+        let id = new_id();
+        let row = ScheduledOrderRow {
+            corporate_client_id: new_id(),
+            partner_id: new_id(),
+            location_kind: "onsite".into(),
+            onsite_address: Some("Jl. Contoh No. 1".into()),
+            service_name: "Paket MCU dasar".into(),
+            billed_participants: 10,
+            starts_at: datetime!(2027-01-19 09:00 +07:00),
+            time_zone: "Asia/Jakarta".into(),
+            revision: 2,
+        };
+        let people = [participant("Budi Santoso")];
+        let first = compose_scheduled_data(id, &row, &people, false).unwrap();
+        let data = compose_scheduled_data(id, &row, &people, true).unwrap();
+        assert_eq!(keys(&data), keys(&first));
+        assert_eq!(
+            keys(&data["schedule"]),
+            ["revision", "starts_at", "time_zone"]
+        );
+        assert_eq!(keys(&first["schedule"]), ["starts_at", "time_zone"]);
+        assert_eq!(data["schedule"]["revision"], 2);
+        assert_eq!(data["schedule"]["starts_at"], "2027-01-19T02:00:00Z");
+        assert_eq!(data["participants"], first["participants"]);
+        assert!(!data.to_string().contains("clinic_declined"));
     }
 
     // trace: US-1925 AC6 (klinik diberi tahu lewat saluran penerusan pesanan; tanpa nominal, alasan, atau peserta)

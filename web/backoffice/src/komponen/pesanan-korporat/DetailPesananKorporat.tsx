@@ -6,16 +6,21 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { buatKlienPesananKorporat, type DetailPesananKorporat as Detail, type Gagal, type KlienPesananKorporat } from "../../lib/pesanan-korporat/klien.ts";
 import {
   formatJadwal,
+  SEBAB_UBAH_JADWAL,
   labelLokasi,
+  labelSebabUbahJadwal,
   labelStatusIntegrasi,
   labelStatusPesanan,
   labelZona,
   penandaPenerusan,
+  penandaTindakLanjut,
   susunWaktuMulai,
+  type SebabUbahJadwal,
   teksTanpaIntegrasi,
   zonaDikenal,
 } from "../../lib/pesanan-korporat/model.ts";
 import { formatWib } from "../../lib/verifikasi/model.ts";
+import { GrupPilihan } from "../pemulihan/GrupPilihan.tsx";
 import { KonfirmasiAksi } from "../pemulihan/KonfirmasiAksi.tsx";
 import { KehadiranPesananKorporat } from "./KehadiranPesananKorporat.tsx";
 import { Halaman } from "../Halaman.tsx";
@@ -28,11 +33,12 @@ export interface DetailPesananKorporatProps {
 }
 
 /**
- * Detail pesanan korporat dan penetapan jadwal untuk Layanan Pelanggan (US-1911 AC1, AC2; TD-738). Jadwal diisi dalam
- * zona waktu klinik pelaksana (AB-40) dan hanya untuk pesanan Lunas, menunggu jadwal; satu jadwal per pesanan, tidak
- * dapat diubah sesudah disimpan (PT-63). Klinik yang integrasinya tidak Aktif diberi pemberitahuan: pesanan dan jadwal
- * tidak diteruskan otomatis ke sistem klinik (TD-740(f)). Pesanan Terjadwal atau Selesai menampilkan pencatatan kehadiran
- * dari laporan klinik (US-1912, KEPUTUSAN-1788). Otorisasi dan aturan lunas tetap di API Rust.
+ * Detail pesanan korporat, penetapan jadwal, dan perubahan jadwal untuk Layanan Pelanggan (US-1911 AC1, AC2; TD-738;
+ * KEPUTUSAN-1791). Jadwal diisi dalam zona waktu klinik pelaksana (AB-40) dan ditetapkan untuk pesanan Lunas, menunggu
+ * jadwal; pesanan Terjadwal dapat diubah jadwalnya dengan sebab berkode (catatan internal, tidak tampil ke HR atau
+ * peserta). Klinik yang integrasinya tidak Aktif diberi pemberitahuan (TD-740(f)); pesan ke klinik yang tidak diterima
+ * ditandai "Perlu tindak lanjut" (US-1917 AC2, TD-740(a)). Pesanan Terjadwal atau Selesai menampilkan pencatatan
+ * kehadiran dari laporan klinik (US-1912, KEPUTUSAN-1788). Otorisasi dan aturan status tetap di API Rust.
  */
 export function DetailPesananKorporat({ csrfToken, pesananId, klien }: DetailPesananKorporatProps) {
   const api = useMemo(() => klien ?? buatKlienPesananKorporat(csrfToken), [klien, csrfToken]);
@@ -40,6 +46,10 @@ export function DetailPesananKorporat({ csrfToken, pesananId, klien }: DetailPes
   const [galat, setGalat] = useState<Gagal | null>(null);
   const [tanggal, setTanggal] = useState("");
   const [jam, setJam] = useState("");
+  /** Isian perubahan jadwal terbuka (pesanan Terjadwal). */
+  const [ubah, setUbah] = useState(false);
+  const [sebab, setSebab] = useState<SebabUbahJadwal | "">("");
+  const [galatSebab, setGalatSebab] = useState<string | null>(null);
   const [galatIsian, setGalatIsian] = useState<string | null>(null);
   const [konfirmasi, setKonfirmasi] = useState<string | null>(null);
   const [galatAksi, setGalatAksi] = useState<Gagal | null>(null);
@@ -80,11 +90,17 @@ export function DetailPesananKorporat({ csrfToken, pesananId, klien }: DetailPes
   const penerusan = penandaPenerusan(o.partner_integration.forwarded_automatically);
   const zona = d.partner_time_zone;
   const dapatDijadwalkan = o.status === "paid_awaiting_schedule";
+  const jadwal = d.schedule ?? null;
+  const dapatDiubah = o.status === "scheduled" && jadwal !== null && zonaDikenal(zona);
+  const tindakLanjut = penandaTindakLanjut(o.forwarding_issue);
+  const perubahan = d.schedule_changes;
 
   const periksa = (tombol: HTMLButtonElement): void => {
     setGalatAksi(null);
     setInfo(null);
     const mulai = susunWaktuMulai(tanggal, jam, zona);
+    const salahSebab = ubah && sebab === "" ? "Pilih sebab perubahan jadwal." : null;
+    setGalatSebab(salahSebab);
     if (mulai === null) {
       setGalatIsian("Isi tanggal dan jam mulai pelaksanaan.");
       return;
@@ -93,6 +109,11 @@ export function DetailPesananKorporat({ csrfToken, pesananId, klien }: DetailPes
       setGalatIsian("Waktu mulai harus setelah saat ini.");
       return;
     }
+    if (ubah && jadwal !== null && new Date(mulai).getTime() === new Date(jadwal.starts_at).getTime()) {
+      setGalatIsian("Waktu mulai sama dengan jadwal sekarang.");
+      return;
+    }
+    if (salahSebab !== null) return;
     setGalatIsian(null);
     pemicu.current = tombol;
     setKonfirmasi(mulai);
@@ -106,7 +127,10 @@ export function DetailPesananKorporat({ csrfToken, pesananId, klien }: DetailPes
   const simpan = async (): Promise<void> => {
     if (konfirmasi === null || sibuk) return;
     setSibuk(true);
-    const h = await api.jadwalkan(o.corporate_order_id, konfirmasi);
+    const mengubah = ubah && jadwal !== null && sebab !== "";
+    const h = mengubah
+      ? await api.ubahJadwal(o.corporate_order_id, konfirmasi, sebab, jadwal.revision)
+      : await api.jadwalkan(o.corporate_order_id, konfirmasi);
     setSibuk(false);
     setKonfirmasi(null);
     if (!h.ok) {
@@ -115,9 +139,55 @@ export function DetailPesananKorporat({ csrfToken, pesananId, klien }: DetailPes
       else setGalatIsian(pesanIsian);
       return;
     }
-    setInfo(`Jadwal tersimpan: ${formatJadwal(h.data.schedule.starts_at, h.data.schedule.time_zone)}. Pesanan kini Terjadwal.`);
+    const waktu = formatJadwal(h.data.schedule.starts_at, h.data.schedule.time_zone);
+    setInfo(mengubah ? `Jadwal diubah menjadi ${waktu}. HR dan peserta tertaut diberi tahu.` : `Jadwal tersimpan: ${waktu}. Pesanan kini Terjadwal.`);
+    setUbah(false);
+    setSebab("");
+    setTanggal("");
+    setJam("");
     await muat();
   };
+
+  const batalUbah = (): void => {
+    setUbah(false);
+    setSebab("");
+    setGalatSebab(null);
+    setGalatIsian(null);
+    setGalatAksi(null);
+    setKonfirmasi(null);
+  };
+
+  const tempat = o.location_kind === "onsite" ? (o.onsite_address ?? "-") : o.partner_name;
+  const isianWaktu = (
+    <div className="bo-dua">
+      <TextField
+        label={ubah ? "Tanggal pelaksanaan baru" : "Tanggal pelaksanaan"}
+        type="date"
+        value={tanggal}
+        invalid={galatIsian !== null}
+        onChange={(e) => {
+          setTanggal(e.target.value);
+          setGalatIsian(null);
+        }}
+      />
+      <TextField
+        label={`${ubah ? "Jam mulai baru" : "Jam mulai"} (${labelZona(zona)})`}
+        type="time"
+        value={jam}
+        {...(galatIsian === null ? {} : { error: galatIsian })}
+        onChange={(e) => {
+          setJam(e.target.value);
+          setGalatIsian(null);
+        }}
+      />
+    </div>
+  );
+  const galatSimpan =
+    galatAksi === null ? null : (
+      <Alert variant="danger" title={ubah ? "Jadwal tidak diubah" : "Jadwal tidak tersimpan"}>
+        {galatAksi.pesan}
+      </Alert>
+    );
 
   return (
     <Halaman
@@ -143,56 +213,126 @@ export function DetailPesananKorporat({ csrfToken, pesananId, klien }: DetailPes
         </div>
       }
     >
+      {tindakLanjut === null ? null : (
+        <Alert variant="warning" title="Perlu tindak lanjut: pesan ke klinik belum diterima">
+          {`${tindakLanjut.keterangan}. Hubungi ${o.partner_name} untuk memastikan pesanan dan jadwal diterima. Bila klinik tidak dapat melaksanakan, sepakati jadwal baru dengan klinik dan HR lalu ubah jadwal di halaman ini; bila pesanan tidak dapat dilaksanakan, minta Keuangan mengajukan penutupan manual.`}
+        </Alert>
+      )}
       {o.partner_integration.forwarded_automatically ? null : (
         <Alert variant="warning" title="Klinik belum terintegrasi">
           {teksTanpaIntegrasi(o.partner_name, o.partner_integration)}
         </Alert>
       )}
       {info === null ? null : (
-        <Alert variant="success" title="Pesanan terjadwal">
+        <Alert variant="success" title="Jadwal tersimpan">
           {info}
         </Alert>
       )}
       <div className="bo-dua">
         <div className="bo-panel">
           <h2>Jadwal pelaksanaan</h2>
-          {d.schedule !== null && d.schedule !== undefined ? (
-            <dl className="bo-dl">
-              <dt>Waktu mulai</dt>
-              <dd>{formatJadwal(d.schedule.starts_at, d.schedule.time_zone)}</dd>
-              <dt>Lokasi</dt>
-              <dd>{d.schedule.location_address}</dd>
-              <dt>Ditetapkan</dt>
-              <dd>{formatWib(d.schedule.scheduled_at)}</dd>
-            </dl>
+          {jadwal !== null ? (
+            <>
+              <dl className="bo-dl">
+                <dt>Waktu mulai</dt>
+                <dd>{formatJadwal(jadwal.starts_at, jadwal.time_zone)}</dd>
+                <dt>Lokasi</dt>
+                <dd>{jadwal.location_address}</dd>
+                <dt>Ditetapkan</dt>
+                <dd>{formatWib(jadwal.scheduled_at)}</dd>
+                {jadwal.changed_at === null || jadwal.changed_at === undefined ? null : (
+                  <>
+                    <dt>Terakhir diubah</dt>
+                    <dd>{formatWib(jadwal.changed_at)}</dd>
+                  </>
+                )}
+              </dl>
+              {dapatDiubah && !ubah ? (
+                <div className="bo-aksi">
+                  <Button
+                    variant="secondary"
+                    onClick={() => {
+                      setInfo(null);
+                      setUbah(true);
+                    }}
+                  >
+                    Ubah jadwal
+                  </Button>
+                </div>
+              ) : null}
+              {o.status === "scheduled" && !zonaDikenal(zona) ? (
+                <Alert variant="warning" title="Zona waktu klinik tidak dikenal">
+                  {`Zona waktu klinik (${zona}) bukan WIB, WITA, atau WIT, jadi jadwal belum dapat diubah dari halaman ini.`}
+                </Alert>
+              ) : null}
+              {dapatDiubah && ubah ? (
+                <section aria-label="Ubah jadwal" className="bo-panel">
+                  <h3>Ubah jadwal</h3>
+                  <p className="bo-sub">
+                    {`Isi jadwal baru yang sudah disepakati dengan klinik dan HR, dalam zona waktu klinik (${labelZona(zona)}). Lokasi tidak berubah. Sebab perubahan hanya tercatat untuk Ruang Sehat; HR dan peserta melihat "Jadwal diubah" beserta jadwal barunya.`}
+                  </p>
+                  {isianWaktu}
+                  <GrupPilihan
+                    legenda="Sebab perubahan"
+                    nama="sebab"
+                    opsi={SEBAB_UBAH_JADWAL.map((k) => ({ kode: k, label: labelSebabUbahJadwal(k) }))}
+                    nilai={sebab}
+                    onUbah={(k) => {
+                      setSebab(k);
+                      setGalatSebab(null);
+                    }}
+                    {...(galatSebab === null ? {} : { galat: galatSebab })}
+                  />
+                  {konfirmasi === null ? (
+                    <div className="bo-aksi">
+                      <Button variant="secondary" onClick={batalUbah}>
+                        Batal
+                      </Button>
+                      <Button
+                        onClick={(e) => {
+                          periksa(e.currentTarget);
+                        }}
+                      >
+                        Lanjutkan
+                      </Button>
+                    </div>
+                  ) : (
+                    <KonfirmasiAksi judul="Ubah jadwal ini?" labelAksi="Simpan perubahan" varian="primary" sibuk={sibuk} onBatal={tutup} onKirim={() => void simpan()}>
+                      <p>
+                        {`Dari ${formatJadwal(jadwal.starts_at, jadwal.time_zone)} menjadi ${formatJadwal(konfirmasi, zona)} di ${tempat}. Sebab: ${sebab === "" ? "-" : labelSebabUbahJadwal(sebab)}. HR dan peserta tertaut diberi tahu.`}
+                        {o.partner_integration.forwarded_automatically
+                          ? " Perubahan diteruskan otomatis ke sistem klinik."
+                          : " Perubahan ini tidak diteruskan otomatis ke sistem klinik; kabari klinik secara manual."}
+                      </p>
+                    </KonfirmasiAksi>
+                  )}
+                  {galatSimpan}
+                </section>
+              ) : null}
+              {perubahan.length === 0 ? null : (
+                <>
+                  <h3>Riwayat perubahan jadwal</h3>
+                  <ol className="bo-riwayat" aria-label="Riwayat perubahan jadwal">
+                    {perubahan.map((c) => (
+                      <li key={c.revision}>
+                        <div>
+                          {`${formatJadwal(c.previous_starts_at, c.time_zone)} → ${formatJadwal(c.starts_at, c.time_zone)}`}
+                          <span className="bo-sub">{`Sebab: ${labelSebabUbahJadwal(c.reason_code)} · diubah ${formatWib(c.changed_at)}`}</span>
+                        </div>
+                      </li>
+                    ))}
+                  </ol>
+                </>
+              )}
+            </>
           ) : dapatDijadwalkan ? (
             zonaDikenal(zona) ? (
               <>
                 <p className="bo-sub">
-                  Catat jadwal yang sudah dikonfirmasi klinik. Jam diisi dalam zona waktu klinik ({labelZona(zona)}). Jadwal tidak dapat diubah setelah disimpan.
+                  Catat jadwal yang sudah dikonfirmasi klinik. Jam diisi dalam zona waktu klinik ({labelZona(zona)}). Bila klinik atau perusahaan meminta
+                  perubahan sesudah disimpan, jadwal dapat diubah dari halaman ini.
                 </p>
-                <div className="bo-dua">
-                  <TextField
-                    label="Tanggal pelaksanaan"
-                    type="date"
-                    value={tanggal}
-                    invalid={galatIsian !== null}
-                    onChange={(e) => {
-                      setTanggal(e.target.value);
-                      setGalatIsian(null);
-                    }}
-                  />
-                  <TextField
-                    label={`Jam mulai (${labelZona(zona)})`}
-                    type="time"
-                    value={jam}
-                    {...(galatIsian === null ? {} : { error: galatIsian })}
-                    onChange={(e) => {
-                      setJam(e.target.value);
-                      setGalatIsian(null);
-                    }}
-                  />
-                </div>
+                {isianWaktu}
                 {konfirmasi === null ? (
                   <div className="bo-aksi">
                     <Button
@@ -213,17 +353,12 @@ export function DetailPesananKorporat({ csrfToken, pesananId, klien }: DetailPes
                     onKirim={() => void simpan()}
                   >
                     <p>
-                      {formatJadwal(konfirmasi, zona)} di {o.location_kind === "onsite" ? (o.onsite_address ?? "-") : o.partner_name}. HR dan peserta tertaut
-                      melihat jadwal ini. Jadwal tidak dapat diubah setelah disimpan.
+                      {formatJadwal(konfirmasi, zona)} di {tempat}. HR dan peserta tertaut melihat jadwal ini.
                       {o.partner_integration.forwarded_automatically ? null : " Jadwal ini tidak diteruskan otomatis ke sistem klinik; hubungi klinik secara manual."}
                     </p>
                   </KonfirmasiAksi>
                 )}
-                {galatAksi === null ? null : (
-                  <Alert variant="danger" title="Jadwal tidak tersimpan">
-                    {galatAksi.pesan}
-                  </Alert>
-                )}
+                {galatSimpan}
               </>
             ) : (
               <Alert variant="warning" title="Zona waktu klinik tidak dikenal">

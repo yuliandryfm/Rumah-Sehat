@@ -1,0 +1,98 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT COALESCE(ch.starts_at, s.starts_at) AS \"starts_at!\", COALESCE(ch.time_zone, s.time_zone) AS \"time_zone!\",\n                  s.created_at AS scheduled_at, o.partner_id, o.location_kind, o.onsite_address,\n                  COALESCE(ch.revision, 0) AS \"revision!\", ch.created_at AS \"changed_at?\"\n           FROM app.corporate_order_schedule s\n           JOIN app.corporate_order o\n             ON o.id = s.corporate_order_id AND o.corporate_client_id = s.corporate_client_id\n           LEFT JOIN LATERAL (\n             SELECT c.starts_at, c.time_zone, c.revision, c.created_at FROM app.corporate_order_schedule_change c\n              WHERE c.corporate_order_id = s.corporate_order_id AND c.corporate_client_id = s.corporate_client_id\n              ORDER BY c.revision DESC LIMIT 1) ch ON true\n           WHERE s.corporate_order_id = $1 AND s.corporate_client_id = $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "starts_at!",
+        "type_info": "Timestamptz",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "time_zone!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "scheduled_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "corporate_order_schedule",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "partner_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "corporate_order",
+            "name": "partner_id"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "location_kind",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "corporate_order",
+            "name": "location_kind"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "onsite_address",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "corporate_order",
+            "name": "onsite_address"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "revision!",
+        "type_info": "Int4",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 7,
+        "name": "changed_at?",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "corporate_order_schedule_change",
+            "name": "created_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      false,
+      false,
+      false,
+      true,
+      null,
+      true
+    ]
+  },
+  "hash": "67e2ab2b2704b9f5ba7bc1ab0cc49dc86b9f9d75ac282cd938274f9a00db999c"
+}

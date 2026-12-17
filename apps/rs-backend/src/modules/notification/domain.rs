@@ -32,17 +32,23 @@ pub enum NotificationEvent {
     /// Pengingat jadwal layanan terjadwal "Terkonfirmasi" (US-1002 AC1; matriks "Pengingat jadwal (PB-08)": email dan
     /// di dalam aplikasi). Entitas = pesanan; isi tanpa nama layanan, rekanan, atau waktu (dibaca di detail pesanan).
     AppointmentReminder,
+    /// Jadwal layanan korporat yang ditautkan peserta diubah Layanan Pelanggan (`[USER]` KEPUTUSAN-1791 "peserta diberi
+    /// tahu"). Kejadian ini tidak ada di matriks EP-10; kanal mengikuti baris gangguan layanan terjadwal oleh rekanan
+    /// ("Pesanan dibatalkan rekanan": email dan di dalam aplikasi). Entitas = pesanan korporat; isi tanpa waktu, lokasi,
+    /// atau sebab (dibaca di layanan korporat di aplikasi).
+    CorporateServiceRescheduled,
 }
 
 impl NotificationEvent {
     /// Semua kejadian.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::IdentityApproved,
         Self::IdentityRejected,
         Self::ComplaintReplied,
         Self::DataSubjectRequestCompleted,
         Self::DataSubjectRequestRejected,
         Self::AppointmentReminder,
+        Self::CorporateServiceRescheduled,
     ];
 
     /// Kode tetap di payload, kunci deduplikasi, dan kolom `event_type`/`template_code` kotak notifikasi.
@@ -54,6 +60,7 @@ impl NotificationEvent {
             Self::DataSubjectRequestCompleted => "data_subject_request_completed",
             Self::DataSubjectRequestRejected => "data_subject_request_rejected",
             Self::AppointmentReminder => "appointment_reminder",
+            Self::CorporateServiceRescheduled => "corporate_service_rescheduled",
         }
     }
 
@@ -69,7 +76,8 @@ impl NotificationEvent {
             | Self::IdentityRejected
             | Self::DataSubjectRequestCompleted
             | Self::DataSubjectRequestRejected
-            | Self::AppointmentReminder => true,
+            | Self::AppointmentReminder
+            | Self::CorporateServiceRescheduled => true,
             Self::ComplaintReplied => false,
         }
     }
@@ -82,7 +90,8 @@ impl NotificationEvent {
             | Self::ComplaintReplied
             | Self::DataSubjectRequestCompleted
             | Self::DataSubjectRequestRejected
-            | Self::AppointmentReminder => true,
+            | Self::AppointmentReminder
+            | Self::CorporateServiceRescheduled => true,
         }
     }
 
@@ -95,6 +104,7 @@ impl NotificationEvent {
                 "data_subject_request"
             }
             Self::AppointmentReminder => "patient_order",
+            Self::CorporateServiceRescheduled => "corporate_service",
         }
     }
 
@@ -107,6 +117,7 @@ impl NotificationEvent {
             Self::DataSubjectRequestCompleted => Some(catalog::data_subject_request_decision(true)),
             Self::DataSubjectRequestRejected => Some(catalog::data_subject_request_decision(false)),
             Self::AppointmentReminder => Some(catalog::appointment_reminder()),
+            Self::CorporateServiceRescheduled => Some(catalog::corporate_service_rescheduled()),
         }
     }
 }
@@ -135,11 +146,14 @@ pub enum CorporateNotificationEvent {
     /// Pesanan korporat Ditutup manual setelah persetujuan orang kedua (US-1925 AC6): dijadwalkan di transaksi
     /// persetujuan. Tanpa nominal dan tanpa alasan internal Keuangan.
     OrderClosedManually,
+    /// Jadwal pesanan korporat Terjadwal diubah Layanan Pelanggan (`[USER]` KEPUTUSAN-1791 "HR diberi tahu"): dijadwalkan
+    /// di transaksi perubahan jadwal. Tanpa jadwal, lokasi, dan sebab perubahan.
+    OrderRescheduled,
 }
 
 impl CorporateNotificationEvent {
     /// Semua kejadian.
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::InvoiceIssued,
         Self::InvoicePaid,
         Self::LegalChangeApproved,
@@ -147,6 +161,7 @@ impl CorporateNotificationEvent {
         Self::SuperAdminAssigned,
         Self::OfficeContactChanged,
         Self::OrderClosedManually,
+        Self::OrderRescheduled,
     ];
 
     /// Kode tetap di payload dan kunci deduplikasi.
@@ -159,6 +174,7 @@ impl CorporateNotificationEvent {
             Self::OfficeContactChanged => "corporate_office_contact_changed",
             Self::InvoicePaid => "corporate_invoice_paid",
             Self::OrderClosedManually => "corporate_order_closed_manually",
+            Self::OrderRescheduled => "corporate_order_rescheduled",
         }
     }
 
@@ -177,6 +193,7 @@ impl CorporateNotificationEvent {
             Self::OfficeContactChanged => catalog::corporate_office_contact_changed(),
             Self::InvoicePaid => catalog::corporate_invoice_paid(),
             Self::OrderClosedManually => catalog::corporate_order_closed_manually(),
+            Self::OrderRescheduled => catalog::corporate_order_rescheduled(),
         }
     }
 }
@@ -261,6 +278,23 @@ mod tests {
             assert_eq!(e.target_type(), "data_subject_request");
             assert!(e.code().len() <= 64);
         }
+    }
+
+    // trace: KEPUTUSAN-1791 (HR dan peserta tertaut diberi tahu perubahan jadwal pesanan korporat)
+    #[test]
+    fn reschedule_events_use_their_own_templates_and_target_the_corporate_service() {
+        let e = NotificationEvent::CorporateServiceRescheduled;
+        assert!(e.sends_email() && e.shows_in_app());
+        assert_eq!(e.template(), Some(catalog::corporate_service_rescheduled()));
+        assert_eq!(e.target_type(), "corporate_service");
+        assert_eq!(
+            CorporateNotificationEvent::OrderRescheduled.template(),
+            catalog::corporate_order_rescheduled()
+        );
+        assert_eq!(
+            CorporateNotificationEvent::parse("corporate_order_rescheduled"),
+            Some(CorporateNotificationEvent::OrderRescheduled)
+        );
     }
 
     // trace: US-1002 AC1 (matriks EP-10 "Pengingat jadwal (PB-08)": email dan di dalam aplikasi; tujuan = pesanan)

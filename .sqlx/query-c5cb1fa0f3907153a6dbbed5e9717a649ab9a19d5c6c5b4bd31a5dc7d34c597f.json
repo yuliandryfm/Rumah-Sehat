@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT DISTINCT r.account_id AS \"account_id!\"\n           FROM app.corporate_invitation_response r\n           JOIN app.corporate_invitation i\n             ON i.id = r.corporate_invitation_id AND i.corporate_client_id = r.corporate_client_id\n           WHERE i.corporate_order_id = $1 AND i.corporate_client_id = $2\n             AND r.decision = 'accepted' AND r.account_id IS NOT NULL\n           ORDER BY 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "account_id!",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "corporate_invitation_response",
+            "name": "account_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "c5cb1fa0f3907153a6dbbed5e9717a649ab9a19d5c6c5b4bd31a5dc7d34c597f"
+}

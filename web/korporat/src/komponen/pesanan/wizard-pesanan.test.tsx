@@ -138,6 +138,7 @@ const detail = (o: Partial<DetailPesanan> = {}): DetailPesanan => ({
     total_idr: 1_221_000,
   },
   status_history: [{ status: "awaiting_payment", changed_at: "2026-12-06T03:00:00Z" }],
+  schedule_changes: [],
   ...o,
 });
 

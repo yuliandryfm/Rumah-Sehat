@@ -85,8 +85,11 @@ pub(in crate::modules::corporate) static ORDER_POLICY: ObjectPolicy = ObjectPoli
         FieldRule::value("tax_rate_bp"),
         FieldRule::value("total_idr"),
         FieldRule::value("quote_id"),
-        // Kode alasan pembatalan pesanan oleh HR (US-1920, KEPUTUSAN-1434).
+        // Kode alasan pembatalan pesanan oleh HR (US-1920, KEPUTUSAN-1434); kode sebab perubahan jadwal (KEPUTUSAN-1791).
         FieldRule::value("reason_code"),
+        // Perubahan jadwal oleh Layanan Pelanggan (KEPUTUSAN-1791): revisi dan waktu mulai lama/baru (bukan data pribadi).
+        FieldRule::value("schedule_revision"),
+        FieldRule::value("starts_at"),
     ],
 );
 

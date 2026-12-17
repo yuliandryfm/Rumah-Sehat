@@ -10,12 +10,14 @@ use super::domain::{CorporateOrderStatus, LocationKind};
 use super::participants::{OrderParticipantItem, PreviewItem, PreviewView};
 use super::patient_services::PatientServiceView;
 use super::schedule::ScheduleView;
+use super::schedule_change::{RescheduleReason, ScheduleChangeView};
 use super::selection::{CountStatus, Selection};
 use super::service::{HistoryView, LockedPriceView, OrderDetailView, OrderView};
 use crate::modules::catalog::api::{PackageKind, PartyTax, TaxTreatment};
 use crate::modules::corporate::billing::dto::CorporateOrderInvoiceDto;
 use crate::modules::corporate::error::CorporateError;
 use crate::modules::corporate::invitation::dto::CorporateInvitationDto;
+use crate::modules::integration_gateway::api::PartnerDeliveryIssue;
 use crate::openapi::envelope_schema;
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
@@ -174,10 +176,123 @@ pub(super) struct CorporateOrderDetailDto {
     /// Pilihan peserta saat konfirmasi (CR-051 P4, US-1906 AC2). Kosong untuk pesanan sebelum CR-051 yang tidak punya
     /// daftar peserta beku (KEPUTUSAN-1427).
     participant_selection: Option<CorporateOrderParticipantSelectionDto>,
-    /// Jadwal pelaksanaan (US-1911 AC1); kosong selama pesanan belum Terjadwal.
+    /// Jadwal pelaksanaan berlaku (US-1911 AC1); kosong selama pesanan belum Terjadwal.
     schedule: Option<CorporateOrderScheduleDto>,
+    /// Perubahan jadwal oleh Ruang Sehat, terlama dulu (KEPUTUSAN-1791): tampil sebagai "Jadwal diubah" di linimasa.
+    /// Tanpa sebab perubahan (catatan internal).
+    schedule_changes: Vec<CorporateOrderScheduleChangeDto>,
     /// Linimasa status, terlama dulu.
     status_history: Vec<CorporateOrderStatusChangeDto>,
+}
+
+/// Satu perubahan jadwal pesanan korporat (KEPUTUSAN-1791), tanpa sebab.
+#[derive(Debug, Serialize, ToSchema)]
+pub(super) struct CorporateOrderScheduleChangeDto {
+    /// Revisi jadwal sesudah perubahan ini (1, 2, ...).
+    #[schema(minimum = 1, example = 1)]
+    revision: i32,
+    /// Saat jadwal diubah.
+    #[schema(format = DateTime)]
+    changed_at: String,
+    /// Waktu mulai baru (RFC 3339).
+    #[schema(format = DateTime, example = "2027-01-27T01:00:00Z")]
+    starts_at: String,
+    /// Waktu mulai sebelum perubahan (RFC 3339).
+    #[schema(format = DateTime, example = "2027-01-20T01:00:00Z")]
+    previous_starts_at: String,
+    /// Zona waktu lokasi rekanan saat perubahan (nama IANA, AB-40).
+    #[schema(example = "Asia/Makassar")]
+    time_zone: String,
+}
+
+impl CorporateOrderScheduleChangeDto {
+    fn from_view(v: &ScheduleChangeView) -> Result<Self, CorporateError> {
+        Ok(Self {
+            revision: v.revision,
+            changed_at: ts(v.changed_at)?,
+            starts_at: ts(v.starts_at)?,
+            previous_starts_at: ts(v.previous_starts_at)?,
+            time_zone: v.time_zone.clone(),
+        })
+    }
+}
+
+/// Sebab perubahan jadwal (KEPUTUSAN-1791).
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum CorporateOrderRescheduleReasonDto {
+    /// Klinik pelaksana menolak atau tidak dapat melaksanakan pada jadwal itu.
+    ClinicDeclined,
+    /// Perusahaan (HR) meminta jadwal ulang.
+    CompanyRequest,
+}
+
+impl From<CorporateOrderRescheduleReasonDto> for RescheduleReason {
+    fn from(r: CorporateOrderRescheduleReasonDto) -> Self {
+        match r {
+            CorporateOrderRescheduleReasonDto::ClinicDeclined => Self::ClinicDeclined,
+            CorporateOrderRescheduleReasonDto::CompanyRequest => Self::CompanyRequest,
+        }
+    }
+}
+
+impl From<RescheduleReason> for CorporateOrderRescheduleReasonDto {
+    fn from(r: RescheduleReason) -> Self {
+        match r {
+            RescheduleReason::ClinicDeclined => Self::ClinicDeclined,
+            RescheduleReason::CompanyRequest => Self::CompanyRequest,
+        }
+    }
+}
+
+/// Permintaan perubahan jadwal pesanan Terjadwal oleh Layanan Pelanggan (KEPUTUSAN-1791).
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct CorporateOrderRescheduleRequest {
+    /// Waktu mulai baru (RFC 3339 dengan offset, mis. `2027-01-27T09:00:00+08:00`), wajib setelah saat ini dan berbeda
+    /// dari jadwal berlaku.
+    #[schema(format = DateTime, example = "2027-01-27T09:00:00+08:00")]
+    pub(super) starts_at: String,
+    pub(super) reason_code: CorporateOrderRescheduleReasonDto,
+    /// `schedule.revision` yang sedang dilihat (0 = jadwal awal). Jadwal yang sudah diubah orang lain = `409` `3005`;
+    /// permintaan yang sama persis dikirim ulang = `200` tanpa perubahan baru.
+    #[schema(minimum = 0, example = 0)]
+    pub(super) expected_revision: i32,
+}
+
+/// Satu perubahan jadwal di backoffice, termasuk sebabnya (catatan internal Layanan Pelanggan).
+#[derive(Debug, Serialize, ToSchema)]
+pub(super) struct BackofficeCorporateOrderScheduleChangeDto {
+    /// Revisi jadwal sesudah perubahan ini (1, 2, ...).
+    #[schema(minimum = 1, example = 1)]
+    revision: i32,
+    /// Saat jadwal diubah.
+    #[schema(format = DateTime)]
+    changed_at: String,
+    /// Waktu mulai baru (RFC 3339).
+    #[schema(format = DateTime, example = "2027-01-27T01:00:00Z")]
+    starts_at: String,
+    /// Waktu mulai sebelum perubahan (RFC 3339).
+    #[schema(format = DateTime, example = "2027-01-20T01:00:00Z")]
+    previous_starts_at: String,
+    /// Zona waktu lokasi rekanan saat perubahan (nama IANA, AB-40).
+    #[schema(example = "Asia/Makassar")]
+    time_zone: String,
+    reason_code: CorporateOrderRescheduleReasonDto,
+}
+
+impl BackofficeCorporateOrderScheduleChangeDto {
+    fn from_view(v: &ScheduleChangeView) -> Result<Self, CorporateError> {
+        let c = CorporateOrderScheduleChangeDto::from_view(v)?;
+        Ok(Self {
+            revision: c.revision,
+            changed_at: c.changed_at,
+            starts_at: c.starts_at,
+            previous_starts_at: c.previous_starts_at,
+            time_zone: c.time_zone,
+            reason_code: v.reason.into(),
+        })
+    }
 }
 
 /// Jadwal pelaksanaan pesanan korporat (US-1911 AC1, AB-40). Jam ditampilkan dalam zona waktu `time_zone` dengan label
@@ -193,9 +308,15 @@ pub(super) struct CorporateOrderScheduleDto {
     /// Alamat pelaksanaan: alamat on-site pesanan, atau alamat rekanan untuk lokasi di rekanan.
     #[schema(example = "Jl. Contoh Raya No. 10, Denpasar, Bali")]
     location_address: String,
-    /// Saat jadwal ditetapkan.
+    /// Saat jadwal pertama kali ditetapkan.
     #[schema(format = DateTime)]
     scheduled_at: String,
+    /// Revisi jadwal berlaku: 0 = jadwal awal, 1, 2, ... = sesudah diubah Ruang Sehat (KEPUTUSAN-1791).
+    #[schema(minimum = 0, example = 0)]
+    revision: i32,
+    /// Saat jadwal terakhir diubah; kosong bila belum pernah diubah.
+    #[schema(format = DateTime)]
+    changed_at: Option<String>,
 }
 
 impl CorporateOrderScheduleDto {
@@ -205,6 +326,8 @@ impl CorporateOrderScheduleDto {
             time_zone: v.time_zone,
             location_address: v.location_address,
             scheduled_at: ts(v.scheduled_at)?,
+            revision: v.revision,
+            changed_at: v.changed_at.map(ts).transpose()?,
         })
     }
 }
@@ -335,6 +458,28 @@ pub(super) struct BackofficeCorporateOrderSummaryDto {
     /// Zona waktu jadwal (nama IANA) bila sudah dijadwalkan.
     #[schema(example = "Asia/Makassar")]
     schedule_time_zone: Option<String>,
+    /// Pesan terakhir pesanan ini ke sistem klinik bermasalah: perlu tindak lanjut manual Layanan Pelanggan (hubungi
+    /// klinik dan HR, ubah jadwal, atau minta Keuangan menutup pesanan). Kosong = tidak ada masalah penerusan.
+    forwarding_issue: Option<CorporateOrderForwardingIssueDto>,
+}
+
+/// Masalah penerusan pesanan ke sistem klinik (ADR-014 butir 4; US-1917 AC2, TD-740(a)).
+#[derive(Debug, Clone, Copy, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum CorporateOrderForwardingIssueDto {
+    /// Masih dicoba ulang, tetapi sudah gagal terus sedikitnya 30 menit (termasuk klinik menolak pesan).
+    DeliveryFailing,
+    /// Dihentikan tanpa diterima klinik (mis. tidak diterima sampai jadwal mulai).
+    DeliveryAbandoned,
+}
+
+impl From<PartnerDeliveryIssue> for CorporateOrderForwardingIssueDto {
+    fn from(i: PartnerDeliveryIssue) -> Self {
+        match i {
+            PartnerDeliveryIssue::Failing => Self::DeliveryFailing,
+            PartnerDeliveryIssue::Abandoned => Self::DeliveryAbandoned,
+        }
+    }
 }
 
 impl BackofficeCorporateOrderSummaryDto {
@@ -359,6 +504,7 @@ impl BackofficeCorporateOrderSummaryDto {
             partner_integration: v.integration.into(),
             schedule_starts_at,
             schedule_time_zone,
+            forwarding_issue: v.delivery_issue.map(Into::into),
         })
     }
 }
@@ -370,8 +516,10 @@ pub(super) struct BackofficeCorporateOrderDetailDto {
     /// Zona waktu klinik pelaksana saat ini (nama IANA, AB-40); jadwal baru ditetapkan dan ditampilkan di zona ini.
     #[schema(example = "Asia/Makassar")]
     partner_time_zone: String,
-    /// Jadwal pelaksanaan; kosong selama pesanan belum Terjadwal.
+    /// Jadwal pelaksanaan berlaku; kosong selama pesanan belum Terjadwal.
     schedule: Option<CorporateOrderScheduleDto>,
+    /// Perubahan jadwal beserta sebabnya, terlama dulu (KEPUTUSAN-1791).
+    schedule_changes: Vec<BackofficeCorporateOrderScheduleChangeDto>,
     /// Linimasa status, terlama dulu.
     status_history: Vec<CorporateOrderStatusChangeDto>,
 }
@@ -379,6 +527,11 @@ pub(super) struct BackofficeCorporateOrderDetailDto {
 impl BackofficeCorporateOrderDetailDto {
     pub(super) fn from_view(v: BackofficeOrderDetailView) -> Result<Self, CorporateError> {
         Ok(Self {
+            schedule_changes: v
+                .schedule_changes
+                .iter()
+                .map(BackofficeCorporateOrderScheduleChangeDto::from_view)
+                .collect::<Result<_, CorporateError>>()?,
             order: BackofficeCorporateOrderSummaryDto::from_view(v.summary)?,
             partner_time_zone: v.partner_time_zone,
             schedule: v
@@ -911,6 +1064,11 @@ impl CorporateOrderDetailDto {
                 .schedule
                 .map(CorporateOrderScheduleDto::from_view)
                 .transpose()?,
+            schedule_changes: v
+                .schedule_changes
+                .iter()
+                .map(CorporateOrderScheduleChangeDto::from_view)
+                .collect::<Result<_, CorporateError>>()?,
         })
     }
 }

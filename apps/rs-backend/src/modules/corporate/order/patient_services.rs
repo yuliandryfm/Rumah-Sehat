@@ -1,6 +1,7 @@
 //! Layanan korporat peserta di aplikasi pasien (US-1911 AC3; ADR-028 butir 2, AB-87). `GET /patient/v1/corporate-services`
 //! (realm `pasien`): pesanan korporat yang ditautkan akun pemanggil sendiri lewat undangan yang diterimanya (US-1908
-//! AC3), beserta jadwal bila sudah ditetapkan (tanggal, jam dengan zona waktu lokasi AB-40, dan lokasi).
+//! AC3), beserta jadwal berlaku bila sudah ditetapkan (tanggal, jam dengan zona waktu lokasi AB-40, lokasi, dan revisi
+//! bila jadwal pernah diubah Layanan Pelanggan, KEPUTUSAN-1791).
 //!
 //! Akun dari token, tidak pernah dari permintaan; tidak ada ID yang dapat dipalsukan. Tanpa harga, invoice, data peserta
 //! lain, dan data HR. Bukan aksi sensitif (data penautan milik pemanggil sendiri), jadi tanpa event audit; respons
@@ -44,6 +45,8 @@ struct Row {
     starts_at: Option<OffsetDateTime>,
     time_zone: Option<String>,
     scheduled_at: Option<OffsetDateTime>,
+    revision: Option<i32>,
+    changed_at: Option<OffsetDateTime>,
 }
 
 fn page_size(limit: Option<i64>) -> Result<i64, CorporateError> {
@@ -74,7 +77,10 @@ pub(super) async fn list(
         r#"SELECT o.id AS corporate_order_id, r.created_at AS linked_at, c.legal_name AS company_name,
                   l.service_name AS "service_name?", l.partner_name AS "partner_name?", st.status,
                   o.location_kind, o.onsite_address, o.partner_id,
-                  sc.starts_at AS "starts_at?", sc.time_zone AS "time_zone?", sc.created_at AS "scheduled_at?"
+                  COALESCE(ch.starts_at, sc.starts_at) AS "starts_at?", COALESCE(ch.time_zone, sc.time_zone) AS "time_zone?",
+                  sc.created_at AS "scheduled_at?",
+                  CASE WHEN sc.id IS NULL THEN NULL ELSE COALESCE(ch.revision, 0) END AS "revision?",
+                  ch.created_at AS "changed_at?"
            FROM app.corporate_invitation_response r
            JOIN app.corporate_invitation i
              ON i.id = r.corporate_invitation_id AND i.corporate_client_id = r.corporate_client_id
@@ -86,6 +92,10 @@ pub(super) async fn list(
            LEFT JOIN app.corporate_order_price_lock l ON l.corporate_order_id = o.id
            LEFT JOIN app.corporate_order_schedule sc
              ON sc.corporate_order_id = o.id AND sc.corporate_client_id = o.corporate_client_id
+           LEFT JOIN LATERAL (
+             SELECT c.starts_at, c.time_zone, c.revision, c.created_at FROM app.corporate_order_schedule_change c
+              WHERE c.corporate_order_id = o.id AND c.corporate_client_id = o.corporate_client_id
+              ORDER BY c.revision DESC LIMIT 1) ch ON true
            WHERE r.account_id = $1 AND r.decision = 'accepted'
              AND ($2::timestamptz IS NULL OR (r.created_at, o.id) < ($2, $3))
            ORDER BY r.created_at DESC, o.id DESC
@@ -117,19 +127,23 @@ pub(super) async fn list(
     let items = rows
         .into_iter()
         .map(|r| {
-            let schedule = match (r.starts_at, r.time_zone, r.scheduled_at) {
-                (Some(starts_at), Some(time_zone), Some(scheduled_at)) => Some(to_view(
-                    ScheduleRow {
-                        starts_at,
-                        time_zone,
-                        scheduled_at,
-                        partner_id: r.partner_id,
-                        location_kind: r.location_kind.clone(),
-                        onsite_address: r.onsite_address.clone(),
-                    },
-                    &addresses,
-                )?),
-                (None, None, None) => None,
+            let schedule = match (r.starts_at, r.time_zone, r.scheduled_at, r.revision) {
+                (Some(starts_at), Some(time_zone), Some(scheduled_at), Some(revision)) => {
+                    Some(to_view(
+                        ScheduleRow {
+                            starts_at,
+                            time_zone,
+                            scheduled_at,
+                            partner_id: r.partner_id,
+                            location_kind: r.location_kind.clone(),
+                            onsite_address: r.onsite_address.clone(),
+                            revision,
+                            changed_at: r.changed_at,
+                        },
+                        &addresses,
+                    )?)
+                }
+                (None, None, None, None) => None,
                 _ => return Err(corrupt("schedule_columns")),
             };
             Ok(PatientServiceView {

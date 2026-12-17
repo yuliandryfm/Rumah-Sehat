@@ -1,6 +1,8 @@
 //! Handler jadwal pesanan korporat (US-1911):
 //! - `PUT /backoffice/v1/corporate-orders/{corporate_order_id}/schedule` (realm `admin`, kebijakan
 //!   `policy::order_scheduler`): penetapan jadwal setelah invoice lunas (AC1, AC2). Lihat `schedule.rs`.
+//! - `POST /backoffice/v1/corporate-orders/{corporate_order_id}/schedule-changes` (realm `admin`, kebijakan
+//!   `policy::order_scheduler`): perubahan jadwal pesanan Terjadwal (KEPUTUSAN-1791). Lihat `schedule_change.rs`.
 //! - `GET /patient/v1/corporate-services` (realm `pasien`, kebijakan `policy::patient_corporate_services`): layanan
 //!   korporat yang ditautkan peserta beserta jadwalnya (AC3). Lihat `patient_services.rs`.
 //!
@@ -13,10 +15,12 @@
 use super::dto::{
     BackofficeCorporateOrderDetailDto, BackofficeCorporateOrderDetailEnvelope,
     BackofficeCorporateOrderListEnvelope, BackofficeCorporateOrderListParams,
-    BackofficeCorporateOrderSummaryDto, CorporateOrderScheduleRequest, CorporateOrderScheduledDto,
-    CorporateOrderScheduledEnvelope, PatientCorporateServiceDto,
-    PatientCorporateServiceListEnvelope, PatientCorporateServiceListParams,
+    BackofficeCorporateOrderSummaryDto, CorporateOrderRescheduleRequest,
+    CorporateOrderScheduleRequest, CorporateOrderScheduledDto, CorporateOrderScheduledEnvelope,
+    PatientCorporateServiceDto, PatientCorporateServiceListEnvelope,
+    PatientCorporateServiceListParams,
 };
+use super::schedule_change::{self, RescheduleInput};
 use super::{backoffice, patient_services, schedule};
 use crate::app::AppState;
 use crate::http_support::{ApiFailure, ApiSuccess};
@@ -42,6 +46,7 @@ pub(super) fn backoffice_router() -> PolicyRouter<AppState> {
         .routes(policy::order_desk(), routes!(list_backoffice_orders))
         .routes(policy::order_desk(), routes!(backoffice_order))
         .routes(policy::order_scheduler(), routes!(set_schedule))
+        .routes(policy::order_scheduler(), routes!(change_schedule))
 }
 
 pub(super) fn patient_router() -> PolicyRouter<AppState> {
@@ -84,7 +89,7 @@ fn body_error(e: &JsonRejection) -> CorporateError {
 /// Menetapkan jadwal pelaksanaan pesanan korporat yang invoicenya sudah Lunas (US-1911 AC1, AC2; AB-83): pesanan menjadi
 /// Terjadwal dan HR serta peserta tertaut melihat tanggal, jam dalam zona waktu rekanan pelaksana (AB-40), dan lokasi.
 /// Pihak dan cara konfirmasi rekanan `[TIDAK DIKETAHUI]` (PT-63): admin mencatat jadwal yang sudah dikonfirmasi klinik.
-/// Satu jadwal per pesanan; perubahan jadwal belum tersedia (PT-63).
+/// Satu penetapan jadwal per pesanan; perubahan sesudahnya lewat `POST .../schedule-changes` (KEPUTUSAN-1791).
 #[utoipa::path(
     put,
     path = "/backoffice/v1/corporate-orders/{corporate_order_id}/schedule",
@@ -131,6 +136,76 @@ async fn set_schedule(
     }
 }
 
+fn change_body_error(e: &JsonRejection) -> CorporateError {
+    match e {
+        e if crate::http_support::json_body_too_large(e) => CorporateError::PayloadTooLarge,
+        JsonRejection::MissingJsonContentType(_) => CorporateError::UnsupportedMediaType,
+        JsonRejection::JsonDataError(_) => CorporateError::Validation(vec![FieldError::new(
+            "$body",
+            "invalid_format",
+            "Isian wajib: starts_at (RFC 3339 dengan zona waktu), reason_code (clinic_declined atau company_request), dan expected_revision (bilangan bulat)",
+        )]),
+        _ => CorporateError::BadRequest,
+    }
+}
+
+/// Mengubah jadwal pesanan korporat Terjadwal setelah klinik menolak atau perusahaan meminta jadwal ulang, sesudah
+/// Layanan Pelanggan menghubungi HR dan klinik (`[USER]` KEPUTUSAN-1791). Status tetap Terjadwal; perubahan dicatat
+/// sebagai revisi jadwal baru, diteruskan ke klinik yang terintegrasi, HR aktif menerima email, dan peserta tertaut
+/// menerima notifikasi. HR melihat "Jadwal diubah" tanpa sebab. Lokasi tidak berubah. Bila layanan tidak dapat
+/// dilaksanakan sama sekali, Keuangan menutup pesanan secara manual (US-1925), bukan lewat endpoint ini.
+#[utoipa::path(
+    post,
+    path = "/backoffice/v1/corporate-orders/{corporate_order_id}/schedule-changes",
+    tag = "corporate-order-schedule",
+    operation_id = "corporate_order_schedule_change",
+    security(("bearer" = [])),
+    params(("corporate_order_id" = String, Path, description = "ID pesanan korporat (UUID).")),
+    request_body(content = CorporateOrderRescheduleRequest, content_type = "application/json"),
+    responses(
+        (status = 200, description = "Jadwal berlaku sesudah perubahan (atau sesudah perubahan yang sama, bila permintaan dikirim ulang).", body = CorporateOrderScheduledEnvelope, content_type = "application/json"),
+        (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 401, description = "Belum login, token tidak sah, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 403, description = "Bukan Layanan Pelanggan.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 404, description = "Pesanan tidak ditemukan.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 409, description = "3005: pesanan tidak berstatus Terjadwal, atau jadwal sudah diubah orang lain (revisi tidak sesuai; muat ulang). 3175: invoice berlaku tidak Lunas (AB-83). 3157: pesanan punya pengajuan penutupan manual yang menunggu.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 413, description = "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 415, description = "Badan bukan application/json.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 422, description = "Waktu mulai tidak valid, tidak setelah saat ini, atau sama dengan jadwal berlaku; sebab tidak dikenal; revisi negatif; atau field tidak dikenal.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
+    )
+)]
+async fn change_schedule(
+    State(state): State<AppState>,
+    Extension(cid): Extension<CorrelationId>,
+    principal: Principal,
+    Path(raw): Path<String>,
+    body: Result<Json<CorporateOrderRescheduleRequest>, JsonRejection>,
+) -> Response {
+    let Json(req) = match body {
+        Ok(b) => b,
+        Err(e) => return fail(&state, cid, change_body_error(&e)),
+    };
+    let r = async {
+        let id = Uuid::parse_str(&raw).map_err(|_| CorporateError::NotFound)?;
+        let starts_at =
+            OffsetDateTime::parse(&req.starts_at, &Rfc3339).map_err(|_| invalid_starts_at())?;
+        let input = RescheduleInput {
+            starts_at,
+            reason: req.reason_code.into(),
+            expected_revision: req.expected_revision,
+        };
+        let view =
+            schedule_change::reschedule(state.pool(), state.clock(), &principal, id, input).await?;
+        CorporateOrderScheduledDto::new(id, view)
+    }
+    .await;
+    match r {
+        Ok(d) => no_store(ApiSuccess(Success::ok(d).with_correlation_id(cid)).into_response()),
+        Err(e) => fail(&state, cid, e),
+    }
+}
+
 fn query_error() -> CorporateError {
     CorporateError::Validation(vec![FieldError::new(
         "$query",
@@ -154,7 +229,8 @@ fn parse_cursor(raw: Option<&str>) -> Result<Option<QueueCursor>, CorporateError
 /// Pesanan korporat semua perusahaan untuk Layanan Pelanggan, terbaru dulu, dapat disaring menurut status terkini
 /// (`status=paid_awaiting_schedule` = antrean penjadwalan). Setiap pesanan membawa status integrasi klinik pelaksana:
 /// `partner_integration.forwarded_automatically = false` berarti pesanan tidak diteruskan otomatis ke sistem klinik
-/// (integrasi klinik tidak Aktif). Tanpa harga, invoice, dan data peserta.
+/// (integrasi klinik tidak Aktif). `forwarding_issue` terisi bila pesan terakhir ke sistem klinik gagal terus 30 menit
+/// atau dihentikan: perlu tindak lanjut manual. Tanpa harga, invoice, dan data peserta.
 #[utoipa::path(
     get,
     path = "/backoffice/v1/corporate-orders",
@@ -178,8 +254,14 @@ async fn list_backoffice_orders(
     let r = async {
         let Query(p) = params.map_err(|_| query_error())?;
         let cursor = parse_cursor(p.cursor.as_deref())?;
-        let (items, meta) =
-            backoffice::list(state.pool(), p.status.map(Into::into), cursor, p.limit).await?;
+        let (items, meta) = backoffice::list(
+            state.pool(),
+            state.clock().now(),
+            p.status.map(Into::into),
+            cursor,
+            p.limit,
+        )
+        .await?;
         let items = items
             .into_iter()
             .map(BackofficeCorporateOrderSummaryDto::from_view)
@@ -219,7 +301,9 @@ async fn backoffice_order(
 ) -> Response {
     let r = async {
         let id = Uuid::parse_str(&raw).map_err(|_| CorporateError::NotFound)?;
-        BackofficeCorporateOrderDetailDto::from_view(backoffice::detail(state.pool(), id).await?)
+        BackofficeCorporateOrderDetailDto::from_view(
+            backoffice::detail(state.pool(), state.clock().now(), id).await?,
+        )
     }
     .await;
     match r {

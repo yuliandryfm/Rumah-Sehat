@@ -8191,7 +8191,7 @@
         "tags": [
           "corporate-order-schedule"
         ],
-        "summary": "Pesanan korporat semua perusahaan untuk Layanan Pelanggan, terbaru dulu, dapat disaring menurut status terkini\n(`status=paid_awaiting_schedule` = antrean penjadwalan). Setiap pesanan membawa status integrasi klinik pelaksana:\n`partner_integration.forwarded_automatically = false` berarti pesanan tidak diteruskan otomatis ke sistem klinik\n(integrasi klinik tidak Aktif). Tanpa harga, invoice, dan data peserta.",
+        "summary": "Pesanan korporat semua perusahaan untuk Layanan Pelanggan, terbaru dulu, dapat disaring menurut status terkini\n(`status=paid_awaiting_schedule` = antrean penjadwalan). Setiap pesanan membawa status integrasi klinik pelaksana:\n`partner_integration.forwarded_automatically = false` berarti pesanan tidak diteruskan otomatis ke sistem klinik\n(integrasi klinik tidak Aktif). `forwarding_issue` terisi bila pesan terakhir ke sistem klinik gagal terus 30 menit\natau dihentikan: perlu tindak lanjut manual. Tanpa harga, invoice, dan data peserta.",
         "operationId": "corporate_order_list_backoffice",
         "parameters": [
           {
@@ -8639,7 +8639,7 @@
         "tags": [
           "corporate-order-schedule"
         ],
-        "summary": "Menetapkan jadwal pelaksanaan pesanan korporat yang invoicenya sudah Lunas (US-1911 AC1, AC2; AB-83): pesanan menjadi\nTerjadwal dan HR serta peserta tertaut melihat tanggal, jam dalam zona waktu rekanan pelaksana (AB-40), dan lokasi.\nPihak dan cara konfirmasi rekanan `[TIDAK DIKETAHUI]` (PT-63): admin mencatat jadwal yang sudah dikonfirmasi klinik.\nSatu jadwal per pesanan; perubahan jadwal belum tersedia (PT-63).",
+        "summary": "Menetapkan jadwal pelaksanaan pesanan korporat yang invoicenya sudah Lunas (US-1911 AC1, AC2; AB-83): pesanan menjadi\nTerjadwal dan HR serta peserta tertaut melihat tanggal, jam dalam zona waktu rekanan pelaksana (AB-40), dan lokasi.\nPihak dan cara konfirmasi rekanan `[TIDAK DIKETAHUI]` (PT-63): admin mencatat jadwal yang sudah dikonfirmasi klinik.\nSatu penetapan jadwal per pesanan; perubahan sesudahnya lewat `POST .../schedule-changes` (KEPUTUSAN-1791).",
         "operationId": "corporate_order_schedule_set",
         "parameters": [
           {
@@ -8745,6 +8745,143 @@
           },
           "422": {
             "description": "Waktu mulai tidak valid, tidak setelah saat ini, atau field tidak dikenal.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/backoffice/v1/corporate-orders/{corporate_order_id}/schedule-changes": {
+      "post": {
+        "tags": [
+          "corporate-order-schedule"
+        ],
+        "summary": "Mengubah jadwal pesanan korporat Terjadwal setelah klinik menolak atau perusahaan meminta jadwal ulang, sesudah\nLayanan Pelanggan menghubungi HR dan klinik (`[USER]` KEPUTUSAN-1791). Status tetap Terjadwal; perubahan dicatat\nsebagai revisi jadwal baru, diteruskan ke klinik yang terintegrasi, HR aktif menerima email, dan peserta tertaut\nmenerima notifikasi. HR melihat \"Jadwal diubah\" tanpa sebab. Lokasi tidak berubah. Bila layanan tidak dapat\ndilaksanakan sama sekali, Keuangan menutup pesanan secara manual (US-1925), bukan lewat endpoint ini.",
+        "operationId": "corporate_order_schedule_change",
+        "parameters": [
+          {
+            "name": "corporate_order_id",
+            "in": "path",
+            "description": "ID pesanan korporat (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CorporateOrderRescheduleRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Jadwal berlaku sesudah perubahan (atau sesudah perubahan yang sama, bila permintaan dikirim ulang).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CorporateOrderScheduledEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan Layanan Pelanggan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Pesanan tidak ditemukan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "3005: pesanan tidak berstatus Terjadwal, atau jadwal sudah diubah orang lain (revisi tidak sesuai; muat ulang). 3175: invoice berlaku tidak Lunas (AB-83). 3157: pesanan punya pengajuan penutupan manual yang menunggu.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Badan bukan application/json.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Waktu mulai tidak valid, tidak setelah saat ini, atau sama dengan jadwal berlaku; sebab tidak dikenal; revisi negatif; atau field tidak dikenal.",
             "content": {
               "application/json": {
                 "schema": {
@@ -18256,6 +18393,7 @@
         "required": [
           "order",
           "partner_time_zone",
+          "schedule_changes",
           "status_history"
         ],
         "properties": {
@@ -18271,12 +18409,19 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/CorporateOrderScheduleDto",
-                "description": "Jadwal pelaksanaan; kosong selama pesanan belum Terjadwal."
+                "description": "Jadwal pelaksanaan berlaku; kosong selama pesanan belum Terjadwal."
               },
               {
                 "type": "null"
               }
             ]
+          },
+          "schedule_changes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BackofficeCorporateOrderScheduleChangeDto"
+            },
+            "description": "Perubahan jadwal beserta sebabnya, terlama dulu (KEPUTUSAN-1791)."
           },
           "status_history": {
             "type": "array",
@@ -18347,6 +18492,52 @@
           }
         }
       },
+      "BackofficeCorporateOrderScheduleChangeDto": {
+        "type": "object",
+        "description": "Satu perubahan jadwal di backoffice, termasuk sebabnya (catatan internal Layanan Pelanggan).",
+        "required": [
+          "revision",
+          "changed_at",
+          "starts_at",
+          "previous_starts_at",
+          "time_zone",
+          "reason_code"
+        ],
+        "properties": {
+          "changed_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Saat jadwal diubah."
+          },
+          "previous_starts_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Waktu mulai sebelum perubahan (RFC 3339).",
+            "example": "2027-01-20T01:00:00Z"
+          },
+          "reason_code": {
+            "$ref": "#/components/schemas/CorporateOrderRescheduleReasonDto"
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Revisi jadwal sesudah perubahan ini (1, 2, ...).",
+            "example": 1,
+            "minimum": 1
+          },
+          "starts_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Waktu mulai baru (RFC 3339).",
+            "example": "2027-01-27T01:00:00Z"
+          },
+          "time_zone": {
+            "type": "string",
+            "description": "Zona waktu lokasi rekanan saat perubahan (nama IANA, AB-40).",
+            "example": "Asia/Makassar"
+          }
+        }
+      },
       "BackofficeCorporateOrderSummaryDto": {
         "type": "object",
         "description": "Satu pesanan korporat di backoffice (semua perusahaan). Tanpa harga, invoice, dan data peserta.",
@@ -18379,6 +18570,17 @@
           "created_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "forwarding_issue": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CorporateOrderForwardingIssueDto",
+                "description": "Pesan terakhir pesanan ini ke sistem klinik bermasalah: perlu tindak lanjut manual Layanan Pelanggan (hubungi\nklinik dan HR, ubah jadwal, atau minta Keuangan menutup pesanan). Kosong = tidak ada masalah penerusan."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "location_kind": {
             "$ref": "#/components/schemas/CorporateOrderLocationDto"
@@ -20083,6 +20285,14 @@
           }
         }
       },
+      "CorporateOrderForwardingIssueDto": {
+        "type": "string",
+        "description": "Masalah penerusan pesanan ke sistem klinik (ADR-014 butir 4; US-1917 AC2, TD-740(a)).",
+        "enum": [
+          "delivery_failing",
+          "delivery_abandoned"
+        ]
+      },
       "CorporateOrderLocationDto": {
         "type": "string",
         "description": "Lokasi pelaksanaan.",
@@ -20113,6 +20323,42 @@
           }
         }
       },
+      "CorporateOrderRescheduleReasonDto": {
+        "type": "string",
+        "description": "Sebab perubahan jadwal (KEPUTUSAN-1791).",
+        "enum": [
+          "clinic_declined",
+          "company_request"
+        ]
+      },
+      "CorporateOrderRescheduleRequest": {
+        "type": "object",
+        "description": "Permintaan perubahan jadwal pesanan Terjadwal oleh Layanan Pelanggan (KEPUTUSAN-1791).",
+        "required": [
+          "starts_at",
+          "reason_code",
+          "expected_revision"
+        ],
+        "properties": {
+          "expected_revision": {
+            "type": "integer",
+            "format": "int32",
+            "description": "`schedule.revision` yang sedang dilihat (0 = jadwal awal). Jadwal yang sudah diubah orang lain = `409` `3005`;\npermintaan yang sama persis dikirim ulang = `200` tanpa perubahan baru.",
+            "example": 0,
+            "minimum": 0
+          },
+          "reason_code": {
+            "$ref": "#/components/schemas/CorporateOrderRescheduleReasonDto"
+          },
+          "starts_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Waktu mulai baru (RFC 3339 dengan offset, mis. `2027-01-27T09:00:00+08:00`), wajib setelah saat ini dan berbeda\ndari jadwal berlaku.",
+            "example": "2027-01-27T09:00:00+08:00"
+          }
+        },
+        "additionalProperties": false
+      },
       "CorporateOrderScheduleDto": {
         "type": "object",
         "description": "Jadwal pelaksanaan pesanan korporat (US-1911 AC1, AB-40). Jam ditampilkan dalam zona waktu `time_zone` dengan label\nzonanya (mis. \"10.00 WITA\").",
@@ -20120,18 +20366,34 @@
           "starts_at",
           "time_zone",
           "location_address",
-          "scheduled_at"
+          "scheduled_at",
+          "revision"
         ],
         "properties": {
+          "changed_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Saat jadwal terakhir diubah; kosong bila belum pernah diubah."
+          },
           "location_address": {
             "type": "string",
             "description": "Alamat pelaksanaan: alamat on-site pesanan, atau alamat rekanan untuk lokasi di rekanan.",
             "example": "Jl. Contoh Raya No. 10, Denpasar, Bali"
           },
+          "revision": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Revisi jadwal berlaku: 0 = jadwal awal, 1, 2, ... = sesudah diubah Ruang Sehat (KEPUTUSAN-1791).",
+            "example": 0,
+            "minimum": 0
+          },
           "scheduled_at": {
             "type": "string",
             "format": "date-time",
-            "description": "Saat jadwal ditetapkan."
+            "description": "Saat jadwal pertama kali ditetapkan."
           },
           "starts_at": {
             "type": "string",
@@ -28851,7 +29113,7 @@
     },
     {
       "name": "corporate-order-schedule",
-      "description": "Penetapan jadwal pesanan korporat setelah invoice lunas (US-1911) dan pencatatan kehadiran peserta dari laporan klinik (US-1912)"
+      "description": "Penetapan jadwal pesanan korporat setelah invoice lunas (US-1911) dan pencatatan kehadiran peserta dari laporan klinik (US-1912), serta perubahan jadwal oleh Layanan Pelanggan (KEPUTUSAN-1791)"
     },
     {
       "name": "manual-settlement",

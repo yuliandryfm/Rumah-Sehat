@@ -7368,6 +7368,7 @@
           "partner_name",
           "location_kind",
           "participant_count",
+          "schedule_changes",
           "status_history"
         ],
         "properties": {
@@ -7455,12 +7456,19 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/CorporateOrderScheduleDto",
-                "description": "Jadwal pelaksanaan (US-1911 AC1); kosong selama pesanan belum Terjadwal."
+                "description": "Jadwal pelaksanaan berlaku (US-1911 AC1); kosong selama pesanan belum Terjadwal."
               },
               {
                 "type": "null"
               }
             ]
+          },
+          "schedule_changes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CorporateOrderScheduleChangeDto"
+            },
+            "description": "Perubahan jadwal oleh Ruang Sehat, terlama dulu (KEPUTUSAN-1791): tampil sebagai \"Jadwal diubah\" di linimasa.\nTanpa sebab perubahan (catatan internal)."
           },
           "service_name": {
             "type": "string",
@@ -8235,6 +8243,48 @@
         },
         "additionalProperties": false
       },
+      "CorporateOrderScheduleChangeDto": {
+        "type": "object",
+        "description": "Satu perubahan jadwal pesanan korporat (KEPUTUSAN-1791), tanpa sebab.",
+        "required": [
+          "revision",
+          "changed_at",
+          "starts_at",
+          "previous_starts_at",
+          "time_zone"
+        ],
+        "properties": {
+          "changed_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Saat jadwal diubah."
+          },
+          "previous_starts_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Waktu mulai sebelum perubahan (RFC 3339).",
+            "example": "2027-01-20T01:00:00Z"
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Revisi jadwal sesudah perubahan ini (1, 2, ...).",
+            "example": 1,
+            "minimum": 1
+          },
+          "starts_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Waktu mulai baru (RFC 3339).",
+            "example": "2027-01-27T01:00:00Z"
+          },
+          "time_zone": {
+            "type": "string",
+            "description": "Zona waktu lokasi rekanan saat perubahan (nama IANA, AB-40).",
+            "example": "Asia/Makassar"
+          }
+        }
+      },
       "CorporateOrderScheduleDto": {
         "type": "object",
         "description": "Jadwal pelaksanaan pesanan korporat (US-1911 AC1, AB-40). Jam ditampilkan dalam zona waktu `time_zone` dengan label\nzonanya (mis. \"10.00 WITA\").",
@@ -8242,18 +8292,34 @@
           "starts_at",
           "time_zone",
           "location_address",
-          "scheduled_at"
+          "scheduled_at",
+          "revision"
         ],
         "properties": {
+          "changed_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Saat jadwal terakhir diubah; kosong bila belum pernah diubah."
+          },
           "location_address": {
             "type": "string",
             "description": "Alamat pelaksanaan: alamat on-site pesanan, atau alamat rekanan untuk lokasi di rekanan.",
             "example": "Jl. Contoh Raya No. 10, Denpasar, Bali"
           },
+          "revision": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Revisi jadwal berlaku: 0 = jadwal awal, 1, 2, ... = sesudah diubah Ruang Sehat (KEPUTUSAN-1791).",
+            "example": 0,
+            "minimum": 0
+          },
           "scheduled_at": {
             "type": "string",
             "format": "date-time",
-            "description": "Saat jadwal ditetapkan."
+            "description": "Saat jadwal pertama kali ditetapkan."
           },
           "starts_at": {
             "type": "string",

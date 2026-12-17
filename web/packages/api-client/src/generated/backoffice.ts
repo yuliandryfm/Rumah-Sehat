@@ -1283,7 +1283,8 @@ export interface paths {
          * Pesanan korporat semua perusahaan untuk Layanan Pelanggan, terbaru dulu, dapat disaring menurut status terkini
          *     (`status=paid_awaiting_schedule` = antrean penjadwalan). Setiap pesanan membawa status integrasi klinik pelaksana:
          *     `partner_integration.forwarded_automatically = false` berarti pesanan tidak diteruskan otomatis ke sistem klinik
-         *     (integrasi klinik tidak Aktif). Tanpa harga, invoice, dan data peserta.
+         *     (integrasi klinik tidak Aktif). `forwarding_issue` terisi bila pesan terakhir ke sistem klinik gagal terus 30 menit
+         *     atau dihentikan: perlu tindak lanjut manual. Tanpa harga, invoice, dan data peserta.
          */
         get: operations["corporate_order_list_backoffice"];
         put?: never;
@@ -1352,10 +1353,33 @@ export interface paths {
          * Menetapkan jadwal pelaksanaan pesanan korporat yang invoicenya sudah Lunas (US-1911 AC1, AC2; AB-83): pesanan menjadi
          *     Terjadwal dan HR serta peserta tertaut melihat tanggal, jam dalam zona waktu rekanan pelaksana (AB-40), dan lokasi.
          *     Pihak dan cara konfirmasi rekanan `[TIDAK DIKETAHUI]` (PT-63): admin mencatat jadwal yang sudah dikonfirmasi klinik.
-         *     Satu jadwal per pesanan; perubahan jadwal belum tersedia (PT-63).
+         *     Satu penetapan jadwal per pesanan; perubahan sesudahnya lewat `POST .../schedule-changes` (KEPUTUSAN-1791).
          */
         put: operations["corporate_order_schedule_set"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backoffice/v1/corporate-orders/{corporate_order_id}/schedule-changes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mengubah jadwal pesanan korporat Terjadwal setelah klinik menolak atau perusahaan meminta jadwal ulang, sesudah
+         *     Layanan Pelanggan menghubungi HR dan klinik (`[USER]` KEPUTUSAN-1791). Status tetap Terjadwal; perubahan dicatat
+         *     sebagai revisi jadwal baru, diteruskan ke klinik yang terintegrasi, HR aktif menerima email, dan peserta tertaut
+         *     menerima notifikasi. HR melihat "Jadwal diubah" tanpa sebab. Lokasi tidak berubah. Bila layanan tidak dapat
+         *     dilaksanakan sama sekali, Keuangan menutup pesanan secara manual (US-1925), bukan lewat endpoint ini.
+         */
+        post: operations["corporate_order_schedule_change"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3225,6 +3249,8 @@ export interface components {
              */
             partner_time_zone: string;
             schedule?: components["schemas"]["CorporateOrderScheduleDto"] | null;
+            /** @description Perubahan jadwal beserta sebabnya, terlama dulu (KEPUTUSAN-1791). */
+            schedule_changes: components["schemas"]["BackofficeCorporateOrderScheduleChangeDto"][];
             /** @description Linimasa status, terlama dulu. */
             status_history: components["schemas"]["CorporateOrderStatusChangeDto"][];
         };
@@ -3246,6 +3272,38 @@ export interface components {
             /** @description Cursor halaman berikutnya; `null` bila tidak ada. */
             next_cursor: string | null;
         };
+        /** @description Satu perubahan jadwal di backoffice, termasuk sebabnya (catatan internal Layanan Pelanggan). */
+        BackofficeCorporateOrderScheduleChangeDto: {
+            /**
+             * Format: date-time
+             * @description Saat jadwal diubah.
+             */
+            changed_at: string;
+            /**
+             * Format: date-time
+             * @description Waktu mulai sebelum perubahan (RFC 3339).
+             * @example 2027-01-20T01:00:00Z
+             */
+            previous_starts_at: string;
+            reason_code: components["schemas"]["CorporateOrderRescheduleReasonDto"];
+            /**
+             * Format: int32
+             * @description Revisi jadwal sesudah perubahan ini (1, 2, ...).
+             * @example 1
+             */
+            revision: number;
+            /**
+             * Format: date-time
+             * @description Waktu mulai baru (RFC 3339).
+             * @example 2027-01-27T01:00:00Z
+             */
+            starts_at: string;
+            /**
+             * @description Zona waktu lokasi rekanan saat perubahan (nama IANA, AB-40).
+             * @example Asia/Makassar
+             */
+            time_zone: string;
+        };
         /** @description Satu pesanan korporat di backoffice (semua perusahaan). Tanpa harga, invoice, dan data peserta. */
         BackofficeCorporateOrderSummaryDto: {
             /**
@@ -3259,6 +3317,7 @@ export interface components {
             corporate_order_id: string;
             /** Format: date-time */
             created_at: string;
+            forwarding_issue?: components["schemas"]["CorporateOrderForwardingIssueDto"] | null;
             location_kind: components["schemas"]["CorporateOrderLocationDto"];
             /**
              * @description Alamat pelaksanaan; hanya untuk lokasi `onsite`.
@@ -4013,6 +4072,11 @@ export interface components {
             value: string;
         };
         /**
+         * @description Masalah penerusan pesanan ke sistem klinik (ADR-014 butir 4; US-1917 AC2, TD-740(a)).
+         * @enum {string}
+         */
+        CorporateOrderForwardingIssueDto: "delivery_failing" | "delivery_abandoned";
+        /**
          * @description Lokasi pelaksanaan.
          * @enum {string}
          */
@@ -4029,18 +4093,52 @@ export interface components {
             status: components["schemas"]["PartnerIntegrationStatusDto"];
         };
         /**
+         * @description Sebab perubahan jadwal (KEPUTUSAN-1791).
+         * @enum {string}
+         */
+        CorporateOrderRescheduleReasonDto: "clinic_declined" | "company_request";
+        /** @description Permintaan perubahan jadwal pesanan Terjadwal oleh Layanan Pelanggan (KEPUTUSAN-1791). */
+        CorporateOrderRescheduleRequest: {
+            /**
+             * Format: int32
+             * @description `schedule.revision` yang sedang dilihat (0 = jadwal awal). Jadwal yang sudah diubah orang lain = `409` `3005`;
+             *     permintaan yang sama persis dikirim ulang = `200` tanpa perubahan baru.
+             * @example 0
+             */
+            expected_revision: number;
+            reason_code: components["schemas"]["CorporateOrderRescheduleReasonDto"];
+            /**
+             * Format: date-time
+             * @description Waktu mulai baru (RFC 3339 dengan offset, mis. `2027-01-27T09:00:00+08:00`), wajib setelah saat ini dan berbeda
+             *     dari jadwal berlaku.
+             * @example 2027-01-27T09:00:00+08:00
+             */
+            starts_at: string;
+        };
+        /**
          * @description Jadwal pelaksanaan pesanan korporat (US-1911 AC1, AB-40). Jam ditampilkan dalam zona waktu `time_zone` dengan label
          *     zonanya (mis. "10.00 WITA").
          */
         CorporateOrderScheduleDto: {
+            /**
+             * Format: date-time
+             * @description Saat jadwal terakhir diubah; kosong bila belum pernah diubah.
+             */
+            changed_at?: string | null;
             /**
              * @description Alamat pelaksanaan: alamat on-site pesanan, atau alamat rekanan untuk lokasi di rekanan.
              * @example Jl. Contoh Raya No. 10, Denpasar, Bali
              */
             location_address: string;
             /**
+             * Format: int32
+             * @description Revisi jadwal berlaku: 0 = jadwal awal, 1, 2, ... = sesudah diubah Ruang Sehat (KEPUTUSAN-1791).
+             * @example 0
+             */
+            revision: number;
+            /**
              * Format: date-time
-             * @description Saat jadwal ditetapkan.
+             * @description Saat jadwal pertama kali ditetapkan.
              */
             scheduled_at: string;
             /**
@@ -14300,6 +14398,114 @@ export interface operations {
                 };
             };
             /** @description Waktu mulai tidak valid, tidak setelah saat ini, atau field tidak dikenal. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    corporate_order_schedule_change: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID pesanan korporat (UUID). */
+                corporate_order_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CorporateOrderRescheduleRequest"];
+            };
+        };
+        responses: {
+            /** @description Jadwal berlaku sesudah perubahan (atau sesudah perubahan yang sama, bila permintaan dikirim ulang). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CorporateOrderScheduledEnvelope"];
+                };
+            };
+            /** @description Badan permintaan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan Layanan Pelanggan. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Pesanan tidak ditemukan. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3005: pesanan tidak berstatus Terjadwal, atau jadwal sudah diubah orang lain (revisi tidak sesuai; muat ulang). 3175: invoice berlaku tidak Lunas (AB-83). 3157: pesanan punya pengajuan penutupan manual yang menunggu. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789). */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan bukan application/json. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Waktu mulai tidak valid, tidak setelah saat ini, atau sama dengan jadwal berlaku; sebab tidak dikenal; revisi negatif; atau field tidak dikenal. */
             422: {
                 headers: {
                     [name: string]: unknown;

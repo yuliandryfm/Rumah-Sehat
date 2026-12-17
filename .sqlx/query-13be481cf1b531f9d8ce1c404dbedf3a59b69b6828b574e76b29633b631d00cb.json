@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT o.corporate_client_id, o.partner_id, o.location_kind, o.onsite_address, l.service_name,\n                  l.billed_participants, s.starts_at, s.time_zone\n           FROM app.corporate_order o\n           JOIN app.corporate_order_state st ON st.corporate_order_id = o.id AND st.status = 'scheduled'\n           JOIN app.corporate_order_price_lock l ON l.corporate_order_id = o.id\n           JOIN app.corporate_order_schedule s\n             ON s.corporate_order_id = o.id AND s.corporate_client_id = o.corporate_client_id\n           WHERE o.id = $1",
+  "query": "SELECT o.corporate_client_id, o.partner_id, o.location_kind, o.onsite_address, l.service_name,\n                  l.billed_participants, COALESCE(ch.starts_at, s.starts_at) AS \"starts_at!\",\n                  COALESCE(ch.time_zone, s.time_zone) AS \"time_zone!\", COALESCE(ch.revision, 0) AS \"revision!\"\n           FROM app.corporate_order o\n           JOIN app.corporate_order_state st ON st.corporate_order_id = o.id AND st.status = 'scheduled'\n           JOIN app.corporate_order_price_lock l ON l.corporate_order_id = o.id\n           JOIN app.corporate_order_schedule s\n             ON s.corporate_order_id = o.id AND s.corporate_client_id = o.corporate_client_id\n           LEFT JOIN LATERAL (\n             SELECT c.starts_at, c.time_zone, c.revision FROM app.corporate_order_schedule_change c\n              WHERE c.corporate_order_id = o.id AND c.corporate_client_id = o.corporate_client_id\n              ORDER BY c.revision DESC LIMIT 1) ch ON true\n           WHERE o.id = $1",
   "describe": {
     "columns": [
       {
@@ -71,25 +71,21 @@
       },
       {
         "ordinal": 6,
-        "name": "starts_at",
+        "name": "starts_at!",
         "type_info": "Timestamptz",
-        "origin": {
-          "Table": {
-            "table": "corporate_order_schedule",
-            "name": "starts_at"
-          }
-        }
+        "origin": "Expression"
       },
       {
         "ordinal": 7,
-        "name": "time_zone",
+        "name": "time_zone!",
         "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "corporate_order_schedule",
-            "name": "time_zone"
-          }
-        }
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 8,
+        "name": "revision!",
+        "type_info": "Int4",
+        "origin": "Expression"
       }
     ],
     "parameters": {
@@ -104,9 +100,10 @@
       true,
       false,
       false,
-      false,
-      false
+      null,
+      null,
+      null
     ]
   },
-  "hash": "228d8c00aca541d3a5290ddcf37cb722d59716c50e027e2d29aab5523d6e265c"
+  "hash": "13be481cf1b531f9d8ce1c404dbedf3a59b69b6828b574e76b29633b631d00cb"
 }

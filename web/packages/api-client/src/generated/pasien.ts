@@ -1706,13 +1706,24 @@ export interface components {
          */
         CorporateOrderScheduleDto: {
             /**
+             * Format: date-time
+             * @description Saat jadwal terakhir diubah; kosong bila belum pernah diubah.
+             */
+            changed_at?: string | null;
+            /**
              * @description Alamat pelaksanaan: alamat on-site pesanan, atau alamat rekanan untuk lokasi di rekanan.
              * @example Jl. Contoh Raya No. 10, Denpasar, Bali
              */
             location_address: string;
             /**
+             * Format: int32
+             * @description Revisi jadwal berlaku: 0 = jadwal awal, 1, 2, ... = sesudah diubah Ruang Sehat (KEPUTUSAN-1791).
+             * @example 0
+             */
+            revision: number;
+            /**
              * Format: date-time
-             * @description Saat jadwal ditetapkan.
+             * @description Saat jadwal pertama kali ditetapkan.
              */
             scheduled_at: string;
             /**
@@ -2263,7 +2274,8 @@ export interface components {
             created_at: string;
             /**
              * @description Kejadian matriks EP-10: `identity_approved`, `identity_rejected`, `complaint_replied`,
-             *     `data_subject_request_completed`, `data_subject_request_rejected`, `appointment_reminder` (daftar bertambah).
+             *     `data_subject_request_completed`, `data_subject_request_rejected`, `appointment_reminder`,
+             *     `corporate_service_rescheduled` (daftar bertambah).
              * @example identity_approved
              */
             event_type: string;
@@ -2284,8 +2296,9 @@ export interface components {
              */
             target_id: string | null;
             /**
-             * @description Jenis tujuan saat diketuk: `identity_verification_request`, `complaint_ticket`, `data_subject_request`, atau
-             *     `patient_order` (pesanan; untuk pendaftaran klinik/lab dibuka lewat detail pendaftaran) (daftar bertambah);
+             * @description Jenis tujuan saat diketuk: `identity_verification_request`, `complaint_ticket`, `data_subject_request`,
+             *     `patient_order` (pesanan; untuk pendaftaran klinik/lab dibuka lewat detail pendaftaran), atau `corporate_service`
+             *     (layanan korporat; ID = `corporate_order_id` di `GET /patient/v1/corporate-services`) (daftar bertambah);
              *     `null` bila tanpa tujuan.
              * @example identity_verification_request
              */

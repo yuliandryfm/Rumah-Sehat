@@ -144,6 +144,7 @@ SELECT pg_temp.uji_nol('A19 trigger non-util di skema app hanya yang terdaftar d
                                              ('b2b_fund_split_instruction_line', 'tg_b2b_split_line_account_guard'),  -- CR-057 P3A, split hanya ke rekening settlement Aktif (ADR-036 butir 2)
                                              ('b2b_payment_capture', 'tg_b2b_pay_capture_guard'),  -- CR-057 P3B, tangkapan hanya dari penerimaan capturable bernominal invoice
                                              ('corporate_order_schedule', 'tg_co_schedule_requires_paid'),  -- US-1911 AC2, jadwal hanya untuk pesanan Terjadwal berinvoice Lunas (AB-83)
+                                             ('corporate_order_schedule_change', 'tg_co_schedule_change_guard'),  -- KEPUTUSAN-1791, perubahan jadwal hanya untuk pesanan Terjadwal berinvoice Lunas, revisi berurutan dari jadwal berlaku
                                              ('b2b_invoice_tax_invoice_ref', 'tg_b2b_tax_inv_ref_guard'),  -- US-1926 AC4-AC5, nomor faktur hanya atas invoice Lunas, satu nomor berlaku, pembalik hanya atas baris asal
                                              ('b2b_manual_settlement_note', 'tg_b2b_manual_note_reversal_guard'),  -- US-1925 AC4, pembalik hanya atas catatan asal disetujui, satu pembalik hidup
                                              ('corporate_order_manual_closure', 'tg_co_manual_closure_guard'),  -- US-1925 AC5, AC8, pengajuan dari status terkini, satu menunggu per pesanan

@@ -14,17 +14,25 @@
 //! terjadi. Penanganan pesanan ke klinik tanpa integrasi `[TIDAK DIKETAHUI]` (PT-74); penanda ini tidak menetapkan
 //! proses apa pun.
 //!
+//! Penanda tindak lanjut (US-1917 AC2, TD-740(a); KEPUTUSAN-1791): pesanan yang pesan keluar TERAKHIRNYA ke klinik gagal
+//! terus sedikitnya 30 menit (termasuk klinik menolak pesan) atau dihentikan (`abandoned`, mis. tidak diterima sampai
+//! jadwal mulai) membawa `delivery_issue` (ADR-014 butir 4 "ditandai untuk tindak lanjut Layanan Pelanggan"). Layanan
+//! Pelanggan menghubungi klinik dan HR, lalu mengubah jadwal (`schedule_change.rs`) atau meminta Keuangan menutup
+//! pesanan (US-1925). Pesan berikut yang diterima klinik (mis. perubahan jadwal) menutup penanda.
+//!
 //! Tanpa harga, invoice, dan data peserta (bukan kebutuhan penjadwalan), jadi tanpa event audit baca (sama dengan
 //! daftar invoice Keuangan). Status integrasi dibaca lewat `catalog::api` (pemilik tabel `partner`).
 
 use super::domain::CorporateOrderStatus;
+use super::partner_message::CORPORATE_ORDER_ENTITY;
 use super::repo::{self, BackofficeOrderRow};
 use super::schedule::{self, ScheduleView};
+use super::schedule_change::{self, ScheduleChangeView};
 use super::service::{self, HistoryView, OrderView, db_error};
 use crate::modules::catalog::api as catalog;
 use crate::modules::corporate::domain::QueueCursor;
 use crate::modules::corporate::error::CorporateError;
-use crate::modules::integration_gateway::api as gateway;
+use crate::modules::integration_gateway::api::{self as gateway, PartnerDeliveryIssue};
 use envelope::Meta;
 use foundation::Uuid;
 use sqlx::PgPool;
@@ -88,6 +96,9 @@ pub(super) struct BackofficeOrderView {
     pub(super) company_legal_name: String,
     pub(super) integration: PartnerForwarding,
     pub(super) schedule: Option<ScheduleBrief>,
+    /// Pesan keluar terakhir pesanan ini ke klinik gagal terus 30 menit atau dihentikan: perlu tindak lanjut manual
+    /// Layanan Pelanggan (ADR-014 butir 4; US-1917 AC2, TD-740(a); KEPUTUSAN-1791).
+    pub(super) delivery_issue: Option<PartnerDeliveryIssue>,
 }
 
 /// Detail pesanan backoffice.
@@ -97,6 +108,8 @@ pub(super) struct BackofficeOrderDetailView {
     pub(super) schedule: Option<ScheduleView>,
     /// Zona waktu IANA rekanan pelaksana saat ini (AB-40): zona jadwal yang akan ditetapkan.
     pub(super) partner_time_zone: String,
+    /// Perubahan jadwal, revisi terlama dulu (KEPUTUSAN-1791).
+    pub(super) schedule_changes: Vec<ScheduleChangeView>,
 }
 
 async fn integrations(
@@ -135,10 +148,15 @@ async fn integrations(
 async fn views(
     pool: &PgPool,
     rows: Vec<BackofficeOrderRow>,
+    now: OffsetDateTime,
 ) -> Result<Vec<BackofficeOrderView>, CorporateError> {
     let order_rows: Vec<_> = rows.iter().map(BackofficeOrderRow::order_row).collect();
     let labels = service::labels(pool, &order_rows).await?;
     let integrations = integrations(pool, &rows).await?;
+    let ids: Vec<Uuid> = rows.iter().map(|r| r.id).collect();
+    let issues = gateway::partner_delivery_issues(pool, CORPORATE_ORDER_ENTITY, &ids, now)
+        .await
+        .map_err(|_| CorporateError::Database)?;
     rows.into_iter()
         .zip(order_rows)
         .map(|(r, o)| {
@@ -154,6 +172,7 @@ async fn views(
                 _ => return Err(service::corrupt("schedule_partial")),
             };
             Ok(BackofficeOrderView {
+                delivery_issue: issues.get(&r.id).copied(),
                 order: service::to_view(o, &labels)?,
                 corporate_client_id: r.corporate_client_id,
                 company_legal_name: r.company_legal_name,
@@ -167,6 +186,7 @@ async fn views(
 /// Pesanan semua perusahaan, terbaru dulu, berhalaman kursor; `status` menyaring status terkini.
 pub(super) async fn list(
     pool: &PgPool,
+    now: OffsetDateTime,
     status: Option<CorporateOrderStatus>,
     cursor: Option<QueueCursor>,
     limit: Option<i64>,
@@ -190,7 +210,7 @@ pub(super) async fn list(
         None
     };
     Ok((
-        views(pool, rows).await?,
+        views(pool, rows, now).await?,
         Meta {
             next_cursor,
             has_more,
@@ -201,6 +221,7 @@ pub(super) async fn list(
 /// Detail pesanan `order_id` dari perusahaan mana pun. Tidak ada = `NotFound`.
 pub(super) async fn detail(
     pool: &PgPool,
+    now: OffsetDateTime,
     order_id: Uuid,
 ) -> Result<BackofficeOrderDetailView, CorporateError> {
     let row = repo::find_any_order(pool, order_id)
@@ -222,13 +243,14 @@ pub(super) async fn detail(
         })
         .collect::<Result<Vec<_>, CorporateError>>()?;
     let schedule = schedule::find(pool, client_id, order_id).await?;
+    let schedule_changes = schedule_change::history(pool, client_id, order_id).await?;
     let mut conn = pool.acquire().await.map_err(db_error)?;
     let partner_time_zone = catalog::partner_time_zone(&mut conn, partner_id)
         .await
         .map_err(|_| CorporateError::Database)?
         .ok_or_else(|| service::corrupt("partner_missing"))?;
     drop(conn);
-    let mut summary = views(pool, vec![row])
+    let mut summary = views(pool, vec![row], now)
         .await?
         .pop()
         .ok_or(CorporateError::Internal("order_view_missing"))?;
@@ -242,6 +264,7 @@ pub(super) async fn detail(
         history,
         schedule,
         partner_time_zone,
+        schedule_changes,
     })
 }
 

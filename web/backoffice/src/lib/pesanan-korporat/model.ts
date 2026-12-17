@@ -31,6 +31,29 @@ export function penandaPenerusan(otomatis: boolean): { readonly label: string; r
   return otomatis ? { label: "Diteruskan otomatis", tone: "success" } : { label: "Tidak diteruskan otomatis", tone: "warning" };
 }
 
+/** Sebab perubahan jadwal (KEPUTUSAN-1791); catatan internal Ruang Sehat, tidak tampil ke HR atau peserta. */
+export const SEBAB_UBAH_JADWAL = ["clinic_declined", "company_request"] as const;
+export type SebabUbahJadwal = (typeof SEBAB_UBAH_JADWAL)[number];
+
+const LABEL_SEBAB: Readonly<Partial<Record<string, string>>> = {
+  clinic_declined: "Klinik menolak atau tidak dapat melaksanakan",
+  company_request: "Permintaan perusahaan",
+};
+
+/** Label sebab perubahan jadwal; kode tidak dikenal = "Sebab tidak dikenal". */
+export const labelSebabUbahJadwal = (s: string): string => LABEL_SEBAB[s] ??"Sebab tidak dikenal";
+
+/**
+ * Penanda tindak lanjut penerusan (US-1917 AC2, TD-740(a)): pesan terakhir ke klinik dihentikan tanpa diterima, atau gagal
+ * terus sedikitnya 30 menit (ADR-014 butir 4). Tanpa masalah = `null`; kode tidak dikenal tetap ditandai (gagal-tertutup).
+ */
+export function penandaTindakLanjut(issue: string | null | undefined): { readonly label: string; readonly keterangan: string } | null {
+  if (issue === null || issue === undefined) return null;
+  if (issue === "delivery_failing") return { label: "Perlu tindak lanjut", keterangan: "Klinik belum menerima pesan sejak 30 menit atau lebih" };
+  if (issue === "delivery_abandoned") return { label: "Perlu tindak lanjut", keterangan: "Pesan ke klinik dihentikan tanpa diterima" };
+  return { label: "Perlu tindak lanjut", keterangan: "Penerusan ke klinik bermasalah" };
+}
+
 /** Integrasi klinik pelaksana dari API: status DD A5.1 dan konfigurasi keluar (URL webhook + klien integrasi aktif). */
 export interface IntegrasiKlinik {
   readonly status: string;

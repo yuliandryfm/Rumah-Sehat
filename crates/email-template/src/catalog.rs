@@ -146,6 +146,31 @@ pub fn corporate_order_closed_manually() -> Notification {
     )
 }
 
+/// Jadwal pelaksanaan pesanan korporat diubah Layanan Pelanggan setelah klinik menolak atau perusahaan meminta jadwal
+/// ulang (`[USER]` KEPUTUSAN-1791; kejadian `corporate_order_rescheduled`). Tanpa tanggal, jam, lokasi, nama klinik,
+/// dan sebab perubahan (sebab adalah catatan internal); jadwal baru dibaca HR di menu Pesanan member area. Teks DRAF
+/// netral; wajib diganti teks yang disetujui user sebelum production (TD-420).
+pub fn corporate_order_rescheduled() -> Notification {
+    Notification::with_button(
+        "Jadwal pesanan layanan korporat Anda diubah",
+        "Jadwal pesanan layanan korporat diubah",
+        "Jadwal pelaksanaan salah satu pesanan layanan perusahaan Anda telah diubah oleh tim Ruang Sehat. Jadwal terbaru dapat dilihat di menu Pesanan pada member area korporat Ruang Sehat. Peserta yang sudah menautkan undangan juga diberi tahu. Bila ada pertanyaan, hubungi Layanan Pelanggan Ruang Sehat.",
+        CORPORATE_BUTTON_LABEL,
+    )
+}
+
+/// Jadwal layanan korporat peserta tertaut diubah (`[USER]` KEPUTUSAN-1791 "peserta diberi tahu"; kejadian
+/// `corporate_service_rescheduled`). Tanpa nama perusahaan, layanan, klinik, waktu, atau lokasi (AB-73); jadwal baru
+/// dibaca di aplikasi. Teks DRAF netral `[TIDAK DIKETAHUI]` (TD-135); wajib diganti teks yang disetujui user sebelum
+/// production.
+pub fn corporate_service_rescheduled() -> Notification {
+    Notification::from_catalog(
+        "Jadwal layanan korporat Anda diubah",
+        "Jadwal layanan korporat diubah",
+        "Jadwal salah satu layanan dari perusahaan Anda telah diubah. Buka aplikasi untuk melihat tanggal, jam, dan lokasi terbaru.",
+    )
+}
+
 /// Seluruh templat katalog (untuk test lintas templat).
 pub fn all() -> Vec<Notification> {
     vec![
@@ -161,5 +186,7 @@ pub fn all() -> Vec<Notification> {
         corporate_super_admin_assigned(),
         corporate_office_contact_changed(),
         corporate_order_closed_manually(),
+        corporate_order_rescheduled(),
+        corporate_service_rescheduled(),
     ]
 }

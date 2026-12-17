@@ -46,6 +46,56 @@ pub async fn partner_message_state(
         .map_err(|_| OutboundError::Internal)
 }
 
+/// Lama gagal terus sebelum pesanan ditandai untuk tindak lanjut Layanan Pelanggan (ADR-014 butir 4, NFR-INT-03).
+pub const DELIVERY_FOLLOW_UP_AFTER: time::Duration = time::Duration::minutes(30);
+
+/// Masalah penerusan pesan keluar terakhir satu entitas ke rekanan (ADR-014 butir 4; US-1917 AC2, TD-740(a)).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PartnerDeliveryIssue {
+    /// Masih dicoba ulang, tetapi sudah gagal terus sedikitnya [`DELIVERY_FOLLOW_UP_AFTER`] (termasuk rekanan menolak
+    /// pesan dengan status 4xx/5xx).
+    Failing,
+    /// Dihentikan tanpa diterima rekanan (batas waktu terlampaui atau isi tidak dapat disusun).
+    Abandoned,
+}
+
+/// Masalah pesan terakhir: `abandoned`, atau `pending` yang gagal pertama kali paling lambat `now` dikurangi
+/// [`DELIVERY_FOLLOW_UP_AFTER`]. Terkirim atau baru gagal sebentar = tanpa masalah.
+pub fn delivery_issue(
+    status: &str,
+    first_failed_at: Option<time::OffsetDateTime>,
+    now: time::OffsetDateTime,
+) -> Option<PartnerDeliveryIssue> {
+    match status {
+        "abandoned" => Some(PartnerDeliveryIssue::Abandoned),
+        "pending" => first_failed_at
+            .filter(|f| *f <= now - DELIVERY_FOLLOW_UP_AFTER)
+            .map(|_| PartnerDeliveryIssue::Failing),
+        _ => None,
+    }
+}
+
+/// Masalah penerusan per entitas `entity_ids` berjenis `entity_type` menurut pesan keluar TERAKHIR entitas itu (pesan
+/// yang lebih baru menggantikan yang lama, mis. perubahan jadwal yang diterima rekanan menutup penanda). Entitas tanpa
+/// masalah atau tanpa pesan tidak ada di hasil.
+pub async fn partner_delivery_issues(
+    pool: &PgPool,
+    entity_type: &str,
+    entity_ids: &[Uuid],
+    now: time::OffsetDateTime,
+) -> Result<std::collections::HashMap<Uuid, PartnerDeliveryIssue>, OutboundError> {
+    Ok(
+        crate::modules::platform::api::latest_integration_messages(pool, entity_type, entity_ids)
+            .await
+            .map_err(|_| OutboundError::Internal)?
+            .into_iter()
+            .filter_map(|m| {
+                delivery_issue(&m.status, m.first_failed_at, now).map(|i| (m.entity_id, i))
+            })
+            .collect(),
+    )
+}
+
 /// Anggaran batas laju bawaan per klien rekanan (ADR-014 butir 7): 120 permintaan per klien dan 1.200 seluruh klien per
 /// menit, dalam satu proses `api`. Volume rekanan `[TIDAK DIKETAHUI]`; angka teknis awal yang dapat dikonfigurasi
 /// (`PARTNER_API_RATE_PER_CLIENT_PER_MINUTE`, `PARTNER_API_RATE_GLOBAL_PER_MINUTE`).
@@ -113,5 +163,39 @@ impl IntegrationClientResolver for IntegrationClientDirectory {
                 partner_id,
             }))
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use time::macros::datetime;
+
+    // trace: ADR-014 butir 4 (gagal terus 30 menit = tindak lanjut Layanan Pelanggan), US-1917 AC2, TD-740(a)
+    #[test]
+    fn only_abandoned_or_long_failing_messages_need_follow_up() {
+        let now = datetime!(2027-01-10 03:00 UTC);
+        assert_eq!(
+            delivery_issue("abandoned", None, now),
+            Some(PartnerDeliveryIssue::Abandoned)
+        );
+        assert_eq!(
+            delivery_issue("pending", Some(now - DELIVERY_FOLLOW_UP_AFTER), now),
+            Some(PartnerDeliveryIssue::Failing)
+        );
+        assert_eq!(
+            delivery_issue(
+                "pending",
+                Some(now - DELIVERY_FOLLOW_UP_AFTER + time::Duration::SECOND),
+                now
+            ),
+            None
+        );
+        assert_eq!(delivery_issue("pending", None, now), None);
+        assert_eq!(
+            delivery_issue("delivered", Some(now - time::Duration::days(1)), now),
+            None
+        );
+        assert_eq!(delivery_issue("unknown", None, now), None);
     }
 }

@@ -21,8 +21,9 @@
 //!    baris outbox + peringatan log, jadwal tetap tersimpan (PT-74);
 //! 7. event E-09 `corporate_order_scheduled` bertenant perusahaan: status asal dan tujuan, tanpa alamat dan peserta.
 //!
-//! Belum dibangun (menunggu keputusan, tidak dikarang): ubah jadwal, jadwal per sesi, penolakan rekanan, preferensi
-//! jadwal dari HR, dan email jadwal ke HR/peserta (PT-63).
+//! Perubahan jadwal sesudah Terjadwal oleh Layanan Pelanggan (KEPUTUSAN-1791) ada di `schedule_change.rs`; [`find`]
+//! mengembalikan jadwal berlaku (perubahan terakhir, atau jadwal awal). Belum dibangun (menunggu keputusan, tidak
+//! dikarang): jadwal per sesi, preferensi jadwal dari HR, dan email penetapan jadwal awal ke HR/peserta (PT-63).
 
 use super::confirm::ORDER_POLICY;
 use super::domain::{CorporateOrderStatus, LocationKind};
@@ -60,6 +61,10 @@ pub(in crate::modules::corporate) struct ScheduleView {
     pub(in crate::modules::corporate) scheduled_at: OffsetDateTime,
     /// Alamat pelaksanaan: alamat on-site pesanan, atau alamat rekanan pelaksana untuk lokasi di rekanan (brief KR-37).
     pub(in crate::modules::corporate) location_address: String,
+    /// Revisi jadwal berlaku: 0 = jadwal awal, 1, 2, ... = sesudah perubahan jadwal (KEPUTUSAN-1791).
+    pub(in crate::modules::corporate) revision: i32,
+    /// Saat perubahan jadwal terakhir; kosong bila jadwal belum pernah diubah.
+    pub(in crate::modules::corporate) changed_at: Option<OffsetDateTime>,
 }
 
 /// Baris jadwal beserta lokasi pesanan (tanpa alamat rekanan; itu milik modul katalog).
@@ -70,6 +75,8 @@ pub(in crate::modules::corporate) struct ScheduleRow {
     pub(in crate::modules::corporate) partner_id: Uuid,
     pub(in crate::modules::corporate) location_kind: String,
     pub(in crate::modules::corporate) onsite_address: Option<String>,
+    pub(in crate::modules::corporate) revision: i32,
+    pub(in crate::modules::corporate) changed_at: Option<OffsetDateTime>,
 }
 
 /// Alamat rekanan `partner_id` (alamat, kota, provinsi) untuk lokasi "di rekanan".
@@ -113,10 +120,13 @@ pub(in crate::modules::corporate) fn to_view(
         time_zone: row.time_zone,
         scheduled_at: row.scheduled_at,
         location_address,
+        revision: row.revision,
+        changed_at: row.changed_at,
     })
 }
 
-/// Jadwal pesanan `order_id` milik perusahaan `client_id`; `None` = belum dijadwalkan.
+/// Jadwal berlaku pesanan `order_id` milik perusahaan `client_id` (perubahan terakhir, atau jadwal awal); `None` = belum
+/// dijadwalkan.
 pub(in crate::modules::corporate) async fn find(
     pool: &PgPool,
     client_id: Uuid,
@@ -124,11 +134,16 @@ pub(in crate::modules::corporate) async fn find(
 ) -> Result<Option<ScheduleView>, CorporateError> {
     let Some(row) = sqlx::query_as!(
         ScheduleRow,
-        r#"SELECT s.starts_at, s.time_zone, s.created_at AS scheduled_at, o.partner_id, o.location_kind,
-                  o.onsite_address
+        r#"SELECT COALESCE(ch.starts_at, s.starts_at) AS "starts_at!", COALESCE(ch.time_zone, s.time_zone) AS "time_zone!",
+                  s.created_at AS scheduled_at, o.partner_id, o.location_kind, o.onsite_address,
+                  COALESCE(ch.revision, 0) AS "revision!", ch.created_at AS "changed_at?"
            FROM app.corporate_order_schedule s
            JOIN app.corporate_order o
              ON o.id = s.corporate_order_id AND o.corporate_client_id = s.corporate_client_id
+           LEFT JOIN LATERAL (
+             SELECT c.starts_at, c.time_zone, c.revision, c.created_at FROM app.corporate_order_schedule_change c
+              WHERE c.corporate_order_id = s.corporate_order_id AND c.corporate_client_id = s.corporate_client_id
+              ORDER BY c.revision DESC LIMIT 1) ch ON true
            WHERE s.corporate_order_id = $1 AND s.corporate_client_id = $2"#,
         order_id,
         client_id,
@@ -144,12 +159,12 @@ pub(in crate::modules::corporate) async fn find(
 }
 
 /// Pemilik dan rekanan pelaksana pesanan `order_id` (tanpa filter tenant: rute backoffice lintas perusahaan).
-struct OrderTarget {
-    corporate_client_id: Uuid,
-    partner_id: Uuid,
+pub(super) struct OrderTarget {
+    pub(super) corporate_client_id: Uuid,
+    pub(super) partner_id: Uuid,
 }
 
-async fn order_target(
+pub(super) async fn order_target(
     conn: &mut PgConnection,
     order_id: Uuid,
 ) -> Result<Option<OrderTarget>, sqlx::Error> {
@@ -186,7 +201,7 @@ async fn insert(
     .map(|_| ())
 }
 
-fn actor(principal: &Principal) -> Result<Actor, CorporateError> {
+pub(super) fn actor(principal: &Principal) -> Result<Actor, CorporateError> {
     let code = |v: &str| Code::new(v).map_err(|_| CorporateError::Internal("actor"));
     let roles = principal
         .sub_roles()
@@ -200,7 +215,7 @@ fn actor(principal: &Principal) -> Result<Actor, CorporateError> {
     ))
 }
 
-fn code_value(v: &str) -> Result<Value, CorporateError> {
+pub(super) fn code_value(v: &str) -> Result<Value, CorporateError> {
     Value::code(v).map_err(|_| CorporateError::Internal("audit_value"))
 }
 
@@ -246,7 +261,7 @@ fn check_schedulable(
 }
 
 /// Validasi waktu mulai: wajib sesudah `now` (AC1). Batas atas tidak ditetapkan dokumen dan tidak dikarang.
-fn validate_starts_at(
+pub(super) fn validate_starts_at(
     starts_at: OffsetDateTime,
     now: OffsetDateTime,
 ) -> Result<(), CorporateError> {

@@ -1,6 +1,6 @@
 import { RC, bacaData, bacaGalat, bacaHalaman, createBackofficeClient, pesanPerIsian, type BackofficeComponents } from "@rs/api-client";
 import { BASIS_BFF, type OpsiKlien } from "../verifikasi/klien.ts";
-import type { StatusPesanan } from "./model.ts";
+import type { SebabUbahJadwal, StatusPesanan } from "./model.ts";
 
 type S = BackofficeComponents["schemas"];
 
@@ -36,6 +36,13 @@ const PESAN_KODE: Record<string, string> = {
   [RC.kehadiranBelumTersedia]: "Kehadiran hanya dapat dicatat untuk pesanan Terjadwal atau Selesai.",
   [RC.kehadiranSebelumHariLayanan]: "Kehadiran baru dapat dicatat mulai hari pelaksanaan.",
   [RC.konflikStatus]: "Pesanan ini sudah tidak dapat dijadwalkan (status berubah, misalnya sudah terjadwal atau dibatalkan). Muat ulang halaman.",
+  [RC.penutupanMenunggu]: "Pesanan ini sedang diajukan untuk ditutup manual oleh Keuangan, jadi jadwalnya tidak dapat diubah.",
+};
+
+/** Teks khusus perubahan jadwal: 3005 di sini berarti status berubah atau jadwal sudah diubah orang lain. */
+const PESAN_KODE_UBAH: Record<string, string> = {
+  [RC.konflikStatus]: "Jadwal tidak dapat diubah: pesanan sudah tidak Terjadwal atau jadwalnya baru saja diubah orang lain. Muat ulang halaman.",
+  [RC.pesananBelumLunas]: "Invoice pesanan ini tidak berstatus Lunas, jadi jadwalnya tidak dapat diubah.",
 };
 
 const PESAN_STATUS: Record<number, string> = {
@@ -48,9 +55,10 @@ const PESAN_STATUS: Record<number, string> = {
 };
 
 /** Galat dari respons API (ADR-034). Isi galat mentah tidak pernah ditampilkan atau dicatat. */
-export function galatPesanan(status: number, badan: unknown): Gagal {
+export function galatPesanan(status: number, badan: unknown, ubahJadwal = false): Gagal {
   const kode = bacaGalat(badan).kode;
-  const pesan = (kode === null ? undefined : PESAN_KODE[kode]) ?? PESAN_STATUS[status] ?? "Permintaan gagal. Coba lagi.";
+  const khusus = ubahJadwal && kode !== null ? PESAN_KODE_UBAH[kode] : undefined;
+  const pesan = khusus ?? (kode === null ? undefined : PESAN_KODE[kode]) ?? PESAN_STATUS[status] ?? "Permintaan gagal. Coba lagi.";
   return { ok: false, status, kode, pesan, isian: status === 422 ? pesanPerIsian(bacaGalat(badan)) : {} };
 }
 
@@ -67,6 +75,11 @@ export interface KlienPesananKorporat {
     id: string,
     catatan: readonly { readonly participant_ref: string; readonly status: StatusCatatKehadiran }[],
   ): Promise<Hasil<HasilCatatKehadiran>>;
+  /**
+   * Mengubah jadwal pesanan Terjadwal (KEPUTUSAN-1791); `revisi` = revisi jadwal yang sedang tampil (perlindungan
+   * perubahan bersamaan). `sebab` kode tetap, tanpa teks bebas.
+   */
+  ubahJadwal(id: string, mulai: string, sebab: SebabUbahJadwal, revisi: number): Promise<Hasil<HasilJadwal>>;
 }
 
 interface Respons {
@@ -83,14 +96,14 @@ export function buatKlienPesananKorporat(csrfToken: string, opsi: OpsiKlien = {}
     headers: { "x-csrf-token": csrfToken },
     ...(fetchBff === undefined ? {} : { fetch: (r: Request) => fetchBff(r) }),
   });
-  const kerjakan = async <T>(p: Promise<Respons>, ambil: (r: Respons) => T): Promise<Hasil<T>> => {
+  const kerjakan = async <T>(p: Promise<Respons>, ambil: (r: Respons) => T, ubahJadwal = false): Promise<Hasil<T>> => {
     let r: Respons;
     try {
       r = await p;
     } catch {
       return galatPesanan(503, null);
     }
-    if (!r.response.ok) return galatPesanan(r.response.status, r.error);
+    if (!r.response.ok) return galatPesanan(r.response.status, r.error, ubahJadwal);
     return { ok: true, data: ambil(r) };
   };
   return {
@@ -128,6 +141,15 @@ export function buatKlienPesananKorporat(csrfToken: string, opsi: OpsiKlien = {}
           body: { starts_at: mulai },
         }),
         (r) => bacaData(r.data) as HasilJadwal,
+      ),
+    ubahJadwal: (id, mulai, sebab, revisi) =>
+      kerjakan(
+        c.POST("/backoffice/v1/corporate-orders/{corporate_order_id}/schedule-changes", {
+          params: { path: { corporate_order_id: id } },
+          body: { starts_at: mulai, reason_code: sebab, expected_revision: revisi },
+        }),
+        (r) => bacaData(r.data) as HasilJadwal,
+        true,
       ),
   };
 }

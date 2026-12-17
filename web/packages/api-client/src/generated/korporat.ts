@@ -1820,6 +1820,11 @@ export interface components {
             price?: components["schemas"]["CorporateOrderLockedPriceDto"] | null;
             schedule?: components["schemas"]["CorporateOrderScheduleDto"] | null;
             /**
+             * @description Perubahan jadwal oleh Ruang Sehat, terlama dulu (KEPUTUSAN-1791): tampil sebagai "Jadwal diubah" di linimasa.
+             *     Tanpa sebab perubahan (catatan internal).
+             */
+            schedule_changes: components["schemas"]["CorporateOrderScheduleChangeDto"][];
+            /**
              * @description Nama paket saat ini (jenis layanan di master Ruang Sehat, dibaca langsung; salinan nama saat
              *     konfirmasi menyusul bersama harga terkunci, TD-353).
              * @example Paket MCU dasar
@@ -2207,19 +2212,61 @@ export interface components {
             /** @description `participant_set_version` dari pratinjau. Daftar peserta berubah sejak pratinjau = `3131`. */
             participant_set_version: string;
         };
+        /** @description Satu perubahan jadwal pesanan korporat (KEPUTUSAN-1791), tanpa sebab. */
+        CorporateOrderScheduleChangeDto: {
+            /**
+             * Format: date-time
+             * @description Saat jadwal diubah.
+             */
+            changed_at: string;
+            /**
+             * Format: date-time
+             * @description Waktu mulai sebelum perubahan (RFC 3339).
+             * @example 2027-01-20T01:00:00Z
+             */
+            previous_starts_at: string;
+            /**
+             * Format: int32
+             * @description Revisi jadwal sesudah perubahan ini (1, 2, ...).
+             * @example 1
+             */
+            revision: number;
+            /**
+             * Format: date-time
+             * @description Waktu mulai baru (RFC 3339).
+             * @example 2027-01-27T01:00:00Z
+             */
+            starts_at: string;
+            /**
+             * @description Zona waktu lokasi rekanan saat perubahan (nama IANA, AB-40).
+             * @example Asia/Makassar
+             */
+            time_zone: string;
+        };
         /**
          * @description Jadwal pelaksanaan pesanan korporat (US-1911 AC1, AB-40). Jam ditampilkan dalam zona waktu `time_zone` dengan label
          *     zonanya (mis. "10.00 WITA").
          */
         CorporateOrderScheduleDto: {
             /**
+             * Format: date-time
+             * @description Saat jadwal terakhir diubah; kosong bila belum pernah diubah.
+             */
+            changed_at?: string | null;
+            /**
              * @description Alamat pelaksanaan: alamat on-site pesanan, atau alamat rekanan untuk lokasi di rekanan.
              * @example Jl. Contoh Raya No. 10, Denpasar, Bali
              */
             location_address: string;
             /**
+             * Format: int32
+             * @description Revisi jadwal berlaku: 0 = jadwal awal, 1, 2, ... = sesudah diubah Ruang Sehat (KEPUTUSAN-1791).
+             * @example 0
+             */
+            revision: number;
+            /**
              * Format: date-time
-             * @description Saat jadwal ditetapkan.
+             * @description Saat jadwal pertama kali ditetapkan.
              */
             scheduled_at: string;
             /**

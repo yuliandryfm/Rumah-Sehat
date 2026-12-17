@@ -47,7 +47,8 @@ export interface DetailPesananProps {
 /**
  * Panel jadwal pelaksanaan (US-1911 AC1): tampil setelah lunas. Sebelum dijadwalkan, HR diberi tahu bahwa jadwal
  * dikonfirmasi bersama klinik (pihak dan cara konfirmasi PT-63 `[TIDAK DIKETAHUI]`, jadi tanpa janji tenggat); setelah
- * Terjadwal, tanggal dan jam tampil di zona lokasi (AB-40) beserta alamat.
+ * Terjadwal, tanggal dan jam tampil di zona lokasi (AB-40) beserta alamat. Bila Ruang Sehat mengubah jadwal
+ * (KEPUTUSAN-1791), jadwal yang tampil adalah jadwal terbaru beserta waktu perubahannya; sebab perubahan tidak tampil.
  */
 function JadwalPelaksanaan({ data }: { readonly data: Detail }) {
   const jadwal = data.schedule ?? null;
@@ -74,9 +75,49 @@ function JadwalPelaksanaan({ data }: { readonly data: Detail }) {
         <dd>{waktu === null ? "-" : waktu.jam}</dd>
         <dt>Lokasi</dt>
         <dd>{jadwal.location_address}</dd>
+        {jadwal.changed_at === null || jadwal.changed_at === undefined ? null : (
+          <>
+            <dt>Jadwal diubah</dt>
+            <dd>{formatWib(jadwal.changed_at)}</dd>
+          </>
+        )}
       </dl>
     </section>
   );
+}
+
+interface EntriRiwayat {
+  readonly kunci: string;
+  readonly waktu: string;
+  readonly label: string;
+  readonly keterangan: string | null;
+}
+
+/**
+ * Linimasa pesanan: perubahan status digabung dengan perubahan jadwal ("Jadwal diubah" beserta jadwal barunya, netral
+ * tanpa sebab; KEPUTUSAN-1791), urut waktu. Waktu sama: status lebih dulu.
+ */
+function riwayatPesanan(data: Detail): readonly EntriRiwayat[] {
+  const status = data.status_history.map((r, i) => ({
+    kunci: `s-${String(i)}-${r.status}`,
+    waktu: r.changed_at,
+    label: labelStatusPesanan(r.status).label,
+    keterangan: null,
+  }));
+  const jadwal = data.schedule_changes.map((c) => {
+    const baru = formatJadwal(c.starts_at, c.time_zone);
+    return {
+      kunci: `j-${String(c.revision)}`,
+      waktu: c.changed_at,
+      label: "Jadwal diubah",
+      keterangan: baru === null ? null : `menjadi ${baru.tanggal}, ${baru.jam}`,
+    };
+  });
+  const ms = (w: string): number => {
+    const t = new Date(w).getTime();
+    return Number.isNaN(t) ? 0 : t;
+  };
+  return [...status, ...jadwal].sort((a, b) => ms(a.waktu) - ms(b.waktu));
 }
 
 export function DetailPesanan({ csrfToken, id, klien, arahkan }: DetailPesananProps) {
@@ -161,6 +202,7 @@ export function DetailPesanan({ csrfToken, id, klien, arahkan }: DetailPesananPr
   const status = labelStatusPesanan(data.status);
   const pilihanPeserta = teksPilihanPeserta(data);
   const dibatalkan = data.status === "cancelled";
+  const riwayat = riwayatPesanan(data);
   const nomorInvoice = data.invoice?.invoice_number;
   return (
     <section aria-labelledby="judul-detail-pesanan" className="kp-halaman">
@@ -227,12 +269,12 @@ export function DetailPesanan({ csrfToken, id, klien, arahkan }: DetailPesananPr
           <section aria-labelledby="judul-riwayat-pesanan" className="kp-panel">
             <h2 id="judul-riwayat-pesanan">Riwayat status</h2>
             <ol className="kp-linimasa" aria-label="Riwayat status pesanan">
-              {data.status_history.map((r, i) => {
-                const s = labelStatusPesanan(r.status);
-                const terakhir = i === data.status_history.length - 1;
+              {riwayat.map((r, i) => {
+                const terakhir = i === riwayat.length - 1;
                 return (
-                  <li key={`${String(i)}-${r.status}`} {...(terakhir ? { "aria-current": "step" as const } : { "data-selesai": "true" })}>
-                    {s.label} <span className="kp-kecil">({formatWib(r.changed_at)})</span>
+                  <li key={r.kunci} {...(terakhir ? { "aria-current": "step" as const } : { "data-selesai": "true" })}>
+                    {r.label}
+                    {r.keterangan === null ? null : ` ${r.keterangan}`} <span className="kp-kecil">({formatWib(r.waktu)})</span>
                   </li>
                 );
               })}

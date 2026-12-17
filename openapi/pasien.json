@@ -6992,18 +6992,34 @@
           "starts_at",
           "time_zone",
           "location_address",
-          "scheduled_at"
+          "scheduled_at",
+          "revision"
         ],
         "properties": {
+          "changed_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Saat jadwal terakhir diubah; kosong bila belum pernah diubah."
+          },
           "location_address": {
             "type": "string",
             "description": "Alamat pelaksanaan: alamat on-site pesanan, atau alamat rekanan untuk lokasi di rekanan.",
             "example": "Jl. Contoh Raya No. 10, Denpasar, Bali"
           },
+          "revision": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Revisi jadwal berlaku: 0 = jadwal awal, 1, 2, ... = sesudah diubah Ruang Sehat (KEPUTUSAN-1791).",
+            "example": 0,
+            "minimum": 0
+          },
           "scheduled_at": {
             "type": "string",
             "format": "date-time",
-            "description": "Saat jadwal ditetapkan."
+            "description": "Saat jadwal pertama kali ditetapkan."
           },
           "starts_at": {
             "type": "string",
@@ -8221,7 +8237,7 @@
           },
           "event_type": {
             "type": "string",
-            "description": "Kejadian matriks EP-10: `identity_approved`, `identity_rejected`, `complaint_replied`,\n`data_subject_request_completed`, `data_subject_request_rejected`, `appointment_reminder` (daftar bertambah).",
+            "description": "Kejadian matriks EP-10: `identity_approved`, `identity_rejected`, `complaint_replied`,\n`data_subject_request_completed`, `data_subject_request_rejected`, `appointment_reminder`,\n`corporate_service_rescheduled` (daftar bertambah).",
             "example": "identity_approved"
           },
           "is_read": {
@@ -8254,7 +8270,7 @@
               "string",
               "null"
             ],
-            "description": "Jenis tujuan saat diketuk: `identity_verification_request`, `complaint_ticket`, `data_subject_request`, atau\n`patient_order` (pesanan; untuk pendaftaran klinik/lab dibuka lewat detail pendaftaran) (daftar bertambah);\n`null` bila tanpa tujuan.",
+            "description": "Jenis tujuan saat diketuk: `identity_verification_request`, `complaint_ticket`, `data_subject_request`,\n`patient_order` (pesanan; untuk pendaftaran klinik/lab dibuka lewat detail pendaftaran), atau `corporate_service`\n(layanan korporat; ID = `corporate_order_id` di `GET /patient/v1/corporate-services`) (daftar bertambah);\n`null` bila tanpa tujuan.",
             "example": "identity_verification_request"
           },
           "template_code": {

@@ -610,9 +610,9 @@ impl DeliveryWorker {
             data: composed.data,
         };
         let result = match kind {
-            OutboundMessageType::OrderPaid | OutboundMessageType::OrderScheduled => {
-                self.port.send_order(&delivery).await
-            }
+            OutboundMessageType::OrderPaid
+            | OutboundMessageType::OrderScheduled
+            | OutboundMessageType::OrderRescheduled => self.port.send_order(&delivery).await,
             OutboundMessageType::OrderCancelled => self.port.send_cancellation(&delivery).await,
         };
         self.record(m, kind, composed.disclosure, result).await

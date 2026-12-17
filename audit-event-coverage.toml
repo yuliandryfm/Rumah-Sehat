@@ -738,6 +738,14 @@ tests = [
   "apps/rs-backend/tests/corporate_order_schedule.rs::paid_order_is_forwarded_to_the_clinic_then_scheduled_and_visible_to_hr_and_linked_participants",
 ]
 
+# KEPUTUSAN-1791 (PT-63 sebagian): Layanan Pelanggan mengubah jadwal pesanan Terjadwal (E-09 tanpa teks bebas; sebab berkode).
+[[emitter]]
+file = "apps/rs-backend/src/modules/corporate/order/schedule_change.rs"
+codes = ["E09"]
+tests = [
+  "apps/rs-backend/tests/corporate_order_schedule.rs::customer_service_reschedules_a_scheduled_order_and_hr_participants_and_the_clinic_are_told",
+]
+
 # US-1925 AC1-AC4: catatan penyelesaian kasus khusus (E-08 dicatat, disetujui/ditolak, pembalik); tanpa ringkasan.
 [[emitter]]
 file = "apps/rs-backend/src/modules/corporate/manual_settlement/note.rs"

@@ -52,12 +52,13 @@ SELECT pg_temp.uji_nol('A18.2 index persis: pk, uqp (rekanan, jenis)',
   ARRAY(SELECT pg_temp.uji_indeks('app.partner_endpoint', ARRAY[
     'CREATE UNIQUE INDEX pk_partner_endpoint ON app.partner_endpoint USING btree (id)',
     'CREATE UNIQUE INDEX uqp_partner_endpoint_partner_id_endpoint_kind ON app.partner_endpoint USING btree (partner_id, endpoint_kind) WHERE (deleted_at IS NULL)'])));
-SELECT pg_temp.uji_nol('A19.2 index persis: pk, uq event_id, ix (status, jatuh tempo), ix rekanan',
+SELECT pg_temp.uji_nol('A19.2 index persis: pk, uq event_id, ix (status, jatuh tempo), ix rekanan, ix entitas (KEPUTUSAN-1791)',
   ARRAY(SELECT pg_temp.uji_indeks('app.integration_outbox', ARRAY[
     'CREATE UNIQUE INDEX pk_integration_outbox ON app.integration_outbox USING btree (id)',
     'CREATE UNIQUE INDEX uq_integration_outbox_event_id ON app.integration_outbox USING btree (event_id)',
     'CREATE INDEX ix_integration_outbox_status_available_at ON app.integration_outbox USING btree (status, available_at)',
-    'CREATE INDEX ix_integration_outbox_partner_id ON app.integration_outbox USING btree (partner_id)'])));
+    'CREATE INDEX ix_integration_outbox_partner_id ON app.integration_outbox USING btree (partner_id)',
+    'CREATE INDEX ix_integration_outbox_entity_type_entity_id_created_at ON app.integration_outbox USING btree (entity_type, entity_id, created_at)'])));
 SELECT pg_temp.uji_nol('A18.5 index persis: pk, ix event_id, ix (rekanan, waktu)',
   ARRAY(SELECT pg_temp.uji_indeks('app.outbound_delivery_attempt', ARRAY[
     'CREATE UNIQUE INDEX pk_outbound_delivery_attempt ON app.outbound_delivery_attempt USING btree (id)',

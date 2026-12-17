@@ -410,6 +410,7 @@ describe("PesananDibuat (KR-24)", () => {
     participant_count: 25,
     onsite_address: null,
     status_history: [{ status: "awaiting_payment", changed_at: "2026-12-06T03:00:00Z" }],
+    schedule_changes: [],
     invoice: { b2b_invoice_id: ID, invoice_number: NOMOR, status: "issued", issue_date: "2026-12-06", due_date: "2026-12-20", total_idr: 3_052_500 },
     ...o,
   });

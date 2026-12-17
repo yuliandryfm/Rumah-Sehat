@@ -68,6 +68,7 @@ const detail = (o: Partial<Detail> = {}): Detail => ({
   catalog_item_id: PAKET,
   onsite_address: null,
   status_history: [{ status: "awaiting_payment", changed_at: "2026-12-01T03:00:00Z" }],
+  schedule_changes: [],
   ...o,
 });
 
@@ -300,6 +301,8 @@ describe("DetailPesanan", () => {
         time_zone: "Asia/Makassar",
         location_address: "Jl. Contoh Raya No. 10, Denpasar, Bali",
         scheduled_at: "2026-12-20T03:00:00Z",
+        revision: 0,
+        changed_at: null,
       },
     });
     render(<DetailPesanan csrfToken="c" id={ID} klien={klien({ detail: () => ok(d) })} />);
@@ -307,7 +310,50 @@ describe("DetailPesanan", () => {
     expect(within(panel).getByText("Senin, 11 Januari 2027")).toBeTruthy();
     expect(within(panel).getByText("10.00 WITA")).toBeTruthy();
     expect(within(panel).getByText("Jl. Contoh Raya No. 10, Denpasar, Bali")).toBeTruthy();
+    expect(within(panel).queryByText("Jadwal diubah")).toBeNull();
     expect(screen.getByText("Terjadwal", { selector: ".rs-badge span" })).toBeTruthy();
+  });
+  // trace: KEPUTUSAN-1791 (HR melihat jadwal baru dan entri netral "Jadwal diubah" tanpa sebab internal)
+  test("jadwal diubah Ruang Sehat: jadwal terbaru tampil dan linimasa mencatat 'Jadwal diubah' beserta jadwal baru, urut waktu", async () => {
+    const d = detail({
+      status: "scheduled",
+      status_history: [
+        { status: "awaiting_payment", changed_at: "2026-12-01T03:00:00Z" },
+        { status: "paid_awaiting_schedule", changed_at: "2026-12-02T04:30:00Z" },
+        { status: "scheduled", changed_at: "2026-12-03T02:00:00Z" },
+      ],
+      schedule: {
+        starts_at: "2027-01-18T01:00:00Z",
+        time_zone: "Asia/Makassar",
+        location_address: "Jl. Contoh Raya No. 10, Denpasar, Bali",
+        scheduled_at: "2026-12-03T02:00:00Z",
+        revision: 1,
+        changed_at: "2026-12-05T06:00:00Z",
+      },
+      schedule_changes: [
+        {
+          revision: 1,
+          changed_at: "2026-12-05T06:00:00Z",
+          starts_at: "2027-01-18T01:00:00Z",
+          previous_starts_at: "2027-01-11T02:00:00Z",
+          time_zone: "Asia/Makassar",
+        },
+      ],
+    });
+    render(<DetailPesanan csrfToken="c" id={ID} klien={klien({ detail: () => ok(d) })} />);
+    const panel = await screen.findByRole("region", { name: "Jadwal pelaksanaan" });
+    expect(within(panel).getByText("Senin, 18 Januari 2027")).toBeTruthy();
+    expect(within(panel).getByText("09.00 WITA")).toBeTruthy();
+    expect(within(panel).getByText("Jadwal diubah")).toBeTruthy();
+    const langkah = within(screen.getByRole("list", { name: "Riwayat status pesanan" })).getAllByRole("listitem");
+    expect(langkah.map((l) => l.textContent)).toEqual([
+      "Menunggu pembayaran (1 Des 2026, 10.00 WIB)",
+      "Lunas, menunggu jadwal (2 Des 2026, 11.30 WIB)",
+      "Terjadwal (3 Des 2026, 09.00 WIB)",
+      "Jadwal diubah menjadi Senin, 18 Januari 2027, 09.00 WITA (5 Des 2026, 13.00 WIB)",
+    ]);
+    expect(langkah[3]?.getAttribute("aria-current")).toBe("step");
+    expect(document.body.textContent).not.toMatch(/klinik menolak|permintaan perusahaan|clinic_declined|company_request/i);
   });
   test("lunas tanpa jadwal: panel menjelaskan jadwal sedang dikonfirmasi; sebelum lunas panel tidak tampil", async () => {
     const { unmount } = render(

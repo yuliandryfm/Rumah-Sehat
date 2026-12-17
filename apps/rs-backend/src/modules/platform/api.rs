@@ -53,9 +53,9 @@ pub use super::generated::{
 };
 pub use super::integration_outbox::{
     ClaimedIntegrationMessage, IntegrationMessageFinal, IntegrationMessageState,
-    IntegrationOutboxError, NewIntegrationMessage, claim_integration_messages,
-    enqueue_integration_message, finish_integration_message, integration_message_state,
-    reschedule_integration_message,
+    IntegrationOutboxError, LatestIntegrationMessage, NewIntegrationMessage,
+    claim_integration_messages, enqueue_integration_message, finish_integration_message,
+    integration_message_state, latest_integration_messages, reschedule_integration_message,
 };
 pub use super::parameter::{ParameterKey, ParameterUnit};
 pub use super::parameter_service::ParameterValue;

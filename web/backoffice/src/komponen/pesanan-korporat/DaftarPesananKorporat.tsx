@@ -10,6 +10,7 @@ import {
   keteranganIntegrasi,
   labelStatusPesanan,
   penandaPenerusan,
+  penandaTindakLanjut,
   rutePesanan,
   type StatusPesanan,
 } from "../../lib/pesanan-korporat/model.ts";
@@ -27,7 +28,8 @@ export interface DaftarPesananKorporatProps {
 /**
  * Pesanan korporat semua perusahaan untuk Layanan Pelanggan (US-1911 AC1, layar penjadwalan TD-738), terbaru dulu.
  * Kolom "Penerusan ke klinik" menandai pesanan yang klinik pelaksananya tidak berintegrasi Aktif: pesanan itu tidak
- * diteruskan otomatis ke sistem klinik (TD-740(f)). Tanpa harga, invoice, dan data peserta. Otorisasi di API Rust.
+ * diteruskan otomatis ke sistem klinik (TD-740(f)), dan pesanan yang pesannya tidak diterima klinik sebagai "Perlu tindak
+ * lanjut" (US-1917 AC2, TD-740(a)). Tanpa harga, invoice, dan data peserta. Otorisasi di API Rust.
  */
 export function DaftarPesananKorporat({ csrfToken, status: awal, klien }: DaftarPesananKorporatProps) {
   const api = useMemo(() => klien ?? buatKlienPesananKorporat(csrfToken), [klien, csrfToken]);
@@ -62,6 +64,7 @@ export function DaftarPesananKorporat({ csrfToken, status: awal, klien }: Daftar
   }, [muat, status]);
 
   const tanpaIntegrasi = item?.filter((i) => !i.partner_integration.forwarded_automatically).length ?? 0;
+  const perluTindakLanjut = item?.filter((i) => penandaTindakLanjut(i.forwarding_issue) !== null).length ?? 0;
 
   return (
     <Halaman
@@ -100,6 +103,11 @@ export function DaftarPesananKorporat({ csrfToken, status: awal, klien }: Daftar
           {galat.pesan}
         </Alert>
       )}
+      {perluTindakLanjut > 0 ? (
+        <Alert variant="warning" title="Ada pesanan yang perlu tindak lanjut">
+          {`${String(perluTindakLanjut)} pesanan di daftar ini belum diterima sistem klinik. Buka pesanannya, hubungi klinik, lalu ubah jadwal atau minta Keuangan mengajukan penutupan manual bila klinik tidak dapat melaksanakan.`}
+        </Alert>
+      ) : null}
       {tanpaIntegrasi > 0 ? (
         <Alert variant="warning" title="Ada pesanan yang tidak diteruskan otomatis">
           {`${String(tanpaIntegrasi)} pesanan di daftar ini dilaksanakan klinik yang integrasinya tidak Aktif atau belum dikonfigurasi. Pesanan dan jadwalnya tidak diteruskan otomatis ke sistem klinik; hubungi klinik secara manual dan kirimkan daftar peserta.`}
@@ -132,6 +140,7 @@ export function DaftarPesananKorporat({ csrfToken, status: awal, klien }: Daftar
               {item.map((i) => {
                 const s = labelStatusPesanan(i.status);
                 const p = penandaPenerusan(i.partner_integration.forwarded_automatically);
+                const t = penandaTindakLanjut(i.forwarding_issue);
                 return (
                   <tr key={i.corporate_order_id}>
                     <th scope="row">
@@ -144,8 +153,17 @@ export function DaftarPesananKorporat({ csrfToken, status: awal, klien }: Daftar
                     </th>
                     <td>{i.partner_name}</td>
                     <td>
-                      <Badge tone={p.tone}>{p.label}</Badge>
-                      <span className="bo-sub">{keteranganIntegrasi(i.partner_integration)}</span>
+                      {t === null ? (
+                        <>
+                          <Badge tone={p.tone}>{p.label}</Badge>
+                          <span className="bo-sub">{keteranganIntegrasi(i.partner_integration)}</span>
+                        </>
+                      ) : (
+                        <>
+                          <Badge tone="danger">{t.label}</Badge>
+                          <span className="bo-sub">{t.keterangan}</span>
+                        </>
+                      )}
                     </td>
                     <td className="bo-kanan bo-angka">{i.participant_count}</td>
                     <td>

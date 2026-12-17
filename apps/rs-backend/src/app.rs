@@ -698,7 +698,8 @@ mod tests {
         //   daftar, catat, detail, keputusan, pembalik, URL bukti; daftar, ajukan, detail, keputusan penutupan)
         // + 2 kehadiran peserta pesanan korporat khusus Layanan Pelanggan (US-1912, KEPUTUSAN-1788: daftar, catat)
         // + 3 rekonsiliasi pembayaran korporat khusus Keuangan (US-1924: daftar, jalankan sekarang, detail)
-        assert_eq!(entries.len(), 164);
+        // + 1 perubahan jadwal pesanan korporat Terjadwal khusus Layanan Pelanggan (KEPUTUSAN-1791, PT-63 sebagian)
+        assert_eq!(entries.len(), 165);
         for ((method, path), policy) in entries {
             assert!(path.starts_with("/backoffice/v1/"), "{path}");
             if path == "/backoffice/v1/me" {
@@ -1001,7 +1002,7 @@ mod tests {
                 authz::AdminSubRole::CustomerService
             } else if path.starts_with("/backoffice/v1/corporate-orders") {
                 // trace: US-1911 AC1 (daftar, detail, dan penetapan jadwal pesanan korporat: Layanan Pelanggan, usulan
-                // teknis PT-63; Super Admin ditolak); US-1912 (kehadiran dari laporan klinik, KEPUTUSAN-1788)
+                // teknis PT-63; Super Admin ditolak); US-1912 (kehadiran, KEPUTUSAN-1788); KEPUTUSAN-1791 (ubah jadwal)
                 authz::AdminSubRole::CustomerService
             } else if path.starts_with("/backoffice/v1/identity-verification")
                 || path.starts_with("/backoffice/v1/corporate-verification")

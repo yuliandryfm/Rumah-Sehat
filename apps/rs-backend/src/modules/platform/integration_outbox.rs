@@ -218,3 +218,40 @@ pub async fn integration_message_state(
     .await
     .map_err(map_db)
 }
+
+/// Pesan keluar terakhir satu entitas (penanda tindak lanjut Layanan Pelanggan, ADR-014 butir 4; TD-740(a)).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LatestIntegrationMessage {
+    /// ID entitas rujukan.
+    pub entity_id: Uuid,
+    /// Jenis pesan.
+    pub message_type: String,
+    /// `pending`, `delivered`, atau `abandoned`.
+    pub status: String,
+    /// Kegagalan pertama (kosong bila belum pernah gagal).
+    pub first_failed_at: Option<OffsetDateTime>,
+}
+
+/// Pesan keluar terakhir (urut `created_at`, lalu `id` UUIDv7) setiap entitas `entity_ids` berjenis `entity_type`.
+/// Entitas tanpa pesan tidak ada di hasil.
+pub async fn latest_integration_messages(
+    pool: &PgPool,
+    entity_type: &str,
+    entity_ids: &[Uuid],
+) -> Result<Vec<LatestIntegrationMessage>, IntegrationOutboxError> {
+    if entity_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    sqlx::query_as!(
+        LatestIntegrationMessage,
+        "SELECT DISTINCT ON (entity_id) entity_id, message_type, status, first_failed_at \
+         FROM app.integration_outbox \
+         WHERE entity_type = $1 AND entity_id = ANY($2) \
+         ORDER BY entity_id, created_at DESC, id DESC",
+        entity_type,
+        entity_ids,
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(map_db)
+}

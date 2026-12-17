@@ -2849,8 +2849,8 @@ SELECT pg_temp.uji_tolak('A20 NEG US-1911: rs_api UPDATE jadwal (Transaksi, ADR-
   'UPDATE app.corporate_order_schedule SET time_zone = ''Asia/Jakarta''', '42501', 'permission denied for table corporate_order_schedule');
 SELECT pg_temp.uji_tolak('A20 NEG US-1911: rs_api DELETE jadwal', 'rs_api',
   'DELETE FROM app.corporate_order_schedule', '42501', 'permission denied for table corporate_order_schedule');
-SELECT pg_temp.uji_tolak('A20 NEG US-1911: pemilik TRUNCATE jadwal ditolak trigger', 'rs_migration',
-  'TRUNCATE app.corporate_order_schedule', '42501', '^immutable_violation: TRUNCATE on app\.corporate_order_schedule rejected$');
+SELECT pg_temp.uji_tolak('A20 NEG US-1911: pemilik TRUNCATE jadwal ditolak (dirujuk FK perubahan jadwal sejak KEPUTUSAN-1791; trigger penolak tetap terdaftar di kelas-app.sql)', 'rs_migration',
+  'TRUNCATE app.corporate_order_schedule', '0A000', 'cannot truncate a table referenced in a foreign key constraint');
 ROLLBACK;
 
 DO $$
@@ -2898,3 +2898,82 @@ SELECT pg_temp.uji_nol('A20 US-1926: komentar kelas T, hak persis rs_app S,I, FK
         SELECT 'fungsi penjaga bukan SECURITY INVOKER atau dapat dieksekusi PUBLIC'
           FROM pg_proc p WHERE p.oid = 'app.fn_b2b_tax_inv_ref_guard()'::regprocedure
            AND (p.prosecdef OR has_function_privilege('public', p.oid, 'EXECUTE'))));
+
+-- 16. KEPUTUSAN-1791 (migrasi 20261217800000; PT-63 sebagian): corporate_order_schedule_change (T), perubahan jadwal
+-- pesanan Terjadwal oleh Layanan Pelanggan. Aturan kelas T generik juga diperiksa kelas-app.sql; penjaga terdaftar di
+-- tabel-app-a19.sql; jalur sukses (Terjadwal + invoice Lunas) diuji test integrasi corporate_order_schedule.rs.
+SELECT pg_temp.uji_nol('A20 KEPUTUSAN-1791: komentar kelas T, hak persis rs_app S,I, FK persis, CHECK/UQ persis, trigger persis',
+  ARRAY(SELECT format('komentar: %s', coalesce(obj_description('app.corporate_order_schedule_change'::regclass, 'pg_class'), '<tidak ada>'))
+         WHERE obj_description('app.corporate_order_schedule_change'::regclass, 'pg_class') IS DISTINCT FROM 'class:T module:korporat alias:co_schedule_change'
+        UNION ALL
+        SELECT format('hak: %s', coalesce(a.k, '<kosong>'))
+          FROM (SELECT string_agg(CASE WHEN x.grantee = 0 THEN 'PUBLIC' ELSE pg_get_userbyid(x.grantee) END || ':' || x.privilege_type,
+                                  ',' ORDER BY 1) AS k
+                  FROM pg_class c, aclexplode(c.relacl) x
+                 WHERE c.oid = 'app.corporate_order_schedule_change'::regclass AND x.grantee <> c.relowner) a
+         WHERE a.k IS DISTINCT FROM 'rs_app:INSERT,rs_app:SELECT'
+        UNION ALL
+        SELECT format('FK: %s', coalesce(f.x, '<kosong>'))
+          FROM (SELECT string_agg(conname || '=' || pg_get_constraintdef(oid), ';' ORDER BY conname) AS x FROM pg_constraint
+                 WHERE conrelid = 'app.corporate_order_schedule_change'::regclass AND contype = 'f') f
+         WHERE f.x IS DISTINCT FROM
+           'fk_co_schedule_change_created_by=FOREIGN KEY (created_by) REFERENCES app.account(id);'
+           || 'fk_co_schedule_change_order_client=FOREIGN KEY (corporate_order_id, corporate_client_id) REFERENCES app.corporate_order(id, corporate_client_id);'
+           || 'fk_co_schedule_change_schedule=FOREIGN KEY (corporate_order_id) REFERENCES app.corporate_order_schedule(corporate_order_id)'
+        UNION ALL
+        SELECT format('CHECK/UQ: %s', coalesce(k.x, '<kosong>'))
+          FROM (SELECT string_agg(conname, ',' ORDER BY conname) AS x FROM pg_constraint
+                 WHERE conrelid = 'app.corporate_order_schedule_change'::regclass AND contype IN ('c', 'u')) k
+         WHERE k.x IS DISTINCT FROM
+           'ck_co_schedule_change_moved,ck_co_schedule_change_reason_code,ck_co_schedule_change_revision,ck_co_schedule_change_time_zone,uq_co_schedule_change_corporate_order_id_revision'
+        UNION ALL
+        SELECT format('trigger: %s', coalesce(s.x, '<kosong>'))
+          FROM (SELECT string_agg(tgname::text, ',' ORDER BY tgname) AS x FROM pg_trigger
+                 WHERE tgrelid = 'app.corporate_order_schedule_change'::regclass AND NOT tgisinternal) s
+         WHERE s.x IS DISTINCT FROM 'tg_co_schedule_change_guard,tg_corporate_order_schedule_change_reject_truncate,tg_corporate_order_schedule_change_reject_ud'
+        UNION ALL
+        SELECT 'fungsi penjaga bukan SECURITY INVOKER atau dapat dieksekusi PUBLIC'
+          FROM pg_proc p WHERE p.oid = 'app.fn_co_schedule_change_guard()'::regprocedure
+           AND (p.prosecdef OR has_function_privilege('public', p.oid, 'EXECUTE'))));
+
+BEGIN;
+SET LOCAL ROLE rs_migration;
+INSERT INTO app.account (id, account_type, idp_realm, idp_subject, email, status, status_changed_at, full_name) VALUES
+  ('00000000-0000-7000-8000-0000000a6f01', 'corporate_admin', 'korporat', 'sub-a20-ubah-jadwal-hr', 'a20-ubah-jadwal-hr@contoh.invalid', 'active', now(), NULL),
+  ('00000000-0000-7000-8000-0000000a6f02', 'rs_admin', 'admin', 'sub-a20-ubah-jadwal-cs', 'a20-ubah-jadwal-cs@contoh.invalid', 'active', now(), 'Layanan Pelanggan Sintetis');
+INSERT INTO app.corporate_client (id, legal_name, nib, npwp, office_address, office_phone, status, origin) VALUES
+  ('00000000-0000-7000-8000-0000000a6f11', 'PT Ubah Jadwal Sintetis', '9900000000601', '9900000000000601', 'Jl. Uji Ubah Jadwal 1', '0210000601', 'active', 'self_registered');
+INSERT INTO app.partner (id, legal_name, display_name, partner_type, address_line, province_name, city_name, time_zone, system_source, lifecycle_status, integration_status, integration_status_changed_at) VALUES
+  ('00000000-0000-7000-8000-0000000a6f21', 'PT Klinik Ubah Jadwal Sintetis', 'Klinik Ubah Jadwal', 'clinic', 'Jl. Uji 6', 'Bali', 'Denpasar', 'Asia/Makassar', 'own_system', 'active', 'active', now());
+INSERT INTO app.service_type (id, code, name, package_kind) VALUES
+  ('00000000-0000-7000-8000-0000000a6f31', 'mcu_ubah_jadwal_uji', 'MCU ubah jadwal uji', 'mass_mcu');
+INSERT INTO app.partner_service_offer (id, partner_id, service_type_id) VALUES
+  ('00000000-0000-7000-8000-0000000a6f41', '00000000-0000-7000-8000-0000000a6f21', '00000000-0000-7000-8000-0000000a6f31');
+INSERT INTO app.corporate_order (id, created_by, corporate_client_id, partner_service_offer_id, partner_id, location_kind, participant_count) VALUES
+  ('00000000-0000-7000-8000-0000000a6f51', '00000000-0000-7000-8000-0000000a6f01', '00000000-0000-7000-8000-0000000a6f11',
+   '00000000-0000-7000-8000-0000000a6f41', '00000000-0000-7000-8000-0000000a6f21', 'partner_site', 5);
+INSERT INTO app.corporate_order_status_event (id, corporate_order_id, version, to_status, actor_type, actor_account_id, correlation_id) VALUES
+  ('00000000-0000-7000-8000-0000000a6f61', '00000000-0000-7000-8000-0000000a6f51', 1, 'awaiting_payment', 'corporate_admin',
+   '00000000-0000-7000-8000-0000000a6f01', '00000000-0000-7000-8000-0000000a6f62');
+INSERT INTO app.corporate_order_state (corporate_order_id, status, version, corporate_client_id) VALUES
+  ('00000000-0000-7000-8000-0000000a6f51', 'awaiting_payment', 1, '00000000-0000-7000-8000-0000000a6f11');
+RESET ROLE;
+SELECT pg_temp.uji_tolak('A20 NEG KEPUTUSAN-1791: perubahan jadwal untuk pesanan yang belum Terjadwal ditolak penjaga', 'rs_api',
+  'INSERT INTO app.corporate_order_schedule_change (id, created_by, corporate_order_id, corporate_client_id, revision, starts_at, previous_starts_at, time_zone, reason_code) VALUES (''00000000-0000-7000-8000-0000000a6f71'', ''00000000-0000-7000-8000-0000000a6f02'', ''00000000-0000-7000-8000-0000000a6f51'', ''00000000-0000-7000-8000-0000000a6f11'', 1, now() + interval ''14 days'', now() + interval ''7 days'', ''Asia/Makassar'', ''clinic_declined'')',
+  '23514', 'ck_co_schedule_change_order_scheduled');
+SELECT pg_temp.uji_tolak('A20 NEG KEPUTUSAN-1791: rs_api UPDATE perubahan jadwal (Transaksi, ADR-004)', 'rs_api',
+  'UPDATE app.corporate_order_schedule_change SET reason_code = ''company_request''', '42501', 'permission denied for table corporate_order_schedule_change');
+SELECT pg_temp.uji_tolak('A20 NEG KEPUTUSAN-1791: rs_api DELETE perubahan jadwal', 'rs_api',
+  'DELETE FROM app.corporate_order_schedule_change', '42501', 'permission denied for table corporate_order_schedule_change');
+SELECT pg_temp.uji_tolak('A20 NEG KEPUTUSAN-1791: pemilik TRUNCATE perubahan jadwal ditolak trigger', 'rs_migration',
+  'TRUNCATE app.corporate_order_schedule_change', '42501', '^immutable_violation: TRUNCATE on app\.corporate_order_schedule_change rejected$');
+ROLLBACK;
+
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM app.corporate_order_schedule_change) OR EXISTS (SELECT 1 FROM app.corporate_order)
+     OR EXISTS (SELECT 1 FROM app.account) THEN
+    RAISE EXCEPTION 'GAGAL pembersihan tabel-app-a20 KEPUTUSAN-1791: data uji tersisa';
+  END IF;
+  RAISE NOTICE 'LULUS pembersihan tabel-app-a20 KEPUTUSAN-1791: tidak ada data uji tersisa (ROLLBACK)';
+END $$;
