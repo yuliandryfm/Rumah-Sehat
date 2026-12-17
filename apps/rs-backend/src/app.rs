@@ -714,7 +714,8 @@ mod tests {
         // + 2 kehadiran peserta pesanan korporat khusus Layanan Pelanggan (US-1912, KEPUTUSAN-1788: daftar, catat)
         // + 3 rekonsiliasi pembayaran korporat khusus Keuangan (US-1924: daftar, jalankan sekarang, detail)
         // + 1 perubahan jadwal pesanan korporat Terjadwal khusus Layanan Pelanggan (KEPUTUSAN-1791, PT-63 sebagian)
-        assert_eq!(entries.len(), 165);
+        // + 2 tarif biaya layanan pembayaran segmen pasien khusus Keuangan (TD-749(g), AB-12: daftar, simpan)
+        assert_eq!(entries.len(), 167);
         for ((method, path), policy) in entries {
             assert!(path.starts_with("/backoffice/v1/"), "{path}");
             if path == "/backoffice/v1/me" {
@@ -825,7 +826,9 @@ mod tests {
                     || path == "/backoffice/v1/tax-rates"
                     || path == "/backoffice/v1/tax-rates/{tax_rate_id}/cancel"
                     // CR-057 Paket 1C (US-1927): tarif biaya layanan pembayaran korporat diatur Keuangan.
-                    || path == "/backoffice/v1/corporate-payment-method-fees";
+                    || path == "/backoffice/v1/corporate-payment-method-fees"
+                    // TD-749(g) (AB-12, ADR-015 butir 8): tarif segmen pasien diatur Keuangan.
+                    || path == "/backoffice/v1/patient-payment-method-fees";
                 let expected = if read {
                     Some(Policy::rs_admin(&[Finance, Verifier]))
                 } else if decide {
@@ -1063,7 +1066,8 @@ mod tests {
         // + 1 layanan korporat peserta tertaut beserta jadwal (US-1911 AC3)
         // + 2 persetujuan berbagi ringkasan hasil oleh peserta tertaut (US-1913: baca, beri/tarik)
         // + 4 pembayaran pendaftaran klinik/lab (US-802 slice 2: ringkasan, bayar, halaman simulasi, hasil simulasi)
-        assert_eq!(entries.len(), 69);
+        // + 1 bukti pembayaran pendaftaran klinik/lab (US-804 AC1)
+        assert_eq!(entries.len(), 70);
         for ((method, path), policy) in entries {
             assert!(path.starts_with("/patient/v1/"), "{path}");
             match (method.as_str(), path.as_str()) {

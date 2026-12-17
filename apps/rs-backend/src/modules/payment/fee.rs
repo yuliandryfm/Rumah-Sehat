@@ -14,11 +14,13 @@
 //! - Penjaga split ([`clinic_share_fits`]): bagian klinik harus positif dan muat dalam perkiraan Net Settlement
 //!   (nominal dibayar − biaya metode menurut tarif berlaku), karena split yang tidak muat tidak dijalankan DOKU dan
 //!   seluruh dana jatuh ke rekening utama [SRC-1946] (ADR-036 butir 2).
-//! - Validasi isian Keuangan ([`corporate_fee_terms`]): kode metode segmen korporat hanya VA, QRIS, kartu kredit
-//!   (`[USER]` P3, KEPUTUSAN-1610); QRIS hanya `partner_share`, non-QRIS hanya `payer` (US-1927 AC2, `1001`).
+//! - Validasi isian Keuangan ([`fee_terms`]): kode metode segmen korporat hanya VA, QRIS, kartu kredit (`[USER]` P3,
+//!   KEPUTUSAN-1610); QRIS hanya `partner_share`, non-QRIS hanya `payer` (US-1927 AC2, `1001`). Segmen pasien
+//!   (TD-749(g), AB-12, KEPUTUSAN-1802): kode metode DOKU apa pun yang berformat sah (daftar metode pasien
+//!   `[TIDAK DIKETAHUI]` sampai PT-36, AB-25); QRIS hanya `partner_share`, non-QRIS hanya `patient`.
 //!
 //! Tarif dan daftar metode tidak pernah ada di kode: dibaca dari `payment_method_fee` yang diisi Keuangan. Metode tanpa
-//! tarif berlaku untuk segmen korporat tidak ditawarkan (US-1927 AC3); tidak ada nilai awal (PT-36).
+//! tarif berlaku untuk suatu segmen tidak ditawarkan (US-1927 AC3, KEPUTUSAN-1802); tidak ada nilai awal (PT-36).
 
 use envelope::FieldError;
 use foundation::{Idr, Uuid};
@@ -42,7 +44,7 @@ pub const DISPLAY_NAME_MAX_CHARS: usize = 100;
 pub enum FeeSegment {
     /// Invoice korporat (ADR-036 butir 5).
     Corporate,
-    /// Pesanan pasien (AB-12, US-801 AC1; jalur baca US-802 slice 2, isian Keuangan belum ada di Back Office).
+    /// Pesanan pasien (AB-12, US-801 AC1; dibaca US-802 slice 2, diisi Keuangan di Back Office TD-749(g)).
     Patient,
 }
 
@@ -401,9 +403,9 @@ pub fn patient_charges(
 
 // ---------------------------------------------------------------- validasi isian Keuangan
 
-/// Isian tarif segmen korporat dari Back Office (belum divalidasi).
+/// Isian tarif satu segmen dari Back Office (belum divalidasi).
 #[derive(Debug, Clone, Copy)]
-pub struct CorporateFeeInput<'a> {
+pub struct FeeInput<'a> {
     /// Kode metode DOKU.
     pub method_code: &'a str,
     /// Nama tampilan.
@@ -414,13 +416,13 @@ pub struct CorporateFeeInput<'a> {
     pub fixed_idr: Option<i64>,
     /// Komponen persen (basis poin).
     pub percent_bp: Option<i32>,
-    /// `payer` atau `partner_share`.
+    /// Korporat `payer` atau `partner_share`; pasien `patient` atau `partner_share`.
     pub charged_to: &'a str,
 }
 
-/// Tarif segmen korporat yang sudah divalidasi.
+/// Tarif yang sudah divalidasi untuk segmennya.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CorporateFeeTerms {
+pub struct FeeTerms {
     /// Kode metode (huruf besar).
     pub method_code: String,
     /// Nama tampilan yang dirapikan.
@@ -438,31 +440,70 @@ fn field(name: &str, code: &str, message: &str) -> FieldError {
 /// Kode metode korporat yang diterima: QRIS, CREDIT_CARD, atau VIRTUAL_ACCOUNT_<BANK> (`[USER]` P3) dengan format kode
 /// penyedia (`ck_payment_method_fee_method_code`, `ck_payment_method_fee_corporate_method`).
 pub fn is_corporate_method_code(code: &str) -> bool {
-    let format_ok = code.len() <= 64
-        && code.bytes().next().is_some_and(|b| b.is_ascii_uppercase())
-        && code
-            .bytes()
-            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_');
     let family_ok = code == QRIS_METHOD_CODE
         || code == CREDIT_CARD_METHOD_CODE
         || code
             .strip_prefix(VIRTUAL_ACCOUNT_PREFIX)
             .is_some_and(|bank| !bank.is_empty());
-    format_ok && family_ok
+    is_method_code_format(code) && family_ok
 }
 
-/// Memvalidasi isian tarif segmen korporat (US-1927 AC1, AC2). Galat isian = `1001` (422).
-pub fn corporate_fee_terms(
-    input: CorporateFeeInput<'_>,
-) -> Result<CorporateFeeTerms, Vec<FieldError>> {
+/// Format kode metode penyedia (`ck_payment_method_fee_method_code`: `^[A-Z][A-Z0-9_]{1,63}$`), juga syarat
+/// `gateway::PaymentMethodCode`. Satu-satunya batas kode segmen pasien, yang daftar metodenya belum ditetapkan (AB-25,
+/// PT-36).
+pub fn is_method_code_format(code: &str) -> bool {
+    (2..=64).contains(&code.len())
+        && code.bytes().next().is_some_and(|b| b.is_ascii_uppercase())
+        && code
+            .bytes()
+            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
+}
+
+/// Aturan isian per segmen: kode metode yang diterima, pembebanan non-QRIS, dan teks galatnya.
+struct SegmentRules {
+    method_ok: fn(&str) -> bool,
+    method_message: &'static str,
+    /// Pembebanan biaya metode selain QRIS (QRIS selalu `partner_share`).
+    non_qris: ChargedTo,
+    charged_to_message: &'static str,
+    qris_message: &'static str,
+    non_qris_message: &'static str,
+}
+
+const fn rules(segment: FeeSegment) -> SegmentRules {
+    match segment {
+        FeeSegment::Corporate => SegmentRules {
+            method_ok: is_corporate_method_code,
+            method_message: "Kode metode harus QRIS, CREDIT_CARD, atau VIRTUAL_ACCOUNT_<BANK> sesuai kode di DOKU",
+            non_qris: ChargedTo::Payer,
+            charged_to_message: "Pembebanan harus pembayar atau bagian klinik",
+            // US-1927 AC2: MDR QRIS tidak boleh dibebankan ke pembayar [SRC-24].
+            qris_message: "Biaya QRIS hanya dapat dipotong dari bagian klinik, tidak dibebankan ke pembayar",
+            // ADR-036 butir 5: biaya metode non-QRIS korporat dibebankan ke HR.
+            non_qris_message: "Biaya metode selain QRIS dibebankan ke pembayar",
+        },
+        FeeSegment::Patient => SegmentRules {
+            method_ok: is_method_code_format,
+            method_message: "Kode metode harus huruf besar, angka, atau garis bawah sesuai kode di DOKU, misalnya QRIS, CREDIT_CARD, VIRTUAL_ACCOUNT_BCA",
+            non_qris: ChargedTo::Patient,
+            charged_to_message: "Pembebanan harus pasien atau bagian rekanan",
+            // AB-12, BR-044: pasien tidak dikenai biaya QRIS; MDR dipotong dari bagian rekanan [SRC-24].
+            qris_message: "Biaya QRIS hanya dapat dipotong dari bagian rekanan, tidak dibebankan ke pasien",
+            // AB-12, KEPUTUSAN-1802: biaya metode non-QRIS ditambahkan ke total pasien.
+            non_qris_message: "Biaya metode selain QRIS ditambahkan ke total pasien",
+        },
+    }
+}
+
+/// Memvalidasi isian tarif satu segmen (korporat US-1927 AC1, AC2; pasien AB-12, TD-749(g)). Galat isian = `1001`
+/// (422).
+pub fn fee_terms(segment: FeeSegment, input: FeeInput<'_>) -> Result<FeeTerms, Vec<FieldError>> {
+    let rules = rules(segment);
     let mut errors = Vec::new();
     let method_code = input.method_code.trim().to_string();
-    if !is_corporate_method_code(&method_code) {
-        errors.push(field(
-            "method_code",
-            "invalid_format",
-            "Kode metode harus QRIS, CREDIT_CARD, atau VIRTUAL_ACCOUNT_<BANK> sesuai kode di DOKU",
-        ));
+    let method_ok = (rules.method_ok)(&method_code);
+    if !method_ok {
+        errors.push(field("method_code", "invalid_format", rules.method_message));
     }
     let display_name = input
         .display_name
@@ -525,37 +566,29 @@ pub fn corporate_fee_terms(
     check_fixed(needs_fixed, &mut errors);
     check_bp(needs_bp, &mut errors);
     let charged_to = match ChargedTo::parse(input.charged_to) {
-        Some(c @ (ChargedTo::Payer | ChargedTo::PartnerShare)) => Some(c),
+        Some(c) if c == ChargedTo::PartnerShare || c == rules.non_qris => Some(c),
         _ => {
             errors.push(field(
                 "charged_to",
                 "invalid_format",
-                "Pembebanan harus pembayar atau bagian klinik",
+                rules.charged_to_message,
             ));
             None
         }
     };
     let is_qris = method_code == QRIS_METHOD_CODE;
     match charged_to {
-        // US-1927 AC2: MDR QRIS tidak boleh dibebankan ke pembayar [SRC-24].
-        Some(ChargedTo::Payer) if is_qris => errors.push(field(
-            "charged_to",
-            "not_allowed",
-            "Biaya QRIS hanya dapat dipotong dari bagian klinik, tidak dibebankan ke pembayar",
-        )),
-        // ADR-036 butir 5: biaya metode non-QRIS korporat dibebankan ke HR.
-        Some(ChargedTo::PartnerShare) if !is_qris && is_corporate_method_code(&method_code) => {
-            errors.push(field(
-                "charged_to",
-                "not_allowed",
-                "Biaya metode selain QRIS dibebankan ke pembayar",
-            ));
+        Some(c) if is_qris && c != ChargedTo::PartnerShare => {
+            errors.push(field("charged_to", "not_allowed", rules.qris_message));
+        }
+        Some(ChargedTo::PartnerShare) if !is_qris && method_ok => {
+            errors.push(field("charged_to", "not_allowed", rules.non_qris_message));
         }
         _ => {}
     }
     let formula = FeeFormula::from_parts(input.fee_type, input.fixed_idr, input.percent_bp);
     match (errors.is_empty(), formula, charged_to) {
-        (true, Some(formula), Some(charged_to)) => Ok(CorporateFeeTerms {
+        (true, Some(formula), Some(charged_to)) => Ok(FeeTerms {
             method_code,
             display_name,
             formula,
@@ -586,8 +619,8 @@ mod tests {
         fixed_idr: Option<i64>,
         percent_bp: Option<i32>,
         charged_to: &'a str,
-    ) -> CorporateFeeInput<'a> {
-        CorporateFeeInput {
+    ) -> FeeInput<'a> {
+        FeeInput {
             method_code,
             display_name: " Metode  Uji ",
             fee_type,
@@ -597,7 +630,15 @@ mod tests {
         }
     }
 
-    fn codes(r: Result<CorporateFeeTerms, Vec<FieldError>>) -> Vec<(String, String)> {
+    fn corporate_fee_terms(i: FeeInput<'_>) -> Result<FeeTerms, Vec<FieldError>> {
+        fee_terms(FeeSegment::Corporate, i)
+    }
+
+    fn patient_fee_terms(i: FeeInput<'_>) -> Result<FeeTerms, Vec<FieldError>> {
+        fee_terms(FeeSegment::Patient, i)
+    }
+
+    fn codes(r: Result<FeeTerms, Vec<FieldError>>) -> Vec<(String, String)> {
         r.unwrap_err()
             .into_iter()
             .map(|f| (f.field, f.code))
@@ -961,6 +1002,75 @@ mod tests {
         );
     }
 
+    // trace: TD-749(g), AB-12, BR-044, KEPUTUSAN-1802 (QRIS hanya dipotong dari bagian rekanan; non-QRIS ke pasien)
+    #[test]
+    fn patient_fee_terms_follow_ab12() {
+        let ok =
+            patient_fee_terms(input("QRIS", "percent", None, Some(70), "partner_share")).unwrap();
+        assert_eq!(ok.charged_to, ChargedTo::PartnerShare);
+        assert_eq!(ok.formula, FeeFormula::Percent { percent_bp: 70 });
+        // Daftar metode pasien belum ditetapkan (AB-25): kode DOKU lain berformat sah diterima.
+        for code in [
+            "VIRTUAL_ACCOUNT_BCA",
+            "CREDIT_CARD",
+            "EMONEY_OVO",
+            "OVO",
+            "QR",
+        ] {
+            let ok = patient_fee_terms(input(code, "fixed", Some(4_000), None, "patient")).unwrap();
+            assert_eq!(ok.method_code, code);
+            assert_eq!(ok.charged_to, ChargedTo::Patient);
+        }
+        assert_eq!(
+            codes(patient_fee_terms(input(
+                "QRIS",
+                "percent",
+                None,
+                Some(70),
+                "patient"
+            ))),
+            [("charged_to".into(), "not_allowed".into())]
+        );
+        assert_eq!(
+            codes(patient_fee_terms(input(
+                "CREDIT_CARD",
+                "fixed",
+                Some(1),
+                None,
+                "partner_share"
+            ))),
+            [("charged_to".into(), "not_allowed".into())]
+        );
+        for wrong in ["payer", "hr", ""] {
+            assert_eq!(
+                codes(patient_fee_terms(input(
+                    "CREDIT_CARD",
+                    "none",
+                    None,
+                    None,
+                    wrong
+                ))),
+                [("charged_to".into(), "invalid_format".into())],
+                "{wrong}"
+            );
+        }
+        for bad in ["", "Q", "qris", "VIRTUAL ACCOUNT BCA", "1QRIS", "_QRIS"] {
+            assert_eq!(
+                codes(patient_fee_terms(input(bad, "none", None, None, "patient"))),
+                [("method_code".into(), "invalid_format".into())],
+                "{bad}"
+            );
+        }
+        let long = "A".repeat(65);
+        assert_eq!(
+            codes(patient_fee_terms(input(
+                &long, "none", None, None, "patient"
+            ))),
+            [("method_code".into(), "invalid_format".into())]
+        );
+        assert!(patient_fee_terms(input(&long[..64], "none", None, None, "patient")).is_ok());
+    }
+
     // trace: US-801 AC1, AB-12 (QRIS Rp0 bagi pasien + MDR dari bagian rekanan; non-QRIS ditambahkan ke total)
     #[test]
     fn patient_charge_follows_ab12_and_rejects_misconfigured_rows() {
@@ -1018,6 +1128,8 @@ mod tests {
         }
         assert_eq!(ChargedTo::parse("hr"), None);
         assert!(is_corporate_method_code("VIRTUAL_ACCOUNT_BRI"));
+        assert!(is_method_code_format("QR"));
+        assert!(!is_method_code_format("Q"));
         assert!(!is_corporate_method_code(&format!(
             "VIRTUAL_ACCOUNT_{}",
             "A".repeat(49)

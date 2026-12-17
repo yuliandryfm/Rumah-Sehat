@@ -14,6 +14,10 @@ export type PerlakuanBiaya = S["FeeTreatmentDto"];
 export type TarifPembayaran = S["PaymentMethodFeeDto"];
 /** Isian tarif biaya layanan pembayaran korporat (US-1927); waktu berlaku terpisah. */
 export type IsianTarif = Omit<S["CorporatePaymentMethodFeeRequest"], "effective_from">;
+/** Tarif biaya layanan pembayaran segmen pasien (TD-749(g), AB-12). */
+export type TarifPembayaranPasien = S["PatientPaymentMethodFeeDto"];
+/** Isian tarif segmen pasien; waktu berlaku terpisah. */
+export type IsianTarifPasien = Omit<S["PatientPaymentMethodFeeRequest"], "effective_from">;
 export type BarisMargin = S["MarginRuleDto"];
 export type JenisMargin = S["MarginTypeDto"];
 export type BarisBiayaRekanan = S["PartnerFeeRuleDto"];
@@ -107,6 +111,9 @@ export interface KlienKeuanganRekanan {
   /** Tarif biaya layanan pembayaran korporat berlaku dan mendatang (CR-057 Paket 1C, US-1927). */
   tarifPembayaran(): Promise<Hasil<readonly TarifPembayaran[]>>;
   simpanTarifPembayaran(isi: IsianTarif, berlakuMulai: string | null): Promise<Hasil<unknown>>;
+  /** Tarif biaya layanan pembayaran segmen pasien berlaku dan mendatang (TD-749(g), AB-12). */
+  tarifPembayaranPasien(): Promise<Hasil<readonly TarifPembayaranPasien[]>>;
+  simpanTarifPembayaranPasien(isi: IsianTarifPasien, berlakuMulai: string | null): Promise<Hasil<unknown>>;
 }
 
 interface Respons {
@@ -264,5 +271,9 @@ export function buatKlienKeuanganRekanan(csrfToken: string, opsi: OpsiKlien = {}
     tarifPembayaran: () => kerjakan(c.GET("/backoffice/v1/corporate-payment-method-fees"), (r) => (bacaDaftar(r.data) ?? []) as readonly TarifPembayaran[]),
     simpanTarifPembayaran: (isi, b) =>
       kerjakan(c.POST("/backoffice/v1/corporate-payment-method-fees", { body: { ...isi, ...mulai(b) } }), (r) => bacaData(r.data)),
+    tarifPembayaranPasien: () =>
+      kerjakan(c.GET("/backoffice/v1/patient-payment-method-fees"), (r) => (bacaDaftar(r.data) ?? []) as readonly TarifPembayaranPasien[]),
+    simpanTarifPembayaranPasien: (isi, b) =>
+      kerjakan(c.POST("/backoffice/v1/patient-payment-method-fees", { body: { ...isi, ...mulai(b) } }), (r) => bacaData(r.data)),
   };
 }

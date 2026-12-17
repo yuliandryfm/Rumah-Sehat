@@ -2,6 +2,8 @@
 // Office pada peramban sungguhan. Keuangan menyimpan tarif virtual account (ditambahkan ke tagihan HR) dan tarif QRIS
 // mendatang (dipotong dari bagian klinik); QRIS yang dibebankan ke pembayar ditolak server (data tidak valid) tanpa baris baru; peran
 // lain tidak melihat menu dan ditolak. Tarif adalah angka sintetis, bukan tarif DOKU sungguhan (PT-36).
+// TD-749(g) (AB-12, KEPUTUSAN-1802): segmen pasien di halaman yang sama (bawaan): tarif virtual account ditambahkan ke
+// total pasien, tarif QRIS mendatang dipotong dari bagian rekanan; QRIS yang dibebankan ke pasien ditolak server.
 //
 // Dijalankan hanya lewat `bash scripts/e2e-korporat.sh backoffice-biaya-pembayaran.spec.ts` (stack sekali pakai), bukan
 // oleh vitest atau scripts/verify.sh. Mode serial. Tangkapan layar desain hanya bila `E2E_TANGKAPAN=<direktori>` diisi.
@@ -29,9 +31,12 @@ async function konteksBaru(browser: Browser): Promise<Page> {
   return k.newPage();
 }
 
-function jumlahTarif(kode: string): string {
-  return sql(E2E.dbSuperuser(), "SELECT count(*) FROM app.payment_method_fee WHERE method_code = :'k' AND segment = 'corporate'", { k: kode });
+function jumlahTarif(kode: string, segmen = "corporate"): string {
+  return sql(E2E.dbSuperuser(), "SELECT count(*) FROM app.payment_method_fee WHERE method_code = :'k' AND segment = :'s'", { k: kode, s: segmen });
 }
+
+const TABEL_KORPORAT = "Tarif biaya layanan pembayaran korporat per metode";
+const TABEL_PASIEN = "Tarif biaya layanan pembayaran pasien per metode";
 
 test.beforeAll(async ({ browser }) => {
   test.setTimeout(300_000);
@@ -52,7 +57,10 @@ test("BP-1: halaman biaya layanan pembayaran memuat tabel tarif dan formulir; me
   await keuangan.goto(`${E2E.backoffice()}/biaya-pembayaran`);
   await expect(keuangan.getByRole("heading", { level: 1, name: "Biaya layanan pembayaran" })).toBeVisible();
   await expect(keuangan.getByRole("heading", { level: 2, name: "Simpan tarif" })).toBeVisible();
+  await expect(keuangan.getByRole("button", { name: "Pasien" })).toHaveAttribute("aria-pressed", "true");
   await tangkap(keuangan, "01-biaya-pembayaran-awal");
+  await keuangan.getByRole("button", { name: "Korporat" }).click();
+  await expect(keuangan.getByRole("button", { name: "Korporat" })).toHaveAttribute("aria-pressed", "true");
 });
 
 test("BP-2: Keuangan menyimpan tarif virtual account berlaku segera; biaya ditambahkan ke tagihan HR (AC1)", async () => {
@@ -61,22 +69,22 @@ test("BP-2: Keuangan menyimpan tarif virtual account berlaku segera; biaya ditam
   await expect(keuangan.getByText("Rp10.004.000")).toBeVisible();
   await tangkap(keuangan, "02-form-virtual-account");
   await keuangan.getByRole("button", { name: "Simpan tarif" }).click();
-  await expect(keuangan.getByText(`Tarif Virtual account ${BANK} tersimpan.`)).toBeVisible();
-  const baris = keuangan.getByRole("table", { name: "Tarif biaya layanan pembayaran per metode" }).getByRole("row").filter({ hasText: KODE_VA });
+  await expect(keuangan.getByText(`Tarif Virtual account ${BANK} untuk korporat tersimpan.`)).toBeVisible();
+  const baris = keuangan.getByRole("table", { name: TABEL_KORPORAT }).getByRole("row").filter({ hasText: KODE_VA });
   await expect(baris).toContainText("Rp4.000");
   await expect(baris).toContainText("Ditambahkan ke tagihan HR");
   expect(jumlahTarif(KODE_VA)).toBe("1");
 });
 
 test("BP-3: tarif QRIS mendatang dipotong dari bagian klinik; HR tidak dikenai biaya (AC4)", async () => {
-  await keuangan.getByRole("radio", { name: "QRIS" }).check();
+  await keuangan.getByRole("radio", { name: /^QRIS/ }).check();
   await keuangan.getByLabel("Jenis tarif").selectOption("percent");
   await keuangan.getByLabel("Persentase (%)").fill("0,7");
   await expect(keuangan.getByText(/bagian klinik dikurangi/)).toBeVisible();
   await keuangan.getByLabel("Berlaku mulai (opsional)").fill("2099-01-01T08:00");
   await keuangan.getByRole("button", { name: "Simpan tarif" }).click();
-  await expect(keuangan.getByText("Tarif QRIS tersimpan.")).toBeVisible();
-  const baris = keuangan.getByRole("table", { name: "Tarif biaya layanan pembayaran per metode" }).getByRole("row").filter({ hasText: "QRIS" });
+  await expect(keuangan.getByText("Tarif QRIS untuk korporat tersimpan.")).toBeVisible();
+  const baris = keuangan.getByRole("table", { name: TABEL_KORPORAT }).getByRole("row").filter({ hasText: "QRIS" });
   await expect(baris).toContainText("Dipotong dari bagian klinik");
   await expect(baris).toContainText("0,7% mulai");
   await tangkap(keuangan, "03-tarif-tersimpan");
@@ -107,4 +115,49 @@ test("BP-5: Verifikator tidak melihat menu dan ditolak server (hanya Keuangan)",
   await expect(verifikator.getByText("Menu ini hanya untuk sub-peran Keuangan.")).toBeVisible();
   const r = await bff(verifikator, "GET", "/backoffice/v1/corporate-payment-method-fees");
   expect(r.status).toBe(403);
+  const p = await bff(verifikator, "GET", "/backoffice/v1/patient-payment-method-fees");
+  expect(p.status).toBe(403);
+});
+
+test("BP-6: segmen pasien: tarif virtual account ditambahkan ke total pasien, QRIS mendatang dipotong dari bagian rekanan", async () => {
+  await keuangan.goto(`${E2E.backoffice()}/biaya-pembayaran`);
+  await expect(keuangan.getByRole("button", { name: "Pasien" })).toHaveAttribute("aria-pressed", "true");
+  await keuangan.getByLabel("Kode bank di DOKU").fill(BANK);
+  await keuangan.getByLabel("Biaya tetap (Rp)").fill("2.500");
+  await expect(keuangan.getByText("Rp152.500")).toBeVisible();
+  await tangkap(keuangan, "05-form-pasien-virtual-account");
+  await keuangan.getByRole("button", { name: "Simpan tarif" }).click();
+  await expect(keuangan.getByText(`Tarif Virtual account ${BANK} untuk pasien tersimpan.`)).toBeVisible();
+  const va = keuangan.getByRole("table", { name: TABEL_PASIEN }).getByRole("row").filter({ hasText: KODE_VA });
+  await expect(va).toContainText("Rp2.500");
+  await expect(va).toContainText("Ditambahkan ke total pasien");
+  expect(jumlahTarif(KODE_VA, "patient")).toBe("1");
+  expect(jumlahTarif(KODE_VA)).toBe("1");
+
+  await keuangan.getByRole("radio", { name: /^QRIS/ }).check();
+  await keuangan.getByLabel("Jenis tarif").selectOption("percent");
+  await keuangan.getByLabel("Persentase (%)").fill("0,7");
+  await expect(keuangan.getByText(/bagian rekanan dikurangi/)).toBeVisible();
+  await keuangan.getByLabel("Berlaku mulai (opsional)").fill("2099-01-01T08:00");
+  await keuangan.getByRole("button", { name: "Simpan tarif" }).click();
+  await expect(keuangan.getByText("Tarif QRIS untuk pasien tersimpan.")).toBeVisible();
+  const qris = keuangan.getByRole("table", { name: TABEL_PASIEN }).getByRole("row").filter({ hasText: "QRIS" });
+  await expect(qris).toContainText("Dipotong dari bagian rekanan");
+  await expect(qris).toContainText("0,7% mulai");
+  await tangkap(keuangan, "06-tarif-pasien-tersimpan");
+});
+
+test("BP-7: QRIS pasien yang dibebankan ke pasien ditolak server (data tidak valid) tanpa baris baru", async () => {
+  const sebelum = jumlahTarif("QRIS", "patient");
+  const r = await bff(keuangan, "POST", "/backoffice/v1/patient-payment-method-fees", {
+    method_code: "QRIS",
+    display_name: "QRIS",
+    fee_type: "percent",
+    percent_bp: 70,
+    charged_to: "patient",
+    effective_from: "2099-02-01T08:00:00+07:00",
+  });
+  expect([r.status, rc(r.teks)]).toEqual([422, RC.dataTidakValid]);
+  expect(r.teks).toContain("charged_to");
+  expect(jumlahTarif("QRIS", "patient")).toBe(sebelum);
 });

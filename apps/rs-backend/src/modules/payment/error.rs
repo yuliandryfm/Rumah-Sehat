@@ -122,6 +122,8 @@ pub enum PatientPaymentError {
     TotalChanged,
     /// Pembayaran belum dapat dibuat (409 `3213`).
     NotReady,
+    /// Bukti pembayaran belum ada karena pesanan belum dibayar (409 `3214`, US-804).
+    ReceiptUnavailable,
     /// Penyedia tidak menjawab dalam batas waktu (504 `4001`).
     UpstreamTimeout,
     /// Penyedia menjawab galat atau jawaban tidak sah (502 `4002`).
@@ -148,6 +150,7 @@ impl fmt::Display for PatientPaymentError {
             Self::MethodUnavailable => f.write_str("metode tidak tersedia"),
             Self::TotalChanged => f.write_str("total berubah"),
             Self::NotReady => f.write_str("pembayaran belum dapat dibuat"),
+            Self::ReceiptUnavailable => f.write_str("bukti pembayaran belum tersedia"),
             Self::UpstreamTimeout => f.write_str("penyedia tidak menjawab"),
             Self::UpstreamBadGateway => f.write_str("penyedia menjawab galat"),
             Self::Database => f.write_str("database tidak tersedia"),
@@ -172,6 +175,7 @@ impl ApiError for PatientPaymentError {
             Self::MethodUnavailable => codes::ORDER_PAYMENT_METHOD_UNAVAILABLE,
             Self::TotalChanged => codes::ORDER_PAYMENT_TOTAL_CHANGED,
             Self::NotReady => codes::ORDER_PAYMENT_NOT_READY,
+            Self::ReceiptUnavailable => codes::ORDER_PAYMENT_RECEIPT_UNAVAILABLE,
             Self::UpstreamTimeout => codes::UPSTREAM_TIMEOUT,
             Self::UpstreamBadGateway => codes::UPSTREAM_BAD_GATEWAY,
             Self::Database => codes::UNAVAILABLE,
@@ -224,7 +228,8 @@ mod tests {
         }
     }
 
-    // trace: US-802 AC4 (3210), US-801 AC1/AB-12 (3211), US-801 AC5 (3212), US-802 AC1 (3213), KU-03, KU-05
+    // trace: US-802 AC4 (3210), US-801 AC1/AB-12 (3211), US-801 AC5 (3212), US-802 AC1 (3213), US-804 AC1 (3214), KU-03,
+    // KU-05
     #[test]
     fn patient_payment_errors_map_to_registered_codes() {
         let cases = [
@@ -235,6 +240,7 @@ mod tests {
             (PatientPaymentError::MethodUnavailable, "3211", 409),
             (PatientPaymentError::TotalChanged, "3212", 409),
             (PatientPaymentError::NotReady, "3213", 409),
+            (PatientPaymentError::ReceiptUnavailable, "3214", 409),
             (PatientPaymentError::UpstreamTimeout, "4001", 504),
             (PatientPaymentError::UpstreamBadGateway, "4002", 502),
             (PatientPaymentError::Database, "9003", 503),

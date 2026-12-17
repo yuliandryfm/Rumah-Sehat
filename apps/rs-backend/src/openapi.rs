@@ -170,7 +170,7 @@ pub struct OpsApiDoc;
         (name = "admin-accounts", description = "Kelola akun admin dan sub-peran, hanya Super Admin (US-208)"),
         (name = "session", description = "Profil sesi admin untuk menu sesuai sub-peran (TD-89)"),
         (name = "staff-home", description = "Beranda staf: angka antrean kerja dan keputusan Anda 7 hari per sub-peran (CR-055)"),
-        (name = "payment-fee", description = "Tarif biaya layanan pembayaran korporat per metode, diatur Keuangan (US-1927, ADR-036 butir 5)"),
+        (name = "payment-fee", description = "Tarif biaya layanan pembayaran per metode untuk segmen korporat dan pasien, diatur Keuangan (US-1927, ADR-036 butir 5; TD-749(g), AB-12)"),
         (name = "business-parameter", description = "Parameter bisnis PB-01-PB-10 dan PB-15-PB-20 berlaku-mulai, diatur Super Admin (US-812)")
     ),
     modifiers(&BearerAuth)
@@ -215,7 +215,7 @@ pub struct PractitionerApiDoc;
         (name = "partner-catalog", description = "Cari klinik dan lab rekanan yang aktif dan terintegrasi beserta layanannya (US-401)"),
         (name = "price-info", description = "Informasi biaya MCU dan pemeriksaan lab per rekanan tanpa login (US-601, US-602)"),
         (name = "clinic-lab-registration", description = "Pesan pendaftaran klinik atau lab: slot ditahan selama PB-07 dan pesanan menunggu pembayaran (US-402), detail dan riwayat (dasar US-403, US-406)"),
-        (name = "payment", description = "Ringkasan pembayaran dan bayar pesanan lewat payment gateway; halaman bayar simulasi hanya di mode simulasi (US-801 AC1/AC5, US-802)")
+        (name = "payment", description = "Ringkasan pembayaran, bayar pesanan lewat payment gateway, dan bukti pembayaran; halaman bayar simulasi hanya di mode simulasi (US-801 AC1/AC5, US-802, US-804)")
     ),
     modifiers(&BearerAuth)
 )]

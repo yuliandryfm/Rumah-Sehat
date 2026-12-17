@@ -1,17 +1,19 @@
-//! Use case tarif biaya layanan pembayaran segmen korporat (CR-057 Paket 1C, US-1927; T1 harga/pembayaran ADR-015,
-//! ADR-036 butir 5 dan 12).
+//! Use case tarif biaya layanan pembayaran per segmen: korporat (CR-057 Paket 1C, US-1927) dan pasien (TD-749(g), AB-12,
+//! KEPUTUSAN-1802); T1 harga/pembayaran ADR-015 butir 8, ADR-036 butir 5 dan 12. Kedua segmen memakai aturan yang
+//! sama; yang berbeda hanya validasi isian per segmen (`fee::fee_terms`).
 //!
-//! - Membaca tarif berlaku dan mendatang per metode (Back Office, hanya Keuangan).
+//! - Membaca tarif berlaku dan mendatang per metode untuk satu segmen (Back Office, hanya Keuangan).
 //! - Menyimpan tarif baru berlaku-mulai (segera atau tanggal mendatang, tidak lampau): satu transaksi beraudit E-14 dengan
 //!   nilai berlaku sebelumnya (US-1927 AC1). Baris berlaku tidak pernah diubah (trigger `fn_effective_row_lock`), sehingga
 //!   percobaan pembayaran yang sudah mengunci tarif tetap memakai tarifnya (Paket 3).
-//! - Tarif berlaku pada satu instan untuk perhitungan biaya invoice korporat (dipakai Paket 3 lewat `api`).
+//! - Tarif berlaku pada satu instan untuk perhitungan biaya invoice korporat (dipakai Paket 3 lewat `api`) dan
+//!   ringkasan pembayaran pasien (US-801 AC1, US-802 slice 2).
 //!
-//! Tanpa empat mata: ADR-036 butir 5 dan DD A6.4 menetapkan tarif "diatur Keuangan, E-14" tanpa persetujuan orang kedua
-//! (sama dengan pengaturan pajak US-1926 AC1).
+//! Tanpa empat mata: ADR-015 butir 8, ADR-036 butir 5, dan DD A6.4 menetapkan tarif "diatur Keuangan, E-14" tanpa
+//! persetujuan orang kedua (sama dengan pengaturan pajak US-1926 AC1); segmen pasien mengikuti aturan yang sama.
 
 use super::error::FeeSettingError;
-use super::fee::{ChargedTo, CorporateFeeTerms, FeeFormula, FeeSegment, MethodFee};
+use super::fee::{ChargedTo, FeeFormula, FeeSegment, FeeTerms, MethodFee};
 use super::fee_repo::{self as repo, FeeRow, NewFee};
 use audit::{
     Actor, AuditContext, AuditEvent, AuditedTxError, Code, EventCode, FieldChange, FieldRule,
@@ -24,7 +26,12 @@ use sqlx::{PgConnection, PgPool};
 use time::OffsetDateTime;
 
 /// Pola rute untuk security log (bukan URL berisi ID).
-pub(super) const FEE_ROUTE: &str = "/backoffice/v1/corporate-payment-method-fees";
+pub(super) const fn fee_route(segment: FeeSegment) -> &'static str {
+    match segment {
+        FeeSegment::Corporate => "/backoffice/v1/corporate-payment-method-fees",
+        FeeSegment::Patient => "/backoffice/v1/patient-payment-method-fees",
+    }
+}
 
 /// Kebijakan audit tarif metode (ADR-009 butir 7): semua field non-pribadi; kode metode dan nama tampilan teks pendek
 /// (kode DOKU berhuruf besar tidak memenuhi format kode audit).
@@ -42,13 +49,13 @@ pub(super) static FEE_POLICY: ObjectPolicy = ObjectPolicy::non_clinical(
     ],
 );
 
-fn gate(principal: &Principal) -> Result<(), FeeSettingError> {
+fn gate(principal: &Principal, segment: FeeSegment) -> Result<(), FeeSettingError> {
     if principal.has_sub_role(AdminSubRole::Finance) {
         Ok(())
     } else {
         security::access_denied(
             Some(principal.account_id()),
-            FEE_ROUTE,
+            fee_route(segment),
             AccessDenial::RoleNotAllowed,
         );
         Err(FeeSettingError::Forbidden)
@@ -108,14 +115,15 @@ pub(super) fn method_fee(r: FeeRow) -> Result<MethodFee, FeeSettingError> {
     })
 }
 
-/// Tarif segmen korporat yang berlaku dan yang mendatang (Back Office, hanya Keuangan).
-pub(super) async fn corporate_fees(
+/// Tarif satu segmen yang berlaku dan yang mendatang (Back Office, hanya Keuangan).
+pub(super) async fn fees(
     pool: &PgPool,
     principal: &Principal,
+    segment: FeeSegment,
 ) -> Result<Vec<MethodFee>, FeeSettingError> {
-    gate(principal)?;
+    gate(principal, segment)?;
     let mut conn = pool.acquire().await?;
-    repo::current_and_future(&mut conn, FeeSegment::Corporate.as_str())
+    repo::current_and_future(&mut conn, segment.as_str())
         .await?
         .into_iter()
         .map(method_fee)
@@ -177,19 +185,21 @@ fn formula_changes(
     ])
 }
 
-/// Menyimpan tarif segmen korporat satu metode (US-1927 AC1). E-14 dengan nilai berlaku sebelumnya untuk metode itu.
-pub(super) async fn set_corporate_fee(
+/// Menyimpan tarif satu metode untuk satu segmen (US-1927 AC1; pasien TD-749(g)). `terms` sudah divalidasi untuk
+/// `segment` oleh `fee::fee_terms`. E-14 dengan nilai berlaku sebelumnya untuk metode itu di segmen yang sama.
+pub(super) async fn set_fee(
     pool: &PgPool,
     clock: &dyn Clock,
     principal: &Principal,
-    terms: CorporateFeeTerms,
+    segment: FeeSegment,
+    terms: FeeTerms,
     effective_from: Option<OffsetDateTime>,
 ) -> Result<FeeSaved, FeeSettingError> {
-    gate(principal)?;
+    gate(principal, segment)?;
     let ctx = context(principal)?;
     let tx_actor = actor(principal)?;
     let me = principal.account_id();
-    let segment = FeeSegment::Corporate.as_str();
+    let segment = segment.as_str();
     audited(
         in_audited_tx(pool, clock, move |conn| {
             Box::pin(async move {
@@ -271,6 +281,18 @@ mod tests {
     #[test]
     fn audit_policy_is_valid() {
         assert!(FEE_POLICY.validate().is_ok());
+    }
+
+    #[test]
+    fn security_log_route_follows_segment() {
+        assert_eq!(
+            fee_route(FeeSegment::Corporate),
+            "/backoffice/v1/corporate-payment-method-fees"
+        );
+        assert_eq!(
+            fee_route(FeeSegment::Patient),
+            "/backoffice/v1/patient-payment-method-fees"
+        );
     }
 
     #[test]

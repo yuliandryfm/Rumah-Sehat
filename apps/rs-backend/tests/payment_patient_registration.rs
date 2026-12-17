@@ -9,7 +9,9 @@
 //! dan `3006`; total berubah `3212`; metode tidak tersedia `3211`; layanan belum bebas PPN `3213`; tanpa layanan
 //! pembayaran `3213`; batas bayar habis `3210`; pesanan pasien lain `404` sebelum isian dinilai; berganti metode
 //! menutup instruksi lama; hasil gagal membuka pilihan metode lagi; nominal berbeda → pesanan "Kedaluwarsa" tanpa
-//! capture. Tanpa variabel database, test GAGAL (tidak dilewati).
+//! capture; job kedaluwarsa PB-07 (TD-749 butir d) menjadikan pesanan "Kedaluwarsa", menutup instruksi, melepas
+//! penahanan slot, idempoten, dan dana terlambat tetap `late_unavailable`; bukti pembayaran (US-804 AC1) hanya untuk
+//! pemilik pesanan yang sudah dibayar. Tanpa variabel database, test GAGAL (tidak dilewati).
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -20,7 +22,7 @@
 mod audit_support;
 mod common;
 
-use common::{PASIEN_AUD, PASIEN_ISS, Resp, TestKeys, token};
+use common::{KORPORAT_AUD, KORPORAT_ISS, PASIEN_AUD, PASIEN_ISS, Resp, TestKeys, token};
 use foundation::{Clock, CorrelationId, FixedClock, Idr, SystemClock, Uuid, new_id};
 use observability::EnvSource;
 use rs_backend::app::{AppServices, AppState};
@@ -30,14 +32,16 @@ use rs_backend::modules::integration_gateway::api::{
 };
 use rs_backend::modules::ordering::api::RegistrationOutbound;
 use rs_backend::modules::payment::api::{
-    DokuSimulation, GatewayOrderRef, NotificationProcessor, PatientPaymentSink, PatientPayments,
-    PaymentGateway, ProcessOutcome, SimulatedOutcome, SinkOutcome,
+    CreatePayment, CreatedPayment, DokuSimulation, GatewayError, GatewayFuture, GatewayOrderRef,
+    GatewayStatusReport, NotificationProcessor, PatientPaymentSink, PatientPayments,
+    PaymentGateway, ProcessOutcome, SimulatedOutcome, SinkOutcome, UnpaidExpiry,
+    expire_unpaid_registration, sweep_unpaid_registrations,
 };
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 use std::net::SocketAddr;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 const BOOK: &str = "/patient/v1/clinic-lab-registrations";
@@ -1102,4 +1106,332 @@ async fn funds_with_a_different_amount_expire_the_order_without_capture() {
         .unwrap_or_else(|| panic!("E-09 pesanan kedaluwarsa tidak ada: {events:?}"));
     audit_support::assert_event_complete(expired, "e_09");
     assert_eq!(w.outbox_rows(o.partner_id).await, 0);
+}
+
+/// Penyedia tiruan yang mencatat pembatalan instruksi (job kedaluwarsa); panggilan lain tidak dipakai test ini.
+#[derive(Default)]
+struct RecordingGateway {
+    cancelled: Mutex<Vec<String>>,
+}
+
+impl PaymentGateway for RecordingGateway {
+    fn provider(&self) -> &'static str {
+        "doku_simulation"
+    }
+
+    fn create_payment<'a>(
+        &'a self,
+        _request: &'a CreatePayment,
+    ) -> GatewayFuture<'a, CreatedPayment> {
+        Box::pin(async { Err(GatewayError::Unavailable) })
+    }
+
+    fn cancel_payment<'a>(&'a self, payment_ref: &'a GatewayOrderRef) -> GatewayFuture<'a, ()> {
+        Box::pin(async move {
+            self.cancelled
+                .lock()
+                .unwrap()
+                .push(payment_ref.as_str().to_string());
+            Ok(())
+        })
+    }
+
+    fn payment_status<'a>(
+        &'a self,
+        _payment_ref: &'a GatewayOrderRef,
+    ) -> GatewayFuture<'a, GatewayStatusReport> {
+        Box::pin(async { Err(GatewayError::Unavailable) })
+    }
+}
+
+impl World {
+    /// Penahanan slot pesanan `order` dimundurkan sehingga PB-07 sudah habis satu jam lalu (kelas O, `rs_app` boleh
+    /// mengubah). Hanya pesanan test ini yang dimundurkan, jadi penyapuan dengan jam sistem tidak menyentuh pesanan
+    /// test lain.
+    async fn elapse_hold(&self, order: Uuid) {
+        let n = sqlx::query(
+            "UPDATE app.inventory_hold SET created_at = now() - interval '2 hours', \
+                    expires_at = now() - interval '1 hour' WHERE patient_order_id = $1",
+        )
+        .bind(order)
+        .execute(&self.app)
+        .await
+        .unwrap()
+        .rows_affected();
+        assert_eq!(n, 1);
+    }
+
+    async fn holds(&self, order: Uuid) -> i64 {
+        sqlx::query_scalar("SELECT count(*) FROM app.inventory_hold WHERE patient_order_id = $1")
+            .bind(order)
+            .fetch_one(&self.app)
+            .await
+            .unwrap()
+    }
+
+    /// (versi status pesanan, alasan transisi terakhir).
+    async fn order_reason(&self, order: Uuid) -> (i32, Option<String>) {
+        sqlx::query_as(
+            "SELECT s.version, e.reason_code FROM app.order_state s \
+               JOIN app.order_status_event e ON e.patient_order_id = s.patient_order_id AND e.version = s.version \
+              WHERE s.patient_order_id = $1",
+        )
+        .bind(order)
+        .fetch_one(&self.app)
+        .await
+        .unwrap()
+    }
+
+    async fn receipt(&self, p: &Patient, order: Uuid) -> Resp {
+        self.get(p, &format!("{BOOK}/{order}/payment-receipt"))
+            .await
+    }
+
+    async fn paid_with(&self, p: &Patient, order: Uuid, m: &Value) -> String {
+        let r = self.pay(p, order, new_id(), &pay_body(m)).await;
+        assert_eq!((r.status, rc(&r).as_str()), (200, "0000"), "{}", r.body);
+        let reference = self
+            .attempt_ref(
+                r.json()["data"]["attempt"]["payment_attempt_id"]
+                    .as_str()
+                    .unwrap(),
+            )
+            .await;
+        let r = self.simulate(p, &reference, "paid").await;
+        assert_eq!((r.status, rc(&r).as_str()), (200, "0000"), "{}", r.body);
+        reference
+    }
+}
+
+// trace: TD-749 butir d; US-402 AC1 dan US-802 AC4 (PB-07 habis = Kedaluwarsa oleh sistem, slot dilepas, instruksi
+// ditutup), PRD §3.6 (transisi sistem), US-802 AC5 (dana sesudah PB-07 tidak mengonfirmasi: late_unavailable; RF-13 dan
+// cek ulang slot di TD-749), AB-36 (transisi yang tidak sah lagi tanpa efek), E-08, E-09
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn unpaid_registrations_expire_after_the_slot_hold_and_late_funds_stay_unconfirmed() {
+    let w = world(Payments::Simulation).await;
+    let p = w.patient().await;
+    let o = w.order(&p, Some("exempt")).await;
+    let opts = w.options(&p, o.id).await;
+    let qris = method(&opts, "QRIS").clone();
+    let r = w.pay(&p, o.id, new_id(), &pay_body(&qris)).await;
+    assert_eq!((r.status, rc(&r).as_str()), (200, "0000"), "{}", r.body);
+    let attempt = r.json()["data"]["attempt"]["payment_attempt_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let reference = w.attempt_ref(&attempt).await;
+
+    // Pembanding: pesanan yang PB-07-nya belum habis, dan pesanan terbayar yang penahanannya sudah lewat.
+    let fresh = w.order(&p, Some("exempt")).await;
+    let paid = w.order(&p, Some("exempt")).await;
+    let popts = w.options(&p, paid.id).await;
+    w.paid_with(&p, paid.id, method(&popts, "QRIS")).await;
+    w.elapse_hold(paid.id).await;
+    for other in [fresh.id, paid.id] {
+        assert_eq!(
+            expire_unpaid_registration(&w.app, &SystemClock, other)
+                .await
+                .unwrap(),
+            UnpaidExpiry::Skipped
+        );
+    }
+    assert_eq!(w.order_status(fresh.id).await.0, "awaiting_payment");
+    assert_eq!(w.order_status(paid.id).await.0, "confirmed");
+    assert_eq!((w.holds(fresh.id).await, w.holds(paid.id).await), (1, 1));
+
+    // PB-07 habis: satu putaran menjadikan pesanan Kedaluwarsa, menutup instruksi, dan melepas penahanan slot.
+    w.elapse_hold(o.id).await;
+    let gateway = RecordingGateway::default();
+    let report = sweep_unpaid_registrations(
+        &w.app,
+        &SystemClock,
+        Some(&gateway as &dyn PaymentGateway),
+        1_000,
+    )
+    .await
+    .unwrap();
+    assert!(report.expired >= 1, "{report:?}");
+    assert_eq!(
+        w.order_status(o.id).await,
+        ("expired".to_string(), "system".to_string())
+    );
+    let (version, reason) = w.order_reason(o.id).await;
+    assert_eq!(reason.as_deref(), Some("pb_07_elapsed"));
+    assert_eq!(
+        w.attempt_status(&attempt).await,
+        ("expired".to_string(), Some("pb_07_elapsed".to_string()))
+    );
+    assert_eq!(w.holds(o.id).await, 0);
+    assert!(
+        gateway.cancelled.lock().unwrap().contains(&reference),
+        "instruksi tidak dibatalkan di penyedia"
+    );
+    assert_eq!(w.order_status(fresh.id).await.0, "awaiting_payment");
+    assert_eq!(w.order_status(paid.id).await.0, "confirmed");
+
+    // Audit: E-09 pesanan dan E-08 percobaan oleh sistem, payload lengkap.
+    let order_events = w.events_of(&o.id.hyphenated().to_string()).await;
+    let expired = order_events
+        .iter()
+        .find(|e| e["action_name"] == "patient_order_expired")
+        .unwrap_or_else(|| panic!("E-09 kedaluwarsa tidak ada: {order_events:?}"));
+    audit_support::assert_event_complete(expired, "e_09");
+    let attempt_events = w.events_of(&attempt).await;
+    let closed = attempt_events
+        .iter()
+        .find(|e| e["action_name"] == "payment_attempt_expired")
+        .unwrap_or_else(|| panic!("E-08 percobaan kedaluwarsa tidak ada: {attempt_events:?}"));
+    audit_support::assert_event_complete(closed, "e_08");
+    let audit_count = order_events.len() + attempt_events.len();
+
+    // Ulang (putaran berikutnya atau instans worker lain): tanpa efek.
+    assert_eq!(
+        expire_unpaid_registration(&w.app, &SystemClock, o.id)
+            .await
+            .unwrap(),
+        UnpaidExpiry::Skipped
+    );
+    sweep_unpaid_registrations(&w.app, &SystemClock, None, 1_000)
+        .await
+        .unwrap();
+    assert_eq!(w.order_reason(o.id).await.0, version);
+    assert_eq!(
+        w.events_of(&o.id.hyphenated().to_string()).await.len() + w.events_of(&attempt).await.len(),
+        audit_count
+    );
+
+    // Pasien: tidak dapat dibayar lagi; bukti pembayaran belum ada.
+    let after = w.options(&p, o.id).await;
+    assert_eq!(
+        (
+            &after["payable"],
+            &after["payment_due_at"],
+            &after["attempt"]["status"]
+        ),
+        (&json!(false), &Value::Null, &json!("expired"))
+    );
+    let r = w.pay(&p, o.id, new_id(), &pay_body(&qris)).await;
+    assert_eq!((r.status, rc(&r).as_str()), (409, "3210"));
+    let r = w.receipt(&p, o.id).await;
+    assert_eq!((r.status, rc(&r).as_str()), (409, "3214"), "{}", r.body);
+
+    // Dana yang datang sesudahnya tidak mengonfirmasi pesanan (late_unavailable, antrean Keuangan).
+    match w.notify_and_process(&reference, PRICE).await {
+        ProcessOutcome::Delivered {
+            channel: "patient",
+            outcome: SinkOutcome::Applied,
+        } => {}
+        other => panic!("dana terlambat: {other:?}"),
+    }
+    let outcome: String =
+        sqlx::query_scalar("SELECT outcome FROM app.payment_receipt WHERE payment_attempt_id = $1")
+            .bind(attempt.parse::<Uuid>().unwrap())
+            .fetch_one(&w.app)
+            .await
+            .unwrap();
+    assert_eq!(outcome, "late_unavailable");
+    assert_eq!(w.counts(o.id).await, (1, 1, 0));
+    assert_eq!(w.order_status(o.id).await.0, "expired");
+    assert_eq!(w.outbox_rows(o.partner_id).await, 0);
+    assert_eq!(w.outbox_rows(paid.partner_id).await, 0);
+}
+
+// trace: US-804 AC1 (bukti di aplikasi: nomor transaksi, tanggal, rincian harga, metode, nama rekanan), AC2 sebagian
+// (baris pajak sama dengan rincian harga), KU-03 (pesanan pasien lain 404), ADR-011 (token realm lain 401)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn paid_registration_has_a_receipt_for_its_owner_only() {
+    let w = world(Payments::Simulation).await;
+    let p = w.patient().await;
+    let o = w.order(&p, Some("exempt")).await;
+
+    // Belum dibayar: 409 3214 tanpa efek.
+    let r = w.receipt(&p, o.id).await;
+    assert_eq!((r.status, rc(&r).as_str()), (409, "3214"), "{}", r.body);
+    assert_eq!(r.header("cache-control"), Some("no-store"));
+
+    let opts = w.options(&p, o.id).await;
+    let reference = w
+        .paid_with(&p, o.id, &method(&opts, &w.va_code).clone())
+        .await;
+
+    let r = w.receipt(&p, o.id).await;
+    assert_eq!((r.status, rc(&r).as_str()), (200, "0000"), "{}", r.body);
+    assert_eq!(r.header("cache-control"), Some("no-store"));
+    let d = r.json()["data"].clone();
+    let (order_number, partner_name): (String, String) = sqlx::query_as(
+        "SELECT o.order_number, p.display_name FROM app.patient_order o JOIN app.partner p ON p.id = o.partner_id \
+          WHERE o.id = $1",
+    )
+    .bind(o.id)
+    .fetch_one(&w.app)
+    .await
+    .unwrap();
+    let received_at: time::OffsetDateTime = sqlx::query_scalar(
+        "SELECT r.received_at FROM app.payment_capture c JOIN app.payment_receipt r ON r.id = c.payment_receipt_id \
+          WHERE c.patient_order_id = $1",
+    )
+    .bind(o.id)
+    .fetch_one(&w.app)
+    .await
+    .unwrap();
+    assert_eq!(d["order_id"], o.id.hyphenated().to_string());
+    assert!(order_number.starts_with("RS-"), "{order_number}");
+    assert_eq!(d["transaction_number"], order_number);
+    assert_eq!(d["partner_name"], partner_name);
+    assert_eq!(
+        (&d["method_code"], &d["method_name"]),
+        (&json!(w.va_code), &json!("Virtual Account Uji"))
+    );
+    assert_eq!(
+        (
+            &d["service_price_idr"],
+            &d["tax_idr"],
+            &d["shipping_fee_idr"],
+            &d["transaction_fee_idr"],
+            &d["total_paid_idr"]
+        ),
+        (
+            &json!(PRICE),
+            &opts["tax_idr"],
+            &json!(0),
+            &json!(VA_FEE),
+            &json!(PRICE + VA_FEE)
+        )
+    );
+    let paid_at = time::OffsetDateTime::parse(
+        d["paid_at"].as_str().unwrap(),
+        &time::format_description::well_known::Rfc3339,
+    )
+    .unwrap();
+    assert_eq!(paid_at, received_at);
+    // Tanpa harga rekanan, margin, MDR, atau referensi penyedia (AB-13).
+    let text = d.to_string();
+    for banned in ["partner_price", "margin", "mdr", reference.as_str()] {
+        assert!(!text.contains(banned), "{banned}: {text}");
+    }
+    // Dibaca ulang: isi sama.
+    let again = w.receipt(&p, o.id).await;
+    assert_eq!((again.status, &again.json()["data"]), (200, &d));
+
+    // Pasien lain 404 (KU-03); ID bukan UUID 404; token realm lain 401.
+    let stranger = w.patient().await;
+    let r = w.receipt(&stranger, o.id).await;
+    assert_eq!((r.status, rc(&r).as_str()), (404, "3001"), "{}", r.body);
+    let r = w
+        .get(&p, &format!("{BOOK}/bukan-uuid/payment-receipt"))
+        .await;
+    assert_eq!((r.status, rc(&r).as_str()), (404, "3001"));
+    let hr = format!(
+        "Authorization: Bearer {}",
+        token(&w.keys.korporat, KORPORAT_ISS, KORPORAT_AUD, "hr-uji")
+    );
+    let path = format!("{BOOK}/{}/payment-receipt", o.id);
+    let r = common::request(w.addr, "GET", &path, &[hr.as_str()]).await;
+    common::assert_envelope("GET", &path, &r);
+    assert_eq!(r.status, 401, "{}", r.body);
+    assert_eq!(w.outbox_rows(o.partner_id).await, 0);
+    common::assert_sukses(
+        "GET",
+        "/patient/v1/clinic-lab-registrations/{order_id}/payment-receipt",
+    );
 }

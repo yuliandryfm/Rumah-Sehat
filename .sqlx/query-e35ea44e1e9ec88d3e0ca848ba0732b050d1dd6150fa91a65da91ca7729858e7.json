@@ -1,0 +1,41 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT charged_to, fee_type FROM app.payment_method_fee WHERE segment = $1 AND method_code = $2 ORDER BY effective_from",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "charged_to",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "payment_method_fee",
+            "name": "charged_to"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "fee_type",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "payment_method_fee",
+            "name": "fee_type"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "e35ea44e1e9ec88d3e0ca848ba0732b050d1dd6150fa91a65da91ca7729858e7"
+}

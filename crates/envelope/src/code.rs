@@ -681,6 +681,13 @@ pub mod codes {
         StatusCode::CONFLICT,
         "Pembayaran pesanan ini belum dapat dibuat. Coba lagi nanti atau hubungi Layanan Pelanggan",
     );
+    /// Bukti pembayaran pesanan pasien diminta sebelum pesanan dibayar (belum ada tangkapan dana, US-804 AC1); tanpa
+    /// efek.
+    pub const ORDER_PAYMENT_RECEIPT_UNAVAILABLE: ResponseCode = ResponseCode::new(
+        "3214",
+        StatusCode::CONFLICT,
+        "Bukti pembayaran tersedia setelah pesanan dibayar",
+    );
     /// NIK yang diajukan untuk anggota keluarga (atau pemilik akun) sudah tercatat di penerima layanan aktif lain
     /// di akun yang sama: sama dengan NIK pemilik akun atau duplikat anggota keluarga (US-108 AC4, AC5; KU-05).
     pub const NIK_ALREADY_IN_ACCOUNT: ResponseCode = ResponseCode::new(
@@ -794,7 +801,7 @@ pub mod codes {
     ];
 
     /// Semua kode modul; test registry mencocokkannya dengan §4 dokumen (dua arah).
-    pub const MODULE: [ResponseCode; 94] = [
+    pub const MODULE: [ResponseCode; 95] = [
         CSRF_REJECTED,
         REAUTHENTICATION_REQUIRED,
         PAYMENT_NOTIFICATION_REJECTED,
@@ -875,6 +882,7 @@ pub mod codes {
         ORDER_PAYMENT_METHOD_UNAVAILABLE,
         ORDER_PAYMENT_TOTAL_CHANGED,
         ORDER_PAYMENT_NOT_READY,
+        ORDER_PAYMENT_RECEIPT_UNAVAILABLE,
         NIK_ALREADY_IN_ACCOUNT,
         FAMILY_AGE_GROUP_CHANGED,
         FAMILY_MEMBER_LIMIT,

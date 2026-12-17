@@ -271,6 +271,45 @@ pub(super) async fn insert_capture(
     .map(|_| ())
 }
 
+/// Tangkapan dana pesanan beserta percobaan dan penerimaannya (bukti pembayaran, US-804 AC1).
+pub(super) struct CaptureRow {
+    pub(super) order_price_lock_id: Uuid,
+    pub(super) amount_idr: i64,
+    pub(super) received_at: OffsetDateTime,
+}
+
+/// Tangkapan dana pesanan `order_id` (paling banyak satu, `uq_payment_capture_patient_order_id`).
+pub(super) async fn capture_of_order(
+    conn: &mut PgConnection,
+    order_id: Uuid,
+) -> Result<Option<CaptureRow>, sqlx::Error> {
+    sqlx::query_as!(
+        CaptureRow,
+        "SELECT a.order_price_lock_id, c.amount_idr, r.received_at \
+           FROM app.payment_capture c \
+           JOIN app.payment_receipt r ON r.id = c.payment_receipt_id \
+           JOIN app.payment_attempt a ON a.id = c.payment_attempt_id \
+          WHERE c.patient_order_id = $1",
+        order_id,
+    )
+    .fetch_optional(conn)
+    .await
+}
+
+/// Nama tampilan tarif metode `fee_id` (termasuk tarif yang sudah diganti atau dihapus lunak: bukti memakai tarif yang
+/// dikunci).
+pub(super) async fn method_display_name(
+    conn: &mut PgConnection,
+    fee_id: Uuid,
+) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar!(
+        "SELECT display_name FROM app.payment_method_fee WHERE id = $1",
+        fee_id,
+    )
+    .fetch_optional(conn)
+    .await
+}
+
 /// Galat jalur tulis status percobaan.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum AttemptRepoError {

@@ -17,7 +17,8 @@
 //!
 //! US-802 slice 2 (KEPUTUSAN-1797): pembayaran pesanan pendaftaran klinik/lab oleh pasien (`patient_payment*`, DD
 //! A12.1-A12.6): ringkasan pembayaran dengan biaya metode segmen pasien (AB-12), percobaan dengan harga terkunci
-//! (`ordering::api`, DD A8.6), penerima kanal pasien pemroses notifikasi, dan halaman bayar simulasi.
+//! (`ordering::api`, DD A8.6), penerima kanal pasien pemroses notifikasi, dan halaman bayar simulasi. Job kedaluwarsa
+//! PB-07 (`patient_payment_expiry`, TD-749 butir d) dan bukti pembayaran (`patient_payment_receipt`, US-804).
 
 use crate::app::AppState;
 use authz::PolicyRouter;
@@ -38,7 +39,9 @@ mod json_text;
 mod notification_job;
 mod patient_payment;
 mod patient_payment_config;
+mod patient_payment_expiry;
 mod patient_payment_http;
+mod patient_payment_receipt;
 mod patient_payment_repo;
 mod patient_payment_sink;
 mod policy;

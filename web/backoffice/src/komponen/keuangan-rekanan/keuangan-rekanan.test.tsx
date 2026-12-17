@@ -18,6 +18,7 @@ import {
   type Rekening,
   type RingkasanRekanan,
   type TarifPembayaran,
+  type TarifPembayaranPasien,
 } from "../../lib/keuangan-rekanan/klien.ts";
 import {
   berlakuMulaiKeIso,
@@ -25,7 +26,10 @@ import {
   contohBiaya,
   idSettlementSah,
   kodeBankSah,
+  kodeLainSah,
   kodeMetode,
+  labelJenisTarif,
+  labelPembebanan,
   bolehBiayaRekanan,
   labelBiayaRekanan,
   labelMargin,
@@ -135,6 +139,8 @@ function klien(o: Partial<KlienKeuanganRekanan> = {}): KlienKeuanganRekanan {
     perlakuanBiaya: tolak,
     tarifPembayaran: tolak,
     simpanTarifPembayaran: tolak,
+    tarifPembayaranPasien: tolak,
+    simpanTarifPembayaranPasien: tolak,
     ...o,
   };
 }
@@ -749,12 +755,25 @@ describe("BiayaPembayaran (CR-057 Paket 1C, US-1927)", () => {
     expect(contohBiaya({ fee_type: "percent", fixed_idr: null, percent_bp: 50 }, 100)).toBe(1);
     expect(contohBiaya({ fee_type: "percent", fixed_idr: null, percent_bp: 49 }, 100)).toBe(0);
     expect(contohBiaya({ fee_type: "fixed_plus_percent", fixed_idr: 2_000, percent_bp: 290 }, 1_000_000)).toBe(31_000);
+    // Segmen pasien: kode metode lain berformat kode DOKU, bukan QRIS; label pembebanan mengikuti segmen (AB-12).
+    expect(kodeMetode("lain", " emoney ovo ")).toBe("EMONEY_OVO");
+    expect(kodeLainSah("emoney-ovo")).toBe(true);
+    expect(kodeLainSah("QRIS")).toBe(false);
+    expect(kodeLainSah("O")).toBe(false);
+    expect(kodeLainSah("OVO!")).toBe(false);
+    expect(kodeLainSah("1OVO")).toBe(false);
+    expect(labelPembebanan("pasien", "patient").label).toBe("Ditambahkan ke total pasien");
+    expect(labelPembebanan("pasien", "partner_share").label).toBe("Dipotong dari bagian rekanan");
+    expect(labelPembebanan("korporat", "partner_share").label).toBe("Dipotong dari bagian klinik");
+    expect(labelJenisTarif("percent", "pasien")).toBe("Persentase dari harga layanan");
+    expect(labelJenisTarif("percent", "korporat")).toBe("Persentase dari total invoice");
   });
 
   test("tanpa tarif: peringatan metode tidak ditawarkan dan PPN biaya belum diisi; tanpa pelanggaran a11y", async () => {
     const { container } = render(
       <BiayaPembayaran
         csrfToken="c"
+        segmenAwal="korporat"
         klien={klien({ tarifPembayaran: () => ok([]), pengaturanPajak: () => ok({ platform_tax_profiles: [], fee_treatments: [], tax_rate: null }) })}
       />,
     );
@@ -770,8 +789,8 @@ describe("BiayaPembayaran (CR-057 Paket 1C, US-1927)", () => {
       tarif({ payment_method_fee_id: "b" }),
       tarif({ payment_method_fee_id: "c", method_code: "QRIS", display_name: "QRIS", fee_type: "percent", fixed_idr: null, percent_bp: 70, charged_to: "partner_share" }),
     ];
-    render(<BiayaPembayaran csrfToken="c" klien={klien({ tarifPembayaran: () => ok(data), pengaturanPajak: () => ok(pajakLengkap) })} />);
-    const tabel = await screen.findByRole("table", { name: "Tarif biaya layanan pembayaran per metode" });
+    render(<BiayaPembayaran csrfToken="c" segmenAwal="korporat" klien={klien({ tarifPembayaran: () => ok(data), pengaturanPajak: () => ok(pajakLengkap) })} />);
+    const tabel = await screen.findByRole("table", { name: "Tarif biaya layanan pembayaran korporat per metode" });
     const va = within(tabel).getByRole("row", { name: /Virtual account BCA/ });
     expect(within(va).getByText("Rp4.000")).toBeTruthy();
     expect(within(va).getByText("Rp1.000 + 0,25%")).toBeTruthy();
@@ -785,8 +804,14 @@ describe("BiayaPembayaran (CR-057 Paket 1C, US-1927)", () => {
 
   test("QRIS selalu dikirim sebagai potongan bagian klinik dengan persen dalam basis poin; pratinjau HR tanpa biaya", async () => {
     const simpan = vi.fn(() => ok({}));
-    render(<BiayaPembayaran csrfToken="c" klien={klien({ tarifPembayaran: () => ok([]), pengaturanPajak: () => ok(pajakLengkap), simpanTarifPembayaran: simpan })} />);
-    fireEvent.click(await screen.findByRole("radio", { name: "QRIS" }));
+    render(
+      <BiayaPembayaran
+        csrfToken="c"
+        segmenAwal="korporat"
+        klien={klien({ tarifPembayaran: () => ok([]), pengaturanPajak: () => ok(pajakLengkap), simpanTarifPembayaran: simpan })}
+      />,
+    );
+    fireEvent.click(await screen.findByRole("radio", { name: /^QRIS/ }));
     fireEvent.change(screen.getByLabelText("Jenis tarif"), { target: { value: "percent" } });
     fireEvent.change(screen.getByLabelText("Persentase (%)"), { target: { value: "0,7" } });
     expect(screen.getByText(/bagian klinik dikurangi/)).toBeTruthy();
@@ -795,12 +820,18 @@ describe("BiayaPembayaran (CR-057 Paket 1C, US-1927)", () => {
     await waitFor(() => {
       expect(simpan).toHaveBeenCalledWith({ method_code: "QRIS", display_name: "QRIS", fee_type: "percent", percent_bp: 70, charged_to: "partner_share" }, null);
     });
-    expect(await screen.findByText("Tarif QRIS tersimpan.")).toBeTruthy();
+    expect(await screen.findByText("Tarif QRIS untuk korporat tersimpan.")).toBeTruthy();
   });
 
   test("virtual account: kode bank wajib; galat isian server tampil di isiannya", async () => {
     const simpan = vi.fn(() => gagal(422, RC.dataTidakValid, [{ field: "fixed_idr", message: "Biaya tetap harus 0 sampai 999.999.999.999 rupiah" }]));
-    render(<BiayaPembayaran csrfToken="c" klien={klien({ tarifPembayaran: () => ok([]), pengaturanPajak: () => ok(pajakLengkap), simpanTarifPembayaran: simpan })} />);
+    render(
+      <BiayaPembayaran
+        csrfToken="c"
+        segmenAwal="korporat"
+        klien={klien({ tarifPembayaran: () => ok([]), pengaturanPajak: () => ok(pajakLengkap), simpanTarifPembayaran: simpan })}
+      />,
+    );
     fireEvent.click(await screen.findByRole("button", { name: "Simpan tarif" }));
     expect(await screen.findByText("Isi kode bank sesuai DOKU, misalnya BCA atau BANK_MANDIRI.")).toBeTruthy();
     expect(simpan).not.toHaveBeenCalled();
@@ -817,5 +848,124 @@ describe("BiayaPembayaran (CR-057 Paket 1C, US-1927)", () => {
     });
     expect(await screen.findByText("Biaya tetap harus 0 sampai 999.999.999.999 rupiah")).toBeTruthy();
     expect(screen.getByText("Tarif belum tersimpan")).toBeTruthy();
+  });
+});
+
+describe("BiayaPembayaran segmen pasien (TD-749(g), AB-12)", () => {
+  const MENDATANG = "2099-01-01T00:00:00Z";
+  const tarifPasien = (o: Partial<TarifPembayaranPasien> = {}): TarifPembayaranPasien => ({
+    payment_method_fee_id: REK,
+    method_code: "VIRTUAL_ACCOUNT_BCA",
+    display_name: "Virtual account BCA",
+    fee_type: "fixed",
+    fixed_idr: 2_500,
+    percent_bp: null,
+    charged_to: "patient",
+    effective_from: LAMPAU,
+    ...o,
+  });
+
+  test("bawaan segmen pasien: tanpa tarif = pasien belum dapat membayar; tanpa peringatan PPN korporat; tanpa pelanggaran a11y", async () => {
+    const korporat = vi.fn(() => ok<readonly TarifPembayaran[]>([]));
+    const { container } = render(<BiayaPembayaran csrfToken="c" klien={klien({ tarifPembayaranPasien: () => ok([]), tarifPembayaran: korporat })} />);
+    expect(await screen.findByText("Belum ada tarif berlaku")).toBeTruthy();
+    expect(screen.getByText(/Pasien belum dapat membayar pesanan di aplikasi/)).toBeTruthy();
+    expect(screen.queryByText("Perlakuan PPN biaya layanan pembayaran belum diisi")).toBeNull();
+    expect(screen.getByRole("button", { name: "Pasien" }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByRole("radio", { name: /^Metode lain/ })).toBeTruthy();
+    expect(korporat).not.toHaveBeenCalled();
+    expect(await pelanggaranA11y(container)).toEqual([]);
+  });
+
+  test("tabel pasien: biaya non-QRIS ditambahkan ke total pasien, QRIS dipotong dari bagian rekanan", async () => {
+    const data = [
+      tarifPasien({ payment_method_fee_id: "a", effective_from: MENDATANG, fee_type: "fixed_plus_percent", fixed_idr: 1_000, percent_bp: 50 }),
+      tarifPasien({ payment_method_fee_id: "b" }),
+      tarifPasien({ payment_method_fee_id: "c", method_code: "QRIS", display_name: "QRIS", fee_type: "percent", fixed_idr: null, percent_bp: 70, charged_to: "partner_share" }),
+    ];
+    render(<BiayaPembayaran csrfToken="c" klien={klien({ tarifPembayaranPasien: () => ok(data) })} />);
+    const tabel = await screen.findByRole("table", { name: "Tarif biaya layanan pembayaran pasien per metode" });
+    const va = within(tabel).getByRole("row", { name: /Virtual account BCA/ });
+    expect(within(va).getByText("Rp2.500")).toBeTruthy();
+    expect(within(va).getByText("Rp1.000 + 0,5%")).toBeTruthy();
+    expect(within(va).getByText("Ditambahkan ke total pasien")).toBeTruthy();
+    const qris = within(tabel).getByRole("row", { name: /QRIS/ });
+    expect(within(qris).getByText("Dipotong dari bagian rekanan")).toBeTruthy();
+    expect(screen.queryByText("Belum ada tarif berlaku")).toBeNull();
+  });
+
+  test("QRIS pasien dikirim sebagai potongan bagian rekanan; pratinjau pasien tanpa biaya", async () => {
+    const simpan = vi.fn(() => ok({}));
+    const korporat = vi.fn(() => ok({}));
+    render(<BiayaPembayaran csrfToken="c" klien={klien({ tarifPembayaranPasien: () => ok([]), simpanTarifPembayaranPasien: simpan, simpanTarifPembayaran: korporat })} />);
+    fireEvent.click(await screen.findByRole("radio", { name: /^QRIS/ }));
+    fireEvent.change(screen.getByLabelText("Jenis tarif"), { target: { value: "percent" } });
+    fireEvent.change(screen.getByLabelText("Persentase (%)"), { target: { value: "0,7" } });
+    expect(screen.getByText(/: pasien membayar/)).toBeTruthy();
+    expect(screen.getByText(/; bagian rekanan/, { selector: "p" })).toBeTruthy();
+    expect(screen.getByText("Rp1.050")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Simpan tarif" }));
+    await waitFor(() => {
+      expect(simpan).toHaveBeenCalledWith({ method_code: "QRIS", display_name: "QRIS", fee_type: "percent", percent_bp: 70, charged_to: "partner_share" }, null);
+    });
+    expect(korporat).not.toHaveBeenCalled();
+    expect(await screen.findByText("Tarif QRIS untuk pasien tersimpan.")).toBeTruthy();
+  });
+
+  test("virtual account pasien: biaya ditambahkan ke total pasien; tanggal mulai dikirim sebagai WIB", async () => {
+    const simpan = vi.fn(() => ok({}));
+    render(<BiayaPembayaran csrfToken="c" klien={klien({ tarifPembayaranPasien: () => ok([]), simpanTarifPembayaranPasien: simpan })} />);
+    fireEvent.change(await screen.findByLabelText("Kode bank di DOKU"), { target: { value: "bni" } });
+    expect(screen.getByLabelText<HTMLInputElement>("Nama metode untuk pasien").value).toBe("Virtual account BNI");
+    fireEvent.change(screen.getByLabelText("Biaya tetap (Rp)"), { target: { value: "2.500" } });
+    expect(screen.getByText("Rp152.500")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Berlaku mulai (opsional)"), { target: { value: "2099-01-01T08:00" } });
+    fireEvent.click(screen.getByRole("button", { name: "Simpan tarif" }));
+    await waitFor(() => {
+      expect(simpan).toHaveBeenCalledWith(
+        { method_code: "VIRTUAL_ACCOUNT_BNI", display_name: "Virtual account BNI", fee_type: "fixed", fixed_idr: 2_500, charged_to: "patient" },
+        "2099-01-01T08:00:00+07:00",
+      );
+    });
+  });
+
+  test("metode lain: kode wajib berformat DOKU; galat kode dari server tampil di isian kode", async () => {
+    const simpan = vi.fn(() => gagal(422, RC.dataTidakValid, [{ field: "method_code", message: "Kode metode harus huruf besar" }]));
+    render(<BiayaPembayaran csrfToken="c" klien={klien({ tarifPembayaranPasien: () => ok([]), simpanTarifPembayaranPasien: simpan })} />);
+    fireEvent.click(await screen.findByRole("radio", { name: /^Metode lain/ }));
+    fireEvent.change(screen.getByLabelText("Biaya tetap (Rp)"), { target: { value: "1.000" } });
+    fireEvent.click(screen.getByRole("button", { name: "Simpan tarif" }));
+    expect(await screen.findByText("Isi kode metode sesuai DOKU: huruf, angka, atau garis bawah, misalnya EMONEY_OVO.")).toBeTruthy();
+    expect(simpan).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText("Kode metode di DOKU"), { target: { value: "emoney ovo" } });
+    fireEvent.change(screen.getByLabelText("Nama metode untuk pasien"), { target: { value: "OVO" } });
+    fireEvent.click(screen.getByRole("button", { name: "Simpan tarif" }));
+    await waitFor(() => {
+      expect(simpan).toHaveBeenCalledWith({ method_code: "EMONEY_OVO", display_name: "OVO", fee_type: "fixed", fixed_idr: 1_000, charged_to: "patient" }, null);
+    });
+    expect(await screen.findByText("Kode metode harus huruf besar")).toBeTruthy();
+  });
+
+  test("pindah segmen memuat tarif korporat dengan pembebanan korporat", async () => {
+    const data: readonly TarifPembayaran[] = [
+      {
+        payment_method_fee_id: "k",
+        method_code: "CREDIT_CARD",
+        display_name: "Kartu kredit",
+        fee_type: "percent",
+        fixed_idr: null,
+        percent_bp: 290,
+        charged_to: "payer",
+        effective_from: LAMPAU,
+      },
+    ];
+    render(<BiayaPembayaran csrfToken="c" klien={klien({ tarifPembayaranPasien: () => ok([]), tarifPembayaran: () => ok(data), pengaturanPajak: () => ok({ platform_tax_profiles: [], fee_treatments: [], tax_rate: null }) })} />);
+    await screen.findByText("Belum ada tarif berlaku");
+    fireEvent.click(screen.getByRole("button", { name: "Korporat" }));
+    const tabel = await screen.findByRole("table", { name: "Tarif biaya layanan pembayaran korporat per metode" });
+    expect(within(tabel).getByText("Ditambahkan ke tagihan HR")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Korporat" }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.queryByRole("radio", { name: /^Metode lain/ })).toBeNull();
+    expect(screen.getByText("Perlakuan PPN biaya layanan pembayaran belum diisi")).toBeTruthy();
   });
 });

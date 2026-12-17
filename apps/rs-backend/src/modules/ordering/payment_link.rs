@@ -13,6 +13,9 @@
 //!   E-09, dan pesan "pesanan terbayar" ke rekanan di outbox integrasi di transaksi yang sama (ADR-014 butir 2).
 //!   Rekanan tanpa integrasi aktif = tanpa baris outbox, peringatan log, dan tindak lanjut manual tim RS.
 //! - [`expire_unpaid_in_tx`]: pesanan "Kedaluwarsa" oleh sistem saat nominal dana berbeda (US-802 AC3).
+//! - [`elapsed_hold_orders`], [`expire_elapsed_hold_in_tx`]: job kedaluwarsa PB-07 (US-402 AC1, US-802 AC4): pesanan
+//!   "Menunggu pembayaran" yang penahanan slotnya habis menjadi "Kedaluwarsa" oleh sistem dan penahanannya dilepas.
+//! - [`receipt_pricing`]: rincian harga terkunci dan nama rekanan untuk bukti pembayaran (US-804 AC1).
 
 use super::domain::OrderStatus;
 use super::error::OrderingError;
@@ -451,6 +454,123 @@ pub async fn expire_unpaid_in_tx(
     )
     .await
     .map(|(e, _)| e)
+}
+
+/// Pesanan pendaftaran "Menunggu pembayaran" yang penahanan slotnya (PB-07) sudah habis pada `now`, paling banyak
+/// `limit`, yang paling lama habis lebih dulu. Tidak menulis apa pun; pesanan diputuskan ulang oleh
+/// [`expire_elapsed_hold_in_tx`].
+pub async fn elapsed_hold_orders(
+    pool: &PgPool,
+    now: OffsetDateTime,
+    limit: i64,
+) -> Result<Vec<Uuid>, OrderingError> {
+    prepo::elapsed_hold_orders(pool, now, limit.max(1))
+        .await
+        .map_err(repo_err)
+}
+
+/// Pesanan yang dijadikan "Kedaluwarsa" karena batas bayar PB-07 habis.
+#[derive(Debug)]
+pub struct ElapsedHoldExpiry {
+    /// Event E-09 perubahan status pesanan.
+    pub event: AuditEvent,
+    /// Rekanan pelaksana (tenant event percobaan pembayaran).
+    pub partner_id: Uuid,
+}
+
+/// Menjadikan pesanan `order_id` "Kedaluwarsa" oleh sistem karena penahanan slot PB-07 habis pada `now` (US-402 AC1,
+/// US-802 AC4; transisi PRD §3.6 "PB-07 habis", alasan `pb_07_elapsed`) dan melepas penahanan slotnya (DD A8.9), di
+/// transaksi `conn` milik pemanggil. Diperiksa ulang di bawah kunci (`FOR UPDATE SKIP LOCKED`): pesanan yang sudah
+/// berubah status, penahanannya belum habis, atau sedang dipegang transaksi lain = `Ok(None)` tanpa efek, sehingga job
+/// aman dijalankan berulang dan di beberapa instans worker. Dana yang datang sesudahnya dicatat penerima notifikasi
+/// sebagai `late_unavailable` (pesanan tidak lagi menunggu pembayaran dan tanpa penahanan).
+pub async fn expire_elapsed_hold_in_tx(
+    conn: &mut PgConnection,
+    order_id: Uuid,
+    now: OffsetDateTime,
+    correlation_id: CorrelationId,
+    context: &AuditContext,
+) -> Result<Option<ElapsedHoldExpiry>, SystemTransitionError> {
+    let eligible = prepo::lock_elapsed_hold(&mut *conn, order_id, now)
+        .await
+        .map_err(|e| match e {
+            RepoError::Corrupt => SystemTransitionError::Corrupt,
+            _ => SystemTransitionError::Unavailable,
+        })?;
+    if !eligible {
+        return Ok(None);
+    }
+    let (event, locked) = system_transition(
+        &mut *conn,
+        order_id,
+        &SystemExpires,
+        OrderStatus::Expired,
+        Some("pb_07_elapsed"),
+        correlation_id,
+        "patient_order_expired",
+        context,
+    )
+    .await?;
+    let released = prepo::delete_hold(&mut *conn, order_id)
+        .await
+        .map_err(|_| SystemTransitionError::Unavailable)?;
+    if released != 1 {
+        return Err(SystemTransitionError::Corrupt);
+    }
+    Ok(Some(ElapsedHoldExpiry {
+        event,
+        partner_id: locked.partner_id,
+    }))
+}
+
+/// Rincian bukti pembayaran dari sisi pemesanan (US-804 AC1): nama rekanan pemberi layanan dan harga terkunci
+/// percobaan yang dibayar. Harga rekanan, margin, dan MDR tidak ikut (AB-13).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReceiptPricing {
+    /// Nama tampilan rekanan pelaksana.
+    pub partner_name: String,
+    /// Tarif metode yang dikunci.
+    pub payment_method_fee_id: Uuid,
+    /// Kode metode yang dikunci.
+    pub method_code: String,
+    /// Harga layanan (satu angka).
+    pub service_price_idr: i64,
+    /// Ongkos kirim (Rp0 untuk pendaftaran).
+    pub shipping_fee_idr: i64,
+    /// Biaya transaksi metode (Rp0 untuk QRIS).
+    pub transaction_fee_idr: i64,
+    /// Total yang dibayar.
+    pub total_idr: i64,
+}
+
+/// Rincian harga terkunci `lock_id` milik pesanan `order_id` dan nama rekanan `partner_id`. Harga terkunci pesanan lain
+/// atau tidak ada = [`OrderingError::Internal`] (data tidak konsisten). Tidak menulis apa pun.
+pub async fn receipt_pricing(
+    pool: &PgPool,
+    order_id: Uuid,
+    partner_id: Uuid,
+    lock_id: Uuid,
+) -> Result<ReceiptPricing, OrderingError> {
+    let lock = prepo::lock_breakdown(pool, lock_id)
+        .await
+        .map_err(repo_err)?
+        .filter(|l| l.patient_order_id == order_id)
+        .ok_or(OrderingError::Internal("price_lock_missing"))?;
+    let partner = catalog::partner_cards(pool, &[partner_id])
+        .await
+        .map_err(catalog_err)?
+        .into_iter()
+        .find(|p| p.id == partner_id)
+        .ok_or(OrderingError::Internal("partner_missing"))?;
+    Ok(ReceiptPricing {
+        partner_name: partner.display_name,
+        payment_method_fee_id: lock.payment_method_fee_id,
+        method_code: lock.payment_method_code,
+        service_price_idr: lock.service_price_total_idr,
+        shipping_fee_idr: lock.shipping_fee_idr,
+        transaction_fee_idr: lock.transaction_fee_idr,
+        total_idr: lock.total_idr,
+    })
 }
 
 #[cfg(test)]

@@ -1,0 +1,100 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT patient_order_id, payment_method_fee_id, payment_method_code, service_price_total_idr, shipping_fee_idr, transaction_fee_idr, total_idr FROM app.order_price_lock WHERE id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "patient_order_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "order_price_lock",
+            "name": "patient_order_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "payment_method_fee_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "order_price_lock",
+            "name": "payment_method_fee_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "payment_method_code",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "order_price_lock",
+            "name": "payment_method_code"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "service_price_total_idr",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "order_price_lock",
+            "name": "service_price_total_idr"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "shipping_fee_idr",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "order_price_lock",
+            "name": "shipping_fee_idr"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "transaction_fee_idr",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "order_price_lock",
+            "name": "transaction_fee_idr"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "total_idr",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "order_price_lock",
+            "name": "total_idr"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "9657bd6decaa3f734bbb4b68d818ad3572d267686cb774bc44dcaa92c708a796"
+}

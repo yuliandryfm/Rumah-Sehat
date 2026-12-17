@@ -1462,6 +1462,11 @@ pub struct WorkerConfig {
     /// (variabel yang sama). `None` = job harian mati. Mode simulasi menuntut `DEPLOY_ENV` terisi dan bukan
     /// `production` (KEPUTUSAN-1773; gagal-tertutup).
     pub corporate_payments: Option<CorporatePaymentSettings>,
+    /// Pembayaran pesanan pasien untuk job kedaluwarsa PB-07 (TD-749 butir d): penyedia yang sama dengan
+    /// `ApiConfig::patient_payments` (variabel yang sama), hanya untuk membatalkan instruksi yang ditutup di penyedia.
+    /// `None` = job tetap berjalan tanpa pembatalan di penyedia. Mode simulasi menuntut `DEPLOY_ENV` terisi dan bukan
+    /// `production` (KEPUTUSAN-1797; gagal-tertutup).
+    pub patient_payments: Option<PatientPaymentSettings>,
 }
 
 impl WorkerConfig {
@@ -1483,8 +1488,24 @@ impl WorkerConfig {
             email_change_notices: email_change_notices(env)?,
             corporate_invitation_worker: load_invitation_worker(env)?,
             corporate_payments: load_worker_corporate_payments(env)?,
+            patient_payments: load_worker_patient_payments(env)?,
         })
     }
+}
+
+/// Pembayaran pasien untuk job kedaluwarsa worker (TD-749 butir d). `DEPLOY_ENV` worker boleh tidak diisi selama
+/// `PATIENT_PAYMENT_GATEWAY` mati; bila hidup, `DEPLOY_ENV` wajib dan aturan [`load_patient_payments`] berlaku.
+fn load_worker_patient_payments(
+    env: &EnvSource,
+) -> Result<Option<PatientPaymentSettings>, ConfigError> {
+    if matches!(
+        optional_text(env, "PATIENT_PAYMENT_GATEWAY")?.as_deref(),
+        None | Some("off")
+    ) {
+        return Ok(None);
+    }
+    let deploy_env: DeployEnv = env.required("DEPLOY_ENV")?;
+    load_patient_payments(env, deploy_env)
 }
 
 /// Pembayaran korporat untuk job rekonsiliasi worker (US-1924). `DEPLOY_ENV` worker boleh tidak diisi selama
@@ -1876,6 +1897,29 @@ mod tests {
             .corporate_payments
             .unwrap();
         assert_eq!(s.max_instruction_minutes, 60);
+
+        // TD-749 butir d: pembayaran pasien worker (pembatalan instruksi di penyedia oleh job kedaluwarsa PB-07).
+        assert_eq!(load(&[]).unwrap().patient_payments, None);
+        let patient_page = (
+            "PATIENT_PAYMENT_SIMULATION_PAGE_URL",
+            "https://pasien.demo.invalid/bayar/simulasi",
+        );
+        let patient_on = ("PATIENT_PAYMENT_GATEWAY", "simulation");
+        let e = load(&[patient_on, patient_page]).unwrap_err();
+        assert_eq!(
+            (e.kind(), e.name()),
+            (ConfigErrorKind::Missing, "DEPLOY_ENV")
+        );
+        let e = load(&[patient_on, patient_page, ("DEPLOY_ENV", "production")]).unwrap_err();
+        assert_eq!(
+            (e.kind(), e.name()),
+            (ConfigErrorKind::Invalid, "PATIENT_PAYMENT_GATEWAY")
+        );
+        let p = load(&[patient_on, patient_page, ("DEPLOY_ENV", "staging")])
+            .unwrap()
+            .patient_payments
+            .unwrap();
+        assert_eq!(p.max_instruction_minutes, 60);
     }
 
     fn otp_env(set: &[(&'static str, &'static str)], drop: &[&str]) -> EnvSource {

@@ -15727,6 +15727,176 @@
         ]
       }
     },
+    "/backoffice/v1/patient-payment-method-fees": {
+      "get": {
+        "tags": [
+          "payment-fee"
+        ],
+        "summary": "Tarif biaya layanan pembayaran segmen pasien yang berlaku dan yang mendatang, per metode (TD-749(g), AB-12). Metode\ntanpa tarif berlaku tidak ditawarkan ke pasien (KEPUTUSAN-1802).",
+        "operationId": "patient_payment_method_fees_list",
+        "responses": {
+          "200": {
+            "description": "Tarif berlaku dan mendatang.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PatientPaymentMethodFeeListEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan Keuangan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "payment-fee"
+        ],
+        "summary": "Menyimpan tarif satu metode segmen pasien, berlaku segera atau tanggal mendatang (TD-749(g)); E-14 dengan nilai lama\ndan baru. QRIS hanya dapat dipotong dari bagian rekanan (pasien Rp0, AB-12 `[SRC-24]`); metode lain ditambahkan ke\ntotal pasien (`1001` bila tidak sesuai). Pembayaran yang sudah dibuat tetap memakai tarif terkuncinya.",
+        "operationId": "patient_payment_method_fee_set",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PatientPaymentMethodFeeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Tarif tersimpan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaymentMethodFeeSavedEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan Keuangan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "3005: waktu berlaku bentrok dengan tarif lain untuk metode yang sama.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "1005: badan permintaan terlalu besar.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "1004: Content-Type bukan application/json.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "1001: isian tidak valid (kode metode, komponen tarif, QRIS dibebankan ke pasien, metode lain dipotong dari bagian rekanan, tanggal lampau).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/backoffice/v1/payment-allocations/{b2b_payment_allocation_id}/decision": {
       "post": {
         "tags": [
@@ -25665,6 +25835,14 @@
           }
         }
       },
+      "PatientChargedToDto": {
+        "type": "string",
+        "description": "Pihak yang menanggung biaya metode di segmen pasien (AB-12, KEPUTUSAN-1802): `patient` = ditambahkan ke total\nyang dibayar pasien (non-QRIS), `partner_share` = dipotong dari bagian rekanan (hanya QRIS).",
+        "enum": [
+          "patient",
+          "partner_share"
+        ]
+      },
       "PatientDeactivationStateDto": {
         "type": "string",
         "description": "Keadaan penonaktifan akun nonaktif (dari proses penonaktifan terakhir di server autentikasi).",
@@ -25778,6 +25956,145 @@
           "completed",
           "failed"
         ]
+      },
+      "PatientPaymentMethodFeeDto": {
+        "type": "object",
+        "description": "Satu tarif segmen pasien (berlaku atau mendatang).",
+        "required": [
+          "payment_method_fee_id",
+          "method_code",
+          "display_name",
+          "fee_type",
+          "charged_to",
+          "effective_from"
+        ],
+        "properties": {
+          "charged_to": {
+            "$ref": "#/components/schemas/PatientChargedToDto"
+          },
+          "display_name": {
+            "type": "string"
+          },
+          "effective_from": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "fee_type": {
+            "$ref": "#/components/schemas/PaymentFeeTypeDto"
+          },
+          "fixed_idr": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Kosong bila jenis tarif tanpa komponen tetap."
+          },
+          "method_code": {
+            "type": "string"
+          },
+          "payment_method_fee_id": {
+            "type": "string"
+          },
+          "percent_bp": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Kosong bila jenis tarif tanpa komponen persen."
+          }
+        }
+      },
+      "PatientPaymentMethodFeeList": {
+        "type": "object",
+        "description": "`data` daftar tanpa paginasi, sama dengan `envelope::ItemList`.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PatientPaymentMethodFeeDto"
+            }
+          }
+        }
+      },
+      "PatientPaymentMethodFeeListEnvelope": {
+        "type": "object",
+        "description": "Respons daftar tarif biaya layanan pembayaran segmen pasien.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/PatientPaymentMethodFeeList"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "PatientPaymentMethodFeeRequest": {
+        "type": "object",
+        "description": "Tarif baru satu metode segmen pasien (TD-749(g), AB-12).",
+        "required": [
+          "method_code",
+          "display_name",
+          "fee_type",
+          "charged_to"
+        ],
+        "properties": {
+          "charged_to": {
+            "$ref": "#/components/schemas/PatientChargedToDto"
+          },
+          "display_name": {
+            "type": "string",
+            "description": "Nama metode yang tampil ke pasien.",
+            "example": "Virtual account BCA",
+            "maxLength": 100
+          },
+          "effective_from": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Kosong = berlaku segera; diisi wajib setelah sekarang."
+          },
+          "fee_type": {
+            "$ref": "#/components/schemas/PaymentFeeTypeDto"
+          },
+          "fixed_idr": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Rupiah per transaksi; wajib untuk `fixed` dan `fixed_plus_percent`, selain itu harus kosong.",
+            "maximum": 999999999999,
+            "minimum": 0
+          },
+          "method_code": {
+            "type": "string",
+            "description": "Kode metode DOKU Checkout (huruf besar, angka, garis bawah), misalnya `QRIS` atau `VIRTUAL_ACCOUNT_BCA`.",
+            "example": "VIRTUAL_ACCOUNT_BCA",
+            "maxLength": 64
+          },
+          "percent_bp": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Basis poin (100 = 1%) dari harga layanan; wajib untuk `percent` dan `fixed_plus_percent`, selain itu kosong.",
+            "maximum": 10000,
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
       },
       "PaymentAllocationCreateRequest": {
         "type": "object",
@@ -29149,7 +29466,7 @@
     },
     {
       "name": "payment-fee",
-      "description": "Tarif biaya layanan pembayaran korporat per metode, diatur Keuangan (US-1927, ADR-036 butir 5)"
+      "description": "Tarif biaya layanan pembayaran per metode untuk segmen korporat dan pasien, diatur Keuangan (US-1927, ADR-036 butir 5; TD-749(g), AB-12)"
     },
     {
       "name": "business-parameter",

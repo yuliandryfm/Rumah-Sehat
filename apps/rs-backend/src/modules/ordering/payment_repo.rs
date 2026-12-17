@@ -151,3 +151,93 @@ pub(super) async fn price_lock_fee(
     .await
     .map_err(map_db)
 }
+
+/// Pesanan pendaftaran "Menunggu pembayaran" yang penahanan slotnya (PB-07) sudah habis pada `now`, yang paling lama
+/// habis lebih dulu, paling banyak `limit` (job kedaluwarsa PB-07, US-402 AC1, US-802 AC4). Dimulai dari proyeksi status
+/// (`ix_order_state_status_updated_at`): penahanan milik pesanan yang sudah terkonfirmasi tidak dipindai.
+pub(super) async fn elapsed_hold_orders(
+    pool: &PgPool,
+    now: OffsetDateTime,
+    limit: i64,
+) -> Result<Vec<Uuid>, RepoError> {
+    sqlx::query_scalar!(
+        r#"SELECT s.patient_order_id
+             FROM app.order_state s
+             JOIN app.patient_order o ON o.id = s.patient_order_id
+             JOIN app.inventory_hold h ON h.patient_order_id = s.patient_order_id
+            WHERE s.status = 'awaiting_payment' AND h.expires_at <= $1
+              AND o.order_kind IN ('clinic_registration', 'lab_registration')
+            ORDER BY h.expires_at, s.patient_order_id
+            LIMIT $2"#,
+        now,
+        limit,
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(map_db)
+}
+
+/// Mengunci proyeksi status pesanan `order_id` bila masih "Menunggu pembayaran" dan penahanan slotnya sudah habis pada
+/// `now` (`FOR UPDATE SKIP LOCKED`: pesanan yang sedang dipegang transaksi lain, misalnya penerima notifikasi pembayaran,
+/// dilewati dan diambil putaran berikutnya). `false` = tidak memenuhi syarat atau sedang dikunci.
+pub(super) async fn lock_elapsed_hold(
+    conn: &mut PgConnection,
+    order_id: Uuid,
+    now: OffsetDateTime,
+) -> Result<bool, RepoError> {
+    sqlx::query_scalar!(
+        r#"SELECT s.patient_order_id
+             FROM app.order_state s
+             JOIN app.patient_order o ON o.id = s.patient_order_id
+             JOIN app.inventory_hold h ON h.patient_order_id = s.patient_order_id
+            WHERE s.patient_order_id = $1 AND s.status = 'awaiting_payment' AND h.expires_at <= $2
+              AND o.order_kind IN ('clinic_registration', 'lab_registration')
+              FOR UPDATE OF s SKIP LOCKED"#,
+        order_id,
+        now,
+    )
+    .fetch_optional(&mut *conn)
+    .await
+    .map(|r| r.is_some())
+    .map_err(map_db)
+}
+
+/// Melepas penahanan slot pesanan `order_id` (DD A8.9, kelas O). Mengembalikan jumlah baris yang dihapus.
+pub(super) async fn delete_hold(conn: &mut PgConnection, order_id: Uuid) -> Result<u64, RepoError> {
+    sqlx::query!(
+        "DELETE FROM app.inventory_hold WHERE patient_order_id = $1",
+        order_id,
+    )
+    .execute(&mut *conn)
+    .await
+    .map(|r| r.rows_affected())
+    .map_err(map_db)
+}
+
+/// Rincian harga terkunci untuk bukti pembayaran (US-804 AC1).
+pub(super) struct LockBreakdownRow {
+    pub(super) patient_order_id: Uuid,
+    pub(super) payment_method_fee_id: Uuid,
+    pub(super) payment_method_code: String,
+    pub(super) service_price_total_idr: i64,
+    pub(super) shipping_fee_idr: i64,
+    pub(super) transaction_fee_idr: i64,
+    pub(super) total_idr: i64,
+}
+
+/// Harga terkunci `lock_id`.
+pub(super) async fn lock_breakdown(
+    pool: &PgPool,
+    lock_id: Uuid,
+) -> Result<Option<LockBreakdownRow>, RepoError> {
+    sqlx::query_as!(
+        LockBreakdownRow,
+        "SELECT patient_order_id, payment_method_fee_id, payment_method_code, service_price_total_idr, \
+                shipping_fee_idr, transaction_fee_idr, total_idr \
+           FROM app.order_price_lock WHERE id = $1",
+        lock_id,
+    )
+    .fetch_optional(pool)
+    .await
+    .map_err(map_db)
+}

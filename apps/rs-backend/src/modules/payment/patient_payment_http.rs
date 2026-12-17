@@ -1,6 +1,7 @@
 //! Handler pembayaran pesanan pendaftaran klinik/lab oleh pasien (US-802 slice 2, US-801 AC1/AC5):
 //! `GET /patient/v1/clinic-lab-registrations/{order_id}/payment-options`, `POST .../payment-attempts`, dan halaman bayar
-//! simulasi `GET /patient/v1/payment-simulations/{gateway_order_ref}` + `POST .../outcomes` (hanya mode simulasi).
+//! simulasi `GET /patient/v1/payment-simulations/{gateway_order_ref}` + `POST .../outcomes` (hanya mode simulasi), dan
+//! bukti pembayaran `GET /patient/v1/clinic-lab-registrations/{order_id}/payment-receipt` (US-804 AC1).
 //! Kebijakan `policy::patient`; token, status akun, dan sesi ditegakkan middleware `authz`. Pesanan pasien lain = `404`
 //! `3001` tanpa efek (KU-03). Respons `no-store` (tautan halaman pembayaran hanya ada di respons, tidak disimpan dan
 //! tidak dicatat).
@@ -12,6 +13,7 @@ use super::patient_payment::{
     self as svc, AttemptView, MethodOption, PaymentOptions, SimulationView, StartInput,
     StartedPayment,
 };
+use super::patient_payment_receipt::{self as receipt_svc, PaymentReceiptView};
 use super::policy;
 use crate::app::AppState;
 use crate::http_support::{ApiFailure, ApiSuccess};
@@ -39,6 +41,7 @@ pub(super) fn router() -> PolicyRouter<AppState> {
         .routes(policy::patient(), routes!(start_payment))
         .routes(policy::patient(), routes!(simulation_view))
         .routes(policy::patient(), routes!(simulation_outcome))
+        .routes(policy::patient(), routes!(payment_receipt))
 }
 
 fn no_store(mut r: Response) -> Response {
@@ -330,6 +333,61 @@ pub(super) struct PatientPaymentSimulationOutcomeRequest {
     outcome: PatientPaymentSimulationOutcomeDto,
 }
 
+/// Bukti pembayaran pesanan pendaftaran (US-804 AC1; tanpa data klinis). Aplikasi menampilkan bersama pernyataan bahwa
+/// Ruang Sehat berperan sebagai platform yang menghubungkan pasien dengan rekanan pemberi layanan.
+#[derive(Debug, Serialize, ToSchema)]
+pub(super) struct PatientPaymentReceiptDto {
+    #[schema(example = "01890a5d-ac96-774b-bcce-b302099a8055")]
+    order_id: String,
+    /// Nomor transaksi (nomor pesanan).
+    #[schema(example = "RS-270301-01Z0ZH")]
+    transaction_number: String,
+    /// Waktu pembayaran diterima.
+    #[schema(format = DateTime)]
+    paid_at: String,
+    /// Nama rekanan pemberi layanan.
+    partner_name: String,
+    #[schema(example = "QRIS")]
+    method_code: String,
+    /// Nama metode pembayaran.
+    method_name: String,
+    /// Harga layanan (satu angka).
+    service_price_idr: i64,
+    /// PPN; Rp0 untuk layanan bebas PPN (sama dengan ringkasan pembayaran).
+    tax_idr: i64,
+    /// Ongkos kirim (Rp0 untuk pendaftaran klinik/lab).
+    shipping_fee_idr: i64,
+    /// Biaya transaksi metode (Rp0 untuk QRIS).
+    transaction_fee_idr: i64,
+    /// Total yang dibayar = harga layanan + PPN + ongkos kirim + biaya transaksi.
+    total_paid_idr: i64,
+}
+
+impl PatientPaymentReceiptDto {
+    fn from_view(v: PaymentReceiptView) -> Result<Self, E> {
+        Ok(Self {
+            order_id: v.order_id.hyphenated().to_string(),
+            transaction_number: v.transaction_number,
+            paid_at: rfc3339(v.paid_at)?,
+            partner_name: v.partner_name,
+            method_code: v.method_code,
+            method_name: v.method_name,
+            service_price_idr: v.service_price_idr,
+            tax_idr: v.tax_idr,
+            shipping_fee_idr: v.shipping_fee_idr,
+            transaction_fee_idr: v.transaction_fee_idr,
+            total_paid_idr: v.total_paid_idr,
+        })
+    }
+}
+
+envelope_schema!(
+    /// Bentuk dokumentasi respons bukti pembayaran pesanan.
+    PatientPaymentReceiptEnvelope {
+        data: PatientPaymentReceiptDto
+    }
+);
+
 envelope_schema!(
     /// Bentuk dokumentasi respons ringkasan pembayaran pesanan.
     PatientPaymentOptionsEnvelope {
@@ -550,6 +608,42 @@ async fn simulation_outcome(
         )
         .await?;
         PatientPaymentSimulationDto::from_view(v)
+    }
+    .await;
+    match r {
+        Ok(d) => no_store(ApiSuccess(Success::ok(d).with_correlation_id(cid)).into_response()),
+        Err(e) => fail(&state, cid, e),
+    }
+}
+
+/// Bukti pembayaran pendaftaran klinik/lab Anda (US-804 AC1): nomor transaksi, waktu bayar, rincian harga (harga layanan,
+/// PPN, ongkos kirim, biaya transaksi, total), metode, dan nama rekanan pemberi layanan. Tersedia setelah pesanan dibayar,
+/// termasuk bila pesanan kemudian dibatalkan atau selesai.
+#[utoipa::path(
+    get,
+    path = "/patient/v1/clinic-lab-registrations/{order_id}/payment-receipt",
+    tag = "payment",
+    operation_id = "clinic_lab_registration_payment_receipt",
+    security(("bearer" = [])),
+    params(("order_id" = String, Path, description = "ID pesanan pendaftaran (UUID).")),
+    responses(
+        (status = 200, description = "Bukti pembayaran.", body = PatientPaymentReceiptEnvelope, content_type = "application/json"),
+        (status = 401, description = R401, body = ErrorEnvelope, content_type = "application/json"),
+        (status = 403, description = R403, body = ErrorEnvelope, content_type = "application/json"),
+        (status = 404, description = "3001: pesanan tidak ditemukan.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 409, description = "3214: pesanan belum dibayar sehingga bukti pembayaran belum ada.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "9003: layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
+    )
+)]
+async fn payment_receipt(
+    State(state): State<AppState>,
+    Extension(cid): Extension<CorrelationId>,
+    principal: Principal,
+    Path(raw): Path<String>,
+) -> Response {
+    let r = async {
+        let v = receipt_svc::receipt(state.pool(), &principal, order_id(&raw)?).await?;
+        PatientPaymentReceiptDto::from_view(v)
     }
     .await;
     match r {

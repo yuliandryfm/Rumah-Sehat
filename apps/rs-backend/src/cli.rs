@@ -468,6 +468,7 @@ fn run_worker(config: WorkerConfig) -> ExitCode {
     let invitation_email = config.notice_email.clone();
     let invitation_worker = config.corporate_invitation_worker.clone();
     let corporate_payments = config.corporate_payments.clone();
+    let patient_payments = config.patient_payments.clone();
     let expiry = config.registration_expiry;
     let recovery_settings = crate::modules::corporate::api::RecoveryWorkerSettings::new(
         config.corporate_recovery_enabled,
@@ -700,6 +701,41 @@ fn run_worker(config: WorkerConfig) -> ExitCode {
                 return false;
             }
         };
+        // Kedaluwarsa batas bayar PB-07 pesanan pendaftaran klinik/lab (TD-749 butir d): kunci proyeksi FOR UPDATE SKIP
+        // LOCKED dan pemeriksaan ulang di bawah kunci, aman dijalankan semua instans worker. Selalu berjalan; instruksi
+        // yang ditutup dibatalkan di penyedia hanya bila pembayaran pasien dikonfigurasi (saat ini DOKU tiruan,
+        // KEPUTUSAN-1797, yang tidak mendukung pembatalan).
+        let unpaid_expiry_loop = {
+            let Ok(p) = PgPoolOptions::new()
+                .max_connections(2)
+                .acquire_timeout(Duration::from_secs(5))
+                .connect_lazy(directory_url.expose())
+            else {
+                tracing::error!("worker_database_url_invalid");
+                return false;
+            };
+            let gateway: Option<Arc<dyn crate::modules::payment::api::PaymentGateway>> =
+                match &patient_payments {
+                    None => None,
+                    Some(settings) => {
+                        let Ok(simulation) = crate::modules::payment::api::DokuSimulation::new(
+                            p.clone(),
+                            &settings.simulation_page_url,
+                        ) else {
+                            tracing::error!("patient_payment_expiry_simulation_invalid");
+                            return false;
+                        };
+                        tracing::warn!("patient_payment_expiry_simulation_mode");
+                        Some(Arc::new(simulation))
+                    }
+                };
+            crate::modules::payment::api::run_unpaid_registration_expiry(
+                p,
+                Arc::clone(&clock),
+                gateway,
+                crate::modules::payment::api::UnpaidExpirySettings::DEFAULT,
+            )
+        };
         // Pemulihan akses HR (A32-T13b bagian 3e): eksekusi, kedaluwarsa, dan pembersihan token. Antrean memakai
         // FOR UPDATE SKIP LOCKED dan kunci advisory batas harian, aman dijalankan semua instans worker.
         let recovery_loop = match PgPoolOptions::new()
@@ -828,6 +864,7 @@ fn run_worker(config: WorkerConfig) -> ExitCode {
             () = corporate_notification_loop => {}
             () = expiry_loop => {}
             () = reminder_loop => {}
+            () = unpaid_expiry_loop => {}
             () = recovery_loop => {}
             () = recovery_notice_loop => {}
             () = invitation_loop => {}

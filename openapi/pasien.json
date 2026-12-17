@@ -1283,6 +1283,93 @@
         ]
       }
     },
+    "/patient/v1/clinic-lab-registrations/{order_id}/payment-receipt": {
+      "get": {
+        "tags": [
+          "payment"
+        ],
+        "summary": "Bukti pembayaran pendaftaran klinik/lab Anda (US-804 AC1): nomor transaksi, waktu bayar, rincian harga (harga layanan,\nPPN, ongkos kirim, biaya transaksi, total), metode, dan nama rekanan pemberi layanan. Tersedia setelah pesanan dibayar,\ntermasuk bila pesanan kemudian dibatalkan atau selesai.",
+        "operationId": "clinic_lab_registration_payment_receipt",
+        "parameters": [
+          {
+            "name": "order_id",
+            "in": "path",
+            "description": "ID pesanan pendaftaran (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Bukti pembayaran.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PatientPaymentReceiptEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan akun pasien.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "3001: pesanan tidak ditemukan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "3214: pesanan belum dibayar sehingga bukti pembayaran belum ada.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "9003: layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/patient/v1/complaint-photo-upload-slots": {
       "post": {
         "tags": [
@@ -9402,6 +9489,92 @@
           }
         }
       },
+      "PatientPaymentReceiptDto": {
+        "type": "object",
+        "description": "Bukti pembayaran pesanan pendaftaran (US-804 AC1; tanpa data klinis). Aplikasi menampilkan bersama pernyataan bahwa\nRuang Sehat berperan sebagai platform yang menghubungkan pasien dengan rekanan pemberi layanan.",
+        "required": [
+          "order_id",
+          "transaction_number",
+          "paid_at",
+          "partner_name",
+          "method_code",
+          "method_name",
+          "service_price_idr",
+          "tax_idr",
+          "shipping_fee_idr",
+          "transaction_fee_idr",
+          "total_paid_idr"
+        ],
+        "properties": {
+          "method_code": {
+            "type": "string",
+            "example": "QRIS"
+          },
+          "method_name": {
+            "type": "string",
+            "description": "Nama metode pembayaran."
+          },
+          "order_id": {
+            "type": "string",
+            "example": "01890a5d-ac96-774b-bcce-b302099a8055"
+          },
+          "paid_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Waktu pembayaran diterima."
+          },
+          "partner_name": {
+            "type": "string",
+            "description": "Nama rekanan pemberi layanan."
+          },
+          "service_price_idr": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Harga layanan (satu angka)."
+          },
+          "shipping_fee_idr": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Ongkos kirim (Rp0 untuk pendaftaran klinik/lab)."
+          },
+          "tax_idr": {
+            "type": "integer",
+            "format": "int64",
+            "description": "PPN; Rp0 untuk layanan bebas PPN (sama dengan ringkasan pembayaran)."
+          },
+          "total_paid_idr": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Total yang dibayar = harga layanan + PPN + ongkos kirim + biaya transaksi."
+          },
+          "transaction_fee_idr": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Biaya transaksi metode (Rp0 untuk QRIS)."
+          },
+          "transaction_number": {
+            "type": "string",
+            "description": "Nomor transaksi (nomor pesanan).",
+            "example": "RS-270301-01Z0ZH"
+          }
+        }
+      },
+      "PatientPaymentReceiptEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons bukti pembayaran pesanan.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/PatientPaymentReceiptDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
       "PatientPaymentSimulationDto": {
         "type": "object",
         "description": "Rincian halaman bayar simulasi.",
@@ -11227,7 +11400,7 @@
     },
     {
       "name": "payment",
-      "description": "Ringkasan pembayaran dan bayar pesanan lewat payment gateway; halaman bayar simulasi hanya di mode simulasi (US-801 AC1/AC5, US-802)"
+      "description": "Ringkasan pembayaran, bayar pesanan lewat payment gateway, dan bukti pembayaran; halaman bayar simulasi hanya di mode simulasi (US-801 AC1/AC5, US-802, US-804)"
     }
   ]
 }

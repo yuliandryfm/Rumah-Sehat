@@ -57,6 +57,11 @@ pub use super::notification_job::{
 pub use super::patient_payment_config::{
     MAX_PATIENT_INSTRUCTION_MINUTES, PatientPayments, PatientPaymentsConfigError,
 };
+/// Job kedaluwarsa batas bayar PB-07 pesanan pendaftaran (TD-749 butir d; US-402 AC1, US-802 AC4).
+pub use super::patient_payment_expiry::{
+    UnpaidExpiry, UnpaidExpiryReport, UnpaidExpirySettings, expire_unpaid_registration,
+    run_unpaid_registration_expiry, sweep_unpaid_registrations,
+};
 pub use super::patient_payment_sink::PatientPaymentSink;
 pub use super::reference::{GatewayOrderRef, InvalidOrderRef, PaymentChannel, classify};
 pub use super::service::Ingested;

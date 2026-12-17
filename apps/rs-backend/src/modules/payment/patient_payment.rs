@@ -29,8 +29,8 @@ use super::error::PatientPaymentError as E;
 use super::fee::{PatientMethodCharge, patient_charges};
 use super::fee_service::patient_fees_at;
 use super::gateway::{
-    CreatePayment, DueMinutes, GatewayError, GatewayPaymentStatus, PaymentInstruction,
-    PaymentMethodCode,
+    CreatePayment, DueMinutes, GatewayError, GatewayPaymentStatus, PaymentGateway,
+    PaymentInstruction, PaymentMethodCode,
 };
 use super::notification_job::{ProcessOutcome, SinkOutcome};
 use super::patient_payment_config::PatientPayments;
@@ -680,7 +680,7 @@ pub(super) async fn start(
                 "patient_payment_attempt_created"
             );
             if let Some(old) = s.superseded {
-                cancel_at_gateway(payments, &old).await;
+                cancel_at_gateway(payments.gateway(), &old).await;
             }
         }
         Err(AuditedTxError::Work(StartFail::KeyTaken)) => {}
@@ -714,11 +714,11 @@ pub(super) async fn start(
 }
 
 /// Membatalkan instruksi lama di penyedia bila didukung (US-802 AC4 "bila penyedia mendukungnya"); best-effort.
-async fn cancel_at_gateway(payments: &PatientPayments, reference: &str) {
+pub(super) async fn cancel_at_gateway(gateway: &dyn PaymentGateway, reference: &str) {
     let Ok(r) = GatewayOrderRef::parse(reference) else {
         return;
     };
-    match payments.gateway().cancel_payment(&r).await {
+    match gateway.cancel_payment(&r).await {
         Ok(()) | Err(GatewayError::Unsupported) => {}
         Err(e) => tracing::warn!(error = e.as_str(), "patient_payment_cancel_failed"),
     }

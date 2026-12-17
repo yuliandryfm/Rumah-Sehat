@@ -2565,6 +2565,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/backoffice/v1/patient-payment-method-fees": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Tarif biaya layanan pembayaran segmen pasien yang berlaku dan yang mendatang, per metode (TD-749(g), AB-12). Metode
+         *     tanpa tarif berlaku tidak ditawarkan ke pasien (KEPUTUSAN-1802).
+         */
+        get: operations["patient_payment_method_fees_list"];
+        put?: never;
+        /**
+         * Menyimpan tarif satu metode segmen pasien, berlaku segera atau tanggal mendatang (TD-749(g)); E-14 dengan nilai lama
+         *     dan baru. QRIS hanya dapat dipotong dari bagian rekanan (pasien Rp0, AB-12 `[SRC-24]`); metode lain ditambahkan ke
+         *     total pasien (`1001` bila tidak sesuai). Pembayaran yang sudah dibuat tetap memakai tarif terkuncinya.
+         */
+        post: operations["patient_payment_method_fee_set"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/backoffice/v1/payment-allocations/{b2b_payment_allocation_id}/decision": {
         parameters: {
             query?: never;
@@ -6314,6 +6339,12 @@ export interface components {
             metadata: components["schemas"]["SuccessMetadata"];
         };
         /**
+         * @description Pihak yang menanggung biaya metode di segmen pasien (AB-12, KEPUTUSAN-1802): `patient` = ditambahkan ke total
+         *     yang dibayar pasien (non-QRIS), `partner_share` = dipotong dari bagian rekanan (hanya QRIS).
+         * @enum {string}
+         */
+        PatientChargedToDto: "patient" | "partner_share";
+        /**
          * @description Keadaan penonaktifan akun nonaktif (dari proses penonaktifan terakhir di server autentikasi).
          * @enum {string}
          */
@@ -6368,6 +6399,65 @@ export interface components {
          * @enum {string}
          */
         PatientFactorResetStateDto: "none" | "awaiting_confirmation" | "expired" | "processing" | "completed" | "failed";
+        /** @description Satu tarif segmen pasien (berlaku atau mendatang). */
+        PatientPaymentMethodFeeDto: {
+            charged_to: components["schemas"]["PatientChargedToDto"];
+            display_name: string;
+            /** Format: date-time */
+            effective_from: string;
+            fee_type: components["schemas"]["PaymentFeeTypeDto"];
+            /**
+             * Format: int64
+             * @description Kosong bila jenis tarif tanpa komponen tetap.
+             */
+            fixed_idr?: number | null;
+            method_code: string;
+            payment_method_fee_id: string;
+            /**
+             * Format: int32
+             * @description Kosong bila jenis tarif tanpa komponen persen.
+             */
+            percent_bp?: number | null;
+        };
+        /** @description `data` daftar tanpa paginasi, sama dengan `envelope::ItemList`. */
+        PatientPaymentMethodFeeList: {
+            items: components["schemas"]["PatientPaymentMethodFeeDto"][];
+        };
+        /** @description Respons daftar tarif biaya layanan pembayaran segmen pasien. */
+        PatientPaymentMethodFeeListEnvelope: {
+            data: components["schemas"]["PatientPaymentMethodFeeList"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /** @description Tarif baru satu metode segmen pasien (TD-749(g), AB-12). */
+        PatientPaymentMethodFeeRequest: {
+            charged_to: components["schemas"]["PatientChargedToDto"];
+            /**
+             * @description Nama metode yang tampil ke pasien.
+             * @example Virtual account BCA
+             */
+            display_name: string;
+            /**
+             * Format: date-time
+             * @description Kosong = berlaku segera; diisi wajib setelah sekarang.
+             */
+            effective_from?: string | null;
+            fee_type: components["schemas"]["PaymentFeeTypeDto"];
+            /**
+             * Format: int64
+             * @description Rupiah per transaksi; wajib untuk `fixed` dan `fixed_plus_percent`, selain itu harus kosong.
+             */
+            fixed_idr?: number | null;
+            /**
+             * @description Kode metode DOKU Checkout (huruf besar, angka, garis bawah), misalnya `QRIS` atau `VIRTUAL_ACCOUNT_BCA`.
+             * @example VIRTUAL_ACCOUNT_BCA
+             */
+            method_code: string;
+            /**
+             * Format: int32
+             * @description Basis poin (100 = 1%) dari harga layanan; wajib untuk `percent` dan `fixed_plus_percent`, selain itu kosong.
+             */
+            percent_bp?: number | null;
+        };
         /** @description Permintaan alokasi mutasi ke satu atau beberapa invoice. */
         PaymentAllocationCreateRequest: {
             /** @description 1-20 invoice berbeda. */
@@ -19758,6 +19848,149 @@ export interface operations {
             };
             /** @description Galat internal, termasuk pencatatan audit gagal (aksi dibatalkan). */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    patient_payment_method_fees_list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Tarif berlaku dan mendatang. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PatientPaymentMethodFeeListEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan Keuangan. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    patient_payment_method_fee_set: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PatientPaymentMethodFeeRequest"];
+            };
+        };
+        responses: {
+            /** @description Tarif tersimpan. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaymentMethodFeeSavedEnvelope"];
+                };
+            };
+            /** @description Badan permintaan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan Keuangan. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3005: waktu berlaku bentrok dengan tarif lain untuk metode yang sama. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 1005: badan permintaan terlalu besar. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 1004: Content-Type bukan application/json. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 1001: isian tidak valid (kode metode, komponen tarif, QRIS dibebankan ke pasien, metode lain dipotong dari bagian rekanan, tanggal lampau). */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

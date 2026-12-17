@@ -1004,7 +1004,7 @@ Index: `UQp (param_code, scope_key, effective_from) WHERE deleted_at IS NULL`. N
 
 #### A6.4 `payment_method_fee` (M, berlaku-mulai)
 
-Tarif biaya transaksi per metode pembayaran yang ditampilkan sebelum bayar (AB-12), diatur Keuangan. Daftar metode `[TIDAK DIKETAHUI]` sampai payment gateway dipilih (AB-25); pembebanan menunggu L-12. Sumber: ADR-015 butir 8, AB-12, AB-22, US-801 AC1. **Dimigrasi CR-057 Paket 1C** (`20261210300000_payment_method_fee.sql`, modul Pembayaran): segmen korporat diisi Keuangan di Back Office (US-1927), tanpa nilai awal; segmen pasien belum punya jalur tulis (A12 belum dibangun).
+Tarif biaya transaksi per metode pembayaran yang ditampilkan sebelum bayar (AB-12), diatur Keuangan. Daftar metode `[TIDAK DIKETAHUI]` sampai payment gateway dipilih (AB-25); pembebanan menunggu L-12. Sumber: ADR-015 butir 8, AB-12, AB-22, US-801 AC1. **Dimigrasi CR-057 Paket 1C** (`20261210300000_payment_method_fee.sql`, modul Pembayaran): segmen korporat diisi Keuangan di Back Office (US-1927), tanpa nilai awal; segmen pasien diisi Keuangan di Back Office dengan aturan yang sama (TD-749(g): `/backoffice/v1/patient-payment-method-fees`, QRIS hanya `partner_share`, metode lain hanya `patient`, kode metode cukup berformat kode DOKU karena daftar metode pasien belum ditetapkan), dibaca ringkasan pembayaran pasien (US-802 slice 2, KEPUTUSAN-1802).
 
 | Kolom | Tipe | Null | Kunci | Sensitivitas | Keterangan |
 | --- | --- | --- | --- | --- | --- |

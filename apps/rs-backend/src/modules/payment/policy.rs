@@ -2,9 +2,10 @@
 
 use authz::{AdminSubRole, Policy};
 
-/// Membaca dan mengisi tarif biaya layanan pembayaran segmen korporat: hanya Keuangan (US-1927, ADR-036 butir 5 "diatur
-/// Keuangan", DD A6.4). Sub-peran lain `403` (tercatat middleware), realm lain `401`.
-pub(super) fn corporate_payment_fees() -> Policy {
+/// Membaca dan mengisi tarif biaya layanan pembayaran segmen korporat dan pasien: hanya Keuangan (US-1927, ADR-015
+/// butir 8 dan ADR-036 butir 5 "diatur Keuangan", DD A6.4; segmen pasien TD-749(g)). Sub-peran lain `403` (tercatat
+/// middleware), realm lain `401`.
+pub(super) fn payment_method_fees() -> Policy {
     Policy::rs_admin(&[AdminSubRole::Finance])
 }
 

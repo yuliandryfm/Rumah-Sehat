@@ -2,10 +2,11 @@
 
 pub use super::error::OrderingError;
 pub use super::payment_link::{
-    LockedFee, LockedRegistration, PATIENT_ORDER_ENTITY, PaidConfirmation, PayableRegistration,
-    RegistrationPrice, ServicePrice, SystemTransitionError, confirm_paid_in_tx,
-    expire_unpaid_in_tx, insert_price_lock_in_tx, lock_registration_in_tx, payable_registration,
-    price_lock_fee,
+    ElapsedHoldExpiry, LockedFee, LockedRegistration, PATIENT_ORDER_ENTITY, PaidConfirmation,
+    PayableRegistration, ReceiptPricing, RegistrationPrice, ServicePrice, SystemTransitionError,
+    confirm_paid_in_tx, elapsed_hold_orders, expire_elapsed_hold_in_tx, expire_unpaid_in_tx,
+    insert_price_lock_in_tx, lock_registration_in_tx, payable_registration, price_lock_fee,
+    receipt_pricing,
 };
 pub use super::reminder::{
     ReminderReport, ReminderSettings, run_appointment_reminders, sweep_appointment_reminders,

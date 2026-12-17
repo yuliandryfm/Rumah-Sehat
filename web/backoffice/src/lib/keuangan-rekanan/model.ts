@@ -89,18 +89,73 @@ export function namaSama(a: string, b: string): boolean {
 // ---------------------------------------------------------------- tarif biaya layanan pembayaran (CR-057 Paket 1C)
 
 export type JenisTarif = S["PaymentFeeTypeDto"];
+/** Pembebanan segmen korporat (ADR-036 butir 5). */
 export type Pembebanan = S["CorporateChargedToDto"];
+/** Pembebanan segmen pasien (AB-12, KEPUTUSAN-1802). */
+export type PembebananPasien = S["PatientChargedToDto"];
 export type TarifMetode = S["PaymentMethodFeeDto"];
 
-/** Kelompok metode korporat yang diputuskan pemilik ([USER] P3): virtual account per bank, QRIS, kartu kredit. */
-export type KelompokMetode = "va" | "qris" | "kartu";
+/**
+ * Kelompok metode di formulir. Korporat hanya `va`, `qris`, `kartu` ([USER] P3). Pasien juga `lain` (kode DOKU lain,
+ * misalnya e-wallet) karena daftar metode pasien belum ditetapkan (AB-25, PT-36).
+ */
+export type KelompokMetode = "va" | "qris" | "kartu" | "lain";
+
+/** Segmen pembayar tarif (`payment_method_fee.segment`). */
+export type Segmen = "pasien" | "korporat";
+
+/** Teks dan aturan tampilan per segmen. Aturan pembebanan sebenarnya diperiksa server (`1001`). */
+export interface KonfigSegmen {
+  readonly label: string;
+  /** Siapa yang membayar, untuk kalimat ("pasien", "HR"). */
+  readonly pembayar: string;
+  /** Pihak yang dipotong MDR QRIS ("klinik", "rekanan"). */
+  readonly rekanan: string;
+  /** Dasar persentase. */
+  readonly dasar: string;
+  /** Contoh dasar untuk pratinjau (ilustrasi hitungan, bukan angka bisnis). */
+  readonly contohDasar: number;
+  readonly kelompok: readonly KelompokMetode[];
+  readonly bantu: string;
+  readonly tanpaTarif: string;
+}
+
+export const SEGMEN: Readonly<Record<Segmen, KonfigSegmen>> = {
+  pasien: {
+    label: "Pasien",
+    pembayar: "pasien",
+    rekanan: "rekanan",
+    dasar: "harga layanan",
+    contohDasar: 150_000,
+    kelompok: ["va", "qris", "kartu", "lain"],
+    bantu:
+      "Tarif per metode untuk pembayaran pesanan pasien di aplikasi. Biaya metode selain QRIS ditambahkan ke total yang dibayar pasien dan tampil sebelum pasien membayar. QRIS tanpa biaya bagi pasien; MDR-nya dipotong dari bagian rekanan.",
+    tanpaTarif: "Pasien belum dapat membayar pesanan di aplikasi. Metode tanpa tarif berlaku tidak ditawarkan.",
+  },
+  korporat: {
+    label: "Korporat",
+    pembayar: "HR",
+    rekanan: "klinik",
+    dasar: "total invoice",
+    contohDasar: 10_000_000,
+    kelompok: ["va", "qris", "kartu"],
+    bantu:
+      "Tarif per metode untuk pembayaran invoice korporat. Biaya metode selain QRIS ditambahkan ke tagihan HR; biaya QRIS tidak dibebankan ke HR dan dipotong dari bagian klinik.",
+    tanpaTarif: "HR belum dapat memilih metode pembayaran. Metode tanpa tarif berlaku tidak ditawarkan.",
+  },
+};
 
 export const LABEL_JENIS_TARIF: Readonly<Record<JenisTarif, string>> = {
   none: "Tanpa biaya",
   fixed: "Nominal tetap",
-  percent: "Persentase dari total invoice",
+  percent: "Persentase",
   fixed_plus_percent: "Nominal tetap + persentase",
 };
+
+/** Label jenis tarif dengan dasar persentase segmen: "Persentase dari harga layanan". */
+export function labelJenisTarif(jenis: JenisTarif, segmen: Segmen): string {
+  return jenis === "percent" ? `Persentase dari ${SEGMEN[segmen].dasar}` : LABEL_JENIS_TARIF[jenis];
+}
 
 /** Siapa yang menanggung biaya metode (ADR-036 butir 5): QRIS dipotong dari bagian klinik, metode lain ke HR. */
 export const LABEL_PEMBEBANAN: Readonly<Record<Pembebanan, Label>> = {
@@ -108,11 +163,38 @@ export const LABEL_PEMBEBANAN: Readonly<Record<Pembebanan, Label>> = {
   partner_share: { label: "Dipotong dari bagian klinik", tone: "neutral" },
 };
 
-/** Kode metode DOKU (`payment_method_types`); kode bank VA huruf besar, angka, garis bawah. */
-export function kodeMetode(kelompok: KelompokMetode, bank: string): string {
+/** Segmen pasien (AB-12): QRIS dipotong dari bagian rekanan, metode lain ditambahkan ke total pasien. */
+export const LABEL_PEMBEBANAN_PASIEN: Readonly<Record<PembebananPasien, Label>> = {
+  patient: { label: "Ditambahkan ke total pasien", tone: "info" },
+  partner_share: { label: "Dipotong dari bagian rekanan", tone: "neutral" },
+};
+
+/** Label pembebanan sesuai segmen; kode di luar segmennya (tidak pernah dikirim server) = netral apa adanya. */
+export function labelPembebanan(segmen: Segmen, kode: string): Label {
+  const peta: Readonly<Record<string, Label>> = segmen === "pasien" ? LABEL_PEMBEBANAN_PASIEN : LABEL_PEMBEBANAN;
+  return peta[kode] ?? { label: kode, tone: "neutral" };
+}
+
+/** Teks isian kode menjadi kode DOKU: huruf besar, spasi atau tanda hubung menjadi `_`. */
+function rapikanKode(v: string): string {
+  return v.trim().toUpperCase().replace(/[\s-]+/g, "_");
+}
+
+/**
+ * Kode metode DOKU (`payment_method_types`); kode bank VA huruf besar, angka, garis bawah. Untuk `lain`, `isian` adalah
+ * kode metode lengkap.
+ */
+export function kodeMetode(kelompok: KelompokMetode, isian: string): string {
   if (kelompok === "qris") return "QRIS";
   if (kelompok === "kartu") return "CREDIT_CARD";
-  return `VIRTUAL_ACCOUNT_${bank.trim().toUpperCase().replace(/[\s-]+/g, "_")}`;
+  if (kelompok === "lain") return rapikanKode(isian);
+  return `VIRTUAL_ACCOUNT_${rapikanKode(isian)}`;
+}
+
+/** Kode metode lain sah: format kode penyedia sama dengan server (`^[A-Z][A-Z0-9_]{1,63}$`), bukan QRIS. */
+export function kodeLainSah(isian: string): boolean {
+  const k = kodeMetode("lain", isian);
+  return /^[A-Z][A-Z0-9_]{1,63}$/.test(k) && k !== "QRIS";
 }
 
 /** Kode bank VA sah: huruf besar/kecil, angka, garis bawah, spasi atau tanda hubung (dirapikan menjadi `_`). */
@@ -124,6 +206,11 @@ export function kodeBankSah(bank: string): boolean {
 /** Pembebanan mengikuti metode: QRIS ke bagian klinik, selain itu ke HR (server menolak kombinasi lain, US-1927 AC2). */
 export function pembebananUntuk(kelompok: KelompokMetode): Pembebanan {
   return kelompok === "qris" ? "partner_share" : "payer";
+}
+
+/** Pembebanan segmen pasien (AB-12): QRIS ke bagian rekanan, selain itu ditambahkan ke total pasien. */
+export function pembebananPasienUntuk(kelompok: KelompokMetode): PembebananPasien {
+  return kelompok === "qris" ? "partner_share" : "patient";
 }
 
 /**
@@ -165,7 +252,7 @@ export function ringkasTarif(t: Pick<TarifMetode, "fee_type" | "fixed_idr" | "pe
 }
 
 /**
- * Contoh biaya atas total invoice `dasar` dengan rumus server (tetap + persen dibulatkan setengah ke atas ke Rupiah
+ * Contoh biaya atas `dasar` (total invoice atau harga layanan) dengan rumus server (tetap + persen dibulatkan setengah ke atas ke Rupiah
  * penuh). Hanya pratinjau di formulir; nilai yang dibayar selalu dihitung server.
  */
 export function contohBiaya(t: Pick<TarifMetode, "fee_type" | "fixed_idr" | "percent_bp">, dasar: number): number {

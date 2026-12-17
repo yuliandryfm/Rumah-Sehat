@@ -212,6 +212,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/patient/v1/clinic-lab-registrations/{order_id}/payment-receipt": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Bukti pembayaran pendaftaran klinik/lab Anda (US-804 AC1): nomor transaksi, waktu bayar, rincian harga (harga layanan,
+         *     PPN, ongkos kirim, biaya transaksi, total), metode, dan nama rekanan pemberi layanan. Tersedia setelah pesanan dibayar,
+         *     termasuk bila pesanan kemudian dibatalkan atau selesai.
+         */
+        get: operations["clinic_lab_registration_payment_receipt"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/patient/v1/complaint-photo-upload-slots": {
         parameters: {
             query?: never;
@@ -2657,6 +2678,60 @@ export interface components {
             data: components["schemas"]["PatientPaymentOptionsDto"];
             metadata: components["schemas"]["SuccessMetadata"];
         };
+        /**
+         * @description Bukti pembayaran pesanan pendaftaran (US-804 AC1; tanpa data klinis). Aplikasi menampilkan bersama pernyataan bahwa
+         *     Ruang Sehat berperan sebagai platform yang menghubungkan pasien dengan rekanan pemberi layanan.
+         */
+        PatientPaymentReceiptDto: {
+            /** @example QRIS */
+            method_code: string;
+            /** @description Nama metode pembayaran. */
+            method_name: string;
+            /** @example 01890a5d-ac96-774b-bcce-b302099a8055 */
+            order_id: string;
+            /**
+             * Format: date-time
+             * @description Waktu pembayaran diterima.
+             */
+            paid_at: string;
+            /** @description Nama rekanan pemberi layanan. */
+            partner_name: string;
+            /**
+             * Format: int64
+             * @description Harga layanan (satu angka).
+             */
+            service_price_idr: number;
+            /**
+             * Format: int64
+             * @description Ongkos kirim (Rp0 untuk pendaftaran klinik/lab).
+             */
+            shipping_fee_idr: number;
+            /**
+             * Format: int64
+             * @description PPN; Rp0 untuk layanan bebas PPN (sama dengan ringkasan pembayaran).
+             */
+            tax_idr: number;
+            /**
+             * Format: int64
+             * @description Total yang dibayar = harga layanan + PPN + ongkos kirim + biaya transaksi.
+             */
+            total_paid_idr: number;
+            /**
+             * Format: int64
+             * @description Biaya transaksi metode (Rp0 untuk QRIS).
+             */
+            transaction_fee_idr: number;
+            /**
+             * @description Nomor transaksi (nomor pesanan).
+             * @example RS-270301-01Z0ZH
+             */
+            transaction_number: string;
+        };
+        /** @description Bentuk dokumentasi respons bukti pembayaran pesanan. */
+        PatientPaymentReceiptEnvelope: {
+            data: components["schemas"]["PatientPaymentReceiptDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
         /** @description Rincian halaman bayar simulasi. */
         PatientPaymentSimulationDto: {
             attempt: components["schemas"]["PatientPaymentAttemptDto"];
@@ -4392,6 +4467,74 @@ export interface operations {
             };
             /** @description 3001: pesanan tidak ditemukan. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 9003: layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    clinic_lab_registration_payment_receipt: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID pesanan pendaftaran (UUID). */
+                order_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Bukti pembayaran. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PatientPaymentReceiptEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan akun pasien. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3001: pesanan tidak ditemukan. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3214: pesanan belum dibayar sehingga bukti pembayaran belum ada. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
