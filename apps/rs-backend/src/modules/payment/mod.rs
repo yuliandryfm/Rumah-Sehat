@@ -14,6 +14,10 @@
 //! CR-057 Paket 1C (US-1927, ADR-036 butir 5): tarif biaya layanan pembayaran per segmen dan metode
 //! (`payment_method_fee`, DD A6.4), diatur Keuangan di Back Office, dan perhitungan biaya metode untuk invoice
 //! korporat (`fee`).
+//!
+//! US-802 slice 2 (KEPUTUSAN-1797): pembayaran pesanan pendaftaran klinik/lab oleh pasien (`patient_payment*`, DD
+//! A12.1-A12.6): ringkasan pembayaran dengan biaya metode segmen pasien (AB-12), percobaan dengan harga terkunci
+//! (`ordering::api`, DD A8.6), penerima kanal pasien pemroses notifikasi, dan halaman bayar simulasi.
 
 use crate::app::AppState;
 use authz::PolicyRouter;
@@ -32,6 +36,11 @@ mod gateway;
 mod http;
 mod json_text;
 mod notification_job;
+mod patient_payment;
+mod patient_payment_config;
+mod patient_payment_http;
+mod patient_payment_repo;
+mod patient_payment_sink;
 mod policy;
 mod reference;
 mod repo;
@@ -45,4 +54,9 @@ pub(crate) fn webhook_router() -> PolicyRouter<AppState> {
 /// Rute Back Office tarif biaya layanan pembayaran korporat (`openapi/backoffice.json`).
 pub(crate) fn backoffice_router() -> PolicyRouter<AppState> {
     fee_http::router()
+}
+
+/// Rute aplikasi pasien pembayaran pesanan (`openapi/pasien.json`, US-802 slice 2).
+pub(crate) fn patient_router() -> PolicyRouter<AppState> {
+    patient_payment_http::router()
 }

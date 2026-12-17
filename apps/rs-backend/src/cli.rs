@@ -1491,6 +1491,37 @@ async fn serve(config: ApiConfig) -> std::io::Result<()> {
             state.with_corporate_payments(payments)
         }
     };
+    // US-802 slice 2 (KEPUTUSAN-1797): pembayaran pesanan pasien hanya dalam mode simulasi (DOKU tiruan); mode itu sudah
+    // ditolak saat memuat konfigurasi di production. Tanpa konfigurasi = tidak dipasang (`409` `3213`).
+    let state = match &config.patient_payments {
+        None => {
+            tracing::info!("patient_payments_not_configured");
+            state
+        }
+        Some(settings) => {
+            let pool = state.pool().clone();
+            let clock = state.shared_clock();
+            let simulation = Arc::new(
+                crate::modules::payment::api::DokuSimulation::new(
+                    pool.clone(),
+                    &settings.simulation_page_url,
+                )
+                .map_err(|_| setup_failed("patient_payment_simulation"))?,
+            );
+            let payments = crate::modules::payment::api::PatientPayments::simulated(
+                pool,
+                clock,
+                simulation,
+                settings.max_instruction_minutes,
+            )
+            .map_err(|_| setup_failed("patient_payments"))?;
+            tracing::warn!(
+                max_instruction_minutes = settings.max_instruction_minutes,
+                "patient_payments_simulation_mode"
+            );
+            state.with_patient_payments(payments)
+        }
+    };
     let state = match audit_reader {
         Some(reader) => state.with_audit_log(reader),
         None => state,

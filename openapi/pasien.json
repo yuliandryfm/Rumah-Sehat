@@ -1040,6 +1040,249 @@
         ]
       }
     },
+    "/patient/v1/clinic-lab-registrations/{order_id}/payment-attempts": {
+      "post": {
+        "tags": [
+          "payment"
+        ],
+        "summary": "Bayar pendaftaran klinik/lab Anda dengan metode terpilih (US-802 AC1, AC4; US-801 AC5): harga dikunci, pembayaran\ndibuat di payment gateway dengan nominal sama dengan total yang disetujui, lalu aplikasi diarahkan ke halaman\npembayaran. Instruksi aktif sebelumnya ditutup (berganti metode). Kiriman ulang dengan `Idempotency-Key` dan isian\nyang sama mengembalikan instruksi yang sama.",
+        "operationId": "clinic_lab_registration_payment_start",
+        "parameters": [
+          {
+            "name": "order_id",
+            "in": "path",
+            "description": "ID pesanan pendaftaran (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "UUID per tindakan Bayar; dipakai ulang hanya untuk mengirim ulang isian yang sama (KU-05).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PatientPaymentAttemptRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Instruksi pembayaran (baru atau kiriman ulang dengan kunci yang sama).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PatientPaymentInstructionEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "1003: Idempotency-Key tidak ada/bukan UUID, atau badan tidak dapat dibaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan akun pasien.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "3001: pesanan tidak ditemukan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "3210: pesanan tidak dapat dibayar (bukan Menunggu pembayaran atau batas bayar habis). 3211: metode tidak tersedia. 3212: total berubah; tampilkan total terbaru dan minta persetujuan. 3213: pembayaran belum dapat dibuat. 3006: kunci idempotensi dipakai dengan isian berbeda. 3005: status berubah bersamaan; coba lagi.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "1005: badan permintaan terlalu besar.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "1004: badan bukan application/json.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "1001: isian tidak valid atau field tidak dikenal.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "4002: payment gateway menolak atau tidak menjawab dengan benar.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "9003: layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "4001: payment gateway melewati batas waktu; kirim ulang dengan kunci yang sama.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/patient/v1/clinic-lab-registrations/{order_id}/payment-options": {
+      "get": {
+        "tags": [
+          "payment"
+        ],
+        "summary": "Ringkasan pembayaran pendaftaran klinik/lab Anda (US-801 AC1): harga layanan, PPN, ongkos kirim, metode yang dapat\ndipilih beserta biaya transaksi dan total yang dihitung server (QRIS tanpa biaya transaksi), batas bayar, dan\npercobaan terakhir. Metode yang belum dapat dipakai tidak ditampilkan.",
+        "operationId": "clinic_lab_registration_payment_options",
+        "parameters": [
+          {
+            "name": "order_id",
+            "in": "path",
+            "description": "ID pesanan pendaftaran (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Ringkasan pembayaran.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PatientPaymentOptionsEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan akun pasien.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "3001: pesanan tidak ditemukan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "9003: layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/patient/v1/complaint-photo-upload-slots": {
       "post": {
         "tags": [
@@ -5002,6 +5245,240 @@
         ]
       }
     },
+    "/patient/v1/payment-simulations/{gateway_order_ref}": {
+      "get": {
+        "tags": [
+          "payment"
+        ],
+        "summary": "Rincian halaman bayar simulasi (mode simulasi saja, KEPUTUSAN-1773/1797; di luar itu `404`).",
+        "operationId": "patient_payment_simulation_view",
+        "parameters": [
+          {
+            "name": "gateway_order_ref",
+            "in": "path",
+            "description": "Referensi pembayaran (PP-YYMMDD-XXXXXX).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Rincian pembayaran simulasi.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PatientPaymentSimulationEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan akun pasien.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "3001: mode simulasi tidak aktif atau referensi tidak ditemukan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "9003: layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/patient/v1/payment-simulations/{gateway_order_ref}/outcomes": {
+      "post": {
+        "tags": [
+          "payment"
+        ],
+        "summary": "Pilih hasil pembayaran simulasi (mode simulasi saja). Hasil berjalan lewat jalur notifikasi dan cek status yang sama\ndengan payment gateway asli: berhasil mengonfirmasi pesanan; gagal atau kedaluwarsa menutup percobaan sehingga metode\nlain dapat dipilih.",
+        "operationId": "patient_payment_simulation_outcome",
+        "parameters": [
+          {
+            "name": "gateway_order_ref",
+            "in": "path",
+            "description": "Referensi pembayaran (PP-YYMMDD-XXXXXX).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PatientPaymentSimulationOutcomeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Hasil diterapkan; rincian terbaru.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PatientPaymentSimulationEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "1003: badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan akun pasien.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "3001: mode simulasi tidak aktif atau referensi tidak ditemukan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "3210: percobaan tidak lagi menunggu pembayaran.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "1005: badan permintaan terlalu besar.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "1004: badan bukan application/json.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "1001: isian tidak valid atau field tidak dikenal.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "4002: cek status payment gateway gagal.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "9003: layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "4001: cek status payment gateway melewati batas waktu.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/patient/v1/profile": {
       "get": {
         "tags": [
@@ -8709,6 +9186,288 @@
           "lab"
         ]
       },
+      "PatientPaymentAttemptDto": {
+        "type": "object",
+        "description": "Percobaan pembayaran (tanpa referensi penyedia).",
+        "required": [
+          "payment_attempt_id",
+          "method_code",
+          "amount_idr",
+          "status",
+          "created_at",
+          "expires_at"
+        ],
+        "properties": {
+          "amount_idr": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Nominal yang dibayar (total terkunci)."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Batas waktu pembayaran instruksi (tidak pernah melewati batas penahanan slot)."
+          },
+          "method_code": {
+            "type": "string"
+          },
+          "payment_attempt_id": {
+            "type": "string",
+            "example": "01890a5d-ac96-774b-bcce-b302099a8062"
+          },
+          "status": {
+            "$ref": "#/components/schemas/PaymentAttemptStatusDto",
+            "description": "Status efektif: instruksi yang lewat masa berlaku tampil `expired`."
+          }
+        }
+      },
+      "PatientPaymentAttemptRequest": {
+        "type": "object",
+        "description": "Isian pembuatan percobaan pembayaran.",
+        "required": [
+          "method_code",
+          "payment_method_fee_id",
+          "total_idr"
+        ],
+        "properties": {
+          "method_code": {
+            "type": "string",
+            "example": "QRIS"
+          },
+          "payment_method_fee_id": {
+            "type": "string",
+            "example": "01890a5d-ac96-774b-bcce-b302099a8061"
+          },
+          "total_idr": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Total yang ditampilkan dan disetujui pasien (US-801 AC5: berbeda dari perhitungan server = `3212`)."
+          }
+        },
+        "additionalProperties": false
+      },
+      "PatientPaymentInstructionDto": {
+        "type": "object",
+        "description": "Instruksi pembayaran: tautan halaman pembayaran (jangan disimpan atau dicatat).",
+        "required": [
+          "attempt",
+          "payment_url"
+        ],
+        "properties": {
+          "attempt": {
+            "$ref": "#/components/schemas/PatientPaymentAttemptDto"
+          },
+          "payment_url": {
+            "type": "string",
+            "description": "Tautan halaman pembayaran payment gateway (mode simulasi: halaman bayar tiruan berlabel SIMULASI).",
+            "example": "https://sandbox.doku.com/checkout-link-v2/contoh"
+          }
+        }
+      },
+      "PatientPaymentInstructionEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons instruksi pembayaran pesanan.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/PatientPaymentInstructionDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "PatientPaymentMethodDto": {
+        "type": "object",
+        "description": "Satu metode pembayaran yang dapat dipilih, dengan biaya transaksi dan total yang dihitung server (US-801 AC1).",
+        "required": [
+          "payment_method_fee_id",
+          "method_code",
+          "display_name",
+          "transaction_fee_idr",
+          "total_idr"
+        ],
+        "properties": {
+          "display_name": {
+            "type": "string"
+          },
+          "method_code": {
+            "type": "string",
+            "example": "VIRTUAL_ACCOUNT_BCA"
+          },
+          "payment_method_fee_id": {
+            "type": "string",
+            "description": "Tarif yang dipakai (dikirim kembali saat membayar; tarif berubah = `3212`).",
+            "example": "01890a5d-ac96-774b-bcce-b302099a8061"
+          },
+          "total_idr": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Total yang dibayar = harga layanan + PPN + biaya transaksi."
+          },
+          "transaction_fee_idr": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Biaya transaksi metode ini (Rp0 untuk QRIS, AB-12)."
+          }
+        }
+      },
+      "PatientPaymentOptionsDto": {
+        "type": "object",
+        "description": "Ringkasan pembayaran satu pesanan pendaftaran (US-801 AC1).",
+        "required": [
+          "order_id",
+          "payable",
+          "shipping_fee_idr",
+          "methods"
+        ],
+        "properties": {
+          "attempt": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PatientPaymentAttemptDto",
+                "description": "Percobaan terakhir, bila ada."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "methods": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PatientPaymentMethodDto"
+            },
+            "description": "Metode yang dapat dipilih; kosong = belum dapat dibayar."
+          },
+          "order_id": {
+            "type": "string",
+            "example": "01890a5d-ac96-774b-bcce-b302099a8055"
+          },
+          "payable": {
+            "type": "boolean",
+            "description": "Pesanan \"Menunggu pembayaran\", batas bayar belum habis, dan pembayaran dapat dibuat."
+          },
+          "payment_due_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Batas bayar (penahanan slot PB-07); kosong bila pesanan tidak lagi menunggu pembayaran."
+          },
+          "service_price_idr": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Harga layanan (satu angka); kosong bila pembayaran belum dapat dibuat."
+          },
+          "shipping_fee_idr": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Ongkos kirim (selalu Rp0 untuk pendaftaran klinik/lab)."
+          },
+          "tax_idr": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "PPN; Rp0 untuk layanan bebas PPN. Kosong bila pembayaran belum dapat dibuat."
+          }
+        }
+      },
+      "PatientPaymentOptionsEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons ringkasan pembayaran pesanan.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/PatientPaymentOptionsDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "PatientPaymentSimulationDto": {
+        "type": "object",
+        "description": "Rincian halaman bayar simulasi.",
+        "required": [
+          "gateway_order_ref",
+          "order_id",
+          "order_number",
+          "attempt"
+        ],
+        "properties": {
+          "attempt": {
+            "$ref": "#/components/schemas/PatientPaymentAttemptDto"
+          },
+          "gateway_order_ref": {
+            "type": "string",
+            "description": "Referensi pembayaran (`PP-YYMMDD-XXXXXX`).",
+            "example": "PP-270301-01Z0ZH"
+          },
+          "order_id": {
+            "type": "string",
+            "example": "01890a5d-ac96-774b-bcce-b302099a8055"
+          },
+          "order_number": {
+            "type": "string",
+            "example": "RS-270301-01Z0ZH"
+          }
+        }
+      },
+      "PatientPaymentSimulationEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons halaman bayar simulasi.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/PatientPaymentSimulationDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "PatientPaymentSimulationOutcomeDto": {
+        "type": "string",
+        "description": "Hasil pembayaran simulasi pilihan pengguna demo.",
+        "enum": [
+          "paid",
+          "failed",
+          "expired"
+        ]
+      },
+      "PatientPaymentSimulationOutcomeRequest": {
+        "type": "object",
+        "description": "Isian hasil simulasi.",
+        "required": [
+          "outcome"
+        ],
+        "properties": {
+          "outcome": {
+            "$ref": "#/components/schemas/PatientPaymentSimulationOutcomeDto"
+          }
+        },
+        "additionalProperties": false
+      },
       "PatientServiceDto": {
         "type": "object",
         "description": "Satu layanan rekanan.",
@@ -8785,6 +9544,17 @@
             "$ref": "#/components/schemas/SuccessMetadata"
           }
         }
+      },
+      "PaymentAttemptStatusDto": {
+        "type": "string",
+        "description": "Status percobaan pembayaran untuk pasien.",
+        "enum": [
+          "pending",
+          "succeeded",
+          "failed",
+          "expired",
+          "cancelled"
+        ]
       },
       "PriceOfferDto": {
         "type": "object",
@@ -10454,6 +11224,10 @@
     {
       "name": "clinic-lab-registration",
       "description": "Pesan pendaftaran klinik atau lab: slot ditahan selama PB-07 dan pesanan menunggu pembayaran (US-402), detail dan riwayat (dasar US-403, US-406)"
+    },
+    {
+      "name": "payment",
+      "description": "Ringkasan pembayaran dan bayar pesanan lewat payment gateway; halaman bayar simulasi hanya di mode simulasi (US-801 AC1/AC5, US-802)"
     }
   ]
 }

@@ -967,6 +967,8 @@ impl World {
         .execute(&self.app)
         .await
         .unwrap();
+        // Sejak US-802 slice 2 Terkonfirmasi dari Menunggu pembayaran wajib punya tangkapan dana.
+        common::patient_order_capture_fixture(order).await;
         sqlx::query(
             "UPDATE app.order_state SET status = 'confirmed', version = 2, updated_at = now() \
               WHERE patient_order_id = $1 AND version = 1",

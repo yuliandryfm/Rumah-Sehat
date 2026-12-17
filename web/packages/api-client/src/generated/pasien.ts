@@ -169,6 +169,49 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/patient/v1/clinic-lab-registrations/{order_id}/payment-attempts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Bayar pendaftaran klinik/lab Anda dengan metode terpilih (US-802 AC1, AC4; US-801 AC5): harga dikunci, pembayaran
+         *     dibuat di payment gateway dengan nominal sama dengan total yang disetujui, lalu aplikasi diarahkan ke halaman
+         *     pembayaran. Instruksi aktif sebelumnya ditutup (berganti metode). Kiriman ulang dengan `Idempotency-Key` dan isian
+         *     yang sama mengembalikan instruksi yang sama.
+         */
+        post: operations["clinic_lab_registration_payment_start"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/patient/v1/clinic-lab-registrations/{order_id}/payment-options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Ringkasan pembayaran pendaftaran klinik/lab Anda (US-801 AC1): harga layanan, PPN, ongkos kirim, metode yang dapat
+         *     dipilih beserta biaya transaksi dan total yang dihitung server (QRIS tanpa biaya transaksi), batas bayar, dan
+         *     percobaan terakhir. Metode yang belum dapat dipakai tidak ditampilkan.
+         */
+        get: operations["clinic_lab_registration_payment_options"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/patient/v1/complaint-photo-upload-slots": {
         parameters: {
             query?: never;
@@ -940,6 +983,44 @@ export interface paths {
         get: operations["patient_partner_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/patient/v1/payment-simulations/{gateway_order_ref}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Rincian halaman bayar simulasi (mode simulasi saja, KEPUTUSAN-1773/1797; di luar itu `404`). */
+        get: operations["patient_payment_simulation_view"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/patient/v1/payment-simulations/{gateway_order_ref}/outcomes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Pilih hasil pembayaran simulasi (mode simulasi saja). Hasil berjalan lewat jalur notifikasi dan cek status yang sama
+         *     dengan payment gateway asli: berhasil mengonfirmasi pesanan; gagal atau kedaluwarsa menutup percobaan sehingga metode
+         *     lain dapat dipilih.
+         */
+        post: operations["patient_payment_simulation_outcome"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2474,6 +2555,135 @@ export interface components {
          * @enum {string}
          */
         PatientPartnerTypeDto: "clinic" | "lab";
+        /** @description Percobaan pembayaran (tanpa referensi penyedia). */
+        PatientPaymentAttemptDto: {
+            /**
+             * Format: int64
+             * @description Nominal yang dibayar (total terkunci).
+             */
+            amount_idr: number;
+            /** Format: date-time */
+            created_at: string;
+            /**
+             * Format: date-time
+             * @description Batas waktu pembayaran instruksi (tidak pernah melewati batas penahanan slot).
+             */
+            expires_at: string;
+            method_code: string;
+            /** @example 01890a5d-ac96-774b-bcce-b302099a8062 */
+            payment_attempt_id: string;
+            /** @description Status efektif: instruksi yang lewat masa berlaku tampil `expired`. */
+            status: components["schemas"]["PaymentAttemptStatusDto"];
+        };
+        /** @description Isian pembuatan percobaan pembayaran. */
+        PatientPaymentAttemptRequest: {
+            /** @example QRIS */
+            method_code: string;
+            /** @example 01890a5d-ac96-774b-bcce-b302099a8061 */
+            payment_method_fee_id: string;
+            /**
+             * Format: int64
+             * @description Total yang ditampilkan dan disetujui pasien (US-801 AC5: berbeda dari perhitungan server = `3212`).
+             */
+            total_idr: number;
+        };
+        /** @description Instruksi pembayaran: tautan halaman pembayaran (jangan disimpan atau dicatat). */
+        PatientPaymentInstructionDto: {
+            attempt: components["schemas"]["PatientPaymentAttemptDto"];
+            /**
+             * @description Tautan halaman pembayaran payment gateway (mode simulasi: halaman bayar tiruan berlabel SIMULASI).
+             * @example https://sandbox.doku.com/checkout-link-v2/contoh
+             */
+            payment_url: string;
+        };
+        /** @description Bentuk dokumentasi respons instruksi pembayaran pesanan. */
+        PatientPaymentInstructionEnvelope: {
+            data: components["schemas"]["PatientPaymentInstructionDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /** @description Satu metode pembayaran yang dapat dipilih, dengan biaya transaksi dan total yang dihitung server (US-801 AC1). */
+        PatientPaymentMethodDto: {
+            display_name: string;
+            /** @example VIRTUAL_ACCOUNT_BCA */
+            method_code: string;
+            /**
+             * @description Tarif yang dipakai (dikirim kembali saat membayar; tarif berubah = `3212`).
+             * @example 01890a5d-ac96-774b-bcce-b302099a8061
+             */
+            payment_method_fee_id: string;
+            /**
+             * Format: int64
+             * @description Total yang dibayar = harga layanan + PPN + biaya transaksi.
+             */
+            total_idr: number;
+            /**
+             * Format: int64
+             * @description Biaya transaksi metode ini (Rp0 untuk QRIS, AB-12).
+             */
+            transaction_fee_idr: number;
+        };
+        /** @description Ringkasan pembayaran satu pesanan pendaftaran (US-801 AC1). */
+        PatientPaymentOptionsDto: {
+            attempt?: components["schemas"]["PatientPaymentAttemptDto"] | null;
+            /** @description Metode yang dapat dipilih; kosong = belum dapat dibayar. */
+            methods: components["schemas"]["PatientPaymentMethodDto"][];
+            /** @example 01890a5d-ac96-774b-bcce-b302099a8055 */
+            order_id: string;
+            /** @description Pesanan "Menunggu pembayaran", batas bayar belum habis, dan pembayaran dapat dibuat. */
+            payable: boolean;
+            /**
+             * Format: date-time
+             * @description Batas bayar (penahanan slot PB-07); kosong bila pesanan tidak lagi menunggu pembayaran.
+             */
+            payment_due_at?: string | null;
+            /**
+             * Format: int64
+             * @description Harga layanan (satu angka); kosong bila pembayaran belum dapat dibuat.
+             */
+            service_price_idr?: number | null;
+            /**
+             * Format: int64
+             * @description Ongkos kirim (selalu Rp0 untuk pendaftaran klinik/lab).
+             */
+            shipping_fee_idr: number;
+            /**
+             * Format: int64
+             * @description PPN; Rp0 untuk layanan bebas PPN. Kosong bila pembayaran belum dapat dibuat.
+             */
+            tax_idr?: number | null;
+        };
+        /** @description Bentuk dokumentasi respons ringkasan pembayaran pesanan. */
+        PatientPaymentOptionsEnvelope: {
+            data: components["schemas"]["PatientPaymentOptionsDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /** @description Rincian halaman bayar simulasi. */
+        PatientPaymentSimulationDto: {
+            attempt: components["schemas"]["PatientPaymentAttemptDto"];
+            /**
+             * @description Referensi pembayaran (`PP-YYMMDD-XXXXXX`).
+             * @example PP-270301-01Z0ZH
+             */
+            gateway_order_ref: string;
+            /** @example 01890a5d-ac96-774b-bcce-b302099a8055 */
+            order_id: string;
+            /** @example RS-270301-01Z0ZH */
+            order_number: string;
+        };
+        /** @description Bentuk dokumentasi respons halaman bayar simulasi. */
+        PatientPaymentSimulationEnvelope: {
+            data: components["schemas"]["PatientPaymentSimulationDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /**
+         * @description Hasil pembayaran simulasi pilihan pengguna demo.
+         * @enum {string}
+         */
+        PatientPaymentSimulationOutcomeDto: "paid" | "failed" | "expired";
+        /** @description Isian hasil simulasi. */
+        PatientPaymentSimulationOutcomeRequest: {
+            outcome: components["schemas"]["PatientPaymentSimulationOutcomeDto"];
+        };
         /** @description Satu layanan rekanan. */
         PatientServiceDto: {
             /** @description Deskripsi atau isi layanan; `null` bila tidak ada. */
@@ -2505,6 +2715,11 @@ export interface components {
             data: components["schemas"]["PatientTicketDto"];
             metadata: components["schemas"]["SuccessMetadata"];
         };
+        /**
+         * @description Status percobaan pembayaran untuk pasien.
+         * @enum {string}
+         */
+        PaymentAttemptStatusDto: "pending" | "succeeded" | "failed" | "expired" | "cancelled";
         /**
          * @description Satu layanan di satu rekanan beserta harga bayar di aplikasi (US-601). `id`, `service_type_id`, dan `partner.id`
          *     adalah pengenal tetap yang diteruskan ke pendaftaran (US-602).
@@ -3997,6 +4212,194 @@ export interface operations {
                 };
             };
             /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    clinic_lab_registration_payment_start: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description UUID per tindakan Bayar; dipakai ulang hanya untuk mengirim ulang isian yang sama (KU-05). */
+                "Idempotency-Key": string;
+            };
+            path: {
+                /** @description ID pesanan pendaftaran (UUID). */
+                order_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PatientPaymentAttemptRequest"];
+            };
+        };
+        responses: {
+            /** @description Instruksi pembayaran (baru atau kiriman ulang dengan kunci yang sama). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PatientPaymentInstructionEnvelope"];
+                };
+            };
+            /** @description 1003: Idempotency-Key tidak ada/bukan UUID, atau badan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan akun pasien. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3001: pesanan tidak ditemukan. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3210: pesanan tidak dapat dibayar (bukan Menunggu pembayaran atau batas bayar habis). 3211: metode tidak tersedia. 3212: total berubah; tampilkan total terbaru dan minta persetujuan. 3213: pembayaran belum dapat dibuat. 3006: kunci idempotensi dipakai dengan isian berbeda. 3005: status berubah bersamaan; coba lagi. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 1005: badan permintaan terlalu besar. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 1004: badan bukan application/json. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 1001: isian tidak valid atau field tidak dikenal. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 4002: payment gateway menolak atau tidak menjawab dengan benar. */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 9003: layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 4001: payment gateway melewati batas waktu; kirim ulang dengan kunci yang sama. */
+            504: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    clinic_lab_registration_payment_options: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID pesanan pendaftaran (UUID). */
+                order_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Ringkasan pembayaran. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PatientPaymentOptionsEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan akun pasien. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3001: pesanan tidak ditemukan. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 9003: layanan tidak tersedia. */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -7129,6 +7532,191 @@ export interface operations {
             };
             /** @description Layanan tidak tersedia. */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    patient_payment_simulation_view: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Referensi pembayaran (PP-YYMMDD-XXXXXX). */
+                gateway_order_ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Rincian pembayaran simulasi. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PatientPaymentSimulationEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan akun pasien. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3001: mode simulasi tidak aktif atau referensi tidak ditemukan. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 9003: layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    patient_payment_simulation_outcome: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Referensi pembayaran (PP-YYMMDD-XXXXXX). */
+                gateway_order_ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PatientPaymentSimulationOutcomeRequest"];
+            };
+        };
+        responses: {
+            /** @description Hasil diterapkan; rincian terbaru. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PatientPaymentSimulationEnvelope"];
+                };
+            };
+            /** @description 1003: badan permintaan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan akun pasien. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3001: mode simulasi tidak aktif atau referensi tidak ditemukan. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3210: percobaan tidak lagi menunggu pembayaran. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 1005: badan permintaan terlalu besar. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 1004: badan bukan application/json. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 1001: isian tidak valid atau field tidak dikenal. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 4002: cek status payment gateway gagal. */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 9003: layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 4001: cek status payment gateway melewati batas waktu. */
+            504: {
                 headers: {
                     [name: string]: unknown;
                 };

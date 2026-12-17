@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.payment_attempt_gateway_ref (id, payment_attempt_id, gateway_session_ref, gateway_expires_at) VALUES ($1, $2, $3, $4) ON CONFLICT ON CONSTRAINT uq_payment_attempt_gateway_ref_payment_attempt_id DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d7b783477f5d37e4c0f6f82a00bce5675f8cee6ad1a1c10df2b0ae68afe5dc92"
+}

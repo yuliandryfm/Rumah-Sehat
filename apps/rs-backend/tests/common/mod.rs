@@ -284,6 +284,157 @@ pub fn corporate_hr(pool: PgPool) -> Arc<CorporateHrAccounts> {
     ))
 }
 
+/// Tangkapan dana sintetis untuk pesanan pasien `order` yang masih "Menunggu pembayaran" (US-802 slice 2): sejak
+/// migrasi 20261217900000 proyeksi pesanan hanya boleh menjadi "Terkonfirmasi" bila ada `payment_capture`
+/// (`tg_order_state_paid_guard`). Dipakai fixture yang memaksa status Terkonfirmasi tanpa jalur pembayaran; jalur
+/// pembayaran sungguhan diuji di `payment_patient_registration`. Ditulis sebagai role migrasi: tarif baru berlaku
+/// tahun 2999 (tidak pernah tampil sebagai metode berlaku), margin 0% dari aturan rekanan berlaku lama, harga
+/// rekanan memakai baris yang ada (atau baris lama baru), sehingga harga berlaku test lain tidak berubah.
+pub async fn patient_order_capture_fixture(order: foundation::Uuid) {
+    use foundation::new_id;
+    let owner_url = EnvSource::from_process()
+        .required_secret("RS_TEST_DB_OWNER_URL")
+        .unwrap();
+    let owner = PgPoolOptions::new()
+        .max_connections(1)
+        .connect(owner_url.expose())
+        .await
+        .unwrap();
+    let (account, partner): (foundation::Uuid, foundation::Uuid) = sqlx::query_as(
+        "SELECT p.account_id, o.partner_id FROM app.patient_order o JOIN app.patient p ON p.id = o.patient_id \
+          WHERE o.id = $1",
+    )
+    .bind(order)
+    .fetch_one(&owner)
+    .await
+    .unwrap();
+    let existing: Option<(foundation::Uuid, i64)> = sqlx::query_as(
+        "SELECT p.id, p.price_idr FROM app.partner_service_price p \
+           JOIN app.partner_service_offer f ON f.id = p.partner_service_offer_id \
+          WHERE f.partner_id = $1 AND p.deleted_at IS NULL ORDER BY p.effective_from LIMIT 1",
+    )
+    .bind(partner)
+    .fetch_optional(&owner)
+    .await
+    .unwrap();
+    let (price_id, price) = match existing {
+        Some(p) => p,
+        None => {
+            let id = new_id();
+            sqlx::query(
+                "INSERT INTO app.partner_service_price (id, partner_service_offer_id, price_idr, min_participants, \
+                                                        max_participants, effective_from) \
+                 SELECT $1, f.id, 100000, 1, 1, TIMESTAMPTZ '2000-01-01 00:00:00+00' \
+                   FROM app.partner_service_offer f WHERE f.partner_id = $2 ORDER BY f.id LIMIT 1",
+            )
+            .bind(id)
+            .bind(partner)
+            .execute(&owner)
+            .await
+            .unwrap();
+            (id, 100_000)
+        }
+    };
+    let (rule, fee, lock, attempt, receipt) = (new_id(), new_id(), new_id(), new_id(), new_id());
+    let mut suffix = [0u8; 6];
+    crypto::fill_random(&mut suffix).unwrap();
+    const ALPHABET: &[u8] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+    let suffix: String = suffix
+        .iter()
+        .map(|b| char::from(ALPHABET[usize::from(*b) % ALPHABET.len()]))
+        .collect();
+    let code = format!("VIRTUAL_ACCOUNT_FIXTURE{suffix}");
+    let mut tx = owner.begin().await.unwrap();
+    sqlx::query(
+        "INSERT INTO app.margin_rule (id, partner_id, margin_type, percent_bp, effective_from) \
+         VALUES ($1, $2, 'percent', 0, TIMESTAMPTZ '2000-01-01 00:00:00+00') \
+         ON CONFLICT (partner_id, effective_from) WHERE deleted_at IS NULL DO NOTHING",
+    )
+    .bind(rule)
+    .bind(partner)
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    let rule: foundation::Uuid = sqlx::query_scalar(
+        "SELECT id FROM app.margin_rule WHERE partner_id = $1 AND deleted_at IS NULL \
+           AND effective_from = TIMESTAMPTZ '2000-01-01 00:00:00+00'",
+    )
+    .bind(partner)
+    .fetch_one(&mut *tx)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO app.payment_method_fee (id, segment, method_code, display_name, fee_type, charged_to, \
+             effective_from) \
+         VALUES ($1, 'patient', $2, 'Fixture', 'none', 'patient', TIMESTAMPTZ '2999-01-01 00:00:00+00')",
+    )
+    .bind(fee)
+    .bind(&code)
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO app.order_price_lock (id, created_by, patient_order_id, partner_service_price_id, margin_rule_id, \
+             margin_type, margin_percent_bp, service_partner_total_idr, service_margin_total_idr, \
+             service_price_total_idr, shipping_fee_idr, payment_method_fee_id, payment_method_code, \
+             transaction_fee_idr, expected_partner_share_idr, total_idr) \
+         VALUES ($1, $2, $3, $4, $5, 'percent', 0, $6, 0, $6, 0, $7, $8, 0, $6, $6)",
+    )
+    .bind(lock)
+    .bind(account)
+    .bind(order)
+    .bind(price_id)
+    .bind(rule)
+    .bind(price)
+    .bind(fee)
+    .bind(&code)
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO app.payment_attempt (id, created_by, patient_order_id, order_price_lock_id, idempotency_key, \
+             gateway_provider, gateway_order_ref, payment_method_code, amount_idr, due_minutes, expires_at) \
+         VALUES ($1, $2, $3, $4, $5, 'doku_simulation', \
+                 'PP-' || to_char(now() AT TIME ZONE 'Asia/Jakarta', 'YYMMDD') || '-' || $6, $7, $8, 1, \
+                 now() + interval '1 second')",
+    )
+    .bind(attempt)
+    .bind(account)
+    .bind(order)
+    .bind(lock)
+    .bind(new_id())
+    .bind(&suffix)
+    .bind(&code)
+    .bind(price)
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO app.payment_receipt (id, payment_attempt_id, patient_order_id, amount_received_idr, received_at, \
+             outcome) VALUES ($1, $2, $3, $4, now(), 'captured')",
+    )
+    .bind(receipt)
+    .bind(attempt)
+    .bind(order)
+    .bind(price)
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO app.payment_capture (id, patient_order_id, payment_receipt_id, payment_attempt_id, amount_idr) \
+         VALUES ($1, $2, $3, $4, $5)",
+    )
+    .bind(new_id())
+    .bind(order)
+    .bind(receipt)
+    .bind(attempt)
+    .bind(price)
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+}
+
 /// Menjalankan router lengkap di localhost dengan `ConnectInfo` (alamat klien untuk audit dan batas laju).
 pub async fn spawn_app(
     state: AppState,

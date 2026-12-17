@@ -214,7 +214,8 @@ pub struct PractitionerApiDoc;
         (name = "notification", description = "Kotak notifikasi di dalam aplikasi: daftar urut terbaru, belum dibaca, tandai dibaca (US-1001 AC4, CR-007)"),
         (name = "partner-catalog", description = "Cari klinik dan lab rekanan yang aktif dan terintegrasi beserta layanannya (US-401)"),
         (name = "price-info", description = "Informasi biaya MCU dan pemeriksaan lab per rekanan tanpa login (US-601, US-602)"),
-        (name = "clinic-lab-registration", description = "Pesan pendaftaran klinik atau lab: slot ditahan selama PB-07 dan pesanan menunggu pembayaran (US-402), detail dan riwayat (dasar US-403, US-406)")
+        (name = "clinic-lab-registration", description = "Pesan pendaftaran klinik atau lab: slot ditahan selama PB-07 dan pesanan menunggu pembayaran (US-402), detail dan riwayat (dasar US-403, US-406)"),
+        (name = "payment", description = "Ringkasan pembayaran dan bayar pesanan lewat payment gateway; halaman bayar simulasi hanya di mode simulasi (US-801 AC1/AC5, US-802)")
     ),
     modifiers(&BearerAuth)
 )]

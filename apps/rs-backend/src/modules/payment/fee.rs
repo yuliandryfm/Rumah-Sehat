@@ -37,12 +37,13 @@ pub const FULL_BP: i32 = 10_000;
 /// Panjang maksimum nama tampilan metode (`ck_payment_method_fee_display_name`).
 pub const DISPLAY_NAME_MAX_CHARS: usize = 100;
 
-/// Segmen pembayar tarif (`payment_method_fee.segment`). Segmen `patient` ada di CHECK database tetapi belum punya jalur
-/// baca/tulis di kode (pembayaran pasien A12 belum dibangun, TD-126/TD-127); variannya ditambahkan bersama jalur itu.
+/// Segmen pembayar tarif (`payment_method_fee.segment`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FeeSegment {
     /// Invoice korporat (ADR-036 butir 5).
     Corporate,
+    /// Pesanan pasien (AB-12, US-801 AC1; jalur baca US-802 slice 2, isian Keuangan belum ada di Back Office).
+    Patient,
 }
 
 impl FeeSegment {
@@ -50,6 +51,7 @@ impl FeeSegment {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Corporate => "corporate",
+            Self::Patient => "patient",
         }
     }
 }
@@ -327,6 +329,74 @@ pub fn clinic_share_fits(clinic_share: Idr, charge: &CorporateMethodCharge) -> b
         Ok(net) => clinic_share.get() > 0 && clinic_share <= net,
         Err(_) => false,
     }
+}
+
+// ---------------------------------------------------------------- pembebanan segmen pasien (AB-12)
+
+/// Biaya satu metode untuk satu pesanan pasien (AB-12, US-801 AC1), dihitung server.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PatientMethodCharge {
+    /// Tarif yang dipakai (dikunci pada harga terkunci, `order_price_lock.payment_method_fee_id`).
+    pub fee_id: Uuid,
+    /// Kode metode.
+    pub method_code: String,
+    /// Nama tampilan metode.
+    pub display_name: String,
+    /// Biaya transaksi yang ditambahkan ke total pasien (Rp0 untuk QRIS).
+    pub transaction_fee: Idr,
+    /// MDR QRIS terkonfigurasi yang dipotong dari bagian rekanan (`None` untuk non-QRIS).
+    pub expected_mdr: Option<Idr>,
+    /// Total yang dibayar pasien = harga layanan + biaya transaksi.
+    pub total: Idr,
+}
+
+/// Biaya metode `fee` untuk pesanan pasien berharga layanan `service_total` (AB-12 [DOK]): non-QRIS → biaya
+/// ditambahkan ke total pasien (`charged_to = patient`); QRIS → pasien Rp0 dan MDR = tarif × harga layanan dipotong dari
+/// bagian rekanan (`charged_to = partner_share`, AB-22). Kombinasi lain = `Misconfigured` (metode tidak ditawarkan).
+/// Pembebanan per metode non-QRIS yang berbeda (L-12) belum diputuskan; semua non-QRIS ke pasien sesuai AB-12.
+pub fn patient_charge(
+    fee: &MethodFee,
+    service_total: Idr,
+) -> Result<PatientMethodCharge, CorporateChargeError> {
+    if service_total.get() <= 0 {
+        return Err(CorporateChargeError::InvalidInvoiceAmount);
+    }
+    let cost = fee.formula.amount(service_total)?;
+    let (transaction_fee, expected_mdr) = match (fee.is_qris(), fee.charged_to) {
+        (true, ChargedTo::PartnerShare) => (Idr::ZERO, Some(cost)),
+        (false, ChargedTo::Patient) => (cost, None),
+        _ => return Err(CorporateChargeError::Misconfigured),
+    };
+    let total = service_total
+        .checked_add(transaction_fee)
+        .map_err(|_| CorporateChargeError::Overflow)?;
+    Ok(PatientMethodCharge {
+        fee_id: fee.id,
+        method_code: fee.method_code.clone(),
+        display_name: fee.display_name.clone(),
+        transaction_fee,
+        expected_mdr,
+        total,
+    })
+}
+
+/// Biaya setiap metode bertarif untuk pesanan pasien, urut nama tampilan. Tarif tidak sah dilewati (gagal tertutup).
+pub fn patient_charges(
+    fees: &[MethodFee],
+    service_total: Idr,
+) -> Result<Vec<PatientMethodCharge>, CorporateChargeError> {
+    let mut out = Vec::with_capacity(fees.len());
+    for f in fees {
+        match patient_charge(f, service_total) {
+            Ok(c) => out.push(c),
+            Err(CorporateChargeError::Misconfigured) => {
+                tracing::error!(fee_id = %f.id, "patient_payment_fee_misconfigured");
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    out.sort_by(|a, b| a.display_name.cmp(&b.display_name));
+    Ok(out)
 }
 
 // ---------------------------------------------------------------- validasi isian Keuangan
@@ -889,6 +959,51 @@ mod tests {
             codes(corporate_fee_terms(long)),
             [("display_name".into(), "out_of_range".into())]
         );
+    }
+
+    // trace: US-801 AC1, AB-12 (QRIS Rp0 bagi pasien + MDR dari bagian rekanan; non-QRIS ditambahkan ke total)
+    #[test]
+    fn patient_charge_follows_ab12_and_rejects_misconfigured_rows() {
+        let base = Idr::new(150_000);
+        let va = fee(
+            "VIRTUAL_ACCOUNT_BCA",
+            FeeFormula::Fixed { fixed_idr: 4_000 },
+            ChargedTo::Patient,
+        );
+        let c = patient_charge(&va, base).unwrap();
+        assert_eq!(c.transaction_fee, Idr::new(4_000));
+        assert_eq!(c.expected_mdr, None);
+        assert_eq!(c.total, Idr::new(154_000));
+        let qris = fee(
+            QRIS_METHOD_CODE,
+            FeeFormula::Percent { percent_bp: 70 },
+            ChargedTo::PartnerShare,
+        );
+        let c = patient_charge(&qris, base).unwrap();
+        assert_eq!(c.transaction_fee, Idr::ZERO);
+        assert_eq!(c.expected_mdr, Some(Idr::new(1_050)));
+        assert_eq!(c.total, base);
+        for bad in [
+            fee(QRIS_METHOD_CODE, FeeFormula::None, ChargedTo::Patient),
+            fee("CREDIT_CARD", FeeFormula::None, ChargedTo::PartnerShare),
+            fee("CREDIT_CARD", FeeFormula::None, ChargedTo::Payer),
+        ] {
+            assert_eq!(
+                patient_charge(&bad, base),
+                Err(CorporateChargeError::Misconfigured)
+            );
+        }
+        assert_eq!(
+            patient_charge(&va, Idr::ZERO),
+            Err(CorporateChargeError::InvalidInvoiceAmount)
+        );
+        let all = patient_charges(
+            &[qris, va, fee("QRIS", FeeFormula::None, ChargedTo::Patient)],
+            base,
+        )
+        .unwrap();
+        assert_eq!(all.len(), 2);
+        assert_eq!(FeeSegment::Patient.as_str(), "patient");
     }
 
     #[test]

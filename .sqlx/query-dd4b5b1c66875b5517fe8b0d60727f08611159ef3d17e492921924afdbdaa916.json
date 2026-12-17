@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT payment_method_fee_id FROM app.order_price_lock WHERE id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "payment_method_fee_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "order_price_lock",
+            "name": "payment_method_fee_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "dd4b5b1c66875b5517fe8b0d60727f08611159ef3d17e492921924afdbdaa916"
+}

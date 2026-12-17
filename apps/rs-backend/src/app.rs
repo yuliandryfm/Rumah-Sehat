@@ -21,7 +21,7 @@ use crate::modules::notification;
 use crate::modules::ordering;
 use crate::modules::ordering::api::RegistrationOutbound;
 use crate::modules::payment;
-use crate::modules::payment::api::PaymentNotificationServices;
+use crate::modules::payment::api::{PatientPayments, PaymentNotificationServices};
 use crate::modules::platform;
 use crate::modules::platform::api::{FileStorage, ReadinessCheck};
 use crate::modules::practitioner;
@@ -125,6 +125,7 @@ pub struct AppState {
     data_subject_request_keyring: Option<Arc<dyn crypto::DataKeyring>>,
     payment_notifications: Option<Arc<PaymentNotificationServices>>,
     corporate_payments: Option<Arc<CorporatePayments>>,
+    patient_payments: Option<Arc<PatientPayments>>,
     partner_api: Option<Arc<PartnerApiServices>>,
     registration_outbound: Option<Arc<RegistrationOutbound>>,
     session_revocations: Option<Arc<AccountDirectory>>,
@@ -178,6 +179,7 @@ impl AppState {
             data_subject_request_keyring: None,
             payment_notifications: None,
             corporate_payments: None,
+            patient_payments: None,
             partner_api: None,
             registration_outbound: None,
             session_revocations: None,
@@ -201,6 +203,14 @@ impl AppState {
     #[must_use]
     pub fn with_corporate_payments(mut self, payments: CorporatePayments) -> Self {
         self.corporate_payments = Some(Arc::new(payments));
+        self
+    }
+
+    /// Memasang pembayaran pesanan pasien lewat payment gateway (US-802 slice 2). Tanpa pemasangan pasien tidak ditawari
+    /// metode dan pembuatan pembayaran menjawab `409` `3213` (gagal-tertutup).
+    #[must_use]
+    pub fn with_patient_payments(mut self, payments: PatientPayments) -> Self {
+        self.patient_payments = Some(Arc::new(payments));
         self
     }
 
@@ -376,6 +386,10 @@ impl AppState {
         self.corporate_payments.as_deref()
     }
 
+    pub(crate) fn patient_payments(&self) -> Option<&PatientPayments> {
+        self.patient_payments.as_deref()
+    }
+
     pub(crate) fn payment_notifications(&self) -> Option<&PaymentNotificationServices> {
         self.payment_notifications.as_deref()
     }
@@ -483,6 +497,7 @@ pub(crate) fn patient_router() -> PolicyRouter<AppState> {
         .merge(notification::patient_router())
         .merge(catalog::patient_router())
         .merge(ordering::patient_router())
+        .merge(payment::patient_router())
 }
 
 /// Router API aplikasi tenaga kesehatan (`openapi/nakes.json`, awalan `/practitioner/v1`, KEPUTUSAN-120, realm `nakes`).
@@ -1047,7 +1062,8 @@ mod tests {
         // + 1 pesanan terdampak penarikan persetujuan (US-1601 AC3, TD-709)
         // + 1 layanan korporat peserta tertaut beserta jadwal (US-1911 AC3)
         // + 2 persetujuan berbagi ringkasan hasil oleh peserta tertaut (US-1913: baca, beri/tarik)
-        assert_eq!(entries.len(), 65);
+        // + 4 pembayaran pendaftaran klinik/lab (US-802 slice 2: ringkasan, bayar, halaman simulasi, hasil simulasi)
+        assert_eq!(entries.len(), 69);
         for ((method, path), policy) in entries {
             assert!(path.starts_with("/patient/v1/"), "{path}");
             match (method.as_str(), path.as_str()) {

@@ -653,6 +653,34 @@ pub mod codes {
         StatusCode::CONFLICT,
         "Harga layanan berubah. Muat ulang harga terbaru sebelum memesan",
     );
+    /// Pesanan pasien tidak dapat dibayar: bukan "Menunggu pembayaran" atau penahanan slot PB-07 sudah habis (US-802
+    /// AC4); tanpa efek.
+    pub const ORDER_NOT_PAYABLE: ResponseCode = ResponseCode::new(
+        "3210",
+        StatusCode::CONFLICT,
+        "Pesanan ini tidak dapat dibayar lagi",
+    );
+    /// Metode pembayaran tidak ditawarkan untuk pesanan ini: tanpa tarif berlaku segmen pasien atau tarif tidak sah
+    /// (AB-12, US-801 AC1); tanpa efek.
+    pub const ORDER_PAYMENT_METHOD_UNAVAILABLE: ResponseCode = ResponseCode::new(
+        "3211",
+        StatusCode::CONFLICT,
+        "Metode pembayaran ini tidak tersedia. Pilih metode lain",
+    );
+    /// Total pembayaran berubah sejak ringkasan ditampilkan (margin atau tarif berubah, US-801 AC5, AB-15, AB-17);
+    /// tanpa efek, pasien menyetujui total baru.
+    pub const ORDER_PAYMENT_TOTAL_CHANGED: ResponseCode = ResponseCode::new(
+        "3212",
+        StatusCode::CONFLICT,
+        "Total pembayaran berubah. Periksa total terbaru lalu setujui untuk membayar",
+    );
+    /// Pembayaran pesanan pasien belum dapat dibuat: layanan pembayaran tidak terpasang, harga tidak tersedia, atau
+    /// perlakuan PPN layanan belum didukung (gagal-tertutup); tanpa efek.
+    pub const ORDER_PAYMENT_NOT_READY: ResponseCode = ResponseCode::new(
+        "3213",
+        StatusCode::CONFLICT,
+        "Pembayaran pesanan ini belum dapat dibuat. Coba lagi nanti atau hubungi Layanan Pelanggan",
+    );
     /// NIK yang diajukan untuk anggota keluarga (atau pemilik akun) sudah tercatat di penerima layanan aktif lain
     /// di akun yang sama: sama dengan NIK pemilik akun atau duplikat anggota keluarga (US-108 AC4, AC5; KU-05).
     pub const NIK_ALREADY_IN_ACCOUNT: ResponseCode = ResponseCode::new(
@@ -766,7 +794,7 @@ pub mod codes {
     ];
 
     /// Semua kode modul; test registry mencocokkannya dengan §4 dokumen (dua arah).
-    pub const MODULE: [ResponseCode; 90] = [
+    pub const MODULE: [ResponseCode; 94] = [
         CSRF_REJECTED,
         REAUTHENTICATION_REQUIRED,
         PAYMENT_NOTIFICATION_REJECTED,
@@ -843,6 +871,10 @@ pub mod codes {
         SERVICE_IDENTITY_NOT_APPROVED,
         ORDER_SLOT_UNAVAILABLE,
         ORDER_PRICE_CHANGED,
+        ORDER_NOT_PAYABLE,
+        ORDER_PAYMENT_METHOD_UNAVAILABLE,
+        ORDER_PAYMENT_TOTAL_CHANGED,
+        ORDER_PAYMENT_NOT_READY,
         NIK_ALREADY_IN_ACCOUNT,
         FAMILY_AGE_GROUP_CHANGED,
         FAMILY_MEMBER_LIMIT,

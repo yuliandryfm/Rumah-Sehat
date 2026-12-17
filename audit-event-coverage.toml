@@ -730,6 +730,30 @@ tests = [
   "apps/rs-backend/tests/corporate_gateway_payments.rs::scheduled_run_is_recorded_once_per_business_date",
 ]
 
+# E-08 percobaan pembayaran pesanan pasien dan penerima kanal pasien; E-09 pesanan pasien terbayar/kedaluwarsa oleh
+# sistem (US-802 slice 2, KEPUTUSAN-1797).
+[[emitter]]
+file = "apps/rs-backend/src/modules/payment/patient_payment.rs"
+codes = ["E08"]
+tests = [
+  "apps/rs-backend/tests/payment_patient_registration.rs::patient_pays_with_qris_via_simulation_and_the_order_is_confirmed_once",
+]
+
+[[emitter]]
+file = "apps/rs-backend/src/modules/payment/patient_payment_sink.rs"
+codes = ["E08"]
+tests = [
+  "apps/rs-backend/tests/payment_patient_registration.rs::patient_pays_with_qris_via_simulation_and_the_order_is_confirmed_once",
+]
+
+[[emitter]]
+file = "apps/rs-backend/src/modules/ordering/payment_link.rs"
+codes = ["E09"]
+tests = [
+  "apps/rs-backend/tests/payment_patient_registration.rs::patient_pays_with_qris_via_simulation_and_the_order_is_confirmed_once",
+  "apps/rs-backend/tests/payment_patient_registration.rs::funds_with_a_different_amount_expire_the_order_without_capture",
+]
+
 # E-09 penetapan jadwal pesanan korporat oleh Layanan Pelanggan (US-1911 AC1; pelaku PT-63 usulan teknis).
 [[emitter]]
 file = "apps/rs-backend/src/modules/corporate/order/schedule.rs"

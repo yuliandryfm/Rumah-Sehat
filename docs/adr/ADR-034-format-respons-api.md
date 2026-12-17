@@ -71,6 +71,7 @@ User menetapkan satu format respons untuk semua API (`docs/API-STANDARD.md`). Fo
 | `3290`–`3291` baru | Kehadiran peserta pesanan korporat (US-1912, US-1917 AC4, KEPUTUSAN-1788): pesanan belum Terjadwal atau Selesai, pencatatan sebelum hari layanan; urutan sama | `4090290`–`4090291` |
 | `3201`–`3206` baru | Verifikasi identitas, urutan sama | `4090201`–`4090206` |
 | `3207`–`3209` baru | Pemesanan pendaftaran klinik/lab (US-402): identitas penerima layanan belum disetujui (gerbang US-107, TD-720), jadwal tidak lagi tersedia (KU-09), harga berubah (AB-15); urutan sama | `4090207`–`4090209` |
+| `3210`–`3213` baru | Pembayaran pesanan pasien (US-802 slice 2, US-801 AC1/AC5): pesanan tidak dapat dibayar, metode tidak tersedia, total berubah, pembayaran belum dapat dibuat; urutan sama | `4090210`–`4090213` |
 | `3216`–`3218` baru | Anggota keluarga (US-108, US-109): NIK sudah tercatat di akun yang sama, perubahan tanggal lahir memindahkan kelompok usia, batas jumlah anggota keluarga; urutan sama | `4090216`–`4090218` |
 | `3220`–`3222` baru | Gerbang persetujuan dan status pemrosesan pemesanan (US-104 AC4/AC5, US-1601 AC2, US-1603 AC6; TD-736, TD-708): versi teks persetujuan berlaku belum disetujui, persetujuan ditarik, pemrosesan dibatasi; urutan sama | `4090220`–`4090222` |
 | `3501`–`3503` baru | Katalog layanan, urutan sama | `4090501`–`4090503` |

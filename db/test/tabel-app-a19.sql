@@ -156,6 +156,12 @@ SELECT pg_temp.uji_nol('A19 trigger non-util di skema app hanya yang terdaftar d
                                              ('partner_bank_account', 'tg_partner_bank_account_guard'),  -- CR-057 P1A, kolom rekening tetap dan transisi status hanya lewat keputusan Verifikator (ADR-036 butir 12)
                                              ('corporate_order_tax_lock', 'tg_co_tax_lock_matches_price_lock'),  -- CR-057 P1B, kunci pajak = pengaturan berlaku saat harga dikunci (US-1926 AC2)
                                              ('corporate_order_price_lock', 'tg_co_price_lock_requires_tax_lock'),  -- CR-057 P1B, harga terkunci wajib punya kunci pajak (tertunda)
+                                             ('order_price_lock', 'tg_order_price_lock_fee_guard'),  -- US-802 slice 2, tarif terkunci = tarif pasien metode yang sama (AB-12)
+                                             ('payment_attempt', 'tg_payment_attempt_order_guard'),  -- US-802 slice 2, percobaan hanya atas pesanan Menunggu pembayaran, instruksi dalam PB-07
+                                             ('payment_attempt_status_event', 'tg_payment_attempt_status_event_chain'),  -- US-802 slice 2, rantai versi riwayat percobaan pasien
+                                             ('payment_attempt_state', 'tg_payment_attempt_state_forward_only'),  -- US-802 slice 2, proyeksi percobaan pasien maju saja
+                                             ('payment_capture', 'tg_payment_capture_guard'),  -- US-802 slice 2, capture hanya dari penerimaan captured bernominal percobaan
+                                             ('order_state', 'tg_order_state_paid_guard'),  -- US-802 slice 2, Terkonfirmasi dari Menunggu pembayaran hanya dengan capture (AC2)
                                              ('tax_rate', 'tg_tax_rate_update_cancel_only'))));  -- US-812 AC4, tarif PPN mendatang hanya dibatalkan satu arah beraktor (TD-123 K-2)
 
 -- 2. Negatif atas pemeriksa struktur, lalu perilaku. Semua di-ROLLBACK.

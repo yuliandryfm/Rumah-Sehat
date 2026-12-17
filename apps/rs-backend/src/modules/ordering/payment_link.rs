@@ -1,0 +1,479 @@
+//! Sisi pemesanan dari pembayaran pesanan pendaftaran klinik/lab (US-802 slice 2, US-402 AC2, US-801 AC1/AC5). Modul
+//! kritis T1 (harga dan pembayaran, ADR-015). Dipanggil modul `payment` lewat `api`; modul ini tidak memanggil penyedia
+//! pembayaran.
+//!
+//! - [`payable_registration`]: pesanan milik pemanggil (milik pasien lain atau tidak ada = `3001`, KU-03) beserta harga
+//!   layanan saat ini (AB-17: harga rekanan yang dibenarkan rekanan saat pemesanan + margin **berlaku sekarang**, sehingga
+//!   perubahan margin sebelum pembayaran dibuat tampil sebagai total baru, US-801 AC5). Layanan yang perlakuan PPN-nya
+//!   bukan "Bebas PPN" tidak dapat dibayar (gagal-tertutup): kolom pajak pesanan pasien belum diputuskan (KEPUTUSAN-669,
+//!   TD-123) sehingga PPN tidak dapat dikunci (AB-10a, AB-17); layanan belum ditandai tidak dapat dipesan
+//!   (KEPUTUSAN-1140).
+//! - [`lock_registration_in_tx`], [`insert_price_lock_in_tx`]: dipakai transaksi pembuatan percobaan pembayaran.
+//! - [`confirm_paid_in_tx`]: pesanan "Terkonfirmasi" oleh sistem setelah tangkapan dana (US-402 AC2, US-802 AC2), event
+//!   E-09, dan pesan "pesanan terbayar" ke rekanan di outbox integrasi di transaksi yang sama (ADR-014 butir 2).
+//!   Rekanan tanpa integrasi aktif = tanpa baris outbox, peringatan log, dan tindak lanjut manual tim RS.
+//! - [`expire_unpaid_in_tx`]: pesanan "Kedaluwarsa" oleh sistem saat nominal dana berbeda (US-802 AC3).
+
+use super::domain::OrderStatus;
+use super::error::OrderingError;
+use super::payment_repo::{self as prepo, NewPriceLock};
+use super::repo::{OrderStatusStore, RepoError};
+use super::service::{PATIENT_ORDER_POLICY, catalog_err, profile_err, repo_err};
+use crate::modules::catalog::api::{self as catalog, MarginSource, MarginTerms, TaxTreatment};
+use crate::modules::integration_gateway::api::{
+    OutboundError, OutboundMessage, OutboundMessageType, enqueue_partner_message,
+};
+use crate::modules::profile::api as profile;
+use audit::{
+    Actor, AuditContext, AuditEvent, Code, EventCode, FieldChange, ObjectRef, Outcome, Subject,
+    Value,
+};
+use foundation::{CorrelationId, Uuid, new_id};
+use sqlx::{PgConnection, PgPool};
+use status_flow::{TransitionError, TransitionRules};
+use time::OffsetDateTime;
+
+/// Jenis entitas rujukan baris outbox pesanan pasien.
+pub const PATIENT_ORDER_ENTITY: &str = "patient_order";
+
+/// Harga layanan satu pesanan saat ini (internal; harga rekanan dan margin tidak pernah ke respons pasien, AB-13).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ServicePrice {
+    /// Harga rekanan salinan pemesanan (`order_price_quote.partner_service_price_id`).
+    pub partner_service_price_id: Uuid,
+    /// Sumber margin berlaku sekarang.
+    pub margin_source: MarginSource,
+    /// Nilai margin berlaku sekarang.
+    pub margin: MarginTerms,
+    /// Harga rekanan (satu orang, satu unit).
+    pub partner_total_idr: i64,
+    /// Margin setelah pembulatan per unit (AB-11a).
+    pub margin_total_idr: i64,
+    /// Harga layanan = harga rekanan + margin (satu angka ke pasien, US-801 AC1).
+    pub price_total_idr: i64,
+}
+
+/// Ketersediaan harga untuk dibayar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RegistrationPrice {
+    /// Harga layanan dapat dikunci.
+    Ready(ServicePrice),
+    /// Layanan berstatus PPN `taxable` atau belum ditandai: tidak dapat dibayar (gagal-tertutup, lihat modul).
+    TaxNotSupported,
+    /// Pilihan layanan tidak tampil lagi atau margin/harga tidak tersedia.
+    Unavailable,
+}
+
+/// Pesanan pendaftaran yang akan dibayar.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PayableRegistration {
+    /// `patient_order.id`.
+    pub order_id: Uuid,
+    /// Nomor pesanan.
+    pub order_number: String,
+    /// Rekanan pelaksana.
+    pub partner_id: Uuid,
+    /// Status "Menunggu pembayaran".
+    pub awaiting_payment: bool,
+    /// Kode status pesanan.
+    pub status: &'static str,
+    /// Batas penahanan slot PB-07.
+    pub hold_expires_at: Option<OffsetDateTime>,
+    /// Harga layanan saat ini.
+    pub price: RegistrationPrice,
+}
+
+fn price_of(partner_service_price_id: Uuid, unit: &catalog::OfferUnitPrice) -> RegistrationPrice {
+    RegistrationPrice::Ready(ServicePrice {
+        partner_service_price_id,
+        margin_source: unit.margin_source,
+        margin: unit.margin,
+        partner_total_idr: unit.unit_partner_price_idr,
+        margin_total_idr: unit.unit_margin_idr,
+        price_total_idr: unit.unit_price_idr,
+    })
+}
+
+/// Pesanan pendaftaran `order_id` milik akun pasien `account_id` beserta harga layanan saat ini. Tidak ada atau milik
+/// pasien lain = [`OrderingError::NotFound`] (KU-03). Tidak menulis apa pun.
+pub async fn payable_registration(
+    pool: &PgPool,
+    account_id: Uuid,
+    order_id: Uuid,
+) -> Result<PayableRegistration, OrderingError> {
+    let patient_id = profile::patient_id_of_account(pool, account_id)
+        .await
+        .map_err(profile_err)?
+        .ok_or(OrderingError::NotFound)?;
+    let row = prepo::payable_row(pool, patient_id, order_id)
+        .await
+        .map_err(repo_err)?
+        .ok_or(OrderingError::NotFound)?;
+    let status = OrderStatus::parse(&row.status).ok_or(OrderingError::Internal("order_status"))?;
+    let price = match catalog::offer_tax_treatment(pool, row.offer_id)
+        .await
+        .map_err(catalog_err)?
+    {
+        Some(TaxTreatment::Exempt) => {
+            let offer = catalog::registration_offer(pool, row.offer_id)
+                .await
+                .map_err(catalog_err)?;
+            match offer.and_then(|o| o.price) {
+                Some(base) => {
+                    match catalog::quote_with_partner_price(&base, row.unit_partner_price_idr) {
+                        Some(unit) => price_of(row.partner_service_price_id, &unit),
+                        None => RegistrationPrice::Unavailable,
+                    }
+                }
+                None => RegistrationPrice::Unavailable,
+            }
+        }
+        Some(TaxTreatment::Taxable) | None => RegistrationPrice::TaxNotSupported,
+    };
+    // Salinan harga pemesanan selalu sah terhadap CHECK; nilai ini hanya untuk log ketika margin berubah.
+    if let RegistrationPrice::Ready(p) = price
+        && p.price_total_idr != row.unit_price_idr
+    {
+        tracing::info!(patient_order_id = %row.order_id, "registration_price_changed_before_payment");
+    }
+    Ok(PayableRegistration {
+        order_id: row.order_id,
+        order_number: row.order_number,
+        partner_id: row.partner_id,
+        awaiting_payment: status == OrderStatus::AwaitingPayment,
+        status: status.as_str(),
+        hold_expires_at: row.hold_expires_at,
+        price,
+    })
+}
+
+/// Proyeksi status pesanan yang dikunci di transaksi pembayaran.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LockedRegistration {
+    /// Status "Menunggu pembayaran".
+    pub awaiting_payment: bool,
+    /// Status "Kedaluwarsa".
+    pub expired: bool,
+    /// Batas penahanan slot PB-07.
+    pub hold_expires_at: Option<OffsetDateTime>,
+}
+
+/// Mengunci proyeksi status pesanan `order_id` (`FOR UPDATE`). `None` = bukan pesanan pendaftaran.
+pub async fn lock_registration_in_tx(
+    conn: &mut PgConnection,
+    order_id: Uuid,
+) -> Result<Option<LockedRegistration>, OrderingError> {
+    let Some(r) = prepo::lock_for_payment(conn, order_id)
+        .await
+        .map_err(repo_err)?
+    else {
+        return Ok(None);
+    };
+    let status = OrderStatus::parse(&r.status).ok_or(OrderingError::Internal("order_status"))?;
+    Ok(Some(LockedRegistration {
+        awaiting_payment: status == OrderStatus::AwaitingPayment,
+        expired: status == OrderStatus::Expired,
+        hold_expires_at: r.hold_expires_at,
+    }))
+}
+
+/// Biaya metode yang dikunci bersama harga layanan (AB-12, AB-17).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LockedFee<'a> {
+    /// `payment_method_fee.id` segmen pasien.
+    pub payment_method_fee_id: Uuid,
+    /// Kode metode.
+    pub method_code: &'a str,
+    /// Biaya transaksi bagi pasien (Rp0 untuk QRIS).
+    pub transaction_fee_idr: i64,
+    /// MDR QRIS terkonfigurasi (hanya QRIS).
+    pub expected_mdr_idr: Option<i64>,
+    /// Total yang dibayar pasien.
+    pub total_idr: i64,
+}
+
+/// Menulis harga terkunci (DD A8.6) untuk pesanan `order_id`; mengembalikan ID-nya. Pemanggil sudah mengunci pesanan
+/// dengan [`lock_registration_in_tx`].
+pub async fn insert_price_lock_in_tx(
+    conn: &mut PgConnection,
+    account_id: Uuid,
+    order_id: Uuid,
+    price: &ServicePrice,
+    fee: &LockedFee<'_>,
+) -> Result<Uuid, OrderingError> {
+    let (margin_rule_id, default_margin_id) = match price.margin_source {
+        MarginSource::Rule(id) => (Some(id), None),
+        MarginSource::Default(id) => (None, Some(id)),
+    };
+    let (margin_type, margin_percent_bp, margin_fixed_idr) = match price.margin {
+        MarginTerms::PercentBp(bp) => ("percent", Some(bp), None),
+        MarginTerms::FixedIdr(v) => ("fixed", None, Some(v)),
+    };
+    let share = price
+        .partner_total_idr
+        .checked_sub(fee.expected_mdr_idr.unwrap_or(0))
+        .filter(|v| *v >= 0)
+        .ok_or(OrderingError::Internal("partner_share"))?;
+    let id = new_id();
+    prepo::insert_price_lock(
+        conn,
+        &NewPriceLock {
+            id,
+            created_by: account_id,
+            order_id,
+            partner_service_price_id: price.partner_service_price_id,
+            margin_rule_id,
+            default_margin_id,
+            margin_type,
+            margin_percent_bp,
+            margin_fixed_idr,
+            service_partner_total_idr: price.partner_total_idr,
+            service_margin_total_idr: price.margin_total_idr,
+            service_price_total_idr: price.price_total_idr,
+            payment_method_fee_id: fee.payment_method_fee_id,
+            payment_method_code: fee.method_code,
+            transaction_fee_idr: fee.transaction_fee_idr,
+            expected_mdr_idr: fee.expected_mdr_idr,
+            expected_partner_share_idr: share,
+            total_idr: fee.total_idr,
+        },
+    )
+    .await
+    .map_err(repo_err)?;
+    Ok(id)
+}
+
+/// Tarif metode yang dikunci pada harga terkunci `lock_id` (`None` bila tidak ada).
+pub async fn price_lock_fee(pool: &PgPool, lock_id: Uuid) -> Result<Option<Uuid>, OrderingError> {
+    prepo::price_lock_fee(pool, lock_id).await.map_err(repo_err)
+}
+
+/// Sistem mengonfirmasi pesanan yang dibayar: dari "Menunggu pembayaran", atau dari "Kedaluwarsa" bila dana terlambat
+/// masih dapat dilayani (US-802 AC5).
+struct SystemConfirms;
+
+impl TransitionRules<OrderStatus> for SystemConfirms {
+    fn allows(&self, from: Option<OrderStatus>, to: OrderStatus) -> bool {
+        matches!(
+            (from, to),
+            (
+                Some(OrderStatus::AwaitingPayment | OrderStatus::Expired),
+                OrderStatus::Confirmed
+            )
+        )
+    }
+}
+
+/// Sistem menjadikan pesanan yang belum dibayar "Kedaluwarsa" (US-802 AC3).
+struct SystemExpires;
+
+impl TransitionRules<OrderStatus> for SystemExpires {
+    fn allows(&self, from: Option<OrderStatus>, to: OrderStatus) -> bool {
+        matches!(
+            (from, to),
+            (Some(OrderStatus::AwaitingPayment), OrderStatus::Expired)
+        )
+    }
+}
+
+/// Galat transisi sistem.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SystemTransitionError {
+    /// Status terkini tidak mengizinkan transisi (tanpa efek).
+    NotAllowed,
+    /// Sementara (database, persaingan): transaksi pemanggil dibatalkan dan dicoba lagi.
+    Unavailable,
+    /// Data tidak sesuai harapan.
+    Corrupt,
+}
+
+fn transition_error(e: TransitionError<OrderStatus, RepoError>) -> SystemTransitionError {
+    match e {
+        TransitionError::NotAllowed { .. } => SystemTransitionError::NotAllowed,
+        TransitionError::Contended | TransitionError::Store(RepoError::Unavailable) => {
+            SystemTransitionError::Unavailable
+        }
+        _ => SystemTransitionError::Corrupt,
+    }
+}
+
+#[allow(clippy::too_many_arguments)] // satu titik pembuatan event; semua argumen wajib
+fn status_event(
+    action: &'static str,
+    context: &AuditContext,
+    order_id: Uuid,
+    care_recipient_id: Option<Uuid>,
+    partner_id: Uuid,
+    version: i32,
+    from: Option<OrderStatus>,
+    to: OrderStatus,
+) -> Result<AuditEvent, SystemTransitionError> {
+    let value = |s: &str| Value::code(s).map_err(|_| SystemTransitionError::Corrupt);
+    let mut e = AuditEvent::new(
+        EventCode::E09,
+        Code::new(action).map_err(|_| SystemTransitionError::Corrupt)?,
+        Actor::system(),
+        ObjectRef::with_uuid(&PATIENT_ORDER_POLICY, order_id).version(version),
+    )
+    .tenant(partner_id)
+    .outcome(Outcome::success())
+    .context(context)
+    .change(FieldChange::new(
+        "status",
+        from.map(|f| value(f.as_str())).transpose()?,
+        Some(value(to.as_str())?),
+    ));
+    if let Some(cr) = care_recipient_id {
+        e = e.subject(Subject::care_recipient(cr));
+    }
+    Ok(e)
+}
+
+#[allow(clippy::too_many_arguments)] // satu transisi sistem; semua argumen wajib
+async fn system_transition<R: TransitionRules<OrderStatus> + Sync>(
+    conn: &mut PgConnection,
+    order_id: Uuid,
+    rules: &R,
+    to: OrderStatus,
+    reason_code: Option<&'static str>,
+    correlation_id: CorrelationId,
+    action: &'static str,
+    context: &AuditContext,
+) -> Result<(AuditEvent, prepo::LockedRow), SystemTransitionError> {
+    let locked = prepo::lock_for_payment(&mut *conn, order_id)
+        .await
+        .map_err(|_| SystemTransitionError::Unavailable)?
+        .ok_or(SystemTransitionError::Corrupt)?;
+    let kind = super::domain::RegistrationKind::parse(&locked.order_kind)
+        .ok_or(SystemTransitionError::Corrupt)?;
+    let mut store = OrderStatusStore {
+        conn: &mut *conn,
+        order_id,
+        order_kind: kind.as_str(),
+        event_id: new_id(),
+        actor_account_id: None,
+        reason_code,
+        correlation_id,
+    };
+    let step = status_flow::transition(&mut store, rules, to)
+        .await
+        .map_err(transition_error)?;
+    let event = status_event(
+        action,
+        context,
+        order_id,
+        locked.care_recipient_id,
+        locked.partner_id,
+        step.version,
+        step.from,
+        to,
+    )?;
+    Ok((event, locked))
+}
+
+/// Hasil konfirmasi pesanan terbayar.
+#[derive(Debug)]
+pub struct PaidConfirmation {
+    /// Event E-09 perubahan status pesanan.
+    pub event: AuditEvent,
+    /// Pesan "pesanan terbayar" tertulis di outbox integrasi; `false` = rekanan tanpa integrasi aktif (tindak lanjut
+    /// manual tim RS).
+    pub partner_notified: bool,
+}
+
+/// Mengonfirmasi pesanan `order_id` yang sudah punya tangkapan dana (lapis DB `ck_order_state_confirmed_requires_capture`)
+/// dan menulis pesan "pesanan terbayar" ke rekanan di transaksi `conn` yang sama (US-402 AC2). Batas percobaan pesan =
+/// jadwal mulai (ADR-014 butir 4).
+pub async fn confirm_paid_in_tx(
+    conn: &mut PgConnection,
+    order_id: Uuid,
+    correlation_id: CorrelationId,
+    context: &AuditContext,
+    now: OffsetDateTime,
+) -> Result<PaidConfirmation, SystemTransitionError> {
+    let (event, locked) = system_transition(
+        &mut *conn,
+        order_id,
+        &SystemConfirms,
+        OrderStatus::Confirmed,
+        Some("payment_captured"),
+        correlation_id,
+        "patient_order_paid",
+        context,
+    )
+    .await?;
+    let msg = OutboundMessage {
+        event_id: new_id(),
+        partner_id: locked.partner_id,
+        message_type: OutboundMessageType::OrderPaid,
+        entity_type: PATIENT_ORDER_ENTITY,
+        entity_id: order_id,
+        hold: None,
+        deadline_at: Some(locked.scheduled_start_at),
+        correlation_id,
+    };
+    let partner_notified = match enqueue_partner_message(conn, &msg, now).await {
+        Ok(()) => true,
+        Err(OutboundError::NotConfigured) => {
+            tracing::warn!(
+                patient_order_id = %order_id,
+                "patient_order_paid_partner_not_integrated"
+            );
+            false
+        }
+        Err(OutboundError::Internal) => return Err(SystemTransitionError::Unavailable),
+        Err(_) => return Err(SystemTransitionError::Corrupt),
+    };
+    Ok(PaidConfirmation {
+        event,
+        partner_notified,
+    })
+}
+
+/// Menjadikan pesanan `order_id` "Kedaluwarsa" oleh sistem dengan alasan `reason_code` (US-802 AC3: nominal dana
+/// berbeda). Pesanan yang tidak lagi "Menunggu pembayaran" = [`SystemTransitionError::NotAllowed`] tanpa efek.
+pub async fn expire_unpaid_in_tx(
+    conn: &mut PgConnection,
+    order_id: Uuid,
+    reason_code: &'static str,
+    correlation_id: CorrelationId,
+    context: &AuditContext,
+) -> Result<AuditEvent, SystemTransitionError> {
+    system_transition(
+        conn,
+        order_id,
+        &SystemExpires,
+        OrderStatus::Expired,
+        Some(reason_code),
+        correlation_id,
+        "patient_order_expired",
+        context,
+    )
+    .await
+    .map(|(e, _)| e)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // trace: US-802 AC2, AC3, AC5 (transisi sistem pesanan pendaftaran)
+    #[test]
+    fn system_rules_follow_the_transition_table() {
+        use OrderStatus::*;
+        assert!(SystemConfirms.allows(Some(AwaitingPayment), Confirmed));
+        assert!(SystemConfirms.allows(Some(Expired), Confirmed));
+        for from in [
+            None,
+            Some(Confirmed),
+            Some(CancelledByPatient),
+            Some(Completed),
+        ] {
+            assert!(!SystemConfirms.allows(from, Confirmed));
+        }
+        assert!(SystemExpires.allows(Some(AwaitingPayment), Expired));
+        for from in [None, Some(Confirmed), Some(Expired)] {
+            assert!(!SystemExpires.allows(from, Expired));
+        }
+    }
+}

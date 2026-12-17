@@ -190,7 +190,16 @@ impl Fees {
         .execute(&owner)
         .await
         .unwrap();
-        let va_code = format!("VIRTUAL_ACCOUNT_UJI{}", random_hex(5).to_uppercase());
+        // Hanya huruf: kode audit menolak deret angka panjang, jadi digit heksadesimal dipetakan ke G-P.
+        let suffix: String = random_hex(5)
+            .to_uppercase()
+            .chars()
+            .map(|c| match c.to_digit(10) {
+                Some(d) => char::from(b'G' + d as u8),
+                None => c,
+            })
+            .collect();
+        let va_code = format!("VIRTUAL_ACCOUNT_UJI{suffix}");
         let f = Self { owner, va_code };
         f.set_va_fee(VA_FEE, "1 hour").await;
         f

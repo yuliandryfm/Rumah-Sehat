@@ -17,6 +17,8 @@
     clippy::indexing_slicing
 )] // berkas test
 
+mod common;
+
 use foundation::{FixedClock, Uuid, new_id};
 use observability::EnvSource;
 use rs_backend::modules::ordering::api::sweep_appointment_reminders;
@@ -118,6 +120,10 @@ async fn event(
         .await
         .unwrap();
     } else {
+        // Sejak US-802 slice 2 Terkonfirmasi dari Menunggu pembayaran wajib punya tangkapan dana.
+        if to == "confirmed" && matches!(from, Some("awaiting_payment" | "expired")) {
+            common::patient_order_capture_fixture(order).await;
+        }
         sqlx::query(
             "UPDATE app.order_state SET status = $2, version = $3, updated_at = now() \
               WHERE patient_order_id = $1 AND version = $3 - 1",

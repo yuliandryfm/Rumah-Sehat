@@ -22,7 +22,7 @@ pub(super) enum RepoError {
     Other,
 }
 
-fn map_db(e: sqlx::Error) -> RepoError {
+pub(super) fn map_db(e: sqlx::Error) -> RepoError {
     if matches!(
         e,
         sqlx::Error::PoolTimedOut | sqlx::Error::PoolClosed | sqlx::Error::Io(_)
@@ -231,13 +231,15 @@ pub(super) async fn insert_hold(conn: &mut PgConnection, h: &NewHold<'_>) -> Res
     Ok(())
 }
 
-/// Jalur tulis status satu pesanan (ADR-008 butir 2) dengan pelaku pasien.
+/// Jalur tulis status satu pesanan (ADR-008 butir 2). Pelaku pasien (`actor_account_id` terisi) atau sistem
+/// (`None`, mis. konfirmasi setelah pembayaran US-802 AC2 dan kedaluwarsa nominal berbeda AC3).
 pub(super) struct OrderStatusStore<'c> {
     pub(super) conn: &'c mut PgConnection,
     pub(super) order_id: Uuid,
     pub(super) order_kind: &'static str,
     pub(super) event_id: Uuid,
-    pub(super) actor_account_id: Uuid,
+    pub(super) actor_account_id: Option<Uuid>,
+    pub(super) reason_code: Option<&'static str>,
     pub(super) correlation_id: CorrelationId,
 }
 
@@ -264,9 +266,9 @@ impl StatusStore<OrderStatus> for OrderStatusStore<'_> {
     async fn append(&mut self, step: Step<OrderStatus>) -> Result<Appended, RepoError> {
         let n = sqlx::query!(
             "INSERT INTO app.order_status_event \
-                 (id, patient_order_id, order_kind, version, from_status, to_status, actor_type, actor_account_id, \
-                  correlation_id) \
-             VALUES ($1, $2, $3, $4, $5, $6, 'patient', $7, $8) \
+                 (id, patient_order_id, order_kind, version, from_status, to_status, reason_code, actor_type, \
+                  actor_account_id, correlation_id) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, CASE WHEN $8::uuid IS NULL THEN 'system' ELSE 'patient' END, $8, $9) \
              ON CONFLICT ON CONSTRAINT uq_order_status_event_patient_order_id_version DO NOTHING",
             self.event_id,
             self.order_id,
@@ -274,6 +276,7 @@ impl StatusStore<OrderStatus> for OrderStatusStore<'_> {
             step.version,
             step.from.map(OrderStatus::as_str),
             step.to.as_str(),
+            self.reason_code,
             self.actor_account_id,
             self.correlation_id.as_uuid(),
         )

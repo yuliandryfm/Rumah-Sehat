@@ -53,6 +53,11 @@ pub use super::notification_job::{
     PaymentConfirmationSink, ProcessOutcome, SinkFuture, SinkOutcome, SinkUnavailable, StatusCheck,
     check_payment_status, job_types as notification_job_types,
 };
+/// Pembayaran pesanan pasien (US-802 slice 2): perakitan layanan dan penerima kanal pasien.
+pub use super::patient_payment_config::{
+    MAX_PATIENT_INSTRUCTION_MINUTES, PatientPayments, PatientPaymentsConfigError,
+};
+pub use super::patient_payment_sink::PatientPaymentSink;
 pub use super::reference::{GatewayOrderRef, InvalidOrderRef, PaymentChannel, classify};
 pub use super::service::Ingested;
 

@@ -51,6 +51,8 @@ SELECT pg_temp.uji_nol('A8/A10.1 trigger persis (T/R penolak ubah+truncate; rant
             'app.patient_order.tg_patient_order_reject_ud', 'app.patient_order.tg_patient_order_reject_truncate',
             'app.order_status_event.tg_order_status_event_reject_ud', 'app.order_status_event.tg_order_status_event_reject_truncate',
             'app.order_status_event.tg_order_status_event_version_chain', 'app.order_state.tg_order_state_forward_only',
+            -- US-802 slice 2: Terkonfirmasi dari Menunggu pembayaran/Kedaluwarsa hanya dengan capture (migrasi 20261217900000).
+            'app.order_state.tg_order_state_paid_guard',
             'app.appointment.tg_appointment_reject_ud', 'app.appointment.tg_appointment_reject_truncate',
             'app.order_price_quote.tg_order_price_quote_reject_ud', 'app.order_price_quote.tg_order_price_quote_reject_truncate'])) d
         UNION ALL
@@ -58,7 +60,7 @@ SELECT pg_temp.uji_nol('A8/A10.1 trigger persis (T/R penolak ubah+truncate; rant
          WHERE tgrelid IN ('app.patient_order'::regclass, 'app.order_status_event'::regclass, 'app.order_state'::regclass,
                            'app.appointment'::regclass, 'app.order_price_quote'::regclass)
            AND NOT tgisinternal
-        HAVING count(*) <> 10));
+        HAVING count(*) <> 11));
 SELECT pg_temp.uji_nol('A8.13 transisi pendaftaran klinik dan lab sesuai PRD §3.6 (11 per jenis, awal hanya ke awaiting_payment)',
   ARRAY(SELECT format('%s: %s transisi', order_kind, count(*)) FROM app.order_status_transition
          WHERE order_kind IN ('clinic_registration', 'lab_registration') AND deleted_at IS NULL
@@ -164,8 +166,18 @@ SELECT pg_temp.uji_tolak('A8.3 NEG proyeksi lahir bukan di versi 1', 'rs_api',
 SELECT pg_temp.uji_boleh('A8.3 rs_api memproyeksikan status awal', 'rs_api',
   'INSERT INTO app.order_state (patient_order_id, status, version) VALUES (''00000000-0000-7000-8000-0000000a8101'', ''awaiting_payment'', 1)', 1);
 SELECT pg_temp.uji_tolak('A8.3 NEG proyeksi ke status tanpa riwayat', 'rs_api',
-  'UPDATE app.order_state SET status = ''confirmed'', version = 2 WHERE patient_order_id = ''00000000-0000-7000-8000-0000000a8101''',
+  'UPDATE app.order_state SET status = ''expired'', version = 2 WHERE patient_order_id = ''00000000-0000-7000-8000-0000000a8101''',
   '23503', 'fk_order_state_patient_order_id_version_status');
+-- US-802 slice 2 (migrasi 20261217900000): riwayat "Terkonfirmasi" oleh sistem ada, tetapi pesanan belum punya
+-- tangkapan dana, jadi proyeksi menolak (pembayaran sungguhan diuji di payment_patient_registration.rs).
+SELECT pg_temp.uji_tolak('A8.3 NEG Terkonfirmasi dari Menunggu pembayaran tanpa tangkapan dana (US-802 AC2)', 'rs_api',
+  'WITH e AS (INSERT INTO app.order_status_event (id, patient_order_id, order_kind, version, from_status, to_status, '
+  || 'reason_code, actor_type, correlation_id) VALUES (''00000000-0000-7000-8000-0000000a8203'', '
+  || '''00000000-0000-7000-8000-0000000a8101'', ''clinic_registration'', 2, ''awaiting_payment'', ''confirmed'', '
+  || '''payment_captured'', ''system'', ''00000000-0000-7000-8000-0000000a82f1'') RETURNING 1) '
+  || 'UPDATE app.order_state SET status = ''confirmed'', version = 2 '
+  || 'WHERE patient_order_id = ''00000000-0000-7000-8000-0000000a8101'' AND EXISTS (SELECT 1 FROM e)',
+  '23514', 'ck_order_state_confirmed_requires_capture');
 SELECT pg_temp.uji_tolak('A8.2 NEG rs_api UPDATE riwayat (kelas R)', 'rs_api',
   'UPDATE app.order_status_event SET reason_code = ''x''', '42501', 'permission denied for table order_status_event');
 SELECT pg_temp.uji_tolak('A8.3 NEG rs_api DELETE proyeksi (kelas P)', 'rs_api',

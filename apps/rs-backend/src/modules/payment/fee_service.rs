@@ -134,6 +134,18 @@ pub(super) async fn corporate_fees_at(
         .collect()
 }
 
+/// Tarif segmen pasien yang berlaku pada instan `at`, satu per metode (US-801 AC1, AB-12; US-802 slice 2).
+pub(super) async fn patient_fees_at(
+    conn: &mut PgConnection,
+    at: OffsetDateTime,
+) -> Result<Vec<MethodFee>, FeeSettingError> {
+    repo::effective_at(conn, FeeSegment::Patient.as_str(), at)
+        .await?
+        .into_iter()
+        .map(method_fee)
+        .collect()
+}
+
 /// Waktu berlaku baris baru dan ID-nya.
 pub(super) struct FeeSaved {
     pub(super) id: Uuid,

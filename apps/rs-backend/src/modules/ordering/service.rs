@@ -61,7 +61,7 @@ const DEFAULT_PAGE_SIZE: i64 = 20;
 const MAX_PAGE_SIZE: i64 = 100;
 
 /// Kebijakan audit objek pesanan (non-klinis; tanpa data penerima layanan dan harga).
-static PATIENT_ORDER_POLICY: ObjectPolicy = ObjectPolicy::non_clinical(
+pub(super) static PATIENT_ORDER_POLICY: ObjectPolicy = ObjectPolicy::non_clinical(
     "patient_order",
     &[FieldRule::value("status"), FieldRule::value("order_kind")],
 );
@@ -117,7 +117,7 @@ pub(super) struct OrderView {
     pub(super) payment_due_at: Option<OffsetDateTime>,
 }
 
-fn profile_err(e: ProfileError) -> OrderingError {
+pub(super) fn profile_err(e: ProfileError) -> OrderingError {
     match e {
         ProfileError::NotFound => OrderingError::NotFound,
         ProfileError::Database => OrderingError::Database,
@@ -142,14 +142,14 @@ fn consent_gate(gate: BookingConsent) -> Result<(), OrderingError> {
     }
 }
 
-fn catalog_err(e: CatalogError) -> OrderingError {
+pub(super) fn catalog_err(e: CatalogError) -> OrderingError {
     match e {
         CatalogError::Database => OrderingError::Database,
         _ => OrderingError::Internal("catalog"),
     }
 }
 
-fn repo_err(e: RepoError) -> OrderingError {
+pub(super) fn repo_err(e: RepoError) -> OrderingError {
     match e {
         RepoError::Unavailable => OrderingError::Database,
         RepoError::Corrupt => OrderingError::Internal("order_row"),
@@ -454,7 +454,8 @@ async fn write_booking(
         order_id,
         order_kind: b.kind.as_str(),
         event_id: new_id(),
-        actor_account_id: account_id,
+        actor_account_id: Some(account_id),
+        reason_code: None,
         correlation_id: principal.correlation_id(),
     };
     status_flow::transition(&mut store, &PatientCreates, OrderStatus::AwaitingPayment)

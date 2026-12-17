@@ -224,6 +224,9 @@ tables = [
   "payment_gateway_notification",
   # CR-057 Paket 1C (ADR-036 butir 5, US-1927): tarif biaya layanan pembayaran per segmen dan metode (DD A6.4).
   "payment_method_fee",
+  # US-802 slice 2 (US-402 AC2): percobaan pembayaran pasien, penerimaan, dan tangkapan (DD A12.1-A12.6).
+  "payment_attempt", "payment_attempt_gateway_ref", "payment_attempt_status_event", "payment_attempt_state",
+  "payment_receipt", "payment_capture",
 ]
 
 # Pemesanan (kode modul 06; US-402): pesanan pendaftaran klinik/lab, riwayat status, appointment, salinan harga
@@ -232,6 +235,8 @@ tables = [
 tables = [
   "order_status_transition", "patient_order", "order_status_event", "order_state", "appointment",
   "order_price_quote", "inventory_hold", "order_reminder",
+  # US-802 slice 2: harga terkunci per percobaan pembayaran pasien (DD A8.6).
+  "order_price_lock",
 ]
 
 # Halaman Audit Log (US-1502; kode modul 14): hanya membaca database audit lewat crate audit-store (login

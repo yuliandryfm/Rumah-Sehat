@@ -97,6 +97,96 @@ impl ApiError for FeeSettingError {
     }
 }
 
+/// Galat pembayaran pesanan pasien (US-802 slice 2). Tidak pernah memuat nominal, referensi DOKU, atau URL.
+#[derive(Debug)]
+pub enum PatientPaymentError {
+    /// Header `Idempotency-Key` tidak ada atau bukan UUID, atau badan tidak dapat dibaca (400 `1003`).
+    BadRequest,
+    /// Badan tanpa `Content-Type: application/json` (415 `1004`).
+    UnsupportedMediaType,
+    /// Badan melewati batas ukuran (413 `1005`).
+    PayloadTooLarge,
+    /// Isian tidak valid (422 `1001`).
+    Validation(Vec<FieldError>),
+    /// Pesanan atau percobaan tidak ada **atau** milik pasien lain (404 `3001`, KU-03).
+    NotFound,
+    /// Kunci idempotensi sama dengan isian berbeda (409 `3006`, KU-05).
+    IdempotencyKeyReused,
+    /// Status percobaan berubah bersamaan atau tidak mengizinkan aksi (409 `3005`).
+    StatusConflict,
+    /// Pesanan tidak dapat dibayar (409 `3210`).
+    OrderNotPayable,
+    /// Metode tidak ditawarkan (409 `3211`).
+    MethodUnavailable,
+    /// Total berubah sejak ditampilkan (409 `3212`).
+    TotalChanged,
+    /// Pembayaran belum dapat dibuat (409 `3213`).
+    NotReady,
+    /// Penyedia tidak menjawab dalam batas waktu (504 `4001`).
+    UpstreamTimeout,
+    /// Penyedia menjawab galat atau jawaban tidak sah (502 `4002`).
+    UpstreamBadGateway,
+    /// PostgreSQL tidak tersedia (503 `9003`).
+    Database,
+    /// Galat tak terduga (500 `9001`); sumbernya hanya untuk log.
+    Internal(&'static str),
+}
+
+impl fmt::Display for PatientPaymentError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::BadRequest => f.write_str("permintaan tidak dapat dibaca"),
+            Self::UnsupportedMediaType => f.write_str("jenis media tidak didukung"),
+            Self::PayloadTooLarge => f.write_str("permintaan terlalu besar"),
+            Self::Validation(_) => f.write_str("data tidak valid"),
+            Self::NotFound => f.write_str("data tidak ditemukan"),
+            Self::IdempotencyKeyReused => {
+                f.write_str("kunci idempotensi dipakai dengan isi berbeda")
+            }
+            Self::StatusConflict => f.write_str("konflik status"),
+            Self::OrderNotPayable => f.write_str("pesanan tidak dapat dibayar"),
+            Self::MethodUnavailable => f.write_str("metode tidak tersedia"),
+            Self::TotalChanged => f.write_str("total berubah"),
+            Self::NotReady => f.write_str("pembayaran belum dapat dibuat"),
+            Self::UpstreamTimeout => f.write_str("penyedia tidak menjawab"),
+            Self::UpstreamBadGateway => f.write_str("penyedia menjawab galat"),
+            Self::Database => f.write_str("database tidak tersedia"),
+            Self::Internal(what) => write!(f, "galat internal: {what}"),
+        }
+    }
+}
+
+impl std::error::Error for PatientPaymentError {}
+
+impl ApiError for PatientPaymentError {
+    fn response_code(&self) -> ResponseCode {
+        match self {
+            Self::BadRequest => codes::BAD_REQUEST,
+            Self::UnsupportedMediaType => codes::UNSUPPORTED_MEDIA_TYPE,
+            Self::PayloadTooLarge => codes::PAYLOAD_TOO_LARGE,
+            Self::Validation(_) => codes::INVALID,
+            Self::NotFound => codes::NOT_FOUND,
+            Self::IdempotencyKeyReused => codes::IDEMPOTENCY_KEY_REUSED,
+            Self::StatusConflict => codes::STATUS_CONFLICT,
+            Self::OrderNotPayable => codes::ORDER_NOT_PAYABLE,
+            Self::MethodUnavailable => codes::ORDER_PAYMENT_METHOD_UNAVAILABLE,
+            Self::TotalChanged => codes::ORDER_PAYMENT_TOTAL_CHANGED,
+            Self::NotReady => codes::ORDER_PAYMENT_NOT_READY,
+            Self::UpstreamTimeout => codes::UPSTREAM_TIMEOUT,
+            Self::UpstreamBadGateway => codes::UPSTREAM_BAD_GATEWAY,
+            Self::Database => codes::UNAVAILABLE,
+            Self::Internal(_) => codes::INTERNAL,
+        }
+    }
+
+    fn field_errors(&self) -> &[FieldError] {
+        match self {
+            Self::Validation(e) => e,
+            _ => &[],
+        }
+    }
+}
+
 /// Pelanggaran unik deret berlaku-mulai menjadi 409; pelanggaran trigger penjaga (42501) dan CHECK/FK (kelas 23)
 /// berarti kode melanggar aturan yang seharusnya sudah dijaga aplikasi (500). Pesan galat database tidak diteruskan.
 impl From<sqlx::Error> for FeeSettingError {
@@ -131,6 +221,28 @@ mod tests {
         ];
         for (e, code) in cases {
             assert_eq!(e.response_code().as_str(), code);
+        }
+    }
+
+    // trace: US-802 AC4 (3210), US-801 AC1/AB-12 (3211), US-801 AC5 (3212), US-802 AC1 (3213), KU-03, KU-05
+    #[test]
+    fn patient_payment_errors_map_to_registered_codes() {
+        let cases = [
+            (PatientPaymentError::NotFound, "3001", 404),
+            (PatientPaymentError::IdempotencyKeyReused, "3006", 409),
+            (PatientPaymentError::StatusConflict, "3005", 409),
+            (PatientPaymentError::OrderNotPayable, "3210", 409),
+            (PatientPaymentError::MethodUnavailable, "3211", 409),
+            (PatientPaymentError::TotalChanged, "3212", 409),
+            (PatientPaymentError::NotReady, "3213", 409),
+            (PatientPaymentError::UpstreamTimeout, "4001", 504),
+            (PatientPaymentError::UpstreamBadGateway, "4002", 502),
+            (PatientPaymentError::Database, "9003", 503),
+            (PatientPaymentError::Internal("x"), "9001", 500),
+        ];
+        for (e, code, http) in cases {
+            assert_eq!(e.response_code().as_str(), code, "{e}");
+            assert_eq!(e.http_status().as_u16(), http, "{e}");
         }
     }
 }

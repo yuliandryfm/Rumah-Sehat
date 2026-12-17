@@ -129,6 +129,9 @@ pub struct ApiConfig {
     /// ditawari metode, `409` `3151`). Saat ini hanya mode simulasi (KEPUTUSAN-1773); lihat
     /// [`CorporatePaymentSettings`].
     pub corporate_payments: Option<CorporatePaymentSettings>,
+    /// Pembayaran pesanan pasien lewat payment gateway (US-802 slice 2). `None` = tidak dipasang (pasien tidak ditawari
+    /// metode, `409` `3213`). Saat ini hanya mode simulasi (KEPUTUSAN-1797); lihat [`PatientPaymentSettings`].
+    pub patient_payments: Option<PatientPaymentSettings>,
 }
 
 /// Konfigurasi rute notifikasi DOKU (ADR-033). Client-Id dan Secret Key hanya dari OpenBao KV v2 (field `client_id` dan
@@ -191,6 +194,52 @@ fn load_corporate_payments(
         return Err(ConfigError::invalid(MINUTES));
     }
     Ok(Some(CorporatePaymentSettings {
+        simulation_page_url,
+        max_instruction_minutes,
+    }))
+}
+
+/// Pembayaran pesanan pasien lewat payment gateway (US-802 slice 2). Mode simulasi = DOKU tiruan untuk demo
+/// (KEPUTUSAN-1773, KEPUTUSAN-1797).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PatientPaymentSettings {
+    /// URL halaman bayar tiruan aplikasi pasien (tanpa referensi; referensi `PP-` ditambahkan di belakang).
+    pub simulation_page_url: String,
+    /// Batas atas masa berlaku instruksi pembayaran (menit); bawaan 60 = bawaan DOKU Checkout `[SRC-1947]`. Instruksi
+    /// tetap tidak melewati penahanan slot PB-07.
+    pub max_instruction_minutes: u32,
+}
+
+/// `PATIENT_PAYMENT_GATEWAY`: `off` (bawaan) atau `simulation`. Nilai lain ditolak (termasuk `doku`: transport HTTPS
+/// DOKU belum ada, TD-636). `simulation` di `DEPLOY_ENV=production` = start gagal (KEPUTUSAN-1773).
+fn load_patient_payments(
+    env: &EnvSource,
+    deploy_env: DeployEnv,
+) -> Result<Option<PatientPaymentSettings>, ConfigError> {
+    use crate::modules::payment::api::{
+        MAX_PATIENT_INSTRUCTION_MINUTES, valid_simulation_page_url,
+    };
+    const MODE: &str = "PATIENT_PAYMENT_GATEWAY";
+    const PAGE: &str = "PATIENT_PAYMENT_SIMULATION_PAGE_URL";
+    const MINUTES: &str = "PATIENT_PAYMENT_MAX_INSTRUCTION_MINUTES";
+    match optional_text(env, MODE)?.as_deref() {
+        None | Some("off") => return Ok(None),
+        Some("simulation") => {}
+        Some(_) => return Err(ConfigError::invalid(MODE)),
+    }
+    if deploy_env == DeployEnv::Production {
+        return Err(ConfigError::invalid(MODE));
+    }
+    let simulation_page_url =
+        optional_text(env, PAGE)?.ok_or_else(|| ConfigError::invalid(PAGE))?;
+    if !valid_simulation_page_url(&simulation_page_url) {
+        return Err(ConfigError::invalid(PAGE));
+    }
+    let max_instruction_minutes: u32 = env.optional_or(MINUTES, 60)?;
+    if !(1..=MAX_PATIENT_INSTRUCTION_MINUTES).contains(&max_instruction_minutes) {
+        return Err(ConfigError::invalid(MINUTES));
+    }
+    Ok(Some(PatientPaymentSettings {
         simulation_page_url,
         max_instruction_minutes,
     }))
@@ -423,6 +472,7 @@ impl ApiConfig {
             corporate_invitations: load_invitation_settings(env)?,
             payment_notifications: load_doku_notifications(env, deploy_env)?,
             corporate_payments: load_corporate_payments(env, deploy_env)?,
+            patient_payments: load_patient_payments(env, deploy_env)?,
             audit_reader_database_url: match env.required_secret("API_AUDIT_READER_DATABASE_URL") {
                 Ok(url) => Some(url),
                 Err(e) if e.kind() == ConfigErrorKind::Missing => None,
@@ -2213,6 +2263,64 @@ mod tests {
         assert_eq!(
             (e.kind(), e.name()),
             (ConfigErrorKind::Invalid, "CORPORATE_PAYMENT_GATEWAY")
+        );
+    }
+
+    // trace: KEPUTUSAN-1797 (pembayaran pasien: DOKU tiruan hanya lewat konfigurasi eksplisit; start gagal di production)
+    #[test]
+    fn patient_payment_simulation_is_explicit_bounded_and_forbidden_in_production() {
+        let staging = [
+            ("DEPLOY_ENV", "staging"),
+            (
+                "OBJECT_STORAGE_ENDPOINT",
+                "https://objek.ruang-sehat.invalid",
+            ),
+        ];
+        assert_eq!(
+            ApiConfig::load(&api_env(&staging))
+                .unwrap()
+                .patient_payments,
+            None
+        );
+        let mut on = staging.to_vec();
+        on.push(("PATIENT_PAYMENT_GATEWAY", "simulation"));
+        on.push((
+            "PATIENT_PAYMENT_SIMULATION_PAGE_URL",
+            "https://pasien.demo.invalid/bayar/simulasi",
+        ));
+        let s = ApiConfig::load(&api_env(&on))
+            .unwrap()
+            .patient_payments
+            .unwrap();
+        assert_eq!(s.max_instruction_minutes, 60);
+        for (name, bad) in [
+            ("PATIENT_PAYMENT_GATEWAY", "doku"),
+            ("PATIENT_PAYMENT_SIMULATION_PAGE_URL", "/bayar/simulasi"),
+            ("PATIENT_PAYMENT_MAX_INSTRUCTION_MINUTES", "0"),
+            ("PATIENT_PAYMENT_MAX_INSTRUCTION_MINUTES", "1000000"),
+        ] {
+            let mut v: Vec<_> = on.iter().filter(|(n, _)| *n != name).copied().collect();
+            v.push((name, bad));
+            let e = ApiConfig::load(&api_env(&v)).unwrap_err();
+            assert_eq!((e.kind(), e.name()), (ConfigErrorKind::Invalid, name));
+        }
+        let prod = [
+            ("DEPLOY_ENV", "production"),
+            (
+                "OBJECT_STORAGE_ENDPOINT",
+                "https://objek.ruang-sehat.invalid",
+            ),
+            ("TRUSTED_PROXY_CIDRS", "172.30.0.10/32"),
+            ("PATIENT_PAYMENT_GATEWAY", "simulation"),
+            (
+                "PATIENT_PAYMENT_SIMULATION_PAGE_URL",
+                "https://pasien.ruang-sehat.invalid/bayar/simulasi",
+            ),
+        ];
+        let e = ApiConfig::load(&api_env(&prod)).unwrap_err();
+        assert_eq!(
+            (e.kind(), e.name()),
+            (ConfigErrorKind::Invalid, "PATIENT_PAYMENT_GATEWAY")
         );
     }
 

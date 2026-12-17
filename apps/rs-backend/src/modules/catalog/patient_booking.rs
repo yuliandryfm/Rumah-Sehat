@@ -17,7 +17,7 @@
 //!   klinik tanpa integrasi aktif tidak diteruskan otomatis, TD-740(f)).
 
 use super::api::{MarginSource, MarginTerms};
-use super::domain::{self, Margin};
+use super::domain::{self, Margin, TaxTreatment};
 use super::error::CatalogError;
 use super::partner_slot::PartnerSlotView;
 use super::pricing::{self, MarginColumns};
@@ -194,6 +194,24 @@ pub(super) async fn registration_offer(
         partner_type,
         price,
     }))
+}
+
+/// Perlakuan PPN jenis layanan pilihan `offer_id` (`service_type.tax_treatment`, KEPUTUSAN-674). `None` = belum ditandai
+/// Keuangan, kode tidak dikenal, atau pilihan tidak ada (layanan tidak dapat dipesan/dibayar, KEPUTUSAN-1140).
+pub(super) async fn offer_tax_treatment(
+    pool: &PgPool,
+    offer_id: Uuid,
+) -> Result<Option<TaxTreatment>, CatalogError> {
+    let code = sqlx::query_scalar!(
+        "SELECT st.tax_treatment FROM app.partner_service_offer o \
+           JOIN app.service_type st ON st.id = o.service_type_id \
+          WHERE o.id = $1",
+        offer_id,
+    )
+    .fetch_optional(pool)
+    .await?
+    .flatten();
+    Ok(code.as_deref().and_then(TaxTreatment::parse))
 }
 
 /// Harga bayar satu orang bila harga rekanan per orang = `unit_partner_price_idr` (jawaban pemeriksaan sinkron, AB-15)

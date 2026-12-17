@@ -1,0 +1,41 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT s.status AS \"status?\", s.version AS \"version?\"\n               FROM app.payment_attempt a\n               LEFT JOIN app.payment_attempt_state s ON s.payment_attempt_id = a.id\n               WHERE a.id = $1 AND a.patient_order_id = $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "status?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "payment_attempt_state",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "version?",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "payment_attempt_state",
+            "name": "version"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      true,
+      true
+    ]
+  },
+  "hash": "34a2786e3acd8f68fe7b45f1b08a2a065786322fac6af6875ed13c2de6df5915"
+}

@@ -1,0 +1,326 @@
+//! Penerima kanal pasien job notifikasi payment gateway (US-802 slice 2: AC2, AC3, AC5, AC6; US-402 AC2). Modul kritis
+//! T1 (pembayaran).
+//!
+//! Dipanggil [`super::notification_job::NotificationProcessor`] hanya untuk [`ConfirmedPayment`]: notifikasi ber-HMAC sah
+//! yang dibenarkan cek status penyedia (status dibayar, referensi dan nominal sama). Notifikasi palsu atau tanpa cek
+//! status yang cocok tidak pernah sampai ke sini.
+//!
+//! Satu transaksi `audit::in_audited_tx`:
+//! 1. percobaan menurut referensi `PP-`; tidak dikenal = ditolak permanen (`attempt_unknown`);
+//! 2. proyeksi status pesanan dikunci (`FOR UPDATE`, urutan sama dengan pembuatan percobaan);
+//! 3. penerimaan yang sudah tercatat untuk percobaan ini = notifikasi berulang untuk dana yang sama (`AlreadyApplied`,
+//!    tanpa efek; AC2 "dikonfirmasi satu kali saja", lapis DB satu penerimaan per percobaan);
+//! 4. penilaian `domain::assess_receipt` (KEPUTUSAN-695): pesanan sudah tertangkap → `duplicate` (AC6, antrean RF-12);
+//!    nominal berbeda → `amount_mismatch`, pesanan "Kedaluwarsa" oleh sistem (AC3, antrean RF-14); dana sesudah PB-07
+//!    habis atau pesanan tidak lagi menunggu pembayaran → `late_unavailable` (AC5, antrean RF-13; gagal-tertutup karena
+//!    pemeriksaan ulang slot ke rekanan belum dibangun); selain itu `captured`;
+//! 5. `captured` → tangkapan (A12.6), percobaan `succeeded`, percobaan `pending` lain pesanan ini `cancelled`, pesanan
+//!    "Terkonfirmasi" oleh sistem dan pesan "pesanan terbayar" ke rekanan di outbox integrasi (rekanan tanpa integrasi
+//!    aktif: tanpa baris outbox, peringatan log, tindak lanjut manual tim RS), event E-08 dan E-09.
+//!
+//! Refund RF-12/RF-13/RF-14, notifikasi ke pasien dan tenaga kesehatan, dan jurnal belum dibangun (usulan TD).
+
+use super::domain::ReceiptOutcome;
+use super::domain::{AttemptRules, AttemptStatus, Lateness, ReceiptFacts, assess_receipt};
+use super::notification_job::{
+    ConfirmedPayment, PaymentConfirmationSink, SinkFuture, SinkOutcome, SinkUnavailable,
+};
+use super::patient_payment::{ATTEMPT_POLICY, attempt_event, code_value};
+use super::patient_payment_repo::{
+    self as repo, AttemptStatusStore, CAPTURE_ORDER_UNIQUE, NewReceipt, RECEIPT_ATTEMPT_UNIQUE,
+    RECEIPT_NOTIFICATION_UNIQUE,
+};
+use crate::modules::ordering::api::{self as ordering, SystemTransitionError};
+use audit::{
+    Actor, AuditContext, AuditEvent, AuditedTxError, Code, EventCode, FieldChange, ObjectRef,
+    Outcome, Source, SourceComponent, in_audited_tx,
+};
+use foundation::{Clock, CorrelationId, Idr, Uuid, new_id};
+use sqlx::PgPool;
+use std::fmt;
+use std::sync::Arc;
+
+/// Kegagalan di dalam transaksi penerima.
+enum Fail {
+    /// Sementara (database, konflik kunci): job mencoba lagi.
+    Unavailable,
+    /// Permanen dengan kode tetap.
+    Refused(&'static str),
+    /// Penerimaan untuk dana ini sudah tercatat.
+    AlreadyApplied,
+}
+
+fn db(e: &sqlx::Error) -> Fail {
+    match e.as_database_error().and_then(|d| d.constraint()) {
+        Some(RECEIPT_ATTEMPT_UNIQUE | RECEIPT_NOTIFICATION_UNIQUE | CAPTURE_ORDER_UNIQUE) => {
+            Fail::AlreadyApplied
+        }
+        _ => Fail::Unavailable,
+    }
+}
+
+fn dbe(e: sqlx::Error) -> Fail {
+    db(&e)
+}
+
+fn order_error(e: SystemTransitionError) -> Fail {
+    match e {
+        SystemTransitionError::Unavailable => Fail::Unavailable,
+        SystemTransitionError::NotAllowed => Fail::Refused("order_not_payable"),
+        SystemTransitionError::Corrupt => Fail::Refused("order_corrupt"),
+    }
+}
+
+fn audit_fail<T>(_: T) -> Fail {
+    Fail::Refused("audit_event")
+}
+
+/// Penerima kanal pasien.
+pub struct PatientPaymentSink {
+    pool: PgPool,
+    clock: Arc<dyn Clock>,
+}
+
+impl fmt::Debug for PatientPaymentSink {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PatientPaymentSink").finish_non_exhaustive()
+    }
+}
+
+/// Hasil satu penerapan untuk log.
+struct Applied {
+    order_id: Uuid,
+    outcome: ReceiptOutcome,
+}
+
+impl PatientPaymentSink {
+    /// Penerima dengan pool `rs_app` dan jam server.
+    pub fn new(pool: PgPool, clock: Arc<dyn Clock>) -> Self {
+        Self { pool, clock }
+    }
+
+    #[allow(clippy::too_many_lines)] // satu transaksi penerimaan yang dibaca berurutan (lihat dokumentasi modul)
+    async fn apply(&self, payment: &ConfirmedPayment) -> Result<SinkOutcome, SinkUnavailable> {
+        let reference = payment.payment_ref().as_str().to_owned();
+        let notification_id = payment.notification_id();
+        let received = payment.amount();
+        let transaction_ref = payment.transaction_ref().map(str::to_owned);
+        let now = self.clock.now();
+        let correlation_id = CorrelationId::new();
+        let context = AuditContext::new(correlation_id, Source::component(SourceComponent::Worker));
+        let result = in_audited_tx(&self.pool, self.clock.as_ref(), move |conn| {
+            Box::pin(async move {
+                let first = repo::attempt_by_ref(&mut *conn, &reference)
+                    .await
+                    .map_err(dbe)?
+                    .ok_or(Fail::Refused("attempt_unknown"))?;
+                let order_id = first.patient_order_id;
+                let locked = ordering::lock_registration_in_tx(&mut *conn, order_id)
+                    .await
+                    .map_err(|_| Fail::Unavailable)?
+                    .ok_or(Fail::Refused("order_missing"))?;
+                // Dibaca ulang sesudah kunci pesanan: status percobaan terkini.
+                let attempt = repo::attempt_by_ref(&mut *conn, &reference)
+                    .await
+                    .map_err(dbe)?
+                    .ok_or(Fail::Refused("attempt_unknown"))?;
+                if repo::receipt_for_attempt(&mut *conn, attempt.id)
+                    .await
+                    .map_err(dbe)?
+                    .is_some()
+                {
+                    return Err(Fail::AlreadyApplied);
+                }
+                let captured = repo::order_captured(&mut *conn, order_id)
+                    .await
+                    .map_err(dbe)?;
+                let on_time =
+                    locked.awaiting_payment && locked.hold_expires_at.is_some_and(|h| now < h);
+                let outcome = assess_receipt(ReceiptFacts {
+                    expected: Idr::new(attempt.amount_idr),
+                    received,
+                    order_already_captured: captured,
+                    lateness: if on_time {
+                        Lateness::OnTime
+                    } else {
+                        Lateness::LateUnavailable
+                    },
+                })
+                .map_err(|_| Fail::Refused("receipt_amount_invalid"))?;
+                let receipt_id = new_id();
+                repo::insert_receipt(
+                    &mut *conn,
+                    &NewReceipt {
+                        id: receipt_id,
+                        attempt_id: attempt.id,
+                        order_id,
+                        notification_id,
+                        transaction_ref: transaction_ref.as_deref(),
+                        amount_idr: received.get(),
+                        received_at: now,
+                        outcome: outcome.as_str(),
+                    },
+                )
+                .await
+                .map_err(dbe)?;
+                let actor = Actor::system();
+                let mut events: Vec<AuditEvent> = Vec::new();
+                if outcome != ReceiptOutcome::Captured {
+                    events.push(
+                        AuditEvent::new(
+                            EventCode::E08,
+                            Code::new("payment_receipt_recorded").map_err(audit_fail)?,
+                            actor,
+                            ObjectRef::with_uuid(&ATTEMPT_POLICY, attempt.id),
+                        )
+                        .outcome(Outcome::success())
+                        .context(&context)
+                        .change(FieldChange::new(
+                            "outcome",
+                            None,
+                            Some(code_value(outcome.as_str()).map_err(audit_fail)?),
+                        )),
+                    );
+                    // US-802 AC3: nominal berbeda tidak pernah mengonfirmasi; pesanan yang masih menunggu menjadi
+                    // "Kedaluwarsa" (antrean Keuangan RF-14).
+                    if outcome == ReceiptOutcome::AmountMismatch && locked.awaiting_payment {
+                        events.push(
+                            ordering::expire_unpaid_in_tx(
+                                &mut *conn,
+                                order_id,
+                                "amount_mismatch",
+                                correlation_id,
+                                &context,
+                            )
+                            .await
+                            .map_err(order_error)?,
+                        );
+                    }
+                    return Ok((Applied { order_id, outcome }, events));
+                }
+                repo::insert_capture(
+                    &mut *conn,
+                    receipt_id,
+                    attempt.id,
+                    order_id,
+                    attempt.amount_idr,
+                )
+                .await
+                .map_err(dbe)?;
+                let mut store = AttemptStatusStore {
+                    conn: &mut *conn,
+                    attempt_id: attempt.id,
+                    order_id,
+                    actor_account_id: None,
+                    reason_code: None,
+                    correlation_id,
+                };
+                let step =
+                    status_flow::transition(&mut store, &AttemptRules, AttemptStatus::Succeeded)
+                        .await
+                        .map_err(|_| Fail::Unavailable)?;
+                events.push(
+                    attempt_event(
+                        actor.clone(),
+                        &context,
+                        None,
+                        attempt.id,
+                        step.version,
+                        step.from,
+                        AttemptStatus::Succeeded,
+                        None,
+                    )
+                    .map_err(audit_fail)?,
+                );
+                // Dana masuk untuk percobaan lain (mis. instruksi lama yang tidak dapat dibatalkan di penyedia): percobaan
+                // pending pesanan ini ditutup supaya tidak dibayar lagi.
+                if let Some(open) = repo::pending_attempt(&mut *conn, order_id)
+                    .await
+                    .map_err(dbe)?
+                    .filter(|o| o.id != attempt.id)
+                {
+                    let mut store = AttemptStatusStore {
+                        conn: &mut *conn,
+                        attempt_id: open.id,
+                        order_id,
+                        actor_account_id: None,
+                        reason_code: Some("order_paid"),
+                        correlation_id,
+                    };
+                    let step = status_flow::transition(
+                        &mut store,
+                        &AttemptRules,
+                        AttemptStatus::Cancelled,
+                    )
+                    .await
+                    .map_err(|_| Fail::Unavailable)?;
+                    events.push(
+                        attempt_event(
+                            actor.clone(),
+                            &context,
+                            None,
+                            open.id,
+                            step.version,
+                            step.from,
+                            AttemptStatus::Cancelled,
+                            Some("order_paid"),
+                        )
+                        .map_err(audit_fail)?,
+                    );
+                }
+                let paid = ordering::confirm_paid_in_tx(
+                    &mut *conn,
+                    order_id,
+                    correlation_id,
+                    &context,
+                    now,
+                )
+                .await
+                .map_err(order_error)?;
+                events.push(paid.event);
+                Ok((Applied { order_id, outcome }, events))
+            })
+        })
+        .await;
+        match result {
+            Ok(a) => {
+                if a.outcome == ReceiptOutcome::Captured {
+                    tracing::info!(
+                        patient_order_id = %a.order_id,
+                        notification_id = notification_id.map(tracing::field::display),
+                        "patient_order_paid_by_gateway"
+                    );
+                } else {
+                    // Antrean Keuangan (US-802 AC3, AC5, AC6): tanpa nominal dan referensi.
+                    tracing::warn!(
+                        patient_order_id = %a.order_id,
+                        notification_id = notification_id.map(tracing::field::display),
+                        outcome = a.outcome.as_str(),
+                        "patient_payment_receipt_needs_finance"
+                    );
+                }
+                Ok(SinkOutcome::Applied)
+            }
+            Err(AuditedTxError::Work(Fail::AlreadyApplied)) => Ok(SinkOutcome::AlreadyApplied),
+            Err(AuditedTxError::Work(Fail::Refused(code))) => {
+                tracing::error!(
+                    notification_id = notification_id.map(tracing::field::display),
+                    reason = code,
+                    "patient_payment_refused"
+                );
+                Ok(SinkOutcome::Refused(code))
+            }
+            Err(
+                AuditedTxError::Work(Fail::Unavailable)
+                | AuditedTxError::Database { .. }
+                | AuditedTxError::Audit(_),
+            ) => Err(SinkUnavailable),
+        }
+    }
+}
+
+impl PaymentConfirmationSink for PatientPaymentSink {
+    fn confirm<'a>(&'a self, payment: &'a ConfirmedPayment) -> SinkFuture<'a> {
+        Box::pin(self.apply(payment))
+    }
+}

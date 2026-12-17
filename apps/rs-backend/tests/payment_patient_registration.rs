@@ -1,0 +1,1105 @@
+//! Pembayaran pesanan pendaftaran klinik/lab oleh pasien (US-802 slice 2, US-801 AC1/AC5, US-402 AC2) lewat HTTP
+//! sungguhan (`build_router` lengkap, role runtime `rs_api`, PostgreSQL efemeral) dengan DOKU tiruan (KEPUTUSAN-1797).
+//! Pesanan dibuat lewat rute pemesanan sungguhan (adaptor rekanan palsu menahan slot); rekanan uji tidak punya
+//! integrasi webhook, jadi pesan "pesanan terbayar" tidak ditulis ke outbox (penanganan manual tim RS) dan test tidak
+//! meninggalkan baris tertunda di `app.integration_outbox`.
+//!
+//! Skenario: ringkasan pembayaran (QRIS tanpa biaya transaksi, VA dengan biaya, AB-12), bayar QRIS lewat halaman
+//! simulasi → pesanan "Terkonfirmasi" satu kali (notifikasi ganda tanpa efek) dengan E-08/E-09; kiriman ulang idempoten
+//! dan `3006`; total berubah `3212`; metode tidak tersedia `3211`; layanan belum bebas PPN `3213`; tanpa layanan
+//! pembayaran `3213`; batas bayar habis `3210`; pesanan pasien lain `404` sebelum isian dinilai; berganti metode
+//! menutup instruksi lama; hasil gagal membuka pilihan metode lagi; nominal berbeda → pesanan "Kedaluwarsa" tanpa
+//! capture. Tanpa variabel database, test GAGAL (tidak dilewati).
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing
+)] // berkas test
+
+mod audit_support;
+mod common;
+
+use common::{PASIEN_AUD, PASIEN_ISS, Resp, TestKeys, token};
+use foundation::{Clock, CorrelationId, FixedClock, Idr, SystemClock, Uuid, new_id};
+use observability::EnvSource;
+use rs_backend::app::{AppServices, AppState};
+use rs_backend::modules::integration_gateway::api::{
+    AvailabilityOutcome, AvailabilityRequest, Delivery, DeliveryReceipt, ItemQuote, OutboundError,
+    OutboundFuture, PartnerHold, PartnerOutboundPort,
+};
+use rs_backend::modules::ordering::api::RegistrationOutbound;
+use rs_backend::modules::payment::api::{
+    DokuSimulation, GatewayOrderRef, NotificationProcessor, PatientPaymentSink, PatientPayments,
+    PaymentGateway, ProcessOutcome, SimulatedOutcome, SinkOutcome,
+};
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use sqlx::postgres::PgPoolOptions;
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::time::Duration;
+
+const BOOK: &str = "/patient/v1/clinic-lab-registrations";
+const PARTNER_PRICE: i64 = 100_000;
+/// Margin rekanan 10% (sintetis) → harga layanan 110.000.
+const MARGIN_BP: i32 = 1_000;
+const PRICE: i64 = 110_000;
+/// Biaya VA pasien sintetis (bukan tarif sungguhan).
+const VA_FEE: i64 = 4_000;
+/// Waktu berlaku tetap tarif QRIS pasien uji (baris bersama, tidak bergantung urutan test).
+const QRIS_FROM: &str = "2020-01-01T00:00:00Z";
+/// Halaman bayar tiruan uji.
+const SIM_PAGE: &str = "http://localhost:3000/bayar/simulasi";
+
+async fn pool(var: &str) -> PgPool {
+    let url = EnvSource::from_process()
+        .required_secret(var)
+        .unwrap_or_else(|_| {
+            panic!(
+                "{var} tidak diset: jalankan lewat `bash scripts/db-ephemeral.sh cargo test ...`"
+            )
+        });
+    PgPoolOptions::new()
+        .max_connections(8)
+        .connect(url.expose())
+        .await
+        .unwrap()
+}
+
+fn random_hex(n: usize) -> String {
+    let mut b = vec![0u8; n];
+    crypto::fill_random(&mut b).unwrap();
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+/// Rekanan palsu: selalu menahan slot dengan harga rekanan [`PARTNER_PRICE`].
+struct HoldingPartner;
+
+impl PartnerOutboundPort for HoldingPartner {
+    fn check_availability<'a>(
+        &'a self,
+        partner_id: Uuid,
+        request: &'a AvailabilityRequest,
+        _correlation_id: CorrelationId,
+    ) -> OutboundFuture<'a, AvailabilityOutcome> {
+        Box::pin(async move {
+            Ok(AvailabilityOutcome::Held {
+                hold: PartnerHold::restore(
+                    partner_id,
+                    &format!("hold-{}", random_hex(4)),
+                    request.hold_until,
+                )
+                .unwrap(),
+                quotes: vec![ItemQuote {
+                    available: true,
+                    unit_price_idr: Some(PARTNER_PRICE),
+                }],
+            })
+        })
+    }
+
+    fn send_order<'a>(&'a self, _delivery: &'a Delivery) -> OutboundFuture<'a, DeliveryReceipt> {
+        Box::pin(async { Err(OutboundError::NotConfigured) })
+    }
+
+    fn send_cancellation<'a>(
+        &'a self,
+        _delivery: &'a Delivery,
+    ) -> OutboundFuture<'a, DeliveryReceipt> {
+        Box::pin(async { Err(OutboundError::NotConfigured) })
+    }
+}
+
+struct World {
+    addr: SocketAddr,
+    keys: TestKeys,
+    app: PgPool,
+    relay: PgPool,
+    owner: PgPool,
+    va_code: String,
+}
+
+struct Patient {
+    patient_id: Uuid,
+    token: String,
+    owner: Uuid,
+}
+
+struct Order {
+    id: Uuid,
+    partner_id: Uuid,
+}
+
+/// Tarif pasien uji: QRIS bersama (MDR dipotong dari bagian klinik) dan satu VA acak per dunia (dibebankan ke pasien).
+async fn patient_fees(owner: &PgPool) -> String {
+    sqlx::query(
+        "INSERT INTO app.payment_method_fee (id, segment, method_code, display_name, fee_type, percent_bp, \
+             charged_to, effective_from) \
+         VALUES ($1, 'patient', 'QRIS', 'QRIS', 'percent', 70, 'partner_share', $2::timestamptz) \
+         ON CONFLICT (segment, method_code, effective_from) WHERE deleted_at IS NULL DO NOTHING",
+    )
+    .bind(new_id())
+    .bind(QRIS_FROM)
+    .execute(owner)
+    .await
+    .unwrap();
+    // Huruf saja: kode metode tercatat di audit sebagai kode (paling banyak 4 digit, crates/audit code.rs).
+    let mut b = [0u8; 10];
+    crypto::fill_random(&mut b).unwrap();
+    let letters: String = b.iter().map(|x| char::from(b'A' + x % 26)).collect();
+    let va_code = format!("VIRTUAL_ACCOUNT_UJI{letters}");
+    set_va_fee(owner, &va_code, VA_FEE, "1 hour").await;
+    va_code
+}
+
+async fn set_va_fee(owner: &PgPool, code: &str, fee: i64, ago: &str) {
+    sqlx::query(
+        "INSERT INTO app.payment_method_fee (id, segment, method_code, display_name, fee_type, fixed_idr, \
+             charged_to, effective_from) \
+         VALUES ($1, 'patient', $2, 'Virtual Account Uji', 'fixed', $3, 'patient', now() - $4::interval)",
+    )
+    .bind(new_id())
+    .bind(code)
+    .bind(fee)
+    .bind(ago)
+    .execute(owner)
+    .await
+    .unwrap();
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Payments {
+    Off,
+    Simulation,
+}
+
+async fn world(payments: Payments) -> World {
+    world_with(payments, Arc::new(SystemClock)).await
+}
+
+/// Aplikasi dengan jam aplikasi `clock`; token tetap divalidasi dengan jam sistem.
+async fn world_with(payments: Payments, clock: Arc<dyn Clock>) -> World {
+    let app = pool("RS_TEST_DB_APP_URL").await;
+    let relay = pool("RS_TEST_DB_RELAY_URL").await;
+    let owner = pool("RS_TEST_DB_OWNER_URL").await;
+    let va_code = patient_fees(&owner).await;
+    let keys = TestKeys::generate();
+    let files = Arc::new(common::unused_file_storage());
+    let state = AppState::new(
+        common::TYPE_BASE,
+        Vec::new(),
+        AppServices {
+            pool: app.clone(),
+            clock: Arc::clone(&clock),
+            identity: common::unused_identity_services(app.clone(), Arc::clone(&files)),
+            files,
+            public_content_limit: common::roomy_limiter(),
+            public_image_limit: common::roomy_limiter(),
+            consent_text_limit: common::roomy_limiter(),
+            corporate_hr: common::corporate_hr(app.clone()),
+        },
+    )
+    .with_registration_outbound(RegistrationOutbound {
+        port: Arc::new(HoldingPartner) as Arc<dyn PartnerOutboundPort>,
+        timeout: Duration::from_millis(500),
+    });
+    let state = match payments {
+        Payments::Off => state,
+        Payments::Simulation => state.with_patient_payments(
+            PatientPayments::simulated(
+                app.clone(),
+                clock,
+                Arc::new(DokuSimulation::new(app.clone(), SIM_PAGE).unwrap()),
+                60,
+            )
+            .unwrap(),
+        ),
+    };
+    let auth = common::auth_state(&keys, Arc::new(SystemClock));
+    let directory = common::account_directory(app.clone());
+    let addr = common::spawn_app(state, auth, directory.clone(), directory).await;
+    World {
+        addr,
+        keys,
+        app,
+        relay,
+        owner,
+        va_code,
+    }
+}
+
+fn rc(r: &Resp) -> String {
+    r.json()["metadata"]["rc"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string()
+}
+
+fn options_path(order: Uuid) -> String {
+    format!("{BOOK}/{order}/payment-options")
+}
+
+fn attempts_path(order: Uuid) -> String {
+    format!("{BOOK}/{order}/payment-attempts")
+}
+
+fn method<'a>(options: &'a Value, code: &str) -> &'a Value {
+    options["methods"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["method_code"] == code)
+        .unwrap_or_else(|| panic!("metode {code} tidak ditawarkan: {options}"))
+}
+
+fn pay_body(m: &Value) -> Value {
+    json!({
+        "method_code": m["method_code"],
+        "payment_method_fee_id": m["payment_method_fee_id"],
+        "total_idr": m["total_idr"],
+    })
+}
+
+fn actions(events: &[Value]) -> Vec<String> {
+    events
+        .iter()
+        .map(|e| e["action_name"].as_str().unwrap_or_default().to_string())
+        .collect()
+}
+
+impl World {
+    /// Pasien dengan identitas disetujui dan persetujuan versi seed (syarat pemesanan US-402, US-104 AC5).
+    async fn patient(&self) -> Patient {
+        let (account_id, patient, owner) = (new_id(), new_id(), new_id());
+        let sub = format!("pasien-bayar-{}", random_hex(8));
+        sqlx::query(
+            "INSERT INTO app.account (id, account_type, idp_realm, idp_subject, email, status, status_changed_at) \
+             VALUES ($1, 'patient', 'pasien', $2, $3, 'active', now())",
+        )
+        .bind(account_id)
+        .bind(&sub)
+        .bind(format!("{sub}@example.com"))
+        .execute(&self.app)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO app.patient (id, account_id, processing_status, profile_confirmed_at) \
+             VALUES ($1, $2, 'normal', now())",
+        )
+        .bind(patient)
+        .bind(account_id)
+        .execute(&self.app)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO app.care_recipient (id, patient_id, is_account_owner, full_name, birth_date, sex) \
+             VALUES ($1, $2, true, 'Pasien Bayar Sintetis', DATE '1990-01-01', 'female')",
+        )
+        .bind(owner)
+        .bind(patient)
+        .execute(&self.app)
+        .await
+        .unwrap();
+        self.approved_identity(account_id, owner).await;
+        self.seed_consent(patient).await;
+        Patient {
+            patient_id: patient,
+            token: token(&self.keys.pasien, PASIEN_ISS, PASIEN_AUD, &sub),
+            owner,
+        }
+    }
+
+    async fn seed_consent(&self, patient: Uuid) {
+        let items: Vec<(Uuid, Uuid)> = sqlx::query_as(
+            "SELECT i.consent_text_version_id, i.id FROM app.consent_item i \
+              WHERE i.deleted_at IS NULL AND i.is_required AND i.consent_text_version_id = \
+                    (SELECT v.id FROM app.consent_text_version v \
+                      WHERE v.consent_type = 'patient_data_processing' AND v.deleted_at IS NULL \
+                        AND v.published_at IS NOT NULL AND v.effective_from <= now() \
+                      ORDER BY v.effective_from DESC, v.id DESC LIMIT 1)",
+        )
+        .fetch_all(&self.app)
+        .await
+        .unwrap();
+        assert!(!items.is_empty(), "versi teks berlaku tanpa butir wajib");
+        for (version, item) in items {
+            sqlx::query(
+                "INSERT INTO app.consent_record \
+                   (id, patient_id, consent_text_version_id, consent_item_id, action, channel, correlation_id) \
+                 VALUES ($1, $2, $3, $4, 'granted', 'patient_app', $5)",
+            )
+            .bind(new_id())
+            .bind(patient)
+            .bind(version)
+            .bind(item)
+            .bind(new_id())
+            .execute(&self.app)
+            .await
+            .unwrap();
+        }
+    }
+
+    /// Pengajuan identitas sintetis disetujui (jalur tulis sungguhan diuji di `profile_identity_*`).
+    async fn approved_identity(&self, account_id: Uuid, recipient: Uuid) {
+        let (key, doc, request, file) = (new_id(), new_id(), new_id(), new_id());
+        sqlx::query(
+            "INSERT INTO app.data_key (id, container_type, container_id, wrapped_dek, kek_ref) \
+             VALUES ($1, 'identity_document', $2, '\\x01', 'uji')",
+        )
+        .bind(key)
+        .bind(doc)
+        .execute(&self.app)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO app.stored_file (id, bucket, object_key, category, mime_type, size_bytes, sha256, validated_at) \
+             VALUES ($1, 'license_document', $2, 'corporate_document', 'image/jpeg', 1024, '\\x00', now())",
+        )
+        .bind(file)
+        .bind(format!("uji/{}", random_hex(12)))
+        .execute(&self.app)
+        .await
+        .unwrap();
+        let mut bidx = [0u8; 32];
+        crypto::fill_random(&mut bidx).unwrap();
+        let mut nik_enc = vec![1u8];
+        nik_enc.extend(std::iter::repeat_n(7u8, 40));
+        sqlx::query(
+            "INSERT INTO app.identity_document (id, care_recipient_id, document_type, nik_enc, nik_bidx, \
+                                                nik_bidx_key_version, nik_last4, data_key_id, file_id) \
+             VALUES ($1, $2, 'ktp', $3, $4, 1, '1234', $5, $6)",
+        )
+        .bind(doc)
+        .bind(recipient)
+        .bind(nik_enc)
+        .bind(bidx.to_vec())
+        .bind(key)
+        .bind(file)
+        .execute(&self.app)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO app.identity_verification_request (id, care_recipient_id, identity_document_id, trigger_type) \
+             VALUES ($1, $2, $3, 'document_submitted')",
+        )
+        .bind(request)
+        .bind(recipient)
+        .bind(doc)
+        .execute(&self.app)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO app.identity_verification_request_status_event \
+               (id, identity_verification_request_id, version, to_status, actor_type, actor_account_id, correlation_id) \
+             VALUES ($1, $2, 1, 'pending', 'patient', $3, $4)",
+        )
+        .bind(new_id())
+        .bind(request)
+        .bind(account_id)
+        .bind(new_id())
+        .execute(&self.app)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO app.identity_verification_request_status_event \
+               (id, identity_verification_request_id, version, from_status, to_status, actor_type, correlation_id) \
+             VALUES ($1, $2, 2, 'pending', 'approved', 'rs_admin', $3)",
+        )
+        .bind(new_id())
+        .bind(request)
+        .bind(new_id())
+        .execute(&self.app)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO app.identity_verification_request_state (identity_verification_request_id, status, version) \
+             VALUES ($1, 'approved', 2)",
+        )
+        .bind(request)
+        .execute(&self.app)
+        .await
+        .unwrap();
+        sqlx::query(
+            "UPDATE app.care_recipient SET latest_verification_request_id = $1 WHERE id = $2",
+        )
+        .bind(request)
+        .bind(recipient)
+        .execute(&self.app)
+        .await
+        .unwrap();
+    }
+
+    /// Klinik aktif tanpa integrasi webhook (KEPUTUSAN rekanan tanpa integrasi = manual) dengan satu pilihan layanan,
+    /// margin 10%, satu slot besok, dan perlakuan PPN `tax` (`None` = belum ditandai Keuangan).
+    async fn offer(&self, tax: Option<&str>) -> (Uuid, Uuid, String) {
+        let (partner_id, service, offer_id) = (new_id(), new_id(), new_id());
+        let name = format!("Klinik Bayar {}", random_hex(4));
+        sqlx::query(
+            "INSERT INTO app.partner (id, legal_name, display_name, partner_type, address_line, province_name, city_name, \
+                                      time_zone, system_source, lifecycle_status, integration_status, \
+                                      integration_status_changed_at) \
+             VALUES ($1, $2, $2, 'clinic', 'Jl. Contoh No. 3', 'DKI Jakarta', 'Jakarta Selatan', 'Asia/Jakarta', \
+                     'own_system', 'active', 'active', now())",
+        )
+        .bind(partner_id)
+        .bind(&name)
+        .execute(&self.app)
+        .await
+        .unwrap();
+        sqlx::query("INSERT INTO app.service_type (id, code, name) VALUES ($1, $2, 'Konsultasi dokter umum')")
+            .bind(service)
+            .bind(format!("bayar_{}", random_hex(6)))
+            .execute(&self.app)
+            .await
+            .unwrap();
+        if let Some(t) = tax {
+            sqlx::query("UPDATE app.service_type SET tax_treatment = $2 WHERE id = $1")
+                .bind(service)
+                .bind(t)
+                .execute(&self.owner)
+                .await
+                .unwrap();
+        }
+        sqlx::query(
+            "INSERT INTO app.partner_service_offer (id, partner_id, service_type_id, onsite_available) \
+             VALUES ($1, $2, $3, true)",
+        )
+        .bind(offer_id)
+        .bind(partner_id)
+        .bind(service)
+        .execute(&self.app)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO app.partner_service_price (id, partner_service_offer_id, price_idr, min_participants, \
+                                                    max_participants, effective_from) \
+             VALUES ($1, $2, $3, 1, 1, now())",
+        )
+        .bind(new_id())
+        .bind(offer_id)
+        .bind(PARTNER_PRICE)
+        .execute(&self.app)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO app.margin_rule (id, partner_id, margin_type, percent_bp, effective_from) \
+             VALUES ($1, $2, 'percent', $3, now())",
+        )
+        .bind(new_id())
+        .bind(partner_id)
+        .bind(MARGIN_BP)
+        .execute(&self.app)
+        .await
+        .unwrap();
+        let slot = format!("slot-{}", random_hex(4));
+        sqlx::query(
+            "INSERT INTO app.partner_slot (id, partner_id, service_external_id, external_id, start_at, end_at, time_zone, \
+                                           capacity, available_count, synced_at) \
+             VALUES ($1, $2, 'svc-umum', $3, now() + interval '1 day', now() + interval '1 day 30 minutes', \
+                     'Asia/Jakarta', 4, 2, now())",
+        )
+        .bind(new_id())
+        .bind(partner_id)
+        .bind(&slot)
+        .execute(&self.app)
+        .await
+        .unwrap();
+        (partner_id, offer_id, slot)
+    }
+
+    /// Pesanan "Menunggu pembayaran" lewat rute pemesanan sungguhan.
+    async fn order(&self, p: &Patient, tax: Option<&str>) -> Order {
+        let (partner_id, offer_id, slot) = self.offer(tax).await;
+        let r = common::request_json(
+            self.addr,
+            "POST",
+            BOOK,
+            &[
+                &format!("Authorization: Bearer {}", p.token),
+                &format!("Idempotency-Key: {}", new_id()),
+            ],
+            &json!({
+                "care_recipient_id": p.owner.hyphenated().to_string(),
+                "service_offer_id": offer_id.hyphenated().to_string(),
+                "slot_id": slot,
+                "quoted_price_idr": PRICE,
+            }),
+        )
+        .await;
+        assert_eq!((r.status, rc(&r).as_str()), (201, "0000"), "{}", r.body);
+        Order {
+            id: r.json()["data"]["order_id"]
+                .as_str()
+                .unwrap()
+                .parse()
+                .unwrap(),
+            partner_id,
+        }
+    }
+
+    async fn get(&self, p: &Patient, path: &str) -> Resp {
+        let r = common::request(
+            self.addr,
+            "GET",
+            path,
+            &[&format!("Authorization: Bearer {}", p.token)],
+        )
+        .await;
+        common::assert_envelope("GET", path, &r);
+        r
+    }
+
+    async fn post(&self, p: &Patient, path: &str, key: Option<Uuid>, body: &Value) -> Resp {
+        let auth = format!("Authorization: Bearer {}", p.token);
+        let idem = key.map(|k| format!("Idempotency-Key: {k}"));
+        let mut headers = vec![auth.as_str()];
+        if let Some(h) = idem.as_deref() {
+            headers.push(h);
+        }
+        let r = common::request_json(self.addr, "POST", path, &headers, body).await;
+        common::assert_envelope("POST", path, &r);
+        r
+    }
+
+    async fn options(&self, p: &Patient, order: Uuid) -> Value {
+        let r = self.get(p, &options_path(order)).await;
+        assert_eq!((r.status, rc(&r).as_str()), (200, "0000"), "{}", r.body);
+        assert_eq!(r.header("cache-control"), Some("no-store"));
+        r.json()["data"].clone()
+    }
+
+    async fn pay(&self, p: &Patient, order: Uuid, key: Uuid, body: &Value) -> Resp {
+        self.post(p, &attempts_path(order), Some(key), body).await
+    }
+
+    async fn simulate(&self, p: &Patient, reference: &str, outcome: &str) -> Resp {
+        self.post(
+            p,
+            &format!("/patient/v1/payment-simulations/{reference}/outcomes"),
+            None,
+            &json!({ "outcome": outcome }),
+        )
+        .await
+    }
+
+    async fn attempt_ref(&self, attempt: &str) -> String {
+        sqlx::query_scalar("SELECT gateway_order_ref FROM app.payment_attempt WHERE id = $1")
+            .bind(attempt.parse::<Uuid>().unwrap())
+            .fetch_one(&self.app)
+            .await
+            .unwrap()
+    }
+
+    async fn attempt_status(&self, attempt: &str) -> (String, Option<String>) {
+        sqlx::query_as(
+            "SELECT s.status, e.reason_code FROM app.payment_attempt_state s \
+               JOIN app.payment_attempt_status_event e \
+                 ON e.payment_attempt_id = s.payment_attempt_id AND e.version = s.version \
+              WHERE s.payment_attempt_id = $1",
+        )
+        .bind(attempt.parse::<Uuid>().unwrap())
+        .fetch_one(&self.app)
+        .await
+        .unwrap()
+    }
+
+    async fn order_status(&self, order: Uuid) -> (String, String) {
+        sqlx::query_as(
+            "SELECT s.status, e.actor_type FROM app.order_state s \
+               JOIN app.order_status_event e ON e.patient_order_id = s.patient_order_id AND e.version = s.version \
+              WHERE s.patient_order_id = $1",
+        )
+        .bind(order)
+        .fetch_one(&self.app)
+        .await
+        .unwrap()
+    }
+
+    /// (percobaan, penerimaan dana, capture) untuk pesanan.
+    async fn counts(&self, order: Uuid) -> (i64, i64, i64) {
+        sqlx::query_as(
+            "SELECT (SELECT count(*) FROM app.payment_attempt WHERE patient_order_id = $1), \
+                    (SELECT count(*) FROM app.payment_receipt r JOIN app.payment_attempt a ON a.id = r.payment_attempt_id \
+                      WHERE a.patient_order_id = $1), \
+                    (SELECT count(*) FROM app.payment_capture WHERE patient_order_id = $1)",
+        )
+        .bind(order)
+        .fetch_one(&self.app)
+        .await
+        .unwrap()
+    }
+
+    async fn outbox_rows(&self, partner: Uuid) -> i64 {
+        sqlx::query_scalar("SELECT count(*) FROM app.integration_outbox WHERE partner_id = $1")
+            .bind(partner)
+            .fetch_one(&self.app)
+            .await
+            .unwrap()
+    }
+
+    async fn events_of(&self, id: &str) -> Vec<Value> {
+        sqlx::query_scalar(
+            "SELECT payload FROM app.audit_outbox WHERE payload ->> 'object_id' = $1 ORDER BY occurred_at, id",
+        )
+        .bind(id)
+        .fetch_all(&self.relay)
+        .await
+        .unwrap()
+    }
+
+    /// Notifikasi DOKU tiruan langsung (nominal bebas), lalu diproses dengan penerima kanal pasien.
+    async fn notify_and_process(&self, reference: &str, amount: i64) -> ProcessOutcome {
+        let sim = Arc::new(DokuSimulation::new(self.app.clone(), SIM_PAGE).unwrap());
+        let ingested = sim
+            .notify(
+                &SystemClock,
+                &GatewayOrderRef::parse(reference).unwrap(),
+                Idr::new(amount),
+                SimulatedOutcome::Paid,
+            )
+            .await
+            .unwrap();
+        self.process(&sim, ingested.notification_id).await
+    }
+
+    async fn process(&self, sim: &Arc<DokuSimulation>, notification: Uuid) -> ProcessOutcome {
+        NotificationProcessor::new(self.app.clone(), Arc::clone(sim) as Arc<dyn PaymentGateway>)
+            .with_patient_sink(Arc::new(PatientPaymentSink::new(
+                self.app.clone(),
+                Arc::new(SystemClock),
+            )))
+            .process(notification)
+            .await
+    }
+}
+
+// trace: US-801 AC1 (rincian harga, biaya metode, total oleh server), AB-12 (QRIS Rp0 bagi pasien, MDR dari bagian
+// klinik), US-802 AC1 (bayar lewat payment gateway, nominal = total), AC2 (pesanan Terkonfirmasi sekali saja), US-402
+// AC2 (status pesanan setelah bayar), AB-17 (harga dikunci saat bayar), E-08, E-09, KEPUTUSAN-1797
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn patient_pays_with_qris_via_simulation_and_the_order_is_confirmed_once() {
+    let w = world(Payments::Simulation).await;
+    let p = w.patient().await;
+    let o = w.order(&p, Some("exempt")).await;
+
+    let opts = w.options(&p, o.id).await;
+    assert_eq!(opts["payable"], true, "{opts}");
+    assert_eq!(opts["service_price_idr"], PRICE);
+    assert_eq!(opts["tax_idr"], 0);
+    assert_eq!(opts["shipping_fee_idr"], 0);
+    assert!(opts["payment_due_at"].is_string());
+    assert_eq!(opts["attempt"], Value::Null);
+    let qris = method(&opts, "QRIS").clone();
+    assert_eq!(
+        (&qris["transaction_fee_idr"], &qris["total_idr"]),
+        (&json!(0), &json!(PRICE))
+    );
+    let va = method(&opts, &w.va_code).clone();
+    assert_eq!(
+        (&va["transaction_fee_idr"], &va["total_idr"]),
+        (&json!(VA_FEE), &json!(PRICE + VA_FEE))
+    );
+    assert!(opts.get("expected_mdr_idr").is_none() && qris.get("expected_mdr_idr").is_none());
+
+    let key = new_id();
+    let r = w.pay(&p, o.id, key, &pay_body(&qris)).await;
+    assert_eq!((r.status, rc(&r).as_str()), (200, "0000"), "{}", r.body);
+    assert_eq!(r.header("cache-control"), Some("no-store"));
+    let d = r.json()["data"].clone();
+    let attempt = d["attempt"]["payment_attempt_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_eq!(d["attempt"]["status"], "pending");
+    assert_eq!(d["attempt"]["amount_idr"], PRICE);
+    let reference = w.attempt_ref(&attempt).await;
+    assert!(reference.starts_with("PP-"), "{reference}");
+    assert_eq!(d["payment_url"], format!("{SIM_PAGE}/{reference}"));
+
+    // Harga terkunci (AB-17): bagian klinik = harga rekanan − MDR QRIS; pasien tidak membayar biaya QRIS (AB-12).
+    let (fee, mdr, share, total): (i64, Option<i64>, i64, i64) = sqlx::query_as(
+        "SELECT l.transaction_fee_idr, l.expected_mdr_idr, l.expected_partner_share_idr, l.total_idr \
+           FROM app.order_price_lock l JOIN app.payment_attempt a ON a.order_price_lock_id = l.id WHERE a.id = $1",
+    )
+    .bind(attempt.parse::<Uuid>().unwrap())
+    .fetch_one(&w.app)
+    .await
+    .unwrap();
+    let mdr = mdr.expect("MDR QRIS tercatat");
+    assert_eq!((fee, total, share), (0, PRICE, PARTNER_PRICE - mdr));
+    assert!(mdr > 0);
+
+    // Kiriman ulang dengan kunci dan isian sama = instruksi yang sama; isian berbeda = 3006.
+    let again = w.pay(&p, o.id, key, &pay_body(&qris)).await;
+    assert_eq!((again.status, rc(&again).as_str()), (200, "0000"));
+    assert_eq!(
+        again.json()["data"]["attempt"]["payment_attempt_id"],
+        attempt.as_str()
+    );
+    let other = w.pay(&p, o.id, key, &pay_body(&va)).await;
+    assert_eq!(
+        (other.status, rc(&other).as_str()),
+        (409, "3006"),
+        "{}",
+        other.body
+    );
+    assert_eq!(w.counts(o.id).await, (1, 0, 0));
+
+    // Halaman bayar simulasi: rincian, lalu hasil "berhasil" lewat notifikasi + cek status yang sama dengan DOKU asli.
+    let view = w
+        .get(&p, &format!("/patient/v1/payment-simulations/{reference}"))
+        .await;
+    assert_eq!((view.status, rc(&view).as_str()), (200, "0000"));
+    assert_eq!(
+        view.json()["data"]["order_id"],
+        o.id.hyphenated().to_string()
+    );
+    let paid = w.simulate(&p, &reference, "paid").await;
+    assert_eq!(
+        (paid.status, rc(&paid).as_str()),
+        (200, "0000"),
+        "{}",
+        paid.body
+    );
+    assert_eq!(paid.json()["data"]["attempt"]["status"], "succeeded");
+    assert_eq!(
+        w.order_status(o.id).await,
+        ("confirmed".to_string(), "system".to_string())
+    );
+    assert_eq!(w.counts(o.id).await, (1, 1, 1));
+    assert_eq!(w.attempt_status(&attempt).await.0, "succeeded");
+
+    // Notifikasi ganda (Request-Id berbeda) tidak mengonfirmasi dua kali (US-802 AC2).
+    match w.notify_and_process(&reference, PRICE).await {
+        ProcessOutcome::Delivered {
+            channel: "patient",
+            outcome: SinkOutcome::AlreadyApplied,
+        } => {}
+        other => panic!("notifikasi ganda: {other:?}"),
+    }
+    assert_eq!(w.counts(o.id).await, (1, 1, 1));
+    // Halaman simulasi tidak dapat dipakai lagi; pesanan tidak lagi dapat dibayar.
+    let late = w.simulate(&p, &reference, "paid").await;
+    assert_eq!((late.status, rc(&late).as_str()), (409, "3210"));
+    let after = w.options(&p, o.id).await;
+    assert_eq!(after["payable"], false);
+    assert_eq!(after["methods"], json!([]));
+    assert_eq!(after["payment_due_at"], Value::Null);
+    assert_eq!(after["attempt"]["status"], "succeeded");
+    let r = w.pay(&p, o.id, new_id(), &pay_body(&qris)).await;
+    assert_eq!((r.status, rc(&r).as_str()), (409, "3210"));
+
+    // Rekanan tanpa integrasi: tidak ada pesan outbox (tindak lanjut manual tim RS).
+    assert_eq!(w.outbox_rows(o.partner_id).await, 0);
+
+    // Audit: E-08 untuk percobaan, E-09 untuk pesanan; payload lengkap tanpa tautan atau rahasia penyedia.
+    let attempt_events = w.events_of(&attempt).await;
+    let acts = actions(&attempt_events);
+    for a in [
+        "payment_attempt_created",
+        "payment_instruction_issued",
+        "payment_attempt_succeeded",
+    ] {
+        assert!(acts.iter().any(|x| x == a), "{a} tidak ada: {acts:?}");
+    }
+    for e in &attempt_events {
+        if e["event_code"] == "e_08" {
+            audit_support::assert_event_complete(e, "e_08");
+        }
+        let text = e.to_string();
+        assert!(
+            !text.contains(SIM_PAGE) && !text.contains("payment_url"),
+            "{text}"
+        );
+    }
+    let order_events = w.events_of(&o.id.hyphenated().to_string()).await;
+    let paid_event = order_events
+        .iter()
+        .find(|e| e["action_name"] == "patient_order_paid")
+        .unwrap_or_else(|| panic!("E-09 pesanan terbayar tidak ada: {order_events:?}"));
+    audit_support::assert_event_complete(paid_event, "e_09");
+    common::assert_sukses(
+        "GET",
+        "/patient/v1/clinic-lab-registrations/{order_id}/payment-options",
+    );
+    common::assert_sukses(
+        "POST",
+        "/patient/v1/clinic-lab-registrations/{order_id}/payment-attempts",
+    );
+    common::assert_sukses("GET", "/patient/v1/payment-simulations/{gateway_order_ref}");
+    common::assert_sukses(
+        "POST",
+        "/patient/v1/payment-simulations/{gateway_order_ref}/outcomes",
+    );
+}
+
+// trace: US-801 AC5 (total berubah = minta persetujuan ulang), US-802 AC1 (metode yang tersedia saja), KU-03 (pesanan
+// pasien lain 404 tanpa efek), KEPUTUSAN-669 (layanan belum bebas PPN: gagal-tertutup), KU-05 (idempotensi)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn payment_requests_fail_closed_without_effect() {
+    let w = world(Payments::Simulation).await;
+    let p = w.patient().await;
+    let stranger = w.patient().await;
+    let o = w.order(&p, Some("exempt")).await;
+    let opts = w.options(&p, o.id).await;
+    let va = method(&opts, &w.va_code).clone();
+
+    // Pesanan pasien lain: 404 untuk ringkasan, bayar (bahkan dengan isian rusak), dan path bukan UUID.
+    let r = w.get(&stranger, &options_path(o.id)).await;
+    assert_eq!((r.status, rc(&r).as_str()), (404, "3001"));
+    let r = w
+        .post(&stranger, &attempts_path(o.id), None, &json!({"x": 1}))
+        .await;
+    assert_eq!((r.status, rc(&r).as_str()), (404, "3001"));
+    let r = w.pay(&stranger, o.id, new_id(), &pay_body(&va)).await;
+    assert_eq!((r.status, rc(&r).as_str()), (404, "3001"));
+    let r = w
+        .get(&p, &format!("{BOOK}/bukan-uuid/payment-options"))
+        .await;
+    assert_eq!((r.status, rc(&r).as_str()), (404, "3001"));
+
+    // Isian: tanpa Idempotency-Key 1003; field tidak dikenal 1001; total di luar batas 1001.
+    let r = w.post(&p, &attempts_path(o.id), None, &pay_body(&va)).await;
+    assert_eq!((r.status, rc(&r).as_str()), (400, "1003"));
+    let mut extra = pay_body(&va);
+    extra["amount_idr"] = json!(1);
+    let r = w.pay(&p, o.id, new_id(), &extra).await;
+    assert_eq!((r.status, rc(&r).as_str()), (422, "1001"));
+    let mut zero = pay_body(&va);
+    zero["total_idr"] = json!(0);
+    let r = w.pay(&p, o.id, new_id(), &zero).await;
+    assert_eq!((r.status, rc(&r).as_str()), (422, "1001"));
+
+    // Metode tidak ditawarkan 3211; total berbeda atau tarif lama 3212.
+    let mut unknown = pay_body(&va);
+    unknown["method_code"] = json!("VIRTUAL_ACCOUNT_TIDAK_ADA");
+    let r = w.pay(&p, o.id, new_id(), &unknown).await;
+    assert_eq!((r.status, rc(&r).as_str()), (409, "3211"), "{}", r.body);
+    let mut wrong_total = pay_body(&va);
+    wrong_total["total_idr"] = json!(PRICE);
+    let r = w.pay(&p, o.id, new_id(), &wrong_total).await;
+    assert_eq!((r.status, rc(&r).as_str()), (409, "3212"));
+    set_va_fee(&w.owner, &w.va_code, VA_FEE + 1_000, "1 second").await;
+    let r = w.pay(&p, o.id, new_id(), &pay_body(&va)).await;
+    assert_eq!((r.status, rc(&r).as_str()), (409, "3212"));
+    let fresh = w.options(&p, o.id).await;
+    assert_eq!(
+        method(&fresh, &w.va_code)["total_idr"],
+        PRICE + VA_FEE + 1_000
+    );
+    assert_eq!(w.counts(o.id).await, (0, 0, 0));
+
+    // Layanan yang belum ditandai bebas PPN: tidak ada metode, bayar 3213 (PPN pasien belum diputuskan).
+    for tax in [None, Some("taxable")] {
+        let t = w.order(&p, tax).await;
+        let topts = w.options(&p, t.id).await;
+        assert_eq!(
+            (
+                &topts["payable"],
+                &topts["methods"],
+                &topts["service_price_idr"]
+            ),
+            (&json!(false), &json!([]), &Value::Null)
+        );
+        let r = w.pay(&p, t.id, new_id(), &pay_body(&va)).await;
+        assert_eq!((r.status, rc(&r).as_str()), (409, "3213"), "{}", r.body);
+        assert_eq!(w.counts(t.id).await, (0, 0, 0));
+    }
+
+    // Tanpa layanan pembayaran terpasang: tidak ditawari metode, bayar 3213, halaman simulasi 404.
+    let off = world(Payments::Off).await;
+    let q = off.patient().await;
+    let n = off.order(&q, Some("exempt")).await;
+    let nopts = off.options(&q, n.id).await;
+    assert_eq!(
+        (&nopts["payable"], &nopts["methods"]),
+        (&json!(false), &json!([]))
+    );
+    let r = off.pay(&q, n.id, new_id(), &pay_body(&va)).await;
+    assert_eq!((r.status, rc(&r).as_str()), (409, "3213"));
+    let r = off
+        .get(&q, "/patient/v1/payment-simulations/PP-270301-ABCDEF")
+        .await;
+    assert_eq!((r.status, rc(&r).as_str()), (404, "3001"));
+
+    // Batas bayar (PB-07) habis menurut jam aplikasi: 3210 tanpa efek.
+    let later = world_with(
+        Payments::Simulation,
+        Arc::new(FixedClock::new(
+            SystemClock.now() + time::Duration::minutes(45),
+        )),
+    )
+    .await;
+    let lp = Patient {
+        patient_id: p.patient_id,
+        token: token(
+            &later.keys.pasien,
+            PASIEN_ISS,
+            PASIEN_AUD,
+            &sqlx::query_scalar::<_, String>(
+                "SELECT a.idp_subject FROM app.account a JOIN app.patient p ON p.account_id = a.id WHERE p.id = $1",
+            )
+            .bind(p.patient_id)
+            .fetch_one(&w.app)
+            .await
+            .unwrap(),
+        ),
+        owner: p.owner,
+    };
+    let lopts = later.options(&lp, o.id).await;
+    assert_eq!(lopts["payable"], false);
+    let r = later
+        .pay(
+            &lp,
+            o.id,
+            new_id(),
+            &pay_body(&fresh_va(&fresh, &w.va_code)),
+        )
+        .await;
+    assert_eq!((r.status, rc(&r).as_str()), (409, "3210"), "{}", r.body);
+    assert_eq!(w.counts(o.id).await, (0, 0, 0));
+    assert_eq!(w.outbox_rows(o.partner_id).await, 0);
+}
+
+fn fresh_va(options: &Value, code: &str) -> Value {
+    method(options, code).clone()
+}
+
+// trace: US-802 AC4 (berganti metode menutup instruksi lama; gagal/kedaluwarsa = pilih metode lagi), KEPUTUSAN-1797
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn switching_method_or_a_failed_payment_lets_the_patient_choose_again() {
+    let w = world(Payments::Simulation).await;
+    let p = w.patient().await;
+    let o = w.order(&p, Some("exempt")).await;
+    let opts = w.options(&p, o.id).await;
+    let (qris, va) = (
+        method(&opts, "QRIS").clone(),
+        method(&opts, &w.va_code).clone(),
+    );
+
+    let r = w.pay(&p, o.id, new_id(), &pay_body(&va)).await;
+    assert_eq!((r.status, rc(&r).as_str()), (200, "0000"), "{}", r.body);
+    let first = r.json()["data"]["attempt"]["payment_attempt_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let first_ref = w.attempt_ref(&first).await;
+
+    // Berganti ke QRIS: instruksi VA ditutup (method_switched) dan tidak dapat dibayar lewat halaman simulasi.
+    let r = w.pay(&p, o.id, new_id(), &pay_body(&qris)).await;
+    assert_eq!((r.status, rc(&r).as_str()), (200, "0000"), "{}", r.body);
+    let second = r.json()["data"]["attempt"]["payment_attempt_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_ne!(first, second);
+    assert_eq!(
+        w.attempt_status(&first).await,
+        ("cancelled".to_string(), Some("method_switched".to_string()))
+    );
+    let r = w.simulate(&p, &first_ref, "paid").await;
+    assert_eq!((r.status, rc(&r).as_str()), (409, "3210"));
+
+    // Hasil gagal: percobaan gagal, pesanan tetap menunggu pembayaran, metode lain dapat dipilih.
+    let second_ref = w.attempt_ref(&second).await;
+    let r = w.simulate(&p, &second_ref, "failed").await;
+    assert_eq!((r.status, rc(&r).as_str()), (200, "0000"), "{}", r.body);
+    assert_eq!(r.json()["data"]["attempt"]["status"], "failed");
+    assert_eq!(
+        w.attempt_status(&second).await,
+        ("failed".to_string(), Some("gateway_failed".to_string()))
+    );
+    assert_eq!(w.order_status(o.id).await.0, "awaiting_payment");
+    let again = w.options(&p, o.id).await;
+    assert_eq!(again["payable"], true);
+    assert_eq!(again["attempt"]["status"], "failed");
+    let r = w.pay(&p, o.id, new_id(), &pay_body(&va)).await;
+    assert_eq!((r.status, rc(&r).as_str()), (200, "0000"), "{}", r.body);
+    let third = r.json()["data"]["attempt"]["payment_attempt_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    // Kedaluwarsa: percobaan kedaluwarsa, pesanan tetap menunggu pembayaran.
+    let r = w
+        .simulate(&p, &w.attempt_ref(&third).await, "expired")
+        .await;
+    assert_eq!((r.status, rc(&r).as_str()), (200, "0000"), "{}", r.body);
+    assert_eq!(r.json()["data"]["attempt"]["status"], "expired");
+    assert_eq!(w.order_status(o.id).await.0, "awaiting_payment");
+    assert_eq!(w.counts(o.id).await, (3, 0, 0));
+
+    // Isian hasil simulasi tidak dikenal = 1001; pasien lain tidak melihat halaman simulasi (404).
+    let r = w.simulate(&p, &second_ref, "refunded").await;
+    assert_eq!((r.status, rc(&r).as_str()), (422, "1001"));
+    let stranger = w.patient().await;
+    let r = w
+        .get(
+            &stranger,
+            &format!("/patient/v1/payment-simulations/{second_ref}"),
+        )
+        .await;
+    assert_eq!((r.status, rc(&r).as_str()), (404, "3001"));
+    let r = w.simulate(&stranger, &second_ref, "paid").await;
+    assert_eq!((r.status, rc(&r).as_str()), (404, "3001"));
+
+    let events = w.events_of(&first).await;
+    assert!(
+        actions(&events)
+            .iter()
+            .any(|a| a == "payment_attempt_cancelled"),
+        "{events:?}"
+    );
+    assert_eq!(w.outbox_rows(o.partner_id).await, 0);
+}
+
+// trace: US-802 AC3 (nominal berbeda: tidak dikonfirmasi, pesanan Kedaluwarsa, dana untuk antrean Keuangan RF-14)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn funds_with_a_different_amount_expire_the_order_without_capture() {
+    let w = world(Payments::Simulation).await;
+    let p = w.patient().await;
+    let o = w.order(&p, Some("exempt")).await;
+    let opts = w.options(&p, o.id).await;
+    let r = w
+        .pay(&p, o.id, new_id(), &pay_body(method(&opts, "QRIS")))
+        .await;
+    assert_eq!((r.status, rc(&r).as_str()), (200, "0000"), "{}", r.body);
+    let attempt = r.json()["data"]["attempt"]["payment_attempt_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let reference = w.attempt_ref(&attempt).await;
+
+    match w.notify_and_process(&reference, PRICE - 1).await {
+        ProcessOutcome::Delivered {
+            channel: "patient",
+            outcome: SinkOutcome::Applied,
+        } => {}
+        other => panic!("nominal berbeda: {other:?}"),
+    }
+    assert_eq!(w.counts(o.id).await, (1, 1, 0));
+    assert_eq!(
+        w.order_status(o.id).await,
+        ("expired".to_string(), "system".to_string())
+    );
+    let outcome: String =
+        sqlx::query_scalar("SELECT outcome FROM app.payment_receipt WHERE payment_attempt_id = $1")
+            .bind(attempt.parse::<Uuid>().unwrap())
+            .fetch_one(&w.app)
+            .await
+            .unwrap();
+    assert_eq!(outcome, "amount_mismatch");
+    let after = w.options(&p, o.id).await;
+    assert_eq!(
+        (&after["payable"], &after["methods"]),
+        (&json!(false), &json!([]))
+    );
+    let events = w.events_of(&o.id.hyphenated().to_string()).await;
+    let expired = events
+        .iter()
+        .find(|e| e["action_name"] == "patient_order_expired")
+        .unwrap_or_else(|| panic!("E-09 pesanan kedaluwarsa tidak ada: {events:?}"));
+    audit_support::assert_event_complete(expired, "e_09");
+    assert_eq!(w.outbox_rows(o.partner_id).await, 0);
+}

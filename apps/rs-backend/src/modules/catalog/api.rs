@@ -179,6 +179,15 @@ pub async fn registration_offer(
     super::patient_booking::registration_offer(pool, offer_id).await
 }
 
+/// US-802 slice 2: perlakuan PPN jenis layanan pilihan `offer_id`; `None` = belum ditandai (tidak dapat dibayar,
+/// KEPUTUSAN-1140).
+pub async fn offer_tax_treatment(
+    pool: &PgPool,
+    offer_id: Uuid,
+) -> Result<Option<TaxTreatment>, CatalogError> {
+    super::patient_booking::offer_tax_treatment(pool, offer_id).await
+}
+
 /// US-402 (AB-15): harga bayar satu orang dari harga rekanan terbaru `unit_partner_price_idr` dengan margin `base`.
 pub fn quote_with_partner_price(
     base: &OfferUnitPrice,

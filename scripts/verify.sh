@@ -996,10 +996,12 @@ else
   jalankan "rust-toolchain" periksa_toolchain
   jalankan_sidik "cargo-fmt" rust cargo fmt --all --check
   # clippy dan test menjalankan build script dan test, yang dapat memanggil git: tanpa GIT_* warisan hook.
-  jalankan_sidik "cargo-clippy" rust tanpa_env_git cargo clippy --workspace --all-targets --locked -- -D warnings
+  # `-j 3` (persetujuan owner 2026-12-17): kompilasi rs-backend dengan 4 job berulang kali kehabisan RAM (SIGKILL)
+  # di mesin 16 GB yang juga menjalankan server demo. Hanya membatasi paralelisme build; cakupan cek tidak berubah.
+  jalankan_sidik "cargo-clippy" rust tanpa_env_git cargo clippy -j 3 --workspace --all-targets --locked -- -D warnings
   # Sejak F1-T23 test integrasi memakai PostgreSQL 18 sekali pakai (scripts/db-ephemeral.sh, butuh docker);
   # test yang butuh database GAGAL bila variabel RS_TEST_DB_* tidak ada, tidak dilewati.
-  jalankan_sidik "cargo-test" semua tanpa_env_git bash scripts/db-ephemeral.sh cargo test --workspace --locked
+  jalankan_sidik "cargo-test" semua tanpa_env_git bash scripts/db-ephemeral.sh cargo test -j 3 --workspace --locked
   # TD-165 (review keamanan US-803 L-2): di build workspace fitur `testing` ledger-store menyala lewat
   # dev-dependency rs-backend, sehingga cabang gerbang tertutup (ReferenceColumnsMissing, TD-131) hanya teruji
   # lewat build crate itu sendiri tanpa fitur. Tanpa database.
