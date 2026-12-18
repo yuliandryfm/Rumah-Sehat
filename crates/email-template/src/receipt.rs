@@ -31,7 +31,7 @@ pub(crate) const LABEL_TOTAL: &str = "Total dibayar";
 pub(crate) const PLATFORM_STATEMENT: &str =
     "Ruang Sehat berperan sebagai platform yang menghubungkan Anda dengan rekanan pemberi layanan.";
 
-const MONTHS: [&str; 12] = [
+pub(crate) const MONTHS: [&str; 12] = [
     "Januari",
     "Februari",
     "Maret",
@@ -56,7 +56,7 @@ pub struct ReceiptTime {
     minute: u8,
 }
 
-fn days_in_month(year: u16, month: u8) -> u8 {
+pub(crate) fn days_in_month(year: u16, month: u8) -> u8 {
     match month {
         2 if (year.is_multiple_of(4) && !year.is_multiple_of(100)) || year.is_multiple_of(400) => {
             29

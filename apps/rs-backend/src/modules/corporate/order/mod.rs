@@ -26,6 +26,7 @@ pub(super) mod repo;
 pub(super) mod schedule;
 mod schedule_change;
 mod schedule_http;
+pub(super) mod schedule_notice;
 mod selection;
 pub(super) mod service;
 

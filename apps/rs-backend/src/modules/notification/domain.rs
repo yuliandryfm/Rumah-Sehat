@@ -45,11 +45,16 @@ pub enum NotificationEvent {
     /// (KEPUTUSAN-1806; nominal bukan data kesehatan, AB-73); notifikasi di dalam aplikasi tanpa isi (bukti dibuka dari
     /// detail pesanan).
     PaymentSucceeded,
+    /// Jadwal pertama layanan korporat yang ditautkan peserta ditetapkan Layanan Pelanggan (US-1911 AC1; `[USER]`
+    /// KEPUTUSAN-1809: peserta tertaut email + di dalam aplikasi, pola [`Self::CorporateServiceRescheduled`]). Entitas =
+    /// pesanan korporat. Email memuat tanggal dan jam dalam zona waktu lokasi (AB-40) yang dibaca saat kirim, tanpa nama
+    /// layanan (preseden US-1908); notifikasi di dalam aplikasi tanpa isi (jadwal dibuka dari layanan korporat di aplikasi).
+    CorporateServiceScheduled,
 }
 
 impl NotificationEvent {
     /// Semua kejadian.
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::IdentityApproved,
         Self::IdentityRejected,
         Self::ComplaintReplied,
@@ -58,6 +63,7 @@ impl NotificationEvent {
         Self::AppointmentReminder,
         Self::CorporateServiceRescheduled,
         Self::PaymentSucceeded,
+        Self::CorporateServiceScheduled,
     ];
 
     /// Kode tetap di payload, kunci deduplikasi, dan kolom `event_type`/`template_code` kotak notifikasi.
@@ -71,6 +77,7 @@ impl NotificationEvent {
             Self::AppointmentReminder => "appointment_reminder",
             Self::CorporateServiceRescheduled => "corporate_service_rescheduled",
             Self::PaymentSucceeded => "payment_succeeded",
+            Self::CorporateServiceScheduled => "corporate_service_scheduled",
         }
     }
 
@@ -88,7 +95,8 @@ impl NotificationEvent {
             | Self::DataSubjectRequestRejected
             | Self::AppointmentReminder
             | Self::CorporateServiceRescheduled
-            | Self::PaymentSucceeded => true,
+            | Self::PaymentSucceeded
+            | Self::CorporateServiceScheduled => true,
             Self::ComplaintReplied => false,
         }
     }
@@ -103,14 +111,18 @@ impl NotificationEvent {
             | Self::DataSubjectRequestRejected
             | Self::AppointmentReminder
             | Self::CorporateServiceRescheduled
-            | Self::PaymentSucceeded => true,
+            | Self::PaymentSucceeded
+            | Self::CorporateServiceScheduled => true,
         }
     }
 
     /// Email kejadian ini memuat isi yang dibaca saat kirim dari entitas kejadian, sehingga payload job membawa ID
     /// entitas ([`KEY_SUBJECT`]). Kejadian lain: payload persis kode kejadian dan ID akun.
     pub(super) fn carries_subject(self) -> bool {
-        matches!(self, Self::PaymentSucceeded)
+        matches!(
+            self,
+            Self::PaymentSucceeded | Self::CorporateServiceScheduled
+        )
     }
 
     /// Jenis entitas tujuan saat notifikasi diketuk (`target_type`); ID-nya = entitas kejadian.
@@ -122,7 +134,9 @@ impl NotificationEvent {
                 "data_subject_request"
             }
             Self::AppointmentReminder | Self::PaymentSucceeded => "patient_order",
-            Self::CorporateServiceRescheduled => "corporate_service",
+            Self::CorporateServiceRescheduled | Self::CorporateServiceScheduled => {
+                "corporate_service"
+            }
         }
     }
 
@@ -137,6 +151,7 @@ impl NotificationEvent {
             Self::AppointmentReminder => Some(catalog::appointment_reminder()),
             Self::CorporateServiceRescheduled => Some(catalog::corporate_service_rescheduled()),
             Self::PaymentSucceeded => Some(catalog::payment_succeeded()),
+            Self::CorporateServiceScheduled => Some(catalog::corporate_service_scheduled()),
         }
     }
 }
@@ -168,11 +183,15 @@ pub enum CorporateNotificationEvent {
     /// Jadwal pesanan korporat Terjadwal diubah Layanan Pelanggan (`[USER]` KEPUTUSAN-1791 "HR diberi tahu"): dijadwalkan
     /// di transaksi perubahan jadwal. Tanpa jadwal, lokasi, dan sebab perubahan.
     OrderRescheduled,
+    /// Jadwal pertama pesanan korporat ditetapkan Layanan Pelanggan setelah Lunas (US-1911 AC1; `[USER]`
+    /// KEPUTUSAN-1809): dijadwalkan di transaksi penetapan jadwal. Email memuat layanan serta tanggal dan jam dalam zona
+    /// waktu lokasi (AB-40) yang dibaca saat kirim; tanpa nominal dan catatan internal.
+    OrderScheduled,
 }
 
 impl CorporateNotificationEvent {
     /// Semua kejadian.
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::InvoiceIssued,
         Self::InvoicePaid,
         Self::LegalChangeApproved,
@@ -181,6 +200,7 @@ impl CorporateNotificationEvent {
         Self::OfficeContactChanged,
         Self::OrderClosedManually,
         Self::OrderRescheduled,
+        Self::OrderScheduled,
     ];
 
     /// Kode tetap di payload dan kunci deduplikasi.
@@ -194,12 +214,19 @@ impl CorporateNotificationEvent {
             Self::InvoicePaid => "corporate_invoice_paid",
             Self::OrderClosedManually => "corporate_order_closed_manually",
             Self::OrderRescheduled => "corporate_order_rescheduled",
+            Self::OrderScheduled => "corporate_order_scheduled",
         }
     }
 
     /// Kejadian untuk `code`; `None` bila tidak dikenal (termasuk kode kejadian pasien).
     pub fn parse(code: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|e| e.code() == code)
+    }
+
+    /// Email kejadian ini memuat isi yang dibaca saat kirim dari pesanan (jadwal), sehingga payload job membawa ID
+    /// pesanan ([`KEY_SUBJECT`]). Kejadian lain: payload persis kode kejadian, ID akun, dan ID perusahaan.
+    pub(super) fn carries_subject(self) -> bool {
+        matches!(self, Self::OrderScheduled)
     }
 
     /// Templat email (teks DRAF, TD-420).
@@ -213,6 +240,7 @@ impl CorporateNotificationEvent {
             Self::InvoicePaid => catalog::corporate_invoice_paid(),
             Self::OrderClosedManually => catalog::corporate_order_closed_manually(),
             Self::OrderRescheduled => catalog::corporate_order_rescheduled(),
+            Self::OrderScheduled => catalog::corporate_order_scheduled(),
         }
     }
 }
@@ -325,7 +353,39 @@ mod tests {
         assert_eq!(e.template(), Some(catalog::payment_succeeded()));
         assert_eq!(e.target_type(), "patient_order");
         assert_eq!(NotificationEvent::parse("payment_succeeded"), Some(e));
-        for other in NotificationEvent::ALL.into_iter().filter(|x| *x != e) {
+        for other in NotificationEvent::ALL.into_iter().filter(|x| {
+            !matches!(
+                x,
+                NotificationEvent::PaymentSucceeded | NotificationEvent::CorporateServiceScheduled
+            )
+        }) {
+            assert!(!other.carries_subject(), "{other:?}");
+        }
+    }
+
+    // trace: US-1911 AC1, KEPUTUSAN-1809 (jadwal pertama: HR email, peserta tertaut email + di dalam aplikasi; isi
+    // jadwal dibaca saat kirim sehingga payload membawa ID pesanan)
+    #[test]
+    fn first_schedule_events_carry_the_order_and_use_their_own_templates() {
+        let e = NotificationEvent::CorporateServiceScheduled;
+        assert!(e.sends_email() && e.shows_in_app() && e.carries_subject());
+        assert_eq!(e.template(), Some(catalog::corporate_service_scheduled()));
+        assert_eq!(e.target_type(), "corporate_service");
+        assert_eq!(
+            NotificationEvent::parse("corporate_service_scheduled"),
+            Some(e)
+        );
+        let h = CorporateNotificationEvent::OrderScheduled;
+        assert!(h.carries_subject());
+        assert_eq!(h.template(), catalog::corporate_order_scheduled());
+        assert_eq!(
+            CorporateNotificationEvent::parse("corporate_order_scheduled"),
+            Some(h)
+        );
+        for other in CorporateNotificationEvent::ALL
+            .into_iter()
+            .filter(|x| *x != h)
+        {
             assert!(!other.carries_subject(), "{other:?}");
         }
     }

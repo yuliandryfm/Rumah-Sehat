@@ -30,6 +30,7 @@ mod files;
 use common::{
     ADMIN_AUD, ADMIN_ISS, KORPORAT_AUD, KORPORAT_ISS, PASIEN_AUD, PASIEN_ISS, Resp, TestKeys, token,
 };
+use email_template::{AppLink, Branding, RenderedEmail, SupportContact};
 use files::random_hex;
 use foundation::{Clock, CorrelationId, Idr, Sensitive, SystemClock, Uuid, new_id};
 use observability::EnvSource;
@@ -41,10 +42,14 @@ use rs_backend::modules::integration_gateway::api::{
     AvailabilityOutcome, AvailabilityRequest, Delivery, DeliveryReceipt, DeliverySettings,
     DeliveryWorker, OutboundError, OutboundFuture, PartnerOutboundPort,
 };
+use rs_backend::modules::notification::api::{
+    CorporateHrRecipientDirectory, CorporateNotificationJobs, IdentityRecipientDirectory,
+    MailFuture, MailSender, NotificationJobs, corporate_worker_config, worker_config,
+};
 use rs_backend::modules::payment::api::{
     CreatePayment, CreatedPayment, GatewayError, GatewayFuture, GatewayOrderRef,
-    GatewayPaymentStatus, GatewayStatusReport, NotificationProcessor, PaymentGateway,
-    PaymentInstruction, ProcessOutcome, SinkOutcome,
+    GatewayPaymentStatus, GatewayStatusReport, NotificationProcessor, PatientReceiptSource,
+    PaymentGateway, PaymentInstruction, ProcessOutcome, SinkOutcome,
 };
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -1553,6 +1558,9 @@ async fn customer_service_reschedules_a_scheduled_order_and_hr_participants_and_
     assert_eq!(r.json()["data"]["schedule"]["revision"], json!(0));
     w.deliver_all(&worker, b.order, &["order_paid", "order_scheduled"])
         .await;
+    // Dihitung sebelum perubahan jadwal: pekerja outbox test lain dapat mengirim `order_rescheduled` pesanan ini lebih
+    // dulu, sehingga hitungan sesudah perubahan tidak stabil.
+    let e17_before = w.e17_of(b.order).await.len();
 
     // Negatif peran: Keuangan, Verifikator, Super Admin 403; token HR 401; pesanan tidak ada/ID rusak 404.
     for roles in [&["finance"][..], &["super_admin"][..], &["verifier"][..]] {
@@ -1736,13 +1744,21 @@ async fn customer_service_reschedules_a_scheduled_order_and_hr_participants_and_
     .fetch_all(&w.app)
     .await
     .unwrap();
+    // Jadwal pertama (KEPUTUSAN-1809) lalu perubahan jadwal: masing-masing satu notifikasi.
     assert_eq!(
         inbox,
-        vec![(
-            "corporate_service_rescheduled".to_string(),
-            Some("corporate_service".to_string()),
-            Some(b.order)
-        )]
+        vec![
+            (
+                "corporate_service_scheduled".to_string(),
+                Some("corporate_service".to_string()),
+                Some(b.order)
+            ),
+            (
+                "corporate_service_rescheduled".to_string(),
+                Some("corporate_service".to_string()),
+                Some(b.order)
+            )
+        ]
     );
     let patient_mail: i64 =
         sqlx::query_scalar("SELECT count(*) FROM app.job WHERE dedupe_key = $1")
@@ -1768,7 +1784,6 @@ async fn customer_service_reschedules_a_scheduled_order_and_hr_participants_and_
     assert!(!hr_jobs[0].contains("clinic_declined") && !hr_jobs[0].contains("Makassar"));
 
     // Klinik terintegrasi: `order_rescheduled` berisi jadwal berlaku, revisi, dan data peserta minimal; E-17 tercatat.
-    let e17_before = w.e17_of(b.order).await.len();
     let event = w.outbox_of_type(b.order, "order_rescheduled").await[0];
     assert_eq!(drain_until(&w, &worker, event).await, "delivered");
     let sent: Vec<Value> = shared_port()
@@ -1901,8 +1916,9 @@ async fn an_undelivered_clinic_message_flags_the_order_until_a_later_message_is_
     // Pesan perubahan gagal terus sedikitnya 30 menit (mis. klinik menolak dengan 4xx): perlu tindak lanjut.
     let rescheduled = w.outbox_of_type(b.order, "order_rescheduled").await[0];
     sqlx::query(
-        // `available_at` dimajukan agar worker pengiriman test lain di biner ini tidak mengambil pesan ini.
-        "UPDATE app.integration_outbox SET first_failed_at = now() - interval '31 minutes', \
+        // `available_at` dimajukan agar worker pengiriman test lain di biner ini tidak mengambil pesan ini; `status`
+        // dipaksa `pending` karena worker itu bisa saja sudah mengirimnya sebelum baris ini berjalan.
+        "UPDATE app.integration_outbox SET status = 'pending', first_failed_at = now() - interval '31 minutes', \
          available_at = now() + interval '1 day' WHERE event_id = $1",
     )
     .bind(rescheduled)
@@ -2185,4 +2201,286 @@ async fn hr_home_and_order_list_show_the_effective_schedule_of_the_callers_order
     for id in [today.order, near.order, moved.order] {
         assert!(!r.body.contains(&id.to_string()));
     }
+}
+
+// ------------------------------------------------------------------ pemberitahuan jadwal pertama (KEPUTUSAN-1809)
+
+/// Pengirim email tiruan: mencatat penerima dan email yang dirender.
+#[derive(Default)]
+struct FakeMail {
+    sent: Mutex<Vec<(String, RenderedEmail)>>,
+}
+
+impl MailSender for FakeMail {
+    fn send<'a>(&'a self, to: &'a Sensitive<String>, mail: &'a RenderedEmail) -> MailFuture<'a> {
+        Box::pin(async move {
+            self.sent
+                .lock()
+                .unwrap()
+                .push((to.expose().clone(), mail.clone()));
+            Ok(())
+        })
+    }
+}
+
+fn mail_branding() -> Branding {
+    Branding {
+        app_link: AppLink::new("https://app.example.test/buka").unwrap(),
+        support: SupportContact::new("bantuan@example.test").unwrap(),
+    }
+}
+
+impl World {
+    /// Job email (pasien dan HR) yang kunci deduplikasinya menunjuk pesanan `order`: (kunci, status, payload).
+    async fn notice_jobs(&self, order: Uuid) -> Vec<(String, String, Value)> {
+        sqlx::query_as(
+            "SELECT dedupe_key, status, payload FROM app.job \
+              WHERE job_type IN ('notification_email', 'notification_corporate_email') \
+                AND dedupe_key LIKE '%:' || $1 || ':%' ORDER BY dedupe_key",
+        )
+        .bind(order.to_string())
+        .fetch_all(&self.app)
+        .await
+        .unwrap()
+    }
+
+    async fn inbox_of(&self, account: Uuid) -> Vec<(String, Option<String>, Option<Uuid>)> {
+        sqlx::query_as(
+            "SELECT event_type, target_type, target_id FROM app.in_app_notification \
+              WHERE recipient_account_id = $1 ORDER BY created_at, id",
+        )
+        .bind(account)
+        .fetch_all(&self.app)
+        .await
+        .unwrap()
+    }
+
+    async fn job_status(&self, key: &str) -> String {
+        sqlx::query_scalar("SELECT status FROM app.job WHERE dedupe_key = $1")
+            .bind(key)
+            .fetch_one(&self.app)
+            .await
+            .unwrap()
+    }
+}
+
+/// Tanpa nominal: tidak ada "rp" yang diikuti angka atau spasi/titik.
+fn has_amount(text: &str) -> bool {
+    let hay = text.to_lowercase();
+    hay.as_bytes().windows(3).any(|w| {
+        w[0] == b'r' && w[1] == b'p' && (w[2].is_ascii_digit() || w[2] == b' ' || w[2] == b'.')
+    })
+}
+
+// trace: US-1911 AC1 (HR dan peserta tertaut diberi tahu tanggal, jam dalam zona waktu lokasi AB-40; layanan hanya untuk
+// HR, email peserta tanpa nama layanan mengikuti preseden US-1908),
+// `[USER]` KEPUTUSAN-1809 (HR email; peserta tertaut email + di dalam aplikasi; pola KEPUTUSAN-1799), ADR-009 butir 2
+// (dijadwalkan di transaksi beraudit penetapan jadwal), AB-73 (tanpa nominal dan catatan internal), isolasi tenant
+// ADR-028. Negatif: penetapan ulang 3005 tidak menambah pemberitahuan; peserta yang menolak undangan, peserta pesanan
+// perusahaan lain, dan HR perusahaan lain tidak diberi tahu.
+#[tokio::test]
+async fn the_first_schedule_notifies_hr_and_linked_participants_once_with_service_and_local_time() {
+    let w = world().await;
+    let c = w.company().await;
+    let other = w.company().await;
+    let b = w.invoice(&c).await;
+    let ob = w.invoice(&other).await;
+    // Klinik tanpa integrasi aktif: tanpa baris outbox, sehingga test ini tidak menjalankan pekerja outbox bersama.
+    let cs = w.admin(&["customer_service"]).await;
+    assert_eq!(
+        w.pay(&c, &b).await,
+        ProcessOutcome::Delivered {
+            channel: "corporate",
+            outcome: SinkOutcome::Applied
+        }
+    );
+    let linked = w.linked_patient(&c, b.order, true).await;
+    let linked_account = w.account_of(&linked).await;
+    let declined = w.linked_patient(&c, b.order, false).await;
+    let declined_account = w.account_of(&declined).await;
+    let stranger = w.linked_patient(&other, ob.order, true).await;
+    let stranger_account = w.account_of(&stranger).await;
+    assert!(w.notice_jobs(b.order).await.is_empty());
+
+    let start = future_start();
+    let r = w
+        .put(
+            "admin",
+            &cs,
+            &schedule_path(b.order),
+            &json!({"starts_at": start}),
+        )
+        .await;
+    assert_eq!((r.status, rc(&r)), (200, "0000".into()), "{}", r.body);
+
+    // Penetapan ulang (klik ganda, kirim ulang): 3005, transaksi batal, tanpa pemberitahuan tambahan.
+    let r = w
+        .put(
+            "admin",
+            &cs,
+            &schedule_path(b.order),
+            &json!({"starts_at": start}),
+        )
+        .await;
+    assert_eq!((r.status, rc(&r)), (409, "3005".into()), "{}", r.body);
+
+    // Tepat satu email HR (perusahaan pemilik) dan satu email peserta tertaut; payload hanya kode dan ID.
+    let patient_key = format!(
+        "notification_email:corporate_service_scheduled:{}:{}",
+        b.order, linked_account
+    );
+    let hr_key = format!(
+        "notification_corporate_email:corporate_order_scheduled:{}:{}",
+        b.order, c.hr_account
+    );
+    let jobs = w.notice_jobs(b.order).await;
+    let keys: Vec<&str> = jobs.iter().map(|j| j.0.as_str()).collect();
+    let mut expected = vec![hr_key.as_str(), patient_key.as_str()];
+    expected.sort_unstable();
+    assert_eq!(keys, expected, "{jobs:?}");
+    for (_, _, payload) in &jobs {
+        assert_eq!(payload["subject_id"], json!(b.order.to_string()));
+        let text = payload.to_string();
+        assert!(
+            !text.contains("Makassar") && !text.contains("Paket MCU") && !text.contains("starts"),
+            "{text}"
+        );
+    }
+    let hr_payload = &jobs.iter().find(|j| j.0 == hr_key).unwrap().2;
+    assert_eq!(
+        hr_payload["corporate_client_id"],
+        json!(c.client.to_string())
+    );
+
+    // Di dalam aplikasi: hanya peserta tertaut, satu baris menuju layanan korporatnya.
+    assert_eq!(
+        w.inbox_of(linked_account).await,
+        vec![(
+            "corporate_service_scheduled".to_string(),
+            Some("corporate_service".to_string()),
+            Some(b.order)
+        )]
+    );
+    assert!(w.inbox_of(declined_account).await.is_empty());
+    assert!(w.inbox_of(stranger_account).await.is_empty());
+    for account in [declined_account, stranger_account, other.hr_account] {
+        let n: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM app.job WHERE dedupe_key LIKE '%:' || $1")
+                .bind(account.to_string())
+                .fetch_one(&w.app)
+                .await
+                .unwrap();
+        assert_eq!(n, 0, "{account}");
+    }
+
+    // Pekerja email: layanan dan jam dalam zona lokasi (WITA), tanpa nominal, alamat, atau nama perusahaan peserta.
+    let mail = Arc::new(FakeMail::default());
+    let clock = Arc::new(SystemClock) as Arc<dyn Clock>;
+    let patient_jobs = NotificationJobs::new(
+        w.app.clone(),
+        Arc::new(IdentityRecipientDirectory::new(w.app.clone())),
+        Arc::new(PatientReceiptSource::new(w.app.clone())),
+        mail.clone(),
+        mail_branding(),
+        Arc::clone(&clock),
+        worker_config().unwrap(),
+    );
+    let hr_jobs = CorporateNotificationJobs::new(
+        w.app.clone(),
+        Arc::new(CorporateHrRecipientDirectory::new(w.app.clone())),
+        mail.clone(),
+        mail_branding(),
+        Arc::clone(&clock),
+        corporate_worker_config().unwrap(),
+    );
+    // Antrean job dipakai bersama test lain; klaim diurutkan menurut `run_at`, jadi job milik test ini dimajukan agar
+    // diambil lebih dulu (pola corporate_access_recovery_staff.rs).
+    for key in [&patient_key, &hr_key] {
+        sqlx::query("UPDATE app.job SET run_at = '2000-01-01T00:00:00Z' WHERE dedupe_key = $1 AND status = 'queued'")
+            .bind(key)
+            .execute(&w.app)
+            .await
+            .unwrap();
+    }
+    for _ in 0..50 {
+        if w.job_status(&patient_key).await != "queued" && w.job_status(&hr_key).await != "queued" {
+            break;
+        }
+        patient_jobs.round().await.unwrap();
+        hr_jobs.round().await.unwrap();
+    }
+    assert_eq!(w.job_status(&patient_key).await, "succeeded");
+    assert_eq!(w.job_status(&hr_key).await, "succeeded");
+    let local = time::OffsetDateTime::parse(&start, &time::format_description::well_known::Rfc3339)
+        .unwrap()
+        .to_offset(time::macros::offset!(+8));
+    let months = [
+        "Januari",
+        "Februari",
+        "Maret",
+        "April",
+        "Mei",
+        "Juni",
+        "Juli",
+        "Agustus",
+        "September",
+        "Oktober",
+        "November",
+        "Desember",
+    ];
+    let when = format!(
+        "Waktu: {} {} {} 09.00 WITA",
+        local.day(),
+        months[usize::from(u8::from(local.month())) - 1],
+        local.year()
+    );
+    let sent = mail.sent.lock().unwrap().clone();
+    let to_patient: Vec<&RenderedEmail> = sent
+        .iter()
+        .filter(|s| s.0 == format!("{linked}@example.com"))
+        .map(|s| &s.1)
+        .collect();
+    // HR juga menerima email invoice dari pelunasan: hanya email penjadwalan yang diperiksa.
+    let to_hr: Vec<&RenderedEmail> = sent
+        .iter()
+        .filter(|s| {
+            s.0 == format!("{}@example.com", c.hr)
+                && s.1.subject == "Pesanan layanan korporat Anda sudah dijadwalkan"
+        })
+        .map(|s| &s.1)
+        .collect();
+    assert_eq!((to_patient.len(), to_hr.len()), (1, 1));
+    assert_eq!(
+        to_patient[0].subject,
+        "Layanan korporat Anda sudah dijadwalkan"
+    );
+    assert_eq!(
+        to_hr[0].subject,
+        "Pesanan layanan korporat Anda sudah dijadwalkan"
+    );
+    for m in [to_patient[0], to_hr[0]] {
+        assert!(m.text.contains(&when), "{when}\n{}", m.text);
+        assert!(!has_amount(&m.text), "{}", m.text);
+        let hay = m.text.to_lowercase();
+        for banned in ["1.221.000", "jl. contoh raya", "invoice"] {
+            assert!(!hay.contains(banned), "{banned}");
+        }
+    }
+    // Nama layanan hanya di email HR; email peserta tanpa nama layanan atau istilah kesehatan (preseden US-1908).
+    assert!(
+        to_hr[0].text.contains("Layanan: Paket MCU Jadwal\r\n"),
+        "{}",
+        to_hr[0].text
+    );
+    for word in ["Layanan:", "Paket MCU", "MCU"] {
+        assert!(!to_patient[0].text.contains(word), "{word}");
+        assert!(!to_patient[0].html.contains(word), "{word}");
+    }
+    assert!(!to_patient[0].text.contains(&c.legal_name));
+    assert!(
+        !sent.iter().any(|s| s.0 == format!("{declined}@example.com")
+            || s.0 == format!("{stranger}@example.com")
+            || s.0 == format!("{}@example.com", other.hr))
+    );
+    assert!(w.outbox_for(b.order).await.is_empty());
 }

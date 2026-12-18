@@ -8801,7 +8801,7 @@
           },
           "event_type": {
             "type": "string",
-            "description": "Kejadian matriks EP-10: `identity_approved`, `identity_rejected`, `complaint_replied`,\n`data_subject_request_completed`, `data_subject_request_rejected`, `appointment_reminder`,\n`corporate_service_rescheduled`, `payment_succeeded` (pembayaran pesanan berhasil; tujuan `patient_order`, bukti\npembayaran dibuka dari detail pesanan) (daftar bertambah).",
+            "description": "Kejadian matriks EP-10: `identity_approved`, `identity_rejected`, `complaint_replied`,\n`data_subject_request_completed`, `data_subject_request_rejected`, `appointment_reminder`,\n`corporate_service_rescheduled`, `payment_succeeded` (pembayaran pesanan berhasil; tujuan `patient_order`, bukti\npembayaran dibuka dari detail pesanan), `corporate_service_scheduled` (jadwal pertama layanan korporat\nditetapkan; tujuan `corporate_service`) (daftar bertambah).",
             "example": "identity_approved"
           },
           "is_read": {

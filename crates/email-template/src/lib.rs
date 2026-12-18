@@ -4,7 +4,8 @@
 //! katalog ([`catalog`]); satu-satunya teks dinamis adalah nama sapaan opsional, nomor rujukan bervalidasi
 //! (karakter terbatas), tautan aplikasi bervalidasi (https tanpa query, fragmen, userinfo, `;`, dan `%`; ini bentuk statis,
 //! bukan jaminan ketiadaan token di path, allowlist host dari konfigurasi: TD-136), kontak layanan pelanggan dari konfigurasi,
-//! dan blok bukti pembayaran bertipe sempit (US-804 AC1, KEPUTUSAN-1806; lihat [`PaymentReceipt`]). Semua teks dinamis
+//! blok bukti pembayaran bertipe sempit (US-804 AC1, KEPUTUSAN-1806; lihat [`PaymentReceipt`]), dan blok jadwal
+//! layanan korporat bertipe sempit (US-1911 AC1, KEPUTUSAN-1809; lihat [`ServiceSchedule`]). Semua teks dinamis
 //! di-escape untuk HTML.
 //! Tanpa gambar jarak jauh dan tanpa piksel pelacak (KEPUTUSAN-175). Antarmuka hanya Bahasa Indonesia
 //! (NFR-LOC-01), jadi tidak ada pemilihan bahasa per penerima; yang bervariasi per penerima hanya sapaan.
@@ -19,11 +20,13 @@ mod escape;
 mod mime;
 mod receipt;
 mod render;
+mod schedule;
 mod types;
 
 pub use mime::mime_message;
 pub use receipt::{PaymentReceipt, ReceiptAmounts, ReceiptTime};
 pub use render::{RenderedEmail, render};
+pub use schedule::{ScheduleTime, ScheduleZone, ServiceSchedule};
 pub use types::{
     AppLink, Branding, Notification, Recipient, Reference, SupportContact, TemplateError,
 };

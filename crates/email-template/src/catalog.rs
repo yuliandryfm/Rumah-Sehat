@@ -185,6 +185,34 @@ pub fn corporate_service_rescheduled() -> Notification {
     )
 }
 
+/// Jadwal pelaksanaan pesanan korporat ditetapkan pertama kali oleh tim Ruang Sehat setelah invoice Lunas (US-1911
+/// AC1; `[USER]` KEPUTUSAN-1809; kejadian `corporate_order_scheduled`). Pekerja email wajib melampirkan blok jadwal
+/// lewat [`crate::Notification::with_schedule`] (layanan, tanggal dan jam dalam zona waktu lokasi AB-40). Tanpa nominal,
+/// nomor invoice, alamat, dan catatan internal; lokasi dan rincian lain dibaca HR di menu Pesanan member area. Teks
+/// DRAF netral; wajib diganti teks yang disetujui user sebelum production (TD-420).
+pub fn corporate_order_scheduled() -> Notification {
+    Notification::with_button(
+        "Pesanan layanan korporat Anda sudah dijadwalkan",
+        "Pesanan layanan korporat sudah dijadwalkan",
+        "Salah satu pesanan layanan perusahaan Anda sudah dijadwalkan oleh tim Ruang Sehat. Lokasi dan rinciannya dapat dilihat di menu Pesanan pada member area korporat Ruang Sehat. Peserta yang sudah menautkan undangan juga diberi tahu. Bila ada pertanyaan, hubungi Layanan Pelanggan Ruang Sehat.",
+        CORPORATE_BUTTON_LABEL,
+    )
+}
+
+/// Jadwal layanan korporat peserta tertaut ditetapkan pertama kali (US-1911 AC1; `[USER]` KEPUTUSAN-1809; kejadian
+/// `corporate_service_scheduled`). Pekerja email wajib melampirkan blok jadwal tanpa nama layanan lewat
+/// [`crate::Notification::with_schedule`] dan [`crate::ServiceSchedule::time_only`] (tanggal dan jam dalam zona waktu
+/// lokasi AB-40). Tanpa nama layanan (preseden US-1908: email ke peserta tanpa nama layanan atau istilah kesehatan),
+/// nama perusahaan, alamat, nominal, atau data klinis (AB-73); layanan dan lokasi dibaca di aplikasi. Teks DRAF netral
+/// `[TIDAK DIKETAHUI]` (TD-135); wajib diganti teks yang disetujui user sebelum production.
+pub fn corporate_service_scheduled() -> Notification {
+    Notification::from_catalog(
+        "Layanan korporat Anda sudah dijadwalkan",
+        "Layanan korporat sudah dijadwalkan",
+        "Salah satu layanan dari perusahaan Anda sudah dijadwalkan. Buka aplikasi untuk melihat lokasi dan rinciannya.",
+    )
+}
+
 /// Seluruh templat katalog (untuk test lintas templat).
 pub fn all() -> Vec<Notification> {
     vec![
@@ -203,5 +231,7 @@ pub fn all() -> Vec<Notification> {
         corporate_order_closed_manually(),
         corporate_order_rescheduled(),
         corporate_service_rescheduled(),
+        corporate_order_scheduled(),
+        corporate_service_scheduled(),
     ]
 }

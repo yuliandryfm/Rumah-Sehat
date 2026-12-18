@@ -21,6 +21,10 @@
 //! terpisah, dan `CorporateNotificationJobs` memeriksa ulang keanggotaan dan status perusahaan saat kirim. Tautan
 //! email ke member area web korporat (`NOTICE_CORPORATE_APP_LINK`). Kejadian pertama: invoice terbit (US-1909 AC7),
 //! dipasang di transaksi penerbitan invoice (Paket 5a/5b).
+//!
+//! US-1911 AC1 (`[USER]` KEPUTUSAN-1809): penetapan jadwal pertama pesanan korporat memberi tahu HR (email) dan peserta
+//! tertaut (email + di dalam aplikasi). Email memuat tanggal dan jam dalam zona waktu lokasi (nama layanan hanya untuk
+//! HR, preseden US-1908) yang dibaca saat kirim dari `corporate::api` (berkas `schedule`); payload job hanya membawa ID pesanan tambahan.
 
 pub mod api;
 mod domain;
@@ -33,6 +37,7 @@ mod policy;
 mod receipt;
 mod recipient;
 mod repo;
+mod schedule;
 mod service;
 
 use crate::app::AppState;

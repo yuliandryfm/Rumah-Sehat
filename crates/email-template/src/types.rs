@@ -2,6 +2,7 @@
 
 use crate::escape::clean_text;
 use crate::receipt::PaymentReceipt;
+use crate::schedule::ServiceSchedule;
 use std::fmt;
 
 /// Galat validasi masukan templat (tanpa nilai masukan di pesan).
@@ -16,6 +17,8 @@ pub enum TemplateError {
     /// Bukti pembayaran tidak sah: nomor transaksi, waktu, nama, atau nominal di luar batas, atau total tidak sama
     /// dengan jumlah baris.
     InvalidReceipt,
+    /// Jadwal layanan tidak sah: waktu di luar batas atau nama layanan kosong/terlalu panjang.
+    InvalidSchedule,
 }
 
 impl fmt::Display for TemplateError {
@@ -25,6 +28,7 @@ impl fmt::Display for TemplateError {
             Self::InvalidLink => "invalid_link",
             Self::InvalidContact => "invalid_contact",
             Self::InvalidReceipt => "invalid_receipt",
+            Self::InvalidSchedule => "invalid_schedule",
         })
     }
 }
@@ -200,6 +204,7 @@ pub struct Notification {
     pub(crate) button: &'static str,
     pub(crate) reference: Option<Reference>,
     pub(crate) receipt: Option<PaymentReceipt>,
+    pub(crate) schedule: Option<ServiceSchedule>,
 }
 
 impl Notification {
@@ -227,6 +232,7 @@ impl Notification {
             button,
             reference: None,
             receipt: None,
+            schedule: None,
         }
     }
 
@@ -241,6 +247,14 @@ impl Notification {
     #[must_use]
     pub fn with_receipt(mut self, receipt: PaymentReceipt) -> Self {
         self.receipt = Some(receipt);
+        self
+    }
+
+    /// Menambahkan blok jadwal layanan (US-1911 AC1, KEPUTUSAN-1809; hanya untuk
+    /// [`crate::catalog::corporate_order_scheduled`] dan [`crate::catalog::corporate_service_scheduled`]).
+    #[must_use]
+    pub fn with_schedule(mut self, schedule: ServiceSchedule) -> Self {
+        self.schedule = Some(schedule);
         self
     }
 

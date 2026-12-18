@@ -1,0 +1,38 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT NULL::text AS \"service_name?\", COALESCE(ch.starts_at, s.starts_at) AS \"starts_at!\",\n                  COALESCE(ch.time_zone, s.time_zone) AS \"time_zone!\"\n           FROM app.corporate_order_schedule s\n           JOIN app.corporate_order_state st\n             ON st.corporate_order_id = s.corporate_order_id AND st.corporate_client_id = s.corporate_client_id\n           LEFT JOIN LATERAL (\n             SELECT c.starts_at, c.time_zone FROM app.corporate_order_schedule_change c\n              WHERE c.corporate_order_id = s.corporate_order_id AND c.corporate_client_id = s.corporate_client_id\n              ORDER BY c.revision DESC LIMIT 1) ch ON true\n           WHERE s.corporate_order_id = $1 AND st.status = 'scheduled'\n             AND EXISTS (\n               SELECT 1 FROM app.corporate_invitation_response r\n               JOIN app.corporate_invitation i\n                 ON i.id = r.corporate_invitation_id AND i.corporate_client_id = r.corporate_client_id\n               WHERE i.corporate_order_id = s.corporate_order_id AND i.corporate_client_id = s.corporate_client_id\n                 AND r.decision = 'accepted' AND r.account_id = $2)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "service_name?",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "starts_at!",
+        "type_info": "Timestamptz",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "time_zone!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "861dd4f4487868b46b1819b3976b2e1b1ff42cae9b5eb5f857947b9645e569f4"
+}

@@ -19,11 +19,17 @@
 //! 6. pesan `order_scheduled` ke outbox integrasi untuk rekanan pelaksana (US-1917 AC1, `partner_message`): isi beserta
 //!    data peserta minimal disusun saat dikirim, E-17 dicatat pekerja outbox. Rekanan tanpa integrasi aktif = tanpa
 //!    baris outbox + peringatan log, jadwal tetap tersimpan (PT-74);
-//! 7. event E-09 `corporate_order_scheduled` bertenant perusahaan: status asal dan tujuan, tanpa alamat dan peserta.
+//! 7. `[USER]` KEPUTUSAN-1809 (pola KEPUTUSAN-1799): email `corporate_order_scheduled` ke setiap HR aktif perusahaan
+//!    dan notifikasi `corporate_service_scheduled` (email + di dalam aplikasi) ke setiap akun peserta yang menautkan
+//!    undangan pesanan ini (sama dengan penerima `GET /patient/v1/corporate-services`). Email memuat tanggal
+//!    dan jam dalam zona waktu lokasi yang dibaca saat kirim (`schedule_notice.rs`), ditambah nama layanan untuk HR
+//!    saja (email peserta tanpa nama layanan, preseden US-1908); payload job hanya ID.
+//!    Penetapan kedua ditolak `409` `3005` dan transaksinya batal, sehingga pemberitahuan tidak pernah terkirim ganda;
+//! 8. event E-09 `corporate_order_scheduled` bertenant perusahaan: status asal dan tujuan, tanpa alamat dan peserta.
 //!
 //! Perubahan jadwal sesudah Terjadwal oleh Layanan Pelanggan (KEPUTUSAN-1791) ada di `schedule_change.rs`; [`find`]
 //! mengembalikan jadwal berlaku (perubahan terakhir, atau jadwal awal). Belum dibangun (menunggu keputusan, tidak
-//! dikarang): jadwal per sesi, preferensi jadwal dari HR, dan email penetapan jadwal awal ke HR/peserta (PT-63).
+//! dikarang): jadwal per sesi dan preferensi jadwal dari HR (PT-63).
 
 use super::confirm::ORDER_POLICY;
 use super::domain::{CorporateOrderStatus, LocationKind};
@@ -35,13 +41,16 @@ use crate::modules::corporate::billing::domain::InvoiceStatus;
 use crate::modules::corporate::billing::order_cancel;
 use crate::modules::corporate::error::CorporateError;
 use crate::modules::corporate::policy;
+use crate::modules::notification::api::{
+    CorporateNotificationEvent, NotificationEvent, enqueue_corporate, notify_patient,
+};
 use audit::{
     Actor, AuditContext, AuditEvent, AuditedTxError, Code, EventCode, FieldChange, ObjectRef,
     Outcome, Source, SourceComponent, Value, in_audited_tx,
 };
 use authz::Principal;
 use envelope::FieldError;
-use foundation::{Clock, Uuid, new_id};
+use foundation::{Clock, FixedClock, Uuid, new_id};
 use observability::security::{self, AccessDenial};
 use sqlx::{Connection, PgConnection, PgPool};
 use time::OffsetDateTime;
@@ -174,6 +183,27 @@ pub(super) async fn order_target(
         order_id,
     )
     .fetch_optional(conn)
+    .await
+}
+
+/// Akun peserta yang menautkan undangan pesanan `order_id` (penerima yang sama dengan `patient_services::list`).
+pub(super) async fn linked_accounts(
+    conn: &mut PgConnection,
+    client_id: Uuid,
+    order_id: Uuid,
+) -> Result<Vec<Uuid>, sqlx::Error> {
+    sqlx::query_scalar!(
+        r#"SELECT DISTINCT r.account_id AS "account_id!"
+           FROM app.corporate_invitation_response r
+           JOIN app.corporate_invitation i
+             ON i.id = r.corporate_invitation_id AND i.corporate_client_id = r.corporate_client_id
+           WHERE i.corporate_order_id = $1 AND i.corporate_client_id = $2
+             AND r.decision = 'accepted' AND r.account_id IS NOT NULL
+           ORDER BY 1"#,
+        order_id,
+        client_id,
+    )
+    .fetch_all(conn)
     .await
 }
 
@@ -397,6 +427,31 @@ pub(super) async fn set(
                 Err(PaidMessageError::Invalid) => {
                     return Err(CorporateError::Internal("partner_message_invalid"));
                 }
+            }
+            // KEPUTUSAN-1809: HR dan peserta tertaut diberi tahu di transaksi yang sama (tersimpan atau batal bersama).
+            let tx_clock = FixedClock::new(now);
+            enqueue_corporate(
+                &mut *conn,
+                CorporateNotificationEvent::OrderScheduled,
+                client_id,
+                order_id,
+                &tx_clock,
+            )
+            .await
+            .map_err(|_| CorporateError::Database)?;
+            for account in linked_accounts(&mut *conn, client_id, order_id)
+                .await
+                .map_err(db_error)?
+            {
+                notify_patient(
+                    &mut *conn,
+                    NotificationEvent::CorporateServiceScheduled,
+                    account,
+                    order_id,
+                    &tx_clock,
+                )
+                .await
+                .map_err(|_| CorporateError::Database)?;
             }
             let events = vec![scheduled_event(
                 tx_actor,

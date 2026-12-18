@@ -9,6 +9,11 @@
 //! [`PaymentReceiptSource`]: pesanan milik pasien penerima dan sudah dibayar. Bukti yang tidak ada =
 //! `receipt_unavailable`, bukti yang tidak konsisten = `receipt_invalid` (keduanya final, tanpa kiriman), gagal baca =
 //! dicoba ulang.
+//!
+//! Email penetapan jadwal pertama pesanan korporat (US-1911 AC1, KEPUTUSAN-1809) memuat waktu dalam zona lokasi (HR
+//! juga nama layanan; peserta tanpa nama layanan, preseden US-1908) yang dibaca saat kirim dari `corporate::api`: penerima tidak lagi berhak atau
+//! pesanan tidak lagi Terjadwal = `schedule_unavailable`, isi tidak sah = `schedule_invalid` (keduanya final, tanpa
+//! kiriman), gagal baca = dicoba ulang.
 
 use super::domain::{
     CorporateNotificationEvent, JOB_CORPORATE_EMAIL, JOB_EMAIL, KEY_ACCOUNT, KEY_CORPORATE_CLIENT,
@@ -17,7 +22,9 @@ use super::domain::{
 use super::mail::{MailError, MailSender};
 use super::receipt::{PaymentReceiptSource, email_receipt};
 use super::recipient::{CorporateRecipientDirectory, RecipientDirectory};
-use email_template::{Branding, Recipient, render};
+use super::schedule::{ScheduleAudience, email_schedule};
+use crate::modules::corporate::api as corporate_api;
+use email_template::{Branding, Notification, Recipient, render};
 use foundation::Clock;
 use platform_jobs::{
     Backoff, BatchReport, ClaimedJob, ErrorCode, JobError, JobOutcome, JobType, WorkerConfig,
@@ -116,6 +123,16 @@ impl NotificationJobs {
         };
         let template = match subject {
             None => template,
+            Some(order_id) if event == NotificationEvent::CorporateServiceScheduled => {
+                let notice = corporate_api::schedule_notice_for_participant(
+                    &self.pool, account_id, order_id,
+                )
+                .await;
+                match with_schedule(template, notice, ScheduleAudience::Participant) {
+                    Ok(t) => t,
+                    Err(outcome) => return outcome,
+                }
+            }
             Some(order_id) => match self.receipts.receipt(account_id, order_id).await {
                 Ok(Some(facts)) => match email_receipt(&facts) {
                     Ok(receipt) => template.with_receipt(receipt),
@@ -157,6 +174,23 @@ impl NotificationJobs {
             }
             tokio::time::sleep(poll_interval).await;
         }
+    }
+}
+
+/// Melampirkan blok jadwal hasil baca saat kirim (KEPUTUSAN-1809). `Err` = hasil job tanpa kiriman.
+fn with_schedule(
+    template: Notification,
+    notice: Result<Option<corporate_api::CorporateScheduleNotice>, corporate_api::CorporateError>,
+    audience: ScheduleAudience,
+) -> Result<Notification, JobOutcome> {
+    match notice {
+        Ok(Some(n)) => match email_schedule(&n, audience) {
+            Ok(s) => Ok(template.with_schedule(s)),
+            Err(_) => Err(fail("schedule_invalid")),
+        },
+        // Penerima tidak lagi berhak (penautan atau perusahaan lain) atau pesanan tidak lagi Terjadwal.
+        Ok(None) => Err(fail("schedule_unavailable")),
+        Err(_) => Err(retry("schedule_lookup")),
     }
 }
 
@@ -203,13 +237,14 @@ impl CorporateNotificationJobs {
         }
     }
 
-    /// Menjalankan satu job. Payload wajib persis kode kejadian, ID akun, dan ID perusahaan. Penerima diperiksa ulang
-    /// saat kirim; akun yang tidak lagi memenuhi syarat = `recipient_unavailable` tanpa diulang.
+    /// Menjalankan satu job. Payload wajib persis kode kejadian, ID akun, dan ID perusahaan, ditambah ID pesanan hanya
+    /// untuk kejadian yang isinya dibaca saat kirim (jadwal pertama). Penerima diperiksa ulang saat kirim; akun yang
+    /// tidak lagi memenuhi syarat = `recipient_unavailable` tanpa diulang.
     pub async fn handle(&self, job: &ClaimedJob) -> JobOutcome {
         let Ok(payload) = job.payload() else {
             return fail(ErrorCode::INVALID_PAYLOAD);
         };
-        let (Some(code), Some(account_id), Some(client_id), 3) = (
+        let (Some(code), Some(account_id), Some(client_id), 3..=4) = (
             payload.code(KEY_EVENT),
             payload.id(KEY_ACCOUNT),
             payload.id(KEY_CORPORATE_CLIENT),
@@ -220,12 +255,33 @@ impl CorporateNotificationJobs {
         let Some(event) = CorporateNotificationEvent::parse(code) else {
             return fail("unknown_event");
         };
+        let subject = match (
+            event.carries_subject(),
+            payload.id(KEY_SUBJECT),
+            payload.len(),
+        ) {
+            (true, Some(subject), 4) => Some(subject),
+            (false, None, 3) => None,
+            _ => return fail(ErrorCode::INVALID_PAYLOAD),
+        };
         let to = match self.directory.email(account_id, client_id).await {
             Ok(Some(to)) => to,
             Ok(None) => return fail("recipient_unavailable"),
             Err(_) => return retry("recipient_lookup"),
         };
-        let mail = render(&event.template(), &Recipient::anonymous(), &self.branding);
+        let template = match subject {
+            None => event.template(),
+            Some(order_id) => {
+                let notice =
+                    corporate_api::schedule_notice_for_company(&self.pool, client_id, order_id)
+                        .await;
+                match with_schedule(event.template(), notice, ScheduleAudience::Hr) {
+                    Ok(t) => t,
+                    Err(outcome) => return outcome,
+                }
+            }
+        };
+        let mail = render(&template, &Recipient::anonymous(), &self.branding);
         match self.sender.send(&to, &mail).await {
             Ok(()) => JobOutcome::Succeeded,
             Err(MailError::Temporary) => retry("mail_temporary"),

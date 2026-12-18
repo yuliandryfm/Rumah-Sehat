@@ -1,0 +1,43 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT l.service_name AS \"service_name?\", COALESCE(ch.starts_at, s.starts_at) AS \"starts_at!\",\n                  COALESCE(ch.time_zone, s.time_zone) AS \"time_zone!\"\n           FROM app.corporate_order_schedule s\n           JOIN app.corporate_order_state st\n             ON st.corporate_order_id = s.corporate_order_id AND st.corporate_client_id = s.corporate_client_id\n           JOIN app.corporate_order_price_lock l ON l.corporate_order_id = s.corporate_order_id\n           LEFT JOIN LATERAL (\n             SELECT c.starts_at, c.time_zone FROM app.corporate_order_schedule_change c\n              WHERE c.corporate_order_id = s.corporate_order_id AND c.corporate_client_id = s.corporate_client_id\n              ORDER BY c.revision DESC LIMIT 1) ch ON true\n           WHERE s.corporate_order_id = $1 AND s.corporate_client_id = $2 AND st.status = 'scheduled'",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "service_name?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "corporate_order_price_lock",
+            "name": "service_name"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "starts_at!",
+        "type_info": "Timestamptz",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "time_zone!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      null,
+      null
+    ]
+  },
+  "hash": "45785cb0facd04dcab76a8df56f922b381a06537211f209b651ab58d9fbefcc8"
+}

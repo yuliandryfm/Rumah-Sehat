@@ -2,7 +2,8 @@
 
 use email_template::{
     AppLink, Branding, PaymentReceipt, ReceiptAmounts, ReceiptTime, Recipient, Reference,
-    SupportContact, TemplateError, catalog, mime_message, render,
+    ScheduleTime, ScheduleZone, ServiceSchedule, SupportContact, TemplateError, catalog,
+    mime_message, render,
 };
 
 fn branding() -> Branding {
@@ -637,4 +638,96 @@ fn receipt_debug_never_prints_content() {
             assert!(!dbg.contains(leaked), "{leaked}: {dbg}");
         }
     }
+}
+
+fn schedule_at() -> ScheduleTime {
+    ScheduleTime::new(2027, 1, 20, 9, 0, ScheduleZone::Wita).unwrap_or_else(|_| unreachable!())
+}
+
+fn schedule(service: &str) -> ServiceSchedule {
+    ServiceSchedule::new(service, schedule_at()).unwrap_or_else(|_| unreachable!())
+}
+
+// trace: US-1911 AC1 (tanggal, jam dalam zona waktu lokasi AB-40), KEPUTUSAN-1809 (HR email dengan layanan dan waktu;
+// peserta tertaut email + di dalam aplikasi dengan waktu saja, preseden US-1908; tanpa sebab internal dan nominal)
+#[test]
+fn first_schedule_emails_carry_local_time_and_only_hr_sees_the_service() {
+    let hr = catalog::corporate_order_scheduled();
+    let patient = catalog::corporate_service_scheduled();
+    assert!(catalog::all().contains(&hr) && catalog::all().contains(&patient));
+    assert_eq!(hr.button_label(), "Buka member area korporat");
+    assert_eq!(patient.button_label(), "Buka aplikasi Ruang Sehat");
+    let service = "Pemeriksaan Kesehatan Karyawan Paket Dasar";
+    let hr_mail = render(
+        &hr.with_schedule(schedule(service)),
+        &Recipient::anonymous(),
+        &branding(),
+    );
+    assert!(hr_mail.text.contains(&format!("Layanan: {service}\r\n")));
+    assert!(hr_mail.html.contains(service));
+    // Email peserta: waktu saja, tanpa nama layanan (preseden US-1908).
+    let patient_mail = render(
+        &patient.with_schedule(ServiceSchedule::time_only(schedule_at())),
+        &Recipient::anonymous(),
+        &branding(),
+    );
+    assert!(!patient_mail.text.contains("Layanan:") && !patient_mail.html.contains(">Layanan<"));
+    for word in ["Pemeriksaan", "Paket", "MCU", "vaksin"] {
+        assert!(!patient_mail.text.contains(word), "{word}");
+        assert!(!patient_mail.html.contains(word), "{word}");
+    }
+    for r in [hr_mail, patient_mail] {
+        for line in [
+            "Jadwal layanan\r\n",
+            "Waktu: 20 Januari 2027 09.00 WITA\r\n",
+        ] {
+            assert!(r.text.contains(line), "{line}");
+        }
+        assert!(r.html.contains("20 Januari 2027 09.00 WITA"));
+        let hay = r.text.to_lowercase();
+        for banned in [
+            "rp ",
+            "rp.",
+            "idr",
+            "invoice",
+            "sebab",
+            "clinic_declined",
+            "company_request",
+        ] {
+            assert!(!hay.contains(banned), "{banned}");
+        }
+        assert!(
+            !hay.as_bytes()
+                .windows(3)
+                .any(|w| w[0] == b'r' && w[1] == b'p' && w[2].is_ascii_digit()),
+            "tanpa nominal"
+        );
+        let h = r.html.to_ascii_lowercase();
+        assert_eq!(h.matches("https://").count(), 1);
+    }
+    // Templat tanpa blok (tidak pernah dikirim pekerja) tidak memuat baris jadwal.
+    let bare = render(
+        &catalog::corporate_order_scheduled(),
+        &Recipient::anonymous(),
+        &branding(),
+    );
+    assert!(!bare.text.contains("Jadwal layanan"));
+}
+
+// trace: UI-04 (escape HTML pada nilai dinamis jadwal; KEPUTUSAN-175), ADR-005 (Debug tanpa isi)
+#[test]
+fn schedule_service_name_is_escaped_and_debug_is_opaque() {
+    let s = schedule("<b>MCU</b>\r\nBcc: x & Co");
+    let n = catalog::corporate_order_scheduled().with_schedule(s.clone());
+    let r = render(&n, &Recipient::anonymous(), &branding());
+    assert!(!r.html.contains("<b>MCU"));
+    assert!(r.html.contains("&lt;b&gt;MCU&lt;/b&gt;Bcc: x &amp; Co"));
+    assert!(!r.text.contains("\r\nBcc"));
+    for dbg in [format!("{s:?}"), format!("{n:?}")] {
+        assert!(!dbg.contains("MCU") && !dbg.contains("2027"), "{dbg}");
+    }
+    assert_eq!(
+        TemplateError::InvalidSchedule.to_string(),
+        "invalid_schedule"
+    );
 }

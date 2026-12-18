@@ -61,6 +61,11 @@ pub use super::order::attendance::{
 pub use super::order::domain::CorporateOrderStatus;
 pub use super::order::partner_message::{CORPORATE_ORDER_ENTITY, CorporateOrderComposer};
 pub use super::order::repo::OrderActor;
+/// Isi email penetapan jadwal pertama pesanan korporat, dibaca pekerja email saat kirim (US-1911 AC1, KEPUTUSAN-1809).
+pub use super::order::schedule_notice::{
+    CorporateScheduleNotice, for_company as schedule_notice_for_company,
+    for_participant as schedule_notice_for_participant,
+};
 pub use super::order::service::OrderTransitionError;
 pub use super::recovery_domain::RecoveryTimings;
 pub use super::recovery_notice::{

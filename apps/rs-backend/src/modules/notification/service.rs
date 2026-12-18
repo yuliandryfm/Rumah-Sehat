@@ -126,8 +126,9 @@ pub enum CorporateEnqueueError {
 /// Satu job per penerima, sehingga kegagalan sementara satu alamat dicoba ulang tanpa mengirim ulang ke penerima lain.
 ///
 /// Payload hanya kode kejadian, ID akun, dan ID perusahaan; alamat dibaca saat kirim dan penerima diperiksa ulang
-/// (masih HR aktif perusahaan itu, perusahaan Aktif). `subject_id` (mis. ID invoice) hanya untuk kunci deduplikasi per
-/// kejadian, entitas, dan akun. Perusahaan tanpa HR aktif = laporan kosong, bukan galat.
+/// (masih HR aktif perusahaan itu, perusahaan Aktif). `subject_id` (mis. ID invoice) untuk kunci deduplikasi per
+/// kejadian, entitas, dan akun; kejadian yang isinya dibaca saat kirim (jadwal pertama, KEPUTUSAN-1809) juga membawanya
+/// di payload, tidak pernah nilainya. Perusahaan tanpa HR aktif = laporan kosong, bukan galat.
 pub async fn enqueue_corporate(
     tx: &mut PgConnection,
     event: CorporateNotificationEvent,
@@ -166,10 +167,13 @@ fn corporate_job(
     subject_id: Uuid,
     clock: &dyn Clock,
 ) -> Result<NewJob, JobError> {
-    let payload = JobPayload::new()
+    let mut payload = JobPayload::new()
         .with_code(KEY_EVENT, event.code())?
         .with_id(KEY_ACCOUNT, account_id)?
         .with_id(KEY_CORPORATE_CLIENT, corporate_client_id)?;
+    if event.carries_subject() {
+        payload = payload.with_id(KEY_SUBJECT, subject_id)?;
+    }
     let key = format!(
         "{JOB_CORPORATE_EMAIL}:{}:{}:{}",
         event.code(),

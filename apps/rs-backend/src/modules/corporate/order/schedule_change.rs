@@ -39,7 +39,9 @@ use super::confirm::ORDER_POLICY;
 use super::domain::CorporateOrderStatus;
 use super::partner_message::{self, PaidMessage, PaidMessageError};
 use super::repo as order_repo;
-use super::schedule::{self, ScheduleView, actor, order_target, validate_starts_at};
+use super::schedule::{
+    self, ScheduleView, actor, linked_accounts, order_target, validate_starts_at,
+};
 use super::service::{self, db_error};
 use crate::modules::catalog::api as catalog;
 use crate::modules::corporate::billing::domain::InvoiceStatus;
@@ -236,27 +238,6 @@ async fn closure_pending(
         client_id,
     )
     .fetch_one(conn)
-    .await
-}
-
-/// Akun peserta yang menautkan undangan pesanan `order_id` (penerima yang sama dengan `patient_services::list`).
-async fn linked_accounts(
-    conn: &mut PgConnection,
-    client_id: Uuid,
-    order_id: Uuid,
-) -> Result<Vec<Uuid>, sqlx::Error> {
-    sqlx::query_scalar!(
-        r#"SELECT DISTINCT r.account_id AS "account_id!"
-           FROM app.corporate_invitation_response r
-           JOIN app.corporate_invitation i
-             ON i.id = r.corporate_invitation_id AND i.corporate_client_id = r.corporate_client_id
-           WHERE i.corporate_order_id = $1 AND i.corporate_client_id = $2
-             AND r.decision = 'accepted' AND r.account_id IS NOT NULL
-           ORDER BY 1"#,
-        order_id,
-        client_id,
-    )
-    .fetch_all(conn)
     .await
 }
 
