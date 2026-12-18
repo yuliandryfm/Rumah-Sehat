@@ -1,0 +1,140 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH eff AS (\n             SELECT o.id, o.created_at, o.partner_service_offer_id, o.location_kind, o.onsite_address,\n                    o.participant_count, s.status, l.service_name AS locked_service_name,\n                    l.partner_name AS locked_partner_name,\n                    COALESCE(ch.starts_at, sc.starts_at) AS starts_at,\n                    COALESCE(ch.time_zone, sc.time_zone) AS time_zone\n             FROM app.corporate_order o\n             JOIN app.corporate_order_state s\n               ON s.corporate_order_id = o.id AND s.corporate_client_id = o.corporate_client_id\n             JOIN app.corporate_order_schedule sc\n               ON sc.corporate_order_id = o.id AND sc.corporate_client_id = o.corporate_client_id\n             LEFT JOIN app.corporate_order_price_lock l ON l.corporate_order_id = o.id\n             LEFT JOIN LATERAL (\n               SELECT c.starts_at, c.time_zone FROM app.corporate_order_schedule_change c\n                WHERE c.corporate_order_id = o.id AND c.corporate_client_id = o.corporate_client_id\n                ORDER BY c.revision DESC LIMIT 1) ch ON true\n             WHERE o.corporate_client_id = $1 AND s.status = 'scheduled')\n           SELECT id AS \"id!\", created_at AS \"created_at!\", partner_service_offer_id AS \"partner_service_offer_id!\",\n                  location_kind AS \"location_kind!\", onsite_address AS \"onsite_address?\",\n                  participant_count AS \"participant_count!\", status AS \"status!\",\n                  locked_service_name AS \"locked_service_name?\", locked_partner_name AS \"locked_partner_name?\",\n                  starts_at AS \"starts_at?\", time_zone AS \"time_zone?\"\n           FROM eff\n           WHERE (starts_at AT TIME ZONE time_zone)::date >= ($2::timestamptz AT TIME ZONE time_zone)::date\n           ORDER BY starts_at, id\n           LIMIT $3",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id!",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "corporate_order",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "created_at!",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "corporate_order",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "partner_service_offer_id!",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "corporate_order",
+            "name": "partner_service_offer_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "location_kind!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "corporate_order",
+            "name": "location_kind"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "onsite_address?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "corporate_order",
+            "name": "onsite_address"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "participant_count!",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "corporate_order",
+            "name": "participant_count"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "status!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "corporate_order_state",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "locked_service_name?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "corporate_order_price_lock",
+            "name": "service_name"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "locked_partner_name?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "corporate_order_price_lock",
+            "name": "partner_name"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "starts_at?",
+        "type_info": "Timestamptz",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 10,
+        "name": "time_zone?",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      false,
+      null,
+      null
+    ]
+  },
+  "hash": "2e5c259a3d0b8808d2096149efa1c516269febe9c3224ede3de62d8f2e902232"
+}

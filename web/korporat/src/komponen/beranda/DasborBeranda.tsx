@@ -7,6 +7,7 @@ import {
   buatKlienBeranda,
   type Gagal,
   type InvoiceBelumLunas,
+  type JadwalTerdekat,
   type KlienBeranda,
   type RingkasanBeranda,
   type RingkasanPesanan,
@@ -14,11 +15,20 @@ import {
 import { formatAngka, formatTanggalHari, formatTanggalPendek, jamWib, jumlahPesanan, rincianPesanan, sapaan } from "../../lib/beranda/dasbor.ts";
 import { KODE_CSRF_DITOLAK } from "../../lib/hr/klien.ts";
 import { formatRupiah } from "../../lib/katalog/model.ts";
-import { RUTE_BUAT_PESANAN, labelStatusInvoice, labelStatusPesanan, rutePesanan, teksJumlahPeserta } from "../../lib/pesanan/model.ts";
+import {
+  RUTE_BUAT_PESANAN,
+  bagianWaktuDi,
+  formatJadwalPendek,
+  labelLokasi,
+  labelStatusInvoice,
+  labelStatusPesanan,
+  rutePesanan,
+} from "../../lib/pesanan/model.ts";
 import { ruteInvoice } from "../../lib/tagihan/model.ts";
 import { GalatAkses } from "../hr/GalatAkses.tsx";
 import { Ilustrasi, SeniLayanan, type JenisSeniLayanan } from "../Ilustrasi.tsx";
 import { useSaya } from "../KonteksSaya.tsx";
+import { SelPelaksanaan } from "../pesanan/SelPelaksanaan.tsx";
 
 const PESAN_RINGKASAN_UMUM = "Ringkasan belum bisa ditampilkan. Coba lagi beberapa saat lagi.";
 
@@ -212,9 +222,7 @@ function PesananTerbaru({ pesanan, galat }: { readonly pesanan: readonly Ringkas
           <thead>
             <tr>
               <th scope="col">Layanan dan rekanan</th>
-              <th scope="col" className="rs-dt__num">
-                Peserta
-              </th>
+              <th scope="col">Pelaksanaan</th>
               <th scope="col" className="kp-kol-status">
                 Status
               </th>
@@ -243,7 +251,9 @@ function PesananTerbaru({ pesanan, galat }: { readonly pesanan: readonly Ringkas
                       </span>
                     </span>
                   </td>
-                  <td className="rs-dt__num">{teksJumlahPeserta(p.participant_count)}</td>
+                  <td>
+                    <SelPelaksanaan status={p.status} mulai={p.schedule_starts_at} zona={p.schedule_time_zone} />
+                  </td>
                   <td>
                     <StatusBadge tone={s.tone} label={s.label} />
                   </td>
@@ -253,6 +263,80 @@ function PesananTerbaru({ pesanan, galat }: { readonly pesanan: readonly Ringkas
             })}
           </tbody>
         </DataTable>
+      ) : null}
+    </section>
+  );
+}
+
+/** Satu jadwal terdekat: blok tanggal bergaya kalender, paket dan klinik, jam berzona lokasi, lokasi, dan peserta. */
+function ButirJadwal({ j, sekarang }: { readonly j: JadwalTerdekat; readonly sekarang: Date }) {
+  const jadwal = formatJadwalPendek(j.starts_at, j.time_zone);
+  const hariIni = jadwal !== null && bagianWaktuDi(sekarang, j.time_zone)?.tanggal === jadwal.tanggalKalender;
+  return (
+    <li className="kp-agenda__butir">
+      <span className="kp-agenda__tanggal" aria-hidden="true">
+        <span className="kp-agenda__hari">{jadwal?.hari ?? "-"}</span>
+        <span className="kp-agenda__angka">{jadwal?.tanggalAngka ?? "-"}</span>
+        <span className="kp-agenda__bulan">{jadwal?.bulan ?? ""}</span>
+      </span>
+      <span className="kp-agenda__isi">
+        <span className="kp-agenda__judul">
+          <Link className="kp-tautan-tabel" href={rutePesanan(j.corporate_order_id)} prefetch={false}>
+            {j.service_name}
+          </Link>
+          {hariIni ? <Badge tone="info">Hari ini</Badge> : null}
+        </span>
+        <span className="kp-agenda__meta">
+          <span className="kp-sel-ikon">
+            <Icon name="schedule" size={16} />
+            <span>{jadwal === null ? "Jadwal tidak dapat ditampilkan" : `${jadwal.tanggalPenuh}, ${jadwal.jam}`}</span>
+          </span>
+          <span className="kp-sel-ikon">
+            <Icon name={j.location_kind === "onsite" ? "domain" : "location_on"} size={16} />
+            <span>{j.location_kind === "onsite" ? `${labelLokasi(j.location_kind)} · ${j.partner_name}` : j.partner_name}</span>
+          </span>
+          <span className="kp-sel-ikon">
+            <Icon name="group" size={16} />
+            <span>{`${formatAngka(j.participant_count)} peserta`}</span>
+          </span>
+        </span>
+      </span>
+    </li>
+  );
+}
+
+/**
+ * Jadwal terdekat (KEPUTUSAN-1439 "jadwal terdekat", TD-572): paling banyak 3 pesanan Terjadwal yang hari pelaksanaannya
+ * hari ini atau sesudahnya, terdekat dulu, supaya HR dapat mengatur karyawan. Tanpa jadwal tetapi ada pesanan lunas yang
+ * menunggu jadwal: kalimat keadaan. Tanpa keduanya: bagian tidak tampil (tidak ada yang perlu diperhatikan).
+ */
+function JadwalTerdekatBagian({ r, sekarang }: { readonly r: RingkasanBeranda; readonly sekarang: Date }) {
+  const u = r.upcoming_schedules;
+  const menunggu = r.orders.paid_awaiting_schedule;
+  if (u.count === 0 && menunggu === 0) return null;
+  return (
+    <section aria-labelledby="judul-jadwal-terdekat" className="kp-panel kp-dasbor__kartu kp-agenda">
+      <div className="kp-dasbor__kepala-kartu">
+        <h2 id="judul-jadwal-terdekat">Jadwal terdekat</h2>
+        <Link href="/pesanan" prefetch={false}>
+          Lihat semua pesanan
+        </Link>
+      </div>
+      {u.items.length > 0 ? (
+        <ul className="kp-agenda__daftar">
+          {u.items.map((j) => (
+            <ButirJadwal key={j.corporate_order_id} j={j} sekarang={sekarang} />
+          ))}
+        </ul>
+      ) : null}
+      {u.count > u.items.length ? (
+        <p className="kp-catatan">{`${formatAngka(u.items.length)} dari ${formatAngka(u.count)} jadwal ditampilkan, terdekat dulu.`}</p>
+      ) : null}
+      {menunggu > 0 ? (
+        <p className="kp-catatan kp-agenda__menunggu">
+          <Icon name="schedule" size={16} />
+          <span>{`${formatAngka(menunggu)} pesanan lunas menunggu jadwal. Jadwal tampil di sini setelah ditetapkan Ruang Sehat bersama klinik pelaksana.`}</span>
+        </p>
       ) : null}
     </section>
   );
@@ -361,7 +445,8 @@ export function DasborBeranda({ csrfToken, klien, sekarang, arahkan }: DasborBer
   if (galatSesi !== null) return <GalatAkses galat={galatSesi} {...(arahkan === undefined ? {} : { arahkan })} />;
 
   const data = saya.jenis === "ada" ? saya.saya : null;
-  const jam = jamWib((sekarang ?? (() => new Date()))());
+  const saatIni = (sekarang ?? (() => new Date()))();
+  const jam = jamWib(saatIni);
   const kicker = [ringkasan === null ? null : formatTanggalHari(ringkasan.as_of_date), data?.company.legal_name ?? null].filter(
     (x): x is string => x !== null,
   );
@@ -404,6 +489,7 @@ export function DasborBeranda({ csrfToken, klien, sekarang, arahkan }: DasborBer
             <h2 id="judul-perlu-tindakan">Perlu tindakan</h2>
             {ringkasan === null ? <Skeleton lines={2} /> : <PerluTindakan r={ringkasan} />}
           </section>
+          {ringkasan === null ? null : <JadwalTerdekatBagian r={ringkasan} sekarang={saatIni} />}
           <section aria-labelledby="judul-ringkasan" className="kp-dasbor__bagian">
             <h2 id="judul-ringkasan">Ringkasan</h2>
             {ringkasan === null ? <Skeleton lines={3} /> : <Ringkasan r={ringkasan} />}

@@ -48,6 +48,10 @@ pub(super) struct OrderRow {
     /// harga terkunci (tidak dibuat jalur produksi; nama dibaca dari master).
     pub(super) locked_service_name: Option<String>,
     pub(super) locked_partner_name: Option<String>,
+    /// Jadwal berlaku (perubahan terakhir, atau jadwal awal; US-1911, KEPUTUSAN-1791) bila sudah dijadwalkan. Hanya
+    /// diisi bacaan daftar HR dan jadwal terdekat Beranda (TD-351, TD-572); bacaan detail memakai `schedule::find`.
+    pub(super) starts_at: Option<OffsetDateTime>,
+    pub(super) time_zone: Option<String>,
 }
 
 /// Satu baris riwayat status untuk linimasa HR (tanpa pelaku dan catatan).
@@ -68,11 +72,19 @@ pub(super) async fn list_orders(
         OrderRow,
         r#"SELECT o.id, o.created_at, o.partner_service_offer_id, o.location_kind, o.onsite_address,
                   o.participant_count, s.status,
-                  l.service_name AS "locked_service_name?", l.partner_name AS "locked_partner_name?"
+                  l.service_name AS "locked_service_name?", l.partner_name AS "locked_partner_name?",
+                  COALESCE(ch.starts_at, sc.starts_at) AS "starts_at?",
+                  COALESCE(ch.time_zone, sc.time_zone) AS "time_zone?"
            FROM app.corporate_order o
            JOIN app.corporate_order_state s
              ON s.corporate_order_id = o.id AND s.corporate_client_id = o.corporate_client_id
            LEFT JOIN app.corporate_order_price_lock l ON l.corporate_order_id = o.id
+           LEFT JOIN app.corporate_order_schedule sc
+             ON sc.corporate_order_id = o.id AND sc.corporate_client_id = o.corporate_client_id
+           LEFT JOIN LATERAL (
+             SELECT c.starts_at, c.time_zone FROM app.corporate_order_schedule_change c
+              WHERE c.corporate_order_id = o.id AND c.corporate_client_id = o.corporate_client_id
+              ORDER BY c.revision DESC LIMIT 1) ch ON true
            WHERE o.corporate_client_id = $1
              AND ($2::timestamptz IS NULL OR $3::uuid IS NULL OR (o.created_at, o.id) < ($2, $3))
            ORDER BY o.created_at DESC, o.id DESC
@@ -83,6 +95,79 @@ pub(super) async fn list_orders(
         limit,
     )
     .fetch_all(pool)
+    .await
+}
+
+/// Pesanan Terjadwal perusahaan `client_id` yang hari pelaksanaannya (tanggal kalender di zona waktu jadwal, AB-40)
+/// hari ini atau sesudahnya menurut `now`, mulai paling awal dulu, paling banyak `limit` (jadwal terdekat Beranda,
+/// TD-572). Jadwal berlaku = perubahan terakhir, atau jadwal awal (KEPUTUSAN-1791). Pesanan di hari pelaksanaannya
+/// tetap tampil sampai hari itu berakhir di zona lokasinya.
+pub(super) async fn upcoming_scheduled(
+    pool: &PgPool,
+    client_id: Uuid,
+    now: OffsetDateTime,
+    limit: i64,
+) -> Result<Vec<OrderRow>, sqlx::Error> {
+    sqlx::query_as!(
+        OrderRow,
+        r#"WITH eff AS (
+             SELECT o.id, o.created_at, o.partner_service_offer_id, o.location_kind, o.onsite_address,
+                    o.participant_count, s.status, l.service_name AS locked_service_name,
+                    l.partner_name AS locked_partner_name,
+                    COALESCE(ch.starts_at, sc.starts_at) AS starts_at,
+                    COALESCE(ch.time_zone, sc.time_zone) AS time_zone
+             FROM app.corporate_order o
+             JOIN app.corporate_order_state s
+               ON s.corporate_order_id = o.id AND s.corporate_client_id = o.corporate_client_id
+             JOIN app.corporate_order_schedule sc
+               ON sc.corporate_order_id = o.id AND sc.corporate_client_id = o.corporate_client_id
+             LEFT JOIN app.corporate_order_price_lock l ON l.corporate_order_id = o.id
+             LEFT JOIN LATERAL (
+               SELECT c.starts_at, c.time_zone FROM app.corporate_order_schedule_change c
+                WHERE c.corporate_order_id = o.id AND c.corporate_client_id = o.corporate_client_id
+                ORDER BY c.revision DESC LIMIT 1) ch ON true
+             WHERE o.corporate_client_id = $1 AND s.status = 'scheduled')
+           SELECT id AS "id!", created_at AS "created_at!", partner_service_offer_id AS "partner_service_offer_id!",
+                  location_kind AS "location_kind!", onsite_address AS "onsite_address?",
+                  participant_count AS "participant_count!", status AS "status!",
+                  locked_service_name AS "locked_service_name?", locked_partner_name AS "locked_partner_name?",
+                  starts_at AS "starts_at?", time_zone AS "time_zone?"
+           FROM eff
+           WHERE (starts_at AT TIME ZONE time_zone)::date >= ($2::timestamptz AT TIME ZONE time_zone)::date
+           ORDER BY starts_at, id
+           LIMIT $3"#,
+        client_id,
+        now,
+        limit,
+    )
+    .fetch_all(pool)
+    .await
+}
+
+/// Banyaknya pesanan yang memenuhi syarat [`upcoming_scheduled`] (tanpa batas).
+pub(super) async fn count_upcoming_scheduled(
+    pool: &PgPool,
+    client_id: Uuid,
+    now: OffsetDateTime,
+) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar!(
+        r#"SELECT count(*)::bigint AS "n!"
+           FROM app.corporate_order o
+           JOIN app.corporate_order_state s
+             ON s.corporate_order_id = o.id AND s.corporate_client_id = o.corporate_client_id
+           JOIN app.corporate_order_schedule sc
+             ON sc.corporate_order_id = o.id AND sc.corporate_client_id = o.corporate_client_id
+           LEFT JOIN LATERAL (
+             SELECT c.starts_at, c.time_zone FROM app.corporate_order_schedule_change c
+              WHERE c.corporate_order_id = o.id AND c.corporate_client_id = o.corporate_client_id
+              ORDER BY c.revision DESC LIMIT 1) ch ON true
+           WHERE o.corporate_client_id = $1 AND s.status = 'scheduled'
+             AND (COALESCE(ch.starts_at, sc.starts_at) AT TIME ZONE COALESCE(ch.time_zone, sc.time_zone))::date
+                 >= ($2::timestamptz AT TIME ZONE COALESCE(ch.time_zone, sc.time_zone))::date"#,
+        client_id,
+        now,
+    )
+    .fetch_one(pool)
     .await
 }
 
@@ -124,7 +209,8 @@ pub(super) async fn find_order(
         OrderRow,
         r#"SELECT o.id, o.created_at, o.partner_service_offer_id, o.location_kind, o.onsite_address,
                   o.participant_count, s.status,
-                  l.service_name AS "locked_service_name?", l.partner_name AS "locked_partner_name?"
+                  l.service_name AS "locked_service_name?", l.partner_name AS "locked_partner_name?",
+                  NULL::timestamptz AS "starts_at?", NULL::text AS "time_zone?"
            FROM app.corporate_order o
            JOIN app.corporate_order_state s
              ON s.corporate_order_id = o.id AND s.corporate_client_id = o.corporate_client_id
@@ -190,6 +276,8 @@ impl BackofficeOrderRow {
             status: self.status.clone(),
             locked_service_name: self.locked_service_name.clone(),
             locked_partner_name: self.locked_partner_name.clone(),
+            starts_at: self.starts_at,
+            time_zone: self.time_zone.clone(),
         }
     }
 }

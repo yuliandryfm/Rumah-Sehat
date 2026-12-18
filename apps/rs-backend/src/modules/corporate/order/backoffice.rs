@@ -28,7 +28,7 @@ use super::partner_message::CORPORATE_ORDER_ENTITY;
 use super::repo::{self, BackofficeOrderRow};
 use super::schedule::{self, ScheduleView};
 use super::schedule_change::{self, ScheduleChangeView};
-use super::service::{self, HistoryView, OrderView, db_error};
+use super::service::{self, HistoryView, OrderView, ScheduleBrief, db_error};
 use crate::modules::catalog::api as catalog;
 use crate::modules::corporate::domain::QueueCursor;
 use crate::modules::corporate::error::CorporateError;
@@ -81,12 +81,6 @@ impl PartnerForwarding {
     pub(super) const fn forwards_automatically(self) -> bool {
         matches!(self.status, PartnerIntegrationStatus::Active) && self.configured
     }
-}
-
-/// Jadwal ringkas untuk daftar (tanpa alamat).
-pub(super) struct ScheduleBrief {
-    pub(super) starts_at: OffsetDateTime,
-    pub(super) time_zone: String,
 }
 
 /// Satu pesanan di daftar backoffice.
@@ -163,14 +157,7 @@ async fn views(
             let integration = *integrations
                 .get(&r.partner_id)
                 .ok_or_else(|| service::corrupt("partner_missing"))?;
-            let schedule = match (r.starts_at, r.time_zone) {
-                (Some(starts_at), Some(time_zone)) => Some(ScheduleBrief {
-                    starts_at,
-                    time_zone,
-                }),
-                (None, None) => None,
-                _ => return Err(service::corrupt("schedule_partial")),
-            };
+            let schedule = service::schedule_brief(r.starts_at, r.time_zone)?;
             Ok(BackofficeOrderView {
                 delivery_issue: issues.get(&r.id).copied(),
                 order: service::to_view(o, &labels)?,

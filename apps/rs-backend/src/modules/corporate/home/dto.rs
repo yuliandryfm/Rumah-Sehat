@@ -2,11 +2,16 @@
 //! pribadi peserta, dan tanpa hasil pemeriksaan apa pun (BR-143, ADR-027).
 
 use super::service::{ShellCompanyStatus, ShellView, SummaryView, UnpaidInvoiceView};
+use crate::modules::catalog::api::PackageKind;
 use crate::modules::corporate::billing::dto::{CorporateInvoiceStatusDto, date};
 use crate::modules::corporate::error::CorporateError;
+use crate::modules::corporate::order::dto::CorporateOrderLocationDto;
+use crate::modules::corporate::order::service::UpcomingScheduleView;
 use crate::openapi::envelope_schema;
 use serde::Serialize;
 use std::fmt;
+use time::OffsetDateTime;
+use time::format_description::well_known::Rfc3339;
 use utoipa::ToSchema;
 
 /// Status perusahaan pemanggil. Perusahaan Nonaktif tidak pernah mendapat jawaban `200` (`401` `2004`).
@@ -206,6 +211,62 @@ pub(super) struct CorporateHomeHrTeamDto {
     active_count: i64,
 }
 
+/// Satu jadwal terdekat (kartu "Jadwal terdekat", TD-572). Tanpa alamat, peserta, atau kehadiran.
+#[derive(Debug, Serialize, ToSchema)]
+pub(super) struct CorporateHomeScheduleDto {
+    #[schema(example = "01890a5d-ac96-774b-bcce-b302099a8057")]
+    corporate_order_id: String,
+    /// Nama paket (salinan saat konfirmasi).
+    #[schema(example = "MCU Dasar Karyawan")]
+    service_name: String,
+    /// Jenis paket korporat; kosong bila jenis layanan itu kemudian dikeluarkan dari katalog korporat.
+    package_kind: Option<PackageKind>,
+    /// Nama rekanan pelaksana (salinan saat konfirmasi).
+    #[schema(example = "Klinik Sehat Sentosa")]
+    partner_name: String,
+    location_kind: CorporateOrderLocationDto,
+    /// Jumlah peserta yang dipesan.
+    #[schema(minimum = 1, example = 25)]
+    participant_count: i32,
+    /// Saat mulai pelaksanaan menurut jadwal berlaku (RFC 3339).
+    #[schema(format = DateTime, example = "2027-01-20T01:00:00Z")]
+    starts_at: String,
+    /// Zona waktu lokasi (nama IANA: `Asia/Jakarta` WIB, `Asia/Makassar` WITA, `Asia/Jayapura` WIT); jam ditampilkan
+    /// di zona ini (AB-40).
+    #[schema(example = "Asia/Jakarta")]
+    time_zone: String,
+}
+
+impl CorporateHomeScheduleDto {
+    fn from_view(v: UpcomingScheduleView) -> Result<Self, CorporateError> {
+        Ok(Self {
+            corporate_order_id: v.order_id.hyphenated().to_string(),
+            service_name: v.service_name,
+            package_kind: v.package_kind,
+            partner_name: v.partner_name,
+            location_kind: v.location_kind.into(),
+            participant_count: v.participant_count,
+            starts_at: ts(v.schedule.starts_at)?,
+            time_zone: v.schedule.time_zone,
+        })
+    }
+}
+
+/// Pesanan Terjadwal yang hari pelaksanaannya hari ini atau sesudahnya (zona lokasi).
+#[derive(Debug, Serialize, ToSchema)]
+pub(super) struct CorporateHomeUpcomingSchedulesDto {
+    /// Banyaknya pesanan Terjadwal yang belum lewat hari pelaksanaannya.
+    #[schema(minimum = 0, example = 4)]
+    count: i64,
+    /// Paling banyak 3, mulai paling awal dulu.
+    items: Vec<CorporateHomeScheduleDto>,
+}
+
+fn ts(t: OffsetDateTime) -> Result<String, CorporateError> {
+    t.format(&Rfc3339)
+        .map_err(|_| CorporateError::Internal("timestamp"))
+}
+
 /// Ringkasan Beranda perusahaan Aktif.
 #[derive(Debug, Serialize, ToSchema)]
 pub(super) struct CorporateHomeSummaryDto {
@@ -217,6 +278,8 @@ pub(super) struct CorporateHomeSummaryDto {
     order_value_this_year: CorporateHomeOrderValueDto,
     participants: CorporateHomeParticipantsDto,
     hr_team: CorporateHomeHrTeamDto,
+    /// Jadwal terdekat pesanan Terjadwal (TD-572).
+    upcoming_schedules: CorporateHomeUpcomingSchedulesDto,
 }
 
 impl CorporateHomeSummaryDto {
@@ -252,6 +315,14 @@ impl CorporateHomeSummaryDto {
             },
             hr_team: CorporateHomeHrTeamDto {
                 active_count: v.hr_active_count,
+            },
+            upcoming_schedules: CorporateHomeUpcomingSchedulesDto {
+                count: v.upcoming_count,
+                items: v
+                    .upcoming_items
+                    .into_iter()
+                    .map(CorporateHomeScheduleDto::from_view)
+                    .collect::<Result<Vec<_>, _>>()?,
             },
         })
     }

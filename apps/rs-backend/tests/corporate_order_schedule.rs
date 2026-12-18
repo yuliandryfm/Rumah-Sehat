@@ -1967,3 +1967,222 @@ async fn rescheduling_for_a_clinic_without_an_active_integration_queues_no_forwa
     );
     assert!(d["order"]["forwarding_issue"].is_null());
 }
+
+// ------------------------------------------------------------------ jadwal di Beranda dan daftar pesanan HR (TD-572, TD-351)
+
+const HOME_PATH: &str = "/v1/corporate/home-summary";
+const ORDERS_PATH: &str = "/v1/corporate/orders?limit=100";
+
+impl World {
+    /// Pesanan lunas lewat jalur sungguhan lalu dijadwalkan Layanan Pelanggan lewat API pada `start`.
+    async fn scheduled_at(&self, c: &Company, cs: &str, start: &str) -> Billed {
+        let b = self.invoice(c).await;
+        assert_eq!(
+            self.pay(c, &b).await,
+            ProcessOutcome::Delivered {
+                channel: "corporate",
+                outcome: SinkOutcome::Applied
+            }
+        );
+        let r = self
+            .put(
+                "admin",
+                cs,
+                &schedule_path(b.order),
+                &json!({"starts_at": start}),
+            )
+            .await;
+        assert_eq!((r.status, rc(&r)), (200, "0000".into()), "{}", r.body);
+        b
+    }
+
+    /// Pesanan lunas menjadi Terjadwal dengan saat mulai `secs_from_today` detik sesudah awal hari ini WITA. Jalur API menolak
+    /// waktu lampau, jadi transisi dan jadwal ditulis langsung dengan bentuk yang sama dengan `schedule.rs` (penjaga
+    /// `tg_co_schedule_*` tetap berlaku: pesanan Terjadwal dan invoice Lunas). Pola `corporate_attendance.rs`.
+    async fn scheduled_directly(&self, c: &Company, cs: &str, secs_from_today: f64) -> Billed {
+        let b = self.invoice(c).await;
+        assert_eq!(
+            self.pay(c, &b).await,
+            ProcessOutcome::Delivered {
+                channel: "corporate",
+                outcome: SinkOutcome::Applied
+            }
+        );
+        let admin = self.account_of(cs).await;
+        let mut tx = self.app.begin().await.unwrap();
+        let version: i32 = sqlx::query_scalar(
+            "SELECT version FROM app.corporate_order_state WHERE corporate_order_id = $1 FOR UPDATE",
+        )
+        .bind(b.order)
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO app.corporate_order_status_event \
+                 (id, corporate_order_id, version, from_status, to_status, actor_type, actor_account_id, correlation_id) \
+             VALUES ($1, $2, $3, 'paid_awaiting_schedule', 'scheduled', 'rs_admin', $4, $5)",
+        )
+        .bind(new_id())
+        .bind(b.order)
+        .bind(version + 1)
+        .bind(admin)
+        .bind(new_id())
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+        sqlx::query(
+            "UPDATE app.corporate_order_state SET status = 'scheduled', version = $2, updated_at = now() \
+             WHERE corporate_order_id = $1",
+        )
+        .bind(b.order)
+        .bind(version + 1)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO app.corporate_order_schedule \
+                 (id, created_by, corporate_order_id, corporate_client_id, starts_at, time_zone) \
+             VALUES ($1, $2, $3, $4, \
+                     (date_trunc('day', now() AT TIME ZONE 'Asia/Makassar') AT TIME ZONE 'Asia/Makassar') \
+                       + make_interval(secs => $5), 'Asia/Makassar')",
+        )
+        .bind(new_id())
+        .bind(admin)
+        .bind(b.order)
+        .bind(c.client)
+        .bind(secs_from_today)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        b
+    }
+}
+
+/// Awal hari ini di WITA (hari pelaksanaan sedang berjalan, waktu mulai sudah lewat).
+const TODAY_START_WITA: f64 = 0.0;
+/// Detik terakhir kemarin di WITA (hari pelaksanaan sudah lewat).
+const YESTERDAY_END_WITA: f64 = -1.0;
+
+fn ids(items: &Value) -> Vec<String> {
+    items
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["corporate_order_id"].as_str().unwrap().to_string())
+        .collect()
+}
+
+// trace: TD-572 (jadwal terdekat Beranda, KEPUTUSAN-1439), TD-351/TD-573 (kolom Pelaksanaan daftar pesanan HR), AB-40
+// (zona lokasi), KEPUTUSAN-1791 (jadwal berlaku sesudah perubahan), ADR-028 butir 1 (KU-03: perusahaan lain tidak
+// terlihat dan tidak terhitung)
+#[tokio::test]
+async fn hr_home_and_order_list_show_the_effective_schedule_of_the_callers_orders_only() {
+    let w = world().await;
+    let cs = w.admin(&["customer_service"]).await;
+    let a = w.company().await;
+    let other = w.company().await;
+
+    let far = w.scheduled_at(&a, &cs, &start_in(30, 9)).await;
+    let near = w.scheduled_at(&a, &cs, &start_in(10, 9)).await;
+    // Dijadwalkan 3 hari lagi lalu dipindah ke 20 hari lagi: yang berlaku jadwal sesudah perubahan.
+    let moved = w.scheduled_at(&a, &cs, &start_in(3, 9)).await;
+    let moved_to = start_in(20, 13);
+    let r = w
+        .post(
+            "admin",
+            &cs,
+            &change_path(moved.order),
+            &change_body(&moved_to, "company_request", 0),
+        )
+        .await;
+    assert_eq!((r.status, rc(&r)), (200, "0000".into()), "{}", r.body);
+    let today = w.scheduled_directly(&a, &cs, TODAY_START_WITA).await;
+    let past = w.scheduled_directly(&a, &cs, YESTERDAY_END_WITA).await;
+    let waiting = w.invoice(&a).await;
+    assert_eq!(
+        w.pay(&a, &waiting).await,
+        ProcessOutcome::Delivered {
+            channel: "corporate",
+            outcome: SinkOutcome::Applied
+        }
+    );
+    let unpaid = w.invoice(&a).await;
+    let foreign = w.scheduled_at(&other, &cs, &start_in(1, 9)).await;
+
+    // Beranda: hari ini (sudah mulai) tetap tampil sampai hari itu berakhir; kemarin tidak; terdekat dulu, maks. 3.
+    let r = w.get("korporat", &a.hr, HOME_PATH).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    common::assert_sukses("GET", HOME_PATH);
+    let up = r.json()["data"]["upcoming_schedules"].clone();
+    assert_eq!(up["count"], json!(4), "{up}");
+    assert_eq!(
+        ids(&up["items"]),
+        vec![
+            today.order.to_string(),
+            near.order.to_string(),
+            moved.order.to_string()
+        ]
+    );
+    let third = &up["items"][2];
+    assert!(same_instant(&third["starts_at"], &moved_to), "{third}");
+    assert_eq!(third["time_zone"], json!("Asia/Makassar"));
+    assert_eq!(third["service_name"], json!("Paket MCU Jadwal"));
+    assert_eq!(third["location_kind"], json!("partner_site"));
+    assert_eq!(third["participant_count"], json!(10));
+    for leak in [
+        foreign.order.to_string(),
+        far.order.to_string(),
+        past.order.to_string(),
+        other.legal_name.clone(),
+    ] {
+        assert!(!r.body.contains(&leak), "{leak}");
+    }
+    for forbidden in [
+        "location_address",
+        "full_name",
+        "email",
+        "birth_date",
+        "attendance",
+    ] {
+        assert!(!r.body.contains(forbidden), "{forbidden}");
+    }
+
+    // Daftar pesanan: jadwal berlaku per pesanan; belum dijadwalkan = kosong; perusahaan lain tidak ada.
+    let r = w.get("korporat", &a.hr, ORDERS_PATH).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let items = r.json()["data"]["items"].clone();
+    let by_id = |id: Uuid| {
+        items
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|i| i["corporate_order_id"] == json!(id.to_string()))
+            .cloned()
+            .unwrap_or_else(|| panic!("pesanan {id} tidak ada di daftar"))
+    };
+    let m = by_id(moved.order);
+    assert!(same_instant(&m["schedule_starts_at"], &moved_to), "{m}");
+    assert_eq!(m["schedule_time_zone"], json!("Asia/Makassar"));
+    assert!(same_instant(
+        &by_id(near.order)["schedule_starts_at"],
+        &start_in(10, 9)
+    ));
+    // Jadwal yang sudah lewat tetap tampil di daftar (riwayat pelaksanaan); hanya Beranda yang menyaringnya.
+    assert!(by_id(past.order)["schedule_starts_at"].is_string());
+    for id in [waiting.order, unpaid.order] {
+        let i = by_id(id);
+        assert!(i["schedule_starts_at"].is_null(), "{i}");
+        assert!(i["schedule_time_zone"].is_null(), "{i}");
+    }
+    assert!(!r.body.contains(&foreign.order.to_string()));
+
+    // Perusahaan lain hanya melihat jadwalnya sendiri.
+    let r = w.get("korporat", &other.hr, HOME_PATH).await;
+    let up = r.json()["data"]["upcoming_schedules"].clone();
+    assert_eq!(up["count"], json!(1), "{}", r.body);
+    assert_eq!(ids(&up["items"]), vec![foreign.order.to_string()]);
+    for id in [today.order, near.order, moved.order] {
+        assert!(!r.body.contains(&id.to_string()));
+    }
+}

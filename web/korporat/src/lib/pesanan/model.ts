@@ -118,6 +118,89 @@ export function formatJadwal(iso: string, zona: string): { readonly tanggal: str
   }
 }
 
+const HARI_PENDEK = ["Min", "Sen", "Sel", "Rab", "Kam", "Jum", "Sab"] as const;
+const BULAN_PENDEK = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"] as const;
+
+/**
+ * Tanggal kalender `YYYY-MM-DD` dan jam `HH.MM` saat `waktu` di zona `zona` (AB-40). Hanya angka yang diambil dari Intl,
+ * nama hari dan bulan disusun sendiri (tidak bergantung data lokal `id-ID` peramban). Waktu tidak sah atau zona tidak
+ * dikenal peramban = `null` (tidak ditebak).
+ */
+export function bagianWaktuDi(waktu: Date, zona: string): { readonly tanggal: string; readonly jam: string } | null {
+  if (Number.isNaN(waktu.getTime())) return null;
+  try {
+    const bagian = new Intl.DateTimeFormat("en-GB", {
+      timeZone: zona,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+    }).formatToParts(waktu);
+    const ambil = (t: Intl.DateTimeFormatPartTypes): string => bagian.find((b) => b.type === t)?.value ?? "";
+    const [t, b, h, j, m] = [ambil("year"), ambil("month"), ambil("day"), ambil("hour"), ambil("minute")];
+    if (!/^\d{4}$/.test(t) || ![b, h, j, m].every((x) => /^\d{2}$/.test(x))) return null;
+    return { tanggal: `${t}-${b}-${h}`, jam: `${j}.${m}` };
+  } catch {
+    return null;
+  }
+}
+
+/** Jadwal ringkas untuk baris daftar dan kartu jadwal (zona lokasi, AB-40). */
+export interface JadwalPendek {
+  /** Nama hari pendek, mis. `Sen`. */
+  readonly hari: string;
+  /** Tanggal dalam bulan, mis. `11`. */
+  readonly tanggalAngka: string;
+  /** Nama bulan pendek, mis. `Jan`. */
+  readonly bulan: string;
+  /** Mis. `Sen, 11 Jan 2027`. */
+  readonly tanggalPenuh: string;
+  /** Mis. `10.00 WITA`. */
+  readonly jam: string;
+  /** Tanggal kalender `YYYY-MM-DD` di zona lokasi. */
+  readonly tanggalKalender: string;
+}
+
+export function formatJadwalPendek(iso: string, zona: string): JadwalPendek | null {
+  const w = bagianWaktuDi(new Date(iso), zona);
+  if (w === null) return null;
+  const [t, b, h] = w.tanggal.split("-").map(Number);
+  if (t === undefined || b === undefined || h === undefined) return null;
+  const hari = HARI_PENDEK[new Date(Date.UTC(t, b - 1, h)).getUTCDay()];
+  const bulan = BULAN_PENDEK[b - 1];
+  if (hari === undefined || bulan === undefined) return null;
+  return {
+    hari,
+    tanggalAngka: String(h),
+    bulan,
+    tanggalPenuh: `${hari}, ${String(h)} ${bulan} ${String(t)}`,
+    jam: `${w.jam} ${labelZona(zona)}`,
+    tanggalKalender: w.tanggal,
+  };
+}
+
+/** Isi kolom "Pelaksanaan" (TD-351): jadwal berlaku, atau teks keadaan bila belum/tidak ada jadwal. */
+export type Pelaksanaan =
+  | { readonly jenis: "jadwal"; readonly jadwal: JadwalPendek }
+  | { readonly jenis: "teks"; readonly teks: string };
+
+/**
+ * Kolom "Pelaksanaan" daftar pesanan (mockup Beranda arah B: "Menunggu jadwal" untuk pesanan yang belum dijadwalkan):
+ * Terjadwal/Selesai dengan jadwal = tanggal dan jam di zona lokasi; Menunggu pembayaran dan Lunas, menunggu jadwal =
+ * "Menunggu jadwal"; Dibatalkan dan Ditutup manual = "Tidak dilaksanakan"; selain itu "-" (tidak ditebak).
+ */
+export function pelaksanaan(status: string, mulai: string | null | undefined, zona: string | null | undefined): Pelaksanaan {
+  if ((status === "scheduled" || status === "completed") && typeof mulai === "string" && typeof zona === "string") {
+    const jadwal = formatJadwalPendek(mulai, zona);
+    return jadwal === null ? { jenis: "teks", teks: "-" } : { jenis: "jadwal", jadwal };
+  }
+  if (status === "awaiting_payment" || status === "paid_awaiting_schedule") return { jenis: "teks", teks: "Menunggu jadwal" };
+  if (status === "cancelled" || status === "closed_manually") return { jenis: "teks", teks: "Tidak dilaksanakan" };
+  return { jenis: "teks", teks: "-" };
+}
+
 /** Jumlah peserta untuk teks, misalnya `25 orang`. */
 export const teksJumlahPeserta = (n: number): string => `${String(n)} orang`;
 

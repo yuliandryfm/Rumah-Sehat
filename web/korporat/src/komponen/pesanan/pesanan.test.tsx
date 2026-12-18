@@ -18,11 +18,13 @@ import { formatRupiah } from "../../lib/katalog/model.ts";
 import {
   LABEL_STATUS_PESANAN,
   formatJadwal,
+  formatJadwalPendek,
   formatTanggal,
   labelLokasi,
   labelStatusInvoice,
   labelStatusKehadiran,
   labelStatusPesanan,
+  pelaksanaan,
   ruteKehadiranPesanan,
   rutePesanan,
 } from "../../lib/pesanan/model.ts";
@@ -123,6 +125,33 @@ describe("model pesanan", () => {
     expect(formatJadwal("bukan-waktu", "Asia/Makassar")).toBeNull();
     expect(formatJadwal("2027-01-11T02:00:00Z", "Zona/Rusak")).toBeNull();
   });
+  // trace: TD-351 (kolom Pelaksanaan), TD-572 (jadwal terdekat), AB-40
+  test("jadwal pendek di zona lokasi; pelaksanaan per status; zona atau waktu rusak tidak ditebak", () => {
+    expect(formatJadwalPendek("2027-01-11T02:00:00Z", "Asia/Makassar")).toEqual({
+      hari: "Sen",
+      tanggalAngka: "11",
+      bulan: "Jan",
+      tanggalPenuh: "Sen, 11 Jan 2027",
+      jam: "10.00 WITA",
+      tanggalKalender: "2027-01-11",
+    });
+    // 23.30 WIB Minggu masih Minggu di Jakarta, sudah Senin di Jayapura.
+    expect(formatJadwalPendek("2027-01-10T16:30:00Z", "Asia/Jakarta")?.tanggalPenuh).toBe("Min, 10 Jan 2027");
+    expect(formatJadwalPendek("2027-01-10T16:30:00Z", "Asia/Jayapura")?.tanggalPenuh).toBe("Sen, 11 Jan 2027");
+    expect(formatJadwalPendek("2027-01-10T16:30:00Z", "Asia/Jayapura")?.jam).toBe("01.30 WIT");
+    expect(formatJadwalPendek("bukan-waktu", "Asia/Makassar")).toBeNull();
+    expect(formatJadwalPendek("2027-01-11T02:00:00Z", "Zona/Rusak")).toBeNull();
+    const jadwal = (status: string) => pelaksanaan(status, "2027-01-11T02:00:00Z", "Asia/Makassar");
+    expect(jadwal("scheduled")).toMatchObject({ jenis: "jadwal", jadwal: { tanggalPenuh: "Sen, 11 Jan 2027" } });
+    expect(jadwal("completed").jenis).toBe("jadwal");
+    expect(jadwal("closed_manually")).toEqual({ jenis: "teks", teks: "Tidak dilaksanakan" });
+    expect(jadwal("cancelled")).toEqual({ jenis: "teks", teks: "Tidak dilaksanakan" });
+    expect(pelaksanaan("awaiting_payment", null, null)).toEqual({ jenis: "teks", teks: "Menunggu jadwal" });
+    expect(pelaksanaan("paid_awaiting_schedule", undefined, undefined)).toEqual({ jenis: "teks", teks: "Menunggu jadwal" });
+    expect(pelaksanaan("scheduled", null, null)).toEqual({ jenis: "teks", teks: "-" });
+    expect(pelaksanaan("scheduled", "2027-01-11T02:00:00Z", "Zona/Rusak")).toEqual({ jenis: "teks", teks: "-" });
+    expect(pelaksanaan("status_baru", "2027-01-11T02:00:00Z", "Asia/Makassar")).toEqual({ jenis: "teks", teks: "-" });
+  });
   test("negatif: rute detail meng-encode ID sehingga tidak membentuk jalur lain", () => {
     expect(rutePesanan(ID)).toBe(`/pesanan/${ID}`);
     expect(rutePesanan("../kelola-hr")).toBe("/pesanan/..%2Fkelola-hr");
@@ -168,7 +197,16 @@ describe("DaftarPesanan", () => {
             ok(
               halaman([
                 ringkasan(),
-                ringkasan({ corporate_order_id: "b", status: "scheduled", location_kind: "onsite", service_name: "Vaksin influenza", participant_count: 40 }),
+                ringkasan({
+                  corporate_order_id: "b",
+                  status: "scheduled",
+                  location_kind: "onsite",
+                  service_name: "Vaksin influenza",
+                  participant_count: 40,
+                  schedule_starts_at: "2027-01-11T02:00:00Z",
+                  schedule_time_zone: "Asia/Makassar",
+                }),
+                ringkasan({ corporate_order_id: "c", status: "cancelled", service_name: "Pemeriksaan lab", participant_count: 10 }),
               ]),
             ),
         })}
@@ -178,21 +216,24 @@ describe("DaftarPesanan", () => {
     // Paket dan rekanan satu sel dua baris (mockup yang disetujui user 2026-12-07, audit desain korporat #8).
     expect(within(tabel).getAllByRole("columnheader").map((h) => h.textContent)).toEqual([
       "Layanan dan rekanan",
+      "Pelaksanaan",
       "Lokasi",
       "Jumlah peserta",
       "Status pesanan",
       "Buka detail",
     ]);
     const baris = within(tabel).getAllByRole("row").slice(1);
+    // Pelaksanaan (TD-351): jadwal berlaku di zona lokasi (AB-40); belum dijadwalkan = "Menunggu jadwal".
     expect(baris.map((b) => within(b).getAllByRole("cell").map((c) => c.textContent))).toEqual([
-      ["Paket MCU dasarKlinik Sehat Sentosa", "Di rekanan", "25 orang", "!Menunggu pembayaran", ""],
-      ["Vaksin influenzaKlinik Sehat Sentosa", "On-site (di kantor perusahaan)", "40 orang", "●Terjadwal", ""],
+      ["Paket MCU dasarKlinik Sehat Sentosa", "Menunggu jadwal", "Di rekanan", "25 orang", "!Menunggu pembayaran", ""],
+      ["Vaksin influenzaKlinik Sehat Sentosa", "Sen, 11 Jan 202710.00 WITA", "On-site (di kantor perusahaan)", "40 orang", "●Terjadwal", ""],
+      ["Pemeriksaan labKlinik Sehat Sentosa", "Tidak dilaksanakan", "Di rekanan", "10 orang", "○Dibatalkan", ""],
     ]);
     // Seluruh baris dapat diklik ke detail (permintaan user 2026-12-07 02:06 UTC); tautan nama paket tetap jalur keyboard.
     for (const b of baris) expect(b.className).toContain("rs-dt__baris-klik");
     expect(within(tabel).getByRole("link", { name: "Paket MCU dasar" }).hasAttribute("data-row-link")).toBe(true);
-    expect(within(tabel).getAllByRole("link")).toHaveLength(2);
-    expect(within(tabel).getAllByText("Klinik Sehat Sentosa").map((e) => e.className)).toEqual(["rs-dt__sub", "rs-dt__sub"]);
+    expect(within(tabel).getAllByRole("link")).toHaveLength(3);
+    expect(within(tabel).getAllByText("Klinik Sehat Sentosa").map((e) => e.className)).toEqual(["rs-dt__sub", "rs-dt__sub", "rs-dt__sub"]);
     expect(within(tabel).getByRole("columnheader", { name: "Jumlah peserta" }).className).toBe("rs-dt__num");
     expect(within(tabel).getByRole("link", { name: "Paket MCU dasar" }).getAttribute("href")).toBe(`/pesanan/${ID}`);
     expect(document.body.textContent).not.toMatch(/Rp|margin|harga/i);

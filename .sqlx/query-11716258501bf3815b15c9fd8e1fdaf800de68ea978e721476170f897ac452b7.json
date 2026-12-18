@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT o.id, o.created_at, o.partner_service_offer_id, o.location_kind, o.onsite_address,\n                  o.participant_count, s.status,\n                  l.service_name AS \"locked_service_name?\", l.partner_name AS \"locked_partner_name?\"\n           FROM app.corporate_order o\n           JOIN app.corporate_order_state s\n             ON s.corporate_order_id = o.id AND s.corporate_client_id = o.corporate_client_id\n           LEFT JOIN app.corporate_order_price_lock l ON l.corporate_order_id = o.id\n           WHERE o.corporate_client_id = $1\n             AND ($2::timestamptz IS NULL OR $3::uuid IS NULL OR (o.created_at, o.id) < ($2, $3))\n           ORDER BY o.created_at DESC, o.id DESC\n           LIMIT $4",
+  "query": "SELECT o.id, o.created_at, o.partner_service_offer_id, o.location_kind, o.onsite_address,\n                  o.participant_count, s.status,\n                  l.service_name AS \"locked_service_name?\", l.partner_name AS \"locked_partner_name?\",\n                  NULL::timestamptz AS \"starts_at?\", NULL::text AS \"time_zone?\"\n           FROM app.corporate_order o\n           JOIN app.corporate_order_state s\n             ON s.corporate_order_id = o.id AND s.corporate_client_id = o.corporate_client_id\n           LEFT JOIN app.corporate_order_price_lock l ON l.corporate_order_id = o.id\n           WHERE o.id = $1 AND o.corporate_client_id = $2",
   "describe": {
     "columns": [
       {
@@ -101,14 +101,24 @@
             "name": "partner_name"
           }
         }
+      },
+      {
+        "ordinal": 9,
+        "name": "starts_at?",
+        "type_info": "Timestamptz",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 10,
+        "name": "time_zone?",
+        "type_info": "Text",
+        "origin": "Expression"
       }
     ],
     "parameters": {
       "Left": [
         "Uuid",
-        "Timestamptz",
-        "Uuid",
-        "Int8"
+        "Uuid"
       ]
     },
     "nullable": [
@@ -119,9 +129,11 @@
       true,
       false,
       false,
-      false,
-      false
+      true,
+      true,
+      null,
+      null
     ]
   },
-  "hash": "289597abe0333094b20b6e94e77f14c53a5229a4b67641b04495b57078e06eff"
+  "hash": "11716258501bf3815b15c9fd8e1fdaf800de68ea978e721476170f897ac452b7"
 }

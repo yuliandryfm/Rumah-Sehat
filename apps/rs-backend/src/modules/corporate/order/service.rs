@@ -47,6 +47,46 @@ pub(super) struct OrderView {
     pub(super) participant_count: i32,
 }
 
+/// Jadwal ringkas untuk daftar (tanpa alamat): saat mulai dan zona waktu lokasi (AB-40).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(in crate::modules::corporate) struct ScheduleBrief {
+    pub(in crate::modules::corporate) starts_at: OffsetDateTime,
+    /// Nama IANA zona waktu jadwal.
+    pub(in crate::modules::corporate) time_zone: String,
+}
+
+/// Jadwal ringkas dari dua kolom baris daftar; salah satu kosong = baris rusak (bukan ditebak).
+pub(super) fn schedule_brief(
+    starts_at: Option<OffsetDateTime>,
+    time_zone: Option<String>,
+) -> Result<Option<ScheduleBrief>, CorporateError> {
+    match (starts_at, time_zone) {
+        (Some(starts_at), Some(time_zone)) => Ok(Some(ScheduleBrief {
+            starts_at,
+            time_zone,
+        })),
+        (None, None) => Ok(None),
+        _ => Err(corrupt("schedule_partial")),
+    }
+}
+
+/// Satu pesanan di daftar HR beserta jadwal berlakunya bila sudah dijadwalkan (kolom "Pelaksanaan", TD-351).
+pub(super) struct OrderListItem {
+    pub(super) order: OrderView,
+    pub(super) schedule: Option<ScheduleBrief>,
+}
+
+/// Satu jadwal terdekat untuk Beranda HR (TD-572): pesanan Terjadwal dan jadwal berlakunya.
+pub(in crate::modules::corporate) struct UpcomingScheduleView {
+    pub(in crate::modules::corporate) order_id: Uuid,
+    pub(in crate::modules::corporate) service_name: String,
+    pub(in crate::modules::corporate) package_kind: Option<PackageKind>,
+    pub(in crate::modules::corporate) partner_name: String,
+    pub(in crate::modules::corporate) location_kind: LocationKind,
+    pub(in crate::modules::corporate) participant_count: i32,
+    pub(in crate::modules::corporate) schedule: ScheduleBrief,
+}
+
 /// Satu langkah linimasa status.
 pub(super) struct HistoryView {
     pub(super) status: CorporateOrderStatus,
@@ -168,13 +208,24 @@ pub(super) fn to_view(
     })
 }
 
-/// Daftar pesanan perusahaan pemanggil, terbaru dulu, berhalaman kursor.
+fn list_item(
+    mut r: OrderRow,
+    labels: &HashMap<Uuid, OfferLabel>,
+) -> Result<OrderListItem, CorporateError> {
+    let schedule = schedule_brief(r.starts_at.take(), r.time_zone.take())?;
+    Ok(OrderListItem {
+        order: to_view(r, labels)?,
+        schedule,
+    })
+}
+
+/// Daftar pesanan perusahaan pemanggil, terbaru dulu, berhalaman kursor, dengan jadwal berlaku bila ada.
 pub(super) async fn list(
     pool: &PgPool,
     scope: &CorporateScope,
     cursor: Option<QueueCursor>,
     limit: Option<i64>,
-) -> Result<(Vec<OrderView>, Meta), CorporateError> {
+) -> Result<(Vec<OrderListItem>, Meta), CorporateError> {
     require_active(scope)?;
     let limit = page_size(limit)?;
     let mut rows = repo::list_orders(
@@ -197,7 +248,7 @@ pub(super) async fn list(
     let labels = labels(pool, &rows).await?;
     let items = rows
         .into_iter()
-        .map(|r| to_view(r, &labels))
+        .map(|r| list_item(r, &labels))
         .collect::<Result<Vec<_>, _>>()?;
     Ok((
         items,
@@ -206,6 +257,44 @@ pub(super) async fn list(
             has_more,
         },
     ))
+}
+
+/// Jadwal terdekat perusahaan `client_id` untuk Beranda HR (TD-572): banyaknya pesanan Terjadwal yang hari
+/// pelaksanaannya hari ini atau sesudahnya (zona lokasi), dan paling banyak `limit` di antaranya, mulai paling awal
+/// dulu. Pemanggil wajib memberi perusahaan dari keanggotaan sesi (ADR-028 butir 1).
+pub(in crate::modules::corporate) async fn upcoming_schedules(
+    pool: &PgPool,
+    client_id: Uuid,
+    now: OffsetDateTime,
+    limit: i64,
+) -> Result<(i64, Vec<UpcomingScheduleView>), CorporateError> {
+    let count = repo::count_upcoming_scheduled(pool, client_id, now)
+        .await
+        .map_err(db_error)?;
+    let rows = repo::upcoming_scheduled(pool, client_id, now, limit)
+        .await
+        .map_err(db_error)?;
+    let labels = labels(pool, &rows).await?;
+    let items = rows
+        .into_iter()
+        .map(|r| {
+            let item = list_item(r, &labels)?;
+            let schedule = item
+                .schedule
+                .ok_or_else(|| corrupt("upcoming_without_schedule"))?;
+            let o = item.order;
+            Ok(UpcomingScheduleView {
+                order_id: o.id,
+                service_name: o.service_name,
+                package_kind: o.package_kind,
+                partner_name: o.partner_name,
+                location_kind: o.location_kind,
+                participant_count: o.participant_count,
+                schedule,
+            })
+        })
+        .collect::<Result<Vec<_>, CorporateError>>()?;
+    Ok((count, items))
 }
 
 /// Detail pesanan `order_id` milik perusahaan pemanggil. Tidak ada atau milik perusahaan lain = `NotFound` yang sama.

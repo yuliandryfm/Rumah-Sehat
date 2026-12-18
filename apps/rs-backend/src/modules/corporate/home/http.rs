@@ -77,8 +77,9 @@ async fn me(
 }
 
 /// Ringkasan Beranda perusahaan Anda (KEPUTUSAN-1439): invoice belum lunas (jumlah, total, lewat jatuh tempo, jatuh
-/// tempo terdekat, dan paling banyak 5 invoice), pesanan per status, nilai pesanan tahun ini, peserta dan grup, serta
-/// jumlah HR aktif. Hanya angka perusahaan Anda; tanpa hasil pemeriksaan atau data kesehatan.
+/// tempo terdekat, dan paling banyak 5 invoice), pesanan per status, nilai pesanan tahun ini, peserta dan grup, jumlah
+/// HR aktif, serta jadwal terdekat pesanan Terjadwal (paling banyak 3). Hanya data perusahaan Anda; tanpa data peserta,
+/// hasil pemeriksaan, atau data kesehatan.
 #[utoipa::path(
     get,
     path = "/v1/corporate/home-summary",

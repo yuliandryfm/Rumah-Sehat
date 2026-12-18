@@ -10,6 +10,8 @@ export type StatusPerusahaan = S["CorporateCompanyStatusDto"];
 /** Ringkasan Beranda perusahaan Aktif (`GET /v1/corporate/home-summary`, KEPUTUSAN-1439). */
 export type RingkasanBeranda = S["CorporateHomeSummaryDto"];
 export type InvoiceBelumLunas = S["CorporateHomeInvoiceDto"];
+/** Satu jadwal terdekat pesanan Terjadwal (TD-572). */
+export type JadwalTerdekat = S["CorporateHomeScheduleDto"];
 
 export type { Gagal, Hasil, RingkasanPesanan };
 

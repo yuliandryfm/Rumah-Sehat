@@ -31,6 +31,7 @@ const KOSONG: RingkasanBeranda = {
   order_value_this_year: { year: 2026, total_idr: 0 },
   participants: { active_count: 0, group_count: 0 },
   hr_team: { active_count: 1 },
+  upcoming_schedules: { count: 0, items: [] },
 };
 
 const invoice = (o: Partial<RingkasanBeranda["unpaid_invoices"]["items"][number]> = {}): RingkasanBeranda["unpaid_invoices"]["items"][number] => ({
@@ -57,6 +58,31 @@ const ISI: RingkasanBeranda = {
   order_value_this_year: { year: 2026, total_idr: 85_470_000 },
   participants: { active_count: 1240, group_count: 6 },
   hr_team: { active_count: 3 },
+  upcoming_schedules: {
+    count: 4,
+    items: [
+      {
+        corporate_order_id: "019b0000-0000-7000-8000-0000000000b1",
+        service_name: "MCU Lengkap Eksekutif",
+        package_kind: "mass_mcu",
+        partner_name: "Klinik Pratama Contoh Sudirman",
+        location_kind: "onsite",
+        participant_count: 40,
+        starts_at: "2026-12-07T01:00:00Z",
+        time_zone: "Asia/Jakarta",
+      },
+      {
+        corporate_order_id: "019b0000-0000-7000-8000-0000000000b2",
+        service_name: "Vaksinasi Influenza",
+        package_kind: "mass_vaccination",
+        partner_name: "Klinik Contoh Denpasar",
+        location_kind: "partner_site",
+        participant_count: 12,
+        starts_at: "2026-12-14T02:00:00Z",
+        time_zone: "Asia/Makassar",
+      },
+    ],
+  },
 };
 
 const PESANAN: readonly RingkasanPesanan[] = [
@@ -69,6 +95,18 @@ const PESANAN: readonly RingkasanPesanan[] = [
     partner_name: "Klinik Sehat Sentosa",
     location_kind: "partner_site",
     participant_count: 25,
+  },
+  {
+    corporate_order_id: "019b0000-0000-7000-8000-0000000000b2",
+    created_at: "2026-11-20T03:00:00Z",
+    status: "scheduled",
+    service_name: "Vaksinasi Influenza",
+    package_kind: "mass_vaccination",
+    partner_name: "Klinik Contoh Denpasar",
+    location_kind: "partner_site",
+    participant_count: 12,
+    schedule_starts_at: "2026-12-14T02:00:00Z",
+    schedule_time_zone: "Asia/Makassar",
   },
 ];
 
@@ -150,6 +188,47 @@ describe("DasborBeranda: perusahaan Aktif dengan data (KEPUTUSAN-1439, ringkasan
     expect(inv.getByText("Total belum dibayar").parentElement?.textContent).toContain("Rp30.525.000");
   });
 
+  test("pesanan terbaru: kolom Pelaksanaan berisi jadwal berzona lokasi atau 'Menunggu jadwal' (TD-573)", async () => {
+    tampil(klien());
+    const pesanan = within(bagian(await screen.findByRole("heading", { level: 2, name: "Pesanan terbaru" })));
+    await pesanan.findByRole("columnheader", { name: "Pelaksanaan" });
+    // Kolom mengikuti mockup Beranda arah B (paket dan rekanan, pelaksanaan, status); nomor pesanan belum ada (TD-351).
+    expect(pesanan.getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["Layanan dan rekanan", "Pelaksanaan", "Status", "Buka detail"]);
+    const terjadwal = pesanan.getByRole("link", { name: "Vaksinasi Influenza" }).closest("tr");
+    expect(terjadwal?.textContent).toContain("Sen, 14 Des 2026");
+    expect(terjadwal?.textContent).toContain("10.00 WITA");
+    expect(pesanan.getByRole("link", { name: "Paket MCU dasar" }).closest("tr")?.textContent).toContain("Menunggu jadwal");
+  });
+
+  test("jadwal terdekat: tanggal dan jam di zona lokasi, 'Hari ini', klinik, peserta, tautan ke detail (TD-572)", async () => {
+    tampil(klien());
+    const b = within(bagian(await screen.findByRole("heading", { level: 2, name: "Jadwal terdekat" })));
+    const butir = b.getAllByRole("listitem");
+    expect(butir).toHaveLength(2);
+    const [pertama, kedua] = butir;
+    if (pertama === undefined || kedua === undefined) throw new Error("dua jadwal");
+    expect(within(pertama).getByRole("link", { name: "MCU Lengkap Eksekutif" }).getAttribute("href")).toBe(
+      "/pesanan/019b0000-0000-7000-8000-0000000000b1",
+    );
+    expect(pertama.textContent).toContain("Hari ini");
+    expect(pertama.textContent).toContain("Sen, 7 Des 2026, 08.00 WIB");
+    expect(pertama.textContent).toContain("On-site (di kantor perusahaan) · Klinik Pratama Contoh Sudirman");
+    expect(pertama.textContent).toContain("40 peserta");
+    expect(kedua.textContent).toContain("Sen, 14 Des 2026, 10.00 WITA");
+    expect(kedua.textContent).not.toContain("Hari ini");
+    expect(b.getByText("2 dari 4 jadwal ditampilkan, terdekat dulu.")).toBeDefined();
+    expect(b.getByText(/1 pesanan lunas menunggu jadwal/)).toBeDefined();
+    expect(b.getByRole("link", { name: "Lihat semua pesanan" }).getAttribute("href")).toBe("/pesanan");
+  });
+
+  test("jadwal terdekat: hanya pesanan lunas yang menunggu jadwal → kalimat keadaan tanpa daftar", async () => {
+    const r: RingkasanBeranda = { ...ISI, upcoming_schedules: { count: 0, items: [] } };
+    tampil(klien({ ringkasan: () => ok(r) }));
+    const b = within(bagian(await screen.findByRole("heading", { level: 2, name: "Jadwal terdekat" })));
+    expect(b.queryByRole("list")).toBeNull();
+    expect(b.getByText(/1 pesanan lunas menunggu jadwal\. Jadwal tampil di sini setelah ditetapkan Ruang Sehat/)).toBeDefined();
+  });
+
   test("invoice lebih banyak dari yang ditampilkan → keterangan berapa yang tampil", async () => {
     const r: RingkasanBeranda = { ...ISI, unpaid_invoices: { ...ISI.unpaid_invoices, count: 9 } };
     tampil(klien({ ringkasan: () => ok(r) }));
@@ -181,6 +260,7 @@ describe("DasborBeranda: keadaan kosong, memuat, dan galat", () => {
     expect(screen.getByRole("link", { name: "Lihat katalog" }).getAttribute("href")).toBe("/katalog");
     expect(screen.getByRole("heading", { level: 3, name: "Tidak ada invoice yang perlu dibayar" })).toBeDefined();
     expect(screen.queryByText(/lewat jatuh tempo/)).toBeNull();
+    expect(screen.queryByRole("heading", { level: 2, name: "Jadwal terdekat" })).toBeNull();
   });
 
   test("memuat: hero dan aksi tampil, angka belum ada", () => {

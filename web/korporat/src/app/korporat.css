@@ -652,6 +652,22 @@ h1, h2, h3 { font-family: var(--f-heading); }
 .kp-invoice-butir__jumlah { font-weight: 700; text-align: right; } /* K1 */
 .kp-invoice-butir__meta { grid-column: 1 / -1; display: flex; flex-direction: column; color: var(--c-text-secondary); font-size: var(--t-body-sm-size); line-height: var(--t-body-sm-line); } /* K2 */
 .kp-invoice-total { margin: 0; display: flex; justify-content: space-between; gap: var(--s3); padding: var(--s3) var(--s4); border-radius: var(--r-lg); background: var(--c-mint); font-weight: 700; } /* K1 di atas mint */
+/* Jadwal terdekat Beranda (TD-572): blok tanggal bergaya kalender + paket, jam berzona lokasi, klinik, peserta. */
+.kp-agenda__daftar { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.kp-agenda__butir { display: flex; align-items: flex-start; gap: var(--s4); min-width: 0; padding: var(--s3) 0; border-bottom: 1px solid var(--c-kp-garis); }
+.kp-agenda__butir:first-child { padding-top: 0; }
+.kp-agenda__butir:last-child { padding-bottom: 0; border-bottom: 0; }
+.kp-agenda__tanggal { flex: none; width: 56px; display: flex; flex-direction: column; align-items: center; padding: var(--s2) 0; border-radius: var(--r-lg); background: var(--c-mint); color: var(--c-primary-strong); } /* K6 di atas mint */
+.kp-agenda__hari, .kp-agenda__bulan { font-size: 12px; line-height: 16px; font-weight: 700; text-transform: uppercase; }
+.kp-agenda__angka { font-size: 22px; line-height: 28px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.kp-agenda__isi { display: flex; flex-direction: column; gap: var(--s1); min-width: 0; }
+.kp-agenda__judul { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s2); }
+.kp-agenda__meta { display: flex; flex-wrap: wrap; gap: var(--s1) var(--s4); color: var(--c-text-secondary); font-size: var(--t-body-sm-size); line-height: var(--t-body-sm-line); } /* K2 */
+.kp-agenda__menunggu { display: flex; align-items: center; gap: var(--s2); }
+.kp-agenda__menunggu .rs-icon { flex: none; }
+/* Kolom "Pelaksanaan" daftar pesanan (TD-351): tanggal, lalu jam berzona lokasi; keadaan tanpa jadwal redup. */
+.kp-pelaksanaan { display: flex; flex-direction: column; white-space: nowrap; }
+.kp-pelaksanaan__jam, .kp-pelaksanaan--redup { color: var(--c-text-secondary); font-size: var(--t-body-sm-size); line-height: var(--t-body-sm-line); } /* K2 */
 
 .kp-dasbor__privasi { display: flex; align-items: flex-start; gap: var(--s4); padding: var(--s4) var(--s5); background: var(--c-bg-surface); border-radius: var(--r-panel); box-shadow: var(--e1); }
 .kp-dasbor__privasi-ikon { flex: none; width: 40px; height: 40px; display: grid; place-items: center; border-radius: var(--r-lg); background: var(--c-mint); color: var(--c-primary-strong); }

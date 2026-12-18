@@ -262,8 +262,9 @@ export interface paths {
         };
         /**
          * Ringkasan Beranda perusahaan Anda (KEPUTUSAN-1439): invoice belum lunas (jumlah, total, lewat jatuh tempo, jatuh
-         *     tempo terdekat, dan paling banyak 5 invoice), pesanan per status, nilai pesanan tahun ini, peserta dan grup, serta
-         *     jumlah HR aktif. Hanya angka perusahaan Anda; tanpa hasil pemeriksaan atau data kesehatan.
+         *     tempo terdekat, dan paling banyak 5 invoice), pesanan per status, nilai pesanan tahun ini, peserta dan grup, jumlah
+         *     HR aktif, serta jadwal terdekat pesanan Terjadwal (paling banyak 3). Hanya data perusahaan Anda; tanpa data peserta,
+         *     hasil pemeriksaan, atau data kesehatan.
          */
         get: operations["corporate_home_summary"];
         put?: never;
@@ -1358,6 +1359,41 @@ export interface components {
              */
             group_count: number;
         };
+        /** @description Satu jadwal terdekat (kartu "Jadwal terdekat", TD-572). Tanpa alamat, peserta, atau kehadiran. */
+        CorporateHomeScheduleDto: {
+            /** @example 01890a5d-ac96-774b-bcce-b302099a8057 */
+            corporate_order_id: string;
+            location_kind: components["schemas"]["CorporateOrderLocationDto"];
+            package_kind?: components["schemas"]["PackageKind"] | null;
+            /**
+             * Format: int32
+             * @description Jumlah peserta yang dipesan.
+             * @example 25
+             */
+            participant_count: number;
+            /**
+             * @description Nama rekanan pelaksana (salinan saat konfirmasi).
+             * @example Klinik Sehat Sentosa
+             */
+            partner_name: string;
+            /**
+             * @description Nama paket (salinan saat konfirmasi).
+             * @example MCU Dasar Karyawan
+             */
+            service_name: string;
+            /**
+             * Format: date-time
+             * @description Saat mulai pelaksanaan menurut jadwal berlaku (RFC 3339).
+             * @example 2027-01-20T01:00:00Z
+             */
+            starts_at: string;
+            /**
+             * @description Zona waktu lokasi (nama IANA: `Asia/Jakarta` WIB, `Asia/Makassar` WITA, `Asia/Jayapura` WIT); jam ditampilkan
+             *     di zona ini (AB-40).
+             * @example Asia/Jakarta
+             */
+            time_zone: string;
+        };
         /** @description Ringkasan Beranda perusahaan Aktif. */
         CorporateHomeSummaryDto: {
             /**
@@ -1371,6 +1407,8 @@ export interface components {
             orders: components["schemas"]["CorporateHomeOrderCountsDto"];
             participants: components["schemas"]["CorporateHomeParticipantsDto"];
             unpaid_invoices: components["schemas"]["CorporateHomeUnpaidInvoicesDto"];
+            /** @description Jadwal terdekat pesanan Terjadwal (TD-572). */
+            upcoming_schedules: components["schemas"]["CorporateHomeUpcomingSchedulesDto"];
         };
         /** @description Bentuk dokumentasi respons ringkasan Beranda. */
         CorporateHomeSummaryEnvelope: {
@@ -1405,6 +1443,17 @@ export interface components {
              * @example 49950000
              */
             total_idr: number;
+        };
+        /** @description Pesanan Terjadwal yang hari pelaksanaannya hari ini atau sesudahnya (zona lokasi). */
+        CorporateHomeUpcomingSchedulesDto: {
+            /**
+             * Format: int64
+             * @description Banyaknya pesanan Terjadwal yang belum lewat hari pelaksanaannya.
+             * @example 4
+             */
+            count: number;
+            /** @description Paling banyak 3, mulai paling awal dulu. */
+            items: components["schemas"]["CorporateHomeScheduleDto"][];
         };
         /** @description Undangan satu peserta pesanan untuk HR. Tanpa akun pasien, email akun, atau penerima layanan (AC8). */
         CorporateInvitationDto: {
@@ -2311,6 +2360,18 @@ export interface components {
              * @example Klinik Sehat Sentosa
              */
             partner_name: string;
+            /**
+             * Format: date-time
+             * @description Saat mulai pelaksanaan menurut jadwal berlaku (RFC 3339) bila pesanan sudah dijadwalkan; kosong bila belum.
+             *     Ditampilkan dalam zona `schedule_time_zone` (AB-40).
+             * @example 2027-01-20T01:00:00Z
+             */
+            schedule_starts_at?: string | null;
+            /**
+             * @description Zona waktu lokasi jadwal (nama IANA, mis. `Asia/Makassar`) bila pesanan sudah dijadwalkan.
+             * @example Asia/Makassar
+             */
+            schedule_time_zone?: string | null;
             /**
              * @description Nama paket saat ini (jenis layanan di master Ruang Sehat, dibaca langsung; salinan nama saat
              *     konfirmasi menyusul bersama harga terkunci, TD-353).

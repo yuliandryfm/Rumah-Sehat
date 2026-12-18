@@ -15,7 +15,7 @@ mod backoffice;
 mod cancel;
 mod confirm;
 pub(super) mod domain;
-mod dto;
+pub(super) mod dto;
 mod http;
 mod participant_repo;
 mod participants;

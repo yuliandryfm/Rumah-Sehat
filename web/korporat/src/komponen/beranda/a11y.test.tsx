@@ -66,6 +66,21 @@ const RINGKASAN: RingkasanBeranda = {
   order_value_this_year: { year: 2026, total_idr: 18_315_000 },
   participants: { active_count: 25, group_count: 1 },
   hr_team: { active_count: 2 },
+  upcoming_schedules: {
+    count: 1,
+    items: [
+      {
+        corporate_order_id: "019b0000-0000-7000-8000-0000000000b1",
+        service_name: "MCU Lengkap Eksekutif",
+        package_kind: "mass_mcu" as const,
+        partner_name: "Klinik Pratama Contoh Sudirman",
+        location_kind: "onsite" as const,
+        participant_count: 40,
+        starts_at: "2026-12-14T01:00:00Z",
+        time_zone: "Asia/Jakarta",
+      },
+    ],
+  },
 };
 const dasbor = (kosong: boolean): KlienBeranda => ({
   saya: () => Promise.resolve({ ok: true as const, data: { company: { legal_name: "PT Contoh Sintetis", status: "active" as const }, hr: { full_name: "Rina Kusuma", member_role: "super_admin" as const } } }),

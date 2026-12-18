@@ -12,7 +12,7 @@ use super::patient_services::PatientServiceView;
 use super::schedule::ScheduleView;
 use super::schedule_change::{RescheduleReason, ScheduleChangeView};
 use super::selection::{CountStatus, Selection};
-use super::service::{HistoryView, LockedPriceView, OrderDetailView, OrderView};
+use super::service::{HistoryView, LockedPriceView, OrderDetailView, OrderListItem};
 use crate::modules::catalog::api::{PackageKind, PartyTax, TaxTreatment};
 use crate::modules::corporate::billing::dto::CorporateOrderInvoiceDto;
 use crate::modules::corporate::error::CorporateError;
@@ -72,7 +72,7 @@ impl From<CorporateOrderStatusDto> for CorporateOrderStatus {
 /// Lokasi pelaksanaan.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
-pub(super) enum CorporateOrderLocationDto {
+pub(in crate::modules::corporate) enum CorporateOrderLocationDto {
     /// Di kantor perusahaan (on-site).
     Onsite,
     /// Di klinik/lab rekanan.
@@ -130,6 +130,13 @@ pub(super) struct CorporateOrderSummaryDto {
     /// Jumlah peserta yang dipesan.
     #[schema(minimum = 1, example = 25)]
     participant_count: i32,
+    /// Saat mulai pelaksanaan menurut jadwal berlaku (RFC 3339) bila pesanan sudah dijadwalkan; kosong bila belum.
+    /// Ditampilkan dalam zona `schedule_time_zone` (AB-40).
+    #[schema(format = DateTime, example = "2027-01-20T01:00:00Z")]
+    schedule_starts_at: Option<String>,
+    /// Zona waktu lokasi jadwal (nama IANA, mis. `Asia/Makassar`) bila pesanan sudah dijadwalkan.
+    #[schema(example = "Asia/Makassar")]
+    schedule_time_zone: Option<String>,
 }
 
 /// Satu langkah linimasa status pesanan.
@@ -1000,7 +1007,12 @@ fn ts(t: OffsetDateTime) -> Result<String, CorporateError> {
 }
 
 impl CorporateOrderSummaryDto {
-    pub(super) fn from_view(v: OrderView) -> Result<Self, CorporateError> {
+    pub(super) fn from_view(item: OrderListItem) -> Result<Self, CorporateError> {
+        let v = item.order;
+        let (schedule_starts_at, schedule_time_zone) = match item.schedule {
+            Some(s) => (Some(ts(s.starts_at)?), Some(s.time_zone)),
+            None => (None, None),
+        };
         Ok(Self {
             corporate_order_id: v.id.hyphenated().to_string(),
             created_at: ts(v.created_at)?,
@@ -1010,6 +1022,8 @@ impl CorporateOrderSummaryDto {
             partner_name: v.partner_name,
             location_kind: v.location_kind.into(),
             participant_count: v.participant_count,
+            schedule_starts_at,
+            schedule_time_zone,
         })
     }
 }

@@ -7,6 +7,7 @@ import { GalatAkses, adalahGalatAkses } from "../hr/GalatAkses.tsx";
 import { buatKlienPesanan, type Gagal, type KlienPesanan, type RingkasanPesanan } from "../../lib/pesanan/klien.ts";
 import { RUTE_BUAT_PESANAN, labelLokasi, labelStatusPesanan, rutePesanan, teksJumlahPeserta } from "../../lib/pesanan/model.ts";
 import { KepalaHero } from "../KepalaHero.tsx";
+import { SelPelaksanaan } from "./SelPelaksanaan.tsx";
 
 export interface DaftarPesananProps {
   readonly csrfToken: string;
@@ -16,9 +17,10 @@ export interface DaftarPesananProps {
 }
 
 /**
- * Daftar pesanan perusahaan (brief web korporat KR-25, CR-047 Paket 2): paket, rekanan, lokasi, jumlah peserta,
- * dan status pesanan (UP-80), terbaru dulu, dengan halaman berikutnya lewat "Muat lebih banyak". Kolom nomor pesanan,
- * tanggal pelaksanaan, status invoice, filter status, dan pencarian belum ada karena datanya belum ada (TD-351).
+ * Daftar pesanan perusahaan (brief web korporat KR-25, CR-047 Paket 2): paket, rekanan, pelaksanaan (jadwal berlaku di
+ * zona lokasi, TD-351), lokasi, jumlah peserta, dan status pesanan (UP-80), terbaru dulu, dengan halaman berikutnya
+ * lewat "Muat lebih banyak". Kolom nomor pesanan (format `[TIDAK DIKETAHUI]`), status invoice, filter status, dan
+ * pencarian belum ada (TD-351).
  * Perusahaan yang belum Aktif dijawab server 403 dan ditampilkan sebagai layar akses. Isolasi data perusahaan
  * ditegakkan API Rust (ADR-028), bukan layar ini.
  */
@@ -92,6 +94,7 @@ export function DaftarPesanan({ csrfToken, klien, arahkan }: DaftarPesananProps)
           <thead>
             <tr>
               <th scope="col">Layanan dan rekanan</th>
+              <th scope="col">Pelaksanaan</th>
               <th scope="col">Lokasi</th>
               <th scope="col" className="rs-dt__num">
                 Jumlah peserta
@@ -116,6 +119,9 @@ export function DaftarPesanan({ csrfToken, klien, arahkan }: DaftarPesananProps)
                       }
                       secondary={p.partner_name}
                     />
+                  </td>
+                  <td>
+                    <SelPelaksanaan status={p.status} mulai={p.schedule_starts_at} zona={p.schedule_time_zone} />
                   </td>
                   <td>
                     <span className="kp-sel-ikon">

@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT count(*)::bigint AS \"n!\"\n           FROM app.corporate_order o\n           JOIN app.corporate_order_state s\n             ON s.corporate_order_id = o.id AND s.corporate_client_id = o.corporate_client_id\n           JOIN app.corporate_order_schedule sc\n             ON sc.corporate_order_id = o.id AND sc.corporate_client_id = o.corporate_client_id\n           LEFT JOIN LATERAL (\n             SELECT c.starts_at, c.time_zone FROM app.corporate_order_schedule_change c\n              WHERE c.corporate_order_id = o.id AND c.corporate_client_id = o.corporate_client_id\n              ORDER BY c.revision DESC LIMIT 1) ch ON true\n           WHERE o.corporate_client_id = $1 AND s.status = 'scheduled'\n             AND (COALESCE(ch.starts_at, sc.starts_at) AT TIME ZONE COALESCE(ch.time_zone, sc.time_zone))::date\n                 >= ($2::timestamptz AT TIME ZONE COALESCE(ch.time_zone, sc.time_zone))::date",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "n!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "fffa0be47b1b2f39e9f2a06a18643ff0f821bf5fa654b38d29ef38952332aab1"
+}

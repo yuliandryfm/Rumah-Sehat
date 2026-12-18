@@ -1319,7 +1319,7 @@
         "tags": [
           "corporate-home"
         ],
-        "summary": "Ringkasan Beranda perusahaan Anda (KEPUTUSAN-1439): invoice belum lunas (jumlah, total, lewat jatuh tempo, jatuh\ntempo terdekat, dan paling banyak 5 invoice), pesanan per status, nilai pesanan tahun ini, peserta dan grup, serta\njumlah HR aktif. Hanya angka perusahaan Anda; tanpa hasil pemeriksaan atau data kesehatan.",
+        "summary": "Ringkasan Beranda perusahaan Anda (KEPUTUSAN-1439): invoice belum lunas (jumlah, total, lewat jatuh tempo, jatuh\ntempo terdekat, dan paling banyak 5 invoice), pesanan per status, nilai pesanan tahun ini, peserta dan grup, jumlah\nHR aktif, serta jadwal terdekat pesanan Terjadwal (paling banyak 3). Hanya data perusahaan Anda; tanpa data peserta,\nhasil pemeriksaan, atau data kesehatan.",
         "operationId": "corporate_home_summary",
         "responses": {
           "200": {
@@ -6406,6 +6406,67 @@
           }
         }
       },
+      "CorporateHomeScheduleDto": {
+        "type": "object",
+        "description": "Satu jadwal terdekat (kartu \"Jadwal terdekat\", TD-572). Tanpa alamat, peserta, atau kehadiran.",
+        "required": [
+          "corporate_order_id",
+          "service_name",
+          "partner_name",
+          "location_kind",
+          "participant_count",
+          "starts_at",
+          "time_zone"
+        ],
+        "properties": {
+          "corporate_order_id": {
+            "type": "string",
+            "example": "01890a5d-ac96-774b-bcce-b302099a8057"
+          },
+          "location_kind": {
+            "$ref": "#/components/schemas/CorporateOrderLocationDto"
+          },
+          "package_kind": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PackageKind",
+                "description": "Jenis paket korporat; kosong bila jenis layanan itu kemudian dikeluarkan dari katalog korporat."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "participant_count": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Jumlah peserta yang dipesan.",
+            "example": 25,
+            "minimum": 1
+          },
+          "partner_name": {
+            "type": "string",
+            "description": "Nama rekanan pelaksana (salinan saat konfirmasi).",
+            "example": "Klinik Sehat Sentosa"
+          },
+          "service_name": {
+            "type": "string",
+            "description": "Nama paket (salinan saat konfirmasi).",
+            "example": "MCU Dasar Karyawan"
+          },
+          "starts_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Saat mulai pelaksanaan menurut jadwal berlaku (RFC 3339).",
+            "example": "2027-01-20T01:00:00Z"
+          },
+          "time_zone": {
+            "type": "string",
+            "description": "Zona waktu lokasi (nama IANA: `Asia/Jakarta` WIB, `Asia/Makassar` WITA, `Asia/Jayapura` WIT); jam ditampilkan\ndi zona ini (AB-40).",
+            "example": "Asia/Jakarta"
+          }
+        }
+      },
       "CorporateHomeSummaryDto": {
         "type": "object",
         "description": "Ringkasan Beranda perusahaan Aktif.",
@@ -6415,7 +6476,8 @@
           "orders",
           "order_value_this_year",
           "participants",
-          "hr_team"
+          "hr_team",
+          "upcoming_schedules"
         ],
         "properties": {
           "as_of_date": {
@@ -6438,6 +6500,10 @@
           },
           "unpaid_invoices": {
             "$ref": "#/components/schemas/CorporateHomeUnpaidInvoicesDto"
+          },
+          "upcoming_schedules": {
+            "$ref": "#/components/schemas/CorporateHomeUpcomingSchedulesDto",
+            "description": "Jadwal terdekat pesanan Terjadwal (TD-572)."
           }
         }
       },
@@ -6503,6 +6569,30 @@
             "description": "Jumlah total invoice belum lunas dalam Rupiah (total tiap invoice; pembayaran sebagian belum dikurangkan).",
             "example": 49950000,
             "minimum": 0
+          }
+        }
+      },
+      "CorporateHomeUpcomingSchedulesDto": {
+        "type": "object",
+        "description": "Pesanan Terjadwal yang hari pelaksanaannya hari ini atau sesudahnya (zona lokasi).",
+        "required": [
+          "count",
+          "items"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Banyaknya pesanan Terjadwal yang belum lewat hari pelaksanaannya.",
+            "example": 4,
+            "minimum": 0
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CorporateHomeScheduleDto"
+            },
+            "description": "Paling banyak 3, mulai paling awal dulu."
           }
         }
       },
@@ -8409,6 +8499,23 @@
             "type": "string",
             "description": "Nama rekanan pelaksana.",
             "example": "Klinik Sehat Sentosa"
+          },
+          "schedule_starts_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Saat mulai pelaksanaan menurut jadwal berlaku (RFC 3339) bila pesanan sudah dijadwalkan; kosong bila belum.\nDitampilkan dalam zona `schedule_time_zone` (AB-40).",
+            "example": "2027-01-20T01:00:00Z"
+          },
+          "schedule_time_zone": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Zona waktu lokasi jadwal (nama IANA, mis. `Asia/Makassar`) bila pesanan sudah dijadwalkan.",
+            "example": "Asia/Makassar"
           },
           "service_name": {
             "type": "string",
