@@ -37,9 +37,10 @@ export interface KlienTagihan {
   pilihanBayar(rujukan: string): Promise<Hasil<PilihanBayar>>;
   /**
    * Membuat instruksi pembayaran DOKU (US-1921 AC2-AC9). `kunci` = UUID per tindakan "Bayar": kiriman ulang dengan kunci
-   * sama tidak membuat instruksi kedua.
+   * sama tidak membuat instruksi kedua. `menggantikan` = ID percobaan aktif yang diganti (ganti metode selama belum
+   * dibayar, owner 2026-12-18): server membatalkan instruksi itu di transaksi yang sama.
    */
-  bayar(rujukan: string, metode: MetodeBayar, kunci: string): Promise<Hasil<InstruksiBayar>>;
+  bayar(rujukan: string, metode: MetodeBayar, kunci: string, menggantikan?: string): Promise<Hasil<InstruksiBayar>>;
   /** Mengambil ulang tautan instruksi aktif (US-1921 AC6). */
   lanjutkan(rujukan: string): Promise<Hasil<InstruksiBayar>>;
   /** SIMULASI (demo, KEPUTUSAN-1773): rincian halaman bayar tiruan; di luar mode simulasi server menjawab 404. */
@@ -97,7 +98,7 @@ export function buatKlienTagihan(csrfToken: string, opsi: OpsiKlien = {}): Klien
         c.GET("/v1/corporate/invoices/{b2b_invoice_id}/payment-options", { params: { path: { b2b_invoice_id: rujukan } } }),
         (r) => bacaData(r.data) as PilihanBayar,
       ),
-    bayar: (rujukan, metode, kunci) =>
+    bayar: (rujukan, metode, kunci, menggantikan) =>
       kerjakan(
         c.POST("/v1/corporate/invoices/{b2b_invoice_id}/payment-attempts", {
           params: { path: { b2b_invoice_id: rujukan } },
@@ -106,6 +107,7 @@ export function buatKlienTagihan(csrfToken: string, opsi: OpsiKlien = {}): Klien
             method_code: metode.method_code,
             payment_method_fee_id: metode.payment_method_fee_id,
             fee_idr: metode.fee_idr,
+            ...(menggantikan === undefined ? {} : { replaces_b2b_payment_attempt_id: menggantikan }),
           },
         }),
         (r) => bacaData(r.data) as InstruksiBayar,

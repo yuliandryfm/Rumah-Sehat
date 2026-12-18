@@ -6756,7 +6756,7 @@ export interface components {
          * @description Status percobaan saat diperiksa (sebelum rekonsiliasi mencatat dana).
          * @enum {string}
          */
-        ReconciliationAttemptStatusDto: "created" | "instruction_issued" | "captured" | "expired" | "failed";
+        ReconciliationAttemptStatusDto: "created" | "instruction_issued" | "captured" | "expired" | "failed" | "cancelled";
         /**
          * @description Jenis pemeriksaan.
          * @enum {string}

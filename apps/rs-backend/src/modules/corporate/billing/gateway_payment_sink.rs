@@ -14,7 +14,7 @@
 //! 3. penerimaan yang sudah tercatat untuk percobaan ini = notifikasi ganda untuk dana yang sama (`AlreadyApplied`, tanpa
 //!    efek; lapis DB satu penerimaan per percobaan);
 //! 4. penilaian [`assess`]: hanya dana bernominal persis untuk invoice Terbit dengan pesanan Menunggu pembayaran yang
-//!    melunasi; dana kedua, nominal berbeda, atau sesudah pembatalan dicatat sebagai penerimaan untuk antrean Keuangan
+//!    melunasi (dana untuk percobaan `failed` atau `cancelled` karena ganti metode tidak pernah melunasi); dana kedua, nominal berbeda, atau sesudah pembatalan dicatat sebagai penerimaan untuk antrean Keuangan
 //!    tanpa mengubah status invoice dan pesanan (US-1922 AC4; US-1925);
 //! 5. tangkapan → percobaan `captured`, invoice Lunas (pelaku sistem), pesanan "Lunas, menunggu jadwal" (pelaku sistem),
 //!    pesan "pesanan terbayar" untuk klinik pelaksana di outbox integrasi (US-1911 AC4, ADR-014 butir 2; klinik tanpa
@@ -185,8 +185,15 @@ impl CorporatePaymentSink {
                     // Dibaca di bawah kunci invoice; alokasi baru dan keputusan alokasi mengunci invoice yang sama.
                     manual_allocation: inv.manual_allocation,
                 });
-                // Percobaan yang ditolak DOKU tidak punya halaman pembayaran; dana untuknya tidak melunasi otomatis.
-                if assessment == Assessment::Capturable && attempt_status == AttemptStatus::Failed {
+                // Percobaan yang ditolak DOKU tidak punya halaman pembayaran, dan percobaan yang diganti HR (ganti
+                // metode, `cancelled`) sudah digantikan instruksi baru: dana untuk keduanya tidak melunasi otomatis,
+                // tetapi dicatat untuk antrean Keuangan (US-1922 AC4, US-1925).
+                if assessment == Assessment::Capturable
+                    && matches!(
+                        attempt_status,
+                        AttemptStatus::Failed | AttemptStatus::Cancelled
+                    )
+                {
                     assessment = Assessment::AfterCancellation;
                 }
                 let receipt_id = new_id();

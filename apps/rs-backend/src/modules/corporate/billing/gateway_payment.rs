@@ -15,6 +15,13 @@
 //!   teraudit kedua mencatat referensi sesi dan status `instruction_issued`, atau `failed` bila DOKU menolak (4xx).
 //!   DOKU tidak terjangkau atau 5xx: percobaan tetap `created` dan dijawab `4001`/`4002`; kiriman ulang dengan kunci
 //!   yang sama memakai `Request-Id` yang sama sehingga DOKU tidak membuat instruksi kedua (replay).
+//!   Ganti metode (owner 2026-12-18, menggantikan larangan US-1921 AC6; pola US-802 AC4 pasien): selama invoice belum
+//!   dibayar, HR dapat membuat percobaan baru walau instruksi sebelumnya masih berlaku, asalkan permintaan menyebut
+//!   percobaan aktif yang hendak diganti (`replaces_attempt_id`). Percobaan itu ditutup `cancelled` alasan
+//!   `method_switched` (pelaku HR) di transaksi yang sama dengan percobaan baru; tanpa rujukan itu, atau bila percobaan
+//!   aktif bukan yang dirujuk (tab lain sudah menggantinya), ditolak `3152` tanpa efek. Sesudah transaksi, instruksi
+//!   lama dibatalkan di penyedia bila didukung (best-effort; DOKU Checkout tidak mendukung). Dana yang tetap dibayarkan
+//!   ke instruksi lama tidak melunasi invoice otomatis (penerimaan `after_cancellation`, [`super::gateway_payment_sink`]).
 //! - [`resume`]: mengambil ulang tautan halaman pembayaran percobaan aktif dengan kunci tersimpan (URL tidak disimpan).
 //!
 //! Lunas tidak pernah lahir di sini: hanya penerima kanal korporat ([`super::gateway_payment_sink`]) setelah
@@ -123,6 +130,8 @@ pub(super) struct StartInput {
     pub(super) payment_method_fee_id: Uuid,
     /// Biaya yang dilihat HR.
     pub(super) fee_idr: i64,
+    /// Percobaan aktif yang diganti (ganti metode). `None` = tidak mengganti: instruksi aktif yang masih berlaku = `3152`.
+    pub(super) replaces_attempt_id: Option<Uuid>,
 }
 
 /// Percobaan dengan tautan halaman pembayaran DOKU.
@@ -404,6 +413,7 @@ pub(super) fn attempt_event(
         AttemptStatus::Captured => "b2b_payment_attempt_captured",
         AttemptStatus::Expired => "b2b_payment_attempt_expired",
         AttemptStatus::Failed => "b2b_payment_attempt_failed",
+        AttemptStatus::Cancelled => "b2b_payment_attempt_cancelled",
     })
     .map_err(|_| CorporateError::Internal("audit_action"))?;
     let mut e = AuditEvent::new(
@@ -523,6 +533,7 @@ pub(super) async fn start(
     let now = clock.now();
     let (tx_actor, tx_context) = (actor.clone(), context.clone());
     let key = input.idempotency_key;
+    let replaces = input.replaces_attempt_id;
     let result = in_audited_tx(pool, clock, move |conn| {
         Box::pin(async move {
             let locked = repo::lock_payable_invoice(&mut *conn, client_id, invoice_id)
@@ -547,27 +558,40 @@ pub(super) async fn start(
             }
             let minutes = payable_minutes(&locked, now, max)?;
             let mut events = Vec::new();
+            let mut superseded = None;
             if let Some(open) = repo::open_attempt(&mut *conn, invoice_id)
                 .await
                 .map_err(db)?
             {
-                if open.expires_at > now {
+                // Ganti metode hanya atas percobaan aktif yang dilihat HR; selain itu instruksi aktif dipertahankan.
+                let (to, reason, store_actor) = if open.expires_at <= now {
+                    (
+                        AttemptStatus::Expired,
+                        "instruction_expired",
+                        AttemptActor::System,
+                    )
+                } else if replaces == Some(open.id) {
+                    (
+                        AttemptStatus::Cancelled,
+                        "method_switched",
+                        AttemptActor::CorporateAdmin(account_id),
+                    )
+                } else {
                     return Err(CorporateError::PaymentInstructionActive.into());
-                }
+                };
                 let from = parse_status(&open.status)?;
                 let mut store = AttemptStatusStore {
                     conn: &mut *conn,
                     attempt_id: open.id,
                     invoice_id,
                     client_id,
-                    actor: AttemptActor::System,
-                    reason_code: Some("instruction_expired"),
+                    actor: store_actor,
+                    reason_code: Some(reason),
                     correlation_id,
                 };
-                let step =
-                    status_flow::transition(&mut store, &AttemptRules, AttemptStatus::Expired)
-                        .await
-                        .map_err(status_error)?;
+                let step = status_flow::transition(&mut store, &AttemptRules, to)
+                    .await
+                    .map_err(status_error)?;
                 events.push(attempt_event(
                     tx_actor.clone(),
                     &tx_context,
@@ -575,9 +599,12 @@ pub(super) async fn start(
                     open.id,
                     step.version,
                     Some(from),
-                    AttemptStatus::Expired,
-                    Some("instruction_expired"),
+                    to,
+                    Some(reason),
                 )?);
+                if to == AttemptStatus::Cancelled {
+                    superseded = Some(open.gateway_order_ref);
+                }
             }
             let date = repo::db_date_wib(&mut *conn).await.map_err(db)?;
             let attempt_id = new_id();
@@ -692,17 +719,21 @@ pub(super) async fn start(
                     Some(idr_value(offer.plan.amount.get())?),
                 )),
             );
-            Ok((attempt_id, events))
+            Ok(((attempt_id, superseded), events))
         })
     })
     .await;
     match result {
-        Ok(attempt_id) => {
+        Ok((attempt_id, superseded)) => {
             tracing::info!(
                 b2b_invoice_id = %invoice_id,
                 b2b_payment_attempt_id = %attempt_id,
+                method_switched = superseded.is_some(),
                 "corporate_payment_attempt_created"
             );
+            if let Some(old) = superseded {
+                cancel_at_gateway(payments, &old).await;
+            }
         }
         Err(AuditedTxError::Work(StartFail::KeyTaken)) => {}
         Err(AuditedTxError::Work(StartFail::Corporate(e))) => return Err(e),
@@ -732,6 +763,18 @@ pub(super) async fn start(
         row,
     )
     .await
+}
+
+/// Membatalkan instruksi lama di penyedia bila didukung (best-effort, sesudah transaksi; pola `cancel_at_gateway` pasien).
+/// Gagal atau tidak didukung tidak mengubah hasil: percobaan lama sudah `cancelled` dan dana untuknya tidak melunasi.
+async fn cancel_at_gateway(payments: &CorporatePayments, reference: &str) {
+    let Ok(r) = GatewayOrderRef::parse(reference) else {
+        return;
+    };
+    match payments.gateway().cancel_payment(&r).await {
+        Ok(()) | Err(GatewayError::Unsupported) => {}
+        Err(e) => tracing::warn!(error = e.as_str(), "corporate_payment_cancel_failed"),
+    }
 }
 
 fn lock_state(sqlstate: Option<&str>) -> bool {
@@ -841,7 +884,7 @@ async fn issue_instruction(
     match effective(status, row.expires_at, now) {
         AttemptStatus::Created | AttemptStatus::InstructionIssued => {}
         AttemptStatus::Captured => return Err(CorporateError::InvoiceNotPayable),
-        AttemptStatus::Expired | AttemptStatus::Failed => {
+        AttemptStatus::Expired | AttemptStatus::Failed | AttemptStatus::Cancelled => {
             return Err(CorporateError::StatusConflict);
         }
     }

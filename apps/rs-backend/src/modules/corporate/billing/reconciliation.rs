@@ -3,7 +3,7 @@
 //!
 //! Satu putaran ([`run`]):
 //! 1. kandidat cek status: percobaan penyedia yang terpasang yang belum final (`created`, `instruction_issued`, atau
-//!    `expired` dalam [`EXPIRED_LOOKBACK`]) dan belum punya penerimaan;
+//!    `expired`/`cancelled` dalam [`EXPIRED_LOOKBACK`]) dan belum punya penerimaan;
 //! 2. cek status ke penyedia per kandidat lewat `payment::api::check_payment_status`, tanpa transaksi database terbuka
 //!    (KEPUTUSAN-125). Dana yang dinyatakan dibayar diserahkan ke penerima kanal korporat yang sama dengan notifikasi
 //!    (`gateway_payment_sink`, US-1922): satu penerimaan per percobaan, sehingga notifikasi yang datang sesudahnya, atau

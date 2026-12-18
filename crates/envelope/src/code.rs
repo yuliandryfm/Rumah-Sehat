@@ -502,8 +502,9 @@ pub mod codes {
         StatusCode::CONFLICT,
         "Pembayaran belum dapat dibuat. Coba lagi nanti atau hubungi Layanan Pelanggan",
     );
-    /// Invoice masih punya instruksi pembayaran aktif: memilih metode lain, membatalkan pesanan, atau menerbitkan invoice
-    /// pengganti ditolak sampai instruksi berakhir (US-1921 AC6, US-1920 AC10, US-1909 AC8); tanpa efek.
+    /// Invoice masih punya instruksi pembayaran aktif: membuat pembayaran tanpa menyebut percobaan aktif yang diganti
+    /// (ganti metode, owner 2026-12-18), membatalkan pesanan, atau menerbitkan invoice pengganti ditolak sampai
+    /// instruksi berakhir (US-1921 AC6, US-1920 AC10, US-1909 AC8); tanpa efek.
     pub const CORPORATE_PAYMENT_INSTRUCTION_ACTIVE: ResponseCode = ResponseCode::new(
         "3152",
         StatusCode::CONFLICT,

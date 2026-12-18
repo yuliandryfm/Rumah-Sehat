@@ -17,8 +17,9 @@ pub(super) struct Candidate {
     pub(super) status: String,
 }
 
-/// Kandidat cek status untuk penyedia `provider`: `created`/`instruction_issued`, atau `expired` yang masa berlakunya
-/// berakhir sesudah `expired_since`; tanpa penerimaan. Terlama dulu; paling banyak `limit` baris.
+/// Kandidat cek status untuk penyedia `provider`: `created`/`instruction_issued`, atau `expired`/`cancelled` (diganti HR,
+/// instruksi lamanya tetap dapat dibayar di penyedia sampai masa berlakunya habis) yang masa berlakunya berakhir sesudah
+/// `expired_since`; tanpa penerimaan. Terlama dulu; paling banyak `limit` baris.
 pub(super) async fn candidates(
     pool: &PgPool,
     provider: &str,
@@ -31,7 +32,7 @@ pub(super) async fn candidates(
          FROM app.b2b_payment_attempt a \
          JOIN app.b2b_payment_attempt_state s ON s.b2b_payment_attempt_id = a.id \
          WHERE a.gateway_provider = $1 \
-           AND (s.status IN ('created','instruction_issued') OR (s.status = 'expired' AND a.expires_at > $2)) \
+           AND (s.status IN ('created','instruction_issued') OR (s.status IN ('expired','cancelled') AND a.expires_at > $2)) \
            AND NOT EXISTS (SELECT 1 FROM app.b2b_payment_receipt r WHERE r.b2b_payment_attempt_id = a.id) \
          ORDER BY a.created_at, a.id \
          LIMIT $3",

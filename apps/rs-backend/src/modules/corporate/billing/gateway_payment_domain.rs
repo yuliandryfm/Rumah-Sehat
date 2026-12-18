@@ -30,16 +30,19 @@ pub(in crate::modules::corporate) enum AttemptStatus {
     Expired,
     /// DOKU menolak pembuatan pembayaran.
     Failed,
+    /// HR mengganti metode selama instruksi masih berlaku (alasan `method_switched`; owner 2026-12-18).
+    Cancelled,
 }
 
 impl AttemptStatus {
     /// Semua status.
-    pub(in crate::modules::corporate) const ALL: [Self; 5] = [
+    pub(in crate::modules::corporate) const ALL: [Self; 6] = [
         Self::Created,
         Self::InstructionIssued,
         Self::Captured,
         Self::Expired,
         Self::Failed,
+        Self::Cancelled,
     ];
 
     /// Kode database.
@@ -50,6 +53,7 @@ impl AttemptStatus {
             Self::Captured => "captured",
             Self::Expired => "expired",
             Self::Failed => "failed",
+            Self::Cancelled => "cancelled",
         }
     }
 
@@ -67,8 +71,10 @@ impl AttemptStatus {
 /// Tabel transisi percobaan (sama dengan trigger `fn_b2b_pay_attempt_status_chain`):
 /// - versi 1 selalu `created` (dicatat sebelum DOKU dipanggil, ADR-015 butir 5);
 /// - `created` → `instruction_issued` | `failed` (DOKU menolak) | `expired` | `captured` (dana masuk walau jawaban
-///   pembuatan tidak sampai);
-/// - `instruction_issued` → `captured` | `expired` | `failed`;
+///   pembuatan tidak sampai) | `cancelled` (HR mengganti metode);
+/// - `instruction_issued` → `captured` | `expired` | `failed` | `cancelled`;
+/// - `cancelled` final: dana yang tetap dibayarkan ke instruksi lama tidak melunasi otomatis (penerimaan
+///   `after_cancellation` untuk Keuangan, lihat `gateway_payment_sink`);
 /// - `expired` → `captured`: dana yang tetap diterima DOKU tidak boleh hilang dari catatan; nasib invoice diputuskan
 ///   [`assess`].
 #[derive(Debug, Clone, Copy, Default)]
@@ -82,11 +88,11 @@ impl TransitionRules<AttemptStatus> for AttemptRules {
             (None, S::Created)
                 | (
                     Some(S::Created),
-                    S::InstructionIssued | S::Failed | S::Expired | S::Captured
+                    S::InstructionIssued | S::Failed | S::Expired | S::Captured | S::Cancelled
                 )
                 | (
                     Some(S::InstructionIssued),
-                    S::Captured | S::Expired | S::Failed
+                    S::Captured | S::Expired | S::Failed | S::Cancelled
                 )
                 | (Some(S::Expired), S::Captured)
         )
@@ -299,9 +305,11 @@ mod tests {
             (Some(S::Created), S::Failed),
             (Some(S::Created), S::Expired),
             (Some(S::Created), S::Captured),
+            (Some(S::Created), S::Cancelled),
             (Some(S::InstructionIssued), S::Captured),
             (Some(S::InstructionIssued), S::Expired),
             (Some(S::InstructionIssued), S::Failed),
+            (Some(S::InstructionIssued), S::Cancelled),
             (Some(S::Expired), S::Captured),
         ];
         let froms = [None]
@@ -322,6 +330,7 @@ mod tests {
         }
         assert!(S::Created.is_open() && S::InstructionIssued.is_open());
         assert!(!S::Captured.is_open() && !S::Expired.is_open() && !S::Failed.is_open());
+        assert!(!S::Cancelled.is_open());
     }
 
     #[test]

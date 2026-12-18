@@ -1587,6 +1587,7 @@ Keputusan: **Diterima** `[USER]` Telegram 2026-12-07 (disetujui user, diteruskan
 | TD-753 | US-109 AC2/US-406/US-403 lanjutan (KEPUTUSAN-1811): (a) konsultasi dan home visit wajib memakai `ordering::api::care_recipient_has_paid_open_order_in_tx` (atau predikat setara) begitu modulnya ada; (b) SELESAI 2026-12-18 (KEPUTUSAN-1813) — `RegistrationDto` belum memuat "total pembayaran" (US-406 AC1) dan "nama penerima layanan" (US-403 AC1); total butuh API modul payment untuk membaca kunci harga yang di-capture; (c) anggota keluarga dengan pesanan Menunggu pembayaran tetap boleh dihapus dan pesanan berjalan normal — dijawab owner A via Telegram 2026-12-18 (KEPUTUSAN-1812), tidak ada pekerjaan | Tahap 8 Aplikasi Pasien | Terbuka |
 | TD-754 | Riwayat pendaftaran pasien lanjutan (KEPUTUSAN-1813): (a) setelah DD A8.4 `order_personal_snapshot` dibangun (sesudah L-08), `care_recipient_name` memakai snapshot saat pemesanan; (b) pertanyaan owner tertunda: tampilkan perkiraan total untuk pesanan Menunggu pembayaran (kini null), nama saat pemesanan vs nama terbaru, dan apakah filter "Untuk siapa" juga menawarkan anggota terhapus (US-109 AC4/US-310 AC3) | Tahap 8 Aplikasi Pasien | Terbuka |
 | TD-755 | Halaman pembayaran simulasi korporat (KEPUTUSAN-1814): (a) QR statis belum dipastikan terbaca dengan pemindai (cek dari ponsel); (b) axe menandai `label-content-name-mismatch` pada tautan merek `.kp-merek` di kerangka korporat (cacat lama); (c) alur simulasi per metode belum ada di `web/e2e` | Tahap 8 Web Korporat | Terbuka |
+| TD-756 | Ganti metode pembayaran korporat (CR-061, KEPUTUSAN-1815): (a) label Keuangan `after_cancellation` ("Dana untuk invoice atau pesanan Dibatalkan") juga mencakup dana ke instruksi yang diganti — perlu label/kode tersendiri (manual_settlement + backoffice); (b) DOKU Checkout di adapter tidak mendukung pembatalan, jadi instruksi lama tetap bisa dibayar sampai kedaluwarsa (mitigasi: peringatan UI + antrean Keuangan), cek ulang saat integrasi DOKU sungguhan (TD-636); (c) revisi PRD US-1921 AC6 dan ADR-036 butir 6; (d) pertanyaan owner tertunda: dana ke instruksi lama otomatis melunasi (dengan menutup instruksi baru) atau tetap antrean Keuangan; langkah lanjut di teks peringatan | Tahap 8 Web Korporat | Terbuka |
 
 _Belum ada._
 
@@ -1615,6 +1616,14 @@ Diajukan: 2026-12-08 `[USER]` Telegram 14:08 UTC: "label paket pada menu pesanan
 Isi: label UI "Paket" menjadi "Layanan" di wizard, ringkasan, daftar/detail pesanan, katalog, dan Beranda (nama field API dan `?paket=` tetap); filter jenis layanan (`package_kind`) dan provider (`partner_name`) di langkah pilih layanan, sisi klien karena `GET /v1/corporate/catalog` tidak berpaginasi; kartu menampilkan provider dan kota. Nama provider berasal dari data katalog (integrasi rekanan); merek nyata tidak dipakai di data demo tanpa konfirmasi kemitraan.
 
 Dampak: web saja, T2; tanpa backend. Dokumen PRD US-1905/US-1906 perlu penyesuaian istilah (TD-597).
+### CR-061: Ganti metode pembayaran invoice korporat selama belum dibayar
+
+Diajukan: 2026-12-18 `[USER]` Telegram 09:08 UTC ("selama belum dibayar bisa melakukan ubah metode pembayaran"). Status: Selesai (2026-12-18, KEPUTUSAN-1815).
+
+Isi: HR dapat mengganti metode pembayaran invoice korporat selama belum dibayar; instruksi lama dibatalkan HR dalam transaksi yang sama dengan penerbitan instruksi baru, dengan rujukan percobaan yang dilihat HR (`replaces_b2b_payment_attempt_id`); dana yang tetap masuk ke instruksi lama tidak melunasi invoice dan masuk antrean Keuangan (US-1925). Menggantikan bagian "satu instruksi aktif, metode lain baru setelah kedaluwarsa" di KEPUTUSAN-1630 dan KEPUTUSAN-1777. Perlu revisi dokumen: PRD US-1921 AC6 dan ADR-036 butir 6 (status `cancelled`).
+
+Dampak: migrasi `20261218300000_b2b_payment_attempt_method_switch.sql` (status `cancelled` final, hanya HR dengan alasan `method_switched`), `corporate/billing/gateway_payment*.rs`, rekonsiliasi harian, OpenAPI korporat/backoffice, Web Korporat `PembayaranInvoice.tsx`; T1 (pembayaran).
+
 ### CR-060: Perubahan jadwal pesanan korporat oleh Layanan Pelanggan
 
 Diajukan: 2026-12-16 `[USER]` Telegram 12:12 UTC jawaban A atas pertanyaan PT-63 (KEPUTUSAN-1791).

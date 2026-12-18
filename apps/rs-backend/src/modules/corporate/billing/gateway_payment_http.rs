@@ -83,6 +83,8 @@ pub(super) enum CorporatePaymentAttemptStatusDto {
     Expired,
     /// Payment gateway menolak pembuatan pembayaran.
     Failed,
+    /// Dibatalkan karena HR mengganti metode pembayaran; jangan bayar ke instruksi ini.
+    Cancelled,
 }
 
 impl From<AttemptStatus> for CorporatePaymentAttemptStatusDto {
@@ -93,6 +95,7 @@ impl From<AttemptStatus> for CorporatePaymentAttemptStatusDto {
             AttemptStatus::Captured => Self::Captured,
             AttemptStatus::Expired => Self::Expired,
             AttemptStatus::Failed => Self::Failed,
+            AttemptStatus::Cancelled => Self::Cancelled,
         }
     }
 }
@@ -200,6 +203,12 @@ pub(super) struct CorporatePaymentAttemptRequest {
     payment_method_fee_id: String,
     /// Biaya yang ditampilkan dan disetujui HR.
     fee_idr: i64,
+    /// Ganti metode: ID percobaan aktif yang hendak diganti (dari `attempt` pilihan pembayaran). Percobaan itu
+    /// dibatalkan di transaksi yang sama dengan pembuatan instruksi baru. Tanpa field ini, atau bila percobaan aktif
+    /// bukan yang dirujuk, instruksi aktif yang masih berlaku = `3152`.
+    #[serde(default)]
+    #[schema(example = "01890a5d-ac96-774b-bcce-b302099a8070")]
+    replaces_b2b_payment_attempt_id: Option<String>,
 }
 
 fn parse_uuid(field: &'static str, raw: &str) -> Result<Uuid, CorporateError> {
@@ -242,6 +251,11 @@ impl CorporatePaymentAttemptRequest {
             )?,
             method_code: self.method_code,
             fee_idr: self.fee_idr,
+            replaces_attempt_id: self
+                .replaces_b2b_payment_attempt_id
+                .as_deref()
+                .map(|v| parse_uuid("replaces_b2b_payment_attempt_id", v))
+                .transpose()?,
         })
     }
 }
@@ -322,6 +336,8 @@ async fn payment_options(
 
 /// Bayar invoice perusahaan Anda dengan metode terpilih (US-1921 AC2-AC9): membuat instruksi pembayaran DOKU dan
 /// mengembalikan tautan halaman pembayarannya. Invoice baru Lunas setelah pembayaran dikonfirmasi payment gateway.
+/// Selama invoice belum dibayar, HR dapat mengganti metode walau instruksi sebelumnya masih berlaku dengan menyebut
+/// `replaces_b2b_payment_attempt_id`: instruksi lama dibatalkan dan tidak boleh dibayar lagi.
 #[utoipa::path(
     post,
     path = "/v1/corporate/invoices/{b2b_invoice_id}/payment-attempts",
@@ -336,7 +352,7 @@ async fn payment_options(
         (status = 401, description = "Belum login, token tidak sah, sesi dicabut, akun atau perusahaan nonaktif (`2004`), aktivasi akun belum selesai (`2007`), atau keanggotaan dicabut.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 403, description = "Perusahaan belum Aktif (menunggu verifikasi atau ditolak).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 404, description = "Invoice tidak ditemukan.", body = ErrorEnvelope, content_type = "application/json"),
-        (status = 409, description = "3151: pembayaran belum dapat dibuat (rekening klinik, perjanjian, tarif, atau konfigurasi pembayaran belum siap). 3150: metode tidak tersedia untuk invoice ini. 3152: masih ada instruksi pembayaran aktif. 3153: invoice tidak dapat dibayar (Lunas, Dibatalkan, lewat jatuh tempo, digantikan, atau pesanannya Dibatalkan). 3155: biaya metode berubah; periksa rincian terbaru. 3006: kunci idempotensi sudah dipakai dengan isian berbeda. 3005: status sedang berubah bersamaan; coba lagi.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 409, description = "3151: pembayaran belum dapat dibuat (rekening klinik, perjanjian, tarif, atau konfigurasi pembayaran belum siap). 3150: metode tidak tersedia untuk invoice ini. 3152: masih ada instruksi pembayaran aktif yang tidak dirujuk `replaces_b2b_payment_attempt_id` (ganti metode: kirim ID percobaan aktif itu). 3153: invoice tidak dapat dibayar (Lunas, Dibatalkan, lewat jatuh tempo, digantikan, atau pesanannya Dibatalkan). 3155: biaya metode berubah; periksa rincian terbaru. 3006: kunci idempotensi sudah dipakai dengan isian berbeda. 3005: status sedang berubah bersamaan; coba lagi.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 413, description = "Badan permintaan terlalu besar.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 415, description = "Badan bukan application/json.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 422, description = "Isian tidak valid atau field tidak dikenal.", body = ErrorEnvelope, content_type = "application/json"),

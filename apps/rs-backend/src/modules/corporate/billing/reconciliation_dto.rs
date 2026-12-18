@@ -115,6 +115,8 @@ closed_code!(
         Expired => "expired",
         /// Gagal dibuat.
         Failed => "failed",
+        /// Dibatalkan karena HR mengganti metode.
+        Cancelled => "cancelled",
     }
 );
 

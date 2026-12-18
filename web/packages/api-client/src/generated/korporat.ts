@@ -349,6 +349,8 @@ export interface paths {
         /**
          * Bayar invoice perusahaan Anda dengan metode terpilih (US-1921 AC2-AC9): membuat instruksi pembayaran DOKU dan
          *     mengembalikan tautan halaman pembayarannya. Invoice baru Lunas setelah pembayaran dikonfirmasi payment gateway.
+         *     Selama invoice belum dibayar, HR dapat mengganti metode walau instruksi sebelumnya masih berlaku dengan menyebut
+         *     `replaces_b2b_payment_attempt_id`: instruksi lama dibatalkan dan tidak boleh dibayar lagi.
          */
         post: operations["corporate_invoice_payment_start"];
         delete?: never;
@@ -2863,12 +2865,19 @@ export interface components {
             method_code: string;
             /** @example 01890a5d-ac96-774b-bcce-b302099a8061 */
             payment_method_fee_id: string;
+            /**
+             * @description Ganti metode: ID percobaan aktif yang hendak diganti (dari `attempt` pilihan pembayaran). Percobaan itu
+             *     dibatalkan di transaksi yang sama dengan pembuatan instruksi baru. Tanpa field ini, atau bila percobaan aktif
+             *     bukan yang dirujuk, instruksi aktif yang masih berlaku = `3152`.
+             * @example 01890a5d-ac96-774b-bcce-b302099a8070
+             */
+            replaces_b2b_payment_attempt_id?: string | null;
         };
         /**
          * @description Status percobaan pembayaran untuk HR.
          * @enum {string}
          */
-        CorporatePaymentAttemptStatusDto: "created" | "instruction_issued" | "captured" | "expired" | "failed";
+        CorporatePaymentAttemptStatusDto: "created" | "instruction_issued" | "captured" | "expired" | "failed" | "cancelled";
         /** @description Instruksi pembayaran: tautan halaman pembayaran DOKU (jangan disimpan atau dicatat). */
         CorporatePaymentInstructionDto: {
             attempt: components["schemas"]["CorporatePaymentAttemptDto"];
@@ -4688,7 +4697,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description 3151: pembayaran belum dapat dibuat (rekening klinik, perjanjian, tarif, atau konfigurasi pembayaran belum siap). 3150: metode tidak tersedia untuk invoice ini. 3152: masih ada instruksi pembayaran aktif. 3153: invoice tidak dapat dibayar (Lunas, Dibatalkan, lewat jatuh tempo, digantikan, atau pesanannya Dibatalkan). 3155: biaya metode berubah; periksa rincian terbaru. 3006: kunci idempotensi sudah dipakai dengan isian berbeda. 3005: status sedang berubah bersamaan; coba lagi. */
+            /** @description 3151: pembayaran belum dapat dibuat (rekening klinik, perjanjian, tarif, atau konfigurasi pembayaran belum siap). 3150: metode tidak tersedia untuk invoice ini. 3152: masih ada instruksi pembayaran aktif yang tidak dirujuk `replaces_b2b_payment_attempt_id` (ganti metode: kirim ID percobaan aktif itu). 3153: invoice tidak dapat dibayar (Lunas, Dibatalkan, lewat jatuh tempo, digantikan, atau pesanannya Dibatalkan). 3155: biaya metode berubah; periksa rincian terbaru. 3006: kunci idempotensi sudah dipakai dengan isian berbeda. 3005: status sedang berubah bersamaan; coba lagi. */
             409: {
                 headers: {
                     [name: string]: unknown;

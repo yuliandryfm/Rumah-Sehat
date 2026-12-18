@@ -17,6 +17,10 @@
 //! pembatalan pesanan selama instruksi aktif `3152`, perusahaan lain `404`, DOKU timeout `4001` lalu kiriman ulang,
 //! DOKU menolak `4002`, dua pembayaran bersamaan (hanya satu instruksi), simulasi saat mode simulasi mati `404`,
 //! referensi simulasi perusahaan lain `404`, hasil simulasi kedua `409 3005`.
+//!
+//! Ganti metode selama belum dibayar (owner 2026-12-18): percobaan aktif yang dirujuk dibatalkan `method_switched` oleh
+//! HR; rujukan salah `3152`, perusahaan lain `404`, invoice Lunas `3153`, dana ke instruksi lama hanya dicatat untuk
+//! Keuangan (notifikasi maupun rekonsiliasi).
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -2433,4 +2437,355 @@ async fn manual_reconciliation_fails_closed_without_gateway_payments() {
     let r = w.reconcile(&finance).await;
     assert_eq!((r.status, rc(&r)), (409, "3151".into()), "{}", r.body);
     common::assert_gagal("POST", "/backoffice/v1/corporate-payment-reconciliations");
+}
+
+fn switch_body(m: &Value, key: Uuid, replaces: &str) -> Value {
+    let mut b = pay_body(m, key);
+    b["replaces_b2b_payment_attempt_id"] = json!(replaces);
+    b
+}
+
+impl World {
+    /// Status, alasan, jenis pelaku, dan akun pelaku perubahan status terakhir percobaan `attempt`.
+    async fn last_attempt_event(
+        &self,
+        attempt: &str,
+    ) -> (String, Option<String>, String, Option<Uuid>) {
+        sqlx::query_as(
+            "SELECT to_status, reason_code, actor_type, actor_account_id \
+             FROM app.b2b_payment_attempt_status_event WHERE b2b_payment_attempt_id = $1 \
+             ORDER BY version DESC LIMIT 1",
+        )
+        .bind(attempt.parse::<Uuid>().unwrap())
+        .fetch_one(&self.app)
+        .await
+        .unwrap()
+    }
+}
+
+// trace: owner 2026-12-18 "selama belum dibayar bisa melakukan ubah metode pembayaran" (menggantikan larangan US-1921
+// AC6; pola US-802 AC4 pasien); ADR-036 butir 6 dan 7; ADR-009 (audit), ADR-028 (perusahaan lain 404). Negatif: rujukan
+// percobaan yang salah 3152, rujukan bukan UUID 422, perusahaan lain 404, kunci lama sesudah ganti 3005, dana ke
+// instruksi lama tidak melunasi, invoice Lunas tidak dapat ganti metode 3153.
+#[tokio::test]
+async fn hr_switches_the_payment_method_while_unpaid_and_the_old_instruction_cannot_settle() {
+    let w = world().await;
+    let c = w.company().await;
+    let other = w.company().await;
+    let b = w.invoice(&c, true).await;
+    let tax = w.payment_fee_tax().await;
+    let o = w.options(&c, b.invoice).await;
+    let va = method(&o, &w.fees.va_code).clone();
+    let qris = method(&o, "QRIS").clone();
+    let old_key = new_id();
+    let r = w
+        .hr_post(&c, &attempts_path(b.invoice), &pay_body(&qris, old_key))
+        .await;
+    assert_eq!((r.status, rc(&r)), (200, "0000".into()), "{}", r.body);
+    let old = r.json()["data"]["attempt"]["b2b_payment_attempt_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let old_ref = w.attempt_ref(&old).await;
+    let o = w.options(&c, b.invoice).await;
+    assert_eq!(o["data"]["attempt"]["status"], json!("instruction_issued"));
+    let creates_before = w.gateway.creates().len();
+
+    // Perusahaan lain dengan rujukan percobaan yang benar: 404 tanpa efek.
+    let r = w
+        .hr_post(
+            &other,
+            &attempts_path(b.invoice),
+            &switch_body(&va, new_id(), &old),
+        )
+        .await;
+    assert_eq!((r.status, rc(&r)), (404, "3001".into()), "{}", r.body);
+    // Rujukan percobaan yang bukan percobaan aktif (tab lain sudah mengganti): 3152 tanpa efek.
+    let r = w
+        .hr_post(
+            &c,
+            &attempts_path(b.invoice),
+            &switch_body(&va, new_id(), &new_id().hyphenated().to_string()),
+        )
+        .await;
+    assert_eq!((r.status, rc(&r)), (409, "3152".into()), "{}", r.body);
+    // Rujukan bukan UUID: 422.
+    let r = w
+        .hr_post(
+            &c,
+            &attempts_path(b.invoice),
+            &switch_body(&va, new_id(), "bukan-uuid"),
+        )
+        .await;
+    assert_eq!(r.status, 422, "{}", r.body);
+    assert_eq!(w.counts(b.invoice).await, (1, 0, 0));
+    assert_eq!(w.gateway.creates().len(), creates_before);
+    assert_eq!(w.last_attempt_event(&old).await.0, "instruction_issued");
+
+    // Ganti ke VA: instruksi lama dibatalkan oleh HR dan instruksi baru terbit di satu transaksi.
+    let key = new_id();
+    let r = w
+        .hr_post(&c, &attempts_path(b.invoice), &switch_body(&va, key, &old))
+        .await;
+    assert_eq!((r.status, rc(&r)), (200, "0000".into()), "{}", r.body);
+    common::assert_sukses(
+        "POST",
+        "/v1/corporate/invoices/{b2b_invoice_id}/payment-attempts",
+    );
+    let d = r.json()["data"].clone();
+    let new = d["attempt"]["b2b_payment_attempt_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_ne!(new, old);
+    assert_eq!(d["attempt"]["status"], json!("instruction_issued"));
+    assert_eq!(d["attempt"]["method_code"], json!(w.fees.va_code));
+    assert_eq!(d["attempt"]["amount_idr"], json!(INVOICE_TOTAL + VA_FEE));
+    let new_ref = w.attempt_ref(&new).await;
+    assert_ne!(new_ref, old_ref);
+    assert_eq!(
+        w.last_attempt_event(&old).await,
+        (
+            "cancelled".into(),
+            Some("method_switched".into()),
+            "corporate_admin".into(),
+            Some(c.hr_account)
+        )
+    );
+    assert_eq!(w.counts(b.invoice).await, (2, 0, 0));
+    let o = w.options(&c, b.invoice).await;
+    assert_eq!(o["data"]["attempt"]["b2b_payment_attempt_id"], json!(new));
+    assert_eq!(o["data"]["payable"], json!(true));
+
+    // Kiriman ulang dengan kunci sama: instruksi baru yang sama (Request-Id sama ke DOKU), tanpa percobaan ketiga.
+    let r = w
+        .hr_post(&c, &attempts_path(b.invoice), &switch_body(&va, key, &old))
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(
+        r.json()["data"]["attempt"]["b2b_payment_attempt_id"],
+        json!(new)
+    );
+    assert_eq!(w.gateway.creates().last().unwrap().idempotency_key, key);
+    // Kunci percobaan lama: instruksi yang dibatalkan tidak diterbitkan ulang (3005).
+    let r = w
+        .hr_post(&c, &attempts_path(b.invoice), &pay_body(&qris, old_key))
+        .await;
+    assert_eq!((r.status, rc(&r)), (409, "3005".into()), "{}", r.body);
+    // Lanjutkan pembayaran: instruksi baru.
+    let r = w.hr_post(&c, &resume_path(b.invoice), &json!({})).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(
+        r.json()["data"]["attempt"]["b2b_payment_attempt_id"],
+        json!(new)
+    );
+    assert_eq!(w.counts(b.invoice).await, (2, 0, 0));
+
+    // Dana tetap dibayarkan ke instruksi lama (DOKU Checkout tidak dapat membatalkannya): dicatat untuk Keuangan, invoice
+    // dan pesanan tidak berubah, percobaan lama tetap dibatalkan.
+    w.gateway
+        .set_status(&old_ref, GatewayPaymentStatus::Paid, Some(INVOICE_TOTAL));
+    let out = w.notify(&old_ref, INVOICE_TOTAL).await;
+    assert_eq!(
+        out,
+        ProcessOutcome::Delivered {
+            channel: "corporate",
+            outcome: SinkOutcome::Applied
+        }
+    );
+    assert_eq!(
+        w.statuses(&b).await,
+        ("issued".into(), "awaiting_payment".into())
+    );
+    assert_eq!(w.counts(b.invoice).await, (2, 1, 0));
+    assert_eq!(w.assessment_of(&old_ref).await, "after_cancellation");
+    assert_eq!(w.last_attempt_event(&old).await.0, "cancelled");
+
+    // Instruksi baru dibayar: Lunas.
+    w.gateway.set_status(
+        &new_ref,
+        GatewayPaymentStatus::Paid,
+        Some(INVOICE_TOTAL + VA_FEE),
+    );
+    let out = w.notify(&new_ref, INVOICE_TOTAL + VA_FEE).await;
+    assert_eq!(
+        out,
+        ProcessOutcome::Delivered {
+            channel: "corporate",
+            outcome: SinkOutcome::Applied
+        }
+    );
+    assert_eq!(
+        w.statuses(&b).await,
+        ("paid".into(), "paid_awaiting_schedule".into())
+    );
+    assert_eq!(w.counts(b.invoice).await, (2, 2, 1));
+
+    // Invoice Lunas: ganti metode ditolak 3153 tanpa efek.
+    let r = w
+        .hr_post(
+            &c,
+            &attempts_path(b.invoice),
+            &switch_body(&qris, new_id(), &new),
+        )
+        .await;
+    assert_eq!((r.status, rc(&r)), (409, "3153".into()), "{}", r.body);
+    assert_eq!(w.counts(b.invoice).await, (2, 2, 1));
+
+    // Audit E-08 bertenant: pembatalan oleh HR beserta alasannya, tanpa referensi DOKU dan rekening.
+    let ev = w.events_of(&old).await;
+    assert_eq!(
+        actions(&ev),
+        [
+            "b2b_payment_attempt_created",
+            "b2b_payment_instruction_issued",
+            "b2b_payment_attempt_cancelled",
+            "b2b_payment_receipt_recorded"
+        ]
+    );
+    assert_eq!(ev[2]["actor_type"], json!("account"), "{}", ev[2]);
+    assert!(ev[2].to_string().contains("method_switched"), "{}", ev[2]);
+    let client = c.client.to_string();
+    audit_support::assert_corporate_events_clean(
+        &ev,
+        &["e_08"],
+        Some(&client),
+        &[TEST_ACCOUNT, &c.legal_name, &old_ref, &new_ref, "SBA-UJI-"],
+    );
+    let _ = tax;
+}
+
+// trace: owner 2026-12-18 (ganti metode), US-1924 AC1/AC2: instruksi lama yang dibayar tanpa notifikasi tetap ditemukan
+// rekonsiliasi dan dicatat untuk Keuangan tanpa melunasi
+#[tokio::test]
+async fn reconciliation_finds_funds_paid_to_a_switched_instruction_without_settling() {
+    let w = world().await;
+    let c = w.company().await;
+    let finance = w.admin_with(&["finance"]).await;
+    let b = w.invoice(&c, true).await;
+    let (old, old_ref, _) = w.pay_qris(&c, b.invoice).await;
+    let o = w.options(&c, b.invoice).await;
+    let qris = method(&o, "QRIS").clone();
+    let r = w
+        .hr_post(
+            &c,
+            &attempts_path(b.invoice),
+            &switch_body(&qris, new_id(), &old),
+        )
+        .await;
+    assert_eq!((r.status, rc(&r)), (200, "0000".into()), "{}", r.body);
+    w.gateway
+        .set_status(&old_ref, GatewayPaymentStatus::Paid, Some(INVOICE_TOTAL));
+
+    let r = w.reconcile(&finance).await;
+    assert_eq!(r.status, 201, "{}", r.body);
+    let d = r.json()["data"].clone();
+    let i = recon_item(&d, &old, "status_check").unwrap();
+    assert_eq!(
+        (&i["attempt_status"], &i["finding"], &i["gateway_status"]),
+        (
+            &json!("cancelled"),
+            &json!("receipt_without_notification"),
+            &json!("paid")
+        ),
+        "{i}"
+    );
+    assert_eq!(
+        w.statuses(&b).await,
+        ("issued".into(), "awaiting_payment".into())
+    );
+    assert_eq!(w.counts(b.invoice).await, (2, 1, 0));
+    assert_eq!(w.assessment_of(&old_ref).await, "after_cancellation");
+    assert_eq!(
+        w.receipt_source(&old_ref).await,
+        ("status_check".into(), true)
+    );
+}
+
+impl World {
+    /// Menulis satu perubahan status percobaan langsung (lapis database, role runtime); galat = nama constraint.
+    async fn raw_attempt_event(
+        &self,
+        attempt: &str,
+        version: i32,
+        (from, to): (&str, &str),
+        reason: &str,
+        hr: Option<Uuid>,
+    ) -> Result<(), String> {
+        sqlx::query(
+            "INSERT INTO app.b2b_payment_attempt_status_event \
+                 (id, b2b_payment_attempt_id, version, from_status, to_status, reason_code, actor_type, \
+                  actor_account_id, correlation_id) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+        )
+        .bind(new_id())
+        .bind(attempt.parse::<Uuid>().unwrap())
+        .bind(version)
+        .bind(from)
+        .bind(to)
+        .bind(reason)
+        .bind(if hr.is_some() {
+            "corporate_admin"
+        } else {
+            "system"
+        })
+        .bind(hr)
+        .bind(new_id())
+        .execute(&self.app)
+        .await
+        .map(|_| ())
+        .map_err(|e| constraint_of(&e))
+    }
+}
+
+// trace: owner 2026-12-18 (ganti metode), ADR-036 butir 6, ADR-008 (lapis database): `cancelled` hanya oleh HR dengan
+// alasan `method_switched`, dan final (dana sesudahnya tidak pernah menjadi tangkapan lewat percobaan itu)
+#[tokio::test]
+async fn the_database_keeps_switched_attempts_hr_only_and_final() {
+    let w = world().await;
+    let c = w.company().await;
+    let b = w.invoice(&c, true).await;
+    let (old, _, _) = w.pay_qris(&c, b.invoice).await;
+    // Versi 2 = instruction_issued; pembatalan oleh sistem atau tanpa alasan ganti metode ditolak.
+    assert_eq!(
+        w.raw_attempt_event(
+            &old,
+            3,
+            ("instruction_issued", "cancelled"),
+            "method_switched",
+            None
+        )
+        .await,
+        Err("ck_b2b_pay_attempt_status_event_cancelled".into())
+    );
+    assert_eq!(
+        w.raw_attempt_event(
+            &old,
+            3,
+            ("instruction_issued", "cancelled"),
+            "instruction_expired",
+            Some(c.hr_account)
+        )
+        .await,
+        Err("ck_b2b_pay_attempt_status_event_cancelled".into())
+    );
+    // Ganti metode lewat API, lalu percobaan lama tidak dapat maju lagi (captured atau expired).
+    let o = w.options(&c, b.invoice).await;
+    let qris = method(&o, "QRIS").clone();
+    let r = w
+        .hr_post(
+            &c,
+            &attempts_path(b.invoice),
+            &switch_body(&qris, new_id(), &old),
+        )
+        .await;
+    assert_eq!((r.status, rc(&r)), (200, "0000".into()), "{}", r.body);
+    for to in ["captured", "expired", "instruction_issued"] {
+        assert_eq!(
+            w.raw_attempt_event(&old, 4, ("cancelled", to), "gateway_paid", None)
+                .await,
+            Err("ck_b2b_pay_attempt_status_event_version_chain".into()),
+            "{to}"
+        );
+    }
 }

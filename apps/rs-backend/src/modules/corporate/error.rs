@@ -109,7 +109,8 @@ pub enum CorporateError {
     PaymentMethodUnavailable,
     /// Pembayaran gateway belum dapat dibuat (409 `3151`, ADR-036 butir 2).
     PaymentNotReady,
-    /// Masih ada instruksi pembayaran aktif (409 `3152`, US-1921 AC6, US-1920 AC10, US-1909 AC8).
+    /// Masih ada instruksi pembayaran aktif yang tidak dirujuk untuk diganti (409 `3152`, US-1921 AC6, US-1920 AC10,
+    /// US-1909 AC8).
     PaymentInstructionActive,
     /// Invoice tidak dapat dibayar (409 `3153`, US-1921 AC4).
     InvoiceNotPayable,

@@ -286,6 +286,10 @@ h1, h2, h3 { font-family: var(--f-heading); }
 .kp-berkas-pengajuan { border: 0; padding: 0; margin: 0; min-width: 0; display: flex; flex-direction: column; gap: var(--s3); }
 .kp-berkas-pengajuan legend { padding: 0; margin-bottom: var(--s2); font-weight: 700; }
 .kp-panel p { margin: 0; }
+/* Ganti metode pembayaran invoice (owner 2026-12-18): bagian terpisah di panel Pembayaran, judul dapat menerima fokus. */
+.kp-ganti-metode { display: flex; flex-direction: column; gap: var(--s3); padding-top: var(--s4); border-top: 1px solid var(--c-kp-garis); }
+.kp-ganti-metode h3 { margin: 0; font-size: var(--t-body-size); font-weight: 700; }
+.kp-ganti-metode h3:focus-visible { outline: none; box-shadow: var(--focus-ring); border-radius: var(--r-sm); }
 /* DG §8: daftar/ringkasan + panel berdampingan di >= 1280 px; di bawahnya panel di bawah. */
 .kp-dua-kolom { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s6); align-items: start; }
 .kp-kolom { display: flex; flex-direction: column; gap: var(--s6); min-width: 0; }
