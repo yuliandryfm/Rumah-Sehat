@@ -39,7 +39,7 @@ export const PANJANG_VERSI = 10;
  */
 export const INTERPOLASI_DIIZINKAN = ["${style}", "${script}", "${properties.rsFotoPanel}", "${m[0]}"];
 
-const EKSTENSI = "css|js|svg|webp|png|jpg|ico|woff2";
+const EKSTENSI = "css|js|svg|webp|png|jpg|ico|woff2|ttf";
 const POLA_PATH = `(?:css|js|img|fonts)\\/(?:[A-Za-z0-9_-]+\\/)*[A-Za-z0-9_-]+(?:\\.[A-Za-z0-9_-]+)*\\.(?:${EKSTENSI})`;
 // Rujukan di .ftl dan theme.properties: path relatif ke resources/, opsional diikuti `?v=...`.
 const RE_RUJUKAN = new RegExp(`(?<![A-Za-z0-9_.-])(${POLA_PATH})(?![A-Za-z0-9_])(?:\\?v=([^\\s"'<>)&]*))?`, "g");

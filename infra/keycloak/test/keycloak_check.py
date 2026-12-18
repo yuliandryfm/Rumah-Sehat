@@ -1064,8 +1064,11 @@ def sumber_tema(tema, rel):
 
 # Aset tema repo yang wajib dirujuk ber-versi di halaman login per realm (selain yang ditemukan dari halaman).
 ASET_BERVERSI_WAJIB = {
-    "pasien": {"css/tokens.css", "css/ruang-sehat.css"},
-    "nakes": {"css/tokens.css", "css/ruang-sehat.css"},
+    # Tampilan Clean Care realm pasien/nakes (desain owner 2026-12-18): stylesheet, logo, dua bobot font, ikon melayang.
+    "pasien": {"css/tokens.css", "css/ruang-sehat.css", "css/clean-care.css", "img/logo-mark.svg", "fonts/jakarta-400.ttf",
+               "fonts/jakarta-800.ttf", "img/ikon-chat.svg", "img/ikon-vaksin.svg", "img/ikon-toko.svg", "img/ikon-mental.svg"},
+    "nakes": {"css/tokens.css", "css/ruang-sehat.css", "css/clean-care.css", "img/logo-mark.svg", "fonts/jakarta-400.ttf",
+              "fonts/jakarta-800.ttf", "img/ikon-chat.svg", "img/ikon-vaksin.svg", "img/ikon-toko.svg", "img/ikon-mental.svg"},
     "admin": {"css/tokens.css", "css/ruang-sehat.css", "css/backoffice.css", "js/rsKodeAngka.js", "img/logo.svg",
               "fonts/InstrumentSans-wght.woff2"},
     "korporat": {"css/tokens.css", "css/ruang-sehat.css", "css/korporat.css", "js/rsPasswordPressed.js", "js/rsKodeKotak.js",
@@ -1143,7 +1146,9 @@ def cek_tema(realm):
     else:
         periksa("ruang-sehat-admin" not in halaman and "backoffice.css" not in halaman and "rs-bo-" not in halaman,
                 f"[{realm}] tampilan realm ini tidak berubah: tidak memuat tema Back Office (CR-055)")
-    periksa("Ruang Sehat" in (k.Page(halaman).text("kc-header-wrapper") or ""), f"[{realm}] kepala halaman memuat nama produk")
+    # Realm pasien/nakes (tema Clean Care, desain owner 2026-12-18) menulis nama brand menyambung seperti aplikasi.
+    nama_produk = "RuangSehat" if tema == "ruang-sehat-pasien" else "Ruang Sehat"
+    periksa(nama_produk in (k.Page(halaman).text("kc-header-wrapper") or ""), f"[{realm}] kepala halaman memuat nama produk {nama_produk}")
     periksa("pf-v5-theme-dark" not in halaman and "prefers-color-scheme" not in halaman, f"[{realm}] mode gelap tidak aktif (rilis 1)")
     # CSP Keycloak tetap ketat: tema dan realm tidak melonggarkannya.
     csp = r.headers.get("Content-Security-Policy") or ""

@@ -3,7 +3,8 @@
      tampilan minimal B48-T6). Langkah dari server (rsWaStep): password (mode pemulihan), confirm (nomor sudah terisi),
      input (nomor kosong atau diubah), code (kode dari WhatsApp), offer (tawaran kode pemulihan; rsWaKodeWajib = tanpa
      tombol lewati). ID, nama isian, dan data-rs-wa-step sama dengan tema ruang-sehat-korporat. Nomor tersimpan hanya
-     empat digit terakhir (rsWaHint); nomor yang diketik tidak dipantulkan kembali. Teks DRAF (TD-452). -->
+     empat digit terakhir (rsWaHint); nomor yang diketik tidak dipantulkan kembali. Teks DRAF (TD-452). Tampilan Clean
+     Care (desain owner 2026-12-18): ikon galat sejajar baris pertama, catatan keamanan berikon perisai. -->
 <@layout.registrationLayout displayMessage=false; section>
 <!-- template: login-rs-wa-enroll.ftl (ruang-sehat-pasien) -->
     <#assign rsLangkah = rsWaStep!"input">
@@ -40,10 +41,12 @@
             <div id="kc-rs-wa-feedback">
                 <#if rsGalatIsian>
                     <div id="kc-rs-wa-error" class="${properties.kcAlertClass!} pf-m-danger" role="alert">
+                        <div class="${properties.kcAlertIconClass!}"><span class="${properties.kcFeedbackErrorIcon!}" aria-hidden="true"></span></div>
                         <p class="kc-feedback-text">${kcSanitize(messagesPerField.getFirstError('otp','phone','password'))?no_esc}</p>
                     </div>
                 <#elseif message?has_content>
                     <div id="kc-rs-wa-${(message.type == 'error')?then('error', 'notice')}" class="${properties.kcAlertClass!} pf-m-${(message.type == 'error')?then('danger', 'info')}" role="${(message.type == 'error')?then('alert', 'status')}">
+                        <div class="${properties.kcAlertIconClass!}"><span class="${(message.type == 'error')?then(properties.kcFeedbackErrorIcon!, properties.kcFeedbackInfoIcon!)}" aria-hidden="true"></span></div>
                         <p class="kc-feedback-text">${kcSanitize(message.summary)?no_esc}</p>
                     </div>
                 </#if>
@@ -72,7 +75,7 @@
             </div>
         </form>
         <div id="kc-cs-hint" class="${properties.kcFormGroupClass!}" role="note">
-            <p>${msg("rsWaJanganBagikan")}</p>
+            <p class="rs-cc-catatan"><span class="fas fa-shield-alt rs-cc-catatan__ikon" aria-hidden="true"></span><span>${msg("rsWaJanganBagikan")}</span></p>
         </div>
     </#if>
 </@layout.registrationLayout>
