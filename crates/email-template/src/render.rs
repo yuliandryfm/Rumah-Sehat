@@ -1,7 +1,9 @@
-//! Perenderan satu templat dasar D-F02: judul kejadian, satu kalimat, nomor rujukan, tombol, kaki email.
+//! Perenderan satu templat dasar D-F02: judul kejadian, satu kalimat, blok bukti pembayaran (hanya kejadian pembayaran
+//! berhasil, US-804 AC1), nomor rujukan, tombol, kaki email.
 //! Satu kolom, CSS inline, logo teks, warna dari token `docs/06-design-guideline.md` §3.1 (KEPUTUSAN-175).
 
 use crate::escape::html;
+use crate::receipt::{PLATFORM_STATEMENT, PaymentReceipt, RECEIPT_HEADING};
 use crate::types::{Branding, Notification, Recipient};
 use std::fmt;
 
@@ -28,6 +30,39 @@ impl fmt::Debug for RenderedEmail {
     }
 }
 
+/// Bagian teks biasa blok bukti: judul, satu baris per nilai, lalu pernyataan platform.
+fn receipt_text(r: &PaymentReceipt) -> String {
+    let mut out = format!("\r\n{RECEIPT_HEADING}\r\n");
+    for (label, value) in r.rows() {
+        out.push_str(&format!("{label}: {value}\r\n"));
+    }
+    out.push_str(&format!("{PLATFORM_STATEMENT}\r\n"));
+    out
+}
+
+/// Bagian HTML blok bukti: tabel dua kolom (label, nilai) tanpa gambar; nilai di-escape.
+fn receipt_html(r: &PaymentReceipt) -> String {
+    let rows: String = r
+        .rows()
+        .into_iter()
+        .map(|(label, value)| {
+            format!(
+                "<tr><td style=\"padding:4px 8px 4px 0;font-size:14px;color:#5C6B6F\">{}</td>\
+<td style=\"padding:4px 0;font-size:14px;color:#1A2B2E;text-align:right\">{}</td></tr>",
+                html(label),
+                html(&value)
+            )
+        })
+        .collect();
+    format!(
+        "<h2 style=\"margin:0 0 8px;font-size:16px;color:#1A2B2E\">{heading}</h2>\
+<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"margin:0 0 12px\">{rows}</table>\
+<p style=\"margin:0 0 16px;font-size:13px;line-height:1.5;color:#5C6B6F\">{statement}</p>",
+        heading = html(RECEIPT_HEADING),
+        statement = html(PLATFORM_STATEMENT),
+    )
+}
+
 /// Merender `n` untuk `to` dengan `branding`.
 pub fn render(n: &Notification, to: &Recipient, branding: &Branding) -> RenderedEmail {
     let greeting = to
@@ -41,6 +76,9 @@ pub fn render(n: &Notification, to: &Recipient, branding: &Branding) -> Rendered
         "{greeting}\r\n\r\n{}\r\n\r\n{}\r\n",
         n.title, n.sentence
     ));
+    if let Some(receipt) = &n.receipt {
+        text.push_str(&receipt_text(receipt));
+    }
     if let Some(r) = &n.reference {
         text.push_str(&format!("\r\n{}: {}\r\n", r.label, r.value));
     }
@@ -56,6 +94,7 @@ pub fn render(n: &Notification, to: &Recipient, branding: &Branding) -> Rendered
             html(&r.value)
         )
     });
+    let receipt = n.receipt.as_ref().map_or_else(String::new, receipt_html);
     let page = format!(
         "<!DOCTYPE html><html lang=\"id\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>{title}</title></head>\
 <body style=\"margin:0;padding:0;background:#FAFBF7;font-family:Arial,Helvetica,sans-serif;color:#1A2B2E\">\
@@ -65,6 +104,7 @@ pub fn render(n: &Notification, to: &Recipient, branding: &Branding) -> Rendered
 <p style=\"margin:0 0 16px;font-size:16px\">{greeting}</p>\
 <h1 style=\"margin:0 0 12px;font-size:20px;line-height:1.3;color:#1A2B2E\">{title}</h1>\
 <p style=\"margin:0 0 16px;font-size:16px;line-height:1.5\">{sentence}</p>\
+{receipt}\
 {reference}\
 <p style=\"margin:0 0 24px\"><a href=\"{link}\" style=\"display:inline-block;padding:14px 24px;background:#087F78;color:#FFFFFF;text-decoration:none;font-size:16px;font-weight:bold\">{button}</a></p>\
 <hr style=\"border:0;border-top:1px solid #DCE3E1;margin:0 0 16px\">\

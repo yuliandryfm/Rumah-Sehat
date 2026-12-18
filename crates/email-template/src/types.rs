@@ -1,6 +1,7 @@
 //! Tipe masukan bervalidasi. Debug tidak menampilkan isi (nama, rujukan, kontak).
 
 use crate::escape::clean_text;
+use crate::receipt::PaymentReceipt;
 use std::fmt;
 
 /// Galat validasi masukan templat (tanpa nilai masukan di pesan).
@@ -12,6 +13,9 @@ pub enum TemplateError {
     InvalidLink,
     /// Kontak layanan pelanggan kosong atau terlalu panjang.
     InvalidContact,
+    /// Bukti pembayaran tidak sah: nomor transaksi, waktu, nama, atau nominal di luar batas, atau total tidak sama
+    /// dengan jumlah baris.
+    InvalidReceipt,
 }
 
 impl fmt::Display for TemplateError {
@@ -20,6 +24,7 @@ impl fmt::Display for TemplateError {
             Self::InvalidReference => "invalid_reference",
             Self::InvalidLink => "invalid_link",
             Self::InvalidContact => "invalid_contact",
+            Self::InvalidReceipt => "invalid_receipt",
         })
     }
 }
@@ -194,6 +199,7 @@ pub struct Notification {
     pub(crate) sentence: &'static str,
     pub(crate) button: &'static str,
     pub(crate) reference: Option<Reference>,
+    pub(crate) receipt: Option<PaymentReceipt>,
 }
 
 impl Notification {
@@ -220,6 +226,7 @@ impl Notification {
             sentence,
             button,
             reference: None,
+            receipt: None,
         }
     }
 
@@ -227,6 +234,13 @@ impl Notification {
     #[must_use]
     pub fn with_reference(mut self, reference: Reference) -> Self {
         self.reference = Some(reference);
+        self
+    }
+
+    /// Menambahkan blok bukti pembayaran (US-804 AC1; hanya untuk [`crate::catalog::payment_succeeded`]).
+    #[must_use]
+    pub fn with_receipt(mut self, receipt: PaymentReceipt) -> Self {
+        self.receipt = Some(receipt);
         self
     }
 

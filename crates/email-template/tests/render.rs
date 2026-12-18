@@ -1,8 +1,8 @@
 //! Test templat email: escape HTML, anti kebocoran (AB-73), tanpa jarak jauh/pelacak, MIME aman header.
 
 use email_template::{
-    AppLink, Branding, Recipient, Reference, SupportContact, TemplateError, catalog, mime_message,
-    render,
+    AppLink, Branding, PaymentReceipt, ReceiptAmounts, ReceiptTime, Recipient, Reference,
+    SupportContact, TemplateError, catalog, mime_message, render,
 };
 
 fn branding() -> Branding {
@@ -458,6 +458,183 @@ fn data_subject_request_templates_point_to_app_without_request_details() {
             "unduh",
         ] {
             assert!(!hay.contains(banned), "{banned}");
+        }
+    }
+}
+
+fn amounts(service: i64, fee: i64, shipping: i64) -> ReceiptAmounts {
+    ReceiptAmounts {
+        service_price_idr: service,
+        tax_idr: 0,
+        shipping_fee_idr: shipping,
+        transaction_fee_idr: fee,
+        total_paid_idr: service + fee + shipping,
+    }
+}
+
+fn paid_at() -> ReceiptTime {
+    ReceiptTime::wib(2027, 3, 1, 11, 11).unwrap_or_else(|_| unreachable!())
+}
+
+fn receipt(provider: &str, a: ReceiptAmounts) -> PaymentReceipt {
+    PaymentReceipt::new(
+        "RS-270301-01Z0ZH",
+        paid_at(),
+        provider,
+        "Virtual Account Uji",
+        a,
+    )
+    .unwrap_or_else(|_| unreachable!())
+}
+
+// trace: US-804 AC1 (bukti dikirim ke email: nomor transaksi, tanggal, rincian harga, metode, nama rekanan, pernyataan
+// platform), US-804 AC2 (baris pajak), matriks EP-10 "Pembayaran berhasil dan bukti bayar"; KEPUTUSAN-1806
+#[test]
+fn payment_receipt_email_carries_every_receipt_line() {
+    let n = catalog::payment_succeeded()
+        .with_receipt(receipt("Klinik Uji Sehat", amounts(110_000, 4_000, 0)));
+    assert!(catalog::all().contains(&catalog::payment_succeeded()));
+    let r = render(&n, &Recipient::anonymous(), &branding());
+    assert_eq!(r.subject, "Pembayaran Anda berhasil");
+    for line in [
+        "Bukti pembayaran\r\n",
+        "Nomor transaksi: RS-270301-01Z0ZH\r\n",
+        "Tanggal: 1 Maret 2027 11.11 WIB\r\n",
+        "Pemberi layanan: Klinik Uji Sehat\r\n",
+        "Metode: Virtual Account Uji\r\n",
+        "Harga layanan: Rp110.000\r\n",
+        "Pajak: Rp0\r\n",
+        "Biaya transaksi: Rp4.000\r\n",
+        "Total dibayar: Rp114.000\r\n",
+        "Ruang Sehat berperan sebagai platform yang menghubungkan Anda dengan rekanan pemberi layanan.",
+        "Buka aplikasi Ruang Sehat: https://app.example.test/buka",
+    ] {
+        assert!(r.text.contains(line), "{line}");
+    }
+    for cell in [
+        "RS-270301-01Z0ZH",
+        "1 Maret 2027 11.11 WIB",
+        "Klinik Uji Sehat",
+        "Rp114.000",
+        "Total dibayar",
+        "berperan sebagai platform",
+    ] {
+        assert!(r.html.contains(cell), "{cell}");
+    }
+    // Pendaftaran klinik/lab tanpa ongkos kirim: barisnya tidak tampil (wireframe A07 layar 5).
+    assert!(!r.text.contains("Ongkos kirim") && !r.html.contains("Ongkos kirim"));
+    // Urutan wireframe: transaksi, tanggal, pemberi layanan, metode, harga, pajak, biaya, total.
+    let pos = |s: &str| r.text.find(s).unwrap_or(usize::MAX);
+    let order = [
+        "Nomor transaksi",
+        "Tanggal",
+        "Pemberi layanan",
+        "Metode",
+        "Harga layanan",
+        "Pajak",
+        "Biaya transaksi",
+        "Total dibayar",
+    ];
+    assert!(order.windows(2).all(|w| pos(w[0]) < pos(w[1])));
+    // Satu-satunya tautan tetap tombol aplikasi; tanpa gambar atau skrip.
+    let h = r.html.to_ascii_lowercase();
+    assert_eq!(h.matches("https://").count(), 1);
+    for banned in ["<img", "src=", "<script", "url("] {
+        assert!(!h.contains(banned), "{banned}");
+    }
+    // Ongkos kirim tampil bila ada (pesanan produk).
+    let with_shipping = render(
+        &catalog::payment_succeeded()
+            .with_receipt(receipt("Outlet Uji", amounts(50_000, 0, 15_000))),
+        &Recipient::anonymous(),
+        &branding(),
+    );
+    assert!(with_shipping.text.contains("Ongkos kirim: Rp15.000\r\n"));
+    assert!(with_shipping.text.contains("Total dibayar: Rp65.000\r\n"));
+    // Templat tanpa bukti (tidak pernah dikirim pekerja) tidak memuat baris bukti.
+    let bare = render(
+        &catalog::payment_succeeded(),
+        &Recipient::anonymous(),
+        &branding(),
+    );
+    assert!(!bare.text.contains("Nomor transaksi"));
+}
+
+// trace: UI-04 (escape HTML dan anti injeksi pada nilai dinamis bukti; KEPUTUSAN-175)
+#[test]
+fn receipt_names_are_escaped_and_stripped_of_controls() {
+    let n = catalog::payment_succeeded().with_receipt(receipt(
+        "<script>alert(1)</script>\r\nBcc: x & Co",
+        amounts(1_000, 0, 0),
+    ));
+    let r = render(&n, &Recipient::anonymous(), &branding());
+    assert!(!r.html.contains("<script>"));
+    assert!(
+        r.html
+            .contains("&lt;script&gt;alert(1)&lt;/script&gt;Bcc: x &amp; Co")
+    );
+    assert!(!r.text.contains("\r\nBcc") && !r.html.contains("\r\nBcc"));
+}
+
+// Bukti tidak sah tidak dapat dibentuk (gagal-tertutup: email tidak dikirim dengan bukti salah).
+#[test]
+fn invalid_receipts_are_rejected() {
+    let ok = amounts(110_000, 4_000, 0);
+    let make = |number: &str, provider: &str, method: &str, a: ReceiptAmounts| {
+        PaymentReceipt::new(number, paid_at(), provider, method, a)
+    };
+    assert!(make("RS-270301-01Z0ZH", "Klinik", "QRIS", ok).is_ok());
+    let long_number = "R".repeat(PaymentReceipt::MAX_TRANSACTION_LEN + 1);
+    let long_provider = "k".repeat(PaymentReceipt::MAX_PROVIDER_CHARS + 1);
+    let long_method = "m".repeat(PaymentReceipt::MAX_METHOD_CHARS + 1);
+    let mut wrong_total = ok;
+    wrong_total.total_paid_idr += 1;
+    let mut negative_fee = ok;
+    negative_fee.transaction_fee_idr = -4_000;
+    negative_fee.total_paid_idr = 106_000;
+    let zero = amounts(0, 0, 0);
+    let overflow = ReceiptAmounts {
+        service_price_idr: i64::MAX,
+        tax_idr: 1,
+        shipping_fee_idr: 0,
+        transaction_fee_idr: 0,
+        total_paid_idr: i64::MIN,
+    };
+    for (number, provider, method, a) in [
+        ("", "Klinik", "QRIS", ok),
+        ("RS 1", "Klinik", "QRIS", ok),
+        ("RS-1<b>", "Klinik", "QRIS", ok),
+        (long_number.as_str(), "Klinik", "QRIS", ok),
+        ("RS-1", " \r\n ", "QRIS", ok),
+        ("RS-1", long_provider.as_str(), "QRIS", ok),
+        ("RS-1", "Klinik", "", ok),
+        ("RS-1", "Klinik", long_method.as_str(), ok),
+        ("RS-1", "Klinik", "QRIS", wrong_total),
+        ("RS-1", "Klinik", "QRIS", negative_fee),
+        ("RS-1", "Klinik", "QRIS", zero),
+        ("RS-1", "Klinik", "QRIS", overflow),
+    ] {
+        assert_eq!(
+            make(number, provider, method, a),
+            Err(TemplateError::InvalidReceipt),
+            "{number} {provider} {method}"
+        );
+    }
+    assert_eq!(TemplateError::InvalidReceipt.to_string(), "invalid_receipt");
+}
+
+// trace: ADR-005 (Debug bukti tanpa isi)
+#[test]
+fn receipt_debug_never_prints_content() {
+    let r = receipt("Klinik Uji Sehat", amounts(110_000, 4_000, 0));
+    let n = catalog::payment_succeeded().with_receipt(r.clone());
+    for dbg in [
+        format!("{r:?}"),
+        format!("{n:?}"),
+        format!("{paid_at:?}", paid_at = paid_at()),
+    ] {
+        for leaked in ["Klinik", "110000", "RS-270301", "2027", "Virtual"] {
+            assert!(!dbg.contains(leaked), "{leaked}: {dbg}");
         }
     }
 }

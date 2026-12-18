@@ -4,12 +4,18 @@
 //! akan mengirim ulang setelah sewa habis (KEPUTUSAN-715). Kegagalan akhir tercatat sebagai job `failed` dengan kode
 //! di `last_error`; log `job_failed` hanya untuk hasil handler, sedangkan job yang habis lewat penyapu sewa dicatat
 //! sebagai jumlah (`notification_jobs_lease_expired`). Keduanya tanpa alamat.
+//!
+//! Email "Pembayaran berhasil dan bukti bayar" (US-804 AC1) memuat bukti yang dibaca saat kirim lewat
+//! [`PaymentReceiptSource`]: pesanan milik pasien penerima dan sudah dibayar. Bukti yang tidak ada =
+//! `receipt_unavailable`, bukti yang tidak konsisten = `receipt_invalid` (keduanya final, tanpa kiriman), gagal baca =
+//! dicoba ulang.
 
 use super::domain::{
     CorporateNotificationEvent, JOB_CORPORATE_EMAIL, JOB_EMAIL, KEY_ACCOUNT, KEY_CORPORATE_CLIENT,
-    KEY_EVENT, NotificationEvent,
+    KEY_EVENT, KEY_SUBJECT, NotificationEvent,
 };
 use super::mail::{MailError, MailSender};
+use super::receipt::{PaymentReceiptSource, email_receipt};
 use super::recipient::{CorporateRecipientDirectory, RecipientDirectory};
 use email_template::{Branding, Recipient, render};
 use foundation::Clock;
@@ -37,6 +43,7 @@ pub fn worker_config() -> Result<WorkerConfig, JobError> {
 pub struct NotificationJobs {
     pool: PgPool,
     directory: Arc<dyn RecipientDirectory>,
+    receipts: Arc<dyn PaymentReceiptSource>,
     sender: Arc<dyn MailSender>,
     branding: Branding,
     clock: Arc<dyn Clock>,
@@ -52,10 +59,11 @@ fn retry(code: &str) -> JobOutcome {
 }
 
 impl NotificationJobs {
-    /// Pekerja dengan direktori penerima, pengirim, dan merek email dari konfigurasi.
+    /// Pekerja dengan direktori penerima, sumber bukti pembayaran, pengirim, dan merek email dari konfigurasi.
     pub fn new(
         pool: PgPool,
         directory: Arc<dyn RecipientDirectory>,
+        receipts: Arc<dyn PaymentReceiptSource>,
         sender: Arc<dyn MailSender>,
         branding: Branding,
         clock: Arc<dyn Clock>,
@@ -64,6 +72,7 @@ impl NotificationJobs {
         Self {
             pool,
             directory,
+            receipts,
             sender,
             branding,
             clock,
@@ -71,12 +80,13 @@ impl NotificationJobs {
         }
     }
 
-    /// Menjalankan satu job. Payload wajib persis kode kejadian dan ID akun.
+    /// Menjalankan satu job. Payload wajib persis kode kejadian dan ID akun, ditambah ID entitas hanya untuk kejadian
+    /// yang isinya dibaca saat kirim (pembayaran berhasil).
     pub async fn handle(&self, job: &ClaimedJob) -> JobOutcome {
         let Ok(payload) = job.payload() else {
             return fail(ErrorCode::INVALID_PAYLOAD);
         };
-        let (Some(code), Some(account_id), 2) = (
+        let (Some(code), Some(account_id), 2..=3) = (
             payload.code(KEY_EVENT),
             payload.id(KEY_ACCOUNT),
             payload.len(),
@@ -84,15 +94,37 @@ impl NotificationJobs {
             return fail(ErrorCode::INVALID_PAYLOAD);
         };
         // Kejadian tanpa kanal email (matriks EP-10) tidak pernah dijadwalkan ke antrean ini; bila ada, tidak dikirim.
-        let Some(template) = NotificationEvent::parse(code).and_then(NotificationEvent::template)
+        let Some((event, template)) = NotificationEvent::parse(code)
+            .and_then(|e| NotificationEvent::template(e).map(|t| (e, t)))
         else {
             return fail("unknown_event");
+        };
+        let subject = match (
+            event.carries_subject(),
+            payload.id(KEY_SUBJECT),
+            payload.len(),
+        ) {
+            (true, Some(subject), 3) => Some(subject),
+            (false, None, 2) => None,
+            _ => return fail(ErrorCode::INVALID_PAYLOAD),
         };
         let to = match self.directory.email(account_id).await {
             Ok(Some(to)) => to,
             // Akun terhapus, belum aktif, dinonaktifkan, atau bukan pasien: tidak dikirim, tercatat, tidak diulang.
             Ok(None) => return fail("recipient_unavailable"),
             Err(_) => return retry("recipient_lookup"),
+        };
+        let template = match subject {
+            None => template,
+            Some(order_id) => match self.receipts.receipt(account_id, order_id).await {
+                Ok(Some(facts)) => match email_receipt(&facts) {
+                    Ok(receipt) => template.with_receipt(receipt),
+                    Err(_) => return fail("receipt_invalid"),
+                },
+                // Pesanan bukan milik penerima, tidak ada, atau belum dibayar: email bukti tidak dikirim.
+                Ok(None) => return fail("receipt_unavailable"),
+                Err(_) => return retry("receipt_lookup"),
+            },
         };
         let mail = render(&template, &Recipient::anonymous(), &self.branding);
         match self.sender.send(&to, &mail).await {

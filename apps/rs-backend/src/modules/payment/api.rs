@@ -62,6 +62,8 @@ pub use super::patient_payment_expiry::{
     UnpaidExpiry, UnpaidExpiryReport, UnpaidExpirySettings, expire_unpaid_registration,
     run_unpaid_registration_expiry, sweep_unpaid_registrations,
 };
+/// Bukti pembayaran untuk email "Pembayaran berhasil dan bukti bayar" (US-804 AC1, TD-750 butir a).
+pub use super::patient_payment_receipt::PatientReceiptSource;
 pub use super::patient_payment_sink::PatientPaymentSink;
 pub use super::reference::{GatewayOrderRef, InvalidOrderRef, PaymentChannel, classify};
 pub use super::service::Ingested;

@@ -11,7 +11,9 @@
 //! menutup instruksi lama; hasil gagal membuka pilihan metode lagi; nominal berbeda → pesanan "Kedaluwarsa" tanpa
 //! capture; job kedaluwarsa PB-07 (TD-749 butir d) menjadikan pesanan "Kedaluwarsa", menutup instruksi, melepas
 //! penahanan slot, idempoten, dan dana terlambat tetap `late_unavailable`; bukti pembayaran (US-804 AC1) hanya untuk
-//! pemilik pesanan yang sudah dibayar. Tanpa variabel database, test GAGAL (tidak dilewati).
+//! pemilik pesanan yang sudah dibayar; pembayaran berhasil memberi tahu pemilik pesanan sekali lewat email berisi bukti
+//! lengkap dan di dalam aplikasi (TD-750 butir a, matriks EP-10), tidak untuk nominal berbeda atau kedaluwarsa. Tanpa
+//! variabel database, test GAGAL (tidak dilewati).
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -23,6 +25,8 @@ mod audit_support;
 mod common;
 
 use common::{KORPORAT_AUD, KORPORAT_ISS, PASIEN_AUD, PASIEN_ISS, Resp, TestKeys, token};
+use email_template::{AppLink, Branding, RenderedEmail, SupportContact};
+use foundation::Sensitive;
 use foundation::{Clock, CorrelationId, FixedClock, Idr, SystemClock, Uuid, new_id};
 use observability::EnvSource;
 use rs_backend::app::{AppServices, AppState};
@@ -30,12 +34,16 @@ use rs_backend::modules::integration_gateway::api::{
     AvailabilityOutcome, AvailabilityRequest, Delivery, DeliveryReceipt, ItemQuote, OutboundError,
     OutboundFuture, PartnerHold, PartnerOutboundPort,
 };
+use rs_backend::modules::notification::api::{
+    IdentityRecipientDirectory, MailFuture, MailSender, NotificationJobs, PaymentReceiptSource,
+    worker_config,
+};
 use rs_backend::modules::ordering::api::RegistrationOutbound;
 use rs_backend::modules::payment::api::{
     CreatePayment, CreatedPayment, DokuSimulation, GatewayError, GatewayFuture, GatewayOrderRef,
     GatewayStatusReport, NotificationProcessor, PatientPaymentSink, PatientPayments,
-    PaymentGateway, ProcessOutcome, SimulatedOutcome, SinkOutcome, UnpaidExpiry,
-    expire_unpaid_registration, sweep_unpaid_registrations,
+    PatientReceiptSource, PaymentGateway, ProcessOutcome, SimulatedOutcome, SinkOutcome,
+    UnpaidExpiry, expire_unpaid_registration, sweep_unpaid_registrations,
 };
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -125,9 +133,28 @@ struct World {
 }
 
 struct Patient {
+    account_id: Uuid,
     patient_id: Uuid,
     token: String,
     owner: Uuid,
+}
+
+/// Pengirim email tiruan: mencatat (alamat, email).
+#[derive(Default)]
+struct FakeMail {
+    sent: Mutex<Vec<(String, RenderedEmail)>>,
+}
+
+impl MailSender for FakeMail {
+    fn send<'a>(&'a self, to: &'a Sensitive<String>, mail: &'a RenderedEmail) -> MailFuture<'a> {
+        Box::pin(async move {
+            self.sent
+                .lock()
+                .unwrap()
+                .push((to.expose().clone(), mail.clone()));
+            Ok(())
+        })
+    }
 }
 
 struct Order {
@@ -308,6 +335,7 @@ impl World {
         self.approved_identity(account_id, owner).await;
         self.seed_consent(patient).await;
         Patient {
+            account_id,
             patient_id: patient,
             token: token(&self.keys.pasien, PASIEN_ISS, PASIEN_AUD, &sub),
             owner,
@@ -634,6 +662,24 @@ impl World {
         .unwrap()
     }
 
+    /// (notifikasi di dalam aplikasi, job email) "Pembayaran berhasil dan bukti bayar" pesanan `order` untuk akun
+    /// `account` (matriks EP-10, US-804 AC1).
+    async fn payment_notices(&self, account: Uuid, order: Uuid) -> (i64, i64) {
+        sqlx::query_as(
+            "SELECT (SELECT count(*) FROM app.in_app_notification WHERE recipient_account_id = $1 \
+                       AND event_type = 'payment_succeeded' AND template_code = 'payment_succeeded' \
+                       AND target_type = 'patient_order' AND target_id = $2), \
+                    (SELECT count(*) FROM app.job WHERE job_type = 'notification_email' \
+                       AND payload = jsonb_build_object('event', 'payment_succeeded', 'account_id', $1::text, \
+                                                        'subject_id', $2::text))",
+        )
+        .bind(account)
+        .bind(order)
+        .fetch_one(&self.app)
+        .await
+        .unwrap()
+    }
+
     async fn outbox_rows(&self, partner: Uuid) -> i64 {
         sqlx::query_scalar("SELECT count(*) FROM app.integration_outbox WHERE partner_id = $1")
             .bind(partner)
@@ -783,6 +829,8 @@ async fn patient_pays_with_qris_via_simulation_and_the_order_is_confirmed_once()
         other => panic!("notifikasi ganda: {other:?}"),
     }
     assert_eq!(w.counts(o.id).await, (1, 1, 1));
+    // Pemilik pesanan diberi tahu sekali (email dan di dalam aplikasi), walau notifikasi penyedia berulang.
+    assert_eq!(w.payment_notices(p.account_id, o.id).await, (1, 1));
     // Halaman simulasi tidak dapat dipakai lagi; pesanan tidak lagi dapat dibayar.
     let late = w.simulate(&p, &reference, "paid").await;
     assert_eq!((late.status, rc(&late).as_str()), (409, "3210"));
@@ -936,6 +984,7 @@ async fn payment_requests_fail_closed_without_effect() {
     )
     .await;
     let lp = Patient {
+        account_id: p.account_id,
         patient_id: p.patient_id,
         token: token(
             &later.keys.pasien,
@@ -1094,6 +1143,8 @@ async fn funds_with_a_different_amount_expire_the_order_without_capture() {
             .await
             .unwrap();
     assert_eq!(outcome, "amount_mismatch");
+    // Tidak dibayar dengan benar: tidak ada "Pembayaran berhasil" (email maupun di dalam aplikasi).
+    assert_eq!(w.payment_notices(p.account_id, o.id).await, (0, 0));
     let after = w.options(&p, o.id).await;
     assert_eq!(
         (&after["payable"], &after["methods"]),
@@ -1332,6 +1383,8 @@ async fn unpaid_registrations_expire_after_the_slot_hold_and_late_funds_stay_unc
     assert_eq!(outcome, "late_unavailable");
     assert_eq!(w.counts(o.id).await, (1, 1, 0));
     assert_eq!(w.order_status(o.id).await.0, "expired");
+    // Kedaluwarsa dan dana terlambat (tanpa capture): tidak ada "Pembayaran berhasil" (matriks EP-10).
+    assert_eq!(w.payment_notices(p.account_id, o.id).await, (0, 0));
     assert_eq!(w.outbox_rows(o.partner_id).await, 0);
     assert_eq!(w.outbox_rows(paid.partner_id).await, 0);
 }
@@ -1434,4 +1487,177 @@ async fn paid_registration_has_a_receipt_for_its_owner_only() {
         "GET",
         "/patient/v1/clinic-lab-registrations/{order_id}/payment-receipt",
     );
+}
+
+// trace: TD-750 butir a / TD-749 butir h; US-804 AC1 (bukti dikirim ke email dengan isi sama dengan bukti di aplikasi),
+// matriks EP-10 "Pembayaran berhasil dan bukti bayar" (email dan di dalam aplikasi), US-1001 AC1, KEPUTUSAN-1806; KU-03
+// (bukti hanya untuk pemilik pesanan)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn paid_registration_mails_the_receipt_to_its_owner() {
+    let w = world(Payments::Simulation).await;
+    let p = w.patient().await;
+    let o = w.order(&p, Some("exempt")).await;
+    let opts = w.options(&p, o.id).await;
+    // Belum dibayar: belum ada pemberitahuan; sumber bukti tidak memberi bukti.
+    assert_eq!(w.payment_notices(p.account_id, o.id).await, (0, 0));
+    let receipts = PatientReceiptSource::new(w.app.clone());
+    assert_eq!(receipts.receipt(p.account_id, o.id).await, Ok(None));
+
+    w.paid_with(&p, o.id, &method(&opts, &w.va_code).clone())
+        .await;
+    assert_eq!(w.payment_notices(p.account_id, o.id).await, (1, 1));
+    // Kotak notifikasi pasien memuat kejadian ini dengan tujuan pesanan.
+    let inbox = w.get(&p, "/patient/v1/notifications").await;
+    assert_eq!(
+        (inbox.status, rc(&inbox).as_str()),
+        (200, "0000"),
+        "{}",
+        inbox.body
+    );
+    let item = inbox.json()["data"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|n| n["event_type"] == "payment_succeeded")
+        .cloned()
+        .unwrap_or_else(|| panic!("notifikasi pembayaran tidak ada: {}", inbox.body));
+    assert_eq!(
+        (&item["target_type"], &item["target_id"], &item["is_read"]),
+        (
+            &json!("patient_order"),
+            &json!(o.id.hyphenated().to_string()),
+            &json!(false)
+        )
+    );
+
+    // Pasien lain tidak mendapat bukti pesanan ini (KU-03); pesanan tidak ada juga tidak.
+    let stranger = w.patient().await;
+    assert_eq!(receipts.receipt(stranger.account_id, o.id).await, Ok(None));
+    assert_eq!(receipts.receipt(p.account_id, new_id()).await, Ok(None));
+
+    // Pekerja email sungguhan (alamat dari `identity`, bukti dari `payment`) dengan pengirim tiruan. Job test lain di
+    // antrean yang sama ikut diproses; yang diperiksa hanya email ke alamat pasien ini.
+    let mail = Arc::new(FakeMail::default());
+    let jobs = NotificationJobs::new(
+        w.app.clone(),
+        Arc::new(IdentityRecipientDirectory::new(w.app.clone())),
+        Arc::new(PatientReceiptSource::new(w.app.clone())),
+        mail.clone(),
+        Branding {
+            app_link: AppLink::new("https://app.example.test/buka").unwrap(),
+            support: SupportContact::new("bantuan@example.test").unwrap(),
+        },
+        Arc::new(SystemClock),
+        worker_config().unwrap(),
+    );
+    let address: String = sqlx::query_scalar("SELECT email FROM app.account WHERE id = $1")
+        .bind(p.account_id)
+        .fetch_one(&w.app)
+        .await
+        .unwrap();
+    let mut mine = Vec::new();
+    for _ in 0..50 {
+        jobs.round().await.unwrap();
+        mine = mail
+            .sent
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(to, _)| *to == address)
+            .map(|(_, m)| m.clone())
+            .collect();
+        if !mine.is_empty() {
+            break;
+        }
+    }
+    assert_eq!(mine.len(), 1, "satu email bukti ke pemilik pesanan");
+    let job_status: String = sqlx::query_scalar(
+        "SELECT status FROM app.job WHERE job_type = 'notification_email' \
+            AND payload ->> 'event' = 'payment_succeeded' AND payload ->> 'subject_id' = $1",
+    )
+    .bind(o.id.to_string())
+    .fetch_one(&w.app)
+    .await
+    .unwrap();
+    assert_eq!(job_status, "succeeded");
+
+    // Isi email = bukti di aplikasi.
+    let r = w.receipt(&p, o.id).await;
+    assert_eq!((r.status, rc(&r).as_str()), (200, "0000"), "{}", r.body);
+    let d = r.json()["data"].clone();
+    let email = &mine[0];
+    assert_eq!(email.subject, "Pembayaran Anda berhasil");
+    let rupiah = |n: i64| {
+        let digits = n.to_string();
+        let mut out = String::from("Rp");
+        for (i, c) in digits.chars().enumerate() {
+            if i > 0 && (digits.len() - i).is_multiple_of(3) {
+                out.push('.');
+            }
+            out.push(c);
+        }
+        out
+    };
+    let paid_at = time::OffsetDateTime::parse(
+        d["paid_at"].as_str().unwrap(),
+        &time::format_description::well_known::Rfc3339,
+    )
+    .unwrap()
+    .to_offset(time::macros::offset!(+7));
+    for line in [
+        format!(
+            "Nomor transaksi: {}",
+            d["transaction_number"].as_str().unwrap()
+        ),
+        format!(
+            "Tanggal: {} {} {} {:02}.{:02} WIB",
+            paid_at.day(),
+            [
+                "Januari",
+                "Februari",
+                "Maret",
+                "April",
+                "Mei",
+                "Juni",
+                "Juli",
+                "Agustus",
+                "September",
+                "Oktober",
+                "November",
+                "Desember"
+            ][usize::from(u8::from(paid_at.month())) - 1],
+            paid_at.year(),
+            paid_at.hour(),
+            paid_at.minute()
+        ),
+        format!("Pemberi layanan: {}", d["partner_name"].as_str().unwrap()),
+        format!("Metode: {}", d["method_name"].as_str().unwrap()),
+        format!("Harga layanan: {}", rupiah(PRICE)),
+        format!("Pajak: {}", rupiah(d["tax_idr"].as_i64().unwrap())),
+        format!("Biaya transaksi: {}", rupiah(VA_FEE)),
+        format!("Total dibayar: {}", rupiah(PRICE + VA_FEE)),
+        "Ruang Sehat berperan sebagai platform".to_string(),
+    ] {
+        assert!(email.text.contains(&line), "{line}\n{}", email.text);
+    }
+    // Tanpa nama penerima layanan, harga rekanan, margin, atau referensi penyedia (AB-13, AB-73).
+    let reference: String = sqlx::query_scalar(
+        "SELECT gateway_order_ref FROM app.payment_attempt WHERE patient_order_id = $1",
+    )
+    .bind(o.id)
+    .fetch_one(&w.app)
+    .await
+    .unwrap();
+    for banned in [
+        "Pasien Bayar Sintetis",
+        "Ongkos kirim",
+        reference.as_str(),
+        &rupiah(PARTNER_PRICE),
+    ] {
+        assert!(
+            !email.text.contains(banned) && !email.html.contains(banned),
+            "{banned}"
+        );
+    }
+    assert_eq!(w.outbox_rows(o.partner_id).await, 0);
 }

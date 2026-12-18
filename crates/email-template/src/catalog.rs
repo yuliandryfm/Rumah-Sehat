@@ -57,6 +57,20 @@ pub fn appointment_reminder() -> Notification {
     )
 }
 
+/// Pembayaran pesanan berhasil dan bukti bayar (US-804 AC1, matriks EP-10 baris "Pembayaran berhasil dan bukti bayar";
+/// kejadian `payment_succeeded`). Dikirim sesudah dana tertangkap dan pesanan terkonfirmasi. Pekerja email wajib
+/// melampirkan blok bukti lewat [`Notification::with_receipt`] (nomor transaksi, tanggal, rincian harga, metode, nama
+/// rekanan, pernyataan platform; KEPUTUSAN-1806); tanpa nama layanan atau penerima layanan (AB-73). Kalimat mengikuti
+/// layar hasil wireframe A07 ("Pesanan Anda terkonfirmasi. Bukti pembayaran juga dikirim ke email."). Teks DRAF netral
+/// `[TIDAK DIKETAHUI]` (TD-135); wajib diganti teks yang disetujui user sebelum production.
+pub fn payment_succeeded() -> Notification {
+    Notification::from_catalog(
+        "Pembayaran Anda berhasil",
+        "Pembayaran berhasil",
+        "Pembayaran Anda sudah diterima dan pesanan Anda terkonfirmasi. Bukti pembayarannya ada di bawah ini dan juga dapat dilihat di aplikasi.",
+    )
+}
+
 /// Label tombol email HR korporat; tujuannya `Branding::app_link` pekerja email korporat (member area web).
 pub const CORPORATE_BUTTON_LABEL: &str = "Buka member area korporat";
 
@@ -179,6 +193,7 @@ pub fn all() -> Vec<Notification> {
         data_subject_request_decision(true),
         data_subject_request_decision(false),
         appointment_reminder(),
+        payment_succeeded(),
         corporate_invoice_issued(),
         corporate_invoice_paid(),
         corporate_legal_change_decision(true),

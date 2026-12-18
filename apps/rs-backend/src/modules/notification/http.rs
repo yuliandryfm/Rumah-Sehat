@@ -54,7 +54,8 @@ pub(super) struct NotificationDto {
     notification_id: String,
     /// Kejadian matriks EP-10: `identity_approved`, `identity_rejected`, `complaint_replied`,
     /// `data_subject_request_completed`, `data_subject_request_rejected`, `appointment_reminder`,
-    /// `corporate_service_rescheduled` (daftar bertambah).
+    /// `corporate_service_rescheduled`, `payment_succeeded` (pembayaran pesanan berhasil; tujuan `patient_order`, bukti
+    /// pembayaran dibuka dari detail pesanan) (daftar bertambah).
     #[schema(example = "identity_approved")]
     event_type: String,
     /// Kode templat teks yang ditampilkan aplikasi.

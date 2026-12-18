@@ -48,6 +48,7 @@ pub(super) async fn payable_row(
 
 /// Proyeksi status pesanan yang dikunci untuk keputusan pembayaran.
 pub(super) struct LockedRow {
+    pub(super) patient_id: Uuid,
     pub(super) order_kind: String,
     pub(super) partner_id: Uuid,
     pub(super) care_recipient_id: Option<Uuid>,
@@ -64,7 +65,7 @@ pub(super) async fn lock_for_payment(
 ) -> Result<Option<LockedRow>, RepoError> {
     sqlx::query_as!(
         LockedRow,
-        r#"SELECT o.order_kind, o.partner_id, o.care_recipient_id, s.status, a.scheduled_start_at,
+        r#"SELECT o.patient_id, o.order_kind, o.partner_id, o.care_recipient_id, s.status, a.scheduled_start_at,
                   h.expires_at AS "hold_expires_at?"
              FROM app.order_state s
              JOIN app.patient_order o ON o.id = s.patient_order_id

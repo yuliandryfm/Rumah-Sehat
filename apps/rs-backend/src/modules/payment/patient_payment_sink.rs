@@ -16,9 +16,13 @@
 //!    pemeriksaan ulang slot ke rekanan belum dibangun); selain itu `captured`;
 //! 5. `captured` → tangkapan (A12.6), percobaan `succeeded`, percobaan `pending` lain pesanan ini `cancelled`, pesanan
 //!    "Terkonfirmasi" oleh sistem dan pesan "pesanan terbayar" ke rekanan di outbox integrasi (rekanan tanpa integrasi
-//!    aktif: tanpa baris outbox, peringatan log, tindak lanjut manual tim RS), event E-08 dan E-09.
+//!    aktif: tanpa baris outbox, peringatan log, tindak lanjut manual tim RS), event E-08 dan E-09, dan pasien pemilik
+//!    pesanan diberi tahu "Pembayaran berhasil dan bukti bayar" lewat email dan di dalam aplikasi (matriks EP-10, US-804
+//!    AC1; `notification::api::notify_patient` di transaksi yang sama, sehingga notifikasi berulang untuk dana yang sama
+//!    tidak memberi tahu dua kali).
 //!
-//! Refund RF-12/RF-13/RF-14, notifikasi ke pasien dan tenaga kesehatan, dan jurnal belum dibangun (usulan TD).
+//! Refund RF-12/RF-13/RF-14 dan jurnal belum dibangun (TD-749). Pendaftaran klinik/lab tidak melibatkan tenaga
+//! kesehatan Ruang Sehat, sehingga tidak ada notifikasi tenaga kesehatan di jalur ini.
 
 use super::domain::ReceiptOutcome;
 use super::domain::{AttemptRules, AttemptStatus, Lateness, ReceiptFacts, assess_receipt};
@@ -30,12 +34,13 @@ use super::patient_payment_repo::{
     self as repo, AttemptStatusStore, CAPTURE_ORDER_UNIQUE, NewReceipt, RECEIPT_ATTEMPT_UNIQUE,
     RECEIPT_NOTIFICATION_UNIQUE,
 };
+use crate::modules::notification::api::{NotificationEvent, notify_patient};
 use crate::modules::ordering::api::{self as ordering, SystemTransitionError};
 use audit::{
     Actor, AuditContext, AuditEvent, AuditedTxError, Code, EventCode, FieldChange, ObjectRef,
     Outcome, Source, SourceComponent, in_audited_tx,
 };
-use foundation::{Clock, CorrelationId, Idr, Uuid, new_id};
+use foundation::{Clock, CorrelationId, FixedClock, Idr, Uuid, new_id};
 use sqlx::PgPool;
 use std::fmt;
 use std::sync::Arc;
@@ -278,6 +283,18 @@ impl PatientPaymentSink {
                 .await
                 .map_err(order_error)?;
                 events.push(paid.event);
+                // Pemilik pesanan tanpa akun (dihapus/dianonimkan): tidak ada penerima, pesanan tetap terkonfirmasi.
+                if let Some(account_id) = paid.patient_account_id {
+                    notify_patient(
+                        &mut *conn,
+                        NotificationEvent::PaymentSucceeded,
+                        account_id,
+                        order_id,
+                        &FixedClock::new(now),
+                    )
+                    .await
+                    .map_err(|_| Fail::Unavailable)?;
+                }
                 Ok((Applied { order_id, outcome }, events))
             })
         })

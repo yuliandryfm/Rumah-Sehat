@@ -3,7 +3,9 @@
 //! Rancangan anti-kebocoran (AB-73, ADR-005, NFR-PRIV): judul dan kalimat kejadian adalah `&'static str` dari
 //! katalog ([`catalog`]); satu-satunya teks dinamis adalah nama sapaan opsional, nomor rujukan bervalidasi
 //! (karakter terbatas), tautan aplikasi bervalidasi (https tanpa query, fragmen, userinfo, `;`, dan `%`; ini bentuk statis,
-//! bukan jaminan ketiadaan token di path, allowlist host dari konfigurasi: TD-136), dan kontak layanan pelanggan dari konfigurasi. Semua teks dinamis di-escape untuk HTML.
+//! bukan jaminan ketiadaan token di path, allowlist host dari konfigurasi: TD-136), kontak layanan pelanggan dari konfigurasi,
+//! dan blok bukti pembayaran bertipe sempit (US-804 AC1, KEPUTUSAN-1806; lihat [`PaymentReceipt`]). Semua teks dinamis
+//! di-escape untuk HTML.
 //! Tanpa gambar jarak jauh dan tanpa piksel pelacak (KEPUTUSAN-175). Antarmuka hanya Bahasa Indonesia
 //! (NFR-LOC-01), jadi tidak ada pemilihan bahasa per penerima; yang bervariasi per penerima hanya sapaan.
 //!
@@ -15,10 +17,12 @@ mod base64;
 pub mod catalog;
 mod escape;
 mod mime;
+mod receipt;
 mod render;
 mod types;
 
 pub use mime::mime_message;
+pub use receipt::{PaymentReceipt, ReceiptAmounts, ReceiptTime};
 pub use render::{RenderedEmail, render};
 pub use types::{
     AppLink, Branding, Notification, Recipient, Reference, SupportContact, TemplateError,

@@ -8,10 +8,16 @@
 //! layanan. PPN Rp0: hanya layanan "Bebas PPN" yang dapat dibayar (KEPUTUSAN-1802/1803), sama dengan ringkasan
 //! pembayaran (US-804 AC2 "baris pajak sebagaimana rincian harga"). Pernyataan bahwa Ruang Sehat berperan sebagai
 //! platform adalah teks tetap di aplikasi; isi wajib pajak dan identitas *merchant of record* `[TIDAK DIKETAHUI]`
-//! (sisa PT-28, L-12). Pengiriman bukti ke email belum dibangun (TD-749 butir e/h).
+//! (sisa PT-28, L-12).
+//!
+//! Bukti yang sama dikirim ke email (TD-750 butir a, KEPUTUSAN-1806): [`PatientReceiptSource`] memberi pekerja email
+//! modul `notification` bukti pesanan milik akun penerima, dibaca saat kirim.
 
 use super::error::PatientPaymentError as E;
 use super::patient_payment_repo as repo;
+use crate::modules::notification::api::{
+    PaymentReceiptFacts, PaymentReceiptSource, ReceiptFuture, ReceiptLookupError,
+};
 use crate::modules::ordering::api::{self as ordering, OrderingError};
 use authz::Principal;
 use foundation::Uuid;
@@ -51,7 +57,16 @@ pub(super) async fn receipt(
     principal: &Principal,
     order_id: Uuid,
 ) -> Result<PaymentReceiptView, E> {
-    let reg = ordering::payable_registration(pool, principal.account_id(), order_id)
+    receipt_of_account(pool, principal.account_id(), order_id).await
+}
+
+/// Bukti pembayaran pesanan `order_id` milik pasien akun `account_id` (aturan sama dengan [`receipt`]).
+async fn receipt_of_account(
+    pool: &PgPool,
+    account_id: Uuid,
+    order_id: Uuid,
+) -> Result<PaymentReceiptView, E> {
+    let reg = ordering::payable_registration(pool, account_id, order_id)
         .await
         .map_err(ordering_err)?;
     let capture = {
@@ -90,4 +105,48 @@ pub(super) async fn receipt(
         transaction_fee_idr: pricing.transaction_fee_idr,
         total_paid_idr: pricing.total_idr,
     })
+}
+
+/// Sumber bukti untuk email "Pembayaran berhasil dan bukti bayar" (US-804 AC1): isi sama persis dengan bukti di
+/// aplikasi, dibaca saat kirim dengan aturan kepemilikan yang sama (pesanan milik pasien akun penerima). Tanpa audit
+/// (bukan aksi sensitif) dan tanpa nilai bukti di log.
+pub struct PatientReceiptSource {
+    pool: PgPool,
+}
+
+impl PatientReceiptSource {
+    /// Sumber atas pool database aplikasi.
+    pub fn new(pool: PgPool) -> Self {
+        Self { pool }
+    }
+}
+
+impl PaymentReceiptSource for PatientReceiptSource {
+    fn receipt(&self, account_id: Uuid, order_id: Uuid) -> ReceiptFuture<'_> {
+        Box::pin(async move {
+            match receipt_of_account(&self.pool, account_id, order_id).await {
+                Ok(v) => Ok(Some(PaymentReceiptFacts {
+                    transaction_number: v.transaction_number,
+                    paid_at: v.paid_at,
+                    provider_name: v.partner_name,
+                    method_name: v.method_name,
+                    service_price_idr: v.service_price_idr,
+                    tax_idr: v.tax_idr,
+                    shipping_fee_idr: v.shipping_fee_idr,
+                    transaction_fee_idr: v.transaction_fee_idr,
+                    total_paid_idr: v.total_paid_idr,
+                })),
+                Err(E::NotFound | E::ReceiptUnavailable) => Ok(None),
+                Err(E::Database) => Err(ReceiptLookupError),
+                // Data bukti tidak konsisten: tidak dikirim (job gagal final `receipt_unavailable`), dicatat tanpa nilai.
+                Err(_) => {
+                    tracing::error!(
+                        patient_order_id = %order_id,
+                        "patient_payment_receipt_email_unavailable"
+                    );
+                    Ok(None)
+                }
+            }
+        })
+    }
 }

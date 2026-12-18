@@ -382,6 +382,9 @@ pub struct PaidConfirmation {
     /// Pesan "pesanan terbayar" tertulis di outbox integrasi; `false` = rekanan tanpa integrasi aktif (tindak lanjut
     /// manual tim RS).
     pub partner_notified: bool,
+    /// Akun pasien pemilik pesanan untuk notifikasi "Pembayaran berhasil dan bukti bayar" (US-804 AC1); `None` bila
+    /// pemiliknya tidak lagi punya akun (dihapus/dianonimkan).
+    pub patient_account_id: Option<Uuid>,
 }
 
 /// Mengonfirmasi pesanan `order_id` yang sudah punya tangkapan dana (lapis DB `ck_order_state_confirmed_requires_capture`)
@@ -427,9 +430,13 @@ pub async fn confirm_paid_in_tx(
         Err(OutboundError::Internal) => return Err(SystemTransitionError::Unavailable),
         Err(_) => return Err(SystemTransitionError::Corrupt),
     };
+    let patient_account_id = profile::account_id_of_patient(&mut *conn, locked.patient_id)
+        .await
+        .map_err(|_| SystemTransitionError::Unavailable)?;
     Ok(PaidConfirmation {
         event,
         partner_notified,
+        patient_account_id,
     })
 }
 

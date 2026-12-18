@@ -25,6 +25,7 @@ use rs_backend::modules::notification::api::{
     MailSender, NotificationJobs, RecipientFuture, corporate_worker_config, enqueue_corporate,
     worker_config,
 };
+use rs_backend::modules::payment::api::PatientReceiptSource;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
@@ -662,6 +663,7 @@ async fn patient_worker_and_corporate_worker_do_not_take_each_others_jobs() {
     let patient = NotificationJobs::new(
         env.pool.clone(),
         Arc::new(IdentityRecipientDirectory::new(env.pool.clone())),
+        Arc::new(PatientReceiptSource::new(env.pool.clone())),
         env.mail.clone(),
         branding(),
         env.clock.clone(),

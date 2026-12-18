@@ -21,8 +21,8 @@ use platform_jobs::{
 use rs_backend::modules::identity::api::patient_notification_email;
 use rs_backend::modules::notification::api::{
     DirectoryError, IdentityRecipientDirectory, JOB_EMAIL, MAX_ATTEMPTS, MailError, MailFuture,
-    MailSender, NotificationEvent, NotificationJobs, RecipientDirectory, RecipientFuture, enqueue,
-    worker_config,
+    MailSender, NotificationEvent, NotificationJobs, PaymentReceiptFacts, PaymentReceiptSource,
+    ReceiptFuture, ReceiptLookupError, RecipientDirectory, RecipientFuture, enqueue, worker_config,
 };
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -56,6 +56,57 @@ impl MailSender for FakeMail {
     }
 }
 
+/// Jawaban tiruan sumber bukti pembayaran.
+#[derive(Clone)]
+enum ReceiptAnswer {
+    Found(PaymentReceiptFacts),
+    Missing,
+    Broken,
+}
+
+/// Sumber bukti tiruan: mencatat (akun, pesanan) yang ditanyakan dan menjawab sesuai `answer`.
+struct FakeReceipts {
+    asked: Mutex<Vec<(Uuid, Uuid)>>,
+    answer: Mutex<ReceiptAnswer>,
+}
+
+impl Default for FakeReceipts {
+    fn default() -> Self {
+        Self {
+            asked: Mutex::new(Vec::new()),
+            answer: Mutex::new(ReceiptAnswer::Missing),
+        }
+    }
+}
+
+impl PaymentReceiptSource for FakeReceipts {
+    fn receipt(&self, account_id: Uuid, order_id: Uuid) -> ReceiptFuture<'_> {
+        Box::pin(async move {
+            self.asked.lock().unwrap().push((account_id, order_id));
+            match self.answer.lock().unwrap().clone() {
+                ReceiptAnswer::Found(f) => Ok(Some(f)),
+                ReceiptAnswer::Missing => Ok(None),
+                ReceiptAnswer::Broken => Err(ReceiptLookupError),
+            }
+        })
+    }
+}
+
+/// Bukti sintetis: VA dengan biaya, dibayar 1 Maret 2027 04.11 UTC (11.11 WIB).
+fn receipt_facts() -> PaymentReceiptFacts {
+    PaymentReceiptFacts {
+        transaction_number: "RS-270301-01Z0ZH".into(),
+        paid_at: time::macros::datetime!(2027-03-01 04:11 UTC),
+        provider_name: "Lab Rekanan Sintetis".into(),
+        method_name: "Virtual Account Uji".into(),
+        service_price_idr: 110_000,
+        tax_idr: 0,
+        shipping_fee_idr: 0,
+        transaction_fee_idr: 4_000,
+        total_paid_idr: 114_000,
+    }
+}
+
 struct BrokenDirectory;
 
 impl RecipientDirectory for BrokenDirectory {
@@ -68,6 +119,7 @@ struct Env {
     _serial: MutexGuard<'static, ()>,
     pool: PgPool,
     mail: Arc<FakeMail>,
+    receipts: Arc<FakeReceipts>,
     clock: Arc<FixedClock>,
     jobs: NotificationJobs,
 }
@@ -83,6 +135,7 @@ fn jobs_with(env: &Env, directory: Arc<dyn RecipientDirectory>) -> NotificationJ
     NotificationJobs::new(
         env.pool.clone(),
         directory,
+        env.receipts.clone(),
         env.mail.clone(),
         branding(),
         env.clock.clone(),
@@ -108,10 +161,12 @@ async fn start() -> Env {
     .await
     .unwrap();
     let mail = Arc::new(FakeMail::default());
+    let receipts = Arc::new(FakeReceipts::default());
     let clock = Arc::new(FixedClock::new(SystemClock.now()));
     let jobs = NotificationJobs::new(
         pool.clone(),
         Arc::new(IdentityRecipientDirectory::new(pool.clone())),
+        receipts.clone(),
         mail.clone(),
         branding(),
         clock.clone(),
@@ -121,6 +176,7 @@ async fn start() -> Env {
         _serial: serial,
         pool,
         mail,
+        receipts,
         clock,
         jobs,
     }
@@ -190,6 +246,10 @@ impl Env {
 
     fn attempts(&self) -> usize {
         *self.mail.attempts.lock().unwrap()
+    }
+
+    fn answer_receipts(&self, a: ReceiptAnswer) {
+        *self.receipts.answer.lock().unwrap() = a;
     }
 
     fn fail_with(&self, e: Option<MailError>) {
@@ -590,6 +650,37 @@ async fn malformed_jobs_fail_without_sending() {
                 .unwrap(),
             "unknown_event",
         ),
+        // Pembayaran berhasil wajib membawa ID pesanan; kejadian lain tidak boleh membawanya.
+        (
+            event("payment_succeeded")
+                .with_id("account_id", account)
+                .unwrap(),
+            "invalid_payload",
+        ),
+        (
+            event("payment_succeeded")
+                .with_id("account_id", account)
+                .unwrap()
+                .with_id("lain", new_id())
+                .unwrap(),
+            "invalid_payload",
+        ),
+        (
+            event("payment_succeeded")
+                .with_id("account_id", account)
+                .unwrap()
+                .with_code("subject_id", "bukan_uuid")
+                .unwrap(),
+            "invalid_payload",
+        ),
+        (
+            event("identity_approved")
+                .with_id("account_id", account)
+                .unwrap()
+                .with_id("subject_id", new_id())
+                .unwrap(),
+            "invalid_payload",
+        ),
     ] {
         let job = NewJob::new(
             JobType::new(JOB_EMAIL).unwrap(),
@@ -638,4 +729,103 @@ async fn worker_logs_carry_no_address_or_name() {
         "{text}"
     );
     assert!(!text.contains("Sintetis"), "{text}");
+}
+
+// trace: US-804 AC1 (bukti dikirim ke email), matriks EP-10 "Pembayaran berhasil dan bukti bayar", KEPUTUSAN-1806;
+// ADR-005 (baris job hanya kode kejadian, ID akun, dan ID pesanan; tanpa nominal, nama rekanan, atau alamat)
+#[tokio::test]
+async fn payment_email_carries_the_receipt_read_at_send_time() {
+    let env = start().await;
+    let (account, email) = env.patient().await;
+    let order = new_id();
+    let id = env
+        .schedule(NotificationEvent::PaymentSucceeded, account, order)
+        .await;
+    let (payload, row): (Value, String) =
+        sqlx::query_as("SELECT payload, to_jsonb(j)::text FROM app.job j WHERE id = $1")
+            .bind(id)
+            .fetch_one(&env.pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        payload,
+        json!({"event": "payment_succeeded", "account_id": account.to_string(), "subject_id": order.to_string()})
+    );
+    assert!(!row.contains('@') && !row.contains("Rp") && !row.contains("114000"));
+    env.answer_receipts(ReceiptAnswer::Found(receipt_facts()));
+    assert_eq!(env.jobs.round().await.unwrap().succeeded, 1);
+    assert_eq!(env.job(id).await, ("succeeded".into(), 1, None));
+    // Bukti dibaca untuk akun penerima dan pesanan job ini.
+    assert_eq!(*env.receipts.asked.lock().unwrap(), vec![(account, order)]);
+    let (to, mail) = env.sent().pop().unwrap();
+    assert_eq!(to, email);
+    assert_eq!(mail.subject, "Pembayaran Anda berhasil");
+    for line in [
+        "Nomor transaksi: RS-270301-01Z0ZH",
+        "Tanggal: 1 Maret 2027 11.11 WIB",
+        "Pemberi layanan: Lab Rekanan Sintetis",
+        "Metode: Virtual Account Uji",
+        "Harga layanan: Rp110.000",
+        "Pajak: Rp0",
+        "Biaya transaksi: Rp4.000",
+        "Total dibayar: Rp114.000",
+        "Ruang Sehat berperan sebagai platform",
+        "https://app.example.test/buka",
+    ] {
+        assert!(mail.text.contains(line), "{line}");
+    }
+    assert!(mail.html.contains("Rp114.000"));
+}
+
+// Bukti tidak ada (pesanan bukan milik penerima, tidak ada, atau belum dibayar) atau tidak konsisten: gagal final tanpa
+// kiriman; gagal baca: dicoba ulang lalu terkirim.
+#[tokio::test]
+async fn payment_email_is_not_sent_without_a_valid_receipt() {
+    let env = start().await;
+    let (account, _) = env.patient().await;
+    let mut wrong_total = receipt_facts();
+    wrong_total.total_paid_idr = 1;
+    for (answer, code) in [
+        (ReceiptAnswer::Missing, "receipt_unavailable"),
+        (ReceiptAnswer::Found(wrong_total), "receipt_invalid"),
+    ] {
+        env.answer_receipts(answer);
+        let id = env
+            .schedule(NotificationEvent::PaymentSucceeded, account, new_id())
+            .await;
+        assert_eq!(env.jobs.round().await.unwrap().failed, 1);
+        assert_eq!(env.job(id).await, ("failed".into(), 1, Some(code.into())));
+    }
+    assert_eq!(env.attempts(), 0);
+
+    env.answer_receipts(ReceiptAnswer::Broken);
+    let id = env
+        .schedule(NotificationEvent::PaymentSucceeded, account, new_id())
+        .await;
+    env.jobs.round().await.unwrap();
+    assert_eq!(
+        env.job(id).await,
+        ("queued".into(), 1, Some("receipt_lookup".into()))
+    );
+    assert_eq!(env.attempts(), 0);
+    env.answer_receipts(ReceiptAnswer::Found(receipt_facts()));
+    assert!(env.clock.advance(time::Duration::hours(1)));
+    assert_eq!(env.jobs.round().await.unwrap().succeeded, 1);
+    assert_eq!(env.job(id).await.0, "succeeded");
+    assert_eq!(env.sent().len(), 1);
+
+    // Penerima tidak tersedia: bukti tidak pernah dibaca.
+    env.receipts.asked.lock().unwrap().clear();
+    let stranger = env
+        .account_with(&format!("{}@example.com", new_id().simple()), "inactive")
+        .await;
+    let id = env
+        .schedule(NotificationEvent::PaymentSucceeded, stranger, new_id())
+        .await;
+    env.jobs.round().await.unwrap();
+    assert_eq!(
+        env.job(id).await.2.as_deref(),
+        Some("recipient_unavailable")
+    );
+    assert!(env.receipts.asked.lock().unwrap().is_empty());
 }

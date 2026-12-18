@@ -8,6 +8,9 @@ pub const JOB_EMAIL: &str = "notification_email";
 pub(super) const KEY_EVENT: &str = "event";
 /// Kunci payload: ID akun penerima.
 pub(super) const KEY_ACCOUNT: &str = "account_id";
+/// Kunci payload: ID entitas kejadian, hanya untuk kejadian yang isinya dibaca saat kirim
+/// ([`NotificationEvent::carries_subject`]).
+pub(super) const KEY_SUBJECT: &str = "subject_id";
 
 /// Kejadian pasien yang memicu notifikasi (daftar tertutup). Kanal per kejadian mengikuti matriks EP-10 (PRD,
 /// disesuaikan CR-007): [`Self::sends_email`] dan [`Self::shows_in_app`]. Kejadian matriks lain dipasang saat modul
@@ -37,11 +40,16 @@ pub enum NotificationEvent {
     /// ("Pesanan dibatalkan rekanan": email dan di dalam aplikasi). Entitas = pesanan korporat; isi tanpa waktu, lokasi,
     /// atau sebab (dibaca di layanan korporat di aplikasi).
     CorporateServiceRescheduled,
+    /// Pembayaran pesanan berhasil dan bukti bayar (US-804 AC1; matriks EP-10 "Pembayaran berhasil dan bukti bayar":
+    /// email dan di dalam aplikasi). Entitas = pesanan. Email memuat bukti pembayaran lengkap yang dibaca saat kirim
+    /// (KEPUTUSAN-1806; nominal bukan data kesehatan, AB-73); notifikasi di dalam aplikasi tanpa isi (bukti dibuka dari
+    /// detail pesanan).
+    PaymentSucceeded,
 }
 
 impl NotificationEvent {
     /// Semua kejadian.
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::IdentityApproved,
         Self::IdentityRejected,
         Self::ComplaintReplied,
@@ -49,6 +57,7 @@ impl NotificationEvent {
         Self::DataSubjectRequestRejected,
         Self::AppointmentReminder,
         Self::CorporateServiceRescheduled,
+        Self::PaymentSucceeded,
     ];
 
     /// Kode tetap di payload, kunci deduplikasi, dan kolom `event_type`/`template_code` kotak notifikasi.
@@ -61,6 +70,7 @@ impl NotificationEvent {
             Self::DataSubjectRequestRejected => "data_subject_request_rejected",
             Self::AppointmentReminder => "appointment_reminder",
             Self::CorporateServiceRescheduled => "corporate_service_rescheduled",
+            Self::PaymentSucceeded => "payment_succeeded",
         }
     }
 
@@ -77,7 +87,8 @@ impl NotificationEvent {
             | Self::DataSubjectRequestCompleted
             | Self::DataSubjectRequestRejected
             | Self::AppointmentReminder
-            | Self::CorporateServiceRescheduled => true,
+            | Self::CorporateServiceRescheduled
+            | Self::PaymentSucceeded => true,
             Self::ComplaintReplied => false,
         }
     }
@@ -91,8 +102,15 @@ impl NotificationEvent {
             | Self::DataSubjectRequestCompleted
             | Self::DataSubjectRequestRejected
             | Self::AppointmentReminder
-            | Self::CorporateServiceRescheduled => true,
+            | Self::CorporateServiceRescheduled
+            | Self::PaymentSucceeded => true,
         }
+    }
+
+    /// Email kejadian ini memuat isi yang dibaca saat kirim dari entitas kejadian, sehingga payload job membawa ID
+    /// entitas ([`KEY_SUBJECT`]). Kejadian lain: payload persis kode kejadian dan ID akun.
+    pub(super) fn carries_subject(self) -> bool {
+        matches!(self, Self::PaymentSucceeded)
     }
 
     /// Jenis entitas tujuan saat notifikasi diketuk (`target_type`); ID-nya = entitas kejadian.
@@ -103,7 +121,7 @@ impl NotificationEvent {
             Self::DataSubjectRequestCompleted | Self::DataSubjectRequestRejected => {
                 "data_subject_request"
             }
-            Self::AppointmentReminder => "patient_order",
+            Self::AppointmentReminder | Self::PaymentSucceeded => "patient_order",
             Self::CorporateServiceRescheduled => "corporate_service",
         }
     }
@@ -118,6 +136,7 @@ impl NotificationEvent {
             Self::DataSubjectRequestRejected => Some(catalog::data_subject_request_decision(false)),
             Self::AppointmentReminder => Some(catalog::appointment_reminder()),
             Self::CorporateServiceRescheduled => Some(catalog::corporate_service_rescheduled()),
+            Self::PaymentSucceeded => Some(catalog::payment_succeeded()),
         }
     }
 }
@@ -295,6 +314,20 @@ mod tests {
             CorporateNotificationEvent::parse("corporate_order_rescheduled"),
             Some(CorporateNotificationEvent::OrderRescheduled)
         );
+    }
+
+    // trace: US-804 AC1, matriks EP-10 "Pembayaran berhasil dan bukti bayar" (email dan di dalam aplikasi; tujuan =
+    // pesanan; hanya kejadian ini membawa ID entitas di payload)
+    #[test]
+    fn payment_succeeded_uses_email_and_inbox_and_carries_the_order() {
+        let e = NotificationEvent::PaymentSucceeded;
+        assert!(e.sends_email() && e.shows_in_app() && e.carries_subject());
+        assert_eq!(e.template(), Some(catalog::payment_succeeded()));
+        assert_eq!(e.target_type(), "patient_order");
+        assert_eq!(NotificationEvent::parse("payment_succeeded"), Some(e));
+        for other in NotificationEvent::ALL.into_iter().filter(|x| *x != e) {
+            assert!(!other.carries_subject(), "{other:?}");
+        }
     }
 
     // trace: US-1002 AC1 (matriks EP-10 "Pengingat jadwal (PB-08)": email dan di dalam aplikasi; tujuan = pesanan)

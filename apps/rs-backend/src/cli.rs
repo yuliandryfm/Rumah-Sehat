@@ -1041,11 +1041,14 @@ async fn notification_worker(
         .connect_lazy(database_url.expose())
         .map_err(|_| "notification_database_url")?;
     let directory = IdentityRecipientDirectory::new(pool.clone());
+    // Bukti pembayaran email "Pembayaran berhasil dan bukti bayar" (US-804 AC1) dibaca dari modul `payment`.
+    let receipts = crate::modules::payment::api::PatientReceiptSource::new(pool.clone());
     let config = worker_config().map_err(|_| "notification_worker_config")?;
     tracing::info!("notification_worker_starting");
     Ok(NotificationJobs::new(
         pool,
         Arc::new(directory),
+        Arc::new(receipts),
         Arc::new(sender),
         branding,
         clock,

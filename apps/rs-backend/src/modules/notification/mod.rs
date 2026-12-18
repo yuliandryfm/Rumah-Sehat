@@ -12,6 +12,10 @@
 //! terpasang: keputusan verifikasi identitas (US-201 AC2/AC3/AC7), balasan tiket keluhan (US-1103 AC2), dan tanggapan
 //! permintaan hak subjek data (US-1603 AC3; Selesai juga berarti salinan data pribadi US-1604 siap).
 //!
+//! TD-750 butir a / TD-749 butir h: kejadian "Pembayaran berhasil dan bukti bayar" (US-804 AC1). Email memuat bukti
+//! pembayaran lengkap yang dibaca saat kirim lewat [`api::PaymentReceiptSource`] (KEPUTUSAN-1806); payload job hanya
+//! membawa ID pesanan tambahan (berkas `receipt`).
+//!
 //! CR-047 Paket 4: email aplikasi ke HR korporat. `api::enqueue_corporate` menulis satu job per HR aktif perusahaan
 //! di transaksi pemanggil (muatan: kode kejadian, ID akun, ID perusahaan), antrean `notification_corporate_email`
 //! terpisah, dan `CorporateNotificationJobs` memeriksa ulang keanggotaan dan status perusahaan saat kirim. Tautan
@@ -26,6 +30,7 @@ mod inbox;
 mod jobs;
 mod mail;
 mod policy;
+mod receipt;
 mod recipient;
 mod repo;
 mod service;

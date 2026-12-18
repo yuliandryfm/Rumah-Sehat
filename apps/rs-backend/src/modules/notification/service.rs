@@ -2,7 +2,7 @@
 
 use super::domain::{
     CorporateNotificationEvent, JOB_CORPORATE_EMAIL, JOB_EMAIL, KEY_ACCOUNT, KEY_CORPORATE_CLIENT,
-    KEY_EVENT, NotificationEvent,
+    KEY_EVENT, KEY_SUBJECT, NotificationEvent,
 };
 use super::repo::{self, NewInApp};
 use crate::modules::corporate::api as corporate_api;
@@ -17,9 +17,10 @@ use sqlx::PgConnection;
 pub const MAX_ATTEMPTS: i16 = 6;
 
 /// Menjadwalkan email `event` untuk akun `account_id` di transaksi pemanggil: tersimpan atau batal bersama perubahan
-/// bisnisnya. Payload hanya kode kejadian dan ID akun; alamat dibaca saat kirim.
+/// bisnisnya. Payload hanya kode kejadian dan ID akun; alamat dibaca saat kirim. Kejadian yang isinya dibaca saat kirim
+/// (pembayaran berhasil: bukti bayar, US-804 AC1) juga membawa ID entitasnya, tidak pernah nilainya.
 ///
-/// `subject_id` adalah entitas kejadian (misalnya pengajuan verifikasi), hanya dipakai kunci deduplikasi per kejadian,
+/// `subject_id` adalah entitas kejadian (misalnya pengajuan verifikasi), dipakai kunci deduplikasi per kejadian,
 /// entitas, dan akun penerima: pemanggilan kedua menghasilkan [`EnqueueOutcome::Duplicate`] selama job pertama masih antre atau
 /// berjalan (KEPUTUSAN-714). Setelah job itu selesai, penjaga kirim ganda adalah transisi status pemanggil; panggil
 /// hanya dari transisi yang benar-benar diterapkan.
@@ -30,9 +31,12 @@ pub async fn enqueue(
     subject_id: Uuid,
     clock: &dyn Clock,
 ) -> Result<EnqueueOutcome, JobError> {
-    let payload = JobPayload::new()
+    let mut payload = JobPayload::new()
         .with_code(KEY_EVENT, event.code())?
         .with_id(KEY_ACCOUNT, account_id)?;
+    if event.carries_subject() {
+        payload = payload.with_id(KEY_SUBJECT, subject_id)?;
+    }
     let key = format!(
         "{JOB_EMAIL}:{}:{}:{}",
         event.code(),
