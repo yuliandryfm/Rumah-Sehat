@@ -189,6 +189,7 @@ export const ERROR_CODES: Readonly<Record<string, { readonly http: number; reado
   "3216": { http: 409, message: "NIK ini sudah tercatat untuk Anda atau anggota keluarga lain di akun ini" },
   "3217": { http: 409, message: "Tanggal lahir baru mengubah dokumen verifikasi (KTP atau Kartu Keluarga). Hapus lalu tambahkan kembali anggota keluarga ini" },
   "3218": { http: 409, message: "Jumlah anggota keluarga sudah mencapai batas. Hapus anggota keluarga yang tidak dipakai lebih dulu" },
+  "3219": { http: 409, message: "Anggota keluarga ini masih punya pesanan terjadwal yang sudah dibayar. Hapus setelah pesanan selesai atau dibatalkan" },
   "3220": { http: 409, message: "Setujui persetujuan pemrosesan data versi terbaru sebelum memesan layanan" },
   "3221": { http: 409, message: "Persetujuan pemrosesan data Anda sudah ditarik. Berikan persetujuan kembali untuk memesan layanan" },
   "3222": { http: 409, message: "Pemrosesan data Anda sedang dibatasi sehingga layanan belum dapat dipesan" },

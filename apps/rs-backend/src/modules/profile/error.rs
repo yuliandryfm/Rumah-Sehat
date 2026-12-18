@@ -1,7 +1,7 @@
 //! Galat modul `profile` dan pemetaannya ke kode terdaftar (coding-standards §3.2,
 //! docs/05-response-codes.md §3 dan §6 modul `02`). Kode khusus modul `02` didaftarkan bersama endpoint
 //! pengajuan identitas (F1-T61, US-106), keputusan Verifikator (F1-T62, US-201), dan anggota keluarga
-//! (US-108/US-109: `3216`-`3218`); arti lain memakai kode umum modul `00`.
+//! (US-108/US-109: `3216`-`3219`); arti lain memakai kode umum modul `00`.
 
 use crate::modules::platform::api::FileError;
 use envelope::{ApiError, FieldError, ResponseCode, codes};
@@ -34,6 +34,9 @@ pub enum ProfileError {
     FamilyAgeGroupChanged,
     /// Jumlah anggota keluarga aktif sudah mencapai batas teknis (`family_rules::MAX_FAMILY_MEMBERS`).
     FamilyMemberLimit,
+    /// Anggota keluarga masih punya pesanan terjadwal yang sudah dibayar dan belum selesai (US-109 AC2): penghapusan
+    /// ditolak tanpa efek sampai pesanan selesai atau dibatalkan.
+    FamilyMemberHasActiveOrder,
     /// Versi teks persetujuan yang dikirim bukan versi berlaku, atau butirnya bukan milik versi itu (US-108 AC1-AC2
     /// bersama US-104 AC3): klien memuat ulang teks.
     ConsentOutdated,
@@ -74,6 +77,9 @@ impl fmt::Display for ProfileError {
             Self::DuplicateNikInAccount => f.write_str("NIK sudah dipakai di akun yang sama"),
             Self::FamilyAgeGroupChanged => f.write_str("kelompok usia anggota keluarga berubah"),
             Self::FamilyMemberLimit => f.write_str("batas anggota keluarga tercapai"),
+            Self::FamilyMemberHasActiveOrder => {
+                f.write_str("anggota keluarga punya pesanan terjadwal terbayar")
+            }
             Self::ConsentOutdated => f.write_str("versi teks persetujuan berganti"),
             Self::TransitionConflict => f.write_str("konflik status"),
             Self::AlreadyDecided => f.write_str("pengajuan sudah diputuskan"),
@@ -104,6 +110,7 @@ impl ApiError for ProfileError {
             Self::DuplicateNikInAccount => codes::NIK_ALREADY_IN_ACCOUNT,
             Self::FamilyAgeGroupChanged => codes::FAMILY_AGE_GROUP_CHANGED,
             Self::FamilyMemberLimit => codes::FAMILY_MEMBER_LIMIT,
+            Self::FamilyMemberHasActiveOrder => codes::FAMILY_MEMBER_HAS_ACTIVE_ORDER,
             Self::ConsentOutdated => codes::CONSENT_OUTDATED,
             Self::TransitionConflict => codes::STATUS_CONFLICT,
             Self::AlreadyDecided => codes::ALREADY_DECIDED,
@@ -143,6 +150,7 @@ mod tests {
             (ProfileError::DuplicateNikInAccount, "3216"),
             (ProfileError::FamilyAgeGroupChanged, "3217"),
             (ProfileError::FamilyMemberLimit, "3218"),
+            (ProfileError::FamilyMemberHasActiveOrder, "3219"),
             (ProfileError::ConsentOutdated, "3104"),
             (ProfileError::TransitionConflict, "3005"),
             (ProfileError::OwnerNikTaken, "3203"),

@@ -15,8 +15,9 @@
 //!   biasa (`identity-submissions`). Tanggal lahir yang memindahkan kelompok usia ditolak `3217` (persetujuan yang
 //!   tersimpan tidak sesuai lagi).
 //! - Hapus (US-109 AC3): soft delete; dokumen, permintaan verifikasi, dan bukti persetujuan tetap ada. Penambahan ulang
-//!   NIK yang sama menjadi entri baru (AC4). Penolakan bila ada pesanan terjadwal terbayar (AC2) menunggu modul
-//!   pesanan (belum ada pesanan pasien sama sekali; dicatat sebagai TD).
+//!   NIK yang sama menjadi entri baru (AC4). Anggota keluarga yang masih menjadi penerima layanan pesanan terjadwal
+//!   terbayar yang belum selesai ("Terkonfirmasi" atau "Check-in", dibaca lewat `ordering::api` di transaksi
+//!   penghapusan sesudah baris anggota keluarga dikunci) ditolak `3219` tanpa efek (AC2).
 //! - Relasi: anggota keluarga hanya dapat dibaca/diubah/dihapus akun pemiliknya; ID orang lain, ID pemilik akun, dan
 //!   ID yang tidak ada dijawab `404` yang sama (KU-03); percobaan atas anggota keluarga milik akun lain dicatat E-05
 //!   hasil gagal (data anak termasuk data sensitif, KEPUTUSAN-07).
@@ -44,6 +45,7 @@ use super::service::{
     owned_recipient, request_event, require_profile_confirmed, status_change, today_wib,
     transition_error,
 };
+use crate::modules::ordering::api::{self as ordering, OrderingError};
 use crate::modules::platform::api::{self as files, FileContainer, UploadPurpose};
 use crate::modules::privacy::api::{
     self as privacy, ConsentItem, ConsentSubject, DraftPolicy, PrivacyError, SelectionCheck,
@@ -751,7 +753,16 @@ async fn request_reverification(
     )
 }
 
-/// US-109 AC3: menghapus (soft delete) anggota keluarga milik pemanggil. Mengembalikan daftar sesudahnya.
+/// Galat pemeriksaan pesanan (modul `ordering`) saat menghapus anggota keluarga; rinciannya hanya di log modul itu.
+fn ordering_error(e: OrderingError) -> ProfileError {
+    match e {
+        OrderingError::Database => ProfileError::Database,
+        _ => ProfileError::Internal("family_member_orders"),
+    }
+}
+
+/// US-109 AC3: menghapus (soft delete) anggota keluarga milik pemanggil. Mengembalikan daftar sesudahnya. US-109 AC2:
+/// ditolak `3219` tanpa efek bila anggota keluarga masih punya pesanan terjadwal terbayar yang belum selesai.
 pub(super) async fn delete(
     s: &IdentityServices,
     principal: &Principal,
@@ -769,8 +780,14 @@ pub(super) async fn delete(
             family_repo::lock_family_member(conn, care_recipient_id)
                 .await?
                 .ok_or(ProfileError::NotFound)?;
-            // US-109 AC2 (pesanan terjadwal terbayar menahan penghapusan) menunggu modul pesanan: belum ada pesanan
-            // pasien yang dapat menunjuk anggota keluarga.
+            // US-109 AC2: sesudah kunci baris anggota keluarga, pesanan terjadwal terbayar yang belum selesai menahan
+            // penghapusan. Tanpa efek dan tanpa event (sama dengan penolakan bisnis lain di alur ini).
+            if ordering::care_recipient_has_paid_open_order_in_tx(conn, care_recipient_id)
+                .await
+                .map_err(ordering_error)?
+            {
+                return Err(ProfileError::FamilyMemberHasActiveOrder);
+            }
             family_repo::soft_delete_family_member(
                 conn,
                 care_recipient_id,

@@ -11,4 +11,7 @@ pub use super::payment_link::{
 pub use super::reminder::{
     ReminderReport, ReminderSettings, run_appointment_reminders, sweep_appointment_reminders,
 };
-pub use super::service::{RegistrationOutbound, ScheduledPaidOrder, scheduled_paid_orders};
+pub use super::service::{
+    RegistrationOutbound, ScheduledPaidOrder, care_recipient_has_paid_open_order_in_tx,
+    scheduled_paid_orders,
+};

@@ -13,7 +13,8 @@
 //! "Pemrosesan dibatasi" `3222`, versi teks berlaku belum disetujui `3220` (juga versi baru setelah tanggal
 //! berlakunya), semuanya tanpa efek dan tanpa panggilan rekanan; perubahan yang terjadi selama pemeriksaan rekanan
 //! tertangkap pemeriksaan ulang di transaksi. Pesanan terdampak penarikan (US-1601 AC3) lewat
-//! `GET /patient/v1/consents/withdrawal-impact`.
+//! `GET /patient/v1/consents/withdrawal-impact`. Anggota keluarga dengan pesanan terjadwal terbayar yang belum selesai
+//! tidak dapat dihapus (`DELETE /patient/v1/family-members/{care_recipient_id}`, US-109 AC2, `3219`).
 //!
 //! Pasien uji menyetujui versi teks `patient_data_processing` yang berlaku menurut jam sistem (versi seed). Versi uji
 //! gerbang versi baru berlaku 2201 (jam aplikasi tetap), rentang yang tidak dipakai test berkas lain (2090-2099,
@@ -1272,4 +1273,180 @@ async fn withdrawal_impact_lists_only_the_callers_confirmed_registrations() {
         .await;
     assert_eq!((r.status, rc(&r).as_str()), (404, "3001"), "{}", r.body);
     common::assert_gagal("GET", "/patient/v1/consents/withdrawal-impact");
+}
+
+const FAMILY_MEMBER: &str = "/patient/v1/family-members/{care_recipient_id}";
+
+impl World {
+    /// Anggota keluarga dewasa sintetis milik `p` berstatus identitas "Disetujui" (jalur tambah sungguhan diuji di
+    /// `profile_family_members`).
+    async fn family_member(&self, p: &Patient) -> Uuid {
+        let id = new_id();
+        sqlx::query(
+            "INSERT INTO app.care_recipient (id, created_by, updated_by, patient_id, is_account_owner, relationship, \
+                                             full_name, birth_date, sex) \
+             VALUES ($1, $2, $2, $3, false, 'spouse', 'Anggota Keluarga Sintetis', DATE '1992-03-03', 'male')",
+        )
+        .bind(id)
+        .bind(p.account_id)
+        .bind(p.patient_id)
+        .execute(&self.app)
+        .await
+        .unwrap();
+        self.identity(p.account_id, id, "approved").await;
+        id
+    }
+
+    /// Transisi status pesanan `from` → `to` sebagai versi `version` lewat jalur tulis status (pelaku `actor`).
+    async fn advance(&self, order: Uuid, version: i32, from: &str, to: &str, actor: &str) {
+        sqlx::query(
+            "INSERT INTO app.order_status_event \
+               (id, patient_order_id, order_kind, version, from_status, to_status, actor_type, actor_partner_id, \
+                correlation_id) \
+             SELECT $1, o.id, o.order_kind, $3, $4, $5, $6, \
+                    CASE WHEN $6 = 'partner_system' THEN o.partner_id END, $7 \
+               FROM app.patient_order o WHERE o.id = $2",
+        )
+        .bind(new_id())
+        .bind(order)
+        .bind(version)
+        .bind(from)
+        .bind(to)
+        .bind(actor)
+        .bind(new_id())
+        .execute(&self.app)
+        .await
+        .unwrap();
+        let n = sqlx::query(
+            "UPDATE app.order_state SET status = $3, version = $2, updated_at = now() \
+              WHERE patient_order_id = $1 AND version = $2 - 1",
+        )
+        .bind(order)
+        .bind(version)
+        .bind(to)
+        .execute(&self.app)
+        .await
+        .unwrap()
+        .rows_affected();
+        assert_eq!(n, 1);
+    }
+
+    async fn delete_member(&self, token: Option<&str>, member: Uuid) -> Resp {
+        let auth = token.map(|t| format!("Authorization: Bearer {t}"));
+        let headers: Vec<&str> = auth.iter().map(String::as_str).collect();
+        let path = format!("/patient/v1/family-members/{member}");
+        let r = common::request(self.addr, "DELETE", &path, &headers).await;
+        common::assert_envelope("DELETE", FAMILY_MEMBER, &r);
+        r
+    }
+
+    async fn member_deleted(&self, member: Uuid) -> bool {
+        sqlx::query_scalar("SELECT deleted_at IS NOT NULL FROM app.care_recipient WHERE id = $1")
+            .bind(member)
+            .fetch_one(&self.app)
+            .await
+            .unwrap()
+    }
+
+    /// Nama aksi event audit atas objek anggota keluarga `member`.
+    async fn member_actions(&self, member: Uuid) -> Vec<String> {
+        self.events(&member.hyphenated().to_string())
+            .await
+            .iter()
+            .filter_map(|e| e["action_name"].as_str().map(str::to_string))
+            .collect()
+    }
+
+    /// Pesan pendaftaran untuk penerima layanan `member` milik `p`; mengembalikan ID pesanan.
+    async fn book_for(&self, p: &Patient, o: &Offer, member: Uuid) -> Uuid {
+        let r = self.book(p, &key(), &body(member, o, PRICE)).await;
+        assert_eq!(r.status, 201, "{}", r.body);
+        r.json()["data"]["order_id"]
+            .as_str()
+            .unwrap()
+            .parse()
+            .unwrap()
+    }
+}
+
+// trace: US-109 AC2 (anggota keluarga dengan pesanan terjadwal terbayar yang belum selesai tidak dapat dihapus sampai
+// pesanan selesai atau dibatalkan; 3219 tanpa efek), TD-734(a), US-109 AC3 (tanpa pesanan aktif = soft delete), KU-03
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn family_member_with_paid_scheduled_order_cannot_be_deleted_until_it_ends() {
+    let _g = SERIAL.lock().await;
+    let w = world(true).await;
+    let o = w.offer("active").await;
+    let p = w.patient(Some("approved")).await;
+    let other = w.patient(Some("approved")).await;
+
+    // Terkonfirmasi (sudah dibayar) → ditolak 3219, tanpa efek dan tanpa event; tetap tampil.
+    let paid = w.family_member(&p).await;
+    let order = w.book_for(&p, &o, paid).await;
+    w.confirm(order).await;
+    let r = w.delete_member(Some(&p.token), paid).await;
+    assert_eq!((r.status, rc(&r).as_str()), (409, "3219"), "{}", r.body);
+    assert_eq!(
+        r.json()["metadata"]["message"],
+        "Anggota keluarga ini masih punya pesanan terjadwal yang sudah dibayar. Hapus setelah pesanan selesai atau dibatalkan"
+    );
+    assert_eq!(r.json()["data"], json!({}));
+    assert!(!w.member_deleted(paid).await);
+    assert!(w.member_actions(paid).await.is_empty());
+    common::assert_gagal("DELETE", FAMILY_MEMBER);
+
+    // Negatif relasi: akun lain = 404 (KU-03) walau anggota keluarga punya pesanan; tanpa token = 401.
+    let r = w.delete_member(Some(&other.token), paid).await;
+    assert_eq!((r.status, rc(&r).as_str()), (404, "3001"), "{}", r.body);
+    let r = w.delete_member(None, paid).await;
+    assert_eq!((r.status, rc(&r).as_str()), (401, "2001"), "{}", r.body);
+    assert!(!w.member_deleted(paid).await);
+
+    // Check-in (belum selesai) tetap menahan; Selesai melepas.
+    w.advance(order, 3, "confirmed", "checked_in", "partner_system")
+        .await;
+    let r = w.delete_member(Some(&p.token), paid).await;
+    assert_eq!((r.status, rc(&r).as_str()), (409, "3219"), "{}", r.body);
+    assert!(!w.member_deleted(paid).await);
+    w.advance(order, 4, "checked_in", "completed", "partner_system")
+        .await;
+    let r = w.delete_member(Some(&p.token), paid).await;
+    assert_eq!((r.status, rc(&r).as_str()), (200, "0000"), "{}", r.body);
+    assert!(w.member_deleted(paid).await);
+    let actions = w.member_actions(paid).await;
+    assert!(
+        actions.contains(&"family_member_deleted".to_string()),
+        "{actions:?}"
+    );
+    common::assert_sukses("DELETE", FAMILY_MEMBER);
+    // Riwayat pesanan anggota keluarga yang dihapus tetap tersimpan (US-109 AC3).
+    let r = w.get(&p, &format!("{PATH}/{order}")).await;
+    assert_eq!((r.status, rc(&r).as_str()), (200, "0000"), "{}", r.body);
+    assert_eq!(r.json()["data"]["status"], "completed");
+
+    // Pesanan terkonfirmasi yang dibatalkan tidak menahan penghapusan.
+    let cancelled = w.family_member(&p).await;
+    let order = w.book_for(&p, &o, cancelled).await;
+    w.confirm(order).await;
+    let r = w.delete_member(Some(&p.token), cancelled).await;
+    assert_eq!((r.status, rc(&r).as_str()), (409, "3219"), "{}", r.body);
+    w.advance(order, 3, "confirmed", "cancelled_by_system", "system")
+        .await;
+    let r = w.delete_member(Some(&p.token), cancelled).await;
+    assert_eq!((r.status, rc(&r).as_str()), (200, "0000"), "{}", r.body);
+    assert!(w.member_deleted(cancelled).await);
+
+    // Pesanan yang belum dibayar (Menunggu pembayaran) tidak menahan penghapusan (AC2 hanya pesanan terbayar).
+    let unpaid = w.family_member(&p).await;
+    w.book_for(&p, &o, unpaid).await;
+    let r = w.delete_member(Some(&p.token), unpaid).await;
+    assert_eq!((r.status, rc(&r).as_str()), (200, "0000"), "{}", r.body);
+    assert!(w.member_deleted(unpaid).await);
+
+    // Pesanan terbayar penerima layanan lain di akun yang sama (pemilik akun) tidak menahan anggota keluarga lain.
+    let owners = w.book_for(&p, &o, p.owner).await;
+    w.confirm(owners).await;
+    let free = w.family_member(&p).await;
+    let r = w.delete_member(Some(&p.token), free).await;
+    assert_eq!((r.status, rc(&r).as_str()), (200, "0000"), "{}", r.body);
+    assert!(w.member_deleted(free).await);
 }

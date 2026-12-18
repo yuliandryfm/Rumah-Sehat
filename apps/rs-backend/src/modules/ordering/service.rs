@@ -834,6 +834,18 @@ pub async fn scheduled_paid_orders(
         .collect()
 }
 
+/// US-109 AC2: penerima layanan `care_recipient_id` masih punya pesanan terjadwal yang sudah dibayar dan belum selesai
+/// ("Terkonfirmasi" atau "Check-in", [`OrderStatus::is_paid_and_open`]). Dipanggil modul `profile` di transaksi
+/// penghapusan anggota keluarga sesudah baris anggota keluarga dikunci; pemanggil sudah memastikan relasi akun.
+pub async fn care_recipient_has_paid_open_order_in_tx(
+    conn: &mut sqlx::PgConnection,
+    care_recipient_id: Uuid,
+) -> Result<bool, OrderingError> {
+    repo::care_recipient_has_order_in(conn, care_recipient_id, &OrderStatus::paid_and_open_codes())
+        .await
+        .map_err(repo_err)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

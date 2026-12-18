@@ -99,6 +99,21 @@ impl OrderStatus {
     pub(super) const fn check_in_code_valid(self) -> bool {
         matches!(self, Self::Confirmed)
     }
+
+    /// Pesanan terjadwal yang sudah dibayar dan belum selesai (US-109 AC2): "Terkonfirmasi" (hanya dari pembayaran
+    /// yang ter-capture, KEPUTUSAN-1801) atau "Check-in". Status akhir dan "Menunggu pembayaran" tidak termasuk.
+    pub(super) const fn is_paid_and_open(self) -> bool {
+        matches!(self, Self::Confirmed | Self::CheckedIn)
+    }
+
+    /// Kode status [`Self::is_paid_and_open`] untuk filter SQL.
+    pub(super) fn paid_and_open_codes() -> Vec<String> {
+        Self::ALL
+            .into_iter()
+            .filter(|s| s.is_paid_and_open())
+            .map(|s| s.as_str().to_string())
+            .collect()
+    }
 }
 
 /// Pelaku pasien pada pesanan pendaftaran: hanya membuat pesanan (versi 1 "Menunggu pembayaran"). Pembatalan pasien
@@ -289,6 +304,26 @@ mod tests {
             .filter(|d| !d.send)
             .map(|d| d.slot.key)
             .collect()
+    }
+
+    // trace: US-109 AC2 (hanya pesanan terjadwal terbayar yang belum selesai menahan penghapusan anggota keluarga)
+    #[test]
+    fn only_confirmed_and_checked_in_are_paid_and_open() {
+        assert_eq!(
+            OrderStatus::paid_and_open_codes(),
+            vec!["confirmed".to_string(), "checked_in".to_string()]
+        );
+        for s in [
+            OrderStatus::AwaitingPayment,
+            OrderStatus::Expired,
+            OrderStatus::CancelledByPatient,
+            OrderStatus::CancelledByPartner,
+            OrderStatus::CancelledBySystem,
+            OrderStatus::PatientNoShow,
+            OrderStatus::Completed,
+        ] {
+            assert!(!s.is_paid_and_open(), "{s:?}");
+        }
     }
 
     // trace: US-1002 AC1 (PB-08 24 jam dan 1 jam sebelum jadwal), TC-US-1002-1, idempoten per lingkup

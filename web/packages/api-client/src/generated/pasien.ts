@@ -874,6 +874,7 @@ export interface paths {
         /**
          * Hapus anggota keluarga (US-109 AC3, soft delete): tidak tampil lagi, riwayat dan bukti tetap tersimpan.
          *     Menambahkan kembali NIK yang sama kemudian menjadi entri baru (US-109 AC4). Respons memuat daftar sesudahnya.
+         *     Ditolak selama anggota keluarga masih punya pesanan terjadwal terbayar yang belum selesai (US-109 AC2).
          */
         delete: operations["family_member_delete"];
         options?: never;
@@ -7250,6 +7251,15 @@ export interface operations {
             };
             /** @description Anggota keluarga tidak ada, sudah dihapus, atau bukan milik akun ini (KU-03). */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3219: anggota keluarga masih punya pesanan terjadwal yang sudah dibayar dan belum selesai (Terkonfirmasi atau Check-in); hapus setelah pesanan selesai atau dibatalkan (US-109 AC2). Tanpa efek. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

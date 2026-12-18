@@ -450,6 +450,29 @@ pub(super) async fn confirmed_scheduled(
     .map_err(map_db)
 }
 
+/// Ada pesanan untuk penerima layanan `care_recipient_id` yang statusnya salah satu dari `statuses` (US-109 AC2).
+/// Dibaca di transaksi pemanggil sesudah baris penerima layanan dikunci.
+pub(super) async fn care_recipient_has_order_in(
+    conn: &mut PgConnection,
+    care_recipient_id: Uuid,
+    statuses: &[String],
+) -> Result<bool, RepoError> {
+    sqlx::query_scalar!(
+        r#"SELECT EXISTS (
+             SELECT 1
+               FROM app.patient_order o
+               JOIN app.order_state s ON s.patient_order_id = o.id
+              WHERE o.care_recipient_id = $1
+                AND s.status = ANY($2)
+           ) AS "exists!""#,
+        care_recipient_id,
+        statuses,
+    )
+    .fetch_one(conn)
+    .await
+    .map_err(map_db)
+}
+
 /// Pesanan "Terkonfirmasi" yang jadwalnya dalam `(now, horizon]` dan punya lingkup pengingat PB-08 (`keys`, jarak
 /// `lead_secs` detik, berpasangan) yang waktunya sudah tiba, tidak lebih awal dari saat terkonfirmasi, dan belum
 /// diputuskan (US-1002). Jadwal terdekat dulu, paling banyak `fetch` ID. Aturan akhirnya tetap di

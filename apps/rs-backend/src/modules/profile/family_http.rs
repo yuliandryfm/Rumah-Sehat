@@ -313,6 +313,7 @@ async fn family_update(
 
 /// Hapus anggota keluarga (US-109 AC3, soft delete): tidak tampil lagi, riwayat dan bukti tetap tersimpan.
 /// Menambahkan kembali NIK yang sama kemudian menjadi entri baru (US-109 AC4). Respons memuat daftar sesudahnya.
+/// Ditolak selama anggota keluarga masih punya pesanan terjadwal terbayar yang belum selesai (US-109 AC2).
 #[utoipa::path(
     delete,
     path = "/patient/v1/family-members/{care_recipient_id}",
@@ -324,6 +325,7 @@ async fn family_update(
         (status = 200, description = "Dihapus; daftar anggota keluarga sesudahnya.", body = FamilyMemberListEnvelope, content_type = "application/json"),
         (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 404, description = "Anggota keluarga tidak ada, sudah dihapus, atau bukan milik akun ini (KU-03).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 409, description = "3219: anggota keluarga masih punya pesanan terjadwal yang sudah dibayar dan belum selesai (Terkonfirmasi atau Check-in); hapus setelah pesanan selesai atau dibatalkan (US-109 AC2). Tanpa efek.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
     )
 )]

@@ -708,6 +708,13 @@ pub mod codes {
         StatusCode::CONFLICT,
         "Jumlah anggota keluarga sudah mencapai batas. Hapus anggota keluarga yang tidak dipakai lebih dulu",
     );
+    /// Anggota keluarga yang masih punya pesanan terjadwal sudah dibayar dan belum selesai (Terkonfirmasi atau
+    /// Check-in) tidak dapat dihapus sampai pesanan selesai atau dibatalkan (US-109 AC2, TD-734(a)); tanpa efek.
+    pub const FAMILY_MEMBER_HAS_ACTIVE_ORDER: ResponseCode = ResponseCode::new(
+        "3219",
+        StatusCode::CONFLICT,
+        "Anggota keluarga ini masih punya pesanan terjadwal yang sudah dibayar. Hapus setelah pesanan selesai atau dibatalkan",
+    );
     /// Gerbang persetujuan pemesanan (US-104 AC4, AC5; TD-736): pasien belum menyetujui semua butir wajib versi teks
     /// persetujuan pemrosesan data yang berlaku; tanpa efek.
     pub const BOOKING_CONSENT_NOT_ACCEPTED: ResponseCode = ResponseCode::new(
@@ -801,7 +808,7 @@ pub mod codes {
     ];
 
     /// Semua kode modul; test registry mencocokkannya dengan §4 dokumen (dua arah).
-    pub const MODULE: [ResponseCode; 95] = [
+    pub const MODULE: [ResponseCode; 96] = [
         CSRF_REJECTED,
         REAUTHENTICATION_REQUIRED,
         PAYMENT_NOTIFICATION_REJECTED,
@@ -886,6 +893,7 @@ pub mod codes {
         NIK_ALREADY_IN_ACCOUNT,
         FAMILY_AGE_GROUP_CHANGED,
         FAMILY_MEMBER_LIMIT,
+        FAMILY_MEMBER_HAS_ACTIVE_ORDER,
         BOOKING_CONSENT_NOT_ACCEPTED,
         BOOKING_CONSENT_WITHDRAWN,
         BOOKING_PROCESSING_RESTRICTED,

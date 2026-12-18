@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT EXISTS (\n             SELECT 1\n               FROM app.patient_order o\n               JOIN app.order_state s ON s.patient_order_id = o.id\n              WHERE o.care_recipient_id = $1\n                AND s.status = ANY($2)\n           ) AS \"exists!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "exists!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "TextArray"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "634be8d5a3a6454510169753968ad1aa5bc18f4329e0e35da87e31d52bbb445c"
+}
