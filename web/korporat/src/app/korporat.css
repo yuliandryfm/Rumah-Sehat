@@ -832,3 +832,32 @@ h1, h2, h3 { font-family: var(--f-heading); }
 /* Tombol teks sejajar kiri dengan badge (padding tombol dikompensasi), target sentuh tetap tinggi kontrol. */
 .kp-undangan__aksi { margin-inline-start: calc(-1 * var(--s4)); white-space: nowrap; }
 @media (max-width: 599px) { .kp-ubin-grid--3 { grid-template-columns: minmax(0, 1fr); } } /* US-1912: ubin kehadiran bertumpuk di ponsel */
+
+/* Halaman bayar tiruan SIMULASI per metode ([USER] 2026-12-18): panel metode di kiri, rincian di kanan (>= 1024 px). */
+.kp-sim-tata { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s4); align-items: start; }
+.kp-sim-tata__utama { display: flex; flex-direction: column; gap: var(--s4); min-width: 0; }
+@media (min-width: 1024px) { .kp-sim-tata { grid-template-columns: minmax(0, 3fr) minmax(300px, 2fr); } }
+.kp-sim-nominal { display: flex; flex-wrap: wrap; gap: var(--s2) var(--s6); margin: 0; padding: var(--s3) var(--s4); border-radius: var(--r-md); background: var(--c-bg-neutral); }
+.kp-sim-nominal > div { display: flex; flex-direction: column; gap: 2px; }
+.kp-sim-nominal dt { color: var(--c-text-secondary); font-size: var(--t-body-sm-size); }
+.kp-sim-nominal dd { margin: 0; font-weight: 600; }
+.kp-sim-nominal__jumlah { font-family: var(--f-heading); font-size: var(--t-title-size); line-height: var(--t-title-line); font-weight: 700; }
+.kp-sim-qr { display: flex; flex-direction: column; align-items: center; gap: var(--s2); margin: 0; padding: var(--s4); border: 1px solid var(--c-border-divider); border-radius: var(--r-md); text-align: center; }
+.kp-sim-qr svg { display: block; width: 224px; max-width: 100%; height: auto; }
+.kp-sim-qr figcaption { display: flex; flex-direction: column; gap: 2px; }
+.kp-sim-qr figcaption span { color: var(--c-text-secondary); font-size: var(--t-body-sm-size); }
+.kp-sim-va { display: flex; flex-direction: column; gap: var(--s2); padding: var(--s4); border: 1px solid var(--c-border-divider); border-radius: var(--r-md); }
+.kp-sim-va p { margin: 0; }
+.kp-sim-va__label { color: var(--c-text-secondary); font-size: var(--t-body-sm-size); }
+/* 16 digit + 3 spasi tetap satu baris sampai lebar 320 px (ukuran mengikuti lebar layar). */
+.kp-sim-va__nomor { font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace; font-size: clamp(18px, 5.4vw, 26px); line-height: 1.3; font-weight: 700; white-space: nowrap; }
+.kp-sim-va__aksi { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s3); }
+.kp-sim-va__status { color: var(--c-text-secondary); font-size: var(--t-body-sm-size); }
+.kp-sim-va__catatan { color: var(--c-text-secondary); font-size: var(--t-caption-size); line-height: var(--t-caption-line); }
+.kp-sim-subjudul { margin: 0; font-size: var(--t-subtitle-size); line-height: var(--t-subtitle-line); font-weight: 700; }
+.kp-sim-langkah { margin: 0; padding-inline-start: var(--s5); display: flex; flex-direction: column; gap: var(--s1); }
+.kp-sim-kartu { display: flex; flex-direction: column; gap: var(--s3); }
+.kp-sim-kartu__baris { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s3); }
+@media (max-width: 359px) { .kp-sim-kartu__baris { grid-template-columns: minmax(0, 1fr); } }
+.kp-sim-hasil { justify-content: flex-start; }
+@media (max-width: 599px) { .kp-sim-hasil { flex-direction: column; align-items: stretch; } }

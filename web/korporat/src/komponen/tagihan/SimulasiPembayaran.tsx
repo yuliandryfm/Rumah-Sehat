@@ -3,12 +3,15 @@
 import { RC } from "@rs/api-client";
 import { Alert, Badge, Button, PageHeader, Skeleton } from "@rs/ui";
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { GalatAkses, adalahGalatAkses } from "../hr/GalatAkses.tsx";
 import { formatRupiah } from "../../lib/katalog/model.ts";
 import { buatKlienTagihan, type Gagal, type HasilSimulasi, type KlienTagihan, type SimulasiBayar } from "../../lib/tagihan/klien.ts";
 import { ruteInvoice } from "../../lib/tagihan/model.ts";
+import { jenisMetode, labelMetode } from "../../lib/tagihan/simulasi.ts";
 import { formatWib } from "../../lib/verifikasi/model.ts";
+import { KartuSimulasi } from "./KartuSimulasi.tsx";
+import { QrisSimulasi, VaSimulasi } from "./PanelMetodeSimulasi.tsx";
 import { labelStatusBayar } from "./PembayaranInvoice.tsx";
 
 export interface SimulasiPembayaranProps {
@@ -38,6 +41,10 @@ const PESAN_KODE: Readonly<Record<string, string>> = {
  * tombol: tidak ada uang yang berpindah. Pilihan hasil dijalankan server lewat notifikasi bertanda tangan dan cek status
  * yang sama dengan payment gateway sungguhan, jadi invoice hanya Lunas bila pembayaran berhasil terkonfirmasi. Di luar
  * mode simulasi server menjawab 404 sehingga halaman tampil "Data tidak ditemukan".
+ *
+ * Tampilan mengikuti metode percobaan ([USER] Telegram 2026-12-18): QRIS = QR statis berisi teks demo; virtual account
+ * = nomor VA tiruan, tombol salin, dan langkah bayar umum; kartu kredit = formulir kartu yang hanya diperiksa di
+ * peramban (tidak pernah dikirim ke server), lalu pilihan hasil. Panel metode hanya tampil selama menunggu pembayaran.
  */
 export function SimulasiPembayaran({ csrfToken, referensi, klien, arahkan }: SimulasiPembayaranProps) {
   const api = useMemo(() => klien ?? buatKlienTagihan(csrfToken), [klien, csrfToken]);
@@ -45,11 +52,20 @@ export function SimulasiPembayaran({ csrfToken, referensi, klien, arahkan }: Sim
   const [galat, setGalat] = useState<Gagal | null>(null);
   const [memproses, setMemproses] = useState<HasilSimulasi | null>(null);
   const [galatAksi, setGalatAksi] = useState<Gagal | null>(null);
+  /** Kartu SIMULASI sudah lolos cek format; hanya penanda, data kartu tidak pernah naik ke komponen ini. */
+  const [kartuDiterima, setKartuDiterima] = useState(false);
+  const judulHasil = useRef<HTMLHeadingElement>(null);
+
+  // Formulir kartu dilepas setelah lolos; fokus dipindah ke pilihan hasil supaya tidak jatuh ke awal halaman.
+  useEffect(() => {
+    if (kartuDiterima) judulHasil.current?.focus();
+  }, [kartuDiterima]);
 
   useEffect(() => {
     void (async () => {
       setData(null);
       setGalat(null);
+      setKartuDiterima(false);
       const h = await api.simulasi(referensi);
       if (h.ok) setData(h.data);
       else setGalat(h);
@@ -110,6 +126,22 @@ export function SimulasiPembayaran({ csrfToken, referensi, klien, arahkan }: Sim
 
   const p = data.attempt;
   const menunggu = p.status === "instruction_issued";
+  const jenis = jenisMetode(p.method_code);
+  const nominal = { jumlahIdr: p.amount_idr, batas: p.expires_at };
+  const panelMetode = !menunggu ? null : jenis === "qris" ? (
+    <QrisSimulasi {...nominal} />
+  ) : jenis === "va" ? (
+    <VaSimulasi {...nominal} kodeMetode={p.method_code} referensi={data.gateway_order_ref} />
+  ) : jenis === "kartu" && !kartuDiterima ? (
+    <KartuSimulasi
+      {...nominal}
+      onDiterima={() => {
+        setKartuDiterima(true);
+      }}
+    />
+  ) : null;
+  // Kartu: pilihan hasil baru tampil setelah formulir kartu simulasi lolos, seperti halaman kartu sesungguhnya.
+  const pilihHasil = menunggu && (jenis !== "kartu" || kartuDiterima);
   return (
     <section aria-labelledby="judul-simulasi" className="kp-halaman">
       <PageHeader
@@ -122,62 +154,74 @@ export function SimulasiPembayaran({ csrfToken, referensi, klien, arahkan }: Sim
         }
       />
       {penanda}
-      <section aria-labelledby="judul-rincian-simulasi" className="kp-panel">
-        <h2 id="judul-rincian-simulasi">Rincian pembayaran</h2>
-        <dl className="kp-profil">
-          <dt>Invoice</dt>
-          <dd>
-            <Link href={ruteInvoice(data.b2b_invoice_id)}>{data.invoice_number}</Link>
-          </dd>
-          <dt>Referensi pembayaran</dt>
-          <dd>{data.gateway_order_ref}</dd>
-          <dt>Metode</dt>
-          <dd>{p.method_code}</dd>
-          <dt>Total invoice</dt>
-          <dd>{formatRupiah(p.invoice_amount_idr)}</dd>
-          <dt>Biaya layanan pembayaran</dt>
-          <dd>{formatRupiah(p.fee_idr)}</dd>
-          <dt>Total dibayar</dt>
-          <dd>
-            <strong>{formatRupiah(p.amount_idr)}</strong>
-          </dd>
-          <dt>Bayar sebelum</dt>
-          <dd>{formatWib(p.expires_at)}</dd>
-          <dt>Status pembayaran</dt>
-          <dd>{labelStatusBayar(p)}</dd>
-        </dl>
-      </section>
-      {galatAksi === null ? null : (
-        <Alert variant="danger" title="Hasil simulasi belum dapat diterapkan">
-          {(galatAksi.kode === null ? undefined : PESAN_KODE[galatAksi.kode]) ?? galatAksi.pesan}
-        </Alert>
-      )}
-      {menunggu ? (
-        <section aria-labelledby="judul-pilih-hasil" className="kp-panel">
-          <h2 id="judul-pilih-hasil">Pilih hasil pembayaran (SIMULASI)</h2>
-          <p>Hasil diproses seperti pemberitahuan dari payment gateway. Invoice menjadi Lunas hanya bila pembayaran berhasil.</p>
-          <div className="kp-baris-aksi">
-            {PILIHAN.map((x) => (
-              <Button
-                key={x.hasil}
-                variant={x.varian}
-                onClick={() => void jalankan(x.hasil)}
-                disabled={memproses !== null && memproses !== x.hasil}
-                loading={memproses === x.hasil}
-                loadingLabel="Memproses simulasi..."
-              >
-                {x.label}
-              </Button>
-            ))}
-          </div>
+      <div className="kp-sim-tata">
+        <div className="kp-sim-tata__utama">
+          {panelMetode}
+          {jenis === "kartu" && kartuDiterima && menunggu ? (
+            <Alert variant="success" title="Format kartu simulasi valid">
+              Data kartu tidak dikirim ke server dan sudah dihapus dari halaman. Pilih hasil pembayaran di bawah.
+            </Alert>
+          ) : null}
+          {galatAksi === null ? null : (
+            <Alert variant="danger" title="Hasil simulasi belum dapat diterapkan">
+              {(galatAksi.kode === null ? undefined : PESAN_KODE[galatAksi.kode]) ?? galatAksi.pesan}
+            </Alert>
+          )}
+          {pilihHasil ? (
+            <section aria-labelledby="judul-pilih-hasil" className="kp-panel">
+              <h2 id="judul-pilih-hasil" ref={judulHasil} tabIndex={-1}>
+                Pilih hasil pembayaran (SIMULASI)
+              </h2>
+              <p>Hasil diproses seperti pemberitahuan dari payment gateway. Invoice menjadi Lunas hanya bila pembayaran berhasil.</p>
+              <div className="kp-baris-aksi kp-sim-hasil">
+                {PILIHAN.map((x) => (
+                  <Button
+                    key={x.hasil}
+                    variant={x.varian}
+                    onClick={() => void jalankan(x.hasil)}
+                    disabled={memproses !== null && memproses !== x.hasil}
+                    loading={memproses === x.hasil}
+                    loadingLabel="Memproses simulasi..."
+                  >
+                    {x.label}
+                  </Button>
+                ))}
+              </div>
+            </section>
+          ) : menunggu ? null : (
+            <Alert variant={p.status === "captured" ? "success" : "info"} title={labelStatusBayar(p)}>
+              {p.status === "captured"
+                ? "Pembayaran simulasi diterima dan invoice berstatus Lunas."
+                : "Pembayaran ini tidak lagi menunggu. Pilih metode lagi di halaman invoice untuk membuat pembayaran baru."}
+            </Alert>
+          )}
+        </div>
+        <section aria-labelledby="judul-rincian-simulasi" className="kp-panel kp-sim-tata__rincian">
+          <h2 id="judul-rincian-simulasi">Rincian pembayaran</h2>
+          <dl className="kp-profil kp-profil--rapat">
+            <dt>Invoice</dt>
+            <dd>
+              <Link href={ruteInvoice(data.b2b_invoice_id)}>{data.invoice_number}</Link>
+            </dd>
+            <dt>Referensi pembayaran</dt>
+            <dd>{data.gateway_order_ref}</dd>
+            <dt>Metode</dt>
+            <dd>{labelMetode(p.method_code)}</dd>
+            <dt>Total invoice</dt>
+            <dd>{formatRupiah(p.invoice_amount_idr)}</dd>
+            <dt>Biaya layanan pembayaran</dt>
+            <dd>{formatRupiah(p.fee_idr)}</dd>
+            <dt>Total dibayar</dt>
+            <dd>
+              <strong>{formatRupiah(p.amount_idr)}</strong>
+            </dd>
+            <dt>Bayar sebelum</dt>
+            <dd>{formatWib(p.expires_at)}</dd>
+            <dt>Status pembayaran</dt>
+            <dd>{labelStatusBayar(p)}</dd>
+          </dl>
         </section>
-      ) : (
-        <Alert variant={p.status === "captured" ? "success" : "info"} title={labelStatusBayar(p)}>
-          {p.status === "captured"
-            ? "Pembayaran simulasi diterima dan invoice berstatus Lunas."
-            : "Pembayaran ini tidak lagi menunggu. Pilih metode lagi di halaman invoice untuk membuat pembayaran baru."}
-        </Alert>
-      )}
+      </div>
       <p className="kp-tautan-kembali">
         <Link href={ruteInvoice(data.b2b_invoice_id)} prefetch={false}>
           Kembali ke invoice {data.invoice_number}
