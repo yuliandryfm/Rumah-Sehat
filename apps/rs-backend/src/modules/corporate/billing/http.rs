@@ -4,10 +4,13 @@
 //! sub-peran Keuangan; lainnya `403`, realm lain `401`, oleh middleware). CR-055: `GET /backoffice/v1/overdue-invoice-summary`
 //! (kartu Beranda staf) dengan kebijakan `policy::overdue_invoice_summary` (Keuangan atau Super Admin). CR-057 Paket 4A
 //! (US-1926 AC4-AC5): `POST .../{b2b_invoice_id}/tax-invoice-refs` dan `.../tax-invoice-refs/{tax_invoice_ref_id}/reversal`
-//! (nomor faktur pajak klinik, kebijakan `policy::finance_invoices`). Respons `no-store`.
+//! (nomor faktur pajak klinik, kebijakan `policy::finance_invoices`). US-1916 AC1 (TD-643):
+//! `GET /backoffice/v1/corporate-clients/{corporate_client_id}/invoices` (invoice satu perusahaan untuk panel Daftar
+//! perusahaan, kebijakan `policy::verifier`). Respons `no-store`.
 
 use super::dto::{
     BackofficeInvoiceListEnvelope, BackofficeInvoiceListParams, BackofficeInvoiceSummaryDto,
+    CorporateInvoiceListEnvelope, CorporateInvoiceSummaryDto, InvoiceListParams,
     InvoiceReplacementDto, InvoiceReplacementEnvelope, InvoiceReplacementRequest,
     OverdueInvoiceSummaryDto, OverdueInvoiceSummaryEnvelope, TaxInvoiceRefCreateRequest,
     TaxInvoiceRefCreatedEnvelope, TaxInvoiceRefDto, TaxInvoiceRefReversedEnvelope,
@@ -41,6 +44,7 @@ pub(super) fn router() -> PolicyRouter<AppState> {
         .routes(policy::finance_invoices(), routes!(record_tax_invoice_ref))
         .routes(policy::finance_invoices(), routes!(reverse_tax_invoice_ref))
         .routes(policy::overdue_invoice_summary(), routes!(overdue_summary))
+        .routes(policy::verifier(), routes!(list_company_invoices))
 }
 
 fn no_store(mut r: Response) -> Response {
@@ -339,6 +343,71 @@ async fn reverse_tax_invoice_ref(
     .await;
     match r {
         Ok(d) => no_store(ApiSuccess(Success::created(d).with_correlation_id(cid)).into_response()),
+        Err(e) => fail(&state, cid, e),
+    }
+}
+
+/// Invoice satu perusahaan untuk Verifikator, terbaru dulu (US-1916 AC1): nomor, paket, status (Terbit yang melewati
+/// jatuh tempo tampil Lewat jatuh tempo), tanggal terbit, jatuh tempo, total, dan nomor invoice yang digantikan. Tanpa
+/// NPWP, alamat, rekening, peserta, ringkasan, atau hasil. Perusahaan tidak ada, terhapus, atau ID rusak `404`.
+#[utoipa::path(
+    get,
+    path = "/backoffice/v1/corporate-clients/{corporate_client_id}/invoices",
+    tag = "corporate-verification",
+    operation_id = "corporate_client_invoice_list",
+    security(("bearer" = [])),
+    params(
+        ("corporate_client_id" = String, Path, description = "ID perusahaan (UUID)."),
+        InvoiceListParams
+    ),
+    responses(
+        (status = 200, description = "Invoice perusahaan.", body = CorporateInvoiceListEnvelope, content_type = "application/json"),
+        (status = 401, description = "Belum login, token tidak sah (termasuk token HR realm korporat), sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 403, description = "Akun tanpa sub-peran Verifikator.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 404, description = "Perusahaan tidak ada atau sudah dihapus.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 422, description = "Parameter tidak valid (cursor atau limit).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
+    )
+)]
+async fn list_company_invoices(
+    State(state): State<AppState>,
+    Extension(cid): Extension<CorrelationId>,
+    Path(raw): Path<String>,
+    params: Result<Query<InvoiceListParams>, QueryRejection>,
+) -> Response {
+    let r = async {
+        let client_id = Uuid::parse_str(&raw).map_err(|_| CorporateError::NotFound)?;
+        let Query(p) = params.map_err(|_| {
+            CorporateError::Validation(vec![FieldError::new(
+                "$query",
+                "invalid_format",
+                "Parameter tidak valid",
+            )])
+        })?;
+        let cursor = match p.cursor.as_deref().map(QueueCursor::parse) {
+            None => None,
+            Some(Some(c)) => Some(c),
+            Some(None) => {
+                return Err(CorporateError::Validation(vec![FieldError::new(
+                    "cursor",
+                    "invalid_format",
+                    "Cursor tidak valid",
+                )]));
+            }
+        };
+        let (items, meta) =
+            read::list_for_company(state.pool(), state.clock(), client_id, cursor, p.limit).await?;
+        let items = items
+            .into_iter()
+            .map(CorporateInvoiceSummaryDto::from_view)
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok((items, meta))
+    }
+    .await;
+    match r {
+        Ok((d, meta)) => {
+            no_store(ApiSuccess(Success::page(d, meta).with_correlation_id(cid)).into_response())
+        }
         Err(e) => fail(&state, cid, e),
     }
 }

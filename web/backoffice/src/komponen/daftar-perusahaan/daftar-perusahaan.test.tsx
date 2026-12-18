@@ -61,10 +61,13 @@ const gagal = (status: number, kode = "2003") => Promise.resolve(galatDaftarPeru
 const halaman = (items: readonly RingkasanPerusahaan[], nextCursor: string | null = null) => ok({ items, hasMore: nextCursor !== null, nextCursor });
 const tidakDipakai = () => Promise.reject(new Error("tidak dipanggil"));
 const riwayatKosong = () => ok<RiwayatStatus>({ status: "active", items: [] });
+const panelKosong = () => ok({ items: [], hasMore: false, nextCursor: null });
 const klien = (o: Partial<KlienDaftarPerusahaan>): KlienDaftarPerusahaan => ({
   daftar: tidakDipakai,
   daftarHr: tidakDipakai,
   riwayatStatus: riwayatKosong,
+  pesanan: panelKosong,
+  invoice: panelKosong,
   nonaktifkan: tidakDipakai,
   aktifkanKembali: tidakDipakai,
   ...o,

@@ -206,6 +206,21 @@ pub(super) async fn client_detail(
     .await
 }
 
+/// Status perusahaan yang belum dihapus lunak (ADR-003); `None` bila tidak ada atau terhapus. Dipakai rute
+/// backoffice yang membaca data satu perusahaan lewat ID di path (US-1916 AC1: pesanan dan invoice per perusahaan),
+/// supaya perusahaan tidak dikenal dijawab `404`, bukan daftar kosong.
+pub(super) async fn live_client_status(
+    pool: &PgPool,
+    corporate_client_id: Uuid,
+) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar!(
+        "SELECT status FROM app.corporate_client WHERE id = $1 AND deleted_at IS NULL",
+        corporate_client_id,
+    )
+    .fetch_optional(pool)
+    .await
+}
+
 /// Keputusan atas satu putaran pengajuan.
 pub(super) struct DecisionRow {
     pub(super) decision: String,

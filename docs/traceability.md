@@ -255,7 +255,7 @@ Pembagian fase `[UP-65]` `[UP-66]`, disetujui di Checkpoint 2 `[USER] C2-Q5, C2-
 | BR-133, BR-137, BR-138 | US-1905 (F3), US-1906 (F3) | EN-21 (F3) |
 | BR-134 | US-1917 (F3) | EN-21 (F3) |
 | BR-135 | US-1906, US-1911 (F3), US-1920 (CR-051) | — |
-| BR-136 | US-1901, US-1902, US-1903, US-1916 (F1; pesanan dan invoice US-1916 di F3) | F1-T98, F1-T101–F1-T106 (F1; F1-T102 dokumen) |
+| BR-136 | US-1901, US-1902, US-1903, US-1916 (F1; pesanan dan invoice per perusahaan US-1916 AC1 selesai 2026-12-18, KEPUTUSAN-1817) | F1-T98, F1-T101–F1-T106 (F1; F1-T102 dokumen) |
 | BR-139, BR-140 | US-1907, US-1908 (F3); US-1918, US-1919 (F1, CR-051) | — |
 | BR-141, BR-142 | US-1909, US-1910, US-1911 (F3), US-1920 (CR-051); CR-057: US-1921, US-1922, US-1925, US-1926, US-1928, US-1929 (US-1910 Won't untuk korporat) | Gerbang G-25 |
 | BR-143 | US-1915 (F3) | — |

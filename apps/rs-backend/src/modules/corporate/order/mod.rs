@@ -6,13 +6,15 @@
 //! `selection.rs`, `participant_repo.rs`). CR-051 P6 (US-1920): pembatalan pesanan oleh HR sebelum dibayar
 //! (`cancel.rs`, bersama `billing::order_cancel`). US-1911: penetapan jadwal setelah lunas oleh admin Ruang Sehat
 //! (`schedule.rs`) dan perubahan jadwal oleh Layanan Pelanggan setelah Terjadwal (`schedule_change.rs`, KEPUTUSAN-1791), daftar dan detail backoffice dengan penanda klinik tanpa integrasi aktif (`backoffice.rs`, TD-740(f)), dan layanan korporat peserta di aplikasi pasien (`patient_services.rs`), rute di `schedule_http.rs`. US-1912/US-1917 AC4: kehadiran peserta (`attendance.rs`, rute HR dan backoffice di
-//! `attendance_http.rs`; pesan rekanan lewat `corporate::api::record_partner_attendance`). Hanya [`router`] dan item yang diekspor ulang `corporate::api` yang terlihat di
+//! `attendance_http.rs`; pesan rekanan lewat `corporate::api::record_partner_attendance`). US-1916 AC1 (TD-643): pesanan
+//! satu perusahaan untuk panel Daftar perusahaan Verifikator (`backoffice::list_for_company`, rute `company_http.rs`). Hanya [`router`] dan item yang diekspor ulang `corporate::api` yang terlihat di
 //! luar submodul.
 
 pub(super) mod attendance;
 mod attendance_http;
 mod backoffice;
 mod cancel;
+mod company_http;
 mod confirm;
 pub(super) mod domain;
 pub(super) mod dto;
@@ -40,11 +42,13 @@ pub(super) fn router() -> PolicyRouter<AppState> {
     http::router().merge(attendance_http::hr_router())
 }
 
-/// Rute backoffice pesanan korporat (daftar, detail, penetapan jadwal US-1911, dan perubahan jadwal KEPUTUSAN-1791).
+/// Rute backoffice pesanan korporat (daftar, detail, penetapan jadwal US-1911, perubahan jadwal KEPUTUSAN-1791, dan
+/// pesanan satu perusahaan untuk Verifikator US-1916 AC1).
 pub(super) fn backoffice_router() -> PolicyRouter<AppState> {
     PolicyRouter::new()
         .merge(schedule_http::backoffice_router())
         .merge(attendance_http::backoffice_router())
+        .merge(company_http::backoffice_router())
 }
 
 /// Rute aplikasi pasien pesanan korporat (layanan korporat peserta dan jadwalnya, US-1911 AC3).

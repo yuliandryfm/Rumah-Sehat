@@ -7023,7 +7023,7 @@
       },
       "CorporateInvoiceSummaryDto": {
         "type": "object",
-        "description": "Satu invoice di daftar invoice perusahaan Anda (KR-27). Tanpa NPWP, alamat, rekening, dan peserta.",
+        "description": "Satu invoice di daftar invoice satu perusahaan (HR untuk perusahaannya, KR-27; Verifikator di panel Daftar\nperusahaan, US-1916 AC1). Tanpa NPWP, alamat, rekening, dan peserta.",
         "required": [
           "b2b_invoice_id",
           "invoice_number",
@@ -8455,7 +8455,7 @@
       },
       "CorporateOrderSummaryDto": {
         "type": "object",
-        "description": "Satu pesanan di daftar pesanan perusahaan Anda.",
+        "description": "Satu pesanan di daftar pesanan satu perusahaan (HR untuk perusahaannya; Verifikator di panel Daftar perusahaan,\nUS-1916 AC1). Tanpa harga, alamat on-site, dan data peserta.",
         "required": [
           "corporate_order_id",
           "created_at",

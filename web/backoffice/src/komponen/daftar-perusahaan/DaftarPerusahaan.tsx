@@ -25,6 +25,7 @@ import {
 import { LABEL_ORIGIN, type StatusPerusahaan } from "../../lib/perusahaan/model.ts";
 import { formatWib } from "../../lib/verifikasi/model.ts";
 import { Halaman } from "../Halaman.tsx";
+import { PesananInvoicePerusahaan } from "./PesananInvoicePerusahaan.tsx";
 
 export interface DaftarPerusahaanProps {
   readonly csrfToken: string;
@@ -69,8 +70,9 @@ function PetunjukStatus({ p, hr }: { p: RingkasanPerusahaan; hr: DaftarHr | null
 
 /**
  * Daftar perusahaan untuk Verifikator (US-1916 bagian K1, wireframe C13 bagian 3): saring status, cari nama badan usaha
- * atau NIB persis, terbaru dulu. Panel: status, sumber, NIB tersamar, waktu, dan anggota HR (email tersamar; membuka
- * daftar HR dicatat E-05 di server). Tanpa NPWP, alamat, telepon, ringkasan, atau hasil peserta (AC1). Otorisasi
+ * atau NIB persis, terbaru dulu. Panel: status, sumber, NIB tersamar, waktu, anggota HR (email tersamar; membuka
+ * daftar HR dicatat E-05 di server), serta pesanan dan invoice perusahaan (AC1, TD-643). Tanpa NPWP, alamat, telepon,
+ * ringkasan, atau hasil peserta (AC1). Otorisasi
  * (hanya Verifikator) tetap di API Rust; 403 menampilkan layar tanpa akses (AC3).
  */
 export function DaftarPerusahaan({ csrfToken, klien }: DaftarPerusahaanProps) {
@@ -242,8 +244,9 @@ export function DaftarPerusahaan({ csrfToken, klien }: DaftarPerusahaanProps) {
       judul="Daftar perusahaan"
       bantu={
         <>
-          Semua perusahaan member, terbaru di atas. NIB tampil tersamar; NPWP, alamat, dan dokumen hanya di Verifikasi perusahaan. Membuka
-          anggota HR suatu perusahaan dicatat di audit log. Semua waktu dalam WIB.
+          Semua perusahaan member, terbaru di atas. Buka perusahaan untuk melihat anggota HR, pesanan, dan invoice-nya. NIB tampil
+          tersamar; NPWP, alamat, dan dokumen hanya di Verifikasi perusahaan. Membuka anggota HR suatu perusahaan dicatat di audit log.
+          Semua waktu dalam WIB, kecuali jadwal pelaksanaan yang mengikuti zona lokasi.
         </>
       }
     >
@@ -441,6 +444,12 @@ export function DaftarPerusahaan({ csrfToken, klien }: DaftarPerusahaanProps) {
                 </div>
               </>
             )}
+            <PesananInvoicePerusahaan
+              key={pilihan.corporate_client_id}
+              api={api}
+              idPerusahaan={pilihan.corporate_client_id}
+              namaPerusahaan={pilihan.legal_name}
+            />
             <h3 className="bo-subjudul">Status perusahaan</h3>
             {berhasil === null ? null : (
               <Alert variant="success" title="Status tersimpan">

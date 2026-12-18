@@ -109,7 +109,8 @@ pub(super) struct CorporateOrderListParams {
     pub(super) limit: Option<i64>,
 }
 
-/// Satu pesanan di daftar pesanan perusahaan Anda.
+/// Satu pesanan di daftar pesanan satu perusahaan (HR untuk perusahaannya; Verifikator di panel Daftar perusahaan,
+/// US-1916 AC1). Tanpa harga, alamat on-site, dan data peserta.
 #[derive(Debug, Serialize, ToSchema)]
 pub(super) struct CorporateOrderSummaryDto {
     #[schema(example = "01890a5d-ac96-774b-bcce-b302099a8057")]

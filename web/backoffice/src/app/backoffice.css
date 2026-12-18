@@ -581,7 +581,9 @@ button.bo-antre-item:focus-visible { outline: none; box-shadow: var(--focus-ring
 .bo-dp-ponsel { display: none; }
 /* Nilai tersamar (NIB, email) tidak dipotong di tengah; nama badan usaha tetap boleh dipatahkan. */
 .bo-dp-utuh { overflow-wrap: normal; white-space: nowrap; }
-.bo-tabel--perusahaan th[scope="row"], .bo-tabel--hr th[scope="row"] { overflow-wrap: anywhere; }
+.bo-tabel--perusahaan th[scope="row"], .bo-tabel--hr th[scope="row"], .bo-tabel--panel th[scope="row"] { overflow-wrap: anywhere; }
+/* US-1916 AC1 (TD-643): pesanan dan invoice di panel perusahaan; tiga kolom, status tidak dipatah, total rata kanan. */
+.bo-tabel--panel td:last-child { white-space: nowrap; }
 /* US-1916 AC2: riwayat penonaktifan/pengaktifan kembali di panel; garis waktu sederhana, alasan petugas apa adanya. */
 .bo-riwayat-status { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--s2); }
 .bo-riwayat-status li { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; border: 1px solid var(--c-bo4h-garis); border-radius: 12px; background: var(--c-bo4h-kanvas); min-width: 0; }
@@ -590,9 +592,11 @@ button.bo-antre-item:focus-visible { outline: none; box-shadow: var(--focus-ring
 @media (max-width: 599px) {
   .bo-dp-opsional { display: none; }
   .bo-dp-ponsel { display: block; }
-  .bo-tabel--perusahaan th, .bo-tabel--perusahaan td, .bo-tabel--hr th, .bo-tabel--hr td { padding: 10px 8px; }
+  .bo-tabel--perusahaan th, .bo-tabel--perusahaan td, .bo-tabel--hr th, .bo-tabel--hr td,
+  .bo-tabel--panel th, .bo-tabel--panel td { padding: 10px 8px; }
   /* Lencana yang terlipat dua baris tetap berbentuk kotak membulat, bukan lingkaran. */
-  .bo-tabel--perusahaan .rs-badge, .bo-tabel--hr .rs-badge { border-radius: 8px; }
+  .bo-tabel--perusahaan .rs-badge, .bo-tabel--hr .rs-badge, .bo-tabel--panel .rs-badge { border-radius: 8px; }
+  .bo-tabel--panel td:last-child { white-space: normal; }
 }
 
 /* Biaya layanan pembayaran korporat (CR-057 Paket 1C): tiga kelompok metode berdampingan, kotak pratinjau perhitungan */

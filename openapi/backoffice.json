@@ -6286,6 +6286,222 @@
         ]
       }
     },
+    "/backoffice/v1/corporate-clients/{corporate_client_id}/invoices": {
+      "get": {
+        "tags": [
+          "corporate-verification"
+        ],
+        "summary": "Invoice satu perusahaan untuk Verifikator, terbaru dulu (US-1916 AC1): nomor, paket, status (Terbit yang melewati\njatuh tempo tampil Lewat jatuh tempo), tanggal terbit, jatuh tempo, total, dan nomor invoice yang digantikan. Tanpa\nNPWP, alamat, rekening, peserta, ringkasan, atau hasil. Perusahaan tidak ada, terhapus, atau ID rusak `404`.",
+        "operationId": "corporate_client_invoice_list",
+        "parameters": [
+          {
+            "name": "corporate_client_id",
+            "in": "path",
+            "description": "ID perusahaan (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Cursor dari `data.next_cursor` halaman sebelumnya (opaque).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Jumlah item (1-100, bawaan 20).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "maximum": 100,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Invoice perusahaan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CorporateInvoiceListEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah (termasuk token HR realm korporat), sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Akun tanpa sub-peran Verifikator.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Perusahaan tidak ada atau sudah dihapus.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Parameter tidak valid (cursor atau limit).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/backoffice/v1/corporate-clients/{corporate_client_id}/orders": {
+      "get": {
+        "tags": [
+          "corporate-verification"
+        ],
+        "summary": "Pesanan satu perusahaan untuk Verifikator, terbaru dulu (US-1916 AC1): paket, klinik pelaksana, lokasi, jumlah\npeserta, status, dan jadwal berlaku bila sudah dijadwalkan. Tanpa harga, alamat on-site, data peserta, ringkasan,\natau hasil. Perusahaan tidak ada, terhapus, atau ID rusak `404`.",
+        "operationId": "corporate_client_order_list",
+        "parameters": [
+          {
+            "name": "corporate_client_id",
+            "in": "path",
+            "description": "ID perusahaan (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Cursor dari `data.next_cursor` halaman sebelumnya (opaque).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Jumlah item (1-100, bawaan 20).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "maximum": 100,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Pesanan perusahaan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CorporateOrderListEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah (termasuk token HR realm korporat), sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Akun tanpa sub-peran Verifikator.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Perusahaan tidak ada atau sudah dihapus.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Parameter tidak valid (cursor atau limit).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/backoffice/v1/corporate-clients/{corporate_client_id}/reactivate": {
       "post": {
         "tags": [
@@ -20411,6 +20627,50 @@
           "super_admin"
         ]
       },
+      "CorporateInvoiceListEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons daftar invoice perusahaan Anda.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/CorporateInvoicePageData"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "CorporateInvoicePageData": {
+        "type": "object",
+        "description": "`data` daftar berpaginasi kursor, sama dengan `envelope::ItemPage`.",
+        "required": [
+          "items",
+          "next_cursor",
+          "has_more"
+        ],
+        "properties": {
+          "has_more": {
+            "type": "boolean",
+            "description": "Apakah masih ada data setelah halaman ini."
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CorporateInvoiceSummaryDto"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Cursor halaman berikutnya; `null` bila tidak ada."
+          }
+        }
+      },
       "CorporateInvoiceStatusDto": {
         "type": "string",
         "description": "Status invoice B2B (UP-80).",
@@ -20420,6 +20680,66 @@
           "overdue",
           "cancelled"
         ]
+      },
+      "CorporateInvoiceSummaryDto": {
+        "type": "object",
+        "description": "Satu invoice di daftar invoice satu perusahaan (HR untuk perusahaannya, KR-27; Verifikator di panel Daftar\nperusahaan, US-1916 AC1). Tanpa NPWP, alamat, rekening, dan peserta.",
+        "required": [
+          "b2b_invoice_id",
+          "invoice_number",
+          "corporate_order_id",
+          "service_name",
+          "status",
+          "issue_date",
+          "due_date",
+          "total_idr"
+        ],
+        "properties": {
+          "b2b_invoice_id": {
+            "type": "string",
+            "example": "01890a5d-ac96-774b-bcce-b302099a8057"
+          },
+          "corporate_order_id": {
+            "type": "string",
+            "example": "01890a5d-ac96-774b-bcce-b302099a8056"
+          },
+          "due_date": {
+            "type": "string",
+            "format": "date",
+            "example": "2026-12-20"
+          },
+          "invoice_number": {
+            "type": "string",
+            "example": "IV-261206-7K3QXP"
+          },
+          "issue_date": {
+            "type": "string",
+            "format": "date",
+            "example": "2026-12-06"
+          },
+          "replaces_invoice_number": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Nomor invoice yang digantikan bila ini invoice pengganti (US-1909 AC2).",
+            "example": "IV-261205-AAAAAA"
+          },
+          "service_name": {
+            "type": "string",
+            "description": "Nama paket (uraian baris invoice, salinan saat konfirmasi).",
+            "example": "Paket MCU dasar"
+          },
+          "status": {
+            "$ref": "#/components/schemas/CorporateInvoiceStatusDto",
+            "description": "Status yang dilihat HR: Terbit yang melewati jatuh tempo tampil `overdue` (US-1909 AC5)."
+          },
+          "total_idr": {
+            "type": "integer",
+            "format": "int64",
+            "example": 3052500
+          }
+        }
       },
       "CorporateLegalChangeStatusDto": {
         "type": "string",
@@ -20463,6 +20783,22 @@
           "delivery_abandoned"
         ]
       },
+      "CorporateOrderListEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons daftar pesanan korporat.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/CorporateOrderPageData"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
       "CorporateOrderLocationDto": {
         "type": "string",
         "description": "Lokasi pelaksanaan.",
@@ -20470,6 +20806,34 @@
           "onsite",
           "partner_site"
         ]
+      },
+      "CorporateOrderPageData": {
+        "type": "object",
+        "description": "`data` daftar berpaginasi kursor, sama dengan `envelope::ItemPage`.",
+        "required": [
+          "items",
+          "next_cursor",
+          "has_more"
+        ],
+        "properties": {
+          "has_more": {
+            "type": "boolean",
+            "description": "Apakah masih ada data setelah halaman ini."
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CorporateOrderSummaryDto"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Cursor halaman berikutnya; `null` bila tidak ada."
+          }
+        }
       },
       "CorporateOrderPartnerIntegrationDto": {
         "type": "object",
@@ -20659,6 +21023,80 @@
           "cancelled",
           "closed_manually"
         ]
+      },
+      "CorporateOrderSummaryDto": {
+        "type": "object",
+        "description": "Satu pesanan di daftar pesanan satu perusahaan (HR untuk perusahaannya; Verifikator di panel Daftar perusahaan,\nUS-1916 AC1). Tanpa harga, alamat on-site, dan data peserta.",
+        "required": [
+          "corporate_order_id",
+          "created_at",
+          "status",
+          "service_name",
+          "partner_name",
+          "location_kind",
+          "participant_count"
+        ],
+        "properties": {
+          "corporate_order_id": {
+            "type": "string",
+            "example": "01890a5d-ac96-774b-bcce-b302099a8057"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "location_kind": {
+            "$ref": "#/components/schemas/CorporateOrderLocationDto"
+          },
+          "package_kind": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PackageKind",
+                "description": "Jenis paket korporat; kosong bila jenis layanan itu kemudian dikeluarkan dari katalog korporat."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "participant_count": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Jumlah peserta yang dipesan.",
+            "example": 25,
+            "minimum": 1
+          },
+          "partner_name": {
+            "type": "string",
+            "description": "Nama rekanan pelaksana.",
+            "example": "Klinik Sehat Sentosa"
+          },
+          "schedule_starts_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Saat mulai pelaksanaan menurut jadwal berlaku (RFC 3339) bila pesanan sudah dijadwalkan; kosong bila belum.\nDitampilkan dalam zona `schedule_time_zone` (AB-40).",
+            "example": "2027-01-20T01:00:00Z"
+          },
+          "schedule_time_zone": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Zona waktu lokasi jadwal (nama IANA, mis. `Asia/Makassar`) bila pesanan sudah dijadwalkan.",
+            "example": "Asia/Makassar"
+          },
+          "service_name": {
+            "type": "string",
+            "description": "Nama paket saat ini (jenis layanan di master Ruang Sehat, dibaca langsung; salinan nama saat\nkonfirmasi menyusul bersama harga terkunci, TD-353).",
+            "example": "Paket MCU dasar"
+          },
+          "status": {
+            "$ref": "#/components/schemas/CorporateOrderStatusDto"
+          }
+        }
       },
       "CorporatePaymentMethodFeeRequest": {
         "type": "object",

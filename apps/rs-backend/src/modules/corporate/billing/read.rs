@@ -1,5 +1,5 @@
-//! Pembacaan invoice B2B (CR-047 Paket 5b, US-1909 AC1, AC4, AC5): daftar dan detail untuk HR perusahaannya, dan
-//! daftar lintas perusahaan untuk Keuangan.
+//! Pembacaan invoice B2B (CR-047 Paket 5b, US-1909 AC1, AC4, AC5): daftar dan detail untuk HR perusahaannya,
+//! daftar lintas perusahaan untuk Keuangan, dan daftar satu perusahaan untuk Verifikator (US-1916 AC1).
 //!
 //! Isolasi tenant (ADR-028 butir 1, US-1909 AC4): perusahaan HR selalu dari `CorporateScope`. Daftar memfilter
 //! perusahaan di query. Detail menerima ID (UUID) atau nomor invoice; pemiliknya dibaca lebih dulu lalu
@@ -202,10 +202,21 @@ pub(super) async fn list(
     limit: Option<i64>,
 ) -> Result<(Vec<InvoiceSummaryView>, Meta), CorporateError> {
     require_active(scope)?;
+    client_page(pool, clock, scope.corporate_client_id(), cursor, limit).await
+}
+
+/// Satu halaman invoice perusahaan `client_id` (filter perusahaan di query, ADR-028 butir 1).
+async fn client_page(
+    pool: &PgPool,
+    clock: &dyn Clock,
+    client_id: Uuid,
+    cursor: Option<QueueCursor>,
+    limit: Option<i64>,
+) -> Result<(Vec<InvoiceSummaryView>, Meta), CorporateError> {
     let limit = page_size(limit)?;
     let rows = repo::list_for_client(
         pool,
-        scope.corporate_client_id(),
+        client_id,
         cursor.map(|c| c.submitted_at),
         cursor.map(|c| c.id),
         limit.saturating_add(1),
@@ -213,6 +224,24 @@ pub(super) async fn list(
     .await
     .map_err(db)?;
     page(rows, limit, wib_date(clock.now()))
+}
+
+/// Invoice satu perusahaan untuk panel Daftar perusahaan Verifikator (US-1916 AC1 "pesanan dan invoice", TD-643),
+/// terbaru dulu, berhalaman kursor, dengan bentuk dan status yang sama dengan daftar HR (Terbit yang melewati jatuh
+/// tempo dibaca Lewat jatuh tempo). Perusahaan tidak ada atau terhapus = `NotFound`. Tanpa NPWP, alamat, rekening,
+/// peserta, dan audit baca (sama dengan daftar Keuangan).
+pub(super) async fn list_for_company(
+    pool: &PgPool,
+    clock: &dyn Clock,
+    client_id: Uuid,
+    cursor: Option<QueueCursor>,
+    limit: Option<i64>,
+) -> Result<(Vec<InvoiceSummaryView>, Meta), CorporateError> {
+    crate::modules::corporate::repo::live_client_status(pool, client_id)
+        .await
+        .map_err(db)?
+        .ok_or(CorporateError::NotFound)?;
+    client_page(pool, clock, client_id, cursor, limit).await
 }
 
 /// Daftar invoice semua perusahaan untuk Keuangan (TD-441), terbaru dulu. `status` (CR-055) menyaring menurut status

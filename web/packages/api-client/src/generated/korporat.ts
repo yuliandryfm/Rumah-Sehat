@@ -1635,7 +1635,10 @@ export interface components {
          * @enum {string}
          */
         CorporateInvoiceStatusDto: "issued" | "paid" | "overdue" | "cancelled";
-        /** @description Satu invoice di daftar invoice perusahaan Anda (KR-27). Tanpa NPWP, alamat, rekening, dan peserta. */
+        /**
+         * @description Satu invoice di daftar invoice satu perusahaan (HR untuk perusahaannya, KR-27; Verifikator di panel Daftar
+         *     perusahaan, US-1916 AC1). Tanpa NPWP, alamat, rekening, dan peserta.
+         */
         CorporateInvoiceSummaryDto: {
             /** @example 01890a5d-ac96-774b-bcce-b302099a8057 */
             b2b_invoice_id: string;
@@ -2343,7 +2346,10 @@ export interface components {
          * @enum {string}
          */
         CorporateOrderStatusDto: "awaiting_payment" | "paid_awaiting_schedule" | "scheduled" | "completed" | "cancelled" | "closed_manually";
-        /** @description Satu pesanan di daftar pesanan perusahaan Anda. */
+        /**
+         * @description Satu pesanan di daftar pesanan satu perusahaan (HR untuk perusahaannya; Verifikator di panel Daftar perusahaan,
+         *     US-1916 AC1). Tanpa harga, alamat on-site, dan data peserta.
+         */
         CorporateOrderSummaryDto: {
             /** @example 01890a5d-ac96-774b-bcce-b302099a8057 */
             corporate_order_id: string;

@@ -278,7 +278,8 @@ envelope_schema!(
     }
 );
 
-/// Satu invoice di daftar invoice perusahaan Anda (KR-27). Tanpa NPWP, alamat, rekening, dan peserta.
+/// Satu invoice di daftar invoice satu perusahaan (HR untuk perusahaannya, KR-27; Verifikator di panel Daftar
+/// perusahaan, US-1916 AC1). Tanpa NPWP, alamat, rekening, dan peserta.
 #[derive(Debug, Serialize, ToSchema)]
 pub(super) struct CorporateInvoiceSummaryDto {
     #[schema(example = "01890a5d-ac96-774b-bcce-b302099a8057")]

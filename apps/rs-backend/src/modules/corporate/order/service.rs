@@ -227,10 +227,22 @@ pub(super) async fn list(
     limit: Option<i64>,
 ) -> Result<(Vec<OrderListItem>, Meta), CorporateError> {
     require_active(scope)?;
+    list_for_client(pool, scope.corporate_client_id(), cursor, limit).await
+}
+
+/// Satu halaman pesanan perusahaan `client_id`, terbaru dulu, dengan jadwal berlaku bila ada. Pemanggil yang
+/// menetapkan `client_id`: HR lewat [`list`] (perusahaan dari `CorporateScope`, ADR-028 butir 1) atau Verifikator
+/// lewat [`super::backoffice::list_for_company`] (US-1916 AC1).
+pub(super) async fn list_for_client(
+    pool: &PgPool,
+    client_id: Uuid,
+    cursor: Option<QueueCursor>,
+    limit: Option<i64>,
+) -> Result<(Vec<OrderListItem>, Meta), CorporateError> {
     let limit = page_size(limit)?;
     let mut rows = repo::list_orders(
         pool,
-        scope.corporate_client_id(),
+        client_id,
         cursor.map(|c| c.submitted_at),
         cursor.map(|c| c.id),
         limit.saturating_add(1),

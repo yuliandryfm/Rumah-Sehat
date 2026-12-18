@@ -1,6 +1,15 @@
 import { createBackofficeClient, RC, bacaData, bacaGalat, bacaHalaman } from "@rs/api-client";
 import { BASIS_BFF, type Gagal, type Hasil, type OpsiKlien } from "../verifikasi/klien.ts";
-import type { DaftarHr, HasilUbahStatus, RiwayatStatus, RingkasanPerusahaan, Saringan } from "./model.ts";
+import {
+  UKURAN_HALAMAN_PANEL,
+  type DaftarHr,
+  type HasilUbahStatus,
+  type InvoicePerusahaan,
+  type PesananPerusahaan,
+  type RiwayatStatus,
+  type RingkasanPerusahaan,
+  type Saringan,
+} from "./model.ts";
 
 export type { Gagal, Hasil };
 
@@ -44,6 +53,13 @@ export interface HalamanPerusahaan {
   readonly nextCursor: string | null;
 }
 
+/** Satu muatan pesanan atau invoice di panel, terbaru dulu. */
+export interface HalamanPanel<T> {
+  readonly items: readonly T[];
+  readonly hasMore: boolean;
+  readonly nextCursor: string | null;
+}
+
 export interface KlienDaftarPerusahaan {
   /** Satu halaman daftar perusahaan (terbaru dulu) menurut saringan; tanpa audit (data badan usaha saja). */
   daftar(saringan: Saringan, cursor?: string): Promise<Hasil<HalamanPerusahaan>>;
@@ -51,6 +67,10 @@ export interface KlienDaftarPerusahaan {
   daftarHr(idPerusahaan: string): Promise<Hasil<DaftarHr>>;
   /** Status saat ini dan riwayat penonaktifan/pengaktifan kembali (US-1916 AC2). */
   riwayatStatus(idPerusahaan: string): Promise<Hasil<RiwayatStatus>>;
+  /** Pesanan satu perusahaan, terbaru dulu (US-1916 AC1); tanpa harga per peserta dan data peserta. */
+  pesanan(idPerusahaan: string, cursor?: string): Promise<Hasil<HalamanPanel<PesananPerusahaan>>>;
+  /** Invoice satu perusahaan, terbaru dulu (US-1916 AC1); tanpa NPWP, alamat, rekening, dan peserta. */
+  invoice(idPerusahaan: string, cursor?: string): Promise<Hasil<HalamanPanel<InvoicePerusahaan>>>;
   /** Menonaktifkan perusahaan Aktif dengan alasan tertulis (US-1916 AC2); dicatat E-10 di server. */
   nonaktifkan(idPerusahaan: string, alasan: string): Promise<Hasil<HasilUbahStatus>>;
   /** Mengaktifkan kembali perusahaan Nonaktif dengan alasan tertulis (TD-51); dicatat E-10 di server. */
@@ -111,6 +131,26 @@ export function buatKlienDaftarPerusahaan(csrfToken: string, opsi: OpsiKlien = {
       kerjakan(
         c.GET("/backoffice/v1/corporate-clients/{corporate_client_id}/status-changes", { params: { path: { corporate_client_id: id } } }),
         (r) => bacaData(r.data) as RiwayatStatus,
+      ),
+    pesanan: (id, cursor) =>
+      kerjakan(
+        c.GET("/backoffice/v1/corporate-clients/{corporate_client_id}/orders", {
+          params: {
+            path: { corporate_client_id: id },
+            query: { limit: UKURAN_HALAMAN_PANEL, ...(cursor === undefined ? {} : { cursor }) },
+          },
+        }),
+        (r) => bacaHalaman<PesananPerusahaan>(r.data),
+      ),
+    invoice: (id, cursor) =>
+      kerjakan(
+        c.GET("/backoffice/v1/corporate-clients/{corporate_client_id}/invoices", {
+          params: {
+            path: { corporate_client_id: id },
+            query: { limit: UKURAN_HALAMAN_PANEL, ...(cursor === undefined ? {} : { cursor }) },
+          },
+        }),
+        (r) => bacaHalaman<InvoicePerusahaan>(r.data),
       ),
     nonaktifkan: (id, alasan) =>
       kerjakan(

@@ -5,6 +5,8 @@
 //!   jadwal" sebagai antrean penjadwalan).
 //! - [`detail`]: satu pesanan dengan linimasa status, jadwal bila ada, dan zona waktu rekanan pelaksana (AB-40) untuk
 //!   isian jadwal.
+//! - [`list_for_company`]: pesanan satu perusahaan untuk panel Daftar perusahaan Verifikator (US-1916 AC1, TD-643),
+//!   bentuk daftar HR tanpa penanda integrasi.
 //!
 //! Penanda integrasi: setiap pesanan membawa status integrasi rekanan pelaksana (`partner.integration_status`, DD A5.1)
 //! dan apakah rekanan punya konfigurasi keluar (URL webhook aktif dan klien integrasi aktif) saat dibaca. "Diteruskan
@@ -28,10 +30,11 @@ use super::partner_message::CORPORATE_ORDER_ENTITY;
 use super::repo::{self, BackofficeOrderRow};
 use super::schedule::{self, ScheduleView};
 use super::schedule_change::{self, ScheduleChangeView};
-use super::service::{self, HistoryView, OrderView, ScheduleBrief, db_error};
+use super::service::{self, HistoryView, OrderListItem, OrderView, ScheduleBrief, db_error};
 use crate::modules::catalog::api as catalog;
 use crate::modules::corporate::domain::QueueCursor;
 use crate::modules::corporate::error::CorporateError;
+use crate::modules::corporate::repo as corporate_repo;
 use crate::modules::integration_gateway::api::{self as gateway, PartnerDeliveryIssue};
 use envelope::Meta;
 use foundation::Uuid;
@@ -203,6 +206,23 @@ pub(super) async fn list(
             has_more,
         },
     ))
+}
+
+/// Pesanan satu perusahaan untuk panel detail Daftar perusahaan Verifikator (US-1916 AC1 "pesanan dan invoice"),
+/// terbaru dulu, berhalaman kursor, dengan bentuk daftar HR yang sama (paket, klinik, lokasi, jumlah peserta, status,
+/// jadwal berlaku): tanpa harga, alamat on-site, data peserta, ringkasan, maupun hasil. Perusahaan tidak ada atau
+/// terhapus = `NotFound` (bukan daftar kosong). Tanpa audit baca (tidak ada data pribadi, sama dengan [`list`]).
+pub(super) async fn list_for_company(
+    pool: &PgPool,
+    client_id: Uuid,
+    cursor: Option<QueueCursor>,
+    limit: Option<i64>,
+) -> Result<(Vec<OrderListItem>, Meta), CorporateError> {
+    corporate_repo::live_client_status(pool, client_id)
+        .await
+        .map_err(db_error)?
+        .ok_or(CorporateError::NotFound)?;
+    service::list_for_client(pool, client_id, cursor, limit).await
 }
 
 /// Detail pesanan `order_id` dari perusahaan mana pun. Tidak ada = `NotFound`.

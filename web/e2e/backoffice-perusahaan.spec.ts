@@ -222,3 +222,106 @@ test("DP-4: Keuangan tidak melihat menu, layar /perusahaan tanpa akses, API 403;
   expect(r.status).toBe(404);
   expect(r.teks).not.toContain(terhapus.nama);
 });
+
+/**
+ * Pesanan Menunggu pembayaran on-site di klinik baru beserta invoice Terbit bertanggal terbit `hariLalu` hari lalu (WIB),
+ * jatuh tempo +14 hari (pola test Rust `corporate_client_activity.rs`; nominal tetap, CHECK skema menjaga konsistensi).
+ * Mengembalikan nomor invoice.
+ */
+function pesananDenganInvoice(p: Pt, paket: string, hariLalu: number): string {
+  const [rekanan, jenis, penawaran, pesanan, invoice] = [uuidv7(), uuidv7(), uuidv7(), uuidv7(), uuidv7()];
+  const akhiran = randomBytes(3).toString("hex").toUpperCase();
+  return sql(
+    E2E.dbSuperuser(),
+    `BEGIN;
+     CREATE TEMP TABLE f ON COMMIT DROP AS
+       SELECT m.account_id AS hr, ((now() AT TIME ZONE 'Asia/Jakarta')::date - ${String(Math.trunc(hariLalu))}) AS terbit
+         FROM app.corporate_member m WHERE m.corporate_client_id = :'id' AND m.member_role = 'super_admin' LIMIT 1;
+     INSERT INTO app.partner (id, legal_name, display_name, partner_type, address_line, province_name, city_name, time_zone,
+                              system_source, lifecycle_status, integration_status, integration_status_changed_at)
+       VALUES (:'rekanan', :'klinik', :'klinik', 'clinic', 'Jl. Klinik Uji No. 3', 'DKI Jakarta', 'Jakarta Selatan',
+               'Asia/Jakarta', 'own_system', 'active', 'not_started', now());
+     INSERT INTO app.service_type (id, code, name, package_kind) VALUES (:'jenis', :'kode', :'paket', 'mass_mcu');
+     INSERT INTO app.partner_service_offer (id, partner_id, service_type_id) VALUES (:'penawaran', :'rekanan', :'jenis');
+     INSERT INTO app.corporate_order (id, created_by, corporate_client_id, partner_service_offer_id, partner_id, location_kind,
+                                      onsite_address, participant_count)
+       SELECT :'pesanan', hr, :'id', :'penawaran', :'rekanan', 'onsite', 'Jl. Kantor Rahasia Uji No. 77', 12 FROM f;
+     INSERT INTO app.corporate_order_status_event (id, corporate_order_id, version, to_status, actor_type, actor_account_id,
+                                                   correlation_id)
+       SELECT '${uuidv7()}', :'pesanan', 1, 'awaiting_payment', 'corporate_admin', hr, '${uuidv7()}' FROM f;
+     INSERT INTO app.corporate_order_state (corporate_order_id, status, version, corporate_client_id)
+       VALUES (:'pesanan', 'awaiting_payment', 1, :'id');
+     INSERT INTO app.b2b_invoice (id, created_by, invoice_number, corporate_client_id, corporate_order_id, issued_at, issue_date,
+                                  payment_term_days, due_date, company_legal_name, company_npwp, company_office_address,
+                                  bank_name, bank_account_holder, bank_account_number, subtotal_idr, tax_treatment, tax_rate_bp,
+                                  tax_idr, total_idr)
+       SELECT :'invoice', f.hr, 'IV-' || to_char(f.terbit, 'YYMMDD') || '-' || :'akhiran', c.id, :'pesanan',
+              (f.terbit + time '10:00') AT TIME ZONE 'Asia/Jakarta', f.terbit, 14, f.terbit + 14, c.legal_name, c.npwp,
+              c.office_address, 'Bank Uji Sintetis', 'PT Uji Sintetis Ruang Sehat', '0000099881', 1100000, 'taxable', 1100,
+              121000, 1221000
+         FROM app.corporate_client c, f WHERE c.id = :'id';
+     INSERT INTO app.b2b_invoice_line (id, created_by, b2b_invoice_id, line_no, description, quantity, unit_price_idr, amount_idr)
+       SELECT '${uuidv7()}', hr, :'invoice', 1, :'paket', 10, 110000, 1100000 FROM f;
+     INSERT INTO app.b2b_invoice_status_event (id, b2b_invoice_id, version, to_status, actor_type, actor_account_id, correlation_id)
+       SELECT '${uuidv7()}', :'invoice', 1, 'issued', 'corporate_admin', hr, '${uuidv7()}' FROM f;
+     INSERT INTO app.b2b_invoice_state (b2b_invoice_id, status, version, corporate_client_id) VALUES (:'invoice', 'issued', 1, :'id');
+     SELECT invoice_number FROM app.b2b_invoice WHERE id = :'invoice';
+     COMMIT;`,
+    {
+      id: p.id,
+      rekanan,
+      jenis,
+      penawaran,
+      pesanan,
+      invoice,
+      akhiran,
+      klinik: `Klinik Direktori ${LABEL} ${akhiran}`,
+      kode: `mcu_dir_${akhiran.toLowerCase()}`,
+      paket,
+    },
+  );
+}
+
+// trace: US-1916 AC1 "(setelah pemesanan tersedia) pesanan dan invoice" (TD-643), AC3 (sub-peran lain 403)
+test("DP-5: panel memuat pesanan dan invoice perusahaan itu saja (tanpa alamat on-site dan rekening); Keuangan 403", async () => {
+  const nomorLama = pesananDenganInvoice(aktif, `Paket MCU Direktori ${LABEL} Lama`, 20);
+  const nomorBaru = pesananDenganInvoice(aktif, `Paket MCU Direktori ${LABEL} Baru`, 0);
+  const nomorLain = pesananDenganInvoice(nonaktif, `Paket MCU Direktori ${LABEL} Lain`, 0);
+
+  await verifikator.goto(`${E2E.backoffice()}/perusahaan`);
+  await verifikator.getByLabel("Nama badan usaha atau NIB").fill(LABEL);
+  await verifikator.getByRole("button", { name: "Cari" }).click();
+  await verifikator.getByRole("button", { name: `Buka ${aktif.nama}` }).click();
+  const panel = verifikator.getByRole("region", { name: "Detail perusahaan" });
+  const tp = panel.getByRole("table", { name: new RegExp(`Pesanan ${aktif.nama}`) });
+  await expect(tp.getByRole("rowheader")).toHaveCount(2);
+  const paket = await tp.getByRole("rowheader").allTextContents();
+  expect(paket[0]).toContain(`Paket MCU Direktori ${LABEL} Baru`);
+  expect(paket[0]).toContain("12 peserta");
+  expect(paket[1]).toContain(`Paket MCU Direktori ${LABEL} Lama`);
+  await expect(tp.getByText("Menunggu jadwal")).toHaveCount(2);
+  await expect(tp.getByText("Menunggu pembayaran")).toHaveCount(2);
+  const ti = panel.getByRole("table", { name: new RegExp(`Invoice ${aktif.nama}`) });
+  await expect(ti.getByRole("rowheader")).toHaveCount(2);
+  await expect(ti.getByRole("row", { name: new RegExp(nomorBaru) }).getByText("Terbit")).toBeVisible();
+  await expect(ti.getByRole("row", { name: new RegExp(nomorLama) }).getByText("Lewat jatuh tempo")).toBeVisible();
+  const isi = await verifikator.content();
+  expect(isi).not.toContain(nomorLain);
+  expect(isi).not.toContain("Jl. Kantor Rahasia Uji No. 77");
+  expect(isi).not.toContain("0000099881");
+  await foto(verifikator, "15-panel-pesanan-invoice");
+
+  // Perusahaan tanpa pesanan: teks kosong, bukan galat.
+  await verifikator.getByRole("button", { name: `Buka ${menunggu.nama}` }).click();
+  await expect(panel.getByText("Perusahaan ini belum pernah memesan layanan.")).toBeVisible();
+  await expect(panel.getByText("Belum ada invoice untuk perusahaan ini.")).toBeVisible();
+
+  for (const jalur of [`/backoffice/v1/corporate-clients/${aktif.id}/orders`, `/backoffice/v1/corporate-clients/${aktif.id}/invoices`]) {
+    const r = await bff(keuangan, "GET", jalur);
+    expect(r.status).toBe(403);
+    expect(rc(r.teks)).toBe(RC.tidakDiizinkan);
+    expect(r.teks).not.toContain(nomorBaru);
+    const t = await bff(verifikator, "GET", jalur.replace(aktif.id, terhapus.id));
+    expect(t.status).toBe(404);
+  }
+});
