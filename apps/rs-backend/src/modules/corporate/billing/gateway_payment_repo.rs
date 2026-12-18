@@ -72,11 +72,33 @@ pub(super) async fn payable_invoice(
 
 /// Sama dengan [`payable_invoice`] di transaksi pemanggil, dengan proyeksi invoice lalu proyeksi pesanan dikunci
 /// `FOR UPDATE` (urutan kunci sama dengan pembatalan pesanan dan pelunasan: invoice dulu).
+///
+/// Kunci diambil di pernyataan tersendiri lalu fakta invoice dibaca di pernyataan berikutnya: pada READ COMMITTED,
+/// `SELECT ... FOR UPDATE` yang menunggu hanya membaca ulang baris yang dikunci, sedangkan subkueri `EXISTS`
+/// (tangkapan, pengganti, alokasi manual) tetap memakai snapshot sebelum menunggu. Pembacaan sesudah kunci melihat
+/// tangkapan transaksi yang baru saja melunasi (dua notifikasi bersamaan untuk instruksi lama dan baru: yang kalah dinilai
+/// `duplicate_after_capture`, bukan `after_cancellation`).
 pub(super) async fn lock_payable_invoice(
     conn: &mut PgConnection,
     client_id: Uuid,
     id: Uuid,
 ) -> Result<Option<PayableInvoice>, sqlx::Error> {
+    let locked = sqlx::query_scalar!(
+        r#"SELECT s.b2b_invoice_id
+           FROM app.b2b_invoice i
+           JOIN app.b2b_invoice_state s ON s.b2b_invoice_id = i.id AND s.corporate_client_id = i.corporate_client_id
+           JOIN app.corporate_order_state os
+             ON os.corporate_order_id = i.corporate_order_id AND os.corporate_client_id = i.corporate_client_id
+           WHERE i.id = $1 AND i.corporate_client_id = $2
+           FOR UPDATE OF s, os"#,
+        id,
+        client_id,
+    )
+    .fetch_optional(&mut *conn)
+    .await?;
+    if locked.is_none() {
+        return Ok(None);
+    }
     sqlx::query_as!(
         PayableInvoice,
         r#"SELECT i.id, i.corporate_order_id, i.total_idr, i.due_date, s.status, s.version,
@@ -93,8 +115,7 @@ pub(super) async fn lock_payable_invoice(
              ON os.corporate_order_id = i.corporate_order_id AND os.corporate_client_id = i.corporate_client_id
            JOIN app.corporate_order_price_lock pl ON pl.corporate_order_id = i.corporate_order_id
            JOIN app.corporate_client c ON c.id = i.corporate_client_id
-           WHERE i.id = $1 AND i.corporate_client_id = $2
-           FOR UPDATE OF s, os"#,
+           WHERE i.id = $1 AND i.corporate_client_id = $2"#,
         id,
         client_id,
     )
@@ -182,7 +203,9 @@ pub(super) async fn open_attempt(
     .await
 }
 
-/// Percobaan terbaru invoice `invoice_id` milik `client_id` (detail tagihan).
+/// Percobaan yang ditampilkan untuk invoice `invoice_id` milik `client_id` (detail tagihan): percobaan yang melunasi bila
+/// ada (dana ke instruksi lama yang diganti HR dapat melunasi sesudah instruksi pengganti terbit, owner 2026-12-18
+/// jawaban B), selain itu percobaan terbaru.
 pub(super) async fn latest_attempt(
     pool: &PgPool,
     client_id: Uuid,
@@ -198,7 +221,7 @@ pub(super) async fn latest_attempt(
            JOIN app.b2b_payment_attempt_state s ON s.b2b_payment_attempt_id = a.id
            JOIN app.b2b_fund_split_instruction_line l ON l.b2b_payment_attempt_id = a.id
            WHERE a.b2b_invoice_id = $1 AND a.corporate_client_id = $2
-           ORDER BY a.created_at DESC, a.id DESC
+           ORDER BY (s.status = 'captured') DESC, a.created_at DESC, a.id DESC
            LIMIT 1"#,
         invoice_id,
         client_id,

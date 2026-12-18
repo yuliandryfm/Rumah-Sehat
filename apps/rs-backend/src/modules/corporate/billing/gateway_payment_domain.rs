@@ -30,7 +30,8 @@ pub(in crate::modules::corporate) enum AttemptStatus {
     Expired,
     /// DOKU menolak pembuatan pembayaran.
     Failed,
-    /// HR mengganti metode selama instruksi masih berlaku (alasan `method_switched`; owner 2026-12-18).
+    /// Ditutup sebelum dibayar: HR mengganti metode selama instruksi masih berlaku (alasan `method_switched`, pelaku HR;
+    /// owner 2026-12-18), atau invoice dilunasi lewat percobaan lain (alasan `invoice_paid`, pelaku sistem).
     Cancelled,
 }
 
@@ -71,10 +72,12 @@ impl AttemptStatus {
 /// Tabel transisi percobaan (sama dengan trigger `fn_b2b_pay_attempt_status_chain`):
 /// - versi 1 selalu `created` (dicatat sebelum DOKU dipanggil, ADR-015 butir 5);
 /// - `created` → `instruction_issued` | `failed` (DOKU menolak) | `expired` | `captured` (dana masuk walau jawaban
-///   pembuatan tidak sampai) | `cancelled` (HR mengganti metode);
+///   pembuatan tidak sampai) | `cancelled` (HR mengganti metode, atau invoice dilunasi lewat percobaan lain);
 /// - `instruction_issued` → `captured` | `expired` | `failed` | `cancelled`;
-/// - `cancelled` final: dana yang tetap dibayarkan ke instruksi lama tidak melunasi otomatis (penerimaan
-///   `after_cancellation` untuk Keuangan, lihat `gateway_payment_sink`);
+/// - `cancelled` → `captured`: dana yang tetap dibayarkan ke instruksi yang diganti HR (DOKU Checkout tidak dapat
+///   membatalkannya) melunasi invoice yang belum dibayar (owner 2026-12-18 jawaban B, TD-756(d)); instruksi pengganti
+///   yang masih aktif ditutup `cancelled` alasan `invoice_paid` di transaksi yang sama (`gateway_payment_sink`). Lapis DB
+///   membatasi asal ini pada pembatalan beralasan `method_switched`;
 /// - `expired` → `captured`: dana yang tetap diterima DOKU tidak boleh hilang dari catatan; nasib invoice diputuskan
 ///   [`assess`].
 #[derive(Debug, Clone, Copy, Default)]
@@ -94,7 +97,7 @@ impl TransitionRules<AttemptStatus> for AttemptRules {
                     Some(S::InstructionIssued),
                     S::Captured | S::Expired | S::Failed | S::Cancelled
                 )
-                | (Some(S::Expired), S::Captured)
+                | (Some(S::Expired | S::Cancelled), S::Captured)
         )
     }
 }
@@ -311,6 +314,7 @@ mod tests {
             (Some(S::InstructionIssued), S::Failed),
             (Some(S::InstructionIssued), S::Cancelled),
             (Some(S::Expired), S::Captured),
+            (Some(S::Cancelled), S::Captured),
         ];
         let froms = [None]
             .into_iter()

@@ -14,9 +14,14 @@
 //! 3. penerimaan yang sudah tercatat untuk percobaan ini = notifikasi ganda untuk dana yang sama (`AlreadyApplied`, tanpa
 //!    efek; lapis DB satu penerimaan per percobaan);
 //! 4. penilaian [`assess`]: hanya dana bernominal persis untuk invoice Terbit dengan pesanan Menunggu pembayaran yang
-//!    melunasi (dana untuk percobaan `failed` atau `cancelled` karena ganti metode tidak pernah melunasi); dana kedua, nominal berbeda, atau sesudah pembatalan dicatat sebagai penerimaan untuk antrean Keuangan
-//!    tanpa mengubah status invoice dan pesanan (US-1922 AC4; US-1925);
-//! 5. tangkapan → percobaan `captured`, invoice Lunas (pelaku sistem), pesanan "Lunas, menunggu jadwal" (pelaku sistem),
+//!    melunasi (dana untuk percobaan `failed` tidak pernah melunasi: tanpa halaman pembayaran); dana kedua, nominal
+//!    berbeda, atau sesudah pembatalan dicatat sebagai penerimaan untuk antrean Keuangan tanpa mengubah status invoice
+//!    dan pesanan (US-1922 AC4; US-1925). Dana untuk instruksi yang diganti HR (`cancelled` alasan `method_switched`)
+//!    dinilai sama dengan instruksi aktif: melunasi invoice yang belum dibayar (owner 2026-12-18 jawaban B, TD-756(d));
+//!    bila invoice sudah Lunas lewat instruksi lain, dana itu `duplicate_after_capture` untuk Keuangan;
+//! 5. tangkapan → percobaan `captured`, percobaan aktif lain invoice ini (instruksi pengganti) `cancelled` alasan
+//!    `invoice_paid` (pelaku sistem) supaya tidak dibayar lagi, invoice Lunas (pelaku sistem), pesanan "Lunas, menunggu
+//!    jadwal" (pelaku sistem),
 //!    pesan "pesanan terbayar" untuk klinik pelaksana di outbox integrasi (US-1911 AC4, ADR-014 butir 2; klinik tanpa
 //!    integrasi aktif = tanpa baris outbox dan peringatan log, lihat `order::partner_message`), email
 //!    `corporate_invoice_paid` ke HR aktif, event E-08 dan E-09 bertenant.
@@ -185,15 +190,12 @@ impl CorporatePaymentSink {
                     // Dibaca di bawah kunci invoice; alokasi baru dan keputusan alokasi mengunci invoice yang sama.
                     manual_allocation: inv.manual_allocation,
                 });
-                // Percobaan yang ditolak DOKU tidak punya halaman pembayaran, dan percobaan yang diganti HR (ganti
-                // metode, `cancelled`) sudah digantikan instruksi baru: dana untuk keduanya tidak melunasi otomatis,
-                // tetapi dicatat untuk antrean Keuangan (US-1922 AC4, US-1925).
-                if assessment == Assessment::Capturable
-                    && matches!(
-                        attempt_status,
-                        AttemptStatus::Failed | AttemptStatus::Cancelled
-                    )
-                {
+                // Percobaan yang ditolak DOKU tidak punya halaman pembayaran: dana untuknya tidak melunasi otomatis,
+                // tetapi dicatat untuk antrean Keuangan (US-1922 AC4, US-1925). Percobaan yang diganti HR (`cancelled`)
+                // tidak dikecualikan: dananya melunasi invoice yang belum dibayar (owner 2026-12-18 jawaban B). Satu
+                // tangkapan per invoice di bawah kunci invoice: dari dua instruksi yang sama-sama dibayar, yang diproses
+                // lebih dulu melunasi dan yang lain `duplicate_after_capture`.
+                if assessment == Assessment::Capturable && attempt_status == AttemptStatus::Failed {
                     assessment = Assessment::AfterCancellation;
                 }
                 let receipt_id = new_id();
@@ -243,8 +245,9 @@ impl CorporatePaymentSink {
                         ))
                         .change(source_change),
                     );
-                    return Ok(((assessment, invoice_id), events));
+                    return Ok(((assessment, invoice_id, None), events));
                 }
+                let mut superseded = None;
                 repo::insert_capture(
                     &mut *conn,
                     receipt_id,
@@ -282,6 +285,45 @@ impl CorporatePaymentSink {
                     .map_err(|_| Fail::Refused("audit_event"))?
                     .change(source_change),
                 );
+                // Dana masuk lewat instruksi lain (instruksi lama yang diganti HR, atau yang kedaluwarsa): instruksi aktif
+                // invoice ini ditutup supaya tidak dibayar lagi (pola `order_paid` penerima kanal pasien). Proyeksinya
+                // dikunci sesudah invoice, urutan yang sama dengan pembuatan percobaan dan ganti metode.
+                if let Some(open) = repo::open_attempt(&mut *conn, invoice_id)
+                    .await
+                    .map_err(db)?
+                    .filter(|o| o.id != attempt.id)
+                {
+                    let mut store = AttemptStatusStore {
+                        conn: &mut *conn,
+                        attempt_id: open.id,
+                        invoice_id,
+                        client_id,
+                        actor: AttemptActor::System,
+                        reason_code: Some(REASON_INVOICE_PAID),
+                        correlation_id,
+                    };
+                    let step = status_flow::transition(
+                        &mut store,
+                        &AttemptRules,
+                        AttemptStatus::Cancelled,
+                    )
+                    .await
+                    .map_err(|_| Fail::Unavailable)?;
+                    events.push(
+                        attempt_event(
+                            actor.clone(),
+                            &context,
+                            client_id,
+                            open.id,
+                            step.version,
+                            step.from,
+                            AttemptStatus::Cancelled,
+                            Some(REASON_INVOICE_PAID),
+                        )
+                        .map_err(|_| Fail::Refused("audit_event"))?,
+                    );
+                    superseded = Some(open.id);
+                }
                 let mut sp = conn.begin().await.map_err(db)?;
                 let inv_step = invoice_service::transition(
                     &mut sp,
@@ -378,15 +420,16 @@ impl CorporatePaymentSink {
                         "corporate_invoice_paid_without_email_recipients"
                     );
                 }
-                Ok(((assessment, invoice_id), events))
+                Ok(((assessment, invoice_id, superseded), events))
             })
         })
         .await;
         match result {
-            Ok((assessment, invoice_id)) => {
+            Ok((assessment, invoice_id, superseded)) => {
                 if assessment == Assessment::Capturable {
                     tracing::info!(
                         b2b_invoice_id = %invoice_id,
+                        superseded_b2b_payment_attempt_id = superseded.map(tracing::field::display),
                         notification_id = notification_id.map(tracing::field::display),
                         confirmation_source = source,
                         "corporate_invoice_paid_by_gateway"
@@ -426,6 +469,10 @@ impl CorporatePaymentSink {
         }
     }
 }
+
+/// Alasan penutupan instruksi aktif lain saat invoice dilunasi (`ck_b2b_pay_attempt_status_event_cancelled`, pelaku
+/// sistem).
+const REASON_INVOICE_PAID: &str = "invoice_paid";
 
 /// Sumber konfirmasi penerimaan (`b2b_payment_receipt.confirmation_source`, CHECK
 /// `ck_b2b_pay_receipt_confirmation_source`).

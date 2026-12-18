@@ -115,7 +115,11 @@ describe("ganti metode pembayaran selama invoice belum dibayar", () => {
       expect(document.activeElement).toBe(judul);
     });
     expect(screen.getByText("Instruksi sebelumnya akan dibatalkan")).toBeTruthy();
-    expect(screen.getByText(/Jangan bayar ke instruksi lama/)).toBeTruthy();
+    // Owner 2026-12-18 (TD-756(d)): dana ke instruksi lama tetap melunasi; peringatan tidak lagi menyatakan sebaliknya.
+    const peringatan = screen.getByText(/Bayar hanya lewat instruksi baru/);
+    expect(peringatan.textContent).toContain("Bila Anda sudah terlanjur membayar instruksi lama, invoice tetap tercatat lunas");
+    expect(peringatan.textContent).toContain("jangan membayar keduanya");
+    expect(peringatan.textContent).not.toContain("tidak otomatis melunasi");
     const grup = screen.getByRole("group", { name: "Metode pembayaran baru" });
     // Metode lain dipilih lebih dulu.
     expect(within(grup).getByRole<HTMLInputElement>("radio", { name: "Virtual Account Bank Contoh" }).checked).toBe(true);

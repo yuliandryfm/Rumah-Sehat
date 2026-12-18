@@ -137,8 +137,10 @@ function PilihMetode({ legend, nama, pilihan, terpilih, pilih, memproses, labelT
  * Tanpa angka tarif di klien: semua nominal dari server. Metode yang belum dapat dipakai tidak tampil (US-1921 AC8).
  *
  * Selama instruksi aktif dan invoice belum dibayar, HR dapat melanjutkan instruksi itu atau mengganti metode (owner
- * 2026-12-18): pilihan metode baru disertai peringatan bahwa instruksi lama dibatalkan dan tidak boleh dibayar lagi;
- * permintaan menyebut ID percobaan aktif sehingga server menolak bila instruksi sudah berubah dari tab lain (`3152`).
+ * 2026-12-18): pilihan metode baru disertai peringatan agar membayar hanya lewat instruksi baru. Dana yang terlanjur
+ * dibayarkan ke instruksi lama tetap melunasi invoice yang belum dibayar (instruksi baru lalu ditutup server); membayar
+ * keduanya menjadi dana kedua untuk Keuangan (owner 2026-12-18, TD-756(d)). Permintaan menyebut ID percobaan aktif
+ * sehingga server menolak bila instruksi sudah berubah dari tab lain (`3152`).
  */
 export function PembayaranInvoice({ api, invoiceId, bukaHalamanBayar, buatKunci, galatAkses }: PembayaranInvoiceProps) {
   const [pilihan, setPilihan] = useState<PilihanBayar | null>(null);
@@ -307,8 +309,8 @@ export function PembayaranInvoice({ api, invoiceId, bukaHalamanBayar, buatKunci,
             Ganti metode pembayaran
           </h3>
           <Alert variant="warning" title="Instruksi sebelumnya akan dibatalkan">
-            Jangan bayar ke instruksi lama. Setelah metode diganti, bayar hanya lewat instruksi baru; pembayaran ke instruksi
-            lama tidak otomatis melunasi invoice ini.
+            Bayar hanya lewat instruksi baru. Bila Anda sudah terlanjur membayar instruksi lama, invoice tetap tercatat
+            lunas; jangan membayar keduanya.
           </Alert>
           <PilihMetode
             legend="Metode pembayaran baru"

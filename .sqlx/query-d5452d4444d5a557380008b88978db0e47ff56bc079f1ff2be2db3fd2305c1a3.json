@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT a.id, a.b2b_invoice_id, a.corporate_client_id, a.idempotency_key, a.gateway_order_ref, a.method_code,\n                  a.payment_method_fee_id, a.invoice_amount_idr, a.fee_idr, a.amount_idr, a.due_minutes, a.expires_at,\n                  a.created_at, s.status, l.bank_account_settlement_id AS settlement_ref,\n                  l.value_idr AS clinic_share_idr\n           FROM app.b2b_payment_attempt a\n           JOIN app.b2b_payment_attempt_state s ON s.b2b_payment_attempt_id = a.id\n           JOIN app.b2b_fund_split_instruction_line l ON l.b2b_payment_attempt_id = a.id\n           WHERE a.b2b_invoice_id = $1 AND a.corporate_client_id = $2\n           ORDER BY a.created_at DESC, a.id DESC\n           LIMIT 1",
+  "query": "SELECT a.id, a.b2b_invoice_id, a.corporate_client_id, a.idempotency_key, a.gateway_order_ref, a.method_code,\n                  a.payment_method_fee_id, a.invoice_amount_idr, a.fee_idr, a.amount_idr, a.due_minutes, a.expires_at,\n                  a.created_at, s.status, l.bank_account_settlement_id AS settlement_ref,\n                  l.value_idr AS clinic_share_idr\n           FROM app.b2b_payment_attempt a\n           JOIN app.b2b_payment_attempt_state s ON s.b2b_payment_attempt_id = a.id\n           JOIN app.b2b_fund_split_instruction_line l ON l.b2b_payment_attempt_id = a.id\n           WHERE a.b2b_invoice_id = $1 AND a.corporate_client_id = $2\n           ORDER BY (s.status = 'captured') DESC, a.created_at DESC, a.id DESC\n           LIMIT 1",
   "describe": {
     "columns": [
       {
@@ -205,5 +205,5 @@
       false
     ]
   },
-  "hash": "8fa8815a5826b021b8264b84134eb682603ca8fb994d35cfd7ee55a0cf9b80b9"
+  "hash": "d5452d4444d5a557380008b88978db0e47ff56bc079f1ff2be2db3fd2305c1a3"
 }

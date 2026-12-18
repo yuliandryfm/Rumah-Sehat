@@ -17,9 +17,11 @@ pub(super) struct Candidate {
     pub(super) status: String,
 }
 
-/// Kandidat cek status untuk penyedia `provider`: `created`/`instruction_issued`, atau `expired`/`cancelled` (diganti HR,
-/// instruksi lamanya tetap dapat dibayar di penyedia sampai masa berlakunya habis) yang masa berlakunya berakhir sesudah
-/// `expired_since`; tanpa penerimaan. Terlama dulu; paling banyak `limit` baris.
+/// Kandidat cek status untuk penyedia `provider`: `created`/`instruction_issued`, atau `expired`/`cancelled` (diganti HR
+/// atau ditutup karena invoice dilunasi lewat instruksi lain; instruksinya tetap dapat dibayar di penyedia sampai masa
+/// berlakunya habis) yang masa berlakunya berakhir sesudah `expired_since`; tanpa penerimaan. Terlama dulu; paling banyak
+/// `limit` baris. Dana untuk instruksi yang diganti HR melunasi invoice yang belum dibayar lewat penerima kanal yang sama
+/// (owner 2026-12-18 jawaban B).
 pub(super) async fn candidates(
     pool: &PgPool,
     provider: &str,

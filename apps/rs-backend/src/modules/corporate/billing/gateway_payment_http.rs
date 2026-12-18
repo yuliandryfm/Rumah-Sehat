@@ -83,7 +83,8 @@ pub(super) enum CorporatePaymentAttemptStatusDto {
     Expired,
     /// Payment gateway menolak pembuatan pembayaran.
     Failed,
-    /// Dibatalkan karena HR mengganti metode pembayaran; jangan bayar ke instruksi ini.
+    /// Dibatalkan karena HR mengganti metode pembayaran, atau karena invoice sudah dilunasi lewat instruksi lain; jangan
+    /// bayar ke instruksi ini.
     Cancelled,
 }
 

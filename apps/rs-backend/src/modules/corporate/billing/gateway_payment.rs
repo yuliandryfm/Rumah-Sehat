@@ -21,7 +21,8 @@
 //!   `method_switched` (pelaku HR) di transaksi yang sama dengan percobaan baru; tanpa rujukan itu, atau bila percobaan
 //!   aktif bukan yang dirujuk (tab lain sudah menggantinya), ditolak `3152` tanpa efek. Sesudah transaksi, instruksi
 //!   lama dibatalkan di penyedia bila didukung (best-effort; DOKU Checkout tidak mendukung). Dana yang tetap dibayarkan
-//!   ke instruksi lama tidak melunasi invoice otomatis (penerimaan `after_cancellation`, [`super::gateway_payment_sink`]).
+//!   ke instruksi lama melunasi invoice yang belum dibayar dan menutup instruksi pengganti (owner 2026-12-18 jawaban B,
+//!   TD-756(d)); bila invoice sudah Lunas, dana itu dicatat untuk Keuangan ([`super::gateway_payment_sink`]).
 //! - [`resume`]: mengambil ulang tautan halaman pembayaran percobaan aktif dengan kunci tersimpan (URL tidak disimpan).
 //!
 //! Lunas tidak pernah lahir di sini: hanya penerima kanal korporat ([`super::gateway_payment_sink`]) setelah
@@ -766,7 +767,8 @@ pub(super) async fn start(
 }
 
 /// Membatalkan instruksi lama di penyedia bila didukung (best-effort, sesudah transaksi; pola `cancel_at_gateway` pasien).
-/// Gagal atau tidak didukung tidak mengubah hasil: percobaan lama sudah `cancelled` dan dana untuknya tidak melunasi.
+/// Gagal atau tidak didukung tidak mengubah hasil: percobaan lama sudah `cancelled`; dana yang tetap masuk untuknya
+/// melunasi invoice yang belum dibayar atau dicatat untuk Keuangan ([`super::gateway_payment_sink`]).
 async fn cancel_at_gateway(payments: &CorporatePayments, reference: &str) {
     let Ok(r) = GatewayOrderRef::parse(reference) else {
         return;

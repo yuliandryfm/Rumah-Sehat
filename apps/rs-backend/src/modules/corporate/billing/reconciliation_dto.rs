@@ -115,7 +115,7 @@ closed_code!(
         Expired => "expired",
         /// Gagal dibuat.
         Failed => "failed",
-        /// Dibatalkan karena HR mengganti metode.
+        /// Dibatalkan karena HR mengganti metode, atau invoice dilunasi lewat instruksi lain.
         Cancelled => "cancelled",
     }
 );
