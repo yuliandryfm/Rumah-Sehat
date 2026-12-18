@@ -64,6 +64,16 @@ pub use super::patient_payment_expiry::{
 };
 /// Bukti pembayaran untuk email "Pembayaran berhasil dan bukti bayar" (US-804 AC1, TD-750 butir a).
 pub use super::patient_payment_receipt::PatientReceiptSource;
+
+/// Total yang dibayar per pesanan pasien (nominal tangkapan dana = "Total" bukti pembayaran) untuk riwayat pendaftaran
+/// (US-406 AC1, TD-753 butir b). Pesanan tanpa tangkapan dana tidak ada di hasil. Tanpa pemeriksaan kepemilikan:
+/// pemanggil hanya mengirim ID pesanan milik pasien pemanggil. Tidak menulis apa pun.
+pub async fn patient_order_paid_totals(
+    pool: &PgPool,
+    order_ids: &[foundation::Uuid],
+) -> Result<std::collections::HashMap<foundation::Uuid, i64>, PaymentError> {
+    super::patient_payment_receipt::paid_totals(pool, order_ids).await
+}
 pub use super::patient_payment_sink::PatientPaymentSink;
 pub use super::reference::{GatewayOrderRef, InvalidOrderRef, PaymentChannel, classify};
 pub use super::service::Ingested;

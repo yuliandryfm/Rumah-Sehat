@@ -107,6 +107,25 @@ async fn receipt_of_account(
     })
 }
 
+/// Total yang dibayar pasien per pesanan untuk riwayat pendaftaran (US-406 AC1 "total pembayaran"): nominal tangkapan
+/// dana, yang di lapis DB sama dengan nominal percobaan dan total harga terkunci (`ck_payment_capture_matches`), sama
+/// dengan "Total" di bukti pembayaran. Pesanan tanpa tangkapan (belum dibayar, kedaluwarsa sebelum dibayar) tidak ada
+/// di hasil. Tanpa pemeriksaan kepemilikan: pemanggil (modul `ordering`) hanya mengirim ID pesanan milik pasien
+/// pemanggil yang sudah disaring. Tidak menulis apa pun dan bukan aksi sensitif.
+pub(super) async fn paid_totals(
+    pool: &PgPool,
+    order_ids: &[Uuid],
+) -> Result<std::collections::HashMap<Uuid, i64>, super::error::PaymentError> {
+    if order_ids.is_empty() {
+        return Ok(std::collections::HashMap::new());
+    }
+    let rows = repo::captured_amounts(pool, order_ids).await?;
+    Ok(rows
+        .into_iter()
+        .map(|r| (r.patient_order_id, r.amount_idr))
+        .collect())
+}
+
 /// Sumber bukti untuk email "Pembayaran berhasil dan bukti bayar" (US-804 AC1): isi sama persis dengan bukti di
 /// aplikasi, dibaca saat kirim dengan aturan kepemilikan yang sama (pesanan milik pasien akun penerima). Tanpa audit
 /// (bukan aksi sensitif) dan tanpa nilai bukti di log.

@@ -4,7 +4,7 @@
 
 use super::domain::AttemptStatus;
 use foundation::{CorrelationId, Uuid};
-use sqlx::PgConnection;
+use sqlx::{PgConnection, PgPool};
 use status_flow::{Appended, Current, StatusStore, Step};
 use time::{Date, OffsetDateTime};
 
@@ -293,6 +293,28 @@ pub(super) async fn capture_of_order(
         order_id,
     )
     .fetch_optional(conn)
+    .await
+}
+
+/// Nominal tangkapan dana per pesanan.
+pub(super) struct CapturedAmountRow {
+    pub(super) patient_order_id: Uuid,
+    pub(super) amount_idr: i64,
+}
+
+/// Nominal tangkapan dana pesanan `order_ids` (pesanan tanpa tangkapan tidak ada di hasil).
+pub(super) async fn captured_amounts(
+    pool: &PgPool,
+    order_ids: &[Uuid],
+) -> Result<Vec<CapturedAmountRow>, sqlx::Error> {
+    sqlx::query_as!(
+        CapturedAmountRow,
+        "SELECT c.patient_order_id, c.amount_idr \
+           FROM app.payment_capture c \
+          WHERE c.patient_order_id = ANY($1::uuid[])",
+        order_ids,
+    )
+    .fetch_all(pool)
     .await
 }
 

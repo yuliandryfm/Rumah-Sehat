@@ -10213,6 +10213,7 @@
           "kind",
           "status",
           "care_recipient_id",
+          "care_recipient_name",
           "service_offer_id",
           "service_name",
           "partner",
@@ -10220,6 +10221,7 @@
           "scheduled_end_at",
           "time_zone",
           "price_idr",
+          "total_paid_idr",
           "tax_pending",
           "payment_due_at",
           "check_in_code",
@@ -10231,7 +10233,15 @@
               "string",
               "null"
             ],
-            "description": "Penerima layanan; `null` bila sudah dihapus dari akun."
+            "description": "Penerima layanan. Pendaftaran selalu punya penerima; ID tetap terisi walau anggota keluarga sudah dihapus dari\nakun (riwayat tetap dapat dilihat, US-109 AC3), tetapi ID itu tidak lagi dapat dipakai sebagai filter\n`care_recipient_id` riwayat (`3001`)."
+          },
+          "care_recipient_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Nama penerima layanan (US-403 AC1, US-406), juga untuk anggota keluarga yang sudah dihapus dari akun (riwayat\ntetap dapat dilihat, US-109 AC3); `null` bila data penerima tidak lagi tersedia.",
+            "example": "Sari Contoh"
           },
           "check_in_code": {
             "type": [
@@ -10311,6 +10321,16 @@
             "type": "string",
             "description": "Zona waktu tampilan jadwal (IANA) dari rekanan.",
             "example": "Asia/Jakarta"
+          },
+          "total_paid_idr": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Total pembayaran (Rupiah) yang diterima untuk pesanan ini, sama dengan \"Total\" di bukti pembayaran (harga layanan,\nPPN, dan biaya transaksi metode; US-406 AC1, US-804 AC1). `null` bila pesanan belum dibayar (misalnya\n`awaiting_payment`, atau `expired` sebelum dibayar); pesanan yang sudah dibayar lalu dibatalkan tetap memuat nilai\nyang dibayar.",
+            "example": 105000,
+            "minimum": 1
           }
         }
       },

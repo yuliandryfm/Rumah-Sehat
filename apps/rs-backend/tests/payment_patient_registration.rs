@@ -542,6 +542,11 @@ impl World {
 
     /// Pesanan "Menunggu pembayaran" lewat rute pemesanan sungguhan.
     async fn order(&self, p: &Patient, tax: Option<&str>) -> Order {
+        self.order_for(p, p.owner, tax).await
+    }
+
+    /// Pesanan "Menunggu pembayaran" untuk penerima layanan `recipient` milik `p`.
+    async fn order_for(&self, p: &Patient, recipient: Uuid, tax: Option<&str>) -> Order {
         let (partner_id, offer_id, slot) = self.offer(tax).await;
         let r = common::request_json(
             self.addr,
@@ -552,7 +557,7 @@ impl World {
                 &format!("Idempotency-Key: {}", new_id()),
             ],
             &json!({
-                "care_recipient_id": p.owner.hyphenated().to_string(),
+                "care_recipient_id": recipient.hyphenated().to_string(),
                 "service_offer_id": offer_id.hyphenated().to_string(),
                 "slot_id": slot,
                 "quoted_price_idr": PRICE,
@@ -1487,6 +1492,152 @@ async fn paid_registration_has_a_receipt_for_its_owner_only() {
         "GET",
         "/patient/v1/clinic-lab-registrations/{order_id}/payment-receipt",
     );
+}
+
+// trace: US-406 AC1 (riwayat dengan total pembayaran), US-403 AC1 (nama penerima layanan), US-109 AC3/AC4 (riwayat
+// anggota keluarga yang dihapus tetap dapat dilihat), TD-753 butir b; KU-03 (pesanan dan penerima pasien lain)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn registration_history_shows_recipient_name_and_paid_total() {
+    let w = world(Payments::Simulation).await;
+    let p = w.patient().await;
+    let mine = w.order(&p, Some("exempt")).await;
+    let detail_path = format!("{BOOK}/{}", mine.id);
+
+    // Belum dibayar: total `null`, nama penerima terisi.
+    let r = w.get(&p, &detail_path).await;
+    assert_eq!((r.status, rc(&r).as_str()), (200, "0000"), "{}", r.body);
+    let d = r.json()["data"].clone();
+    assert_eq!(d["status"], "awaiting_payment");
+    assert_eq!(d["care_recipient_name"], "Pasien Bayar Sintetis");
+    assert!(d["total_paid_idr"].is_null(), "{d}");
+    assert_eq!(d["price_idr"], PRICE);
+
+    // Sesudah dibayar dengan VA (biaya transaksi dibebankan ke pasien): total = total bukti pembayaran.
+    let opts = w.options(&p, mine.id).await;
+    w.paid_with(&p, mine.id, &method(&opts, &w.va_code).clone())
+        .await;
+    let r = w.get(&p, &detail_path).await;
+    assert_eq!((r.status, rc(&r).as_str()), (200, "0000"), "{}", r.body);
+    let d = r.json()["data"].clone();
+    assert_eq!(d["status"], "confirmed");
+    assert_eq!(d["total_paid_idr"], PRICE + VA_FEE);
+    assert_eq!(d["price_idr"], PRICE);
+    let receipt = w.receipt(&p, mine.id).await;
+    assert_eq!(
+        receipt.json()["data"]["total_paid_idr"],
+        d["total_paid_idr"]
+    );
+
+    // Anggota keluarga dengan pesanan belum dibayar, lalu dihapus (boleh, KEPUTUSAN-1812): riwayatnya tetap memuat
+    // namanya (US-109 AC3).
+    let member = new_id();
+    sqlx::query(
+        "INSERT INTO app.care_recipient (id, created_by, updated_by, patient_id, is_account_owner, relationship, \
+                                         full_name, birth_date, sex) \
+         VALUES ($1, $2, $2, $3, false, 'spouse', 'Anggota Keluarga Sintetis', DATE '1991-02-03', 'male')",
+    )
+    .bind(member)
+    .bind(p.account_id)
+    .bind(p.patient_id)
+    .execute(&w.app)
+    .await
+    .unwrap();
+    w.approved_identity(p.account_id, member).await;
+    let theirs = w.order_for(&p, member, Some("exempt")).await;
+    let r = w
+        .get(&p, &format!("{BOOK}?care_recipient_id={member}"))
+        .await;
+    assert_eq!((r.status, rc(&r).as_str()), (200, "0000"), "{}", r.body);
+    let items = r.json()["data"]["items"].clone();
+    assert_eq!(items.as_array().unwrap().len(), 1, "{items}");
+    assert_eq!(items[0]["care_recipient_name"], "Anggota Keluarga Sintetis");
+    sqlx::query(
+        "UPDATE app.care_recipient \
+            SET deleted_at = now(), deleted_by = $2, delete_reason = 'patient_request', updated_at = now(), \
+                updated_by = $2 \
+          WHERE id = $1",
+    )
+    .bind(member)
+    .bind(p.account_id)
+    .execute(&w.app)
+    .await
+    .unwrap();
+
+    // ID anggota yang dihapus tidak lagi dapat dipakai sebagai filter (3001), tetapi pesanannya tetap di riwayat.
+    let r = w
+        .get(&p, &format!("{BOOK}?care_recipient_id={member}"))
+        .await;
+    assert_eq!((r.status, rc(&r).as_str()), (404, "3001"), "{}", r.body);
+    let r = w.get(&p, BOOK).await;
+    assert_eq!((r.status, rc(&r).as_str()), (200, "0000"), "{}", r.body);
+    let items = r.json()["data"]["items"].as_array().unwrap().clone();
+    let find = |id: Uuid| {
+        items
+            .iter()
+            .find(|i| i["order_id"] == id.hyphenated().to_string())
+            .unwrap_or_else(|| panic!("pesanan {id} tidak ada di riwayat"))
+            .clone()
+    };
+    let m = find(mine.id);
+    assert_eq!(
+        (&m["care_recipient_name"], &m["total_paid_idr"]),
+        (&json!("Pasien Bayar Sintetis"), &json!(PRICE + VA_FEE))
+    );
+    let t = find(theirs.id);
+    assert_eq!(t["status"], "awaiting_payment");
+    assert_eq!(t["care_recipient_name"], "Anggota Keluarga Sintetis");
+    assert!(t["total_paid_idr"].is_null(), "{t}");
+    // Detail pesanan anggota yang sudah dihapus juga tetap memuat namanya.
+    let r = w.get(&p, &format!("{BOOK}/{}", theirs.id)).await;
+    assert_eq!((r.status, rc(&r).as_str()), (200, "0000"), "{}", r.body);
+    assert_eq!(
+        r.json()["data"]["care_recipient_name"],
+        "Anggota Keluarga Sintetis"
+    );
+
+    // Pasien lain: detail 404 tanpa nama/total; riwayatnya tidak memuat pesanan ini; tanpa token 401.
+    let stranger = w.patient().await;
+    let r = w.get(&stranger, &detail_path).await;
+    assert_eq!((r.status, rc(&r).as_str()), (404, "3001"), "{}", r.body);
+    assert!(!r.body.contains("Pasien Bayar Sintetis"), "{}", r.body);
+    let r = w.get(&stranger, BOOK).await;
+    assert_eq!((r.status, rc(&r).as_str()), (200, "0000"), "{}", r.body);
+    assert!(
+        !r.body.contains(&mine.id.hyphenated().to_string()),
+        "{}",
+        r.body
+    );
+    let r = w
+        .get(&stranger, &format!("{BOOK}?care_recipient_id={}", p.owner))
+        .await;
+    assert_eq!((r.status, rc(&r).as_str()), (404, "3001"), "{}", r.body);
+    let r = common::request(w.addr, "GET", BOOK, &[]).await;
+    common::assert_envelope("GET", BOOK, &r);
+    assert_eq!(r.status, 401, "{}", r.body);
+
+    // API modul: nama hanya untuk penerima milik pasien yang diminta (termasuk yang dihapus); total hanya pesanan
+    // yang punya tangkapan dana.
+    let names = rs_backend::modules::profile::api::care_recipient_names(
+        &w.app,
+        p.patient_id,
+        &[p.owner, member, stranger.owner],
+    )
+    .await
+    .unwrap();
+    assert_eq!(names.len(), 2, "{names:?}");
+    assert!(!names.contains_key(&stranger.owner));
+    assert_eq!(
+        names.get(&member).map(String::as_str),
+        Some("Anggota Keluarga Sintetis")
+    );
+    let totals =
+        rs_backend::modules::payment::api::patient_order_paid_totals(&w.app, &[mine.id, theirs.id])
+            .await
+            .unwrap();
+    assert_eq!(totals.get(&mine.id), Some(&(PRICE + VA_FEE)));
+    assert!(!totals.contains_key(&theirs.id));
+    assert_eq!(w.outbox_rows(mine.partner_id).await, 0);
+    assert_eq!(w.outbox_rows(theirs.partner_id).await, 0);
 }
 
 // trace: TD-750 butir a / TD-749 butir h; US-804 AC1 (bukti dikirim ke email dengan isi sama dengan bukti di aplikasi),

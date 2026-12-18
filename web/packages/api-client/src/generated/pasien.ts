@@ -2997,8 +2997,18 @@ export interface components {
         };
         /** @description Pendaftaran klinik/lab milik pemanggil. */
         RegistrationDto: {
-            /** @description Penerima layanan; `null` bila sudah dihapus dari akun. */
+            /**
+             * @description Penerima layanan. Pendaftaran selalu punya penerima; ID tetap terisi walau anggota keluarga sudah dihapus dari
+             *     akun (riwayat tetap dapat dilihat, US-109 AC3), tetapi ID itu tidak lagi dapat dipakai sebagai filter
+             *     `care_recipient_id` riwayat (`3001`).
+             */
             care_recipient_id: string | null;
+            /**
+             * @description Nama penerima layanan (US-403 AC1, US-406), juga untuk anggota keluarga yang sudah dihapus dari akun (riwayat
+             *     tetap dapat dilihat, US-109 AC3); `null` bila data penerima tidak lagi tersedia.
+             * @example Sari Contoh
+             */
+            care_recipient_name: string | null;
             /**
              * @description Kode check-in 8 karakter (US-403); hanya saat `confirmed`.
              * @example 2HQ8WN4K
@@ -3049,6 +3059,15 @@ export interface components {
              * @example Asia/Jakarta
              */
             time_zone: string;
+            /**
+             * Format: int64
+             * @description Total pembayaran (Rupiah) yang diterima untuk pesanan ini, sama dengan "Total" di bukti pembayaran (harga layanan,
+             *     PPN, dan biaya transaksi metode; US-406 AC1, US-804 AC1). `null` bila pesanan belum dibayar (misalnya
+             *     `awaiting_payment`, atau `expired` sebelum dibayar); pesanan yang sudah dibayar lalu dibatalkan tetap memuat nilai
+             *     yang dibayar.
+             * @example 105000
+             */
+            total_paid_idr: number | null;
         };
         /** @description Bentuk dokumentasi respons pendaftaran (dibuat atau kiriman ulang). */
         RegistrationEnvelope: {

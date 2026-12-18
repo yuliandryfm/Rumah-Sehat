@@ -154,9 +154,15 @@ pub(super) struct RegistrationDto {
     pub(super) order_number: String,
     pub(super) kind: RegistrationKindDto,
     pub(super) status: OrderStatusDto,
-    /// Penerima layanan; `null` bila sudah dihapus dari akun.
+    /// Penerima layanan. Pendaftaran selalu punya penerima; ID tetap terisi walau anggota keluarga sudah dihapus dari
+    /// akun (riwayat tetap dapat dilihat, US-109 AC3), tetapi ID itu tidak lagi dapat dipakai sebagai filter
+    /// `care_recipient_id` riwayat (`3001`).
     #[schema(required)]
     pub(super) care_recipient_id: Option<String>,
+    /// Nama penerima layanan (US-403 AC1, US-406), juga untuk anggota keluarga yang sudah dihapus dari akun (riwayat
+    /// tetap dapat dilihat, US-109 AC3); `null` bila data penerima tidak lagi tersedia.
+    #[schema(required, example = "Sari Contoh")]
+    pub(super) care_recipient_name: Option<String>,
     #[schema(example = "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2e")]
     pub(super) service_offer_id: String,
     /// Nama layanan saat dipesan.
@@ -177,6 +183,12 @@ pub(super) struct RegistrationDto {
     /// di luar aplikasi (AB-16).
     #[schema(example = 105000)]
     pub(super) price_idr: i64,
+    /// Total pembayaran (Rupiah) yang diterima untuk pesanan ini, sama dengan "Total" di bukti pembayaran (harga layanan,
+    /// PPN, dan biaya transaksi metode; US-406 AC1, US-804 AC1). `null` bila pesanan belum dibayar (misalnya
+    /// `awaiting_payment`, atau `expired` sebelum dibayar); pesanan yang sudah dibayar lalu dibatalkan tetap memuat nilai
+    /// yang dibayar.
+    #[schema(required, minimum = 1, example = 105000)]
+    pub(super) total_paid_idr: Option<i64>,
     /// `true` = PPN belum dihitung (pengaturan pajak belum ditetapkan, KEPUTUSAN-669); total final saat pembayaran.
     pub(super) tax_pending: bool,
     /// Batas waktu pembayaran (slot ditahan sampai waktu ini, PB-07); hanya saat `awaiting_payment`.
@@ -197,6 +209,7 @@ impl RegistrationDto {
             kind: v.kind.into(),
             status: v.status.into(),
             care_recipient_id: v.care_recipient_id.map(|id| id.hyphenated().to_string()),
+            care_recipient_name: v.care_recipient_name,
             service_offer_id: v.offer_id.hyphenated().to_string(),
             service_name: v.service_name,
             partner: v.partner.map(|p| PartnerDto {
@@ -210,6 +223,7 @@ impl RegistrationDto {
             scheduled_end_at: ts(v.scheduled_end_at)?,
             time_zone: v.time_zone,
             price_idr: v.unit_price_idr,
+            total_paid_idr: v.total_paid_idr,
             tax_pending: v.tax_pending,
             payment_due_at: v.payment_due_at.map(ts).transpose()?,
             check_in_code: v.check_in_code,

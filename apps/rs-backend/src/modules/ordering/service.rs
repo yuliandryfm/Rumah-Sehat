@@ -34,6 +34,7 @@ use crate::modules::integration_gateway::api::{
     AvailabilityOutcome, AvailabilityRequest, CheckItem, OutboundError, PartnerHold,
     PartnerOutboundPort, SYNC_CHECK_TIMEOUT,
 };
+use crate::modules::payment::api as payment;
 use crate::modules::platform::api::{self as platform, ParameterKey, ParameterUnit};
 use crate::modules::privacy::api::{self as privacy, BookingConsent, DraftPolicy, PrivacyError};
 use crate::modules::profile::api::{self as profile, ProfileError};
@@ -115,6 +116,10 @@ pub(super) struct OrderView {
     pub(super) tax_pending: bool,
     /// Batas pembayaran (penahanan PB-07) selama "Menunggu pembayaran".
     pub(super) payment_due_at: Option<OffsetDateTime>,
+    /// Nama penerima layanan (US-403 AC1), termasuk anggota keluarga yang sudah dihapus (US-109 AC3); diisi [`decorate`].
+    pub(super) care_recipient_name: Option<String>,
+    /// Total yang dibayar (US-406 AC1) dari modul `payment`; `None` bila belum ada tangkapan dana. Diisi [`decorate`].
+    pub(super) total_paid_idr: Option<i64>,
 }
 
 pub(super) fn profile_err(e: ProfileError) -> OrderingError {
@@ -688,7 +693,37 @@ fn view(r: repo::OrderRow, partner: Option<PartnerCard>) -> Result<OrderView, Or
         payment_due_at: (status == OrderStatus::AwaitingPayment)
             .then_some(r.hold_expires_at)
             .flatten(),
+        care_recipient_name: None,
+        total_paid_idr: None,
     })
+}
+
+/// Melengkapi tampilan pesanan milik pasien `patient_id` dengan nama penerima layanan (modul `profile`, hanya penerima
+/// milik pasien ini) dan total yang dibayar (modul `payment`, nominal tangkapan dana). Semua `views` wajib milik
+/// `patient_id` (sudah disaring query pemiliknya).
+async fn decorate(
+    ctx: &Ctx<'_>,
+    patient_id: Uuid,
+    views: &mut [OrderView],
+) -> Result<(), OrderingError> {
+    if views.is_empty() {
+        return Ok(());
+    }
+    let mut recipient_ids: Vec<Uuid> = views.iter().filter_map(|v| v.care_recipient_id).collect();
+    recipient_ids.sort_unstable();
+    recipient_ids.dedup();
+    let names = profile::care_recipient_names(ctx.pool, patient_id, &recipient_ids)
+        .await
+        .map_err(profile_err)?;
+    let order_ids: Vec<Uuid> = views.iter().map(|v| v.order_id).collect();
+    let totals = payment::patient_order_paid_totals(ctx.pool, &order_ids)
+        .await
+        .map_err(|_| OrderingError::Database)?;
+    for v in views.iter_mut() {
+        v.care_recipient_name = v.care_recipient_id.and_then(|id| names.get(&id).cloned());
+        v.total_paid_idr = totals.get(&v.order_id).copied();
+    }
+    Ok(())
 }
 
 async fn own_order(
@@ -702,7 +737,10 @@ async fn own_order(
         .ok_or(OrderingError::NotFound)?;
     let mut partners = partner_map(ctx, vec![row.partner_id]).await?;
     let partner = partners.remove(&row.partner_id);
-    view(row, partner)
+    let mut views = [view(row, partner)?];
+    decorate(ctx, patient_id, &mut views).await?;
+    let [v] = views;
+    Ok(v)
 }
 
 /// US-403/US-406: detail pendaftaran milik pemanggil. Pesanan pasien lain = `3001` (KU-03).
@@ -763,13 +801,14 @@ pub(super) async fn list(
         .then(|| rows.last().map(|r| r.order_id.hyphenated().to_string()))
         .flatten();
     let partners = partner_map(ctx, rows.iter().map(|r| r.partner_id).collect()).await?;
-    let items = rows
+    let mut items = rows
         .into_iter()
         .map(|r| {
             let p = partners.get(&r.partner_id).cloned();
             view(r, p)
         })
         .collect::<Result<Vec<_>, _>>()?;
+    decorate(ctx, patient_id, &mut items).await?;
     Ok((
         items,
         Meta {

@@ -119,6 +119,32 @@ pub(super) async fn soft_delete_patient_of_account(
     })
 }
 
+/// Nama satu penerima layanan untuk riwayat pesanan.
+pub(super) struct RecipientNameRow {
+    pub(super) care_recipient_id: Uuid,
+    pub(super) full_name: String,
+}
+
+/// Nama penerima layanan `ids` yang milik pasien `patient_id`, **termasuk yang sudah dihapus lunak**: riwayat pesanan
+/// anggota keluarga yang dihapus tetap dapat dilihat (US-109 AC3, AC4). Pengecualian sadar atas filter bawaan ADR-003,
+/// dibatasi ke pasien pemilik sehingga ID milik pasien lain tidak pernah menghasilkan nama.
+pub(super) async fn recipient_names_of_patient(
+    pool: &PgPool,
+    patient_id: Uuid,
+    ids: &[Uuid],
+) -> Result<Vec<RecipientNameRow>, sqlx::Error> {
+    sqlx::query_as!(
+        RecipientNameRow,
+        "SELECT cr.id AS care_recipient_id, cr.full_name \
+         FROM app.care_recipient cr \
+         WHERE cr.patient_id = $1 AND cr.id = ANY($2::uuid[])",
+        patient_id,
+        ids,
+    )
+    .fetch_all(pool)
+    .await
+}
+
 /// Pemilik satu penerima layanan.
 pub(super) struct OwnerRow {
     pub(super) account_id: Uuid,

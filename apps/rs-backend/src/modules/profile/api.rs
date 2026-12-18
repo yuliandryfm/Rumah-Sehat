@@ -172,6 +172,27 @@ pub async fn care_recipient_owner(
     Ok(row.map(|r| CareRecipientOwner::new(care_recipient_id, r.account_id, r.is_account_owner)))
 }
 
+/// Nama penerima layanan untuk tampilan riwayat pesanan pasien `patient_id` (US-403 AC1, US-406 AC1), per ID. Hanya
+/// penerima milik pasien itu yang ikut (ID milik pasien lain atau tidak ada tidak masuk hasil); penerima yang sudah
+/// dihapus lunak tetap ikut karena riwayatnya tetap dapat dilihat (US-109 AC3, AC4). Pemanggil wajib sudah
+/// memastikan `patient_id` adalah pasien akun pemanggil. Tidak menulis apa pun dan bukan aksi sensitif.
+pub async fn care_recipient_names(
+    pool: &PgPool,
+    patient_id: Uuid,
+    care_recipient_ids: &[Uuid],
+) -> Result<std::collections::HashMap<Uuid, String>, ProfileError> {
+    if care_recipient_ids.is_empty() {
+        return Ok(std::collections::HashMap::new());
+    }
+    let rows = repo::recipient_names_of_patient(pool, patient_id, care_recipient_ids)
+        .await
+        .map_err(|_| ProfileError::Database)?;
+    Ok(rows
+        .into_iter()
+        .map(|r| (r.care_recipient_id, r.full_name))
+        .collect())
+}
+
 /// ID pasien milik akun `account_id`. `None` bila akun belum punya data pasien atau terhapus (ADR-003). Untuk
 /// modul yang menyimpan data per pasien (tiket keluhan, US-1103) tanpa membaca tabel `patient` langsung.
 pub async fn patient_id_of_account(
