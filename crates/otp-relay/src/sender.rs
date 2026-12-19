@@ -16,6 +16,9 @@ pub const PUBLISHED_EXAMPLE_CODES: &[&str] = &["A1B2C3"];
 pub enum SenderMode {
     /// Kode tetap demo, tanpa pengiriman.
     Static,
+    /// Jalur kode keluar mati (`OTP_SENDER=none`, ADR-037 butir 8a): rute `/otp/v1/challenges` 404. Satu-satunya
+    /// pengirim yang boleh di production (TD-785), bersama `OTP_INBOUND=meta_cloud_api`.
+    Disabled,
 }
 
 impl SenderMode {
@@ -23,6 +26,7 @@ impl SenderMode {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Static => "static",
+            Self::Disabled => "none",
         }
     }
 }
@@ -120,6 +124,57 @@ impl OtpSender for StaticSender {
 
     async fn send(&self, _recipient: &LoginPhone, _code: &SecretBytes) -> SendOutcome {
         SendOutcome::Accepted
+    }
+}
+
+/// Pengirim mati (`OTP_SENDER=none`): tidak pernah membangkitkan atau mengirim kode. Server menjawab 404 untuk rute
+/// kode keluar sebelum pengirim dipanggil; [`OtpSender::new_code`] tetap `None` sebagai lapis kedua (gagal-tertutup).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct DisabledSender;
+
+impl OtpSender for DisabledSender {
+    fn mode(&self) -> SenderMode {
+        SenderMode::Disabled
+    }
+
+    fn new_code(&self) -> Option<SecretBytes> {
+        None
+    }
+
+    async fn send(&self, _recipient: &LoginPhone, _code: &SecretBytes) -> SendOutcome {
+        SendOutcome::Permanent
+    }
+}
+
+/// Pengirim pilihan konfigurasi (`OTP_SENDER`), satu tipe untuk [`crate::Relay`].
+#[derive(Debug)]
+pub enum ConfiguredSender {
+    /// `static` (hanya [`DemoEnv`]).
+    Static(StaticSender),
+    /// `none`.
+    Disabled(DisabledSender),
+}
+
+impl OtpSender for ConfiguredSender {
+    fn mode(&self) -> SenderMode {
+        match self {
+            Self::Static(s) => s.mode(),
+            Self::Disabled(s) => s.mode(),
+        }
+    }
+
+    fn new_code(&self) -> Option<SecretBytes> {
+        match self {
+            Self::Static(s) => s.new_code(),
+            Self::Disabled(s) => s.new_code(),
+        }
+    }
+
+    async fn send(&self, recipient: &LoginPhone, code: &SecretBytes) -> SendOutcome {
+        match self {
+            Self::Static(s) => s.send(recipient, code).await,
+            Self::Disabled(s) => s.send(recipient, code).await,
+        }
     }
 }
 

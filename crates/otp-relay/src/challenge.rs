@@ -12,7 +12,7 @@ use foundation::{Uuid, new_id};
 use phone_id::LoginPhone;
 use serde::Deserialize;
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::time::Instant;
 
@@ -150,8 +150,9 @@ pub struct Relay<S: OtpSender> {
     sender: S,
     limiter: RateLimiter,
     entries: Mutex<HashMap<String, Entry>>,
-    /// Verifikasi reverse (ADR-037); `None` = rute reverse 404.
-    reverse: Option<ReverseVerifier>,
+    /// Verifikasi reverse (ADR-037); `None` = rute reverse 404. `Arc` supaya listener webhook publik (TD-785)
+    /// memakai penyimpanan tantangan yang sama tanpa memegang [`Relay`].
+    reverse: Option<Arc<ReverseVerifier>>,
 }
 
 /// Melepas entri idempotensi yang belum selesai, termasuk bila future dibatalkan.
@@ -196,13 +197,23 @@ impl<S: OtpSender> Relay<S> {
         mode: InboundMode,
         limits: RelayLimits,
     ) -> Result<Self, CryptoError> {
-        self.reverse = Some(ReverseVerifier::new(mode, limits)?);
+        self.reverse = Some(Arc::new(ReverseVerifier::new(mode, limits)?));
         Ok(self)
     }
 
     /// Verifier reverse bila menyala.
     pub fn reverse(&self) -> Option<&ReverseVerifier> {
-        self.reverse.as_ref()
+        self.reverse.as_deref()
+    }
+
+    /// Verifier reverse bersama untuk listener webhook publik (TD-785) bila menyala.
+    pub fn reverse_shared(&self) -> Option<Arc<ReverseVerifier>> {
+        self.reverse.clone()
+    }
+
+    /// Mode pengirim kode keluar.
+    pub fn sender_mode(&self) -> SenderMode {
+        self.sender.mode()
     }
 
     /// Tantangan reverse; `None` bila mode reverse mati.

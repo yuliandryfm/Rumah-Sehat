@@ -315,3 +315,67 @@ fn provider_mode_refuses_simulated_messages() {
         InboundClass::Invalid
     );
 }
+
+// trace: TD-785 (meta.rs:113 lama: satu pesan tanpa `id` menggugurkan seluruh batch)
+#[test]
+fn one_malformed_item_does_not_drop_the_batch() {
+    let h = hook();
+    let v = verifier();
+    let (id, token) = issue(&v);
+    let body = format!(
+        r#"{{"object":"whatsapp_business_account","entry":[
+            {{"changes":"bukan-larik"}},
+            {{"changes":[{{"field":"messages","value":{{"messages":{{"bukan":"larik"}}}}}}]}},
+            {{"changes":[{{"field":"messages","value":{{"messages":[
+                {{"from":"6281234567890","timestamp":"{NOW}","type":"text","text":{{"body":"{token}"}}}},
+                {{"from":"6281234567890","id":"","timestamp":"{NOW}","type":"text","text":{{"body":"{token}"}}}},
+                {{"from":"6281234567890","id":7,"timestamp":"{NOW}","type":"text","text":{{"body":"{token}"}}}},
+                {{"from":"6281234567890","id":"wamid.t","timestamp":"{NOW}","type":"text","text":{{"isi":"lain"}}}},
+                "bukan-objek",
+                {{"from":"6281234567890","id":"wamid.ok","timestamp":"{NOW}","type":"text","text":{{"body":"{token}"}}}}
+            ]}}}}]}}]}}"#
+    );
+    assert_eq!(
+        h.handle(&v, Some(&sign(body.as_bytes())), body.as_bytes(), NOW),
+        WebhookOutcome::Accepted(vec![
+            MetaClass::Malformed,
+            MetaClass::Malformed,
+            MetaClass::Malformed,
+            MetaClass::Malformed,
+            MetaClass::Malformed,
+            MetaClass::Malformed,
+            MetaClass::Malformed,
+            MetaClass::Inbound(InboundClass::Verified),
+        ])
+    );
+    assert!(matches!(status(&v, &id), Status::Verified { .. }));
+}
+
+// trace: ADR-037 butir 8a (rahasia dari konfigurasi: verify token >= 32 karakter tampak, App Secret <= 256 byte)
+#[test]
+fn config_secrets_are_checked_and_header_shape_is_checked_without_body() {
+    let strong = b"verify-token-uji-sintetis-0000000000";
+    assert!(MetaWebhook::from_config(SECRET, strong).is_ok());
+    for (secret, token) in [
+        (SECRET, VERIFY),
+        (SECRET, b"verify token uji sintetis 00000000000".as_slice()),
+        (b"".as_slice(), strong.as_slice()),
+        (&[b'a'; 257][..], strong.as_slice()),
+    ] {
+        assert!(MetaWebhook::from_config(secret, token).is_err());
+    }
+    use otp_relay::meta::signature_header_well_formed as shape;
+    assert!(shape(&format!("sha256={}", "a".repeat(64))));
+    assert!(shape(&format!("sha256={}", "A".repeat(64))));
+    for bad in [
+        String::new(),
+        "sha256=".into(),
+        format!("sha256={}", "a".repeat(63)),
+        format!("sha256={}", "a".repeat(65)),
+        format!("sha256={}", "g".repeat(64)),
+        format!("SHA256={}", "a".repeat(64)),
+        format!("sha1={}", "a".repeat(64)),
+    ] {
+        assert!(!shape(&bad), "{bad}");
+    }
+}

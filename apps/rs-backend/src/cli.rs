@@ -365,17 +365,29 @@ fn run_otp_relay(config: OtpRelayConfig) -> ExitCode {
                 return ExitCode::FAILURE;
             }
         };
-        let mode = match config.sender {
-            OtpSenderKind::Static => otp_relay::SenderMode::Static,
-        };
-        observability::security::mfa_relay_started(mode.as_str());
+        observability::security::mfa_relay_started(parts.relay.sender_mode().as_str());
         let settings = otp_relay::ServerSettings {
             max_connections: 64,
             connection_timeout: Duration::from_secs(10),
             summary_log_interval: Duration::from_secs(60),
         };
+        // Listener webhook publik WhatsApp Cloud API (TD-785) hanya bila `OTP_INBOUND=meta_cloud_api`; berhenti
+        // bersama listener Keycloak.
+        let webhook_parts = parts.webhook;
+        let webhook = async move {
+            match webhook_parts {
+                Some((listener, hook, verifier)) => {
+                    let clock: Arc<dyn Clock> = Arc::new(SystemClock);
+                    let settings = otp_relay::webhook::WebhookSettings::standard();
+                    otp_relay::webhook::serve_webhook(listener, hook, verifier, clock, settings)
+                        .await;
+                }
+                None => std::future::pending::<()>().await,
+            }
+        };
         tokio::select! {
             () = otp_relay::serve(parts.listener, parts.tls, parts.relay, parts.bearer, settings) => {}
+            () = webhook => {}
             () = shutdown_signal() => {}
         }
         tracing::info!("challenge_relay_stopped");
@@ -383,11 +395,19 @@ fn run_otp_relay(config: OtpRelayConfig) -> ExitCode {
     })
 }
 
+/// Listener webhook publik, rahasia Meta, dan penyimpanan tantangan bersama (TD-785).
+type OtpWebhookParts = (
+    TcpListener,
+    otp_relay::meta::MetaWebhook,
+    Arc<otp_relay::reverse::ReverseVerifier>,
+);
+
 struct OtpRelayParts {
     tls: otp_relay::TlsAcceptor,
-    relay: otp_relay::Relay<otp_relay::StaticSender>,
+    relay: otp_relay::Relay<otp_relay::ConfiguredSender>,
     bearer: otp_relay::BearerKey,
     listener: TcpListener,
+    webhook: Option<OtpWebhookParts>,
 }
 
 async fn otp_relay_parts(config: &OtpRelayConfig) -> Result<OtpRelayParts, &'static str> {
@@ -410,16 +430,29 @@ async fn otp_relay_parts(config: &OtpRelayConfig) -> Result<OtpRelayParts, &'sta
         .zip(kv.take("mac_key_id"))
         .ok_or("mac_key")?;
     let key = otp_relay::MacKey::new(id.expose(), key.expose()).map_err(|_| "mac_key")?;
-    let code = match &config.static_code {
-        StaticCodeSource::Env(c) => c.clone(),
-        StaticCodeSource::Kv(path) => crypto::read_kv_secret(&openbao, &config.kv_mount, path)
-            .await
-            .map_err(|_| "openbao")?
-            .take("code")
-            .ok_or("static_sender")?,
+    // Kode tetap hanya dengan DemoEnv (production: `None`, konfigurasi sudah menolak `static`).
+    let sender = match (config.sender, &config.static_code, config.demo_env) {
+        (OtpSenderKind::Disabled, _, _) => {
+            otp_relay::ConfiguredSender::Disabled(otp_relay::DisabledSender)
+        }
+        (OtpSenderKind::Static, Some(source), Some(demo_env)) => {
+            let code = match source {
+                StaticCodeSource::Env(c) => c.clone(),
+                StaticCodeSource::Kv(path) => {
+                    crypto::read_kv_secret(&openbao, &config.kv_mount, path)
+                        .await
+                        .map_err(|_| "openbao")?
+                        .take("code")
+                        .ok_or("static_sender")?
+                }
+            };
+            otp_relay::ConfiguredSender::Static(
+                otp_relay::StaticSender::new(demo_env, code.expose())
+                    .map_err(|_| "static_sender")?,
+            )
+        }
+        (OtpSenderKind::Static, _, _) => return Err("static_sender"),
     };
-    let sender = otp_relay::StaticSender::new(config.demo_env, code.expose())
-        .map_err(|_| "static_sender")?;
     // Angka ADR-032 butir 5; anggaran global dari konfigurasi.
     let limits = otp_relay::RelayLimits {
         per_account: 5,
@@ -429,11 +462,38 @@ async fn otp_relay_parts(config: &OtpRelayConfig) -> Result<OtpRelayParts, &'sta
     };
     let relay = otp_relay::Relay::new(key, sender, limits).map_err(|_| "random")?;
     // Reverse OTP (ADR-037): rute menyala hanya bila `OTP_INBOUND` diisi; simulator hanya dari DemoEnv (lapis 1).
-    let relay = match config.inbound {
-        None => relay,
-        Some(OtpInboundKind::Simulator) => relay
-            .with_reverse(otp_relay::reverse::simulator(config.demo_env), limits)
+    let relay = match (config.inbound, config.demo_env) {
+        (None, _) => relay,
+        (Some(OtpInboundKind::Simulator), Some(demo_env)) => relay
+            .with_reverse(otp_relay::reverse::simulator(demo_env), limits)
             .map_err(|_| "random")?,
+        (Some(OtpInboundKind::Simulator), None) => return Err("inbound"),
+        (Some(OtpInboundKind::MetaCloudApi), _) => relay
+            .with_reverse(otp_relay::reverse::meta_cloud_api(), limits)
+            .map_err(|_| "random")?,
+    };
+    // Webhook WhatsApp Cloud API (ADR-037 butir 8a, TD-785): App Secret dan verify token dari KV OpenBao.
+    let webhook = match (&config.webhook, relay.reverse_shared()) {
+        (None, _) => None,
+        (Some(w), Some(verifier)) => {
+            let mut kv = crypto::read_kv_secret(&openbao, &config.kv_mount, &w.kv_path)
+                .await
+                .map_err(|_| "openbao")?;
+            let (secret, token) = kv
+                .take("app_secret")
+                .zip(kv.take("verify_token"))
+                .ok_or("meta_webhook")?;
+            let hook = otp_relay::meta::MetaWebhook::from_config(
+                secret.expose().as_bytes(),
+                token.expose().as_bytes(),
+            )
+            .map_err(|_| "meta_webhook")?;
+            let listener = TcpListener::bind(w.bind)
+                .await
+                .map_err(|_| "webhook_bind")?;
+            Some((listener, hook, verifier))
+        }
+        (Some(_), None) => return Err("inbound"),
     };
     let listener = TcpListener::bind(config.bind).await.map_err(|_| "bind")?;
     Ok(OtpRelayParts {
@@ -441,6 +501,7 @@ async fn otp_relay_parts(config: &OtpRelayConfig) -> Result<OtpRelayParts, &'sta
         relay,
         bearer,
         listener,
+        webhook,
     })
 }
 

@@ -7,6 +7,9 @@
 //! Penjaga kode tetap lapis 1: [`StaticSender`] hanya dapat dibuat dengan [`DemoEnv`], yang tidak punya nilai
 //! production. Adaptor `whatsapp` (A32-T10) belum ada.
 //!
+//! Reverse OTP (ADR-037): listener kedua [`webhook`] khusus webhook WhatsApp Cloud API (Meta) di belakang Caddy,
+//! memakai penyimpanan tantangan yang sama; di production hanya bersama [`DisabledSender`] (`OTP_SENDER=none`, TD-785).
+//!
 //! Status batas laju dan idempotensi ada di memori per host: hilang saat restart dan efektif dua kali lipat di dua
 //! host. Diterima untuk demo; sebelum production dicatat sebagai penerimaan risiko atau dipindah ke penyimpanan
 //! bersama (KEPUTUSAN-758, TD-159). Deteksi brute force Keycloak yang persisten tetap batas atas tebakan.
@@ -19,6 +22,7 @@ pub mod reverse;
 mod sender;
 mod server;
 mod tls;
+pub mod webhook;
 
 pub use challenge::{
     Challenge, ChallengeRequest, MAX_IDEMPOTENCY_ENTRIES, Outcome, Purpose, REALMS, Relay,
@@ -26,7 +30,8 @@ pub use challenge::{
 };
 pub use mac::{MacFields, MacKey, MacKeyError};
 pub use sender::{
-    DemoEnv, InvalidStaticCode, OtpSender, SendOutcome, SenderMode, StaticSender, is_code_format,
+    ConfiguredSender, DemoEnv, DisabledSender, InvalidStaticCode, OtpSender, SendOutcome,
+    SenderMode, StaticSender, is_code_format,
 };
 pub use server::{
     BearerKey, HEADER_READ_TIMEOUT, MAX_BODY_BYTES, ServerSettings, TLS_HANDSHAKE_TIMEOUT, serve,

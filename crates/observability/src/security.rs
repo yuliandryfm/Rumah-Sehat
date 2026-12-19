@@ -361,6 +361,19 @@ pub fn mfa_reverse_inbound(source: &'static str, outcome: &'static str, correlat
     }
 }
 
+/// Ringkasan listener webhook publik WhatsApp Cloud API (ADR-037 butir 8a, TD-785): `count` kejadian kelas `outcome`
+/// (daftar tertutup: `unauthorized`, `too_large`, `rate_limited`, `not_found`, `subscribe_failed`, `subscribe_ok`,
+/// `body_timeout`)
+/// dalam selang `interval_s` detik. Satu baris per kelas per selang, bukan per permintaan, karena kejadian ini terjadi
+/// sebelum tanda tangan terbukti. Tanpa alamat, header, query, atau isi permintaan.
+pub fn mfa_reverse_webhook(outcome: &'static str, count: u64, interval_s: u64) {
+    if outcome == "subscribe_ok" {
+        info!(target: SECURITY_TARGET, event_type = "mfa_reverse_webhook", outcome = outcome, count = count, interval_s = interval_s, "security_event");
+    } else {
+        warn!(target: SECURITY_TARGET, event_type = "mfa_reverse_webhook", outcome = outcome, count = count, interval_s = interval_s, "security_event");
+    }
+}
+
 /// Relay menyala dengan pengirim `mode` (daftar tertutup). Kode tetap selalu dicatat sebagai peringatan (ADR-032
 /// butir 4).
 pub fn mfa_relay_started(mode: &'static str) {

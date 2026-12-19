@@ -1,0 +1,17 @@
+# infra/local/caddy/Caddyfile: Caddy lokal di depan listener webhook WhatsApp Cloud API relay (TD-785, ADR-037
+# butir 8a). Hanya untuk uji lokal dengan payload sintetis bertanda tangan; dipakai layanan `wa-webhook-caddy` di
+# infra/local/compose.meta-webhook.yaml. HTTP biasa di 127.0.0.1 (Meta tidak dapat menjangkau laptop; production
+# memakai HTTPS otomatis Caddy dengan sertifikat sah, lihat kepala snippet).
+{
+	auto_https off
+	admin off
+}
+
+import /etc/caddy/snippets/whatsapp-webhook.caddy
+
+http://:8080 {
+	import whatsapp_webhook otp-relay-webhook:8080
+	handle {
+		respond 404
+	}
+}

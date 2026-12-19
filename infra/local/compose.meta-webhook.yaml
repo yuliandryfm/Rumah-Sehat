@@ -1,0 +1,66 @@
+# Override compose lokal: relay OTP dengan sumber pesan masuk WhatsApp Cloud API (Meta) dan Caddy di depan listener
+# webhook publiknya (TD-785, ADR-037 butir 8a). Bawaan compose.yaml TIDAK berubah (simulator untuk demo dan E2E).
+#
+# Pakai (profil `otp` seperti biasa, ditambah berkas ini):
+#   cargo build -p rs-backend --bin rs-backend
+#   docker compose -f infra/local/compose.yaml -f infra/local/compose.meta-webhook.yaml --profile otp up -d --wait
+#   # GET verifikasi dan POST bertanda tangan ke http://127.0.0.1:${WA_WEBHOOK_PORT:-18089}/v1/webhooks/whatsapp/inbound
+#
+# Rahasia Meta lokal SINTETIS dan berentropi rendah (bukan rahasia asli; aman di repositori publik): ditulis ke KV
+# OpenBao dev `secret/ruang-sehat/otp-relay-meta` oleh `otp-relay-openbao`. Jangan pernah mengisi App Secret asli di
+# berkas ini atau di infra/local/.env; staging/production memakai OpenBao dan skrip operator (infra/otp-relay/README.md).
+# Keycloak lokal pada mode ini menerima `inbound_mode=provider`, jadi panel simulator tidak tampil; pesan masuk dikirim
+# sebagai payload sintetis bertanda tangan ke Caddy lokal.
+
+services:
+  openbao:
+    # Listener webhook relay (namespace jaringan kontainer ini) dapat dijangkau Caddy hanya lewat jaringan internal
+    # `otp-webhook` dengan nama `otp-relay-webhook`.
+    networks:
+      otp-webhook:
+        aliases: [otp-relay-webhook]
+
+  otp-relay-openbao:
+    entrypoint:
+      - sh
+      - -c
+      - >-
+        d=/run/rs-otp-relay &&
+        bao kv put secret/ruang-sehat/otp-relay bearer=@"$$d/relay-token" mac_key=@"$$d/mac-key"
+        mac_key_id=@"$$d/mac-key-id" >/dev/null &&
+        bao kv put secret/ruang-sehat/otp-relay-meta app_secret=lokal-sintetis-app-secret
+        verify_token=lokal-sintetis-verify-token-00000000 >/dev/null &&
+        echo "otp-relay-openbao: KV secret/ruang-sehat/otp-relay dan otp-relay-meta (sintetis) ditulis"
+
+  otp-relay:
+    environment:
+      OTP_INBOUND: meta_cloud_api
+      OTP_WEBHOOK_BIND: 0.0.0.0:8080
+      OTP_META_KV_PATH: ruang-sehat/otp-relay-meta
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/8443 && exec 4<>/dev/tcp/127.0.0.1/8080'"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 5s
+
+  wa-webhook-caddy:
+    image: caddy:2.11.9@sha256:4851e54a46b206517c574821bb5cc67f170d2156041e9fbc4c9193b45e84a75b
+    profiles: ["otp"]
+    restart: unless-stopped
+    depends_on:
+      otp-relay:
+        condition: service_healthy
+    networks:
+      default:
+      otp-webhook:
+    ports:
+      - "127.0.0.1:${WA_WEBHOOK_PORT:-18089}:8080"
+    volumes:
+      - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ../caddy/snippets/whatsapp-webhook.caddy:/etc/caddy/snippets/whatsapp-webhook.caddy:ro
+
+networks:
+  # Hanya Caddy dan namespace relay; tanpa jalan keluar.
+  otp-webhook:
+    internal: true

@@ -980,12 +980,15 @@ impl EmailRelayConfig {
     }
 }
 
-/// Pengirim kode relay (`OTP_SENDER`). Hanya `static` yang ada; `whatsapp` menyusul A32-T10 dan sampai saat itu
-/// menggagalkan start.
+/// Pengirim kode relay (`OTP_SENDER`): `static` (kode tetap demo) atau `none` (jalur kode keluar mati; satu-satunya
+/// pilihan production, ADR-037 butir 8a, TD-785). `whatsapp` keluar menyusul A32-T10 dan sampai saat itu menggagalkan
+/// start.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OtpSenderKind {
     /// Kode tetap demo.
     Static,
+    /// `none`: rute `/otp/v1/challenges` 404.
+    Disabled,
 }
 
 impl std::str::FromStr for OtpSenderKind {
@@ -994,17 +997,21 @@ impl std::str::FromStr for OtpSenderKind {
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         match s {
             "static" => Ok(Self::Static),
+            "none" => Ok(Self::Disabled),
             _ => Err(()),
         }
     }
 }
 
-/// Sumber pesan masuk reverse OTP (`OTP_INBOUND`, ADR-037). Hanya `simulator` (khusus `local`/`staging`); adaptor
-/// penyedia nyata menyusul setelah penyedia diketahui (ADR-037 butir 8).
+/// Sumber pesan masuk reverse OTP (`OTP_INBOUND`, ADR-037). Pilihan: simulator (khusus local dan staging) atau
+/// webhook WhatsApp Cloud API langsung dari Meta (KEPUTUSAN-1849), yang menjadi satu-satunya sumber production
+/// (ADR-037 butir 8a, TD-785).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OtpInboundKind {
     /// Simulator demo.
     Simulator,
+    /// WhatsApp Cloud API (Meta): listener webhook publik di belakang Caddy.
+    MetaCloudApi,
 }
 
 impl std::str::FromStr for OtpInboundKind {
@@ -1013,6 +1020,7 @@ impl std::str::FromStr for OtpInboundKind {
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         match s {
             "simulator" => Ok(Self::Simulator),
+            "meta_cloud_api" => Ok(Self::MetaCloudApi),
             _ => Err(()),
         }
     }
@@ -1027,20 +1035,33 @@ pub enum StaticCodeSource {
     Kv(String),
 }
 
-/// Konfigurasi `rs-backend otp-relay` (A32-T3, ADR-032 butir 3-5). Penjaga kode tetap lapis 1: production selalu
-/// gagal start selama hanya ada pengirim `static`.
+/// Listener webhook publik WhatsApp Cloud API (`OTP_INBOUND=meta_cloud_api`; ADR-037 butir 8a, TD-785).
+#[derive(Debug, Clone)]
+pub struct OtpWebhookConfig {
+    /// `OTP_WEBHOOK_BIND`: alamat listener HTTP di jaringan Docker yang hanya dibagi dengan Caddy.
+    pub bind: std::net::SocketAddr,
+    /// `OTP_META_KV_PATH`: entri KV OpenBao (mount `OTP_RELAY_KV_MOUNT`), field `app_secret` dan `verify_token`.
+    pub kv_path: String,
+}
+
+/// Konfigurasi `rs-backend otp-relay` (A32-T3, ADR-032 butir 3-5; ADR-037 butir 8a). Penjaga lapis 1: kode tetap dan
+/// simulator tidak pernah di production; production hanya dapat start dengan `OTP_SENDER=none` dan
+/// `OTP_INBOUND=meta_cloud_api` (TD-785).
 #[derive(Debug, Clone)]
 pub struct OtpRelayConfig {
     /// `LOG_LEVEL` (dan `HTTP_BIND`, tidak dipakai proses ini).
     pub base: BaseConfig,
-    /// `DEPLOY_ENV` yang sudah dibuktikan bukan production.
-    pub demo_env: otp_relay::DemoEnv,
+    /// `DEPLOY_ENV` bila bukan production; `None` = production (tanpa nilai [`otp_relay::DemoEnv`], sehingga kode
+    /// tetap dan simulator tidak dapat dibuat).
+    pub demo_env: Option<otp_relay::DemoEnv>,
     /// `OTP_SENDER` (wajib, tanpa bawaan).
     pub sender: OtpSenderKind,
-    /// Sumber kode tetap.
-    pub static_code: StaticCodeSource,
+    /// Sumber kode tetap; ada tepat bila `OTP_SENDER=static`.
+    pub static_code: Option<StaticCodeSource>,
     /// `OTP_INBOUND` (opsional): sumber pesan masuk reverse OTP; `None` = rute reverse mati.
     pub inbound: Option<OtpInboundKind>,
+    /// Listener webhook publik; ada tepat bila `OTP_INBOUND=meta_cloud_api`.
+    pub webhook: Option<OtpWebhookConfig>,
     /// `OTP_RELAY_BIND` (wajib).
     pub bind: std::net::SocketAddr,
     /// `OTP_RELAY_TLS_CERT_FILE`.
@@ -1075,25 +1096,35 @@ impl OtpRelayConfig {
         let deploy_env: DeployEnv = env.required("DEPLOY_ENV")?;
         let from_env = present(env, "OTP_STATIC_CODE");
         let from_kv = present(env, "OTP_STATIC_CODE_KV_PATH");
+        let inbound_raw = present(env, "OTP_INBOUND");
         // Diperiksa sebelum hal lain: di production adanya variabel kode tetap saja sudah menggagalkan start.
         let demo_env = match deploy_env {
-            DeployEnv::Local => otp_relay::DemoEnv::Local,
-            DeployEnv::Staging => otp_relay::DemoEnv::Staging,
+            DeployEnv::Local => Some(otp_relay::DemoEnv::Local),
+            DeployEnv::Staging => Some(otp_relay::DemoEnv::Staging),
             DeployEnv::Production if from_env.is_some() => {
                 return Err(ConfigError::invalid("OTP_STATIC_CODE"));
             }
             DeployEnv::Production if from_kv.is_some() => {
                 return Err(ConfigError::invalid("OTP_STATIC_CODE_KV_PATH"));
             }
-            // Simulator pesan masuk reverse OTP tidak pernah di production (ADR-037 butir 7, lapis 1).
-            DeployEnv::Production if present(env, "OTP_INBOUND").is_some() => {
+            // Simulator pesan masuk reverse OTP tidak pernah di production (ADR-037 butir 7, lapis 1); satu-satunya
+            // sumber production adalah webhook Meta (ADR-037 butir 8a, TD-785).
+            DeployEnv::Production
+                if inbound_raw
+                    .as_ref()
+                    .is_some_and(|v| v.expose() != "meta_cloud_api") =>
+            {
                 return Err(ConfigError::invalid("OTP_INBOUND"));
             }
-            DeployEnv::Production => return Err(ConfigError::invalid("OTP_SENDER")),
+            DeployEnv::Production => None,
         };
         let sender: OtpSenderKind = env.required("OTP_SENDER")?;
+        // Production: jalur kode keluar wajib mati (hanya `none`; `static` tidak pernah).
+        if demo_env.is_none() && sender != OtpSenderKind::Disabled {
+            return Err(ConfigError::invalid("OTP_SENDER"));
+        }
         // Tidak diset = rute reverse mati (mode keluar saja); nilai lain dari daftar, termasuk kosong, gagal start.
-        let inbound = match present(env, "OTP_INBOUND") {
+        let inbound = match inbound_raw {
             None => None,
             Some(v) => Some(
                 v.expose()
@@ -1101,21 +1132,56 @@ impl OtpRelayConfig {
                     .map_err(|()| ConfigError::invalid("OTP_INBOUND"))?,
             ),
         };
-        let static_code = match (from_env, from_kv) {
-            (Some(code), None) if deploy_env == DeployEnv::Local => {
-                if !otp_relay::is_code_format(code.expose()) {
-                    return Err(ConfigError::invalid("OTP_STATIC_CODE"));
+        if demo_env.is_none() && inbound != Some(OtpInboundKind::MetaCloudApi) {
+            return Err(ConfigError::invalid("OTP_INBOUND"));
+        }
+        let static_code = match sender {
+            OtpSenderKind::Disabled if from_env.is_some() => {
+                return Err(ConfigError::invalid("OTP_STATIC_CODE"));
+            }
+            OtpSenderKind::Disabled if from_kv.is_some() => {
+                return Err(ConfigError::invalid("OTP_STATIC_CODE_KV_PATH"));
+            }
+            OtpSenderKind::Disabled => None,
+            OtpSenderKind::Static => Some(match (from_env, from_kv) {
+                (Some(code), None) if deploy_env == DeployEnv::Local => {
+                    if !otp_relay::is_code_format(code.expose()) {
+                        return Err(ConfigError::invalid("OTP_STATIC_CODE"));
+                    }
+                    StaticCodeSource::Env(code)
                 }
-                StaticCodeSource::Env(code)
+                (Some(_), _) => return Err(ConfigError::invalid("OTP_STATIC_CODE")),
+                (None, Some(path)) if !path.expose().is_empty() => {
+                    StaticCodeSource::Kv(path.into_inner())
+                }
+                (None, Some(_)) => return Err(ConfigError::invalid("OTP_STATIC_CODE_KV_PATH")),
+                (None, None) => env
+                    .required("OTP_STATIC_CODE_KV_PATH")
+                    .map(StaticCodeSource::Kv)?,
+            }),
+        };
+        let bind: std::net::SocketAddr = env.required("OTP_RELAY_BIND")?;
+        let webhook_bind = present(env, "OTP_WEBHOOK_BIND");
+        let meta_kv = present(env, "OTP_META_KV_PATH");
+        // Listener publik hanya dibuka bila `meta_cloud_api` dipilih; variabelnya tanpa mode itu = gagal start.
+        let webhook = match inbound {
+            Some(OtpInboundKind::MetaCloudApi) => {
+                let webhook_bind: std::net::SocketAddr = env.required("OTP_WEBHOOK_BIND")?;
+                if webhook_bind == bind {
+                    return Err(ConfigError::invalid("OTP_WEBHOOK_BIND"));
+                }
+                let kv_path: String = env.required("OTP_META_KV_PATH")?;
+                if kv_path.is_empty() {
+                    return Err(ConfigError::invalid("OTP_META_KV_PATH"));
+                }
+                Some(OtpWebhookConfig {
+                    bind: webhook_bind,
+                    kv_path,
+                })
             }
-            (Some(_), _) => return Err(ConfigError::invalid("OTP_STATIC_CODE")),
-            (None, Some(path)) if !path.expose().is_empty() => {
-                StaticCodeSource::Kv(path.into_inner())
-            }
-            (None, Some(_)) => return Err(ConfigError::invalid("OTP_STATIC_CODE_KV_PATH")),
-            (None, None) => env
-                .required("OTP_STATIC_CODE_KV_PATH")
-                .map(StaticCodeSource::Kv)?,
+            _ if webhook_bind.is_some() => return Err(ConfigError::invalid("OTP_WEBHOOK_BIND")),
+            _ if meta_kv.is_some() => return Err(ConfigError::invalid("OTP_META_KV_PATH")),
+            _ => None,
         };
         let global_per_minute: usize = env.required("OTP_RELAY_GLOBAL_PER_MINUTE")?;
         if !(1..=otp_relay::MAX_GLOBAL_PER_MINUTE).contains(&global_per_minute) {
@@ -1127,7 +1193,8 @@ impl OtpRelayConfig {
             sender,
             static_code,
             inbound,
-            bind: env.required("OTP_RELAY_BIND")?,
+            webhook,
+            bind,
             tls_cert_file: env.required("OTP_RELAY_TLS_CERT_FILE")?,
             tls_key_file: env.required("OTP_RELAY_TLS_KEY_FILE")?,
             global_per_minute,
@@ -1980,7 +2047,7 @@ mod tests {
     #[test]
     fn otp_relay_accepts_only_the_intended_combinations() {
         let local = OtpRelayConfig::load(&otp_env(&[], &[])).unwrap();
-        assert!(matches!(local.static_code, StaticCodeSource::Env(_)));
+        assert!(matches!(local.static_code, Some(StaticCodeSource::Env(_))));
         let top = OtpRelayConfig::load(&otp_env(&[("OTP_RELAY_GLOBAL_PER_MINUTE", "5000")], &[]));
         assert_eq!(
             top.unwrap().global_per_minute,
@@ -1990,7 +2057,10 @@ mod tests {
         for env in ["local", "staging"] {
             let c =
                 OtpRelayConfig::load(&otp_env(&[("DEPLOY_ENV", env), KV], &["OTP_STATIC_CODE"]));
-            assert!(matches!(c.unwrap().static_code, StaticCodeSource::Kv(_)));
+            assert!(matches!(
+                c.unwrap().static_code,
+                Some(StaticCodeSource::Kv(_))
+            ));
         }
     }
 
@@ -2087,6 +2157,107 @@ mod tests {
             let e = OtpRelayConfig::load(&otp_env(&set, &drop)).unwrap_err();
             assert_eq!(e.name(), name);
             assert!(!e.to_string().contains("ZZ9ZZ9"));
+        }
+    }
+
+    /// Variabel mode Meta production yang sah (tanpa kode tetap): `OTP_SENDER=none`, `OTP_INBOUND=meta_cloud_api`.
+    const META: [(&str, &str); 4] = [
+        ("OTP_SENDER", "none"),
+        ("OTP_INBOUND", "meta_cloud_api"),
+        ("OTP_WEBHOOK_BIND", "0.0.0.0:8080"),
+        ("OTP_META_KV_PATH", "rs/otp-relay/meta-webhook"),
+    ];
+
+    // trace: ADR-037 butir 8a, TD-785 (production hanya reverse Meta + kode keluar mati; listener publik hanya bila
+    // meta_cloud_api)
+    #[test]
+    fn otp_relay_production_only_with_meta_inbound_and_outbound_disabled() {
+        let mut set = META.to_vec();
+        set.push(("DEPLOY_ENV", "production"));
+        let prod = OtpRelayConfig::load(&otp_env(&set, &["OTP_STATIC_CODE"])).unwrap();
+        assert_eq!(prod.demo_env, None);
+        assert_eq!(prod.sender, OtpSenderKind::Disabled);
+        assert!(prod.static_code.is_none());
+        assert_eq!(prod.inbound, Some(OtpInboundKind::MetaCloudApi));
+        let w = prod.webhook.unwrap();
+        assert_eq!(w.bind.port(), 8080);
+        assert_eq!(w.kv_path, "rs/otp-relay/meta-webhook");
+        // Local/staging juga boleh memakai Meta (nomor uji), dan `none` boleh tanpa Meta di local.
+        for env in ["local", "staging"] {
+            let mut s = META.to_vec();
+            s.push(("DEPLOY_ENV", env));
+            let c = OtpRelayConfig::load(&otp_env(&s, &["OTP_STATIC_CODE"])).unwrap();
+            assert!(c.demo_env.is_some());
+            assert!(c.webhook.is_some());
+        }
+        let none_local =
+            OtpRelayConfig::load(&otp_env(&[("OTP_SENDER", "none")], &["OTP_STATIC_CODE"]))
+                .unwrap();
+        assert!(none_local.static_code.is_none() && none_local.webhook.is_none());
+        // Production: setiap penyimpangan gagal start dengan nama variabel saja.
+        for (extra, drop, name) in [
+            (vec![("OTP_SENDER", "static")], vec![], "OTP_SENDER"),
+            (vec![], vec!["OTP_SENDER"], "OTP_SENDER"),
+            (
+                vec![("OTP_STATIC_CODE", "ZZ9ZZ9")],
+                vec![],
+                "OTP_STATIC_CODE",
+            ),
+            (vec![KV], vec![], "OTP_STATIC_CODE_KV_PATH"),
+            (vec![("OTP_INBOUND", "simulator")], vec![], "OTP_INBOUND"),
+            (vec![("OTP_INBOUND", "")], vec![], "OTP_INBOUND"),
+            (vec![], vec!["OTP_INBOUND"], "OTP_INBOUND"),
+            (vec![], vec!["OTP_WEBHOOK_BIND"], "OTP_WEBHOOK_BIND"),
+            (
+                vec![("OTP_WEBHOOK_BIND", "127.0.0.1:8444")],
+                vec![],
+                "OTP_WEBHOOK_BIND",
+            ),
+            (
+                vec![("OTP_WEBHOOK_BIND", "bukan-alamat")],
+                vec![],
+                "OTP_WEBHOOK_BIND",
+            ),
+            (vec![], vec!["OTP_META_KV_PATH"], "OTP_META_KV_PATH"),
+            (vec![("OTP_META_KV_PATH", "")], vec![], "OTP_META_KV_PATH"),
+        ] {
+            let mut s: Vec<(&'static str, &'static str)> = META.to_vec();
+            s.push(("DEPLOY_ENV", "production"));
+            s.extend(extra);
+            let mut d = drop;
+            if !s.iter().any(|(k, _)| *k == "OTP_STATIC_CODE") {
+                d.push("OTP_STATIC_CODE");
+            }
+            let e = OtpRelayConfig::load(&otp_env(&s, &d)).unwrap_err();
+            assert_eq!(e.name(), name);
+            assert!(!e.to_string().contains("ZZ9ZZ9"));
+        }
+        // Variabel listener publik tanpa meta_cloud_api = gagal (listener tidak pernah terbuka tanpa sengaja).
+        for (var, value) in [
+            ("OTP_WEBHOOK_BIND", "0.0.0.0:8080"),
+            ("OTP_META_KV_PATH", "rs/otp-relay/meta-webhook"),
+        ] {
+            for inbound in [None, Some("simulator")] {
+                let mut s = vec![(var, value)];
+                if let Some(i) = inbound {
+                    s.push(("OTP_INBOUND", i));
+                }
+                let e = OtpRelayConfig::load(&otp_env(&s, &[])).unwrap_err();
+                assert_eq!(e.name(), var);
+            }
+        }
+        // Kode tetap bersama `none` = gagal (tidak ada nilai yang diam-diam diabaikan).
+        for (set, name) in [
+            (vec![("OTP_SENDER", "none")], "OTP_STATIC_CODE"),
+            (vec![("OTP_SENDER", "none"), KV], "OTP_STATIC_CODE_KV_PATH"),
+        ] {
+            let drop: &[&str] = if name == "OTP_STATIC_CODE" {
+                &[]
+            } else {
+                &["OTP_STATIC_CODE"]
+            };
+            let e = OtpRelayConfig::load(&otp_env(&set, drop)).unwrap_err();
+            assert_eq!(e.name(), name);
         }
     }
 

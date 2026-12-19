@@ -6,7 +6,7 @@ use crate::reverse::{
     CloseReason, InboundClass, InboundMode, ReverseChallenge, ReverseOutcome, ReverseRequest,
     SimulatedMessage, Status, StatusRequest,
 };
-use crate::sender::OtpSender;
+use crate::sender::{OtpSender, SenderMode};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use bytes::Bytes;
@@ -304,7 +304,8 @@ async fn handle<S: OtpSender>(shared: &Shared<S>, req: Request<Incoming>) -> Res
         _ => return error(StatusCode::NOT_FOUND, "not_found"),
     };
     let Some(reverse) = shared.relay.reverse().filter(|_| route != Route::Challenge) else {
-        if route != Route::Challenge {
+        // Jalur kode keluar mati (`OTP_SENDER=none`, ADR-037 butir 8a): 404 sebelum badan dibaca.
+        if route != Route::Challenge || shared.relay.sender_mode() == SenderMode::Disabled {
             return error(StatusCode::NOT_FOUND, "not_found");
         }
         return challenge(shared, req, started, correlation).await;

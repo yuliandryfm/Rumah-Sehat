@@ -1,0 +1,69 @@
+# infra/caddy/snippets/whatsapp-webhook.caddy
+# TD-785, ADR-037 butir 8a (usulan, menunggu review T1); KEPUTUSAN-1849 (WhatsApp Cloud API langsung dari Meta).
+#
+# Rute publik webhook WhatsApp Cloud API ke listener webhook proses `rs-backend otp-relay` (`OTP_WEBHOOK_BIND`, HTTP
+# biasa di jaringan Docker yang hanya dibagi relay dan Caddy). HANYA dua rute yang diteruskan:
+#   - GET  /v1/webhooks/whatsapp/inbound  verifikasi langganan Meta (query `hub.*` dipertahankan);
+#   - POST /v1/webhooks/whatsapp/inbound  pesan masuk bertanda tangan `X-Hub-Signature-256` (query dibuang).
+# API bertoken relay (`/otp/v1/*`, listener HTTPS untuk Keycloak) tidak pernah diteruskan dari sini; listener webhook
+# juga tidak memilikinya (diuji crates/otp-relay/tests/webhook.rs).
+#
+# Caddyfile host belum ada di repo (docs/05-stack.md: dibuat task deploy). Usulan: host khusus webhook yang hanya
+# berisi snippet ini, sehingga rute lain tidak dapat dijangkau dari host itu. Diimpor di TINGKAT ATAS Caddyfile:
+#
+#   import snippets/whatsapp-webhook.caddy
+#
+#   <host webhook, mis. wa-webhook.<domain production>> {
+#   	import whatsapp_webhook <upstream listener webhook relay, mis. otp-relay-webhook:8080>
+#   	handle {
+#   		respond 404
+#   	}
+#   }
+#
+# Meta mewajibkan sertifikat TLS sah (bukan swatanda tangan) [SRC-1983, usulan]: HTTPS otomatis Caddy di host
+# production. Contoh lokal (HTTP, tanpa TLS): infra/local/caddy/Caddyfile.
+#
+# Pengerasan (pola snippet korporat F1-T103/A32-T15): matcher `method` + `path` persis tanpa wildcard [SRC-901];
+# `rewrite` ke path tetap supaya `..%2F`, huruf besar, atau `//` tidak membawa URI lain ke relay. POST: query dibuang
+# (`?` di akhir, perilaku sama dengan SRC-1744) dan badan dibatasi 3 MiB sebelum `reverse_proxy` (Meta: payload
+# "up to 3 MB" [SRC-1982, usulan]; Caddy menolak 413 langsung dari Content-Length dan saat badan dibaca melewati batas
+# [SRC-1988, usulan]); relay memakai batas yang sama. GET: rewrite tanpa `?` mempertahankan query asli
+# [SRC-1987, usulan] karena `hub.mode`, `hub.challenge`, dan `hub.verify_token` ada di query; badan GET tidak dibaca
+# relay, dibatasi kecil di sini. Caddy standar tidak punya batas laju [SRC-1743]: batas laju (600 POST/menit,
+# 30 GET/menit) ada di listener relay. Jangan pasang `trusted_proxies` (relay tidak memakai alamat klien).
+# Log akses: rute GET tidak dicatat (`log_skip`, query memuat verify token); POST dicatat tanpa badan (log akses Caddy
+# tidak memuat badan; query POST dibuang relay dan tidak berisi rahasia). `request_buffers 3MiB` di POST menyangga badan
+# penuh sebelum diteruskan, sehingga badan yang dikirim pelan tidak menahan slot koneksi relay; relay juga punya
+# tenggat baca badan sendiri (3 detik) [SRC-1989, usulan].
+# Test teks: web/scripts/caddy-whatsapp-webhook.test.ts.
+
+(whatsapp_webhook) {
+	@rs_wa_webhook_post {
+		method POST
+		path /v1/webhooks/whatsapp/inbound
+	}
+	@rs_wa_webhook_get {
+		method GET
+		path /v1/webhooks/whatsapp/inbound
+	}
+	handle @rs_wa_webhook_post {
+		rewrite * /v1/webhooks/whatsapp/inbound?
+		request_body {
+			max_size 3MiB
+		}
+		# Badan disangga penuh di Caddy sebelum diteruskan: pengirim lambat menahan Caddy, bukan slot koneksi relay
+		# (review T1 TD-785 BLOKIR-1b) [SRC-1989, usulan].
+		reverse_proxy {args[0]} {
+			request_buffers 3MiB
+		}
+	}
+	handle @rs_wa_webhook_get {
+		# Query GET memuat verify token: tidak masuk log akses [SRC-1990, usulan].
+		log_skip
+		rewrite * /v1/webhooks/whatsapp/inbound
+		request_body {
+			max_size 1KB
+		}
+		reverse_proxy {args[0]}
+	}
+}
