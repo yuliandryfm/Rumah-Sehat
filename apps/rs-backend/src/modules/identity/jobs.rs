@@ -783,6 +783,11 @@ impl fmt::Debug for PullerSettings {
     }
 }
 
+/// Ukuran pool pengambil event (bagian anggaran koneksi `rs_worker` per instans, skema fisik §10.3; TD-775).
+pub const PULLER_POOL_MAX_CONNECTIONS: u32 = 4;
+/// Koneksi khusus kunci advisory 7001002 milik pengambil event, di luar pool.
+pub const PULLER_LOCK_CONNECTIONS: u32 = 1;
+
 /// Menjalankan pengambil sampai proses dihentikan: satu aktif (kunci 7001002), instans lain siaga.
 pub async fn run_puller(
     settings: PullerSettings,
@@ -791,7 +796,7 @@ pub async fn run_puller(
     revocations: Arc<AccountDirectory>,
 ) {
     let pool = match PgPoolOptions::new()
-        .max_connections(4)
+        .max_connections(PULLER_POOL_MAX_CONNECTIONS)
         .connect_lazy(settings.database_url.expose())
     {
         Ok(p) => p,

@@ -21,7 +21,7 @@ mod common;
 
 use foundation::{FixedClock, Uuid, new_id};
 use observability::EnvSource;
-use rs_backend::modules::ordering::api::sweep_appointment_reminders;
+use rs_backend::modules::ordering::api::{OrderingError, sweep_appointment_reminders};
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 use time::macros::datetime;
@@ -597,4 +597,74 @@ async fn deleted_patient_is_not_notified_and_not_retried() {
     );
     assert!(inbox(&app, o.account_id).await.is_empty());
     assert!(email_jobs(&app, o.account_id).await.is_empty());
+}
+
+// trace: TD-775 NEG (demo: `appointment_reminder_round_failed` "database tidak tersedia" tiap putaran). Pool pekerja
+// yang semua koneksinya dipegang pihak lain membuat putaran gagal-tertutup sebagai `Database` tanpa mencatat atau
+// mengirim pengingat; begitu koneksi tersedia lagi, putaran berikutnya mengirim pengingat yang tertunda.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn starved_worker_pool_fails_the_round_closed_and_the_next_round_catches_up() {
+    let app = pool().await;
+    let start = datetime!(2087-04-12 02:00:00 UTC);
+    let o = order(
+        &app,
+        "clinic_registration",
+        start,
+        Fate::Confirmed(start - Duration::days(2)),
+    )
+    .await;
+    let url = EnvSource::from_process()
+        .required_secret("RS_TEST_DB_APP_URL")
+        .unwrap();
+    let starved = PgPoolOptions::new()
+        .max_connections(1)
+        .acquire_timeout(std::time::Duration::from_millis(300))
+        .connect(url.expose())
+        .await
+        .unwrap();
+    let held = starved.acquire().await.unwrap();
+    let at = start - Duration::hours(24);
+    let err = sweep_appointment_reminders(&starved, &FixedClock::new(at), BATCH)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, OrderingError::Database), "{err}");
+    assert!(recorded(&app, o.order_id).await.is_empty());
+    assert!(inbox(&app, o.account_id).await.is_empty());
+    drop(held);
+    let r = sweep_appointment_reminders(&starved, &FixedClock::new(at), BATCH)
+        .await
+        .unwrap();
+    assert_eq!(r.failed, 0, "{r:?}");
+    assert_eq!(
+        recorded(&app, o.order_id).await,
+        pairs(&[("reminder_1", "sent")])
+    );
+}
+
+// trace: TD-775 (penyebab), skema fisik §10.3 (worker 10 koneksi per instans, 2 instans): anggaran koneksi satu proses
+// worker (pool bersama + pool pengambil event + koneksi kunci) dikali dua instans tidak melampaui batas koneksi role
+// `rs_worker` di database sungguhan. Sebelum TD-775 tiap pekerja punya pool sendiri (kapasitas lebih dari 20 per
+// proses) sehingga pekerja yang jarang berjalan kehabisan koneksi.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn worker_connection_budget_fits_the_rs_worker_role_limit() {
+    let app = pool().await;
+    let limit: i32 = sqlx::query_scalar(
+        "SELECT rolconnlimit FROM pg_catalog.pg_roles WHERE rolname = 'rs_worker'",
+    )
+    .fetch_one(&app)
+    .await
+    .unwrap();
+    assert!(
+        limit > 0,
+        "rs_worker harus punya batas koneksi, dapat {limit}"
+    );
+    let budget = i32::try_from(rs_backend::cli::WORKER_CONNECTION_BUDGET).unwrap();
+    assert!(
+        2 * budget <= limit,
+        "anggaran {budget} x 2 instans > batas {limit}"
+    );
+    assert_eq!(
+        i32::try_from(rs_backend::cli::WORKER_CONNECTIONS_PER_INSTANCE).unwrap() * 2,
+        limit
+    );
 }

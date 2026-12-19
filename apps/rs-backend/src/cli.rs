@@ -444,6 +444,34 @@ async fn otp_relay_parts(config: &OtpRelayConfig) -> Result<OtpRelayParts, &'sta
     })
 }
 
+/// Koneksi `rs_worker` paling banyak per instans `rs-backend worker` (skema fisik §10.3: 10 per instans, dua
+/// instans = batas koneksi role `rs_worker` 20 di `db/roles/app.sql`).
+pub const WORKER_CONNECTIONS_PER_INSTANCE: u32 = 10;
+
+/// Ukuran pool bersama semua pekerja selain pengambil event Keycloak (TD-775): sisa anggaran per instans setelah pool
+/// pengambil dan koneksi kunci 7001002-nya.
+pub const WORKER_SHARED_POOL_MAX_CONNECTIONS: u32 = WORKER_CONNECTIONS_PER_INSTANCE
+    - crate::modules::identity::api::PULLER_POOL_MAX_CONNECTIONS
+    - crate::modules::identity::api::PULLER_LOCK_CONNECTIONS;
+
+/// Koneksi `rs_worker` yang dapat dibuka satu proses worker: pool bersama, pool pengambil, dan koneksi kuncinya.
+pub const WORKER_CONNECTION_BUDGET: u32 = WORKER_SHARED_POOL_MAX_CONNECTIONS
+    + crate::modules::identity::api::PULLER_POOL_MAX_CONNECTIONS
+    + crate::modules::identity::api::PULLER_LOCK_CONNECTIONS;
+
+const _: () = assert!(WORKER_SHARED_POOL_MAX_CONNECTIONS >= 2);
+const _: () = assert!(WORKER_CONNECTION_BUDGET <= WORKER_CONNECTIONS_PER_INSTANCE);
+
+/// Pool bersama pekerja (§10.3: acquire 5 dtk, idle 10 mnt, umur 30 mnt). Galat hanya bila URL tidak valid.
+fn worker_pool(url: &Sensitive<String>) -> Result<sqlx::PgPool, sqlx::Error> {
+    PgPoolOptions::new()
+        .max_connections(WORKER_SHARED_POOL_MAX_CONNECTIONS)
+        .acquire_timeout(Duration::from_secs(5))
+        .idle_timeout(Duration::from_secs(600))
+        .max_lifetime(Duration::from_secs(1800))
+        .connect_lazy(url.expose())
+}
+
 /// `worker`: pengambil event Keycloak E-01–E-04 ke `audit_outbox`, satu aktif (kunci 7001002), instans lain
 /// siaga; berhenti pada SIGINT/SIGTERM (ADR-011 butir 10, F1-T34).
 fn run_worker(config: WorkerConfig) -> ExitCode {
@@ -499,15 +527,15 @@ fn run_worker(config: WorkerConfig) -> ExitCode {
             tracing::error!("worker_valkey_url_invalid");
             return false;
         };
-        let Ok(pool) = PgPoolOptions::new()
-            .max_connections(2)
-            .connect_lazy(directory_url.expose())
-        else {
+        // Satu pool `rs_worker` untuk semua pekerja selain pengambil event (TD-775): sebelumnya tiap pekerja membuat
+        // pool sendiri sehingga kapasitas total melampaui batas koneksi role dan pekerja yang jarang berjalan
+        // (pengingat jadwal) kehabisan koneksi setiap putaran.
+        let Ok(shared) = worker_pool(&directory_url) else {
             tracing::error!("worker_database_url_invalid");
             return false;
         };
         let directory = Arc::new(AccountDirectory::new(
-            pool,
+            shared.clone(),
             valkey,
             Arc::clone(&clock),
             Duration::from_secs(crate::modules::identity::api::DEFAULT_ACCOUNT_CACHE_TTL_SECONDS),
@@ -521,7 +549,7 @@ fn run_worker(config: WorkerConfig) -> ExitCode {
         // sama dengan pengambil (`view-events`), bukan klien `manage-users`.
         let login_events = Arc::clone(&client);
         let (idp, idp_admin) =
-            match idp_worker(&idp_config, &directory_url, Arc::clone(&clock)).await {
+            match idp_worker(&idp_config, shared.clone(), Arc::clone(&clock)).await {
                 Ok(Some((w, admin))) => (
                     Some(
                         w.with_revocations(Arc::clone(&directory))
@@ -539,7 +567,7 @@ fn run_worker(config: WorkerConfig) -> ExitCode {
         // worker IdP yang sama (KEPUTUSAN-1025), email lewat SES email aplikasi. Mati (gagal-tertutup: job tetap antre
         // dan eksekusi menunggu email pemilik) bila worker IdP, NOTICE_EMAIL_FROM, atau CORPORATE_RECOVERY_CANCEL_URL
         // tidak dikonfigurasi. Gagal memuat kunci SES tidak menghentikan worker lain (dicoba lagi tiap 60 detik).
-        let recovery_notice_pool_url = directory_url.clone();
+        let recovery_notice_pool = shared.clone();
         let recovery_notice_clock = Arc::clone(&clock);
         let recovery_notice_loop = async move {
             let (Some(admin), Some(email), Some(cancel_url)) =
@@ -549,15 +577,7 @@ fn run_worker(config: WorkerConfig) -> ExitCode {
                 std::future::pending::<()>().await;
                 return;
             };
-            let Ok(pool) = PgPoolOptions::new()
-                .max_connections(2)
-                .acquire_timeout(Duration::from_secs(5))
-                .connect_lazy(recovery_notice_pool_url.expose())
-            else {
-                tracing::error!("corporate_recovery_notice_database_url_invalid");
-                std::future::pending::<()>().await;
-                return;
-            };
+            let pool = recovery_notice_pool;
             let addresses: Arc<dyn crate::modules::identity::api::BoundEmailReader> =
                 Arc::new(crate::modules::identity::api::KeycloakBoundEmails::new(
                     pool.clone(),
@@ -589,7 +609,7 @@ fn run_worker(config: WorkerConfig) -> ExitCode {
         // Email aplikasi "Anda sudah punya akun" (F1-T50, US-101 AC3): hanya bila NOTICE_EMAIL_FROM diisi. Gagal
         // memuat kunci SES (OpenBao, entri KV khusus worker) TIDAK menghentikan worker IdP (review S3): pekerja
         // email mencoba lagi tiap 60 detik, job email tetap antre.
-        let notice_pool_url = directory_url.clone();
+        let notice_pool = shared.clone();
         let notice_clock = Arc::clone(&clock);
         let notice_loop = async move {
             let Some(cfg) = notice else {
@@ -600,7 +620,7 @@ fn run_worker(config: WorkerConfig) -> ExitCode {
             loop {
                 match notice_worker(
                     Some(&cfg),
-                    &notice_pool_url,
+                    notice_pool.clone(),
                     Arc::clone(&notice_clock),
                     email_change_notices.clone(),
                 )
@@ -620,7 +640,7 @@ fn run_worker(config: WorkerConfig) -> ExitCode {
         };
         // Notifikasi pasien (US-1001): mati bila NOTICE_EMAIL_FROM, NOTICE_APP_LINK, atau NOTICE_SUPPORT_CONTACT tidak
         // diisi (gagal-tertutup, job tetap antre). Gagal memuat kunci SES tidak menghentikan worker lain (review S3).
-        let notification_pool_url = directory_url.clone();
+        let notification_pool = shared.clone();
         let notification_clock = Arc::clone(&clock);
         let notification_loop = async move {
             let Some((cfg, branding)) =
@@ -634,7 +654,7 @@ fn run_worker(config: WorkerConfig) -> ExitCode {
                 let started = notification_worker(
                     &cfg,
                     branding.clone(),
-                    &notification_pool_url,
+                    notification_pool.clone(),
                     Arc::clone(&notification_clock),
                 )
                 .await;
@@ -649,7 +669,7 @@ fn run_worker(config: WorkerConfig) -> ExitCode {
         };
         // Email HR korporat (CR-047 Paket 4, KEPUTUSAN-1292): mati bila NOTICE_EMAIL_FROM, NOTICE_CORPORATE_APP_LINK, atau
         // NOTICE_SUPPORT_CONTACT tidak diisi (gagal-tertutup, job tetap antre). Antrean terpisah dari email pasien.
-        let corporate_pool_url = directory_url.clone();
+        let corporate_pool = shared.clone();
         let corporate_clock = Arc::clone(&clock);
         let corporate_notification_loop = async move {
             let Some((cfg, branding)) =
@@ -663,7 +683,7 @@ fn run_worker(config: WorkerConfig) -> ExitCode {
                 let started = corporate_notification_worker(
                     &cfg,
                     branding.clone(),
-                    &corporate_pool_url,
+                    corporate_pool.clone(),
                     Arc::clone(&corporate_clock),
                 )
                 .await;
@@ -681,47 +701,24 @@ fn run_worker(config: WorkerConfig) -> ExitCode {
         };
         // Pembersihan pendaftaran pasien yang tidak diaktivasi dalam 7 hari (KEPUTUSAN-526). Penyapu per akun memakai
         // FOR UPDATE SKIP LOCKED, aman dijalankan semua instans worker.
-        let expiry_loop = match PgPoolOptions::new()
-            .max_connections(2)
-            .acquire_timeout(Duration::from_secs(5))
-            .connect_lazy(directory_url.expose())
-        {
-            Ok(p) => crate::modules::identity::api::run_expiry_sweep(p, Arc::clone(&clock), expiry),
-            Err(_) => {
-                tracing::error!("worker_database_url_invalid");
-                return false;
-            }
-        };
+        let expiry_loop = crate::modules::identity::api::run_expiry_sweep(
+            shared.clone(),
+            Arc::clone(&clock),
+            expiry,
+        );
         // Pengingat jadwal PB-08 (US-1002): penguncian proyeksi FOR UPDATE SKIP LOCKED + catatan unik per pesanan dan
         // lingkup, aman dijalankan semua instans worker. Email ikut antrean notifikasi pasien (US-1001).
-        let reminder_loop = match PgPoolOptions::new()
-            .max_connections(2)
-            .acquire_timeout(Duration::from_secs(5))
-            .connect_lazy(directory_url.expose())
-        {
-            Ok(p) => crate::modules::ordering::api::run_appointment_reminders(
-                p,
-                Arc::clone(&clock),
-                crate::modules::ordering::api::ReminderSettings::DEFAULT,
-            ),
-            Err(_) => {
-                tracing::error!("worker_database_url_invalid");
-                return false;
-            }
-        };
+        let reminder_loop = crate::modules::ordering::api::run_appointment_reminders(
+            shared.clone(),
+            Arc::clone(&clock),
+            crate::modules::ordering::api::ReminderSettings::DEFAULT,
+        );
         // Kedaluwarsa batas bayar PB-07 pesanan pendaftaran klinik/lab (TD-749 butir d): kunci proyeksi FOR UPDATE SKIP
         // LOCKED dan pemeriksaan ulang di bawah kunci, aman dijalankan semua instans worker. Selalu berjalan; instruksi
         // yang ditutup dibatalkan di penyedia hanya bila pembayaran pasien dikonfigurasi (saat ini DOKU tiruan,
         // KEPUTUSAN-1797, yang tidak mendukung pembatalan).
         let unpaid_expiry_loop = {
-            let Ok(p) = PgPoolOptions::new()
-                .max_connections(2)
-                .acquire_timeout(Duration::from_secs(5))
-                .connect_lazy(directory_url.expose())
-            else {
-                tracing::error!("worker_database_url_invalid");
-                return false;
-            };
+            let p = shared.clone();
             let gateway: Option<Arc<dyn crate::modules::payment::api::PaymentGateway>> =
                 match &patient_payments {
                     None => None,
@@ -747,42 +744,22 @@ fn run_worker(config: WorkerConfig) -> ExitCode {
         // Kedatangan pendaftaran klinik/lab (US-404 AC2, AC3): "Check-in" menjadi "Selesai" di akhir hari kalender
         // rekanan dan "Terkonfirmasi" yang sudah diterima rekanan menjadi "Pasien tidak hadir" setelah jadwal berakhir.
         // Kunci proyeksi FOR UPDATE SKIP LOCKED dan pemeriksaan ulang di bawah kunci, aman dijalankan semua instans worker.
-        let attendance_loop = match PgPoolOptions::new()
-            .max_connections(2)
-            .acquire_timeout(Duration::from_secs(5))
-            .connect_lazy(directory_url.expose())
-        {
-            Ok(p) => crate::modules::ordering::api::run_registration_attendance(
-                p,
-                Arc::clone(&clock),
-                crate::modules::ordering::api::AttendanceSweepSettings::DEFAULT,
-            ),
-            Err(_) => {
-                tracing::error!("worker_database_url_invalid");
-                return false;
-            }
-        };
+        let attendance_loop = crate::modules::ordering::api::run_registration_attendance(
+            shared.clone(),
+            Arc::clone(&clock),
+            crate::modules::ordering::api::AttendanceSweepSettings::DEFAULT,
+        );
         // Pemulihan akses HR (A32-T13b bagian 3e): eksekusi, kedaluwarsa, dan pembersihan token. Antrean memakai
         // FOR UPDATE SKIP LOCKED dan kunci advisory batas harian, aman dijalankan semua instans worker.
-        let recovery_loop = match PgPoolOptions::new()
-            .max_connections(2)
-            .acquire_timeout(Duration::from_secs(5))
-            .connect_lazy(directory_url.expose())
-        {
-            Ok(p) => crate::modules::corporate::api::run_recovery_worker(
-                p,
-                Arc::clone(&clock),
-                recovery_settings,
-            ),
-            Err(_) => {
-                tracing::error!("worker_database_url_invalid");
-                return false;
-            }
-        };
+        let recovery_loop = crate::modules::corporate::api::run_recovery_worker(
+            shared.clone(),
+            Arc::clone(&clock),
+            recovery_settings,
+        );
         // Email undangan peserta korporat (US-1908): mati bila NOTICE_EMAIL_FROM, masa berlaku tautan (PB-24),
         // CORPORATE_INVITATION_LINK_URL, atau NOTICE_SUPPORT_CONTACT tidak diisi (gagal-tertutup, undangan tidak dibuat).
         // Gagal memuat kunci SES tidak menghentikan worker lain (dicoba lagi tiap 60 detik).
-        let invitation_pool_url = directory_url.clone();
+        let invitation_pool = shared.clone();
         let invitation_clock = Arc::clone(&clock);
         let invitation_loop = async move {
             let (Some(cfg), Some(settings)) = (invitation_email, invitation_worker) else {
@@ -790,15 +767,7 @@ fn run_worker(config: WorkerConfig) -> ExitCode {
                 std::future::pending::<()>().await;
                 return;
             };
-            let Ok(pool) = PgPoolOptions::new()
-                .max_connections(2)
-                .acquire_timeout(Duration::from_secs(5))
-                .connect_lazy(invitation_pool_url.expose())
-            else {
-                tracing::error!("corporate_invitation_database_url_invalid");
-                std::future::pending::<()>().await;
-                return;
-            };
+            let pool = invitation_pool;
             loop {
                 match notice_email_sender(&cfg, Arc::clone(&invitation_clock)).await {
                     Ok(provider) => {
@@ -834,14 +803,7 @@ fn run_worker(config: WorkerConfig) -> ExitCode {
                 None
             }
             Some(settings) => {
-                let Ok(pool) = PgPoolOptions::new()
-                    .max_connections(2)
-                    .acquire_timeout(Duration::from_secs(5))
-                    .connect_lazy(directory_url.expose())
-                else {
-                    tracing::error!("worker_database_url_invalid");
-                    return false;
-                };
+                let pool = shared.clone();
                 let Ok(simulation) = crate::modules::payment::api::DokuSimulation::new(
                     pool.clone(),
                     &settings.simulation_page_url,
@@ -912,7 +874,7 @@ fn run_worker(config: WorkerConfig) -> ExitCode {
 /// Galat = tahap (tanpa nilai rahasia).
 async fn notice_worker(
     notice: Option<&crate::config::NoticeEmailConfig>,
-    database_url: &Sensitive<String>,
+    pool: sqlx::PgPool,
     clock: Arc<dyn Clock>,
     email_change: crate::modules::identity::api::EmailChangeNoticeSettings,
 ) -> Result<
@@ -930,11 +892,6 @@ async fn notice_worker(
         return Ok(None);
     };
     let provider = notice_email_sender(notice, Arc::clone(&clock)).await?;
-    let pool = PgPoolOptions::new()
-        .max_connections(2)
-        .acquire_timeout(Duration::from_secs(5))
-        .connect_lazy(database_url.expose())
-        .map_err(|_| "notice_database_url")?;
     let sender: Arc<dyn NoticeSender> = Arc::new(ProviderNoticeSender::new(
         provider,
         notice.from_address.clone(),
@@ -1050,7 +1007,7 @@ async fn recovery_notice_worker(
 async fn notification_worker(
     cfg: &crate::config::NoticeEmailConfig,
     branding: email_template::Branding,
-    database_url: &Sensitive<String>,
+    pool: sqlx::PgPool,
     clock: Arc<dyn Clock>,
 ) -> Result<crate::modules::notification::api::NotificationJobs, &'static str> {
     use crate::modules::notification::api::{
@@ -1062,11 +1019,6 @@ async fn notification_worker(
         cfg.from_header(),
         Arc::clone(&clock),
     );
-    let pool = PgPoolOptions::new()
-        .max_connections(2)
-        .acquire_timeout(Duration::from_secs(5))
-        .connect_lazy(database_url.expose())
-        .map_err(|_| "notification_database_url")?;
     let directory = IdentityRecipientDirectory::new(pool.clone());
     // Bukti pembayaran email "Pembayaran berhasil dan bukti bayar" (US-804 AC1) dibaca dari modul `payment`.
     let receipts = crate::modules::payment::api::PatientReceiptSource::new(pool.clone());
@@ -1087,7 +1039,7 @@ async fn notification_worker(
 async fn corporate_notification_worker(
     cfg: &crate::config::NoticeEmailConfig,
     branding: email_template::Branding,
-    database_url: &Sensitive<String>,
+    pool: sqlx::PgPool,
     clock: Arc<dyn Clock>,
 ) -> Result<crate::modules::notification::api::CorporateNotificationJobs, &'static str> {
     use crate::modules::notification::api::{
@@ -1100,11 +1052,6 @@ async fn corporate_notification_worker(
         cfg.from_header(),
         Arc::clone(&clock),
     );
-    let pool = PgPoolOptions::new()
-        .max_connections(2)
-        .acquire_timeout(Duration::from_secs(5))
-        .connect_lazy(database_url.expose())
-        .map_err(|_| "notification_corporate_database_url")?;
     let directory = CorporateHrRecipientDirectory::new(pool.clone());
     let config = corporate_worker_config().map_err(|_| "notification_corporate_worker_config")?;
     tracing::info!("notification_corporate_worker_starting");
@@ -1123,7 +1070,7 @@ async fn corporate_notification_worker(
 /// nilai rahasia).
 async fn idp_worker(
     cfg: &crate::modules::identity::api::IdpWorkerConfig,
-    database_url: &Sensitive<String>,
+    pool: sqlx::PgPool,
     clock: Arc<dyn Clock>,
 ) -> Result<
     Option<(
@@ -1147,10 +1094,6 @@ async fn idp_worker(
         IdpUserAdmin::new(addr, cfg.timeout(), credentials)
             .map_err(|_| "idp_worker_keycloak_url")?,
     );
-    let pool = PgPoolOptions::new()
-        .max_connections(4)
-        .connect_lazy(database_url.expose())
-        .map_err(|_| "idp_worker_database_url")?;
     let jobs = platform_jobs::WorkerConfig::new(
         platform_jobs::WorkerId::new("idp_worker").map_err(|_| "idp_worker_config")?,
         idp_job_types().map_err(|_| "idp_worker_config")?,

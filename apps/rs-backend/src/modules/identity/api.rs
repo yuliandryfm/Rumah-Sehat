@@ -82,8 +82,9 @@ pub use super::idp_worker_client::{
     RESET_REMOVED_ATTRIBUTES, ResetDrift, check_email_body,
 };
 pub use super::jobs::{
-    LOGOUT_REVOCATION_TTL, MAX_PAGES_PER_ROUND, PAGE_SIZE_RANGE, PullError, PullOptions, Puller,
-    PullerSettings, RoundReport, SAME_MS_LIMIT, pull_realm, run_puller,
+    LOGOUT_REVOCATION_TTL, MAX_PAGES_PER_ROUND, PAGE_SIZE_RANGE, PULLER_LOCK_CONNECTIONS,
+    PULLER_POOL_MAX_CONNECTIONS, PullError, PullOptions, Puller, PullerSettings, RoundReport,
+    SAME_MS_LIMIT, pull_realm, run_puller,
 };
 pub use super::keycloak::{
     ACTIVATION_ACTIONS, InvalidKeycloakAddress, KeycloakAddress, KeycloakClient, KeycloakError,

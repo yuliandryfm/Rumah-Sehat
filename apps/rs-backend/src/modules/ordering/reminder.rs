@@ -62,6 +62,20 @@ pub struct ReminderReport {
     pub failed: usize,
 }
 
+/// Galat sqlx langsung (acquire, begin, commit) menjadi [`OrderingError::Database`] setelah jenisnya dicatat (TD-775):
+/// tahap, jenis varian, dan SQLSTATE saja, tanpa teks galat.
+fn db_err(stage: &'static str) -> impl FnOnce(sqlx::Error) -> OrderingError {
+    move |e| {
+        tracing::warn!(
+            stage,
+            kind = repo::db_error_kind(&e),
+            sqlstate = %repo::db_sqlstate(&e),
+            "appointment_reminder_db_failed"
+        );
+        OrderingError::Database
+    }
+}
+
 fn repo_err(e: RepoError) -> OrderingError {
     match e {
         RepoError::Unavailable => OrderingError::Database,
@@ -75,13 +89,17 @@ async fn reminder_slots(
     pool: &PgPool,
     now: OffsetDateTime,
 ) -> Result<Vec<ReminderSlot>, OrderingError> {
-    let mut conn = pool.acquire().await.map_err(|_| OrderingError::Database)?;
+    let mut conn = pool.acquire().await.map_err(db_err("pb_08_acquire"))?;
     let mut slots = Vec::with_capacity(REMINDER_SCOPES.len());
     for scope in REMINDER_SCOPES {
         let key = ParameterKey::new("pb_08", scope).ok_or(OrderingError::Internal("pb_08_key"))?;
         let value = platform::business_parameter_at(&mut conn, key, now)
             .await
-            .map_err(|_| OrderingError::Database)?
+            .map_err(|e| {
+                // Teks galat parameter hanya pesan tetap (tanpa nilai), lihat `ParameterError`.
+                tracing::warn!(scope, error = %e, "appointment_reminder_pb_08_read_failed");
+                OrderingError::Database
+            })?
             .ok_or_else(|| {
                 tracing::error!(scope, "pb_08_missing");
                 OrderingError::Unavailable
@@ -110,7 +128,7 @@ async fn decide_order(
     slots: &[ReminderSlot],
     order_id: Uuid,
 ) -> Result<OrderOutcome, OrderingError> {
-    let mut tx = pool.begin().await.map_err(|_| OrderingError::Database)?;
+    let mut tx = pool.begin().await.map_err(db_err("order_begin"))?;
     let Some(target) = repo::lock_reminder_target(&mut tx, order_id)
         .await
         .map_err(repo_err)?
@@ -133,7 +151,10 @@ async fn decide_order(
     }
     let account_id = profile::account_id_of_patient(&mut tx, target.patient_id)
         .await
-        .map_err(|_| OrderingError::Database)?;
+        .map_err(|e| {
+            tracing::warn!(error = %e, "appointment_reminder_owner_read_failed");
+            OrderingError::Database
+        })?;
     let mut outcome = OrderOutcome::default();
     for d in plan {
         // Pemilik pesanan tanpa akun (dihapus/dianonimkan): lingkup dicatat dilewati supaya tidak dicoba terus.
@@ -171,7 +192,7 @@ async fn decide_order(
             _ => outcome.skipped += 1,
         }
     }
-    tx.commit().await.map_err(|_| OrderingError::Database)?;
+    tx.commit().await.map_err(db_err("order_commit"))?;
     Ok(outcome)
 }
 

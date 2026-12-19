@@ -22,18 +22,50 @@ pub(super) enum RepoError {
     Other,
 }
 
+/// Jenis galat sqlx untuk application log (TD-775): hanya nama varian, tanpa teks galat yang dapat memuat nilai baris
+/// atau parameter.
+pub(super) fn db_error_kind(e: &sqlx::Error) -> &'static str {
+    match e {
+        sqlx::Error::PoolTimedOut => "pool_timed_out",
+        sqlx::Error::PoolClosed => "pool_closed",
+        sqlx::Error::Io(_) => "io",
+        sqlx::Error::Tls(_) => "tls",
+        sqlx::Error::Protocol(_) => "protocol",
+        sqlx::Error::Database(_) => "database",
+        sqlx::Error::RowNotFound => "row_not_found",
+        sqlx::Error::ColumnNotFound(_) | sqlx::Error::ColumnIndexOutOfBounds { .. } => "column",
+        sqlx::Error::ColumnDecode { .. } | sqlx::Error::Decode(_) => "decode",
+        sqlx::Error::Configuration(_) => "configuration",
+        _ => "other",
+    }
+}
+
+/// SQLSTATE galat dari server untuk log; `-` bila galat terjadi di sisi klien (pool, jaringan, decode).
+pub(super) fn db_sqlstate(e: &sqlx::Error) -> String {
+    e.as_database_error()
+        .and_then(|d| d.code())
+        .map_or_else(|| "-".to_owned(), |c| c.into_owned())
+}
+
 pub(super) fn map_db(e: sqlx::Error) -> RepoError {
     if matches!(
         e,
         sqlx::Error::PoolTimedOut | sqlx::Error::PoolClosed | sqlx::Error::Io(_)
     ) {
+        // TD-775: jenis galat koneksi terlihat di log, bukan hanya "database tidak tersedia".
+        tracing::warn!(kind = db_error_kind(&e), "ordering_db_unavailable");
         return RepoError::Unavailable;
     }
     let constraint = e.as_database_error().and_then(|d| d.constraint());
     if constraint == Some("uq_patient_order_patient_id_client_request_id") {
         return RepoError::RequestTaken;
     }
-    tracing::error!(constraint = constraint.unwrap_or("-"), "ordering_db_failed");
+    tracing::error!(
+        constraint = constraint.unwrap_or("-"),
+        kind = db_error_kind(&e),
+        sqlstate = %db_sqlstate(&e),
+        "ordering_db_failed"
+    );
     RepoError::Other
 }
 
@@ -600,4 +632,33 @@ pub(super) async fn insert_reminder(
     .map_err(map_db)?
     .rows_affected();
     Ok(n == 1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // trace: TD-775 (jenis galat koneksi terlihat di log tanpa teks galat)
+    #[test]
+    fn client_side_errors_have_distinct_kinds_and_no_sqlstate() {
+        let cases = [
+            (sqlx::Error::PoolTimedOut, "pool_timed_out"),
+            (sqlx::Error::PoolClosed, "pool_closed"),
+            (
+                sqlx::Error::Io(std::io::Error::from(std::io::ErrorKind::ConnectionReset)),
+                "io",
+            ),
+            (sqlx::Error::RowNotFound, "row_not_found"),
+            (sqlx::Error::Protocol("x".to_owned()), "protocol"),
+        ];
+        for (e, kind) in cases {
+            assert_eq!(db_error_kind(&e), kind);
+            assert_eq!(db_sqlstate(&e), "-");
+        }
+        assert!(matches!(
+            map_db(sqlx::Error::PoolTimedOut),
+            RepoError::Unavailable
+        ));
+        assert!(matches!(map_db(sqlx::Error::RowNotFound), RepoError::Other));
+    }
 }
