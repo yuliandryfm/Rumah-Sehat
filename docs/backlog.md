@@ -87,7 +87,7 @@ Story yang terblokir pertanyaan terbuka: US-1605 dan US-1606 (PT-24, L-06). Stor
 | US-401 | Cari klinik, lab, dan layanannya | BR-020, BR-021 | Must | 3 | Berjalan (2026-12-13, KEPUTUSAN-1745): backend pencarian dan detail klinik/lab (`GET /patient/v1/partners`, `/{partner_id}`; TC-US-401-1/2 di `tests/catalog_patient_partners.rs`); harga dan jadwal tertunda TD-704 |
 | US-402 | Pesan pendaftaran klinik atau lab | BR-020, BR-021, BR-024, BR-040 | Must | 3 | Sebagian 2026-12-17: AC1 (KEPUTUSAN-1772), AC2 konfirmasi/kedaluwarsa setelah bayar (KEPUTUSAN-1801); AC3 dan job kedaluwarsa PB-07 di TD-749 |
 | US-403 | Appointment dan kode check-in | BR-024 | Must | 3 | Sebagian 2026-12-15: appointment dan kode check-in disimpan, ditampilkan setelah terkonfirmasi (KEPUTUSAN-1772) |
-| US-404 | Check-in lewat sistem rekanan | BR-024, BR-070 | Must | 3 | Backlog |
+| US-404 | Check-in lewat sistem rekanan | BR-024, BR-070 | Must | 3 | Sebagian 2026-12-19: backend AC1, AC2, AC4 dan AC3 tanpa RF-18 (`POST /partner/v1/registration-status`, pekerja kehadiran; KEPUTUSAN-1825–1827); layar di repo mobile; tindak lanjut TD-762, TD-763 |
 | US-405 | Antrean real-time | BR-027 | Should | 4 | Backlog |
 | US-406 | Riwayat pendaftaran | BR-026 | Must | 3 | Sebagian 2026-12-15: backend daftar dan detail pendaftaran milik pasien (KEPUTUSAN-1772) |
 
@@ -189,7 +189,7 @@ Story yang terblokir pertanyaan terbuka: US-1605 dan US-1606 (PT-24, L-06). Stor
 | US-1401 | Spesifikasi kontrak integrasi dan lingkungan uji | BR-070, BR-121 | Must | 3 | Sebagian 2026-12-15: autentikasi klien rekanan, kontrak OpenAPI slot (KEPUTUSAN-1769); AC2 lingkungan uji dan gerbang sebelum Aktif di TD-731 |
 | US-1402 | Sinkronisasi data rekanan | BR-070 | Must | 3 | Sebagian 2026-12-15: sinkron slot (perubahan, snapshot, baca), tolak seluruh pesan, log galat, kredensial salah ditolak (KEPUTUSAN-1769); layanan/harga/produk dan tampilan slot pasien di TD-731 |
 | US-1403 | Pengiriman pesanan dan pembatalan ke rekanan | BR-070 | Must | 3 | Sebagian 2026-12-15: port keluar, adaptor HTTPS bertanda tangan + SSRF, outbox dengan coba ulang, pembatalan (KEPUTUSAN-1770); isi pesanan dari US-402 dan penyambungan worker di TD-732 |
-| US-1404 | Penerimaan status dari rekanan | BR-070 | Must | 3 | Backlog |
+| US-1404 | Penerimaan status dari rekanan | BR-070 | Must | 3 | Sebagian 2026-12-19: AC1–AC2 untuk check-in/selesai pendaftaran klinik/lab (KEPUTUSAN-1825) |
 | US-1405 | Pemantauan dan status integrasi per rekanan | BR-070, BR-090 | Must | 3 | Backlog |
 | US-1406 | Integrasi pihak ketiga | BR-071 | Must | 2 (pembayaran, video, email); 4 (kurir) | Backlog |
 
@@ -1593,6 +1593,8 @@ Keputusan: **Diterima** `[USER]` Telegram 2026-12-07 (disetujui user, diteruskan
 | TD-759 | Fixture E2E membuat pesanan + harga terkunci + kunci pajak + invoice lewat SQL di beberapa spec (duplikat di `web/e2e/lib/tagihan.ts` dan `backoffice-perusahaan.spec.ts`); sejak kunci pajak CR-057 P1 jenis layanan wajib bertanda PPN. Jadikan helper bersama di `web/e2e/lib/` | Tahap 8 (E2E) | Terbuka |
 | TD-760 | KEPUTUSAN-1822: keputusan verifikasi rekanan dan pemeriksaan dokumen belum memeriksa `data_version`, sehingga Verifikator dapat menyetujui rekanan yang datanya baru saja diubah orang lain tanpa memuat ulang | Tahap 8 Back Office | Terbuka |
 | TD-761 | US-205 (KEPUTUSAN-1821): (a) perubahan data rekanan Aktif: owner menjawab B 2026-12-19 (KEPUTUSAN-1823) — Verifikator boleh mengubah nama tampil, alamat, dan zona waktu rekanan Aktif dengan audit; nama badan usaha dan jenis tetap terkunci; belum dibangun; (b) owner menjawab B 2026-12-19 (KEPUTUSAN-1824): bila nama badan usaha atau jenis rekanan diubah setelah dokumen izin disetujui, dokumen kembali ke Menunggu pemeriksaan — belum dibangun (kini tetap, layar memberi peringatan) | Tahap 8 Back Office | Terbuka |
+| TD-762 | US-404 (KEPUTUSAN-1825): check-in dan selesai manual oleh tim RS untuk rekanan tanpa integrasi belum ada (tabel transisi tidak mengizinkan `rs_admin` untuk `checked_in`/`completed`, belum ada layar Back Office), sehingga pesanan rekanan tanpa integrasi tetap Terkonfirmasi; panduan integrasi rekanan untuk endpoint `registration-status` belum ditulis | Tahap 8 Back Office / integrasi | Terbuka |
+| TD-763 | US-404 AC3 (KEPUTUSAN-1826): "Pasien tidak hadir" otomatis baru berjalan nyata setelah TD-749(a)(b) (composer `order_paid` dan `DeliveryWorker` terpasang); sebelum itu tidak ada pesan `delivered` sehingga belum ada pesanan yang menjadi tidak hadir | Tahap 8 integrasi | Terbuka |
 
 _Belum ada._
 

@@ -7,7 +7,8 @@ use super::error::GatewayError;
 use super::repo::{self, NewKey, RepoError};
 use crate::modules::catalog::api::{self as catalog, CatalogError, SlotSyncCounts, SlotUpsert};
 use crate::modules::corporate::api as corporate;
-use audit::{AuditedTxError, in_audited_tx};
+use crate::modules::ordering::api as ordering;
+use audit::{AuditContext, AuditedTxError, Source, SourceComponent, in_audited_tx};
 use authz::PartnerClient;
 use envelope::FieldError;
 use foundation::Clock;
@@ -306,6 +307,154 @@ pub(super) async fn record_attendance(
             Ok(data)
         }
         Err(AuditedTxError::Audit(_)) => Err(GatewayError::Internal("attendance_audit")),
+        Err(AuditedTxError::Database { .. }) => Err(GatewayError::Unavailable),
+    }
+}
+
+/// Kegagalan di dalam transaksi pesan status pendaftaran: galat tanpa event, kiriman ulang (respons tersimpan), atau
+/// status sudah tercatat (transaksi beraudit tidak boleh tanpa event; kunci disimpan di transaksi biasa).
+enum RegistrationTxFail {
+    Gateway(GatewayError),
+    Replay(Value),
+    Unchanged(Value),
+}
+
+impl From<GatewayError> for RegistrationTxFail {
+    fn from(e: GatewayError) -> Self {
+        Self::Gateway(e)
+    }
+}
+
+/// Hasil transaksi beraudit yang di-commit: perubahan (dengan respons) atau penolakan yang dicatat E-09 hasil gagal.
+enum RegistrationCommitted {
+    Changed(Value),
+    Rejected(ordering::PartnerStatusRejection),
+}
+
+fn registration_error(e: ordering::PartnerStatusError) -> GatewayError {
+    use ordering::PartnerStatusError as E;
+    match e {
+        E::UnknownCode => GatewayError::Validation(vec![FieldError::new(
+            "check_in_code",
+            "unknown_check_in_code",
+            "Kode check-in tidak dikenal untuk rekanan ini",
+        )]),
+        E::Unavailable => GatewayError::Unavailable,
+        E::Internal(w) => GatewayError::Internal(w),
+    }
+}
+
+fn registration_data(
+    view: &ordering::PartnerRegistrationView,
+    changed: bool,
+    received_at: &str,
+) -> Result<Value, GatewayError> {
+    let fmt = |t: OffsetDateTime| {
+        t.format(&Rfc3339)
+            .map_err(|_| GatewayError::Internal("schedule_format"))
+    };
+    Ok(json!({
+        "order_number": view.order_number,
+        "status": view.status,
+        "changed": changed,
+        "service_external_id": view.service_external_id,
+        "slot_external_id": view.slot_external_id,
+        "scheduled_start_at": fmt(view.scheduled_start_at)?,
+        "scheduled_end_at": fmt(view.scheduled_end_at)?,
+        "time_zone": view.time_zone,
+        "received_at": received_at,
+    }))
+}
+
+/// Status pendaftaran klinik/lab dari rekanan pemanggil (US-404 AC1, AC2, AC4; US-1404 AC1, AC2): satu transaksi
+/// beraudit dengan kunci idempotensi; baris rekanan dikunci lebih dulu sehingga pesan rekanan yang sama berurutan.
+/// Kiriman ulang = respons tersimpan; status sudah tercatat tetap menyimpan kuncinya; penolakan transisi di-commit
+/// bersama event E-09 hasil gagal tanpa menyimpan kunci.
+pub(super) async fn record_registration_status(
+    pool: &PgPool,
+    clock: &dyn Clock,
+    client: &PartnerClient,
+    idem: Idempotency<'_>,
+    check_in_code: &str,
+    reported: ordering::PartnerReportedStatus,
+) -> Result<Value, GatewayError> {
+    let now = clock.now();
+    let received_at = now
+        .format(&Rfc3339)
+        .map_err(|_| GatewayError::Internal("received_at_format"))?;
+    let owned_key = idem.key.to_owned();
+    let hash = idem.request_hash;
+    let tx_client = client.clone();
+    let code = check_in_code.to_owned();
+    let result = in_audited_tx(pool, clock, move |conn| {
+        Box::pin(async move {
+            let idem = Idempotency {
+                key: &owned_key,
+                request_hash: hash,
+            };
+            lock_partner(&mut *conn, &tx_client).await?;
+            if let Some(stored) = check_key(&mut *conn, &tx_client, &idem, now).await? {
+                return Err(RegistrationTxFail::Replay(stored));
+            }
+            let source = Source::component(SourceComponent::Integration);
+            let context = AuditContext::new(
+                tx_client.correlation_id(),
+                match tx_client.client_ip() {
+                    Some(ip) => source.ip(ip),
+                    None => source,
+                },
+            );
+            let applied = ordering::apply_partner_status_in_tx(
+                &mut *conn,
+                tx_client.partner_id(),
+                &code,
+                reported,
+                now,
+                tx_client.correlation_id(),
+                &context,
+            )
+            .await
+            .map_err(registration_error)?;
+            match applied {
+                ordering::PartnerStatusResult::Changed { view, event } => {
+                    let data = registration_data(&view, true, &received_at)?;
+                    store_key(&mut *conn, &tx_client, &idem, now, &data).await?;
+                    Ok((RegistrationCommitted::Changed(data), vec![event]))
+                }
+                ordering::PartnerStatusResult::Unchanged { view } => Err(
+                    RegistrationTxFail::Unchanged(registration_data(&view, false, &received_at)?),
+                ),
+                ordering::PartnerStatusResult::Rejected { rejection, event } => {
+                    Ok((RegistrationCommitted::Rejected(rejection), vec![event]))
+                }
+            }
+        })
+    })
+    .await;
+    match result {
+        Ok(RegistrationCommitted::Changed(data))
+        | Err(AuditedTxError::Work(RegistrationTxFail::Replay(data))) => Ok(data),
+        Ok(RegistrationCommitted::Rejected(r)) => Err(match r {
+            ordering::PartnerStatusRejection::NotServiceDay => {
+                GatewayError::RegistrationNotServiceDay
+            }
+            ordering::PartnerStatusRejection::NotAllowed => {
+                GatewayError::RegistrationStatusNotAllowed
+            }
+        }),
+        Err(AuditedTxError::Work(RegistrationTxFail::Gateway(e))) => Err(e),
+        Err(AuditedTxError::Work(RegistrationTxFail::Unchanged(data))) => {
+            // Tanpa perubahan: simpan kunci saja (transaksi biasa, berurutan lewat kunci baris rekanan).
+            let mut tx = pool.begin().await.map_err(tx_error)?;
+            lock_partner(&mut tx, client).await?;
+            if let Some(stored) = check_key(&mut tx, client, &idem, now).await? {
+                return Ok(stored);
+            }
+            store_key(&mut tx, client, &idem, now, &data).await?;
+            tx.commit().await.map_err(tx_error)?;
+            Ok(data)
+        }
+        Err(AuditedTxError::Audit(_)) => Err(GatewayError::Internal("registration_status_audit")),
         Err(AuditedTxError::Database { .. }) => Err(GatewayError::Unavailable),
     }
 }

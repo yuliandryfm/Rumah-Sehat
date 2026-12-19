@@ -762,6 +762,18 @@ tests = [
   "apps/rs-backend/tests/payment_patient_registration.rs::funds_with_a_different_amount_expire_the_order_without_capture",
 ]
 
+# US-404, US-1404 AC1-AC2 (KEPUTUSAN-1825/1826): E-09 check-in dan selesai pendaftaran klinik/lab oleh sistem rekanan
+# (pelaku `partner_system`, bertenant rekanan, subjek penerima layanan), penolakan transisi sebagai E-09 hasil gagal
+# (`transition_not_allowed`, `not_service_day`), serta Selesai di akhir hari kalender rekanan dan Pasien tidak hadir oleh
+# pelaku sistem. Tanpa kode check-in, nama, dan harga.
+[[emitter]]
+file = "apps/rs-backend/src/modules/ordering/attendance.rs"
+codes = ["E09"]
+tests = [
+  "apps/rs-backend/tests/ordering_registration_attendance.rs::partner_checks_in_and_completes_on_the_service_day_and_wrong_requests_are_rejected",
+  "apps/rs-backend/tests/ordering_registration_attendance.rs::worker_completes_at_partner_day_end_and_marks_no_show_only_after_partner_received_the_order",
+]
+
 # E-09 penetapan jadwal pesanan korporat oleh Layanan Pelanggan (US-1911 AC1; pelaku PT-63 usulan teknis).
 [[emitter]]
 file = "apps/rs-backend/src/modules/corporate/order/schedule.rs"

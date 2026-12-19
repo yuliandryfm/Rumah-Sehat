@@ -1237,6 +1237,11 @@ mod tests {
                 ),
                 (
                     "POST".to_string(),
+                    "/partner/v1/registration-status".to_string(),
+                    Policy::PartnerClient
+                ),
+                (
+                    "POST".to_string(),
                     "/partner/v1/slot-changes".to_string(),
                     Policy::PartnerClient
                 ),
@@ -1252,7 +1257,7 @@ mod tests {
             .iter()
             .filter(|(_, p)| **p == Policy::PartnerClient)
             .count();
-        assert_eq!(users, 4);
+        assert_eq!(users, 5);
     }
 
     // trace: ADR-028 butir 1, US-1904 AC3 (endpoint korporat hanya untuk HR, awalan /v1/corporate/)

@@ -736,6 +736,20 @@ pub mod codes {
         StatusCode::CONFLICT,
         "Pemrosesan data Anda sedang dibatasi sehingga layanan belum dapat dipesan",
     );
+    /// Check-in pendaftaran klinik/lab dari sistem rekanan di luar tanggal jadwal (zona waktu jadwal, AB-40; US-404 AC4
+    /// "tanggal lain", KEPUTUSAN-1825). Bergantung tanggal dan data pesanan, jadi 409; tanpa perubahan status.
+    pub const REGISTRATION_CHECK_IN_NOT_SERVICE_DAY: ResponseCode = ResponseCode::new(
+        "3223",
+        StatusCode::CONFLICT,
+        "Check-in hanya dapat dicatat pada tanggal jadwal pendaftaran",
+    );
+    /// Status pendaftaran klinik/lab dari sistem rekanan yang tidak ada di tabel transisi PRD §3.6 untuk status terkini
+    /// (US-404 AC4 "pendaftaran yang tidak berlaku", US-1404 AC2). Bergantung status, jadi 409; tanpa perubahan.
+    pub const REGISTRATION_STATUS_NOT_ALLOWED: ResponseCode = ResponseCode::new(
+        "3224",
+        StatusCode::CONFLICT,
+        "Status pendaftaran tidak mengizinkan perubahan ini",
+    );
     /// Nomor faktur pajak klinik dicatat saat invoice sudah punya nomor berlaku (US-1926 AC4, CR-057 Paket 4A): satu
     /// nomor berlaku per invoice; nomor lama dibatalkan lewat baris pembalik dulu. Bergantung data, jadi 409; tanpa efek.
     pub const CORPORATE_TAX_INVOICE_REF_ACTIVE: ResponseCode = ResponseCode::new(
@@ -816,7 +830,7 @@ pub mod codes {
     ];
 
     /// Semua kode modul; test registry mencocokkannya dengan §4 dokumen (dua arah).
-    pub const MODULE: [ResponseCode; 97] = [
+    pub const MODULE: [ResponseCode; 99] = [
         CSRF_REJECTED,
         REAUTHENTICATION_REQUIRED,
         PAYMENT_NOTIFICATION_REJECTED,
@@ -905,6 +919,8 @@ pub mod codes {
         BOOKING_CONSENT_NOT_ACCEPTED,
         BOOKING_CONSENT_WITHDRAWN,
         BOOKING_PROCESSING_RESTRICTED,
+        REGISTRATION_CHECK_IN_NOT_SERVICE_DAY,
+        REGISTRATION_STATUS_NOT_ALLOWED,
         CORPORATE_TAX_INVOICE_REF_ACTIVE,
         CORPORATE_ATTENDANCE_UNAVAILABLE,
         CORPORATE_ATTENDANCE_BEFORE_SERVICE_DAY,

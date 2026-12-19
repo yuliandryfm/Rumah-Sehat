@@ -263,7 +263,8 @@ pub struct WebhookApiDoc;
     ),
     tags(
         (name = "partner-slots", description = "Slot dan kuota dari sistem rekanan: perubahan, snapshot per layanan, dan baca slot (US-1402)"),
-        (name = "partner-corporate-orders", description = "Kehadiran peserta pesanan korporat dari klinik pelaksana (US-1917 AC4, US-1912)")
+        (name = "partner-corporate-orders", description = "Kehadiran peserta pesanan korporat dari klinik pelaksana (US-1917 AC4, US-1912)"),
+        (name = "partner-registrations", description = "Status check-in dan selesai pendaftaran klinik/lab pasien dari sistem rekanan (US-404, US-1404)")
     ),
     modifiers(&BearerAuth)
 )]

@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT s.patient_order_id\n             FROM app.order_state s\n             JOIN app.appointment a ON a.patient_order_id = s.patient_order_id\n            WHERE s.patient_order_id = $1 AND s.status = 'checked_in'\n              AND ((date_trunc('day', a.scheduled_start_at AT TIME ZONE a.time_zone) + interval '1 day')\n                   AT TIME ZONE a.time_zone) <= $2\n              FOR UPDATE OF s SKIP LOCKED",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "patient_order_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "order_state",
+            "name": "patient_order_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "69bb958d4855efe73fbdc546e1777b3569d60831dbd7b7fbd8c0d062d4dc8851"
+}

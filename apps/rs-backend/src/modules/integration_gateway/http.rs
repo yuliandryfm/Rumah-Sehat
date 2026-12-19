@@ -10,6 +10,9 @@
 //!
 //! US-1917 AC4 (KEPUTUSAN-1788): `POST /partner/v1/corporate-attendance` memakai urutan yang sama; isinya dicatat modul
 //! korporat (`corporate::api::record_partner_attendance`) di transaksi beraudit yang sama dengan kunci idempotensi.
+//!
+//! US-404 (KEPUTUSAN-1825): `POST /partner/v1/registration-status` memakai urutan yang sama; status check-in/selesai
+//! pendaftaran klinik/lab diterapkan modul pemesanan (`ordering::api::apply_partner_status_in_tx`).
 
 use super::api::PartnerApiServices;
 use super::domain::{self, MAX_BODY_BYTES, RawSlot};
@@ -20,6 +23,7 @@ use crate::app::AppState;
 use crate::http_support::{ApiFailure, ApiSuccess};
 use crate::modules::catalog::api::{self as catalog, PartnerSlotView};
 use crate::modules::corporate::api as corporate;
+use crate::modules::ordering::api as ordering;
 use crate::openapi::{ErrorEnvelope, envelope_schema};
 use crate::rate_limit::Verdict;
 use authz::{PartnerClient, Policy, PolicyRouter};
@@ -49,6 +53,9 @@ pub(super) const SLOT_READ_ROUTE: &str = "/partner/v1/slots/{external_id}";
 /// Path pesan kehadiran peserta pesanan korporat (US-1917 AC4).
 pub(super) const CORPORATE_ATTENDANCE_ROUTE: &str = "/partner/v1/corporate-attendance";
 
+/// Path pesan status pendaftaran klinik/lab (US-404).
+pub(super) const REGISTRATION_STATUS_ROUTE: &str = "/partner/v1/registration-status";
+
 /// Header kunci idempotensi (KEPUTUSAN-126).
 pub(super) const IDEMPOTENCY_KEY_HEADER: &str = "idempotency-key";
 
@@ -58,6 +65,7 @@ pub(super) fn router() -> PolicyRouter<AppState> {
         .routes(Policy::partner_client(), routes!(slot_snapshot))
         .routes(Policy::partner_client(), routes!(slot_read))
         .routes(Policy::partner_client(), routes!(corporate_attendance))
+        .routes(Policy::partner_client(), routes!(registration_status))
 }
 
 /// Satu slot di pesan perubahan.
@@ -777,6 +785,166 @@ async fn corporate_attendance(
                 request_hash: inbound.hash,
             },
             records,
+        )
+        .await
+    );
+    ok(cid, data)
+}
+
+/// Status pendaftaran yang dikirim sistem rekanan.
+#[derive(Debug, Clone, Copy, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum PartnerRegistrationStatusDto {
+    /// Pasien datang dan kode check-in dipindai/dimasukkan (hanya pada tanggal jadwal, zona waktu jadwal).
+    CheckedIn,
+    /// Layanan selesai (hanya setelah check-in).
+    Completed,
+}
+
+impl From<PartnerRegistrationStatusDto> for ordering::PartnerReportedStatus {
+    fn from(s: PartnerRegistrationStatusDto) -> Self {
+        match s {
+            PartnerRegistrationStatusDto::CheckedIn => Self::CheckedIn,
+            PartnerRegistrationStatusDto::Completed => Self::Completed,
+        }
+    }
+}
+
+/// Status satu pendaftaran klinik/lab dari sistem rekanan, dirujuk dengan kode check-in yang ditunjukkan pasien. Tanpa
+/// `partner_id`: rekanan dari kredensial.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct PartnerRegistrationStatusRequest {
+    /// Kode check-in pasien: 8 karakter (angka dan huruf tanpa I, L, O, U), boleh huruf kecil dan boleh dengan tanda
+    /// hubung di tengah seperti tampilan di aplikasi.
+    #[schema(
+        pattern = "^[0-9A-HJKMNP-TV-Za-hjkmnp-tv-z]{4}-?[0-9A-HJKMNP-TV-Za-hjkmnp-tv-z]{4}$",
+        example = "7KQ2-MX4D"
+    )]
+    check_in_code: String,
+    status: PartnerRegistrationStatusDto,
+}
+
+/// Pendaftaran sesudah pesan status (kiriman ulang dengan kunci yang sama mengembalikan isi yang sama). Tanpa data
+/// pribadi penerima layanan dan tanpa harga.
+#[derive(Debug, Serialize, ToSchema)]
+pub(super) struct PartnerRegistrationStatusResultDto {
+    /// Nomor pesanan Ruang Sehat.
+    #[schema(example = "RS-270301-7KQ2MX")]
+    order_number: String,
+    /// Status pendaftaran terkini.
+    #[schema(example = "checked_in")]
+    status: String,
+    /// `false` bila status yang dikirim sama dengan status yang sudah tercatat (tanpa perubahan).
+    #[schema(example = true)]
+    changed: bool,
+    /// ID layanan di sistem rekanan.
+    #[schema(example = "svc-umum")]
+    service_external_id: String,
+    /// ID slot di sistem rekanan.
+    #[schema(example = "slot-20270301-0900")]
+    slot_external_id: String,
+    #[schema(format = DateTime, example = "2027-03-01T02:00:00Z")]
+    scheduled_start_at: String,
+    #[schema(format = DateTime, example = "2027-03-01T02:30:00Z")]
+    scheduled_end_at: String,
+    /// Zona waktu jadwal (IANA).
+    #[schema(example = "Asia/Jakarta")]
+    time_zone: String,
+    /// Waktu pesan diterima (jam server).
+    #[schema(format = DateTime, example = "2027-03-01T02:05:00Z")]
+    received_at: String,
+}
+
+envelope_schema!(
+    /// Hasil pesan status pendaftaran.
+    PartnerRegistrationStatusResultEnvelope {
+        data: PartnerRegistrationStatusResultDto
+    }
+);
+
+/// Status pendaftaran klinik/lab dari sistem rekanan (US-404 AC1, AC2, AC4; US-1404 AC1, AC2): `checked_in` saat pasien
+/// datang dan kode check-in dipindai atau dimasukkan, `completed` saat layanan selesai. Check-in hanya untuk
+/// pendaftaran "Terkonfirmasi" dan hanya pada tanggal jadwal di zona waktu jadwal; selesai hanya setelah check-in.
+/// Pendaftaran yang belum dikirim status selesai menjadi "Selesai" otomatis di akhir hari kalender rekanan. Status yang
+/// sama dengan status tercatat dijawab `changed=false` tanpa perubahan. Kode yang tidak dikenal, termasuk kode pesanan
+/// rekanan lain, dijawab sama (ADR-014 butir 3). Wajib `Idempotency-Key` (kunci disimpan 7 hari).
+#[utoipa::path(
+    post,
+    path = "/partner/v1/registration-status",
+    tag = "partner-registrations",
+    operation_id = "partner_registration_status",
+    security(("bearer" = [])),
+    params(
+        ("Idempotency-Key" = String, Header, description = "Kunci unik per pesan dari rekanan: 1-128 karakter ASCII terlihat. Dipakai ulang hanya untuk mengirim ulang pesan yang sama.")
+    ),
+    request_body(content = PartnerRegistrationStatusRequest, content_type = "application/json", description = "Maks. 524.288 byte."),
+    responses(
+        (status = 200, description = "Status tersimpan (atau kiriman ulang pesan yang sama, atau status sudah tercatat).", body = PartnerRegistrationStatusResultEnvelope, content_type = "application/json"),
+        (status = 400, description = "1003: JSON tidak sah, Idempotency-Key tidak ada atau tidak sah, atau badan tidak terbaca.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 401, description = "2001: token tidak sah, bukan realm integrasi, atau klien tidak aktif.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 404, description = "3001: Partner Integration API tidak diaktifkan di lingkungan ini.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 409, description = "3006: Idempotency-Key sudah dipakai dengan isi berbeda. 3223: check-in di luar tanggal jadwal. 3224: status pendaftaran tidak mengizinkan perubahan ini (belum dibayar, kedaluwarsa, dibatalkan, pasien tidak hadir, sudah selesai, atau selesai sebelum check-in).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 413, description = "1005: badan melebihi 524.288 byte.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 415, description = "1004: Content-Type bukan application/json.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 422, description = "1001: isian tidak valid (kode check-in berbentuk salah atau tidak dikenal untuk rekanan ini, status tidak dikenal).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 429, description = "1006: batas laju klien terlampaui.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 500, description = "9001: galat tak terduga.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "9003: layanan tidak tersedia; kirim ulang dengan kunci yang sama.", body = ErrorEnvelope, content_type = "application/json")
+    )
+)]
+async fn registration_status(
+    State(state): State<AppState>,
+    Extension(cid): Extension<CorrelationId>,
+    client: PartnerClient,
+    request: Request,
+) -> Response {
+    const KIND: &str = "registration_status";
+    let services = tri!(&state, cid, &client, KIND, services(&state));
+    tri!(
+        &state,
+        cid,
+        &client,
+        KIND,
+        rate_limit(services, &client, REGISTRATION_STATUS_ROUTE)
+    );
+    let inbound = tri!(
+        &state,
+        cid,
+        &client,
+        KIND,
+        read_message(services, request).await
+    );
+    let req: PartnerRegistrationStatusRequest =
+        tri!(&state, cid, &client, KIND, parse(&inbound.body));
+    let code = tri!(
+        &state,
+        cid,
+        &client,
+        KIND,
+        ordering::normalize_check_in_code(&req.check_in_code).ok_or_else(|| {
+            GatewayError::Validation(vec![FieldError::new(
+                "check_in_code",
+                "invalid_format",
+                "Kode check-in harus 8 karakter",
+            )])
+        })
+    );
+    let data = tri!(
+        &state,
+        cid,
+        &client,
+        KIND,
+        service::record_registration_status(
+            state.pool(),
+            state.clock(),
+            &client,
+            Idempotency {
+                key: &inbound.key,
+                request_hash: inbound.hash,
+            },
+            &code,
+            req.status.into(),
         )
         .await
     );

@@ -154,6 +154,154 @@
         ]
       }
     },
+    "/partner/v1/registration-status": {
+      "post": {
+        "tags": [
+          "partner-registrations"
+        ],
+        "summary": "Status pendaftaran klinik/lab dari sistem rekanan (US-404 AC1, AC2, AC4; US-1404 AC1, AC2): `checked_in` saat pasien\ndatang dan kode check-in dipindai atau dimasukkan, `completed` saat layanan selesai. Check-in hanya untuk\npendaftaran \"Terkonfirmasi\" dan hanya pada tanggal jadwal di zona waktu jadwal; selesai hanya setelah check-in.\nPendaftaran yang belum dikirim status selesai menjadi \"Selesai\" otomatis di akhir hari kalender rekanan. Status yang\nsama dengan status tercatat dijawab `changed=false` tanpa perubahan. Kode yang tidak dikenal, termasuk kode pesanan\nrekanan lain, dijawab sama (ADR-014 butir 3). Wajib `Idempotency-Key` (kunci disimpan 7 hari).",
+        "operationId": "partner_registration_status",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "Kunci unik per pesan dari rekanan: 1-128 karakter ASCII terlihat. Dipakai ulang hanya untuk mengirim ulang pesan yang sama.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "Maks. 524.288 byte.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PartnerRegistrationStatusRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Status tersimpan (atau kiriman ulang pesan yang sama, atau status sudah tercatat).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PartnerRegistrationStatusResultEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "1003: JSON tidak sah, Idempotency-Key tidak ada atau tidak sah, atau badan tidak terbaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "2001: token tidak sah, bukan realm integrasi, atau klien tidak aktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "3001: Partner Integration API tidak diaktifkan di lingkungan ini.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "3006: Idempotency-Key sudah dipakai dengan isi berbeda. 3223: check-in di luar tanggal jadwal. 3224: status pendaftaran tidak mengizinkan perubahan ini (belum dibayar, kedaluwarsa, dibatalkan, pasien tidak hadir, sudah selesai, atau selesai sebelum check-in).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "1005: badan melebihi 524.288 byte.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "1004: Content-Type bukan application/json.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "1001: isian tidak valid (kode check-in berbentuk salah atau tidak dikenal untuk rekanan ini, status tidak dikenal).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "1006: batas laju klien terlampaui.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "9001: galat tak terduga.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "9003: layanan tidak tersedia; kirim ulang dengan kunci yang sama.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/partner/v1/services/{service_external_id}/slots": {
       "put": {
         "tags": [
@@ -717,6 +865,113 @@
           "absent"
         ]
       },
+      "PartnerRegistrationStatusDto": {
+        "type": "string",
+        "description": "Status pendaftaran yang dikirim sistem rekanan.",
+        "enum": [
+          "checked_in",
+          "completed"
+        ]
+      },
+      "PartnerRegistrationStatusRequest": {
+        "type": "object",
+        "description": "Status satu pendaftaran klinik/lab dari sistem rekanan, dirujuk dengan kode check-in yang ditunjukkan pasien. Tanpa\n`partner_id`: rekanan dari kredensial.",
+        "required": [
+          "check_in_code",
+          "status"
+        ],
+        "properties": {
+          "check_in_code": {
+            "type": "string",
+            "description": "Kode check-in pasien: 8 karakter (angka dan huruf tanpa I, L, O, U), boleh huruf kecil dan boleh dengan tanda\nhubung di tengah seperti tampilan di aplikasi.",
+            "example": "7KQ2-MX4D",
+            "pattern": "^[0-9A-HJKMNP-TV-Za-hjkmnp-tv-z]{4}-?[0-9A-HJKMNP-TV-Za-hjkmnp-tv-z]{4}$"
+          },
+          "status": {
+            "$ref": "#/components/schemas/PartnerRegistrationStatusDto"
+          }
+        },
+        "additionalProperties": false
+      },
+      "PartnerRegistrationStatusResultDto": {
+        "type": "object",
+        "description": "Pendaftaran sesudah pesan status (kiriman ulang dengan kunci yang sama mengembalikan isi yang sama). Tanpa data\npribadi penerima layanan dan tanpa harga.",
+        "required": [
+          "order_number",
+          "status",
+          "changed",
+          "service_external_id",
+          "slot_external_id",
+          "scheduled_start_at",
+          "scheduled_end_at",
+          "time_zone",
+          "received_at"
+        ],
+        "properties": {
+          "changed": {
+            "type": "boolean",
+            "description": "`false` bila status yang dikirim sama dengan status yang sudah tercatat (tanpa perubahan).",
+            "example": true
+          },
+          "order_number": {
+            "type": "string",
+            "description": "Nomor pesanan Ruang Sehat.",
+            "example": "RS-270301-7KQ2MX"
+          },
+          "received_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Waktu pesan diterima (jam server).",
+            "example": "2027-03-01T02:05:00Z"
+          },
+          "scheduled_end_at": {
+            "type": "string",
+            "format": "date-time",
+            "example": "2027-03-01T02:30:00Z"
+          },
+          "scheduled_start_at": {
+            "type": "string",
+            "format": "date-time",
+            "example": "2027-03-01T02:00:00Z"
+          },
+          "service_external_id": {
+            "type": "string",
+            "description": "ID layanan di sistem rekanan.",
+            "example": "svc-umum"
+          },
+          "slot_external_id": {
+            "type": "string",
+            "description": "ID slot di sistem rekanan.",
+            "example": "slot-20270301-0900"
+          },
+          "status": {
+            "type": "string",
+            "description": "Status pendaftaran terkini.",
+            "example": "checked_in"
+          },
+          "time_zone": {
+            "type": "string",
+            "description": "Zona waktu jadwal (IANA).",
+            "example": "Asia/Jakarta"
+          }
+        }
+      },
+      "PartnerRegistrationStatusResultEnvelope": {
+        "type": "object",
+        "description": "Hasil pesan status pendaftaran.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/PartnerRegistrationStatusResultDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
       "SlotChangesRequest": {
         "type": "object",
         "description": "Pesan perubahan slot: 1-500 butir gabungan `upserts` dan `removals`, ID slot tidak berulang. Tanpa `partner_id`:\nrekanan dari kredensial.",
@@ -1047,6 +1302,10 @@
     {
       "name": "partner-corporate-orders",
       "description": "Kehadiran peserta pesanan korporat dari klinik pelaksana (US-1917 AC4, US-1912)"
+    },
+    {
+      "name": "partner-registrations",
+      "description": "Status check-in dan selesai pendaftaran klinik/lab pasien dari sistem rekanan (US-404, US-1404)"
     }
   ]
 }

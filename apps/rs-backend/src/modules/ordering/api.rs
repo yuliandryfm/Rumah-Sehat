@@ -1,5 +1,11 @@
 //! Antarmuka publik modul `ordering` untuk perakitan aplikasi (coding-standards §1.3).
 
+pub use super::attendance::{
+    AttendanceSweepReport, AttendanceSweepSettings, NO_CHECK_IN, PARTNER_DAY_ENDED,
+    PartnerRegistrationView, PartnerReportedStatus, PartnerStatusError, PartnerStatusRejection,
+    PartnerStatusResult, apply_partner_status_in_tx, normalize_check_in_code,
+    run_registration_attendance, sweep_registration_attendance,
+};
 pub use super::error::OrderingError;
 pub use super::payment_link::{
     ElapsedHoldExpiry, LockedFee, LockedRegistration, PATIENT_ORDER_ENTITY, PaidConfirmation,

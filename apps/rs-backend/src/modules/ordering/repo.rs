@@ -231,14 +231,16 @@ pub(super) async fn insert_hold(conn: &mut PgConnection, h: &NewHold<'_>) -> Res
     Ok(())
 }
 
-/// Jalur tulis status satu pesanan (ADR-008 butir 2). Pelaku pasien (`actor_account_id` terisi) atau sistem
-/// (`None`, mis. konfirmasi setelah pembayaran US-802 AC2 dan kedaluwarsa nominal berbeda AC3).
+/// Jalur tulis status satu pesanan (ADR-008 butir 2). Pelaku pasien (`actor_account_id` terisi), sistem rekanan
+/// (`actor_partner_id` terisi, US-404/US-1404), atau sistem (keduanya `None`, mis. konfirmasi setelah pembayaran US-802
+/// AC2 dan kedaluwarsa nominal berbeda AC3).
 pub(super) struct OrderStatusStore<'c> {
     pub(super) conn: &'c mut PgConnection,
     pub(super) order_id: Uuid,
     pub(super) order_kind: &'static str,
     pub(super) event_id: Uuid,
     pub(super) actor_account_id: Option<Uuid>,
+    pub(super) actor_partner_id: Option<Uuid>,
     pub(super) reason_code: Option<&'static str>,
     pub(super) correlation_id: CorrelationId,
 }
@@ -267,8 +269,11 @@ impl StatusStore<OrderStatus> for OrderStatusStore<'_> {
         let n = sqlx::query!(
             "INSERT INTO app.order_status_event \
                  (id, patient_order_id, order_kind, version, from_status, to_status, reason_code, actor_type, \
-                  actor_account_id, correlation_id) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, CASE WHEN $8::uuid IS NULL THEN 'system' ELSE 'patient' END, $8, $9) \
+                  actor_account_id, actor_partner_id, correlation_id) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, \
+                     CASE WHEN $8::uuid IS NOT NULL THEN 'patient' \
+                          WHEN $9::uuid IS NOT NULL THEN 'partner_system' ELSE 'system' END, \
+                     $8, $9, $10) \
              ON CONFLICT ON CONSTRAINT uq_order_status_event_patient_order_id_version DO NOTHING",
             self.event_id,
             self.order_id,
@@ -278,6 +283,7 @@ impl StatusStore<OrderStatus> for OrderStatusStore<'_> {
             step.to.as_str(),
             self.reason_code,
             self.actor_account_id,
+            self.actor_partner_id,
             self.correlation_id.as_uuid(),
         )
         .execute(&mut *self.conn)

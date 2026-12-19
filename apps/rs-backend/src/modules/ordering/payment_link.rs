@@ -333,7 +333,7 @@ fn status_event(
 }
 
 #[allow(clippy::too_many_arguments)] // satu transisi sistem; semua argumen wajib
-async fn system_transition<R: TransitionRules<OrderStatus> + Sync>(
+pub(super) async fn system_transition<R: TransitionRules<OrderStatus> + Sync>(
     conn: &mut PgConnection,
     order_id: Uuid,
     rules: &R,
@@ -355,6 +355,7 @@ async fn system_transition<R: TransitionRules<OrderStatus> + Sync>(
         order_kind: kind.as_str(),
         event_id: new_id(),
         actor_account_id: None,
+        actor_partner_id: None,
         reason_code,
         correlation_id,
     };

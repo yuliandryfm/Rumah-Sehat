@@ -460,6 +460,7 @@ async fn write_booking(
         order_kind: b.kind.as_str(),
         event_id: new_id(),
         actor_account_id: Some(account_id),
+        actor_partner_id: None,
         reason_code: None,
         correlation_id: principal.correlation_id(),
     };

@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.order_status_event (id, patient_order_id, order_kind, version, from_status, to_status, reason_code, actor_type, actor_account_id, actor_partner_id, correlation_id) VALUES ($1, $2, $3, $4, $5, $6, $7, CASE WHEN $8::uuid IS NOT NULL THEN 'patient' WHEN $9::uuid IS NOT NULL THEN 'partner_system' ELSE 'system' END, $8, $9, $10) ON CONFLICT ON CONSTRAINT uq_order_status_event_patient_order_id_version DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Int4",
+        "Text",
+        "Text",
+        "Text",
+        "Uuid",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "8021500a81cbe46747862742825f04db3b728e5862bf5a53f2e3b6669467ab91"
+}

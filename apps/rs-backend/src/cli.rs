@@ -736,6 +736,24 @@ fn run_worker(config: WorkerConfig) -> ExitCode {
                 crate::modules::payment::api::UnpaidExpirySettings::DEFAULT,
             )
         };
+        // Kedatangan pendaftaran klinik/lab (US-404 AC2, AC3): "Check-in" menjadi "Selesai" di akhir hari kalender
+        // rekanan dan "Terkonfirmasi" yang sudah diterima rekanan menjadi "Pasien tidak hadir" setelah jadwal berakhir.
+        // Kunci proyeksi FOR UPDATE SKIP LOCKED dan pemeriksaan ulang di bawah kunci, aman dijalankan semua instans worker.
+        let attendance_loop = match PgPoolOptions::new()
+            .max_connections(2)
+            .acquire_timeout(Duration::from_secs(5))
+            .connect_lazy(directory_url.expose())
+        {
+            Ok(p) => crate::modules::ordering::api::run_registration_attendance(
+                p,
+                Arc::clone(&clock),
+                crate::modules::ordering::api::AttendanceSweepSettings::DEFAULT,
+            ),
+            Err(_) => {
+                tracing::error!("worker_database_url_invalid");
+                return false;
+            }
+        };
         // Pemulihan akses HR (A32-T13b bagian 3e): eksekusi, kedaluwarsa, dan pembersihan token. Antrean memakai
         // FOR UPDATE SKIP LOCKED dan kunci advisory batas harian, aman dijalankan semua instans worker.
         let recovery_loop = match PgPoolOptions::new()
@@ -865,6 +883,7 @@ fn run_worker(config: WorkerConfig) -> ExitCode {
             () = expiry_loop => {}
             () = reminder_loop => {}
             () = unpaid_expiry_loop => {}
+            () = attendance_loop => {}
             () = recovery_loop => {}
             () = recovery_notice_loop => {}
             () = invitation_loop => {}

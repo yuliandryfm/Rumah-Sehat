@@ -4,9 +4,13 @@
 //! salinan harga tanpa PPN, dan event E-09. Detail dan riwayat pesanan pasien (dasar US-403 dan US-406). Pembayaran
 //! (US-802, PT-36), pengiriman pesanan ke rekanan (US-1403), dan kedaluwarsa penahanan menyusul di task masing-masing.
 //! Pengingat jadwal PB-08 untuk pesanan "Terkonfirmasi" (US-1002) lewat pekerja `run_appointment_reminders`.
+//! Kedatangan (US-404, US-1404): status check-in/selesai dari sistem rekanan lewat gateway integrasi, dan pekerja
+//! `run_registration_attendance` (Selesai di akhir hari kalender rekanan, Pasien tidak hadir).
 //! Modul kritis T1 (harga dan penahanan rekanan). Submodul privat (coding-standards §1.3); hanya `api` terlihat.
 
 pub mod api;
+mod attendance;
+mod attendance_repo;
 mod domain;
 mod dto;
 mod error;

@@ -193,6 +193,8 @@ export const ERROR_CODES: Readonly<Record<string, { readonly http: number; reado
   "3220": { http: 409, message: "Setujui persetujuan pemrosesan data versi terbaru sebelum memesan layanan" },
   "3221": { http: 409, message: "Persetujuan pemrosesan data Anda sudah ditarik. Berikan persetujuan kembali untuk memesan layanan" },
   "3222": { http: 409, message: "Pemrosesan data Anda sedang dibatasi sehingga layanan belum dapat dipesan" },
+  "3223": { http: 409, message: "Check-in hanya dapat dicatat pada tanggal jadwal pendaftaran" },
+  "3224": { http: 409, message: "Status pendaftaran tidak mengizinkan perubahan ini" },
   "3260": { http: 409, message: "Invoice ini sudah punya nomor faktur pajak yang berlaku. Batalkan nomor itu dulu sebelum mencatat nomor baru" },
   "3290": { http: 409, message: "Kehadiran peserta tersedia setelah pesanan terjadwal" },
   "3291": { http: 409, message: "Kehadiran baru dapat dicatat mulai hari pelaksanaan" },

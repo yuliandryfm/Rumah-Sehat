@@ -28,6 +28,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/partner/v1/registration-status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Status pendaftaran klinik/lab dari sistem rekanan (US-404 AC1, AC2, AC4; US-1404 AC1, AC2): `checked_in` saat pasien
+         *     datang dan kode check-in dipindai atau dimasukkan, `completed` saat layanan selesai. Check-in hanya untuk
+         *     pendaftaran "Terkonfirmasi" dan hanya pada tanggal jadwal di zona waktu jadwal; selesai hanya setelah check-in.
+         *     Pendaftaran yang belum dikirim status selesai menjadi "Selesai" otomatis di akhir hari kalender rekanan. Status yang
+         *     sama dengan status tercatat dijawab `changed=false` tanpa perubahan. Kode yang tidak dikenal, termasuk kode pesanan
+         *     rekanan lain, dijawab sama (ADR-014 butir 3). Wajib `Idempotency-Key` (kunci disimpan 7 hari).
+         */
+        post: operations["partner_registration_status"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/partner/v1/services/{service_external_id}/slots": {
         parameters: {
             query?: never;
@@ -183,6 +207,81 @@ export interface components {
          * @enum {string}
          */
         PartnerAttendanceStatusDto: "attended" | "absent";
+        /**
+         * @description Status pendaftaran yang dikirim sistem rekanan.
+         * @enum {string}
+         */
+        PartnerRegistrationStatusDto: "checked_in" | "completed";
+        /**
+         * @description Status satu pendaftaran klinik/lab dari sistem rekanan, dirujuk dengan kode check-in yang ditunjukkan pasien. Tanpa
+         *     `partner_id`: rekanan dari kredensial.
+         */
+        PartnerRegistrationStatusRequest: {
+            /**
+             * @description Kode check-in pasien: 8 karakter (angka dan huruf tanpa I, L, O, U), boleh huruf kecil dan boleh dengan tanda
+             *     hubung di tengah seperti tampilan di aplikasi.
+             * @example 7KQ2-MX4D
+             */
+            check_in_code: string;
+            status: components["schemas"]["PartnerRegistrationStatusDto"];
+        };
+        /**
+         * @description Pendaftaran sesudah pesan status (kiriman ulang dengan kunci yang sama mengembalikan isi yang sama). Tanpa data
+         *     pribadi penerima layanan dan tanpa harga.
+         */
+        PartnerRegistrationStatusResultDto: {
+            /**
+             * @description `false` bila status yang dikirim sama dengan status yang sudah tercatat (tanpa perubahan).
+             * @example true
+             */
+            changed: boolean;
+            /**
+             * @description Nomor pesanan Ruang Sehat.
+             * @example RS-270301-7KQ2MX
+             */
+            order_number: string;
+            /**
+             * Format: date-time
+             * @description Waktu pesan diterima (jam server).
+             * @example 2027-03-01T02:05:00Z
+             */
+            received_at: string;
+            /**
+             * Format: date-time
+             * @example 2027-03-01T02:30:00Z
+             */
+            scheduled_end_at: string;
+            /**
+             * Format: date-time
+             * @example 2027-03-01T02:00:00Z
+             */
+            scheduled_start_at: string;
+            /**
+             * @description ID layanan di sistem rekanan.
+             * @example svc-umum
+             */
+            service_external_id: string;
+            /**
+             * @description ID slot di sistem rekanan.
+             * @example slot-20270301-0900
+             */
+            slot_external_id: string;
+            /**
+             * @description Status pendaftaran terkini.
+             * @example checked_in
+             */
+            status: string;
+            /**
+             * @description Zona waktu jadwal (IANA).
+             * @example Asia/Jakarta
+             */
+            time_zone: string;
+        };
+        /** @description Hasil pesan status pendaftaran. */
+        PartnerRegistrationStatusResultEnvelope: {
+            data: components["schemas"]["PartnerRegistrationStatusResultDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
         /**
          * @description Pesan perubahan slot: 1-500 butir gabungan `upserts` dan `removals`, ID slot tidak berulang. Tanpa `partner_id`:
          *     rekanan dari kredensial.
@@ -447,6 +546,124 @@ export interface operations {
                 };
             };
             /** @description 1001: isian tidak valid (jumlah catatan, rujukan bukan UUID, berulang, atau tidak dikenal untuk rekanan ini, status tidak dikenal); seluruh pesan ditolak. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 1006: batas laju klien terlampaui. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 9001: galat tak terduga. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 9003: layanan tidak tersedia; kirim ulang dengan kunci yang sama. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    partner_registration_status: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Kunci unik per pesan dari rekanan: 1-128 karakter ASCII terlihat. Dipakai ulang hanya untuk mengirim ulang pesan yang sama. */
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Maks. 524.288 byte. */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PartnerRegistrationStatusRequest"];
+            };
+        };
+        responses: {
+            /** @description Status tersimpan (atau kiriman ulang pesan yang sama, atau status sudah tercatat). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PartnerRegistrationStatusResultEnvelope"];
+                };
+            };
+            /** @description 1003: JSON tidak sah, Idempotency-Key tidak ada atau tidak sah, atau badan tidak terbaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 2001: token tidak sah, bukan realm integrasi, atau klien tidak aktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3001: Partner Integration API tidak diaktifkan di lingkungan ini. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3006: Idempotency-Key sudah dipakai dengan isi berbeda. 3223: check-in di luar tanggal jadwal. 3224: status pendaftaran tidak mengizinkan perubahan ini (belum dibayar, kedaluwarsa, dibatalkan, pasien tidak hadir, sudah selesai, atau selesai sebelum check-in). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 1005: badan melebihi 524.288 byte. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 1004: Content-Type bukan application/json. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 1001: isian tidak valid (kode check-in berbentuk salah atau tidak dikenal untuk rekanan ini, status tidak dikenal). */
             422: {
                 headers: {
                     [name: string]: unknown;

@@ -76,6 +76,7 @@ User menetapkan satu format respons untuk semua API (`docs/API-STANDARD.md`). Fo
 | `3216`–`3218` baru | Anggota keluarga (US-108, US-109): NIK sudah tercatat di akun yang sama, perubahan tanggal lahir memindahkan kelompok usia, batas jumlah anggota keluarga; urutan sama | `4090216`–`4090218` |
 | `3219` baru | Hapus anggota keluarga (US-109 AC2, TD-734(a)): masih punya pesanan terjadwal yang sudah dibayar dan belum selesai | `4090219` |
 | `3220`–`3222` baru | Gerbang persetujuan dan status pemrosesan pemesanan (US-104 AC4/AC5, US-1601 AC2, US-1603 AC6; TD-736, TD-708): versi teks persetujuan berlaku belum disetujui, persetujuan ditarik, pemrosesan dibatasi; urutan sama | `4090220`–`4090222` |
+| `3223`–`3224` baru | Status pendaftaran klinik/lab dari sistem rekanan (US-404 AC4, US-1404 AC2, KEPUTUSAN-1825): check-in di luar tanggal jadwal, status pendaftaran tidak mengizinkan perubahan; urutan sama | `4090223`–`4090224` |
 | `3501`–`3503` baru | Katalog layanan, urutan sama | `4090501`–`4090503` |
 | `3504` baru | Ubah data pendaftaran rekanan (TD-656): data rekanan sudah diubah sejak dibuka | `4090504` |
 | `3701` baru | Tiket tidak dapat dibuka kembali | `4091101` |
