@@ -6,6 +6,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import {
   formatLama,
   jamWib,
+  keputusanUntukAplikasi,
   labelJumlah,
   menitSejak,
   nilaiJumlah,
@@ -15,6 +16,7 @@ import {
   type KeputusanTujuhHari,
 } from "../../lib/beranda/ringkas.ts";
 import { formatRupiah } from "../../lib/katalog/model.ts";
+import { infoAplikasi, type KodeAplikasi } from "../../lib/navigasi.ts";
 import { DataDiperbarui, Halaman } from "../Halaman.tsx";
 import { useAntrean, type DataAntrean } from "../PenyediaAntrean.tsx";
 
@@ -276,8 +278,36 @@ function terlama(items: readonly { readonly waktu: string }[], kini: number, ter
  * `work-queue-summary`; "N+" hanya bila ringkasan gagal); kartu Keuangan, "Invoice lewat jatuh tempo", dan "Keputusan
  * Anda, 7 hari". Semua angka lewat kerangka (PenyediaAntrean); galat satu kartu tidak menjatuhkan Beranda.
  */
-export function Beranda({ sekarang }: { sekarang?: () => number }) {
-  const { data, email, subPeran, memuat, muatUlang } = useAntrean();
+/** Aplikasi Back Office tiap kartu Beranda (CR-063): sama dengan aplikasi halaman tujuan kartu di navigasi. */
+const APLIKASI_KARTU = {
+  identitas: "patient_app",
+  perusahaan: "corporate_web",
+  pemulihan: "corporate_web",
+  invoiceLewat: "corporate_web",
+  persetujuan: "general",
+  mutasi: "general",
+} as const satisfies Record<string, KodeAplikasi>;
+
+/** Aplikasi yang punya jenis keputusan "Keputusan Anda" (verifikasi identitas, perusahaan/pemulihan, Persetujuan Keuangan). */
+const APLIKASI_KEPUTUSAN: readonly KodeAplikasi[] = ["patient_app", "corporate_web", "general"];
+
+/** Data Beranda tanpa kartu milik aplikasi lain (kunci kartu dibuang = "tidak berlaku", sama dengan sub-peran lain). */
+export function saringData(semua: DataAntrean, aplikasi: KodeAplikasi | undefined): DataAntrean {
+  if (aplikasi === undefined) return semua;
+  const buang = new Set<string>(Object.entries(APLIKASI_KARTU).filter(([, a]) => a !== aplikasi).map(([k]) => k));
+  if (!APLIKASI_KEPUTUSAN.includes(aplikasi)) buang.add("keputusan");
+  const sisa = Object.fromEntries(Object.entries(semua).filter(([k]) => !buang.has(k))) as unknown as DataAntrean;
+  // "Keputusan Anda" dihitung ulang dari jenis keputusan milik aplikasi ini saja.
+  return sisa.keputusan === undefined || sisa.keputusan === null ? sisa : { ...sisa, keputusan: keputusanUntukAplikasi(sisa.keputusan, aplikasi) };
+}
+
+/**
+ * Beranda staf. `aplikasi` (CR-063, beranda `/aplikasi/<slug>`): hanya kartu milik aplikasi itu. Kartu "Keputusan
+ * Anda" tampil di aplikasi yang punya jenis keputusan dan hanya menghitung jenis keputusan milik aplikasi itu.
+ */
+export function Beranda({ sekarang, aplikasi }: { sekarang?: () => number; aplikasi?: KodeAplikasi }) {
+  const { data: semua, email, subPeran, memuat, muatUlang } = useAntrean();
+  const data = saringData(semua, aplikasi);
   const [kini, setKini] = useState<number | null>(null);
 
   useEffect(() => {
@@ -439,9 +469,19 @@ export function Beranda({ sekarang }: { sekarang?: () => number }) {
         data.dimuatPada === null ? (
           memuat ? (
             <span className="bo-langsung">Memuat data…</span>
-          ) : undefined
+          ) : aplikasi === undefined ? undefined : (
+            <span className="bo-remah-aplikasi">{infoAplikasi(aplikasi).nama}</span>
+          )
         ) : (
           <>
+            {aplikasi === undefined ? null : (
+              <>
+                <span className="bo-remah-aplikasi">{infoAplikasi(aplikasi).nama}</span>
+                <span className="bo-remah-aplikasi__pemisah" aria-hidden="true">
+                  ·
+                </span>
+              </>
+            )}
             <DataDiperbarui jam={jamWib(new Date(data.dimuatPada))} />
             <span aria-hidden="true">·</span>
             <span>{tanggalPanjangWib(new Date(data.dimuatPada))}</span>

@@ -145,7 +145,7 @@ impl World {
         .unwrap();
         for r in roles {
             sqlx::query(
-                "INSERT INTO app.rs_admin_role (id, account_id, sub_role) VALUES ($1, $2, $3)",
+                "WITH r AS (INSERT INTO app.rs_admin_role (id, account_id, sub_role) VALUES ($1, $2, $3) RETURNING account_id) INSERT INTO app.rs_admin_app_access (id, account_id, app) SELECT uuidv7(), r.account_id, v.app FROM r CROSS JOIN (VALUES ('patient_app'), ('practitioner_app'), ('corporate_web'), ('partner_portal'), ('public_site'), ('general')) AS v(app) ON CONFLICT (account_id, app) WHERE deleted_at IS NULL DO NOTHING",
             )
             .bind(new_id())
             .bind(id)
@@ -158,6 +158,21 @@ impl World {
             id,
             token: token(&self.keys.admin, ADMIN_ISS, ADMIN_AUD, &sub),
         }
+    }
+
+    /// Staf aktif dengan sub-peran `roles` dan hanya aplikasi Back Office `apps` (CR-063).
+    async fn staff_with_apps(&self, roles: &[&str], apps: &[&str]) -> Staff {
+        let who = self.staff(roles).await;
+        sqlx::query(
+            "UPDATE app.rs_admin_app_access SET deleted_at = now(), deleted_by = $1, delete_reason = 'uji_cr063', updated_at = now() \
+             WHERE account_id = $1 AND deleted_at IS NULL AND NOT (app = ANY($2))",
+        )
+        .bind(who.id)
+        .bind(apps)
+        .execute(&self.app)
+        .await
+        .unwrap();
+        who
     }
 
     /// GET dengan token `who`; envelope diperiksa dengan jalur OpenAPI `spec`.
@@ -1130,6 +1145,54 @@ async fn decision_summary_lists_only_the_types_each_role_can_decide() {
         assert_eq!(d["total"], 0, "{roles:?}");
         assert_eq!(d["daily_totals"], json!([0, 0, 0, 0, 0, 0, 0]), "{roles:?}");
     }
+}
+
+// trace: CR-063, KEPUTUSAN-1850 (akses endpoint = sub-peran DAN aplikasi Back Office; NEGATIF: sub-peran benar tanpa
+// aplikasi rute = 403 2003; Beranda tanpa syarat aplikasi tetapi antrean dan keputusan disaring per aplikasi)
+#[tokio::test]
+async fn endpoints_require_the_route_app_and_home_summaries_follow_held_apps() {
+    let _serial = SERIAL.lock().await;
+    let w = world(LAST_SECOND_OF_NOV_10_WIB).await;
+    // Invoice lewat jatuh tempo milik Web Korporat: Keuangan tanpa Web Korporat ditolak, dengan Web Korporat boleh.
+    let finance_general = w.staff_with_apps(&["finance"], &["general"]).await;
+    let r = w
+        .get_as(Some(&finance_general.token), OVERDUE, OVERDUE)
+        .await;
+    assert_eq!(r.status, 403, "{}", r.body);
+    assert_eq!(rc(&r), "2003");
+    let finance_corporate = w.staff_with_apps(&["finance"], &["corporate_web"]).await;
+    let d = w.get(&finance_corporate, OVERDUE).await;
+    assert!(d["overdue_count"].is_number(), "{d}");
+    // Beranda (Session): boleh tanpa aplikasi tertentu, isinya disaring per aplikasi.
+    let verifier_patient = w.staff_with_apps(&["verifier"], &["patient_app"]).await;
+    let q = w.get(&verifier_patient, QUEUES).await;
+    assert_eq!(queue_codes(&q), ["identity_verification"]);
+    let d = w.get(&verifier_patient, DECISIONS).await;
+    assert_eq!(series_codes(&d), ["identity_verification"]);
+    let verifier_corporate = w.staff_with_apps(&["verifier"], &["corporate_web"]).await;
+    let q = w.get(&verifier_corporate, QUEUES).await;
+    assert_eq!(
+        queue_codes(&q),
+        [
+            "corporate_verification",
+            "corporate_access_recovery_intake",
+            "corporate_access_recovery_approval"
+        ]
+    );
+    // Keuangan tanpa Umum: tidak ada antrean Persetujuan Keuangan dan tidak ada jenis keputusan.
+    let q = w.get(&finance_corporate, QUEUES).await;
+    assert!(queue_codes(&q).is_empty(), "{q}");
+    let d = w.get(&finance_corporate, DECISIONS).await;
+    assert!(series_codes(&d).is_empty(), "{d}");
+    let q = w.get(&finance_general, QUEUES).await;
+    assert_eq!(queue_codes(&q), ["finance_approval"]);
+    // Daftar invoice korporat (Web Korporat ATAU Umum untuk detail, daftar = Web Korporat): Keuangan tanpa keduanya 403.
+    let finance_patient = w.staff_with_apps(&["finance"], &["patient_app"]).await;
+    let r = w
+        .get_as(Some(&finance_patient.token), INVOICES, INVOICES)
+        .await;
+    assert_eq!(r.status, 403, "{}", r.body);
+    assert_eq!(rc(&r), "2003");
 }
 
 /// Semua nomor invoice daftar Keuangan dengan saringan `status` (semua halaman).

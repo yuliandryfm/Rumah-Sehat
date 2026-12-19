@@ -409,7 +409,7 @@ async fn seed_super_admin(pool: &PgPool) -> Uuid {
     .await
     .unwrap();
     sqlx::query(
-        "INSERT INTO app.rs_admin_role (id, account_id, sub_role) VALUES ($1, $2, 'super_admin')",
+        "WITH r AS (INSERT INTO app.rs_admin_role (id, account_id, sub_role) VALUES ($1, $2, 'super_admin') RETURNING account_id) INSERT INTO app.rs_admin_app_access (id, account_id, app) SELECT uuidv7(), r.account_id, v.app FROM r CROSS JOIN (VALUES ('patient_app'), ('practitioner_app'), ('corporate_web'), ('partner_portal'), ('public_site'), ('general')) AS v(app) ON CONFLICT (account_id, app) WHERE deleted_at IS NULL DO NOTHING",
     )
     .bind(new_id())
     .bind(id)
@@ -473,6 +473,7 @@ impl Env {
                     email: email.into(),
                     full_name: "Admin Undangan Sintetis".into(),
                     sub_roles: roles.iter().copied().collect::<BTreeSet<_>>(),
+                    apps: authz::AdminApp::ALL.into_iter().collect(),
                     staff_nik: None,
                 },
             )
@@ -1022,6 +1023,7 @@ async fn abandoned_invitation_releases_sub_roles_and_staff_nik() {
                 sub_roles: [AdminSubRole::Verifier, AdminSubRole::Content]
                     .into_iter()
                     .collect(),
+                apps: authz::AdminApp::ALL.into_iter().collect(),
                 staff_nik: Some(Sensitive::new("9900000000000007".into())),
             },
         )

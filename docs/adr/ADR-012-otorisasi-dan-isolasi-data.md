@@ -2,7 +2,7 @@
 
 Status: Diterima (gate Tahap 4, 2026-11-18 `[USER] T4-G5`)
 Tanggal: 2026-11-18
-Diamandemen: butir 3 (2026-11-26, F1-T101, `[KEPUTUSAN-323]`): alasan publik `CorporateRegistration` untuk pendaftaran perusahaan mandiri. Butir 3 (2026-12-01, ADR-033, `[KEPUTUSAN-677]`): alasan publik `PaymentGatewayNotification`.
+Diamandemen: butir 3 (2026-11-26, F1-T101, `[KEPUTUSAN-323]`): alasan publik `CorporateRegistration` untuk pendaftaran perusahaan mandiri. Butir 3 (2026-12-01, ADR-033, `[KEPUTUSAN-677]`): alasan publik `PaymentGatewayNotification`. Butir 1 (2026-12-19, CR-063, `[KEPUTUSAN-1850]`): aplikasi Back Office per admin di samping sub-peran.
 
 ## Konteks
 
@@ -18,6 +18,7 @@ Diamandemen: butir 3 (2026-11-26, F1-T101, `[KEPUTUSAN-323]`): alasan publik `Co
    - **penugasan**: tenaga kesehatan atas sesi dan kunjungan yang ditugaskan kepadanya, dalam batas waktu yang berlaku (misalnya nomor HP pasien home visit hanya di hari kunjungan, US-503);
    - **tenant**: admin rekanan atas data rekanannya; pengguna RME atas data fasyankesnya;
    - **sub-peran admin**: tujuh sub-peran admin Ruang Sehat sesuai §3.1.
+   - **Amandemen 2026-12-19 (CR-063, keputusan pemilik opsi A `[USER]`, `[KEPUTUSAN-1850]`)**: di samping sub-peran, setiap admin Ruang Sehat memegang daftar **aplikasi Back Office** (Aplikasi Pasien, Aplikasi Tenaga Kesehatan, Web Korporat, Portal Rekanan, Situs Ruang Sehat, Umum; tabel `rs_admin_app_access`). Kebijakan rute admin = sub-peran **dan** aplikasi: setiap endpoint backoffice menyatakan tepat satu aplikasi lewat tabel pusat (`apps/rs-backend/src/backoffice_apps.rs`, `AdminAppScope`), kecuali profil sendiri dan ringkasan Beranda (`Session`, isi disaring per aplikasi) dan dua bacaan bersama (`AnyOf`). Rute admin tanpa aplikasi gagal saat start (`PolicySetupError::MissingAdminApp`, *default deny*). Admin tanpa aplikasi rute dijawab 403 `2003` seperti sub-peran yang salah. Super Admin dan Auditor aktif terakhir yang memegang aplikasi Umum tidak dapat kehilangan aplikasi Umum (`3102`/`3103`), supaya Kelola admin dan audit log selalu terjangkau.
 2. **Data sensitif** (§3.1 kolom "Sensitif") hanya dibuka lewat fungsi akses yang memeriksa kebijakan dan menulis event E-05 sebelum data dikirim (ADR-009). Akses yang ditolak ke data sensitif dicatat dengan hasil gagal `[KEPUTUSAN-27]`.
 3. **Endpoint publik tanpa login** hanya untuk konten yang memang publik (UP-21) dan halaman verifikasi resep (US-309 AC6–AC8, CR-008 `[USER] T4-Q5`). Halaman verifikasi resep hanya dapat dibuka dengan kode verifikasi acak dari PDF, dan menampilkan data minimal. Setiap akses dicatat E-05 `[KEPUTUSAN-27]`. Pengamannya (threat model RX-01, M-31):
    - kode di QR minimal 128 bit acak, sedangkan kode yang diketik manual dipasangkan dengan nomor resep;

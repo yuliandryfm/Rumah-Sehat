@@ -144,7 +144,7 @@ test("TP-3: tarif 0% wajib dicentang konfirmasinya; tanpa centang server menolak
 });
 
 test("TP-4: Super Admin tidak melihat menu Pengaturan pajak dan ditolak server (hanya Keuangan)", async () => {
-  await superAdmin.goto(`${E2E.backoffice()}/`);
+  await superAdmin.goto(`${E2E.backoffice()}/aplikasi/umum`);
   await expect(superAdmin.locator(`a[href="/pengaturan-pajak"]`)).toHaveCount(0);
   const sebelum = jumlahTarif();
   const g = await bff(superAdmin, "GET", "/backoffice/v1/tax-rates");

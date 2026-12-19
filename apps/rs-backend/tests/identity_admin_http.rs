@@ -193,6 +193,129 @@ impl Fixture {
     }
 }
 
+impl Fixture {
+    async fn put_apps(&self, target: &str, token: &str, body: &Value) -> Resp {
+        request_json(
+            self.addr,
+            "PUT",
+            &format!("{LIST}/{target}/apps"),
+            &[&format!("Authorization: Bearer {token}")],
+            body,
+        )
+        .await
+    }
+}
+
+/// Mencabut semua aplikasi `id` kecuali `keep` langsung di database (fixture CR-063).
+async fn keep_only_apps(pool: &PgPool, id: Uuid, keep: &[&str]) {
+    sqlx::query(
+        "UPDATE app.rs_admin_app_access SET deleted_at = now(), delete_reason = 'uji', updated_at = now() \
+         WHERE account_id = $1 AND deleted_at IS NULL AND NOT (app = ANY($2))",
+    )
+    .bind(id)
+    .bind(keep)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+// trace: CR-063, KEPUTUSAN-1850 (ganti aplikasi lewat HTTP; NEGATIF: bukan Super Admin 403, Super Admin tanpa aplikasi
+// Umum 403 2003 karena rute Kelola admin milik Umum, akun sendiri 409 3101, kosong/tidak dikenal 422, ID bukan UUID 404)
+#[tokio::test]
+async fn super_admin_changes_apps_and_the_route_requires_the_general_app() {
+    let f = Fixture::new(true).await;
+    let (sa, token) = f.admin(&[AdminSubRole::SuperAdmin]).await;
+    let (staff, staff_token) = f.admin(&[AdminSubRole::Content]).await;
+    let target = staff.hyphenated().to_string();
+
+    let r = f
+        .put_apps(
+            &target,
+            &token,
+            &json!({"apps": ["public_site", "general"]}),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(r.header("cache-control"), Some("no-store"));
+    let d = &r.json()["data"];
+    assert_eq!(d["granted"], json!([]));
+    assert_eq!(
+        d["revoked"],
+        json!([
+            "patient_app",
+            "practitioner_app",
+            "corporate_web",
+            "partner_portal"
+        ])
+    );
+    common::assert_sukses("PUT", "/backoffice/v1/admin-accounts/{account_id}/apps");
+
+    // Bukan Super Admin.
+    let r = f
+        .put_apps(
+            &sa.hyphenated().to_string(),
+            &staff_token,
+            &json!({"apps": ["general"]}),
+        )
+        .await;
+    assert_eq!(r.status, 403, "{}", r.body);
+    assert_eq!(code(&r), "2003");
+    // Akun sendiri.
+    let r = f
+        .put_apps(
+            &sa.hyphenated().to_string(),
+            &token,
+            &json!({"apps": ["general"]}),
+        )
+        .await;
+    assert_eq!(r.status, 409, "{}", r.body);
+    assert_eq!(code(&r), "3101");
+    // Kosong, tidak berubah, kode tidak dikenal.
+    for (body, field_code) in [
+        (json!({"apps": []}), "required"),
+        (json!({"apps": ["general", "public_site"]}), "no_change"),
+        (json!({"apps": ["semua"]}), "invalid_format"),
+    ] {
+        let r = f.put_apps(&target, &token, &body).await;
+        assert_eq!(r.status, 422, "{body} {}", r.body);
+        assert!(
+            field_codes(&r).iter().any(|c| c == field_code),
+            "{body} {}",
+            r.body
+        );
+    }
+    let r = f
+        .put_apps("bukan-uuid", &token, &json!({"apps": ["general"]}))
+        .await;
+    assert_eq!(r.status, 404, "{}", r.body);
+
+    // Super Admin tanpa aplikasi Umum: rute Kelola admin (aplikasi Umum) ditolak 403 walau sub-perannya benar.
+    let (sa2, sa2_token) = f.admin(&[AdminSubRole::SuperAdmin]).await;
+    keep_only_apps(&f.pool, sa2, &["patient_app"]).await;
+    let r = f
+        .put_apps(&target, &sa2_token, &json!({"apps": ["general"]}))
+        .await;
+    assert_eq!(r.status, 403, "{}", r.body);
+    assert_eq!(code(&r), "2003");
+    common::assert_gagal("PUT", "/backoffice/v1/admin-accounts/{account_id}/apps");
+    let r = f.get(&sa2_token).await;
+    assert_eq!(r.status, 403, "daftar admin juga milik Umum: {}", r.body);
+    assert_eq!(
+        active_apps(&f.pool, staff).await,
+        ["general", "public_site"]
+    );
+}
+
+async fn active_apps(pool: &PgPool, id: Uuid) -> Vec<String> {
+    sqlx::query_scalar(
+        "SELECT app FROM app.rs_admin_app_access WHERE account_id = $1 AND deleted_at IS NULL ORDER BY app",
+    )
+    .bind(id)
+    .fetch_all(pool)
+    .await
+    .unwrap()
+}
+
 fn code(r: &Resp) -> String {
     r.json()["metadata"]["rc"]
         .as_str()
@@ -276,6 +399,18 @@ async fn super_admin_lists_accounts_with_roles_and_is_self() {
     assert_eq!(me["is_self"], true);
     assert_eq!(me["status"], "active");
     assert_eq!(me["sub_roles"], json!(["super_admin"]));
+    // CR-063: aplikasi urut tampilan (fixture memegang semuanya).
+    assert_eq!(
+        me["apps"],
+        json!([
+            "patient_app",
+            "practitioner_app",
+            "corporate_web",
+            "partner_portal",
+            "public_site",
+            "general"
+        ])
+    );
     let o = find(other);
     assert_eq!(o["is_self"], false);
     assert_eq!(
@@ -628,7 +763,7 @@ async fn super_admin_creates_an_admin_account_that_waits_for_the_idp_worker() {
         .create(
             &token,
             &json!({"email": mail.to_uppercase(), "full_name": "Staf Baru Sintetis",
-                    "sub_roles": ["verifier", "customer_service"], "staff_nik": STAFF_NIK}),
+                    "sub_roles": ["verifier", "customer_service"], "apps": ["general"], "staff_nik": STAFF_NIK}),
         )
         .await;
     assert_eq!(r.status, 201, "{}", r.body);
@@ -686,7 +821,7 @@ async fn super_admin_creates_an_admin_account_that_waits_for_the_idp_worker() {
     let r = f
         .create(
             &token,
-            &json!({"email": mail, "full_name": "Kembar", "sub_roles": ["content"]}),
+            &json!({"email": mail, "full_name": "Kembar", "sub_roles": ["content"], "apps": ["general"]}),
         )
         .await;
     assert_eq!(r.status, 422, "{}", r.body);
@@ -701,7 +836,7 @@ async fn admin_account_creation_rejects_non_super_admins_and_invalid_input_witho
     let f = Fixture::new(true).await;
     let (_sa, token) = f.admin(&[AdminSubRole::SuperAdmin]).await;
     let mail = unique_email("ditolak");
-    let ok_body = json!({"email": mail, "full_name": "Ditolak", "sub_roles": ["content"]});
+    let ok_body = json!({"email": mail, "full_name": "Ditolak", "sub_roles": ["content"], "apps": ["general"]});
     for role in AdminSubRole::ALL
         .into_iter()
         .filter(|r| *r != AdminSubRole::SuperAdmin)
@@ -713,35 +848,48 @@ async fn admin_account_creation_rejects_non_super_admins_and_invalid_input_witho
     }
     let cases = [
         (
-            json!({"email": "bukan-email", "full_name": "X", "sub_roles": ["content"]}),
+            json!({"email": "bukan-email", "full_name": "X", "sub_roles": ["content"], "apps": ["general"]}),
             "invalid_format",
         ),
         (
-            json!({"email": mail, "full_name": "  ", "sub_roles": ["content"]}),
+            json!({"email": mail, "full_name": "  ", "sub_roles": ["content"], "apps": ["general"]}),
             "invalid",
         ),
         (
-            json!({"email": mail, "full_name": "X", "sub_roles": []}),
+            json!({"email": mail, "full_name": "X", "sub_roles": [], "apps": ["general"]}),
+            "required",
+        ),
+        // CR-063: minimal satu aplikasi; aplikasi tidak dikenal = format tidak valid.
+        (
+            json!({"email": mail, "full_name": "X", "sub_roles": ["content"], "apps": []}),
             "required",
         ),
         (
-            json!({"email": mail, "full_name": "X", "sub_roles": ["auditor", "content"]}),
+            json!({"email": mail, "full_name": "X", "sub_roles": ["content"]}),
+            "invalid_format",
+        ),
+        (
+            json!({"email": mail, "full_name": "X", "sub_roles": ["content"], "apps": ["semua"]}),
+            "invalid_format",
+        ),
+        (
+            json!({"email": mail, "full_name": "X", "sub_roles": ["auditor", "content"], "apps": ["general"]}),
             "auditor_exclusive",
         ),
         (
-            json!({"email": mail, "full_name": "X", "sub_roles": ["verifier"]}),
+            json!({"email": mail, "full_name": "X", "sub_roles": ["verifier"], "apps": ["general"]}),
             "required",
         ),
         (
-            json!({"email": mail, "full_name": "X", "sub_roles": ["verifier"], "staff_nik": "123"}),
+            json!({"email": mail, "full_name": "X", "sub_roles": ["verifier"], "apps": ["general"], "staff_nik": "123"}),
             "invalid_format",
         ),
         (
-            json!({"email": mail, "full_name": "X", "sub_roles": ["content"], "role": "x"}),
+            json!({"email": mail, "full_name": "X", "sub_roles": ["content"], "apps": ["general"], "role": "x"}),
             "invalid_format",
         ),
         (
-            json!({"email": mail, "full_name": "X", "sub_roles": ["root"]}),
+            json!({"email": mail, "full_name": "X", "sub_roles": ["root"], "apps": ["general"]}),
             "invalid_format",
         ),
     ];
@@ -848,7 +996,7 @@ async fn super_admin_deactivates_other_admins_with_registered_rejections() {
     let created = f
         .create(
             &token,
-            &json!({"email": unique_email("diproses"), "full_name": "Diproses", "sub_roles": ["content"]}),
+            &json!({"email": unique_email("diproses"), "full_name": "Diproses", "sub_roles": ["content"], "apps": ["general"]}),
         )
         .await;
     assert_eq!(created.status, 201, "{}", created.body);
@@ -963,7 +1111,7 @@ async fn super_admin_cancels_unaccepted_invitations_with_registered_rejections()
         .create(
             &token,
             &json!({"email": mail, "full_name": "Undangan Batal Sintetis",
-                    "sub_roles": ["verifier", "content"], "staff_nik": STAFF_NIK}),
+                    "sub_roles": ["verifier", "content"], "apps": ["general"], "staff_nik": STAFF_NIK}),
         )
         .await;
     assert_eq!(created.status, 201, "{}", created.body);
@@ -1048,7 +1196,7 @@ async fn super_admin_cancels_unaccepted_invitations_with_registered_rejections()
     let again = f
         .create(
             &token,
-            &json!({"email": mail, "full_name": "Undangan Ulang", "sub_roles": ["content"]}),
+            &json!({"email": mail, "full_name": "Undangan Ulang", "sub_roles": ["content"], "apps": ["general"]}),
         )
         .await;
     assert_eq!(again.status, 201, "{}", again.body);

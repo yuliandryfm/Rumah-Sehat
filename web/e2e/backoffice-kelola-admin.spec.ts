@@ -30,6 +30,8 @@ const LEBAR = [
 const konteks: BrowserContext[] = [];
 let superAdmin: Page;
 let baru: Page;
+/** ID akun Super Admin pelaku (CR-063: uji ganti aplikasi akun sendiri). */
+let idSuperAdmin: string;
 let akunUndangan: Akun;
 const NAMA = "Rina Kontenuji";
 
@@ -73,6 +75,7 @@ const baris = (nama: string) => superAdmin.getByRole("row", { name: new RegExp(n
 test.beforeAll(async ({ browser }) => {
   test.setTimeout(300_000);
   const sa = await buatAdmin("super-admin-kelola", ["super_admin"]);
+  idSuperAdmin = sa.accountId;
   superAdmin = await konteksBaru(browser);
   await masuk(superAdmin, E2E.backoffice(), sa.akun);
   akunUndangan = akunBaru(emailAcak("admin-undangan"), passwordAcak());
@@ -84,7 +87,8 @@ test.afterAll(async () => {
 
 test("KA-1: Super Admin mengundang admin Konten; akun tampil Undangan diproses lalu Menunggu aktivasi", async () => {
   test.setTimeout(180_000);
-  await superAdmin.goto(E2E.backoffice());
+  // CR-063: Kelola admin milik aplikasi Umum.
+  await superAdmin.goto(`${E2E.backoffice()}/aplikasi/umum`);
   await superAdmin.getByRole("navigation").getByRole("link", { name: "Kelola admin" }).click();
   await expect(superAdmin.getByRole("heading", { level: 1, name: "Kelola admin" })).toBeVisible();
   await superAdmin.getByRole("button", { name: "Tambah admin" }).click();
@@ -95,6 +99,7 @@ test("KA-1: Super Admin mengundang admin Konten; akun tampil Undangan diproses l
   await dialog.getByLabel("Email kerja").fill(akunUndangan.email);
   await dialog.getByLabel("Nama lengkap").fill(NAMA);
   await dialog.getByLabel("Konten").check();
+  await dialog.getByLabel("Situs Ruang Sehat").check();
   await foto(superAdmin, "21-tambah-admin-isi");
   await dialog.getByRole("button", { name: "Kirim undangan" }).click();
   await expect(superAdmin.getByText(/sedang diproses/)).toBeVisible();
@@ -110,6 +115,7 @@ test("KA-1: Super Admin mengundang admin Konten; akun tampil Undangan diproses l
   await dialog.getByLabel("Email kerja").fill(akunUndangan.email.toUpperCase());
   await dialog.getByLabel("Nama lengkap").fill("Kembar Datauji");
   await dialog.getByLabel("Keuangan").check();
+  await dialog.getByLabel("Umum").check();
   await dialog.getByRole("button", { name: "Kirim undangan" }).click();
   await expect(dialog.getByText("Email ini sudah dipakai akun admin lain.")).toBeVisible();
   await foto(superAdmin, "23-email-kembar");
@@ -129,10 +135,12 @@ test("KA-2: admin baru mengaktifkan akun dari email (kata sandi + TOTP) lalu mas
   }
   await baru.waitForURL((u) => u.origin === new URL(E2E.backoffice()).origin, { timeout: 30_000 });
   await tungguStatus(akunUndangan.email, "active");
+  // CR-063: admin dengan satu aplikasi (Situs Ruang Sehat) langsung masuk ke beranda aplikasinya.
   await baru.goto(E2E.backoffice());
+  await baru.waitForURL(/\/aplikasi\/situs$/);
   await expect(baru.getByRole("navigation").getByRole("link", { name: "Kelola admin" })).toHaveCount(0);
   // Konten bukan Super Admin: undangan lewat API ditolak 403.
-  const r = await bff(baru, "POST", "/backoffice/v1/admin-accounts", { email: emailAcak("tidak-boleh"), full_name: "X", sub_roles: ["content"] });
+  const r = await bff(baru, "POST", "/backoffice/v1/admin-accounts", { email: emailAcak("tidak-boleh"), full_name: "X", sub_roles: ["content"], apps: ["general"] });
   expect(r.status).toBe(403);
   expect(rc(r.teks)).toBe(RC.tidakDiizinkan);
   // TD-653: Konten juga tidak dapat membatalkan undangan (kebijakan rute Super Admin).
@@ -203,13 +211,15 @@ test("KA-4: Super Admin membatalkan undangan yang belum diterima; tautan lama ti
   test.setTimeout(300_000);
   const nama = "Dewi Keuanganuji";
   const email = emailAcak("admin-batal");
-  await superAdmin.goto(E2E.backoffice());
+  // CR-063: Kelola admin milik aplikasi Umum.
+  await superAdmin.goto(`${E2E.backoffice()}/aplikasi/umum`);
   await superAdmin.getByRole("navigation").getByRole("link", { name: "Kelola admin" }).click();
   await superAdmin.getByRole("button", { name: "Tambah admin" }).click();
   const tambah = superAdmin.getByRole("dialog", { name: "Tambah admin" });
   await tambah.getByLabel("Email kerja").fill(email);
   await tambah.getByLabel("Nama lengkap").fill(nama);
   await tambah.getByLabel("Keuangan").check();
+  await tambah.getByLabel("Umum").check();
   await tambah.getByRole("button", { name: "Kirim undangan" }).click();
   await expect(tambah).toBeHidden();
   await tungguStatus(email, "pending_activation");
@@ -258,6 +268,7 @@ test("KA-4: Super Admin membatalkan undangan yang belum diterima; tautan lama ti
   await tambah.getByLabel("Email kerja").fill(email);
   await tambah.getByLabel("Nama lengkap").fill(nama);
   await tambah.getByLabel("Konten").check();
+  await tambah.getByLabel("Situs Ruang Sehat").check();
   await tambah.getByRole("button", { name: "Kirim undangan" }).click();
   await expect(tambah).toBeHidden();
   await tungguStatus(email, "pending_activation");
@@ -279,4 +290,28 @@ test("KA-4: Super Admin membatalkan undangan yang belum diterima; tautan lama ti
   const isi = sql(E2E.dbAudit(), "SELECT coalesce(string_agg((to_jsonb(e) - 'prev_hash' - 'event_hash')::text, E'\\n'), '') FROM audit.audit_event e WHERE object_id = :'id'", { id });
   expect(isi.includes(email)).toBe(false);
   expect(isi.includes(nama)).toBe(false);
+});
+
+test("KA-6 (CR-063): Super Admin mengganti aplikasi Back Office admin lain lewat dialog; akun sendiri dan pilihan kosong ditolak", async () => {
+  const staf = await buatAdmin("ka-aplikasi", ["finance"]);
+  const id = staf.accountId;
+  const nama = "Sari Aplikasiuji";
+  sql(E2E.dbSuperuser(), "UPDATE app.account SET full_name = :'nama' WHERE id = :'id'", { nama, id });
+  await superAdmin.goto(`${E2E.backoffice()}/kelola-admin`);
+  await expect(baris(nama).getByRole("list", { name: `Aplikasi ${nama}` })).toHaveText("Semua aplikasi");
+  await superAdmin.getByRole("button", { name: `Ubah aplikasi ${nama}` }).click();
+  const dialog = superAdmin.getByRole("dialog", { name: `Aplikasi ${nama}` });
+  for (const label of ["Aplikasi Pasien", "Aplikasi Tenaga Kesehatan", "Web Korporat", "Portal Rekanan", "Situs Ruang Sehat"]) await dialog.getByLabel(label).uncheck();
+  await foto(superAdmin, "30-ubah-aplikasi");
+  await dialog.getByRole("button", { name: "Simpan aplikasi" }).click();
+  await expect(superAdmin.getByText(new RegExp(`Aplikasi ${nama} diperbarui`))).toBeVisible();
+  await expect(dialog).toBeHidden();
+  expect(sql(E2E.dbSuperuser(), "SELECT string_agg(app, ',' ORDER BY app) FROM app.rs_admin_app_access WHERE account_id = :'id' AND deleted_at IS NULL", { id })).toBe("general");
+  await expect(baris(nama).getByRole("list", { name: `Aplikasi ${nama}` })).toHaveText("Umum");
+  await foto(superAdmin, "31-daftar-aplikasi");
+  // Negatif lewat BFF (cookie sesi + CSRF): akun sendiri 409; pilihan kosong 422.
+  const s1 = await bff(superAdmin, "PUT", `/backoffice/v1/admin-accounts/${idSuperAdmin}/apps`, { apps: ["general"] });
+  expect(s1.status).toBe(409);
+  const s2 = await bff(superAdmin, "PUT", `/backoffice/v1/admin-accounts/${id}/apps`, { apps: [] });
+  expect(s2.status).toBe(422);
 });

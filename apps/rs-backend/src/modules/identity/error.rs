@@ -120,6 +120,14 @@ impl From<AdminRuleViolation> for IdentityError {
                 "no_change",
                 "Sub-peran sama dengan yang sudah dipegang",
             ),
+            AdminRuleViolation::NoApp => {
+                Self::field("apps", "required", "Pilih minimal satu aplikasi")
+            }
+            AdminRuleViolation::NoAppChange => Self::field(
+                "apps",
+                "no_change",
+                "Aplikasi sama dengan yang sudah dipegang",
+            ),
             other => Self::AdminRule(other),
         }
     }
@@ -152,9 +160,9 @@ impl ApiError for IdentityError {
                 HrRuleViolation::RoleUnchanged => codes::INVALID,
             },
             Self::AdminRule(v) => match v {
-                AdminRuleViolation::SelfRoleChange | AdminRuleViolation::SelfDeactivation => {
-                    codes::SELF_ACTION_REJECTED
-                }
+                AdminRuleViolation::SelfRoleChange
+                | AdminRuleViolation::SelfDeactivation
+                | AdminRuleViolation::SelfAppChange => codes::SELF_ACTION_REJECTED,
                 AdminRuleViolation::LastSuperAdmin => codes::LAST_SUPER_ADMIN,
                 AdminRuleViolation::LastAuditor => codes::LAST_AUDITOR,
                 AdminRuleViolation::ActorNotSuperAdmin => codes::FORBIDDEN,
@@ -167,7 +175,9 @@ impl ApiError for IdentityError {
                 // Dipetakan ke Invalid lewat From; bila dibangun langsung tetap 422.
                 AdminRuleViolation::AuditorNotExclusive
                 | AdminRuleViolation::NoSubRole
-                | AdminRuleViolation::NoChange => codes::INVALID,
+                | AdminRuleViolation::NoChange
+                | AdminRuleViolation::NoApp
+                | AdminRuleViolation::NoAppChange => codes::INVALID,
             },
         }
     }
@@ -407,6 +417,9 @@ mod tests {
         let code = |v: AdminRuleViolation| IdentityError::from(v).response_code().as_str();
         assert_eq!(code(AdminRuleViolation::SelfRoleChange), "3101");
         assert_eq!(code(AdminRuleViolation::SelfDeactivation), "3101");
+        assert_eq!(code(AdminRuleViolation::SelfAppChange), "3101");
+        assert_eq!(code(AdminRuleViolation::NoApp), "1001");
+        assert_eq!(code(AdminRuleViolation::NoAppChange), "1001");
         assert_eq!(code(AdminRuleViolation::LastSuperAdmin), "3102");
         assert_eq!(code(AdminRuleViolation::LastAuditor), "3103");
         assert_eq!(code(AdminRuleViolation::ActorNotSuperAdmin), "2003");

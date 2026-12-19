@@ -42,6 +42,17 @@ SELECT pg_temp.uji_nol('A1.2 rs_admin_role: index persis pk, uqp (account_id, su
     'CREATE UNIQUE INDEX pk_rs_admin_role ON app.rs_admin_role USING btree (id)',
     'CREATE UNIQUE INDEX uqp_rs_admin_role_account_id_sub_role ON app.rs_admin_role USING btree (account_id, sub_role) WHERE (deleted_at IS NULL)',
     'CREATE INDEX ix_rs_admin_role_sub_role ON app.rs_admin_role USING btree (sub_role) WHERE (deleted_at IS NULL)'])));
+SELECT pg_temp.uji_nol('CR-063 rs_admin_app_access: kelas M modul identitas, tanpa kolom anonymize',
+  ARRAY(SELECT x FROM (
+    SELECT coalesce(obj_description('app.rs_admin_app_access'::regclass, 'pg_class'), '<tidak ada>') AS x
+    UNION ALL
+    SELECT format('kolom anonymize %s', attname) FROM pg_attribute
+     WHERE attrelid = 'app.rs_admin_app_access'::regclass AND attnum > 0 AND col_description(attrelid, attnum) IS NOT NULL) s
+   WHERE x <> 'class:M module:identitas'));
+SELECT pg_temp.uji_nol('CR-063 rs_admin_app_access: index persis pk, uqp (account_id, app) aktif',
+  ARRAY(SELECT pg_temp.uji_indeks('app.rs_admin_app_access', ARRAY[
+    'CREATE UNIQUE INDEX pk_rs_admin_app_access ON app.rs_admin_app_access USING btree (id)',
+    'CREATE UNIQUE INDEX uqp_rs_admin_app_access_account_id_app ON app.rs_admin_app_access USING btree (account_id, app) WHERE (deleted_at IS NULL)'])));
 SELECT pg_temp.uji_nol('A1.4 session_revocation: index persis pk, uq idp_session_id, ix expires_at',
   ARRAY(SELECT pg_temp.uji_indeks('app.session_revocation', ARRAY[
     'CREATE UNIQUE INDEX pk_session_revocation ON app.session_revocation USING btree (id)',
@@ -271,6 +282,25 @@ SELECT pg_temp.uji_boleh('A1.2 sub-peran yang dicabut dapat diberikan ulang', 'r
 SELECT pg_temp.uji_tolak('A1.2 NEG rs_api DELETE sub-peran', 'rs_api', 'DELETE FROM app.rs_admin_role', '42501', 'permission denied for table rs_admin_role');
 SELECT pg_temp.uji_tolak('A1.2 NEG pekerja privasi UPDATE sub-peran (tanpa kolom anonymize)', 'rs_privacy_worker_login',
   'UPDATE app.rs_admin_role SET updated_at = now()', '42501', 'permission denied for table rs_admin_role');
+-- rs_admin_app_access (M, CR-063): pola sama dengan rs_admin_role.
+SELECT pg_temp.uji_boleh('CR-063 rs_api INSERT akses aplikasi', 'rs_api',
+  'INSERT INTO app.rs_admin_app_access (id, created_by, account_id, app) VALUES (''00000000-0000-7000-8000-00000000b101'', ''00000000-0000-7000-8000-00000000a001'', ''00000000-0000-7000-8000-00000000a001'', ''general'')', 1);
+SELECT pg_temp.uji_tolak('CR-063 NEG akses aplikasi ganda yang masih aktif', 'rs_api',
+  'INSERT INTO app.rs_admin_app_access (id, account_id, app) VALUES (''00000000-0000-7000-8000-00000000b102'', ''00000000-0000-7000-8000-00000000a001'', ''general'')',
+  '23505', 'uqp_rs_admin_app_access_account_id_app');
+SELECT pg_temp.uji_tolak('CR-063 NEG aplikasi di luar daftar', 'rs_api',
+  'INSERT INTO app.rs_admin_app_access (id, account_id, app) VALUES (''00000000-0000-7000-8000-00000000b102'', ''00000000-0000-7000-8000-00000000a001'', ''all_apps'')',
+  '23514', 'ck_rs_admin_app_access_app');
+SELECT pg_temp.uji_tolak('CR-063 NEG pencabutan tanpa alasan', 'rs_api',
+  'UPDATE app.rs_admin_app_access SET deleted_at = now() WHERE id = ''00000000-0000-7000-8000-00000000b101''',
+  '23514', 'ck_rs_admin_app_access_soft_delete');
+SELECT pg_temp.uji_boleh('CR-063 pencabutan akses aplikasi = soft delete', 'rs_api',
+  'UPDATE app.rs_admin_app_access SET deleted_at = now(), deleted_by = ''00000000-0000-7000-8000-00000000a001'', delete_reason = ''dicabut'', updated_at = now() WHERE id = ''00000000-0000-7000-8000-00000000b101''', 1);
+SELECT pg_temp.uji_boleh('CR-063 akses aplikasi yang dicabut dapat diberikan ulang', 'rs_api',
+  'INSERT INTO app.rs_admin_app_access (id, account_id, app) VALUES (''00000000-0000-7000-8000-00000000b103'', ''00000000-0000-7000-8000-00000000a001'', ''general'')', 1);
+SELECT pg_temp.uji_tolak('CR-063 NEG rs_api DELETE akses aplikasi', 'rs_api', 'DELETE FROM app.rs_admin_app_access', '42501', 'permission denied for table rs_admin_app_access');
+SELECT pg_temp.uji_tolak('CR-063 NEG pekerja privasi UPDATE akses aplikasi', 'rs_privacy_worker_login',
+  'UPDATE app.rs_admin_app_access SET updated_at = now()', '42501', 'permission denied for table rs_admin_app_access');
 SELECT pg_temp.uji_tolak('A1.2 NEG akun aktif tidak dapat dihapus keras walau oleh pemilik (FK NO ACTION)', 'rs_migration',
   'DELETE FROM app.account WHERE id = ''00000000-0000-7000-8000-00000000a001''', '23503', 'fk_');
 
@@ -905,6 +935,7 @@ ROLLBACK;
 DO $$
 BEGIN
   IF EXISTS (SELECT 1 FROM app.account) OR EXISTS (SELECT 1 FROM app.rs_admin_role) OR EXISTS (SELECT 1 FROM app.session_revocation)
+     OR EXISTS (SELECT 1 FROM app.rs_admin_app_access)
      OR EXISTS (SELECT 1 FROM app.idp_event_cursor) OR EXISTS (SELECT 1 FROM app.idp_event_receipt)
      OR EXISTS (SELECT 1 FROM app.idp_provisioning_intent) OR EXISTS (SELECT 1 FROM app.idp_provisioning_intent_status_event)
      OR EXISTS (SELECT 1 FROM app.idp_provisioning_intent_state) OR EXISTS (SELECT 1 FROM app.idp_wa_reset_admission)

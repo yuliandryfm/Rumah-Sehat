@@ -84,7 +84,7 @@ test("KR-1: daftar keuangan rekanan memuat klinik uji tanpa rekening Aktif; pera
   const tabel = keuangan.getByRole("table", { name: "Keuangan rekanan" });
   await expect(tabel.getByRole("row").filter({ hasText: namaRekanan })).toContainText("Belum ada rekening Aktif");
   await tangkap(keuangan, "01-daftar-keuangan-rekanan");
-  await layanan.goto(`${E2E.backoffice()}/`);
+  await layanan.goto(`${E2E.backoffice()}/aplikasi/rekanan`);
   await expect(layanan.locator(`a[href="/rekanan-keuangan"]`)).toHaveCount(0);
   await layanan.goto(`${E2E.backoffice()}/rekanan-keuangan`);
   await expect(layanan.getByText(/hanya untuk sub-peran Keuangan atau Verifikator/)).toBeVisible();
@@ -163,6 +163,6 @@ test("KR-6: Pengaturan pajak Ruang Sehat menampilkan tarif berlaku dan profil ha
   await keuangan.setViewportSize({ width: 390, height: 844 });
   await tangkap(keuangan, "10-pengaturan-pajak-mobile");
   await keuangan.setViewportSize({ width: 1280, height: 800 });
-  await verifikator.goto(`${E2E.backoffice()}/`);
+  await verifikator.goto(`${E2E.backoffice()}/aplikasi/umum`);
   await expect(verifikator.locator(`a[href="/pengaturan-pajak"]`)).toHaveCount(0);
 });

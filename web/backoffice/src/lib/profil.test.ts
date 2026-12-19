@@ -18,8 +18,8 @@ const KODE = Object.keys(LABEL_SUB_PERAN) as (keyof typeof LABEL_SUB_PERAN)[];
 const API = new URL("http://api.internal:8080/");
 const CID = "0193a5e6-7f00-7abc-8def-0123456789ab";
 
-function amplop(email: string, subRoles: readonly string[]): unknown {
-  return buatAmplop({ email, sub_roles: subRoles });
+function amplop(email: string, subRoles: readonly string[], apps?: unknown): unknown {
+  return buatAmplop({ email, sub_roles: subRoles, ...(apps === undefined ? {} : { apps }) });
 }
 
 interface Panggilan {
@@ -55,7 +55,7 @@ describe("profil admin dari GET /backoffice/v1/me", () => {
     for (const kode of KODE) {
       const profil = profilDariRespons(200, amplop("admin@contoh.id", [kode]));
       const label = LABEL_SUB_PERAN[kode];
-      expect(profil).toEqual({ email: "admin@contoh.id", subPeran: [label] });
+      expect(profil).toEqual({ email: "admin@contoh.id", subPeran: [label], aplikasi: [] });
       const menu = menuUntuk(profil?.subPeran ?? []);
       for (const item of menu) {
         expect(item.untuk === "semua" || item.untuk.some((s) => s === label)).toBe(true);
@@ -76,6 +76,15 @@ describe("profil admin dari GET /backoffice/v1/me", () => {
     const profil = profilDariRespons(200, amplop("a@contoh.id", ["content", "peran_karangan", "content", "verifier"]));
     expect(profil?.subPeran).toEqual(["Konten", "Verifikator"]);
     expect(profilDariRespons(200, amplop("a@contoh.id", ["__proto__", "toString"]))?.subPeran).toEqual([]);
+  });
+
+  test("CR-063: aplikasi Back Office urut tampilan; kode tidak dikenal dan duplikat diabaikan; isian rusak = tanpa aplikasi", () => {
+    const profil = profilDariRespons(200, amplop("a@contoh.id", ["verifier"], ["general", "aplikasi_karangan", "patient_app", "general"]));
+    expect(profil?.aplikasi).toEqual(["patient_app", "general"]);
+    expect(profilDariRespons(200, amplop("a@contoh.id", ["verifier"], ["__proto__", "toString"]))?.aplikasi).toEqual([]);
+    for (const rusak of ["general", [1], null, { general: true }]) {
+      expect(profilDariRespons(200, amplop("a@contoh.id", ["verifier"], rusak))?.aplikasi).toEqual([]);
+    }
   });
 
   test("badan tidak sesuai kontrak → null (hanya menu untuk semua)", () => {
@@ -104,7 +113,7 @@ describe("ambilProfilAdmin (server BFF)", () => {
   test("memanggil API Rust dengan token sesi, ID korelasi, tanpa cache; profil terisi", async () => {
     const f = fetchPalsu(() => Promise.resolve(Response.json(amplop("admin@contoh.id", ["auditor"]))));
     const hasil = await ambilProfilAdmin(deps({ fetch: f.fetch }));
-    expect(hasil).toEqual({ jenis: "ada", profil: { email: "admin@contoh.id", subPeran: ["Auditor"] } });
+    expect(hasil).toEqual({ jenis: "ada", profil: { email: "admin@contoh.id", subPeran: ["Auditor"], aplikasi: [] } });
     expect(f.panggilan).toHaveLength(1);
     const p = f.panggilan[0];
     expect(p?.url).toBe(`http://api.internal:8080/${PATH_PROFIL}`);
@@ -227,7 +236,7 @@ function aksiUji(hancurkanGagal = false): { aksi: AksiSesi; catatan: Catatan } {
 describe("terapkanProfil: 401 mengakhiri sesi BFF (review keamanan N-1)", () => {
   test("ada → profil; gagal → null (menu semua); sesi tidak disentuh", async () => {
     const { aksi, catatan } = aksiUji();
-    const profil = { email: "a@contoh.id", subPeran: ["Konten"] as const };
+    const profil = { email: "a@contoh.id", subPeran: ["Konten"] as const, aplikasi: ["public_site"] as const };
     expect(await terapkanProfil({ jenis: "ada", profil }, "sid-uji", aksi)).toBe(profil);
     expect(await terapkanProfil(GAGAL, "sid-uji", aksi)).toBeNull();
     expect(catatan.dihancurkan).toHaveLength(0);

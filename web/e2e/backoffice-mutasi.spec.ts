@@ -244,7 +244,7 @@ test("MB-7: bukti transfer dibuka lewat URL berumur pendek; sub-peran lain tidak
   expect(p.url()).not.toContain(E2E.backoffice());
   await p.close();
 
-  await verifikator.goto(`${E2E.backoffice()}/`);
+  await verifikator.goto(`${E2E.backoffice()}/aplikasi/umum`);
   await expect(verifikator.getByRole("link", { name: "Mutasi bank" })).toHaveCount(0);
   await expect(verifikator.getByRole("link", { name: "Persetujuan Keuangan" })).toHaveCount(0);
   await verifikator.goto(`${E2E.backoffice()}/mutasi-bank`);

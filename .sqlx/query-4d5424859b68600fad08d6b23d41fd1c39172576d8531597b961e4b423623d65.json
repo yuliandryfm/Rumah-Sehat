@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT app FROM app.rs_admin_app_access WHERE account_id = $1 AND deleted_at IS NULL ORDER BY app",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "app",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "rs_admin_app_access",
+            "name": "app"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "4d5424859b68600fad08d6b23d41fd1c39172576d8531597b961e4b423623d65"
+}

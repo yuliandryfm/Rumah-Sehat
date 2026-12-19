@@ -20,6 +20,8 @@ tables = [
   "idp_session_request", "idp_session_list_entry",
   # US-207 AC5 (ADR-030 amandemen 2026-12-14b, Diusulkan): atur ulang verifikasi WhatsApp pasien oleh Layanan Pelanggan.
   "patient_factor_reset_request", "patient_factor_reset_token", "patient_factor_reset_confirmation",
+  # CR-063 (KEPUTUSAN-1850): aplikasi Back Office yang boleh diakses setiap admin Ruang Sehat.
+  "rs_admin_app_access",
 ]
 
 [modules.profile]

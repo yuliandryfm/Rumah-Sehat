@@ -9,11 +9,15 @@
 //! - AC5: admin tidak dapat menonaktifkan akunnya sendiri.
 //! - AC6: Auditor eksklusif (tidak digabung dengan sub-peran lain).
 //! - AC7: Auditor aktif terakhir tidak dapat dicabut sub-perannya maupun dinonaktifkan.
+//! - CR-063 (KEPUTUSAN-1850): setiap admin memegang daftar aplikasi Back Office eksplisit (minimal satu), termasuk
+//!   Super Admin. Admin tidak dapat mengubah aplikasi akunnya sendiri. Super Admin aktif terakhir dan Auditor aktif
+//!   terakhir yang memegang aplikasi Umum (kelola admin, audit log) tidak dapat kehilangan aplikasi Umum, sub-peran,
+//!   maupun status aktifnya, sehingga Back Office tidak pernah terkunci tanpa pengelola admin dan pembaca audit.
 //! - Akun yang masih menunggu penyediaan identitas oleh worker IdP (`pending_provisioning`, US-208 TD-102) dihitung
 //!   sebagai "menunggu aktivasi" untuk semua aturan di atas (termasuk bootstrap), tetapi belum dapat dinonaktifkan
 //!   karena pengguna Keycloak-nya belum ada (`TargetProvisioning`, sama dengan HR korporat).
 
-use authz::{AccountStatus, AdminSubRole};
+use authz::{AccountStatus, AdminApp, AdminSubRole};
 use foundation::Uuid;
 use std::collections::BTreeSet;
 
@@ -51,6 +55,12 @@ pub enum AdminRuleViolation {
     InvitationAccepted,
     /// Batal undangan ditolak: undangan sudah dibatalkan sebelumnya (US-208 TD-653).
     InvitationCancelled,
+    /// Daftar aplikasi Back Office kosong (CR-063).
+    NoApp,
+    /// Aplikasi yang diminta sama dengan yang sudah dipegang (CR-063).
+    NoAppChange,
+    /// Mengubah aplikasi akun sendiri (CR-063, pemisahan tugas seperti AC3).
+    SelfAppChange,
 }
 
 impl AdminRuleViolation {
@@ -71,6 +81,9 @@ impl AdminRuleViolation {
             Self::NoPendingBootstrapAccount => "no_pending_bootstrap_account",
             Self::InvitationAccepted => "invitation_already_accepted",
             Self::InvitationCancelled => "invitation_already_cancelled",
+            Self::NoApp => "no_app",
+            Self::NoAppChange => "no_app_change",
+            Self::SelfAppChange => "self_app_change",
         }
     }
 }
@@ -86,11 +99,18 @@ pub struct AdminAccount {
     pub provisioning: bool,
     /// Sub-peran aktif (`rs_admin_role` tanpa `deleted_at`).
     pub sub_roles: BTreeSet<AdminSubRole>,
+    /// Aplikasi Back Office aktif (`rs_admin_app_access` tanpa `deleted_at`, CR-063).
+    pub apps: BTreeSet<AdminApp>,
 }
 
 impl AdminAccount {
     fn is_active_with(&self, role: AdminSubRole) -> bool {
         self.status == AccountStatus::Active && self.sub_roles.contains(&role)
+    }
+
+    /// Aktif, memegang `role`, dan memegang aplikasi Umum (tempat kelola admin dan audit log, CR-063).
+    fn is_active_general_with(&self, role: AdminSubRole) -> bool {
+        self.is_active_with(role) && self.apps.contains(&AdminApp::General)
     }
 }
 
@@ -111,6 +131,13 @@ impl AdminCensus {
         self.accounts
             .iter()
             .filter(|a| a.id != except && a.is_active_with(role))
+            .count()
+    }
+
+    fn active_general_with(&self, role: AdminSubRole, except: Uuid) -> usize {
+        self.accounts
+            .iter()
+            .filter(|a| a.id != except && a.is_active_general_with(role))
             .count()
     }
 
@@ -141,11 +168,16 @@ pub fn require_super_admin(census: &AdminCensus, actor: Uuid) -> Result<(), Admi
     }
 }
 
-/// Sisa pemegang aktif setelah `target` kehilangan `role` (AC2, AC7).
+/// Sisa pemegang aktif setelah `target` kehilangan `losing` (AC2, AC7) dan, bila `losing_general`, aplikasi Umum
+/// (CR-063). Dua syarat per sub-peran Super Admin dan Auditor:
+/// 1. AC2/AC7: kehilangan sub-peran tidak boleh menyisakan nol pemegang aktif.
+/// 2. CR-063: bila `target` saat ini pemegang aktif sub-peran itu **dengan** aplikasi Umum dan sesudah perubahan tidak
+///    lagi, harus ada pemegang aktif lain yang juga memegang aplikasi Umum.
 fn guard_last_holder(
     census: &AdminCensus,
     target: &AdminAccount,
     losing: &BTreeSet<AdminSubRole>,
+    losing_general: bool,
 ) -> Result<(), AdminRuleViolation> {
     if target.status != AccountStatus::Active {
         return Ok(());
@@ -154,11 +186,65 @@ fn guard_last_holder(
         (AdminSubRole::SuperAdmin, AdminRuleViolation::LastSuperAdmin),
         (AdminSubRole::Auditor, AdminRuleViolation::LastAuditor),
     ] {
-        if losing.contains(&role) && census.active_with(role, target.id) == 0 {
+        let loses_role = losing.contains(&role);
+        if loses_role && census.active_with(role, target.id) == 0 {
+            return Err(violation);
+        }
+        let stops_counting = target.is_active_general_with(role) && (loses_role || losing_general);
+        if stops_counting && census.active_general_with(role, target.id) == 0 {
             return Err(violation);
         }
     }
     Ok(())
+}
+
+/// Perubahan aplikasi Back Office yang sah (CR-063).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AppDiff {
+    /// Aplikasi baru.
+    pub granted: BTreeSet<AdminApp>,
+    /// Aplikasi yang dicabut.
+    pub revoked: BTreeSet<AdminApp>,
+}
+
+/// Validasi daftar aplikasi: minimal satu (CR-063).
+pub fn validate_apps(apps: &BTreeSet<AdminApp>) -> Result<(), AdminRuleViolation> {
+    if apps.is_empty() {
+        Err(AdminRuleViolation::NoApp)
+    } else {
+        Ok(())
+    }
+}
+
+/// CR-063: Super Admin `actor` mengganti aplikasi Back Office akun `target` menjadi `wanted`. Aturan: pelaku Super
+/// Admin aktif, bukan akun sendiri, sasaran tidak nonaktif, minimal satu aplikasi, ada perubahan, dan Super Admin/Auditor
+/// aktif terakhir yang memegang aplikasi Umum tidak kehilangan aplikasi Umum.
+pub fn plan_app_change(
+    census: &AdminCensus,
+    actor: Uuid,
+    target: &AdminAccount,
+    wanted: &BTreeSet<AdminApp>,
+) -> Result<AppDiff, AdminRuleViolation> {
+    require_super_admin(census, actor)?;
+    if actor == target.id {
+        return Err(AdminRuleViolation::SelfAppChange);
+    }
+    if target.status == AccountStatus::Inactive {
+        return Err(AdminRuleViolation::TargetInactive);
+    }
+    validate_apps(wanted)?;
+    let granted: BTreeSet<_> = wanted.difference(&target.apps).copied().collect();
+    let revoked: BTreeSet<_> = target.apps.difference(wanted).copied().collect();
+    if granted.is_empty() && revoked.is_empty() {
+        return Err(AdminRuleViolation::NoAppChange);
+    }
+    guard_last_holder(
+        census,
+        target,
+        &BTreeSet::new(),
+        revoked.contains(&AdminApp::General),
+    )?;
+    Ok(AppDiff { granted, revoked })
 }
 
 /// Perubahan sub-peran yang sah: yang ditambahkan dan yang dicabut.
@@ -191,7 +277,7 @@ pub fn plan_role_change(
     if granted.is_empty() && revoked.is_empty() {
         return Err(AdminRuleViolation::NoChange);
     }
-    guard_last_holder(census, target, &revoked)?;
+    guard_last_holder(census, target, &revoked, false)?;
     Ok(RoleDiff { granted, revoked })
 }
 
@@ -211,17 +297,19 @@ pub fn check_deactivation(
     if target.provisioning {
         return Err(AdminRuleViolation::TargetProvisioning);
     }
-    guard_last_holder(census, target, &target.sub_roles)
+    guard_last_holder(census, target, &target.sub_roles, true)
 }
 
-/// AC1: Super Admin `actor` membuat akun admin dengan `roles`.
+/// AC1: Super Admin `actor` membuat akun admin dengan `roles` dan aplikasi `apps` (CR-063: minimal satu).
 pub fn check_creation(
     census: &AdminCensus,
     actor: Uuid,
     roles: &BTreeSet<AdminSubRole>,
+    apps: &BTreeSet<AdminApp>,
 ) -> Result<(), AdminRuleViolation> {
     require_super_admin(census, actor)?;
-    validate_sub_roles(roles)
+    validate_sub_roles(roles)?;
+    validate_apps(apps)
 }
 
 /// AC4: bootstrap hanya bila tidak ada Super Admin aktif maupun menunggu aktivasi.
@@ -374,13 +462,28 @@ mod tests {
         Uuid::from_u128(n)
     }
 
+    /// Akun uji dengan semua aplikasi Back Office (aturan sub-peran AC1–AC7 tidak bergantung aplikasi).
     fn acc(n: u128, status: AccountStatus, roles: &[AdminSubRole]) -> AdminAccount {
+        acc_apps(n, status, roles, &AdminApp::ALL)
+    }
+
+    fn acc_apps(
+        n: u128,
+        status: AccountStatus,
+        roles: &[AdminSubRole],
+        apps: &[AdminApp],
+    ) -> AdminAccount {
         AdminAccount {
             id: id(n),
             status,
             provisioning: false,
             sub_roles: roles.iter().copied().collect(),
+            apps: apps.iter().copied().collect(),
         }
+    }
+
+    fn apps(a: &[AdminApp]) -> BTreeSet<AdminApp> {
+        a.iter().copied().collect()
     }
 
     fn set(roles: &[AdminSubRole]) -> BTreeSet<AdminSubRole> {
@@ -501,14 +604,27 @@ mod tests {
                 "{n}"
             );
             assert_eq!(
-                check_creation(&c, id(n), &set(&[Verifier])),
+                check_creation(&c, id(n), &set(&[Verifier]), &apps(&[AdminApp::PatientApp])),
                 Err(AdminRuleViolation::ActorNotSuperAdmin)
             );
         }
-        assert_eq!(check_creation(&c, id(1), &set(&[Verifier])), Ok(()));
         assert_eq!(
-            check_creation(&c, id(1), &set(&[Auditor, Content])),
+            check_creation(&c, id(1), &set(&[Verifier]), &apps(&[AdminApp::PatientApp])),
+            Ok(())
+        );
+        assert_eq!(
+            check_creation(
+                &c,
+                id(1),
+                &set(&[Auditor, Content]),
+                &apps(&[AdminApp::General])
+            ),
             Err(AdminRuleViolation::AuditorNotExclusive)
+        );
+        // trace: CR-063 (akun baru wajib memegang minimal satu aplikasi Back Office)
+        assert_eq!(
+            check_creation(&c, id(1), &set(&[Verifier]), &apps(&[])),
+            Err(AdminRuleViolation::NoApp)
         );
     }
 
@@ -569,16 +685,22 @@ mod tests {
             acc(4, I, &[Auditor]),
         ]);
         assert_eq!(
-            guard_last_holder(&c, &target, &set(&[SuperAdmin])),
+            guard_last_holder(&c, &target, &set(&[SuperAdmin]), false),
             Err(AdminRuleViolation::LastSuperAdmin)
         );
         assert_eq!(
-            guard_last_holder(&c, &target, &set(&[Auditor])),
+            guard_last_holder(&c, &target, &set(&[Auditor]), false),
             Err(AdminRuleViolation::LastAuditor)
         );
-        assert_eq!(guard_last_holder(&c, &target, &set(&[Verifier])), Ok(()));
+        assert_eq!(
+            guard_last_holder(&c, &target, &set(&[Verifier]), false),
+            Ok(())
+        );
         let pending = acc(3, P, &[SuperAdmin]);
-        assert_eq!(guard_last_holder(&c, &pending, &set(&[SuperAdmin])), Ok(()));
+        assert_eq!(
+            guard_last_holder(&c, &pending, &set(&[SuperAdmin]), false),
+            Ok(())
+        );
     }
 
     #[test]
@@ -713,6 +835,102 @@ mod tests {
         assert_eq!(
             bootstrap_reissue_target(&two),
             Err(AdminRuleViolation::NoPendingBootstrapAccount)
+        );
+    }
+
+    // trace: CR-063 (aplikasi Back Office per admin: aturan ubah aplikasi)
+    #[test]
+    fn app_change_rules() {
+        use AdminApp::{CorporateWeb, General, PatientApp};
+        let c = census(vec![
+            acc(1, A, &[SuperAdmin]),
+            acc_apps(2, A, &[Verifier], &[PatientApp]),
+            acc_apps(3, I, &[Verifier], &[PatientApp]),
+            acc_apps(4, A, &[Content], &[PatientApp]),
+        ]);
+        let two = c.get(id(2)).cloned().unwrap();
+        let d = plan_app_change(&c, id(1), &two, &apps(&[CorporateWeb, General])).unwrap();
+        assert_eq!(d.granted, apps(&[CorporateWeb, General]));
+        assert_eq!(d.revoked, apps(&[PatientApp]));
+        // NEGATIF: bukan Super Admin, akun sendiri, sasaran nonaktif, daftar kosong, tanpa perubahan.
+        assert_eq!(
+            plan_app_change(&c, id(4), &two, &apps(&[General])),
+            Err(AdminRuleViolation::ActorNotSuperAdmin)
+        );
+        let me = c.get(id(1)).cloned().unwrap();
+        assert_eq!(
+            plan_app_change(&c, id(1), &me, &apps(&[PatientApp])),
+            Err(AdminRuleViolation::SelfAppChange)
+        );
+        let inactive = c.get(id(3)).cloned().unwrap();
+        assert_eq!(
+            plan_app_change(&c, id(1), &inactive, &apps(&[General])),
+            Err(AdminRuleViolation::TargetInactive)
+        );
+        assert_eq!(
+            plan_app_change(&c, id(1), &two, &apps(&[])),
+            Err(AdminRuleViolation::NoApp)
+        );
+        assert_eq!(
+            plan_app_change(&c, id(1), &two, &apps(&[PatientApp])),
+            Err(AdminRuleViolation::NoAppChange)
+        );
+    }
+
+    // trace: CR-063 (Super Admin dan Auditor aktif terakhir yang memegang aplikasi Umum tidak dapat kehilangannya)
+    #[test]
+    fn last_general_super_admin_and_auditor_are_protected() {
+        use AdminApp::{General, PatientApp};
+        let c = census(vec![
+            acc(1, A, &[SuperAdmin]),
+            acc_apps(2, A, &[SuperAdmin], &[General, PatientApp]),
+            acc_apps(5, A, &[SuperAdmin], &[PatientApp]),
+            acc_apps(6, P, &[SuperAdmin], &[General]),
+            acc_apps(10, A, &[Auditor], &[General]),
+            acc_apps(11, A, &[Auditor], &[PatientApp]),
+        ]);
+        let two = c.get(id(2)).cloned().unwrap();
+        // Masih ada Super Admin aktif lain dengan Umum (1): boleh.
+        assert!(plan_app_change(&c, id(1), &two, &apps(&[PatientApp])).is_ok());
+        assert_eq!(check_deactivation(&c, id(1), &two), Ok(()));
+        // Tanpa 1: 2 terakhir yang memegang Umum; 5 (tanpa Umum) dan 6 (menunggu aktivasi) tidak dihitung.
+        let only = census(vec![
+            two.clone(),
+            acc_apps(5, A, &[SuperAdmin], &[PatientApp]),
+            acc_apps(6, P, &[SuperAdmin], &[General]),
+        ]);
+        assert_eq!(
+            guard_last_holder(&only, &two, &BTreeSet::new(), true),
+            Err(AdminRuleViolation::LastSuperAdmin)
+        );
+        assert_eq!(
+            guard_last_holder(&only, &two, &set(&[SuperAdmin]), false),
+            Err(AdminRuleViolation::LastSuperAdmin)
+        );
+        // Kehilangan aplikasi selain Umum tetap boleh.
+        assert_eq!(
+            guard_last_holder(&only, &two, &BTreeSet::new(), false),
+            Ok(())
+        );
+        // Super Admin tanpa Umum bukan pemegang Umum terakhir.
+        let five = only.get(id(5)).cloned().unwrap();
+        assert_eq!(
+            guard_last_holder(&only, &five, &BTreeSet::new(), true),
+            Ok(())
+        );
+        // Auditor: 10 satu-satunya Auditor aktif dengan Umum (11 tanpa Umum tidak dihitung).
+        let auditor = c.get(id(10)).cloned().unwrap();
+        assert_eq!(
+            plan_app_change(&c, id(1), &auditor, &apps(&[PatientApp])),
+            Err(AdminRuleViolation::LastAuditor)
+        );
+        assert_eq!(
+            check_deactivation(&c, id(1), &auditor),
+            Err(AdminRuleViolation::LastAuditor)
+        );
+        assert_eq!(
+            plan_role_change(&c, id(1), &auditor, &set(&[Content])),
+            Err(AdminRuleViolation::LastAuditor)
         );
     }
 

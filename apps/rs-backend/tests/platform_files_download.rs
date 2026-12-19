@@ -325,11 +325,11 @@ async fn spawn(keys: &Keys, resolver: Arc<MemResolver>, harness: Shared) -> Sock
         .routes(Policy::patient(), routes!(owner_download))
         .routes(Policy::patient(), routes!(owner_download_hooked))
         .routes(
-            Policy::rs_admin(&[AdminSubRole::Verifier]),
+            Policy::rs_admin(&[AdminSubRole::Verifier]).in_admin_app(authz::AdminApp::PatientApp),
             routes!(verifier_download),
         )
         .routes(
-            Policy::rs_admin(&AdminSubRole::ALL),
+            Policy::rs_admin(&AdminSubRole::ALL).in_admin_app(authz::AdminApp::PatientApp),
             routes!(any_admin_download),
         )
         .finish(Enforcement::new(
@@ -568,6 +568,11 @@ async fn world(clock: Arc<dyn Clock>) -> World {
         account_type: t,
         status: AccountStatus::Active,
         sub_roles: roles.to_vec(),
+        admin_apps: if t == AccountType::RsAdmin {
+            authz::AdminApp::ALL.to_vec()
+        } else {
+            vec![]
+        },
     };
     resolver.add(
         Realm::Pasien,

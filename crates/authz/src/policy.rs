@@ -2,7 +2,7 @@
 
 use crate::corporate::CorporateAccess;
 use crate::principal::Principal;
-use crate::role::{AccountType, AdminSubRole};
+use crate::role::{AccountType, AdminApp, AdminSubRole};
 use authn::Realm;
 use std::collections::BTreeSet;
 
@@ -40,12 +40,56 @@ pub enum PublicReason {
     PaymentGatewayNotification,
 }
 
+/// Cakupan aplikasi Back Office sebuah endpoint admin Ruang Sehat (CR-063, amandemen ADR-012 butir 1,
+/// KEPUTUSAN-1850). Berlaku bila kebijakan memuat [`AccountType::RsAdmin`]; jenis akun lain tidak terpengaruh.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AdminAppScope {
+    /// Belum dinyatakan: kebijakan admin tidak dapat dipenuhi dan router gagal start
+    /// ([`crate::PolicySetupError::MissingAdminApp`]); saat runtime ditolak `403` (default deny).
+    Undeclared,
+    /// Admin wajib memegang salah satu aplikasi ini (umumnya tepat satu; lebih dari satu hanya untuk data
+    /// rujukan yang dibaca layar beberapa aplikasi). Himpunan kosong tidak dapat dipenuhi.
+    AnyOf(BTreeSet<AdminApp>),
+    /// Tanpa syarat aplikasi: hanya untuk profil sesi dan ringkasan Beranda yang menyaring isinya sendiri menurut
+    /// aplikasi pemanggil. Sub-peran tetap diperiksa.
+    Session,
+}
+
+impl AdminAppScope {
+    /// Tepat satu aplikasi.
+    pub fn app(app: AdminApp) -> Self {
+        Self::AnyOf(BTreeSet::from([app]))
+    }
+
+    /// Salah satu dari `apps`.
+    pub fn any_of(apps: &[AdminApp]) -> Self {
+        Self::AnyOf(apps.iter().copied().collect())
+    }
+
+    pub(crate) fn is_declared(&self) -> bool {
+        match self {
+            Self::Undeclared => false,
+            Self::AnyOf(apps) => !apps.is_empty(),
+            Self::Session => true,
+        }
+    }
+
+    fn allows(&self, principal: &Principal) -> bool {
+        match self {
+            Self::Undeclared => false,
+            Self::AnyOf(apps) => apps.iter().any(|a| principal.has_admin_app(*a)),
+            Self::Session => true,
+        }
+    }
+}
+
 /// Syarat akses endpoint terautentikasi. Dibangun lewat [`Policy`]; tanpa konstruktor publik supaya
 /// syarat selalu memuat minimal satu jenis akun.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Requirement {
     account_types: BTreeSet<AccountType>,
     any_sub_role: BTreeSet<AdminSubRole>,
+    admin_app: AdminAppScope,
     corporate_access: CorporateAccess,
     corporate_super_admin: bool,
 }
@@ -59,6 +103,16 @@ impl Requirement {
     /// Sub-peran admin yang diizinkan (cukup salah satu). Kosong = jenis akun saja yang diperiksa.
     pub fn any_sub_role(&self) -> &BTreeSet<AdminSubRole> {
         &self.any_sub_role
+    }
+
+    /// Cakupan aplikasi Back Office untuk admin Ruang Sehat (CR-063).
+    pub fn admin_app(&self) -> &AdminAppScope {
+        &self.admin_app
+    }
+
+    /// Kebijakan ini dapat dilewati admin Ruang Sehat.
+    pub fn includes_rs_admin(&self) -> bool {
+        self.account_types.contains(&AccountType::RsAdmin)
     }
 
     /// Syarat status perusahaan untuk HR (berlaku bila kebijakan memuat [`AccountType::CorporateAdmin`]).
@@ -93,18 +147,21 @@ impl Requirement {
             return false;
         }
         if principal.account_type() == AccountType::RsAdmin {
-            // Admin Ruang Sehat wajib memegang salah satu sub-peran yang disebut kebijakan.
-            return self.any_sub_role.iter().any(|r| principal.has_sub_role(*r));
+            // Admin Ruang Sehat wajib memegang salah satu sub-peran yang disebut kebijakan **dan** akses aplikasi
+            // Back Office endpoint ini (CR-063).
+            return self.any_sub_role.iter().any(|r| principal.has_sub_role(*r))
+                && self.admin_app.allows(principal);
         }
         true
     }
 
-    /// Dapat dipenuhi: minimal satu jenis akun; admin Ruang Sehat dengan minimal satu sub-peran; HR
-    /// perusahaan tidak digabung dengan jenis akun lain (namespace dan audience sendiri, ADR-027 butir 2).
+    /// Dapat dipenuhi: minimal satu jenis akun; admin Ruang Sehat dengan minimal satu sub-peran dan cakupan
+    /// aplikasi yang dinyatakan (CR-063); HR perusahaan tidak digabung dengan jenis akun lain (namespace dan audience
+    /// sendiri, ADR-027 butir 2).
     pub(crate) fn is_satisfiable(&self) -> bool {
         !self.account_types.is_empty()
-            && (!self.account_types.contains(&AccountType::RsAdmin)
-                || !self.any_sub_role.is_empty())
+            && (!self.includes_rs_admin()
+                || (!self.any_sub_role.is_empty() && self.admin_app.is_declared()))
             && (!self.is_corporate() || self.account_types.len() == 1)
             && (!self.corporate_super_admin || self.is_corporate())
     }
@@ -145,6 +202,7 @@ impl Policy {
         Self::Require(Requirement {
             account_types: BTreeSet::from([AccountType::CorporateAdmin]),
             any_sub_role: BTreeSet::new(),
+            admin_app: AdminAppScope::Undeclared,
             corporate_access: CorporateAccess::ActiveClient,
             corporate_super_admin: false,
         })
@@ -157,6 +215,7 @@ impl Policy {
         Self::Require(Requirement {
             account_types: BTreeSet::from([AccountType::CorporateAdmin]),
             any_sub_role: BTreeSet::new(),
+            admin_app: AdminAppScope::Undeclared,
             corporate_access: CorporateAccess::AnyVerificationState,
             corporate_super_admin: false,
         })
@@ -169,17 +228,21 @@ impl Policy {
         Self::Require(Requirement {
             account_types: BTreeSet::from([AccountType::CorporateAdmin]),
             any_sub_role: BTreeSet::new(),
+            admin_app: AdminAppScope::Undeclared,
             corporate_access: CorporateAccess::ActiveClient,
             corporate_super_admin: true,
         })
     }
 
     /// Admin Ruang Sehat yang memegang **salah satu** sub-peran `roles` (UP-18, hak minimum per fungsi).
-    /// Daftar kosong menghasilkan kebijakan yang tidak dapat dipenuhi dan ditolak saat start.
+    /// Daftar kosong menghasilkan kebijakan yang tidak dapat dipenuhi dan ditolak saat start. Cakupan aplikasi
+    /// (CR-063) wajib dinyatakan lewat [`Policy::in_admin_app`], [`Policy::with_admin_app_scope`], atau
+    /// [`crate::PolicyRouter::scope_admin_apps`]; tanpa itu router gagal start.
     pub fn rs_admin(roles: &[AdminSubRole]) -> Self {
         Self::Require(Requirement {
             account_types: BTreeSet::from([AccountType::RsAdmin]),
             any_sub_role: roles.iter().copied().collect(),
+            admin_app: AdminAppScope::Undeclared,
             corporate_access: CorporateAccess::ActiveClient,
             corporate_super_admin: false,
         })
@@ -192,9 +255,37 @@ impl Policy {
         Self::Require(Requirement {
             account_types: types.iter().copied().collect(),
             any_sub_role: BTreeSet::new(),
+            admin_app: AdminAppScope::Undeclared,
             corporate_access: CorporateAccess::ActiveClient,
             corporate_super_admin: false,
         })
+    }
+
+    /// Menetapkan cakupan aplikasi Back Office untuk admin Ruang Sehat (CR-063). Kebijakan tanpa admin Ruang Sehat
+    /// tidak berubah.
+    #[must_use]
+    pub fn with_admin_app_scope(self, scope: AdminAppScope) -> Self {
+        match self {
+            Self::Require(mut r) if r.includes_rs_admin() => {
+                r.admin_app = scope;
+                Self::Require(r)
+            }
+            other => other,
+        }
+    }
+
+    /// Singkatan [`Policy::with_admin_app_scope`] untuk tepat satu aplikasi.
+    #[must_use]
+    pub fn in_admin_app(self, app: AdminApp) -> Self {
+        self.with_admin_app_scope(AdminAppScope::app(app))
+    }
+
+    /// Cakupan aplikasi admin Ruang Sehat kebijakan ini; `None` bila kebijakan tidak memuat admin Ruang Sehat.
+    pub fn admin_app_scope(&self) -> Option<&AdminAppScope> {
+        match self {
+            Self::Require(r) if r.includes_rs_admin() => Some(&r.admin_app),
+            _ => None,
+        }
     }
 
     /// Klien integrasi rekanan realm `integrasi` (Partner Integration API v1, ADR-014 butir 3).
@@ -231,6 +322,47 @@ mod tests {
         assert!(r.accepts_realm(Realm::Pasien));
         assert!(!r.accepts_realm(Realm::Nakes));
         assert!(!r.accepts_realm(Realm::Rme));
+    }
+
+    // trace: CR-063 (setiap endpoint admin menyatakan aplikasi Back Office; tanpa itu tidak dapat dipenuhi)
+    #[test]
+    fn rs_admin_requirements_need_a_declared_admin_app_scope() {
+        let undeclared = Policy::rs_admin(&[AdminSubRole::Verifier]);
+        assert_eq!(
+            undeclared.admin_app_scope(),
+            Some(&AdminAppScope::Undeclared)
+        );
+        let Policy::Require(r) = undeclared.clone() else {
+            panic!("bukan Require");
+        };
+        assert!(!r.is_satisfiable());
+        let Policy::Require(r) = undeclared.clone().in_admin_app(AdminApp::PatientApp) else {
+            panic!("bukan Require");
+        };
+        assert!(r.is_satisfiable());
+        assert_eq!(r.admin_app(), &AdminAppScope::app(AdminApp::PatientApp));
+        let Policy::Require(r) = undeclared
+            .clone()
+            .with_admin_app_scope(AdminAppScope::Session)
+        else {
+            panic!("bukan Require");
+        };
+        assert!(r.is_satisfiable());
+        // Himpunan kosong = tidak dapat dipenuhi.
+        let Policy::Require(r) = undeclared.with_admin_app_scope(AdminAppScope::any_of(&[])) else {
+            panic!("bukan Require");
+        };
+        assert!(!r.is_satisfiable());
+        // Kebijakan tanpa admin Ruang Sehat tidak terpengaruh.
+        assert_eq!(
+            Policy::patient().in_admin_app(AdminApp::General),
+            Policy::patient()
+        );
+        assert_eq!(Policy::patient().admin_app_scope(), None);
+        let Policy::Require(r) = Policy::patient() else {
+            panic!("bukan Require");
+        };
+        assert!(r.is_satisfiable());
     }
 
     #[test]

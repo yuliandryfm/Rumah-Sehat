@@ -35,7 +35,7 @@
 //! sebelum Verifikator memutuskan pengajuan identitas.
 
 use super::admin_domain::{
-    self, ACTIVATION_INVITE_LIFESPAN_SECONDS, AdminCensus, AdminRuleViolation, RoleDiff,
+    self, ACTIVATION_INVITE_LIFESPAN_SECONDS, AdminCensus, AdminRuleViolation, AppDiff, RoleDiff,
 };
 pub use super::admin_repo::AdminListRow;
 use super::admin_repo::{self, NewAdmin};
@@ -53,7 +53,7 @@ use audit::{
     ObjectPolicy, ObjectRef, Outcome, Value, in_audited_tx,
 };
 use authn::Realm;
-use authz::{AccountStatus, AdminSubRole};
+use authz::{AccountStatus, AdminApp, AdminSubRole};
 use crypto::{Nik, NikBlindIndexKeyring};
 use foundation::{Clock, CorrelationId, Sensitive, Uuid, new_id};
 use observability::security::{self, AccessDenial};
@@ -244,6 +244,8 @@ pub struct NewAdminInput {
     pub full_name: String,
     /// Sub-peran.
     pub sub_roles: BTreeSet<AdminSubRole>,
+    /// Aplikasi Back Office yang boleh diakses (CR-063, minimal satu).
+    pub apps: BTreeSet<AdminApp>,
     /// NIK staf 16 digit; wajib bila `sub_roles` memuat Verifikator (US-201 AC8, KEPUTUSAN-294), diabaikan
     /// bila tidak. Hanya blind index-nya yang disimpan.
     pub staff_nik: Option<Sensitive<String>>,
@@ -332,6 +334,7 @@ static ADMIN_ACCOUNT_POLICY: ObjectPolicy = ObjectPolicy::non_clinical(
         FieldRule::value("status"),
         FieldRule::value("account_type"),
         FieldRule::value("sub_role"),
+        FieldRule::value("admin_app"),
         FieldRule::value("sensitive_grant"),
         FieldRule::name_only("staff_nik"),
         FieldRule::name_only("status_reason"),
@@ -347,6 +350,7 @@ static ADMIN_ACCOUNT_POLICY: ObjectPolicy = ObjectPolicy::non_clinical(
 /// Pola rute untuk security log (bukan URL berisi ID).
 const LIST_ROUTE: &str = "/backoffice/v1/admin-accounts";
 const CHANGE_ROUTE: &str = "/backoffice/v1/admin-accounts/{account_id}/sub-roles";
+const APPS_ROUTE: &str = "/backoffice/v1/admin-accounts/{account_id}/apps";
 const DEACTIVATE_ROUTE: &str = "/backoffice/v1/admin-accounts/{account_id}/deactivate";
 const CANCEL_ROUTE: &str = "/backoffice/v1/admin-accounts/{account_id}/cancel-invitation";
 /// Nama aksi E-10 pembatalan undangan (US-208 TD-653): hasil sukses dan, untuk penolakan aturan, hasil gagal.
@@ -361,6 +365,10 @@ const ROLE_CHANGE_REJECTED: &str = "sub_role_change_rejected";
 
 /// Alasan pencabutan sub-peran (`rs_admin_role.delete_reason`).
 const ROLE_REVOKE_REASON: &str = "sub_role_revoked_by_super_admin";
+/// Nama aksi E-11 untuk penolakan perubahan aplikasi Back Office (CR-063).
+const APP_CHANGE_REJECTED: &str = "admin_app_change_rejected";
+/// Alasan pencabutan aplikasi (`rs_admin_app_access.delete_reason`, CR-063).
+const APP_REVOKE_REASON: &str = "admin_app_revoked_by_super_admin";
 
 /// Use case akun admin.
 pub struct AdminAccounts {
@@ -458,6 +466,42 @@ fn event(
 
 fn role_value(r: AdminSubRole) -> Result<Value, Work> {
     Value::code(r.as_str()).map_err(|_| Work::Audit)
+}
+
+fn app_value(a: AdminApp) -> Result<Value, Work> {
+    Value::code(a.as_str()).map_err(|_| Work::Audit)
+}
+
+/// E-11 pemberian akses aplikasi Back Office (CR-063): "perubahan hak akses atau peran" (PRD §7.1).
+fn app_grant_event(
+    actor: &Actor,
+    target: Uuid,
+    app: AdminApp,
+    ctx: &AuditContext,
+) -> Result<AuditEvent, Work> {
+    Ok(
+        event(EventCode::E11, "admin_app_granted", actor, target, ctx)?.change(FieldChange::new(
+            "admin_app",
+            None,
+            Some(app_value(app)?),
+        )),
+    )
+}
+
+/// E-11 pencabutan akses aplikasi Back Office (CR-063).
+fn app_revoke_event(
+    actor: &Actor,
+    target: Uuid,
+    app: AdminApp,
+    ctx: &AuditContext,
+) -> Result<AuditEvent, Work> {
+    Ok(
+        event(EventCode::E11, "admin_app_revoked", actor, target, ctx)?.change(FieldChange::new(
+            "admin_app",
+            Some(app_value(app)?),
+            None,
+        )),
+    )
 }
 
 fn status_value(s: AccountStatus) -> Result<Value, Work> {
@@ -567,6 +611,12 @@ enum Creator {
     Bootstrap(BootstrapApproval),
 }
 
+/// Hak awal akun baru: sub-peran dan aplikasi Back Office (CR-063).
+struct Grants {
+    roles: BTreeSet<AdminSubRole>,
+    apps: BTreeSet<AdminApp>,
+}
+
 impl AdminAccounts {
     /// Use case dengan penyedia identitas dan pendengar perubahan akun.
     pub fn new(
@@ -665,7 +715,9 @@ impl AdminAccounts {
     ) -> Result<InvitedAdmin, IdentityError> {
         let (email, full_name) = validate_identity(&input.email, &input.full_name)?;
         let pre = self.census_unlocked().await?;
-        if let Err(v) = admin_domain::check_creation(&pre, actor.account_id, &input.sub_roles) {
+        if let Err(v) =
+            admin_domain::check_creation(&pre, actor.account_id, &input.sub_roles, &input.apps)
+        {
             if v == AdminRuleViolation::ActorNotSuperAdmin {
                 security::access_denied(
                     Some(actor.account_id),
@@ -687,6 +739,7 @@ impl AdminAccounts {
         let correlation_id = actor.correlation_id;
         let ctx = actor.context.clone();
         let roles = input.sub_roles;
+        let apps = input.apps;
         let clock = Arc::clone(&self.clock);
         in_audited_tx(&self.pool, self.clock.as_ref(), move |conn| {
             Box::pin(async move {
@@ -711,7 +764,8 @@ impl AdminAccounts {
                 .await?;
                 admin_repo::lock_admin_roles(conn).await?;
                 let census = census(conn).await?;
-                admin_domain::check_creation(&census, actor_id, &roles).map_err(Work::Rule)?;
+                admin_domain::check_creation(&census, actor_id, &roles, &apps)
+                    .map_err(Work::Rule)?;
                 let actor = admin_actor(&census, actor_id)?;
                 let account_id = pending.account_id;
                 let mut events = vec![
@@ -749,6 +803,11 @@ impl AdminAccounts {
                         .await?;
                     events.push(grant_event(&actor, account_id, *role, &ctx)?);
                 }
+                for app in &apps {
+                    admin_repo::grant_app(conn, new_id(), account_id, *app, Some(actor_id), now)
+                        .await?;
+                    events.push(app_grant_event(&actor, account_id, *app, &ctx)?);
+                }
                 Ok((
                     InvitedAdmin {
                         account_id,
@@ -775,11 +834,14 @@ impl AdminAccounts {
         let (email, full_name) = validate_identity(email, full_name)?;
         admin_domain::check_bootstrap(&self.census_unlocked().await?)?;
         let roles = BTreeSet::from([AdminSubRole::SuperAdmin]);
+        // CR-063 (KEPUTUSAN-1850): Super Admin pertama memegang semua aplikasi Back Office, supaya dapat mengelola admin
+        // (aplikasi Umum) dan memberi aplikasi ke admin lain.
+        let apps = AdminApp::ALL.into_iter().collect();
         self.create(
             Creator::Bootstrap(approval),
             &email,
             &full_name,
-            roles,
+            Grants { roles, apps },
             None,
             context,
         )
@@ -791,10 +853,11 @@ impl AdminAccounts {
         creator: Creator,
         email: &str,
         full_name: &str,
-        roles: BTreeSet<AdminSubRole>,
+        grants: Grants,
         staff_nik: Option<StaffNik>,
         context: &AuditContext,
     ) -> Result<CreatedAdmin, IdentityError> {
+        let Grants { roles, apps } = grants;
         let subject = match self.idp.create_user(email).await {
             Ok(s) => s,
             Err(IdpFailure::Conflict) => return Err(email_in_use()),
@@ -814,7 +877,7 @@ impl AdminAccounts {
                     let census = census(conn).await?;
                     let (actor, created_by, action) = match &creator {
                         Creator::Admin(id) => {
-                            admin_domain::check_creation(&census, *id, &roles)
+                            admin_domain::check_creation(&census, *id, &roles, &apps)
                                 .map_err(Work::Rule)?;
                             (
                                 admin_actor(&census, *id)?,
@@ -869,6 +932,15 @@ impl AdminAccounts {
                         admin_repo::grant_role(conn, new_id(), account_id, *role, created_by, now)
                             .await?;
                         let mut e = grant_event(&actor, account_id, *role, &ctx)?;
+                        if let Creator::Bootstrap(a) = &creator {
+                            e = bootstrap_fields(e, a);
+                        }
+                        events.push(e);
+                    }
+                    for app in &apps {
+                        admin_repo::grant_app(conn, new_id(), account_id, *app, created_by, now)
+                            .await?;
+                        let mut e = app_grant_event(&actor, account_id, *app, &ctx)?;
                         if let Creator::Bootstrap(a) = &creator {
                             e = bootstrap_fields(e, a);
                         }
@@ -1121,6 +1193,79 @@ impl AdminAccounts {
             Err(e) => return Err(map_tx(e)),
         };
         if !self.cache.account_changed(&subject).await {
+            tracing::error!(account_id = %target, "admin_account_cache_refresh_failed");
+        }
+        Ok(diff)
+    }
+
+    /// CR-063 (KEPUTUSAN-1850): Super Admin mengganti aplikasi Back Office akun admin lain menjadi `wanted`.
+    ///
+    /// Satu transaksi beraudit di bawah kunci `rs_admin_role` (sama dengan pengubah sub-peran dan status): pelaku Super
+    /// Admin aktif dibaca ulang, bukan akun sendiri, sasaran tidak nonaktif, minimal satu aplikasi, ada perubahan, dan
+    /// Super Admin/Auditor aktif terakhir yang memegang aplikasi Umum tidak kehilangannya. Setiap aplikasi yang dicabut
+    /// atau diberikan = satu E-11 (`admin_app_revoked`/`admin_app_granted`). Penolakan aturan dicatat E-11 hasil gagal
+    /// (`admin_app_change_rejected`). Setelah commit, cache akun disegarkan supaya akses aplikasi berlaku seketika.
+    pub async fn change_apps(
+        &self,
+        actor: &AdminActor,
+        target: Uuid,
+        wanted: BTreeSet<AdminApp>,
+    ) -> Result<AppDiff, IdentityError> {
+        let actor_id = actor.account_id;
+        let ctx = actor.context.clone();
+        let now = self.clock.now();
+        let result = in_audited_tx(&self.pool, self.clock.as_ref(), move |conn| {
+            Box::pin(async move {
+                admin_repo::lock_admin_roles(conn).await?;
+                let census = census(conn).await?;
+                admin_domain::require_super_admin(&census, actor_id).map_err(Work::Rule)?;
+                let account = census.get(target).cloned().ok_or(Work::NotFound)?;
+                let diff = admin_domain::plan_app_change(&census, actor_id, &account, &wanted)
+                    .map_err(Work::Rule)?;
+                let actor = admin_actor(&census, actor_id)?;
+                let mut events = Vec::new();
+                for app in &diff.revoked {
+                    admin_repo::revoke_app(conn, target, *app, actor_id, APP_REVOKE_REASON, now)
+                        .await?;
+                    events.push(app_revoke_event(&actor, target, *app, &ctx)?);
+                }
+                for app in &diff.granted {
+                    admin_repo::grant_app(conn, new_id(), target, *app, Some(actor_id), now)
+                        .await?;
+                    events.push(app_grant_event(&actor, target, *app, &ctx)?);
+                }
+                // Akun undangan yang belum disediakan worker IdP belum punya subjek Keycloak (belum ada cache akun).
+                let subject = admin_repo::admin_subject(conn, target).await?;
+                Ok(((diff, subject), events))
+            })
+        })
+        .await;
+        let (diff, subject) = match result {
+            Ok(v) => v,
+            Err(AuditedTxError::Work(Work::Rule(v))) => {
+                if v == AdminRuleViolation::ActorNotSuperAdmin {
+                    security::access_denied(
+                        Some(actor_id),
+                        APPS_ROUTE,
+                        AccessDenial::RoleNotAllowed,
+                    );
+                }
+                self.record_rejected(
+                    EventCode::E11,
+                    APP_CHANGE_REJECTED,
+                    actor_id,
+                    target,
+                    v,
+                    &actor.context,
+                )
+                .await;
+                return Err(v.into());
+            }
+            Err(e) => return Err(map_tx(e)),
+        };
+        if let Some(subject) = subject
+            && !self.cache.account_changed(&subject).await
+        {
             tracing::error!(account_id = %target, "admin_account_cache_refresh_failed");
         }
         Ok(diff)

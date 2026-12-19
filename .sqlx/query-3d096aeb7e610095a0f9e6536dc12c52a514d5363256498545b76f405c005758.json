@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT a.id, a.account_type, a.status,\n                  COALESCE(array_agg(r.sub_role ORDER BY r.sub_role)\n                           FILTER (WHERE r.sub_role IS NOT NULL), '{}') AS \"sub_roles!\"\n           FROM app.account a\n           LEFT JOIN app.rs_admin_role r ON r.account_id = a.id AND r.deleted_at IS NULL\n           WHERE a.idp_realm = $1 AND a.idp_subject = $2 AND a.deleted_at IS NULL\n           GROUP BY a.id",
+  "query": "SELECT a.id, a.account_type, a.status,\n                  COALESCE(array_agg(r.sub_role ORDER BY r.sub_role)\n                           FILTER (WHERE r.sub_role IS NOT NULL), '{}') AS \"sub_roles!\",\n                  COALESCE((SELECT array_agg(x.app ORDER BY x.app) FROM app.rs_admin_app_access x\n                            WHERE x.account_id = a.id AND x.deleted_at IS NULL), '{}') AS \"admin_apps!\"\n           FROM app.account a\n           LEFT JOIN app.rs_admin_role r ON r.account_id = a.id AND r.deleted_at IS NULL\n           WHERE a.idp_realm = $1 AND a.idp_subject = $2 AND a.deleted_at IS NULL\n           GROUP BY a.id",
   "describe": {
     "columns": [
       {
@@ -41,6 +41,12 @@
         "name": "sub_roles!",
         "type_info": "TextArray",
         "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "admin_apps!",
+        "type_info": "TextArray",
+        "origin": "Expression"
       }
     ],
     "parameters": {
@@ -53,8 +59,9 @@
       false,
       false,
       false,
+      null,
       null
     ]
   },
-  "hash": "9555f065b725ab16f9a3649400a5232f22a77f789d4b3d16e6eeac7e9ddb9878"
+  "hash": "3d096aeb7e610095a0f9e6536dc12c52a514d5363256498545b76f405c005758"
 }

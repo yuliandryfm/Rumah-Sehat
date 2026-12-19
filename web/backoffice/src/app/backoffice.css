@@ -103,8 +103,8 @@ main:focus { outline: none; }
 .bo-lainnya__panel a[aria-current="page"]:focus-visible { box-shadow: inset 3px 0 0 var(--c-bo4h-zamrud), var(--focus-ring); }
 .bo-lainnya__panel .bo-n { background: var(--c-bo4h-limau); color: var(--c-bo4h-pita); } /* H2 */
 .bo-tab__pendek { display: none; }
-.bo-app--padat .bo-tab__panjang { display: none; }
-.bo-app--padat .bo-tab__pendek { display: inline; }
+.bo-app:has(.bo-tabs--padat) .bo-tab__panjang { display: none; }
+.bo-app:has(.bo-tabs--padat) .bo-tab__pendek { display: inline; }
 
 .bo-ikon-tombol { display: grid; place-items: center; width: 36px; height: 36px; border-radius: var(--bo-r); background: var(--bo-putih-8); border: 1px solid var(--bo-putih-14); color: var(--c-on-primary); flex: none; }
 .bo-pengguna { position: relative; display: flex; align-items: center; gap: 10px; min-width: 0; }
@@ -112,7 +112,7 @@ main:focus { outline: none; }
 .bo-siapa { font-size: 12px; line-height: 16px; color: var(--c-bo4h-redup); min-width: 0; max-width: 260px; }
 .bo-siapa b { display: block; font-size: 13px; line-height: 18px; color: var(--c-on-primary); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bo-siapa span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.bo-app--padat .bo-siapa { position: absolute; width: 1px; height: 1px; max-width: none; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.bo-app:has(.bo-tabs--padat) .bo-siapa { position: absolute; width: 1px; height: 1px; max-width: none; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .bo-keluar-form { margin: 0; flex: none; }
 .bo-keluar { width: 36px; height: 36px; padding: 0; border-radius: var(--bo-r); display: grid; place-items: center; color: var(--c-on-primary); background: transparent; border: 1px solid var(--bo-putih-18); cursor: pointer; }
 .bo-keluar:hover { background: var(--bo-putih-10); }
@@ -467,7 +467,7 @@ button.bo-antre-item:focus-visible { outline: none; box-shadow: var(--focus-ring
 /* ---------- Ponsel ---------- */
 @media (max-width: 1100px) {
   .bo-baris-2--tiga { grid-template-columns: 1fr; }
-  .bo-app:not(.bo-app--padat) .bo-siapa { position: absolute; width: 1px; height: 1px; max-width: none; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .bo-app:not(:has(.bo-tabs--padat)) .bo-siapa { position: absolute; width: 1px; height: 1px; max-width: none; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 }
 @media (max-width: 1023px) {
   .bo-tab__panjang { display: none; }
@@ -654,3 +654,64 @@ button.bo-antre-item:focus-visible { outline: none; box-shadow: var(--focus-ring
   .bo-bagian.bo-verif-rekanan { padding: var(--s3) var(--s4); }
   .bo-verif-rekanan .bo-tombol-baris { flex-direction: column-reverse; align-items: stretch; }
 }
+
+/* ---------- Aplikasi Back Office (CR-063) ---------- */
+/* Pemilih aplikasi di pita: kaca gelap seperti ubin kaca, panel terang seperti panel Lainnya. */
+.bo-app-pilih { position: relative; flex: none; display: flex; align-items: center; min-width: 0; }
+.bo-app-pilih__tombol { display: inline-flex; align-items: center; gap: 8px; height: 38px; max-width: 260px; padding: 0 10px 0 12px; border: 1px solid var(--bo-putih-14); border-radius: var(--bo-r); background: var(--bo-putih-8); color: var(--c-on-primary); font: inherit; font-weight: 600; font-size: 14px; line-height: 20px; white-space: nowrap; cursor: pointer; }
+.bo-app-pilih__tombol:hover, .bo-app-pilih__tombol[aria-expanded="true"] { background: var(--bo-putih-12); }
+.bo-app-pilih__tombol--statis { cursor: default; padding-right: 12px; }
+.bo-app-pilih__tombol--statis:hover { background: var(--bo-putih-8); }
+.bo-app-pilih__ikon { color: var(--c-bo4h-limau); flex: none; }
+.bo-app-pilih__nama { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.bo-app-pilih__tombol[aria-expanded="true"] .bo-lainnya__panah { transform: rotate(-90deg); }
+.bo-app-pilih__panel { left: 0; right: auto; }
+.bo-app-pilih__baris { display: inline-flex; align-items: center; gap: 10px; min-width: 0; }
+.bo-app-pilih__panel svg { color: var(--c-bo4h-zamrud); flex: none; }
+.bo-app-pilih__semua { margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--c-bo4h-garis); }
+.bo-app-pilih__panel .bo-app-pilih__semua a, .bo-app-pilih__panel .bo-app-pilih__semua svg { color: var(--c-primary-strong); }
+/* Nama aplikasi di jejak Beranda aplikasi. */
+.bo-remah-aplikasi { display: inline-flex; align-items: center; padding: 1px 8px; border-radius: 6px; background: var(--bo-putih-10); border: 1px solid var(--bo-putih-14); color: var(--c-on-primary); font-weight: 600; }
+/* Kartu "Pilih aplikasi". */
+.bo-app-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 16px; margin: 0; padding: 0; list-style: none; }
+.bo-app-grid > li { display: flex; min-width: 0; }
+.bo-app-kartu { flex: 1; display: flex; flex-direction: column; gap: 8px; padding: 20px 20px 16px; color: var(--c-text-primary); text-decoration: none; transition: transform 0.18s, box-shadow 0.18s; }
+a.bo-app-kartu:hover { transform: translateY(-3px); box-shadow: 0 2px 4px color-mix(in srgb, var(--c-bo4h-pita) 8%, transparent), 0 28px 48px -20px color-mix(in srgb, var(--c-bo4h-zamrud) 40%, transparent); }
+a.bo-app-kartu:focus-visible { box-shadow: var(--focus-ring); }
+.bo-app-kartu__kepala { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 4px; }
+.bo-app-kartu__tunggu { font-size: 12px; font-weight: 700; line-height: 18px; padding: 2px 9px; border-radius: 7px; background: var(--c-bo4h-limau); color: var(--c-bo4h-pita); } /* H2 */
+.bo-app-kartu__nama { font-size: 18px; line-height: 24px; letter-spacing: -0.01em; margin: 0; }
+.bo-app-kartu__deskripsi { margin: 0; font-size: 14px; line-height: 20px; color: var(--c-text-secondary); }
+.bo-app-kartu__kaki { margin-top: auto; padding-top: 12px; border-top: 1px solid var(--c-bo4h-garis); display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; font-weight: 700; line-height: 18px; color: var(--c-primary-strong); }
+.bo-app-kartu--redup .bo-app-kartu__kaki { color: var(--c-text-secondary); font-weight: 600; }
+.bo-app-kartu--redup .bo-q__ik { background: var(--c-bo4h-hover); color: var(--c-text-secondary); }
+/* Halaman milik aplikasi yang tidak dipegang, dan admin tanpa aplikasi. */
+.bo-tanpa-akses, .bo-app-kosong { max-width: 560px; margin: 48px auto; padding: 32px; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 12px; }
+.bo-tanpa-akses { background: var(--c-bg-surface); border: 1px solid var(--c-bo4h-garis); border-radius: 18px; box-shadow: var(--e-bo4h-kartu); }
+.bo-app-kosong { margin: 0 auto; }
+.bo-tanpa-akses h1, .bo-app-kosong h2 { font-size: 20px; line-height: 28px; margin: 0; }
+.bo-tanpa-akses p, .bo-app-kosong p { margin: 0; color: var(--c-text-secondary); }
+.bo-tanpa-akses__ikon { width: 48px; height: 48px; border-radius: 14px; display: grid; place-items: center; background: var(--c-bo4h-zamrud-bg); color: var(--c-bo4h-zamrud); }
+@media (prefers-reduced-motion: reduce) {
+  .bo-app-kartu { transition: none; }
+  a.bo-app-kartu:hover { transform: none; }
+}
+@media (max-width: 767px) {
+  .bo-label { display: none; }
+  .bo-app-pilih { grid-column: 2 / 4; grid-row: 1; justify-self: start; max-width: 100%; }
+  .bo-app-pilih__tombol { height: 36px; max-width: 100%; font-size: 13px; }
+  .bo-app-grid { grid-template-columns: 1fr; gap: 12px; }
+  .bo-app-kartu { padding: 16px; }
+  a.bo-app-kartu:hover { transform: none; }
+  .bo-tanpa-akses { margin: 24px 0; padding: 24px 16px; }
+  /* Nama aplikasi sudah tampil di pemilih pita; di ponsel tidak diulang di baris data (baris tidak terlipat). */
+  .bo-kepala .bo-remah-aplikasi, .bo-remah-aplikasi__pemisah { display: none; }
+  /* Tanpa tab menu (Pilih aplikasi, halaman aplikasi yang tidak dipegang): baris kedua pita tidak dipakai. */
+  .bo-app:not(:has(.bo-tabs__item)) { --bo-pita-h: 58px; }
+  .bo-app:not(:has(.bo-tabs__item)) .bo-navrow { grid-template-rows: 58px; }
+  .bo-app:not(:has(.bo-tabs__item)) .bo-tabs { display: none; }
+}
+/* Daftar aplikasi per admin di Kelola admin (CR-063). */
+.bo-daftar-aplikasi { display: flex; flex-wrap: wrap; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.bo-daftar-aplikasi li { font-size: 12px; font-weight: 600; line-height: 18px; padding: 1px 8px; border-radius: 6px; background: var(--c-bo4h-pilih); color: var(--c-text-primary); white-space: nowrap; } /* H6 */
+.bo-daftar-aplikasi li.bo-daftar-aplikasi__semua { background: var(--c-bo4h-zamrud-bg); color: var(--c-primary-strong); }

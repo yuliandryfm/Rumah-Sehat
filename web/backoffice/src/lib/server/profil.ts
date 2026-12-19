@@ -1,9 +1,11 @@
 import { freshTokens, jsonLogger, type BffLogger, type Session } from "@rs/bff-auth";
 import { redirect } from "next/navigation";
+import { cache } from "react";
 import type { ProfilAdmin } from "../../komponen/KerangkaBackoffice.tsx";
 import { profilDariRespons } from "../profil.ts";
 import { getCore } from "./bff.ts";
 import { korelasiPermintaan } from "./korelasi.ts";
+import { sesiPermintaan } from "./sesi.ts";
 
 /** Path profil sesi admin di API Rust (`openapi/backoffice.json`, operation `admin_profile_get`). */
 export const PATH_PROFIL = "backoffice/v1/me";
@@ -119,6 +121,12 @@ export async function terapkanProfil(hasil: HasilProfil, sesiId: string, aksi: A
   aksi.logger.security("bff_session_revoked", { reason: hasil.alasan, correlation_id: aksi.correlationId });
   return aksi.alihkan(PATH_SESI_BERAKHIR);
 }
+
+/**
+ * Profil admin untuk sesi BFF, sekali per permintaan halaman (React `cache`): tata letak dan halaman yang memerlukan
+ * aplikasi Back Office (CR-063, "Pilih aplikasi") memakai satu panggilan `GET /backoffice/v1/me`.
+ */
+export const profilSesiPermintaan = cache(async (): Promise<ProfilAdmin | null> => profilSesi((await sesiPermintaan()).sesi));
 
 /** Profil admin untuk sesi BFF `sesi` (dipakai tata letak terautentikasi). */
 export async function profilSesi(sesi: Session): Promise<ProfilAdmin | null> {

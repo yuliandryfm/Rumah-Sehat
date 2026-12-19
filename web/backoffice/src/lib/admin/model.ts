@@ -1,3 +1,5 @@
+import { APLIKASI, type KodeAplikasi } from "../navigasi.ts";
+
 /** Model layar kelola admin (US-208). Kode sub-peran sama dengan kode API (`/backoffice/v1/admin-accounts`). */
 
 export type KodeSubPeran =
@@ -21,6 +23,27 @@ export const SUB_PERAN_ADMIN: readonly { readonly kode: KodeSubPeran; readonly l
 ];
 
 export const labelSubPeran = (kode: string): string => SUB_PERAN_ADMIN.find((s) => s.kode === kode)?.label ?? kode;
+
+/** Kode aplikasi Back Office (CR-063), sama dengan kode API (`apps`). */
+export type KodeAplikasiAdmin = KodeAplikasi;
+
+/** Pilihan aplikasi di form (urutan tampilan navigasi). */
+export const APLIKASI_ADMIN: readonly { readonly kode: KodeAplikasi; readonly label: string; readonly deskripsi: string }[] = APLIKASI.map((a) => ({
+  kode: a.kode,
+  label: a.nama,
+  deskripsi: a.deskripsi,
+}));
+
+export const labelAplikasi = (kode: string): string => APLIKASI_ADMIN.find((a) => a.kode === kode)?.label ?? kode;
+
+/** Pemeriksaan sisi klien pilihan aplikasi (CR-063); aturan sebenarnya ditegakkan API (422 `apps`). */
+export function periksaAplikasi(semula: readonly KodeAplikasi[] | null, dipilih: readonly KodeAplikasi[]): string | undefined {
+  if (dipilih.length === 0) return "Pilih minimal satu aplikasi.";
+  if (semula !== null && semula.length === dipilih.length && dipilih.every((k) => semula.includes(k))) {
+    return "Aplikasi sama dengan yang sudah dipegang.";
+  }
+  return undefined;
+}
 
 /**
  * `pending_provisioning`: akun baru dicatat, pengguna Keycloak dan email undangan sedang disiapkan worker IdP (TD-102).
@@ -46,6 +69,8 @@ export interface AkunAdmin {
   readonly full_name: string;
   readonly status: StatusAdmin;
   readonly sub_roles: readonly KodeSubPeran[];
+  /** Aplikasi Back Office yang boleh diakses (CR-063). */
+  readonly apps: readonly KodeAplikasi[];
   readonly is_self: boolean;
 }
 
@@ -92,12 +117,19 @@ export interface GalatAkunBaru {
   readonly email?: string | undefined;
   readonly nama?: string | undefined;
   readonly subPeran?: string | undefined;
+  readonly aplikasi?: string | undefined;
   readonly nik?: string | undefined;
 }
 
 /** Pemeriksaan sisi klien form tambah admin (US-208 AC1, AC6; US-201 AC8). Aturan sebenarnya ditegakkan API. */
-export function periksaAkunBaru(email: string, nama: string, dipilih: readonly KodeSubPeran[], nik: string): GalatAkunBaru {
-  const g: { email?: string; nama?: string; subPeran?: string; nik?: string } = {};
+export function periksaAkunBaru(
+  email: string,
+  nama: string,
+  dipilih: readonly KodeSubPeran[],
+  nik: string,
+  aplikasi: readonly KodeAplikasi[],
+): GalatAkunBaru {
+  const g: { email?: string; nama?: string; subPeran?: string; aplikasi?: string; nik?: string } = {};
   if (!EMAIL.test(email.trim())) g.email = "Masukkan alamat email kerja yang valid.";
   if (nama.trim() === "") g.nama = "Nama lengkap wajib diisi.";
   if (dipilih.length === 0) {
@@ -106,6 +138,8 @@ export function periksaAkunBaru(email: string, nama: string, dipilih: readonly K
     g.subPeran = "Pemisahan tugas: Auditor tidak dapat digabung dengan sub-peran lain.";
   }
   if (dipilih.includes("verifier") && !NIK_STAF.test(nik)) g.nik = "NIK staf harus 16 digit angka.";
+  const galatAplikasi = periksaAplikasi(null, aplikasi);
+  if (galatAplikasi !== undefined) g.aplikasi = galatAplikasi;
   return g;
 }
 

@@ -221,7 +221,8 @@ tests = [
   "apps/rs-backend/tests/identity_patient_factor_reset.rs::invalid_links_change_nothing",
 ]
 
-# E-10/E-11 akun dan sub-peran admin (F1-T65, US-208), termasuk undangan aktivasi berhasil dan gagal.
+# E-10/E-11 akun, sub-peran, dan aplikasi Back Office admin (F1-T65, US-208; CR-063), termasuk undangan aktivasi
+# berhasil dan gagal.
 [[emitter]]
 file = "apps/rs-backend/src/modules/identity/admin_service.rs"
 codes = ["E10", "E11"]
@@ -230,6 +231,7 @@ tests = [
   "apps/rs-backend/tests/identity_admin_accounts.rs::bootstrap_reissue_only_for_single_pending_super_admin",
   "apps/rs-backend/tests/identity_admin_accounts.rs::super_admin_creates_admin_with_sub_roles_and_audit",
   "apps/rs-backend/tests/identity_admin_accounts.rs::sub_role_change_rules_and_audit",
+  "apps/rs-backend/tests/identity_admin_accounts.rs::app_change_rules_and_audit",
   "apps/rs-backend/tests/identity_admin_accounts.rs::deactivation_rules_audit_and_idp_intent",
   "apps/rs-backend/tests/identity_admin_accounts.rs::resend_invite_only_for_pending_accounts_by_super_admin",
   "apps/rs-backend/tests/identity_keycloak_events.rs::first_admin_login_activates_pending_admin_account",

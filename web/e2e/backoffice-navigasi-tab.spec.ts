@@ -1,6 +1,7 @@
-// TD-658: tab menu Back Office tidak boleh terpotong. Verifikator (9 menu), staf ganda Verifikator + Keuangan
-// (18 menu), dan Super Admin (8 menu, TD-758) di 1280, 1366, 1440, 1920, 390, dan 320 px: setiap tab yang tampil utuh di dalam navigasi (tanpa teks
-// terpotong), dan setiap menu terjangkau, baik di baris maupun di panel "Lainnya". Panel dibuka/ditutup dengan papan
+// TD-658: tab menu Back Office tidak boleh terpotong. Sejak CR-063 tab = menu satu aplikasi Back Office (dari URL):
+// Verifikator di Web Korporat (5 menu), staf ganda Verifikator + Keuangan di Umum (9 menu, set terbesar), dan Super Admin
+// di Umum (6 menu, TD-758 pindah ke Portal Rekanan) di 1280, 1366, 1440, 1920, 390, dan 320 px: setiap tab yang tampil
+// utuh di dalam navigasi (tanpa teks terpotong), dan setiap menu terjangkau, baik di baris maupun di panel "Lainnya". Panel dibuka/ditutup dengan papan
 // ketik (Enter, Escape mengembalikan fokus ke tombol) dan target sentuh tab >= 40 px (desktop) / 44 px (ponsel).
 //
 // Pakai: bash scripts/e2e-korporat.sh backoffice-navigasi-tab.spec.ts
@@ -24,55 +25,29 @@ const LEBAR = [
   { width: 320, height: 640, ponsel: true },
 ] as const;
 
-const MENU_VERIFIKATOR = [
-  "Beranda",
-  "Verifikasi identitas",
-  "Verifikasi perusahaan",
-  "Daftar perusahaan",
-  "Perubahan data perusahaan",
-  "Pemulihan akses HR",
-  "Pendaftaran rekanan",
-  "Verifikasi tenaga kesehatan",
-  "Keuangan rekanan",
-];
+// CR-063: Web Korporat untuk Verifikator.
+const MENU_VERIFIKATOR = ["Beranda", "Verifikasi perusahaan", "Daftar perusahaan", "Perubahan data perusahaan", "Pemulihan akses HR"];
+// CR-063: Umum untuk Verifikator + Keuangan (menu Keuangan platform).
 const MENU_VERIFIKATOR_KEUANGAN = [
   "Beranda",
-  "Verifikasi identitas",
-  "Verifikasi perusahaan",
-  "Daftar perusahaan",
-  "Perubahan data perusahaan",
-  "Pemulihan akses HR",
-  "Invoice korporat",
   "Mutasi bank",
   "Penyelesaian kasus",
   "Penutupan pesanan",
   "Persetujuan Keuangan",
   "Rekonsiliasi pembayaran",
-  "Pendaftaran rekanan",
-  "Verifikasi tenaga kesehatan",
-  "Keuangan rekanan",
   "Pengaturan pajak",
   "Biaya pembayaran",
   "Master jenis layanan",
 ];
-// TD-758: Super Admin mencapai Layanan dan harga rekanan (KEPUTUSAN-578) dari menu; urutan sama dengan ITEM_NAV.
-const MENU_SUPER_ADMIN = [
-  "Beranda",
-  "Audit log",
-  "Persetujuan Keuangan",
-  "Master jenis layanan",
-  "Layanan dan harga rekanan",
-  "Akun pasien",
-  "Kelola admin",
-  "Parameter bisnis",
-];
+// CR-063: Umum untuk Super Admin; urutan sama dengan ITEM_NAV.
+const MENU_SUPER_ADMIN = ["Beranda", "Audit log", "Persetujuan Keuangan", "Master jenis layanan", "Kelola admin", "Parameter bisnis"];
 
 /** Nama menu dari nama aksesibel tab ("Verifikasi identitas, 3 menunggu" -> "Verifikasi identitas"). */
 const namaMenu = (label: string | null) => (label ?? "").replace(/, [0-9]+\+? menunggu$/, "");
 
-async function periksaLebar(p: Page, nama: string, harapan: readonly string[], l: (typeof LEBAR)[number]): Promise<void> {
+async function periksaLebar(p: Page, nama: string, jalur: string, harapan: readonly string[], l: (typeof LEBAR)[number]): Promise<void> {
   await p.setViewportSize({ width: l.width, height: l.height });
-  await p.goto(`${E2E.backoffice()}/`);
+  await p.goto(`${E2E.backoffice()}${jalur}`);
   const nav = p.getByRole("navigation", { name: "Menu" });
   await expect(nav).toBeVisible();
   await p.evaluate(() => document.fonts.ready);
@@ -140,10 +115,10 @@ async function periksaLebar(p: Page, nama: string, harapan: readonly string[], l
 }
 
 test("NT-1: tab menu Verifikator, staf ganda, dan Super Admin tidak terpotong di 1280-1920 px dan ponsel; sisanya di Lainnya (TD-658)", async ({ browser }) => {
-  for (const [nama, peran, harapan] of [
-    ["verifikator", ["verifier"], MENU_VERIFIKATOR],
-    ["verifikator-keuangan", ["verifier", "finance"], MENU_VERIFIKATOR_KEUANGAN],
-    ["super-admin", ["super_admin"], MENU_SUPER_ADMIN],
+  for (const [nama, peran, jalur, harapan] of [
+    ["verifikator", ["verifier"], "/aplikasi/korporat", MENU_VERIFIKATOR],
+    ["verifikator-keuangan", ["verifier", "finance"], "/aplikasi/umum", MENU_VERIFIKATOR_KEUANGAN],
+    ["super-admin", ["super_admin"], "/aplikasi/umum", MENU_SUPER_ADMIN],
   ] as const) {
     const admin = await buatAdmin(`nav-${nama}`, peran);
     // bypassCSP hanya untuk tumpukan font cuplikan (pola backoffice-cuplikan.spec.ts); tidak memengaruhi navigasi.
@@ -157,7 +132,7 @@ test("NT-1: tab menu Verifikator, staf ganda, dan Super Admin tidak terpotong di
     });
     const p = await k.newPage();
     await masuk(p, E2E.backoffice(), admin.akun);
-    for (const l of LEBAR) await periksaLebar(p, nama, harapan, l);
+    for (const l of LEBAR) await periksaLebar(p, nama, jalur, harapan, l);
     await k.close();
   }
 });
@@ -166,6 +141,8 @@ test("NT-2: Super Admin membuka Layanan dan harga rekanan dari menu; Verifikator
   const k = await browser.newContext({ locale: "id-ID", timezoneId: "Asia/Jakarta", viewport: { width: 1440, height: 900 } });
   const p = await k.newPage();
   await masuk(p, E2E.backoffice(), (await buatAdmin("nav-harga-sa", ["super_admin"])).akun);
+  // CR-063: Layanan dan harga rekanan milik Portal Rekanan.
+  await p.goto(`${E2E.backoffice()}/aplikasi/rekanan`);
   const nav = p.getByRole("navigation", { name: "Menu" });
   const tautan = nav.getByRole("link", { name: "Layanan dan harga rekanan" });
   if (!(await tautan.isVisible())) await nav.getByRole("button", { name: /^Lainnya/ }).click();
@@ -187,9 +164,80 @@ test("NT-2: Super Admin membuka Layanan dan harga rekanan dari menu; Verifikator
     const kl = await browser.newContext({ locale: "id-ID", timezoneId: "Asia/Jakarta", viewport: { width: 1440, height: 900 } });
     const pl = await kl.newPage();
     await masuk(pl, E2E.backoffice(), (await buatAdmin(`nav-harga-${nama}`, peran)).akun);
+    await pl.goto(`${E2E.backoffice()}/aplikasi/rekanan`);
     const navLain = pl.getByRole("navigation", { name: "Menu" });
     await expect(navLain).toBeVisible();
     await expect(navLain.getByRole("link", { name: "Layanan dan harga rekanan", includeHidden: true })).toHaveCount(0);
     await kl.close();
   }
+});
+
+test("NT-3 (CR-063): Pilih aplikasi hanya kartu aplikasi yang dipegang; satu aplikasi langsung masuk; pemilih aplikasi di pita; halaman aplikasi lain ditolak", async ({ browser }) => {
+  const k = await browser.newContext({ locale: "id-ID", timezoneId: "Asia/Jakarta", viewport: { width: 1440, height: 900 } });
+  const p = await k.newPage();
+  await masuk(p, E2E.backoffice(), (await buatAdmin("app-dua", ["verifier"], ["patient_app", "corporate_web"])).akun);
+  await p.goto(`${E2E.backoffice()}/`);
+  await expect(p.getByRole("heading", { level: 1, name: "Pilih aplikasi" })).toBeVisible();
+  const kartu = p.getByRole("list", { name: "Aplikasi Anda" }).getByRole("listitem");
+  await expect(kartu).toHaveCount(2);
+  await p.getByRole("link", { name: /Web Korporat/ }).click();
+  await expect(p).toHaveURL(/\/aplikasi\/korporat$/);
+  const pemilih = p.getByRole("button", { name: "Aplikasi: Web Korporat. Ganti aplikasi" });
+  await pemilih.click();
+  await p.getByRole("link", { name: "Aplikasi Pasien" }).click();
+  await expect(p).toHaveURL(/\/aplikasi\/pasien$/);
+  await expect(p.getByRole("navigation", { name: "Menu" }).getByRole("link", { name: /^Verifikasi identitas/ })).toBeVisible();
+  // Negatif: halaman aplikasi yang tidak dipegang (Portal Rekanan) diganti pemberitahuan.
+  await p.goto(`${E2E.backoffice()}/pendaftaran-rekanan`);
+  await expect(p.getByRole("heading", { level: 1, name: "Anda belum memiliki akses ke Portal Rekanan" })).toBeVisible();
+  await k.close();
+
+  const k1 = await browser.newContext({ locale: "id-ID", timezoneId: "Asia/Jakarta", viewport: { width: 1440, height: 900 } });
+  const p1 = await k1.newPage();
+  await masuk(p1, E2E.backoffice(), (await buatAdmin("app-satu", ["content"], ["public_site"])).akun);
+  await p1.goto(`${E2E.backoffice()}/`);
+  await expect(p1).toHaveURL(/\/aplikasi\/situs$/);
+  await expect(p1.getByRole("button", { name: /Ganti aplikasi/ })).toHaveCount(0);
+  await expect(p1.getByRole("navigation", { name: "Menu" }).getByRole("link", { name: "Konten" })).toBeVisible();
+  await k1.close();
+});
+
+test("NT-4 (CR-063): cuplikan Pilih aplikasi, pemilih aplikasi, beranda aplikasi, dan layar tanpa akses di 1440 dan 390 px", async ({ browser }) => {
+  test.skip(DIR === "", "hanya saat E2E_CUPLIKAN diisi");
+  const staf = await buatAdmin("app-cuplikan", ["verifier", "finance"], ["patient_app", "practitioner_app", "corporate_web", "partner_portal", "general"]);
+  const k = await browser.newContext({ bypassCSP: true, locale: "id-ID", timezoneId: "Asia/Jakarta", viewport: { width: 1440, height: 900 } });
+  await k.addInitScript(() => {
+    document.addEventListener("DOMContentLoaded", () => {
+      const s = document.createElement("style");
+      s.textContent = ':root{--f-sans:"Liberation Sans",Arial,sans-serif !important}';
+      document.head.append(s);
+    });
+  });
+  const p = await k.newPage();
+  await masuk(p, E2E.backoffice(), staf.akun);
+  for (const l of [
+    { width: 1440, height: 900 },
+    { width: 390, height: 844 },
+  ]) {
+    const w = String(l.width);
+    await p.setViewportSize(l);
+    await p.goto(`${E2E.backoffice()}/`);
+    await expect(p.getByRole("heading", { level: 1, name: "Pilih aplikasi" })).toBeVisible();
+    await p.evaluate(() => document.fonts.ready);
+    await jeda(800);
+    await p.screenshot({ path: `${DIR}/cr063-pilih-aplikasi-${w}.png`, fullPage: true });
+    await p.goto(`${E2E.backoffice()}/aplikasi/korporat`);
+    await expect(p.getByRole("navigation", { name: "Menu" })).toBeVisible();
+    await jeda(800);
+    await p.screenshot({ path: `${DIR}/cr063-beranda-korporat-${w}.png`, fullPage: true });
+    await p.getByRole("button", { name: /Ganti aplikasi/ }).click();
+    await jeda(300);
+    await p.screenshot({ path: `${DIR}/cr063-pemilih-terbuka-${w}.png`, clip: { x: 0, y: 0, width: l.width, height: Math.min(l.height, 640) } });
+    await p.keyboard.press("Escape");
+    await p.goto(`${E2E.backoffice()}/konten`);
+    await expect(p.getByRole("heading", { level: 1, name: "Anda belum memiliki akses ke Situs Ruang Sehat" })).toBeVisible();
+    await jeda(400);
+    await p.screenshot({ path: `${DIR}/cr063-tanpa-akses-${w}.png`, fullPage: true });
+  }
+  await k.close();
 });

@@ -2,7 +2,7 @@
 //! (KEPUTUSAN-127).
 
 use crate::error::PolicySetupError;
-use crate::policy::Policy;
+use crate::policy::{AdminAppScope, Policy};
 use axum::http::Method;
 use std::collections::BTreeMap;
 use utoipa::openapi::OpenApi;
@@ -76,6 +76,22 @@ impl PolicyRegistry {
     /// Kebijakan untuk permintaan `method` ke pola `path`; `None` = tidak terdaftar (ditolak).
     pub fn get(&self, method: &Method, path: &str) -> Option<&Policy> {
         self.entries.get(&key(method, path))
+    }
+
+    /// Cakupan aplikasi Back Office untuk endpoint admin yang belum menyatakannya (lihat
+    /// [`crate::PolicyRouter::scope_admin_apps`]).
+    pub(crate) fn scope_admin_apps<F>(&mut self, map: F)
+    where
+        F: Fn(&str, &str) -> Option<AdminAppScope>,
+    {
+        for ((method, path), policy) in &mut self.entries {
+            if policy.admin_app_scope() != Some(&AdminAppScope::Undeclared) {
+                continue;
+            }
+            if let Some(scope) = map(method, path) {
+                *policy = policy.clone().with_admin_app_scope(scope);
+            }
+        }
     }
 
     /// Semua entri.

@@ -173,6 +173,11 @@ impl Directory {
                 } else {
                     vec![]
                 },
+                admin_apps: if t == AccountType::RsAdmin {
+                    authz::AdminApp::ALL.to_vec()
+                } else {
+                    vec![]
+                },
             },
         );
     }
@@ -289,7 +294,7 @@ fn app_router() -> PolicyRouter {
         )
         .routes(Policy::patient(), routes!(patient_me))
         .routes(
-            Policy::rs_admin(&[AdminSubRole::Verifier]),
+            Policy::rs_admin(&[AdminSubRole::Verifier]).in_admin_app(authz::AdminApp::CorporateWeb),
             routes!(verifications),
         )
         .routes(Policy::patient(), routes!(scope_outside_corporate))
@@ -435,7 +440,7 @@ fn corporate_namespace_and_scope_resolver_are_checked_at_startup() {
     // Endpoint terautentikasi non-HR di namespace korporat (pasien, admin).
     for policy in [
         Policy::patient(),
-        Policy::rs_admin(&[AdminSubRole::Verifier]),
+        Policy::rs_admin(&[AdminSubRole::Verifier]).in_admin_app(authz::AdminApp::CorporateWeb),
     ] {
         let e = PolicyRouter::<()>::new()
             .routes(policy, routes!(company))

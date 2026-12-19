@@ -172,6 +172,7 @@ impl PrincipalResolver for MemResolver {
                 account_type: AccountType::Patient,
                 status: AccountStatus::Active,
                 sub_roles: vec![],
+                admin_apps: vec![],
             }))
         })
     }

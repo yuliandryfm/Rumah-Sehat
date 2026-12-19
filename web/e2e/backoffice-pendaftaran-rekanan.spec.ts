@@ -51,7 +51,7 @@ test.afterAll(async () => {
 });
 
 test("PR-1: Verifikator membuka daftar lewat menu dan formulir; isian kosong ditandai tanpa menyimpan", async () => {
-  await verifikator.goto(`${E2E.backoffice()}/`);
+  await verifikator.goto(`${E2E.backoffice()}/aplikasi/rekanan`);
   // Sejak TD-658 menu yang tidak muat di baris tab ada di panel "Lainnya".
   const menu = verifikator.locator(`a[href="/pendaftaran-rekanan"]:visible`);
   if ((await menu.count()) === 0) await verifikator.getByRole("button", { name: /^Lainnya/ }).click();
@@ -215,7 +215,7 @@ test("PR-4: hapus pendaftaran wajib alasan, lalu rekanan hilang dari daftar (hap
 });
 
 test("PR-5: Layanan Pelanggan tidak melihat menu dan ditolak", async () => {
-  await layanan.goto(`${E2E.backoffice()}/`);
+  await layanan.goto(`${E2E.backoffice()}/aplikasi/rekanan`);
   await expect(layanan.locator(`a[href="/pendaftaran-rekanan"]`)).toHaveCount(0);
   await layanan.goto(`${E2E.backoffice()}/pendaftaran-rekanan`);
   await expect(layanan.getByText("Menu ini hanya untuk Verifikator.")).toBeVisible();

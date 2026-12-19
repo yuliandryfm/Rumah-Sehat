@@ -1,6 +1,7 @@
 import { cookieNames, type Session } from "@rs/bff-auth";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
+import { cache } from "react";
 import { BFF_APP, getCore } from "./bff.ts";
 
 /**
@@ -22,3 +23,6 @@ export async function wajibSesi(): Promise<{ readonly csrfToken: string; readonl
   }
   return { csrfToken: hasil.session.csrfToken, sesi: hasil.session };
 }
+
+/** {@link wajibSesi} sekali per permintaan halaman (React `cache`): tata letak dan halaman berbagi sesi yang sama. */
+export const sesiPermintaan = cache(wajibSesi);

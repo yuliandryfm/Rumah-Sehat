@@ -1,6 +1,6 @@
 import { createBackofficeClient, RC, bacaData, bacaGalat, bacaItems } from "@rs/api-client";
 import { BASIS_BFF, type Gagal, type Hasil, type OpsiKlien } from "../verifikasi/klien.ts";
-import type { AkunAdmin, KodeSubPeran } from "./model.ts";
+import type { AkunAdmin, KodeAplikasiAdmin, KodeSubPeran } from "./model.ts";
 
 export type { Gagal, Hasil };
 
@@ -14,6 +14,13 @@ const PESAN_KODE: Record<string, string> = {
   [RC.auditorTerakhir]: "Auditor aktif terakhir tidak dapat dicabut.",
   [RC.konflikStatus]: "Status akun ini tidak mengizinkan aksi tersebut (sudah nonaktif atau undangannya masih diproses).",
   [KODE_CSRF_DITOLAK]: "Permintaan tidak dapat diverifikasi. Muat ulang halaman lalu coba lagi.",
+};
+
+/** Teks 409 khusus ganti aplikasi (CR-063): Super Admin/Auditor aktif terakhir dengan aplikasi Umum. */
+const PESAN_APLIKASI: Record<string, string> = {
+  [RC.aksiAkunSendiri]: "Anda tidak dapat mengubah aplikasi akun Anda sendiri.",
+  [RC.superAdminTerakhir]: "Super Admin aktif terakhir yang memegang aplikasi Umum tidak dapat kehilangan aplikasi Umum.",
+  [RC.auditorTerakhir]: "Auditor aktif terakhir yang memegang aplikasi Umum tidak dapat kehilangan aplikasi Umum.",
 };
 
 const PESAN_STATUS: Record<number, string> = {
@@ -43,10 +50,17 @@ export interface PerubahanSubPeran {
   readonly revoked: readonly KodeSubPeran[];
 }
 
+export interface PerubahanAplikasi {
+  readonly granted: readonly KodeAplikasiAdmin[];
+  readonly revoked: readonly KodeAplikasiAdmin[];
+}
+
 export interface AkunAdminBaru {
   readonly email: string;
   readonly namaLengkap: string;
   readonly subPeran: readonly KodeSubPeran[];
+  /** Aplikasi Back Office (CR-063, minimal satu). */
+  readonly aplikasi: readonly KodeAplikasiAdmin[];
   /** Hanya bila Verifikator dipilih. */
   readonly nikStaf?: string;
 }
@@ -73,6 +87,8 @@ export interface KlienAdmin {
   daftar(): Promise<Hasil<readonly AkunAdmin[]>>;
   /** Mengganti seluruh sub-peran akun; `nikStaf` hanya dikirim bila Verifikator baru diberikan. */
   ubahSubPeran(id: string, subPeran: readonly KodeSubPeran[], nikStaf?: string): Promise<Hasil<PerubahanSubPeran>>;
+  /** Mengganti seluruh aplikasi Back Office akun (CR-063). */
+  ubahAplikasi(id: string, aplikasi: readonly KodeAplikasiAdmin[]): Promise<Hasil<PerubahanAplikasi>>;
 }
 
 interface Respons {
@@ -107,6 +123,7 @@ export function buatKlienAdmin(csrfToken: string, opsi: OpsiKlien = {}): KlienAd
             email: a.email.trim(),
             full_name: a.namaLengkap.trim(),
             sub_roles: [...a.subPeran],
+            apps: [...a.aplikasi],
             ...(a.nikStaf === undefined ? {} : { staff_nik: a.nikStaf }),
           },
         }),
@@ -138,5 +155,17 @@ export function buatKlienAdmin(csrfToken: string, opsi: OpsiKlien = {}): KlienAd
         }),
         (b) => bacaData(b) as PerubahanSubPeran,
       ),
+    ubahAplikasi: async (id, aplikasi) => {
+      const r = await kerjakan(
+        c.PUT("/backoffice/v1/admin-accounts/{account_id}/apps", {
+          params: { path: { account_id: id } },
+          body: { apps: [...aplikasi] },
+        }),
+        (b) => bacaData(b) as PerubahanAplikasi,
+      );
+      if (r.ok || r.status !== 409) return r;
+      const pesan = PESAN_APLIKASI[r.kode ?? ""];
+      return pesan === undefined ? r : { ...r, pesan };
+    },
   };
 }

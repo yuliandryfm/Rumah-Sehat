@@ -83,7 +83,7 @@ test.afterAll(async () => {
 
 test("NK-1: Verifikator membuka antrean lewat menu; pengajuan tampil dengan klinik dan kesiapan", async () => {
   const p = verifikator;
-  await p.goto(`${E2E.backoffice()}/`);
+  await p.goto(`${E2E.backoffice()}/aplikasi/tenaga-kesehatan`);
   const menu = p.locator(`a[href="/verifikasi-nakes"]:visible`);
   if ((await menu.count()) === 0) await p.getByRole("button", { name: /^Lainnya/ }).click();
   await menu.first().click();
@@ -164,7 +164,7 @@ test("NK-4: pengajuan ditolak dengan alasan dari daftar", async () => {
 });
 
 test("NK-5: Layanan Pelanggan tidak melihat menu dan ditolak", async () => {
-  await layanan.goto(`${E2E.backoffice()}/`);
+  await layanan.goto(`${E2E.backoffice()}/aplikasi/tenaga-kesehatan`);
   await expect(layanan.locator(`a[href="/verifikasi-nakes"]`)).toHaveCount(0);
   await layanan.goto(`${E2E.backoffice()}/verifikasi-nakes`);
   await expect(layanan.getByText("Menu ini hanya untuk Verifikator.")).toBeVisible();

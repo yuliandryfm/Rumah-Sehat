@@ -123,6 +123,8 @@ export interface KeputusanTujuhHari {
   readonly perHari: readonly { readonly tanggal: string; readonly label: string; readonly jumlah: number }[];
   /** Jumlah 7 hari per jenis keputusan yang berlaku untuk sub-peran (urutan API). */
   readonly rincian: readonly { readonly label: string; readonly jumlah: number }[];
+  /** Deret harian per jenis keputusan (kode API), untuk memecah kartu per aplikasi Back Office (CR-063). */
+  readonly seri?: readonly { readonly jenis: string; readonly perHari: readonly number[]; readonly total: number }[];
 }
 
 const LABEL_KEPUTUSAN: Readonly<Record<string, string>> = {
@@ -137,5 +139,32 @@ export function keputusanDariApi(d: KeputusanApi): KeputusanTujuhHari {
     total: d.total,
     perHari: d.dates.map((t, i) => ({ tanggal: t, label: labelHariPendek(t), jumlah: d.daily_totals[i] ?? 0 })),
     rincian: d.series.map((x) => ({ label: LABEL_KEPUTUSAN[x.decision_type] ?? x.decision_type, jumlah: x.total })),
+    seri: d.series.map((x) => ({ jenis: x.decision_type, perHari: x.daily_counts, total: x.total })),
+  };
+}
+
+/**
+ * Aplikasi Back Office tiap jenis keputusan (CR-063, KEPUTUSAN-1850): sama dengan aplikasi rute antrean yang
+ * menghasilkan keputusan itu (backend `DecisionKind::app`).
+ */
+const APLIKASI_JENIS_KEPUTUSAN: Readonly<Record<string, string>> = {
+  identity_verification: "patient_app",
+  corporate_verification: "corporate_web",
+  corporate_access_recovery: "corporate_web",
+  finance_approval: "general",
+};
+
+/**
+ * Kartu "Keputusan Anda" untuk satu aplikasi: total, garis harian, dan rincian dihitung ulang dari jenis keputusan
+ * milik aplikasi itu. Jenis yang tidak dikenal dibuang (gagal tertutup). Tanpa deret per jenis, data apa adanya.
+ */
+export function keputusanUntukAplikasi(k: KeputusanTujuhHari, aplikasi: string): KeputusanTujuhHari {
+  if (k.seri === undefined) return k;
+  const seri = k.seri.filter((x) => APLIKASI_JENIS_KEPUTUSAN[x.jenis] === aplikasi);
+  return {
+    total: seri.reduce((n, x) => n + x.total, 0),
+    perHari: k.perHari.map((h, i) => ({ ...h, jumlah: seri.reduce((n, x) => n + (x.perHari[i] ?? 0), 0) })),
+    rincian: seri.map((x) => ({ label: LABEL_KEPUTUSAN[x.jenis] ?? x.jenis, jumlah: x.total })),
+    seri,
   };
 }

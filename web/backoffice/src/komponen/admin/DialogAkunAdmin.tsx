@@ -4,11 +4,14 @@ import { Alert, Button, Checkbox, Dialog, TextField } from "@rs/ui";
 import { useId, useRef, useState } from "react";
 import type { KlienAdmin } from "../../lib/admin/klien.ts";
 import {
+  APLIKASI_ADMIN,
   SUB_PERAN_ADMIN,
   adaGalat,
   periksaAkunBaru,
+  periksaAplikasi,
   type AkunAdmin,
   type GalatAkunBaru,
+  type KodeAplikasiAdmin,
   type KodeSubPeran,
 } from "../../lib/admin/model.ts";
 
@@ -24,6 +27,127 @@ function GalatKelompok({ teks }: { teks: string | undefined }) {
       </span>
       <span>{teks}</span>
     </p>
+  );
+}
+
+/**
+ * Kotak centang aplikasi Back Office (CR-063), urutan sama dengan pemilih aplikasi di pita.
+ */
+function PilihanAplikasi({
+  dipilih,
+  galat,
+  kirim,
+  onAlih,
+  legenda = "Aplikasi Back Office",
+}: {
+  dipilih: readonly KodeAplikasiAdmin[];
+  galat: string | undefined;
+  kirim: boolean;
+  onAlih: (kode: KodeAplikasiAdmin, nyala: boolean) => void;
+  legenda?: string;
+}) {
+  return (
+    <fieldset className="bo-fieldset bo-fieldset--aplikasi">
+      <legend>{legenda}</legend>
+      <p className="bo-kecil bo-bantu">Admin hanya melihat menu aplikasi yang dipilih di sini dan sesuai sub-perannya.</p>
+      {APLIKASI_ADMIN.map((a) => (
+        <Checkbox
+          key={a.kode}
+          label={a.label}
+          checked={dipilih.includes(a.kode)}
+          onChange={(e) => {
+            onAlih(a.kode, e.target.checked);
+          }}
+          disabled={kirim}
+        />
+      ))}
+      <GalatKelompok teks={galat} />
+    </fieldset>
+  );
+}
+
+const alihDaftar = <T,>(d: readonly T[], kode: T, nyala: boolean): readonly T[] => (nyala ? [...d.filter((k) => k !== kode), kode] : d.filter((k) => k !== kode));
+
+/**
+ * Dialog ganti aplikasi Back Office akun admin lain (CR-063). Daftar yang dipilih menggantikan seluruh aplikasi akun;
+ * minimal satu. Perubahan langsung berlaku dan dicatat di audit log.
+ */
+export function DialogUbahAplikasi({
+  akun,
+  klien,
+  onSelesai,
+  onBatal,
+}: {
+  akun: AkunAdmin;
+  klien: KlienAdmin;
+  onSelesai: (pesan: string) => void;
+  onBatal: () => void;
+}) {
+  const [dipilih, setDipilih] = useState<readonly KodeAplikasiAdmin[]>(akun.apps);
+  const [galat, setGalat] = useState<string | undefined>(undefined);
+  const [galatServer, setGalatServer] = useState<string | null>(null);
+  const [kirim, setKirim] = useState(false);
+
+  const simpan = async () => {
+    const g = periksaAplikasi(akun.apps, dipilih);
+    setGalat(g);
+    if (g !== undefined) return;
+    setKirim(true);
+    setGalatServer(null);
+    const r = await klien.ubahAplikasi(akun.account_id, dipilih);
+    setKirim(false);
+    if (r.ok) {
+      onSelesai(`Aplikasi ${akun.full_name} diperbarui. Akses berlaku saat itu juga.`);
+    } else {
+      setGalatServer(r.pesan);
+    }
+  };
+
+  return (
+    <Dialog
+      open
+      title={`Aplikasi ${akun.full_name}`}
+      description="Pilih aplikasi Back Office yang boleh diakses akun ini. Menu yang tampil tetap mengikuti sub-perannya."
+      onClose={onBatal}
+      dismissible={!kirim}
+      actions={
+        <>
+          <Button variant="secondary" onClick={onBatal} disabled={kirim}>
+            Batal
+          </Button>
+          <Button loading={kirim} loadingLabel="Menyimpan..." onClick={() => void simpan()}>
+            Simpan aplikasi
+          </Button>
+        </>
+      }
+    >
+      <form
+        className="bo-form"
+        noValidate
+        aria-label={`Ubah aplikasi ${akun.full_name}`}
+        onSubmit={(e) => {
+          e.preventDefault();
+          void simpan();
+        }}
+      >
+        <PilihanAplikasi
+          dipilih={dipilih}
+          galat={galat}
+          kirim={kirim}
+          onAlih={(kode, nyala) => {
+            setDipilih((d) => alihDaftar(d, kode, nyala));
+            setGalat(undefined);
+            setGalatServer(null);
+          }}
+        />
+        {galatServer === null ? null : (
+          <Alert variant="danger" title="Aplikasi tidak diubah">
+            {galatServer}
+          </Alert>
+        )}
+        <button type="submit" hidden aria-hidden="true" tabIndex={-1} />
+      </form>
+    </Dialog>
   );
 }
 
@@ -44,6 +168,7 @@ export function DialogTambahAdmin({
   const [email, setEmail] = useState("");
   const [nama, setNama] = useState("");
   const [dipilih, setDipilih] = useState<readonly KodeSubPeran[]>([]);
+  const [aplikasi, setAplikasi] = useState<readonly KodeAplikasiAdmin[]>([]);
   const [nik, setNik] = useState("");
   const [galat, setGalat] = useState<GalatAkunBaru>({});
   const [galatServer, setGalatServer] = useState<string | null>(null);
@@ -57,12 +182,12 @@ export function DialogTambahAdmin({
   };
 
   const simpan = async () => {
-    const g = periksaAkunBaru(email, nama, dipilih, nik);
+    const g = periksaAkunBaru(email, nama, dipilih, nik, aplikasi);
     setGalat(g);
     if (adaGalat(g)) return;
     setKirim(true);
     setGalatServer(null);
-    const r = await klien.buat({ email, namaLengkap: nama, subPeran: dipilih, ...(butuhNik ? { nikStaf: nik } : {}) });
+    const r = await klien.buat({ email, namaLengkap: nama, subPeran: dipilih, aplikasi, ...(butuhNik ? { nikStaf: nik } : {}) });
     setKirim(false);
     setNik("");
     if (r.ok) {
@@ -140,6 +265,16 @@ export function DialogTambahAdmin({
           ))}
           <GalatKelompok teks={galat.subPeran} />
         </fieldset>
+        <PilihanAplikasi
+          dipilih={aplikasi}
+          galat={galat.aplikasi}
+          kirim={kirim}
+          onAlih={(kode, nyala) => {
+            setAplikasi((d) => alihDaftar(d, kode, nyala));
+            setGalat((g) => ({ ...g, aplikasi: undefined }));
+            setGalatServer(null);
+          }}
+        />
         {butuhNik ? (
           <TextField
             label="NIK staf (16 digit)"

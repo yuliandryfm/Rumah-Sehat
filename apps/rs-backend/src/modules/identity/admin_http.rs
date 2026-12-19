@@ -4,7 +4,8 @@
 //! dalam transaksi berkunci (M-13). Handler hanya mengurai DTO, memanggil satu fungsi use case, dan memetakan
 //! hasil ke envelope ADR-034.
 //!
-//! Cakupan: daftar akun, ganti sub-peran, buat akun, nonaktifkan akun, dan batal undangan (TD-653). Sejak US-208 TD-102 (ADR-030 langkah
+//! Cakupan: daftar akun, ganti sub-peran, ganti aplikasi Back Office (CR-063), buat akun, nonaktifkan akun, dan batal
+//! undangan (TD-653). Sejak US-208 TD-102 (ADR-030 langkah
 //! 5) pembuatan dan penonaktifan hanya mencatat niat dan job worker IdP di transaksi beraudit; `api` tetap tidak
 //! memegang klien `manage-users` (TD-26) dan `AdminAccounts` untuk `api` dipasang dengan `IdpNotConfigured`.
 //! NIK staf (Verifikator, US-201 AC8) hanya diterima di badan permintaan, dibungkus
@@ -17,7 +18,7 @@ use crate::app::AppState;
 use crate::http_support::{ApiFailure, ApiSuccess};
 use crate::openapi::{ErrorEnvelope, envelope_schema};
 use audit::{AuditContext, Source, SourceComponent};
-use authz::{AccountStatus, AdminSubRole, PolicyRouter, Principal};
+use authz::{AccountStatus, AdminApp, AdminSubRole, PolicyRouter, Principal};
 use axum::Extension;
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{Json, Path, State};
@@ -34,6 +35,7 @@ use utoipa_axum::routes;
 
 /// Pola rute untuk log (bukan URL berisi ID).
 const SUB_ROLES_ROUTE: &str = "/backoffice/v1/admin-accounts/{account_id}/sub-roles";
+const APPS_ROUTE: &str = "/backoffice/v1/admin-accounts/{account_id}/apps";
 const CREATE_ROUTE: &str = "/backoffice/v1/admin-accounts";
 const DEACTIVATE_ROUTE: &str = "/backoffice/v1/admin-accounts/{account_id}/deactivate";
 const CANCEL_INVITATION_ROUTE: &str =
@@ -46,6 +48,7 @@ pub(super) fn router() -> PolicyRouter<AppState> {
             routes!(list_admin_accounts, create_admin_account),
         )
         .routes(policy::manage_admins(), routes!(change_sub_roles))
+        .routes(policy::manage_admins(), routes!(change_apps))
         .routes(policy::manage_admins(), routes!(deactivate_admin_account))
         .routes(policy::manage_admins(), routes!(cancel_admin_invitation))
 }
@@ -98,6 +101,50 @@ impl From<SubRoleDto> for AdminSubRole {
     }
 }
 
+/// Aplikasi Back Office (CR-063; kode `rs_admin_app_access.app`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum AdminAppDto {
+    /// Aplikasi Pasien.
+    PatientApp,
+    /// Aplikasi Tenaga Kesehatan.
+    PractitionerApp,
+    /// Web Korporat.
+    CorporateWeb,
+    /// Portal Rekanan.
+    PartnerPortal,
+    /// Situs Ruang Sehat.
+    PublicSite,
+    /// Umum (lintas aplikasi: keuangan platform, master, parameter, audit log, kelola admin).
+    General,
+}
+
+impl From<AdminApp> for AdminAppDto {
+    fn from(a: AdminApp) -> Self {
+        match a {
+            AdminApp::PatientApp => Self::PatientApp,
+            AdminApp::PractitionerApp => Self::PractitionerApp,
+            AdminApp::CorporateWeb => Self::CorporateWeb,
+            AdminApp::PartnerPortal => Self::PartnerPortal,
+            AdminApp::PublicSite => Self::PublicSite,
+            AdminApp::General => Self::General,
+        }
+    }
+}
+
+impl From<AdminAppDto> for AdminApp {
+    fn from(a: AdminAppDto) -> Self {
+        match a {
+            AdminAppDto::PatientApp => Self::PatientApp,
+            AdminAppDto::PractitionerApp => Self::PractitionerApp,
+            AdminAppDto::CorporateWeb => Self::CorporateWeb,
+            AdminAppDto::PartnerPortal => Self::PartnerPortal,
+            AdminAppDto::PublicSite => Self::PublicSite,
+            AdminAppDto::General => Self::General,
+        }
+    }
+}
+
 /// Status akun admin.
 #[derive(Debug, Clone, Copy, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
@@ -138,6 +185,8 @@ pub(super) struct AdminAccountDto {
     status: AdminStatusDto,
     /// Sub-peran aktif, urut menurut urutan sub-peran PRD §3.1 (Super Admin lebih dulu).
     sub_roles: Vec<SubRoleDto>,
+    /// Aplikasi Back Office yang boleh diakses (CR-063), urut tampilan (Aplikasi Pasien lebih dulu, Umum terakhir).
+    apps: Vec<AdminAppDto>,
     /// Akun ini adalah pemanggil (sub-perannya tidak dapat diubah sendiri, AC3).
     is_self: bool,
 }
@@ -155,6 +204,7 @@ fn account_dto(r: AdminListRow, caller: Uuid) -> AdminAccountDto {
             r.status.into()
         },
         sub_roles: r.sub_roles.into_iter().map(SubRoleDto::from).collect(),
+        apps: r.apps.into_iter().map(AdminAppDto::from).collect(),
         is_self: r.id == caller,
     }
 }
@@ -203,6 +253,9 @@ pub(super) struct CreateAdminAccountRequest {
     /// Sub-peran (minimal satu). Auditor tidak boleh digabung dengan sub-peran lain (pemisahan tugas, AC6).
     #[schema(min_items = 1, max_items = 7)]
     sub_roles: Vec<SubRoleDto>,
+    /// Aplikasi Back Office yang boleh diakses (CR-063, minimal satu). Akses endpoint = sub-peran **dan** aplikasi.
+    #[schema(min_items = 1, max_items = 6)]
+    apps: Vec<AdminAppDto>,
     /// NIK staf 16 digit; wajib hanya bila Verifikator dipilih (US-201 AC8). Hanya blind index yang disimpan;
     /// nilainya tidak pernah dicatat.
     #[schema(
@@ -260,6 +313,25 @@ pub(super) struct AdminInvitationCancelledDto {
     status: AdminStatusDto,
 }
 
+/// Permintaan ganti aplikasi Back Office (CR-063): daftar aplikasi yang diinginkan menggantikan yang dipegang sekarang.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ChangeAppsRequest {
+    /// Seluruh aplikasi yang diinginkan (minimal satu).
+    #[schema(min_items = 1, max_items = 6)]
+    apps: Vec<AdminAppDto>,
+}
+
+/// Hasil ganti aplikasi Back Office.
+#[derive(Debug, Serialize, ToSchema)]
+pub(super) struct AppsChangedDto {
+    account_id: String,
+    /// Aplikasi yang baru diberikan.
+    granted: Vec<AdminAppDto>,
+    /// Aplikasi yang dicabut.
+    revoked: Vec<AdminAppDto>,
+}
+
 /// Hasil ganti sub-peran.
 #[derive(Debug, Serialize, ToSchema)]
 pub(super) struct SubRolesChangedDto {
@@ -282,6 +354,13 @@ envelope_schema!(
     /// Bentuk dokumentasi respons ganti sub-peran.
     SubRolesChangedEnvelope {
         data: SubRolesChangedDto
+    }
+);
+
+envelope_schema!(
+    /// Bentuk dokumentasi respons ganti aplikasi Back Office.
+    AppsChangedEnvelope {
+        data: AppsChangedDto
     }
 );
 
@@ -475,6 +554,68 @@ async fn change_sub_roles(
     }
 }
 
+/// Mengganti aplikasi Back Office akun admin lain (CR-063, KEPUTUSAN-1850). Aturan: tidak untuk akun sendiri, akun
+/// nonaktif ditolak, minimal satu aplikasi, dan Super Admin atau Auditor aktif terakhir yang memegang aplikasi Umum tidak
+/// kehilangan aplikasi Umum. Setiap aplikasi yang diberikan atau dicabut tercatat E-11; akses berlaku seketika.
+#[utoipa::path(
+    put,
+    path = "/backoffice/v1/admin-accounts/{account_id}/apps",
+    tag = "admin-accounts",
+    operation_id = "admin_account_change_apps",
+    security(("bearer" = [])),
+    params(("account_id" = String, Path, description = "ID akun admin (UUID).")),
+    request_body(content = ChangeAppsRequest, content_type = "application/json"),
+    responses(
+        (status = 200, description = "Aplikasi diganti.", body = AppsChangedEnvelope, content_type = "application/json"),
+        (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 403, description = "Akun bukan Super Admin atau tidak memegang aplikasi Umum.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 404, description = "Akun admin tidak ada.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 409, description = "3101: mengubah aplikasi akun sendiri. 3103: Auditor aktif terakhir yang memegang aplikasi Umum (3102 tidak dapat terjadi di rute ini: pelaku selalu tetap Super Admin dengan aplikasi Umum). 3005: akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 413, description = "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 415, description = "Badan bukan application/json.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 422, description = "Aplikasi kosong atau tidak berubah.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 500, description = "Galat internal, termasuk pencatatan audit gagal (aksi dibatalkan).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
+    )
+)]
+async fn change_apps(
+    State(state): State<AppState>,
+    Extension(cid): Extension<CorrelationId>,
+    principal: Principal,
+    Path(raw): Path<String>,
+    body: Result<Json<ChangeAppsRequest>, JsonRejection>,
+) -> Response {
+    // ID bukan UUID = tidak ada (404).
+    let Ok(target) = Uuid::parse_str(&raw) else {
+        return fail(&state, cid, IdentityError::NotFound);
+    };
+    let Json(req) = match body {
+        Ok(b) => b,
+        Err(e) => return fail(&state, cid, body_error(&e)),
+    };
+    let svc = match accounts(&state) {
+        Ok(s) => s,
+        Err(e) => return fail(&state, cid, e),
+    };
+    let actor = match actor_of(&principal, APPS_ROUTE) {
+        Ok(a) => a,
+        Err(e) => return fail(&state, cid, e),
+    };
+    let wanted: BTreeSet<AdminApp> = req.apps.iter().copied().map(Into::into).collect();
+    match svc.change_apps(&actor, target, wanted).await {
+        Ok(diff) => ok(
+            cid,
+            AppsChangedDto {
+                account_id: target.hyphenated().to_string(),
+                granted: diff.granted.into_iter().map(AdminAppDto::from).collect(),
+                revoked: diff.revoked.into_iter().map(AdminAppDto::from).collect(),
+            },
+        ),
+        Err(e) => fail(&state, cid, e),
+    }
+}
+
 /// Membuat akun admin Ruang Sehat (US-208 AC1, TD-102). Akun berstatus "undangan diproses"; worker IdP membuat
 /// pengguna Keycloak tanpa kredensial lalu mengirim undangan aktivasi sekali pakai 24 jam (verifikasi email,
 /// password, TOTP; MFA wajib saat pertama masuk). Proses `api` tidak memanggil Keycloak (ADR-030).
@@ -492,7 +633,7 @@ async fn change_sub_roles(
         (status = 403, description = "Akun bukan Super Admin.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 413, description = "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 415, description = "Badan bukan application/json.", body = ErrorEnvelope, content_type = "application/json"),
-        (status = 422, description = "Email atau nama tidak valid, email sudah terdaftar di realm admin (`email`/`already_registered`), sub-peran kosong, Auditor digabung sub-peran lain, atau NIK staf Verifikator tidak valid atau kurang.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 422, description = "Email atau nama tidak valid, email sudah terdaftar di realm admin (`email`/`already_registered`), sub-peran kosong, aplikasi kosong, Auditor digabung sub-peran lain, atau NIK staf Verifikator tidak valid atau kurang.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 500, description = "Galat internal, termasuk pencatatan audit gagal (aksi dibatalkan).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
     )
@@ -519,6 +660,7 @@ async fn create_admin_account(
         email: req.email,
         full_name: req.full_name,
         sub_roles: req.sub_roles.iter().copied().map(Into::into).collect(),
+        apps: req.apps.iter().copied().map(Into::into).collect(),
         staff_nik: req.staff_nik.map(Sensitive::new),
     };
     match svc.create_admin(&actor, input).await {
@@ -651,8 +793,13 @@ mod tests {
     fn route_constant_matches_registered_path_and_every_route_is_super_admin_only() {
         let router = router();
         let entries: Vec<_> = router.registry().iter().collect();
-        assert_eq!(entries.len(), 5);
+        assert_eq!(entries.len(), 6);
         assert!(entries.iter().any(|((_, p), _)| p == SUB_ROLES_ROUTE));
+        assert!(
+            entries
+                .iter()
+                .any(|((m, p), _)| m == "PUT" && p == APPS_ROUTE)
+        );
         assert!(
             entries
                 .iter()
@@ -687,6 +834,16 @@ mod tests {
         }
     }
 
+    // trace: CR-063 (kode aplikasi di API = kode `rs_admin_app_access.app`)
+    #[test]
+    fn app_dto_codes_match_database_codes() {
+        for a in AdminApp::ALL {
+            let json = serde_json::to_string(&AdminAppDto::from(a)).unwrap_or_default();
+            assert_eq!(json, format!("\"{}\"", a.as_str()));
+            assert_eq!(AdminApp::from(AdminAppDto::from(a)), a);
+        }
+    }
+
     #[test]
     fn request_debug_does_not_leak_staff_nik() {
         let req = ChangeSubRolesRequest {
@@ -698,6 +855,7 @@ mod tests {
             email: "staf.baru@ruangsehat.example".into(),
             full_name: "Staf Baru".into(),
             sub_roles: vec![SubRoleDto::Verifier],
+            apps: vec![AdminAppDto::PatientApp],
             staff_nik: Some("3201010101010001".into()),
         };
         let dump = format!("{create:?}");

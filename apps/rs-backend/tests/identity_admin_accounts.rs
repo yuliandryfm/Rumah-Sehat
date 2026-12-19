@@ -26,7 +26,7 @@
 mod audit_support;
 
 use audit::{AuditContext, Source, SourceComponent};
-use authz::AdminSubRole;
+use authz::{AdminApp, AdminSubRole};
 use foundation::{Clock, CorrelationId, Sensitive, SystemClock, Uuid, new_id};
 use observability::EnvSource;
 use rs_backend::modules::identity::api::{
@@ -282,7 +282,7 @@ async fn seed(app: &PgPool, status: &str, r: &[AdminSubRole]) -> Uuid {
     .unwrap();
     for role in r {
         sqlx::query!(
-            "INSERT INTO app.rs_admin_role (id, account_id, sub_role) VALUES ($1, $2, $3)",
+            "WITH r AS (INSERT INTO app.rs_admin_role (id, account_id, sub_role) VALUES ($1, $2, $3) RETURNING account_id) INSERT INTO app.rs_admin_app_access (id, account_id, app) SELECT uuidv7(), r.account_id, v.app FROM r CROSS JOIN (VALUES ('patient_app'), ('practitioner_app'), ('corporate_web'), ('partner_portal'), ('public_site'), ('general')) AS v(app) ON CONFLICT (account_id, app) WHERE deleted_at IS NULL DO NOTHING",
             new_id(),
             id,
             role.as_str()
@@ -401,6 +401,13 @@ async fn bootstrap_creates_one_pending_super_admin_with_invite_and_audit() {
         [
             ("e_10".into(), "admin_account_bootstrapped".into()),
             ("e_11".into(), "sub_role_granted".into()),
+            // CR-063: Super Admin pertama memegang keenam aplikasi Back Office.
+            ("e_11".into(), "admin_app_granted".into()),
+            ("e_11".into(), "admin_app_granted".into()),
+            ("e_11".into(), "admin_app_granted".into()),
+            ("e_11".into(), "admin_app_granted".into()),
+            ("e_11".into(), "admin_app_granted".into()),
+            ("e_11".into(), "admin_app_granted".into()),
             ("e_10".into(), "activation_invite_requested".into()),
         ]
     );
@@ -596,11 +603,16 @@ async fn super_admin_creates_admin_with_sub_roles_and_audit() {
                 email: "verifikator@example.com".into(),
                 full_name: "Verifikator Uji".into(),
                 sub_roles: roles(&[Verifier, CustomerService]),
+                apps: [AdminApp::PatientApp, AdminApp::CorporateWeb].into(),
                 staff_nik: Some(Sensitive::new(STAFF_NIK.to_string())),
             },
         )
         .await
         .unwrap();
+    assert_eq!(
+        active_apps(&e.app, created.account_id).await,
+        ["corporate_web", "patient_app"]
+    );
     // US-208 TD-102 (ADR-030 langkah 5): akun menunggu penyediaan worker IdP; proses ini tidak memanggil Keycloak.
     assert_eq!(
         status(&e.app, created.account_id).await,
@@ -646,8 +658,13 @@ async fn super_admin_creates_admin_with_sub_roles_and_audit() {
             ("e_10".into(), "admin_account_created".into()),
             ("e_11".into(), "sub_role_granted".into()),
             ("e_11".into(), "sub_role_granted".into()),
+            // CR-063: satu E-11 per aplikasi Back Office yang diberikan.
+            ("e_11".into(), "admin_app_granted".into()),
+            ("e_11".into(), "admin_app_granted".into()),
         ]
     );
+    assert_eq!(evs[3]["after_values"]["admin_app"], "patient_app");
+    assert_eq!(evs[4]["after_values"]["admin_app"], "corporate_web");
     assert_eq!(evs[0]["after_values"]["status"], "pending_provisioning");
     for ev in &evs {
         assert_eq!(ev["actor_account_id"], sa.to_string());
@@ -770,6 +787,7 @@ async fn verifier_grant_requires_staff_nik() {
         email: "verifikator2@example.com".into(),
         full_name: "Verifikator Dua".into(),
         sub_roles: roles(&[Verifier]),
+        apps: authz::AdminApp::ALL.into_iter().collect(),
         staff_nik: nik.map(|n| Sensitive::new(n.to_string())),
     };
     let before = admin_count(&e.app).await;
@@ -825,6 +843,7 @@ async fn creation_is_rejected_for_non_super_admin_auditor_combination_and_duplic
         email: "baru@example.com".into(),
         full_name: "Baru".into(),
         sub_roles: roles(r),
+        apps: authz::AdminApp::ALL.into_iter().collect(),
         staff_nik: None,
     };
     for (who, st) in [
@@ -920,6 +939,7 @@ async fn concurrent_invitations_for_the_same_email_create_exactly_one_account() 
             email: mail.clone(),
             full_name: "Kembar".into(),
             sub_roles: roles(r),
+            apps: authz::AdminApp::ALL.into_iter().collect(),
             staff_nik: None,
         };
         let (a1, a2) = (actor(sa), actor(sa));
@@ -971,6 +991,7 @@ async fn invitation_rechecks_the_actor_under_lock_and_leaves_nothing_behind() {
                 email: "telat@example.com".into(),
                 full_name: "Telat".into(),
                 sub_roles: roles(&[Content]),
+                apps: authz::AdminApp::ALL.into_iter().collect(),
                 staff_nik: None,
             },
         )
@@ -1105,6 +1126,168 @@ async fn sub_role_change_rules_and_audit() {
     );
 }
 
+// ---------------------------------------------------------------- CR-063 aplikasi Back Office
+
+fn apps(a: &[AdminApp]) -> BTreeSet<AdminApp> {
+    a.iter().copied().collect()
+}
+
+async fn active_apps(app: &PgPool, id: Uuid) -> Vec<String> {
+    sqlx::query_scalar!(
+        "SELECT app FROM app.rs_admin_app_access WHERE account_id = $1 AND deleted_at IS NULL ORDER BY app",
+        id
+    )
+    .fetch_all(app)
+    .await
+    .unwrap()
+}
+
+// trace: CR-063, KEPUTUSAN-1850 (ganti aplikasi Back Office: aturan, E-11 per aplikasi, soft delete atas nama pelaku,
+// Super Admin/Auditor aktif terakhir dengan aplikasi Umum dilindungi; NEGATIF: akun sendiri, kosong, tidak berubah,
+// bukan Super Admin, sasaran tidak ada)
+#[tokio::test(flavor = "multi_thread")]
+async fn app_change_rules_and_audit() {
+    use AdminApp::{CorporateWeb, General, PatientApp};
+    let _g = SERIAL.lock().await;
+    let e = env().await;
+    let sa = seed(&e.app, "active", &[SuperAdmin]).await;
+    let staff = seed(&e.app, "active", &[Verifier]).await;
+    let auditor = seed(&e.app, "active", &[Auditor]).await;
+    assert_eq!(
+        active_apps(&e.app, staff).await.len(),
+        6,
+        "fixture: semua aplikasi"
+    );
+
+    // Akun sendiri.
+    let err = e
+        .svc
+        .change_apps(&actor(sa), sa, apps(&[General]))
+        .await
+        .unwrap_err();
+    assert_eq!(rule(&err), Some(AdminRuleViolation::SelfAppChange));
+    // Minimal satu aplikasi.
+    let err = e
+        .svc
+        .change_apps(&actor(sa), staff, apps(&[]))
+        .await
+        .unwrap_err();
+    assert_eq!(field_code(&err).as_deref(), Some("required"));
+    // Tidak berubah.
+    let err = e
+        .svc
+        .change_apps(&actor(sa), staff, AdminApp::ALL.into_iter().collect())
+        .await
+        .unwrap_err();
+    assert_eq!(field_code(&err).as_deref(), Some("no_change"));
+    // Auditor aktif terakhir yang memegang aplikasi Umum.
+    let err = e
+        .svc
+        .change_apps(&actor(sa), auditor, apps(&[PatientApp]))
+        .await
+        .unwrap_err();
+    assert_eq!(rule(&err), Some(AdminRuleViolation::LastAuditor));
+    // Bukan Super Admin.
+    let err = e
+        .svc
+        .change_apps(&actor(staff), auditor, apps(&[General]))
+        .await
+        .unwrap_err();
+    assert_eq!(rule(&err), Some(AdminRuleViolation::ActorNotSuperAdmin));
+    // Sasaran tidak ada.
+    let err = e
+        .svc
+        .change_apps(&actor(sa), new_id(), apps(&[General]))
+        .await
+        .unwrap_err();
+    assert_eq!(err, IdentityError::NotFound);
+    assert_eq!(active_apps(&e.app, staff).await.len(), 6);
+    assert_eq!(active_apps(&e.app, auditor).await.len(), 6);
+    let rejected = events(&e.relay, staff).await;
+    audit_support::assert_events_complete(&rejected, &["e_11"]);
+    assert!(
+        !rejected.is_empty()
+            && rejected
+                .iter()
+                .all(|p| p["outcome"] == "failure"
+                    && p["action_name"] == "admin_app_change_rejected"),
+        "{rejected:?}"
+    );
+
+    // Sukses: semua aplikasi -> Aplikasi Pasien + Web Korporat (empat dicabut).
+    let diff = e
+        .svc
+        .change_apps(&actor(sa), staff, apps(&[PatientApp, CorporateWeb]))
+        .await
+        .unwrap();
+    assert!(diff.granted.is_empty());
+    assert_eq!(diff.revoked.len(), 4);
+    assert!(diff.revoked.contains(&General));
+    assert_eq!(
+        active_apps(&e.app, staff).await,
+        ["corporate_web", "patient_app"]
+    );
+    let evs: Vec<Value> = events(&e.relay, staff)
+        .await
+        .into_iter()
+        .filter(|p| p["outcome"] == "success")
+        .collect();
+    audit_support::assert_events_complete(&evs, &["e_11"]);
+    assert_eq!(evs.len(), 4);
+    assert!(evs.iter().all(|p| p["action_name"] == "admin_app_revoked"));
+    assert!(
+        evs.iter()
+            .any(|p| p["before_values"]["admin_app"] == "general")
+    );
+    let revoked_by: Option<Uuid> = sqlx::query_scalar!(
+        "SELECT deleted_by FROM app.rs_admin_app_access WHERE account_id = $1 AND app = 'general'",
+        staff
+    )
+    .fetch_one(&e.app)
+    .await
+    .unwrap();
+    assert_eq!(
+        revoked_by,
+        Some(sa),
+        "soft delete atas nama pelaku (ADR-003)"
+    );
+    assert_eq!(e.cache.0.lock().unwrap().len(), 1, "cache akun disegarkan");
+
+    // Pemberian ulang: satu E-11 admin_app_granted.
+    let diff = e
+        .svc
+        .change_apps(
+            &actor(sa),
+            staff,
+            apps(&[PatientApp, CorporateWeb, General]),
+        )
+        .await
+        .unwrap();
+    assert_eq!(diff.granted, apps(&[General]));
+    assert!(diff.revoked.is_empty());
+    let granted: Vec<Value> = events(&e.relay, staff)
+        .await
+        .into_iter()
+        .filter(|p| p["action_name"] == "admin_app_granted")
+        .collect();
+    assert_eq!(granted.len(), 1);
+    assert_eq!(granted[0]["after_values"]["admin_app"], "general");
+
+    // Super Admin aktif terakhir yang memegang Umum tidak kehilangan Umum, walau pelakunya Super Admin lain (tanpa Umum).
+    let sa2 = seed(&e.app, "active", &[SuperAdmin]).await;
+    e.svc
+        .change_apps(&actor(sa), sa2, apps(&[PatientApp]))
+        .await
+        .unwrap();
+    let err = e
+        .svc
+        .change_apps(&actor(sa2), sa, apps(&[PatientApp]))
+        .await
+        .unwrap_err();
+    assert_eq!(rule(&err), Some(AdminRuleViolation::LastSuperAdmin));
+    assert_eq!(active_apps(&e.app, sa).await.len(), 6);
+}
+
 // ---------------------------------------------------------------- AC2, AC5, AC7 penonaktifan
 
 // trace: US-208 AC2, AC5, AC7, TD-102 (penonaktifan mencatat niat disable_user untuk worker IdP; api tanpa Keycloak)
@@ -1227,6 +1410,7 @@ async fn deactivation_rules_audit_and_idp_intent() {
                 email: "masih-diproses@example.com".into(),
                 full_name: "Masih Diproses".into(),
                 sub_roles: roles(&[Content]),
+                apps: authz::AdminApp::ALL.into_iter().collect(),
                 staff_nik: None,
             },
         )

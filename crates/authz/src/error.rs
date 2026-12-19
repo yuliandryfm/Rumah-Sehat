@@ -89,6 +89,13 @@ pub enum PolicySetupError {
     },
     /// Ada endpoint HR perusahaan tetapi pembaca keanggotaan perusahaan tidak dipasang (ADR-028 butir 1).
     MissingCorporateScope,
+    /// Endpoint admin Ruang Sehat tanpa cakupan aplikasi Back Office (CR-063, KEPUTUSAN-1850).
+    MissingAdminApp {
+        /// Metode HTTP.
+        method: String,
+        /// Pola path.
+        path: String,
+    },
 }
 
 impl fmt::Display for PolicySetupError {
@@ -124,6 +131,10 @@ impl fmt::Display for PolicySetupError {
             ),
             Self::MissingCorporateScope => f.write_str(
                 "ada endpoint HR perusahaan tetapi pembaca keanggotaan perusahaan tidak dipasang",
+            ),
+            Self::MissingAdminApp { method, path } => write!(
+                f,
+                "endpoint admin {method} {path} tidak menyatakan aplikasi Back Office (CR-063)"
             ),
         }
     }

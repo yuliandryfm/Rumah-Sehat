@@ -4,7 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import * as halaman from "../../app/(terautentikasi)/kelola-admin/page.tsx";
 import { buatKlienAdmin, galatAdmin, type KlienAdmin } from "../../lib/admin/klien.ts";
-import { bisaBatalkanUndangan, periksaAkunBaru, periksaPerubahan, perluNik, type AkunAdmin } from "../../lib/admin/model.ts";
+import { bisaBatalkanUndangan, periksaAkunBaru, periksaAplikasi, periksaPerubahan, perluNik, type AkunAdmin } from "../../lib/admin/model.ts";
 import { ITEM_NAV, menuUntuk } from "../../lib/navigasi.ts";
 import { PanelKelolaAdmin } from "./PanelKelolaAdmin.tsx";
 
@@ -22,12 +22,19 @@ const akun = (o: Partial<AkunAdmin> = {}): AkunAdmin => ({
   full_name: "Staf Sintetis",
   status: "active",
   sub_roles: ["content"],
+  apps: ["public_site"],
   is_self: false,
   ...o,
 });
 
 const DAFTAR: readonly AkunAdmin[] = [
-  akun({ account_id: ID_SAYA, full_name: "Super Sintetis", sub_roles: ["super_admin"], is_self: true }),
+  akun({
+    account_id: ID_SAYA,
+    full_name: "Super Sintetis",
+    sub_roles: ["super_admin"],
+    apps: ["patient_app", "practitioner_app", "corporate_web", "partner_portal", "public_site", "general"],
+    is_self: true,
+  }),
   akun(),
   akun({ account_id: ID_NONAKTIF, full_name: "Lama Sintetis", status: "inactive", sub_roles: ["finance"] }),
   akun({ account_id: ID_DIPROSES, full_name: "Baru Sintetis", status: "pending_provisioning", sub_roles: ["content"] }),
@@ -45,6 +52,7 @@ function klienUji(o: Partial<KlienAdmin> = {}): KlienAdmin {
     buat: () => ok({ account_id: ID_DIPROSES, status: "pending_provisioning" }),
     nonaktifkan: (id) => ok({ account_id: id, status: "inactive" }),
     batalkanUndangan: (id) => ok({ account_id: id, status: "invitation_cancelled" }),
+    ubahAplikasi: () => ok({ granted: ["general" as const], revoked: [] }),
     ...o,
   };
 }
@@ -218,9 +226,10 @@ describe("tambah admin", () => {
     fireEvent.change(within(d).getByLabelText("Email kerja"), { target: { value: " Baru@RuangSehat.example " } });
     fireEvent.change(within(d).getByLabelText("Nama lengkap"), { target: { value: "Baru Sintetis" } });
     fireEvent.click(within(d).getByLabelText("Konten"));
+    fireEvent.click(within(d).getByLabelText("Situs Ruang Sehat"));
     fireEvent.click(within(d).getByRole("button", { name: "Kirim undangan" }));
     expect(await screen.findByText(/Undangan untuk baru@ruangsehat.example sedang diproses/)).toBeTruthy();
-    expect(buat).toHaveBeenCalledWith({ email: "Baru@RuangSehat.example", namaLengkap: "Baru Sintetis", subPeran: ["content"] });
+    expect(buat).toHaveBeenCalledWith({ email: "Baru@RuangSehat.example", namaLengkap: "Baru Sintetis", subPeran: ["content"], aplikasi: ["public_site"] });
     expect(daftar).toHaveBeenCalledTimes(2);
     expect(screen.queryByRole("dialog")).toBeNull();
   });
@@ -233,6 +242,8 @@ describe("tambah admin", () => {
     expect(await within(d).findByText("Masukkan alamat email kerja yang valid.")).toBeTruthy();
     expect(within(d).getByText("Nama lengkap wajib diisi.")).toBeTruthy();
     expect(within(d).getByText("Pilih minimal satu sub-peran.")).toBeTruthy();
+    // CR-063: minimal satu aplikasi Back Office.
+    expect(within(d).getByText("Pilih minimal satu aplikasi.")).toBeTruthy();
     fireEvent.click(within(d).getByLabelText("Auditor"));
     fireEvent.click(within(d).getByLabelText("Verifikator"));
     fireEvent.click(within(d).getByRole("button", { name: "Kirim undangan" }));
@@ -249,6 +260,7 @@ describe("tambah admin", () => {
     fireEvent.change(within(d).getByLabelText("Email kerja"), { target: { value: "v@ruangsehat.example" } });
     fireEvent.change(within(d).getByLabelText("Nama lengkap"), { target: { value: "Verifikator Sintetis" } });
     fireEvent.click(within(d).getByLabelText("Verifikator"));
+    fireEvent.click(within(d).getByLabelText("Aplikasi Pasien"));
     fireEvent.change(within(d).getByLabelText(/NIK staf/), { target: { value: NIK_SINTETIS } });
     fireEvent.click(within(d).getByRole("button", { name: "Kirim undangan" }));
     await waitFor(() => {
@@ -256,6 +268,7 @@ describe("tambah admin", () => {
         email: "v@ruangsehat.example",
         namaLengkap: "Verifikator Sintetis",
         subPeran: ["verifier"],
+        aplikasi: ["patient_app"],
         nikStaf: NIK_SINTETIS,
       });
     });
@@ -274,11 +287,89 @@ describe("tambah admin", () => {
     fireEvent.change(within(d).getByLabelText("Email kerja"), { target: { value: "staf@ruangsehat.example" } });
     fireEvent.change(within(d).getByLabelText("Nama lengkap"), { target: { value: "Kembar" } });
     fireEvent.click(within(d).getByLabelText("Konten"));
+    fireEvent.click(within(d).getByLabelText("Umum"));
     fireEvent.click(within(d).getByRole("button", { name: "Kirim undangan" }));
     expect(await within(d).findByText("Email ini sudah dipakai akun admin lain.")).toBeTruthy();
     fireEvent.click(within(d).getByRole("button", { name: "Batal" }));
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(buat).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("ubah aplikasi Back Office (CR-063)", () => {
+  const buka = async (klien: KlienAdmin) => {
+    render(<PanelKelolaAdmin csrfToken="csrf" klien={klien} />);
+    await screen.findByText("Staf Sintetis");
+    fireEvent.click(screen.getByRole("button", { name: "Ubah aplikasi Staf Sintetis" }));
+    return screen.getByRole("dialog", { name: "Aplikasi Staf Sintetis" });
+  };
+
+  // trace: CR-063, KEPUTUSAN-1850 (kolom aplikasi di daftar; akun sendiri, nonaktif, dan dibatalkan tanpa tombol)
+  test("daftar menampilkan aplikasi per admin; tombol hanya untuk akun lain yang belum nonaktif", async () => {
+    render(<PanelKelolaAdmin csrfToken="csrf" klien={klienUji()} />);
+    await screen.findByText("Staf Sintetis");
+    expect(screen.getByRole("columnheader", { name: "Aplikasi" })).toBeTruthy();
+    expect(within(baris("Staf Sintetis")).getByRole("list", { name: "Aplikasi Staf Sintetis" }).textContent).toBe("Situs Ruang Sehat");
+    // Keenam aplikasi diringkas satu label.
+    expect(within(baris("Super Sintetis")).getByRole("list", { name: "Aplikasi Super Sintetis" }).textContent).toBe("Semua aplikasi");
+    expect(within(baris("Super Sintetis")).queryByRole("button", { name: /Ubah aplikasi/ })).toBeNull();
+    expect(within(baris("Lama Sintetis")).queryByRole("button", { name: /Ubah aplikasi/ })).toBeNull();
+    expect(within(baris("Batal Sintetis")).queryByRole("button", { name: /Ubah aplikasi/ })).toBeNull();
+  });
+
+  test("mengirim seluruh aplikasi yang dipilih; pesan sukses dan daftar dimuat ulang", async () => {
+    const ubahAplikasi = vi.fn(() => ok({ granted: ["general" as const], revoked: [] }));
+    const daftar = vi.fn(() => ok(DAFTAR));
+    const d = await buka(klienUji({ ubahAplikasi, daftar }));
+    expect(within(d).getByLabelText<HTMLInputElement>("Situs Ruang Sehat").checked).toBe(true);
+    fireEvent.click(within(d).getByLabelText("Umum"));
+    fireEvent.click(within(d).getByRole("button", { name: "Simpan aplikasi" }));
+    expect(await screen.findByText(/Aplikasi Staf Sintetis diperbarui/)).toBeTruthy();
+    expect(ubahAplikasi).toHaveBeenCalledWith(ID_STAF, ["public_site", "general"]);
+    expect(daftar).toHaveBeenCalledTimes(2);
+  });
+
+  test("negatif sisi klien: kosong atau tidak berubah ditolak tanpa panggilan API", async () => {
+    const ubahAplikasi = vi.fn(() => ok({ granted: [], revoked: [] }));
+    const d = await buka(klienUji({ ubahAplikasi }));
+    fireEvent.click(within(d).getByRole("button", { name: "Simpan aplikasi" }));
+    expect(await within(d).findByText("Aplikasi sama dengan yang sudah dipegang.")).toBeTruthy();
+    fireEvent.click(within(d).getByLabelText("Situs Ruang Sehat"));
+    fireEvent.click(within(d).getByRole("button", { name: "Simpan aplikasi" }));
+    expect(await within(d).findByText("Pilih minimal satu aplikasi.")).toBeTruthy();
+    expect(ubahAplikasi).not.toHaveBeenCalled();
+  });
+
+  test("409 dari API: pesan khusus aplikasi (Super Admin/Auditor terakhir dengan Umum, akun sendiri)", async () => {
+    const klien = buatKlienAdmin("csrf", {
+      basis: "http://bff.test/bff",
+      fetch: (() => Promise.resolve(new Response(JSON.stringify(amplopGalat(RC.superAdminTerakhir)), { status: 409, headers: { "content-type": "application/json" } }))) as unknown as typeof fetch,
+    });
+    const h = await klien.ubahAplikasi(ID_STAF, ["patient_app"]);
+    expect(h.ok).toBe(false);
+    if (!h.ok) expect(h.pesan).toMatch(/aplikasi Umum/);
+    const d = await buka(klienUji({ ubahAplikasi: () => Promise.resolve(h) }));
+    fireEvent.click(within(d).getByLabelText("Aplikasi Pasien"));
+    fireEvent.click(within(d).getByRole("button", { name: "Simpan aplikasi" }));
+    expect(await within(d).findByText(/aplikasi Umum/)).toBeTruthy();
+  });
+
+  test("klien: PUT ke /bff/.../apps dengan CSRF dan badan apps", async () => {
+    const dipanggil: { r: Request; badan: string }[] = [];
+    const fetchUji = (async (r: Request) => {
+      dipanggil.push({ r, badan: await r.clone().text() });
+      return new Response(JSON.stringify({ data: { account_id: ID_STAF, granted: ["general"], revoked: [] } }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }) as unknown as typeof fetch;
+    const klien = buatKlienAdmin("csrf-uji", { basis: "http://bff.test/bff", fetch: fetchUji });
+    const h = await klien.ubahAplikasi(ID_STAF, ["general"]);
+    expect(h.ok && h.data.granted).toEqual(["general"]);
+    expect(dipanggil[0]?.r.method).toBe("PUT");
+    expect(new URL(dipanggil[0]?.r.url ?? "").pathname).toBe(`/bff/backoffice/v1/admin-accounts/${ID_STAF}/apps`);
+    expect(dipanggil[0]?.r.headers.get("x-csrf-token")).toBe("csrf-uji");
+    expect(JSON.parse(dipanggil[0]?.badan ?? "")).toEqual({ apps: ["general"] });
   });
 });
 
@@ -455,8 +546,8 @@ describe("klien, model, dan menu", () => {
       });
     }) as unknown as typeof fetch;
     const klien = buatKlienAdmin("csrf-uji", { basis: "http://bff.test/bff", fetch: fetchUji });
-    await klien.buat({ email: " a@b.example ", namaLengkap: " Nama ", subPeran: ["content"] });
-    await klien.buat({ email: "v@b.example", namaLengkap: "V", subPeran: ["verifier"], nikStaf: NIK_SINTETIS });
+    await klien.buat({ email: " a@b.example ", namaLengkap: " Nama ", subPeran: ["content"], aplikasi: ["public_site"] });
+    await klien.buat({ email: "v@b.example", namaLengkap: "V", subPeran: ["verifier"], aplikasi: ["patient_app", "corporate_web"], nikStaf: NIK_SINTETIS });
     const h = await klien.nonaktifkan(ID_STAF, " Kontrak berakhir ");
     expect(h.ok && h.data.status).toBe("inactive");
     expect(dipanggil.map((d) => [d.r.method, new URL(d.r.url).pathname])).toEqual([
@@ -465,8 +556,14 @@ describe("klien, model, dan menu", () => {
       ["POST", `/bff/backoffice/v1/admin-accounts/${ID_STAF}/deactivate`],
     ]);
     expect(dipanggil.every((d) => d.r.headers.get("x-csrf-token") === "csrf-uji")).toBe(true);
-    expect(JSON.parse(dipanggil[0]?.badan ?? "")).toEqual({ email: "a@b.example", full_name: "Nama", sub_roles: ["content"] });
-    expect(JSON.parse(dipanggil[1]?.badan ?? "")).toEqual({ email: "v@b.example", full_name: "V", sub_roles: ["verifier"], staff_nik: NIK_SINTETIS });
+    expect(JSON.parse(dipanggil[0]?.badan ?? "")).toEqual({ email: "a@b.example", full_name: "Nama", sub_roles: ["content"], apps: ["public_site"] });
+    expect(JSON.parse(dipanggil[1]?.badan ?? "")).toEqual({
+      email: "v@b.example",
+      full_name: "V",
+      sub_roles: ["verifier"],
+      apps: ["patient_app", "corporate_web"],
+      staff_nik: NIK_SINTETIS,
+    });
     expect(JSON.parse(dipanggil[2]?.badan ?? "")).toEqual({ reason: "Kontrak berakhir" });
   });
 
@@ -491,14 +588,18 @@ describe("klien, model, dan menu", () => {
     expect(periksaPerubahan(["verifier"], ["verifier", "content"], "")).toEqual({});
     expect(perluNik(["verifier"], ["verifier", "content"])).toBe(false);
     expect(perluNik(["content"], ["verifier"])).toBe(true);
-    expect(periksaAkunBaru("a@b.example", "A", ["content"], "")).toEqual({});
-    expect(periksaAkunBaru("bukan", " ", [], "")).toEqual({
+    expect(periksaAkunBaru("a@b.example", "A", ["content"], "", ["general"])).toEqual({});
+    expect(periksaAkunBaru("bukan", " ", [], "", [])).toEqual({
       email: "Masukkan alamat email kerja yang valid.",
       nama: "Nama lengkap wajib diisi.",
       subPeran: "Pilih minimal satu sub-peran.",
+      aplikasi: "Pilih minimal satu aplikasi.",
     });
-    expect(periksaAkunBaru("a@b.example", "A", ["verifier"], "12").nik).toBeDefined();
-    expect(periksaAkunBaru("a@b.example", "A", ["verifier"], NIK_SINTETIS)).toEqual({});
+    expect(periksaAkunBaru("a@b.example", "A", ["verifier"], "12", ["patient_app"]).nik).toBeDefined();
+    expect(periksaAkunBaru("a@b.example", "A", ["verifier"], NIK_SINTETIS, ["patient_app"])).toEqual({});
+    expect(periksaAplikasi(["general"], [])).toBe("Pilih minimal satu aplikasi.");
+    expect(periksaAplikasi(["general", "patient_app"], ["patient_app", "general"])).toMatch(/sama/);
+    expect(periksaAplikasi(["general"], ["general", "public_site"])).toBeUndefined();
   });
 
   test("halaman server tanpa sesi gagal tertutup (mengalihkan ke login)", async () => {

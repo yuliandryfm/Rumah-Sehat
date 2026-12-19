@@ -113,7 +113,7 @@ async fn insert_admin(pool: &PgPool) -> (Uuid, String) {
     .await
     .unwrap();
     sqlx::query!(
-        "INSERT INTO app.rs_admin_role (id, account_id, sub_role) VALUES ($1, $2, 'finance')",
+        "WITH r AS (INSERT INTO app.rs_admin_role (id, account_id, sub_role) VALUES ($1, $2, 'finance') RETURNING account_id) INSERT INTO app.rs_admin_app_access (id, account_id, app) SELECT uuidv7(), r.account_id, v.app FROM r CROSS JOIN (VALUES ('patient_app'), ('practitioner_app'), ('corporate_web'), ('partner_portal'), ('public_site'), ('general')) AS v(app) ON CONFLICT (account_id, app) WHERE deleted_at IS NULL DO NOTHING",
         new_id(),
         id,
     )

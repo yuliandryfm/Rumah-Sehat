@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT a.id, a.email, a.full_name AS \"full_name?\", a.status,\n                  (a.status = 'inactive' AND a.status_reason IS NOT DISTINCT FROM $1) AS \"invitation_cancelled!\",\n                  COALESCE(array_agg(r.sub_role ORDER BY r.sub_role)\n                           FILTER (WHERE r.id IS NOT NULL), '{}') AS \"sub_roles!\"\n           FROM app.account a\n           LEFT JOIN app.rs_admin_role r ON r.account_id = a.id AND r.deleted_at IS NULL\n           WHERE a.account_type = 'rs_admin' AND a.deleted_at IS NULL\n           GROUP BY a.id, a.email, a.full_name, a.status, a.status_reason\n           ORDER BY lower(a.full_name), a.id",
+  "query": "SELECT a.id, a.email, a.full_name AS \"full_name?\", a.status,\n                  (a.status = 'inactive' AND a.status_reason IS NOT DISTINCT FROM $1) AS \"invitation_cancelled!\",\n                  COALESCE(array_agg(r.sub_role ORDER BY r.sub_role)\n                           FILTER (WHERE r.id IS NOT NULL), '{}') AS \"sub_roles!\",\n                  COALESCE((SELECT array_agg(x.app ORDER BY x.app) FROM app.rs_admin_app_access x\n                            WHERE x.account_id = a.id AND x.deleted_at IS NULL), '{}') AS \"admin_apps!\"\n           FROM app.account a\n           LEFT JOIN app.rs_admin_role r ON r.account_id = a.id AND r.deleted_at IS NULL\n           WHERE a.account_type = 'rs_admin' AND a.deleted_at IS NULL\n           GROUP BY a.id, a.email, a.full_name, a.status, a.status_reason\n           ORDER BY lower(a.full_name), a.id",
   "describe": {
     "columns": [
       {
@@ -58,6 +58,12 @@
         "name": "sub_roles!",
         "type_info": "TextArray",
         "origin": "Expression"
+      },
+      {
+        "ordinal": 6,
+        "name": "admin_apps!",
+        "type_info": "TextArray",
+        "origin": "Expression"
       }
     ],
     "parameters": {
@@ -71,8 +77,9 @@
       true,
       false,
       null,
+      null,
       null
     ]
   },
-  "hash": "086f644c0e64115451c3c78e516c944684c0273ffaf74f43e81cb5ff006607be"
+  "hash": "b95c9f5d4b69ad31ee3c597a3d3be8ce0d1d13431fcaa9453b595d4ca367785e"
 }

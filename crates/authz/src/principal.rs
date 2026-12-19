@@ -2,7 +2,7 @@
 //! sub-peran dari database aplikasi (ADR-011 butir 6: peran disimpan di aplikasi, bukan di token).
 
 use crate::denial::{DenialSink, DeniedAccess};
-use crate::role::{AccountStatus, AccountType, AdminSubRole};
+use crate::role::{AccountStatus, AccountType, AdminApp, AdminSubRole};
 use authn::AuthContext;
 use foundation::{CorrelationId, Uuid};
 use std::collections::BTreeSet;
@@ -22,6 +22,9 @@ pub struct AccountRecord {
     pub status: AccountStatus,
     /// Sub-peran admin aktif (`rs_admin_role` dengan `deleted_at IS NULL`); kosong untuk jenis lain.
     pub sub_roles: Vec<AdminSubRole>,
+    /// Aplikasi Back Office yang boleh diakses admin (`rs_admin_app_access` dengan `deleted_at IS NULL`, CR-063);
+    /// kosong untuk jenis lain.
+    pub admin_apps: Vec<AdminApp>,
 }
 
 /// Kegagalan resolver (misalnya database tidak tersedia). Permintaan ditolak (`503`), tidak pernah
@@ -63,6 +66,7 @@ pub struct Principal {
     account_id: Uuid,
     account_type: AccountType,
     sub_roles: BTreeSet<AdminSubRole>,
+    admin_apps: BTreeSet<AdminApp>,
     auth: AuthContext,
     correlation_id: CorrelationId,
     client_ip: Option<IpAddr>,
@@ -77,16 +81,20 @@ impl Principal {
         client_ip: Option<IpAddr>,
         denials: DenialSink,
     ) -> Self {
-        // Sub-peran hanya bermakna untuk admin Ruang Sehat; untuk jenis lain dibuang.
-        let sub_roles = if record.account_type == AccountType::RsAdmin {
-            record.sub_roles.into_iter().collect()
+        // Sub-peran dan aplikasi hanya bermakna untuk admin Ruang Sehat; untuk jenis lain dibuang.
+        let (sub_roles, admin_apps) = if record.account_type == AccountType::RsAdmin {
+            (
+                record.sub_roles.into_iter().collect(),
+                record.admin_apps.into_iter().collect(),
+            )
         } else {
-            BTreeSet::new()
+            (BTreeSet::new(), BTreeSet::new())
         };
         Self {
             account_id: record.account_id,
             account_type: record.account_type,
             sub_roles,
+            admin_apps,
             auth,
             correlation_id,
             client_ip,
@@ -129,6 +137,16 @@ impl Principal {
         self.sub_roles.contains(&role)
     }
 
+    /// Aplikasi Back Office yang boleh diakses admin (CR-063); kosong untuk jenis akun lain.
+    pub fn admin_apps(&self) -> &BTreeSet<AdminApp> {
+        &self.admin_apps
+    }
+
+    /// Apakah admin memegang akses aplikasi `app`.
+    pub fn has_admin_app(&self, app: AdminApp) -> bool {
+        self.admin_apps.contains(&app)
+    }
+
     /// Konteks autentikasi (realm, subjek, sesi).
     pub fn auth(&self) -> &AuthContext {
         &self.auth
@@ -141,6 +159,7 @@ impl fmt::Debug for Principal {
             .field("account_id", &self.account_id)
             .field("account_type", &self.account_type)
             .field("sub_roles", &self.sub_roles)
+            .field("admin_apps", &self.admin_apps)
             .field("auth", &self.auth)
             .field("correlation_id", &self.correlation_id)
             .finish_non_exhaustive()

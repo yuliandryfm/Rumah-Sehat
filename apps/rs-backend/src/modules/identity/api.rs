@@ -31,8 +31,8 @@ use std::str::FromStr;
 use std::time::Duration;
 
 pub use super::admin_domain::{
-    ACTIVATION_INVITE_LIFESPAN_SECONDS, AdminRuleViolation, INVITATION_CANCELLED, RoleDiff,
-    is_sensitive,
+    ACTIVATION_INVITE_LIFESPAN_SECONDS, AdminRuleViolation, AppDiff, INVITATION_CANCELLED,
+    RoleDiff, is_sensitive,
 };
 pub use super::admin_service::{
     AccountChangeListener, AdminAccounts, AdminActor, AdminIdentityProvider, AdminListRow,

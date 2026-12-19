@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -11,7 +11,7 @@ import SesiBerakhir from "../app/(publik)/sesi-berakhir/page.tsx";
 import Galat from "../app/error.tsx";
 import GalatGlobal from "../app/global-error.tsx";
 import RootLayout from "../app/layout.tsx";
-import type { ItemNav } from "../lib/navigasi.ts";
+import type { ItemNav, KodeAplikasi } from "../lib/navigasi.ts";
 import { DataTidakDitemukan } from "./DataTidakDitemukan.tsx";
 import { KerangkaBackoffice } from "./KerangkaBackoffice.tsx";
 import type { KlienBeranda } from "./PenyediaAntrean.tsx";
@@ -31,8 +31,11 @@ afterEach(() => {
 
 const MENU: readonly ItemNav[] = [
   { href: "/", label: "Beranda", untuk: "semua" },
-  { href: "/uji", label: "Menu Verifikator", untuk: ["Verifikator"] },
+  { href: "/uji", label: "Menu Verifikator", untuk: ["Verifikator"], aplikasi: "patient_app" },
+  { href: "/uji-korporat", label: "Menu Korporat", untuk: ["Verifikator"], aplikasi: "corporate_web" },
 ];
+
+const SEMUA: readonly KodeAplikasi[] = ["patient_app", "practitioner_app", "corporate_web", "partner_portal", "public_site", "general"];
 
 const ok = <T,>(data: T) => Promise.resolve({ ok: true as const, data });
 
@@ -70,7 +73,7 @@ describe("KerangkaBackoffice (CR-055 arah 4 hijau: pita tab di atas, tanpa navig
     expect(screen.getByRole("main").id).toBe("isi");
     expect(screen.getAllByRole("navigation")).toHaveLength(1);
     expect(screen.getByRole("navigation", { name: "Menu" })).toBeDefined();
-    expect(screen.getByRole("link", { name: "Ruang Sehat Back Office, ke Beranda" }).getAttribute("href")).toBe("/");
+    expect(screen.getByRole("link", { name: "Ruang Sehat Back Office, ke pilihan aplikasi" }).getAttribute("href")).toBe("/");
     const tombol = screen.getByRole("button", { name: "Keluar" });
     const form = tombol.closest("form");
     expect(form?.getAttribute("method")).toBe("post");
@@ -78,35 +81,86 @@ describe("KerangkaBackoffice (CR-055 arah 4 hijau: pita tab di atas, tanpa navig
     expect(form?.querySelector<HTMLInputElement>("input[name=csrf_token]")?.value).toBe("token-csrf-uji");
   });
 
-  test("menu mengikuti sub-peran; halaman aktif ditandai aria-current", () => {
+  test("CR-063: tab = Beranda aplikasi + menu aplikasi dari URL yang boleh dilihat sub-peran; halaman aktif aria-current", () => {
     jalur.nilai = "/uji/detail";
     render(
-      <KerangkaBackoffice profil={{ email: "admin@contoh.id", subPeran: ["Verifikator"] }} csrfToken="t" daftarMenu={MENU} klienAntrean={klienUji()}>
+      <KerangkaBackoffice profil={{ email: "admin@contoh.id", subPeran: ["Verifikator"], aplikasi: SEMUA }} csrfToken="t" daftarMenu={MENU} klienAntrean={klienUji()}>
         <p>isi</p>
       </KerangkaBackoffice>,
     );
     const nav = screen.getByRole("navigation", { name: "Menu" });
     expect(within(nav).getAllByRole("link").map((a) => a.getAttribute("aria-label"))).toEqual(["Beranda", "Menu Verifikator"]);
+    expect(within(nav).getByRole("link", { name: "Beranda" }).getAttribute("href")).toBe("/aplikasi/pasien");
     expect(within(nav).getByRole("link", { name: "Menu Verifikator" }).getAttribute("aria-current")).toBe("page");
     expect(within(nav).getByRole("link", { name: "Beranda" }).getAttribute("aria-current")).toBeNull();
+    // Menu aplikasi lain (Web Korporat) tidak ikut walau sub-perannya boleh.
+    expect(within(nav).queryByRole("link", { name: "Menu Korporat" })).toBeNull();
+    expect(screen.getByText("isi")).toBeDefined();
     expect(screen.getByText("admin@contoh.id")).toBeDefined();
     expect(screen.getByText("Verifikator")).toBeDefined();
   });
 
-  test("negatif: sub-peran lain tidak melihat menu Verifikator", () => {
+  test("negatif: sub-peran lain tidak melihat menu Verifikator; Pilih aplikasi (/) tanpa tab", () => {
+    jalur.nilai = "/aplikasi/pasien";
     render(
-      <KerangkaBackoffice profil={{ email: "k@contoh.id", subPeran: ["Keuangan"] }} csrfToken="t" daftarMenu={MENU} klienAntrean={klienUji()}>
+      <KerangkaBackoffice profil={{ email: "k@contoh.id", subPeran: ["Keuangan"], aplikasi: SEMUA }} csrfToken="t" daftarMenu={MENU} klienAntrean={klienUji()}>
         <p>isi</p>
       </KerangkaBackoffice>,
     );
     expect(screen.queryByRole("link", { name: "Menu Verifikator" })).toBeNull();
     expect(screen.getByRole("link", { name: "Beranda" })).toBeDefined();
+    cleanup();
+    jalur.nilai = "/";
+    render(
+      <KerangkaBackoffice profil={{ email: "k@contoh.id", subPeran: ["Verifikator"], aplikasi: SEMUA }} csrfToken="t" daftarMenu={MENU} klienAntrean={klienUji()}>
+        <p>isi</p>
+      </KerangkaBackoffice>,
+    );
+    expect(within(screen.getByRole("navigation", { name: "Menu" })).queryAllByRole("link")).toHaveLength(0);
+    expect(screen.queryByRole("button", { name: /Ganti aplikasi/ })).toBeNull();
+  });
+
+  test("CR-063 pemilih aplikasi: hanya aplikasi yang dipegang + Semua aplikasi; Escape menutup dan fokus kembali", () => {
+    jalur.nilai = "/uji";
+    render(
+      <KerangkaBackoffice profil={{ email: "v@contoh.id", subPeran: ["Verifikator"], aplikasi: ["patient_app", "corporate_web"] }} csrfToken="t" daftarMenu={MENU} klienAntrean={klienUji()}>
+        <p>isi</p>
+      </KerangkaBackoffice>,
+    );
+    const tombol = screen.getByRole("button", { name: "Aplikasi: Aplikasi Pasien. Ganti aplikasi" });
+    expect(tombol.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(tombol);
+    expect(tombol.getAttribute("aria-expanded")).toBe("true");
+    const panel = document.getElementById(tombol.getAttribute("aria-controls") ?? "");
+    if (panel === null) throw new Error("panel pemilih aplikasi tidak ditemukan");
+    const tautan = within(panel).getAllByRole("link");
+    expect(tautan.map((a) => a.getAttribute("href"))).toEqual(["/aplikasi/pasien", "/aplikasi/korporat", "/"]);
+    expect(tautan[0]?.getAttribute("aria-current")).toBe("true");
+    expect(within(panel).queryByText("Umum")).toBeNull();
+    fireEvent.keyDown(tombol, { key: "Escape" });
+    expect(tombol.getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(tombol);
+  });
+
+  test("CR-063 negatif: halaman aplikasi yang tidak dipegang diganti pemberitahuan, isi halaman tidak dirender", () => {
+    jalur.nilai = "/uji-korporat";
+    render(
+      <KerangkaBackoffice profil={{ email: "v@contoh.id", subPeran: ["Verifikator"], aplikasi: ["patient_app"] }} csrfToken="t" daftarMenu={MENU} klienAntrean={klienUji()}>
+        <p>isi rahasia</p>
+      </KerangkaBackoffice>,
+    );
+    expect(screen.queryByText("isi rahasia")).toBeNull();
+    expect(screen.getByRole("heading", { name: "Anda belum memiliki akses ke Web Korporat" })).toBeDefined();
+    expect(screen.getByRole("link", { name: "Ke pilihan aplikasi" }).getAttribute("href")).toBe("/");
+    // Satu aplikasi: nama aplikasi statis, tanpa tombol ganti.
+    expect(screen.queryByRole("button", { name: /Ganti aplikasi/ })).toBeNull();
   });
 
   test("angka di tab: nama aksesibel memuat jumlah; halaman penuh dengan has_more tampil 20+", async () => {
-    const menu: readonly ItemNav[] = [{ href: "/verifikasi", label: "Verifikasi identitas", labelPendek: "Identitas", untuk: ["Verifikator"] }];
+    jalur.nilai = "/verifikasi";
+    const menu: readonly ItemNav[] = [{ href: "/verifikasi", label: "Verifikasi identitas", labelPendek: "Identitas", untuk: ["Verifikator"], aplikasi: "patient_app" }];
     render(
-      <KerangkaBackoffice profil={{ email: "v@contoh.id", subPeran: ["Verifikator"] }} csrfToken="t" daftarMenu={menu} klienAntrean={klienUji(20, true)}>
+      <KerangkaBackoffice profil={{ email: "v@contoh.id", subPeran: ["Verifikator"], aplikasi: SEMUA }} csrfToken="t" daftarMenu={menu} klienAntrean={klienUji(20, true)}>
         <p>isi</p>
       </KerangkaBackoffice>,
     );
@@ -117,10 +171,11 @@ describe("KerangkaBackoffice (CR-055 arah 4 hijau: pita tab di atas, tanpa navig
   });
 
   test("negatif: antrean kosong tanpa angka; sub-peran tanpa antrean tidak memanggil API sama sekali", async () => {
-    const menu: readonly ItemNav[] = [{ href: "/verifikasi", label: "Verifikasi identitas", untuk: "semua" }];
+    jalur.nilai = "/verifikasi";
+    const menu: readonly ItemNav[] = [{ href: "/verifikasi", label: "Verifikasi identitas", untuk: ["Verifikator"], aplikasi: "patient_app" }];
     const k = klienUji(0);
     render(
-      <KerangkaBackoffice profil={{ email: "v@contoh.id", subPeran: ["Verifikator"] }} csrfToken="t" daftarMenu={menu} klienAntrean={k}>
+      <KerangkaBackoffice profil={{ email: "v@contoh.id", subPeran: ["Verifikator"], aplikasi: SEMUA }} csrfToken="t" daftarMenu={menu} klienAntrean={k}>
         <p>isi</p>
       </KerangkaBackoffice>,
     );
@@ -131,11 +186,25 @@ describe("KerangkaBackoffice (CR-055 arah 4 hijau: pita tab di atas, tanpa navig
     cleanup();
     const k2 = klienUji(5);
     render(
-      <KerangkaBackoffice profil={{ email: "a@contoh.id", subPeran: ["Konten"] }} csrfToken="t" daftarMenu={MENU} klienAntrean={k2}>
+      <KerangkaBackoffice profil={{ email: "a@contoh.id", subPeran: ["Konten"], aplikasi: SEMUA }} csrfToken="t" daftarMenu={MENU} klienAntrean={k2}>
         <p>isi</p>
       </KerangkaBackoffice>,
     );
     expect(k2.panggil).toEqual([]);
+    cleanup();
+    // CR-063: Verifikator tanpa Aplikasi Pasien dan Web Korporat tidak memanggil antrean identitas/perusahaan.
+    const k3 = klienUji(5);
+    render(
+      <KerangkaBackoffice profil={{ email: "v@contoh.id", subPeran: ["Verifikator"], aplikasi: ["partner_portal"] }} csrfToken="t" daftarMenu={MENU} klienAntrean={k3}>
+        <p>isi</p>
+      </KerangkaBackoffice>,
+    );
+    await waitFor(() => {
+      expect(k3.panggil).toContain("ringkasanAntrean");
+    });
+    expect(k3.panggil).not.toContain("identitas");
+    expect(k3.panggil).not.toContain("perusahaan");
+    expect(k3.panggil).not.toContain("pemulihan");
   });
 
   test("ikon cari hanya dekoratif (belum ada fitur cari): aria-hidden, bukan tombol", () => {

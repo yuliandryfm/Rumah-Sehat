@@ -17,7 +17,7 @@ use crate::denial::DenialSink;
 use crate::enforce::{EnforcerState, deny_fallback, enforce};
 use crate::error::PolicySetupError;
 use crate::partner_client::{IntegrationClientResolver, is_partner_api_path};
-use crate::policy::Policy;
+use crate::policy::{AdminAppScope, Policy};
 use crate::principal::{PrincipalResolver, SessionGuard};
 use crate::registry::{PolicyRegistry, check_coverage, operations};
 use authn::{AuthState, ErrorRenderer};
@@ -191,6 +191,19 @@ where
         self.inner.into_openapi()
     }
 
+    /// Menetapkan cakupan aplikasi Back Office (CR-063) untuk setiap endpoint admin Ruang Sehat yang belum
+    /// menyatakannya, dari tabel pemetaan `map(metode, pola path)`. `None` membiarkan endpoint tanpa cakupan, sehingga
+    /// [`PolicyRouter::finish`] gagal ([`PolicySetupError::MissingAdminApp`]): endpoint baru wajib masuk tabel.
+    /// Endpoint yang sudah menyatakan cakupannya sendiri tidak diubah.
+    #[must_use]
+    pub fn scope_admin_apps<F>(mut self, map: F) -> Self
+    where
+        F: Fn(&str, &str) -> Option<AdminAppScope>,
+    {
+        self.registry.scope_admin_apps(map);
+        self
+    }
+
     /// Registri kebijakan (untuk test dan peninjauan).
     pub fn registry(&self) -> &PolicyRegistry {
         &self.registry
@@ -237,6 +250,17 @@ where
             // di namespace itu hanya untuk HR. Diperiksa sebelum dapat-dipenuhi supaya galatnya jelas.
             if req.is_corporate() != is_corporate_path(path) {
                 return Err(PolicySetupError::CorporateNamespace {
+                    method: method.clone(),
+                    path: path.clone(),
+                });
+            }
+            // CR-063: setiap endpoint admin Ruang Sehat menyatakan aplikasi Back Office-nya (galat tersendiri supaya
+            // endpoint yang terlewat jelas; kebijakan tanpa sub-peran tetap `UnsatisfiablePolicy`).
+            if req.includes_rs_admin()
+                && !req.any_sub_role().is_empty()
+                && !req.admin_app().is_declared()
+            {
+                return Err(PolicySetupError::MissingAdminApp {
                     method: method.clone(),
                     path: path.clone(),
                 });

@@ -44,7 +44,7 @@ test.afterAll(async () => {
 });
 
 test("PB-1: menu tampil untuk Super Admin; halaman memuat parameter per kelompok dengan nilai awal PRD §3.7", async () => {
-  await superAdmin.goto(`${E2E.backoffice()}/`);
+  await superAdmin.goto(`${E2E.backoffice()}/aplikasi/umum`);
   await expect(superAdmin.locator(`a[href="/parameter-bisnis"]`).first()).toBeVisible();
   await superAdmin.goto(`${E2E.backoffice()}/parameter-bisnis`);
   await expect(superAdmin.getByRole("heading", { level: 1, name: "Parameter bisnis" })).toBeVisible();
@@ -98,7 +98,7 @@ test("PB-4: Super Admin membatalkan perubahan terjadwal dengan alasan", async ()
 });
 
 test("PB-5: Keuangan tidak melihat menu dan ditolak server (hanya Super Admin)", async () => {
-  await keuangan.goto(`${E2E.backoffice()}/`);
+  await keuangan.goto(`${E2E.backoffice()}/aplikasi/umum`);
   await expect(keuangan.locator(`a[href="/parameter-bisnis"]`)).toHaveCount(0);
   await keuangan.goto(`${E2E.backoffice()}/parameter-bisnis`);
   await expect(keuangan.getByText("Menu ini hanya untuk sub-peran Super Admin.")).toBeVisible();

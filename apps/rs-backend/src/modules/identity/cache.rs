@@ -8,7 +8,7 @@
 //!   restart ikut menghapus penanda; tanpa penanda, pemeriksaan pencabutan membaca PostgreSQL.
 
 use authn::Realm;
-use authz::{AccountRecord, AccountStatus, AccountType, AdminSubRole};
+use authz::{AccountRecord, AccountStatus, AccountType, AdminApp, AdminSubRole};
 use foundation::Uuid;
 use serde::{Deserialize, Serialize};
 
@@ -27,8 +27,9 @@ pub(super) fn revoked_session_key(idp_session_id: &str) -> String {
     format!("rs:session-revoked:sid:{idp_session_id}")
 }
 
-/// Versi bentuk nilai akun; nilai versi lain dianggap tidak ada (dibaca ulang dari database).
-const ACCOUNT_VALUE_VERSION: u8 = 1;
+/// Versi bentuk nilai akun; nilai versi lain dianggap tidak ada (dibaca ulang dari database). Versi 2 (CR-063)
+/// menambah aplikasi Back Office admin; nilai versi 1 di Valkey otomatis dibaca ulang.
+const ACCOUNT_VALUE_VERSION: u8 = 2;
 
 #[derive(Serialize, Deserialize)]
 struct CachedAccount {
@@ -37,6 +38,7 @@ struct CachedAccount {
     account_type: String,
     status: String,
     sub_roles: Vec<String>,
+    admin_apps: Vec<String>,
 }
 
 pub(super) fn encode_account(rec: &AccountRecord) -> Vec<u8> {
@@ -49,6 +51,11 @@ pub(super) fn encode_account(rec: &AccountRecord) -> Vec<u8> {
             .sub_roles
             .iter()
             .map(|r| r.as_str().to_string())
+            .collect(),
+        admin_apps: rec
+            .admin_apps
+            .iter()
+            .map(|a| a.as_str().to_string())
             .collect(),
     };
     serde_json::to_vec(&value).unwrap_or_default()
@@ -65,11 +72,16 @@ pub(super) fn decode_account(bytes: &[u8]) -> Option<AccountRecord> {
     for r in &v.sub_roles {
         sub_roles.push(AdminSubRole::parse(r)?);
     }
+    let mut admin_apps = Vec::with_capacity(v.admin_apps.len());
+    for a in &v.admin_apps {
+        admin_apps.push(AdminApp::parse(a)?);
+    }
     Some(AccountRecord {
         account_id: Uuid::parse_str(&v.id).ok()?,
         account_type: AccountType::parse(&v.account_type)?,
         status: AccountStatus::parse(&v.status)?,
         sub_roles,
+        admin_apps,
     })
 }
 
@@ -83,6 +95,7 @@ mod tests {
             account_type: AccountType::RsAdmin,
             status: AccountStatus::Inactive,
             sub_roles: vec![AdminSubRole::Auditor, AdminSubRole::Verifier],
+            admin_apps: vec![AdminApp::PatientApp, AdminApp::General],
         }
     }
 
@@ -96,12 +109,17 @@ mod tests {
         assert_eq!(decode_account(b"bukan json"), None);
         let other_version = String::from_utf8(encode_account(&rec()))
             .unwrap()
-            .replace("\"v\":1", "\"v\":2");
+            .replace("\"v\":2", "\"v\":1");
         assert_eq!(decode_account(other_version.as_bytes()), None);
         let bad_role = String::from_utf8(encode_account(&rec()))
             .unwrap()
             .replace("auditor", "super_user");
         assert_eq!(decode_account(bad_role.as_bytes()), None);
+        // CR-063: kode aplikasi tidak dikenal = tidak ada di cache (dibaca ulang), tidak pernah memberi hak.
+        let bad_app = String::from_utf8(encode_account(&rec()))
+            .unwrap()
+            .replace("patient_app", "all_apps");
+        assert_eq!(decode_account(bad_app.as_bytes()), None);
         let bad_status = String::from_utf8(encode_account(&rec()))
             .unwrap()
             .replace("inactive", "aktif");

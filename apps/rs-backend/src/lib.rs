@@ -15,6 +15,7 @@
 pub mod access_audit;
 pub mod admin_bootstrap;
 pub mod app;
+mod backoffice_apps;
 pub mod cli;
 pub mod config;
 pub mod http_support;

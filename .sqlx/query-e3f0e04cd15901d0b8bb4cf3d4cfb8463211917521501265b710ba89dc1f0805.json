@@ -1,0 +1,54 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT a.email, a.status,\n                  COALESCE(array_agg(r.sub_role ORDER BY r.sub_role)\n                           FILTER (WHERE r.sub_role IS NOT NULL), '{}') AS \"sub_roles!\",\n                  COALESCE((SELECT array_agg(x.app ORDER BY x.app) FROM app.rs_admin_app_access x\n                            WHERE x.account_id = a.id AND x.deleted_at IS NULL), '{}') AS \"admin_apps!\"\n           FROM app.account a\n           LEFT JOIN app.rs_admin_role r ON r.account_id = a.id AND r.deleted_at IS NULL\n           WHERE a.id = $1 AND a.account_type = 'rs_admin' AND a.deleted_at IS NULL\n           GROUP BY a.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "email",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "account",
+            "name": "email"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "account",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "sub_roles!",
+        "type_info": "TextArray",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "admin_apps!",
+        "type_info": "TextArray",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      null,
+      null
+    ]
+  },
+  "hash": "e3f0e04cd15901d0b8bb4cf3d4cfb8463211917521501265b710ba89dc1f0805"
+}

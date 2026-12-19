@@ -2,19 +2,21 @@ import { BrandLogo, Icon } from "@rs/ui";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { inisialEmail } from "../lib/beranda/ringkas.ts";
-import { BATAS_TAB_PANJANG, menuUntuk, type ItemNav } from "../lib/navigasi.ts";
-import { NavTab } from "./NavTab.tsx";
+import type { ItemNav, KodeAplikasi } from "../lib/navigasi.ts";
+import { GerbangAplikasi, NavAplikasi } from "./NavAplikasi.tsx";
 import { PenyediaAntrean, type KlienBeranda } from "./PenyediaAntrean.tsx";
 
 export interface ProfilAdmin {
   readonly email: string;
   readonly subPeran: readonly string[];
+  /** Aplikasi Back Office yang dipegang (CR-063), urut tampilan. */
+  readonly aplikasi: readonly KodeAplikasi[];
 }
 
 export interface KerangkaBackofficeProps {
   /**
    * Profil admin dari `GET /backoffice/v1/me` (TD-89(a)). `null` bila profil tidak dapat diambil (gagal-tertutup,
-   * KEPUTUSAN-621): hanya menu untuk semua admin yang tampil.
+   * KEPUTUSAN-621): tanpa aplikasi, jadi tanpa tab menu.
    */
   readonly profil: ProfilAdmin | null;
   readonly csrfToken: string;
@@ -30,20 +32,29 @@ export interface KerangkaBackofficeProps {
  * ikon cari dekoratif (belum ada fitur cari), avatar + email + sub-peran, dan Keluar (formulir POST dengan
  * `csrf_token`); `<main id="isi">`. Watermark logo dipasang sekali di tata letak akar. Angka di tab dari endpoint
  * antrean yang sudah ada (PenyediaAntrean). Menu hanya tampilan; otorisasi tetap di API Rust (ADR-012).
+ *
+ * CR-063: tab menu per aplikasi Back Office yang dibuka (dari URL) dengan pemilih aplikasi di pita; logo ke "Pilih
+ * aplikasi" (`/`). Isi halaman milik aplikasi yang tidak dipegang diganti pemberitahuan (GerbangAplikasi).
  */
 export function KerangkaBackoffice({ profil, csrfToken, daftarMenu, klienAntrean, children }: KerangkaBackofficeProps) {
   const subPeran = profil?.subPeran ?? [];
-  const menu = menuUntuk(subPeran, daftarMenu);
-  const padat = menu.length > BATAS_TAB_PANJANG;
+  const aplikasi = profil?.aplikasi ?? [];
+  const menuUji = daftarMenu === undefined ? {} : { daftarMenu };
   return (
-    <PenyediaAntrean csrfToken={csrfToken} subPeran={subPeran} email={profil?.email ?? null} {...(klienAntrean === undefined ? {} : { klien: klienAntrean })}>
-      <div className={padat ? "bo-app bo-app--padat" : "bo-app"}>
+    <PenyediaAntrean
+      csrfToken={csrfToken}
+      subPeran={subPeran}
+      aplikasi={aplikasi}
+      email={profil?.email ?? null}
+      {...(klienAntrean === undefined ? {} : { klien: klienAntrean })}
+    >
+      <div className="bo-app">
         <a className="bo-skip" href="#isi">
           Lewati ke isi
         </a>
         <header className="bo-pita">
           <div className="bo-navrow">
-            <Link href="/" prefetch={false} className="bo-merek" aria-label="Ruang Sehat Back Office, ke Beranda">
+            <Link href="/" prefetch={false} className="bo-merek" aria-label="Ruang Sehat Back Office, ke pilihan aplikasi">
               <span className="bo-merek__logo">
                 <BrandLogo />
               </span>
@@ -53,7 +64,7 @@ export function KerangkaBackoffice({ profil, csrfToken, daftarMenu, klienAntrean
               Back Office
             </span>
             {/* Navigasi mengisi sisa lebar baris (TD-658): lebarnya menjadi ruang ukur tab sebelum pindah ke "Lainnya". */}
-            <NavTab menu={menu} />
+            <NavAplikasi subPeran={subPeran} aplikasi={aplikasi} {...menuUji} />
             {/* Dekoratif: fitur cari atau lompat belum ada (bukan cakupan CR-055 paket 1). */}
             <span className="bo-ikon-tombol" aria-hidden="true">
               <Icon name="search" size={16} />
@@ -78,7 +89,9 @@ export function KerangkaBackoffice({ profil, csrfToken, daftarMenu, klienAntrean
           </div>
         </header>
         <main id="isi" tabIndex={-1} className="bo-main">
-          {children}
+          <GerbangAplikasi aplikasi={profil === null ? null : aplikasi} {...menuUji}>
+            {children}
+          </GerbangAplikasi>
         </main>
       </div>
     </PenyediaAntrean>

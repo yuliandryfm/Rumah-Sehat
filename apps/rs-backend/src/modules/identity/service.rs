@@ -31,8 +31,8 @@ use super::error::IdentityError;
 use super::repo;
 use authn::{AuthContext, Realm};
 use authz::{
-    AccountRecord, AccountStatus, AccountType, AdminSubRole, PrincipalResolver, ResolveError,
-    ResolveFuture, RevocationFuture, SessionGuard,
+    AccountRecord, AccountStatus, AccountType, AdminApp, AdminSubRole, PrincipalResolver,
+    ResolveError, ResolveFuture, RevocationFuture, SessionGuard,
 };
 use foundation::{Clock, Uuid, new_id};
 use sqlx::{PgConnection, PgPool};
@@ -121,11 +121,18 @@ fn parse_row(row: repo::AccountRow) -> Option<AccountRecord> {
         .iter()
         .filter_map(|r| AdminSubRole::parse(r))
         .collect();
+    // Aplikasi tidak dikenal juga diabaikan (CR-063, AdminApp::parse).
+    let admin_apps = row
+        .admin_apps
+        .iter()
+        .filter_map(|a| AdminApp::parse(a))
+        .collect();
     Some(AccountRecord {
         account_id: row.id,
         account_type,
         status,
         sub_roles,
+        admin_apps,
     })
 }
 

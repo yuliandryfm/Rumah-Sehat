@@ -10,6 +10,11 @@
 //! yang memutuskan visibilitas per sub-peran dengan sub-peran kebijakan rute antrean/keputusannya (`None` = tidak
 //! dikirim), dan akun keputusan selalu `Principal::account_id`, sehingga keputusan staf lain tidak dapat dihitung.
 //!
+//! Aplikasi Back Office (CR-063, KEPUTUSAN-1850): kedua rute tanpa syarat aplikasi di kebijakan (`AdminAppScope::Session`),
+//! karena Beranda merangkum beberapa aplikasi. Karena itu modul ini menyaring sendiri: antrean dan keputusan hanya dibaca
+//! untuk aplikasi yang dipegang pemanggil ([`QueueKind::app`], [`DecisionKind::app`]), sama dengan aplikasi rute
+//! antreannya di tabel `backoffice_apps`.
+//!
 //! Tidak dicatat di audit trail: hanya hitungan dan waktu, tanpa data pribadi dan tanpa perubahan data (pola bacaan
 //! daftar antrean dan Beranda HR, KEPUTUSAN-1439). Penolakan kebijakan dicatat security log oleh middleware.
 //!
@@ -18,7 +23,7 @@
 
 use crate::modules::corporate::api::{self as corporate, CorporateError, StaffDecisionDayCount};
 use crate::modules::profile::api::{self as profile, DecisionDayCount, ProfileError};
-use authz::Principal;
+use authz::{AdminApp, Principal};
 use foundation::Clock;
 use sqlx::PgPool;
 use std::fmt;
@@ -81,6 +86,19 @@ pub(super) enum QueueKind {
     FinanceApproval,
 }
 
+impl QueueKind {
+    /// Aplikasi Back Office antrean ini (sama dengan aplikasi rute antreannya, CR-063).
+    pub(super) const fn app(self) -> AdminApp {
+        match self {
+            Self::IdentityVerification => AdminApp::PatientApp,
+            Self::CorporateVerification
+            | Self::AccessRecoveryIntake
+            | Self::AccessRecoveryApproval => AdminApp::CorporateWeb,
+            Self::FinanceApproval => AdminApp::General,
+        }
+    }
+}
+
 /// Satu antrean.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct QueueView {
@@ -106,6 +124,17 @@ pub(super) enum DecisionKind {
     AccessRecovery,
     /// Setujui/tolak mutasi, alokasi, dan pembalik sebagai orang kedua (US-1910 AC6).
     FinanceApproval,
+}
+
+impl DecisionKind {
+    /// Aplikasi Back Office jenis keputusan ini (sama dengan aplikasi rute keputusannya, CR-063).
+    pub(super) const fn app(self) -> AdminApp {
+        match self {
+            Self::IdentityVerification => AdminApp::PatientApp,
+            Self::CorporateVerification | Self::AccessRecovery => AdminApp::CorporateWeb,
+            Self::FinanceApproval => AdminApp::General,
+        }
+    }
 }
 
 /// Jendela 7 hari kalender WIB: `[from, to)` sebagai waktu absolut dan tanggal-tanggalnya (terlama dulu).
@@ -188,9 +217,11 @@ pub(super) async fn work_queues(
 ) -> Result<QueuesView, HomeError> {
     let as_of = clock.now();
     let mut queues = Vec::new();
-    if let Some(s) = profile::verification_queue_stats(pool, principal)
-        .await
-        .map_err(from_profile)?
+    let has = |k: QueueKind| principal.has_admin_app(k.app());
+    if has(QueueKind::IdentityVerification)
+        && let Some(s) = profile::verification_queue_stats(pool, principal)
+            .await
+            .map_err(from_profile)?
     {
         queues.push(QueueView {
             kind: QueueKind::IdentityVerification,
@@ -198,9 +229,10 @@ pub(super) async fn work_queues(
             oldest_since: s.oldest_since,
         });
     }
-    if let Some(s) = corporate::corporate_verification_queue_stats(pool, principal)
-        .await
-        .map_err(from_corporate)?
+    if has(QueueKind::CorporateVerification)
+        && let Some(s) = corporate::corporate_verification_queue_stats(pool, principal)
+            .await
+            .map_err(from_corporate)?
     {
         queues.push(QueueView {
             kind: QueueKind::CorporateVerification,
@@ -208,9 +240,10 @@ pub(super) async fn work_queues(
             oldest_since: s.oldest_since,
         });
     }
-    if let Some(s) = corporate::access_recovery_queue_stats(pool, principal)
-        .await
-        .map_err(from_corporate)?
+    if has(QueueKind::AccessRecoveryIntake)
+        && let Some(s) = corporate::access_recovery_queue_stats(pool, principal)
+            .await
+            .map_err(from_corporate)?
     {
         queues.push(QueueView {
             kind: QueueKind::AccessRecoveryIntake,
@@ -223,9 +256,10 @@ pub(super) async fn work_queues(
             oldest_since: s.approval.oldest_since,
         });
     }
-    if let Some(s) = corporate::finance_approval_queue_stats(pool, principal)
-        .await
-        .map_err(from_corporate)?
+    if has(QueueKind::FinanceApproval)
+        && let Some(s) = corporate::finance_approval_queue_stats(pool, principal)
+            .await
+            .map_err(from_corporate)?
     {
         queues.push(QueueView {
             kind: QueueKind::FinanceApproval,
@@ -246,37 +280,42 @@ pub(super) async fn decisions(
     let window = decision_window(clock.now())?;
     let (from, to) = (window.from, window.to);
     let mut series = Vec::new();
-    if let Some(rows) = profile::verifier_decisions_per_day(pool, principal, from, to)
-        .await
-        .map_err(from_profile)?
+    let has = |k: DecisionKind| principal.has_admin_app(k.app());
+    if has(DecisionKind::IdentityVerification)
+        && let Some(rows) = profile::verifier_decisions_per_day(pool, principal, from, to)
+            .await
+            .map_err(from_profile)?
     {
         series.push(DecisionSeries {
             kind: DecisionKind::IdentityVerification,
             daily: place(profile_days(rows))?,
         });
     }
-    if let Some(rows) =
-        corporate::corporate_verification_decisions_per_day(pool, principal, from, to)
-            .await
-            .map_err(from_corporate)?
+    if has(DecisionKind::CorporateVerification)
+        && let Some(rows) =
+            corporate::corporate_verification_decisions_per_day(pool, principal, from, to)
+                .await
+                .map_err(from_corporate)?
     {
         series.push(DecisionSeries {
             kind: DecisionKind::CorporateVerification,
             daily: place(corporate_days(rows))?,
         });
     }
-    if let Some(rows) = corporate::access_recovery_decisions_per_day(pool, principal, from, to)
-        .await
-        .map_err(from_corporate)?
+    if has(DecisionKind::AccessRecovery)
+        && let Some(rows) = corporate::access_recovery_decisions_per_day(pool, principal, from, to)
+            .await
+            .map_err(from_corporate)?
     {
         series.push(DecisionSeries {
             kind: DecisionKind::AccessRecovery,
             daily: place(corporate_days(rows))?,
         });
     }
-    if let Some(rows) = corporate::finance_approval_decisions_per_day(pool, principal, from, to)
-        .await
-        .map_err(from_corporate)?
+    if has(DecisionKind::FinanceApproval)
+        && let Some(rows) = corporate::finance_approval_decisions_per_day(pool, principal, from, to)
+            .await
+            .map_err(from_corporate)?
     {
         series.push(DecisionSeries {
             kind: DecisionKind::FinanceApproval,
@@ -290,6 +329,51 @@ pub(super) async fn decisions(
 mod tests {
     use super::*;
     use time::macros::{date, datetime};
+
+    // trace: CR-063 (Beranda menyaring antrean dan keputusan menurut aplikasi rute antreannya)
+    #[test]
+    fn queue_and_decision_kinds_follow_their_route_apps() {
+        use crate::backoffice_apps::backoffice_app_scope;
+        use authz::AdminAppScope;
+        let route = |p: &str| backoffice_app_scope("GET", p);
+        assert_eq!(
+            route("/backoffice/v1/identity-verifications"),
+            Some(AdminAppScope::app(QueueKind::IdentityVerification.app()))
+        );
+        assert_eq!(
+            route("/backoffice/v1/corporate-verifications"),
+            Some(AdminAppScope::app(QueueKind::CorporateVerification.app()))
+        );
+        for k in [
+            QueueKind::AccessRecoveryIntake,
+            QueueKind::AccessRecoveryApproval,
+        ] {
+            assert_eq!(
+                route("/backoffice/v1/corporate-access-recovery-requests"),
+                Some(AdminAppScope::app(k.app()))
+            );
+        }
+        assert_eq!(
+            route("/backoffice/v1/finance-approvals"),
+            Some(AdminAppScope::app(QueueKind::FinanceApproval.app()))
+        );
+        assert_eq!(
+            DecisionKind::IdentityVerification.app(),
+            QueueKind::IdentityVerification.app()
+        );
+        assert_eq!(
+            DecisionKind::CorporateVerification.app(),
+            QueueKind::CorporateVerification.app()
+        );
+        assert_eq!(
+            DecisionKind::AccessRecovery.app(),
+            QueueKind::AccessRecoveryApproval.app()
+        );
+        assert_eq!(
+            DecisionKind::FinanceApproval.app(),
+            QueueKind::FinanceApproval.app()
+        );
+    }
 
     // trace: CR-055 (Keputusan Anda 7 hari kalender WIB, termasuk hari ini)
     #[test]

@@ -8,6 +8,7 @@ import { buatKlienPemulihan } from "../lib/pemulihan/klien.ts";
 import { TAB_ANTREAN, tabBawaan, type ItemPemulihan, type Saringan } from "../lib/pemulihan/model.ts";
 import { buatKlienPerusahaan } from "../lib/perusahaan/klien.ts";
 import type { ItemAntreanPerusahaan } from "../lib/perusahaan/model.ts";
+import { KODE_APLIKASI } from "../lib/navigasi.ts";
 import { buatKlienVerifikasi } from "../lib/verifikasi/klien.ts";
 import type { ItemAntrean } from "../lib/verifikasi/model.ts";
 
@@ -92,9 +93,17 @@ function gabung<T>(daftar: RingkasAntrean<T> | null, s: AntreanApi | undefined):
 /**
  * Muat semua ringkasan yang berlaku untuk sub-peran (paralel). Galat per antrean atau per kartu menjadi `null`, bukan
  * angka; ringkasan jumlah yang gagal membuat angka kembali ke batas bawah ("N+"). Endpoint hanya dipanggil untuk
- * sub-peran yang berhak (profil gagal = sub-peran kosong = tidak ada panggilan).
+ * sub-peran yang berhak (profil gagal = sub-peran kosong = tidak ada panggilan) dan hanya untuk aplikasi Back Office yang
+ * dipegang (CR-063; aplikasi rute endpoint di API Rust `backoffice_apps.rs`): antrean identitas = Aplikasi Pasien,
+ * perusahaan/pemulihan/invoice lewat jatuh tempo = Web Korporat, persetujuan dan mutasi = Umum. Ringkasan jumlah antrean
+ * dan keputusan tanpa syarat aplikasi (API sudah menyaring per aplikasi).
  */
-export async function muatData(klien: KlienBeranda, sub: readonly string[], sekarang: () => number = Date.now): Promise<DataAntrean> {
+export async function muatData(
+  klien: KlienBeranda,
+  sub: readonly string[],
+  sekarang: () => number = Date.now,
+  aplikasi: readonly string[] = KODE_APLIKASI,
+): Promise<DataAntrean> {
   const jadi = <T,>(h: HasilSingkat<T>): T | null => (h.ok ? h.data : null);
   const aman = async <T,>(f: () => Promise<HasilSingkat<T>>): Promise<T | null> => {
     try {
@@ -103,22 +112,26 @@ export async function muatData(klien: KlienBeranda, sub: readonly string[], seka
       return null;
     }
   };
+  const pasien = aplikasi.includes("patient_app");
+  const korporat = aplikasi.includes("corporate_web");
+  const umum = aplikasi.includes("general");
   const verifikator = punya(sub, "Verifikator");
-  const pemulihan = punya(sub, "Layanan Pelanggan", "Verifikator");
-  const keuangan = punya(sub, "Keuangan");
-  const persetujuan = punya(sub, "Keuangan", "Super Admin");
+  const pemulihan = punya(sub, "Layanan Pelanggan", "Verifikator") && korporat;
+  const keuangan = punya(sub, "Keuangan") && umum;
+  const persetujuan = punya(sub, "Keuangan", "Super Admin") && umum;
+  const invoice = punya(sub, "Keuangan", "Super Admin") && korporat;
   const adaAntrean = punya(sub, "Verifikator", "Layanan Pelanggan", "Keuangan", "Super Admin");
   const adaKeputusan = punya(sub, "Verifikator", "Keuangan", "Super Admin");
   const tab = TAB_ANTREAN.find((t) => t.kunci === tabBawaan(sub)) ?? TAB_ANTREAN[TAB_ANTREAN.length - 1];
   const [a, b, c, d, e, ringkas, kep, inv] = await Promise.all([
-    verifikator ? aman(() => klien.identitas()) : undefined,
-    verifikator ? aman(() => klien.perusahaan()) : undefined,
+    verifikator && pasien ? aman(() => klien.identitas()) : undefined,
+    verifikator && korporat ? aman(() => klien.perusahaan()) : undefined,
     pemulihan && tab !== undefined ? aman(() => klien.pemulihan(tab.saringan)) : undefined,
     persetujuan ? aman(() => klien.persetujuan()) : undefined,
     keuangan ? aman(() => klien.ringkasanMutasi()) : undefined,
     adaAntrean ? aman(() => klien.ringkasanAntrean()) : undefined,
     adaKeputusan ? aman(() => klien.keputusan()) : undefined,
-    persetujuan ? aman(() => klien.invoiceTerlambat()) : undefined,
+    invoice ? aman(() => klien.invoiceTerlambat()) : undefined,
   ]);
   const antrean = (kode: KodeAntrean): AntreanApi | undefined => ringkas?.queues.find((q) => q.queue === kode);
   const kodePemulihan: KodeAntrean | null =
@@ -140,6 +153,11 @@ export async function muatData(klien: KlienBeranda, sub: readonly string[], seka
 export interface PenyediaAntreanProps {
   readonly csrfToken: string;
   readonly subPeran: readonly string[];
+  /**
+   * Aplikasi Back Office yang dipegang (CR-063); endpoint aplikasi lain tidak dipanggil. Kerangka selalu mengisinya dari
+   * profil; tanpa nilai (test komponen lama) = semua aplikasi. Hanya penghemat panggilan: API Rust tetap menolak.
+   */
+  readonly aplikasi?: readonly string[];
   readonly email?: string | null;
   /** Hanya untuk test. */
   readonly klien?: KlienBeranda;
@@ -150,11 +168,12 @@ export interface PenyediaAntreanProps {
  * Dimuat sekali saat kerangka dipasang (kerangka tetap terpasang selama navigasi di dalam aplikasi), dan dimuat ulang
  * oleh Beranda saat dibuka lagi. Tanpa sub-peran yang punya antrean, tidak ada permintaan sama sekali.
  */
-export function PenyediaAntrean({ csrfToken, subPeran, email = null, klien, children }: PenyediaAntreanProps) {
+export function PenyediaAntrean({ csrfToken, subPeran, aplikasi = KODE_APLIKASI, email = null, klien, children }: PenyediaAntreanProps) {
   const api = useMemo(() => klien ?? buatKlienBeranda(csrfToken), [klien, csrfToken]);
   const [data, setData] = useState<DataAntrean>({ dimuatPada: null });
   const [memuat, setMemuat] = useState(false);
   const kunciPeran = subPeran.join("|");
+  const kunciAplikasi = aplikasi.join("|");
   const aktif = useRef(true);
   /** Token muat: hanya pemuatan terbaru yang boleh menulis hasil (muat bersamaan dari kerangka, Beranda, dan keputusan). */
   const urutan = useRef(0);
@@ -165,12 +184,12 @@ export function PenyediaAntrean({ csrfToken, subPeran, email = null, klien, chil
     setMemuat(true);
     urutan.current += 1;
     const token = urutan.current;
-    void muatData(api, kunciPeran.split("|")).then((d) => {
+    void muatData(api, kunciPeran.split("|"), Date.now, kunciAplikasi.split("|")).then((d) => {
       if (!aktif.current || token !== urutan.current) return;
       setData(d);
       setMemuat(false);
     });
-  }, [api, kunciPeran, relevan]);
+  }, [api, kunciPeran, kunciAplikasi, relevan]);
 
   useEffect(() => {
     aktif.current = true;

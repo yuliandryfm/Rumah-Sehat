@@ -8,8 +8,12 @@
 //! akun, dan dua Super Admin yang saling mencabut tidak menyisakan nol (klarifikasi T-19 a-iii). Hak
 //! `LOCK ... SHARE ROW EXCLUSIVE` cukup dengan hak `UPDATE` yang dimiliki `rs_app` (SRC-673).
 //! Master tanpa DELETE (ADR-003): pencabutan sub-peran = soft delete.
+//!
+//! Aplikasi Back Office per admin (CR-063, `rs_admin_app_access`) memakai kunci yang sama ([`lock_admin_roles`]):
+//! setiap pengubah sub-peran, aplikasi, atau status admin mengambil kunci `rs_admin_role` lebih dulu, sehingga aturan
+//! "Super Admin/Auditor aktif terakhir yang memegang aplikasi Umum" diperiksa dan diterapkan berurutan.
 
-use authz::{AccountStatus, AdminSubRole};
+use authz::{AccountStatus, AdminApp, AdminSubRole};
 use foundation::Uuid;
 use sqlx::PgConnection;
 use time::OffsetDateTime;
@@ -43,7 +47,9 @@ pub async fn load_census(conn: &mut PgConnection) -> Result<Option<AdminCensus>,
     let rows = sqlx::query!(
         r#"SELECT a.id, a.status,
                   COALESCE(array_agg(r.sub_role ORDER BY r.sub_role)
-                           FILTER (WHERE r.id IS NOT NULL), '{}') AS "sub_roles!"
+                           FILTER (WHERE r.id IS NOT NULL), '{}') AS "sub_roles!",
+                  COALESCE((SELECT array_agg(x.app ORDER BY x.app) FROM app.rs_admin_app_access x
+                            WHERE x.account_id = a.id AND x.deleted_at IS NULL), '{}') AS "admin_apps!"
            FROM app.account a
            LEFT JOIN app.rs_admin_role r ON r.account_id = a.id AND r.deleted_at IS NULL
            WHERE a.account_type = 'rs_admin' AND a.deleted_at IS NULL
@@ -65,9 +71,15 @@ pub async fn load_census(conn: &mut PgConnection) -> Result<Option<AdminCensus>,
                 .iter()
                 .filter_map(|s| AdminSubRole::parse(s))
                 .collect(),
+            apps: parse_apps(&r.admin_apps),
         });
     }
     Ok(Some(AdminCensus { accounts }))
+}
+
+/// Kode aplikasi dari database; kode tidak dikenal diabaikan (tidak memberi hak, sama dengan resolver akun).
+fn parse_apps(codes: &[String]) -> std::collections::BTreeSet<AdminApp> {
+    codes.iter().filter_map(|c| AdminApp::parse(c)).collect()
 }
 
 /// Subjek Keycloak akun admin (untuk operasi Keycloak setelah commit).
@@ -141,6 +153,53 @@ pub async fn grant_role(
     .execute(conn)
     .await?;
     Ok(())
+}
+
+/// Memberi akses satu aplikasi Back Office (CR-063). Pemanggil wajib sudah memegang [`lock_admin_roles`].
+pub async fn grant_app(
+    conn: &mut PgConnection,
+    id: Uuid,
+    account_id: Uuid,
+    app: AdminApp,
+    by: Option<Uuid>,
+    now: OffsetDateTime,
+) -> Result<(), sqlx::Error> {
+    sqlx::query!(
+        "INSERT INTO app.rs_admin_app_access (id, created_by, updated_by, account_id, app, created_at, updated_at) \
+         VALUES ($1, $2, $2, $3, $4, $5, $5)",
+        id,
+        by,
+        account_id,
+        app.as_str(),
+        now,
+    )
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+/// Mencabut akses satu aplikasi Back Office (soft delete, ADR-003; CR-063). `false` bila tidak ada baris aktif.
+pub async fn revoke_app(
+    conn: &mut PgConnection,
+    account_id: Uuid,
+    app: AdminApp,
+    by: Uuid,
+    reason: &str,
+    now: OffsetDateTime,
+) -> Result<bool, sqlx::Error> {
+    let done = sqlx::query!(
+        "UPDATE app.rs_admin_app_access SET deleted_at = $4, deleted_by = $3, delete_reason = $5, \
+           updated_at = $4, updated_by = $3 \
+         WHERE account_id = $1 AND app = $2 AND deleted_at IS NULL",
+        account_id,
+        app.as_str(),
+        by,
+        now,
+        reason,
+    )
+    .execute(conn)
+    .await?;
+    Ok(done.rows_affected() == 1)
 }
 
 /// Mencabut satu sub-peran (soft delete, ADR-003). `false` bila tidak ada baris aktif.
@@ -447,6 +506,8 @@ pub struct AdminListRow {
     pub provisioning: bool,
     /// Sub-peran aktif.
     pub sub_roles: std::collections::BTreeSet<AdminSubRole>,
+    /// Aplikasi Back Office aktif (CR-063).
+    pub apps: std::collections::BTreeSet<AdminApp>,
     /// Undangan dibatalkan Super Admin; worker IdP sedang menghapus pengguna Keycloak-nya, sesudah itu akun hilang
     /// dari daftar (US-208 TD-653). Hanya pada status nonaktif.
     pub invitation_cancelled: bool,
@@ -461,7 +522,9 @@ pub async fn list_admins(
         r#"SELECT a.id, a.email, a.full_name AS "full_name?", a.status,
                   (a.status = 'inactive' AND a.status_reason IS NOT DISTINCT FROM $1) AS "invitation_cancelled!",
                   COALESCE(array_agg(r.sub_role ORDER BY r.sub_role)
-                           FILTER (WHERE r.id IS NOT NULL), '{}') AS "sub_roles!"
+                           FILTER (WHERE r.id IS NOT NULL), '{}') AS "sub_roles!",
+                  COALESCE((SELECT array_agg(x.app ORDER BY x.app) FROM app.rs_admin_app_access x
+                            WHERE x.account_id = a.id AND x.deleted_at IS NULL), '{}') AS "admin_apps!"
            FROM app.account a
            LEFT JOIN app.rs_admin_role r ON r.account_id = a.id AND r.deleted_at IS NULL
            WHERE a.account_type = 'rs_admin' AND a.deleted_at IS NULL
@@ -487,6 +550,7 @@ pub async fn list_admins(
                 .iter()
                 .filter_map(|s| AdminSubRole::parse(s))
                 .collect(),
+            apps: parse_apps(&r.admin_apps),
             invitation_cancelled: r.invitation_cancelled,
         });
     }

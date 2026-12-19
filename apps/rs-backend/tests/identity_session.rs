@@ -114,7 +114,7 @@ async fn set_status(pool: &PgPool, id: Uuid, status: &str) {
 async fn add_role(pool: &PgPool, account_id: Uuid, role: &str) -> Uuid {
     let id = new_id();
     sqlx::query!(
-        "INSERT INTO app.rs_admin_role (id, account_id, sub_role) VALUES ($1, $2, $3)",
+        "WITH r AS (INSERT INTO app.rs_admin_role (id, account_id, sub_role) VALUES ($1, $2, $3) RETURNING account_id) INSERT INTO app.rs_admin_app_access (id, account_id, app) SELECT uuidv7(), r.account_id, v.app FROM r CROSS JOIN (VALUES ('patient_app'), ('practitioner_app'), ('corporate_web'), ('partner_portal'), ('public_site'), ('general')) AS v(app) ON CONFLICT (account_id, app) WHERE deleted_at IS NULL DO NOTHING",
         id,
         account_id,
         role
@@ -251,7 +251,7 @@ async fn spawn(keys: &Keys, dir: Arc<AccountDirectory>) -> SocketAddr {
     let (router, _) = PolicyRouter::<()>::new()
         .routes(Policy::patient(), routes!(me))
         .routes(
-            Policy::rs_admin(&[AdminSubRole::Verifier]),
+            Policy::rs_admin(&[AdminSubRole::Verifier]).in_admin_app(authz::AdminApp::PatientApp),
             routes!(verifications),
         )
         .finish(Enforcement::new(

@@ -2,8 +2,8 @@ import "@rs/bff-auth/session-dialog.css";
 import { SessionTimeoutWarning } from "@rs/bff-auth/client";
 import type { ReactNode } from "react";
 import { KerangkaBackoffice } from "../../komponen/KerangkaBackoffice.tsx";
-import { profilSesi } from "../../lib/server/profil.ts";
-import { wajibSesi } from "../../lib/server/sesi.ts";
+import { profilSesiPermintaan } from "../../lib/server/profil.ts";
+import { sesiPermintaan } from "../../lib/server/sesi.ts";
 
 /**
  * Semua halaman di grup ini butuh sesi BFF; tanpa sesi → login. Dialog batas sesi (KEPUTUSAN-170) dipasang di sini.
@@ -11,8 +11,8 @@ import { wajibSesi } from "../../lib/server/sesi.ts";
  * untuk semua admin (KEPUTUSAN-621). Menu hanya tampilan; otorisasi tetap di API Rust (ADR-012).
  */
 export default async function LayoutTerautentikasi({ children }: { children: ReactNode }) {
-  const { csrfToken, sesi } = await wajibSesi();
-  const profil = await profilSesi(sesi);
+  const { csrfToken } = await sesiPermintaan();
+  const profil = await profilSesiPermintaan();
   return (
     <>
       <KerangkaBackoffice profil={profil} csrfToken={csrfToken}>

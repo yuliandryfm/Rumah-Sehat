@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { HEADER_STATIS, buatCsp, buatNonce } from "../keamanan.ts";
 import { idKorelasi, kodeReferensi } from "./korelasi.ts";
-import { ITEM_NAV, SUB_PERAN, menuUntuk, type ItemNav } from "./navigasi.ts";
+import { APLIKASI, ITEM_NAV, KODE_APLIKASI, SUB_PERAN, aplikasiDariJalur, jumlahMenuAplikasi, menuAplikasi, menuUntuk, pathAplikasi, type ItemNav } from "./navigasi.ts";
 
 describe("CSP dan header keamanan", () => {
   test("CSP bernonce: tanpa unsafe-*, tanpa host pihak ketiga, tanpa sematan", () => {
@@ -88,5 +88,73 @@ describe("navigasi menurut sub-peran", () => {
     // Super Admin dapat menjadi orang kedua (KEPUTUSAN-1540) tetapi tidak mencatat mutasi.
     // TD-758: Layanan dan harga rekanan hanya Super Admin (KEPUTUSAN-578), tidak untuk Verifikator atau Keuangan.
     expect(menuUntuk(["Super Admin"]).map((i) => i.href)).toEqual(["/", "/audit-log", "/persetujuan-keuangan", "/layanan-master", "/rekanan-layanan", "/akun-pasien", "/kelola-admin", "/parameter-bisnis"]);
+  });
+});
+
+describe("aplikasi Back Office (CR-063)", () => {
+  // Pengelompokan menu yang disetujui pemilik (Telegram 2026-12-19, opsi A).
+  const KELOMPOK: Record<string, readonly string[]> = {
+    patient_app: ["/akun-pasien", "/verifikasi", "/keluhan", "/hak-subjek"],
+    practitioner_app: ["/verifikasi-nakes"],
+    corporate_web: ["/verifikasi-perusahaan", "/perusahaan", "/perubahan-data-perusahaan", "/pesanan-korporat", "/pemulihan-akses", "/invoice-korporat"],
+    partner_portal: ["/pendaftaran-rekanan", "/rekanan-layanan", "/rekanan-keuangan"],
+    public_site: ["/konten"],
+    general: [
+      "/mutasi-bank",
+      "/rekonsiliasi-pembayaran",
+      "/pengaturan-pajak",
+      "/biaya-pembayaran",
+      "/persetujuan-keuangan",
+      "/penutupan-pesanan",
+      "/penyelesaian-kasus",
+      "/layanan-master",
+      "/parameter-bisnis",
+      "/audit-log",
+      "/kelola-admin",
+    ],
+  };
+
+  test("enam aplikasi, slug unik; setiap menu (selain Beranda) milik tepat satu aplikasi sesuai pengelompokan pemilik", () => {
+    expect(APLIKASI.map((a) => a.kode)).toEqual([...KODE_APLIKASI]);
+    expect(new Set(APLIKASI.map((a) => a.slug)).size).toBe(6);
+    for (const i of ITEM_NAV) {
+      if (i.href === "/") {
+        expect(i.aplikasi).toBeUndefined();
+        continue;
+      }
+      expect(i.aplikasi, i.href).toBeDefined();
+      expect(KELOMPOK[i.aplikasi ?? ""], i.href).toContain(i.href);
+    }
+    expect(Object.values(KELOMPOK).flat().sort()).toEqual(ITEM_NAV.filter((i) => i.href !== "/").map((i) => i.href).sort());
+  });
+
+  test("aplikasi dari URL: beranda aplikasi, halaman menu dan subhalamannya; lintas aplikasi dan slug asing = null", () => {
+    expect(aplikasiDariJalur("/aplikasi/pasien")).toBe("patient_app");
+    expect(aplikasiDariJalur("/aplikasi/umum/")).toBe("general");
+    expect(aplikasiDariJalur("/verifikasi")).toBe("patient_app");
+    expect(aplikasiDariJalur("/verifikasi/0193-abc")).toBe("patient_app");
+    // Awalan sama bukan halaman yang sama: /verifikasi-perusahaan milik Web Korporat, /verifikasi-nakes milik Nakes.
+    expect(aplikasiDariJalur("/verifikasi-perusahaan/x")).toBe("corporate_web");
+    expect(aplikasiDariJalur("/verifikasi-nakes")).toBe("practitioner_app");
+    expect(aplikasiDariJalur("/")).toBeNull();
+    expect(aplikasiDariJalur("/aplikasi/karangan")).toBeNull();
+    expect(aplikasiDariJalur("/aplikasi/pasien/lain")).toBeNull();
+    expect(aplikasiDariJalur("/halaman-asing")).toBeNull();
+  });
+
+  test("menu aplikasi = Beranda aplikasi + irisan menu aplikasi dan sub-peran; negatif: menu aplikasi lain tidak ikut", () => {
+    expect(menuAplikasi(["Verifikator"], "patient_app").map((i) => i.href)).toEqual(["/aplikasi/pasien", "/verifikasi"]);
+    expect(menuAplikasi(["Verifikator"], "corporate_web").map((i) => i.href)).toEqual([
+      "/aplikasi/korporat",
+      "/verifikasi-perusahaan",
+      "/perusahaan",
+      "/perubahan-data-perusahaan",
+      "/pemulihan-akses",
+    ]);
+    expect(menuAplikasi(["Keuangan"], "patient_app").map((i) => i.href)).toEqual(["/aplikasi/pasien"]);
+    expect(jumlahMenuAplikasi(["Keuangan"], "patient_app")).toBe(0);
+    expect(jumlahMenuAplikasi(["Super Admin"], "general")).toBe(5);
+    expect(menuAplikasi(["Konten"], "public_site")[0]).toEqual({ href: "/aplikasi/situs", label: "Beranda", untuk: "semua", aplikasi: "public_site" });
+    expect(pathAplikasi("practitioner_app")).toBe("/aplikasi/tenaga-kesehatan");
   });
 });

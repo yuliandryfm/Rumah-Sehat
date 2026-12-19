@@ -5,9 +5,11 @@ import { Alert, Badge, Button, Card, Checkbox, TextField } from "@rs/ui";
 import { useCallback, useEffect, useMemo, useState, type SyntheticEvent } from "react";
 import { buatKlienAdmin, type Gagal, type KlienAdmin } from "../../lib/admin/klien.ts";
 import {
+  APLIKASI_ADMIN,
   LABEL_STATUS_ADMIN,
   SUB_PERAN_ADMIN,
   bisaBatalkanUndangan,
+  labelAplikasi,
   labelSubPeran,
   perluNik,
   periksaPerubahan,
@@ -16,7 +18,7 @@ import {
   type KodeSubPeran,
 } from "../../lib/admin/model.ts";
 import { Halaman } from "../Halaman.tsx";
-import { DialogBatalkanUndangan, DialogNonaktifkanAdmin, DialogTambahAdmin } from "./DialogAkunAdmin.tsx";
+import { DialogBatalkanUndangan, DialogNonaktifkanAdmin, DialogTambahAdmin, DialogUbahAplikasi } from "./DialogAkunAdmin.tsx";
 
 export interface PanelKelolaAdminProps {
   readonly csrfToken: string;
@@ -167,6 +169,7 @@ export function PanelKelolaAdmin({ csrfToken, klien }: PanelKelolaAdminProps) {
   const [tambah, setTambah] = useState(false);
   const [nonaktif, setNonaktif] = useState<AkunAdmin | null>(null);
   const [batalUndangan, setBatalUndangan] = useState<AkunAdmin | null>(null);
+  const [ubahAplikasi, setUbahAplikasi] = useState<AkunAdmin | null>(null);
 
   const ambil = useCallback(async () => {
     const r = await api.daftar();
@@ -181,6 +184,7 @@ export function PanelKelolaAdmin({ csrfToken, klien }: PanelKelolaAdminProps) {
     setTambah(false);
     setNonaktif(null);
     setBatalUndangan(null);
+    setUbahAplikasi(null);
     setUbah(null);
     setPesan(p);
     void ambil();
@@ -193,7 +197,8 @@ export function PanelKelolaAdmin({ csrfToken, klien }: PanelKelolaAdminProps) {
       judul="Kelola admin"
       bantu={
         <>
-          Undang admin baru, atur sub-perannya, nonaktifkan akunnya, atau batalkan undangan yang belum diterima.
+          Undang admin baru, atur sub-peran dan aplikasi Back Office-nya, nonaktifkan akunnya, atau batalkan undangan
+          yang belum diterima.
           Perubahan langsung berlaku dan dicatat di audit log. Anda tidak dapat mengubah atau menonaktifkan akun Anda
           sendiri.
         </>
@@ -242,6 +247,7 @@ export function PanelKelolaAdmin({ csrfToken, klien }: PanelKelolaAdminProps) {
                   <th scope="col">Email</th>
                   <th scope="col">Status</th>
                   <th scope="col">Sub-peran</th>
+                  <th scope="col">Aplikasi</th>
                   <th scope="col">Aksi</th>
                 </tr>
               </thead>
@@ -257,6 +263,20 @@ export function PanelKelolaAdmin({ csrfToken, klien }: PanelKelolaAdminProps) {
                       <Badge tone={NADA_STATUS[a.status]}>{LABEL_STATUS_ADMIN[a.status]}</Badge>
                     </td>
                     <td>{a.sub_roles.length === 0 ? "-" : a.sub_roles.map(labelSubPeran).join(", ")}</td>
+                    <td>
+                      {a.apps.length === 0 ? (
+                        "-"
+                      ) : (
+                        <ul className="bo-daftar-aplikasi" aria-label={`Aplikasi ${a.full_name}`}>
+                          {/* Keenam aplikasi diringkas satu label supaya baris tetap ringkas (CR-063). */}
+                          {APLIKASI_ADMIN.every((x) => a.apps.includes(x.kode)) ? (
+                            <li className="bo-daftar-aplikasi__semua">Semua aplikasi</li>
+                          ) : (
+                            a.apps.map((k) => <li key={k}>{labelAplikasi(k)}</li>)
+                          )}
+                        </ul>
+                      )}
+                    </td>
                     <td>
                       {tanpaAksi(a) !== null ? (
                         <span className="bo-kecil">{tanpaAksi(a)}</span>
@@ -283,6 +303,18 @@ export function PanelKelolaAdmin({ csrfToken, klien }: PanelKelolaAdminProps) {
                               aria-label={`Ubah sub-peran ${a.full_name}`}
                             >
                               Ubah sub-peran
+                            </Button>
+                          )}
+                          {a.status === "pending_provisioning" ? null : (
+                            <Button
+                              variant="secondary"
+                              onClick={() => {
+                                setPesan(null);
+                                setUbahAplikasi(a);
+                              }}
+                              aria-label={`Ubah aplikasi ${a.full_name}`}
+                            >
+                              Ubah aplikasi
                             </Button>
                           )}
                           {bisaBatalkanUndangan(a) ? (
@@ -337,6 +369,16 @@ export function PanelKelolaAdmin({ csrfToken, klien }: PanelKelolaAdminProps) {
           }}
           onKonflik={() => {
             void ambil();
+          }}
+        />
+      )}
+      {ubahAplikasi === null ? null : (
+        <DialogUbahAplikasi
+          akun={ubahAplikasi}
+          klien={api}
+          onSelesai={selesai}
+          onBatal={() => {
+            setUbahAplikasi(null);
           }}
         />
       )}

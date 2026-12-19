@@ -92,6 +92,48 @@ impl Fixture {
     }
 }
 
+/// Semua aplikasi Back Office, urut tampilan (fixture admin memegang semuanya, CR-063).
+const ALL_APPS: [&str; 6] = [
+    "patient_app",
+    "practitioner_app",
+    "corporate_web",
+    "partner_portal",
+    "public_site",
+    "general",
+];
+
+async fn revoke_apps_except(pool: &PgPool, account_id: Uuid, keep: &[&str]) {
+    sqlx::query(
+        "UPDATE app.rs_admin_app_access SET deleted_at = now(), delete_reason = 'uji pencabutan', updated_at = now() \
+         WHERE account_id = $1 AND deleted_at IS NULL AND NOT (app = ANY($2))",
+    )
+    .bind(account_id)
+    .bind(keep)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn apps_follow_the_database_and_me_needs_no_app() {
+    // trace: CR-063, KEPUTUSAN-1850 (profil memuat aplikasi Back Office urut tampilan; pencabutan langsung tercermin;
+    // NEGATIF: admin tanpa aplikasi tetap dapat membaca profilnya sendiri, `apps` kosong, supaya BFF menampilkan
+    // "belum ada aplikasi" alih-alih sesi berakhir)
+    let f = Fixture::new().await;
+    let (id, sub) = new_admin(&f.pool, &[AdminSubRole::Verifier]).await;
+    let t = f.token(&sub);
+    assert_eq!(f.get(&t).await.json()["data"]["apps"], json!(ALL_APPS));
+    revoke_apps_except(&f.pool, id, &["general", "patient_app"]).await;
+    assert_eq!(
+        f.get(&t).await.json()["data"]["apps"],
+        json!(["patient_app", "general"])
+    );
+    revoke_apps_except(&f.pool, id, &[]).await;
+    let r = f.get(&t).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(r.json()["data"]["apps"], json!([]));
+}
+
 async fn revoke_role(pool: &PgPool, account_id: Uuid, role: AdminSubRole) {
     sqlx::query!(
         "UPDATE app.rs_admin_role SET deleted_at = now(), delete_reason = 'uji pencabutan', updated_at = now() \
@@ -117,7 +159,7 @@ async fn every_sub_role_receives_exactly_its_own_sub_roles() {
         assert_eq!(v["metadata"]["rc"], "0000");
         assert_eq!(
             v["data"],
-            json!({ "email": format!("{sub}@example.com"), "sub_roles": [role.as_str()] }),
+            json!({ "email": format!("{sub}@example.com"), "sub_roles": [role.as_str()], "apps": ALL_APPS }),
             "{role:?}"
         );
         // Tidak membocorkan ID akun internal maupun subjek Keycloak selain di email sintetis.

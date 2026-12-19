@@ -470,7 +470,8 @@ pub(crate) fn ops_router() -> PolicyRouter<AppState> {
     PolicyRouter::with_openapi(OpsApiDoc::openapi()).merge(platform::router())
 }
 
-/// Router API backoffice (`openapi/backoffice.json`, awalan `/backoffice/v1`, KEPUTUSAN-120).
+/// Router API backoffice (`openapi/backoffice.json`, awalan `/backoffice/v1`, KEPUTUSAN-120). Setiap endpoint dipetakan
+/// ke aplikasi Back Office (CR-063, [`crate::backoffice_apps`]).
 pub(crate) fn backoffice_router() -> PolicyRouter<AppState> {
     PolicyRouter::with_openapi(BackofficeApiDoc::openapi())
         .merge(content_support::backoffice_router())
@@ -484,6 +485,8 @@ pub(crate) fn backoffice_router() -> PolicyRouter<AppState> {
         .merge(platform::backoffice_router())
         .merge(privacy::backoffice_router())
         .merge(practitioner::backoffice_router())
+        // CR-063: setiap endpoint menyatakan aplikasi Back Office-nya lewat tabel pusat; yang belum dipetakan = start gagal.
+        .scope_admin_apps(crate::backoffice_apps::backoffice_app_scope)
 }
 
 /// Router API aplikasi pasien (`openapi/pasien.json`, awalan `/patient/v1`, KEPUTUSAN-120, realm `pasien`).
@@ -661,6 +664,87 @@ mod tests {
         }
     }
 
+    /// Aplikasi Back Office yang diharapkan per endpoint (CR-063, pengelompokan menu disetujui pemilik `[USER]`
+    /// 2026-12-19, KEPUTUSAN-1850). Ditulis per segmen pertama path, terpisah dari tabel awalan produksi
+    /// (`backoffice_apps.rs`), supaya salah satu yang keliru terdeteksi.
+    fn expected_admin_app(method: &str, path: &str) -> authz::AdminAppScope {
+        use authz::AdminApp::{
+            CorporateWeb, General, PartnerPortal, PatientApp, PractitionerApp, PublicSite,
+        };
+        use authz::AdminAppScope;
+        let rest = path.strip_prefix("/backoffice/v1/").unwrap_or(path);
+        let first = rest.split('/').next().unwrap_or(rest);
+        match (method, rest) {
+            // Profil sesi dan ringkasan Beranda: tanpa syarat aplikasi, isinya disaring per aplikasi.
+            ("GET", "me" | "me/decision-summary" | "work-queue-summary") => {
+                return AdminAppScope::Session;
+            }
+            // Bacaan bersama: daftar jenis layanan (Master jenis layanan + Layanan dan harga rekanan) dan detail
+            // invoice korporat (Invoice korporat + Mutasi bank).
+            ("GET", "service-types") => return AdminAppScope::any_of(&[General, PartnerPortal]),
+            ("GET", "corporate-invoices/{b2b_invoice_id}") => {
+                return AdminAppScope::any_of(&[CorporateWeb, General]);
+            }
+            _ => {}
+        }
+        let app = match first {
+            "patient-account-searches"
+            | "patient-accounts"
+            | "identity-verification-reasons"
+            | "identity-verifications"
+            | "complaints"
+            | "data-subject-request-summary"
+            | "data-subject-requests" => PatientApp,
+            "health-worker-licenses"
+            | "health-worker-verification-reasons"
+            | "health-worker-verifications" => PractitionerApp,
+            "corporate-verification-reasons"
+            | "corporate-verifications"
+            | "corporate-clients"
+            | "corporate-client-summaries"
+            | "corporate-client-document-upload-slots"
+            | "corporate-legal-change-requests"
+            | "corporate-super-admin-evidence-upload-slots"
+            | "corporate-orders"
+            | "corporate-access-recovery-requests"
+            | "corporate-invoices"
+            | "overdue-invoice-summary" => CorporateWeb,
+            "partner-onboarding"
+            | "partner-license-document-upload-slots"
+            | "partner-license-documents"
+            | "partner-finance"
+            | "partners"
+            | "settlement-account-document-upload-slots"
+            | "settlement-accounts" => PartnerPortal,
+            "contents" | "content-images" => PublicSite,
+            "bank-statement-entries"
+            | "bank-statement-settings"
+            | "bank-statement-summary"
+            | "bank-transfer-proof-upload-slots"
+            | "payment-allocations"
+            | "allocatable-invoices"
+            | "finance-approvals"
+            | "corporate-payment-reconciliations"
+            | "corporate-order-manual-closures"
+            | "manual-settlement-cases"
+            | "manual-settlement-notes"
+            | "corporate-fee-tax-treatments"
+            | "corporate-payment-method-fees"
+            | "patient-payment-method-fees"
+            | "tax-settings"
+            | "tax-rates"
+            | "platform-tax-profiles"
+            | "service-types"
+            | "business-parameters"
+            | "audit-events"
+            | "audit-export"
+            | "audit-sync-status"
+            | "admin-accounts" => General,
+            other => panic!("endpoint backoffice tanpa aplikasi di test: {method} /{other}"),
+        };
+        AdminAppScope::app(app)
+    }
+
     // trace: US-1802 AC4 (CMS hanya sub-peran Konten), US-201 AC6 (verifikasi identitas hanya Verifikator),
     // US-1902 AC5 (verifikasi perusahaan hanya Verifikator)
     #[test]
@@ -717,9 +801,19 @@ mod tests {
         // + 2 tarif biaya layanan pembayaran segmen pasien khusus Keuangan (TD-749(g), AB-12: daftar, simpan)
         // + 2 pesanan dan invoice satu perusahaan khusus Verifikator (US-1916 AC1, TD-643)
         // + 1 ubah data pendaftaran rekanan Menunggu verifikasi khusus Verifikator (TD-656, KEPUTUSAN-1821)
-        assert_eq!(entries.len(), 170);
+        // + 1 ganti aplikasi Back Office akun admin khusus Super Admin (CR-063, KEPUTUSAN-1850; aplikasi Umum)
+        assert_eq!(entries.len(), 171);
         for ((method, path), policy) in entries {
             assert!(path.starts_with("/backoffice/v1/"), "{path}");
+            // CR-063: setiap endpoint menyatakan aplikasi Back Office-nya (diperiksa terpisah dari sub-peran di bawah).
+            assert_eq!(
+                policy.admin_app_scope(),
+                Some(&expected_admin_app(method, path)),
+                "{method} {path}"
+            );
+            let policy = &policy
+                .clone()
+                .with_admin_app_scope(authz::AdminAppScope::Undeclared);
             if path == "/backoffice/v1/me" {
                 // TD-89(a), KEPUTUSAN-620: profil sesi untuk menu, setiap admin bersub-peran; hanya baca
                 assert_eq!(method, "GET", "{path}");
@@ -983,7 +1077,7 @@ mod tests {
                 continue;
             }
             if path.starts_with("/backoffice/v1/admin-accounts") {
-                // trace: US-208 (kelola akun admin dan sub-peran hanya Super Admin)
+                // trace: US-208 (kelola akun admin dan sub-peran hanya Super Admin); CR-063 (ganti aplikasi juga)
                 assert_eq!(
                     policy,
                     &Policy::rs_admin(&[authz::AdminSubRole::SuperAdmin]),

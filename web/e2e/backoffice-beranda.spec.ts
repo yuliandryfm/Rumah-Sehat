@@ -131,7 +131,7 @@ test.afterAll(async () => {
 });
 
 test("BERANDA-1: Keuangan: kartu invoice lewat jatuh tempo (hanya yang benar-benar lewat), tautan ke daftar berfilter overdue", async () => {
-  await k1.goto(`${E2E.backoffice()}/`);
+  await k1.goto(`${E2E.backoffice()}/aplikasi/korporat`);
   const kartu = k1.getByRole("region", { name: "Invoice lewat jatuh tempo" });
   await expect(kartu).toContainText(invA.nomor);
   await expect(kartu).toContainText("16 hari lewat"); // terbit 30 hari lalu, jatuh tempo 14 hari sesudah terbit
@@ -156,7 +156,7 @@ test("BERANDA-2: Keuangan: persetujuan mutasi memuat ulang hitungan tab dan mena
   await k1.getByRole("button", { name: "Simpan dan kirim untuk persetujuan" }).click();
   await k1.waitForURL(/\/mutasi-bank\/[0-9a-f-]{36}\?baru=1$/);
 
-  await k2.goto(`${E2E.backoffice()}/`);
+  await k2.goto(`${E2E.backoffice()}/aplikasi/umum`);
   const kartu = k2.getByRole("region", { name: "Persetujuan Keuangan" });
   await expect(kartu.locator(".bo-q__besar")).toHaveText("1menunggu");
   await expect(k2.getByRole("link", { name: "Persetujuan Keuangan, 1 menunggu" })).toBeVisible();
@@ -171,14 +171,14 @@ test("BERANDA-2: Keuangan: persetujuan mutasi memuat ulang hitungan tab dan mena
   // TD-593: hitungan tab dimuat ulang tanpa memuat ulang halaman.
   await expect(k2.getByRole("link", { name: "Persetujuan Keuangan", exact: true })).toBeVisible();
 
-  await k2.goto(`${E2E.backoffice()}/`);
+  await k2.goto(`${E2E.backoffice()}/aplikasi/umum`);
   await expect(k2.getByRole("region", { name: "Keputusan Anda, 7 hari" }).locator(".bo-q__besar")).toHaveText("1");
   await expect(k2.getByRole("region", { name: "Keputusan Anda, 7 hari" })).toContainText("Persetujuan Keuangan1");
   await foto(k2, "02-beranda-keuangan");
 });
 
 test("BERANDA-3: Super Admin: ringkasan invoice tanpa tautan ke daftar, tanpa kartu Keuangan, keputusan sendiri nol", async () => {
-  await kSuper.goto(`${E2E.backoffice()}/`);
+  await kSuper.goto(`${E2E.backoffice()}/aplikasi/korporat`);
   const kartu = kSuper.getByRole("region", { name: "Invoice lewat jatuh tempo" });
   await expect(kartu).toContainText(invA.nomor);
   await expect(kartu.getByRole("link")).toHaveCount(0);
@@ -193,12 +193,16 @@ test("BERANDA-4: Verifikator: Beranda (cuplikan dengan data tiruan; tanpa kartu 
   const p = await halamanBaru(browser);
   await tiruVerifikator(p);
   await masuk(p, E2E.backoffice(), v.akun);
-  await p.goto(`${E2E.backoffice()}/`);
+  await p.goto(`${E2E.backoffice()}/aplikasi/pasien`);
   const kartu = p.getByRole("region", { name: "Verifikasi identitas" });
   await expect(kartu.locator(".bo-q__besar")).toHaveText("47menunggu");
-  await expect(p.getByRole("region", { name: "Verifikasi perusahaan" }).locator(".bo-q__besar")).toHaveText("3siap diverifikasi");
   await expect(p.getByRole("region", { name: "Keputusan Anda, 7 hari" })).toBeVisible();
+  // CR-063: Beranda per aplikasi; antrean perusahaan ada di Web Korporat, bukan di Aplikasi Pasien.
+  await expect(p.getByRole("region", { name: "Verifikasi perusahaan" })).toHaveCount(0);
   await expect(p.getByRole("region", { name: "Invoice lewat jatuh tempo" })).toHaveCount(0);
   await expect(p.getByRole("region", { name: "Keuangan", exact: true })).toHaveCount(0);
   await foto(p, "01-beranda-verifikator");
+  await p.goto(`${E2E.backoffice()}/aplikasi/korporat`);
+  await expect(p.getByRole("region", { name: "Verifikasi perusahaan" }).locator(".bo-q__besar")).toHaveText("3siap diverifikasi");
+  await expect(p.getByRole("region", { name: "Verifikasi identitas" })).toHaveCount(0);
 });

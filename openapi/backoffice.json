@@ -139,7 +139,154 @@
             }
           },
           "422": {
-            "description": "Email atau nama tidak valid, email sudah terdaftar di realm admin (`email`/`already_registered`), sub-peran kosong, Auditor digabung sub-peran lain, atau NIK staf Verifikator tidak valid atau kurang.",
+            "description": "Email atau nama tidak valid, email sudah terdaftar di realm admin (`email`/`already_registered`), sub-peran kosong, aplikasi kosong, Auditor digabung sub-peran lain, atau NIK staf Verifikator tidak valid atau kurang.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Galat internal, termasuk pencatatan audit gagal (aksi dibatalkan).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/backoffice/v1/admin-accounts/{account_id}/apps": {
+      "put": {
+        "tags": [
+          "admin-accounts"
+        ],
+        "summary": "Mengganti aplikasi Back Office akun admin lain (CR-063, KEPUTUSAN-1850). Aturan: tidak untuk akun sendiri, akun\nnonaktif ditolak, minimal satu aplikasi, dan Super Admin atau Auditor aktif terakhir yang memegang aplikasi Umum tidak\nkehilangan aplikasi Umum. Setiap aplikasi yang diberikan atau dicabut tercatat E-11; akses berlaku seketika.",
+        "operationId": "admin_account_change_apps",
+        "parameters": [
+          {
+            "name": "account_id",
+            "in": "path",
+            "description": "ID akun admin (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangeAppsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Aplikasi diganti.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppsChangedEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Akun bukan Super Admin atau tidak memegang aplikasi Umum.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Akun admin tidak ada.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "3101: mengubah aplikasi akun sendiri. 3103: Auditor aktif terakhir yang memegang aplikasi Umum (3102 tidak dapat terjadi di rute ini: pelaku selalu tetap Super Admin dengan aplikasi Umum). 3005: akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Badan bukan application/json.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Aplikasi kosong atau tidak berubah.",
             "content": {
               "application/json": {
                 "schema": {
@@ -12713,11 +12860,11 @@
         "tags": [
           "session"
         ],
-        "summary": "Email dan sub-peran admin pemanggil untuk menu backoffice (TD-89(a)). Bukan kontrol akses: setiap\nendpoint tetap menegakkan sub-perannya sendiri.",
+        "summary": "Email, sub-peran, dan aplikasi Back Office admin pemanggil untuk halaman pilih aplikasi dan menu backoffice (TD-89(a),\nCR-063). Bukan kontrol akses: setiap endpoint tetap menegakkan sub-peran dan aplikasinya sendiri.",
         "operationId": "admin_profile_get",
         "responses": {
           "200": {
-            "description": "Email dan sub-peran aktif pemanggil saat ini.",
+            "description": "Email, sub-peran, dan aplikasi Back Office aktif pemanggil saat ini.",
             "content": {
               "application/json": {
                 "schema": {
@@ -18002,12 +18149,20 @@
           "full_name",
           "status",
           "sub_roles",
+          "apps",
           "is_self"
         ],
         "properties": {
           "account_id": {
             "type": "string",
             "example": "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b"
+          },
+          "apps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AdminAppDto"
+            },
+            "description": "Aplikasi Back Office yang boleh diakses (CR-063), urut tampilan (Aplikasi Pasien lebih dulu, Umum terakhir)."
           },
           "email": {
             "type": "string",
@@ -18064,6 +18219,18 @@
           }
         }
       },
+      "AdminAppDto": {
+        "type": "string",
+        "description": "Aplikasi Back Office (CR-063; kode `rs_admin_app_access.app`).",
+        "enum": [
+          "patient_app",
+          "practitioner_app",
+          "corporate_web",
+          "partner_portal",
+          "public_site",
+          "general"
+        ]
+      },
       "AdminInvitationCancelledDto": {
         "type": "object",
         "description": "Undangan admin yang dibatalkan (US-208 TD-653).",
@@ -18098,14 +18265,34 @@
           }
         }
       },
+      "AdminProfileApp": {
+        "type": "string",
+        "description": "Aplikasi Back Office (kode `rs_admin_app_access.app`, CR-063).",
+        "enum": [
+          "patient_app",
+          "practitioner_app",
+          "corporate_web",
+          "partner_portal",
+          "public_site",
+          "general"
+        ]
+      },
       "AdminProfileDto": {
         "type": "object",
         "description": "Profil sesi admin pemanggil.",
         "required": [
           "email",
-          "sub_roles"
+          "sub_roles",
+          "apps"
         ],
         "properties": {
+          "apps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AdminProfileApp"
+            },
+            "description": "Aplikasi Back Office yang boleh diakses pemanggil saat ini (CR-063), urut tampilan (Aplikasi Pasien lebih dulu,\nUmum terakhir); dibaca ulang dari database setiap permintaan. Kosong = belum diberi akses aplikasi apa pun."
+          },
           "email": {
             "type": "string",
             "description": "Email akun admin pemanggil (ditampilkan di bilah atas backoffice).",
@@ -18282,6 +18469,50 @@
           }
         },
         "additionalProperties": false
+      },
+      "AppsChangedDto": {
+        "type": "object",
+        "description": "Hasil ganti aplikasi Back Office.",
+        "required": [
+          "account_id",
+          "granted",
+          "revoked"
+        ],
+        "properties": {
+          "account_id": {
+            "type": "string"
+          },
+          "granted": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AdminAppDto"
+            },
+            "description": "Aplikasi yang baru diberikan."
+          },
+          "revoked": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AdminAppDto"
+            },
+            "description": "Aplikasi yang dicabut."
+          }
+        }
+      },
+      "AppsChangedEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons ganti aplikasi Back Office.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/AppsChangedDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
       },
       "AttachImageRequest": {
         "type": "object",
@@ -19876,6 +20107,25 @@
           "account",
           "other"
         ]
+      },
+      "ChangeAppsRequest": {
+        "type": "object",
+        "description": "Permintaan ganti aplikasi Back Office (CR-063): daftar aplikasi yang diinginkan menggantikan yang dipegang sekarang.",
+        "required": [
+          "apps"
+        ],
+        "properties": {
+          "apps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AdminAppDto"
+            },
+            "description": "Seluruh aplikasi yang diinginkan (minimal satu).",
+            "maxItems": 6,
+            "minItems": 1
+          }
+        },
+        "additionalProperties": false
       },
       "ChangeStatusRequest": {
         "type": "object",
@@ -21526,9 +21776,19 @@
         "required": [
           "email",
           "full_name",
-          "sub_roles"
+          "sub_roles",
+          "apps"
         ],
         "properties": {
+          "apps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AdminAppDto"
+            },
+            "description": "Aplikasi Back Office yang boleh diakses (CR-063, minimal satu). Akses endpoint = sub-peran **dan** aplikasi.",
+            "maxItems": 6,
+            "minItems": 1
+          },
           "email": {
             "type": "string",
             "description": "Email kerja (username Keycloak), ASCII, 3-254 karakter; disimpan huruf kecil.",

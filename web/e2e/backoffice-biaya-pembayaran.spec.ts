@@ -52,7 +52,7 @@ test.afterAll(async () => {
 });
 
 test("BP-1: halaman biaya layanan pembayaran memuat tabel tarif dan formulir; menu tampil untuk Keuangan", async () => {
-  await keuangan.goto(`${E2E.backoffice()}/`);
+  await keuangan.goto(`${E2E.backoffice()}/aplikasi/umum`);
   await expect(keuangan.locator(`a[href="/biaya-pembayaran"]`).first()).toBeVisible();
   await keuangan.goto(`${E2E.backoffice()}/biaya-pembayaran`);
   await expect(keuangan.getByRole("heading", { level: 1, name: "Biaya layanan pembayaran" })).toBeVisible();
@@ -109,7 +109,7 @@ test("BP-4: QRIS dibebankan ke pembayar ditolak server (data tidak valid) tanpa 
 });
 
 test("BP-5: Verifikator tidak melihat menu dan ditolak server (hanya Keuangan)", async () => {
-  await verifikator.goto(`${E2E.backoffice()}/`);
+  await verifikator.goto(`${E2E.backoffice()}/aplikasi/umum`);
   await expect(verifikator.locator(`a[href="/biaya-pembayaran"]`)).toHaveCount(0);
   await verifikator.goto(`${E2E.backoffice()}/biaya-pembayaran`);
   await expect(verifikator.getByText("Menu ini hanya untuk sub-peran Keuangan.")).toBeVisible();

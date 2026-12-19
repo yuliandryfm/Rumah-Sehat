@@ -12,11 +12,11 @@ use authn::{
     RealmConfig,
 };
 use authz::{
-    AccountRecord, AccountStatus, AccountType, AdminSubRole, CareRecipientOwner, ClientIp,
-    DenialAuditError, DenialAuditFuture, DenialAuditor, DenialSink, DeniedAccess, Enforcement,
-    Policy, PolicyRegistry, PolicyRouter, PolicySetupError, PreparedDenialAudit, Principal,
-    PrincipalResolver, PublicReason, ResolveError, ResolveFuture, RevocationFuture, Sensitivity,
-    SessionGuard, care_recipient_access, check_coverage, visible_object,
+    AccountRecord, AccountStatus, AccountType, AdminApp, AdminSubRole, CareRecipientOwner,
+    ClientIp, DenialAuditError, DenialAuditFuture, DenialAuditor, DenialSink, DeniedAccess,
+    Enforcement, Policy, PolicyRegistry, PolicyRouter, PolicySetupError, PreparedDenialAudit,
+    Principal, PrincipalResolver, PublicReason, ResolveError, ResolveFuture, RevocationFuture,
+    Sensitivity, SessionGuard, care_recipient_access, check_coverage, visible_object,
 };
 use axum::extract::Path;
 use axum::http::header::CONTENT_TYPE;
@@ -276,6 +276,12 @@ fn record(
         account_type: t,
         status,
         sub_roles: roles.to_vec(),
+        // Admin uji memegang semua aplikasi Back Office kecuali test akses aplikasi (CR-063) menyatakan lain.
+        admin_apps: if t == AccountType::RsAdmin {
+            AdminApp::ALL.to_vec()
+        } else {
+            vec![]
+        },
     }
 }
 
@@ -319,11 +325,12 @@ fn app_router() -> PolicyRouter {
         .routes(Policy::patient(), routes!(order))
         .routes(Policy::health_worker(), routes!(sessions))
         .routes(
-            Policy::rs_admin(&[AdminSubRole::Verifier]),
+            Policy::rs_admin(&[AdminSubRole::Verifier]).in_admin_app(AdminApp::PatientApp),
             routes!(verifications),
         )
         .routes(
-            Policy::rs_admin(&[AdminSubRole::Auditor, AdminSubRole::SuperAdmin]),
+            Policy::rs_admin(&[AdminSubRole::Auditor, AdminSubRole::SuperAdmin])
+                .in_admin_app(AdminApp::General),
             routes!(audit_logs),
         )
         .routes(Policy::partner_admin(), routes!(reports))
@@ -603,6 +610,63 @@ fn stale_duplicate_and_unsatisfiable_policies_fail_startup() {
         .unwrap();
     assert!(
         matches!(err, PolicySetupError::UnsatisfiablePolicy { .. }),
+        "{err}"
+    );
+    // CR-063: endpoint admin bersub-peran tanpa cakupan aplikasi = start gagal dengan galat yang menyebut endpointnya.
+    let err = PolicyRouter::<()>::new()
+        .routes(
+            Policy::rs_admin(&[AdminSubRole::Verifier]),
+            routes!(verifications),
+        )
+        .finish(Enforcement::new(
+            auth.clone(),
+            Arc::new(MemResolver::default()),
+            Arc::new(MemResolver::default()),
+            sink(None),
+        ))
+        .err()
+        .unwrap();
+    assert_eq!(
+        err,
+        PolicySetupError::MissingAdminApp {
+            method: "GET".into(),
+            path: "/backoffice/v1/verifications".into(),
+        }
+    );
+    // Pemetaan pusat mengisi cakupan; `None` dari pemetaan tetap gagal start.
+    let scoped = PolicyRouter::<()>::new()
+        .routes(
+            Policy::rs_admin(&[AdminSubRole::Verifier]),
+            routes!(verifications),
+        )
+        .scope_admin_apps(|_, path| {
+            (path == "/backoffice/v1/verifications")
+                .then(|| authz::AdminAppScope::app(AdminApp::PatientApp))
+        });
+    assert_eq!(
+        scoped
+            .registry()
+            .iter()
+            .next()
+            .and_then(|(_, p)| p.admin_app_scope().cloned()),
+        Some(authz::AdminAppScope::app(AdminApp::PatientApp))
+    );
+    let err = PolicyRouter::<()>::new()
+        .routes(
+            Policy::rs_admin(&[AdminSubRole::Verifier]),
+            routes!(verifications),
+        )
+        .scope_admin_apps(|_, _| None)
+        .finish(Enforcement::new(
+            auth.clone(),
+            Arc::new(MemResolver::default()),
+            Arc::new(MemResolver::default()),
+            sink(None),
+        ))
+        .err()
+        .unwrap();
+    assert!(
+        matches!(err, PolicySetupError::MissingAdminApp { .. }),
         "{err}"
     );
     let err = PolicyRouter::<()>::new()
@@ -991,6 +1055,23 @@ async fn admin_sub_roles_are_enforced_without_implicit_superuser() {
             record(uuid(100 + i as u128), *t, AccountStatus::Active, roles),
         );
     }
+    // CR-063: sub-peran benar tetapi tanpa akses aplikasi endpoint → 403; aplikasi lain tidak membantu.
+    let mut no_app = record(
+        uuid(120),
+        AccountType::RsAdmin,
+        AccountStatus::Active,
+        &[AdminSubRole::Verifier, AdminSubRole::Auditor],
+    );
+    no_app.admin_apps = vec![AdminApp::CorporateWeb, AdminApp::PartnerPortal];
+    resolver.add(Realm::Admin, "verifier-no-app", no_app);
+    let mut only_patient = record(
+        uuid(121),
+        AccountType::RsAdmin,
+        AccountStatus::Active,
+        &[AdminSubRole::Verifier],
+    );
+    only_patient.admin_apps = vec![AdminApp::PatientApp];
+    resolver.add(Realm::Admin, "verifier-patient-app", only_patient);
     let addr = spawn(&keys, resolver).await;
     let t = |sub: &str| token(&keys.admin, "admin", sub);
 
@@ -1003,6 +1084,10 @@ async fn admin_sub_roles_are_enforced_without_implicit_superuser() {
         ("/backoffice/v1/audit-logs", "auditor", 200),
         ("/backoffice/v1/audit-logs", "super", 200),
         ("/backoffice/v1/audit-logs", "verifier", 403),
+        // trace: CR-063 (akses aplikasi Back Office ditegakkan di backend, bukan hanya menu)
+        ("/backoffice/v1/verifications", "verifier-no-app", 403),
+        ("/backoffice/v1/audit-logs", "verifier-no-app", 403),
+        ("/backoffice/v1/verifications", "verifier-patient-app", 200),
         ("/portal/v1/reports", "partner", 200),
         ("/portal/v1/reports", "super", 403),
     ];
@@ -1025,7 +1110,7 @@ async fn admin_sub_roles_are_enforced_without_implicit_superuser() {
             l.contains("\"event_type\":\"access_denied\"") && l.contains("role_not_allowed")
         })
         .count();
-    assert_eq!(denied, 6, "{sec}");
+    assert_eq!(denied, 8, "{sec}");
     assert!(sec.contains("/backoffice/v1/verifications"));
     assert!(sec.contains(&uuid(101).hyphenated().to_string()));
     assert!(!sec.contains("sesi-uji"));

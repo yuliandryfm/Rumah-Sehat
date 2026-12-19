@@ -134,7 +134,7 @@ test("BO-1: Verifikator: Beranda, antrean verifikasi identitas, layar keputusan"
   const p = await konteksBaru(browser);
   await tiruIdentitas(p);
   await masuk(p, E2E.backoffice(), v.akun);
-  await p.goto(`${E2E.backoffice()}/`);
+  await p.goto(`${E2E.backoffice()}/aplikasi/pasien`);
   await foto(p, "01-beranda-verifikator", p.getByRole("region", { name: "Verifikasi identitas" }).locator(".bo-q__besar"));
   await p.goto(`${E2E.backoffice()}/verifikasi`);
   await foto(p, "02-antrean-verifikasi", p.getByRole("table"));
@@ -179,7 +179,7 @@ test("BO-2: Keuangan: catat mutasi, daftar dan detail mutasi, invoice, persetuju
   await k1.getByRole("table").getByRole("link").first().click();
   await k1.waitForURL(/\/invoice-korporat\/[^/]+$/);
   await foto(k1, "11-detail-invoice", h1(k1));
-  await k1.goto(`${E2E.backoffice()}/`);
+  await k1.goto(`${E2E.backoffice()}/aplikasi/umum`);
   await foto(k1, "12-beranda-keuangan", k1.getByRole("region", { name: "Keuangan" }).locator("dl"));
 });
 

@@ -65,11 +65,11 @@ pub use partner_client::{
     IntegrationClientFuture, IntegrationClientRecord, IntegrationClientResolver,
     PARTNER_API_PATH_PREFIX, PartnerClient, PartnerScope, is_partner_api_path,
 };
-pub use policy::{Policy, PublicReason, Requirement};
+pub use policy::{AdminAppScope, Policy, PublicReason, Requirement};
 pub use principal::{
     AccountRecord, Principal, PrincipalResolver, ResolveError, ResolveFuture, RevocationFuture,
     SessionGuard,
 };
 pub use registry::{EndpointKey, PolicyRegistry, check_coverage};
-pub use role::{AccountStatus, AccountType, AdminSubRole};
+pub use role::{AccountStatus, AccountType, AdminApp, AdminSubRole};
 pub use router::{EnforcedRouter, Enforcement, PolicyRouter};

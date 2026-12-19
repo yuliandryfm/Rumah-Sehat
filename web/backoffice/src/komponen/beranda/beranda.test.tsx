@@ -1,10 +1,11 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { buatKlienRingkasanBeranda } from "../../lib/beranda/klien.ts";
-import { formatLama, inisialEmail, invoiceDariApi, keputusanDariApi, labelHariPendek, labelJumlah, menitSejak, nilaiJumlah, persenUmur, salam } from "../../lib/beranda/ringkas.ts";
+import { formatLama, inisialEmail, invoiceDariApi, keputusanDariApi, keputusanUntukAplikasi, labelHariPendek, labelJumlah, menitSejak, nilaiJumlah, persenUmur, salam } from "../../lib/beranda/ringkas.ts";
 import { jumlahTab } from "../NavTab.tsx";
 import { muatData, PenyediaAntrean, useAntrean, type DataAntrean, type KlienBeranda } from "../PenyediaAntrean.tsx";
-import { Beranda, KartuKeputusan } from "./Beranda.tsx";
+import { menungguAplikasi, PilihAplikasi } from "../aplikasi/PilihAplikasi.tsx";
+import { Beranda, KartuKeputusan, saringData } from "./Beranda.tsx";
 
 // trace: CR-055 (Beranda staf; opsi B KEPUTUSAN-1577/1584: work-queue-summary, me/decision-summary, overdue-invoice-summary)
 
@@ -199,6 +200,90 @@ describe("muatData: endpoint sesuai sub-peran (gagal-tertutup)", () => {
     await muatData(k, ["Admin Fiktif"]);
     await muatData(k, []);
     expect(k.panggil).toEqual([]);
+  });
+});
+
+describe("CR-063: muatData dan Beranda per aplikasi Back Office", () => {
+  test("negatif: endpoint aplikasi yang tidak dipegang tidak dipanggil (Verifikator tanpa Aplikasi Pasien, Keuangan tanpa Umum)", async () => {
+    const k = klien();
+    await muatData(k, ["Verifikator"], () => SEKARANG, ["corporate_web"]);
+    expect(k.panggil).not.toContain("identitas");
+    expect(k.panggil).toEqual(expect.arrayContaining(["perusahaan", "pemulihan", "ringkasanAntrean", "keputusan"]));
+    const k2 = klien();
+    await muatData(k2, ["Keuangan"], () => SEKARANG, ["corporate_web"]);
+    expect(k2.panggil).not.toContain("persetujuan");
+    expect(k2.panggil).not.toContain("ringkasanMutasi");
+    expect(k2.panggil).toContain("invoiceTerlambat");
+    const k3 = klien();
+    await muatData(k3, ["Keuangan"], () => SEKARANG, ["general"]);
+    expect(k3.panggil).not.toContain("invoiceTerlambat");
+    expect(k3.panggil).toEqual(expect.arrayContaining(["persetujuan", "ringkasanMutasi"]));
+  });
+
+  test("saringData: hanya kartu milik aplikasi; tanpa aplikasi = semua; Keputusan Anda tidak di aplikasi tanpa jenis keputusan", () => {
+    const d: DataAntrean = { identitas: null, perusahaan: null, pemulihan: null, persetujuan: null, mutasi: null, invoiceLewat: null, keputusan: null, dimuatPada: 1 };
+    expect(Object.keys(saringData(d, "patient_app")).sort()).toEqual(["dimuatPada", "identitas", "keputusan"]);
+    expect(Object.keys(saringData(d, "corporate_web")).sort()).toEqual(["dimuatPada", "invoiceLewat", "keputusan", "pemulihan", "perusahaan"]);
+    expect(Object.keys(saringData(d, "general")).sort()).toEqual(["dimuatPada", "keputusan", "mutasi", "persetujuan"]);
+    expect(Object.keys(saringData(d, "public_site"))).toEqual(["dimuatPada"]);
+    expect(saringData(d, undefined)).toBe(d);
+  });
+
+  test("Keputusan Anda per aplikasi: total, garis harian, dan rincian hanya dari jenis milik aplikasi; jenis tak dikenal dibuang", () => {
+    const semua = keputusanDariApi({
+      ...KEPUTUSAN_API,
+      series: [...KEPUTUSAN_API.series, { decision_type: "jenis_baru", daily_counts: [0, 0, 0, 0, 0, 0, 4], total: 4 }],
+    } as never);
+    const pasien = keputusanUntukAplikasi(semua, "patient_app");
+    expect(pasien.total).toBe(15);
+    expect(pasien.perHari.map((h) => h.jumlah)).toEqual([0, 3, 5, 2, 0, 0, 5]);
+    expect(pasien.rincian).toEqual([{ label: "Verifikasi identitas", jumlah: 15 }]);
+    const korporat = keputusanUntukAplikasi(semua, "corporate_web");
+    expect(korporat.total).toBe(6);
+    expect(korporat.rincian).toEqual([{ label: "Verifikasi perusahaan", jumlah: 6 }]);
+    const umum = keputusanUntukAplikasi(semua, "general");
+    expect(umum.total).toBe(0);
+    expect(umum.rincian).toEqual([]);
+    expect(umum.perHari.every((h) => h.jumlah === 0)).toBe(true);
+    const d: DataAntrean = { keputusan: semua, dimuatPada: 1 };
+    expect(saringData(d, "corporate_web").keputusan?.total).toBe(6);
+  });
+
+  test("Beranda aplikasi Pasien: nama aplikasi di jejak, kartu identitas saja", async () => {
+    render(
+      <PenyediaAntrean csrfToken="t" subPeran={["Verifikator"]} aplikasi={["patient_app", "corporate_web"]} klien={klien()}>
+        <Beranda sekarang={() => SEKARANG} aplikasi="patient_app" />
+      </PenyediaAntrean>,
+    );
+    expect(await screen.findByRole("link", { name: "Buka antrean Verifikasi identitas" })).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "Buka antrean Verifikasi perusahaan" })).toBeNull();
+    expect(screen.getByText("Aplikasi Pasien")).toBeTruthy();
+  });
+
+  test("Pilih aplikasi: kartu hanya untuk aplikasi yang dipegang, jumlah menu sub-peran, angka menunggu; tanpa menu = tidak dapat dibuka", async () => {
+    render(
+      <PenyediaAntrean csrfToken="t" subPeran={["Verifikator"]} aplikasi={["patient_app", "public_site"]} klien={klien()}>
+        <PilihAplikasi aplikasi={["patient_app", "public_site"]} subPeran={["Verifikator"]} />
+      </PenyediaAntrean>,
+    );
+    const daftar = screen.getByRole("list", { name: "Aplikasi Anda" });
+    expect(within(daftar).getAllByRole("listitem")).toHaveLength(2);
+    const pasien = within(daftar).getByRole("link", { name: /Aplikasi Pasien/ });
+    expect(pasien.getAttribute("href")).toBe("/aplikasi/pasien");
+    expect(pasien.textContent).toContain("1 menu");
+    await waitFor(() => {
+      expect(pasien.textContent).toMatch(/\d+ menunggu/);
+    });
+    expect(within(daftar).queryByRole("link", { name: /Situs Ruang Sehat/ })).toBeNull();
+    expect(within(daftar).getByText("Belum ada menu untuk sub-peran Anda")).toBeTruthy();
+    expect(screen.queryByText("Web Korporat")).toBeNull();
+  });
+
+  test("Pilih aplikasi tanpa aplikasi: pernyataan kosong; menungguAplikasi tanpa antrean = null", () => {
+    render(<PilihAplikasi aplikasi={[]} subPeran={["Verifikator"]} />);
+    expect(screen.getByRole("heading", { name: "Belum ada aplikasi" })).toBeTruthy();
+    expect(menungguAplikasi("practitioner_app", { dimuatPada: 1 })).toBeNull();
+    expect(menungguAplikasi("corporate_web", { perusahaan: { items: [], hasMore: false, total: 2 }, pemulihan: { items: [], hasMore: false, total: 3 }, dimuatPada: 1 })).toBe(5);
   });
 });
 

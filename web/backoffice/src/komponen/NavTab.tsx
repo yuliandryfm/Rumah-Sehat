@@ -5,7 +5,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type FocusEvent, type KeyboardEvent } from "react";
 import { labelJumlah } from "../lib/beranda/ringkas.ts";
-import type { ItemNav } from "../lib/navigasi.ts";
+import { BATAS_TAB_PANJANG, type ItemNav } from "../lib/navigasi.ts";
 import { useAntrean, type DataAntrean } from "./PenyediaAntrean.tsx";
 
 /** Angka di tab: jumlah persis bila ringkasan tersedia, selain itu batas bawah dari daftar; 0 atau gagal = tanpa angka. */
@@ -202,7 +202,9 @@ export function NavTab({ menu }: { menu: readonly ItemNav[] }) {
     setBuka(false);
   };
 
-  const kelasNav = muat === null ? "bo-tabs" : "bo-tabs bo-tabs--terukur";
+  // Banyak tab: label pendek juga di desktop dan email staf disembunyikan (CSS `.bo-app:has(.bo-tabs--padat)`; CR-063
+  // menghitung menu aplikasi yang dibuka, jadi kelas ditentukan di sini, bukan di kerangka server).
+  const kelasNav = ["bo-tabs", muat === null ? null : "bo-tabs--terukur", menu.length > BATAS_TAB_PANJANG ? "bo-tabs--padat" : null].filter((k) => k !== null).join(" ");
   return (
     <nav
       ref={navRef}

@@ -450,6 +450,8 @@ GRANT SELECT ON app.rs_admin_role TO rs_privacy_worker;
 -- tabel ini tanpa kolom "Anonimkan", sehingga privacy_worker tidak mendapat UPDATE per kolom
 ```
 
+`rs_admin_app_access` (CR-063, KEPUTUSAN-1850, migrasi `20261219700000_rs_admin_app_access.sql`) memakai pola yang sama untuk aplikasi Back Office yang boleh diakses setiap admin: kolom `app` (CHECK `patient_app`, `practitioner_app`, `corporate_web`, `partner_portal`, `public_site`, `general`), `uqp_rs_admin_app_access_account_id_app` (aktif saja), komentar `class:M module:identitas`, hak sama dengan `rs_admin_role`. Akses endpoint backoffice = sub-peran kebijakan rute **dan** aplikasi rute (ADR-012 amandemen CR-063). Pengisian awal migrasi memberi keenam aplikasi kepada setiap admin yang belum dihapus.
+
 Tabel Master yang punya kolom "Anonimkan" (misalnya `care_recipient`) menambah hak per kolom `[SRC-35]` `[DOK: DD §0.2]`:
 ```sql
 GRANT UPDATE (full_name, birth_date, sex, nik_bidx, nik_last4, anonymized_at, updated_at, updated_by)

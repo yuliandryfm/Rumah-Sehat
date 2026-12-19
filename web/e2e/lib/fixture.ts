@@ -11,6 +11,12 @@ import { akunBaru, type Akun } from "./mfa.ts";
 
 export type SubPeranAdmin = "verifier" | "content" | "customer_service" | "finance" | "super_admin" | "auditor" | "privacy_officer";
 
+/** Aplikasi Back Office (CR-063, `rs_admin_app_access.app`). */
+export type AplikasiAdmin = "patient_app" | "practitioner_app" | "corporate_web" | "partner_portal" | "public_site" | "general";
+
+/** Semua aplikasi: bawaan fixture admin, sama dengan pengisian awal migrasi CR-063 untuk admin yang sudah ada. */
+export const SEMUA_APLIKASI: readonly AplikasiAdmin[] = ["patient_app", "practitioner_app", "corporate_web", "partner_portal", "public_site", "general"];
+
 /** Password sintetis acak yang memenuhi kebijakan password realm (panjang, campuran kelas karakter). */
 export function passwordAcak(): string {
   return `Uji-${randomBytes(12).toString("base64url")}-9a`;
@@ -114,8 +120,15 @@ export async function idEksekusi(realm: string, alur: string, providerId: string
   return e.id;
 }
 
-/** Admin Ruang Sehat baru dengan sub-peran `peran`; mengembalikan akun (password, belum ada TOTP) dan ID akun. */
-export async function buatAdmin(awalan: string, peran: readonly SubPeranAdmin[]): Promise<{ akun: Akun; accountId: string }> {
+/**
+ * Admin Ruang Sehat baru dengan sub-peran `peran` dan aplikasi Back Office `aplikasi` (bawaan semua, CR-063);
+ * mengembalikan akun (password, belum ada TOTP) dan ID akun.
+ */
+export async function buatAdmin(
+  awalan: string,
+  peran: readonly SubPeranAdmin[],
+  aplikasi: readonly AplikasiAdmin[] = SEMUA_APLIKASI,
+): Promise<{ akun: Akun; accountId: string }> {
   const email = emailAcak(awalan);
   const password = passwordAcak();
   const token = await tokenAdminMaster();
@@ -141,11 +154,15 @@ export async function buatAdmin(awalan: string, peran: readonly SubPeranAdmin[])
   const peranSql = peran
     .map((p) => `INSERT INTO app.rs_admin_role (id, account_id, sub_role) VALUES ('${uuidv7()}', :'akun', '${p}');`)
     .join("\n");
+  const aplikasiSql = aplikasi
+    .map((a) => `INSERT INTO app.rs_admin_app_access (id, account_id, app) VALUES ('${uuidv7()}', :'akun', '${a}');`)
+    .join("\n");
   sql(
     E2E.dbSuperuser(),
     `INSERT INTO app.account (id, account_type, idp_realm, idp_subject, email, status, status_changed_at, full_name)
        VALUES (:'akun', 'rs_admin', 'admin', :'subjek', :'email', 'active', now(), 'Admin Sintetis E2E');
-     ${peranSql}`,
+     ${peranSql}
+     ${aplikasiSql}`,
     { akun: accountId, subjek, email },
   );
   return { akun: akunBaru(email, password), accountId };

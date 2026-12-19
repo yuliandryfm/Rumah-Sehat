@@ -26,6 +26,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/backoffice/v1/admin-accounts/{account_id}/apps": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Mengganti aplikasi Back Office akun admin lain (CR-063, KEPUTUSAN-1850). Aturan: tidak untuk akun sendiri, akun
+         *     nonaktif ditolak, minimal satu aplikasi, dan Super Admin atau Auditor aktif terakhir yang memegang aplikasi Umum tidak
+         *     kehilangan aplikasi Umum. Setiap aplikasi yang diberikan atau dicabut tercatat E-11; akses berlaku seketika.
+         */
+        put: operations["admin_account_change_apps"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/backoffice/v1/admin-accounts/{account_id}/cancel-invitation": {
         parameters: {
             query?: never;
@@ -2087,8 +2108,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Email dan sub-peran admin pemanggil untuk menu backoffice (TD-89(a)). Bukan kontrol akses: setiap
-         *     endpoint tetap menegakkan sub-perannya sendiri.
+         * Email, sub-peran, dan aplikasi Back Office admin pemanggil untuk halaman pilih aplikasi dan menu backoffice (TD-89(a),
+         *     CR-063). Bukan kontrol akses: setiap endpoint tetap menegakkan sub-peran dan aplikasinya sendiri.
          */
         get: operations["admin_profile_get"];
         put?: never;
@@ -2952,6 +2973,8 @@ export interface components {
         AdminAccountDto: {
             /** @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b */
             account_id: string;
+            /** @description Aplikasi Back Office yang boleh diakses (CR-063), urut tampilan (Aplikasi Pasien lebih dulu, Umum terakhir). */
+            apps: components["schemas"]["AdminAppDto"][];
             /** @example staf.sintetis@ruangsehat.example */
             email: string;
             /** @example Staf Sintetis */
@@ -2971,6 +2994,11 @@ export interface components {
             data: components["schemas"]["AdminAccountsData"];
             metadata: components["schemas"]["SuccessMetadata"];
         };
+        /**
+         * @description Aplikasi Back Office (CR-063; kode `rs_admin_app_access.app`).
+         * @enum {string}
+         */
+        AdminAppDto: "patient_app" | "practitioner_app" | "corporate_web" | "partner_portal" | "public_site" | "general";
         /** @description Undangan admin yang dibatalkan (US-208 TD-653). */
         AdminInvitationCancelledDto: {
             /** @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b */
@@ -2986,8 +3014,18 @@ export interface components {
             data: components["schemas"]["AdminInvitationCancelledDto"];
             metadata: components["schemas"]["SuccessMetadata"];
         };
+        /**
+         * @description Aplikasi Back Office (kode `rs_admin_app_access.app`, CR-063).
+         * @enum {string}
+         */
+        AdminProfileApp: "patient_app" | "practitioner_app" | "corporate_web" | "partner_portal" | "public_site" | "general";
         /** @description Profil sesi admin pemanggil. */
         AdminProfileDto: {
+            /**
+             * @description Aplikasi Back Office yang boleh diakses pemanggil saat ini (CR-063), urut tampilan (Aplikasi Pasien lebih dulu,
+             *     Umum terakhir); dibaca ulang dari database setiap permintaan. Kosong = belum diberi akses aplikasi apa pun.
+             */
+            apps: components["schemas"]["AdminProfileApp"][];
             /**
              * @description Email akun admin pemanggil (ditampilkan di bilah atas backoffice).
              * @example admin@ruang-sehat.example
@@ -3073,6 +3111,19 @@ export interface components {
              * @example 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
              */
             documents_version: string;
+        };
+        /** @description Hasil ganti aplikasi Back Office. */
+        AppsChangedDto: {
+            account_id: string;
+            /** @description Aplikasi yang baru diberikan. */
+            granted: components["schemas"]["AdminAppDto"][];
+            /** @description Aplikasi yang dicabut. */
+            revoked: components["schemas"]["AdminAppDto"][];
+        };
+        /** @description Bentuk dokumentasi respons ganti aplikasi Back Office. */
+        AppsChangedEnvelope: {
+            data: components["schemas"]["AppsChangedDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
         };
         /** @description Memasang gambar yang sudah diunggah ke draf. */
         AttachImageRequest: {
@@ -3759,6 +3810,11 @@ export interface components {
          * @enum {string}
          */
         Category: "service" | "payment" | "account" | "other";
+        /** @description Permintaan ganti aplikasi Back Office (CR-063): daftar aplikasi yang diinginkan menggantikan yang dipegang sekarang. */
+        ChangeAppsRequest: {
+            /** @description Seluruh aplikasi yang diinginkan (minimal satu). */
+            apps: components["schemas"]["AdminAppDto"][];
+        };
         /** @description Perubahan status oleh Layanan Pelanggan. */
         ChangeStatusRequest: {
             /** @description Status tujuan: `in_progress`, `awaiting_patient`, atau `closed`. */
@@ -4493,6 +4549,8 @@ export interface components {
          *     Keycloak dan mengirim undangan aktivasi sekali pakai 24 jam (verifikasi email, password, TOTP).
          */
         CreateAdminAccountRequest: {
+            /** @description Aplikasi Back Office yang boleh diakses (CR-063, minimal satu). Akses endpoint = sub-peran **dan** aplikasi. */
+            apps: components["schemas"]["AdminAppDto"][];
             /**
              * @description Email kerja (username Keycloak), ASCII, 3-254 karakter; disimpan huruf kecil.
              * @example staf.baru@ruangsehat.example
@@ -8181,7 +8239,124 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Email atau nama tidak valid, email sudah terdaftar di realm admin (`email`/`already_registered`), sub-peran kosong, Auditor digabung sub-peran lain, atau NIK staf Verifikator tidak valid atau kurang. */
+            /** @description Email atau nama tidak valid, email sudah terdaftar di realm admin (`email`/`already_registered`), sub-peran kosong, aplikasi kosong, Auditor digabung sub-peran lain, atau NIK staf Verifikator tidak valid atau kurang. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Galat internal, termasuk pencatatan audit gagal (aksi dibatalkan). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    admin_account_change_apps: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID akun admin (UUID). */
+                account_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChangeAppsRequest"];
+            };
+        };
+        responses: {
+            /** @description Aplikasi diganti. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppsChangedEnvelope"];
+                };
+            };
+            /** @description Badan permintaan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Akun bukan Super Admin atau tidak memegang aplikasi Umum. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Akun admin tidak ada. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3101: mengubah aplikasi akun sendiri. 3103: Auditor aktif terakhir yang memegang aplikasi Umum (3102 tidak dapat terjadi di rute ini: pelaku selalu tetap Super Admin dengan aplikasi Umum). 3005: akun nonaktif. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789). */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan bukan application/json. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Aplikasi kosong atau tidak berubah. */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -17749,7 +17924,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Email dan sub-peran aktif pemanggil saat ini. */
+            /** @description Email, sub-peran, dan aplikasi Back Office aktif pemanggil saat ini. */
             200: {
                 headers: {
                     [name: string]: unknown;

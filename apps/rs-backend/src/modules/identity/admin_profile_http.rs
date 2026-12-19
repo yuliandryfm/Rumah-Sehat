@@ -1,5 +1,6 @@
-//! Profil sesi admin Ruang Sehat `GET /backoffice/v1/me` (TD-89(a), KEPUTUSAN-620): email dan sub-peran
-//! pemanggil, dipakai BFF backoffice untuk menampilkan menu sesuai sub-peran (PRD §3.1 `[UP-18]`).
+//! Profil sesi admin Ruang Sehat `GET /backoffice/v1/me` (TD-89(a), KEPUTUSAN-620): email, sub-peran, dan aplikasi
+//! Back Office pemanggil (CR-063), dipakai BFF backoffice untuk halaman pilih aplikasi dan menu sesuai sub-peran
+//! (PRD §3.1 `[UP-18]`).
 //!
 //! Menu hanya kemudahan tampilan: otorisasi setiap endpoint tetap di kebijakan rutenya (ADR-012 butir 1), dan
 //! endpoint ini tidak memberi hak apa pun. Kebijakan: admin Ruang Sehat dengan sub-peran apa pun
@@ -14,7 +15,7 @@ use super::repo;
 use crate::app::AppState;
 use crate::http_support::{ApiFailure, ApiSuccess};
 use crate::openapi::{ErrorEnvelope, envelope_schema};
-use authz::{AccountStatus, AdminSubRole, Policy, PolicyRouter, Principal};
+use authz::{AccountStatus, AdminApp, AdminSubRole, Policy, PolicyRouter, Principal};
 use axum::Extension;
 use axum::extract::State;
 use axum::http::HeaderValue;
@@ -27,7 +28,9 @@ use std::fmt;
 use utoipa::ToSchema;
 use utoipa_axum::routes;
 
-/// Setiap admin Ruang Sehat yang memegang minimal satu sub-peran (KEPUTUSAN-620).
+/// Setiap admin Ruang Sehat yang memegang minimal satu sub-peran (KEPUTUSAN-620), tanpa syarat aplikasi Back Office:
+/// profil ini yang menentukan aplikasi dan menu yang tampil (CR-063, `authz::AdminAppScope::Session` dipasang tabel
+/// `backoffice_apps`).
 fn any_admin() -> Policy {
     Policy::rs_admin(&AdminSubRole::ALL)
 }
@@ -63,6 +66,31 @@ impl From<AdminSubRole> for AdminProfileSubRole {
     }
 }
 
+/// Aplikasi Back Office (kode `rs_admin_app_access.app`, CR-063).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum AdminProfileApp {
+    PatientApp,
+    PractitionerApp,
+    CorporateWeb,
+    PartnerPortal,
+    PublicSite,
+    General,
+}
+
+impl From<AdminApp> for AdminProfileApp {
+    fn from(a: AdminApp) -> Self {
+        match a {
+            AdminApp::PatientApp => Self::PatientApp,
+            AdminApp::PractitionerApp => Self::PractitionerApp,
+            AdminApp::CorporateWeb => Self::CorporateWeb,
+            AdminApp::PartnerPortal => Self::PartnerPortal,
+            AdminApp::PublicSite => Self::PublicSite,
+            AdminApp::General => Self::General,
+        }
+    }
+}
+
 /// Profil sesi admin pemanggil.
 #[derive(Serialize, ToSchema)]
 pub(super) struct AdminProfileDto {
@@ -71,6 +99,9 @@ pub(super) struct AdminProfileDto {
     email: String,
     /// Sub-peran aktif pemanggil saat ini, urut kode; dibaca ulang dari database setiap permintaan.
     sub_roles: Vec<AdminProfileSubRole>,
+    /// Aplikasi Back Office yang boleh diakses pemanggil saat ini (CR-063), urut tampilan (Aplikasi Pasien lebih dulu,
+    /// Umum terakhir); dibaca ulang dari database setiap permintaan. Kosong = belum diberi akses aplikasi apa pun.
+    apps: Vec<AdminProfileApp>,
 }
 
 impl fmt::Debug for AdminProfileDto {
@@ -78,6 +109,7 @@ impl fmt::Debug for AdminProfileDto {
         // Email tidak dicetak ke log.
         f.debug_struct("AdminProfileDto")
             .field("sub_roles", &self.sub_roles)
+            .field("apps", &self.apps)
             .finish_non_exhaustive()
     }
 }
@@ -139,7 +171,7 @@ fn fail(state: &AppState, cid: CorrelationId, e: ProfileError) -> Response {
     no_store(ApiFailure::new(e, cid, state.problem_type_base()).into_response())
 }
 
-/// Profil dari baris database: sub-peran tidak dikenal diabaikan (tidak memberi hak, sama dengan resolver).
+/// Profil dari baris database: sub-peran dan aplikasi tidak dikenal diabaikan (tidak memberi hak, sama dengan resolver).
 fn profile_from_row(row: repo::AdminProfileRow) -> Result<AdminProfileDto, ProfileError> {
     if AccountStatus::parse(&row.status) != Some(AccountStatus::Active) {
         return Err(ProfileError::Inactive);
@@ -151,14 +183,21 @@ fn profile_from_row(row: repo::AdminProfileRow) -> Result<AdminProfileDto, Profi
         .collect();
     sub_roles.sort_by_key(|r| r.as_str());
     sub_roles.dedup();
+    // Aplikasi tidak dikenal diabaikan; urutan tampilan AdminApp::ALL (CR-063).
+    let apps = AdminApp::ALL
+        .into_iter()
+        .filter(|a| row.admin_apps.iter().any(|c| c == a.as_str()))
+        .map(Into::into)
+        .collect();
     Ok(AdminProfileDto {
         email: row.email,
         sub_roles: sub_roles.into_iter().map(Into::into).collect(),
+        apps,
     })
 }
 
-/// Email dan sub-peran admin pemanggil untuk menu backoffice (TD-89(a)). Bukan kontrol akses: setiap
-/// endpoint tetap menegakkan sub-perannya sendiri.
+/// Email, sub-peran, dan aplikasi Back Office admin pemanggil untuk halaman pilih aplikasi dan menu backoffice (TD-89(a),
+/// CR-063). Bukan kontrol akses: setiap endpoint tetap menegakkan sub-peran dan aplikasinya sendiri.
 #[utoipa::path(
     get,
     path = "/backoffice/v1/me",
@@ -166,7 +205,7 @@ fn profile_from_row(row: repo::AdminProfileRow) -> Result<AdminProfileDto, Profi
     operation_id = "admin_profile_get",
     security(("bearer" = [])),
     responses(
-        (status = 200, description = "Email dan sub-peran aktif pemanggil saat ini.", body = AdminProfileEnvelope, content_type = "application/json"),
+        (status = 200, description = "Email, sub-peran, dan aplikasi Back Office aktif pemanggil saat ini.", body = AdminProfileEnvelope, content_type = "application/json"),
         (status = 401, description = "Belum login, token tidak sah atau dari realm lain, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 403, description = "Akun bukan admin Ruang Sehat atau tidak memegang sub-peran apa pun.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
@@ -197,6 +236,38 @@ mod tests {
             email: "admin@example.com".into(),
             status: status.into(),
             sub_roles: roles.iter().map(|r| (*r).to_string()).collect(),
+            admin_apps: vec![],
+        }
+    }
+
+    // trace: CR-063 (profil sesi memuat aplikasi Back Office pemanggil; kode tidak dikenal diabaikan)
+    #[test]
+    fn apps_follow_display_order_and_unknown_codes_are_ignored() {
+        let mut r = row("active", &["verifier"]);
+        r.admin_apps = vec![
+            "general".into(),
+            "semua_aplikasi".into(),
+            "corporate_web".into(),
+            "patient_app".into(),
+        ];
+        let p = profile_from_row(r).unwrap();
+        assert_eq!(
+            p.apps,
+            [
+                AdminProfileApp::PatientApp,
+                AdminProfileApp::CorporateWeb,
+                AdminProfileApp::General
+            ]
+        );
+        assert!(
+            profile_from_row(row("active", &["verifier"]))
+                .unwrap()
+                .apps
+                .is_empty()
+        );
+        for a in AdminApp::ALL {
+            let v = serde_json::to_value(AdminProfileApp::from(a)).unwrap();
+            assert_eq!(v, serde_json::Value::String(a.as_str().to_string()));
         }
     }
 

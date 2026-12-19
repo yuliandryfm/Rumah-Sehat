@@ -155,6 +155,61 @@ impl fmt::Display for AdminSubRole {
     }
 }
 
+/// Aplikasi yang dikelola Back Office (CR-063, keputusan pemilik Telegram 2026-12-19 opsi A `[USER]`;
+/// `rs_admin_app_access.app`). Akses admin Ruang Sehat = sub-peran **dan** aplikasi: endpoint backoffice
+/// menyatakan aplikasinya ([`crate::AdminAppScope`]), dan admin hanya lolos bila memegang aplikasi itu. Tidak ada
+/// aplikasi yang otomatis memberi akses ke aplikasi lain; Super Admin pun memegang daftar aplikasi eksplisit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum AdminApp {
+    /// Aplikasi Pasien (akun pasien, verifikasi identitas, keluhan, hak subjek data).
+    PatientApp,
+    /// Aplikasi Tenaga Kesehatan (verifikasi tenaga kesehatan).
+    PractitionerApp,
+    /// Web Korporat (verifikasi, data, pesanan, pemulihan akses, dan invoice perusahaan).
+    CorporateWeb,
+    /// Portal Rekanan (pendaftaran, layanan dan harga, keuangan rekanan).
+    PartnerPortal,
+    /// Situs Ruang Sehat (konten CMS).
+    PublicSite,
+    /// Umum, lintas aplikasi (keuangan platform, master, parameter, audit log, kelola admin).
+    General,
+}
+
+impl AdminApp {
+    /// Semua aplikasi, urutan tampilan.
+    pub const ALL: [AdminApp; 6] = [
+        Self::PatientApp,
+        Self::PractitionerApp,
+        Self::CorporateWeb,
+        Self::PartnerPortal,
+        Self::PublicSite,
+        Self::General,
+    ];
+
+    /// Kode di database (`ck_rs_admin_app_access_app`).
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::PatientApp => "patient_app",
+            Self::PractitionerApp => "practitioner_app",
+            Self::CorporateWeb => "corporate_web",
+            Self::PartnerPortal => "partner_portal",
+            Self::PublicSite => "public_site",
+            Self::General => "general",
+        }
+    }
+
+    /// Mengurai kode database; kode tidak dikenal = `None` (diabaikan, tidak memberi hak).
+    pub fn parse(code: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|a| a.as_str() == code)
+    }
+}
+
+impl fmt::Display for AdminApp {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -179,6 +234,23 @@ mod tests {
         }
         assert_eq!(AdminSubRole::parse("Super_Admin"), None);
         assert_eq!(AdminSubRole::parse(""), None);
+        let apps: Vec<&str> = AdminApp::ALL.iter().map(|a| a.as_str()).collect();
+        assert_eq!(
+            apps,
+            [
+                "patient_app",
+                "practitioner_app",
+                "corporate_web",
+                "partner_portal",
+                "public_site",
+                "general"
+            ]
+        );
+        for a in AdminApp::ALL {
+            assert_eq!(AdminApp::parse(a.as_str()), Some(a));
+        }
+        assert_eq!(AdminApp::parse("General"), None);
+        assert_eq!(AdminApp::parse(""), None);
         for t in [
             AccountType::Patient,
             AccountType::HealthWorker,

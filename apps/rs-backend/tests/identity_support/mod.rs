@@ -277,7 +277,7 @@ pub async fn new_admin(pool: &PgPool, roles: &[AdminSubRole]) -> (Uuid, String) 
     .unwrap();
     for r in roles {
         sqlx::query!(
-            "INSERT INTO app.rs_admin_role (id, account_id, sub_role) VALUES ($1, $2, $3)",
+            "WITH r AS (INSERT INTO app.rs_admin_role (id, account_id, sub_role) VALUES ($1, $2, $3) RETURNING account_id) INSERT INTO app.rs_admin_app_access (id, account_id, app) SELECT uuidv7(), r.account_id, v.app FROM r CROSS JOIN (VALUES ('patient_app'), ('practitioner_app'), ('corporate_web'), ('partner_portal'), ('public_site'), ('general')) AS v(app) ON CONFLICT (account_id, app) WHERE deleted_at IS NULL DO NOTHING",
             new_id(),
             id,
             r.as_str(),
@@ -392,7 +392,10 @@ impl Principals {
             let auth = AuthState::new(Arc::new(authenticator), Arc::new(Renderer));
             let (router, _) = PolicyRouter::<Captured>::new()
                 .routes(Policy::patient(), routes!(capture_patient))
-                .routes(Policy::rs_admin(&AdminSubRole::ALL), routes!(capture_admin))
+                .routes(
+                    Policy::rs_admin(&AdminSubRole::ALL).in_admin_app(authz::AdminApp::General),
+                    routes!(capture_admin),
+                )
                 .finish(Enforcement::new(
                     auth,
                     resolver.clone(),
@@ -465,6 +468,7 @@ impl Principals {
                 account_type: AccountType::Patient,
                 status: AccountStatus::Active,
                 sub_roles: vec![],
+                admin_apps: vec![],
             },
         );
         let addr = if with_ip {
@@ -490,6 +494,7 @@ impl Principals {
                 account_type: AccountType::RsAdmin,
                 status: AccountStatus::Active,
                 sub_roles: roles.to_vec(),
+                admin_apps: authz::AdminApp::ALL.to_vec(),
             },
         );
         let token = Self::token(&self.admin, "admin", subject);

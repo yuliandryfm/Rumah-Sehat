@@ -560,7 +560,7 @@ async fn events_are_mapped_masked_and_written_once() {
     let patient = insert_account(&e.app, "patient", "pasien", &kc_patient, PATIENT_EMAIL).await;
     let admin = insert_account(&e.app, "rs_admin", "admin", &kc_admin, ADMIN_EMAIL).await;
     sqlx::query!(
-        "INSERT INTO app.rs_admin_role (id, account_id, sub_role) VALUES ($1, $2, 'verifier')",
+        "WITH r AS (INSERT INTO app.rs_admin_role (id, account_id, sub_role) VALUES ($1, $2, 'verifier') RETURNING account_id) INSERT INTO app.rs_admin_app_access (id, account_id, app) SELECT uuidv7(), r.account_id, v.app FROM r CROSS JOIN (VALUES ('patient_app'), ('practitioner_app'), ('corporate_web'), ('partner_portal'), ('public_site'), ('general')) AS v(app) ON CONFLICT (account_id, app) WHERE deleted_at IS NULL DO NOTHING",
         new_id(),
         admin
     )
@@ -1143,7 +1143,7 @@ async fn first_admin_login_activates_pending_admin_account() {
             .unwrap();
     }
     sqlx::query!(
-        "INSERT INTO app.rs_admin_role (id, account_id, sub_role) VALUES ($1, $2, 'super_admin')",
+        "WITH r AS (INSERT INTO app.rs_admin_role (id, account_id, sub_role) VALUES ($1, $2, 'super_admin') RETURNING account_id) INSERT INTO app.rs_admin_app_access (id, account_id, app) SELECT uuidv7(), r.account_id, v.app FROM r CROSS JOIN (VALUES ('patient_app'), ('practitioner_app'), ('corporate_web'), ('partner_portal'), ('public_site'), ('general')) AS v(app) ON CONFLICT (account_id, app) WHERE deleted_at IS NULL DO NOTHING",
         new_id(),
         pending
     )
@@ -2337,7 +2337,7 @@ async fn activation_refreshes_the_account_cache_and_a_cache_failure_does_not_fai
         .unwrap();
     }
     sqlx::query!(
-        "INSERT INTO app.rs_admin_role (id, account_id, sub_role) VALUES ($1, $2, 'super_admin')",
+        "WITH r AS (INSERT INTO app.rs_admin_role (id, account_id, sub_role) VALUES ($1, $2, 'super_admin') RETURNING account_id) INSERT INTO app.rs_admin_app_access (id, account_id, app) SELECT uuidv7(), r.account_id, v.app FROM r CROSS JOIN (VALUES ('patient_app'), ('practitioner_app'), ('corporate_web'), ('partner_portal'), ('public_site'), ('general')) AS v(app) ON CONFLICT (account_id, app) WHERE deleted_at IS NULL DO NOTHING",
         new_id(),
         admin
     )

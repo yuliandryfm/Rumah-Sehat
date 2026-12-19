@@ -150,11 +150,12 @@ pub async fn find_account(
 
 // ----- TD-89(a): profil sesi admin untuk menu backoffice -----
 
-/// Email, status, dan sub-peran aktif (belum terhapus, ADR-003) satu akun admin Ruang Sehat.
+/// Email, status, sub-peran, dan aplikasi Back Office aktif (belum terhapus, ADR-003; CR-063) satu akun admin Ruang Sehat.
 pub(super) struct AdminProfileRow {
     pub(super) email: String,
     pub(super) status: String,
     pub(super) sub_roles: Vec<String>,
+    pub(super) admin_apps: Vec<String>,
 }
 
 /// Profil akun admin Ruang Sehat `account_id` langsung dari PostgreSQL tanpa cache (M-13: database sumber
@@ -167,7 +168,9 @@ pub(super) async fn admin_profile(
         AdminProfileRow,
         r#"SELECT a.email, a.status,
                   COALESCE(array_agg(r.sub_role ORDER BY r.sub_role)
-                           FILTER (WHERE r.sub_role IS NOT NULL), '{}') AS "sub_roles!"
+                           FILTER (WHERE r.sub_role IS NOT NULL), '{}') AS "sub_roles!",
+                  COALESCE((SELECT array_agg(x.app ORDER BY x.app) FROM app.rs_admin_app_access x
+                            WHERE x.account_id = a.id AND x.deleted_at IS NULL), '{}') AS "admin_apps!"
            FROM app.account a
            LEFT JOIN app.rs_admin_role r ON r.account_id = a.id AND r.deleted_at IS NULL
            WHERE a.id = $1 AND a.account_type = 'rs_admin' AND a.deleted_at IS NULL
@@ -180,16 +183,17 @@ pub(super) async fn admin_profile(
 
 // ----- F1-T33: resolver akun dan pencabutan sesi -----
 
-/// Akun untuk satu `(realm, subject)` beserta sub-peran admin aktif.
+/// Akun untuk satu `(realm, subject)` beserta sub-peran admin dan aplikasi Back Office aktif (CR-063).
 pub(super) struct AccountRow {
     pub(super) id: Uuid,
     pub(super) account_type: String,
     pub(super) status: String,
     pub(super) sub_roles: Vec<String>,
+    pub(super) admin_apps: Vec<String>,
 }
 
-/// Akun aktif (belum terhapus) untuk subjek Keycloak `subject` di realm `realm`, dengan sub-peran admin
-/// yang belum terhapus (ADR-003). Satu putaran ke database per permintaan yang tidak kena cache.
+/// Akun aktif (belum terhapus) untuk subjek Keycloak `subject` di realm `realm`, dengan sub-peran admin dan aplikasi
+/// Back Office yang belum terhapus (ADR-003, CR-063). Satu putaran ke database per permintaan yang tidak kena cache.
 pub(super) async fn account_by_subject(
     pool: &PgPool,
     realm: &str,
@@ -199,7 +203,9 @@ pub(super) async fn account_by_subject(
         AccountRow,
         r#"SELECT a.id, a.account_type, a.status,
                   COALESCE(array_agg(r.sub_role ORDER BY r.sub_role)
-                           FILTER (WHERE r.sub_role IS NOT NULL), '{}') AS "sub_roles!"
+                           FILTER (WHERE r.sub_role IS NOT NULL), '{}') AS "sub_roles!",
+                  COALESCE((SELECT array_agg(x.app ORDER BY x.app) FROM app.rs_admin_app_access x
+                            WHERE x.account_id = a.id AND x.deleted_at IS NULL), '{}') AS "admin_apps!"
            FROM app.account a
            LEFT JOIN app.rs_admin_role r ON r.account_id = a.id AND r.deleted_at IS NULL
            WHERE a.idp_realm = $1 AND a.idp_subject = $2 AND a.deleted_at IS NULL
