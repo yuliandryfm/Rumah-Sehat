@@ -72,6 +72,8 @@ pub enum RegistrationPrice {
 pub struct PayableRegistration {
     /// `patient_order.id`.
     pub order_id: Uuid,
+    /// Pasien pemilik pesanan (pemanggil): untuk gerbang persetujuan pembayaran (`privacy::api`, TD-739).
+    pub patient_id: Uuid,
     /// Nomor pesanan.
     pub order_number: String,
     /// Rekanan pelaksana.
@@ -141,6 +143,7 @@ pub async fn payable_registration(
     }
     Ok(PayableRegistration {
         order_id: row.order_id,
+        patient_id,
         order_number: row.order_number,
         partner_id: row.partner_id,
         awaiting_payment: status == OrderStatus::AwaitingPayment,

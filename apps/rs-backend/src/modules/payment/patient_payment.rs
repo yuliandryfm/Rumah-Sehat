@@ -4,12 +4,18 @@
 //! - [`options`]: ringkasan pembayaran satu pesanan: harga layanan (satu angka), PPN (Rp0, hanya layanan "Bebas PPN"
 //!   yang ditawari pembayaran, lihat `ordering::api::payable_registration`), metode bertarif segmen pasien berlaku
 //!   beserta biaya transaksi dan total yang dihitung server (AB-12: QRIS Rp0 bagi pasien), batas bayar PB-07, dan
-//!   percobaan terakhir (percobaan `pending` yang lewat masa berlaku tampil `expired`).
+//!   percobaan terakhir (percobaan `pending` yang lewat masa berlaku tampil `expired`). Pesanan "Menunggu pembayaran"
+//!   milik akun yang gerbang persetujuannya menolak (lihat [`start`]) tidak ditawari metode (`payable = false`).
 //! - [`start`]: membuat percobaan dengan kunci idempotensi dari aplikasi (UUID, juga `Request-Id` DOKU). Urutan:
-//!   (1) kepemilikan pesanan (pesanan pasien lain = `3001`), lalu isian; (2) pemeriksaan dan kutipan di luar transaksi:
-//!   pesanan "Menunggu pembayaran" dan PB-07 belum habis (`3210`), harga tersedia (`3213`), metode bertarif (`3211`),
-//!   tarif dan total sama dengan yang disetujui pasien (`3212`, US-801 AC5); (3) satu transaksi beraudit mengunci
-//!   proyeksi pesanan lalu percobaan: percobaan `pending` sebelumnya ditutup (`expired` bila lewat masa berlaku,
+//!   (1) kepemilikan pesanan (pesanan pasien lain = `3001`), lalu isian; kiriman ulang dengan kunci yang sama
+//!   mengembalikan percobaan itu (KU-05, sebelum gerbang, pola KEPUTUSAN-1779); (2) pemeriksaan dan kutipan di luar
+//!   transaksi: pesanan "Menunggu pembayaran" dan PB-07 belum habis (`3210`), gerbang persetujuan pasien
+//!   (`privacy::api::booking_consent_gate`, TD-739: "Persetujuan ditarik" `3221`, "Pemrosesan dibatasi" `3222`, versi
+//!   teks berlaku belum disetujui `3220`; US-1601 AC2, US-1603 AC6, US-104 AC4/AC5), harga tersedia (`3213`), metode
+//!   bertarif (`3211`), tarif dan total sama dengan yang disetujui pasien (`3212`, US-801 AC5); (3) satu transaksi
+//!   beraudit: gerbang persetujuan diulang sesudah kunci advisory persetujuan per pasien
+//!   (`booking_consent_gate_in_tx`, berurutan dengan penarikan dan persetujuan ulang), lalu mengunci proyeksi pesanan
+//!   lalu percobaan: percobaan `pending` sebelumnya ditutup (`expired` bila lewat masa berlaku,
 //!   `cancelled` alasan `method_switched` bila pasien berganti metode, US-802 AC4), harga terkunci (DD A8.6, AB-17) dan
 //!   percobaan `pending` ditulis sebelum penyedia dipanggil (ADR-015 butir 5); (4) instruksi lama dibatalkan di penyedia
 //!   bila didukung (best-effort; simulasi menjawab `Unsupported`); (5) penyedia dipanggil tanpa transaksi terbuka
@@ -43,6 +49,7 @@ use super::reference::GatewayOrderRef;
 use crate::modules::ordering::api::{
     self as ordering, LockedFee, OrderingError, PayableRegistration, RegistrationPrice,
 };
+use crate::modules::privacy::api::{self as privacy, BookingConsent, DraftPolicy, PrivacyError};
 use audit::{
     Actor, AuditContext, AuditEvent, AuditedTxError, Code, EventCode, FieldChange, FieldRule,
     ObjectPolicy, ObjectRef, Outcome, Source, SourceComponent, Value, in_audited_tx,
@@ -169,6 +176,23 @@ fn ordering_err(e: OrderingError) -> E {
     }
 }
 
+fn privacy_err(e: PrivacyError) -> E {
+    match e {
+        PrivacyError::Unavailable | PrivacyError::RateLimited => E::Database,
+        PrivacyError::Internal(what) => E::Internal(what),
+    }
+}
+
+/// Keputusan gerbang persetujuan → galat pembayaran tanpa efek (TD-739; US-104 AC5, US-1601 AC2, US-1603 AC6).
+fn consent_gate(gate: BookingConsent) -> Result<(), E> {
+    match gate {
+        BookingConsent::Allowed => Ok(()),
+        BookingConsent::ConsentWithdrawn => Err(E::ConsentWithdrawn),
+        BookingConsent::ProcessingRestricted => Err(E::ProcessingRestricted),
+        BookingConsent::CurrentVersionNotAccepted => Err(E::ConsentNotAccepted),
+    }
+}
+
 pub(super) fn parse_status(s: &str) -> Result<AttemptStatus, E> {
     AttemptStatus::parse(s).ok_or_else(|| corrupt("attempt_status"))
 }
@@ -271,6 +295,7 @@ pub(super) async fn options(
     pool: &PgPool,
     clock: &dyn Clock,
     payments: Option<&PatientPayments>,
+    drafts: DraftPolicy,
     principal: &Principal,
     order_id: Uuid,
 ) -> Result<PaymentOptions, E> {
@@ -287,7 +312,14 @@ pub(super) async fn options(
             .transpose()?
     };
     let max = payments.map_or(1, PatientPayments::max_instruction_minutes);
-    let payable = payable_minutes(&reg, now, max).is_ok();
+    let mut payable = payable_minutes(&reg, now, max).is_ok();
+    // TD-739: akun yang ditolak gerbang persetujuan tidak ditawari metode (alasannya di `GET /patient/v1/consent-status`).
+    if payable {
+        payable = privacy::booking_consent_gate(pool, clock, drafts, reg.patient_id)
+            .await
+            .map_err(privacy_err)?
+            .allowed();
+    }
     let price = match reg.price {
         RegistrationPrice::Ready(p) => Some(p),
         RegistrationPrice::TaxNotSupported | RegistrationPrice::Unavailable => None,
@@ -439,6 +471,7 @@ pub(super) async fn start(
     pool: &PgPool,
     clock: &dyn Clock,
     payments: Option<&PatientPayments>,
+    drafts: DraftPolicy,
     principal: &Principal,
     order_id: Uuid,
     input: Result<StartInput, E>,
@@ -473,6 +506,13 @@ pub(super) async fn start(
     let now = clock.now();
     let max = payments.max_instruction_minutes();
     payable_minutes(&reg, now, max)?;
+    // TD-739: sebelum harga dikutip dan sebelum apa pun ditulis atau penyedia dihubungi.
+    let patient_id = reg.patient_id;
+    consent_gate(
+        privacy::booking_consent_gate(pool, clock, drafts, patient_id)
+            .await
+            .map_err(privacy_err)?,
+    )?;
     let RegistrationPrice::Ready(price) = reg.price else {
         tracing::warn!(patient_order_id = %order_id, "patient_payment_price_not_ready");
         return Err(E::NotReady);
@@ -493,6 +533,12 @@ pub(super) async fn start(
     let key = input.idempotency_key;
     let result = in_audited_tx(pool, clock, move |conn| {
         Box::pin(async move {
+            // Gerbang persetujuan diulang sesudah kunci advisory per pasien (penarikan atau persetujuan ulang yang
+            // bersamaan berjalan berurutan dengan transaksi ini), sebelum proyeksi pesanan dikunci.
+            let gate = privacy::booking_consent_gate_in_tx(&mut *conn, patient_id, now, drafts)
+                .await
+                .map_err(privacy_err)?;
+            consent_gate(gate)?;
             let locked = ordering::lock_registration_in_tx(&mut *conn, order_id)
                 .await
                 .map_err(ordering_err)?

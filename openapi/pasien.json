@@ -1045,7 +1045,7 @@
         "tags": [
           "payment"
         ],
-        "summary": "Bayar pendaftaran klinik/lab Anda dengan metode terpilih (US-802 AC1, AC4; US-801 AC5): harga dikunci, pembayaran\ndibuat di payment gateway dengan nominal sama dengan total yang disetujui, lalu aplikasi diarahkan ke halaman\npembayaran. Instruksi aktif sebelumnya ditutup (berganti metode). Kiriman ulang dengan `Idempotency-Key` dan isian\nyang sama mengembalikan instruksi yang sama.",
+        "summary": "Bayar pendaftaran klinik/lab Anda dengan metode terpilih (US-802 AC1, AC4; US-801 AC5): harga dikunci, pembayaran\ndibuat di payment gateway dengan nominal sama dengan total yang disetujui, lalu aplikasi diarahkan ke halaman\npembayaran. Instruksi aktif sebelumnya ditutup (berganti metode). Kiriman ulang dengan `Idempotency-Key` dan isian\nyang sama mengembalikan instruksi yang sama. Pembayaran baru ditolak tanpa efek bila persetujuan pemrosesan data\nditarik, pemrosesan dibatasi, atau versi teks berlaku belum disetujui (gerbang yang sama dengan pemesanan).",
         "operationId": "clinic_lab_registration_payment_start",
         "parameters": [
           {
@@ -1129,7 +1129,7 @@
             }
           },
           "409": {
-            "description": "3210: pesanan tidak dapat dibayar (bukan Menunggu pembayaran atau batas bayar habis). 3211: metode tidak tersedia. 3212: total berubah; tampilkan total terbaru dan minta persetujuan. 3213: pembayaran belum dapat dibuat. 3006: kunci idempotensi dipakai dengan isian berbeda. 3005: status berubah bersamaan; coba lagi.",
+            "description": "3210: pesanan tidak dapat dibayar (bukan Menunggu pembayaran atau batas bayar habis). 3211: metode tidak tersedia. 3212: total berubah; tampilkan total terbaru dan minta persetujuan. 3213: pembayaran belum dapat dibuat. 3220: versi teks persetujuan pemrosesan data yang berlaku belum disetujui (US-104 AC5). 3221: persetujuan ditarik (US-1601 AC2). 3222: pemrosesan dibatasi (US-1603 AC6). 3006: kunci idempotensi dipakai dengan isian berbeda. 3005: status berubah bersamaan; coba lagi.",
             "content": {
               "application/json": {
                 "schema": {
@@ -9450,7 +9450,7 @@
           },
           "payable": {
             "type": "boolean",
-            "description": "Pesanan \"Menunggu pembayaran\", batas bayar belum habis, dan pembayaran dapat dibuat."
+            "description": "Pesanan \"Menunggu pembayaran\", batas bayar belum habis, dan pembayaran dapat dibuat. Juga `false` bila\npersetujuan pemrosesan data pasien ditarik, pemrosesan dibatasi, atau versi teks berlaku belum disetujui (keadaan\ndari `GET /patient/v1/consent-status`)."
           },
           "payment_due_at": {
             "type": [

@@ -182,7 +182,8 @@ export interface paths {
          * Bayar pendaftaran klinik/lab Anda dengan metode terpilih (US-802 AC1, AC4; US-801 AC5): harga dikunci, pembayaran
          *     dibuat di payment gateway dengan nominal sama dengan total yang disetujui, lalu aplikasi diarahkan ke halaman
          *     pembayaran. Instruksi aktif sebelumnya ditutup (berganti metode). Kiriman ulang dengan `Idempotency-Key` dan isian
-         *     yang sama mengembalikan instruksi yang sama.
+         *     yang sama mengembalikan instruksi yang sama. Pembayaran baru ditolak tanpa efek bila persetujuan pemrosesan data
+         *     ditarik, pemrosesan dibatasi, atau versi teks berlaku belum disetujui (gerbang yang sama dengan pemesanan).
          */
         post: operations["clinic_lab_registration_payment_start"];
         delete?: never;
@@ -2655,7 +2656,11 @@ export interface components {
             methods: components["schemas"]["PatientPaymentMethodDto"][];
             /** @example 01890a5d-ac96-774b-bcce-b302099a8055 */
             order_id: string;
-            /** @description Pesanan "Menunggu pembayaran", batas bayar belum habis, dan pembayaran dapat dibuat. */
+            /**
+             * @description Pesanan "Menunggu pembayaran", batas bayar belum habis, dan pembayaran dapat dibuat. Juga `false` bila
+             *     persetujuan pemrosesan data pasien ditarik, pemrosesan dibatasi, atau versi teks berlaku belum disetujui (keadaan
+             *     dari `GET /patient/v1/consent-status`).
+             */
             payable: boolean;
             /**
              * Format: date-time
@@ -4385,7 +4390,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description 3210: pesanan tidak dapat dibayar (bukan Menunggu pembayaran atau batas bayar habis). 3211: metode tidak tersedia. 3212: total berubah; tampilkan total terbaru dan minta persetujuan. 3213: pembayaran belum dapat dibuat. 3006: kunci idempotensi dipakai dengan isian berbeda. 3005: status berubah bersamaan; coba lagi. */
+            /** @description 3210: pesanan tidak dapat dibayar (bukan Menunggu pembayaran atau batas bayar habis). 3211: metode tidak tersedia. 3212: total berubah; tampilkan total terbaru dan minta persetujuan. 3213: pembayaran belum dapat dibuat. 3220: versi teks persetujuan pemrosesan data yang berlaku belum disetujui (US-104 AC5). 3221: persetujuan ditarik (US-1601 AC2). 3222: pemrosesan dibatasi (US-1603 AC6). 3006: kunci idempotensi dipakai dengan isian berbeda. 3005: status berubah bersamaan; coba lagi. */
             409: {
                 headers: {
                     [name: string]: unknown;

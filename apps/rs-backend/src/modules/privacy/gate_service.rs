@@ -1,4 +1,5 @@
-//! Gerbang persetujuan untuk pemesanan baru (T1 persetujuan EP-16), dipakai modul pemesanan lewat `privacy::api`.
+//! Gerbang persetujuan untuk pemesanan baru (T1 persetujuan EP-16), dipakai modul pemesanan lewat `privacy::api`, dan
+//! untuk pembuatan percobaan pembayaran pesanan pasien oleh modul `payment` (TD-739).
 //!
 //! - US-1601 AC2 dan US-1603 AC6 (TD-708): akun berstatus "Persetujuan ditarik" (`consent_withdrawn`) atau
 //!   "Pemrosesan dibatasi" (`restricted`) tidak dapat memesan layanan baru. Status dibaca lewat `profile::api`.

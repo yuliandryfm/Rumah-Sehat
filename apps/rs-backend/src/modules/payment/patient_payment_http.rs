@@ -182,7 +182,9 @@ impl PatientPaymentAttemptDto {
 pub(super) struct PatientPaymentOptionsDto {
     #[schema(example = "01890a5d-ac96-774b-bcce-b302099a8055")]
     order_id: String,
-    /// Pesanan "Menunggu pembayaran", batas bayar belum habis, dan pembayaran dapat dibuat.
+    /// Pesanan "Menunggu pembayaran", batas bayar belum habis, dan pembayaran dapat dibuat. Juga `false` bila
+    /// persetujuan pemrosesan data pasien ditarik, pemrosesan dibatasi, atau versi teks berlaku belum disetujui (keadaan
+    /// dari `GET /patient/v1/consent-status`).
     payable: bool,
     /// Harga layanan (satu angka); kosong bila pembayaran belum dapat dibuat.
     service_price_idr: Option<i64>,
@@ -441,6 +443,7 @@ async fn payment_options(
             state.pool(),
             state.clock(),
             state.patient_payments(),
+            state.consent_draft_policy(),
             &principal,
             order_id(&raw)?,
         )
@@ -457,7 +460,8 @@ async fn payment_options(
 /// Bayar pendaftaran klinik/lab Anda dengan metode terpilih (US-802 AC1, AC4; US-801 AC5): harga dikunci, pembayaran
 /// dibuat di payment gateway dengan nominal sama dengan total yang disetujui, lalu aplikasi diarahkan ke halaman
 /// pembayaran. Instruksi aktif sebelumnya ditutup (berganti metode). Kiriman ulang dengan `Idempotency-Key` dan isian
-/// yang sama mengembalikan instruksi yang sama.
+/// yang sama mengembalikan instruksi yang sama. Pembayaran baru ditolak tanpa efek bila persetujuan pemrosesan data
+/// ditarik, pemrosesan dibatasi, atau versi teks berlaku belum disetujui (gerbang yang sama dengan pemesanan).
 #[utoipa::path(
     post,
     path = "/patient/v1/clinic-lab-registrations/{order_id}/payment-attempts",
@@ -475,7 +479,7 @@ async fn payment_options(
         (status = 401, description = R401, body = ErrorEnvelope, content_type = "application/json"),
         (status = 403, description = R403, body = ErrorEnvelope, content_type = "application/json"),
         (status = 404, description = "3001: pesanan tidak ditemukan.", body = ErrorEnvelope, content_type = "application/json"),
-        (status = 409, description = "3210: pesanan tidak dapat dibayar (bukan Menunggu pembayaran atau batas bayar habis). 3211: metode tidak tersedia. 3212: total berubah; tampilkan total terbaru dan minta persetujuan. 3213: pembayaran belum dapat dibuat. 3006: kunci idempotensi dipakai dengan isian berbeda. 3005: status berubah bersamaan; coba lagi.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 409, description = "3210: pesanan tidak dapat dibayar (bukan Menunggu pembayaran atau batas bayar habis). 3211: metode tidak tersedia. 3212: total berubah; tampilkan total terbaru dan minta persetujuan. 3213: pembayaran belum dapat dibuat. 3220: versi teks persetujuan pemrosesan data yang berlaku belum disetujui (US-104 AC5). 3221: persetujuan ditarik (US-1601 AC2). 3222: pemrosesan dibatasi (US-1603 AC6). 3006: kunci idempotensi dipakai dengan isian berbeda. 3005: status berubah bersamaan; coba lagi.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 413, description = "1005: badan permintaan terlalu besar.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 415, description = "1004: badan bukan application/json.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 422, description = "1001: isian tidak valid atau field tidak dikenal.", body = ErrorEnvelope, content_type = "application/json"),
@@ -503,6 +507,7 @@ async fn start_payment(
             state.pool(),
             state.clock(),
             state.patient_payments(),
+            state.consent_draft_policy(),
             &principal,
             id,
             input,

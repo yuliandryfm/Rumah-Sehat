@@ -12,8 +12,11 @@
 //! capture; job kedaluwarsa PB-07 (TD-749 butir d) menjadikan pesanan "Kedaluwarsa", menutup instruksi, melepas
 //! penahanan slot, idempoten, dan dana terlambat tetap `late_unavailable`; bukti pembayaran (US-804 AC1) hanya untuk
 //! pemilik pesanan yang sudah dibayar; pembayaran berhasil memberi tahu pemilik pesanan sekali lewat email berisi bukti
-//! lengkap dan di dalam aplikasi (TD-750 butir a, matriks EP-10), tidak untuk nominal berbeda atau kedaluwarsa. Tanpa
-//! variabel database, test GAGAL (tidak dilewati).
+//! lengkap dan di dalam aplikasi (TD-750 butir a, matriks EP-10), tidak untuk nominal berbeda atau kedaluwarsa; gerbang
+//! persetujuan pembayaran (TD-739): akun "Persetujuan ditarik" `3221`, "Pemrosesan dibatasi" `3222`, versi berlaku
+//! belum disetujui `3220` tanpa efek dan tanpa metode di ringkasan, kiriman ulang tetap idempoten, dan penarikan yang
+//! di-commit selama pembayaran menunggu kunci persetujuan menang. Tanpa variabel database, test GAGAL (tidak
+//! dilewati).
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -1811,4 +1814,215 @@ async fn paid_registration_mails_the_receipt_to_its_owner() {
         );
     }
     assert_eq!(w.outbox_rows(o.partner_id).await, 0);
+}
+
+/// Status pemrosesan pasien langsung di tabel (jalur tulis sungguhan diuji di `privacy_consent_withdrawal`).
+async fn set_processing_status(app: &PgPool, patient: Uuid, status: &str) {
+    sqlx::query(
+        "UPDATE app.patient SET processing_status = $2, processing_status_changed_at = now() WHERE id = $1",
+    )
+    .bind(patient)
+    .bind(status)
+    .execute(app)
+    .await
+    .unwrap();
+}
+
+/// Kunci kedua kunci advisory persetujuan per pasien (sama dengan `privacy` `patient_lock_key`: 4 byte terakhir ID).
+fn consent_lock_key(patient: Uuid) -> i32 {
+    let [.., b12, b13, b14, b15] = *patient.as_bytes();
+    i32::from_be_bytes([b12, b13, b14, b15])
+}
+
+/// Jumlah event audit berobjek pesanan `order` (event percobaan tidak mungkin ada bila tidak ada percobaan).
+async fn order_event_count(w: &World, order: Uuid) -> usize {
+    w.events_of(&order.hyphenated().to_string()).await.len()
+}
+
+// trace: US-1601 AC2 ("pemesanan baru ditolak"; data tidak lagi dikirim ke rekanan), US-1603 AC6 (efek sama →
+// 3222), US-104 AC4/AC5 (versi berlaku belum disetujui → 3220), TD-739 (alur pembayaran menolak pesanan
+// "Menunggu pembayaran" akun ditarik/dibatasi), TD-708, KU-05 (kiriman ulang tetap instruksi yang sama)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn withdrawn_or_restricted_patient_cannot_start_a_payment_until_consent_is_restored() {
+    let w = world(Payments::Simulation).await;
+    let p = w.patient().await;
+    let o = w.order(&p, Some("exempt")).await;
+    let opts = w.options(&p, o.id).await;
+    assert_eq!(opts["payable"], true, "{opts}");
+    let qris = method(&opts, "QRIS").clone();
+    let before = order_event_count(&w, o.id).await;
+
+    for (status, code) in [("consent_withdrawn", "3221"), ("restricted", "3222")] {
+        set_processing_status(&w.app, p.patient_id, status).await;
+        // Ringkasan tetap terbaca, tetapi tidak menawarkan metode.
+        let blocked = w.options(&p, o.id).await;
+        assert_eq!(
+            (&blocked["payable"], &blocked["methods"]),
+            (&json!(false), &json!([])),
+            "{status}: {blocked}"
+        );
+        assert_eq!(blocked["service_price_idr"], PRICE, "{blocked}");
+        assert!(blocked["payment_due_at"].is_string(), "{blocked}");
+        let r = w.pay(&p, o.id, new_id(), &pay_body(&qris)).await;
+        assert_eq!((r.status, rc(&r).as_str()), (409, code), "{}", r.body);
+        assert_eq!(r.header("cache-control"), Some("no-store"));
+        // Tanpa efek: tanpa percobaan, harga terkunci, event, atau pesan ke rekanan.
+        assert_eq!(w.counts(o.id).await, (0, 0, 0));
+        let locks: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM app.order_price_lock WHERE patient_order_id = $1",
+        )
+        .bind(o.id)
+        .fetch_one(&w.app)
+        .await
+        .unwrap();
+        assert_eq!(locks, 0);
+        assert_eq!(order_event_count(&w, o.id).await, before);
+        assert_eq!(w.order_status(o.id).await.0, "awaiting_payment");
+    }
+    common::assert_gagal(
+        "POST",
+        "/patient/v1/clinic-lab-registrations/{order_id}/payment-attempts",
+    );
+
+    // Persetujuan kembali (status normal): pembayaran dapat dibuat; kiriman ulang dengan kunci yang sama sesudah
+    // penarikan berikutnya mengembalikan instruksi yang sama (KU-05), kunci baru ditolak.
+    set_processing_status(&w.app, p.patient_id, "normal").await;
+    let key = new_id();
+    let r = w.pay(&p, o.id, key, &pay_body(&qris)).await;
+    assert_eq!((r.status, rc(&r).as_str()), (200, "0000"), "{}", r.body);
+    let attempt = r.json()["data"]["attempt"]["payment_attempt_id"].clone();
+    set_processing_status(&w.app, p.patient_id, "consent_withdrawn").await;
+    let again = w.pay(&p, o.id, key, &pay_body(&qris)).await;
+    assert_eq!(
+        (again.status, rc(&again).as_str()),
+        (200, "0000"),
+        "{}",
+        again.body
+    );
+    assert_eq!(
+        again.json()["data"]["attempt"]["payment_attempt_id"],
+        attempt
+    );
+    let fresh = w.pay(&p, o.id, new_id(), &pay_body(&qris)).await;
+    assert_eq!(
+        (fresh.status, rc(&fresh).as_str()),
+        (409, "3221"),
+        "{}",
+        fresh.body
+    );
+    assert_eq!(w.counts(o.id).await, (1, 0, 0));
+    assert_eq!(
+        w.attempt_status(attempt.as_str().unwrap()).await.0,
+        "pending",
+        "instruksi yang sudah dibuat tidak ditutup oleh penolakan"
+    );
+    set_processing_status(&w.app, p.patient_id, "normal").await;
+}
+
+// trace: US-104 AC4/AC5 (butir wajib versi teks berlaku tidak lagi disetujui → pembayaran baru ditolak 3220),
+// TD-736, TD-739
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn patient_without_current_consent_cannot_start_a_payment() {
+    let w = world(Payments::Simulation).await;
+    let p = w.patient().await;
+    let o = w.order(&p, Some("exempt")).await;
+    let qris = method(&w.options(&p, o.id).await, "QRIS").clone();
+    // Bukti terakhir satu butir wajib versi berlaku = ditarik, status pemrosesan tetap normal (data sintetis).
+    let (version, item): (Uuid, Uuid) = sqlx::query_as(
+        "SELECT r.consent_text_version_id, r.consent_item_id FROM app.consent_record r \
+          WHERE r.patient_id = $1 AND r.action = 'granted' ORDER BY r.created_at, r.id LIMIT 1",
+    )
+    .bind(p.patient_id)
+    .fetch_one(&w.app)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO app.consent_record \
+           (id, patient_id, consent_text_version_id, consent_item_id, action, channel, correlation_id) \
+         VALUES ($1, $2, $3, $4, 'withdrawn', 'patient_app', $5)",
+    )
+    .bind(new_id())
+    .bind(p.patient_id)
+    .bind(version)
+    .bind(item)
+    .bind(new_id())
+    .execute(&w.app)
+    .await
+    .unwrap();
+    let opts = w.options(&p, o.id).await;
+    assert_eq!(
+        (&opts["payable"], &opts["methods"]),
+        (&json!(false), &json!([]))
+    );
+    let r = w.pay(&p, o.id, new_id(), &pay_body(&qris)).await;
+    assert_eq!((r.status, rc(&r).as_str()), (409, "3220"), "{}", r.body);
+    assert_eq!(w.counts(o.id).await, (0, 0, 0));
+}
+
+// trace: US-1601 AC2 (penarikan yang bersamaan dengan pembayaran tidak menghasilkan instruksi baru), TD-739; gerbang
+// diulang di transaksi pembuatan sesudah kunci advisory persetujuan per pasien (namespace 1501, KEPUTUSAN-1779)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn withdrawal_committed_while_a_payment_waits_on_the_consent_lock_wins() {
+    let w = world(Payments::Simulation).await;
+    let p = w.patient().await;
+    let o = w.order(&p, Some("exempt")).await;
+    let qris = method(&w.options(&p, o.id).await, "QRIS").clone();
+    let lock_key = consent_lock_key(p.patient_id);
+
+    // Penarikan yang belum di-commit memegang kunci persetujuan pasien.
+    let mut tx = w.app.begin().await.unwrap();
+    sqlx::query("SELECT pg_advisory_xact_lock(1501, $1)")
+        .bind(lock_key)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    sqlx::query(
+        "UPDATE app.patient SET processing_status = 'consent_withdrawn', processing_status_changed_at = now() \
+          WHERE id = $1",
+    )
+    .bind(p.patient_id)
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+
+    // Pemeriksaan awal (tanpa kunci) masih melihat "normal"; transaksi pembuatan menunggu kunci.
+    let (addr, token, path, body) = (
+        w.addr,
+        p.token.clone(),
+        attempts_path(o.id),
+        pay_body(&qris),
+    );
+    let pending = tokio::spawn(async move {
+        let auth = format!("Authorization: Bearer {token}");
+        let idem = format!("Idempotency-Key: {}", new_id());
+        common::request_json(addr, "POST", &path, &[auth.as_str(), idem.as_str()], &body).await
+    });
+    let mut waited = false;
+    for _ in 0..200 {
+        let waiting: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted \
+               AND classid = 1501::oid AND objid::bigint = ($1::bigint & 4294967295) AND objsubid = 2",
+        )
+        .bind(i64::from(lock_key))
+        .fetch_one(&w.app)
+        .await
+        .unwrap();
+        if waiting > 0 {
+            waited = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(
+        waited,
+        "pembayaran tidak pernah menunggu kunci persetujuan pasien"
+    );
+    tx.commit().await.unwrap();
+
+    let r = pending.await.unwrap();
+    common::assert_envelope("POST", &attempts_path(o.id), &r);
+    assert_eq!((r.status, rc(&r).as_str()), (409, "3221"), "{}", r.body);
+    assert_eq!(w.counts(o.id).await, (0, 0, 0));
+    assert_eq!(w.order_status(o.id).await.0, "awaiting_payment");
+    set_processing_status(&w.app, p.patient_id, "normal").await;
 }

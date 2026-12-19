@@ -124,6 +124,12 @@ pub enum PatientPaymentError {
     NotReady,
     /// Bukti pembayaran belum ada karena pesanan belum dibayar (409 `3214`, US-804).
     ReceiptUnavailable,
+    /// Butir wajib versi teks persetujuan berlaku belum disetujui (409 `3220`, US-104 AC4/AC5; TD-739).
+    ConsentNotAccepted,
+    /// Akun "Persetujuan ditarik" (409 `3221`, US-1601 AC2; TD-739).
+    ConsentWithdrawn,
+    /// Akun "Pemrosesan dibatasi" (409 `3222`, US-1603 AC6; TD-739).
+    ProcessingRestricted,
     /// Penyedia tidak menjawab dalam batas waktu (504 `4001`).
     UpstreamTimeout,
     /// Penyedia menjawab galat atau jawaban tidak sah (502 `4002`).
@@ -151,6 +157,9 @@ impl fmt::Display for PatientPaymentError {
             Self::TotalChanged => f.write_str("total berubah"),
             Self::NotReady => f.write_str("pembayaran belum dapat dibuat"),
             Self::ReceiptUnavailable => f.write_str("bukti pembayaran belum tersedia"),
+            Self::ConsentNotAccepted => f.write_str("persetujuan versi berlaku belum diberikan"),
+            Self::ConsentWithdrawn => f.write_str("persetujuan ditarik"),
+            Self::ProcessingRestricted => f.write_str("pemrosesan dibatasi"),
             Self::UpstreamTimeout => f.write_str("penyedia tidak menjawab"),
             Self::UpstreamBadGateway => f.write_str("penyedia menjawab galat"),
             Self::Database => f.write_str("database tidak tersedia"),
@@ -176,6 +185,9 @@ impl ApiError for PatientPaymentError {
             Self::TotalChanged => codes::ORDER_PAYMENT_TOTAL_CHANGED,
             Self::NotReady => codes::ORDER_PAYMENT_NOT_READY,
             Self::ReceiptUnavailable => codes::ORDER_PAYMENT_RECEIPT_UNAVAILABLE,
+            Self::ConsentNotAccepted => codes::BOOKING_CONSENT_NOT_ACCEPTED,
+            Self::ConsentWithdrawn => codes::BOOKING_CONSENT_WITHDRAWN,
+            Self::ProcessingRestricted => codes::BOOKING_PROCESSING_RESTRICTED,
             Self::UpstreamTimeout => codes::UPSTREAM_TIMEOUT,
             Self::UpstreamBadGateway => codes::UPSTREAM_BAD_GATEWAY,
             Self::Database => codes::UNAVAILABLE,
@@ -229,7 +241,7 @@ mod tests {
     }
 
     // trace: US-802 AC4 (3210), US-801 AC1/AB-12 (3211), US-801 AC5 (3212), US-802 AC1 (3213), US-804 AC1 (3214), KU-03,
-    // KU-05
+    // KU-05, TD-739 (US-104 AC5 3220, US-1601 AC2 3221, US-1603 AC6 3222)
     #[test]
     fn patient_payment_errors_map_to_registered_codes() {
         let cases = [
@@ -241,6 +253,9 @@ mod tests {
             (PatientPaymentError::TotalChanged, "3212", 409),
             (PatientPaymentError::NotReady, "3213", 409),
             (PatientPaymentError::ReceiptUnavailable, "3214", 409),
+            (PatientPaymentError::ConsentNotAccepted, "3220", 409),
+            (PatientPaymentError::ConsentWithdrawn, "3221", 409),
+            (PatientPaymentError::ProcessingRestricted, "3222", 409),
             (PatientPaymentError::UpstreamTimeout, "4001", 504),
             (PatientPaymentError::UpstreamBadGateway, "4002", 502),
             (PatientPaymentError::Database, "9003", 503),
