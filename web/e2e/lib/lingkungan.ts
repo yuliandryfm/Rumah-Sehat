@@ -27,6 +27,8 @@ export const E2E = {
    * butir 4).
    */
   kodeWa: (): string => wajib("E2E_OTP_CODE"),
+  /** Mode faktor WhatsApp stack E2E (ADR-037): `outbound` (bawaan, kode tetap) atau `reverse` (simulator pesan masuk). */
+  modeWa: (): string => process.env["E2E_WA_MODE"] ?? "outbound",
   direktoriKerja: (): string => wajib("E2E_KERJA"),
   kcAdmin: (): { user: string; password: string } => ({
     user: wajib("E2E_KC_ADMIN_USER"),

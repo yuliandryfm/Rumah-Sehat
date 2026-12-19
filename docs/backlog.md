@@ -1599,6 +1599,13 @@ Keputusan: **Diterima** `[USER]` Telegram 2026-12-07 (disetujui user, diteruskan
 | TD-765 | KEPUTUSAN-1833: (a) repo mobile menambah teks untuk `template_code` `registration_checked_in` ("Check-in berhasil" / "Kedatangan Anda sudah dicatat klinik/lab. Lihat detail pendaftaran."), `registration_completed` ("Layanan selesai" / "Pendaftaran klinik/lab Anda sudah selesai. Lihat detail pendaftaran."), `registration_no_show` ("Pasien tidak hadir" / "Tidak ada check-in sampai hari jadwal berakhir, sehingga pesanan ditutup. Sesuai ketentuan, pembayaran tidak dikembalikan."); (b) PRD EP-10 baris "Perubahan status lain" belum menyebut check-in, selesai, pasien tidak hadir pendaftaran klinik/lab (KEPUTUSAN-1831) dan PRD US-404 AC3 belum memuat KEPUTUSAN-1827 — revisi PRD | Tahap 8 (repo mobile, dokumen PRD) | Terbuka |
 | TD-766 | Verifikasi ulang rekanan (KEPUTUSAN-1834–1837): (a) tombol Buka/Tolak/Setujui baris dokumen izin saling tumpuk di 390 px pada detail rekanan (sudah ada sebelumnya); (b) setelah jenis rekanan berubah, penawaran layanan lama yang tidak cocok dengan jenis baru tetap ada — perapian belum ditetapkan (pertanyaan owner tertunda; kini Verifikator merapikan lewat menu Layanan dan harga rekanan); (c) pendaftaran belum dibayar selama verifikasi ulang tidak dapat dibayar: diterima (KEPUTUSAN-1842, owner A), tidak perlu perubahan | Tahap 8 Back Office | Terbuka |
 | TD-768 | Sisa TD-739 bagian pembayaran (KEPUTUSAN-1840): (a) instruksi bayar (QRIS/VA) yang dibuat sebelum penarikan persetujuan tetap dapat dibayar; dana yang masuk sesudah penarikan tetap mengonfirmasi pesanan dan mengirim `order_paid` ke rekanan — menunggu jawaban owner dan jalur refund; (b) kiriman ulang dengan kunci idempotensi yang sama sesudah penarikan masih memanggil penyedia dengan `Request-Id` yang sama bila panggilan pertama habis waktu; (c) aplikasi mobile (repo terpisah) menangani 3220–3222 di layar Bayar dan menjelaskan `payable=false` lewat `GET /patient/v1/consent-status` | Tahap 8 Aplikasi Pasien | Terbuka |
+| TD-769 | CR-062: penyimpanan tantangan reverse OTP bersama antarhost sebelum production (kini di memori per host, sama dengan TD-159) | Tahap 8 CR-062 | Terbuka |
+| TD-770 | CR-062: pengguna dengan nama pengguna WhatsApp dapat tiba tanpa nomor telepon (BSUID, SRC-1977): tolak dan arahkan ke cara lain, atau cocokkan BSUID yang disimpan saat pendaftaran nomor (pertanyaan owner) | Tahap 8 CR-062 | Terbuka |
+| TD-771 | CR-062 R4: `rs-wa-enroll` (aktivasi/pemulihan nomor) mode reverse; sampai selesai, lingkungan dengan `factor-mode=reverse` tetap butuh pengirim keluar | Tahap 8 CR-062 | Terbuka |
+| TD-772 | CR-062 R5: skenario `keycloak-check` untuk mode reverse | Tahap 8 CR-062 | Terbuka |
+| TD-773 | CR-062: QR untuk pengguna desktop; "Buat kode baru" jadi tombol utama saat tantangan tertutup; jarak huruf catatan kecil; tangkapan tombol "Kirim lewat WhatsApp" (butuh nomor bisnis di E2E) | Tahap 8 CR-062 | Terbuka |
+| TD-774 | CR-062 R6: adaptor penyedia WhatsApp nyata: tanda tangan webhook atas body mentah (pembanding waktu konstan sebelum parse), jendela replay dari `timestamp`, deduplikasi ≥36 jam (SRC-1976), urutan cek di `reverse.rs` (ID pesan dicatat "seen" setelah batas laju, bukan sebelum), nomor bisnis production `WA_BUSINESS_NUMBER`; penyedia dan nomor `[TIDAK DIKETAHUI]` | Tahap 8 CR-062 | Terbuka |
+| TD-775 | Demo 4e00d0f: worker mencatat `appointment_reminder_round_failed` ("database tidak tersedia") tiap putaran; data PB-08 benar dan PostgreSQL tidak mencatat ERROR, penyebab di sisi klien (acquire pool/decode) belum diketahui; galat asli ditelan `map_err(|_| OrderingError::Database)` di `ordering/reminder.rs` | Tahap 8 Aplikasi Pasien | Terbuka |
 
 _Belum ada._
 
@@ -1627,6 +1634,22 @@ Diajukan: 2026-12-08 `[USER]` Telegram 14:08 UTC: "label paket pada menu pesanan
 Isi: label UI "Paket" menjadi "Layanan" di wizard, ringkasan, daftar/detail pesanan, katalog, dan Beranda (nama field API dan `?paket=` tetap); filter jenis layanan (`package_kind`) dan provider (`partner_name`) di langkah pilih layanan, sisi klien karena `GET /v1/corporate/catalog` tidak berpaginasi; kartu menampilkan provider dan kota. Nama provider berasal dari data katalog (integrasi rekanan); merek nyata tidak dipakai di data demo tanpa konfirmasi kemitraan.
 
 Dampak: web saja, T2; tanpa backend. Dokumen PRD US-1905/US-1906 perlu penyesuaian istilah (TD-597).
+### CR-063: Back Office pilih aplikasi dan hak admin per aplikasi
+
+Diajukan: 2026-12-19 `[USER]` Telegram 10:45 UTC ("backoffice ini mengatur beberapa aplikasi. saya mau setelah login akan muncul seperting landing page untuk memilih aplikasi mana yg akan diubah") dan 10:51 UTC ("implikasinya kita bisa set user role agar bisa mengakses back office tiap aplikasinya"). Jawaban A 10:57 UTC: sub-peran admin tetap, ditambah daftar aplikasi yang boleh diakses per admin. Pembagian menu ke 6 aplikasi (Aplikasi Pasien, Aplikasi Tenaga Kesehatan, Web Korporat, Portal Rekanan, Situs Ruang Sehat, Umum) diterima 11:02 UTC ("saya allow untuk perubahannya, tidak perlu tanya terus"). Status: Berjalan.
+
+Isi: halaman "Pilih aplikasi" setelah login; menu sesuai aplikasi terpilih dan sub-peran; pengaturan aplikasi per admin di Kelola admin; pembatasan juga di backend (setiap rute backoffice milik tepat satu aplikasi); admin yang sudah ada mendapat semua aplikasi.
+
+Dampak: T1 (otorisasi, ADR-012): migrasi akses aplikasi per admin, audit pemberian/pencabutan, rute backoffice, BFF dan layar Back Office.
+
+### CR-062: Verifikasi WhatsApp dengan reverse OTP
+
+Diajukan: 2026-12-19 `[USER]` Telegram 10:08 UTC ("verifikasi OTP WhatsApp kita gunakan konsep reverse OTP"), 10:09 UTC ("jadikan prioritas, kerjakan sekarang"), 10:18 UTC ("kodenya disembunyikan saja agar tidak bisa di tangkap di tengah jalan, kemudian berikan verifikasi antara nomer yg mendaftar di sistem dan nomer pengirim kode verifikasinya. harus sama untuk verifikasi"). Status: Berjalan.
+
+Isi: pengguna mengirim pesan WhatsApp berisi kode dari nomornya sendiri ke nomor bisnis Ruang Sehat lewat tombol "Kirim lewat WhatsApp" (kode tidak ditampilkan di layar); server menerima pesan masuk (webhook penyedia), mencocokkan kode dan nomor pengirim dengan nomor terdaftar; tidak sama = gagal. Penyedia WhatsApp pihak ketiga dan nomor bisnis `[TIDAK DIKETAHUI]` (menunggu owner); dibangun dulu dengan adaptor simulator khusus lokal/staging/demo.
+
+Dampak: T1 (autentikasi/MFA, ADR-011, ADR-032): ADR-037 (Diusulkan), autentikator Keycloak `rs-wa-otp-form` mode `reverse`, `otp-relay` (`reverse.rs`), tema login korporat dan pasien. 2026-12-19: rancangan + adaptor simulator selesai (KEPUTUSAN-1843–1848); sisa TD-769–TD-774.
+
 ### CR-061: Ganti metode pembayaran invoice korporat selama belum dibayar
 
 Diajukan: 2026-12-18 `[USER]` Telegram 09:08 UTC ("selama belum dibayar bisa melakukan ubah metode pembayaran"). Status: Selesai (2026-12-18, KEPUTUSAN-1815).

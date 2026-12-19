@@ -8,7 +8,8 @@ use crate::access_audit::AuditDenialRecorder;
 use crate::app::{AppServices, AppState, build_router};
 use crate::config::{
     ApiConfig, AuditRelayConfig, AuditVerifyConfig, DeployEnv, EmailProviderConfig,
-    EmailRelayConfig, OtpRelayConfig, OtpSenderKind, StaticCodeSource, WorkerConfig,
+    EmailRelayConfig, OtpInboundKind, OtpRelayConfig, OtpSenderKind, StaticCodeSource,
+    WorkerConfig,
 };
 use crate::http_support::EnvelopeRenderer;
 use crate::modules::audit_log::api::{AuditLogReader, reader_pool};
@@ -427,6 +428,13 @@ async fn otp_relay_parts(config: &OtpRelayConfig) -> Result<OtpRelayParts, &'sta
         global_per_minute: config.global_per_minute,
     };
     let relay = otp_relay::Relay::new(key, sender, limits).map_err(|_| "random")?;
+    // Reverse OTP (ADR-037): rute menyala hanya bila `OTP_INBOUND` diisi; simulator hanya dari DemoEnv (lapis 1).
+    let relay = match config.inbound {
+        None => relay,
+        Some(OtpInboundKind::Simulator) => relay
+            .with_reverse(otp_relay::reverse::simulator(config.demo_env), limits)
+            .map_err(|_| "random")?,
+    };
     let listener = TcpListener::bind(config.bind).await.map_err(|_| "bind")?;
     Ok(OtpRelayParts {
         tls,

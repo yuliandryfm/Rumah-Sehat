@@ -827,3 +827,29 @@ label[for="kcRecoveryCodesConfirmationCheck"],
   line-height: 20px;
   font-weight: 400;
 }
+
+/* Verifikasi WhatsApp mode reverse (login-rs-wa-kirim.ftl, ADR-037): langkah bernomor dan panel simulator demo. */
+.rs-cc-langkah {
+  margin: 0 0 16px;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  line-height: 1.5;
+}
+
+.rs-cc-simulator fieldset {
+  margin: 16px 0 0;
+  padding: 16px;
+  border: 1px dashed currentcolor;
+  border-radius: 12px;
+  min-width: 0;
+}
+
+.rs-cc-simulator legend {
+  padding: 0 6px;
+  font-size: 0.8125rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}

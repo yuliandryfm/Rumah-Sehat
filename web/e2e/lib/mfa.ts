@@ -71,7 +71,8 @@ async function kirimFormulir(page: Page, idForm: string): Promise<void> {
 /** Keycloak membatasi laju kiriman formulir yang terlalu rapat (pola JEDA di keycloak_check.py). */
 const jedaKirim = (): Promise<void> => new Promise((r) => setTimeout(r, 1_200));
 
-const PILIH_FAKTOR = "#kc-totp-settings-form, #kc-otp-login-form, #kc-rs-wa-otp-form, #kc-rs-wa-enroll-form";
+const PILIH_FAKTOR =
+  "#kc-totp-settings-form, #kc-otp-login-form, #kc-rs-wa-otp-form, #kc-rs-wa-kirim-form, #kc-rs-wa-enroll-form";
 
 /** Halaman faktor kedua yang sedang tampil (TOTP realm admin, kode WhatsApp atau pendaftaran nomor realm korporat). */
 export function halamanFaktorKedua(page: Page): ReturnType<Page["locator"]> {
@@ -98,6 +99,20 @@ export async function isiKodeWa(page: Page): Promise<void> {
   await ketikKodeWa(form);
   await jedaKirim();
   await page.locator("#kc-rs-wa-otp-form #kc-login").click();
+}
+
+/**
+ * Verifikasi WhatsApp mode reverse (ADR-037, CR-062; `E2E_WA_MODE=reverse`): pengguna tidak mengetik kode. Stack E2E
+ * tidak terhubung ke WhatsApp, jadi pesan dikirim lewat panel simulator otp-relay dari nomor `nomor` (teks pesan yang
+ * benar disusun provider dari catatan sesi; `teksLain` hanya untuk uji negatif). Kode tidak pernah dibaca test.
+ */
+export async function kirimLewatSimulator(page: Page, nomor: string, teksLain = ""): Promise<void> {
+  const panel = page.locator("#kc-rs-wa-simulator");
+  await expect(panel).toBeVisible();
+  await panel.locator('input[name="sim_sender"]').fill(nomor);
+  await panel.locator('textarea[name="sim_text"]').fill(teksLain);
+  await jedaKirim();
+  await panel.locator("#kc-rs-wa-simulate").click();
 }
 
 /**
@@ -144,7 +159,14 @@ export async function selesaikanMfa(page: Page, akun: Akun): Promise<void> {
   const daftar = page.locator("#kc-totp-settings-form");
   const isian = page.locator("#kc-otp-login-form");
   const wa = page.locator("#kc-rs-wa-otp-form");
+  const kirim = page.locator("#kc-rs-wa-kirim-form");
   await expect(halamanFaktorKedua(page)).toBeVisible();
+  if (await kirim.isVisible()) {
+    if (akun.nomorWa === null) throw new Error("akun tanpa nomor WhatsApp untuk mode reverse");
+    await kirimLewatSimulator(page, akun.nomorWa);
+    await expect(kirim).toBeHidden();
+    return;
+  }
   if (await wa.isVisible()) {
     await isiKodeWa(page);
     await expect(wa).toBeHidden();

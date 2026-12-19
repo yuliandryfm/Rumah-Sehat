@@ -174,6 +174,16 @@ final class OtpEngine {
         return Verify.WRONG;
     }
 
+    /** Konfigurasi yang dipakai mesin ini (dibagi dengan {@link ReverseEngine}). */
+    WaOtpSettings.Parsed config() {
+        return config;
+    }
+
+    /** Klien relay yang dipakai mesin ini (dibagi dengan {@link ReverseEngine}). */
+    RelayClient relay() {
+        return relay;
+    }
+
     /** Menutup klien relay (factory ditutup saat Keycloak berhenti atau provider dimuat ulang). */
     void close() {
         relay.close();

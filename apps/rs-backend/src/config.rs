@@ -999,6 +999,25 @@ impl std::str::FromStr for OtpSenderKind {
     }
 }
 
+/// Sumber pesan masuk reverse OTP (`OTP_INBOUND`, ADR-037). Hanya `simulator` (khusus `local`/`staging`); adaptor
+/// penyedia nyata menyusul setelah penyedia diketahui (ADR-037 butir 8).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OtpInboundKind {
+    /// Simulator demo.
+    Simulator,
+}
+
+impl std::str::FromStr for OtpInboundKind {
+    type Err = ();
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "simulator" => Ok(Self::Simulator),
+            _ => Err(()),
+        }
+    }
+}
+
 /// Sumber kode tetap.
 #[derive(Debug, Clone)]
 pub enum StaticCodeSource {
@@ -1020,6 +1039,8 @@ pub struct OtpRelayConfig {
     pub sender: OtpSenderKind,
     /// Sumber kode tetap.
     pub static_code: StaticCodeSource,
+    /// `OTP_INBOUND` (opsional): sumber pesan masuk reverse OTP; `None` = rute reverse mati.
+    pub inbound: Option<OtpInboundKind>,
     /// `OTP_RELAY_BIND` (wajib).
     pub bind: std::net::SocketAddr,
     /// `OTP_RELAY_TLS_CERT_FILE`.
@@ -1064,9 +1085,22 @@ impl OtpRelayConfig {
             DeployEnv::Production if from_kv.is_some() => {
                 return Err(ConfigError::invalid("OTP_STATIC_CODE_KV_PATH"));
             }
+            // Simulator pesan masuk reverse OTP tidak pernah di production (ADR-037 butir 7, lapis 1).
+            DeployEnv::Production if present(env, "OTP_INBOUND").is_some() => {
+                return Err(ConfigError::invalid("OTP_INBOUND"));
+            }
             DeployEnv::Production => return Err(ConfigError::invalid("OTP_SENDER")),
         };
         let sender: OtpSenderKind = env.required("OTP_SENDER")?;
+        // Tidak diset = rute reverse mati (mode keluar saja); nilai lain dari daftar, termasuk kosong, gagal start.
+        let inbound = match present(env, "OTP_INBOUND") {
+            None => None,
+            Some(v) => Some(
+                v.expose()
+                    .parse::<OtpInboundKind>()
+                    .map_err(|()| ConfigError::invalid("OTP_INBOUND"))?,
+            ),
+        };
         let static_code = match (from_env, from_kv) {
             (Some(code), None) if deploy_env == DeployEnv::Local => {
                 if !otp_relay::is_code_format(code.expose()) {
@@ -1092,6 +1126,7 @@ impl OtpRelayConfig {
             demo_env,
             sender,
             static_code,
+            inbound,
             bind: env.required("OTP_RELAY_BIND")?,
             tls_cert_file: env.required("OTP_RELAY_TLS_CERT_FILE")?,
             tls_key_file: env.required("OTP_RELAY_TLS_KEY_FILE")?,
@@ -1981,6 +2016,34 @@ mod tests {
             let e = OtpRelayConfig::load(&otp_env(&set, &drop)).unwrap_err();
             assert!(e.name().starts_with("OTP_S"), "{}", e.name());
             assert!(!e.to_string().contains("ZZ9ZZ9"));
+        }
+    }
+
+    // trace: ADR-037 butir 7 (penjaga lapis 1 simulator: tidak pernah di production; nilai di luar daftar gagal)
+    #[test]
+    fn otp_inbound_simulator_only_in_demo_environments() {
+        let off = OtpRelayConfig::load(&otp_env(&[], &[])).unwrap();
+        assert_eq!(off.inbound, None);
+        let on = OtpRelayConfig::load(&otp_env(&[("OTP_INBOUND", "simulator")], &[])).unwrap();
+        assert_eq!(on.inbound, Some(OtpInboundKind::Simulator));
+        let staging = OtpRelayConfig::load(&otp_env(
+            &[("DEPLOY_ENV", "staging"), KV, ("OTP_INBOUND", "simulator")],
+            &["OTP_STATIC_CODE"],
+        ))
+        .unwrap();
+        assert_eq!(staging.inbound, Some(OtpInboundKind::Simulator));
+        for v in ["", "Simulator", "whatsapp", "provider", "simulator "] {
+            let e = OtpRelayConfig::load(&otp_env(&[("OTP_INBOUND", v)], &[])).unwrap_err();
+            assert_eq!(e.name(), "OTP_INBOUND", "{v:?}");
+        }
+        for (set, drop) in [
+            (vec![("OTP_INBOUND", "simulator")], vec!["OTP_STATIC_CODE"]),
+            (vec![("OTP_INBOUND", "")], vec!["OTP_STATIC_CODE"]),
+        ] {
+            let mut set = set;
+            set.push(("DEPLOY_ENV", "production"));
+            let e = OtpRelayConfig::load(&otp_env(&set, &drop)).unwrap_err();
+            assert_eq!(e.name(), "OTP_INBOUND");
         }
     }
 

@@ -152,6 +152,11 @@ services:
       KC_SPI_AUTHENTICATOR__RS_WA_OTP_FORM__DEPLOY_ENV: local
       KC_SPI_AUTHENTICATOR__RS_WA_OTP_FORM__RELAY_URL: https://otp-relay:8443/otp/v1/challenges
       KC_SPI_AUTHENTICATOR__RS_WA_OTP_FORM__RELAY_CA_FILE: /run/rs-otp-relay/ca.pem
+      # Mode faktor WhatsApp (ADR-037, CR-062): outbound (kode dikirim, bawaan) atau reverse (pengguna mengirim pesan
+      # berisi token; lokal memakai panel simulator relay). Nomor bisnis untuk tautan wa.me: kosong di lokal, sehingga
+      # tidak ada pesan nyata ke nomor siapa pun; diisi hanya di lingkungan yang terhubung ke penyedia.
+      KC_SPI_AUTHENTICATOR__RS_WA_OTP_FORM__FACTOR_MODE: ${RS_WA_FACTOR_MODE:-outbound}
+      KC_SPI_AUTHENTICATOR__RS_WA_OTP_FORM__WA_BUSINESS_NUMBER: ${RS_WA_BUSINESS_NUMBER:-}
     ports:
       - "127.0.0.1:${KEYCLOAK_PORT:-18081}:8080"
     healthcheck:
@@ -352,6 +357,8 @@ services:
       # Kode tetap 6 karakter [A-Z0-9] (ADR-032 butir 4): hanya di infra/local/.env yang tidak di-commit, tanpa bawaan.
       # Kosong = relay gagal start dengan galat yang hanya menyebut nama variabel.
       OTP_STATIC_CODE: ${OTP_STATIC_CODE:-}
+      # Sumber pesan masuk reverse OTP (ADR-037 butir 7): simulator, hanya local/staging (relay gagal start di production).
+      OTP_INBOUND: simulator
       OTP_RELAY_BIND: 0.0.0.0:8443
       OTP_RELAY_TLS_CERT_FILE: /run/otp-relay/otp-relay.pem
       OTP_RELAY_TLS_KEY_FILE: /run/otp-relay/otp-relay.key

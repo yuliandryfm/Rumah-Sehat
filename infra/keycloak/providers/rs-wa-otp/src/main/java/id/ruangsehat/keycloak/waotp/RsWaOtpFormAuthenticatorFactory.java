@@ -26,10 +26,33 @@ public final class RsWaOtpFormAuthenticatorFactory implements AuthenticatorFacto
     };
 
     private volatile OtpEngine engine;
+    private volatile ReverseEngine reverse;
 
     @Override
     public void init(Config.Scope scope) {
-        engine = engine(scope::get, new SecureRandom());
+        SecureRandom random = new SecureRandom();
+        engine = engine(scope::get, random);
+        reverse = reverse(scope::get, engine, random);
+    }
+
+    /**
+     * Mesin reverse OTP (ADR-037) memakai klien relay dan konfigurasi yang sama dengan {@link OtpEngine}. Opsi
+     * {@code factor-mode} tidak ada = {@code outbound}; nilai tidak sah = gagal-tertutup (tidak ada tantangan).
+     */
+    static ReverseEngine reverse(java.util.function.Function<String, String> option, OtpEngine engine,
+            SecureRandom random) {
+        WaOtpSettings.Parsed parsed = engine.config();
+        DeployEnv env = parsed instanceof WaOtpSettings.Ok ok ? ok.settings().deployEnv()
+                : parsed instanceof WaOtpSettings.Invalid inv ? inv.deployEnv() : DeployEnv.PRODUCTION;
+        ReverseSettings.Parsed rs = ReverseSettings.parse(option, env);
+        if (rs instanceof ReverseSettings.Invalid inv) {
+            LOG.log(Level.WARNING, "rs-wa-otp-form: konfigurasi reverse tidak sah (opsi {0}); verifikasi WhatsApp gagal-tertutup",
+                    inv.option());
+        } else if (rs instanceof ReverseSettings.Ok ok) {
+            LOG.log(Level.INFO, "rs-wa-otp-form: mode faktor {0}",
+                    ok.settings().mode().name().toLowerCase(java.util.Locale.ROOT));
+        }
+        return new ReverseEngine(parsed, rs, engine.relay(), random);
     }
 
     /** Mesin OTP dari opsi; dipisah agar dapat diuji tanpa Keycloak. */
@@ -60,7 +83,7 @@ public final class RsWaOtpFormAuthenticatorFactory implements AuthenticatorFacto
 
     @Override
     public Authenticator create(KeycloakSession session) {
-        return new RsWaOtpFormAuthenticator(engine);
+        return new RsWaOtpFormAuthenticator(engine, reverse, AuthEvents.KEYCLOAK);
     }
 
     @Override
@@ -128,7 +151,9 @@ public final class RsWaOtpFormAuthenticatorFactory implements AuthenticatorFacto
                 opt(WaOtpSettings.OPT_MAC_KEY_ID, "ID kunci K_host aktif", false),
                 opt(WaOtpSettings.OPT_MAC_KEY, "K_host aktif, base64 32 byte", true),
                 opt(WaOtpSettings.OPT_MAC_KEY_PREVIOUS_ID, "ID kunci K_host sebelumnya (hanya selama rotasi)", false),
-                opt(WaOtpSettings.OPT_MAC_KEY_PREVIOUS, "K_host sebelumnya, base64 32 byte (hanya selama rotasi)", true));
+                opt(WaOtpSettings.OPT_MAC_KEY_PREVIOUS, "K_host sebelumnya, base64 32 byte (hanya selama rotasi)", true),
+                opt(ReverseSettings.OPT_FACTOR_MODE, "outbound (bawaan) atau reverse (ADR-037)", false),
+                opt(ReverseSettings.OPT_BUSINESS_NUMBER, "Nomor bisnis WhatsApp untuk tautan wa.me, digit saja", false));
     }
 
     private static ProviderConfigProperty opt(String name, String help, boolean secret) {

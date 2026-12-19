@@ -40,21 +40,36 @@ final class RsWaOtpFormAuthenticator implements Authenticator {
     private static final System.Logger LOG = System.getLogger(RsWaOtpFormAuthenticator.class.getName());
 
     private final OtpEngine engine;
+    private final ReverseEngine reverse;
     private final AuthEvents events;
 
     RsWaOtpFormAuthenticator(OtpEngine engine) {
-        this(engine, AuthEvents.KEYCLOAK);
+        this(engine, null, AuthEvents.KEYCLOAK);
     }
 
     RsWaOtpFormAuthenticator(OtpEngine engine, AuthEvents events) {
+        this(engine, null, events);
+    }
+
+    /** {@code reverse} null atau mode {@code outbound} = perilaku ADR-032 tanpa perubahan (ADR-037 butir 12). */
+    RsWaOtpFormAuthenticator(OtpEngine engine, ReverseEngine reverse, AuthEvents events) {
         this.engine = engine;
+        this.reverse = reverse;
         this.events = events;
+    }
+
+    private boolean reverseMode() {
+        return reverse != null && reverse.enabled();
     }
 
     @Override
     public void authenticate(AuthenticationFlowContext ctx) {
         UserModel user = ctx.getUser();
         if (locked(ctx, user)) {
+            return;
+        }
+        if (reverseMode()) {
+            ReverseForm.authenticate(ctx, user, reverse, events);
             return;
         }
         OtpEngine.Notes notes = notes(ctx.getAuthenticationSession());
@@ -71,6 +86,10 @@ final class RsWaOtpFormAuthenticator implements Authenticator {
     public void action(AuthenticationFlowContext ctx) {
         UserModel user = ctx.getUser();
         if (locked(ctx, user)) {
+            return;
+        }
+        if (reverseMode()) {
+            ReverseForm.action(ctx, user, reverse, events);
             return;
         }
         OtpEngine.Notes notes = notes(ctx.getAuthenticationSession());
@@ -133,8 +152,9 @@ final class RsWaOtpFormAuthenticator implements Authenticator {
             return false;
         }
         ctx.getAuthenticationSession().removeAuthNote(OtpEngine.NOTE_CHALLENGE);
+        ctx.getAuthenticationSession().removeAuthNote(ReverseEngine.NOTE);
         events.error(ctx, user, null, null, Errors.USER_TEMPORARILY_DISABLED);
-        ctx.forceChallenge(ctx.form().setError(MSG_UNIFORM).createForm(TEMPLATE));
+        ctx.forceChallenge(ctx.form().setError(MSG_UNIFORM).createForm(reverseMode() ? ReverseForm.TEMPLATE : TEMPLATE));
         return true;
     }
 

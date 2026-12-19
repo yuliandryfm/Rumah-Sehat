@@ -14,6 +14,7 @@
 mod challenge;
 pub mod limits;
 pub mod mac;
+pub mod reverse;
 mod sender;
 mod server;
 mod tls;

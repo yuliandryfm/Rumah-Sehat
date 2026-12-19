@@ -35,6 +35,7 @@ describe("tema repo", () => {
     expect(nilai(properti, "scripts").split(" ")).toEqual([
       `js/rsPasswordPressed.js?v=${h("ruang-sehat-korporat", "js/rsPasswordPressed.js")}`,
       `js/rsKodeKotak.js?v=${h("ruang-sehat-korporat", "js/rsKodeKotak.js")}`,
+      `js/rsWaKirim.js?v=${h("ruang-sehat-korporat", "js/rsWaKirim.js")}`,
     ]);
     expect(h("ruang-sehat", "css/tokens.css")).toMatch(/^[0-9a-f]{10}$/);
   });

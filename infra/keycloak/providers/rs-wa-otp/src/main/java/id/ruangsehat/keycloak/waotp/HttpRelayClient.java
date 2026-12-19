@@ -135,6 +135,150 @@ final class HttpRelayClient implements RelayClient {
         return parse(res.statusCode(), res.headers().firstValue("content-type"), res.body());
     }
 
+    /** Jawaban HTTP mentah atau kelas galat (tanpa nilai). */
+    private record Raw(int status, Optional<String> contentType, byte[] body, String failure) {}
+
+    /** POST JSON ke {@code path} relatif terhadap {@code relay-url} (ADR-037: rute reverse di bawah /otp/v1/). */
+    private Raw post(String path, Map<String, String> body) {
+        HttpRequest req;
+        try {
+            req = HttpRequest.newBuilder(uri.resolve(path))
+                    .timeout(timeout)
+                    .header("Authorization", "Bearer " + bearer)
+                    .header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString(JsonSerialization.writeValueAsString(body)))
+                    .build();
+        } catch (IOException | IllegalArgumentException e) {
+            return new Raw(0, Optional.empty(), null, "request");
+        }
+        CompletableFuture<HttpResponse<byte[]>> pending = http.sendAsync(req, info -> new Limited(MAX_BODY));
+        try {
+            HttpResponse<byte[]> res = pending.get(timeout.toMillis(), TimeUnit.MILLISECONDS);
+            return new Raw(res.statusCode(), res.headers().firstValue("content-type"), res.body(), null);
+        } catch (TimeoutException e) {
+            pending.cancel(true);
+            return new Raw(0, Optional.empty(), null, "timeout");
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return new Raw(0, Optional.empty(), null, "interrupted");
+        } catch (ExecutionException e) {
+            if (e.getCause() instanceof HttpTimeoutException) {
+                return new Raw(0, Optional.empty(), null, "timeout");
+            }
+            return new Raw(0, Optional.empty(), null,
+                    e.getCause() instanceof TooLarge ? "body_too_large" : tls(e) ? "tls" : "transport");
+        }
+    }
+
+    static final String REVERSE_PATH = "reverse-challenges";
+    static final String STATUS_PATH = "reverse-challenges/status";
+    static final String SIMULATOR_PATH = "simulator/inbound-messages";
+    static final Set<String> REVERSE_FIELDS = Set.of("challenge_id", "token", "salt", "key_id", "expires_in_s",
+            "sender_hint", "inbound_mode");
+
+    @Override
+    public ReverseResponse createReverse(ReverseRequest r) {
+        Map<String, String> body = new LinkedHashMap<>();
+        body.put("realm", r.realm());
+        body.put("account_ref", r.accountRef());
+        body.put("expected_sender", r.expectedSender());
+        body.put("purpose", r.purpose().wire());
+        body.put("binding_sha256", r.bindingSha256());
+        Raw raw = post(REVERSE_PATH, body);
+        return raw.failure() != null ? new Failed(raw.failure())
+                : parseReverse(raw.status(), raw.contentType(), raw.body());
+    }
+
+    @Override
+    public StatusResponse status(String challengeId, String binding) {
+        Map<String, String> body = new LinkedHashMap<>();
+        body.put("challenge_id", challengeId);
+        body.put("binding", binding);
+        Raw raw = post(STATUS_PATH, body);
+        return raw.failure() != null ? new Failed(raw.failure())
+                : parseStatus(raw.status(), raw.contentType(), raw.body());
+    }
+
+    @Override
+    public boolean simulate(String sender, String text) {
+        Map<String, String> body = new LinkedHashMap<>();
+        body.put("sender", sender);
+        body.put("text", text);
+        Raw raw = post(SIMULATOR_PATH, body);
+        return raw.failure() == null && raw.status() == 202;
+    }
+
+    private static JsonNode json(Optional<String> contentType, byte[] body) {
+        if (contentType.isEmpty() || !contentType.get().toLowerCase(java.util.Locale.ROOT).startsWith("application/json")) {
+            return null;
+        }
+        try {
+            JsonNode n = JsonSerialization.mapper.readTree(body);
+            return n != null && n.isObject() ? n : null;
+        } catch (IOException e) {
+            return null;
+        }
+    }
+
+    /** Jawaban pembuatan tantangan reverse (ADR-037); apa pun di luar kontrak = Failed. */
+    static ReverseResponse parseReverse(int status, Optional<String> contentType, byte[] body) {
+        if (status != 201 && status != 422 && status != 429) {
+            return new Failed(status == 401 ? "unauthorized" : "status");
+        }
+        JsonNode n = json(contentType, body);
+        if (n == null) {
+            return new Failed("json");
+        }
+        if (status == 422) {
+            return "rejected".equals(text(n, "error")) ? new Rejected() : new Failed("json");
+        }
+        if (status == 429) {
+            return "rate_limited".equals(text(n, "error")) ? new RateLimited() : new Failed("json");
+        }
+        List<String> names = new ArrayList<>();
+        n.fieldNames().forEachRemaining(names::add);
+        JsonNode exp = n.get("expires_in_s");
+        if (names.size() != REVERSE_FIELDS.size() || !REVERSE_FIELDS.containsAll(names) || !exp.isIntegralNumber()
+                || !exp.canConvertToLong()) {
+            return new Failed("json");
+        }
+        String id = text(n, "challenge_id");
+        String token = text(n, "token");
+        String keyId = text(n, "key_id");
+        String hint = text(n, "sender_hint");
+        String mode = text(n, "inbound_mode");
+        byte[] salt = base64(text(n, "salt"));
+        if (id == null || token == null || keyId == null || hint == null || mode == null || salt == null) {
+            return new Failed("json");
+        }
+        return new ReverseIssued(id, token, salt, keyId, exp.asLong(), hint, mode);
+    }
+
+    /** Jawaban status (ADR-037 butir 4); apa pun di luar kontrak = Failed. */
+    static StatusResponse parseStatus(int status, Optional<String> contentType, byte[] body) {
+        if (status != 200) {
+            return new Failed(status == 401 ? "unauthorized" : "status");
+        }
+        JsonNode n = json(contentType, body);
+        if (n == null) {
+            return new Failed("json");
+        }
+        String state = text(n, "state");
+        if ("pending".equals(state)) {
+            return new Pending();
+        }
+        if ("closed".equals(state)) {
+            String reason = text(n, "reason");
+            return reason == null ? new Failed("json") : new Closed(reason);
+        }
+        if ("verified".equals(state)) {
+            byte[] proof = base64(text(n, "proof"));
+            String keyId = text(n, "key_id");
+            return proof == null || keyId == null ? new Failed("json") : new Verified(proof, keyId);
+        }
+        return new Failed("json");
+    }
+
     /** Galat jabat tangan TLS (CA, nama host, protokol), dibedakan dari galat sambung untuk test dan diagnosis. */
     private static boolean tls(Throwable e) {
         for (Throwable c = e; c != null; c = c.getCause()) {

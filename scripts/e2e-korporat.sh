@@ -13,6 +13,9 @@
 #   E2E_LEWATI_BUILD=1 bash scripts/e2e-korporat.sh   # pakai build Next.js dan rs-backend yang sudah ada
 #   E2E_SIMPAN_LOG=<dir>        # salin log proses (tanpa cuplikan halaman) sebelum direktori kerja dihapus
 #   E2E_SIMPAN_CUPLIKAN=<dir>   # salin cuplikan halaman yang gagal (dapat memuat rahasia uji; debugging lokal saja)
+#   E2E_WA_MODE=reverse         # faktor WhatsApp mode reverse (ADR-037, CR-062): Keycloak factor-mode=reverse, pesan
+#                               # masuk lewat simulator otp-relay; bawaan outbound (kode tetap). Spesifikasi
+#                               # korporat-wa-reverse.spec.ts hanya berjalan di mode ini.
 # Perbaikan review F1-T110 (KEPUTUSAN-974..979): penanda db-ephemeral wajib, rahasia tidak pernah di argumen proses,
 # kode tetap otp-relay selalu memuat huruf, cuplikan halaman tidak disalin bawaan.
 #
@@ -77,6 +80,12 @@ for alat in docker cargo pnpm python3 psql openssl curl node flock; do
 done
 
 COMPOSE_FILE="infra/local/compose.yaml"
+E2E_WA_MODE="${E2E_WA_MODE:-outbound}"
+case "$E2E_WA_MODE" in outbound | reverse) ;; *)
+  echo "e2e-korporat: E2E_WA_MODE hanya outbound atau reverse" >&2
+  exit 1
+  ;;
+esac
 KERJA="$(mktemp -d)"
 NS=""
 KC=""
@@ -368,7 +377,7 @@ echo "==> otp-relay pengirim static (rs-backend otp-relay, otp-relay:$OTP_RELAY_
 OTP_RELAY="rs-e2e-otp-relay-$$-$RANDOM"
 OPENBAO_TOKEN="$BAO_TOKEN" docker run -d --name "$OTP_RELAY" --network "container:$NS" --user "$UID_GID" \
   -v "$BIN:/relay/rs-backend:ro" -v "$KERJA/pki:/pki:ro" \
-  -e LOG_LEVEL=info -e DEPLOY_ENV=local -e OTP_SENDER=static -e OTP_STATIC_CODE \
+  -e LOG_LEVEL=info -e DEPLOY_ENV=local -e OTP_SENDER=static -e OTP_STATIC_CODE -e OTP_INBOUND=simulator \
   -e OTP_RELAY_BIND="127.0.0.1:$OTP_RELAY_PORT" -e OTP_RELAY_GLOBAL_PER_MINUTE=1000 \
   -e OTP_RELAY_TLS_CERT_FILE=/pki/otprelay.pem -e OTP_RELAY_TLS_KEY_FILE=/pki/otprelay.key \
   -e OPENBAO_ADDR=http://127.0.0.1:8200 -e OPENBAO_TOKEN -e OTP_RELAY_KV_PATH=ruang-sehat/otp-relay \
@@ -391,6 +400,7 @@ KC_BOOTSTRAP_ADMIN_USERNAME="$KC_ADMIN_USER" KC_BOOTSTRAP_ADMIN_PASSWORD="$KC_AD
   -e KC_SPI_AUTHENTICATOR__RS_WA_OTP_FORM__RELAY_CA_FILE=/opt/keycloak/conf/truststores/rs-e2e-ca.pem \
   -e KC_SPI_AUTHENTICATOR__RS_WA_OTP_FORM__RELAY_TOKEN -e KC_SPI_AUTHENTICATOR__RS_WA_OTP_FORM__MAC_KEY \
   -e KC_SPI_AUTHENTICATOR__RS_WA_OTP_FORM__MAC_KEY_ID=e2e-1 \
+  -e KC_SPI_AUTHENTICATOR__RS_WA_OTP_FORM__FACTOR_MODE="$E2E_WA_MODE" \
   -v "$KERJA/pki/ca.pem:/opt/keycloak/conf/truststores/rs-e2e-ca.pem:ro" \
   "$(cat "$KERJA/kc-image.id")" start --optimized --http-enabled=true --hostname-strict=false >/dev/null
 python3 - "$KC_URL" <<'PY' || { docker logs --tail 30 "$KC" >&2; gagal "Keycloak tidak siap dalam 240 detik"; }
@@ -611,7 +621,7 @@ E2E_STATUS=0
 (
   cd web
   export E2E_PW_WS="ws://127.0.0.1:$PW_PORT/" E2E_KORPORAT="$KORPORAT_ORIGIN" E2E_BACKOFFICE="$BACKOFFICE_ORIGIN" \
-    E2E_SITUS="$SITUS_ORIGIN" E2E_API="$API_ORIGIN" E2E_KEYCLOAK="$KC_URL" E2E_PASIEN_REDIRECT="$RS_KC_PASIEN_MOBILE_REDIRECT_URI" E2E_MAIL_DIR="$KERJA/mail" E2E_OTP_CODE="$OTP_STATIC_CODE" \
+    E2E_SITUS="$SITUS_ORIGIN" E2E_API="$API_ORIGIN" E2E_KEYCLOAK="$KC_URL" E2E_PASIEN_REDIRECT="$RS_KC_PASIEN_MOBILE_REDIRECT_URI" E2E_MAIL_DIR="$KERJA/mail" E2E_OTP_CODE="$OTP_STATIC_CODE" E2E_WA_MODE="$E2E_WA_MODE" \
     E2E_KERJA="$KERJA" E2E_SITUS_KORPORAT_URL="https://korporat.uji.invalid" E2E_KC_ADMIN_USER="$KC_ADMIN_USER" E2E_KC_ADMIN_PASSWORD="$KC_ADMIN_PASSWORD" \
     E2E_DB_SU_URL="$SU_APP_URL" E2E_DB_RELAY_URL="$RS_TEST_DB_RELAY_URL" E2E_DB_AUDIT_URL="$RS_TEST_DB_AUDIT_VERIFIER_URL"
   exec node node_modules/@playwright/test/cli.js test -c e2e/playwright.config.ts "$@"

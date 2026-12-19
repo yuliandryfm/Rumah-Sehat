@@ -2,6 +2,10 @@
 //! koneksi, waktu, header, dan badan. Galat berisi kode tetap; tidak ada nilai masukan yang dipantulkan.
 
 use crate::challenge::{Challenge, ChallengeRequest, Outcome, Relay};
+use crate::reverse::{
+    CloseReason, InboundClass, ReverseChallenge, ReverseOutcome, ReverseRequest, SimulatedMessage,
+    Status, StatusRequest,
+};
 use crate::sender::OtpSender;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -22,8 +26,14 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Semaphore;
 use tokio_rustls::TlsAcceptor;
 
-/// Rute tunggal.
+/// Rute tantangan mode keluar.
 pub const PATH: &str = "/otp/v1/challenges";
+/// Rute tantangan reverse (ADR-037).
+pub const REVERSE_PATH: &str = "/otp/v1/reverse-challenges";
+/// Rute status tantangan reverse.
+pub const REVERSE_STATUS_PATH: &str = "/otp/v1/reverse-challenges/status";
+/// Rute adaptor simulator pesan masuk (khusus `local`/`staging`, ADR-037 butir 7).
+pub const SIMULATOR_PATH: &str = "/otp/v1/simulator/inbound-messages";
 /// Ukuran badan maksimum (byte).
 pub const MAX_BODY_BYTES: usize = 2048;
 /// Panjang minimum token pembawa.
@@ -283,18 +293,149 @@ async fn handle<S: OtpSender>(shared: &Shared<S>, req: Request<Incoming>) -> Res
         count(&shared.counters.unauthorized);
         return error(StatusCode::UNAUTHORIZED, "unauthorized");
     }
-    if req.uri().path() != PATH || req.uri().query().is_some() || req.method() != Method::POST {
+    if req.uri().query().is_some() || req.method() != Method::POST {
         return error(StatusCode::NOT_FOUND, "not_found");
     }
+    let route = match req.uri().path() {
+        PATH => Route::Challenge,
+        REVERSE_PATH => Route::Reverse,
+        REVERSE_STATUS_PATH => Route::ReverseStatus,
+        SIMULATOR_PATH => Route::Simulator,
+        _ => return error(StatusCode::NOT_FOUND, "not_found"),
+    };
+    let Some(reverse) = shared.relay.reverse().filter(|_| route != Route::Challenge) else {
+        if route != Route::Challenge {
+            return error(StatusCode::NOT_FOUND, "not_found");
+        }
+        return challenge(shared, req, started, correlation).await;
+    };
+    let (parts, body) = req.into_parts();
+    let bytes = read_json(&parts.headers, body).await;
+    match route {
+        Route::Reverse => {
+            let parsed: Option<ReverseRequest> = bytes
+                .as_deref()
+                .and_then(|b| serde_json::from_slice(b).ok());
+            let (purpose, outcome) = match parsed {
+                Some(r) => (
+                    r.purpose.as_str(),
+                    shared
+                        .relay
+                        .reverse_challenge(&r)
+                        .unwrap_or(ReverseOutcome::Unavailable),
+                ),
+                None => ("none", ReverseOutcome::Rejected),
+            };
+            observability::security::mfa_reverse_challenge(
+                purpose,
+                outcome.class(),
+                reverse.mode().as_str(),
+                correlation,
+            );
+            match outcome {
+                ReverseOutcome::Issued(c) => reply(StatusCode::CREATED, reverse_issued(&c), None),
+                ReverseOutcome::Rejected => error(StatusCode::UNPROCESSABLE_ENTITY, "rejected"),
+                ReverseOutcome::Limited(s) => reply(
+                    StatusCode::TOO_MANY_REQUESTS,
+                    serde_json::json!({ "error": "rate_limited", "retry_after_s": s }).to_string(),
+                    Some(s),
+                ),
+                ReverseOutcome::Unavailable => {
+                    error(StatusCode::SERVICE_UNAVAILABLE, "unavailable")
+                }
+            }
+        }
+        Route::ReverseStatus => {
+            let parsed: Option<StatusRequest> = bytes
+                .as_deref()
+                .and_then(|b| serde_json::from_slice(b).ok());
+            let Some(r) = parsed else {
+                observability::security::mfa_reverse_status("rejected", correlation);
+                return error(StatusCode::UNPROCESSABLE_ENTITY, "rejected");
+            };
+            let status = shared
+                .relay
+                .reverse_status(&r)
+                .unwrap_or(Status::Closed(CloseReason::Unknown));
+            observability::security::mfa_reverse_status(status.class(), correlation);
+            reply(StatusCode::OK, status_json(&status), None)
+        }
+        Route::Simulator => {
+            let parsed: Option<SimulatedMessage> = bytes
+                .as_deref()
+                .and_then(|b| serde_json::from_slice(b).ok());
+            let class = match parsed {
+                Some(m) => reverse.simulate(&m),
+                None => InboundClass::Invalid,
+            };
+            observability::security::mfa_reverse_inbound(
+                reverse.mode().as_str(),
+                class.as_str(),
+                correlation,
+            );
+            // Jawaban seragam seperti webhook penyedia: hasil pencocokan tidak dipantulkan.
+            reply(StatusCode::ACCEPTED, "{}".to_string(), None)
+        }
+        Route::Challenge => error(StatusCode::NOT_FOUND, "not_found"),
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Route {
+    Challenge,
+    Reverse,
+    ReverseStatus,
+    Simulator,
+}
+
+/// Badan bila `Content-Type` persis `application/json` dan tidak melebihi [`MAX_BODY_BYTES`].
+async fn read_json(headers: &HeaderMap, body: Incoming) -> Option<Bytes> {
+    let json =
+        single(headers, "content-type").is_some_and(|v| v.eq_ignore_ascii_case("application/json"));
+    match Limited::new(body, MAX_BODY_BYTES).collect().await {
+        Ok(b) if json => Some(b.to_bytes()),
+        _ => None,
+    }
+}
+
+fn reverse_issued(c: &ReverseChallenge) -> String {
+    serde_json::json!({
+        "challenge_id": c.challenge_id,
+        "token": c.token,
+        "salt": STANDARD.encode(c.salt),
+        "key_id": c.key_id,
+        "expires_in_s": c.expires_in_s,
+        "sender_hint": c.sender_hint,
+        "inbound_mode": c.inbound_mode.as_str(),
+    })
+    .to_string()
+}
+
+fn status_json(s: &Status) -> String {
+    match s {
+        Status::Pending { expires_in_s } => {
+            serde_json::json!({ "state": "pending", "expires_in_s": expires_in_s })
+        }
+        Status::Verified { proof, key_id } => {
+            serde_json::json!({ "state": "verified", "proof": STANDARD.encode(proof), "key_id": key_id })
+        }
+        Status::Closed(r) => serde_json::json!({ "state": "closed", "reason": r.as_str() }),
+    }
+    .to_string()
+}
+
+/// Rute tantangan mode keluar (ADR-032 butir 3), tidak berubah.
+async fn challenge<S: OtpSender>(
+    shared: &Shared<S>,
+    req: Request<Incoming>,
+    started: Instant,
+    correlation: foundation::Uuid,
+) -> Response<Full<Bytes>> {
     let (parts, body) = req.into_parts();
     let key = single(&parts.headers, "idempotency-key").map(str::to_string);
-    let json = single(&parts.headers, "content-type")
-        .is_some_and(|v| v.eq_ignore_ascii_case("application/json"));
-    let parsed: Option<ChallengeRequest> = match Limited::new(body, MAX_BODY_BYTES).collect().await
-    {
-        Ok(b) if json => serde_json::from_slice(&b.to_bytes()).ok(),
-        _ => None,
-    };
+    let parsed: Option<ChallengeRequest> = read_json(&parts.headers, body)
+        .await
+        .and_then(|b| serde_json::from_slice(&b).ok());
     let (purpose, outcome) = match (key, parsed) {
         (Some(k), Some(r)) => (r.purpose.as_str(), shared.relay.challenge(&k, &r).await),
         _ => ("none", Outcome::Rejected),

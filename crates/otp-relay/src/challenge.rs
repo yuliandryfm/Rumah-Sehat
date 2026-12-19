@@ -2,6 +2,9 @@
 
 use crate::limits::{Decision, LimitSettings, RateLimiter};
 use crate::mac::{MacFields, MacKey, SALT_LEN, frame};
+use crate::reverse::{
+    InboundMode, ReverseOutcome, ReverseRequest, ReverseVerifier, Status, StatusRequest,
+};
 use crate::sender::{OtpSender, SendOutcome, SenderMode};
 use crate::{CODE_TTL_SECONDS, IDEMPOTENCY_SECONDS};
 use crypto::{CryptoError, SHA256_LEN, fill_random, sha256};
@@ -147,6 +150,8 @@ pub struct Relay<S: OtpSender> {
     sender: S,
     limiter: RateLimiter,
     entries: Mutex<HashMap<String, Entry>>,
+    /// Verifikasi reverse (ADR-037); `None` = rute reverse 404.
+    reverse: Option<ReverseVerifier>,
 }
 
 /// Melepas entri idempotensi yang belum selesai, termasuk bila future dibatalkan.
@@ -181,7 +186,33 @@ impl<S: OtpSender> Relay<S> {
             sender,
             limiter: RateLimiter::new(limits)?,
             entries: Mutex::new(HashMap::new()),
+            reverse: None,
         })
+    }
+
+    /// Menyalakan rute reverse OTP dengan sumber pesan masuk `mode` (ADR-037).
+    pub fn with_reverse(
+        mut self,
+        mode: InboundMode,
+        limits: RelayLimits,
+    ) -> Result<Self, CryptoError> {
+        self.reverse = Some(ReverseVerifier::new(mode, limits)?);
+        Ok(self)
+    }
+
+    /// Verifier reverse bila menyala.
+    pub fn reverse(&self) -> Option<&ReverseVerifier> {
+        self.reverse.as_ref()
+    }
+
+    /// Tantangan reverse; `None` bila mode reverse mati.
+    pub fn reverse_challenge(&self, req: &ReverseRequest) -> Option<ReverseOutcome> {
+        self.reverse.as_ref().map(|v| v.challenge(&self.key, req))
+    }
+
+    /// Status tantangan reverse; `None` bila mode reverse mati.
+    pub fn reverse_status(&self, req: &StatusRequest) -> Option<Status> {
+        self.reverse.as_ref().map(|v| v.status(&self.key, req))
     }
 
     /// Membuat atau mengulang tantangan.

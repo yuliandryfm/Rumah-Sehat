@@ -323,6 +323,44 @@ pub fn mfa_challenge_unauthorized(count: u64, interval_s: u64) {
     warn!(target: SECURITY_TARGET, event_type = "mfa_challenge", purpose = "none", outcome = "unauthorized", count = count, interval_s = interval_s, "security_event");
 }
 
+/// Tantangan reverse OTP (ADR-037): tujuan, kelas hasil, dan sumber pesan masuk, semuanya daftar tertutup. Tanpa
+/// token, nomor, atau badan permintaan.
+pub fn mfa_reverse_challenge(
+    purpose: &'static str,
+    outcome: &'static str,
+    inbound: &'static str,
+    correlation_id: Uuid,
+) {
+    let id = correlation_id.hyphenated().to_string();
+    if outcome == "issued" {
+        info!(target: SECURITY_TARGET, event_type = "mfa_reverse_challenge", purpose = purpose, outcome = outcome, inbound = inbound, relay_correlation_id = %id, "security_event");
+    } else {
+        warn!(target: SECURITY_TARGET, event_type = "mfa_reverse_challenge", purpose = purpose, outcome = outcome, inbound = inbound, relay_correlation_id = %id, "security_event");
+    }
+}
+
+/// Pemeriksaan status tantangan reverse oleh Keycloak (ADR-037): kelas jawaban (daftar tertutup). `mismatch`
+/// (pesan dari nomor lain) dicatat sebagai peringatan.
+pub fn mfa_reverse_status(outcome: &'static str, correlation_id: Uuid) {
+    let id = correlation_id.hyphenated().to_string();
+    if matches!(outcome, "pending" | "verified" | "expired" | "superseded") {
+        info!(target: SECURITY_TARGET, event_type = "mfa_reverse_status", outcome = outcome, relay_correlation_id = %id, "security_event");
+    } else {
+        warn!(target: SECURITY_TARGET, event_type = "mfa_reverse_status", outcome = outcome, relay_correlation_id = %id, "security_event");
+    }
+}
+
+/// Satu pesan masuk reverse OTP diproses (ADR-037 butir 5): sumber (`simulator`) dan kelas hasil (daftar tertutup).
+/// Tanpa isi pesan, token, nomor pengirim, atau ID pesan penyedia.
+pub fn mfa_reverse_inbound(source: &'static str, outcome: &'static str, correlation_id: Uuid) {
+    let id = correlation_id.hyphenated().to_string();
+    if outcome == "verified" {
+        info!(target: SECURITY_TARGET, event_type = "mfa_reverse_inbound", source = source, outcome = outcome, relay_correlation_id = %id, "security_event");
+    } else {
+        warn!(target: SECURITY_TARGET, event_type = "mfa_reverse_inbound", source = source, outcome = outcome, relay_correlation_id = %id, "security_event");
+    }
+}
+
 /// Relay menyala dengan pengirim `mode` (daftar tertutup). Kode tetap selalu dicatat sebagai peringatan (ADR-032
 /// butir 4).
 pub fn mfa_relay_started(mode: &'static str) {
