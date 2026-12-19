@@ -82,6 +82,7 @@ export const RC = {
   kodeLayananDipakai: "3501",
   hargaBerubah: "3502",
   layananMasihDipilih: "3503",
+  dataRekananBerubah: "3504",
   penerusanTiketNonaktif: "3702",
   gatewayTimeout: "4001",
   gatewayGagal: "4002",

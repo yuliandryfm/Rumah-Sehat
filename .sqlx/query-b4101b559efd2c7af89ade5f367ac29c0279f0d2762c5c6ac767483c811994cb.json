@@ -1,0 +1,136 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT legal_name, display_name, partner_type, address_line, province_name, city_name, postal_code, time_zone, system_source, lifecycle_status FROM app.partner WHERE id = $1 AND deleted_at IS NULL FOR UPDATE",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "legal_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "partner",
+            "name": "legal_name"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "display_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "partner",
+            "name": "display_name"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "partner_type",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "partner",
+            "name": "partner_type"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "address_line",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "partner",
+            "name": "address_line"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "province_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "partner",
+            "name": "province_name"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "city_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "partner",
+            "name": "city_name"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "postal_code",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "partner",
+            "name": "postal_code"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "time_zone",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "partner",
+            "name": "time_zone"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "system_source",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "partner",
+            "name": "system_source"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "lifecycle_status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "partner",
+            "name": "lifecycle_status"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "b4101b559efd2c7af89ade5f367ac29c0279f0d2762c5c6ac767483c811994cb"
+}

@@ -115,7 +115,8 @@ export interface IsianDokumen {
   readonly berakhir: string;
 }
 
-export interface IsianPendaftaran {
+/** Data rekanan tanpa dokumen: dipakai formulir daftar (US-205 AC1) dan ubah data pendaftaran (TD-656). */
+export interface IsianDataRekanan {
   readonly legal_name: string;
   readonly display_name: string;
   readonly partner_type: JenisRekanan | "";
@@ -126,6 +127,9 @@ export interface IsianPendaftaran {
   readonly postal_code: string;
   readonly time_zone: string;
   readonly system_source: SumberSistem | "";
+}
+
+export interface IsianPendaftaran extends IsianDataRekanan {
   readonly dokumen: readonly IsianDokumen[];
 }
 
@@ -140,8 +144,8 @@ const WAJIB: readonly [KolomTeks, string][] = [
   ["city_name", "Kota/kabupaten"],
 ];
 
-/** Pemeriksaan sebelum mengirim; kosong = boleh dikirim. */
-export function validasiPendaftaran(i: IsianPendaftaran): GalatIsianForm {
+/** Pemeriksaan data rekanan sebelum mengirim (tanpa dokumen); kosong = boleh dikirim. */
+export function validasiDataRekanan(i: IsianDataRekanan): GalatIsianForm {
   const g: Record<string, string> = {};
   for (const [k, label] of WAJIB) {
     const v = i[k].trim();
@@ -152,6 +156,60 @@ export function validasiPendaftaran(i: IsianPendaftaran): GalatIsianForm {
   if (i.partner_type === "") g["partner_type"] = "Pilih jenis rekanan";
   if (!ZONA_WAKTU.some((z) => z.nilai === i.time_zone)) g["time_zone"] = "Pilih zona waktu";
   if (i.system_source === "") g["system_source"] = "Pilih sumber sistem";
+  return g;
+}
+
+/** Isian ubah data dari detail rekanan (TD-656): kode pos kosong menjadi teks kosong. */
+export function isianDariDetail(d: {
+  readonly legal_name: string;
+  readonly display_name: string;
+  readonly partner_type: JenisRekanan;
+  readonly capabilities: readonly string[];
+  readonly address_line: string;
+  readonly province_name: string;
+  readonly city_name: string;
+  readonly postal_code?: string | null;
+  readonly time_zone: string;
+  readonly system_source: SumberSistem;
+}): IsianDataRekanan {
+  return {
+    legal_name: d.legal_name,
+    display_name: d.display_name,
+    partner_type: d.partner_type,
+    also_outlet: d.partner_type === "clinic" && d.capabilities.includes("outlet"),
+    address_line: d.address_line,
+    province_name: d.province_name,
+    city_name: d.city_name,
+    postal_code: d.postal_code ?? "",
+    time_zone: d.time_zone,
+    system_source: d.system_source,
+  };
+}
+
+/** Isian dinormalkan seperti server (dipangkas; outlet hanya untuk klinik), untuk membandingkan ada-tidaknya perubahan. */
+function normal(i: IsianDataRekanan): string {
+  return JSON.stringify([
+    i.legal_name.trim(),
+    i.display_name.trim(),
+    i.partner_type,
+    i.partner_type === "clinic" && i.also_outlet,
+    i.address_line.trim(),
+    i.province_name.trim(),
+    i.city_name.trim(),
+    i.postal_code.trim(),
+    i.time_zone,
+    i.system_source,
+  ]);
+}
+
+/** Isian sama dengan data awal (setelah dipangkas): tidak ada yang perlu disimpan. */
+export function tanpaPerubahan(awal: IsianDataRekanan, kini: IsianDataRekanan): boolean {
+  return normal(awal) === normal(kini);
+}
+
+/** Pemeriksaan sebelum mengirim; kosong = boleh dikirim. */
+export function validasiPendaftaran(i: IsianPendaftaran): GalatIsianForm {
+  const g: Record<string, string> = { ...validasiDataRekanan(i) };
   if (i.dokumen.length === 0) g["license_documents"] = "Lampirkan minimal satu dokumen izin usaha";
   i.dokumen.forEach((d, n) => {
     if (d.berkas === null) g[`license_documents[${String(n)}].upload_slot_id`] = "Pilih berkas dokumen";

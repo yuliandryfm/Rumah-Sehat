@@ -716,7 +716,8 @@ mod tests {
         // + 1 perubahan jadwal pesanan korporat Terjadwal khusus Layanan Pelanggan (KEPUTUSAN-1791, PT-63 sebagian)
         // + 2 tarif biaya layanan pembayaran segmen pasien khusus Keuangan (TD-749(g), AB-12: daftar, simpan)
         // + 2 pesanan dan invoice satu perusahaan khusus Verifikator (US-1916 AC1, TD-643)
-        assert_eq!(entries.len(), 169);
+        // + 1 ubah data pendaftaran rekanan Menunggu verifikasi khusus Verifikator (TD-656, KEPUTUSAN-1821)
+        assert_eq!(entries.len(), 170);
         for ((method, path), policy) in entries {
             assert!(path.starts_with("/backoffice/v1/"), "{path}");
             if path == "/backoffice/v1/me" {

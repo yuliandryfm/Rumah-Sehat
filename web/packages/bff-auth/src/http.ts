@@ -199,6 +199,7 @@ export const ERROR_CODES: Readonly<Record<string, { readonly http: number; reado
   "3501": { http: 409, message: "Kode jenis layanan sudah dipakai" },
   "3502": { http: 409, message: "Harga rekanan untuk layanan ini baru saja berubah. Muat ulang lalu ulangi" },
   "3503": { http: 409, message: "Jenis layanan masih dipilih rekanan. Cabut pilihan layanan di rekanan lebih dulu" },
+  "3504": { http: 409, message: "Data rekanan sudah diubah sejak Anda membukanya. Muat ulang lalu ulangi" },
   "3701": { http: 409, message: "Tiket sudah selesai lebih dari 7 hari dan tidak dapat dibuka kembali. Ajukan tiket baru" },
   "3702": { http: 403, message: "Penerusan tiket ke rekanan belum diaktifkan" },
   "4001": { http: 504, message: "Layanan pihak ketiga melewati batas waktu" },

@@ -12,10 +12,20 @@ import {
   type KlienPendaftaranRekanan,
   type RingkasanPendaftaran,
 } from "../../lib/pendaftaran-rekanan/klien.ts";
-import { dokumenKedaluwarsa, formatTanggal, hariIniWib, validasiPendaftaran, type IsianPendaftaran } from "../../lib/pendaftaran-rekanan/model.ts";
+import {
+  dokumenKedaluwarsa,
+  formatTanggal,
+  hariIniWib,
+  isianDariDetail,
+  tanpaPerubahan,
+  validasiDataRekanan,
+  validasiPendaftaran,
+  type IsianPendaftaran,
+} from "../../lib/pendaftaran-rekanan/model.ts";
 import { DaftarPendaftaranRekanan } from "./DaftarPendaftaranRekanan.tsx";
 import { DetailPendaftaranRekanan } from "./DetailPendaftaranRekanan.tsx";
 import { FormPendaftaranRekanan } from "./FormPendaftaranRekanan.tsx";
+import { FormUbahRekanan } from "./FormUbahRekanan.tsx";
 
 const router = { push: vi.fn(), refresh: vi.fn() };
 vi.mock("next/navigation", () => ({ usePathname: () => "/pendaftaran-rekanan", useRouter: () => router }));
@@ -39,6 +49,7 @@ async function pelanggaranA11y(wadah: HTMLElement): Promise<string[]> {
 const REKANAN = "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f2c01";
 const DOK = "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f2c02";
 const LAMPAU = "2026-12-01T03:00:00Z";
+const VERSI = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
 const ok = <T,>(data: T): Promise<Hasil<T>> => Promise.resolve({ ok: true, data });
 const gagal = (status: number, kode: string | null, isian: Gagal["isian"] = []): Promise<Gagal> =>
@@ -92,12 +103,13 @@ const detail = (o: Partial<DetailPendaftaran> = {}): DetailPendaftaran => ({
   ],
   settlement: { active_account_last4: null, has_pending_account: false },
   conditions: { documents_approved: false, margin_configured: true, integration_active: false },
+  data_version: VERSI,
   ...o,
 });
 
 function klien(o: Partial<KlienPendaftaranRekanan> = {}): KlienPendaftaranRekanan {
   const tolak = () => gagal(500, null);
-  return { daftar: () => ok([]), detail: () => ok(detail()), daftarkan: tolak, bukaDokumen: tolak, hapus: tolak, periksaDokumen: tolak, putuskan: tolak, ...o };
+  return { daftar: () => ok([]), detail: () => ok(detail()), daftarkan: tolak, ubah: tolak, bukaDokumen: tolak, hapus: tolak, periksaDokumen: tolak, putuskan: tolak, ...o };
 }
 
 const isianSah = (o: Partial<IsianPendaftaran> = {}): IsianPendaftaran => ({
@@ -524,5 +536,166 @@ describe("DetailPendaftaranRekanan: pemeriksaan dan verifikasi (US-205 AC2)", ()
     expect(dokumenKedaluwarsa("2026-12-13", "2026-12-14")).toBe(true);
     expect(dokumenKedaluwarsa("2026-12-14", "2026-12-14")).toBe(false);
     expect(dokumenKedaluwarsa(null, "2026-12-14")).toBe(false);
+  });
+});
+
+// trace: TD-656 (ubah data pendaftaran rekanan Menunggu verifikasi oleh Verifikator)
+describe("model ubah data rekanan (TD-656)", () => {
+  test("isian dari detail, validasi tanpa dokumen, dan pembanding perubahan setelah dipangkas", () => {
+    const a = isianDariDetail(detail());
+    expect(a).toEqual({
+      legal_name: "PT Klinik Sehat Sentosa",
+      display_name: "Klinik Sehat Sentosa",
+      partner_type: "clinic",
+      also_outlet: true,
+      address_line: "Jl. Kesehatan No. 1",
+      province_name: "DKI Jakarta",
+      city_name: "Jakarta Selatan",
+      postal_code: "12345",
+      time_zone: "Asia/Jakarta",
+      system_source: "own_system",
+    });
+    expect(isianDariDetail(detail({ postal_code: null, partner_type: "lab", capabilities: ["lab"] }))).toMatchObject({ postal_code: "", also_outlet: false });
+    expect(validasiDataRekanan(a)).toEqual({});
+    expect(Object.keys(validasiDataRekanan({ ...a, city_name: " ", time_zone: "Europe/London" })).sort()).toEqual(["city_name", "time_zone"]);
+    expect(tanpaPerubahan(a, { ...a, display_name: " Klinik Sehat Sentosa " })).toBe(true);
+    expect(tanpaPerubahan(a, { ...a, display_name: "Klinik Sehat Sentosa Baru" })).toBe(false);
+    // Outlet hanya berarti untuk klinik: lab dengan centang tersisa dianggap sama dengan lab tanpa centang.
+    const lab = { ...a, partner_type: "lab" as const, also_outlet: false };
+    expect(tanpaPerubahan(lab, { ...lab, also_outlet: true })).toBe(true);
+  });
+
+  test("klien: PUT ke BFF dengan data utuh, token versi, dan CSRF; 409 3504 dipetakan ke pesan muat ulang", async () => {
+    const dikirim: { method: string; url: string; csrf: string | null; body: unknown }[] = [];
+    let jawab: Response = Response.json(amplop(detail({ display_name: "Klinik Baru" })), { status: 200 });
+    const f = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const r = input instanceof Request ? input : new Request(input, init);
+      dikirim.push({ method: r.method, url: r.url, csrf: r.headers.get("x-csrf-token"), body: await r.json() });
+      return jawab;
+    });
+    const k = buatKlienPendaftaranRekanan("csrf-ubah", { basis: "http://bff.uji/bff", fetch: f });
+    const isi = {
+      legal_name: "PT Klinik Sehat Sentosa",
+      display_name: "Klinik Baru",
+      partner_type: "clinic" as const,
+      also_outlet: false,
+      address_line: "Jl. Kesehatan No. 1",
+      province_name: "DKI Jakarta",
+      city_name: "Jakarta Selatan",
+      postal_code: null,
+      time_zone: "Asia/Makassar",
+      system_source: "rme_minimal" as const,
+      data_version: VERSI,
+    };
+    const h = await k.ubah(REKANAN, isi);
+    expect(h.ok && h.data.display_name).toBe("Klinik Baru");
+    expect(dikirim[0]?.method).toBe("PUT");
+    expect(dikirim[0]?.url).toBe(`http://bff.uji/bff/backoffice/v1/partner-onboarding/${REKANAN}`);
+    expect(dikirim[0]?.csrf).toBe("csrf-ubah");
+    expect(dikirim[0]?.body).toEqual(Object.fromEntries(Object.entries(isi).filter(([k]) => k !== "postal_code")));
+    jawab = Response.json(amplopGalat(RC.dataRekananBerubah), { status: 409 });
+    const g = await k.ubah(REKANAN, isi);
+    expect(g.ok).toBe(false);
+    expect(!g.ok && g.kode).toBe("3504");
+    expect(!g.ok && g.pesan).toMatch(/sudah diubah Verifikator lain/);
+  });
+});
+
+describe("FormUbahRekanan (TD-656)", () => {
+  test("isian terisi dari detail; ubah nama tampil dan zona waktu lalu simpan dengan token versi; tanpa pelanggaran a11y", async () => {
+    const ubah = vi.fn<KlienPendaftaranRekanan["ubah"]>(() => ok(detail()));
+    const { container } = render(<FormUbahRekanan csrfToken="t" partnerId={REKANAN} klien={klien({ ubah })} />);
+    expect(await screen.findByRole("heading", { level: 1, name: "Ubah data rekanan" })).toBeTruthy();
+    const nama = screen.getByLabelText<HTMLInputElement>(/^Nama tampil/);
+    expect(nama.value).toBe("Klinik Sehat Sentosa");
+    expect(screen.getByRole("checkbox", { name: /sekaligus outlet/ })).toHaveProperty("checked", true);
+    expect(screen.queryByText(/Dokumen izin usaha/i, { selector: "h2" })).toBeNull();
+    expect(await pelanggaranA11y(container)).toEqual([]);
+    fireEvent.change(nama, { target: { value: "  Klinik Sentosa Utama " } });
+    fireEvent.click(screen.getByRole("radio", { name: /WITA/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Simpan perubahan" }));
+    await waitFor(() => { expect(router.push).toHaveBeenCalledWith(`/pendaftaran-rekanan/${REKANAN}?diubah=1`); });
+    expect(ubah).toHaveBeenCalledWith(REKANAN, {
+      legal_name: "PT Klinik Sehat Sentosa",
+      display_name: "Klinik Sentosa Utama",
+      partner_type: "clinic",
+      also_outlet: true,
+      address_line: "Jl. Kesehatan No. 1",
+      province_name: "DKI Jakarta",
+      city_name: "Jakarta Selatan",
+      postal_code: "12345",
+      time_zone: "Asia/Makassar",
+      system_source: "own_system",
+      data_version: VERSI,
+    });
+  });
+
+  test("negatif: tanpa perubahan tidak memanggil API; isian kosong ditandai sebelum kirim", async () => {
+    const ubah = vi.fn<KlienPendaftaranRekanan["ubah"]>(() => ok(detail()));
+    render(<FormUbahRekanan csrfToken="t" partnerId={REKANAN} klien={klien({ ubah })} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Simpan perubahan" }));
+    expect(await screen.findByText("Belum ada perubahan")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText(/^Kota\/kabupaten/), { target: { value: " " } });
+    fireEvent.click(screen.getByRole("button", { name: "Simpan perubahan" }));
+    expect(await screen.findByText("Kota/kabupaten wajib diisi")).toBeTruthy();
+    expect(ubah).not.toHaveBeenCalled();
+    expect(router.push).not.toHaveBeenCalled();
+  });
+
+  test("negatif: 3504 menawarkan muat data terbaru dan mengisi ulang formulir; 422 server tampil di isiannya", async () => {
+    let versiKe = 0;
+    const muat = vi.fn(() => {
+      versiKe += 1;
+      return ok(detail(versiKe === 1 ? {} : { display_name: "Klinik Diubah Rekan", data_version: VERSI.replace("0", "f") }));
+    });
+    const ubah = vi
+      .fn<KlienPendaftaranRekanan["ubah"]>()
+      .mockImplementationOnce(() => gagal(409, RC.dataRekananBerubah))
+      .mockImplementationOnce(() => gagal(422, RC.dataTidakValid, [{ field: "display_name", message: "Nama tampil harus 1 sampai 200 karakter tanpa karakter kontrol" }]));
+    render(<FormUbahRekanan csrfToken="t" partnerId={REKANAN} klien={klien({ detail: muat, ubah })} />);
+    fireEvent.change(await screen.findByLabelText(/^Nama tampil/), { target: { value: "Klinik Versi Saya" } });
+    fireEvent.click(screen.getByRole("button", { name: "Simpan perubahan" }));
+    expect(await screen.findByText("Data rekanan sudah berubah")).toBeTruthy();
+    expect(router.push).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Muat data terbaru" }));
+    await waitFor(() => { expect(screen.getByLabelText<HTMLInputElement>(/^Nama tampil/).value).toBe("Klinik Diubah Rekan"); });
+    expect(screen.queryByText("Data rekanan sudah berubah")).toBeNull();
+    expect(muat).toHaveBeenCalledTimes(2);
+    fireEvent.change(screen.getByLabelText(/^Nama tampil/), { target: { value: "Klinik Lagi" } });
+    fireEvent.click(screen.getByRole("button", { name: "Simpan perubahan" }));
+    expect(await screen.findByText("Nama tampil harus 1 sampai 200 karakter tanpa karakter kontrol")).toBeTruthy();
+    expect(ubah.mock.calls[1]?.[1].data_version).toBe(VERSI.replace("0", "f"));
+  });
+
+  test("rekanan bukan Menunggu verifikasi: tanpa formulir, penjelasan dan tautan kembali", async () => {
+    render(<FormUbahRekanan csrfToken="t" partnerId={REKANAN} klien={klien({ detail: () => ok(detail({ lifecycle_status: "active" })) })} />);
+    expect(await screen.findByText("Data rekanan tidak dapat diubah")).toBeTruthy();
+    expect(screen.queryByRole("form", { name: "Formulir ubah data rekanan" })).toBeNull();
+    expect(screen.getByRole("link", { name: "Kembali ke detail rekanan" }).getAttribute("href")).toBe(`/pendaftaran-rekanan/${REKANAN}`);
+  });
+
+  test("dokumen sudah disetujui: peringatan agar kecocokan dokumen diperiksa ulang", async () => {
+    const d = detail();
+    const disetujui = detail({ license_documents: d.license_documents.map((x) => ({ ...x, review_status: "approved" as const })) });
+    render(<FormUbahRekanan csrfToken="t" partnerId={REKANAN} klien={klien({ detail: () => ok(disetujui) })} />);
+    expect(await screen.findByText("1 dokumen izin sudah disetujui")).toBeTruthy();
+  });
+});
+
+describe("DetailPendaftaranRekanan: tautan ubah data (TD-656)", () => {
+  test("Menunggu verifikasi: tombol Ubah data ke halaman ubah; konfirmasi setelah diubah", async () => {
+    render(<DetailPendaftaranRekanan csrfToken="t" partnerId={REKANAN} diubah klien={klien()} />);
+    const tautan = await screen.findByRole("link", { name: "Ubah data" });
+    expect(tautan.getAttribute("href")).toBe(`/pendaftaran-rekanan/${REKANAN}/ubah`);
+    expect(screen.getByText("Data rekanan diperbarui")).toBeTruthy();
+  });
+
+  test("Aktif dan Ditolak: tanpa tombol Ubah data", async () => {
+    for (const lifecycle_status of ["active", "rejected"] as const) {
+      render(<DetailPendaftaranRekanan csrfToken="t" partnerId={REKANAN} klien={klien({ detail: () => ok(detail({ lifecycle_status })) })} />);
+      await screen.findByRole("heading", { level: 1, name: "Klinik Sehat Sentosa" });
+      expect(screen.queryByRole("link", { name: "Ubah data" })).toBeNull();
+      cleanup();
+    }
   });
 });

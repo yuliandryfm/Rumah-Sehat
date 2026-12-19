@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE app.partner_capability SET deleted_at = $4, deleted_by = $3, delete_reason = 'Jenis rekanan diubah', updated_at = $4, updated_by = $3 WHERE partner_id = $1 AND capability = $2 AND deleted_at IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "0f3da5d6714f81ecaa460273f6675e2c1b6b66ed3561779e37bf7ded86495d70"
+}

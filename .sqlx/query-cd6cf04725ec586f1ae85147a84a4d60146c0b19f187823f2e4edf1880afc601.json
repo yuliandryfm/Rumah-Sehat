@@ -1,0 +1,59 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT capability, deleted_at IS NOT NULL AS \"deleted!\", deleted_by, delete_reason FROM app.partner_capability WHERE partner_id = $1 ORDER BY capability, created_at",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "capability",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "partner_capability",
+            "name": "capability"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "deleted!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "deleted_by",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "partner_capability",
+            "name": "deleted_by"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "delete_reason",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "partner_capability",
+            "name": "delete_reason"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      null,
+      true,
+      true
+    ]
+  },
+  "hash": "cd6cf04725ec586f1ae85147a84a4d60146c0b19f187823f2e4edf1880afc601"
+}

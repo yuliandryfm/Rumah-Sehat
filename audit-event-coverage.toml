@@ -293,6 +293,14 @@ tests = [
   "apps/rs-backend/tests/catalog_partner_onboarding.rs::expired_or_rejected_documents_block_verification_and_partner_is_rejected",
 ]
 
+# US-205 AC1 / TD-656 (KEPUTUSAN-1821): E-10 `partner_updated` saat Verifikator mengubah data pendaftaran rekanan.
+[[emitter]]
+file = "apps/rs-backend/src/modules/catalog/onboarding_edit.rs"
+codes = ["E10"]
+tests = [
+  "apps/rs-backend/tests/catalog_partner_onboarding.rs::verifier_edits_pending_registration_with_version_check_and_audit",
+]
+
 # US-812 AC1 (PRD §3.7): E-14 perubahan dan pembatalan parameter bisnis dengan nilai lama dan baru.
 [[emitter]]
 file = "apps/rs-backend/src/modules/platform/parameter_service.rs"

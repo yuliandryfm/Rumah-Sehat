@@ -3,7 +3,8 @@
 // Menunggu verifikasi dengan tiga syarat tampil belum terpenuhi; galat isian tampil di isiannya; pendaftaran dihapus
 // lunak dengan alasan dan hilang dari daftar; peran lain tidak melihat menu dan ditolak. US-205 AC2: Verifikator
 // menyetujui dokumen izin lalu memverifikasi rekanan (Aktif); dokumen kedaluwarsa tidak dapat disetujui; dokumen dan
-// pendaftaran ditolak dengan alasan; pendaftaran Ditolak dapat dihapus (TD-656). Data sintetis.
+// pendaftaran ditolak dengan alasan; pendaftaran Ditolak dapat dihapus (TD-656). TD-656: data pendaftaran Menunggu
+// verifikasi dapat diubah, versi basi ditolak dengan tawaran muat ulang. Data sintetis.
 //
 // Dijalankan hanya lewat `bash scripts/e2e-korporat.sh backoffice-pendaftaran-rekanan.spec.ts` (stack sekali pakai),
 // bukan oleh vitest atau scripts/verify.sh. Mode serial. Tangkapan layar desain hanya bila `E2E_TANGKAPAN=<direktori>`.
@@ -111,6 +112,46 @@ test("PR-3: daftar menampilkan rekanan baru dengan status dan syarat tampil", as
   await tangkap(p, "07-daftar");
   await p.setViewportSize({ width: 390, height: 844 });
   await tangkap(p, "08-daftar-ponsel");
+  await p.setViewportSize({ width: 1280, height: 800 });
+});
+
+test("PR-3b: Verifikator mengubah data pendaftaran Menunggu verifikasi; kemampuan ikut berganti; versi basi ditolak lalu dimuat ulang (TD-656)", async () => {
+  const p = verifikator;
+  await p.goto(`${E2E.backoffice()}/pendaftaran-rekanan/${rekanan}`);
+  await p.getByRole("link", { name: "Ubah data" }).click();
+  await expect(p.getByRole("heading", { level: 1, name: "Ubah data rekanan" })).toBeVisible();
+  await expect(p.getByLabel("Nama tampil")).toHaveValue(NAMA_TAMPIL);
+  await tangkap(p, "06b-ubah-terisi");
+  await p.setViewportSize({ width: 390, height: 844 });
+  await tangkap(p, "06c-ubah-ponsel");
+  await p.setViewportSize({ width: 1280, height: 800 });
+
+  // Tanpa perubahan: tidak ada panggilan simpan.
+  await p.getByRole("button", { name: "Simpan perubahan" }).click();
+  await expect(p.getByText("Belum ada perubahan")).toBeVisible();
+
+  // Verifikator lain (disimulasikan lewat database) mengubah kota lebih dulu: simpan ditolak 3504, lalu muat ulang.
+  sql(E2E.dbSuperuser(), "UPDATE app.partner SET city_name = 'Jakarta Timur' WHERE id = :'p'", { p: rekanan });
+  await p.getByLabel("Kota/kabupaten").fill("Jakarta Barat");
+  await p.getByRole("button", { name: "Simpan perubahan" }).click();
+  await expect(p.getByText("Data rekanan sudah berubah")).toBeVisible();
+  await tangkap(p, "06d-ubah-versi-basi");
+  await p.getByRole("button", { name: "Muat data terbaru" }).click();
+  await expect(p.getByLabel("Kota/kabupaten")).toHaveValue("Jakarta Timur");
+
+  // Klinik + outlet menjadi klinik saja di zona WITA.
+  await p.getByRole("checkbox", { name: /sekaligus outlet/ }).uncheck();
+  await p.getByRole("radio", { name: "WITA" }).check();
+  await p.getByLabel("Nama tampil").fill(`${NAMA_TAMPIL} Pusat`);
+  await p.getByRole("button", { name: "Simpan perubahan" }).click();
+  await expect(p.getByRole("heading", { level: 1, name: `${NAMA_TAMPIL} Pusat` })).toBeVisible({ timeout: 30_000 });
+  await expect(p.getByText("Data rekanan diperbarui")).toBeVisible();
+  await expect(p.getByText("WITA (Asia/Makassar)")).toBeVisible();
+  expect(new URL(p.url()).pathname).toBe(`/pendaftaran-rekanan/${rekanan}`);
+  expect(sql(E2E.dbSuperuser(), "SELECT string_agg(capability, ',' ORDER BY capability) FROM app.partner_capability WHERE partner_id = :'p' AND deleted_at IS NULL", { p: rekanan })).toBe("clinic");
+  await tangkap(p, "06e-detail-diubah");
+  await p.setViewportSize({ width: 390, height: 844 });
+  await tangkap(p, "06f-detail-diubah-ponsel");
   await p.setViewportSize({ width: 1280, height: 800 });
 });
 

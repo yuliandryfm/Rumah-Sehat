@@ -78,7 +78,7 @@ describe("navigasi menurut sub-peran", () => {
   });
 
   test("daftar menu bawaan hanya memuat tautan ke halaman yang ada (Beranda, Konten F1-T95, Verifikasi F1-T64, Audit log US-1502, Keluhan pasien US-1104, Pemulihan akses HR A32-T15, Hak subjek data US-1603, Invoice korporat CR-047 Paket 5b, Mutasi bank dan Persetujuan Keuangan US-1910, Keuangan rekanan dan Pengaturan pajak CR-057 Paket 1, Kelola admin US-208)", () => {
-    expect(ITEM_NAV.map((i) => i.href)).toEqual(["/", "/konten", "/verifikasi", "/verifikasi-perusahaan", "/perusahaan", "/perubahan-data-perusahaan", "/audit-log", "/keluhan", "/pesanan-korporat", "/pemulihan-akses", "/hak-subjek", "/invoice-korporat", "/mutasi-bank", "/penyelesaian-kasus", "/penutupan-pesanan", "/persetujuan-keuangan", "/rekonsiliasi-pembayaran", "/pendaftaran-rekanan", "/verifikasi-nakes", "/rekanan-keuangan", "/pengaturan-pajak", "/biaya-pembayaran", "/layanan-master", "/akun-pasien", "/kelola-admin", "/parameter-bisnis"]);
+    expect(ITEM_NAV.map((i) => i.href)).toEqual(["/", "/konten", "/verifikasi", "/verifikasi-perusahaan", "/perusahaan", "/perubahan-data-perusahaan", "/audit-log", "/keluhan", "/pesanan-korporat", "/pemulihan-akses", "/hak-subjek", "/invoice-korporat", "/mutasi-bank", "/penyelesaian-kasus", "/penutupan-pesanan", "/persetujuan-keuangan", "/rekonsiliasi-pembayaran", "/pendaftaran-rekanan", "/verifikasi-nakes", "/rekanan-keuangan", "/pengaturan-pajak", "/biaya-pembayaran", "/layanan-master", "/rekanan-layanan", "/akun-pasien", "/kelola-admin", "/parameter-bisnis"]);
     // US-1603: hanya Petugas PDP yang memproses permintaan hak subjek data; Super Admin tidak otomatis.
     expect(menuUntuk(["Petugas PDP"]).map((i) => i.href)).toEqual(["/", "/hak-subjek"]);
     expect(menuUntuk(["Layanan Pelanggan"]).map((i) => i.href)).toEqual(["/", "/keluhan", "/pesanan-korporat", "/pemulihan-akses", "/akun-pasien"]);
@@ -86,6 +86,7 @@ describe("navigasi menurut sub-peran", () => {
     // CR-057 Paket 1: Verifikator memutuskan rekening settlement di Keuangan rekanan.
     expect(menuUntuk(["Verifikator"]).map((i) => i.href)).toEqual(["/", "/verifikasi", "/verifikasi-perusahaan", "/perusahaan", "/perubahan-data-perusahaan", "/pemulihan-akses", "/pendaftaran-rekanan", "/verifikasi-nakes", "/rekanan-keuangan"]);
     // Super Admin dapat menjadi orang kedua (KEPUTUSAN-1540) tetapi tidak mencatat mutasi.
-    expect(menuUntuk(["Super Admin"]).map((i) => i.href)).toEqual(["/", "/audit-log", "/persetujuan-keuangan", "/layanan-master", "/akun-pasien", "/kelola-admin", "/parameter-bisnis"]);
+    // TD-758: Layanan dan harga rekanan hanya Super Admin (KEPUTUSAN-578), tidak untuk Verifikator atau Keuangan.
+    expect(menuUntuk(["Super Admin"]).map((i) => i.href)).toEqual(["/", "/audit-log", "/persetujuan-keuangan", "/layanan-master", "/rekanan-layanan", "/akun-pasien", "/kelola-admin", "/parameter-bisnis"]);
   });
 });

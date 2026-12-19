@@ -2246,7 +2246,12 @@ export interface paths {
          *     dan tiga syarat tampil.
          */
         get: operations["partner_onboarding_detail"];
-        put?: never;
+        /**
+         * Mengubah data pendaftaran rekanan yang masih Menunggu verifikasi (TD-656): nama, jenis, alamat, zona waktu, dan
+         *     sumber sistem, dengan aturan yang sama dengan pendaftaran. Dokumen izin dan rekening tidak diubah. Membalas detail
+         *     terbaru. Dicatat E-10 (hanya field yang berubah; isian yang sama dengan data tersimpan tidak dicatat).
+         */
+        put: operations["partner_onboarding_update"];
         post?: never;
         delete?: never;
         options?: never;
@@ -6204,6 +6209,11 @@ export interface components {
             capabilities: components["schemas"]["CapabilityDto"][];
             city_name: string;
             conditions: components["schemas"]["DisplayConditionsDto"];
+            /**
+             * @description Token versi data rekanan untuk ubah data (TD-656); dikirim balik apa adanya di `PUT`.
+             * @example 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+             */
+            data_version: string;
             display_name: string;
             integration_status: components["schemas"]["IntegrationStatusDto"];
             legal_name: string;
@@ -6289,6 +6299,50 @@ export interface components {
             legal_name: string;
             /** @description 1-5 dokumen izin usaha. */
             license_documents: components["schemas"]["LicenseDocumentRequest"][];
+            partner_type: components["schemas"]["PartnerType"];
+            /**
+             * @description Kode pos (opsional, angka).
+             * @example 12345
+             */
+            postal_code?: string | null;
+            /** @example DKI Jakarta */
+            province_name: string;
+            system_source: components["schemas"]["SystemSource"];
+            /**
+             * @description `Asia/Jakarta` (WIB), `Asia/Makassar` (WITA), atau `Asia/Jayapura` (WIT).
+             * @example Asia/Jakarta
+             */
+            time_zone: string;
+        };
+        /**
+         * @description Ubah data pendaftaran rekanan yang masih Menunggu verifikasi (TD-656). Semua field data rekanan dikirim ulang
+         *     (pengganti utuh, aturan sama dengan pendaftaran); dokumen izin dan rekening tidak diubah lewat permintaan ini.
+         */
+        PartnerRegistrationUpdateRequest: {
+            /**
+             * @description Alamat usaha (1-500 karakter).
+             * @example Jl. Contoh Sehat No. 1
+             */
+            address_line: string;
+            /** @description Hanya klinik: klinik juga menjual produk (outlet), AB-65. */
+            also_outlet?: boolean;
+            /** @example Jakarta Selatan */
+            city_name: string;
+            /**
+             * @description Token `data_version` dari detail yang dibuka; berbeda dari data tersimpan = `409` `3504`.
+             * @example 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+             */
+            data_version: string;
+            /**
+             * @description Nama yang tampil ke pengguna (1-200 karakter).
+             * @example Klinik Sehat Sintetis
+             */
+            display_name: string;
+            /**
+             * @description Nama badan usaha (1-200 karakter).
+             * @example PT Klinik Sehat Sintetis
+             */
+            legal_name: string;
             partner_type: components["schemas"]["PartnerType"];
             /**
              * @description Kode pos (opsional, angka).
@@ -18270,6 +18324,114 @@ export interface operations {
             };
             /** @description Rekanan tidak ada atau sudah dihapus. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    partner_onboarding_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID rekanan (UUID). */
+                partner_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PartnerRegistrationUpdateRequest"];
+            };
+        };
+        responses: {
+            /** @description Data pendaftaran tersimpan; detail terbaru. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PartnerOnboardingDetailEnvelope"];
+                };
+            };
+            /** @description Badan permintaan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan Verifikator. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Rekanan tidak ada atau sudah dihapus. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3005: rekanan tidak lagi Menunggu verifikasi. 3504: data rekanan sudah diubah sejak dibuka. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789). */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan bukan application/json. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Isian tidak valid (galat per isian). */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

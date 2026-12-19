@@ -26,6 +26,7 @@ export type Hasil<T> = { readonly ok: true; readonly data: T } | Gagal;
 const PESAN_KODE: Record<string, string> = {
   [RC.csrfDitolak]: "Permintaan tidak dapat diverifikasi. Muat ulang halaman lalu coba lagi.",
   [RC.konflikStatus]: "Status rekanan atau dokumen sudah berubah. Muat ulang halaman untuk melihat keadaan terbaru.",
+  [RC.dataRekananBerubah]: "Data rekanan sudah diubah Verifikator lain sejak halaman ini dibuka. Muat ulang data terbaru, lalu ulangi perubahan Anda.",
 };
 
 const PESAN_STATUS: Record<number, string> = {
@@ -53,7 +54,7 @@ export interface DokumenKirim {
   readonly berakhir: string | null;
 }
 
-export interface PendaftaranKirim {
+export interface DataRekananKirim {
   readonly legal_name: string;
   readonly display_name: string;
   readonly partner_type: JenisRekanan;
@@ -64,7 +65,15 @@ export interface PendaftaranKirim {
   readonly postal_code: string | null;
   readonly time_zone: string;
   readonly system_source: SumberSistem;
+}
+
+export interface PendaftaranKirim extends DataRekananKirim {
   readonly dokumen: readonly DokumenKirim[];
+}
+
+/** Ubah data pendaftaran (TD-656): data rekanan utuh + token versi dari detail yang dibuka. */
+export interface UbahKirim extends DataRekananKirim {
+  readonly data_version: string;
 }
 
 export interface KlienPendaftaranRekanan {
@@ -72,6 +81,8 @@ export interface KlienPendaftaranRekanan {
   detail(partnerId: string): Promise<Hasil<DetailPendaftaran>>;
   /** Setiap berkas: slot unggah lalu unggah ke object storage; kemudian pendaftaran disimpan (US-205 AC1). */
   daftarkan(isi: PendaftaranKirim): Promise<Hasil<{ readonly partner_id: string }>>;
+  /** Ubah data pendaftaran yang masih Menunggu verifikasi (TD-656); membalas detail terbaru. */
+  ubah(partnerId: string, isi: UbahKirim): Promise<Hasil<DetailPendaftaran>>;
   bukaDokumen(dokumenId: string): Promise<Hasil<{ readonly url: string }>>;
   hapus(partnerId: string, alasan: string): Promise<Hasil<unknown>>;
   /** Pemeriksaan satu dokumen izin (US-205 AC2); alasan hanya untuk penolakan. */
@@ -175,6 +186,26 @@ export function buatKlienPendaftaranRekanan(csrfToken: string, opsi: OpsiKlien =
         (r) => ({ partner_id: (bacaData(r.data) as S["PartnerRegisteredDto"]).partner_id }),
       );
     },
+    ubah: (id, isi) =>
+      kerjakan(
+        c.PUT("/backoffice/v1/partner-onboarding/{partner_id}", {
+          params: { path: { partner_id: id } },
+          body: {
+            legal_name: isi.legal_name,
+            display_name: isi.display_name,
+            partner_type: isi.partner_type,
+            also_outlet: isi.also_outlet,
+            address_line: isi.address_line,
+            province_name: isi.province_name,
+            city_name: isi.city_name,
+            ...(isi.postal_code === null ? {} : { postal_code: isi.postal_code }),
+            time_zone: isi.time_zone,
+            system_source: isi.system_source,
+            data_version: isi.data_version,
+          },
+        }),
+        (r) => bacaData(r.data) as DetailPendaftaran,
+      ),
     bukaDokumen: (id) =>
       kerjakan(
         c.POST("/backoffice/v1/partner-license-documents/{license_document_id}/document-download-url", { params: { path: { license_document_id: id } } }),

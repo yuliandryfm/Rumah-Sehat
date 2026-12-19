@@ -51,7 +51,7 @@ use utoipa::ToSchema;
 
 /// Pola rute untuk security log (bukan URL berisi ID).
 const LIST_ROUTE: &str = "/backoffice/v1/partner-onboarding";
-const DETAIL_ROUTE: &str = "/backoffice/v1/partner-onboarding/{partner_id}";
+pub(super) const DETAIL_ROUTE: &str = "/backoffice/v1/partner-onboarding/{partner_id}";
 const DELETE_ROUTE: &str = "/backoffice/v1/partner-onboarding/{partner_id}/delete";
 const SLOT_ROUTE: &str = "/backoffice/v1/partner-license-document-upload-slots";
 const DOCUMENT_ROUTE: &str =
@@ -72,7 +72,7 @@ pub(super) const MAX_LICENSE_DOCUMENTS: usize = 5;
 /// Zona waktu usaha yang diterima: nama IANA WIB, WITA, WIT (ADR-017 butir 2; test plan TC-US-205-2).
 pub(super) const TIME_ZONES: [&str; 3] = ["Asia/Jakarta", "Asia/Makassar", "Asia/Jayapura"];
 
-static PARTNER_POLICY: ObjectPolicy = ObjectPolicy::non_clinical(
+pub(super) static PARTNER_POLICY: ObjectPolicy = ObjectPolicy::non_clinical(
     "partner",
     &[
         FieldRule::name_only("legal_name"),
@@ -299,22 +299,48 @@ pub(super) struct Registration {
     pub(super) documents: Vec<LicenseDocumentInput>,
 }
 
-/// Validasi pendaftaran (US-205 AC1; TC-US-205-2): field wajib, panjang, zona waktu WIB/WITA/WIT, "sekaligus outlet"
-/// hanya untuk klinik, 1..=[`MAX_LICENSE_DOCUMENTS`] dokumen izin dengan slot berbeda, tanggal berakhir tidak sebelum
-/// tanggal terbit. Semua galat dikumpulkan per field (`1001`).
-pub(super) fn registration_input(raw: RawRegistration<'_>) -> Result<Registration, CatalogError> {
-    let mut e = Vec::new();
-    let legal_name = text(
-        &mut e,
-        "legal_name",
-        "Nama badan usaha",
-        raw.legal_name,
-        200,
-    );
-    let display_name = text(&mut e, "display_name", "Nama tampil", raw.display_name, 200);
-    let address_line = text(&mut e, "address_line", "Alamat", raw.address_line, 500);
-    let province_name = text(&mut e, "province_name", "Provinsi", raw.province_name, 100);
-    let city_name = text(&mut e, "city_name", "Kota/kabupaten", raw.city_name, 100);
+/// Isian data rekanan tanpa dokumen (belum divalidasi): dipakai pendaftaran (US-205 AC1) dan ubah data pendaftaran
+/// (TD-656).
+pub(super) struct RawPartnerFields<'a> {
+    pub(super) legal_name: &'a str,
+    pub(super) display_name: &'a str,
+    pub(super) partner_type: PartnerType,
+    pub(super) also_outlet: bool,
+    pub(super) address_line: &'a str,
+    pub(super) province_name: &'a str,
+    pub(super) city_name: &'a str,
+    pub(super) postal_code: Option<&'a str>,
+    pub(super) time_zone: &'a str,
+    pub(super) system_source: SystemSource,
+}
+
+/// Data rekanan yang sudah divalidasi dan dinormalkan (tanpa dokumen).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct PartnerFields {
+    pub(super) legal_name: String,
+    pub(super) display_name: String,
+    pub(super) partner_type: PartnerType,
+    pub(super) capabilities: Vec<&'static str>,
+    pub(super) address_line: String,
+    pub(super) province_name: String,
+    pub(super) city_name: String,
+    pub(super) postal_code: Option<String>,
+    pub(super) time_zone: &'static str,
+    pub(super) system_source: SystemSource,
+}
+
+/// Validasi data rekanan (US-205 AC1; TC-US-205-2): field wajib, panjang, zona waktu WIB/WITA/WIT, "sekaligus outlet"
+/// hanya untuk klinik. Galat ditambahkan ke `e`; `None` bila ada field yang tidak sah.
+pub(super) fn partner_fields(
+    e: &mut Vec<FieldError>,
+    raw: &RawPartnerFields<'_>,
+) -> Option<PartnerFields> {
+    let before = e.len();
+    let legal_name = text(e, "legal_name", "Nama badan usaha", raw.legal_name, 200);
+    let display_name = text(e, "display_name", "Nama tampil", raw.display_name, 200);
+    let address_line = text(e, "address_line", "Alamat", raw.address_line, 500);
+    let province_name = text(e, "province_name", "Provinsi", raw.province_name, 100);
+    let city_name = text(e, "city_name", "Kota/kabupaten", raw.city_name, 100);
     let postal_code = match raw.postal_code.map(str::trim).filter(|v| !v.is_empty()) {
         None => None,
         Some(v) if v.len() <= 16 && v.chars().all(|c| c.is_ascii_digit()) => Some(v.to_string()),
@@ -342,6 +368,57 @@ pub(super) fn registration_input(raw: RawRegistration<'_>) -> Result<Registratio
             "Hanya klinik yang dapat sekaligus menjadi outlet",
         ));
     }
+    match (
+        legal_name,
+        display_name,
+        address_line,
+        province_name,
+        city_name,
+        time_zone,
+    ) {
+        (
+            Some(legal_name),
+            Some(display_name),
+            Some(address_line),
+            Some(province_name),
+            Some(city_name),
+            Some(time_zone),
+        ) if e.len() == before => Some(PartnerFields {
+            legal_name,
+            display_name,
+            partner_type: raw.partner_type,
+            capabilities: raw.partner_type.capabilities(raw.also_outlet),
+            address_line,
+            province_name,
+            city_name,
+            postal_code,
+            time_zone,
+            system_source: raw.system_source,
+        }),
+        _ => None,
+    }
+}
+
+/// Validasi pendaftaran (US-205 AC1; TC-US-205-2): data rekanan ([`partner_fields`]), 1..=[`MAX_LICENSE_DOCUMENTS`]
+/// dokumen izin dengan slot berbeda, tanggal berakhir tidak sebelum tanggal terbit. Semua galat dikumpulkan per field
+/// (`1001`).
+pub(super) fn registration_input(raw: RawRegistration<'_>) -> Result<Registration, CatalogError> {
+    let mut e = Vec::new();
+    let fields = partner_fields(
+        &mut e,
+        &RawPartnerFields {
+            legal_name: raw.legal_name,
+            display_name: raw.display_name,
+            partner_type: raw.partner_type,
+            also_outlet: raw.also_outlet,
+            address_line: raw.address_line,
+            province_name: raw.province_name,
+            city_name: raw.city_name,
+            postal_code: raw.postal_code,
+            time_zone: raw.time_zone,
+            system_source: raw.system_source,
+        },
+    );
     if raw.documents.is_empty() {
         e.push(field(
             "license_documents",
@@ -414,32 +491,18 @@ pub(super) fn registration_input(raw: RawRegistration<'_>) -> Result<Registratio
             });
         }
     }
-    match (
-        legal_name,
-        display_name,
-        address_line,
-        province_name,
-        city_name,
-        time_zone,
-    ) {
-        (
-            Some(legal_name),
-            Some(display_name),
-            Some(address_line),
-            Some(province_name),
-            Some(city_name),
-            Some(time_zone),
-        ) if e.is_empty() => Ok(Registration {
-            legal_name,
-            display_name,
-            partner_type: raw.partner_type,
-            capabilities: raw.partner_type.capabilities(raw.also_outlet),
-            address_line,
-            province_name,
-            city_name,
-            postal_code,
-            time_zone,
-            system_source: raw.system_source,
+    match fields {
+        Some(f) if e.is_empty() => Ok(Registration {
+            legal_name: f.legal_name,
+            display_name: f.display_name,
+            partner_type: f.partner_type,
+            capabilities: f.capabilities,
+            address_line: f.address_line,
+            province_name: f.province_name,
+            city_name: f.city_name,
+            postal_code: f.postal_code,
+            time_zone: f.time_zone,
+            system_source: f.system_source,
             documents,
         }),
         _ => Err(CatalogError::Validation(e)),
@@ -517,7 +580,7 @@ pub(super) struct OnboardingDeps<'a> {
 
 /// Pertahanan berlapis (T1): middleware sudah menolak sub-peran selain Verifikator; pemeriksaan ini menjaga bila use
 /// case kelak dipanggil dari rute lain. Gagal = `403` `2003` yang sama.
-fn gate(principal: &Principal, route: &str) -> Result<(), CatalogError> {
+pub(super) fn gate(principal: &Principal, route: &str) -> Result<(), CatalogError> {
     if ROLES.iter().any(|r| principal.has_sub_role(*r)) {
         Ok(())
     } else {
@@ -537,14 +600,14 @@ fn client_ip(principal: &Principal) -> Result<IpAddr, CatalogError> {
     })
 }
 
-fn context(principal: &Principal) -> Result<AuditContext, CatalogError> {
+pub(super) fn context(principal: &Principal) -> Result<AuditContext, CatalogError> {
     Ok(AuditContext::new(
         principal.correlation_id(),
         Source::component(SourceComponent::Backoffice).ip(client_ip(principal)?),
     ))
 }
 
-fn actor(principal: &Principal) -> Result<Actor, CatalogError> {
+pub(super) fn actor(principal: &Principal) -> Result<Actor, CatalogError> {
     let code = |v: &str| Code::new(v).map_err(|_| CatalogError::Internal("actor"));
     let roles = principal
         .sub_roles()
@@ -558,12 +621,12 @@ fn actor(principal: &Principal) -> Result<Actor, CatalogError> {
     ))
 }
 
-fn code_value(v: &str) -> Result<Value, CatalogError> {
+pub(super) fn code_value(v: &str) -> Result<Value, CatalogError> {
     Value::code(v).map_err(|_| CatalogError::Internal("audit_value"))
 }
 
 #[allow(clippy::too_many_arguments)] // satu titik pembuatan event; semua argumen wajib
-fn event(
+pub(super) fn event(
     code: EventCode,
     name: &str,
     actor: &Actor,
@@ -589,7 +652,7 @@ fn event(
     Ok(e)
 }
 
-fn audited<T>(r: Result<T, AuditedTxError<CatalogError>>) -> Result<T, CatalogError> {
+pub(super) fn audited<T>(r: Result<T, AuditedTxError<CatalogError>>) -> Result<T, CatalogError> {
     r.map_err(|e| match e {
         AuditedTxError::Work(w) => w,
         AuditedTxError::Audit(_) => CatalogError::Internal("audit"),
@@ -613,6 +676,8 @@ pub(super) struct OnboardingDetail {
     pub(super) partner: PartnerRow,
     pub(super) capabilities: Vec<String>,
     pub(super) documents: Vec<LicenseDocumentRow>,
+    /// Token versi data rekanan untuk ubah data (TD-656, [`super::onboarding_edit::data_version`]).
+    pub(super) data_version: String,
 }
 
 pub(super) async fn detail(
@@ -625,10 +690,25 @@ pub(super) async fn detail(
     let partner = repo::partner(&mut conn, partner_id)
         .await?
         .ok_or(CatalogError::NotFound)?;
+    let capabilities = repo::capabilities(&mut conn, partner_id).await?;
+    let data_version = super::onboarding_edit::data_version(&super::onboarding_edit::Snapshot {
+        legal_name: &partner.legal_name,
+        display_name: &partner.display_name,
+        partner_type: &partner.partner_type,
+        address_line: &partner.address_line,
+        province_name: &partner.province_name,
+        city_name: &partner.city_name,
+        postal_code: partner.postal_code.as_deref(),
+        time_zone: &partner.time_zone,
+        system_source: &partner.system_source,
+        lifecycle_status: &partner.lifecycle_status,
+        capabilities: &capabilities,
+    });
     Ok(OnboardingDetail {
-        capabilities: repo::capabilities(&mut conn, partner_id).await?,
+        capabilities,
         documents: repo::license_documents(&mut conn, partner_id).await?,
         partner,
+        data_version,
     })
 }
 

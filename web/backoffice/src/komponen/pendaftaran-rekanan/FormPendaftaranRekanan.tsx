@@ -1,6 +1,6 @@
 "use client";
 
-import { Alert, Button, Checkbox, Icon, RadioCard, RadioCardGroup, TextField } from "@rs/ui";
+import { Alert, Button, Icon, TextField } from "@rs/ui";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useId, useMemo, useRef, useState } from "react";
@@ -8,17 +8,15 @@ import { buatKlienPendaftaranRekanan, type Gagal, type KlienPendaftaranRekanan }
 import {
   BATAS,
   JENIS_BERKAS,
-  JENIS_REKANAN,
   MAKS_DOKUMEN,
-  SUMBER_SISTEM,
-  ZONA_WAKTU,
   validasiPendaftaran,
   type GalatIsianForm,
+  type IsianDataRekanan,
   type IsianDokumen,
   type IsianPendaftaran,
-  type KolomTeks,
 } from "../../lib/pendaftaran-rekanan/model.ts";
 import { Halaman } from "../Halaman.tsx";
+import { BagianDataRekanan } from "./BagianDataRekanan.tsx";
 
 export interface FormPendaftaranRekananProps {
   readonly csrfToken: string;
@@ -71,7 +69,7 @@ export function FormPendaftaranRekanan({ csrfToken, klien }: FormPendaftaranReka
   const [galat, setGalat] = useState<Gagal | null>(null);
   const [sibuk, setSibuk] = useState(false);
 
-  const ubah = <K extends keyof IsianPendaftaran>(k: K, v: IsianPendaftaran[K]) => {
+  const ubah = <K extends keyof IsianDataRekanan>(k: K, v: IsianDataRekanan[K]) => {
     setIsian((l) => ({ ...l, [k]: v }));
     setGi((l) => Object.fromEntries(Object.entries(l).filter(([kunci]) => kunci !== k)));
   };
@@ -120,18 +118,6 @@ export function FormPendaftaranRekanan({ csrfToken, klien }: FormPendaftaranReka
     ringkasan.current?.focus();
   };
 
-  const teks = (k: KolomTeks, label: string, hint?: string) => (
-    <TextField
-      label={label}
-      name={k}
-      autoComplete="off"
-      maxLength={BATAS[k]}
-      value={isian[k]}
-      onChange={(e) => { ubah(k, e.target.value); }}
-      {...(hint === undefined ? {} : { hint })}
-      {...(gi[k] === undefined ? {} : { error: gi[k] })}
-    />
-  );
   const jumlahGalat = Object.keys(gi).length;
 
   return (
@@ -162,79 +148,7 @@ export function FormPendaftaranRekanan({ csrfToken, klien }: FormPendaftaranReka
           ) : null}
         </div>
 
-        <section className="bo-bagian" aria-labelledby="rek-identitas">
-          <h2 id="rek-identitas">Identitas rekanan</h2>
-          <div className="bo-grid-2">
-            {teks("legal_name", "Nama badan usaha", "Sesuai dokumen izin usaha.")}
-            {teks("display_name", "Nama tampil", "Nama yang dilihat pasien dan HR perusahaan.")}
-          </div>
-          <RadioCardGroup legend="Jenis rekanan" {...(gi["partner_type"] === undefined ? {} : { error: gi["partner_type"] })}>
-            {JENIS_REKANAN.map((j) => (
-              <RadioCard
-                key={j.nilai}
-                name="partner_type"
-                value={j.nilai}
-                title={j.label}
-                description={j.ket}
-                checked={isian.partner_type === j.nilai}
-                onChange={() => {
-                  ubah("partner_type", j.nilai);
-                  if (j.nilai !== "clinic") ubah("also_outlet", false);
-                }}
-              />
-            ))}
-          </RadioCardGroup>
-          {isian.partner_type === "clinic" ? (
-            <Checkbox
-              label="Klinik ini juga menjual obat bebas atau produk kesehatan (sekaligus outlet)"
-              checked={isian.also_outlet}
-              onChange={(e) => { ubah("also_outlet", e.target.checked); }}
-              {...(gi["also_outlet"] === undefined ? {} : { error: gi["also_outlet"] })}
-            />
-          ) : null}
-        </section>
-
-        <section className="bo-bagian" aria-labelledby="rek-alamat">
-          <h2 id="rek-alamat">Alamat dan zona waktu</h2>
-          {teks("address_line", "Alamat usaha")}
-          <div className="bo-grid-2">
-            {teks("province_name", "Provinsi")}
-            {teks("city_name", "Kota/kabupaten")}
-          </div>
-          <div className="bo-grid-2">
-            {teks("postal_code", "Kode pos (opsional)")}
-          </div>
-          <RadioCardGroup legend="Zona waktu usaha" className="bo-pilihan-3" {...(gi["time_zone"] === undefined ? {} : { error: gi["time_zone"] })}>
-            {ZONA_WAKTU.map((z) => (
-              <RadioCard
-                key={z.nilai}
-                name="time_zone"
-                value={z.nilai}
-                title={z.label}
-                description={z.ket}
-                checked={isian.time_zone === z.nilai}
-                onChange={() => { ubah("time_zone", z.nilai); }}
-              />
-            ))}
-          </RadioCardGroup>
-        </section>
-
-        <section className="bo-bagian" aria-labelledby="rek-sumber">
-          <h2 id="rek-sumber">Sumber sistem</h2>
-          <RadioCardGroup legend="Data layanan rekanan berasal dari" {...(gi["system_source"] === undefined ? {} : { error: gi["system_source"] })}>
-            {SUMBER_SISTEM.map((s) => (
-              <RadioCard
-                key={s.nilai}
-                name="system_source"
-                value={s.nilai}
-                title={s.label}
-                description={s.ket}
-                checked={isian.system_source === s.nilai}
-                onChange={() => { ubah("system_source", s.nilai); }}
-              />
-            ))}
-          </RadioCardGroup>
-        </section>
+        <BagianDataRekanan isian={isian} galat={gi} ubah={ubah} idAwalan="rek" />
 
         <section className="bo-bagian" aria-labelledby="rek-dokumen">
           <h2 id="rek-dokumen">Dokumen izin usaha</h2>
@@ -263,7 +177,7 @@ export function FormPendaftaranRekanan({ csrfToken, klien }: FormPendaftaranReka
                         variant="text"
                         type="button"
                         aria-label={`Hapus dokumen ${String(n + 1)}`}
-                        onClick={() => { ubah("dokumen", isian.dokumen.filter((_, i) => i !== n)); }}
+                        onClick={() => { setIsian((l) => ({ ...l, dokumen: l.dokumen.filter((_, i) => i !== n) })); }}
                       >
                         <Icon name="delete" size={18} />
                         Hapus
@@ -322,7 +236,7 @@ export function FormPendaftaranRekanan({ csrfToken, klien }: FormPendaftaranReka
           </ol>
           {isian.dokumen.length < MAKS_DOKUMEN ? (
             <div>
-              <Button variant="secondary" type="button" onClick={() => { ubah("dokumen", [...isian.dokumen, dokumenBaru()]); }}>
+              <Button variant="secondary" type="button" onClick={() => { setIsian((l) => ({ ...l, dokumen: [...l.dokumen, dokumenBaru()] })); }}>
                 <Icon name="add" size={18} />
                 Tambah dokumen
               </Button>

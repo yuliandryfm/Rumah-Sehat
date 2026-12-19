@@ -13507,6 +13507,141 @@
             "bearer": []
           }
         ]
+      },
+      "put": {
+        "tags": [
+          "partner-onboarding"
+        ],
+        "summary": "Mengubah data pendaftaran rekanan yang masih Menunggu verifikasi (TD-656): nama, jenis, alamat, zona waktu, dan\nsumber sistem, dengan aturan yang sama dengan pendaftaran. Dokumen izin dan rekening tidak diubah. Membalas detail\nterbaru. Dicatat E-10 (hanya field yang berubah; isian yang sama dengan data tersimpan tidak dicatat).",
+        "operationId": "partner_onboarding_update",
+        "parameters": [
+          {
+            "name": "partner_id",
+            "in": "path",
+            "description": "ID rekanan (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PartnerRegistrationUpdateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Data pendaftaran tersimpan; detail terbaru.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PartnerOnboardingDetailEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan Verifikator.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Rekanan tidak ada atau sudah dihapus.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "3005: rekanan tidak lagi Menunggu verifikasi. 3504: data rekanan sudah diubah sejak dibuka.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Badan bukan application/json.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Isian tidak valid (galat per isian).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
       }
     },
     "/backoffice/v1/partner-onboarding/{partner_id}/delete": {
@@ -25512,7 +25647,8 @@
           "registered_at",
           "license_documents",
           "settlement",
-          "conditions"
+          "conditions",
+          "data_version"
         ],
         "properties": {
           "address_line": {
@@ -25529,6 +25665,11 @@
           },
           "conditions": {
             "$ref": "#/components/schemas/DisplayConditionsDto"
+          },
+          "data_version": {
+            "type": "string",
+            "description": "Token versi data rekanan untuk ubah data (TD-656); dikirim balik apa adanya di `PUT`.",
+            "example": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
           },
           "display_name": {
             "type": "string"
@@ -25780,6 +25921,83 @@
               "$ref": "#/components/schemas/LicenseDocumentRequest"
             },
             "description": "1-5 dokumen izin usaha."
+          },
+          "partner_type": {
+            "$ref": "#/components/schemas/PartnerType"
+          },
+          "postal_code": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Kode pos (opsional, angka).",
+            "example": "12345",
+            "maxLength": 16
+          },
+          "province_name": {
+            "type": "string",
+            "example": "DKI Jakarta",
+            "maxLength": 100
+          },
+          "system_source": {
+            "$ref": "#/components/schemas/SystemSource"
+          },
+          "time_zone": {
+            "type": "string",
+            "description": "`Asia/Jakarta` (WIB), `Asia/Makassar` (WITA), atau `Asia/Jayapura` (WIT).",
+            "example": "Asia/Jakarta"
+          }
+        },
+        "additionalProperties": false
+      },
+      "PartnerRegistrationUpdateRequest": {
+        "type": "object",
+        "description": "Ubah data pendaftaran rekanan yang masih Menunggu verifikasi (TD-656). Semua field data rekanan dikirim ulang\n(pengganti utuh, aturan sama dengan pendaftaran); dokumen izin dan rekening tidak diubah lewat permintaan ini.",
+        "required": [
+          "legal_name",
+          "display_name",
+          "partner_type",
+          "address_line",
+          "province_name",
+          "city_name",
+          "time_zone",
+          "system_source",
+          "data_version"
+        ],
+        "properties": {
+          "address_line": {
+            "type": "string",
+            "description": "Alamat usaha (1-500 karakter).",
+            "example": "Jl. Contoh Sehat No. 1",
+            "maxLength": 500
+          },
+          "also_outlet": {
+            "type": "boolean",
+            "description": "Hanya klinik: klinik juga menjual produk (outlet), AB-65."
+          },
+          "city_name": {
+            "type": "string",
+            "example": "Jakarta Selatan",
+            "maxLength": 100
+          },
+          "data_version": {
+            "type": "string",
+            "description": "Token `data_version` dari detail yang dibuka; berbeda dari data tersimpan = `409` `3504`.",
+            "example": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+            "maxLength": 64,
+            "minLength": 64
+          },
+          "display_name": {
+            "type": "string",
+            "description": "Nama yang tampil ke pengguna (1-200 karakter).",
+            "example": "Klinik Sehat Sintetis",
+            "maxLength": 200
+          },
+          "legal_name": {
+            "type": "string",
+            "description": "Nama badan usaha (1-200 karakter).",
+            "example": "PT Klinik Sehat Sintetis",
+            "maxLength": 200
           },
           "partner_type": {
             "$ref": "#/components/schemas/PartnerType"

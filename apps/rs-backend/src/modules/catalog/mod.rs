@@ -32,6 +32,7 @@ mod finance_repo;
 mod http;
 mod onboarding;
 mod onboarding_dto;
+mod onboarding_edit;
 mod onboarding_http;
 mod onboarding_repo;
 mod partner_slot;

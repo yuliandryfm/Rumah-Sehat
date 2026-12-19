@@ -400,3 +400,105 @@ pub(super) async fn set_verification_outcome(
     .await?
     .rows_affected())
 }
+
+// ---------------------------------------------------------------- ubah data pendaftaran (TD-656)
+
+/// Data rekanan yang dapat diubah Verifikator, dibaca dengan kunci baris `FOR UPDATE` (urutan kunci sama dengan
+/// keputusan verifikasi dan hapus lunak: rekanan dulu), sehingga perubahan tidak berbalapan dengan keputusan
+/// verifikasi, hapus lunak, maupun `FOR SHARE` pengisian layanan dan rekening settlement.
+pub(super) struct EditableRow {
+    pub(super) legal_name: String,
+    pub(super) display_name: String,
+    pub(super) partner_type: String,
+    pub(super) address_line: String,
+    pub(super) province_name: String,
+    pub(super) city_name: String,
+    pub(super) postal_code: Option<String>,
+    pub(super) time_zone: String,
+    pub(super) system_source: String,
+    pub(super) lifecycle_status: String,
+}
+
+pub(super) async fn lock_partner_for_edit(
+    conn: &mut PgConnection,
+    id: Uuid,
+) -> Result<Option<EditableRow>, sqlx::Error> {
+    sqlx::query_as!(
+        EditableRow,
+        "SELECT legal_name, display_name, partner_type, address_line, province_name, city_name, postal_code, \
+                time_zone, system_source, lifecycle_status \
+           FROM app.partner WHERE id = $1 AND deleted_at IS NULL FOR UPDATE",
+        id,
+    )
+    .fetch_optional(conn)
+    .await
+}
+
+/// Nilai baru data rekanan (sudah divalidasi).
+pub(super) struct PartnerUpdate<'a> {
+    pub(super) id: Uuid,
+    pub(super) updated_by: Uuid,
+    pub(super) legal_name: &'a str,
+    pub(super) display_name: &'a str,
+    pub(super) partner_type: &'a str,
+    pub(super) address_line: &'a str,
+    pub(super) province_name: &'a str,
+    pub(super) city_name: &'a str,
+    pub(super) postal_code: Option<&'a str>,
+    pub(super) time_zone: &'a str,
+    pub(super) system_source: &'a str,
+    pub(super) now: OffsetDateTime,
+}
+
+/// Menulis data rekanan yang masih Menunggu verifikasi. Penjaga status diulang di `WHERE` (pertahanan berlapis);
+/// mengembalikan jumlah baris yang berubah (0 = status sudah bukan Menunggu verifikasi atau rekanan terhapus).
+pub(super) async fn update_partner_data(
+    conn: &mut PgConnection,
+    p: &PartnerUpdate<'_>,
+) -> Result<u64, sqlx::Error> {
+    let r = sqlx::query!(
+        "UPDATE app.partner SET legal_name = $3, display_name = $4, partner_type = $5, address_line = $6, \
+                province_name = $7, city_name = $8, postal_code = $9, time_zone = $10, system_source = $11, \
+                updated_at = $12, updated_by = $2 \
+          WHERE id = $1 AND deleted_at IS NULL AND lifecycle_status = 'pending_verification'",
+        p.id,
+        p.updated_by,
+        p.legal_name,
+        p.display_name,
+        p.partner_type,
+        p.address_line,
+        p.province_name,
+        p.city_name,
+        p.postal_code,
+        p.time_zone,
+        p.system_source,
+        p.now,
+    )
+    .execute(conn)
+    .await?;
+    Ok(r.rows_affected())
+}
+
+/// Hapus lunak satu kemampuan rekanan yang tidak lagi berlaku karena jenis rekanan diubah (ADR-003; alasan tetap
+/// buatan sistem, tanpa data pribadi).
+pub(super) async fn soft_delete_capability(
+    conn: &mut PgConnection,
+    partner_id: Uuid,
+    capability: &str,
+    by: Uuid,
+    now: OffsetDateTime,
+) -> Result<(), sqlx::Error> {
+    sqlx::query!(
+        "UPDATE app.partner_capability \
+            SET deleted_at = $4, deleted_by = $3, delete_reason = 'Jenis rekanan diubah', updated_at = $4, \
+                updated_by = $3 \
+          WHERE partner_id = $1 AND capability = $2 AND deleted_at IS NULL",
+        partner_id,
+        capability,
+        by,
+        now,
+    )
+    .execute(conn)
+    .await?;
+    Ok(())
+}

@@ -12,9 +12,10 @@ use super::onboarding_dto::{
     DtoError, LicenseDocumentReviewRequest, LicenseDocumentReviewedDto,
     LicenseDocumentReviewedEnvelope, PartnerOnboardingDetailDto, PartnerOnboardingDetailEnvelope,
     PartnerOnboardingListEnvelope, PartnerOnboardingSummaryDto, PartnerRegisteredDto,
-    PartnerRegisteredEnvelope, PartnerRegistrationRequest, PartnerVerificationDto,
-    PartnerVerificationEnvelope, PartnerVerificationRequest,
+    PartnerRegisteredEnvelope, PartnerRegistrationRequest, PartnerRegistrationUpdateRequest,
+    PartnerVerificationDto, PartnerVerificationEnvelope, PartnerVerificationRequest,
 };
+use super::onboarding_edit::{self, edit_input};
 use super::policy;
 use crate::app::AppState;
 use crate::http_support::{ApiFailure, ApiSuccess};
@@ -35,7 +36,10 @@ pub(super) fn router() -> PolicyRouter<AppState> {
     PolicyRouter::new()
         .routes(policy::partner_onboarding(), routes!(list_onboarding))
         .routes(policy::partner_onboarding(), routes!(register_partner))
-        .routes(policy::partner_onboarding(), routes!(onboarding_detail))
+        .routes(
+            policy::partner_onboarding(),
+            routes!(onboarding_detail, update_registration),
+        )
         .routes(policy::partner_onboarding(), routes!(delete_registration))
         .routes(policy::partner_onboarding(), routes!(license_document_slot))
         .routes(
@@ -265,6 +269,55 @@ async fn delete_registration(
     .await;
     match r {
         Ok(()) => ok(cid, RemovedDto { removed: true }),
+        Err(e) => fail(&state, cid, e),
+    }
+}
+
+/// Mengubah data pendaftaran rekanan yang masih Menunggu verifikasi (TD-656): nama, jenis, alamat, zona waktu, dan
+/// sumber sistem, dengan aturan yang sama dengan pendaftaran. Dokumen izin dan rekening tidak diubah. Membalas detail
+/// terbaru. Dicatat E-10 (hanya field yang berubah; isian yang sama dengan data tersimpan tidak dicatat).
+#[utoipa::path(
+    put,
+    path = "/backoffice/v1/partner-onboarding/{partner_id}",
+    tag = "partner-onboarding",
+    operation_id = "partner_onboarding_update",
+    security(("bearer" = [])),
+    params(("partner_id" = String, Path, description = "ID rekanan (UUID).")),
+    request_body(content = PartnerRegistrationUpdateRequest, content_type = "application/json"),
+    responses(
+        (status = 200, description = "Data pendaftaran tersimpan; detail terbaru.", body = PartnerOnboardingDetailEnvelope, content_type = "application/json"),
+        (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 401, description = AUTH_401, body = ErrorEnvelope, content_type = "application/json"),
+        (status = 403, description = ROLE_403, body = ErrorEnvelope, content_type = "application/json"),
+        (status = 404, description = "Rekanan tidak ada atau sudah dihapus.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 409, description = "3005: rekanan tidak lagi Menunggu verifikasi. 3504: data rekanan sudah diubah sejak dibuka.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 413, description = "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 415, description = "Badan bukan application/json.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 422, description = "Isian tidak valid (galat per isian).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
+    )
+)]
+async fn update_registration(
+    State(state): State<AppState>,
+    Extension(cid): Extension<CorrelationId>,
+    principal: Principal,
+    Path(raw): Path<String>,
+    body: Result<Json<PartnerRegistrationUpdateRequest>, JsonRejection>,
+) -> Response {
+    let Json(req) = match body {
+        Ok(b) => b,
+        Err(e) => return fail(&state, cid, body_error(&e)),
+    };
+    let r = async {
+        let partner_id = path_id(&raw)?;
+        let input = edit_input(&req.raw(), &req.data_version)?;
+        onboarding_edit::update(state.pool(), state.clock(), &principal, partner_id, input).await?;
+        let v = onboarding::detail(state.pool(), &principal, partner_id).await?;
+        PartnerOnboardingDetailDto::from_view(v).map_err(dto_error)
+    }
+    .await;
+    match r {
+        Ok(d) => ok(cid, d),
         Err(e) => fail(&state, cid, e),
     }
 }

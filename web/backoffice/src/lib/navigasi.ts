@@ -56,6 +56,8 @@ export const ITEM_NAV: readonly ItemNav[] = [
   { href: "/biaya-pembayaran", label: "Biaya pembayaran", labelPendek: "Biaya", untuk: ["Keuangan"] },
   // TD-341: master jenis layanan untuk Super Admin (tulis master) dan Keuangan (tanda PPN); yang lain hanya membaca lewat API.
   { href: "/layanan-master", label: "Master jenis layanan", labelPendek: "Jenis layanan", untuk: ["Super Admin", "Keuangan"] },
+  // TD-758: layanan dan harga rekanan hanya Super Admin ("satu pintu", KEPUTUSAN-578); sengaja tidak untuk Verifikator.
+  { href: "/rekanan-layanan", label: "Layanan dan harga rekanan", labelPendek: "Harga rekanan", untuk: ["Super Admin"] },
   { href: "/akun-pasien", label: "Akun pasien", labelPendek: "Pasien", untuk: ["Layanan Pelanggan", "Super Admin"] },
   { href: "/kelola-admin", label: "Kelola admin", labelPendek: "Admin", untuk: ["Super Admin"] },
   { href: "/parameter-bisnis", label: "Parameter bisnis", labelPendek: "Parameter", untuk: ["Super Admin"] },

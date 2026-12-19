@@ -77,6 +77,7 @@ User menetapkan satu format respons untuk semua API (`docs/API-STANDARD.md`). Fo
 | `3219` baru | Hapus anggota keluarga (US-109 AC2, TD-734(a)): masih punya pesanan terjadwal yang sudah dibayar dan belum selesai | `4090219` |
 | `3220`–`3222` baru | Gerbang persetujuan dan status pemrosesan pemesanan (US-104 AC4/AC5, US-1601 AC2, US-1603 AC6; TD-736, TD-708): versi teks persetujuan berlaku belum disetujui, persetujuan ditarik, pemrosesan dibatasi; urutan sama | `4090220`–`4090222` |
 | `3501`–`3503` baru | Katalog layanan, urutan sama | `4090501`–`4090503` |
+| `3504` baru | Ubah data pendaftaran rekanan (TD-656): data rekanan sudah diubah sejak dibuka | `4090504` |
 | `3701` baru | Tiket tidak dapat dibuka kembali | `4091101` |
 | `3702` baru | Penerusan tiket ke rekanan belum diaktifkan | `4031101` |
 | `4001` | Layanan di belakang Ruang Sehat (pihak ketiga atau perantara) melewati batas waktu | `5040001` |

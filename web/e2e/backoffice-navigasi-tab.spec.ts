@@ -1,5 +1,5 @@
-// TD-658: tab menu Back Office tidak boleh terpotong. Verifikator (8 menu) dan staf ganda Verifikator + Keuangan
-// (13 menu) di 1280, 1366, 1440, 1920, 390, dan 320 px: setiap tab yang tampil utuh di dalam navigasi (tanpa teks
+// TD-658: tab menu Back Office tidak boleh terpotong. Verifikator (9 menu), staf ganda Verifikator + Keuangan
+// (18 menu), dan Super Admin (8 menu, TD-758) di 1280, 1366, 1440, 1920, 390, dan 320 px: setiap tab yang tampil utuh di dalam navigasi (tanpa teks
 // terpotong), dan setiap menu terjangkau, baik di baris maupun di panel "Lainnya". Panel dibuka/ditutup dengan papan
 // ketik (Enter, Escape mengembalikan fokus ke tombol) dan target sentuh tab >= 40 px (desktop) / 44 px (ponsel).
 //
@@ -54,6 +54,17 @@ const MENU_VERIFIKATOR_KEUANGAN = [
   "Pengaturan pajak",
   "Biaya pembayaran",
   "Master jenis layanan",
+];
+// TD-758: Super Admin mencapai Layanan dan harga rekanan (KEPUTUSAN-578) dari menu; urutan sama dengan ITEM_NAV.
+const MENU_SUPER_ADMIN = [
+  "Beranda",
+  "Audit log",
+  "Persetujuan Keuangan",
+  "Master jenis layanan",
+  "Layanan dan harga rekanan",
+  "Akun pasien",
+  "Kelola admin",
+  "Parameter bisnis",
 ];
 
 /** Nama menu dari nama aksesibel tab ("Verifikasi identitas, 3 menunggu" -> "Verifikasi identitas"). */
@@ -128,10 +139,11 @@ async function periksaLebar(p: Page, nama: string, harapan: readonly string[], l
   expect.soft([...baris, ...panel], `${tag}: semua menu terjangkau, urutan menu tetap`).toEqual(harapan);
 }
 
-test("NT-1: tab menu Verifikator dan staf ganda tidak terpotong di 1280-1920 px dan ponsel; sisanya di Lainnya (TD-658)", async ({ browser }) => {
+test("NT-1: tab menu Verifikator, staf ganda, dan Super Admin tidak terpotong di 1280-1920 px dan ponsel; sisanya di Lainnya (TD-658)", async ({ browser }) => {
   for (const [nama, peran, harapan] of [
     ["verifikator", ["verifier"], MENU_VERIFIKATOR],
     ["verifikator-keuangan", ["verifier", "finance"], MENU_VERIFIKATOR_KEUANGAN],
+    ["super-admin", ["super_admin"], MENU_SUPER_ADMIN],
   ] as const) {
     const admin = await buatAdmin(`nav-${nama}`, peran);
     // bypassCSP hanya untuk tumpukan font cuplikan (pola backoffice-cuplikan.spec.ts); tidak memengaruhi navigasi.
@@ -147,5 +159,37 @@ test("NT-1: tab menu Verifikator dan staf ganda tidak terpotong di 1280-1920 px 
     await masuk(p, E2E.backoffice(), admin.akun);
     for (const l of LEBAR) await periksaLebar(p, nama, harapan, l);
     await k.close();
+  }
+});
+
+test("NT-2: Super Admin membuka Layanan dan harga rekanan dari menu; Verifikator dan Keuangan tidak melihat menunya (TD-758)", async ({ browser }) => {
+  const k = await browser.newContext({ locale: "id-ID", timezoneId: "Asia/Jakarta", viewport: { width: 1440, height: 900 } });
+  const p = await k.newPage();
+  await masuk(p, E2E.backoffice(), (await buatAdmin("nav-harga-sa", ["super_admin"])).akun);
+  const nav = p.getByRole("navigation", { name: "Menu" });
+  const tautan = nav.getByRole("link", { name: "Layanan dan harga rekanan" });
+  if (!(await tautan.isVisible())) await nav.getByRole("button", { name: /^Lainnya/ }).click();
+  await tautan.click();
+  await expect(p).toHaveURL(/\/rekanan-layanan$/);
+  await expect(p.getByRole("heading", { level: 1, name: "Layanan dan harga rekanan" })).toBeVisible();
+  await expect(nav.getByRole("link", { name: "Layanan dan harga rekanan", includeHidden: true })).toHaveAttribute("aria-current", "page");
+  if (DIR !== "") await p.screenshot({ path: `${DIR}/td758-super-admin-1440.png`, fullPage: true });
+  await p.setViewportSize({ width: 390, height: 844 });
+  await p.reload();
+  await expect(p.getByRole("heading", { level: 1, name: "Layanan dan harga rekanan" })).toBeVisible();
+  if (DIR !== "") await p.screenshot({ path: `${DIR}/td758-super-admin-390.png`, fullPage: true });
+  await k.close();
+
+  for (const [nama, peran] of [
+    ["verifikator", ["verifier"]],
+    ["keuangan", ["finance"]],
+  ] as const) {
+    const kl = await browser.newContext({ locale: "id-ID", timezoneId: "Asia/Jakarta", viewport: { width: 1440, height: 900 } });
+    const pl = await kl.newPage();
+    await masuk(pl, E2E.backoffice(), (await buatAdmin(`nav-harga-${nama}`, peran)).akun);
+    const navLain = pl.getByRole("navigation", { name: "Menu" });
+    await expect(navLain).toBeVisible();
+    await expect(navLain.getByRole("link", { name: "Layanan dan harga rekanan", includeHidden: true })).toHaveCount(0);
+    await kl.close();
   }
 });

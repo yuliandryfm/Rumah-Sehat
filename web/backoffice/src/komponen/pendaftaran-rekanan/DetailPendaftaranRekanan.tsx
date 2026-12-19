@@ -27,6 +27,8 @@ export interface DetailPendaftaranRekananProps {
   readonly partnerId: string;
   /** Baru saja didaftarkan (dari `?baru=1`): tampilkan konfirmasi. */
   readonly baru?: boolean;
+  /** Data baru saja diubah (dari `?diubah=1`, TD-656): tampilkan konfirmasi. */
+  readonly diubah?: boolean;
   /** Hanya untuk test. */
   readonly klien?: KlienPendaftaranRekanan;
 }
@@ -43,7 +45,7 @@ type Tolak = { readonly jenis: "dokumen"; readonly id: string; readonly urut: nu
  * dan ringkasan rekening (4 digit terakhir saja). Pendaftaran Menunggu verifikasi atau Ditolak dapat dihapus dengan
  * alasan (soft delete, ADR-003).
  */
-export function DetailPendaftaranRekanan({ csrfToken, partnerId, baru = false, klien }: DetailPendaftaranRekananProps) {
+export function DetailPendaftaranRekanan({ csrfToken, partnerId, baru = false, diubah = false, klien }: DetailPendaftaranRekananProps) {
   const api = useMemo(() => klien ?? buatKlienPendaftaranRekanan(csrfToken), [klien, csrfToken]);
   const router = useRouter();
   const idAlasan = useId();
@@ -193,6 +195,11 @@ export function DetailPendaftaranRekanan({ csrfToken, partnerId, baru = false, k
           Status Menunggu verifikasi. Langkah berikutnya: periksa dokumen izin, atur margin, dan aktifkan integrasi. Rekening penerima dimasukkan Keuangan.
         </Alert>
       ) : null}
+      {diubah && !baru ? (
+        <Alert variant="success" title="Data rekanan diperbarui">
+          Perubahan tersimpan dan tercatat di audit log. Dokumen izin dan rekening tidak berubah.
+        </Alert>
+      ) : null}
       {p.lifecycle_status === "rejected" ? (
         <Alert variant="danger" title="Pendaftaran ditolak">
           {p.status_reason === null || p.status_reason === undefined ? "Tanpa alasan tercatat." : `Alasan: ${p.status_reason}`}
@@ -216,7 +223,17 @@ export function DetailPendaftaranRekanan({ csrfToken, partnerId, baru = false, k
       </section>
 
       <section className="bo-bagian" aria-labelledby="det-data">
-        <h2 id="det-data">Data rekanan</h2>
+        {menunggu ? (
+          <div className="bo-judul-baris">
+            <h2 id="det-data">Data rekanan</h2>
+            <Link className="rs-btn rs-btn--secondary" href={`/pendaftaran-rekanan/${p.partner_id}/ubah`} prefetch={false}>
+              <Icon name="edit" size={18} />
+              Ubah data
+            </Link>
+          </div>
+        ) : (
+          <h2 id="det-data">Data rekanan</h2>
+        )}
         <dl className="bo-dl">
           <dt>Nama badan usaha</dt>
           <dd>{p.legal_name}</dd>

@@ -772,6 +772,13 @@ pub mod codes {
         StatusCode::CONFLICT,
         "Jenis layanan masih dipilih rekanan. Cabut pilihan layanan di rekanan lebih dulu",
     );
+    /// Verifikator mengubah data pendaftaran rekanan dengan `data_version` yang berbeda dari data tersimpan (sudah
+    /// diubah Verifikator lain sejak dibuka; TD-656). Tanpa efek.
+    pub const PARTNER_DATA_CHANGED: ResponseCode = ResponseCode::new(
+        "3504",
+        StatusCode::CONFLICT,
+        "Data rekanan sudah diubah sejak Anda membukanya. Muat ulang lalu ulangi",
+    );
     /// Balasan pasien atas tiket Selesai lebih dari 7 hari (US-1104 AC3).
     pub const COMPLAINT_REOPEN_WINDOW_ELAPSED: ResponseCode = ResponseCode::new(
         "3701",
@@ -809,7 +816,7 @@ pub mod codes {
     ];
 
     /// Semua kode modul; test registry mencocokkannya dengan §4 dokumen (dua arah).
-    pub const MODULE: [ResponseCode; 96] = [
+    pub const MODULE: [ResponseCode; 97] = [
         CSRF_REJECTED,
         REAUTHENTICATION_REQUIRED,
         PAYMENT_NOTIFICATION_REJECTED,
@@ -904,6 +911,7 @@ pub mod codes {
         SERVICE_CODE_TAKEN,
         PRICE_CHANGED_CONCURRENTLY,
         SERVICE_TYPE_IN_USE,
+        PARTNER_DATA_CHANGED,
         COMPLAINT_REOPEN_WINDOW_ELAPSED,
         COMPLAINT_FORWARDING_DISABLED,
     ];

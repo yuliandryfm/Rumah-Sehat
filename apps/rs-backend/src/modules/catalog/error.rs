@@ -22,6 +22,8 @@ pub enum CatalogError {
     ServiceCodeTaken,
     /// Jenis layanan masih dipilih rekanan sehingga tidak dapat dihapus (409, `3503`).
     ServiceTypeInUse,
+    /// Data pendaftaran rekanan berubah sejak dibuka Verifikator (409, `3504`; TD-656).
+    PartnerDataChanged,
     /// Perubahan harga bersamaan (409, `3502`).
     PriceChangedConcurrently,
     /// Masukan tidak valid (422).
@@ -58,6 +60,7 @@ impl fmt::Display for CatalogError {
             Self::Forbidden => f.write_str("tidak diizinkan"),
             Self::ServiceCodeTaken => f.write_str("kode jenis layanan sudah dipakai"),
             Self::PriceChangedConcurrently => f.write_str("harga berubah bersamaan"),
+            Self::PartnerDataChanged => f.write_str("data rekanan berubah sejak dibuka"),
             Self::ServiceTypeInUse => f.write_str("jenis layanan masih dipilih rekanan"),
             Self::Validation(_) => f.write_str("data tidak valid"),
             Self::Conflict => f.write_str("konflik status"),
@@ -85,6 +88,7 @@ impl ApiError for CatalogError {
             Self::Forbidden => codes::FORBIDDEN,
             Self::ServiceCodeTaken => codes::SERVICE_CODE_TAKEN,
             Self::PriceChangedConcurrently => codes::PRICE_CHANGED_CONCURRENTLY,
+            Self::PartnerDataChanged => codes::PARTNER_DATA_CHANGED,
             Self::ServiceTypeInUse => codes::SERVICE_TYPE_IN_USE,
             Self::Validation(_) => codes::INVALID,
             Self::Conflict => codes::STATUS_CONFLICT,

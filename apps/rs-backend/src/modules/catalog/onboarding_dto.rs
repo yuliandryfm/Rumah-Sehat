@@ -3,7 +3,7 @@
 
 use super::onboarding::{
     Decision, LicenseDocumentType, OnboardingDetail, PartnerType, RawLicenseDocument,
-    RawRegistration, Registered, SystemSource,
+    RawPartnerFields, RawRegistration, Registered, SystemSource,
 };
 use super::onboarding_repo::{LicenseDocumentRow, OnboardingRow};
 use crate::openapi::envelope_schema;
@@ -125,6 +125,62 @@ impl PartnerRegistrationRequest {
                     upload_slot_id: &d.upload_slot_id,
                 })
                 .collect(),
+        }
+    }
+}
+
+/// Ubah data pendaftaran rekanan yang masih Menunggu verifikasi (TD-656). Semua field data rekanan dikirim ulang
+/// (pengganti utuh, aturan sama dengan pendaftaran); dokumen izin dan rekening tidak diubah lewat permintaan ini.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct PartnerRegistrationUpdateRequest {
+    /// Nama badan usaha (1-200 karakter).
+    #[schema(example = "PT Klinik Sehat Sintetis", max_length = 200)]
+    pub(super) legal_name: String,
+    /// Nama yang tampil ke pengguna (1-200 karakter).
+    #[schema(example = "Klinik Sehat Sintetis", max_length = 200)]
+    pub(super) display_name: String,
+    pub(super) partner_type: PartnerType,
+    /// Hanya klinik: klinik juga menjual produk (outlet), AB-65.
+    #[serde(default)]
+    pub(super) also_outlet: bool,
+    /// Alamat usaha (1-500 karakter).
+    #[schema(example = "Jl. Contoh Sehat No. 1", max_length = 500)]
+    pub(super) address_line: String,
+    #[schema(example = "DKI Jakarta", max_length = 100)]
+    pub(super) province_name: String,
+    #[schema(example = "Jakarta Selatan", max_length = 100)]
+    pub(super) city_name: String,
+    /// Kode pos (opsional, angka).
+    #[serde(default)]
+    #[schema(example = "12345", max_length = 16)]
+    pub(super) postal_code: Option<String>,
+    /// `Asia/Jakarta` (WIB), `Asia/Makassar` (WITA), atau `Asia/Jayapura` (WIT).
+    #[schema(example = "Asia/Jakarta")]
+    pub(super) time_zone: String,
+    pub(super) system_source: SystemSource,
+    /// Token `data_version` dari detail yang dibuka; berbeda dari data tersimpan = `409` `3504`.
+    #[schema(
+        example = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        min_length = 64,
+        max_length = 64
+    )]
+    pub(super) data_version: String,
+}
+
+impl PartnerRegistrationUpdateRequest {
+    pub(super) fn raw(&self) -> RawPartnerFields<'_> {
+        RawPartnerFields {
+            legal_name: &self.legal_name,
+            display_name: &self.display_name,
+            partner_type: self.partner_type,
+            also_outlet: self.also_outlet,
+            address_line: &self.address_line,
+            province_name: &self.province_name,
+            city_name: &self.city_name,
+            postal_code: self.postal_code.as_deref(),
+            time_zone: &self.time_zone,
+            system_source: self.system_source,
         }
     }
 }
@@ -376,6 +432,9 @@ pub(super) struct PartnerOnboardingDetailDto {
     license_documents: Vec<LicenseDocumentDto>,
     settlement: SettlementSummaryDto,
     conditions: DisplayConditionsDto,
+    /// Token versi data rekanan untuk ubah data (TD-656); dikirim balik apa adanya di `PUT`.
+    #[schema(example = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")]
+    data_version: String,
 }
 
 impl PartnerOnboardingDetailDto {
@@ -425,6 +484,7 @@ impl PartnerOnboardingDetailDto {
                 integration_active: integration_status == IntegrationStatusDto::Active,
             },
             license_documents: documents,
+            data_version: v.data_version,
         })
     }
 }

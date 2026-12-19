@@ -1101,3 +1101,330 @@ async fn documents_of_decided_partner_cannot_be_reviewed() {
     .unwrap();
     assert_eq!(status, "pending");
 }
+
+// ---------------------------------------------------------------- ubah data pendaftaran (TD-656)
+
+impl World {
+    async fn put(&self, sub: &str, path: &str, body: &Value) -> Resp {
+        common::request_json(self.addr, "PUT", path, &[&self.bearer(sub)], body).await
+    }
+
+    /// Kemampuan aktif dan yang terhapus lunak (beserta penghapus dan alasan) satu rekanan.
+    async fn capability_rows(
+        &self,
+        partner: Uuid,
+    ) -> Vec<(String, bool, Option<Uuid>, Option<String>)> {
+        sqlx::query!(
+            "SELECT capability, deleted_at IS NOT NULL AS \"deleted!\", deleted_by, delete_reason \
+               FROM app.partner_capability WHERE partner_id = $1 ORDER BY capability, created_at",
+            partner
+        )
+        .fetch_all(&self.app)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|r| (r.capability, r.deleted, r.deleted_by, r.delete_reason))
+        .collect()
+    }
+}
+
+/// Isian ubah data dari detail rekanan (`data`) dengan versi yang dikirim balik.
+fn edit_body(d: &Value) -> Value {
+    json!({
+        "legal_name": d["legal_name"],
+        "display_name": d["display_name"],
+        "partner_type": d["partner_type"],
+        "also_outlet": d["capabilities"].as_array().unwrap().iter().any(|c| c == "outlet"),
+        "address_line": d["address_line"],
+        "province_name": d["province_name"],
+        "city_name": d["city_name"],
+        "postal_code": d["postal_code"],
+        "time_zone": d["time_zone"],
+        "system_source": d["system_source"],
+        "data_version": d["data_version"],
+    })
+}
+
+// trace: TD-656 (US-205 AC1): Verifikator mengubah data pendaftaran Menunggu verifikasi; jenis berubah mengganti
+// kemampuan (hapus lunak, ADR-003); E-10 `partner_updated` hanya field yang berubah tanpa teks bebas; versi basi `3504`
+// tanpa efek; isian yang sama tanpa event; validasi sama dengan pendaftaran
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn verifier_edits_pending_registration_with_version_check_and_audit() {
+    let w = world().await;
+    let (verifier_id, verifier) = w.admin(&["verifier"]).await;
+    let (_, other_verifier) = w.admin(&["verifier"]).await;
+    let name = legal();
+    let slot = w.upload(&verifier, "image/png", &png(8, 8)).await;
+    let r = w
+        .post(&verifier, LIST, &registration(&name, &[&slot]))
+        .await;
+    assert_eq!(r.status, 201, "{}", r.body);
+    let partner = uuid(&r.json()["data"]["partner_id"]);
+    let path = format!("{LIST}/{partner}");
+    let d1 = w.get(&verifier, &path).await.json()["data"].clone();
+    let v1 = d1["data_version"].as_str().unwrap().to_string();
+    assert_eq!(v1.len(), 64);
+
+    // Klinik + outlet di Makassar menjadi lab di Jakarta, nama tampil baru, tanpa kode pos.
+    let new_display = format!("{name} Laboratorium Baru");
+    let mut body = edit_body(&d1);
+    body["display_name"] = json!(format!("  {new_display} "));
+    body["partner_type"] = json!("lab");
+    body["also_outlet"] = json!(false);
+    body["postal_code"] = Value::Null;
+    body["time_zone"] = json!("Asia/Jakarta");
+    let r = w.put(&other_verifier, &path, &body).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let d2 = r.json()["data"].clone();
+    assert_eq!(d2["display_name"], new_display);
+    assert_eq!(d2["partner_type"], "lab");
+    assert_eq!(d2["capabilities"], json!(["lab"]));
+    assert_eq!(d2["postal_code"], Value::Null);
+    assert_eq!(d2["time_zone"], "Asia/Jakarta");
+    assert_eq!(d2["legal_name"], name);
+    assert_eq!(d2["lifecycle_status"], "pending_verification");
+    assert_eq!(d2["license_documents"].as_array().unwrap().len(), 1);
+    let v2 = d2["data_version"].as_str().unwrap().to_string();
+    assert_ne!(v1, v2);
+    let row = sqlx::query!(
+        "SELECT updated_by, created_by FROM app.partner WHERE id = $1",
+        partner
+    )
+    .fetch_one(&w.app)
+    .await
+    .unwrap();
+    assert_eq!(row.created_by, Some(verifier_id));
+    assert_ne!(
+        row.updated_by,
+        Some(verifier_id),
+        "pengubah = Verifikator kedua"
+    );
+    let caps = w.capability_rows(partner).await;
+    assert_eq!(caps.len(), 3, "{caps:?}");
+    for (cap, deleted, by, reason) in &caps {
+        match cap.as_str() {
+            "lab" => assert!(!deleted && by.is_none()),
+            _ => {
+                assert!(*deleted, "{cap} harus terhapus lunak");
+                assert_eq!(row.updated_by, *by);
+                assert_eq!(reason.as_deref(), Some("Jenis rekanan diubah"));
+            }
+        }
+    }
+
+    // E-10: hanya field yang berubah; teks bebas hanya nama field; kode dan kemampuan dengan nilai lama dan baru.
+    let ev = w.events_of(partner).await;
+    assert_eq!(actions(&ev), ["partner_registered", "partner_updated"]);
+    let up = &ev[1];
+    assert_eq!(up["event_code"], "e_10");
+    assert_eq!(up["tenant_id"], partner.to_string());
+    let mut changed: Vec<String> = up["changed_fields"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f.as_str().unwrap().to_string())
+        .collect();
+    changed.sort();
+    assert_eq!(
+        changed,
+        [
+            "display_name",
+            "partner_type",
+            "postal_code",
+            "serves_clinic",
+            "serves_lab",
+            "serves_outlet",
+            "time_zone"
+        ]
+    );
+    assert_eq!(up["before_values"]["partner_type"], "clinic");
+    assert_eq!(up["after_values"]["partner_type"], "lab");
+    assert_eq!(up["before_values"]["serves_clinic"], true);
+    assert_eq!(up["after_values"]["serves_lab"], true);
+    assert_events_complete(&ev, &["e_10"]);
+    assert_eq!(w.events_mentioning(&new_display).await, 0);
+    assert_eq!(w.events_mentioning("90111").await, 0);
+
+    // Versi basi (detail sebelum perubahan): 409 3504 tanpa efek dan tanpa event.
+    let mut stale = edit_body(&d1);
+    stale["city_name"] = json!("Kota Basi");
+    let r = w.put(&verifier, &path, &stale).await;
+    assert_eq!(r.status, 409, "{}", r.body);
+    assert_eq!(rc(&r), "3504");
+    let now = w.get(&verifier, &path).await.json()["data"].clone();
+    assert_eq!(now["city_name"], d1["city_name"]);
+    assert_eq!(now["data_version"], v2);
+    assert_eq!(w.events_of(partner).await.len(), 2);
+
+    // Isian sama dengan data tersimpan: 200, tanpa tulis dan tanpa event; versi tetap.
+    let r = w.put(&verifier, &path, &edit_body(&now)).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(r.json()["data"]["data_version"], v2);
+    assert_eq!(w.events_of(partner).await.len(), 2);
+
+    // Kembali menjadi klinik + outlet: kemampuan dibuat ulang (indeks unik parsial hanya baris hidup).
+    let mut back = edit_body(&now);
+    back["partner_type"] = json!("clinic");
+    back["also_outlet"] = json!(true);
+    let r = w.put(&verifier, &path, &back).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(
+        r.json()["data"]["capabilities"],
+        json!(["clinic", "outlet"])
+    );
+    let live: Vec<String> = w
+        .capability_rows(partner)
+        .await
+        .into_iter()
+        .filter(|c| !c.1)
+        .map(|c| c.0)
+        .collect();
+    assert_eq!(live, ["clinic", "outlet"]);
+    let ev = w.events_of(partner).await;
+    assert_eq!(
+        actions(&ev),
+        ["partner_registered", "partner_updated", "partner_updated"]
+    );
+    let v3 = r.json()["data"]["data_version"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    // Validasi sama dengan pendaftaran, ditambah token versi; field tidak dikenal 422; semuanya tanpa efek.
+    let mut bad = back.clone();
+    bad["data_version"] = json!(v3);
+    bad["legal_name"] = json!("  ");
+    bad["time_zone"] = json!("Asia/Singapore");
+    bad["partner_type"] = json!("lab");
+    let r = w.put(&verifier, &path, &bad).await;
+    assert_eq!(r.status, 422, "{}", r.body);
+    let codes = field_codes(&r);
+    for p in [
+        pair("legal_name", "required"),
+        pair("time_zone", "invalid_value"),
+        pair("also_outlet", "invalid_value"),
+    ] {
+        assert!(codes.contains(&p), "{p:?}: {codes:?}");
+    }
+    let mut bad = back.clone();
+    bad["data_version"] = json!("bukan-token");
+    let r = w.put(&verifier, &path, &bad).await;
+    assert_eq!(r.status, 422, "{}", r.body);
+    assert_eq!(field_codes(&r), [pair("data_version", "invalid_format")]);
+    let mut bad = back.clone();
+    bad["data_version"] = json!(v3);
+    bad["license_documents"] = json!([]);
+    let r = w.put(&verifier, &path, &bad).await;
+    assert_eq!(r.status, 422, "{}", r.body);
+    let mut no_version = back.clone();
+    no_version.as_object_mut().unwrap().remove("data_version");
+    assert_eq!(w.put(&verifier, &path, &no_version).await.status, 422);
+    assert_eq!(w.events_of(partner).await.len(), 3);
+
+    common::assert_sukses("PUT", "/backoffice/v1/partner-onboarding/{partner_id}");
+    common::assert_gagal("PUT", "/backoffice/v1/partner-onboarding/{partner_id}");
+}
+
+// trace: TD-656 negatif: rekanan Aktif dan Ditolak `3005`; sub-peran selain Verifikator (termasuk Super Admin) `403`;
+// realm korporat `401`; rekanan tidak ada, bukan UUID, atau terhapus `404`; semuanya tanpa perubahan dan tanpa event
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn editing_decided_deleted_or_foreign_role_partners_is_refused() {
+    let w = world().await;
+    let (_, verifier) = w.admin(&["verifier"]).await;
+
+    // Aktif.
+    let active = w.active_partner().await;
+    let active_path = format!("{LIST}/{active}");
+    let d = w.get(&verifier, &active_path).await.json()["data"].clone();
+    let mut body = edit_body(&d);
+    body["display_name"] = json!("Nama Baru Aktif");
+    let r = w.put(&verifier, &active_path, &body).await;
+    assert_eq!(r.status, 409, "{}", r.body);
+    assert_eq!(rc(&r), "3005");
+    assert!(w.events_of(active).await.is_empty());
+
+    // Ditolak lewat keputusan verifikasi.
+    let name = legal();
+    let slot = w.upload(&verifier, "image/png", &png(8, 8)).await;
+    let r = w
+        .post(&verifier, LIST, &registration(&name, &[&slot]))
+        .await;
+    let rejected = uuid(&r.json()["data"]["partner_id"]);
+    let rejected_path = format!("{LIST}/{rejected}");
+    let r = w
+        .post(
+            &verifier,
+            &format!("{rejected_path}/verification"),
+            &json!({"decision": "reject", "reason": "Izin tidak sesuai"}),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let d = w.get(&verifier, &rejected_path).await.json()["data"].clone();
+    assert_eq!(d["lifecycle_status"], "rejected");
+    let mut body = edit_body(&d);
+    body["city_name"] = json!("Kota Lain");
+    let r = w.put(&verifier, &rejected_path, &body).await;
+    assert_eq!(r.status, 409, "{}", r.body);
+    assert_eq!(rc(&r), "3005");
+    assert!(!actions(&w.events_of(rejected).await).contains(&"partner_updated".to_string()));
+
+    // Menunggu verifikasi, tetapi pemanggil bukan Verifikator atau dari realm lain.
+    let name = legal();
+    let slot = w.upload(&verifier, "image/png", &png(8, 8)).await;
+    let r = w
+        .post(&verifier, LIST, &registration(&name, &[&slot]))
+        .await;
+    let pending = uuid(&r.json()["data"]["partner_id"]);
+    let pending_path = format!("{LIST}/{pending}");
+    let d = w.get(&verifier, &pending_path).await.json()["data"].clone();
+    let mut body = edit_body(&d);
+    body["display_name"] = json!("Nama Diubah Peran Lain");
+    for roles in [
+        &["super_admin"][..],
+        &["finance"][..],
+        &["customer_service"][..],
+        &["content"][..],
+        &["auditor"][..],
+    ] {
+        let (_, sub) = w.admin(roles).await;
+        assert_eq!(
+            w.put(&sub, &pending_path, &body).await.status,
+            403,
+            "{roles:?}"
+        );
+    }
+    let hr = format!(
+        "Authorization: Bearer {}",
+        token(&w.keys.korporat, KORPORAT_ISS, KORPORAT_AUD, "hr-uji")
+    );
+    let r = common::request_json(w.addr, "PUT", &pending_path, &[&hr], &body).await;
+    assert_eq!(r.status, 401);
+    let r = common::request_json(w.addr, "PUT", &pending_path, &[], &body).await;
+    assert_eq!(r.status, 401);
+    assert_eq!(
+        w.get(&verifier, &pending_path).await.json()["data"]["display_name"],
+        d["display_name"]
+    );
+    assert_eq!(actions(&w.events_of(pending).await), ["partner_registered"]);
+
+    // Tidak ada, bukan UUID, atau sudah dihapus lunak: 404.
+    let r = w
+        .put(&verifier, &format!("{LIST}/{}", new_id()), &body)
+        .await;
+    assert_eq!(r.status, 404, "{}", r.body);
+    assert_eq!(
+        w.put(&verifier, &format!("{LIST}/bukan-uuid"), &body)
+            .await
+            .status,
+        404
+    );
+    let r = w
+        .post(
+            &verifier,
+            &format!("{pending_path}/delete"),
+            &json!({"delete_reason": "Terdaftar ganda"}),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(w.put(&verifier, &pending_path, &body).await.status, 404);
+}
