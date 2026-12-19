@@ -168,6 +168,16 @@ class ReverseEngineTest {
     }
 
     @Test
+    void verifiedAfterLocalExpiryIsClosed() {
+        FakeReverseRelay relay = new FakeReverseRelay("provider");
+        ReverseEngine e = engine(relay, "production");
+        e.start(Fixtures.subject(), notes, T0);
+        relay.status = new RelayClient.Verified(proof(RV_TOKEN), "k1");
+        assertEquals(ReverseEngine.Check.CLOSED, e.check(Fixtures.subject(), notes, T0 + 300_000));
+        assertNull(notes.get(ReverseEngine.NOTE));
+    }
+
+    @Test
     void relayFailureKeepsRecordUntilExpiry() {
         FakeReverseRelay relay = new FakeReverseRelay("provider");
         ReverseEngine e = engine(relay, "production");

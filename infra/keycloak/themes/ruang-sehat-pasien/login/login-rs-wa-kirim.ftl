@@ -1,18 +1,24 @@
 <#import "template.ftl" as layout>
-<#-- Halaman verifikasi WhatsApp mode reverse realm pasien dan nakes (rs-wa-otp-form factor-mode=reverse, ADR-037,
-     CR-062). Kontrak sama dengan tema ruang-sehat-korporat (ID formulir, nama tombol, atribut provider): kode TIDAK
-     ditampilkan sebagai teks ([USER] 2026-12-19 10:18), hanya ada di href tautan wa.me (rsWaRvTautan). Petunjuk nomor
-     hanya empat digit terakhir (rsWaHint). Tanpa skrip (tema Clean Care tanpa skrip tambahan, desain owner
-     2026-12-18): status diperiksa lewat tombol "Saya sudah mengirim".
-     Panel simulator hanya bila provider menyatakan rsWaRvSimulator (local/staging). -->
+<#-- Halaman verifikasi WhatsApp mode reverse realm pasien dan nakes (rs-wa-otp-form factor-mode=reverse, dan required
+     action rs-wa-enroll mode reverse untuk mendaftarkan nomor; ADR-037, CR-062, TD-771). Kontrak sama dengan tema
+     ruang-sehat-korporat (ID formulir, nama tombol, atribut provider): kode TIDAK ditampilkan sebagai teks ([USER]
+     2026-12-19 10:18), hanya ada di href tautan wa.me (rsWaRvTautan). Petunjuk nomor hanya empat digit terakhir
+     (rsWaHint); rsWaRvTujuan = "enroll" = judul dan teks pendaftaran nomor serta tombol Ubah nomor. Tanpa skrip (tema
+     Clean Care tanpa skrip tambahan, desain owner 2026-12-18): status diperiksa lewat tombol "Saya sudah mengirim".
+     Tantangan tidak aktif: "Buat kode baru" tombol utama (TD-773). Panel simulator hanya bila provider menyatakan
+     rsWaRvSimulator (local/staging). -->
+<#assign rsDaftar = (rsWaRvTujuan!"") == "enroll">
+<#assign rsAktif = rsWaRvAktif!false>
 <@layout.registrationLayout displayMessage=false; section>
 <!-- template: login-rs-wa-kirim.ftl (ruang-sehat-pasien) -->
     <#if section = "header">
-        ${msg("rsWaRvJudul")}
+        <#if rsDaftar>${msg("rsWaRvEnrollJudul")}<#else>${msg("rsWaRvJudul")}</#if>
     <#elseif section = "form">
-        <p id="kc-rs-wa-bantuan"><#if rsWaHint??>${msg("rsWaRvBantuan", rsWaHint)}<#else>${msg("rsWaRvBantuanTanpaNomor")}</#if></p>
-        <form id="kc-rs-wa-kirim-form" class="${properties.kcFormClass!}" action="${url.loginAction}" method="post" novalidate="novalidate">
-            <#if rsWaRvAktif!false>
+        <#assign rsUtama = "${properties.kcButtonClass!} ${properties.kcButtonPrimaryClass!} ${properties.kcButtonBlockClass!}">
+        <#assign rsSekunder = "${properties.kcButtonClass!} ${properties.kcButtonSecondaryClass!} ${properties.kcButtonBlockClass!}">
+        <p id="kc-rs-wa-bantuan"><#if rsDaftar><#if rsWaHint??>${msg("rsWaRvEnrollBantuan", rsWaHint)}<#else>${msg("rsWaRvEnrollBantuanTanpaNomor")}</#if><#elseif rsWaHint??>${msg("rsWaRvBantuan", rsWaHint)}<#else>${msg("rsWaRvBantuanTanpaNomor")}</#if></p>
+        <form id="kc-rs-wa-kirim-form" class="${properties.kcFormClass!}" action="${url.loginAction}" method="post" novalidate="novalidate" data-rs-wa-tujuan="<#if rsDaftar>enroll<#else>login</#if>" data-rs-wa-aktif="${rsAktif?c}">
+            <#if rsAktif>
                 <ol class="rs-cc-langkah">
                     <li>${msg("rsWaRvLangkah1")}</li>
                     <li><#if rsWaHint??>${msg("rsWaRvLangkah2", rsWaHint)}<#else>${msg("rsWaRvLangkah2TanpaNomor")}</#if></li>
@@ -30,16 +36,23 @@
             </div>
 
             <div class="${properties.kcFormGroupClass!}">
-                <#if rsWaRvAktif!false>
+                <#if rsAktif>
                     <#if rsWaRvTautan??>
-                        <a id="kc-rs-wa-kirim" class="${properties.kcButtonClass!} ${properties.kcButtonPrimaryClass!} ${properties.kcButtonBlockClass!}" href="${rsWaRvTautan}" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">${msg("rsWaRvTombolKirim")}</a>
+                        <a id="kc-rs-wa-kirim" class="${rsUtama}" href="${rsWaRvTautan}" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">${msg("rsWaRvTombolKirim")}</a>
                     <#else>
                         <p id="kc-rs-wa-tanpa-nomor" class="rs-cc-bantuan-kecil" role="note">${msg("rsWaRvTanpaNomorBisnis")}</p>
                     </#if>
-                    <button id="kc-login" name="login" value="1" type="submit" class="${properties.kcButtonClass!} ${properties.kcButtonSecondaryClass!} ${properties.kcButtonBlockClass!}">${msg("rsWaRvTombolSudah")}</button>
+                    <#-- Tanpa tautan wa.me (nomor bisnis belum ditetapkan) tombol periksa menjadi aksi utama. -->
+                    <button id="kc-login" name="login" value="1" type="submit" class="<#if rsWaRvTautan??>${rsSekunder}<#else>${rsUtama}</#if>">${msg("rsWaRvTombolSudah")}</button>
                 </#if>
-                <button id="kc-rs-wa-restart" name="restart" value="1" type="submit" formnovalidate class="${properties.kcButtonClass!} ${properties.kcButtonSecondaryClass!} ${properties.kcButtonBlockClass!}">${msg("rsWaRvTombolBaru")}</button>
+                <button id="kc-rs-wa-restart" name="restart" value="1" type="submit" formnovalidate class="<#if rsAktif>${rsSekunder}<#else>${rsUtama}</#if>">${msg("rsWaRvTombolBaru")}</button>
+                <#if rsDaftar>
+                    <button id="kc-rs-wa-edit" name="edit" value="1" type="submit" formnovalidate class="${rsSekunder}">${msg("rsWaEnrollTombolUbah")}</button>
+                </#if>
             </div>
+            <#if rsAktif>
+                <p id="kc-rs-wa-berlaku" class="rs-cc-bantuan-kecil">${msg("rsWaRvBerlaku")}</p>
+            </#if>
         </form>
         <#if rsWaRvSimulator!false>
             <form id="kc-rs-wa-simulator" class="${properties.kcFormClass!} rs-cc-simulator" action="${url.loginAction}" method="post" novalidate="novalidate">
@@ -54,7 +67,7 @@
                         <label for="sim_text" class="${properties.kcLabelClass!}">${msg("rsWaRvSimTeks")}</label>
                         <textarea id="sim_text" name="sim_text" class="${properties.kcInputClass!}" rows="2" maxlength="1024" spellcheck="false"></textarea>
                     </div>
-                    <button id="kc-rs-wa-simulate" name="simulate" value="1" type="submit" class="${properties.kcButtonClass!} ${properties.kcButtonSecondaryClass!} ${properties.kcButtonBlockClass!}">${msg("rsWaRvSimTombol")}</button>
+                    <button id="kc-rs-wa-simulate" name="simulate" value="1" type="submit" class="${rsSekunder}">${msg("rsWaRvSimTombol")}</button>
                 </fieldset>
             </form>
         </#if>

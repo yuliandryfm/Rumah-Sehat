@@ -853,3 +853,27 @@ label[for="kcRecoveryCodesConfirmationCheck"],
   letter-spacing: 0.04em;
   text-transform: uppercase;
 }
+
+/* Halaman reverse (TD-773, tinjauan cuplikan 390 px): tombol bertumpuk berjarak 12 px seperti halaman kode dan
+   pendaftaran nomor; catatan berlaku terpisah dari tombol; isian simulator berjarak label 6 px. */
+#kc-rs-wa-kirim-form .pf-v5-c-form__group {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+#kc-rs-wa-berlaku {
+  margin-top: 12px;
+}
+
+.rs-cc-simulator fieldset {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.rs-cc-simulator .pf-v5-c-form__group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}

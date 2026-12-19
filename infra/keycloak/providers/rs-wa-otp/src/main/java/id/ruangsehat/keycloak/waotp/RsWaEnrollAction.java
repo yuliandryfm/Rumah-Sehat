@@ -43,6 +43,12 @@ import org.keycloak.sessions.AuthenticationSessionModel;
  * {@code UPDATE_CREDENTIAL} (E-04), lalu tawaran kode pemulihan menurut mode realm ({@link WaRealm.RecoveryCodes}:
  * opsional untuk HR dan pasien, P32-3 B dan Q48-2 B).
  *
+ * <p>Mode reverse ({@code factor-mode=reverse}, ADR-037 butir 2, TD-771): nomor diketik atau pending tetap disimpan
+ * hanya sesudah relay membuat tantangan, tetapi buktinya pesan WhatsApp yang dikirim pengguna DARI nomor itu (pengirim
+ * wajib sama persis dengan nomor yang didaftarkan, {@code [USER]} 2026-12-19 10:18). Halaman kirimnya templat yang sama
+ * dengan login ({@link ReverseForm#TEMPLATE}, tujuan {@code enroll}); pengirim lain dihitung brute force seperti kode
+ * salah; pengikatan, email pemberitahuan, dan tawaran kode pemulihan tidak berubah.
+ *
  * <p>Sesi tautan diakhiri Keycloak dengan halaman info tanpa sesi pengguna ({@code END_AFTER_REQUIRED_ACTIONS} token
  * aksi), sehingga login pertama selalu lewat rs-wa-gate dan rs-wa-otp-form (syarat A32-T6 butir 4). Di sesi lain
  * (cookie SSO, autentikasi ulang, atur ulang password) akun tanpa nomor terverifikasi atau yang sedang pemulihan
@@ -101,6 +107,8 @@ final class RsWaEnrollAction implements RequiredActionProvider {
         CONFIRM("confirm"),
         INPUT("input"),
         CODE("code"),
+        /** Mode reverse (ADR-037, TD-771): kirim pesan dari nomor yang didaftarkan; templat {@link ReverseForm#TEMPLATE}. */
+        KIRIM("kirim"),
         OFFER("offer");
 
         final String wire;
@@ -110,14 +118,34 @@ final class RsWaEnrollAction implements RequiredActionProvider {
         }
     }
 
+    /** Atribut templat: true bila mode reverse (label dan teks langkah nomor, ADR-037). */
+    static final String ATTR_REVERSE = "rsWaRv";
+    /** Atribut templat halaman kirim: tujuan {@code enroll} (judul, teks, tombol ubah nomor). */
+    static final String ATTR_RV_PURPOSE = "rsWaRvTujuan";
+
     private final OtpEngine engine;
+    private final ReverseEngine reverse;
     private final EnrollNotifier notifier;
     private final EnrollEvents events;
 
     RsWaEnrollAction(OtpEngine engine, EnrollNotifier notifier, EnrollEvents events) {
+        this(engine, null, notifier, events);
+    }
+
+    /**
+     * {@code reverse} null atau mode {@code outbound} = perilaku ADR-032 tanpa perubahan (kode dikirim ke nomor). Mode
+     * {@code reverse} (ADR-037 butir 2, TD-771): nomor dibuktikan dengan pesan WhatsApp yang dikirim DARI nomor itu;
+     * pengirim wajib sama persis dengan nomor yang sedang didaftarkan ({@code [USER]} 2026-12-19 10:18).
+     */
+    RsWaEnrollAction(OtpEngine engine, ReverseEngine reverse, EnrollNotifier notifier, EnrollEvents events) {
         this.engine = engine;
+        this.reverse = reverse;
         this.notifier = notifier;
         this.events = events;
+    }
+
+    private boolean reverseMode() {
+        return reverse != null && reverse.enabled();
     }
 
     /**
@@ -277,6 +305,9 @@ final class RsWaEnrollAction implements RequiredActionProvider {
         }
         if (params.containsKey(PARAM_EDIT)) {
             render(ctx, user, Step.INPUT, null);
+        } else if (reverseMode()) {
+            // Mode reverse: jalur kode keluar (kirim ulang, isian kode) tidak pernah dijalankan (ADR-037 butir 12).
+            reverseAction(ctx, user, m, params);
         } else if (params.containsKey(PARAM_SEND) || params.containsKey(PARAM_RESEND)) {
             send(ctx, user, m, params.containsKey(PARAM_SEND) ? params.getFirst(PARAM_PHONE) : null);
         } else if (params.containsKey(PARAM_CODE)) {
@@ -318,7 +349,7 @@ final class RsWaEnrollAction implements RequiredActionProvider {
         return resetPending ? m : EnrollMode.BLOCKED;
     }
 
-    private static Step step(RequiredActionContext ctx, UserModel user, EnrollMode m) {
+    private Step step(RequiredActionContext ctx, UserModel user, EnrollMode m) {
         AuthenticationSessionModel as = ctx.getAuthenticationSession();
         if (user.getId().equals(as.getAuthNote(NOTE_BOUND))) {
             return Step.OFFER;
@@ -326,8 +357,12 @@ final class RsWaEnrollAction implements RequiredActionProvider {
         if (m == EnrollMode.RECOVERY && !user.getId().equals(as.getAuthNote(NOTE_PASSWORD))) {
             return Step.PASSWORD;
         }
-        if (OtpEngine.hasActiveChallenge(RsWaOtpFormAuthenticator.notes(as), Time.currentTimeMillis())
-                && WaUser.pendingPhone(user::getFirstAttribute) != null) {
+        boolean pending = WaUser.pendingPhone(user::getFirstAttribute) != null;
+        if (reverseMode()) {
+            if (pending && ReverseEngine.active(RsWaOtpFormAuthenticator.notes(as), Time.currentTimeMillis()) != null) {
+                return Step.KIRIM;
+            }
+        } else if (pending && OtpEngine.hasActiveChallenge(RsWaOtpFormAuthenticator.notes(as), Time.currentTimeMillis())) {
             return Step.CODE;
         }
         return WaUser.pendingPhone(user::getFirstAttribute) != null ? Step.CONFIRM : Step.INPUT;
@@ -374,6 +409,7 @@ final class RsWaEnrollAction implements RequiredActionProvider {
     /** Tautan kedaluwarsa di tengah sesi: halaman galat tanpa kelanjutan, tantangan dibuang, nomor tidak diikat. */
     private void linkExpiredPage(RequiredActionContext ctx, UserModel user) {
         ctx.getAuthenticationSession().removeAuthNote(OtpEngine.NOTE_CHALLENGE);
+        ctx.getAuthenticationSession().removeAuthNote(ReverseEngine.NOTE);
         events.error(ctx, user, "link_expired", Errors.EXPIRED_CODE);
         ctx.challenge(ctx.form().setError(MSG_LINK_EXPIRED).createErrorPage(Response.Status.BAD_REQUEST));
     }
@@ -435,6 +471,107 @@ final class RsWaEnrollAction implements RequiredActionProvider {
         failed(ctx, user, OtpPolicy.REFERENCE_CATEGORY);
         events.error(ctx, user, "code_" + RsWaOtpFormAuthenticator.reason(v), Errors.INVALID_USER_CREDENTIALS);
         render(ctx, user, step(ctx, user, m), new Fail(RsWaOtpFormAuthenticator.MSG_CODE_INVALID, PARAM_CODE));
+    }
+
+    /**
+     * Mode reverse (ADR-037 butir 2, TD-771). Tombol: {@code send} (nomor diketik atau nomor pending), {@code restart}
+     * (buat kode baru untuk nomor pending), {@code simulate} (panel demo, hanya local/staging), {@code login} (saya sudah
+     * mengirim). Kiriman tanpa tombol dari halaman kirim (pemeriksaan otomatis) = pemeriksaan status bila ada tantangan.
+     */
+    private void reverseAction(RequiredActionContext ctx, UserModel user, EnrollMode m, MultivaluedMap<String, String> params) {
+        if (params.containsKey(PARAM_SEND)) {
+            reverseStart(ctx, user, m, params.getFirst(PARAM_PHONE));
+            return;
+        }
+        if (params.containsKey(ReverseForm.PARAM_RESTART)) {
+            reverseStart(ctx, user, m, null);
+            return;
+        }
+        OtpEngine.Notes notes = RsWaOtpFormAuthenticator.notes(ctx.getAuthenticationSession());
+        long now = Time.currentTimeMillis();
+        boolean manual = params.containsKey("login");
+        if (params.containsKey(ReverseForm.PARAM_SIMULATE)) {
+            // Hanya demo: tanpa simulator atau di production, mesin menolak tanpa memanggil relay (penjaga lapis 2).
+            reverse.simulate(notes, ctx.getRealm().getName(), params.getFirst(ReverseForm.PARAM_SIM_SENDER),
+                    params.getFirst(ReverseForm.PARAM_SIM_TEXT), now);
+            manual = true;
+        }
+        if (!manual && notes.get(ReverseEngine.NOTE) == null) {
+            render(ctx, user, step(ctx, user, m), null);
+            return;
+        }
+        reverseCheck(ctx, user, m, notes, now, manual);
+    }
+
+    /** Tantangan reverse untuk nomor diketik (bila ada) atau nomor pending; nomor diketik disimpan bila tantangan dibuat. */
+    private void reverseStart(RequiredActionContext ctx, UserModel user, EnrollMode m, String typed) {
+        if (linkExpired(ctx.getAuthenticationSession(), user, Time.currentTimeMillis() / 1000)) {
+            linkExpiredPage(ctx, user);
+            return;
+        }
+        boolean ownInput = typed != null && !typed.isBlank();
+        String recipient = ownInput ? PhoneId.normalizeLogin(typed) : WaUser.pendingPhone(user::getFirstAttribute);
+        if (recipient == null) {
+            render(ctx, user, Step.INPUT, ownInput ? new Fail(MSG_PHONE_INVALID, PARAM_PHONE) : null);
+            return;
+        }
+        if (locked(ctx, user)) {
+            render(ctx, user, ownInput ? Step.INPUT : step(ctx, user, m), new Fail(MSG_LOCKED, null));
+            return;
+        }
+        OtpEngine.Notes notes = RsWaOtpFormAuthenticator.notes(ctx.getAuthenticationSession());
+        ReverseEngine.Start r = reverse.start(subject(ctx, user, recipient), notes, Time.currentTimeMillis());
+        switch (r) {
+            case ReverseEngine.Started s -> {
+                if (ownInput) {
+                    // Sama dengan mode keluar: hanya nomor yang tantangannya diterima relay yang menggantikan nomor
+                    // pending; nomor ini tetap bukan faktor sampai pesan dari nomor itu sendiri diterima.
+                    user.setSingleAttribute(WaUser.ATTR_PHONE_PENDING, recipient);
+                }
+                render(ctx, user, Step.KIRIM, null);
+            }
+            case ReverseEngine.Cooldown c -> render(ctx, user, ownInput ? Step.INPUT : Step.KIRIM,
+                    new Notice(ReverseForm.MSG_WAIT, Long.toString(c.waitSeconds())));
+            case ReverseEngine.NotStarted n -> {
+                events.error(ctx, user, "not_sent_reverse_" + n.reason().name().toLowerCase(Locale.ROOT),
+                        RsWaOtpFormAuthenticator.EVENT_NOT_SENT);
+                render(ctx, user, ownInput ? Step.INPUT : step(ctx, user, m), new Fail(ReverseForm.MSG_NOT_STARTED, null));
+            }
+        }
+    }
+
+    /**
+     * Status tantangan reverse. Hanya {@code verified} dengan bukti MAC atas nomor pending sekarang yang mengikat nomor
+     * (nomor pending yang berganti di tengah jalan membuat bukti tidak cocok). Pengirim lain atau bukti tidak sah
+     * dihitung brute force kategori {@code otp} (sama dengan kode salah mode keluar); kedaluwarsa, diganti, atau dipakai
+     * ulang tidak dihitung. Satu pesan seragam untuk semua penyebab tidak berlaku (ADR-037 butir 5.6).
+     */
+    private void reverseCheck(RequiredActionContext ctx, UserModel user, EnrollMode m, OtpEngine.Notes notes, long now,
+            boolean manual) {
+        if (locked(ctx, user)) {
+            ReverseEngine.clear(notes);
+            render(ctx, user, step(ctx, user, m), new Fail(MSG_LOCKED, null));
+            return;
+        }
+        String phone = WaUser.pendingPhone(user::getFirstAttribute);
+        if (phone == null) {
+            ReverseEngine.clear(notes);
+            render(ctx, user, Step.INPUT, null);
+            return;
+        }
+        ReverseEngine.Check c = reverse.check(subject(ctx, user, phone), notes, now);
+        String hint = PhoneId.hint(phone);
+        switch (c) {
+            case VERIFIED -> bind(ctx, user, m, phone);
+            case PENDING -> render(ctx, user, Step.KIRIM, manual ? new Notice(ReverseForm.MSG_PENDING) : null);
+            case RELAY_FAILED -> render(ctx, user, Step.KIRIM, new Fail(ReverseForm.MSG_CHECK_FAILED, null));
+            case MISMATCH, PROOF_INVALID -> {
+                failed(ctx, user, OtpPolicy.REFERENCE_CATEGORY);
+                events.error(ctx, user, "reverse_" + c.name().toLowerCase(Locale.ROOT), Errors.INVALID_USER_CREDENTIALS);
+                render(ctx, user, Step.KIRIM, new Fail(ReverseForm.MSG_INVALID, null, hint));
+            }
+            case CLOSED, NO_CHALLENGE -> render(ctx, user, Step.KIRIM, new Fail(ReverseForm.MSG_INVALID, null, hint));
+        }
     }
 
     private void bind(RequiredActionContext ctx, UserModel user, EnrollMode m, String phone) {
@@ -519,13 +656,14 @@ final class RsWaEnrollAction implements RequiredActionProvider {
         }
     }
 
-    private record Fail(String key, String field) {}
+    private record Fail(String key, String field, Object... args) {}
 
     private record Notice(String key, String... args) {}
 
-    private static void render(RequiredActionContext ctx, UserModel user, Step step, Object message) {
+    private void render(RequiredActionContext ctx, UserModel user, Step step, Object message) {
         LoginFormsProvider f = ctx.form();
         f.setAttribute(ATTR_STEP, step.wire);
+        f.setAttribute(ATTR_REVERSE, reverseMode());
         String pending = WaUser.pendingPhone(user::getFirstAttribute);
         if (step == Step.OFFER) {
             f.setAttribute(ATTR_RECOVERY_REQUIRED, recoveryCodes(ctx.getRealm()) == WaRealm.RecoveryCodes.REQUIRED);
@@ -535,16 +673,25 @@ final class RsWaEnrollAction implements RequiredActionProvider {
                 f.setAttribute(ATTR_HINT, PhoneId.hint(pending));
             }
         }
+        boolean kirim = step == Step.KIRIM && reverseMode();
+        if (kirim) {
+            // Halaman kirim bersama login (ADR-037 butir 3a): token hanya di href tautan wa.me; petunjuk = empat digit
+            // terakhir nomor yang sedang didaftarkan (bukan nomor terverifikasi lama).
+            f.setAttribute(ATTR_RV_PURPOSE, Purpose.ENROLL.wire());
+            ReverseForm.attributes(f, pending == null ? null : PhoneId.hint(pending), reverse,
+                    RsWaOtpFormAuthenticator.notes(ctx.getAuthenticationSession()), ctx.getRealm().getName(),
+                    Time.currentTimeMillis());
+        }
         if (message instanceof Fail e) {
             if (e.field() != null) {
                 f.addError(new FormMessage(e.field(), e.key()));
             } else {
-                f.setError(e.key());
+                f.setError(e.key(), e.args());
             }
         } else if (message instanceof Notice i) {
             f.setInfo(i.key(), (Object[]) i.args());
         }
-        ctx.challenge(f.createForm(TEMPLATE));
+        ctx.challenge(f.createForm(kirim ? ReverseForm.TEMPLATE : TEMPLATE));
     }
 
     @Override

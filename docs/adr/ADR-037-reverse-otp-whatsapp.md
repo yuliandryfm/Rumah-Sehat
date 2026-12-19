@@ -90,7 +90,7 @@ Pendaftaran nomor (`rs-wa-enroll`) mengikuti langkah yang sama dengan penerima `
 ### 5. Aturan pencocokan pesan masuk
 
 1. Pesan dari adaptor masuk (butir 7, 8) dinormalkan menjadi: nomor pengirim (E.164 +62 lewat fungsi normalisasi bersama `phone-id`, atau tidak ada), teks, ID pesan penyedia, waktu terima.
-2. Duplikat ID pesan penyedia dalam 24 jam diabaikan (idempotensi; Meta mencoba ulang hingga 36 jam `[SRC-1976, usulan]`, jadi penyimpanan ID untuk adaptor penyedia nyata wajib ≥ 36 jam, butir 8).
+2. Duplikat ID pesan penyedia dalam 37 jam diabaikan (idempotensi; Meta mencoba ulang hingga 36 jam `[SRC-1976]`). ID pesan dicatat "sudah diproses" hanya sesudah lolos batas laju (butir 9); pesan yang ditolak batas laju tidak dicatat, sehingga coba ulang penyedia untuk ID yang sama dinilai lagi, bukan dibuang sebagai duplikat (TD-774).
 3. Tanpa nomor pengirim (pengguna bernama pengguna, R-1), nomor bukan +62, atau tanpa tepat satu token kode: diabaikan, dihitung di security log sebagai kelas.
 4. Token dicari di tantangan aktif. Tidak ada atau kedaluwarsa: diabaikan.
 5. Nomor pengirim **sama persis** `[USER]` 2026-12-19 10:18 (bentuk simpan E.164) dengan nomor yang diharapkan tantangan: tantangan menjadi `verified`.
@@ -151,7 +151,7 @@ Pendaftaran nomor (`rs-wa-enroll`) mengikuti langkah yang sama dengan penerima `
 ### 11. Lokasi data
 
 - Pesan masuk dan nomor pengirim diproses Meta (dan BSP) sebelum sampai ke server; isi pesan dapat diproses di luar Indonesia hingga 60 menit `[SRC-54]` `[SRC-997]`. Pengecualian T4-Q1/CR-007 untuk kode masuk berlaku di semua realm `[USER]` P32-1 A, KEPUTUSAN-651. **Perbedaan dengan mode keluar:** pesan reverse ditulis pengguna dan memuat kode serta frasa konteks, bukan templat autentikasi. Apakah pengecualian P32-1 (yang ditulis untuk "kode masuk") mencakup isi pesan masuk ini perlu konfirmasi user (Q4); usulan bawaan: tercakup, karena isinya tetap hanya kode dan frasa tetap tanpa data kesehatan.
-- Di server: tantangan (kode, hash rahasia pengikat, nomor yang diharapkan) hanya di memori relay dan hilang paling lama 5 menit sesudah dibuat; ID pesan penyedia di memori 24 jam (adaptor nyata: penyimpanan bersama ≥ 36 jam, butir 8). Tidak ada isi pesan yang disimpan.
+- Di server: tantangan (kode, hash rahasia pengikat, nomor yang diharapkan) hanya di memori relay dan hilang paling lama 5 menit sesudah dibuat; ID pesan penyedia di memori 37 jam (dua host: penyimpanan bersama, TD-769). Tidak ada isi pesan yang disimpan.
 - Gerbang production ADR-032 butir 10 tetap berlaku dan ditambah: kontrak BSP memuat keaslian webhook, masa simpan pesan masuk di BSP, dan lokasi pemrosesannya.
 
 ### 12. Pengirim keluar lama (usulan keputusan)
@@ -175,7 +175,7 @@ Tidak berubah: kode pemulihan (opsional, ADR-032 butir 7.1), pemulihan lewat tik
 ## Konsekuensi
 
 - Tanpa biaya pesan keluar per login (pesan dikirim pengguna). Biaya pesan masuk di BSP `[TIDAK DIKETAHUI]`.
-- Pengguna desktop perlu ponsel untuk mengirim pesan (sama dengan mode keluar). Kode QR berisi tautan `wa.me` untuk pengguna desktop: usulan lanjutan (tanpa dependensi baru belum tersedia generator QR di provider).
+- Pengguna desktop perlu ponsel untuk mengirim pesan (sama dengan mode keluar). Kode QR berisi tautan `wa.me` untuk pengguna desktop: TIDAK dibangun (TD-773). Provider dan tema tidak punya generator QR tanpa dependensi baru: classpath kompilasi provider hanya `keycloak-core`, `keycloak-server-spi`, `keycloak-server-spi-private`, dan `jakarta.ws.rs-api`; generator QR yang dipakai Keycloak untuk halaman TOTP tidak ada di classpath itu, jadi memakainya berarti dependensi Maven baru (minimal lingkup `provided`) beserta entri checksum (ADR-035), dan apakah distribusi Keycloak 26.8.2 memuatnya untuk provider `[TIDAK DIKETAHUI]` (belum diperiksa); tema korporat dan pasien tanpa pustaka skrip. Pilihan sesudah persetujuan dependensi: pustaka QR lingkup `provided` yang sama dengan distribusi Keycloak (bila terbukti ada) di provider, gambar PNG data URI, tampil hanya setelah "Tampilkan QR" (butir 3a).
 - Risiko sisa: R-1 (pengguna bernama pengguna WhatsApp tidak dapat diverifikasi lewat nomor), R-2 (phishing relay, butir 6), R-3 (status di memori per host, TD-159), R-4 (Authentication SPI internal, ADR-032).
 
 ## Pertanyaan untuk user
@@ -193,13 +193,14 @@ Tidak berubah: kode pemulihan (opsional, ADR-032 butir 7.1), pemulihan lewat tik
 | --- | --- | --- |
 | R1 | Relay: kode reverse, penyimpanan tantangan, pemrosesan pesan masuk, status dengan bukti, simulator, penjaga, batas laju, test | dibangun (belum di-commit) |
 | R2 | Provider Keycloak: opsi `factor-mode`, mesin reverse, klien relay, autentikator login/reset, panel simulator, test | dibangun; test Java menunggu hasil build |
-| R3 | Tema: halaman reverse korporat dan pasien, tautan `wa.me` bila nomor bisnis dikonfigurasi | dibangun; pasien tanpa skrip (tombol "Saya sudah mengirim") |
-| R4 | `rs-wa-enroll` mode reverse | menyusul |
-| R5 | `keycloak-check` dan E2E korporat lewat simulator | E2E korporat ditulis (`E2E_WA_MODE=reverse`); keycloak-check menyusul |
-| R6 | Adaptor penyedia nyata + penyimpanan bersama | setelah Q1, Q5 dan ADR penyimpanan bersama |
+| R3 | Tema: halaman reverse korporat dan pasien, tautan `wa.me` bila nomor bisnis dikonfigurasi | dibangun; pasien tanpa skrip (tombol "Saya sudah mengirim"); TD-773: "Buat kode baru" tombol utama saat tantangan tidak aktif, catatan kecil tanpa jarak huruf, tanpa QR (alasan di Konsekuensi) |
+| R4 | `rs-wa-enroll` mode reverse (TD-771): nomor diketik atau pending menjadi pengirim yang diharapkan (`purpose=enroll`), halaman kirim yang sama dengan login (tujuan `enroll`, tombol Ubah nomor), pengirim lain dihitung brute force kategori `otp`, jalur kode keluar tidak pernah dipakai di mode reverse, pengikatan dan email pemberitahuan tidak berubah | dibangun |
+| R5 | `keycloak-check` (`KC_CHECK_WA_MODE=reverse ... ephemeral`, TD-772) dan E2E korporat + pasien lewat simulator | dibangun |
+| R6 | Adaptor WhatsApp Cloud API langsung dari Meta (KEPUTUSAN-1849 `[USER]` 2026-12-19 14:26 UTC, tanpa BSP): `otp_relay::meta` (verifikasi langganan, tanda tangan atas badan mentah sebelum diurai, payload `messages[]` teks, jendela replay `timestamp` -300/+60 detik, deduplikasi 37 jam, `from` +62 saja) | inti dibangun; listener publik, konfigurasi `OTP_INBOUND=meta_cloud_api`, rahasia OpenBao, rute Caddy, penjaga production relay, dan penyimpanan bersama (TD-769) menyusul |
 
 ## Riwayat revisi
 
 | Tanggal | Revisi | Sumber |
 | --- | --- | --- |
 | 2026-12-19 | Diusulkan | `[USER]` Telegram 2026-12-19 10:08 UTC; CR-062 |
+| 2026-12-19 | R4, R5, TD-773, TD-774 sebagian, inti R6 (Meta langsung) | TD-771 s.d. TD-774; KEPUTUSAN-1849 `[USER]` |

@@ -23,6 +23,11 @@
 #       lewat conf/truststores Keycloak) → tiruan SES HTTPS yang memvalidasi SigV4 (SesTiruan.java). Kunci
 #       akses SES (contoh fiktif AWS) dibaca relay dari OpenBao dev sekali pakai. Tidak ada panggilan ke AWS.
 #   "rinci" mencetak setiap baris LULUS; tanpa itu hanya galat dan ringkasan.
+#   KC_CHECK_WA_MODE=reverse bash scripts/keycloak-check.sh ephemeral [rinci]
+#       Verifikasi WhatsApp mode reverse (ADR-037, CR-062 R5, TD-772): Keycloak ephemeral dengan factor-mode=reverse dan
+#       otp-relay bersumber pesan masuk simulator (OTP_INBOUND=simulator, DEPLOY_ENV=local). Hanya skenario reverse
+#       realm korporat dan pasien yang dijalankan (login, pendaftaran nomor, pengirim salah, dipakai ulang, sesi lain,
+#       jeda buat kode baru, brute force); skenario mode keluar tetap di run bawaan (outbound). Hanya mode ephemeral.
 #
 # Butuh: docker, python3 (pustaka standar saja), cargo dan openssl (mode ephemeral). Kontainer bantu (penangkap
 # SMTP pada mode compose; relay, tiruan SES, dan OpenBao pada mode ephemeral) berada di namespace jaringan
@@ -45,6 +50,26 @@ esac
 if [ -n "$RINCI" ] && [ "$RINCI" != "rinci" ]; then
   echo "argumen kedua hanya boleh 'rinci'" >&2
   exit 2
+fi
+# Mode faktor WhatsApp (ADR-037, TD-772): bawaan outbound (kode dikirim, seluruh skenario); reverse hanya ephemeral.
+KC_CHECK_WA_MODE="${KC_CHECK_WA_MODE:-outbound}"
+case "$KC_CHECK_WA_MODE" in outbound | reverse) ;; *)
+  echo "KC_CHECK_WA_MODE hanya outbound atau reverse" >&2
+  exit 2
+  ;;
+esac
+if [ "$KC_CHECK_WA_MODE" = "reverse" ] && [ "$MODE" != "ephemeral" ]; then
+  echo "KC_CHECK_WA_MODE=reverse hanya untuk mode ephemeral (Keycloak compose memakai factor-mode dari infra/local)" >&2
+  exit 2
+fi
+export KC_CHECK_WA_MODE
+# Mode reverse: otp-relay menyalakan simulator pesan masuk (OTP_INBOUND tidak diset = rute reverse mati, mode keluar
+# tidak berubah) dan Keycloak memakai factor-mode=reverse.
+RELAY_EKSTRA=()
+KC_EKSTRA=()
+if [ "$KC_CHECK_WA_MODE" = "reverse" ]; then
+  RELAY_EKSTRA=(-e OTP_INBOUND=simulator)
+  KC_EKSTRA=(-e KC_SPI_AUTHENTICATOR__RS_WA_OTP_FORM__FACTOR_MODE=reverse)
 fi
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -409,7 +434,7 @@ else
     -e KC_SPI_AUTHENTICATOR__RS_WA_OTP_FORM__RELAY_URL="https://otp-relay:$OTP_RELAY_PORT/otp/v1/challenges" \
     -e KC_SPI_AUTHENTICATOR__RS_WA_OTP_FORM__RELAY_CA_FILE=/opt/keycloak/conf/truststores/rs-uji-ca.pem \
     -e KC_SPI_AUTHENTICATOR__RS_WA_OTP_FORM__RELAY_TOKEN -e KC_SPI_AUTHENTICATOR__RS_WA_OTP_FORM__MAC_KEY \
-    -e KC_SPI_AUTHENTICATOR__RS_WA_OTP_FORM__MAC_KEY_ID=uji-1 \
+    -e KC_SPI_AUTHENTICATOR__RS_WA_OTP_FORM__MAC_KEY_ID=uji-1 ${KC_EKSTRA[@]+"${KC_EKSTRA[@]}"} \
     -v "$PKI/ca.pem:/opt/keycloak/conf/truststores/rs-uji-ca.pem:ro" \
     "$IMG_KC" start --optimized --http-enabled=true --hostname-strict=false >/dev/null
   PORT="$(docker port "$NS" 8080/tcp | sed -n 's/^127\.0\.0\.1:\([0-9]*\)$/\1/p' | sed -n '1p')"
@@ -566,7 +591,7 @@ else
   OTP_RELAY="rs-kc-otp-relay-$$-$RANDOM"
   OPENBAO_TOKEN="$BAO_TOKEN" docker run -d --name "$OTP_RELAY" --network "container:$NS" --user "$UJI_UID" \
     -v "$RELAY_BIN:/relay/rs-backend:ro" -v "$PKI:/pki:ro" \
-    -e LOG_LEVEL=info -e DEPLOY_ENV=local -e OTP_SENDER=static -e OTP_STATIC_CODE \
+    -e LOG_LEVEL=info -e DEPLOY_ENV=local -e OTP_SENDER=static -e OTP_STATIC_CODE ${RELAY_EKSTRA[@]+"${RELAY_EKSTRA[@]}"} \
     -e OTP_RELAY_BIND="127.0.0.1:$OTP_RELAY_PORT" -e OTP_RELAY_GLOBAL_PER_MINUTE=1000 \
     -e OTP_RELAY_TLS_CERT_FILE=/pki/otprelay.pem -e OTP_RELAY_TLS_KEY_FILE=/pki/otprelay.key \
     -e OPENBAO_ADDR=http://127.0.0.1:8200 -e OPENBAO_TOKEN -e OTP_RELAY_KV_PATH=ruang-sehat/otp-relay \
@@ -589,11 +614,18 @@ export KC_CHECK_SINK_CONTAINER="$SINK" KC_CHECK_SINK_PORT="$SINK_PORT"
 # dinaikkan dari run hijau 2026-12-04 (ephemeral 1317, compose 1264). EN-17 (realm nakes): ephemeral dinaikkan dari run
 # hijau 2026-12-13 (2716 lulus, empat realm); compose belum diukur ulang dengan realm nakes.
 export KC_CHECK_WA_WAJIB=1
-if [ "$MODE" = "ephemeral" ]; then
+if [ "$KC_CHECK_WA_MODE" = "reverse" ]; then
+  # TD-772: hanya skenario reverse korporat dan pasien; batas bawah = run hijau pertama 2026-12-19 (86 lulus).
+  export KC_CHECK_MIN_LULUS=86
+elif [ "$MODE" = "ephemeral" ]; then
   export KC_CHECK_MIN_LULUS=2650
 else
   export KC_CHECK_MIN_LULUS=1250
 fi
 if [ -n "$RINCI" ]; then export KC_CHECK_RINCI=1; fi
-echo "==> test realm pasien, admin, korporat, dan nakes"
+if [ "$KC_CHECK_WA_MODE" = "reverse" ]; then
+  echo "==> test verifikasi WhatsApp mode reverse realm korporat dan pasien (ADR-037)"
+else
+  echo "==> test realm pasien, admin, korporat, dan nakes"
+fi
 python3 -I -B infra/keycloak/test/keycloak_check.py

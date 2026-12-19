@@ -48,7 +48,8 @@ export async function aktivasiDariEmail(page: Page, akun: Akun, sudah: Set<strin
       await page.locator("#kc-passwd-update-form").locator('[type="submit"]').first().click();
     } else if (await page.locator("#kc-rs-wa-enroll-form").isVisible()) {
       await langkahDaftarWa(page, akun);
-    } else if (await page.locator("#kc-totp-settings-form, #kc-otp-login-form, #kc-rs-wa-otp-form").first().isVisible()) {
+    } else if (await page.locator("#kc-totp-settings-form, #kc-otp-login-form, #kc-rs-wa-otp-form, #kc-rs-wa-kirim-form").first().isVisible()) {
+      // #kc-rs-wa-kirim-form: pendaftaran nomor mode reverse (E2E_WA_MODE=reverse, TD-771), pesan dari akun.nomorWa.
       await jeda();
       await selesaikanMfa(page, akun);
     } else if (await page.locator("#kc-recovery-codes-settings-form").isVisible()) {

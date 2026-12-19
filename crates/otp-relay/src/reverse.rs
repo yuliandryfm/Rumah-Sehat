@@ -33,8 +33,9 @@ pub const MAX_ACTIVE: usize = 50_000;
 pub const MAX_STATUS_CHECKS: u32 = 120;
 /// Teks pesan masuk paling panjang yang diproses (byte).
 pub const MAX_MESSAGE_BYTES: usize = 1024;
-/// Umur ID pesan penyedia yang diingat (detik).
-pub const SEEN_MESSAGE_SECONDS: u64 = 24 * 3600;
+/// Umur ID pesan penyedia yang diingat (detik): Meta mencoba ulang hingga 36 jam dan meminta deduplikasi
+/// `[SRC-1976]`, jadi 37 jam (ADR-037 butir 5.2 dan 8; TD-774, KEPUTUSAN-1849).
+pub const SEEN_MESSAGE_SECONDS: u64 = 37 * 3600;
 /// ID pesan yang diingat paling banyak; penuh = pesan baru diabaikan (gagal-tertutup).
 pub const MAX_SEEN: usize = 100_000;
 /// Pesan masuk per nomor pengirim per jendela.
@@ -53,6 +54,9 @@ pub const BINDING_LEN: usize = 32;
 pub enum InboundMode {
     /// Simulator demo; hanya dapat dibuat dengan [`DemoEnv`].
     Simulator(DemoEnv),
+    /// WhatsApp Cloud API langsung dari Meta (KEPUTUSAN-1849); boleh di production (nomor pengirim dijamin Meta lewat
+    /// webhook bertanda tangan, [`crate::meta`]).
+    MetaCloudApi,
 }
 
 impl InboundMode {
@@ -60,6 +64,7 @@ impl InboundMode {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Simulator(_) => "simulator",
+            Self::MetaCloudApi => "provider",
         }
     }
 }
@@ -589,7 +594,9 @@ impl ReverseVerifier {
     /// Kiriman simulator: nomor diketik penguji dinormalkan seperti nomor kode masuk; ID pesan dibangkitkan.
     /// Hanya dipanggil server bila mode simulator (rute lain 404).
     pub fn simulate(&self, msg: &SimulatedMessage) -> InboundClass {
-        let InboundMode::Simulator(_) = self.mode;
+        let InboundMode::Simulator(_) = self.mode else {
+            return InboundClass::Invalid;
+        };
         self.inbound(&InboundMessage {
             sender: phone_id::normalize_login(&msg.sender).ok(),
             text: msg.text.clone(),
@@ -619,12 +626,15 @@ impl ReverseVerifier {
         if st.seen.len() >= MAX_SEEN {
             return InboundClass::Busy;
         }
-        st.seen.insert(msg_key, now);
+        // ID pesan dicatat "sudah diproses" hanya sesudah lolos batas laju (TD-774): pesan yang ditolak batas laju
+        // tidak diproses, jadi coba ulang penyedia untuk ID yang sama harus tetap dinilai, bukan dibuang sebagai
+        // duplikat. Banjir coba ulang tetap dibatasi batas global dan per pengirim.
         if st.global.len() >= GLOBAL_INBOUND_PER_MINUTE {
             return InboundClass::RateLimited;
         }
         st.global.push_back(now);
         let Some(sender) = &msg.sender else {
+            st.seen.insert(msg_key, now);
             return InboundClass::NoSender;
         };
         let sender_key = self
@@ -638,6 +648,7 @@ impl ReverseVerifier {
             return InboundClass::RateLimited;
         }
         log.push_back(now);
+        st.seen.insert(msg_key, now);
         let Some(token) = extract_token(&msg.text) else {
             return InboundClass::NoToken;
         };
@@ -661,6 +672,11 @@ impl ReverseVerifier {
             InboundClass::Mismatch
         }
     }
+}
+
+/// Mode WhatsApp Cloud API (Meta) untuk adaptor [`crate::meta`] (KEPUTUSAN-1849).
+pub fn meta_cloud_api() -> InboundMode {
+    InboundMode::MetaCloudApi
 }
 
 /// Membuat mode simulator; hanya dari [`DemoEnv`] (penjaga lapis 1, ADR-037 butir 7).

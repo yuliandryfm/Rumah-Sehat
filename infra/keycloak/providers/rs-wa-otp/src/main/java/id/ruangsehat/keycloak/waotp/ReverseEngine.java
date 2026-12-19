@@ -165,6 +165,11 @@ final class ReverseEngine {
             }
             case RelayClient.Verified v -> {
                 notes.remove(NOTE);
+                if (now >= rec.expiresAtMillis()) {
+                    // Pertahanan berlapis (TD-771): relay sudah menolak tantangan kedaluwarsa; jawaban verified yang
+                    // tiba sesudah umur catatan sesi habis tetap tidak diterima (gagal-tertutup, tanpa dihitung gagal).
+                    yield Check.CLOSED;
+                }
                 byte[] key = ok.settings().macKeys().get(v.keyId());
                 ChallengeMac.Fields f = new ChallengeMac.Fields(rec.salt(), rec.challengeId(), s.realm(), s.accountRef(),
                         s.purpose().wire(), s.recipient());

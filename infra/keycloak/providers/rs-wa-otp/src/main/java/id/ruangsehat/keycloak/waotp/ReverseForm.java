@@ -102,23 +102,27 @@ final class ReverseForm {
         ctx.challenge(f.createForm(TEMPLATE));
     }
 
-    /**
-     * Atribut templat. Token hanya masuk lewat tautan {@code wa.me} utuh; panel simulator hanya bila catatan menyatakan
-     * simulator dan lingkungan {@code local}/{@code staging} (penjaga lapis 2).
-     */
     private static LoginFormsProvider form(AuthenticationFlowContext ctx, UserModel user, ReverseEngine engine,
             OtpEngine.Notes notes, long now) {
-        LoginFormsProvider f = ctx.form();
-        String h = hint(user);
-        if (h != null) {
-            f.setAttribute("rsWaHint", h);
+        return attributes(ctx.form(), hint(user), engine, notes, ctx.getRealm().getName(), now);
+    }
+
+    /**
+     * Atribut templat bersama halaman login dan pendaftaran nomor ({@code rs-wa-enroll}, TD-771). Token hanya masuk lewat
+     * tautan {@code wa.me} utuh; panel simulator hanya bila catatan menyatakan simulator dan lingkungan
+     * {@code local}/{@code staging} (penjaga lapis 2). {@code hint} = empat digit terakhir nomor yang wajib menjadi
+     * pengirim (nomor terverifikasi untuk login, nomor yang sedang didaftarkan untuk enroll), atau null.
+     */
+    static LoginFormsProvider attributes(LoginFormsProvider f, String hint, ReverseEngine engine, OtpEngine.Notes notes,
+            String realm, long now) {
+        if (hint != null) {
+            f.setAttribute("rsWaHint", hint);
         }
         ReverseRecord rec = ReverseEngine.active(notes, now);
         f.setAttribute("rsWaRvAktif", rec != null);
         if (rec != null) {
             f.setAttribute("rsWaRvSisaDetik", Long.toString(Math.max(1, (rec.expiresAtMillis() - now + 999) / 1000)));
-            String link = ReverseEngine.link(engine.businessNumber(),
-                    ReverseEngine.message(rec.purpose(), ctx.getRealm().getName(), rec.token()));
+            String link = ReverseEngine.link(engine.businessNumber(), ReverseEngine.message(rec.purpose(), realm, rec.token()));
             if (link != null) {
                 f.setAttribute("rsWaRvTautan", link);
             }

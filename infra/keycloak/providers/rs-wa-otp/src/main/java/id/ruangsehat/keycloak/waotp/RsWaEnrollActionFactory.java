@@ -27,15 +27,31 @@ public final class RsWaEnrollActionFactory implements RequiredActionFactory {
 
     @Override
     public RequiredActionProvider create(KeycloakSession session) {
-        return new RsWaEnrollAction(engine(session.getKeycloakSessionFactory()), EnrollNotifier.KEYCLOAK, EnrollEvents.KEYCLOAK);
+        KeycloakSessionFactory f = session.getKeycloakSessionFactory();
+        return new RsWaEnrollAction(engine(f), reverse(f), EnrollNotifier.KEYCLOAK, EnrollEvents.KEYCLOAK);
     }
 
     /** Mesin OTP rs-wa-otp-form, atau mesin tanpa konfigurasi (gagal-tertutup) bila tidak tersedia. */
     static OtpEngine engine(KeycloakSessionFactory factory) {
+        RsWaOtpFormAuthenticatorFactory otp = otpFactory(factory);
+        OtpEngine e = otp != null ? otp.engine() : null;
+        return e != null ? e : unavailable();
+    }
+
+    /**
+     * Mesin reverse OTP rs-wa-otp-form (ADR-037, TD-771), atau null bila factory itu tidak ada (pendaftaran nomor lalu
+     * memakai mesin keluar, yang gagal-tertutup tanpa konfigurasi). Mode diikuti dari opsi {@code factor-mode} yang
+     * sama dengan login, sehingga login dan pendaftaran nomor tidak pernah memakai arah yang berbeda.
+     */
+    static ReverseEngine reverse(KeycloakSessionFactory factory) {
+        RsWaOtpFormAuthenticatorFactory otp = otpFactory(factory);
+        return otp != null ? otp.reverse() : null;
+    }
+
+    private static RsWaOtpFormAuthenticatorFactory otpFactory(KeycloakSessionFactory factory) {
         ProviderFactory<?> f = factory == null ? null
                 : factory.getProviderFactory(Authenticator.class, RsWaOtpFormAuthenticatorFactory.ID);
-        OtpEngine e = f instanceof RsWaOtpFormAuthenticatorFactory otp ? otp.engine() : null;
-        return e != null ? e : unavailable();
+        return f instanceof RsWaOtpFormAuthenticatorFactory otp ? otp : null;
     }
 
     static OtpEngine unavailable() {

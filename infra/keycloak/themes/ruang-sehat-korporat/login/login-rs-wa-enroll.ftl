@@ -5,19 +5,22 @@
      letak final dan hitung mundur milik A32-T8. Langkah dari server (rsWaStep): password (mode pemulihan), confirm (nomor
      sudah terisi), input (nomor kosong atau diubah), code (kode dari WhatsApp), offer (tawaran kode pemulihan).
      Nomor tersimpan hanya tampil sebagai empat digit terakhir (rsWaHint, KEPUTUSAN-772); nomor yang diketik tidak
-     dipantulkan kembali. Satu blok umpan balik: galat role=alert, info role=status. -->
+     dipantulkan kembali. Satu blok umpan balik: galat role=alert, info role=status.
+     rsWaRv (factor-mode=reverse, ADR-037, TD-771): teks dan tombol langkah nomor tidak menjanjikan kode dikirim; tombol
+     lanjut membuka halaman kirim login-rs-wa-kirim.ftl (tujuan enroll). Langkah code tidak pernah dirender di mode ini. -->
 <@layout.registrationLayout displayMessage=false rsSplit=true; section>
 <!-- template: login-rs-wa-enroll.ftl (ruang-sehat-korporat) -->
     <#assign rsLangkah = rsWaStep!"input">
+    <#assign rsRv = rsWaRv!false>
     <#if section = "header">
         <#if rsLangkah == "offer">${msg("rsWaEnrollTawaranJudul")}<#else>${msg("rsWaEnrollJudul")}</#if>
     <#elseif section = "rsIntro">
         <p class="rs-panel-form__bantuan">
             <#if rsLangkah == "password">${msg("rsWaEnrollBantuanPassword")}
-            <#elseif rsLangkah == "confirm" && rsWaHint??>${msg("rsWaEnrollBantuanTerisi", rsWaHint)}
+            <#elseif rsLangkah == "confirm" && rsWaHint??>${msg(rsRv?then("rsWaEnrollRvBantuanTerisi", "rsWaEnrollBantuanTerisi"), rsWaHint)}
             <#elseif rsLangkah == "code" && rsWaHint??>${msg("rsWaBantuan", rsWaHint)}
             <#elseif rsLangkah == "offer">${msg("rsWaEnrollTawaranBantuan")}
-            <#else>${msg("rsWaEnrollBantuanKosong")}</#if>
+            <#else>${msg(rsRv?then("rsWaEnrollRvBantuanKosong", "rsWaEnrollBantuanKosong"))}</#if>
         </p>
     <#elseif section = "form">
         <#assign rsGalatIsian = messagesPerField.existsError('otp','phone','password')>
@@ -60,10 +63,10 @@
                 <#if rsLangkah == "password">
                     <button id="kc-rs-wa-lanjut" name="lanjut" value="1" type="submit" class="rs-tombol rs-tombol--utama"><span>${msg("rsWaEnrollTombolLanjut")}</span></button>
                 <#elseif rsLangkah == "confirm">
-                    <button id="kc-rs-wa-send" name="send" value="1" type="submit" class="rs-tombol rs-tombol--utama"><span>${msg("rsWaEnrollTombolKirim")}</span></button>
+                    <button id="kc-rs-wa-send" name="send" value="1" type="submit" class="rs-tombol rs-tombol--utama"><span>${msg(rsRv?then("rsWaEnrollRvTombolLanjut", "rsWaEnrollTombolKirim"))}</span></button>
                     <button id="kc-rs-wa-edit" name="edit" value="1" type="submit" formnovalidate class="rs-tombol rs-tombol--sekunder"><span>${msg("rsWaEnrollTombolUbah")}</span></button>
                 <#elseif rsLangkah == "input">
-                    <button id="kc-rs-wa-send" name="send" value="1" type="submit" class="rs-tombol rs-tombol--utama"><span>${msg("rsWaEnrollTombolKirim")}</span></button>
+                    <button id="kc-rs-wa-send" name="send" value="1" type="submit" class="rs-tombol rs-tombol--utama"><span>${msg(rsRv?then("rsWaEnrollRvTombolLanjut", "rsWaEnrollTombolKirim"))}</span></button>
                 <#elseif rsLangkah == "code">
                     <button id="kc-rs-wa-verify" name="verify" value="1" type="submit" class="rs-tombol rs-tombol--utama"><span>${msg("rsWaEnrollTombolDaftar")}</span></button>
                     <button id="kc-rs-wa-resend" name="resend" value="1" type="submit" formnovalidate class="rs-tombol rs-tombol--sekunder"><span>${msg("rsWaTombolKirimUlang")}</span></button>

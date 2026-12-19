@@ -10,9 +10,9 @@
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use otp_relay::reverse::{
-    CloseReason, InboundClass, InboundMessage, MAX_STATUS_CHECKS, PER_SENDER, PROOF_PREFIX,
-    ReverseOutcome, ReverseRequest, ReverseVerifier, SimulatedMessage, Status, StatusRequest,
-    extract_token, simulator,
+    CloseReason, GLOBAL_INBOUND_PER_MINUTE, InboundClass, InboundMessage, MAX_STATUS_CHECKS,
+    PER_SENDER, PROOF_PREFIX, ReverseOutcome, ReverseRequest, ReverseVerifier, SENDER_WINDOW,
+    SimulatedMessage, Status, StatusRequest, extract_token, simulator,
 };
 use otp_relay::{CODE_TTL_SECONDS, DemoEnv, MacFields, MacKey, Purpose, RelayLimits};
 use phone_id::LoginPhone;
@@ -308,6 +308,78 @@ async fn sender_flood_is_rate_limited() {
     assert_eq!(
         v.inbound(&msg(PHONE, &text(&c2.token), "ok")),
         InboundClass::Verified
+    );
+}
+
+// trace: ADR-037 butir 5.2 dan 9, TD-774 (ID pesan dicatat "sudah diproses" hanya sesudah lolos batas laju)
+#[tokio::test(start_paused = true)]
+async fn rate_limited_message_is_not_marked_seen_so_provider_retry_is_processed() {
+    let v = verifier();
+    // Anggaran global per menit habis oleh pengirim lain (masing-masing di bawah batas per pengirim).
+    let mut sent = 0;
+    let mut n = 0u32;
+    while sent < GLOBAL_INBOUND_PER_MINUTE {
+        let sender = format!("+62812000{n:05}");
+        for j in 0..PER_SENDER.min(GLOBAL_INBOUND_PER_MINUTE - sent) {
+            assert_eq!(
+                v.inbound(&msg(&sender, "halo", &format!("g{n}-{j}"))),
+                InboundClass::NoToken
+            );
+            sent += 1;
+        }
+        n += 1;
+    }
+    let c = issue(&v, ACC, 1);
+    assert_eq!(
+        v.inbound(&msg(PHONE, &text(&c.token), "retry-1")),
+        InboundClass::RateLimited
+    );
+    // Coba ulang penyedia dengan ID yang sama saat masih dibatasi: tetap dibatasi, bukan duplikat.
+    assert_eq!(
+        v.inbound(&msg(PHONE, &text(&c.token), "retry-1")),
+        InboundClass::RateLimited
+    );
+    assert!(matches!(status(&v, &c.id, 1), Status::Pending { .. }));
+    // Sesudah jendela global lewat (tantangan masih berlaku), coba ulang yang sama diproses dan memverifikasi.
+    tokio::time::advance(Duration::from_secs(61)).await;
+    assert_eq!(
+        v.inbound(&msg(PHONE, &text(&c.token), "retry-1")),
+        InboundClass::Verified
+    );
+    // Baru sekarang ID itu tercatat: kiriman ulang berikutnya duplikat.
+    assert_eq!(
+        v.inbound(&msg(PHONE, &text(&c.token), "retry-1")),
+        InboundClass::Duplicate
+    );
+    assert!(matches!(status(&v, &c.id, 1), Status::Verified { .. }));
+}
+
+// trace: TD-774 (batas per pengirim juga tidak mencatat ID pesan)
+#[tokio::test(start_paused = true)]
+async fn sender_limited_message_retry_is_not_duplicate() {
+    let v = verifier();
+    for i in 0..PER_SENDER {
+        assert_eq!(
+            v.inbound(&msg(OTHER, "spam", &format!("p{i}"))),
+            InboundClass::NoToken
+        );
+    }
+    assert_eq!(
+        v.inbound(&msg(OTHER, "spam", "p-over")),
+        InboundClass::RateLimited
+    );
+    assert_eq!(
+        v.inbound(&msg(OTHER, "spam", "p-over")),
+        InboundClass::RateLimited
+    );
+    tokio::time::advance(SENDER_WINDOW).await;
+    assert_eq!(
+        v.inbound(&msg(OTHER, "spam", "p-over")),
+        InboundClass::NoToken
+    );
+    assert_eq!(
+        v.inbound(&msg(OTHER, "spam", "p-over")),
+        InboundClass::Duplicate
     );
 }
 

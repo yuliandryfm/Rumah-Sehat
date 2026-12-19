@@ -1000,3 +1000,15 @@ body.rs-korporat:not(.rs-korporat--masuk) #kc-header-wrapper.rs-merek__teks {
   resize: vertical;
   min-height: 64px;
 }
+
+/* Catatan kecil di bawah tombol halaman reverse (TD-773): teks isi biasa, tanpa jarak huruf dan gaya tautan
+   (.rs-tautan-kecil berjarak huruf 0.4px dan berwarna tautan, terlalu renggang untuk kalimat panjang). */
+.rs-catatan-kecil {
+  margin: 0;
+  font-family: var(--k-font-isi);
+  font-size: 13px;
+  line-height: 20px;
+  letter-spacing: 0;
+  font-weight: 400;
+  color: var(--k-on-surface-variant);
+}

@@ -81,6 +81,14 @@ public final class RsWaOtpFormAuthenticatorFactory implements AuthenticatorFacto
         return engine;
     }
 
+    /**
+     * Mesin reverse OTP yang dipakai bersama rs-wa-enroll (ADR-037 butir 2, TD-771): satu opsi {@code factor-mode} untuk
+     * login dan pendaftaran nomor; null sebelum {@link #init}.
+     */
+    ReverseEngine reverse() {
+        return reverse;
+    }
+
     @Override
     public Authenticator create(KeycloakSession session) {
         return new RsWaOtpFormAuthenticator(engine, reverse, AuthEvents.KEYCLOAK);

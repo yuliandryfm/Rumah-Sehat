@@ -3,8 +3,8 @@
 
 use crate::challenge::{Challenge, ChallengeRequest, Outcome, Relay};
 use crate::reverse::{
-    CloseReason, InboundClass, ReverseChallenge, ReverseOutcome, ReverseRequest, SimulatedMessage,
-    Status, StatusRequest,
+    CloseReason, InboundClass, InboundMode, ReverseChallenge, ReverseOutcome, ReverseRequest,
+    SimulatedMessage, Status, StatusRequest,
 };
 use crate::sender::OtpSender;
 use base64::Engine;
@@ -309,6 +309,10 @@ async fn handle<S: OtpSender>(shared: &Shared<S>, req: Request<Incoming>) -> Res
         }
         return challenge(shared, req, started, correlation).await;
     };
+    // Rute simulator hanya ada pada mode simulator (penyedia nyata: 404, KEPUTUSAN-1849).
+    if route == Route::Simulator && !matches!(reverse.mode(), InboundMode::Simulator(_)) {
+        return error(StatusCode::NOT_FOUND, "not_found");
+    }
     let (parts, body) = req.into_parts();
     let bytes = read_json(&parts.headers, body).await;
     match route {

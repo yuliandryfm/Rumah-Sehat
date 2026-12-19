@@ -3819,6 +3819,236 @@ ALUR_TERIKAT = ("browserFlow", "resetCredentialsFlow", "directGrantFlow")
 TEKS_SETUP_400 = ("credentialSetupRequired", "Cannot login, credential setup required")
 
 
+# ------------------------------------------------------------------------- reverse OTP (ADR-037, CR-062 R5, TD-772)
+# Dijalankan hanya bila KC_CHECK_WA_MODE=reverse (keycloak-check.sh ephemeral menyalakan factor-mode=reverse di Keycloak
+# dan OTP_INBOUND=simulator di otp-relay). Stack uji tanpa nomor bisnis: tidak ada tautan wa.me sama sekali, jadi token
+# tidak boleh muncul di HTML dalam bentuk apa pun; pesan masuk dikirim lewat panel simulator dengan teks yang disusun
+# provider dari catatan sesi (token tidak pernah dibaca test ini).
+
+WA_MODE = os.environ.get("KC_CHECK_WA_MODE") or "outbound"
+if WA_MODE not in ("outbound", "reverse"):
+    print("KC_CHECK_WA_MODE hanya outbound atau reverse", file=sys.stderr)
+    sys.exit(2)
+# Bentuk token reverse (relay reverse::ALPHABET): huruf besar-kecil bebas, sama dengan pencocokan relay.
+TOKEN_RV = re.compile(r"RS-[2-9A-HJKMNP-Z]{10}", re.I)
+TEKS_TIDAK_BERLAKU = "Verifikasi ini tidak berlaku lagi"
+JEDA_KODE_BARU = 31  # ADR-037 butir 9: jeda "Buat kode baru" 30 detik
+
+
+def kirim_rv(b, r, data, form_id="kc-rs-wa-kirim-form"):
+    """Kirim formulir halaman reverse (`kc-rs-wa-kirim-form` atau panel `kc-rs-wa-simulator`) dengan isian `data`."""
+    f = k.Page(r.body).form(form_id)
+    if not f:
+        raise RuntimeError(f"formulir {form_id} tidak ditemukan")
+    time.sleep(JEDA)
+    return ikuti(b, b.open(f["action"], data))
+
+
+def simulasi_rv(b, r, pengirim, teks=""):
+    """Panel simulator demo: pesan dari `pengirim`; teks kosong = pesan benar disusun provider."""
+    return kirim_rv(b, r, {"simulate": "1", "sim_sender": pengirim, "sim_text": teks}, "kc-rs-wa-simulator")
+
+
+def halaman_rv(r):
+    """(formulir kirim ada, tujuan data-rs-wa-tujuan, tantangan aktif, panel simulator ada)."""
+    p = k.Page(r.body or "")
+    m = re.search(r'id="kc-rs-wa-kirim-form"[^>]*data-rs-wa-tujuan="([a-z]+)"', r.body or "")
+    return (p.form("kc-rs-wa-kirim-form") is not None, m.group(1) if m else None,
+            'data-rs-wa-aktif="true"' in (r.body or ""), p.form("kc-rs-wa-simulator") is not None)
+
+
+def periksa_tanpa_token(realm, r, nama, nomor):
+    """Kode tersembunyi ([USER] 2026-12-19 10:18): tanpa nomor bisnis tidak ada wa.me dan token tidak ada di HTML; nomor
+    lengkap tidak pernah dirender, hanya empat digit terakhir."""
+    body = r.body or ""
+    periksa(not TOKEN_RV.search(body) and "wa.me" not in body and 'id="kc-rs-wa-kirim"' not in body,
+            f"[{realm}] {nama}: token reverse tidak ada di HTML (tanpa nomor bisnis: tanpa tautan wa.me)")
+    periksa(nomor not in body and nomor[1:] not in body and nomor[-4:] in teks_halaman(r),
+            f"[{realm}] {nama}: hanya empat digit terakhir nomor yang tampil")
+
+
+def galat_seragam(realm, r, nama, nomor):
+    t = k.Page(r.body or "").text("kc-rs-wa-error") or ""
+    periksa(TEKS_TIDAK_BERLAKU in t and nomor[-4:] in t and not re.search(r"pengirim|nomor lain|kedaluwarsa|dipakai", t, re.I),
+            f"[{realm}] {nama}: pesan seragam tidak berlaku, tanpa menyebut penyebab", t[:200])
+
+
+def tombol_utama_kode_baru(realm, r, nama):
+    """TD-773: tantangan tidak aktif = Buat kode baru tombol utama; tidak ada tombol periksa."""
+    m = re.search(r'<button id="kc-rs-wa-restart"[^>]*class="([^"]*)"', r.body or "")
+    kelas = m.group(1) if m else ""
+    periksa(("rs-tombol--utama" in kelas or "pf-m-primary" in kelas) and 'id="kc-login"' not in (r.body or ""),
+            f"[{realm}] {nama}: Buat kode baru menjadi tombol utama (TD-773)", kelas)
+
+
+def gagal_bf(realm, uid):
+    return int(percobaan_gagal(realm, uid).get("numFailures") or 0)
+
+
+def cek_wa_reverse_login(realm):
+    """Login dengan reverse OTP: kode tersembunyi, pengirim salah ditolak seragam dan dihitung brute force, tantangan
+    tertutup tidak dapat dipakai lagi, jeda buat kode baru, sesi lain menggantikan tantangan, sukses dengan amr wa_otp,
+    kiriman ulang tidak menerbitkan kode baru."""
+    print(f"== [{realm}] reverse OTP: login (ADR-037, TD-772)")
+    u = user_wa(realm, "rv")
+    lain = nomor_uji()
+    while lain == u.nomor:
+        lain = nomor_uji()
+    b, verifier, r = mulai(realm)
+    r = kirim_password(b, r, u.email, u.password)
+    kirim, tujuan, aktif, sim = halaman_rv(r)
+    periksa(kirim and tujuan == "login" and aktif and sim and kode_dari(r, realm) is None
+            and k.Page(r.body).form("kc-rs-wa-otp-form") is None,
+            f"[{realm}] password benar berhenti di halaman kirim reverse (tantangan aktif, panel simulator local), tanpa isian kode",
+            str((kirim, tujuan, aktif, sim)))
+    periksa_tanpa_token(realm, r, "halaman kirim", u.nomor)
+
+    # Kiriman tanpa token dan pemeriksaan sebelum pesan masuk: tetap menunggu, tanpa kode otorisasi.
+    r = simulasi_rv(b, r, u.nomor, "halo, ini bukan kode")
+    periksa(halaman_rv(r)[2] and kode_dari(r, realm) is None and "belum kami terima" in teks_halaman(r),
+            f"[{realm}] pesan tanpa token: tantangan tetap menunggu, info belum diterima")
+    r = kirim_rv(b, r, {})
+    periksa(halaman_rv(r)[2] and kode_dari(r, realm) is None,
+            f"[{realm}] pemeriksaan otomatis (kiriman tanpa tombol) sebelum pesan masuk: tetap menunggu")
+
+    # Pengirim salah: tantangan ditutup, gagal dihitung, pesan seragam.
+    bf0 = gagal_bf(realm, u.id)
+    r = simulasi_rv(b, r, lain)
+    periksa(kode_dari(r, realm) is None and halaman_rv(r)[0] and not halaman_rv(r)[2] and not halaman_rv(r)[3],
+            f"[{realm}] pesan dari nomor lain: tanpa kode otorisasi, tantangan tertutup, panel simulator hilang")
+    galat_seragam(realm, r, "pengirim salah", u.nomor)
+    tombol_utama_kode_baru(realm, r, "pengirim salah")
+    periksa(gagal_bf(realm, u.id) == bf0 + 1, f"[{realm}] pengirim salah dihitung deteksi brute force (+1)",
+            f"{bf0} -> {gagal_bf(realm, u.id)}")
+    periksa("invalid_user_credentials" in galat_event(realm, u.id), f"[{realm}] pengirim salah tercatat LOGIN_ERROR invalid_user_credentials")
+
+    # Dipakai ulang: "Saya sudah mengirim" dan kiriman dari nomor benar sesudah tertutup tidak meloloskan apa pun.
+    f = k.Page(r.body).form("kc-rs-wa-kirim-form")
+    time.sleep(JEDA)
+    r = ikuti(b, b.open(f["action"], {"login": "1"}))
+    periksa(kode_dari(r, realm) is None and not halaman_rv(r)[2], f"[{realm}] tantangan tertutup: periksa ulang tanpa kode otorisasi")
+    time.sleep(JEDA)
+    r2 = ikuti(b, b.open(f["action"], {"simulate": "1", "sim_sender": u.nomor, "sim_text": ""}))
+    periksa(kode_dari(r2, realm) is None, f"[{realm}] tantangan tertutup: simulasi dari nomor benar tanpa tantangan aktif tidak meloloskan")
+    r = r2
+
+    # Buat kode baru: jeda 30 detik, lalu tantangan baru.
+    r = kirim_rv(b, r, {"restart": "1"})
+    periksa("dibuat lagi dalam" in teks_halaman(r) and not halaman_rv(r)[2], f"[{realm}] buat kode baru dalam jeda 30 detik ditolak dengan info jeda")
+    time.sleep(JEDA_KODE_BARU)
+    r = kirim_rv(b, r, {"restart": "1"})
+    periksa(halaman_rv(r)[2] and halaman_rv(r)[3], f"[{realm}] buat kode baru sesudah jeda: tantangan aktif lagi")
+    periksa_tanpa_token(realm, r, "kode baru", u.nomor)
+
+    # Sesi lain akun yang sama menggantikan tantangan: pesan benar untuk sesi pertama tidak lagi meloloskan.
+    b2, verifier2, r_b = mulai(realm)
+    r_b = kirim_password(b2, r_b, u.email, u.password)
+    periksa(halaman_rv(r_b)[2], f"[{realm}] sesi kedua: tantangan reverse baru")
+    r = simulasi_rv(b, r, u.nomor)
+    periksa(kode_dari(r, realm) is None and not halaman_rv(r)[2], f"[{realm}] sesi pertama sesudah diganti sesi lain: pesan benar tidak meloloskan")
+    galat_seragam(realm, r, "diganti sesi lain", u.nomor)
+
+    # Sesi kedua: pesan dari nomor terdaftar meloloskan login; amr wa_otp; kiriman ulang tidak menerbitkan kode.
+    f_sim = k.Page(r_b.body).form("kc-rs-wa-simulator")
+    data = {"simulate": "1", "sim_sender": u.nomor, "sim_text": ""}
+    time.sleep(JEDA)
+    r_b = ikuti(b2, b2.open(f_sim["action"], data))
+    code = kode_dari(r_b, realm)
+    periksa(code is not None, f"[{realm}] pesan dari nomor terdaftar (sama persis) meloloskan login: kode otorisasi terbit")
+    if code is not None:
+        t = tukar_kode(realm, code, verifier2)
+        amr = klaim(t.json()["access_token"]).get("amr") if t.status == 200 else None
+        periksa(amr == ["pwd", "wa_otp"], f"[{realm}] token reverse memuat amr [pwd, wa_otp] (faktor tetap wa_otp)", str(amr))
+    time.sleep(JEDA)
+    r_ulang = ikuti(b2, b2.open(f_sim["action"], data))
+    periksa(kode_dari(r_ulang, realm) is None, f"[{realm}] kiriman ulang formulir yang sama sesudah sukses tidak menerbitkan kode otorisasi")
+    # Nomor ditulis dalam bentuk lokal (08...) oleh simulator tetap nomor yang sama sesudah normalisasi.
+    b3, verifier3, r3 = mulai(realm)
+    r3 = kirim_password(b3, r3, u.email, u.password)
+    r3 = simulasi_rv(b3, r3, "0" + u.nomor[3:])
+    periksa(kode_dari(r3, realm) is not None, f"[{realm}] nomor pengirim bentuk lokal 08... dinormalkan ke +62 yang sama: lolos")
+
+
+def cek_wa_reverse_enroll(realm):
+    """Pendaftaran nomor rs-wa-enroll mode reverse (TD-771): nomor dibuktikan dengan pesan DARI nomor itu; pengirim lain
+    ditolak dan dihitung; nomor tidak terikat sebelum pesan yang benar; sesudahnya login reverse dengan nomor itu."""
+    print(f"== [{realm}] reverse OTP: pendaftaran nomor rs-wa-enroll (ADR-037 butir 2, TD-771)")
+    u = UserUji(realm, "rve")
+    nomor = nomor_uji()
+    lain = nomor_uji()
+    while lain == nomor:
+        lain = nomor_uji()
+    _, link = tautan_aksi(realm, u.id, ["UPDATE_PASSWORD", ENROLL])
+    if not periksa(link is not None, f"[{realm}] tautan aktivasi (UPDATE_PASSWORD + rs-wa-enroll) terkirim"):
+        return
+    u.password = "Uji-" + secrets.token_urlsafe(12)
+    b = k.Browser(BASE)
+    r = buka_tautan(b, link, u.password)
+    periksa(langkah_enroll(r) == "input" and "Lanjut ke verifikasi WhatsApp" in teks_halaman(r) and "Kirim kode" not in teks_halaman(r),
+            f"[{realm}] langkah nomor mode reverse: tombol lanjut ke verifikasi WhatsApp, tanpa janji kode dikirim", str(langkah_enroll(r)))
+    r = kirim_enroll(b, r, {"send": "1", "phone": nomor})
+    kirim, tujuan, aktif, sim = halaman_rv(r)
+    periksa(kirim and tujuan == "enroll" and aktif and sim and 'id="kc-rs-wa-edit"' in r.body,
+            f"[{realm}] sesudah nomor diketik: halaman kirim tujuan enroll (aktif, simulator, tombol Ubah nomor)", str((kirim, tujuan, aktif, sim)))
+    periksa_tanpa_token(realm, r, "kirim enroll", nomor)
+    a = {n: v[0] for n, v in (ADMIN.get(f"{realm}/users/{u.id}").get("attributes") or {}).items() if v}
+    periksa(a.get("rs_wa_phone_pending") == nomor and "rs_wa_phone" not in a,
+            f"[{realm}] nomor diketik tersimpan sebagai pending, belum faktor")
+
+    bf0 = gagal_bf(realm, u.id)
+    r = simulasi_rv(b, r, lain)
+    a = {n: v[0] for n, v in (ADMIN.get(f"{realm}/users/{u.id}").get("attributes") or {}).items() if v}
+    periksa("rs_wa_phone" not in a and not halaman_rv(r)[2], f"[{realm}] enroll: pesan dari nomor lain tidak mengikat, tantangan tertutup")
+    galat_seragam(realm, r, "enroll pengirim salah", nomor)
+    tombol_utama_kode_baru(realm, r, "enroll pengirim salah")
+    periksa(gagal_bf(realm, u.id) == bf0 + 1, f"[{realm}] enroll: pengirim salah dihitung brute force (+1)")
+
+    time.sleep(JEDA_KODE_BARU)
+    r = kirim_rv(b, r, {"restart": "1"})
+    periksa(halaman_rv(r)[2] and halaman_rv(r)[1] == "enroll", f"[{realm}] enroll: buat kode baru untuk nomor pending sesudah jeda")
+    sebelum = daftar_email()
+    r = simulasi_rv(b, r, nomor)
+    periksa(langkah_enroll(r) == "offer" or kode_dari(r, realm) is not None or k.Page(r.body).form("kc-rs-wa-kirim-form") is None,
+            f"[{realm}] enroll: pesan dari nomor yang didaftarkan menyelesaikan verifikasi", str(langkah_enroll(r)))
+    a = {n: v[0] for n, v in (ADMIN.get(f"{realm}/users/{u.id}").get("attributes") or {}).items() if v}
+    periksa(a.get("rs_wa_phone") == nomor and "rs_wa_phone_pending" not in a,
+            f"[{realm}] enroll: rs_wa_phone = nomor yang mengirim pesan; pending dihapus")
+    _, raw = baca_email(sebelum)
+    isi = teks_email(raw)[1] if raw is not None else ""
+    periksa(raw is not None and nomor not in isi and nomor[3:] not in isi and nomor[-4:] in isi,
+            f"[{realm}] enroll: email pemberitahuan terkirim dengan empat digit terakhir saja")
+    if langkah_enroll(r) == "offer":
+        selesaikan_tawaran_kode(b, r, realm, u)
+
+    # Login reverse sesudahnya dengan nomor itu.
+    b2, verifier, r2 = mulai(realm)
+    r2 = kirim_password(b2, r2, u.email, u.password)
+    periksa(halaman_rv(r2)[1] == "login", f"[{realm}] login sesudah enroll reverse: halaman kirim tujuan login")
+    r2 = simulasi_rv(b2, r2, nomor)
+    periksa(kode_dari(r2, realm) is not None, f"[{realm}] login reverse dengan nomor yang baru didaftarkan berhasil")
+
+
+def main_reverse():
+    """KC_CHECK_WA_MODE=reverse: skenario reverse OTP realm korporat dan pasien saja (TD-772)."""
+    try:
+        for realm in ("korporat", "pasien"):
+            r = k.request("GET", f"{BASE}/realms/{realm}")
+            if not periksa(r.status == 200, f"[{realm}] realm ada"):
+                continue
+            jalankan(f"[{realm}] reverse login", cek_wa_reverse_login, realm)
+            jalankan(f"[{realm}] reverse enroll", cek_wa_reverse_enroll, realm)
+            jalankan(f"[{realm}] direct grant ditolak (reverse)", cek_direct_grant_wa, realm)
+    finally:
+        for realm, uid in USER_UJI:
+            ADMIN.call("DELETE", f"{realm}/users/{uid}")
+    print(f"keycloak-check (reverse): {LULUS} lulus, {GAGAL} gagal")
+    if LULUS < MIN_LULUS:
+        print(f"keycloak-check: jumlah lulus {LULUS} di bawah batas bawah mode ini ({MIN_LULUS}); ada skenario yang tidak berjalan",
+              file=sys.stderr)
+        return 1
+    return 0 if GAGAL == 0 and LULUS > 0 else 1
+
+
 def realm_json(realm):
     with open(os.path.join(RAIZ, "infra", "keycloak", "realms", f"{realm}.json"), encoding="utf-8") as fh:
         return json.load(fh)
@@ -5162,6 +5392,8 @@ def main():
         return 1
     if SKENARIO_PARSIAL:
         return main_parsial()
+    if WA_MODE == "reverse":
+        return main_reverse()
     try:
         for realm in ("pasien", "admin", "korporat", "nakes"):
             r = k.request("GET", f"{BASE}/realms/{realm}")
