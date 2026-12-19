@@ -584,6 +584,7 @@ button.bo-antre-item:focus-visible { outline: none; box-shadow: var(--focus-ring
 .bo-tabel--perusahaan th[scope="row"], .bo-tabel--hr th[scope="row"], .bo-tabel--panel th[scope="row"] { overflow-wrap: anywhere; }
 /* US-1916 AC1 (TD-643): pesanan dan invoice di panel perusahaan; tiga kolom, status tidak dipatah, total rata kanan. */
 .bo-tabel--panel td:last-child { white-space: nowrap; }
+.bo-dp-lencana { margin-top: 6px; }
 /* US-1916 AC2: riwayat penonaktifan/pengaktifan kembali di panel; garis waktu sederhana, alasan petugas apa adanya. */
 .bo-riwayat-status { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--s2); }
 .bo-riwayat-status li { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; border: 1px solid var(--c-bo4h-garis); border-radius: 12px; background: var(--c-bo4h-kanvas); min-width: 0; }

@@ -100,7 +100,9 @@ export function PesananInvoicePerusahaan({ api, idPerusahaan, namaPerusahaan }: 
             <thead>
               <tr>
                 <th scope="col">Paket dan klinik</th>
-                <th scope="col">Pelaksanaan</th>
+                <th scope="col" className="bo-dp-opsional">
+                  Pelaksanaan
+                </th>
                 <th scope="col">Status</th>
               </tr>
             </thead>
@@ -114,8 +116,10 @@ export function PesananInvoicePerusahaan({ api, idPerusahaan, namaPerusahaan }: 
                       <span className="bo-sub">
                         {p.partner_name} · {labelJumlahPeserta(p.participant_count)}
                       </span>
+                      {/* Ponsel: kolom Pelaksanaan disembunyikan, isinya pindah ke bawah nama paket. */}
+                      <span className="bo-sub bo-dp-ponsel">Pelaksanaan: {teksPelaksanaan(p, formatJadwal)}</span>
                     </th>
-                    <td>{teksPelaksanaan(p, formatJadwal)}</td>
+                    <td className="bo-dp-opsional">{teksPelaksanaan(p, formatJadwal)}</td>
                     <td>
                       <Badge tone={s.tone}>{s.label}</Badge>
                     </td>
@@ -154,7 +158,9 @@ export function PesananInvoicePerusahaan({ api, idPerusahaan, namaPerusahaan }: 
                 <th scope="col" className="bo-kanan">
                   Total
                 </th>
-                <th scope="col">Status</th>
+                <th scope="col" className="bo-dp-opsional">
+                  Status
+                </th>
               </tr>
             </thead>
             <tbody>
@@ -170,9 +176,13 @@ export function PesananInvoicePerusahaan({ api, idPerusahaan, namaPerusahaan }: 
                       {i.replaces_invoice_number === null || i.replaces_invoice_number === undefined ? null : (
                         <span className="bo-sub">Pengganti {i.replaces_invoice_number}</span>
                       )}
+                      {/* Ponsel: kolom Status disembunyikan supaya tabel tidak terpotong; lencana pindah ke bawah nomor. */}
+                      <span className="bo-dp-ponsel bo-dp-lencana">
+                        <Badge tone={s.tone}>{s.label}</Badge>
+                      </span>
                     </th>
                     <td className="bo-kanan bo-angka">{formatRupiah(i.total_idr)}</td>
-                    <td>
+                    <td className="bo-dp-opsional">
                       <Badge tone={s.tone}>{s.label}</Badge>
                     </td>
                   </tr>

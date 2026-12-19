@@ -225,11 +225,16 @@ test("DP-4: Keuangan tidak melihat menu, layar /perusahaan tanpa akses, API 403;
 
 /**
  * Pesanan Menunggu pembayaran on-site di klinik baru beserta invoice Terbit bertanggal terbit `hariLalu` hari lalu (WIB),
- * jatuh tempo +14 hari (pola test Rust `corporate_client_activity.rs`; nominal tetap, CHECK skema menjaga konsistensi).
+ * jatuh tempo +14 hari (pola test Rust `corporate_client_activity.rs` dan `lib/tagihan.ts`; nominal tetap, CHECK skema
+ * menjaga konsistensi). Invoice wajib cocok dengan harga terkunci (`ck_b2b_invoice_amounts_match_price_lock`), jadi
+ * fixture ikut membuat harga rekanan, margin, dan tarif PPN yang sudah terhapus lunak (tidak memengaruhi katalog dan
+ * tarif berlaku run lain), harga terkunci 12 peserta, dan kunci pajak per pihak. Angka: harga rekanan Rp100.000 +
+ * margin 10% = Rp110.000 x 12 = Rp1.320.000; PPN 11% per pihak 132.000 + 13.200 = 145.200; total Rp1.465.200.
  * Mengembalikan nomor invoice.
  */
 function pesananDenganInvoice(p: Pt, paket: string, hariLalu: number): string {
   const [rekanan, jenis, penawaran, pesanan, invoice] = [uuidv7(), uuidv7(), uuidv7(), uuidv7(), uuidv7()];
+  const [harga, margin, tarif, profilKlinik, profilRs, perlakuan] = [uuidv7(), uuidv7(), uuidv7(), uuidv7(), uuidv7(), uuidv7()];
   const akhiran = randomBytes(3).toString("hex").toUpperCase();
   return sql(
     E2E.dbSuperuser(),
@@ -241,7 +246,7 @@ function pesananDenganInvoice(p: Pt, paket: string, hariLalu: number): string {
                               system_source, lifecycle_status, integration_status, integration_status_changed_at)
        VALUES (:'rekanan', :'klinik', :'klinik', 'clinic', 'Jl. Klinik Uji No. 3', 'DKI Jakarta', 'Jakarta Selatan',
                'Asia/Jakarta', 'own_system', 'active', 'not_started', now());
-     INSERT INTO app.service_type (id, code, name, package_kind) VALUES (:'jenis', :'kode', :'paket', 'mass_mcu');
+     INSERT INTO app.service_type (id, code, name, package_kind, tax_treatment) VALUES (:'jenis', :'kode', :'paket', 'mass_mcu', 'taxable');
      INSERT INTO app.partner_service_offer (id, partner_id, service_type_id) VALUES (:'penawaran', :'rekanan', :'jenis');
      INSERT INTO app.corporate_order (id, created_by, corporate_client_id, partner_service_offer_id, partner_id, location_kind,
                                       onsite_address, participant_count)
@@ -251,17 +256,44 @@ function pesananDenganInvoice(p: Pt, paket: string, hariLalu: number): string {
        SELECT '${uuidv7()}', :'pesanan', 1, 'awaiting_payment', 'corporate_admin', hr, '${uuidv7()}' FROM f;
      INSERT INTO app.corporate_order_state (corporate_order_id, status, version, corporate_client_id)
        VALUES (:'pesanan', 'awaiting_payment', 1, :'id');
+     INSERT INTO app.partner_service_price (id, partner_service_offer_id, price_idr, min_participants, max_participants,
+                                            effective_from, deleted_at, delete_reason)
+       VALUES (:'harga', :'penawaran', 100000, 1, 100, now(), now(), 'fixture E2E DP-5');
+     INSERT INTO app.margin_rule (id, partner_id, margin_type, percent_bp, effective_from, deleted_at, delete_reason)
+       VALUES (:'margin', :'rekanan', 'percent', 1000, now(), now(), 'fixture E2E DP-5');
+     INSERT INTO app.tax_rate (id, tax_code, rate_bp, effective_from, deleted_at, delete_reason)
+       VALUES (:'tarif', 'ppn', 1100, now(), now(), 'fixture E2E DP-5');
+     INSERT INTO app.corporate_order_price_lock
+         (id, created_by, corporate_order_id, quote_id, priced_at, partner_service_offer_id, partner_id, service_name,
+          partner_name, partner_service_price_id, partner_unit_price_idr, margin_rule_id, margin_type, margin_percent_bp,
+          unit_margin_idr, unit_price_idr, min_participants, max_participants, billed_participants, subtotal_idr,
+          tax_treatment, tax_rate_id, tax_rate_bp, tax_base_idr, tax_idr, partner_tax_idr, platform_tax_idr, total_idr)
+       SELECT '${uuidv7()}', hr, :'pesanan', '${uuidv7()}', now(), :'penawaran', :'rekanan', :'paket', :'klinik', :'harga',
+              100000, :'margin', 'percent', 1000, 10000, 110000, 1, 100, 12, 1320000, 'taxable', :'tarif', 1100, 1320000,
+              145200, 132000, 13200, 1465200 FROM f;
+     INSERT INTO app.partner_tax_profile (id, partner_id, is_pkp, npwp, effective_from, deleted_at, delete_reason)
+       VALUES (:'profil_klinik', :'rekanan', true, '0000000000000000', now(), now(), 'fixture E2E DP-5');
+     INSERT INTO app.platform_tax_profile (id, is_pkp, npwp, effective_from, deleted_at, delete_reason)
+       VALUES (:'profil_rs', true, '0000000000000000', now(), now(), 'fixture E2E DP-5');
+     INSERT INTO app.corporate_fee_tax_treatment (id, fee_kind, tax_treatment, effective_from, deleted_at, delete_reason)
+       VALUES (:'perlakuan', 'platform_fee', 'taxable', now(), now(), 'fixture E2E DP-5');
+     INSERT INTO app.corporate_order_tax_lock
+         (id, created_by, corporate_order_id, partner_id, partner_tax_profile_id, platform_tax_profile_id,
+          platform_fee_tax_treatment_id, partner_is_pkp, platform_is_pkp, partner_tax_treatment, platform_tax_treatment,
+          tax_rate_id, tax_rate_bp, partner_tax_base_idr, platform_tax_base_idr, partner_tax_idr, platform_tax_idr)
+       SELECT '${uuidv7()}', hr, :'pesanan', :'rekanan', :'profil_klinik', :'profil_rs', :'perlakuan', true, true, 'taxable',
+              'taxable', :'tarif', 1100, 1200000, 120000, 132000, 13200 FROM f;
      INSERT INTO app.b2b_invoice (id, created_by, invoice_number, corporate_client_id, corporate_order_id, issued_at, issue_date,
                                   payment_term_days, due_date, company_legal_name, company_npwp, company_office_address,
                                   bank_name, bank_account_holder, bank_account_number, subtotal_idr, tax_treatment, tax_rate_bp,
                                   tax_idr, total_idr)
        SELECT :'invoice', f.hr, 'IV-' || to_char(f.terbit, 'YYMMDD') || '-' || :'akhiran', c.id, :'pesanan',
               (f.terbit + time '10:00') AT TIME ZONE 'Asia/Jakarta', f.terbit, 14, f.terbit + 14, c.legal_name, c.npwp,
-              c.office_address, 'Bank Uji Sintetis', 'PT Uji Sintetis Ruang Sehat', '0000099881', 1100000, 'taxable', 1100,
-              121000, 1221000
+              c.office_address, 'Bank Uji Sintetis', 'PT Uji Sintetis Ruang Sehat', '0000099881', 1320000, 'taxable', 1100,
+              145200, 1465200
          FROM app.corporate_client c, f WHERE c.id = :'id';
      INSERT INTO app.b2b_invoice_line (id, created_by, b2b_invoice_id, line_no, description, quantity, unit_price_idr, amount_idr)
-       SELECT '${uuidv7()}', hr, :'invoice', 1, :'paket', 10, 110000, 1100000 FROM f;
+       SELECT '${uuidv7()}', hr, :'invoice', 1, :'paket', 12, 110000, 1320000 FROM f;
      INSERT INTO app.b2b_invoice_status_event (id, b2b_invoice_id, version, to_status, actor_type, actor_account_id, correlation_id)
        SELECT '${uuidv7()}', :'invoice', 1, 'issued', 'corporate_admin', hr, '${uuidv7()}' FROM f;
      INSERT INTO app.b2b_invoice_state (b2b_invoice_id, status, version, corporate_client_id) VALUES (:'invoice', 'issued', 1, :'id');
@@ -275,6 +307,12 @@ function pesananDenganInvoice(p: Pt, paket: string, hariLalu: number): string {
       pesanan,
       invoice,
       akhiran,
+      harga,
+      margin,
+      tarif,
+      profil_klinik: profilKlinik,
+      profil_rs: profilRs,
+      perlakuan,
       klinik: `Klinik Direktori ${LABEL} ${akhiran}`,
       kode: `mcu_dir_${akhiran.toLowerCase()}`,
       paket,
@@ -286,6 +324,15 @@ function pesananDenganInvoice(p: Pt, paket: string, hariLalu: number): string {
 test("DP-5: panel memuat pesanan dan invoice perusahaan itu saja (tanpa alamat on-site dan rekening); Keuangan 403", async () => {
   const nomorLama = pesananDenganInvoice(aktif, `Paket MCU Direktori ${LABEL} Lama`, 20);
   const nomorBaru = pesananDenganInvoice(aktif, `Paket MCU Direktori ${LABEL} Baru`, 0);
+  // Perusahaan Nonaktif dibuat tanpa HR (DP-1..DP-4); pesanannya butuh HR Super Admin sebagai pembuat.
+  const akunLain = uuidv7();
+  sql(
+    E2E.dbSuperuser(),
+    `INSERT INTO app.account (id, account_type, idp_realm, idp_subject, email, status, status_changed_at, full_name)
+       VALUES (:'akun', 'corporate_admin', 'korporat', :'subjek', :'email', 'active', now(), 'HR Datauji Lain');
+     INSERT INTO app.corporate_member (id, account_id, corporate_client_id, member_role) VALUES ('${uuidv7()}', :'akun', :'id', 'super_admin');`,
+    { akun: akunLain, subjek: `e2e-${uuidv7()}`, email: emailAcak("hr-direktori-lain"), id: nonaktif.id },
+  );
   const nomorLain = pesananDenganInvoice(nonaktif, `Paket MCU Direktori ${LABEL} Lain`, 0);
 
   await verifikator.goto(`${E2E.backoffice()}/perusahaan`);
@@ -299,12 +346,12 @@ test("DP-5: panel memuat pesanan dan invoice perusahaan itu saja (tanpa alamat o
   expect(paket[0]).toContain(`Paket MCU Direktori ${LABEL} Baru`);
   expect(paket[0]).toContain("12 peserta");
   expect(paket[1]).toContain(`Paket MCU Direktori ${LABEL} Lama`);
-  await expect(tp.getByText("Menunggu jadwal")).toHaveCount(2);
+  await expect(tp.getByText("Menunggu jadwal").filter({ visible: true })).toHaveCount(2);
   await expect(tp.getByText("Menunggu pembayaran")).toHaveCount(2);
   const ti = panel.getByRole("table", { name: new RegExp(`Invoice ${aktif.nama}`) });
   await expect(ti.getByRole("rowheader")).toHaveCount(2);
-  await expect(ti.getByRole("row", { name: new RegExp(nomorBaru) }).getByText("Terbit")).toBeVisible();
-  await expect(ti.getByRole("row", { name: new RegExp(nomorLama) }).getByText("Lewat jatuh tempo")).toBeVisible();
+  await expect(ti.getByRole("row", { name: new RegExp(nomorBaru) }).getByText("Terbit").filter({ visible: true })).toBeVisible();
+  await expect(ti.getByRole("row", { name: new RegExp(nomorLama) }).getByText("Lewat jatuh tempo").filter({ visible: true })).toBeVisible();
   const isi = await verifikator.content();
   expect(isi).not.toContain(nomorLain);
   expect(isi).not.toContain("Jl. Kantor Rahasia Uji No. 77");

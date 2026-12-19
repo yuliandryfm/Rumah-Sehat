@@ -32,6 +32,7 @@ const MENU_VERIFIKATOR = [
   "Perubahan data perusahaan",
   "Pemulihan akses HR",
   "Pendaftaran rekanan",
+  "Verifikasi tenaga kesehatan",
   "Keuangan rekanan",
 ];
 const MENU_VERIFIKATOR_KEUANGAN = [
@@ -43,11 +44,16 @@ const MENU_VERIFIKATOR_KEUANGAN = [
   "Pemulihan akses HR",
   "Invoice korporat",
   "Mutasi bank",
+  "Penyelesaian kasus",
+  "Penutupan pesanan",
   "Persetujuan Keuangan",
+  "Rekonsiliasi pembayaran",
   "Pendaftaran rekanan",
+  "Verifikasi tenaga kesehatan",
   "Keuangan rekanan",
   "Pengaturan pajak",
   "Biaya pembayaran",
+  "Master jenis layanan",
 ];
 
 /** Nama menu dari nama aksesibel tab ("Verifikasi identitas, 3 menunggu" -> "Verifikasi identitas"). */

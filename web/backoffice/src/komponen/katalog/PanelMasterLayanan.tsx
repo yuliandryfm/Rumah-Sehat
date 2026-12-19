@@ -1,6 +1,6 @@
 "use client";
 
-import { Alert, Badge, Button, Skeleton, TextField } from "@rs/ui";
+import { Alert, Badge, Button, Dialog, RadioCard, RadioCardGroup, Skeleton, TextField } from "@rs/ui";
 import { useCallback, useEffect, useMemo, useState, type SyntheticEvent } from "react";
 import { KODE_CSRF_DITOLAK, PESAN_MASTER_HANYA_SUPER_ADMIN, buatKlienKatalog, type Gagal, type KlienKatalog } from "../../lib/katalog/klien.ts";
 import {
@@ -8,6 +8,7 @@ import {
   KODE_MAKS,
   LABEL_BUKAN_PAKET,
   LABEL_JENIS_PAKET,
+  LABEL_PERLAKUAN_PPN,
   NAMA_MAKS,
   URUTAN_JENIS_PAKET,
   kodeTampakValid,
@@ -15,12 +16,20 @@ import {
   labelPerlakuanPpn,
   type JenisLayanan,
   type JenisPaket,
+  type PerlakuanPpn,
 } from "../../lib/katalog/model.ts";
 import { DialogAlasan } from "../cms/DialogAlasan.tsx";
 import { Halaman } from "../Halaman.tsx";
 
 export interface PanelMasterLayananProps {
   readonly csrfToken: string;
+  /**
+   * Sub-peran dari profil sesi (`GET /backoffice/v1/me`): Super Admin melihat formulir dan aksi tulis master,
+   * Keuangan melihat tombol "Atur PPN" (TD-341). Hanya tampilan; otorisasi tetap di API (ADR-012). Tanpa profil
+   * (gagal dimuat) = hanya baca.
+   */
+  readonly superAdmin: boolean;
+  readonly keuangan: boolean;
   /** Hanya untuk test. */
   readonly klien?: KlienKatalog;
 }
@@ -34,12 +43,17 @@ interface Isian {
 
 const KOSONG: Isian = { kode: "", nama: "", deskripsi: "", jenis: "" };
 
+const PILIHAN_PPN: readonly { readonly nilai: PerlakuanPpn; readonly ket: string }[] = [
+  { nilai: "taxable", ket: "PPN dihitung dari harga rekanan dan margin, lalu ditambahkan ke total." },
+  { nilai: "exempt", ket: "Tanpa PPN. Berbeda dari tarif 0%." },
+];
+
 /**
  * Master jenis layanan Ruang Sehat (CR-023, CR-047 C8): daftar, tambah, ubah, dan hapus dengan alasan. Jenis
  * layanan bertanda paket korporat tampil di katalog HR. Hanya Super Admin yang menulis master (KEPUTUSAN-577); admin
  * lain dapat melihat daftar, dan penolakan server (403) ditampilkan sebagai pesan jelas. Otorisasi tetap di API.
  */
-export function PanelMasterLayanan({ csrfToken, klien }: PanelMasterLayananProps) {
+export function PanelMasterLayanan({ csrfToken, superAdmin, keuangan, klien }: PanelMasterLayananProps) {
   const api = useMemo(() => klien ?? buatKlienKatalog(csrfToken), [klien, csrfToken]);
   const [daftar, setDaftar] = useState<readonly JenisLayanan[] | null>(null);
   const [galatMuat, setGalatMuat] = useState<Gagal | null>(null);
@@ -50,6 +64,10 @@ export function PanelMasterLayanan({ csrfToken, klien }: PanelMasterLayananProps
   const [galatIsian, setGalatIsian] = useState<Partial<Record<keyof Isian, string>>>({});
   const [sibuk, setSibuk] = useState(false);
   const [hapus, setHapus] = useState<JenisLayanan | null>(null);
+  const [ppn, setPpn] = useState<JenisLayanan | null>(null);
+  const [pilihanPpn, setPilihanPpn] = useState<PerlakuanPpn | null>(null);
+  const [galatPpn, setGalatPpn] = useState<string | null>(null);
+  const [belumPilih, setBelumPilih] = useState(false);
 
   const muat = useCallback(async () => {
     const h = await api.daftarJenis();
@@ -121,6 +139,37 @@ export function PanelMasterLayanan({ csrfToken, klien }: PanelMasterLayananProps
     await muat();
   };
 
+  const bukaPpn = (j: JenisLayanan) => {
+    setGalatAksi(null);
+    setInfo(null);
+    setGalatPpn(null);
+    setBelumPilih(false);
+    setPilihanPpn(j.tax_treatment ?? null);
+    setPpn(j);
+  };
+  const tutupPpn = () => {
+    if (sibuk) return;
+    setPpn(null);
+  };
+  const simpanPpn = async () => {
+    if (ppn === null || sibuk) return;
+    if (pilihanPpn === null) {
+      setBelumPilih(true);
+      return;
+    }
+    setSibuk(true);
+    setGalatPpn(null);
+    const h = await api.aturPpn(ppn.service_type_id, pilihanPpn);
+    setSibuk(false);
+    if (!h.ok) {
+      setGalatPpn(h.pesan);
+      return;
+    }
+    setPpn(null);
+    setInfo(`Tanda PPN ${ppn.name} disimpan: ${LABEL_PERLAKUAN_PPN[pilihanPpn]}.`);
+    await muat();
+  };
+
   const belumDiizinkan = galatAksi?.status === 403 && galatAksi.kode !== KODE_CSRF_DITOLAK;
 
   return (
@@ -130,7 +179,7 @@ export function PanelMasterLayanan({ csrfToken, klien }: PanelMasterLayananProps
         <>
           Daftar jenis layanan milik Ruang Sehat. Rekanan memilih dari daftar ini; jenis yang ditandai paket korporat
           tampil di katalog HR perusahaan. Tanda PPN (kena atau bebas) diatur Keuangan; jenis layanan yang belum ditandai
-          belum dapat dipesan.
+          tidak tampil di katalog HR dan belum dapat dipesan.
         </>
       }
     >
@@ -143,6 +192,7 @@ export function PanelMasterLayanan({ csrfToken, klien }: PanelMasterLayananProps
         </Alert>
       )}
 
+      {!superAdmin ? null : (
       <form className="bo-form" aria-labelledby="judul-form-jenis" noValidate onSubmit={(e) => void kirim(e)}>
         <h2 id="judul-form-jenis">{ubahId === null ? "Tambah jenis layanan" : "Ubah jenis layanan"}</h2>
         <TextField
@@ -212,6 +262,7 @@ export function PanelMasterLayanan({ csrfToken, klien }: PanelMasterLayananProps
           </Button>
         </div>
       </form>
+      )}
 
       {daftar === null && galatMuat === null ? <Skeleton lines={4} /> : null}
       {daftar === null ? null : daftar.length === 0 ? (
@@ -221,22 +272,32 @@ export function PanelMasterLayanan({ csrfToken, klien }: PanelMasterLayananProps
       ) : (
         <div className="bo-tabel-bungkus">
           <table className="bo-tabel">
-            <caption>Jenis layanan di master</caption>
+            <caption className="bo-sr">Jenis layanan di master</caption>
             <thead>
               <tr>
-                <th scope="col">Kode</th>
+                <th scope="col" className="bo-dp-opsional">
+                  Kode
+                </th>
                 <th scope="col">Nama</th>
-                <th scope="col">Jenis paket korporat</th>
+                <th scope="col" className="bo-dp-opsional">
+                  Jenis paket korporat
+                </th>
                 <th scope="col">PPN</th>
-                <th scope="col">Aksi</th>
+                {superAdmin || keuangan ? <th scope="col">Aksi</th> : null}
               </tr>
             </thead>
             <tbody>
               {daftar.map((j) => (
                 <tr key={j.service_type_id}>
-                  <td>{j.code}</td>
-                  <td>{j.name}</td>
+                  <td className="bo-dp-opsional">{j.code}</td>
                   <td>
+                    {j.name}
+                    {/* Ponsel (TD-341): kolom Kode dan Jenis paket disembunyikan supaya PPN dan Aksi tetap terlihat. */}
+                    <span className="bo-sub bo-dp-ponsel">
+                      {j.code} · {labelJenisPaket(j.package_kind)}
+                    </span>
+                  </td>
+                  <td className="bo-dp-opsional">
                     <Badge tone={j.package_kind === null || j.package_kind === undefined ? "neutral" : "info"}>
                       {labelJenisPaket(j.package_kind)}
                     </Badge>
@@ -246,8 +307,22 @@ export function PanelMasterLayanan({ csrfToken, klien }: PanelMasterLayananProps
                       {labelPerlakuanPpn(j.tax_treatment)}
                     </Badge>
                   </td>
+                  {!superAdmin && !keuangan ? null : (
                   <td>
                     <div className="bo-aksi">
+                      {!keuangan ? null : (
+                        <Button
+                          variant="secondary"
+                          aria-label={`Atur PPN ${j.name}`}
+                          onClick={() => {
+                            bukaPpn(j);
+                          }}
+                        >
+                          Atur PPN
+                        </Button>
+                      )}
+                      {!superAdmin ? null : (
+                      <>
                       <Button
                         variant="secondary"
                         aria-label={`Ubah ${j.name}`}
@@ -268,13 +343,63 @@ export function PanelMasterLayanan({ csrfToken, klien }: PanelMasterLayananProps
                       >
                         Hapus
                       </Button>
+                      </>
+                      )}
                     </div>
                   </td>
+                  )}
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
+      )}
+
+      {ppn === null ? null : (
+        <Dialog
+          open
+          title={`Atur PPN ${ppn.name}`}
+          description="Perubahan berlaku untuk ringkasan harga berikutnya. Pesanan korporat yang sudah dikonfirmasi tetap memakai PPN yang terkunci saat konfirmasi. Perubahan dicatat di audit log."
+          dismissible={!sibuk}
+          onClose={tutupPpn}
+          actions={
+            <>
+              <Button variant="secondary" type="button" disabled={sibuk} onClick={tutupPpn}>
+                Batal
+              </Button>
+              <Button variant="primary" type="button" loading={sibuk} loadingLabel="Menyimpan..." onClick={() => void simpanPpn()}>
+                Simpan tanda PPN
+              </Button>
+            </>
+          }
+        >
+          <p className="bo-bantu">
+            Tanda sekarang: <strong>{labelPerlakuanPpn(ppn.tax_treatment)}</strong>
+          </p>
+          <RadioCardGroup legend="Tanda PPN" {...(belumPilih ? { error: "Pilih Kena PPN atau Bebas PPN." } : {})}>
+            {PILIHAN_PPN.map((p) => (
+              <RadioCard
+                key={p.nilai}
+                name="tanda-ppn"
+                value={p.nilai}
+                title={LABEL_PERLAKUAN_PPN[p.nilai]}
+                description={p.ket}
+                checked={pilihanPpn === p.nilai}
+                disabled={sibuk}
+                onChange={() => {
+                  setPilihanPpn(p.nilai);
+                  setBelumPilih(false);
+                  setGalatPpn(null);
+                }}
+              />
+            ))}
+          </RadioCardGroup>
+          {galatPpn === null ? null : (
+            <Alert variant="danger" title="Tanda PPN belum disimpan">
+              {galatPpn}
+            </Alert>
+          )}
+        </Dialog>
       )}
 
       {hapus === null ? null : (

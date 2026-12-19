@@ -4,8 +4,11 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, describe, expect, test, vi } from "vitest";
 import {
   KODE_HARGA_BERUBAH,
+  KODE_CSRF_DITOLAK,
   KODE_KODE_DIPAKAI,
   PESAN_MASTER_HANYA_SUPER_ADMIN,
+  PESAN_PPN_HANYA_KEUANGAN,
+  PESAN_PPN_TIDAK_ADA,
   buatKlienKatalog,
   galatKatalog,
   type KlienKatalog,
@@ -75,6 +78,7 @@ function klien(o: Partial<KlienKatalog> = {}): KlienKatalog {
     buatJenis: () => ok(jenis()),
     ubahJenis: () => ok(jenis()),
     hapusJenis: () => ok({ removed: true }),
+    aturPpn: () => ok(jenis({ tax_treatment: "taxable" })),
     daftarRekanan: () => ok([rekanan()]),
     layananRekanan: () => ok([layanan()]),
     isiLayanan: () => ok(layanan()),
@@ -142,6 +146,27 @@ describe("klien", () => {
     });
     expect(JSON.parse(dipanggil[0]?.badan ?? "{}")).toEqual({ price_idr: 250000, min_participants: 10, max_participants: 50, onsite_available: true });
   });
+  test("tanda PPN: PUT tax-treatment dengan CSRF; 403 bukan Keuangan dan 404 punya pesan sendiri, 403 CSRF tidak", async () => {
+    const dipanggil: { url: string; metode: string; csrf: string | null; badan: string }[] = [];
+    let jawab: { status: number; badan: unknown } = { status: 200, badan: amplop(jenis({ tax_treatment: "exempt" })) };
+    const fetchTiruan = vi.fn(async (r: Request) => {
+      dipanggil.push({ url: new URL(r.url).pathname, metode: r.method, csrf: r.headers.get("x-csrf-token"), badan: await r.text() });
+      return new Response(JSON.stringify(jawab.badan), { status: jawab.status, headers: { "content-type": "application/json" } });
+    });
+    const k = buatKlienKatalog("csrf-uji", { fetch: fetchTiruan as unknown as typeof fetch, basis: "http://bff.invalid/bff" });
+    const h = await k.aturPpn(ID_J, "exempt");
+    expect(h).toMatchObject({ ok: true, data: { tax_treatment: "exempt" } });
+    expect(dipanggil[0]).toMatchObject({ url: `/bff/backoffice/v1/service-types/${ID_J}/tax-treatment`, metode: "PUT", csrf: "csrf-uji" });
+    expect(JSON.parse(dipanggil[0]?.badan ?? "{}")).toEqual({ tax_treatment: "exempt" });
+    jawab = { status: 403, badan: amplopGalat(RC.tidakDiizinkan) };
+    expect(await k.aturPpn(ID_J, "taxable")).toMatchObject({ ok: false, status: 403, pesan: PESAN_PPN_HANYA_KEUANGAN });
+    jawab = { status: 403, badan: amplopGalat(KODE_CSRF_DITOLAK) };
+    const csrf = await k.aturPpn(ID_J, "taxable");
+    expect(csrf).toMatchObject({ ok: false, status: 403 });
+    expect(csrf.ok ? "" : csrf.pesan).toContain("Muat ulang halaman");
+    jawab = { status: 404, badan: amplopGalat(RC.tidakDitemukan) };
+    expect(await k.aturPpn(ID_J, "taxable")).toMatchObject({ ok: false, status: 404, pesan: PESAN_PPN_TIDAK_ADA });
+  });
   test("galat jaringan menjadi 503 terkendali", async () => {
     const k = buatKlienKatalog("csrf", { fetch: () => Promise.reject(new Error("mati")), basis: "http://bff.invalid/bff" });
     const h = await k.daftarRekanan();
@@ -162,7 +187,7 @@ describe("PanelMasterLayanan PPN", () => {
       jenis({ service_type_id: "b", name: "Bebas", tax_treatment: "exempt" }),
       jenis({ service_type_id: "c", name: "Kosong", tax_treatment: null }),
     ];
-    render(<PanelMasterLayanan csrfToken="c" klien={klien({ daftarJenis: () => ok(daftar) })} />);
+    render(<PanelMasterLayanan csrfToken="c" superAdmin keuangan={false} klien={klien({ daftarJenis: () => ok(daftar) })} />);
     const tabel = await screen.findByRole("table", { name: "Jenis layanan di master" });
     expect(within(tabel).getByRole("columnheader", { name: "PPN" })).toBeTruthy();
     const baris = (nama: string) => within(tabel).getByText(nama).closest("tr") as HTMLElement;
@@ -172,13 +197,79 @@ describe("PanelMasterLayanan PPN", () => {
   });
 });
 
+describe("PanelMasterLayanan tanda PPN oleh Keuangan (TD-341)", () => {
+  const daftar = [
+    jenis({ service_type_id: "a", name: "Kena", tax_treatment: "taxable" }),
+    jenis({ service_type_id: "c", name: "Kosong", tax_treatment: null }),
+  ];
+  test("Keuangan melihat Atur PPN tanpa formulir dan aksi tulis master; Super Admin sebaliknya; peran lain hanya membaca", async () => {
+    const { unmount } = render(<PanelMasterLayanan csrfToken="c" superAdmin={false} keuangan klien={klien({ daftarJenis: () => ok(daftar) })} />);
+    const tabel = await screen.findByRole("table", { name: "Jenis layanan di master" });
+    expect(within(tabel).getByRole("button", { name: "Atur PPN Kosong" })).toBeTruthy();
+    expect(within(tabel).queryByRole("button", { name: "Ubah Kosong" })).toBeNull();
+    expect(within(tabel).queryByRole("button", { name: "Hapus Kosong" })).toBeNull();
+    expect(screen.queryByRole("form", { name: "Tambah jenis layanan" })).toBeNull();
+    unmount();
+    const r2 = render(<PanelMasterLayanan csrfToken="c" superAdmin keuangan={false} klien={klien({ daftarJenis: () => ok(daftar) })} />);
+    const t2 = await screen.findByRole("table", { name: "Jenis layanan di master" });
+    expect(within(t2).queryByRole("button", { name: "Atur PPN Kosong" })).toBeNull();
+    expect(within(t2).getByRole("button", { name: "Ubah Kosong" })).toBeTruthy();
+    expect(screen.getByRole("form", { name: "Tambah jenis layanan" })).toBeTruthy();
+    r2.unmount();
+    render(<PanelMasterLayanan csrfToken="c" superAdmin={false} keuangan={false} klien={klien({ daftarJenis: () => ok(daftar) })} />);
+    const t3 = await screen.findByRole("table", { name: "Jenis layanan di master" });
+    expect(within(t3).queryByRole("columnheader", { name: "Aksi" })).toBeNull();
+    expect(within(t3).queryAllByRole("button")).toHaveLength(0);
+    expect(screen.queryByRole("form")).toBeNull();
+  });
+  test("jenis belum ditandai: simpan tanpa pilihan ditolak di layar; memilih Bebas PPN lalu simpan memanggil API dan memuat ulang", async () => {
+    let muatan = daftar;
+    const atur = vi.fn((id: string, p: "taxable" | "exempt") => {
+      muatan = daftar.map((j) => (j.service_type_id === id ? { ...j, tax_treatment: p } : j));
+      return ok(jenis({ service_type_id: id, tax_treatment: p }));
+    });
+    render(<PanelMasterLayanan csrfToken="c" superAdmin={false} keuangan klien={klien({ daftarJenis: () => ok(muatan), aturPpn: atur })} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Atur PPN Kosong" }));
+    const dialog = await screen.findByRole("dialog", { name: "Atur PPN Kosong" });
+    expect(within(dialog).getByText("Belum ditandai Keuangan")).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Simpan tanda PPN" }));
+    expect(await within(dialog).findByText("Pilih Kena PPN atau Bebas PPN.")).toBeTruthy();
+    expect(atur).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole("radio", { name: "Bebas PPN" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Simpan tanda PPN" }));
+    await waitFor(() => {
+      expect(atur).toHaveBeenCalledWith("c", "exempt");
+    });
+    expect(await screen.findByText("Tanda PPN Kosong disimpan: Bebas PPN.")).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    const baris = within(screen.getByRole("table")).getByText("Kosong").closest("tr") as HTMLElement;
+    expect(within(baris).getByText(/Bebas PPN/)).toBeTruthy();
+  });
+  test("pilihan awal mengikuti tanda sekarang; 403 dari server tampil di dialog tanpa menutupnya dan tanpa mengubah daftar", async () => {
+    const atur = vi.fn(() => gagal(403, RC.tidakDiizinkan).then((g) => ({ ...g, pesan: PESAN_PPN_HANYA_KEUANGAN })));
+    render(<PanelMasterLayanan csrfToken="c" superAdmin={false} keuangan klien={klien({ daftarJenis: () => ok(daftar), aturPpn: atur })} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Atur PPN Kena" }));
+    const dialog = await screen.findByRole("dialog", { name: "Atur PPN Kena" });
+    expect(within(dialog).getByRole<HTMLInputElement>("radio", { name: "Kena PPN" }).checked).toBe(true);
+    fireEvent.click(within(dialog).getByRole("radio", { name: "Bebas PPN" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Simpan tanda PPN" }));
+    expect(await within(dialog).findByText(PESAN_PPN_HANYA_KEUANGAN)).toBeTruthy();
+    expect(screen.getByRole("dialog", { name: "Atur PPN Kena" })).toBeTruthy();
+    const baris = within(screen.getByRole("table")).getByText("Kena").closest("tr") as HTMLElement;
+    expect(within(baris).getByText(/Kena PPN/)).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Batal" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+});
+
 describe("PanelMasterLayanan", () => {
   test("menampilkan daftar dan menambah jenis layanan", async () => {
     const buat = vi.fn(() => ok(jenis({ code: "lab_dasar", name: "Panel lab" })));
-    render(<PanelMasterLayanan csrfToken="c" klien={klien({ buatJenis: buat })} />);
+    render(<PanelMasterLayanan csrfToken="c" superAdmin keuangan={false} klien={klien({ buatJenis: buat })} />);
     const tabel = await screen.findByRole("table", { name: "Jenis layanan di master" });
     expect(within(tabel).getByText("Paket MCU dasar")).toBeTruthy();
-    expect(within(tabel).getByText(/MCU massal/)).toBeTruthy();
+    // Lencana di kolom Jenis paket + teks ponsel di bawah nama (TD-341).
+    expect(within(tabel).getAllByText(/MCU massal/)).toHaveLength(2);
     fireEvent.change(screen.getByLabelText(/^Kode/), { target: { value: "lab_dasar" } });
     fireEvent.change(screen.getByLabelText(/^Nama/), { target: { value: "Panel lab" } });
     fireEvent.change(screen.getByLabelText("Jenis paket korporat"), { target: { value: "mass_lab" } });
@@ -190,7 +281,7 @@ describe("PanelMasterLayanan", () => {
   });
   test("isian tidak valid ditolak di layar tanpa memanggil server", async () => {
     const buat = vi.fn(() => ok(jenis()));
-    render(<PanelMasterLayanan csrfToken="c" klien={klien({ buatJenis: buat })} />);
+    render(<PanelMasterLayanan csrfToken="c" superAdmin keuangan={false} klien={klien({ buatJenis: buat })} />);
     await screen.findByRole("table");
     fireEvent.change(screen.getByLabelText(/^Kode/), { target: { value: "Salah-Kode" } });
     fireEvent.click(screen.getByRole("button", { name: "Tambah jenis layanan" }));
@@ -199,7 +290,7 @@ describe("PanelMasterLayanan", () => {
     expect(buat).not.toHaveBeenCalled();
   });
   test("penolakan 403 oleh server ditampilkan jelas: hanya Super Admin yang menulis master", async () => {
-    render(<PanelMasterLayanan csrfToken="c" klien={klien({ buatJenis: () => gagal(403, RC.tidakDiizinkan) })} />);
+    render(<PanelMasterLayanan csrfToken="c" superAdmin keuangan={false} klien={klien({ buatJenis: () => gagal(403, RC.tidakDiizinkan) })} />);
     await screen.findByRole("table");
     fireEvent.change(screen.getByLabelText(/^Kode/), { target: { value: "lab_dasar" } });
     fireEvent.change(screen.getByLabelText(/^Nama/), { target: { value: "Panel lab" } });
@@ -208,10 +299,10 @@ describe("PanelMasterLayanan", () => {
     expect(screen.getByText(PESAN_MASTER_HANYA_SUPER_ADMIN)).toBeTruthy();
   });
   test("kode ganda 3501 dan daftar kosong", async () => {
-    const { unmount } = render(<PanelMasterLayanan csrfToken="c" klien={klien({ daftarJenis: () => ok([]) })} />);
+    const { unmount } = render(<PanelMasterLayanan csrfToken="c" superAdmin keuangan={false} klien={klien({ daftarJenis: () => ok([]) })} />);
     expect(await screen.findByText("Belum ada jenis layanan")).toBeTruthy();
     unmount();
-    render(<PanelMasterLayanan csrfToken="c" klien={klien({ buatJenis: () => gagal(409, KODE_KODE_DIPAKAI) })} />);
+    render(<PanelMasterLayanan csrfToken="c" superAdmin keuangan={false} klien={klien({ buatJenis: () => gagal(409, KODE_KODE_DIPAKAI) })} />);
     await screen.findByRole("table");
     fireEvent.change(screen.getByLabelText(/^Kode/), { target: { value: "mcu_dasar" } });
     fireEvent.change(screen.getByLabelText(/^Nama/), { target: { value: "Paket" } });
@@ -220,7 +311,7 @@ describe("PanelMasterLayanan", () => {
   });
   test("hapus wajib beralasan", async () => {
     const hapus = vi.fn(() => ok({ removed: true }));
-    render(<PanelMasterLayanan csrfToken="c" klien={klien({ hapusJenis: hapus })} />);
+    render(<PanelMasterLayanan csrfToken="c" superAdmin keuangan={false} klien={klien({ hapusJenis: hapus })} />);
     await screen.findByRole("table");
     fireEvent.click(screen.getByRole("button", { name: "Hapus Paket MCU dasar" }));
     const dialog = await screen.findByRole("alertdialog");
