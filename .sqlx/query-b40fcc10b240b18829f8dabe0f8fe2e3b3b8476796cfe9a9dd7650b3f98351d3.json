@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.partner (id, legal_name, display_name, partner_type, address_line, province_name, city_name, time_zone, system_source, lifecycle_status, integration_status, integration_status_changed_at) VALUES ($1, $2, $2, 'lab', 'Jl. Uji Aktif No. 1', 'Jawa Barat', 'Bandung', 'Asia/Jakarta', 'own_system', $3, 'active', now())",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "b40fcc10b240b18829f8dabe0f8fe2e3b3b8476796cfe9a9dd7650b3f98351d3"
+}

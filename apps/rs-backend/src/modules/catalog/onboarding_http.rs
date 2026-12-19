@@ -7,7 +7,7 @@ use super::finance_dto::{
     PartnerDocumentSlotRequest, PartnerDocumentUrlDto, PartnerDocumentUrlEnvelope,
     PartnerUploadSlotDto, PartnerUploadSlotEnvelope,
 };
-use super::onboarding::{self, OnboardingDeps, decision_reason, delete_reason, registration_input};
+use super::onboarding::{self, OnboardingDeps, decision_input, delete_reason, registration_input};
 use super::onboarding_dto::{
     DtoError, LicenseDocumentReviewRequest, LicenseDocumentReviewedDto,
     LicenseDocumentReviewedEnvelope, PartnerOnboardingDetailDto, PartnerOnboardingDetailEnvelope,
@@ -273,9 +273,12 @@ async fn delete_registration(
     }
 }
 
-/// Mengubah data pendaftaran rekanan yang masih Menunggu verifikasi (TD-656): nama, jenis, alamat, zona waktu, dan
-/// sumber sistem, dengan aturan yang sama dengan pendaftaran. Dokumen izin dan rekening tidak diubah. Membalas detail
-/// terbaru. Dicatat E-10 (hanya field yang berubah; isian yang sama dengan data tersimpan tidak dicatat).
+/// Mengubah data rekanan (TD-656, KEPUTUSAN-1823, KEPUTUSAN-1824). Menunggu verifikasi: nama, jenis, alamat, zona
+/// waktu, dan sumber sistem, dengan aturan yang sama dengan pendaftaran; bila nama badan usaha atau jenis berubah,
+/// dokumen izin yang sudah Disetujui kembali ke Menunggu pemeriksaan. Aktif: hanya nama tampil, alamat, dan zona waktu
+/// (field lain yang berbeda dari data tersimpan `422` `not_allowed`); jadwal yang sudah tersimpan tetap memakai zona
+/// waktu saat dijadwalkan. Rekening tidak diubah. Membalas detail terbaru. Dicatat E-10 (hanya field yang berubah;
+/// isian yang sama dengan data tersimpan tidak dicatat).
 #[utoipa::path(
     put,
     path = "/backoffice/v1/partner-onboarding/{partner_id}",
@@ -290,10 +293,10 @@ async fn delete_registration(
         (status = 401, description = AUTH_401, body = ErrorEnvelope, content_type = "application/json"),
         (status = 403, description = ROLE_403, body = ErrorEnvelope, content_type = "application/json"),
         (status = 404, description = "Rekanan tidak ada atau sudah dihapus.", body = ErrorEnvelope, content_type = "application/json"),
-        (status = 409, description = "3005: rekanan tidak lagi Menunggu verifikasi. 3504: data rekanan sudah diubah sejak dibuka.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 409, description = "3005: rekanan Nonaktif atau Ditolak. 3504: data rekanan sudah diubah sejak dibuka.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 413, description = "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 415, description = "Badan bukan application/json.", body = ErrorEnvelope, content_type = "application/json"),
-        (status = 422, description = "Isian tidak valid (galat per isian).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 422, description = "Isian tidak valid (galat per isian), atau field terkunci rekanan Aktif diubah (`not_allowed`).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
     )
 )]
@@ -311,6 +314,7 @@ async fn update_registration(
     let r = async {
         let partner_id = path_id(&raw)?;
         let input = edit_input(&req.raw(), &req.data_version)?;
+        // Dokumen yang kembali ke Menunggu pemeriksaan terlihat di detail yang dibalas.
         onboarding_edit::update(state.pool(), state.clock(), &principal, partner_id, input).await?;
         let v = onboarding::detail(state.pool(), &principal, partner_id).await?;
         PartnerOnboardingDetailDto::from_view(v).map_err(dto_error)
@@ -419,10 +423,10 @@ async fn license_document_download(
         (status = 401, description = AUTH_401, body = ErrorEnvelope, content_type = "application/json"),
         (status = 403, description = ROLE_403, body = ErrorEnvelope, content_type = "application/json"),
         (status = 404, description = "Dokumen atau rekanan tidak ada atau sudah dihapus.", body = ErrorEnvelope, content_type = "application/json"),
-        (status = 409, description = "3005: dokumen sudah diperiksa atau rekanan tidak lagi Menunggu verifikasi.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 409, description = "3005: dokumen sudah diperiksa atau rekanan tidak lagi Menunggu verifikasi. 3504: data rekanan sudah diubah sejak dibuka.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 413, description = "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 415, description = "Badan bukan application/json.", body = ErrorEnvelope, content_type = "application/json"),
-        (status = 422, description = "Alasan tidak valid, atau dokumen kedaluwarsa disetujui.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 422, description = "Alasan atau versi data tidak valid, atau dokumen kedaluwarsa disetujui.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
     )
 )]
@@ -439,20 +443,14 @@ async fn review_license_document(
     };
     let r = async {
         let id = path_id(&raw)?;
-        let reason = decision_reason(
+        let input = decision_input(
             req.decision,
             "rejection_reason",
             req.rejection_reason.as_deref(),
+            &req.data_version,
         )?;
-        let status = onboarding::review_document(
-            state.pool(),
-            state.clock(),
-            &principal,
-            id,
-            req.decision,
-            reason,
-        )
-        .await?;
+        let status =
+            onboarding::review_document(state.pool(), state.clock(), &principal, id, input).await?;
         LicenseDocumentReviewedDto::new(id, status).map_err(dto_error)
     }
     .await;
@@ -478,10 +476,10 @@ async fn review_license_document(
         (status = 401, description = AUTH_401, body = ErrorEnvelope, content_type = "application/json"),
         (status = 403, description = ROLE_403, body = ErrorEnvelope, content_type = "application/json"),
         (status = 404, description = "Rekanan tidak ada atau sudah dihapus.", body = ErrorEnvelope, content_type = "application/json"),
-        (status = 409, description = "3005: rekanan tidak lagi Menunggu verifikasi.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 409, description = "3005: rekanan tidak lagi Menunggu verifikasi. 3504: data rekanan sudah diubah sejak dibuka.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 413, description = "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 415, description = "Badan bukan application/json.", body = ErrorEnvelope, content_type = "application/json"),
-        (status = 422, description = "Alasan tidak valid, atau belum semua dokumen izin disetujui.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 422, description = "Alasan atau versi data tidak valid, atau belum semua dokumen izin disetujui.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
     )
 )]
@@ -498,14 +496,18 @@ async fn decide_verification(
     };
     let r = async {
         let partner_id = path_id(&raw)?;
-        let reason = decision_reason(req.decision, "reason", req.reason.as_deref())?;
+        let input = decision_input(
+            req.decision,
+            "reason",
+            req.reason.as_deref(),
+            &req.data_version,
+        )?;
         let status = onboarding::decide_verification(
             state.pool(),
             state.clock(),
             &principal,
             partner_id,
-            req.decision,
-            reason,
+            input,
         )
         .await?;
         PartnerVerificationDto::new(partner_id, status).map_err(dto_error)

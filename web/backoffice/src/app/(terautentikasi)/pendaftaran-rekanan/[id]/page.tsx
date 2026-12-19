@@ -8,10 +8,18 @@ export default async function HalamanDetailPendaftaranRekanan({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ baru?: string | string[]; diubah?: string | string[] }>;
+  searchParams: Promise<{ baru?: string | string[]; diubah?: string | string[]; periksa_ulang?: string | string[] }>;
 }) {
   const { csrfToken } = await wajibSesi();
   const { id } = await params;
-  const { baru, diubah } = await searchParams;
-  return <DetailPendaftaranRekanan csrfToken={csrfToken} partnerId={idAman(id)} baru={baru === "1"} diubah={diubah === "1"} />;
+  const { baru, diubah, periksa_ulang } = await searchParams;
+  return (
+    <DetailPendaftaranRekanan
+      csrfToken={csrfToken}
+      partnerId={idAman(id)}
+      baru={baru === "1"}
+      diubah={diubah === "1"}
+      periksaUlang={periksa_ulang === "1"}
+    />
+  );
 }

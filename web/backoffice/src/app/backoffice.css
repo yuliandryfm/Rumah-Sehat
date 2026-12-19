@@ -617,6 +617,11 @@ button.bo-antre-item:focus-visible { outline: none; box-shadow: var(--focus-ring
 .bo-syarat--lengkap .bo-syarat__label { font-weight: 700; color: var(--c-text-primary); }
 .bo-syarat__ket { display: block; color: var(--c-text-secondary); font-size: 13px; line-height: 18px; }
 .bo-form-rekanan { max-width: 960px; gap: var(--s5); }
+/* Data rekanan Aktif yang terkunci (KEPUTUSAN-1823): nilai dibaca saja, garis putus-putus membedakannya dari isian. */
+.bo-terkunci { display: flex; flex-direction: column; gap: 4px; min-width: 0; padding: 10px 14px; border: 1px dashed var(--c-bo4h-cincin); border-radius: 12px; }
+.bo-terkunci__kepala { display: flex; align-items: center; justify-content: space-between; gap: var(--s2); flex-wrap: wrap; }
+.bo-terkunci__label { font-size: 14px; line-height: 20px; font-weight: 600; color: var(--c-text-secondary); }
+.bo-terkunci__nilai { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
 .bo-form-rekanan .rs-radio-group__pilihan { grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
 .bo-form-rekanan .bo-pilihan-3 .rs-radio-group__pilihan { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .bo-dok-daftar { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--s3); }

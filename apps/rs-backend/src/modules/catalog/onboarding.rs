@@ -20,6 +20,9 @@
 //! - **Keputusan verifikasi** (AC2): rekanan menjadi Aktif bila ada dokumen izin dan semuanya disetujui; ditolak dengan
 //!   alasan (`status_reason`). Kunci baris rekanan `FOR UPDATE` diambil lebih dulu di kedua jalur (urutan kunci: rekanan
 //!   lalu dokumen), sehingga dokumen tidak berubah di antara pemeriksaan syarat dan perubahan status. E-10.
+//! - **Versi data** (TD-760): pemeriksaan dokumen dan keputusan verifikasi membawa `data_version` dari detail yang
+//!   dibuka; data rekanan yang berubah sejak itu ditolak `409` `3504` tanpa efek, sehingga Verifikator tidak menyetujui
+//!   data yang belum dilihatnya ([`super::onboarding_edit`]).
 //! - Tiga syarat tampil (AC2) ditampilkan: dokumen disetujui, margin berlaku (KEPUTUSAN-1310), integrasi Aktif (US-1405,
 //!   Fase 3). Penyaringan rekanan di pencarian pasien milik US-401.
 //!
@@ -95,7 +98,7 @@ pub(super) static PARTNER_POLICY: ObjectPolicy = ObjectPolicy::non_clinical(
     ],
 );
 
-static LICENSE_DOCUMENT_POLICY: ObjectPolicy = ObjectPolicy::non_clinical(
+pub(super) static LICENSE_DOCUMENT_POLICY: ObjectPolicy = ObjectPolicy::non_clinical(
     "partner_license_document",
     &[
         FieldRule::value("partner_id"),
@@ -550,6 +553,42 @@ pub(super) fn decision_reason(
             ))
         }
         (Decision::Reject, Some(v)) => Ok(Some(v.to_string())),
+    }
+}
+
+/// Keputusan pemeriksaan dokumen atau verifikasi yang sudah divalidasi: alasan ([`decision_reason`]) dan token versi
+/// data rekanan yang dilihat Verifikator saat memutuskan (TD-760).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct DecisionInput {
+    pub(super) decision: Decision,
+    pub(super) reason: Option<String>,
+    pub(super) data_version: String,
+}
+
+/// Validasi keputusan (`1001` per field): galat alasan dan galat `data_version` dikumpulkan bersama.
+pub(super) fn decision_input(
+    decision: Decision,
+    reason_field: &str,
+    reason: Option<&str>,
+    data_version: &str,
+) -> Result<DecisionInput, CatalogError> {
+    let mut e = Vec::new();
+    let reason = match decision_reason(decision, reason_field, reason) {
+        Ok(r) => Some(r),
+        Err(CatalogError::Validation(v)) => {
+            e.extend(v);
+            None
+        }
+        Err(other) => return Err(other),
+    };
+    let version = super::onboarding_edit::version_token(&mut e, data_version);
+    match (reason, version) {
+        (Some(reason), Some(data_version)) if e.is_empty() => Ok(DecisionInput {
+            decision,
+            reason,
+            data_version,
+        }),
+        _ => Err(CatalogError::Validation(e)),
     }
 }
 
@@ -1018,21 +1057,26 @@ pub(super) async fn delete(
 }
 
 /// Memeriksa satu dokumen izin (US-205 AC2): hanya dokumen Menunggu milik rekanan Menunggu verifikasi (`3005` bila
-/// tidak); dokumen kedaluwarsa tidak dapat disetujui (`1001` `expires_on`). Dokumen atau rekanan tidak ada/terhapus
-/// `404`. E-10 tanpa teks alasan. Mengembalikan status dokumen yang baru.
+/// tidak); dokumen kedaluwarsa tidak dapat disetujui (`1001` `expires_on`). Data rekanan yang berubah sejak detail
+/// dibuka (`data_version` berbeda) `3504` tanpa efek (TD-760), diperiksa sesudah status rekanan. Dokumen atau rekanan
+/// tidak ada/terhapus `404`. E-10 tanpa teks alasan. Mengembalikan status dokumen yang baru.
 pub(super) async fn review_document(
     pool: &PgPool,
     clock: &dyn Clock,
     principal: &Principal,
     document_id: Uuid,
-    decision: Decision,
-    reason: Option<String>,
+    input: DecisionInput,
 ) -> Result<&'static str, CatalogError> {
     gate(principal, REVIEW_ROUTE)?;
     let ctx = context(principal)?;
     let tx_actor = actor(principal)?;
     let me = principal.account_id();
     let now = clock.now();
+    let DecisionInput {
+        decision,
+        reason,
+        data_version,
+    } = input;
     let status = match decision {
         Decision::Approve => "approved",
         Decision::Reject => "rejected",
@@ -1042,13 +1086,17 @@ pub(super) async fn review_document(
             let partner_id = repo::license_document_partner(conn, document_id)
                 .await?
                 .ok_or(CatalogError::NotFound)?;
-            let lifecycle = repo::lock_partner_for_delete(conn, partner_id)
-                .await?
-                .ok_or(CatalogError::NotFound)?;
+            let current = super::onboarding_edit::lock_current(conn, partner_id).await?;
+            if current.row.lifecycle_status != "pending_verification" {
+                return Err(CatalogError::Conflict);
+            }
+            if current.version != data_version {
+                return Err(CatalogError::PartnerDataChanged);
+            }
             let doc = repo::lock_license_document(conn, document_id, partner_id)
                 .await?
                 .ok_or(CatalogError::NotFound)?;
-            if lifecycle != "pending_verification" || doc.review_status != "pending" {
+            if doc.review_status != "pending" {
                 return Err(CatalogError::Conflict);
             }
             if decision == Decision::Approve && expired(doc.expires_on, now) {
@@ -1099,31 +1147,37 @@ pub(super) async fn review_document(
 
 /// Keputusan verifikasi rekanan Menunggu verifikasi (US-205 AC2). Setuju: semua dokumen izin terbuka sudah disetujui
 /// (`1001` `license_documents` bila belum), status Aktif. Tolak: alasan wajib, status Ditolak. Rekanan tidak lagi
-/// Menunggu verifikasi `3005`; tidak ada/terhapus `404`. E-10 tanpa teks alasan. Mengembalikan status rekanan baru.
+/// Menunggu verifikasi `3005`; data rekanan berubah sejak detail dibuka (`data_version` berbeda) `3504` tanpa efek
+/// (TD-760); tidak ada/terhapus `404`. E-10 tanpa teks alasan. Mengembalikan status rekanan baru.
 pub(super) async fn decide_verification(
     pool: &PgPool,
     clock: &dyn Clock,
     principal: &Principal,
     partner_id: Uuid,
-    decision: Decision,
-    reason: Option<String>,
+    input: DecisionInput,
 ) -> Result<&'static str, CatalogError> {
     gate(principal, VERIFICATION_ROUTE)?;
     let ctx = context(principal)?;
     let tx_actor = actor(principal)?;
     let me = principal.account_id();
     let now = clock.now();
+    let DecisionInput {
+        decision,
+        reason,
+        data_version,
+    } = input;
     let (status, action) = match decision {
         Decision::Approve => ("active", "partner_verified"),
         Decision::Reject => ("rejected", "partner_verification_rejected"),
     };
     let result = in_audited_tx(pool, clock, move |conn| {
         Box::pin(async move {
-            let lifecycle = repo::lock_partner_for_delete(conn, partner_id)
-                .await?
-                .ok_or(CatalogError::NotFound)?;
-            if lifecycle != "pending_verification" {
+            let current = super::onboarding_edit::lock_current(conn, partner_id).await?;
+            if current.row.lifecycle_status != "pending_verification" {
                 return Err(CatalogError::Conflict);
+            }
+            if current.version != data_version {
+                return Err(CatalogError::PartnerDataChanged);
             }
             if decision == Decision::Approve {
                 let statuses = repo::open_document_statuses(conn, partner_id).await?;
@@ -1331,6 +1385,31 @@ mod tests {
             decision_reason(Decision::Reject, "r", Some(" Dokumen buram ")).unwrap(),
             Some("Dokumen buram".to_string())
         );
+    }
+
+    // trace: TD-760 negatif (keputusan wajib membawa token versi; galat alasan dan versi dikumpulkan bersama)
+    #[test]
+    fn decision_input_requires_version_token() {
+        const V: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        let ok = decision_input(Decision::Reject, "reason", Some(" Buram "), V).unwrap();
+        assert_eq!(ok.reason.as_deref(), Some("Buram"));
+        assert_eq!(ok.data_version, V);
+        assert_eq!(ok.decision, Decision::Reject);
+        let Err(CatalogError::Validation(e)) =
+            decision_input(Decision::Reject, "reason", None, "basi")
+        else {
+            panic!("harus galat validasi");
+        };
+        let got: Vec<(String, String)> = e.into_iter().map(|f| (f.field, f.code)).collect();
+        assert_eq!(
+            got,
+            [
+                ("reason".to_string(), "required".to_string()),
+                ("data_version".to_string(), "invalid_format".to_string())
+            ]
+        );
+        assert!(decision_input(Decision::Approve, "r", None, "").is_err());
+        assert!(decision_input(Decision::Approve, "r", None, V).is_ok());
     }
 
     // trace: US-205 AC2 (semua dokumen disetujui; dokumen kedaluwarsa per tanggal WIB)

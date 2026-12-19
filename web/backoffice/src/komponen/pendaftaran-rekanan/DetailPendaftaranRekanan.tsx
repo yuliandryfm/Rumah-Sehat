@@ -4,6 +4,7 @@ import { Alert, Badge, Button, Card, Dialog, Icon } from "@rs/ui";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useId, useMemo, useState } from "react";
+import { RC } from "@rs/api-client";
 import { buatKlienPendaftaranRekanan, type DetailPendaftaran, type Gagal, type Hasil, type KlienPendaftaranRekanan } from "../../lib/pendaftaran-rekanan/klien.ts";
 import {
   BATAS,
@@ -29,11 +30,16 @@ export interface DetailPendaftaranRekananProps {
   readonly baru?: boolean;
   /** Data baru saja diubah (dari `?diubah=1`, TD-656): tampilkan konfirmasi. */
   readonly diubah?: boolean;
+  /** Perubahan itu mengembalikan dokumen izin ke Menunggu pemeriksaan (dari `?periksa_ulang=1`, KEPUTUSAN-1824). */
+  readonly periksaUlang?: boolean;
   /** Hanya untuk test. */
   readonly klien?: KlienPendaftaranRekanan;
 }
 
 const LABEL_LAYANAN: Readonly<Record<string, string>> = { clinic: "Klinik", lab: "Laboratorium", outlet: "Outlet" };
+
+/** Keputusan ditolak karena data rekanan berubah sejak halaman dibuka (`3504`, TD-760); halaman lalu dimuat ulang. */
+const DATA_BERUBAH = "Data rekanan baru saja diubah. Halaman sudah dimuat ulang; periksa data terbaru, lalu ulangi keputusan Anda.";
 
 /** Dialog penolakan yang sedang terbuka: satu dokumen (nomor urut untuk judul) atau seluruh pendaftaran. */
 type Tolak = { readonly jenis: "dokumen"; readonly id: string; readonly urut: number } | { readonly jenis: "pendaftaran" };
@@ -43,9 +49,10 @@ type Tolak = { readonly jenis: "dokumen"; readonly id: string; readonly urut: nu
  * berumur pendek, ADR-018; setiap pembukaan tercatat di audit), pemeriksaan setiap dokumen (setujui, atau tolak dengan
  * alasan), keputusan verifikasi (Aktif bila semua dokumen disetujui, atau Ditolak dengan alasan), tiga syarat tampil,
  * dan ringkasan rekening (4 digit terakhir saja). Pendaftaran Menunggu verifikasi atau Ditolak dapat dihapus dengan
- * alasan (soft delete, ADR-003).
+ * alasan (soft delete, ADR-003). Tombol "Ubah data" tampil bila server menyatakan ada data yang dapat diubah (Menunggu
+ * verifikasi atau Aktif, KEPUTUSAN-1823). Setiap keputusan membawa `data_version` detail yang tampil (TD-760).
  */
-export function DetailPendaftaranRekanan({ csrfToken, partnerId, baru = false, diubah = false, klien }: DetailPendaftaranRekananProps) {
+export function DetailPendaftaranRekanan({ csrfToken, partnerId, baru = false, diubah = false, periksaUlang = false, klien }: DetailPendaftaranRekananProps) {
   const api = useMemo(() => klien ?? buatKlienPendaftaranRekanan(csrfToken), [klien, csrfToken]);
   const router = useRouter();
   const idAlasan = useId();
@@ -81,29 +88,41 @@ export function DetailPendaftaranRekanan({ csrfToken, partnerId, baru = false, d
     else setGalatDok(h);
   };
 
-  /** Pesan galat untuk keputusan: pesan isian dari server bila ada (mis. dokumen kedaluwarsa), selain itu pesan kode. */
-  const pesanGagal = (h: Gagal): string => h.isian[0]?.message ?? h.pesan;
+  /**
+   * Pesan galat untuk keputusan: data rekanan berubah sejak halaman dibuka (`3504`, TD-760) dijelaskan sebagai muat
+   * ulang; selain itu pesan isian dari server bila ada (mis. dokumen kedaluwarsa), lalu pesan kode.
+   */
+  const pesanGagal = (h: Gagal): string =>
+    h.kode === RC.dataRekananBerubah ? DATA_BERUBAH : (h.isian[0]?.message ?? h.pesan);
 
   const setujuiDokumen = async (id: string) => {
-    if (proses !== null) return;
+    if (proses !== null || d === null) return;
     setProses(id);
     setGalatAksi(null);
-    const h = await api.periksaDokumen(id, "approve", null);
+    const h = await api.periksaDokumen(id, "approve", null, d.data_version);
     setProses(null);
     if (!h.ok) setGalatAksi(pesanGagal(h));
     await muat();
   };
 
   const kirimTolak = async (alasan: string) => {
-    if (tolak === null || proses !== null) return;
+    if (tolak === null || proses !== null || d === null) return;
     setProses("tolak");
     setGalatTolak({ umum: null, isian: null });
     const h: Hasil<unknown> =
-      tolak.jenis === "dokumen" ? await api.periksaDokumen(tolak.id, "reject", alasan) : await api.putuskan(partnerId, "reject", alasan);
+      tolak.jenis === "dokumen"
+        ? await api.periksaDokumen(tolak.id, "reject", alasan, d.data_version)
+        : await api.putuskan(partnerId, "reject", alasan, d.data_version);
     setProses(null);
     if (h.ok) {
       setTolak(null);
       setGalatAksi(null);
+      await muat();
+      return;
+    }
+    if (h.kode === RC.dataRekananBerubah) {
+      // Detail dimuat ulang di belakang dialog; alasan yang sudah ditulis tetap di dialog untuk dikirim ulang.
+      setGalatTolak({ umum: DATA_BERUBAH, isian: null });
       await muat();
       return;
     }
@@ -112,10 +131,10 @@ export function DetailPendaftaranRekanan({ csrfToken, partnerId, baru = false, d
   };
 
   const verifikasi = async () => {
-    if (proses !== null) return;
+    if (proses !== null || d === null) return;
     setProses("verifikasi");
     setGalatVerifikasi(null);
-    const h = await api.putuskan(partnerId, "approve", null);
+    const h = await api.putuskan(partnerId, "approve", null, d.data_version);
     setProses(null);
     if (h.ok) {
       setVerifikasiBuka(false);
@@ -124,6 +143,7 @@ export function DetailPendaftaranRekanan({ csrfToken, partnerId, baru = false, d
       return;
     }
     setGalatVerifikasi(pesanGagal(h));
+    if (h.kode === RC.dataRekananBerubah) await muat();
   };
 
   const hapus = async () => {
@@ -195,9 +215,15 @@ export function DetailPendaftaranRekanan({ csrfToken, partnerId, baru = false, d
           Status Menunggu verifikasi. Langkah berikutnya: periksa dokumen izin, atur margin, dan aktifkan integrasi. Rekening penerima dimasukkan Keuangan.
         </Alert>
       ) : null}
-      {diubah && !baru ? (
+      {diubah && !baru && !periksaUlang ? (
         <Alert variant="success" title="Data rekanan diperbarui">
           Perubahan tersimpan dan tercatat di audit log. Dokumen izin dan rekening tidak berubah.
+        </Alert>
+      ) : null}
+      {diubah && !baru && periksaUlang ? (
+        <Alert variant="warning" title="Data rekanan diperbarui, dokumen perlu diperiksa ulang">
+          Nama badan usaha atau jenis rekanan berubah, sehingga dokumen izin yang sudah disetujui kembali ke Menunggu pemeriksaan. Cocokkan
+          setiap dokumen dengan data baru sebelum memverifikasi rekanan. Perubahan tercatat di audit log.
         </Alert>
       ) : null}
       {p.lifecycle_status === "rejected" ? (
@@ -223,7 +249,7 @@ export function DetailPendaftaranRekanan({ csrfToken, partnerId, baru = false, d
       </section>
 
       <section className="bo-bagian" aria-labelledby="det-data">
-        {menunggu ? (
+        {p.editable_fields.length > 0 ? (
           <div className="bo-judul-baris">
             <h2 id="det-data">Data rekanan</h2>
             <Link className="rs-btn rs-btn--secondary" href={`/pendaftaran-rekanan/${p.partner_id}/ubah`} prefetch={false}>

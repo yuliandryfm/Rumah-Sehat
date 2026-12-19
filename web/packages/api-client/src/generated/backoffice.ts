@@ -2247,9 +2247,12 @@ export interface paths {
          */
         get: operations["partner_onboarding_detail"];
         /**
-         * Mengubah data pendaftaran rekanan yang masih Menunggu verifikasi (TD-656): nama, jenis, alamat, zona waktu, dan
-         *     sumber sistem, dengan aturan yang sama dengan pendaftaran. Dokumen izin dan rekening tidak diubah. Membalas detail
-         *     terbaru. Dicatat E-10 (hanya field yang berubah; isian yang sama dengan data tersimpan tidak dicatat).
+         * Mengubah data rekanan (TD-656, KEPUTUSAN-1823, KEPUTUSAN-1824). Menunggu verifikasi: nama, jenis, alamat, zona
+         *     waktu, dan sumber sistem, dengan aturan yang sama dengan pendaftaran; bila nama badan usaha atau jenis berubah,
+         *     dokumen izin yang sudah Disetujui kembali ke Menunggu pemeriksaan. Aktif: hanya nama tampil, alamat, dan zona waktu
+         *     (field lain yang berbeda dari data tersimpan `422` `not_allowed`); jadwal yang sudah tersimpan tetap memakai zona
+         *     waktu saat dijadwalkan. Rekening tidak diubah. Membalas detail terbaru. Dicatat E-10 (hanya field yang berubah;
+         *     isian yang sama dengan data tersimpan tidak dicatat).
          */
         put: operations["partner_onboarding_update"];
         post?: never;
@@ -4867,6 +4870,12 @@ export interface components {
          */
         DsrUrgencyDto: "on_track" | "urgent" | "overdue" | "closed";
         /**
+         * @description Data rekanan yang dapat diubah Verifikator lewat `PUT` (KEPUTUSAN-1821, KEPUTUSAN-1823). `partner_type` mencakup
+         *     pilihan "sekaligus outlet".
+         * @enum {string}
+         */
+        EditableFieldDto: "legal_name" | "display_name" | "partner_type" | "address_line" | "province_name" | "city_name" | "postal_code" | "time_zone" | "system_source";
+        /**
          * @description Status editorial tersimpan (`ck_cms_content_editorial_status`).
          * @enum {string}
          */
@@ -5586,6 +5595,11 @@ export interface components {
         };
         /** @description Keputusan pemeriksaan satu dokumen izin (US-205 AC2). */
         LicenseDocumentReviewRequest: {
+            /**
+             * @description Token `data_version` dari detail rekanan yang dibuka (TD-760); berbeda dari data tersimpan = `409` `3504`.
+             * @example 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+             */
+            data_version: string;
             decision: components["schemas"]["Decision"];
             /**
              * @description Wajib saat menolak (1-500 karakter); harus kosong saat menyetujui. Tampil ke Verifikator, tidak masuk audit.
@@ -6215,6 +6229,11 @@ export interface components {
              */
             data_version: string;
             display_name: string;
+            /**
+             * @description Data yang dapat diubah lewat `PUT` menurut status: semua data selama Menunggu verifikasi; nama tampil, alamat,
+             *     dan zona waktu saat Aktif; kosong saat Nonaktif atau Ditolak. Isian lain wajib dikirim sama dengan data ini.
+             */
+            editable_fields: components["schemas"]["EditableFieldDto"][];
             integration_status: components["schemas"]["IntegrationStatusDto"];
             legal_name: string;
             license_documents: components["schemas"]["LicenseDocumentDto"][];
@@ -6315,8 +6334,9 @@ export interface components {
             time_zone: string;
         };
         /**
-         * @description Ubah data pendaftaran rekanan yang masih Menunggu verifikasi (TD-656). Semua field data rekanan dikirim ulang
-         *     (pengganti utuh, aturan sama dengan pendaftaran); dokumen izin dan rekening tidak diubah lewat permintaan ini.
+         * @description Ubah data rekanan (TD-656, KEPUTUSAN-1823). Semua field data rekanan dikirim ulang (pengganti utuh, aturan sama
+         *     dengan pendaftaran); field di luar `editable_fields` detail wajib sama dengan data tersimpan. Dokumen izin dan
+         *     rekening tidak diubah lewat permintaan ini.
          */
         PartnerRegistrationUpdateRequest: {
             /**
@@ -6459,6 +6479,11 @@ export interface components {
         };
         /** @description Keputusan verifikasi rekanan (US-205 AC2). */
         PartnerVerificationRequest: {
+            /**
+             * @description Token `data_version` dari detail rekanan yang dibuka (TD-760); berbeda dari data tersimpan = `409` `3504`.
+             * @example 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+             */
+            data_version: string;
             decision: components["schemas"]["Decision"];
             /**
              * @description Wajib saat menolak (1-500 karakter); harus kosong saat menyetujui. Tampil ke Verifikator, tidak masuk audit.
@@ -18093,7 +18118,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description 3005: dokumen sudah diperiksa atau rekanan tidak lagi Menunggu verifikasi. */
+            /** @description 3005: dokumen sudah diperiksa atau rekanan tidak lagi Menunggu verifikasi. 3504: data rekanan sudah diubah sejak dibuka. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -18120,7 +18145,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Alasan tidak valid, atau dokumen kedaluwarsa disetujui. */
+            /** @description Alasan atau versi data tidak valid, atau dokumen kedaluwarsa disetujui. */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -18403,7 +18428,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description 3005: rekanan tidak lagi Menunggu verifikasi. 3504: data rekanan sudah diubah sejak dibuka. */
+            /** @description 3005: rekanan Nonaktif atau Ditolak. 3504: data rekanan sudah diubah sejak dibuka. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -18430,7 +18455,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Isian tidak valid (galat per isian). */
+            /** @description Isian tidak valid (galat per isian), atau field terkunci rekanan Aktif diubah (`not_allowed`). */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -18619,7 +18644,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description 3005: rekanan tidak lagi Menunggu verifikasi. */
+            /** @description 3005: rekanan tidak lagi Menunggu verifikasi. 3504: data rekanan sudah diubah sejak dibuka. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -18646,7 +18671,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Alasan tidak valid, atau belum semua dokumen izin disetujui. */
+            /** @description Alasan atau versi data tidak valid, atau belum semua dokumen izin disetujui. */
             422: {
                 headers: {
                     [name: string]: unknown;

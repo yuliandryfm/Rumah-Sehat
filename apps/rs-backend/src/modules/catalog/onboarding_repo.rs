@@ -502,3 +502,75 @@ pub(super) async fn soft_delete_capability(
     .await?;
     Ok(())
 }
+
+// ---------------------------------------------------------------- ubah data rekanan Aktif (KEPUTUSAN-1823)
+
+/// Nilai baru data rekanan Aktif yang boleh diubah Verifikator: nama tampil, alamat, dan zona waktu (sudah divalidasi).
+pub(super) struct ActivePartnerUpdate<'a> {
+    pub(super) id: Uuid,
+    pub(super) updated_by: Uuid,
+    pub(super) display_name: &'a str,
+    pub(super) address_line: &'a str,
+    pub(super) province_name: &'a str,
+    pub(super) city_name: &'a str,
+    pub(super) postal_code: Option<&'a str>,
+    pub(super) time_zone: &'a str,
+    pub(super) now: OffsetDateTime,
+}
+
+/// Menulis data rekanan Aktif yang boleh diubah. Nama badan usaha, jenis, sumber sistem, dan kemampuan tidak ada di
+/// `SET` sama sekali (pertahanan berlapis selain pemeriksaan field terkunci); penjaga status diulang di `WHERE`.
+/// Jadwal yang sudah tersimpan (`appointment`, `corporate_order_schedule`, `corporate_order_schedule_change`,
+/// `partner_slot`) menyimpan instan beserta salinan zona waktunya sendiri, sehingga tidak ikut berubah di sini.
+pub(super) async fn update_active_partner_data(
+    conn: &mut PgConnection,
+    p: &ActivePartnerUpdate<'_>,
+) -> Result<u64, sqlx::Error> {
+    let r = sqlx::query!(
+        "UPDATE app.partner SET display_name = $3, address_line = $4, province_name = $5, city_name = $6, \
+                postal_code = $7, time_zone = $8, updated_at = $9, updated_by = $2 \
+          WHERE id = $1 AND deleted_at IS NULL AND lifecycle_status = 'active'",
+        p.id,
+        p.updated_by,
+        p.display_name,
+        p.address_line,
+        p.province_name,
+        p.city_name,
+        p.postal_code,
+        p.time_zone,
+        p.now,
+    )
+    .execute(conn)
+    .await?;
+    Ok(r.rows_affected())
+}
+
+// ---------------------------------------------------------------- pembatalan persetujuan dokumen (KEPUTUSAN-1824)
+
+/// Mengembalikan setiap dokumen izin Disetujui milik rekanan ke Menunggu pemeriksaan (kolom keputusan dikosongkan
+/// sesuai CHECK `ck_partner_license_document_review_decision`). `partner_license_document` adalah data master (kelas
+/// M, DD A5.3) dengan keputusan sebagai kolom, bukan baris event, sehingga diperbarui di tempat; jejak keputusan lama
+/// tetap di audit (E-10 `partner_license_document_reviewed` lalu `partner_license_document_review_revoked`).
+/// Dipanggil di transaksi yang memegang kunci baris rekanan (urutan kunci: rekanan lalu dokumen). Mengembalikan ID
+/// dokumen yang dikembalikan, urut waktu tambah.
+pub(super) async fn revoke_approved_documents(
+    conn: &mut PgConnection,
+    partner_id: Uuid,
+    by: Uuid,
+    now: OffsetDateTime,
+) -> Result<Vec<Uuid>, sqlx::Error> {
+    let mut rows = sqlx::query!(
+        "UPDATE app.partner_license_document \
+            SET review_status = 'pending', reviewed_at = NULL, reviewed_by = NULL, rejection_reason = NULL, \
+                updated_at = $3, updated_by = $2 \
+          WHERE partner_id = $1 AND review_status = 'approved' AND deleted_at IS NULL \
+         RETURNING id, created_at",
+        partner_id,
+        by,
+        now,
+    )
+    .fetch_all(conn)
+    .await?;
+    rows.sort_by_key(|r| (r.created_at, r.id));
+    Ok(rows.into_iter().map(|r| r.id).collect())
+}

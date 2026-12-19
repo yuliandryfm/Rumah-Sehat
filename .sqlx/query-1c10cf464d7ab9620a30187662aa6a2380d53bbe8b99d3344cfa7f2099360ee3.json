@@ -1,0 +1,42 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE app.partner_license_document SET review_status = 'pending', reviewed_at = NULL, reviewed_by = NULL, rejection_reason = NULL, updated_at = $3, updated_by = $2 WHERE partner_id = $1 AND review_status = 'approved' AND deleted_at IS NULL RETURNING id, created_at",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "partner_license_document",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "partner_license_document",
+            "name": "created_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "1c10cf464d7ab9620a30187662aa6a2380d53bbe8b99d3344cfa7f2099360ee3"
+}

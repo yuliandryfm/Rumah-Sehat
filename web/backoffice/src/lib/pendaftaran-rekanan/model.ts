@@ -207,6 +207,26 @@ export function tanpaPerubahan(awal: IsianDataRekanan, kini: IsianDataRekanan): 
   return normal(awal) === normal(kini);
 }
 
+/**
+ * Bagian data rekanan yang dapat dikunci di layar ubah data. `partner_type` mencakup pilihan "sekaligus outlet". Nama
+ * tampil, alamat, dan zona waktu selalu dapat diubah selama ada field yang dapat diubah (KEPUTUSAN-1823).
+ */
+export type KolomTerkunci = "legal_name" | "partner_type" | "system_source";
+const DAPAT_DIKUNCI: readonly KolomTerkunci[] = ["legal_name", "partner_type", "system_source"];
+
+/** Kolom terkunci menurut `editable_fields` dari server (sumber aturan; layar tidak menebak dari status). */
+export function kolomTerkunci(dapatDiubah: readonly string[]): ReadonlySet<KolomTerkunci> {
+  return new Set(DAPAT_DIKUNCI.filter((k) => !dapatDiubah.includes(k)));
+}
+
+/**
+ * Nama badan usaha atau jenis rekanan berubah (setelah dipangkas): persetujuan dokumen izin dibatalkan server dan
+ * dokumen kembali Menunggu pemeriksaan (KEPUTUSAN-1824). "Sekaligus outlet" saja tidak termasuk.
+ */
+export function identitasBerubah(awal: IsianDataRekanan, kini: IsianDataRekanan): boolean {
+  return awal.legal_name.trim() !== kini.legal_name.trim() || awal.partner_type !== kini.partner_type;
+}
+
 /** Pemeriksaan sebelum mengirim; kosong = boleh dikirim. */
 export function validasiPendaftaran(i: IsianPendaftaran): GalatIsianForm {
   const g: Record<string, string> = { ...validasiDataRekanan(i) };

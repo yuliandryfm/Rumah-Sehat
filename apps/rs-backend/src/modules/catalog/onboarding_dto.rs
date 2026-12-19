@@ -129,8 +129,9 @@ impl PartnerRegistrationRequest {
     }
 }
 
-/// Ubah data pendaftaran rekanan yang masih Menunggu verifikasi (TD-656). Semua field data rekanan dikirim ulang
-/// (pengganti utuh, aturan sama dengan pendaftaran); dokumen izin dan rekening tidak diubah lewat permintaan ini.
+/// Ubah data rekanan (TD-656, KEPUTUSAN-1823). Semua field data rekanan dikirim ulang (pengganti utuh, aturan sama
+/// dengan pendaftaran); field di luar `editable_fields` detail wajib sama dengan data tersimpan. Dokumen izin dan
+/// rekening tidak diubah lewat permintaan ini.
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub(super) struct PartnerRegistrationUpdateRequest {
@@ -194,6 +195,13 @@ pub(super) struct LicenseDocumentReviewRequest {
     #[serde(default)]
     #[schema(example = "Dokumen tidak terbaca", max_length = 500)]
     pub(super) rejection_reason: Option<String>,
+    /// Token `data_version` dari detail rekanan yang dibuka (TD-760); berbeda dari data tersimpan = `409` `3504`.
+    #[schema(
+        example = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        min_length = 64,
+        max_length = 64
+    )]
+    pub(super) data_version: String,
 }
 
 /// Keputusan verifikasi rekanan (US-205 AC2).
@@ -208,6 +216,13 @@ pub(super) struct PartnerVerificationRequest {
         max_length = 500
     )]
     pub(super) reason: Option<String>,
+    /// Token `data_version` dari detail rekanan yang dibuka (TD-760); berbeda dari data tersimpan = `409` `3504`.
+    #[schema(
+        example = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        min_length = 64,
+        max_length = 64
+    )]
+    pub(super) data_version: String,
 }
 
 // ---------------------------------------------------------------- respons
@@ -273,6 +288,39 @@ impl CapabilityDto {
             "clinic" => Self::Clinic,
             "lab" => Self::Lab,
             "outlet" => Self::Outlet,
+            _ => return None,
+        })
+    }
+}
+
+/// Data rekanan yang dapat diubah Verifikator lewat `PUT` (KEPUTUSAN-1821, KEPUTUSAN-1823). `partner_type` mencakup
+/// pilihan "sekaligus outlet".
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum EditableFieldDto {
+    LegalName,
+    DisplayName,
+    PartnerType,
+    AddressLine,
+    ProvinceName,
+    CityName,
+    PostalCode,
+    TimeZone,
+    SystemSource,
+}
+
+impl EditableFieldDto {
+    fn parse(v: &str) -> Option<Self> {
+        Some(match v {
+            "legal_name" => Self::LegalName,
+            "display_name" => Self::DisplayName,
+            "partner_type" => Self::PartnerType,
+            "address_line" => Self::AddressLine,
+            "province_name" => Self::ProvinceName,
+            "city_name" => Self::CityName,
+            "postal_code" => Self::PostalCode,
+            "time_zone" => Self::TimeZone,
+            "system_source" => Self::SystemSource,
             _ => return None,
         })
     }
@@ -435,6 +483,9 @@ pub(super) struct PartnerOnboardingDetailDto {
     /// Token versi data rekanan untuk ubah data (TD-656); dikirim balik apa adanya di `PUT`.
     #[schema(example = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")]
     data_version: String,
+    /// Data yang dapat diubah lewat `PUT` menurut status: semua data selama Menunggu verifikasi; nama tampil, alamat,
+    /// dan zona waktu saat Aktif; kosong saat Nonaktif atau Ditolak. Isian lain wajib dikirim sama dengan data ini.
+    editable_fields: Vec<EditableFieldDto>,
 }
 
 impl PartnerOnboardingDetailDto {
@@ -483,6 +534,10 @@ impl PartnerOnboardingDetailDto {
                 margin_configured: p.margin_configured,
                 integration_active: integration_status == IntegrationStatusDto::Active,
             },
+            editable_fields: super::onboarding_edit::editable_fields(&p.lifecycle_status)
+                .iter()
+                .map(|f| known(EditableFieldDto::parse(f)))
+                .collect::<Result<Vec<_>, _>>()?,
             license_documents: documents,
             data_version: v.data_version,
         })

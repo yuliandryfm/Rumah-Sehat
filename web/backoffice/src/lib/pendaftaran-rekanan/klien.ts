@@ -81,14 +81,17 @@ export interface KlienPendaftaranRekanan {
   detail(partnerId: string): Promise<Hasil<DetailPendaftaran>>;
   /** Setiap berkas: slot unggah lalu unggah ke object storage; kemudian pendaftaran disimpan (US-205 AC1). */
   daftarkan(isi: PendaftaranKirim): Promise<Hasil<{ readonly partner_id: string }>>;
-  /** Ubah data pendaftaran yang masih Menunggu verifikasi (TD-656); membalas detail terbaru. */
+  /** Ubah data rekanan Menunggu verifikasi atau Aktif (TD-656, KEPUTUSAN-1823); membalas detail terbaru. */
   ubah(partnerId: string, isi: UbahKirim): Promise<Hasil<DetailPendaftaran>>;
   bukaDokumen(dokumenId: string): Promise<Hasil<{ readonly url: string }>>;
   hapus(partnerId: string, alasan: string): Promise<Hasil<unknown>>;
-  /** Pemeriksaan satu dokumen izin (US-205 AC2); alasan hanya untuk penolakan. */
-  periksaDokumen(dokumenId: string, keputusan: Keputusan, alasan: string | null): Promise<Hasil<unknown>>;
-  /** Keputusan verifikasi rekanan (US-205 AC2); alasan hanya untuk penolakan. */
-  putuskan(partnerId: string, keputusan: Keputusan, alasan: string | null): Promise<Hasil<unknown>>;
+  /**
+   * Pemeriksaan satu dokumen izin (US-205 AC2); alasan hanya untuk penolakan. `versi` = `data_version` detail yang
+   * dilihat Verifikator (TD-760): data rekanan yang berubah sejak itu ditolak `3504`.
+   */
+  periksaDokumen(dokumenId: string, keputusan: Keputusan, alasan: string | null, versi: string): Promise<Hasil<unknown>>;
+  /** Keputusan verifikasi rekanan (US-205 AC2); alasan hanya untuk penolakan; `versi` seperti `periksaDokumen`. */
+  putuskan(partnerId: string, keputusan: Keputusan, alasan: string | null, versi: string): Promise<Hasil<unknown>>;
 }
 
 export type Keputusan = "approve" | "reject";
@@ -211,19 +214,19 @@ export function buatKlienPendaftaranRekanan(csrfToken: string, opsi: OpsiKlien =
         c.POST("/backoffice/v1/partner-license-documents/{license_document_id}/document-download-url", { params: { path: { license_document_id: id } } }),
         (r) => ({ url: (bacaData(r.data) as S["PartnerDocumentUrlDto"]).url }),
       ),
-    periksaDokumen: (id, keputusan, alasan) =>
+    periksaDokumen: (id, keputusan, alasan, versi) =>
       kerjakan(
         c.POST("/backoffice/v1/partner-license-documents/{license_document_id}/review", {
           params: { path: { license_document_id: id } },
-          body: { decision: keputusan, ...(alasan === null ? {} : { rejection_reason: alasan }) },
+          body: { decision: keputusan, ...(alasan === null ? {} : { rejection_reason: alasan }), data_version: versi },
         }),
         (r) => bacaData(r.data),
       ),
-    putuskan: (id, keputusan, alasan) =>
+    putuskan: (id, keputusan, alasan, versi) =>
       kerjakan(
         c.POST("/backoffice/v1/partner-onboarding/{partner_id}/verification", {
           params: { path: { partner_id: id } },
-          body: { decision: keputusan, ...(alasan === null ? {} : { reason: alasan }) },
+          body: { decision: keputusan, ...(alasan === null ? {} : { reason: alasan }), data_version: versi },
         }),
         (r) => bacaData(r.data),
       ),

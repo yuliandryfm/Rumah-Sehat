@@ -1,0 +1,22 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE app.partner SET display_name = $3, address_line = $4, province_name = $5, city_name = $6, postal_code = $7, time_zone = $8, updated_at = $9, updated_by = $2 WHERE id = $1 AND deleted_at IS NULL AND lifecycle_status = 'active'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "032e508429a2f1a568ed426678de76cc428c280de7f3ff7e9ccba7969e7bf8dd"
+}

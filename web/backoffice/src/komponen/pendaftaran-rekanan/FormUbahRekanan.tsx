@@ -7,7 +7,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { RC } from "@rs/api-client";
 import { buatKlienPendaftaranRekanan, type DetailPendaftaran, type Gagal, type KlienPendaftaranRekanan } from "../../lib/pendaftaran-rekanan/klien.ts";
 import {
+  identitasBerubah,
   isianDariDetail,
+  kolomTerkunci,
   labelJenis,
   statusRekanan,
   tanpaPerubahan,
@@ -28,10 +30,12 @@ export interface FormUbahRekananProps {
 type Pemberitahuan = { readonly jenis: "galat"; readonly g: Gagal } | { readonly jenis: "sama" } | null;
 
 /**
- * Ubah data pendaftaran rekanan oleh Verifikator (TD-656): nama, jenis, alamat, zona waktu, dan sumber sistem, dengan
- * bagian dan aturan yang sama dengan formulir daftar. Hanya selama rekanan Menunggu verifikasi; dokumen izin dan
- * rekening tidak diubah di sini. Data yang sudah diubah Verifikator lain sejak halaman dibuka ditolak server (`3504`)
- * dan ditawarkan muat ulang. Isian tidak pernah dicatat ke console.
+ * Ubah data rekanan oleh Verifikator. Menunggu verifikasi (TD-656): nama, jenis, alamat, zona waktu, dan sumber sistem,
+ * dengan bagian dan aturan yang sama dengan formulir daftar; bila nama badan usaha atau jenis berubah, dokumen izin
+ * yang sudah disetujui kembali ke Menunggu pemeriksaan (KEPUTUSAN-1824) dan layar menjelaskannya sebelum disimpan.
+ * Aktif (KEPUTUSAN-1823): hanya nama tampil, alamat, dan zona waktu; data lain tampil terkunci. Field yang dapat diubah
+ * berasal dari `editable_fields` server. Data yang sudah diubah Verifikator lain sejak halaman dibuka ditolak server
+ * (`3504`) dan ditawarkan muat ulang. Isian tidak pernah dicatat ke console.
  */
 export function FormUbahRekanan({ csrfToken, partnerId, klien }: FormUbahRekananProps) {
   const api = useMemo(() => klien ?? buatKlienPendaftaranRekanan(csrfToken), [klien, csrfToken]);
@@ -68,6 +72,8 @@ export function FormUbahRekanan({ csrfToken, partnerId, klien }: FormUbahRekanan
     setInfo((l) => (l?.jenis === "sama" ? null : l));
   };
 
+  const disetujui = d === null ? 0 : d.license_documents.filter((x) => x.review_status === "approved").length;
+
   const kirim = async () => {
     if (sibuk || d === null || awal === null || isian === null) return;
     setInfo(null);
@@ -83,6 +89,7 @@ export function FormUbahRekanan({ csrfToken, partnerId, klien }: FormUbahRekanan
       ringkasan.current?.focus();
       return;
     }
+    const periksaUlang = disetujui > 0 && identitasBerubah(awal, isian);
     setSibuk(true);
     const t = (v: string) => (v.trim() === "" ? null : v.trim());
     const h = await api.ubah(partnerId, {
@@ -100,7 +107,7 @@ export function FormUbahRekanan({ csrfToken, partnerId, klien }: FormUbahRekanan
     });
     setSibuk(false);
     if (h.ok) {
-      router.push(`/pendaftaran-rekanan/${partnerId}?diubah=1`);
+      router.push(`/pendaftaran-rekanan/${partnerId}?diubah=1${periksaUlang ? "&periksa_ulang=1" : ""}`);
       return;
     }
     const dariServer: Record<string, string> = {};
@@ -126,7 +133,7 @@ export function FormUbahRekanan({ csrfToken, partnerId, klien }: FormUbahRekanan
     </>
   );
 
-  if (d === null || isian === null) {
+  if (d === null || awal === null || isian === null) {
     return (
       <Halaman judul="Ubah data rekanan" remah={remah}>
         {galatMuat === null ? (
@@ -148,11 +155,11 @@ export function FormUbahRekanan({ csrfToken, partnerId, klien }: FormUbahRekanan
     </>
   );
 
-  if (d.lifecycle_status !== "pending_verification") {
+  if (d.editable_fields.length === 0) {
     return (
       <Halaman judul="Ubah data rekanan" remah={remah} sub={sub}>
         <Alert variant="info" title="Data rekanan tidak dapat diubah">
-          Data hanya dapat diubah selama rekanan Menunggu verifikasi. Rekanan ini berstatus {st.label}.
+          Data hanya dapat diubah selama rekanan Menunggu verifikasi atau Aktif. Rekanan ini berstatus {st.label}.
         </Alert>
         <div>
           <Link className="rs-btn rs-btn--secondary" href={`/pendaftaran-rekanan/${partnerId}`} prefetch={false}>
@@ -163,16 +170,41 @@ export function FormUbahRekanan({ csrfToken, partnerId, klien }: FormUbahRekanan
     );
   }
 
-  const disetujui = d.license_documents.filter((x) => x.review_status === "approved").length;
+  const terkunci = kolomTerkunci(d.editable_fields);
+  const aktif = terkunci.size > 0;
   const jumlahGalat = Object.keys(gi).length;
   const berubah = info?.jenis === "galat" && info.g.kode === RC.dataRekananBerubah;
+  const akanDiperiksaUlang = !aktif && disetujui > 0 && identitasBerubah(awal, isian);
+
+  const catatanIdentitas =
+    aktif || disetujui === 0 ? null : akanDiperiksaUlang ? (
+      <Alert variant="warning" title={`${String(disetujui)} dokumen izin akan kembali ke Menunggu pemeriksaan`}>
+        Nama badan usaha atau jenis rekanan berubah. Setelah disimpan, persetujuan dokumen dibatalkan dan dokumen perlu diperiksa ulang terhadap
+        data baru sebelum rekanan dapat diverifikasi.
+      </Alert>
+    ) : (
+      <Alert variant="info" title={`${String(disetujui)} dokumen izin sudah disetujui`}>
+        Bila nama badan usaha atau jenis rekanan diubah, persetujuan dokumen dibatalkan dan dokumen kembali ke Menunggu pemeriksaan untuk
+        dicocokkan ulang dengan data baru. Nama tampil, alamat, dan zona waktu tidak memengaruhi dokumen.
+      </Alert>
+    );
+  const catatanZona =
+    aktif && isian.time_zone !== awal.time_zone ? (
+      <Alert variant="info" title="Zona waktu berubah">
+        Jadwal yang sudah dibuat tetap memakai zona waktu saat dijadwalkan. Zona waktu baru berlaku untuk jadwal yang dibuat sesudah perubahan ini.
+      </Alert>
+    ) : null;
 
   return (
     <Halaman
       judul="Ubah data rekanan"
       remah={remah}
       sub={sub}
-      bantu="Perbaiki data pendaftaran sebelum rekanan diverifikasi. Dokumen izin dan rekening penerima tidak berubah di sini."
+      bantu={
+        aktif
+          ? "Rekanan Aktif: hanya nama tampil, alamat, dan zona waktu yang dapat diperbarui."
+          : "Perbaiki data pendaftaran sebelum rekanan diverifikasi. Rekening penerima tidak berubah di sini."
+      }
     >
       <form
         className="bo-form bo-form-rekanan"
@@ -208,13 +240,22 @@ export function FormUbahRekanan({ csrfToken, partnerId, klien }: FormUbahRekanan
           ) : null}
         </div>
 
-        {disetujui > 0 ? (
-          <Alert variant="warning" title={`${String(disetujui)} dokumen izin sudah disetujui`}>
-            Bila nama badan usaha atau jenis rekanan berubah, pastikan dokumen yang sudah disetujui tetap sesuai sebelum memverifikasi rekanan.
+        {aktif ? (
+          <Alert variant="info" title="Sebagian data terkunci">
+            Nama badan usaha, jenis rekanan, dan sumber sistem tidak dapat diubah setelah rekanan Aktif. Dokumen izin tetap Disetujui. Setiap
+            perubahan tercatat di audit log.
           </Alert>
         ) : null}
 
-        <BagianDataRekanan isian={isian} galat={gi} ubah={ubah} idAwalan="ubah" />
+        <BagianDataRekanan
+          isian={isian}
+          galat={gi}
+          ubah={ubah}
+          idAwalan="ubah"
+          terkunci={terkunci}
+          catatanIdentitas={catatanIdentitas}
+          catatanZona={catatanZona}
+        />
 
         <div className="bo-tombol-baris">
           <Link className="rs-btn rs-btn--secondary" href={`/pendaftaran-rekanan/${partnerId}`} prefetch={false}>
