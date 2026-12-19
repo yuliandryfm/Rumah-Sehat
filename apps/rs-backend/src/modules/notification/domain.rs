@@ -50,11 +50,21 @@ pub enum NotificationEvent {
     /// pesanan korporat. Email memuat tanggal dan jam dalam zona waktu lokasi (AB-40) yang dibaca saat kirim, tanpa nama
     /// layanan (preseden US-1908); notifikasi di dalam aplikasi tanpa isi (jadwal dibuka dari layanan korporat di aplikasi).
     CorporateServiceScheduled,
+    /// Sistem rekanan mencatat pasien "Check-in" di pendaftaran klinik/lab (US-404 AC1; `[USER]` KEPUTUSAN-1831: di
+    /// dalam aplikasi saja, baris matriks EP-10 "Perubahan status lain"). Entitas = pesanan; isi tanpa nama layanan,
+    /// rekanan, atau waktu (dibaca di detail pendaftaran).
+    RegistrationCheckedIn,
+    /// Pendaftaran klinik/lab "Selesai", oleh sistem rekanan atau oleh sistem di akhir hari kalender rekanan (US-404
+    /// AC2; KEPUTUSAN-1831: di dalam aplikasi saja). Entitas = pesanan.
+    RegistrationCompleted,
+    /// Pendaftaran klinik/lab "Pasien tidak hadir" oleh sistem: pesanan ditutup tanpa refund (US-404 AC3, RF-03,
+    /// KEPUTUSAN-1827; KEPUTUSAN-1831: di dalam aplikasi saja). Entitas = pesanan.
+    RegistrationNoShow,
 }
 
 impl NotificationEvent {
     /// Semua kejadian.
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 12] = [
         Self::IdentityApproved,
         Self::IdentityRejected,
         Self::ComplaintReplied,
@@ -64,6 +74,9 @@ impl NotificationEvent {
         Self::CorporateServiceRescheduled,
         Self::PaymentSucceeded,
         Self::CorporateServiceScheduled,
+        Self::RegistrationCheckedIn,
+        Self::RegistrationCompleted,
+        Self::RegistrationNoShow,
     ];
 
     /// Kode tetap di payload, kunci deduplikasi, dan kolom `event_type`/`template_code` kotak notifikasi.
@@ -78,6 +91,9 @@ impl NotificationEvent {
             Self::CorporateServiceRescheduled => "corporate_service_rescheduled",
             Self::PaymentSucceeded => "payment_succeeded",
             Self::CorporateServiceScheduled => "corporate_service_scheduled",
+            Self::RegistrationCheckedIn => "registration_checked_in",
+            Self::RegistrationCompleted => "registration_completed",
+            Self::RegistrationNoShow => "registration_no_show",
         }
     }
 
@@ -97,7 +113,10 @@ impl NotificationEvent {
             | Self::CorporateServiceRescheduled
             | Self::PaymentSucceeded
             | Self::CorporateServiceScheduled => true,
-            Self::ComplaintReplied => false,
+            Self::ComplaintReplied
+            | Self::RegistrationCheckedIn
+            | Self::RegistrationCompleted
+            | Self::RegistrationNoShow => false,
         }
     }
 
@@ -112,7 +131,10 @@ impl NotificationEvent {
             | Self::AppointmentReminder
             | Self::CorporateServiceRescheduled
             | Self::PaymentSucceeded
-            | Self::CorporateServiceScheduled => true,
+            | Self::CorporateServiceScheduled
+            | Self::RegistrationCheckedIn
+            | Self::RegistrationCompleted
+            | Self::RegistrationNoShow => true,
         }
     }
 
@@ -133,7 +155,11 @@ impl NotificationEvent {
             Self::DataSubjectRequestCompleted | Self::DataSubjectRequestRejected => {
                 "data_subject_request"
             }
-            Self::AppointmentReminder | Self::PaymentSucceeded => "patient_order",
+            Self::AppointmentReminder
+            | Self::PaymentSucceeded
+            | Self::RegistrationCheckedIn
+            | Self::RegistrationCompleted
+            | Self::RegistrationNoShow => "patient_order",
             Self::CorporateServiceRescheduled | Self::CorporateServiceScheduled => {
                 "corporate_service"
             }
@@ -145,7 +171,10 @@ impl NotificationEvent {
         match self {
             Self::IdentityApproved => Some(catalog::identity_decision(true)),
             Self::IdentityRejected => Some(catalog::identity_decision(false)),
-            Self::ComplaintReplied => None,
+            Self::ComplaintReplied
+            | Self::RegistrationCheckedIn
+            | Self::RegistrationCompleted
+            | Self::RegistrationNoShow => None,
             Self::DataSubjectRequestCompleted => Some(catalog::data_subject_request_decision(true)),
             Self::DataSubjectRequestRejected => Some(catalog::data_subject_request_decision(false)),
             Self::AppointmentReminder => Some(catalog::appointment_reminder()),
@@ -387,6 +416,35 @@ mod tests {
             .filter(|x| *x != h)
         {
             assert!(!other.carries_subject(), "{other:?}");
+        }
+    }
+
+    // trace: US-404 AC1-AC3, KEPUTUSAN-1831 (Check-in, Selesai, Pasien tidak hadir: di dalam aplikasi saja, baris
+    // matriks EP-10 "Perubahan status lain"; tujuan = pesanan; tanpa ID entitas di payload karena tanpa email)
+    #[test]
+    fn registration_attendance_events_are_in_app_only_and_target_the_order() {
+        for (e, c) in [
+            (
+                NotificationEvent::RegistrationCheckedIn,
+                "registration_checked_in",
+            ),
+            (
+                NotificationEvent::RegistrationCompleted,
+                "registration_completed",
+            ),
+            (
+                NotificationEvent::RegistrationNoShow,
+                "registration_no_show",
+            ),
+        ] {
+            assert!(
+                e.shows_in_app() && !e.sends_email() && !e.carries_subject(),
+                "{e:?}"
+            );
+            assert_eq!(e.template(), None);
+            assert_eq!(e.target_type(), "patient_order");
+            assert_eq!(e.code(), c);
+            assert_eq!(NotificationEvent::parse(c), Some(e));
         }
     }
 

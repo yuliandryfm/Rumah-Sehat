@@ -8811,7 +8811,7 @@
           },
           "event_type": {
             "type": "string",
-            "description": "Kejadian matriks EP-10: `identity_approved`, `identity_rejected`, `complaint_replied`,\n`data_subject_request_completed`, `data_subject_request_rejected`, `appointment_reminder`,\n`corporate_service_rescheduled`, `payment_succeeded` (pembayaran pesanan berhasil; tujuan `patient_order`, bukti\npembayaran dibuka dari detail pesanan), `corporate_service_scheduled` (jadwal pertama layanan korporat\nditetapkan; tujuan `corporate_service`) (daftar bertambah).",
+            "description": "Kejadian matriks EP-10: `identity_approved`, `identity_rejected`, `complaint_replied`,\n`data_subject_request_completed`, `data_subject_request_rejected`, `appointment_reminder`,\n`corporate_service_rescheduled`, `payment_succeeded` (pembayaran pesanan berhasil; tujuan `patient_order`, bukti\npembayaran dibuka dari detail pesanan), `corporate_service_scheduled` (jadwal pertama layanan korporat\nditetapkan; tujuan `corporate_service`), `registration_checked_in`, `registration_completed`,\n`registration_no_show` (pendaftaran klinik/lab menjadi Check-in, Selesai, atau Pasien tidak hadir; tujuan\n`patient_order`; untuk tidak hadir aplikasi menyampaikan pesanan ditutup tanpa refund) (daftar bertambah).",
             "example": "identity_approved"
           },
           "is_read": {

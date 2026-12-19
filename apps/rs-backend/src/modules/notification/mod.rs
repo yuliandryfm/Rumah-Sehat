@@ -25,6 +25,9 @@
 //! US-1911 AC1 (`[USER]` KEPUTUSAN-1809): penetapan jadwal pertama pesanan korporat memberi tahu HR (email) dan peserta
 //! tertaut (email + di dalam aplikasi). Email memuat tanggal dan jam dalam zona waktu lokasi (nama layanan hanya untuk
 //! HR, preseden US-1908) yang dibaca saat kirim dari `corporate::api` (berkas `schedule`); payload job hanya membawa ID pesanan tambahan.
+//!
+//! US-404 (`[USER]` KEPUTUSAN-1831): pendaftaran klinik/lab menjadi Check-in, Selesai, atau Pasien tidak hadir memberi
+//! tahu pemilik akun pesanan di dalam aplikasi saja (tanpa email), dipasang modul `ordering` di transaksi transisinya.
 
 pub mod api;
 mod domain;

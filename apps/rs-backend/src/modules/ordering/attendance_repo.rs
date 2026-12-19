@@ -14,6 +14,8 @@ pub(super) struct CheckInRow {
     pub(super) order_number: String,
     pub(super) order_kind: String,
     pub(super) care_recipient_id: Option<Uuid>,
+    /// Pasien pemilik pesanan (penerima notifikasi lewat akunnya, KEPUTUSAN-1831).
+    pub(super) patient_id: Uuid,
     pub(super) status: String,
     pub(super) service_external_id: String,
     pub(super) slot_external_id: String,
@@ -35,7 +37,7 @@ pub(super) async fn lock_by_check_in_code(
 ) -> Result<Option<CheckInRow>, RepoError> {
     sqlx::query_as!(
         CheckInRow,
-        r#"SELECT o.id AS order_id, o.order_number, o.order_kind, o.care_recipient_id, s.status,
+        r#"SELECT o.id AS order_id, o.order_number, o.order_kind, o.care_recipient_id, o.patient_id, s.status,
                   a.partner_service_external_id AS service_external_id,
                   a.partner_slot_external_id AS slot_external_id,
                   a.scheduled_start_at, a.scheduled_end_at, a.time_zone,

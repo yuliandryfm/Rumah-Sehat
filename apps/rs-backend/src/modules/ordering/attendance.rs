@@ -13,6 +13,14 @@
 //!   yang belum diterima tidak disentuh: US-402 AC3 (RF-18) atau tindak lanjut manual tim RS untuk rekanan tanpa
 //!   integrasi.
 //!
+//! Setiap perubahan status yang benar-benar diterapkan (Check-in, Selesai, Pasien tidak hadir) memberi tahu akun pemilik
+//! pesanan di dalam aplikasi saja (`[USER]` KEPUTUSAN-1831, matriks EP-10 "Perubahan status lain") lewat
+//! `notification::api::notify_patient` di transaksi transisi yang sama. Jalur tanpa perubahan (`Unchanged`, penolakan,
+//! pesanan yang dilewati pekerja) tidak memberi tahu, sehingga kiriman ulang rekanan dan putaran pekerja bersamaan
+//! menghasilkan tepat satu notifikasi per transisi (penjaganya kunci `FOR UPDATE` dan versi status). Penerima = akun
+//! pasien pemilik pesanan, juga bila penerima layanannya anggota keluarga (pola "Pembayaran berhasil", US-804 AC1);
+//! pemilik tanpa akun (dihapus/dianonimkan) = tanpa notifikasi, status tetap berubah.
+//!
 //! Waktu dari `Clock` (KEPUTUSAN-131); hari kalender dihitung database dari zona waktu salinan jadwal (`appointment.
 //! time_zone`, AB-40). Tanpa data pribadi di event dan log (hanya ID, status, dan kode alasan).
 
@@ -23,12 +31,14 @@ use super::payment_link::{PATIENT_ORDER_ENTITY, SystemTransitionError, system_tr
 use super::repo::{OrderStatusStore, RepoError};
 use super::service::PATIENT_ORDER_POLICY;
 use crate::modules::integration_gateway::api::OutboundMessageType;
+use crate::modules::notification::api::{NotificationEvent, notify_patient};
 use crate::modules::platform::api as platform;
+use crate::modules::profile::api as profile;
 use audit::{
     Actor, AuditContext, AuditEvent, AuditedTxError, Code, EventCode, FieldChange, ObjectRef,
     Outcome, Source, SourceComponent, Subject, Value, in_audited_tx,
 };
-use foundation::{Clock, CorrelationId, Uuid, new_id};
+use foundation::{Clock, CorrelationId, FixedClock, Uuid, new_id};
 use sqlx::{PgConnection, PgPool};
 use status_flow::{TransitionError, TransitionRules};
 use std::collections::HashSet;
@@ -194,6 +204,29 @@ pub fn normalize_check_in_code(raw: &str) -> Option<String> {
         .then_some(upper)
 }
 
+/// Galat pemberitahuan pemilik pesanan (tanpa isi): transaksi transisi dibatalkan dan dicoba lagi.
+struct NoticeFailed;
+
+/// Memberi tahu akun pemilik pesanan `order_id` (pasien `patient_id`) atas `event` di transaksi `conn` transisi itu
+/// (KEPUTUSAN-1831). Panggil hanya sesudah transisi benar-benar diterapkan. Pemilik tanpa akun = tanpa notifikasi.
+async fn notify_owner(
+    conn: &mut PgConnection,
+    patient_id: Uuid,
+    order_id: Uuid,
+    event: NotificationEvent,
+    now: OffsetDateTime,
+) -> Result<(), NoticeFailed> {
+    let Some(account_id) = profile::account_id_of_patient(&mut *conn, patient_id)
+        .await
+        .map_err(|_| NoticeFailed)?
+    else {
+        return Ok(());
+    };
+    notify_patient(conn, event, account_id, order_id, &FixedClock::new(now))
+        .await
+        .map_err(|_| NoticeFailed)
+}
+
 fn code(v: &str) -> Result<Code, PartnerStatusError> {
     Code::new(v).map_err(|_| PartnerStatusError::Internal("audit_code"))
 }
@@ -309,14 +342,16 @@ pub async fn apply_partner_status_in_tx(
             view: view_of(&row, current),
         });
     }
-    let (allowed, action) = match reported {
+    let (allowed, action, notice) = match reported {
         PartnerReportedStatus::CheckedIn => (
             PartnerChecksIn.allows(Some(current), target),
             CHECKED_IN_ACTION,
+            NotificationEvent::RegistrationCheckedIn,
         ),
         PartnerReportedStatus::Completed => (
             CheckedInCompletes.allows(Some(current), target),
             COMPLETED_ACTION,
+            NotificationEvent::RegistrationCompleted,
         ),
     };
     if !allowed {
@@ -358,6 +393,9 @@ pub async fn apply_partner_status_in_tx(
         }
     }
     .map_err(transition_failure)?;
+    notify_owner(&mut *conn, row.patient_id, row.order_id, notice, now)
+        .await
+        .map_err(|NoticeFailed| PartnerStatusError::Unavailable)?;
     let event = partner_event(
         action,
         Outcome::success(),
@@ -461,7 +499,7 @@ async fn close_one(
             if !eligible {
                 return Err(Fail::Skip);
             }
-            let (event, _) = match closure {
+            let (event, locked) = match closure {
                 Closure::DayEnded => {
                     system_transition(
                         &mut *conn,
@@ -490,6 +528,13 @@ async fn close_one(
                 }
             }
             .map_err(system_error)?;
+            let notice = match closure {
+                Closure::DayEnded => NotificationEvent::RegistrationCompleted,
+                Closure::NoShow => NotificationEvent::RegistrationNoShow,
+            };
+            notify_owner(&mut *conn, locked.patient_id, order_id, notice, now)
+                .await
+                .map_err(|NoticeFailed| Fail::Error(OrderingError::Database))?;
             Ok(((), vec![event]))
         })
     })

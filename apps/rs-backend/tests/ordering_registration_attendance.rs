@@ -9,13 +9,17 @@
 //! waktu jadwal, lalu selesai; kiriman ulang = respons sama tanpa efek kedua; status yang sama = `changed=false`;
 //! pasien melihat status "Check-in" tanpa kode; pekerja menjadikan "Check-in" → "Selesai" di akhir hari kalender
 //! rekanan (zona waktu berbeda) dan "Terkonfirmasi" → "Pasien tidak hadir" setelah jadwal berakhir hanya bila pesan
-//! "pesanan terbayar" sudah diterima rekanan; dua putaran bersamaan = satu perubahan.
+//! "pesanan terbayar" sudah diterima rekanan; dua putaran bersamaan = satu perubahan. Setiap perubahan memberi tahu akun
+//! pemilik pesanan di dalam aplikasi (KEPUTUSAN-1831): tepat satu notifikasi per transisi, juga untuk penerima layanan
+//! anggota keluarga, dan tampil di kotak notifikasi pemilik saja.
 //!
 //! Negatif: kode rekanan lain dan kode tidak ada `422` dengan jawaban sama tanpa efek; bentuk kode dan status salah
 //! `422`; tanggal lain (termasuk tanggal UTC sama tetapi tanggal lokal beda) `409 3223`; belum dibayar, dibatalkan,
 //! selesai sebelum check-in, check-in sesudah selesai `409 3224` dengan E-09 hasil gagal; kunci sama isi berbeda `409
 //! 3006`; tanpa kunci `400 1003`; token pasien `401`. Pekerja: belum diterima rekanan, pesan ditinggalkan, rekanan
-//! tanpa integrasi, jadwal belum berakhir, dan hari kalender belum berakhir tidak diubah.
+//! tanpa integrasi, jadwal belum berakhir, dan hari kalender belum berakhir tidak diubah. Notifikasi: kiriman ulang,
+//! `changed=false`, penolakan, dua kiriman bersamaan dengan kunci berbeda, putaran pekerja bersamaan, dan pesanan yang
+//! dilewati tidak menambah notifikasi; pasien lain tidak melihatnya.
 //!
 //! Isolasi (DB dipakai bersama secara paralel): test API memakai jadwal tahun 2005, test pekerja tahun 2003 (lebih awal
 //! dari data test lain, sehingga putaran pekerja di sini hanya mengubah pesanannya sendiri); semua pemeriksaan per
@@ -97,6 +101,7 @@ struct Partner {
 
 struct Order {
     id: Uuid,
+    account: Uuid,
     sub: String,
     recipient: Uuid,
     code: String,
@@ -274,6 +279,18 @@ impl World {
 
     /// Pasien baru dengan satu pendaftaran klinik di rekanan `p` berjadwal `start` (30 menit) dan status `fate`.
     async fn order(&self, p: &Partner, start: OffsetDateTime, tz: &str, fate: Fate) -> Order {
+        self.order_for(p, start, tz, fate, false).await
+    }
+
+    /// Seperti [`Self::order`]; `family` = penerima layanan anggota keluarga pemilik akun (anak).
+    async fn order_for(
+        &self,
+        p: &Partner,
+        start: OffsetDateTime,
+        tz: &str,
+        fate: Fate,
+        family: bool,
+    ) -> Order {
         let (account, patient, recipient, id) = (new_id(), new_id(), new_id(), new_id());
         let sub = format!("pasien-datang-{}", random_hex(8));
         sqlx::query(
@@ -296,11 +313,13 @@ impl World {
         .await
         .unwrap();
         sqlx::query(
-            "INSERT INTO app.care_recipient (id, patient_id, is_account_owner, full_name, birth_date, sex) \
-             VALUES ($1, $2, true, 'Pasien Kedatangan Sintetis', DATE '1990-01-01', 'female')",
+            "INSERT INTO app.care_recipient (id, patient_id, is_account_owner, relationship, full_name, birth_date, sex) \
+             VALUES ($1, $2, NOT $3, CASE WHEN $3 THEN 'child' END, 'Pasien Kedatangan Sintetis', DATE '1990-01-01', \
+                     'female')",
         )
         .bind(recipient)
         .bind(patient)
+        .bind(family)
         .execute(&self.app)
         .await
         .unwrap();
@@ -398,6 +417,7 @@ impl World {
         }
         Order {
             id,
+            account,
             sub,
             recipient,
             code,
@@ -478,6 +498,44 @@ impl World {
         .unwrap()
     }
 
+    /// Notifikasi di dalam aplikasi untuk pesanan `order`: `(akun penerima, event_type, template_code, target_type)`
+    /// urut waktu.
+    async fn notices(&self, order: Uuid) -> Vec<(Uuid, String, String, Option<String>)> {
+        sqlx::query_as(
+            "SELECT recipient_account_id, event_type, template_code, target_type FROM app.in_app_notification \
+              WHERE target_id = $1 ORDER BY created_at, id",
+        )
+        .bind(order)
+        .fetch_all(&self.app)
+        .await
+        .unwrap()
+    }
+
+    /// Kotak notifikasi pasien `o` lewat API: `(event_type, target_type, target_id)` halaman pertama (100 item).
+    async fn inbox(&self, o: &Order) -> Vec<(String, String, String)> {
+        let t = token(&self.keys.pasien, PASIEN_ISS, PASIEN_AUD, &o.sub);
+        let r = common::request(
+            self.addr.unwrap(),
+            "GET",
+            "/patient/v1/notifications?limit=100",
+            &[&format!("Authorization: Bearer {t}")],
+        )
+        .await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        r.json()["data"]["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|i| {
+                (
+                    i["event_type"].as_str().unwrap_or_default().to_string(),
+                    i["target_type"].as_str().unwrap_or_default().to_string(),
+                    i["target_id"].as_str().unwrap_or_default().to_string(),
+                )
+            })
+            .collect()
+    }
+
     async fn error_log(&self, partner: Uuid) -> Vec<(String, String, i16)> {
         sqlx::query_as(
             "SELECT message_type, error_code, http_status FROM app.integration_error_log \
@@ -529,6 +587,16 @@ fn display(code: &str) -> String {
 
 fn key() -> String {
     format!("datang-{}", random_hex(8))
+}
+
+/// Notifikasi di dalam aplikasi yang diharapkan untuk akun `account`.
+fn notice(account: Uuid, event: &str) -> (Uuid, String, String, Option<String>) {
+    (
+        account,
+        event.to_string(),
+        event.to_string(),
+        Some("patient_order".to_string()),
+    )
 }
 
 // trace: US-404 AC1, AC2, AC4; US-1404 AC1, AC2; PRD §3.6 "Pendaftaran klinik dan lab"; AB-36, AB-40; ADR-014 butir 3,
@@ -596,6 +664,11 @@ async fn partner_checks_in_and_completes_on_the_service_day_and_wrong_requests_a
         !ev[0].to_string().contains(&a.code),
         "kode check-in tidak boleh di audit"
     );
+    // Pemilik akun diberi tahu di dalam aplikasi, sekali, tujuan = pesanan (KEPUTUSAN-1831).
+    assert_eq!(
+        w.notices(a.id).await,
+        vec![notice(a.account, "registration_checked_in")]
+    );
 
     // Pasien melihat "Check-in"; kode tidak lagi tampil (hanya saat Terkonfirmasi).
     w.quote(&p, a.id).await;
@@ -633,6 +706,8 @@ async fn partner_checks_in_and_completes_on_the_service_day_and_wrong_requests_a
         .await;
     assert_eq!(r2.json()["data"], r.json()["data"]);
     assert_eq!(w.history(a.id).await.len(), 3);
+    // Kiriman ulang dan changed=false tidak memberi tahu lagi.
+    assert_eq!(w.notices(a.id).await.len(), 1);
 
     // Selesai dari sistem rekanan.
     let r = w
@@ -644,6 +719,13 @@ async fn partner_checks_in_and_completes_on_the_service_day_and_wrong_requests_a
     let ev = w.events_of(a.id, "patient_order_completed").await;
     assert_eq!(ev.len(), 1);
     audit_support::assert_event_complete(&ev[0], "e_09");
+    assert_eq!(
+        w.notices(a.id).await,
+        vec![
+            notice(a.account, "registration_checked_in"),
+            notice(a.account, "registration_completed")
+        ]
+    );
 
     // Negatif: check-in sesudah selesai → 3224, E-09 hasil gagal, tanpa perubahan, tercatat di log galat integrasi.
     let r = w
@@ -662,6 +744,8 @@ async fn partner_checks_in_and_completes_on_the_service_day_and_wrong_requests_a
         "{}",
         ev[0]
     );
+    // Penolakan tidak memberi tahu.
+    assert_eq!(w.notices(a.id).await.len(), 2);
 
     // Negatif: kode pesanan rekanan lain = kode tidak ada (jawaban sama, tanpa efek).
     let b = w
@@ -714,6 +798,32 @@ async fn partner_checks_in_and_completes_on_the_service_day_and_wrong_requests_a
             .await
             .is_empty()
     );
+    assert!(w.notices(b.id).await.is_empty());
+
+    // Kotak notifikasi lewat API: pemilik melihat keduanya (terbaru dulu); pasien lain tidak melihatnya.
+    let a_id = a.id.to_string();
+    let own: Vec<_> = w
+        .inbox(&a)
+        .await
+        .into_iter()
+        .filter(|(_, _, t)| *t == a_id)
+        .collect();
+    assert_eq!(
+        own,
+        vec![
+            (
+                "registration_completed".to_string(),
+                "patient_order".to_string(),
+                a_id.clone()
+            ),
+            (
+                "registration_checked_in".to_string(),
+                "patient_order".to_string(),
+                a_id.clone()
+            ),
+        ]
+    );
+    assert!(w.inbox(&b).await.iter().all(|(_, _, t)| *t != a_id));
     let log = w.error_log(other.id).await;
     assert!(
         log.iter()
@@ -787,6 +897,7 @@ async fn partner_checks_in_and_completes_on_the_service_day_and_wrong_requests_a
             .await;
         assert_eq!((r.status, rc(&r).as_str()), (409, "3223"), "{}", r.body);
         assert_eq!(w.status(o.id).await, "confirmed");
+        assert!(w.notices(o.id).await.is_empty());
         let ev = w.events_of(o.id, "patient_order_status_rejected").await;
         assert_eq!(ev.len(), 1);
         assert_eq!(ev[0]["outcome_reason_code"], "not_service_day", "{}", ev[0]);
@@ -835,7 +946,40 @@ async fn partner_checks_in_and_completes_on_the_service_day_and_wrong_requests_a
             .await;
         assert_eq!((r.status, rc(&r).as_str()), (409, "3224"), "{}", r.body);
         assert_eq!(w.status(o.id).await, before);
+        assert!(w.notices(o.id).await.is_empty());
     }
+
+    // Dua kiriman check-in bersamaan dengan kunci berbeda: satu berubah, satu changed=false; satu notifikasi.
+    let c = w
+        .order(
+            &p,
+            datetime!(2005-03-01 06:00 UTC),
+            "Asia/Jakarta",
+            Fate::Confirmed,
+        )
+        .await;
+    let (k3, k4, both) = (key(), key(), body(&c.code, "checked_in"));
+    let (r1, r2) = tokio::join!(
+        w.send(&bearer, Some(k3.as_str()), &both),
+        w.send(&bearer, Some(k4.as_str()), &both)
+    );
+    assert_eq!(
+        (r1.status, r2.status),
+        (200, 200),
+        "{} {}",
+        r1.body,
+        r2.body
+    );
+    let mut changed = [
+        r1.json()["data"]["changed"].as_bool().unwrap(),
+        r2.json()["data"]["changed"].as_bool().unwrap(),
+    ];
+    changed.sort_unstable();
+    assert_eq!(changed, [false, true]);
+    assert_eq!(
+        w.notices(c.id).await,
+        vec![notice(c.account, "registration_checked_in")]
+    );
 }
 
 // trace: US-404 AC2 (akhir hari kalender rekanan), AC3 (RF-03, hanya pesanan yang sudah diterima sistem rekanan);
@@ -882,6 +1026,11 @@ async fn worker_completes_at_partner_day_end_and_marks_no_show_only_after_partne
     let unpaid = w
         .order(&jakarta, start, "Asia/Jakarta", Fate::AwaitingPayment)
         .await;
+    // Penerima layanan anggota keluarga: pemilik akun yang diberi tahu.
+    let family = w
+        .order_for(&jakarta, start, "Asia/Jakarta", Fate::Confirmed, true)
+        .await;
+    w.paid_message(jakarta.id, family.id, "delivered").await;
 
     // 23:59 WIB = 01:59 WIT hari berikutnya: hanya hari WIT yang sudah berakhir.
     let before_wib_midnight = FixedClock::new(datetime!(2003-05-10 16:59 UTC));
@@ -909,6 +1058,21 @@ async fn worker_completes_at_partner_day_end_and_marks_no_show_only_after_partne
         &w.events_of(in_wit.id, "patient_order_completed").await[0],
         "e_09",
     );
+    assert_eq!(
+        w.notices(in_wit.id).await,
+        vec![notice(in_wit.account, "registration_completed")]
+    );
+    for o in [
+        &in_wib,
+        &received,
+        &abandoned,
+        &not_integrated,
+        &later,
+        &unpaid,
+        &family,
+    ] {
+        assert!(w.notices(o.id).await.is_empty());
+    }
 
     // Tengah malam WIB: hari WIB berakhir; dua putaran bersamaan = satu perubahan per pesanan.
     let midnight = FixedClock::new(datetime!(2003-05-10 17:00 UTC));
@@ -947,6 +1111,23 @@ async fn worker_completes_at_partner_day_end_and_marks_no_show_only_after_partne
     for o in [&abandoned, &not_integrated, &later] {
         assert_eq!(w.status(o.id).await, "confirmed");
     }
+    // Satu notifikasi per transisi meski dua putaran bersamaan; pesanan yang dilewati tanpa notifikasi.
+    for o in [&in_wib, &in_wit] {
+        assert_eq!(
+            w.notices(o.id).await,
+            vec![notice(o.account, "registration_completed")]
+        );
+    }
+    assert_eq!(w.status(family.id).await, "patient_no_show");
+    for o in [&received, &family] {
+        assert_eq!(
+            w.notices(o.id).await,
+            vec![notice(o.account, "registration_no_show")]
+        );
+    }
+    for o in [&abandoned, &not_integrated, &later, &unpaid] {
+        assert!(w.notices(o.id).await.is_empty());
+    }
 
     // Slot `later` (03:00 WIB 11 Mei) sudah berakhir tetapi hari 11 Mei WIB belum: tetap Terkonfirmasi.
     let after_later_slot = FixedClock::new(datetime!(2003-05-10 20:30 UTC));
@@ -962,10 +1143,21 @@ async fn worker_completes_at_partner_day_end_and_marks_no_show_only_after_partne
     assert_eq!(w.status(later.id).await, "patient_no_show");
     assert_eq!(w.status(abandoned.id).await, "confirmed");
     assert_eq!(w.status(not_integrated.id).await, "confirmed");
+    assert_eq!(
+        w.notices(later.id).await,
+        vec![notice(later.account, "registration_no_show")]
+    );
+    // Putaran ulang sesudahnya tidak memberi tahu lagi.
+    sweep_registration_attendance(&w.app, &next_day, settings)
+        .await
+        .unwrap();
+    for o in [&in_wib, &in_wit, &received, &family, &later] {
+        assert_eq!(w.notices(o.id).await.len(), 1);
+    }
 
     // Kebersihan: pesan outbox sintetis dihapus (tidak pernah pending).
     sqlx::query("DELETE FROM app.integration_outbox WHERE entity_id = ANY($1)")
-        .bind(vec![received.id, abandoned.id, later.id])
+        .bind(vec![received.id, abandoned.id, later.id, family.id])
         .execute(&w.app)
         .await
         .unwrap();
