@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.partner_slot (id, partner_id, service_external_id, external_id, start_at, end_at, time_zone, synced_at) VALUES ($1, $2, 'LAYANAN-UJI', 'SLOT-UJI-RV', '2027-01-12 01:00:00+00', '2027-01-12 02:00:00+00', 'Asia/Makassar', now())",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "b26dca2b24ab941e6c53c6c89a9fcfda594e6888071fa51230cf821e6f27b977"
+}

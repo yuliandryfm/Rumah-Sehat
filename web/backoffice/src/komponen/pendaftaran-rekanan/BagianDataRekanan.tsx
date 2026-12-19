@@ -21,7 +21,7 @@ export interface BagianDataRekananProps {
   readonly ubah: <K extends keyof IsianDataRekanan>(k: K, v: IsianDataRekanan[K]) => void;
   /** Awalan ID judul bagian (unik per halaman). */
   readonly idAwalan: string;
-  /** Data yang tidak dapat diubah (rekanan Aktif, KEPUTUSAN-1823): ditampilkan sebagai nilai, bukan isian. */
+  /** Data yang tidak dapat diubah (sumber sistem rekanan yang pernah Aktif, KEPUTUSAN-1823/1832): ditampilkan sebagai nilai, bukan isian. */
   readonly terkunci?: ReadonlySet<KolomTerkunci>;
   /** Keterangan di bawah bagian identitas (mis. akibat perubahan nama badan pada dokumen izin). */
   readonly catatanIdentitas?: ReactNode;
@@ -43,7 +43,7 @@ function NilaiTerkunci({ id, label, nilai, galat }: { readonly id: string; reado
       </div>
       <p className="bo-terkunci__nilai">{nilai}</p>
       <p className="bo-sub" id={`${id}-ket`}>
-        Tidak dapat diubah setelah rekanan Aktif.
+        Tidak dapat diubah setelah rekanan pernah Aktif.
       </p>
       {galat === undefined ? null : (
         <p className="rs-field__error">

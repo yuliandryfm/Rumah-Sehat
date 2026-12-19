@@ -10,7 +10,8 @@
 //!   lain (CR-057 Paket 1, US-1923, empat mata). Detail pendaftaran hanya menampilkan ringkasannya (4 digit terakhir).
 //! - **Jenis dokumen**: daftar dokumen wajib per jenis rekanan `[TIDAK DIKETAHUI]` (L-02, L-03; AC4), sehingga hanya
 //!   satu kode umum `business_license` ("dokumen izin usaha", kata AC1) yang diterima sampai daftar itu ditetapkan.
-//! - **Hapus lunak** (ADR-003, kontrak TD-92): hanya pendaftaran yang masih Menunggu verifikasi atau Ditolak (TD-656);
+//! - **Hapus lunak** (ADR-003, kontrak TD-92): hanya pendaftaran yang masih Menunggu verifikasi atau Ditolak (TD-656)
+//!   dan belum pernah Aktif (KEPUTUSAN-1832: rekanan yang dikembalikan ke verifikasi tidak dihapus lewat jalur ini);
 //!   rekanan Aktif/Nonaktif dinonaktifkan lewat US-207. Kunci baris rekanan `FOR UPDATE` diambil di transaksi yang sama
 //!   dengan `UPDATE`, sehingga bentrok dengan `FOR SHARE` pengisian layanan dan rekening (review DBA C-1). E-16.
 //! - **URL unduh dokumen izin**: E-05 (tenant = rekanan, tanpa subjek) di-commit sebelum URL terbit (modul platform).
@@ -1011,8 +1012,16 @@ pub(super) async fn register(
     }
 }
 
-/// Hapus lunak pendaftaran yang masih Menunggu verifikasi atau Ditolak (ADR-003, kontrak TD-92; Ditolak sejak TD-656).
-/// Status lain `3005`; rekanan tidak ada atau sudah terhapus `404`. E-16.
+/// Pendaftaran yang boleh dihapus lunak: Menunggu verifikasi atau Ditolak, dan belum pernah Aktif. Rekanan yang
+/// dikembalikan ke verifikasi setelah Aktif (KEPUTUSAN-1832) tetap memiliki layanan, pesanan, dan riwayat, sehingga
+/// tidak dihapus lewat jalur pendaftaran (`3005`), sekalipun kemudian Ditolak.
+fn deletable(lifecycle_status: &str, reverified: bool) -> bool {
+    !reverified && matches!(lifecycle_status, "pending_verification" | "rejected")
+}
+
+/// Hapus lunak pendaftaran yang masih Menunggu verifikasi atau Ditolak (ADR-003, kontrak TD-92; Ditolak sejak TD-656),
+/// kecuali rekanan yang pernah Aktif lalu dikembalikan ke verifikasi ([`deletable`]). Selain itu `3005`; rekanan tidak
+/// ada atau sudah terhapus `404`. E-16.
 pub(super) async fn delete(
     pool: &PgPool,
     clock: &dyn Clock,
@@ -1027,10 +1036,10 @@ pub(super) async fn delete(
     let now = clock.now();
     let result = in_audited_tx(pool, clock, move |conn| {
         Box::pin(async move {
-            let status = repo::lock_partner_for_delete(conn, partner_id)
+            let locked = repo::lock_partner_for_delete(conn, partner_id)
                 .await?
                 .ok_or(CatalogError::NotFound)?;
-            if status != "pending_verification" && status != "rejected" {
+            if !deletable(&locked.lifecycle_status, locked.reverified) {
                 return Err(CatalogError::Conflict);
             }
             repo::soft_delete_partner(conn, partner_id, me, &reason, now).await?;
@@ -1425,6 +1434,20 @@ mod tests {
         assert!(expired(Some(time::macros::date!(2026 - 12 - 13)), now));
         assert!(!expired(Some(time::macros::date!(2026 - 12 - 14)), now));
         assert!(!expired(None, now));
+    }
+
+    // trace: TD-92, TD-656, TD-764 / KEPUTUSAN-1832 negatif (hapus hanya pendaftaran Menunggu atau Ditolak yang belum
+    // pernah Aktif)
+    #[test]
+    fn only_never_active_pending_or_rejected_registrations_are_deletable() {
+        assert!(deletable("pending_verification", false));
+        assert!(deletable("rejected", false));
+        for s in ["active", "inactive", "", "lain"] {
+            assert!(!deletable(s, false), "{s}");
+        }
+        for s in ["pending_verification", "rejected", "active", "inactive"] {
+            assert!(!deletable(s, true), "{s}");
+        }
     }
 
     #[test]

@@ -296,6 +296,8 @@ tests = [
 # US-205 AC1 / TD-656 (KEPUTUSAN-1821): E-10 `partner_updated` saat Verifikator mengubah data pendaftaran rekanan.
 # TD-761: data rekanan Aktif (nama tampil, alamat, zona waktu; KEPUTUSAN-1823) dan E-10
 # `partner_license_document_review_revoked` saat dokumen Disetujui kembali Menunggu pemeriksaan (KEPUTUSAN-1824).
+# TD-764 (KEPUTUSAN-1832): E-10 `partner_returned_to_verification` (status Aktif -> Menunggu verifikasi) saat nama badan
+# usaha atau jenis rekanan Aktif diubah dengan konfirmasi.
 [[emitter]]
 file = "apps/rs-backend/src/modules/catalog/onboarding_edit.rs"
 codes = ["E10"]
@@ -303,6 +305,8 @@ tests = [
   "apps/rs-backend/tests/catalog_partner_onboarding.rs::verifier_edits_pending_registration_with_version_check_and_audit",
   "apps/rs-backend/tests/catalog_partner_onboarding.rs::verifier_edits_active_partner_display_address_and_time_zone_only",
   "apps/rs-backend/tests/catalog_partner_onboarding.rs::identity_change_returns_approved_documents_to_review_and_stale_decisions_are_refused",
+  "apps/rs-backend/tests/catalog_partner_onboarding.rs::active_partner_identity_change_returns_partner_to_verification",
+  "apps/rs-backend/tests/catalog_partner_onboarding.rs::active_partner_outlet_change_returns_to_verification_without_revoking_documents",
 ]
 
 # US-812 AC1 (PRD §3.7): E-14 perubahan dan pembatalan parameter bisnis dengan nilai lama dan baru.

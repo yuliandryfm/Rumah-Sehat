@@ -18,6 +18,7 @@ import {
   hariIniWib,
   identitasBerubah,
   isianDariDetail,
+  kembaliKeVerifikasi,
   kolomTerkunci,
   tanpaPerubahan,
   validasiDataRekanan,
@@ -53,7 +54,8 @@ const DOK = "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f2c02";
 const LAMPAU = "2026-12-01T03:00:00Z";
 const VERSI = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 const SEMUA_FIELD = ["legal_name", "display_name", "partner_type", "address_line", "province_name", "city_name", "postal_code", "time_zone", "system_source"] as const;
-const FIELD_AKTIF = ["display_name", "address_line", "province_name", "city_name", "postal_code", "time_zone"] as const;
+const FIELD_AKTIF = ["legal_name", "display_name", "partner_type", "address_line", "province_name", "city_name", "postal_code", "time_zone"] as const;
+const FIELD_VERIFIKASI_ULANG = ["legal_name", "partner_type"] as const;
 
 const ok = <T,>(data: T): Promise<Hasil<T>> => Promise.resolve({ ok: true, data });
 const gagal = (status: number, kode: string | null, isian: Gagal["isian"] = []): Promise<Gagal> =>
@@ -71,6 +73,7 @@ const ringkasan = (o: Partial<RingkasanPendaftaran> = {}): RingkasanPendaftaran 
   lifecycle_status: "pending_verification",
   integration_status: "not_started",
   registered_at: LAMPAU,
+  reverification_requested_at: null,
   license_document_count: 1,
   conditions: { documents_approved: false, margin_configured: true, integration_active: false },
   ...o,
@@ -92,6 +95,7 @@ const detail = (o: Partial<DetailPendaftaran> = {}): DetailPendaftaran => ({
   status_reason: null,
   integration_status: "not_started",
   registered_at: LAMPAU,
+  reverification_requested_at: null,
   license_documents: [
     {
       license_document_id: DOK,
@@ -109,8 +113,22 @@ const detail = (o: Partial<DetailPendaftaran> = {}): DetailPendaftaran => ({
   conditions: { documents_approved: false, margin_configured: true, integration_active: false },
   data_version: VERSI,
   editable_fields: [...SEMUA_FIELD],
+  reverification_fields: [],
   ...o,
 });
+
+/** Rekanan Aktif dengan dokumen izin Disetujui (KEPUTUSAN-1832). */
+const detailAktif = (o: Partial<DetailPendaftaran> = {}): DetailPendaftaran => {
+  const d = detail();
+  return detail({
+    lifecycle_status: "active",
+    editable_fields: [...FIELD_AKTIF],
+    reverification_fields: [...FIELD_VERIFIKASI_ULANG],
+    license_documents: d.license_documents.map((x) => ({ ...x, review_status: "approved" as const, reviewed_at: LAMPAU })),
+    conditions: { ...d.conditions, documents_approved: true },
+    ...o,
+  });
+};
 
 function klien(o: Partial<KlienPendaftaranRekanan> = {}): KlienPendaftaranRekanan {
   const tolak = () => gagal(500, null);
@@ -265,13 +283,29 @@ describe("model pendaftaran rekanan", () => {
 
   test("model: kolom terkunci dari editable_fields; identitas berubah hanya untuk nama badan dan jenis", () => {
     expect([...kolomTerkunci([...SEMUA_FIELD])]).toEqual([]);
-    expect([...kolomTerkunci([...FIELD_AKTIF])]).toEqual(["legal_name", "partner_type", "system_source"]);
+    expect([...kolomTerkunci([...FIELD_AKTIF])]).toEqual(["system_source"]);
     expect([...kolomTerkunci([])]).toEqual(["legal_name", "partner_type", "system_source"]);
     const a = isianDariDetail(detail());
     expect(identitasBerubah(a, { ...a, legal_name: " PT Klinik Sehat Sentosa " })).toBe(false);
     expect(identitasBerubah(a, { ...a, display_name: "Lain", also_outlet: false, time_zone: "Asia/Makassar" })).toBe(false);
     expect(identitasBerubah(a, { ...a, legal_name: "PT Lain" })).toBe(true);
     expect(identitasBerubah(a, { ...a, partner_type: "lab" })).toBe(true);
+  });
+
+  // trace: TD-764 / KEPUTUSAN-1832 (kembali ke verifikasi: nama badan atau jenis termasuk sekaligus outlet, hanya bila
+  // server menyatakannya lewat reverification_fields)
+  test("model: kembali ke verifikasi hanya untuk nama badan dan jenis (termasuk sekaligus outlet) dari reverification_fields", () => {
+    const a = isianDariDetail(detail());
+    const k = [...FIELD_VERIFIKASI_ULANG];
+    expect(kembaliKeVerifikasi(k, a, { ...a })).toBe(false);
+    expect(kembaliKeVerifikasi(k, a, { ...a, legal_name: " PT Klinik Sehat Sentosa " })).toBe(false);
+    expect(kembaliKeVerifikasi(k, a, { ...a, display_name: "Lain", address_line: "Jl. Lain", time_zone: "Asia/Makassar" })).toBe(false);
+    expect(kembaliKeVerifikasi(k, a, { ...a, legal_name: "PT Lain" })).toBe(true);
+    expect(kembaliKeVerifikasi(k, a, { ...a, partner_type: "lab", also_outlet: false })).toBe(true);
+    expect(kembaliKeVerifikasi(k, a, { ...a, also_outlet: false })).toBe(true);
+    // Status selain Aktif: server mengirim daftar kosong, layar tidak pernah meminta konfirmasi.
+    expect(kembaliKeVerifikasi([], a, { ...a, legal_name: "PT Lain", partner_type: "lab" })).toBe(false);
+    expect(kembaliKeVerifikasi(["legal_name"], a, { ...a, partner_type: "lab" })).toBe(false);
   });
 
   test("klien: daftar dan buka dokumen lewat BFF", async () => {
@@ -757,22 +791,21 @@ describe("FormUbahRekanan (TD-656)", () => {
     expect(await screen.findByText("1 dokumen izin akan kembali ke Menunggu pemeriksaan")).toBeTruthy();
   });
 
-  // trace: KEPUTUSAN-1823 (rekanan Aktif: hanya nama tampil, alamat, dan zona waktu; data lain terkunci)
-  test("rekanan Aktif: nama badan, jenis, dan sumber sistem terkunci; zona waktu berubah dijelaskan; kirim data utuh; tanpa pelanggaran a11y", async () => {
-    const aktif = detail({ lifecycle_status: "active", editable_fields: [...FIELD_AKTIF] });
+  // trace: KEPUTUSAN-1823, KEPUTUSAN-1832 (rekanan Aktif: nama tampil, alamat, dan zona waktu langsung; nama badan dan
+  // jenis dengan verifikasi ulang; sumber sistem terkunci)
+  test("rekanan Aktif: sumber sistem terkunci; nama badan dan jenis dapat diubah dengan penjelasan; zona waktu berubah dijelaskan; kirim data utuh tanpa konfirmasi; tanpa pelanggaran a11y", async () => {
+    const aktif = detailAktif();
     const ubah = vi.fn<KlienPendaftaranRekanan["ubah"]>(() => ok(aktif));
     const { container } = render(<FormUbahRekanan csrfToken="t" partnerId={REKANAN} klien={klien({ detail: () => ok(aktif), ubah })} />);
-    expect(await screen.findByText("Sebagian data terkunci")).toBeTruthy();
-    expect(screen.queryByRole("textbox", { name: /^Nama badan usaha/ })).toBeNull();
-    expect(screen.queryByRole("radio", { name: /^Laboratorium/ })).toBeNull();
+    expect(await screen.findByText("Nama badan usaha dan jenis rekanan memerlukan verifikasi ulang")).toBeTruthy();
+    expect(screen.getByRole("textbox", { name: /^Nama badan usaha/ })).toBeTruthy();
+    expect(screen.getByRole("radio", { name: /^Laboratorium/ })).toBeTruthy();
+    expect(screen.getByRole("checkbox", { name: /sekaligus outlet/ })).toBeTruthy();
     expect(screen.queryByRole("radio", { name: /^Sistem sendiri/ })).toBeNull();
-    expect(screen.queryByRole("checkbox", { name: /sekaligus outlet/ })).toBeNull();
-    const badan = screen.getByRole("group", { name: "Nama badan usaha" });
-    expect(within(badan).getByText("PT Klinik Sehat Sentosa")).toBeTruthy();
-    expect(within(badan).getByText("Terkunci")).toBeTruthy();
-    expect(within(screen.getByRole("group", { name: "Jenis rekanan" })).getByText("Klinik + outlet")).toBeTruthy();
-    expect(within(screen.getByRole("group", { name: "Data layanan rekanan berasal dari" })).getByText("Sistem sendiri")).toBeTruthy();
-    expect(screen.queryByText(/dokumen izin sudah disetujui/)).toBeNull();
+    const sumber = screen.getByRole("group", { name: "Data layanan rekanan berasal dari" });
+    expect(within(sumber).getByText("Sistem sendiri")).toBeTruthy();
+    expect(within(sumber).getByText("Terkunci")).toBeTruthy();
+    expect(screen.queryByText("Rekanan akan kembali ke Menunggu verifikasi")).toBeNull();
     expect(screen.queryByText("Zona waktu berubah")).toBeNull();
     fireEvent.click(screen.getByRole("radio", { name: /WIT\b/ }));
     expect(await screen.findByText("Zona waktu berubah")).toBeTruthy();
@@ -797,15 +830,83 @@ describe("FormUbahRekanan (TD-656)", () => {
   });
 
   test("rekanan Aktif negatif: galat not_allowed dari server tampil di nilai terkunci", async () => {
-    const aktif = detail({ lifecycle_status: "active", editable_fields: [...FIELD_AKTIF] });
-    const ubah = () => gagal(422, RC.dataTidakValid, [{ field: "legal_name", message: "Nama badan usaha tidak dapat diubah setelah rekanan Aktif" }]);
+    const aktif = detailAktif();
+    const ubah = () => gagal(422, RC.dataTidakValid, [{ field: "system_source", message: "Sumber sistem tidak dapat diubah setelah rekanan pernah Aktif" }]);
     render(<FormUbahRekanan csrfToken="t" partnerId={REKANAN} klien={klien({ detail: () => ok(aktif), ubah })} />);
     fireEvent.change(await screen.findByLabelText(/^Nama tampil/), { target: { value: "Klinik Baru" } });
     fireEvent.click(screen.getByRole("button", { name: "Simpan perubahan" }));
-    const badan = screen.getByRole("group", { name: "Nama badan usaha" });
-    expect(await within(badan).findByText("Nama badan usaha tidak dapat diubah setelah rekanan Aktif")).toBeTruthy();
+    const sumber = screen.getByRole("group", { name: "Data layanan rekanan berasal dari" });
+    expect(await within(sumber).findByText("Sumber sistem tidak dapat diubah setelah rekanan pernah Aktif")).toBeTruthy();
     expect(screen.getByText("Perubahan belum tersimpan")).toBeTruthy();
     expect(router.push).not.toHaveBeenCalled();
+  });
+
+  // trace: TD-764 / KEPUTUSAN-1832 (nama badan rekanan Aktif diubah: peringatan akibat, dialog konfirmasi, kirim
+  // confirm_reverification; batal tidak mengirim)
+  test("rekanan Aktif: nama badan berubah = peringatan kembali ke verifikasi, dapat dikembalikan, lalu dialog konfirmasi sebelum kirim; tanpa pelanggaran a11y", async () => {
+    const aktif = detailAktif();
+    const hasil = detail({ legal_name: "PT Klinik Sentosa Baru", reverification_requested_at: LAMPAU, editable_fields: [...FIELD_AKTIF] });
+    const ubah = vi.fn<KlienPendaftaranRekanan["ubah"]>(() => ok(hasil));
+    const { container } = render(<FormUbahRekanan csrfToken="t" partnerId={REKANAN} klien={klien({ detail: () => ok(aktif), ubah })} />);
+    const badan = await screen.findByRole("textbox", { name: /^Nama badan usaha/ });
+    fireEvent.change(badan, { target: { value: "PT Klinik Sentosa Baru" } });
+    expect(await screen.findByText("Rekanan akan kembali ke Menunggu verifikasi")).toBeTruthy();
+    expect(screen.getByText(/1 dokumen izin yang sudah disetujui kembali ke Menunggu pemeriksaan/)).toBeTruthy();
+    expect(screen.getByText(/tidak tampil untuk pesanan baru pasien dan perusahaan/)).toBeTruthy();
+    expect(screen.getByText(/Pesanan dan jadwal yang sudah ada tetap berjalan/)).toBeTruthy();
+    // Dikembalikan: peringatan hilang.
+    fireEvent.click(screen.getByRole("button", { name: "Kembalikan nama badan dan jenis" }));
+    expect(screen.getByRole<HTMLInputElement>("textbox", { name: /^Nama badan usaha/ }).value).toBe("PT Klinik Sehat Sentosa");
+    expect(screen.queryByText("Rekanan akan kembali ke Menunggu verifikasi")).toBeNull();
+    fireEvent.change(screen.getByRole("textbox", { name: /^Nama badan usaha/ }), { target: { value: "PT Klinik Sentosa Baru" } });
+
+    // Simpan membuka dialog; Batal tidak mengirim apa pun.
+    fireEvent.click(screen.getByRole("button", { name: "Simpan perubahan" }));
+    let dialog = await screen.findByRole("alertdialog", { name: "Kembalikan rekanan ke verifikasi?" });
+    expect(within(dialog).getByText(/1 dokumen izin yang sudah disetujui/)).toBeTruthy();
+    expect(await pelanggaranA11y(container.ownerDocument.body)).toEqual([]);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Batal" }));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(ubah).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Simpan perubahan" }));
+    dialog = await screen.findByRole("alertdialog", { name: "Kembalikan rekanan ke verifikasi?" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Simpan dan verifikasi ulang" }));
+    await waitFor(() => { expect(router.push).toHaveBeenCalledWith(`/pendaftaran-rekanan/${REKANAN}?diubah=1&periksa_ulang=1&verifikasi_ulang=1`); });
+    expect(ubah).toHaveBeenCalledTimes(1);
+    expect(ubah.mock.calls[0]?.[1]).toMatchObject({ legal_name: "PT Klinik Sentosa Baru", partner_type: "clinic", also_outlet: true, konfirmasiVerifikasiUlang: true });
+  });
+
+  // trace: TD-764 / KEPUTUSAN-1832, KEPUTUSAN-1824 negatif (sekaligus outlet saja: dokumen tetap disetujui; galat server
+  // setelah konfirmasi menutup dialog dan tampil di formulir)
+  test("rekanan Aktif: sekaligus outlet dilepas = kembali ke verifikasi tanpa membatalkan dokumen; 3504 setelah konfirmasi tampil di formulir", async () => {
+    const aktif = detailAktif();
+    const ubah = vi.fn<KlienPendaftaranRekanan["ubah"]>(() => gagal(409, RC.dataRekananBerubah));
+    render(<FormUbahRekanan csrfToken="t" partnerId={REKANAN} klien={klien({ detail: () => ok(aktif), ubah })} />);
+    fireEvent.click(await screen.findByRole("checkbox", { name: /sekaligus outlet/ }));
+    expect(await screen.findByText("Rekanan akan kembali ke Menunggu verifikasi")).toBeTruthy();
+    expect(screen.getByText(/Dokumen izin tetap disetujui/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Simpan perubahan" }));
+    const dialog = await screen.findByRole("alertdialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Simpan dan verifikasi ulang" }));
+    expect(await screen.findByText("Data rekanan sudah berubah")).toBeTruthy();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(ubah.mock.calls[0]?.[1]).toMatchObject({ also_outlet: false, konfirmasiVerifikasiUlang: true });
+    expect(router.push).not.toHaveBeenCalled();
+  });
+
+  // trace: TD-764 / KEPUTUSAN-1832 (Menunggu verifikasi ulang: sumber sistem terkunci, penjelasan; tanpa dialog)
+  test("rekanan yang dikembalikan ke verifikasi: sumber sistem terkunci, jenis dapat diperbaiki tanpa dialog konfirmasi", async () => {
+    const ulang = detail({ reverification_requested_at: LAMPAU, editable_fields: [...FIELD_AKTIF] });
+    const ubah = vi.fn<KlienPendaftaranRekanan["ubah"]>(() => ok(ulang));
+    render(<FormUbahRekanan csrfToken="t" partnerId={REKANAN} klien={klien({ detail: () => ok(ulang), ubah })} />);
+    expect(await screen.findByText("Verifikasi ulang rekanan yang pernah Aktif")).toBeTruthy();
+    expect(within(screen.getByRole("group", { name: "Data layanan rekanan berasal dari" })).getByText("Terkunci")).toBeTruthy();
+    fireEvent.click(screen.getByRole("radio", { name: /^Laboratorium/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Simpan perubahan" }));
+    await waitFor(() => { expect(router.push).toHaveBeenCalledWith(`/pendaftaran-rekanan/${REKANAN}?diubah=1`); });
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(ubah.mock.calls[0]?.[1]).not.toHaveProperty("konfirmasiVerifikasiUlang");
   });
 });
 
@@ -818,8 +919,35 @@ describe("DetailPendaftaranRekanan: tautan ubah data (TD-656)", () => {
   });
 
   test("Aktif: tombol Ubah data tetap ada (KEPUTUSAN-1823)", async () => {
-    render(<DetailPendaftaranRekanan csrfToken="t" partnerId={REKANAN} klien={klien({ detail: () => ok(detail({ lifecycle_status: "active", editable_fields: [...FIELD_AKTIF] })) })} />);
+    render(<DetailPendaftaranRekanan csrfToken="t" partnerId={REKANAN} klien={klien({ detail: () => ok(detailAktif()) })} />);
     expect((await screen.findByRole("link", { name: "Ubah data" })).getAttribute("href")).toBe(`/pendaftaran-rekanan/${REKANAN}/ubah`);
+  });
+
+  // trace: TD-764 / KEPUTUSAN-1832 (setelah kembali ke verifikasi: peringatan; rekanan pernah Aktif ditandai dan tidak
+  // dapat dihapus, juga setelah Ditolak)
+  test("setelah kembali ke verifikasi: peringatan khusus; tanda Verifikasi ulang; tanpa hapus pendaftaran; tanpa pelanggaran a11y", async () => {
+    const ulang = detail({ reverification_requested_at: LAMPAU, editable_fields: [...FIELD_AKTIF] });
+    const { container } = render(<DetailPendaftaranRekanan csrfToken="t" partnerId={REKANAN} diubah periksaUlang verifikasiUlang klien={klien({ detail: () => ok(ulang) })} />);
+    expect(await screen.findByText("Rekanan kembali ke Menunggu verifikasi")).toBeTruthy();
+    expect(screen.getByText(/Periksa ulang setiap dokumen izin/)).toBeTruthy();
+    expect(screen.queryByText("Data rekanan diperbarui, dokumen perlu diperiksa ulang")).toBeNull();
+    expect(screen.queryByText("Data rekanan diperbarui")).toBeNull();
+    expect(screen.getByText("Verifikasi ulang")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Hapus pendaftaran" })).toBeNull();
+    expect(await pelanggaranA11y(container)).toEqual([]);
+    cleanup();
+    render(<DetailPendaftaranRekanan csrfToken="t" partnerId={REKANAN} klien={klien({ detail: () => ok(ulang) })} />);
+    expect(await screen.findByText("Verifikasi ulang rekanan yang pernah Aktif")).toBeTruthy();
+    cleanup();
+    render(
+      <DetailPendaftaranRekanan
+        csrfToken="t"
+        partnerId={REKANAN}
+        klien={klien({ detail: () => ok(detail({ lifecycle_status: "rejected", status_reason: "Izin tidak cocok", reverification_requested_at: LAMPAU, editable_fields: [] })) })}
+      />,
+    );
+    expect(await screen.findByText("Pendaftaran ditolak")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Hapus pendaftaran" })).toBeNull();
   });
 
   test("setelah perubahan yang mengembalikan dokumen: peringatan periksa ulang, bukan konfirmasi biasa", async () => {

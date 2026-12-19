@@ -71,9 +71,13 @@ export interface PendaftaranKirim extends DataRekananKirim {
   readonly dokumen: readonly DokumenKirim[];
 }
 
-/** Ubah data pendaftaran (TD-656): data rekanan utuh + token versi dari detail yang dibuka. */
+/**
+ * Ubah data pendaftaran (TD-656): data rekanan utuh + token versi dari detail yang dibuka. `konfirmasiVerifikasiUlang`
+ * wajib `true` bila nama badan usaha atau jenis rekanan Aktif berubah (KEPUTUSAN-1832).
+ */
 export interface UbahKirim extends DataRekananKirim {
   readonly data_version: string;
+  readonly konfirmasiVerifikasiUlang?: boolean;
 }
 
 export interface KlienPendaftaranRekanan {
@@ -205,6 +209,7 @@ export function buatKlienPendaftaranRekanan(csrfToken: string, opsi: OpsiKlien =
             time_zone: isi.time_zone,
             system_source: isi.system_source,
             data_version: isi.data_version,
+            ...(isi.konfirmasiVerifikasiUlang === true ? { confirm_reverification: true } : {}),
           },
         }),
         (r) => bacaData(r.data) as DetailPendaftaran,

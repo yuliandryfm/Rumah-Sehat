@@ -876,6 +876,7 @@ Klinik, lab, toko kecantikan, toko alat kesehatan, atau apotek rekanan. Sumber: 
 | status_reason | text | ya | | — | Alasan penonaktifan (US-207 AC1) |
 | integration_status | text | tidak | | — | CHECK (`not_started`, `testing`, `active`, `disrupted`, `inactive`) (US-1405 AC1). Perubahan oleh admin dicatat E-10 |
 | integration_status_changed_at | timestamptz | tidak | | — | |
+| reverification_requested_at | timestamptz | ya | | — | Terakhir kali rekanan Aktif dikembalikan ke Menunggu verifikasi karena nama badan usaha atau jenis diubah (TD-764, `[KEPUTUSAN-1832]`); tidak pernah dikosongkan. Terisi = rekanan pernah Aktif: tidak dapat dihapus lewat hapus pendaftaran dan sumber sistemnya tetap terkunci. Migrasi `20261219600000_partner_reverification.sql` |
 
 Index: index trigram `display_name WHERE deleted_at IS NULL` `[SRC-42]`; `ix (city_name, lifecycle_status, integration_status) WHERE deleted_at IS NULL`. Rekanan tampil ke pasien bila izin disetujui, margin ada, dan `integration_status = 'active'` (US-205 AC2), dihitung aplikasi.
 

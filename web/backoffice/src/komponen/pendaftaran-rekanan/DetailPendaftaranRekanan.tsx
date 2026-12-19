@@ -32,6 +32,8 @@ export interface DetailPendaftaranRekananProps {
   readonly diubah?: boolean;
   /** Perubahan itu mengembalikan dokumen izin ke Menunggu pemeriksaan (dari `?periksa_ulang=1`, KEPUTUSAN-1824). */
   readonly periksaUlang?: boolean;
+  /** Perubahan itu mengembalikan rekanan Aktif ke Menunggu verifikasi (dari `?verifikasi_ulang=1`, KEPUTUSAN-1832). */
+  readonly verifikasiUlang?: boolean;
   /** Hanya untuk test. */
   readonly klien?: KlienPendaftaranRekanan;
 }
@@ -49,10 +51,20 @@ type Tolak = { readonly jenis: "dokumen"; readonly id: string; readonly urut: nu
  * berumur pendek, ADR-018; setiap pembukaan tercatat di audit), pemeriksaan setiap dokumen (setujui, atau tolak dengan
  * alasan), keputusan verifikasi (Aktif bila semua dokumen disetujui, atau Ditolak dengan alasan), tiga syarat tampil,
  * dan ringkasan rekening (4 digit terakhir saja). Pendaftaran Menunggu verifikasi atau Ditolak dapat dihapus dengan
- * alasan (soft delete, ADR-003). Tombol "Ubah data" tampil bila server menyatakan ada data yang dapat diubah (Menunggu
- * verifikasi atau Aktif, KEPUTUSAN-1823). Setiap keputusan membawa `data_version` detail yang tampil (TD-760).
+ * alasan (soft delete, ADR-003), kecuali rekanan yang pernah Aktif lalu dikembalikan ke verifikasi (KEPUTUSAN-1832):
+ * rekanan seperti ini ditandai "Verifikasi ulang". Tombol "Ubah data" tampil bila server menyatakan ada data yang dapat
+ * diubah (Menunggu verifikasi atau Aktif, KEPUTUSAN-1823). Setiap keputusan membawa `data_version` detail yang tampil
+ * (TD-760).
  */
-export function DetailPendaftaranRekanan({ csrfToken, partnerId, baru = false, diubah = false, periksaUlang = false, klien }: DetailPendaftaranRekananProps) {
+export function DetailPendaftaranRekanan({
+  csrfToken,
+  partnerId,
+  baru = false,
+  diubah = false,
+  periksaUlang = false,
+  verifikasiUlang = false,
+  klien,
+}: DetailPendaftaranRekananProps) {
   const api = useMemo(() => klien ?? buatKlienPendaftaranRekanan(csrfToken), [klien, csrfToken]);
   const router = useRouter();
   const idAlasan = useId();
@@ -191,7 +203,8 @@ export function DetailPendaftaranRekanan({ csrfToken, partnerId, baru = false, d
   const outlet = p.capabilities.includes("outlet") && p.partner_type === "clinic";
   const st = statusRekanan(p.lifecycle_status);
   const menunggu = p.lifecycle_status === "pending_verification";
-  const bolehHapus = menunggu || p.lifecycle_status === "rejected";
+  const pernahAktif = p.reverification_requested_at !== null && p.reverification_requested_at !== undefined;
+  const bolehHapus = !pernahAktif && (menunggu || p.lifecycle_status === "rejected");
   const hariIni = hariIniWib();
   const terbuka = p.license_documents.filter((x) => x.review_status !== "superseded");
   const disetujui = terbuka.filter((x) => x.review_status === "approved").length;
@@ -205,6 +218,7 @@ export function DetailPendaftaranRekanan({ csrfToken, partnerId, baru = false, d
       sub={
         <>
           <Badge tone={st.tone}>{st.label}</Badge>
+          {menunggu && pernahAktif ? <Badge tone="info">Verifikasi ulang</Badge> : null}
           <span>{outlet ? `${labelJenis(p.partner_type)} + outlet` : labelJenis(p.partner_type)}</span>
         </>
       }
@@ -215,12 +229,19 @@ export function DetailPendaftaranRekanan({ csrfToken, partnerId, baru = false, d
           Status Menunggu verifikasi. Langkah berikutnya: periksa dokumen izin, atur margin, dan aktifkan integrasi. Rekening penerima dimasukkan Keuangan.
         </Alert>
       ) : null}
-      {diubah && !baru && !periksaUlang ? (
+      {diubah && !baru && verifikasiUlang ? (
+        <Alert variant="warning" title="Rekanan kembali ke Menunggu verifikasi">
+          Nama badan usaha atau jenis rekanan berubah. Rekanan tidak menerima pesanan baru sampai diverifikasi ulang.
+          {periksaUlang ? " Periksa ulang setiap dokumen izin terhadap data baru, lalu verifikasi rekanan." : " Dokumen izin tetap disetujui; verifikasi ulang rekanan bila data sudah benar."}{" "}
+          Perubahan tercatat di audit log.
+        </Alert>
+      ) : null}
+      {diubah && !baru && !verifikasiUlang && !periksaUlang ? (
         <Alert variant="success" title="Data rekanan diperbarui">
           Perubahan tersimpan dan tercatat di audit log. Dokumen izin dan rekening tidak berubah.
         </Alert>
       ) : null}
-      {diubah && !baru && periksaUlang ? (
+      {diubah && !baru && !verifikasiUlang && periksaUlang ? (
         <Alert variant="warning" title="Data rekanan diperbarui, dokumen perlu diperiksa ulang">
           Nama badan usaha atau jenis rekanan berubah, sehingga dokumen izin yang sudah disetujui kembali ke Menunggu pemeriksaan. Cocokkan
           setiap dokumen dengan data baru sebelum memverifikasi rekanan. Perubahan tercatat di audit log.
@@ -229,6 +250,11 @@ export function DetailPendaftaranRekanan({ csrfToken, partnerId, baru = false, d
       {p.lifecycle_status === "rejected" ? (
         <Alert variant="danger" title="Pendaftaran ditolak">
           {p.status_reason === null || p.status_reason === undefined ? "Tanpa alasan tercatat." : `Alasan: ${p.status_reason}`}
+        </Alert>
+      ) : null}
+      {menunggu && pernahAktif && !(diubah && verifikasiUlang) ? (
+        <Alert variant="info" title="Verifikasi ulang rekanan yang pernah Aktif">
+          {`Dikembalikan ke verifikasi ${formatWib(p.reverification_requested_at ?? "")} karena nama badan usaha atau jenis rekanan berubah. Selama itu rekanan tidak menerima pesanan baru; pesanan dan jadwal yang sudah ada tetap berjalan.`}
         </Alert>
       ) : null}
       {p.lifecycle_status === "active" ? (

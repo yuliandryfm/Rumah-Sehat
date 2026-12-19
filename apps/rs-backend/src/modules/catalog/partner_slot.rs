@@ -229,7 +229,10 @@ pub(crate) async fn partner_accepts_integration(
         r#"SELECT EXISTS (
              SELECT 1 FROM app.partner
               WHERE id = $1 AND deleted_at IS NULL
-                AND lifecycle_status IN ('pending_verification', 'active')
+                AND (lifecycle_status IN ('pending_verification', 'active')
+                     -- Ditolak saat verifikasi ulang (pernah Aktif): integrasi tetap terbuka untuk pesanan yang sudah
+                     -- ada; pesanan baru tertutup karena katalog dan pemesanan menyaring Aktif (KEPUTUSAN-1838, owner C).
+                     OR (lifecycle_status = 'rejected' AND reverification_requested_at IS NOT NULL))
                 AND integration_status <> 'inactive'
            ) AS "accepts!""#,
         partner_id,

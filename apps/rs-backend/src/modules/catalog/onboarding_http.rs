@@ -243,7 +243,7 @@ async fn onboarding_detail(
         (status = 401, description = AUTH_401, body = ErrorEnvelope, content_type = "application/json"),
         (status = 403, description = ROLE_403, body = ErrorEnvelope, content_type = "application/json"),
         (status = 404, description = "Rekanan tidak ada atau sudah dihapus.", body = ErrorEnvelope, content_type = "application/json"),
-        (status = 409, description = "3005: rekanan tidak Menunggu verifikasi atau Ditolak.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 409, description = "3005: rekanan tidak Menunggu verifikasi atau Ditolak, atau pernah Aktif lalu dikembalikan ke verifikasi (KEPUTUSAN-1832).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 413, description = "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 415, description = "Badan bukan application/json.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 422, description = "Alasan tidak valid.", body = ErrorEnvelope, content_type = "application/json"),
@@ -275,10 +275,12 @@ async fn delete_registration(
 
 /// Mengubah data rekanan (TD-656, KEPUTUSAN-1823, KEPUTUSAN-1824). Menunggu verifikasi: nama, jenis, alamat, zona
 /// waktu, dan sumber sistem, dengan aturan yang sama dengan pendaftaran; bila nama badan usaha atau jenis berubah,
-/// dokumen izin yang sudah Disetujui kembali ke Menunggu pemeriksaan. Aktif: hanya nama tampil, alamat, dan zona waktu
-/// (field lain yang berbeda dari data tersimpan `422` `not_allowed`); jadwal yang sudah tersimpan tetap memakai zona
-/// waktu saat dijadwalkan. Rekening tidak diubah. Membalas detail terbaru. Dicatat E-10 (hanya field yang berubah;
-/// isian yang sama dengan data tersimpan tidak dicatat).
+/// dokumen izin yang sudah Disetujui kembali ke Menunggu pemeriksaan. Aktif: nama tampil, alamat, dan zona waktu; nama
+/// badan usaha atau jenis (termasuk "sekaligus outlet") boleh diubah dengan `confirm_reverification = true`, lalu
+/// rekanan kembali ke Menunggu verifikasi dan dokumen Disetujui diperiksa ulang (KEPUTUSAN-1832); sumber sistem yang
+/// berbeda dari data tersimpan `422` `not_allowed`; jadwal yang sudah tersimpan tetap memakai zona waktu saat
+/// dijadwalkan. Rekanan yang dikembalikan ke verifikasi: semua kecuali sumber sistem. Rekening tidak diubah. Membalas
+/// detail terbaru. Dicatat E-10 (hanya field yang berubah; isian yang sama dengan data tersimpan tidak dicatat).
 #[utoipa::path(
     put,
     path = "/backoffice/v1/partner-onboarding/{partner_id}",
@@ -296,7 +298,7 @@ async fn delete_registration(
         (status = 409, description = "3005: rekanan Nonaktif atau Ditolak. 3504: data rekanan sudah diubah sejak dibuka.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 413, description = "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 415, description = "Badan bukan application/json.", body = ErrorEnvelope, content_type = "application/json"),
-        (status = 422, description = "Isian tidak valid (galat per isian), atau field terkunci rekanan Aktif diubah (`not_allowed`).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 422, description = "Isian tidak valid (galat per isian), field terkunci diubah (`not_allowed`), atau nama badan/jenis rekanan Aktif diubah tanpa `confirm_reverification` (`required`).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
     )
 )]
@@ -313,7 +315,7 @@ async fn update_registration(
     };
     let r = async {
         let partner_id = path_id(&raw)?;
-        let input = edit_input(&req.raw(), &req.data_version)?;
+        let input = edit_input(&req.raw(), &req.data_version, req.confirm_reverification)?;
         // Dokumen yang kembali ke Menunggu pemeriksaan terlihat di detail yang dibalas.
         onboarding_edit::update(state.pool(), state.clock(), &principal, partner_id, input).await?;
         let v = onboarding::detail(state.pool(), &principal, partner_id).await?;

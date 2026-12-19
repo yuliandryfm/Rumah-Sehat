@@ -8,11 +8,16 @@ export default async function HalamanDetailPendaftaranRekanan({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ baru?: string | string[]; diubah?: string | string[]; periksa_ulang?: string | string[] }>;
+  searchParams: Promise<{
+    baru?: string | string[];
+    diubah?: string | string[];
+    periksa_ulang?: string | string[];
+    verifikasi_ulang?: string | string[];
+  }>;
 }) {
   const { csrfToken } = await wajibSesi();
   const { id } = await params;
-  const { baru, diubah, periksa_ulang } = await searchParams;
+  const { baru, diubah, periksa_ulang, verifikasi_ulang } = await searchParams;
   return (
     <DetailPendaftaranRekanan
       csrfToken={csrfToken}
@@ -20,6 +25,7 @@ export default async function HalamanDetailPendaftaranRekanan({
       baru={baru === "1"}
       diubah={diubah === "1"}
       periksaUlang={periksa_ulang === "1"}
+      verifikasiUlang={verifikasi_ulang === "1"}
     />
   );
 }

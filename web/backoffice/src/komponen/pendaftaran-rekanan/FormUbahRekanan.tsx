@@ -1,6 +1,6 @@
 "use client";
 
-import { Alert, Badge, Button, Card, Icon } from "@rs/ui";
+import { Alert, Badge, Button, Card, Dialog, Icon } from "@rs/ui";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -9,6 +9,7 @@ import { buatKlienPendaftaranRekanan, type DetailPendaftaran, type Gagal, type K
 import {
   identitasBerubah,
   isianDariDetail,
+  kembaliKeVerifikasi,
   kolomTerkunci,
   labelJenis,
   statusRekanan,
@@ -33,9 +34,12 @@ type Pemberitahuan = { readonly jenis: "galat"; readonly g: Gagal } | { readonly
  * Ubah data rekanan oleh Verifikator. Menunggu verifikasi (TD-656): nama, jenis, alamat, zona waktu, dan sumber sistem,
  * dengan bagian dan aturan yang sama dengan formulir daftar; bila nama badan usaha atau jenis berubah, dokumen izin
  * yang sudah disetujui kembali ke Menunggu pemeriksaan (KEPUTUSAN-1824) dan layar menjelaskannya sebelum disimpan.
- * Aktif (KEPUTUSAN-1823): hanya nama tampil, alamat, dan zona waktu; data lain tampil terkunci. Field yang dapat diubah
- * berasal dari `editable_fields` server. Data yang sudah diubah Verifikator lain sejak halaman dibuka ditolak server
- * (`3504`) dan ditawarkan muat ulang. Isian tidak pernah dicatat ke console.
+ * Aktif (KEPUTUSAN-1823, KEPUTUSAN-1832): nama tampil, alamat, dan zona waktu langsung tersimpan; nama badan usaha dan
+ * jenis rekanan (`reverification_fields` server) juga dapat diubah, tetapi layar memperingatkan sejak isian berubah
+ * bahwa rekanan kembali ke Menunggu verifikasi, lalu meminta konfirmasi di dialog sebelum mengirim
+ * `confirm_reverification`. Sumber sistem tampil terkunci. Field yang dapat diubah berasal dari `editable_fields`
+ * server. Data yang sudah diubah Verifikator lain sejak halaman dibuka ditolak server (`3504`) dan ditawarkan muat
+ * ulang. Isian tidak pernah dicatat ke console.
  */
 export function FormUbahRekanan({ csrfToken, partnerId, klien }: FormUbahRekananProps) {
   const api = useMemo(() => klien ?? buatKlienPendaftaranRekanan(csrfToken), [klien, csrfToken]);
@@ -48,6 +52,8 @@ export function FormUbahRekanan({ csrfToken, partnerId, klien }: FormUbahRekanan
   const [gi, setGi] = useState<GalatIsianForm>({});
   const [info, setInfo] = useState<Pemberitahuan>(null);
   const [sibuk, setSibuk] = useState(false);
+  /** Dialog konfirmasi kembali ke verifikasi (rekanan Aktif, KEPUTUSAN-1832). */
+  const [konfirmasi, setKonfirmasi] = useState(false);
 
   const muat = useCallback(async () => {
     setGalatMuat(null);
@@ -73,8 +79,10 @@ export function FormUbahRekanan({ csrfToken, partnerId, klien }: FormUbahRekanan
   };
 
   const disetujui = d === null ? 0 : d.license_documents.filter((x) => x.review_status === "approved").length;
+  const verifikasiUlang = d !== null && awal !== null && isian !== null && kembaliKeVerifikasi(d.reverification_fields, awal, isian);
 
-  const kirim = async () => {
+  /** Periksa isian; bila perubahan mengembalikan rekanan ke verifikasi, minta konfirmasi dulu. */
+  const ajukan = () => {
     if (sibuk || d === null || awal === null || isian === null) return;
     setInfo(null);
     const g = validasiDataRekanan(isian);
@@ -83,12 +91,21 @@ export function FormUbahRekanan({ csrfToken, partnerId, klien }: FormUbahRekanan
       ringkasan.current?.focus();
       return;
     }
-    if (isian.partner_type === "" || isian.system_source === "") return;
     if (tanpaPerubahan(awal, isian)) {
       setInfo({ jenis: "sama" });
       ringkasan.current?.focus();
       return;
     }
+    if (verifikasiUlang) {
+      setKonfirmasi(true);
+      return;
+    }
+    void kirim(false);
+  };
+
+  const kirim = async (konfirmasiVerifikasiUlang: boolean) => {
+    if (sibuk || d === null || awal === null || isian === null) return;
+    if (isian.partner_type === "" || isian.system_source === "") return;
     const periksaUlang = disetujui > 0 && identitasBerubah(awal, isian);
     setSibuk(true);
     const t = (v: string) => (v.trim() === "" ? null : v.trim());
@@ -104,10 +121,13 @@ export function FormUbahRekanan({ csrfToken, partnerId, klien }: FormUbahRekanan
       time_zone: isian.time_zone,
       system_source: isian.system_source,
       data_version: d.data_version,
+      ...(konfirmasiVerifikasiUlang ? { konfirmasiVerifikasiUlang: true } : {}),
     });
     setSibuk(false);
+    setKonfirmasi(false);
     if (h.ok) {
-      router.push(`/pendaftaran-rekanan/${partnerId}?diubah=1${periksaUlang ? "&periksa_ulang=1" : ""}`);
+      const kembali = h.data.lifecycle_status === "pending_verification" && konfirmasiVerifikasiUlang;
+      router.push(`/pendaftaran-rekanan/${partnerId}?diubah=1${periksaUlang ? "&periksa_ulang=1" : ""}${kembali ? "&verifikasi_ulang=1" : ""}`);
       return;
     }
     const dariServer: Record<string, string> = {};
@@ -171,13 +191,47 @@ export function FormUbahRekanan({ csrfToken, partnerId, klien }: FormUbahRekanan
   }
 
   const terkunci = kolomTerkunci(d.editable_fields);
-  const aktif = terkunci.size > 0;
+  const aktif = d.lifecycle_status === "active";
+  const pernahAktif = !aktif && d.reverification_requested_at !== null && d.reverification_requested_at !== undefined;
   const jumlahGalat = Object.keys(gi).length;
   const berubah = info?.jenis === "galat" && info.g.kode === RC.dataRekananBerubah;
-  const akanDiperiksaUlang = !aktif && disetujui > 0 && identitasBerubah(awal, isian);
+  const dokumenKembali = disetujui > 0 && identitasBerubah(awal, isian);
+  const akanDiperiksaUlang = !aktif && dokumenKembali;
+  const kembalikanIdentitas = () => {
+    setIsian((l) => (l === null ? l : { ...l, legal_name: awal.legal_name, partner_type: awal.partner_type, also_outlet: awal.also_outlet }));
+    setGi((l) => Object.fromEntries(Object.entries(l).filter(([k]) => !["legal_name", "partner_type", "also_outlet"].includes(k))));
+  };
 
-  const catatanIdentitas =
-    aktif || disetujui === 0 ? null : akanDiperiksaUlang ? (
+  /** Akibat kembali ke verifikasi, sama di peringatan formulir dan dialog konfirmasi. */
+  const akibat = (
+    <ul className="bo-daftar">
+      <li>Status menjadi Menunggu verifikasi; rekanan tidak tampil untuk pesanan baru pasien dan perusahaan sampai diverifikasi ulang.</li>
+      <li>
+        {dokumenKembali
+          ? `${String(disetujui)} dokumen izin yang sudah disetujui kembali ke Menunggu pemeriksaan dan perlu dicocokkan dengan data baru.`
+          : "Dokumen izin tetap disetujui; Verifikator tetap perlu memverifikasi ulang rekanan."}
+      </li>
+      <li>Pesanan dan jadwal yang sudah ada tetap berjalan. Layanan, harga, rekening, dan integrasi tidak berubah.</li>
+    </ul>
+  );
+
+  const catatanAktif = !aktif ? null : verifikasiUlang ? (
+    <Alert variant="warning" title="Rekanan akan kembali ke Menunggu verifikasi">
+      {akibat}
+      <div>
+        <Button variant="secondary" type="button" onClick={kembalikanIdentitas}>
+          Kembalikan nama badan dan jenis
+        </Button>
+      </div>
+    </Alert>
+  ) : (
+    <Alert variant="info" title="Nama badan usaha dan jenis rekanan memerlukan verifikasi ulang">
+      Mengubah salah satunya mengembalikan rekanan ke Menunggu verifikasi dan menghentikan pesanan baru sampai rekanan diverifikasi ulang. Nama
+      tampil, alamat, dan zona waktu dapat diubah tanpa verifikasi ulang.
+    </Alert>
+  );
+  const catatanIdentitas = aktif ? catatanAktif :
+    disetujui === 0 ? null : akanDiperiksaUlang ? (
       <Alert variant="warning" title={`${String(disetujui)} dokumen izin akan kembali ke Menunggu pemeriksaan`}>
         Nama badan usaha atau jenis rekanan berubah. Setelah disimpan, persetujuan dokumen dibatalkan dan dokumen perlu diperiksa ulang terhadap
         data baru sebelum rekanan dapat diverifikasi.
@@ -202,7 +256,7 @@ export function FormUbahRekanan({ csrfToken, partnerId, klien }: FormUbahRekanan
       sub={sub}
       bantu={
         aktif
-          ? "Rekanan Aktif: hanya nama tampil, alamat, dan zona waktu yang dapat diperbarui."
+          ? "Rekanan Aktif: perubahan tercatat di audit log. Rekening penerima tidak berubah di sini."
           : "Perbaiki data pendaftaran sebelum rekanan diverifikasi. Rekening penerima tidak berubah di sini."
       }
     >
@@ -212,7 +266,7 @@ export function FormUbahRekanan({ csrfToken, partnerId, klien }: FormUbahRekanan
         aria-label="Formulir ubah data rekanan"
         onSubmit={(e) => {
           e.preventDefault();
-          void kirim();
+          ajukan();
         }}
       >
         <div ref={ringkasan} tabIndex={-1} className="bo-fokus-ringkas">
@@ -240,10 +294,10 @@ export function FormUbahRekanan({ csrfToken, partnerId, klien }: FormUbahRekanan
           ) : null}
         </div>
 
-        {aktif ? (
-          <Alert variant="info" title="Sebagian data terkunci">
-            Nama badan usaha, jenis rekanan, dan sumber sistem tidak dapat diubah setelah rekanan Aktif. Dokumen izin tetap Disetujui. Setiap
-            perubahan tercatat di audit log.
+        {pernahAktif ? (
+          <Alert variant="info" title="Verifikasi ulang rekanan yang pernah Aktif">
+            Data dapat diperbaiki sebelum rekanan diverifikasi ulang. Sumber sistem tidak dapat diubah karena integrasi dan pesanannya sudah
+            berjalan.
           </Alert>
         ) : null}
 
@@ -261,11 +315,32 @@ export function FormUbahRekanan({ csrfToken, partnerId, klien }: FormUbahRekanan
           <Link className="rs-btn rs-btn--secondary" href={`/pendaftaran-rekanan/${partnerId}`} prefetch={false}>
             Batal
           </Link>
-          <Button type="submit" loading={sibuk} loadingLabel="Menyimpan...">
+          <Button type="submit" loading={sibuk && !konfirmasi} loadingLabel="Menyimpan...">
             Simpan perubahan
           </Button>
         </div>
       </form>
+
+      <Dialog
+        open={konfirmasi}
+        role="alertdialog"
+        title="Kembalikan rekanan ke verifikasi?"
+        description={`Nama badan usaha atau jenis ${d.display_name} berubah. Rekanan perlu diverifikasi ulang sebelum Aktif kembali.`}
+        dismissible={!sibuk}
+        onClose={() => { setKonfirmasi(false); }}
+        actions={
+          <>
+            <Button variant="secondary" type="button" disabled={sibuk} onClick={() => { setKonfirmasi(false); }}>
+              Batal
+            </Button>
+            <Button type="button" loading={sibuk} loadingLabel="Menyimpan..." onClick={() => void kirim(true)}>
+              Simpan dan verifikasi ulang
+            </Button>
+          </>
+        }
+      >
+        {akibat}
+      </Dialog>
     </Halaman>
   );
 }

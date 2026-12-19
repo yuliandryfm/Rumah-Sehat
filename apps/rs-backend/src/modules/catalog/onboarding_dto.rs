@@ -129,9 +129,9 @@ impl PartnerRegistrationRequest {
     }
 }
 
-/// Ubah data rekanan (TD-656, KEPUTUSAN-1823). Semua field data rekanan dikirim ulang (pengganti utuh, aturan sama
-/// dengan pendaftaran); field di luar `editable_fields` detail wajib sama dengan data tersimpan. Dokumen izin dan
-/// rekening tidak diubah lewat permintaan ini.
+/// Ubah data rekanan (TD-656, KEPUTUSAN-1823, KEPUTUSAN-1832). Semua field data rekanan dikirim ulang (pengganti utuh,
+/// aturan sama dengan pendaftaran); field di luar `editable_fields` detail wajib sama dengan data tersimpan. Dokumen
+/// izin dan rekening tidak diubah lewat permintaan ini.
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub(super) struct PartnerRegistrationUpdateRequest {
@@ -167,6 +167,11 @@ pub(super) struct PartnerRegistrationUpdateRequest {
         max_length = 64
     )]
     pub(super) data_version: String,
+    /// Wajib `true` bila nama badan usaha atau jenis rekanan Aktif (`reverification_fields` detail, termasuk
+    /// "sekaligus outlet") diubah: Verifikator mengonfirmasi rekanan kembali ke Menunggu verifikasi (KEPUTUSAN-1832).
+    /// Tanpa konfirmasi `422` `confirm_reverification` `required`. Diabaikan bila perubahan tidak menuntutnya.
+    #[serde(default)]
+    pub(super) confirm_reverification: bool,
 }
 
 impl PartnerRegistrationUpdateRequest {
@@ -373,6 +378,10 @@ pub(super) struct PartnerOnboardingSummaryDto {
     integration_status: IntegrationStatusDto,
     #[schema(format = DateTime)]
     registered_at: String,
+    /// Terakhir kali rekanan Aktif dikembalikan ke Menunggu verifikasi karena nama badan usaha atau jenis diubah
+    /// (KEPUTUSAN-1832); `null` bila belum pernah.
+    #[schema(format = DateTime)]
+    reverification_requested_at: Option<String>,
     license_document_count: i64,
     conditions: DisplayConditionsDto,
 }
@@ -400,6 +409,7 @@ impl PartnerOnboardingSummaryDto {
             lifecycle_status: known(LifecycleStatusDto::parse(&r.lifecycle_status))?,
             integration_status,
             registered_at: ts(r.created_at)?,
+            reverification_requested_at: r.reverification_requested_at.map(ts).transpose()?,
             license_document_count: r.document_count,
             conditions: DisplayConditionsDto {
                 documents_approved: r.document_count > 0
@@ -477,15 +487,23 @@ pub(super) struct PartnerOnboardingDetailDto {
     integration_status: IntegrationStatusDto,
     #[schema(format = DateTime)]
     registered_at: String,
+    /// Terakhir kali rekanan Aktif dikembalikan ke Menunggu verifikasi karena nama badan usaha atau jenis diubah
+    /// (KEPUTUSAN-1832); `null` bila belum pernah. Rekanan seperti ini tidak dapat dihapus lewat hapus pendaftaran.
+    #[schema(format = DateTime)]
+    reverification_requested_at: Option<String>,
     license_documents: Vec<LicenseDocumentDto>,
     settlement: SettlementSummaryDto,
     conditions: DisplayConditionsDto,
     /// Token versi data rekanan untuk ubah data (TD-656); dikirim balik apa adanya di `PUT`.
     #[schema(example = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")]
     data_version: String,
-    /// Data yang dapat diubah lewat `PUT` menurut status: semua data selama Menunggu verifikasi; nama tampil, alamat,
-    /// dan zona waktu saat Aktif; kosong saat Nonaktif atau Ditolak. Isian lain wajib dikirim sama dengan data ini.
+    /// Data yang dapat diubah lewat `PUT` menurut status: semua data selama Menunggu verifikasi; semua kecuali sumber
+    /// sistem saat Aktif atau saat Menunggu verifikasi ulang setelah Aktif; kosong saat Nonaktif atau Ditolak. Isian lain
+    /// wajib dikirim sama dengan data ini.
     editable_fields: Vec<EditableFieldDto>,
+    /// Data yang bila diubah mengembalikan rekanan Aktif ke Menunggu verifikasi (`confirm_reverification` wajib;
+    /// KEPUTUSAN-1832): nama badan usaha dan jenis (termasuk "sekaligus outlet"); kosong untuk status lain.
+    reverification_fields: Vec<EditableFieldDto>,
 }
 
 impl PartnerOnboardingDetailDto {
@@ -525,6 +543,7 @@ impl PartnerOnboardingDetailDto {
             status_reason: p.status_reason,
             integration_status,
             registered_at: ts(p.created_at)?,
+            reverification_requested_at: p.reverification_requested_at.map(ts).transpose()?,
             settlement: SettlementSummaryDto {
                 active_account_last4: p.active_account_last4,
                 has_pending_account: p.has_pending_account,
@@ -534,10 +553,19 @@ impl PartnerOnboardingDetailDto {
                 margin_configured: p.margin_configured,
                 integration_active: integration_status == IntegrationStatusDto::Active,
             },
-            editable_fields: super::onboarding_edit::editable_fields(&p.lifecycle_status)
-                .iter()
-                .map(|f| known(EditableFieldDto::parse(f)))
-                .collect::<Result<Vec<_>, _>>()?,
+            editable_fields: super::onboarding_edit::editable_fields(
+                &p.lifecycle_status,
+                p.reverification_requested_at.is_some(),
+            )
+            .iter()
+            .map(|f| known(EditableFieldDto::parse(f)))
+            .collect::<Result<Vec<_>, _>>()?,
+            reverification_fields: super::onboarding_edit::reverification_fields(
+                &p.lifecycle_status,
+            )
+            .iter()
+            .map(|f| known(EditableFieldDto::parse(f)))
+            .collect::<Result<Vec<_>, _>>()?,
             license_documents: documents,
             data_version: v.data_version,
         })

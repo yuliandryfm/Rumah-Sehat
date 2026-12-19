@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT EXISTS (\n             SELECT 1 FROM app.partner\n              WHERE id = $1 AND deleted_at IS NULL\n                AND (lifecycle_status IN ('pending_verification', 'active')\n                     -- Ditolak saat verifikasi ulang (pernah Aktif): integrasi tetap terbuka untuk pesanan yang sudah\n                     -- ada; pesanan baru tertutup karena katalog dan pemesanan menyaring Aktif (KEPUTUSAN-1838, owner C).\n                     OR (lifecycle_status = 'rejected' AND reverification_requested_at IS NOT NULL))\n                AND integration_status <> 'inactive'\n           ) AS \"accepts!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "accepts!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "d2c59360eca9595ee143ec164494362418454a14a133e4e1cdd7906ba39990c3"
+}

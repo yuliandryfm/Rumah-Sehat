@@ -227,6 +227,18 @@ export function identitasBerubah(awal: IsianDataRekanan, kini: IsianDataRekanan)
   return awal.legal_name.trim() !== kini.legal_name.trim() || awal.partner_type !== kini.partner_type;
 }
 
+/**
+ * Perubahan rekanan Aktif yang mengembalikannya ke Menunggu verifikasi (KEPUTUSAN-1832): nama badan usaha (bila ada di
+ * `reverification_fields` server) atau jenis rekanan termasuk pilihan "sekaligus outlet" (bila `partner_type` ada).
+ * Daftar kosong (status selain Aktif) = tidak pernah.
+ */
+export function kembaliKeVerifikasi(kolom: readonly string[], awal: IsianDataRekanan, kini: IsianDataRekanan): boolean {
+  const outlet = (i: IsianDataRekanan) => i.partner_type === "clinic" && i.also_outlet;
+  const nama = kolom.includes("legal_name") && awal.legal_name.trim() !== kini.legal_name.trim();
+  const jenis = kolom.includes("partner_type") && (awal.partner_type !== kini.partner_type || outlet(awal) !== outlet(kini));
+  return nama || jenis;
+}
+
 /** Pemeriksaan sebelum mengirim; kosong = boleh dikirim. */
 export function validasiPendaftaran(i: IsianPendaftaran): GalatIsianForm {
   const g: Record<string, string> = { ...validasiDataRekanan(i) };

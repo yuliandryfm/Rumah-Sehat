@@ -1572,8 +1572,9 @@ fn changed_fields(event: &Value) -> Vec<String> {
     changed
 }
 
-// trace: TD-761 / KEPUTUSAN-1823: Verifikator mengubah nama tampil, alamat, dan zona waktu rekanan Aktif; nama badan,
-// jenis, sekaligus outlet, dan sumber sistem terkunci (`422` `not_allowed` per field, tanpa efek); E-10
+// trace: TD-761 / KEPUTUSAN-1823: Verifikator mengubah nama tampil, alamat, dan zona waktu rekanan Aktif; sumber sistem
+// terkunci (`422` `not_allowed`), nama badan, jenis, dan sekaligus outlet tanpa konfirmasi kembali ke verifikasi
+// (KEPUTUSAN-1832) `422` `confirm_reverification` `required`, keduanya tanpa efek; E-10
 // `partner_updated` hanya field yang berubah tanpa teks bebas; kemampuan dan dokumen tidak berubah; slot rekanan yang
 // sudah tersimpan tidak ditulis ulang saat zona waktu berubah; versi basi `3504`; Super Admin `403`; rekanan lama
 // tanpa baris kemampuan tetap dapat diubah
@@ -1619,7 +1620,9 @@ async fn verifier_edits_active_partner_display_address_and_time_zone_only() {
     assert_eq!(
         d["editable_fields"],
         json!([
+            "legal_name",
             "display_name",
+            "partner_type",
             "address_line",
             "province_name",
             "city_name",
@@ -1627,32 +1630,59 @@ async fn verifier_edits_active_partner_display_address_and_time_zone_only() {
             "time_zone"
         ])
     );
+    assert_eq!(
+        d["reverification_fields"],
+        json!(["legal_name", "partner_type"])
+    );
+    assert_eq!(d["reverification_requested_at"], Value::Null);
     let caps_before = w.capability_rows(partner).await;
     let events_before = w.events_of(partner).await.len();
     let display_before = w.display_name(partner).await;
 
-    // Field terkunci yang berbeda dari data tersimpan: 422 per field, tanpa efek (nama tampil yang ikut diubah pun tidak
-    // tersimpan).
-    let mut locked = edit_body(&d);
-    locked["legal_name"] = json!("PT Nama Badan Lain Sintetis");
-    locked["display_name"] = json!("Nama Tampil Ikut Berubah");
-    let r = w.put(&editor, &path, &locked).await;
+    // Nama badan, jenis, atau sekaligus outlet berubah tanpa konfirmasi kembali ke verifikasi: 422, tanpa efek (nama
+    // tampil yang ikut diubah pun tidak tersimpan).
+    let mut unconfirmed = edit_body(&d);
+    unconfirmed["legal_name"] = json!("PT Nama Badan Lain Sintetis");
+    unconfirmed["display_name"] = json!("Nama Tampil Ikut Berubah");
+    let r = w.put(&editor, &path, &unconfirmed).await;
     assert_eq!(r.status, 422, "{}", r.body);
-    assert_eq!(field_codes(&r), [pair("legal_name", "not_allowed")]);
-    let mut locked = edit_body(&d);
-    locked["partner_type"] = json!("lab");
-    locked["also_outlet"] = json!(false);
-    let r = w.put(&editor, &path, &locked).await;
-    assert_eq!(field_codes(&r), [pair("partner_type", "not_allowed")]);
-    let mut locked = edit_body(&d);
-    locked["also_outlet"] = json!(false);
-    let r = w.put(&editor, &path, &locked).await;
-    assert_eq!(field_codes(&r), [pair("also_outlet", "not_allowed")]);
+    assert_eq!(
+        field_codes(&r),
+        [pair("confirm_reverification", "required")]
+    );
+    unconfirmed["confirm_reverification"] = json!(false);
+    let r = w.put(&editor, &path, &unconfirmed).await;
+    assert_eq!(
+        field_codes(&r),
+        [pair("confirm_reverification", "required")]
+    );
+    let mut unconfirmed = edit_body(&d);
+    unconfirmed["partner_type"] = json!("lab");
+    unconfirmed["also_outlet"] = json!(false);
+    let r = w.put(&editor, &path, &unconfirmed).await;
+    assert_eq!(
+        field_codes(&r),
+        [pair("confirm_reverification", "required")]
+    );
+    let mut unconfirmed = edit_body(&d);
+    unconfirmed["also_outlet"] = json!(false);
+    let r = w.put(&editor, &path, &unconfirmed).await;
+    assert_eq!(
+        field_codes(&r),
+        [pair("confirm_reverification", "required")]
+    );
+    // Sumber sistem tetap terkunci, juga dengan konfirmasi.
     let mut locked = edit_body(&d);
     locked["system_source"] = json!("own_system");
+    locked["legal_name"] = json!("PT Nama Badan Lain Sintetis");
+    locked["confirm_reverification"] = json!(true);
     let r = w.put(&editor, &path, &locked).await;
     assert_eq!(r.status, 422, "{}", r.body);
     assert_eq!(field_codes(&r), [pair("system_source", "not_allowed")]);
+    assert_eq!(
+        w.detail(&editor, partner).await["lifecycle_status"],
+        "active"
+    );
     assert_eq!(w.display_name(partner).await, display_before);
     assert_eq!(w.events_of(partner).await.len(), events_before);
 
@@ -1938,4 +1968,348 @@ async fn identity_change_returns_approved_documents_to_review_and_stale_decision
         "POST",
         "/backoffice/v1/partner-onboarding/{partner_id}/verification",
     );
+}
+
+// ---------------------------------------------------------------- kembali ke verifikasi (TD-764, KEPUTUSAN-1832)
+
+impl World {
+    /// Rekanan klinik + outlet Aktif dengan `n` dokumen izin Disetujui lewat API; mengembalikan (ID, dokumen).
+    async fn active_registered(&self, sub: &str, legal: &str, n: u32) -> (Uuid, Vec<String>) {
+        let (partner, docs) = self.registered(sub, legal, n).await;
+        for doc in &docs {
+            let r = self
+                .review(sub, partner, doc, json!({"decision": "approve"}))
+                .await;
+            assert_eq!(r.status, 200, "{}", r.body);
+        }
+        let r = self
+            .verify(sub, partner, json!({"decision": "approve"}))
+            .await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        (partner, docs)
+    }
+
+    /// Keputusan verifikasi dengan versi data rekanan terbaru dari detail.
+    async fn verify(&self, sub: &str, partner: Uuid, mut body: Value) -> Resp {
+        body["data_version"] = self.detail(sub, partner).await["data_version"].clone();
+        self.post(sub, &format!("{LIST}/{partner}/verification"), &body)
+            .await
+    }
+
+    /// Status siklus hidup, status integrasi, ada-tidaknya penanda kembali ke verifikasi, dan terhapus-tidaknya rekanan.
+    async fn partner_state(&self, partner: Uuid) -> (String, String, bool, bool) {
+        let r = sqlx::query!(
+            r#"SELECT lifecycle_status, integration_status,
+                      reverification_requested_at IS NOT NULL AS "reverified!",
+                      deleted_at IS NOT NULL AS "deleted!"
+                 FROM app.partner WHERE id = $1"#,
+            partner
+        )
+        .fetch_one(&self.app)
+        .await
+        .unwrap();
+        (
+            r.lifecycle_status,
+            r.integration_status,
+            r.reverified,
+            r.deleted,
+        )
+    }
+}
+
+// trace: TD-764 / KEPUTUSAN-1832: nama badan usaha rekanan Aktif diubah dengan konfirmasi = rekanan kembali ke
+// Menunggu verifikasi dan setiap dokumen Disetujui kembali Menunggu pemeriksaan dalam satu transaksi; E-10
+// `partner_updated`, `partner_returned_to_verification` (status lama-baru), `partner_license_document_review_revoked`
+// per dokumen, tanpa teks bebas; status integrasi dan slot tersimpan tidak berubah; rekanan lalu aktif lagi lewat alur
+// verifikasi biasa. Negatif: tanpa konfirmasi `422` tanpa efek; Super Admin `403`; versi basi `3504`; sumber sistem
+// tetap terkunci selama verifikasi ulang; rekanan yang pernah Aktif tidak dapat dihapus (`3005`), juga setelah Ditolak
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn active_partner_identity_change_returns_partner_to_verification() {
+    let w = world().await;
+    let (_, verifier) = w.admin(&["verifier"]).await;
+    let (editor_id, editor) = w.admin(&["verifier"]).await;
+    let name = legal();
+    let (partner, docs) = w.active_registered(&verifier, &name, 2).await;
+    let path = format!("{LIST}/{partner}");
+    let slot_id = new_id();
+    sqlx::query!(
+        "INSERT INTO app.partner_slot (id, partner_id, service_external_id, external_id, start_at, end_at, time_zone, \
+                                       synced_at) \
+         VALUES ($1, $2, 'LAYANAN-UJI', 'SLOT-UJI-RV', '2027-01-12 01:00:00+00', '2027-01-12 02:00:00+00', \
+                 'Asia/Makassar', now())",
+        slot_id,
+        partner,
+    )
+    .execute(&w.app)
+    .await
+    .unwrap();
+    let slot_before = w.slot_row(slot_id).await;
+    let (_, integration_before, _, _) = w.partner_state(partner).await;
+    let d = w.detail(&editor, partner).await;
+    let events_before = w.events_of(partner).await.len();
+
+    // Super Admin bukan Verifikator: 403 tanpa efek.
+    let new_legal = format!("{name} Berganti Nama");
+    let mut body = edit_body(&d);
+    body["legal_name"] = json!(new_legal);
+    body["confirm_reverification"] = json!(true);
+    let (_, admin) = w.admin(&["super_admin"]).await;
+    assert_eq!(w.put(&admin, &path, &body).await.status, 403);
+    assert_eq!(w.partner_state(partner).await.0, "active");
+
+    // Dengan konfirmasi: kembali ke Menunggu verifikasi, dokumen Disetujui kembali Menunggu pemeriksaan.
+    body["display_name"] = json!(format!("{name} Tampil Baru"));
+    let r = w.put(&editor, &path, &body).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let d2 = r.json()["data"].clone();
+    assert_eq!(d2["lifecycle_status"], "pending_verification");
+    assert_eq!(d2["legal_name"], new_legal.as_str());
+    assert_ne!(d2["reverification_requested_at"], Value::Null);
+    assert_eq!(d2["reverification_fields"], json!([]));
+    assert_eq!(
+        d2["editable_fields"],
+        json!([
+            "legal_name",
+            "display_name",
+            "partner_type",
+            "address_line",
+            "province_name",
+            "city_name",
+            "postal_code",
+            "time_zone"
+        ]),
+        "sumber sistem tetap terkunci selama verifikasi ulang"
+    );
+    assert_eq!(d2["capabilities"], json!(["clinic", "outlet"]));
+    for (i, doc) in docs.iter().enumerate() {
+        assert_eq!(d2["license_documents"][i]["review_status"], "pending");
+        assert_eq!(
+            w.document_review(doc).await,
+            ("pending".to_string(), None, false, None, Some(editor_id))
+        );
+    }
+    assert_eq!(d2["conditions"]["documents_approved"], false);
+    assert_eq!(
+        w.partner_state(partner).await,
+        (
+            "pending_verification".to_string(),
+            integration_before.clone(),
+            true,
+            false
+        ),
+        "status integrasi tidak berubah"
+    );
+    assert_eq!(
+        w.slot_row(slot_id).await,
+        slot_before,
+        "slot tersimpan tidak ditulis ulang"
+    );
+
+    // Audit E-10: data, status siklus hidup, dan setiap dokumen.
+    let ev = w.events_of(partner).await;
+    assert_eq!(ev.len(), events_before + 2);
+    assert_eq!(
+        actions(&ev[events_before..]),
+        ["partner_updated", "partner_returned_to_verification"]
+    );
+    let updated = &ev[events_before];
+    assert_eq!(changed_fields(updated), ["display_name", "legal_name"]);
+    let returned = &ev[events_before + 1];
+    assert_eq!(returned["event_code"], "e_10");
+    assert_eq!(returned["before_values"]["lifecycle_status"], "active");
+    assert_eq!(
+        returned["after_values"]["lifecycle_status"],
+        "pending_verification"
+    );
+    assert_eq!(returned["tenant_id"], partner.to_string());
+    assert_events_complete(&ev[events_before..], &["e_10"]);
+    for doc in &docs {
+        let e = w.events_of(doc.parse().unwrap()).await;
+        assert_eq!(
+            actions(&e)[2..],
+            ["partner_license_document_review_revoked"]
+        );
+        assert_eq!(e[2]["before_values"]["review_status"], "approved");
+        assert_eq!(e[2]["after_values"]["review_status"], "pending");
+        assert_events_complete(&e[2..], &["e_10"]);
+    }
+    assert_eq!(w.events_mentioning(&new_legal).await, 0);
+
+    // Versi basi (sebelum perubahan): 3504 tanpa efek.
+    let mut stale = edit_body(&d);
+    stale["city_name"] = json!("Kota Basi");
+    let r = w.put(&editor, &path, &stale).await;
+    assert_eq!((r.status, rc(&r).as_str()), (409, "3504"), "{}", r.body);
+
+    // Selama verifikasi ulang: sumber sistem terkunci, data lain (termasuk jenis) tetap dapat diperbaiki tanpa
+    // konfirmasi; hapus pendaftaran ditolak.
+    let mut source = edit_body(&d2);
+    source["system_source"] = json!("own_system");
+    let r = w.put(&editor, &path, &source).await;
+    assert_eq!(r.status, 422, "{}", r.body);
+    assert_eq!(field_codes(&r), [pair("system_source", "not_allowed")]);
+    let mut lab = edit_body(&d2);
+    lab["partner_type"] = json!("lab");
+    lab["also_outlet"] = json!(false);
+    let r = w.put(&editor, &path, &lab).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let d3 = r.json()["data"].clone();
+    assert_eq!(d3["capabilities"], json!(["lab"]));
+    assert_eq!(d3["lifecycle_status"], "pending_verification");
+    let r = w
+        .post(
+            &verifier,
+            &format!("{path}/delete"),
+            &json!({"delete_reason": "Uji hapus rekanan lama"}),
+        )
+        .await;
+    assert_eq!((r.status, rc(&r).as_str()), (409, "3005"), "{}", r.body);
+    assert!(!w.partner_state(partner).await.3);
+
+    // Aktif lagi lewat alur verifikasi biasa: keputusan ditolak sebelum dokumen diperiksa ulang, lalu disetujui.
+    let r = w
+        .verify(&verifier, partner, json!({"decision": "approve"}))
+        .await;
+    assert_eq!(r.status, 422, "{}", r.body);
+    assert_eq!(
+        field_codes(&r),
+        [pair("license_documents", "not_all_approved")]
+    );
+    for doc in &docs {
+        let r = w
+            .review(&verifier, partner, doc, json!({"decision": "approve"}))
+            .await;
+        assert_eq!(r.status, 200, "{}", r.body);
+    }
+    let r = w
+        .verify(&verifier, partner, json!({"decision": "approve"}))
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let d4 = w.detail(&editor, partner).await;
+    assert_eq!(d4["lifecycle_status"], "active");
+    assert_eq!(
+        d4["reverification_fields"],
+        json!(["legal_name", "partner_type"])
+    );
+    assert_ne!(d4["reverification_requested_at"], Value::Null);
+
+    // Dikembalikan lagi lalu Ditolak: tetap tidak dapat dihapus lewat hapus pendaftaran.
+    let mut back = edit_body(&d4);
+    back["legal_name"] = json!(format!("{name} Ketiga"));
+    back["confirm_reverification"] = json!(true);
+    let r = w.put(&editor, &path, &back).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let r = w
+        .verify(
+            &verifier,
+            partner,
+            json!({"decision": "reject", "reason": "Izin tidak cocok sintetis"}),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let r = w
+        .post(
+            &verifier,
+            &format!("{path}/delete"),
+            &json!({"delete_reason": "Uji hapus rekanan ditolak"}),
+        )
+        .await;
+    assert_eq!((r.status, rc(&r).as_str()), (409, "3005"), "{}", r.body);
+    assert_eq!(
+        w.partner_state(partner).await,
+        ("rejected".to_string(), integration_before, true, false)
+    );
+    // KEPUTUSAN-1838 (owner C): Ditolak saat verifikasi ulang tetap diterima Partner Integration API untuk pesanan
+    // yang sudah ada; rekanan yang Ditolak tanpa pernah Aktif tetap tertutup.
+    assert!(
+        rs_backend::modules::catalog::api::partner_accepts_integration(&w.app, partner)
+            .await
+            .unwrap()
+    );
+    sqlx::query("UPDATE app.partner SET reverification_requested_at = NULL WHERE id = $1")
+        .bind(partner)
+        .execute(&w.app)
+        .await
+        .unwrap();
+    assert!(
+        !rs_backend::modules::catalog::api::partner_accepts_integration(&w.app, partner)
+            .await
+            .unwrap()
+    );
+
+    common::assert_sukses("PUT", "/backoffice/v1/partner-onboarding/{partner_id}");
+    common::assert_gagal("PUT", "/backoffice/v1/partner-onboarding/{partner_id}");
+    common::assert_gagal(
+        "POST",
+        "/backoffice/v1/partner-onboarding/{partner_id}/delete",
+    );
+}
+
+// trace: TD-764 / KEPUTUSAN-1832, KEPUTUSAN-1824: pilihan "sekaligus outlet" rekanan Aktif dilepas dengan konfirmasi =
+// kembali ke Menunggu verifikasi (jenis rekanan) dengan kemampuan outlet dihapus lunak, tetapi persetujuan dokumen
+// tetap (hanya nama badan atau kode jenis yang membatalkannya), sehingga Verifikator dapat langsung memverifikasi ulang;
+// konfirmasi tanpa perubahan nama/jenis diabaikan (rekanan tetap Aktif)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn active_partner_outlet_change_returns_to_verification_without_revoking_documents() {
+    let w = world().await;
+    let (editor_id, verifier) = w.admin(&["verifier"]).await;
+    let name = legal();
+    let (partner, docs) = w.active_registered(&verifier, &name, 1).await;
+    let path = format!("{LIST}/{partner}");
+
+    // Konfirmasi tanpa perubahan nama badan atau jenis: rekanan tetap Aktif, tanpa event status.
+    let d = w.detail(&verifier, partner).await;
+    let mut body = edit_body(&d);
+    body["city_name"] = json!("Gowa");
+    body["confirm_reverification"] = json!(true);
+    let r = w.put(&verifier, &path, &body).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(r.json()["data"]["lifecycle_status"], "active");
+    assert_eq!(
+        actions(&w.events_of(partner).await),
+        ["partner_registered", "partner_verified", "partner_updated"]
+    );
+
+    let d = w.detail(&verifier, partner).await;
+    let mut body = edit_body(&d);
+    body["also_outlet"] = json!(false);
+    body["confirm_reverification"] = json!(true);
+    let r = w.put(&verifier, &path, &body).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let d2 = r.json()["data"].clone();
+    assert_eq!(d2["lifecycle_status"], "pending_verification");
+    assert_eq!(d2["capabilities"], json!(["clinic"]));
+    assert_eq!(d2["license_documents"][0]["review_status"], "approved");
+    let caps = w.capability_rows(partner).await;
+    assert!(
+        caps.contains(&(
+            "outlet".to_string(),
+            true,
+            Some(editor_id),
+            Some("Jenis rekanan diubah".to_string())
+        )),
+        "{caps:?}"
+    );
+    let ev = w.events_of(partner).await;
+    assert_eq!(
+        actions(&ev)[3..],
+        ["partner_updated", "partner_returned_to_verification"]
+    );
+    assert_eq!(changed_fields(&ev[3]), ["serves_outlet"]);
+    assert_eq!(ev[3]["before_values"]["serves_outlet"], true);
+    assert_eq!(ev[3]["after_values"]["serves_outlet"], false);
+    assert_events_complete(&ev[3..], &["e_10"]);
+    assert_eq!(
+        actions(&w.events_of(docs[0].parse().unwrap()).await),
+        [
+            "partner_license_document_added",
+            "partner_license_document_reviewed"
+        ]
+    );
+
+    let r = w
+        .verify(&verifier, partner, json!({"decision": "approve"}))
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(w.partner_state(partner).await.0, "active");
 }

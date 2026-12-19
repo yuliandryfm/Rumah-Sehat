@@ -2249,10 +2249,12 @@ export interface paths {
         /**
          * Mengubah data rekanan (TD-656, KEPUTUSAN-1823, KEPUTUSAN-1824). Menunggu verifikasi: nama, jenis, alamat, zona
          *     waktu, dan sumber sistem, dengan aturan yang sama dengan pendaftaran; bila nama badan usaha atau jenis berubah,
-         *     dokumen izin yang sudah Disetujui kembali ke Menunggu pemeriksaan. Aktif: hanya nama tampil, alamat, dan zona waktu
-         *     (field lain yang berbeda dari data tersimpan `422` `not_allowed`); jadwal yang sudah tersimpan tetap memakai zona
-         *     waktu saat dijadwalkan. Rekening tidak diubah. Membalas detail terbaru. Dicatat E-10 (hanya field yang berubah;
-         *     isian yang sama dengan data tersimpan tidak dicatat).
+         *     dokumen izin yang sudah Disetujui kembali ke Menunggu pemeriksaan. Aktif: nama tampil, alamat, dan zona waktu; nama
+         *     badan usaha atau jenis (termasuk "sekaligus outlet") boleh diubah dengan `confirm_reverification = true`, lalu
+         *     rekanan kembali ke Menunggu verifikasi dan dokumen Disetujui diperiksa ulang (KEPUTUSAN-1832); sumber sistem yang
+         *     berbeda dari data tersimpan `422` `not_allowed`; jadwal yang sudah tersimpan tetap memakai zona waktu saat
+         *     dijadwalkan. Rekanan yang dikembalikan ke verifikasi: semua kecuali sumber sistem. Rekening tidak diubah. Membalas
+         *     detail terbaru. Dicatat E-10 (hanya field yang berubah; isian yang sama dengan data tersimpan tidak dicatat).
          */
         put: operations["partner_onboarding_update"];
         post?: never;
@@ -6230,8 +6232,9 @@ export interface components {
             data_version: string;
             display_name: string;
             /**
-             * @description Data yang dapat diubah lewat `PUT` menurut status: semua data selama Menunggu verifikasi; nama tampil, alamat,
-             *     dan zona waktu saat Aktif; kosong saat Nonaktif atau Ditolak. Isian lain wajib dikirim sama dengan data ini.
+             * @description Data yang dapat diubah lewat `PUT` menurut status: semua data selama Menunggu verifikasi; semua kecuali sumber
+             *     sistem saat Aktif atau saat Menunggu verifikasi ulang setelah Aktif; kosong saat Nonaktif atau Ditolak. Isian lain
+             *     wajib dikirim sama dengan data ini.
              */
             editable_fields: components["schemas"]["EditableFieldDto"][];
             integration_status: components["schemas"]["IntegrationStatusDto"];
@@ -6244,6 +6247,17 @@ export interface components {
             province_name: string;
             /** Format: date-time */
             registered_at: string;
+            /**
+             * @description Data yang bila diubah mengembalikan rekanan Aktif ke Menunggu verifikasi (`confirm_reverification` wajib;
+             *     KEPUTUSAN-1832): nama badan usaha dan jenis (termasuk "sekaligus outlet"); kosong untuk status lain.
+             */
+            reverification_fields: components["schemas"]["EditableFieldDto"][];
+            /**
+             * Format: date-time
+             * @description Terakhir kali rekanan Aktif dikembalikan ke Menunggu verifikasi karena nama badan usaha atau jenis diubah
+             *     (KEPUTUSAN-1832); `null` bila belum pernah. Rekanan seperti ini tidak dapat dihapus lewat hapus pendaftaran.
+             */
+            reverification_requested_at?: string | null;
             settlement: components["schemas"]["SettlementSummaryDto"];
             /** @description Alasan penolakan pendaftaran atau penonaktifan; `null` bila tidak ada. */
             status_reason?: string | null;
@@ -6281,6 +6295,12 @@ export interface components {
             province_name: string;
             /** Format: date-time */
             registered_at: string;
+            /**
+             * Format: date-time
+             * @description Terakhir kali rekanan Aktif dikembalikan ke Menunggu verifikasi karena nama badan usaha atau jenis diubah
+             *     (KEPUTUSAN-1832); `null` bila belum pernah.
+             */
+            reverification_requested_at?: string | null;
             system_source: components["schemas"]["SystemSource"];
         };
         /** @description Rekanan yang baru didaftarkan. */
@@ -6334,9 +6354,9 @@ export interface components {
             time_zone: string;
         };
         /**
-         * @description Ubah data rekanan (TD-656, KEPUTUSAN-1823). Semua field data rekanan dikirim ulang (pengganti utuh, aturan sama
-         *     dengan pendaftaran); field di luar `editable_fields` detail wajib sama dengan data tersimpan. Dokumen izin dan
-         *     rekening tidak diubah lewat permintaan ini.
+         * @description Ubah data rekanan (TD-656, KEPUTUSAN-1823, KEPUTUSAN-1832). Semua field data rekanan dikirim ulang (pengganti utuh,
+         *     aturan sama dengan pendaftaran); field di luar `editable_fields` detail wajib sama dengan data tersimpan. Dokumen
+         *     izin dan rekening tidak diubah lewat permintaan ini.
          */
         PartnerRegistrationUpdateRequest: {
             /**
@@ -6348,6 +6368,12 @@ export interface components {
             also_outlet?: boolean;
             /** @example Jakarta Selatan */
             city_name: string;
+            /**
+             * @description Wajib `true` bila nama badan usaha atau jenis rekanan Aktif (`reverification_fields` detail, termasuk
+             *     "sekaligus outlet") diubah: Verifikator mengonfirmasi rekanan kembali ke Menunggu verifikasi (KEPUTUSAN-1832).
+             *     Tanpa konfirmasi `422` `confirm_reverification` `required`. Diabaikan bila perubahan tidak menuntutnya.
+             */
+            confirm_reverification?: boolean;
             /**
              * @description Token `data_version` dari detail yang dibuka; berbeda dari data tersimpan = `409` `3504`.
              * @example 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
@@ -18455,7 +18481,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Isian tidak valid (galat per isian), atau field terkunci rekanan Aktif diubah (`not_allowed`). */
+            /** @description Isian tidak valid (galat per isian), field terkunci diubah (`not_allowed`), atau nama badan/jenis rekanan Aktif diubah tanpa `confirm_reverification` (`required`). */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -18536,7 +18562,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description 3005: rekanan tidak Menunggu verifikasi atau Ditolak. */
+            /** @description 3005: rekanan tidak Menunggu verifikasi atau Ditolak, atau pernah Aktif lalu dikembalikan ke verifikasi (KEPUTUSAN-1832). */
             409: {
                 headers: {
                     [name: string]: unknown;

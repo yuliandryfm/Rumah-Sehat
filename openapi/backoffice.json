@@ -13512,7 +13512,7 @@
         "tags": [
           "partner-onboarding"
         ],
-        "summary": "Mengubah data rekanan (TD-656, KEPUTUSAN-1823, KEPUTUSAN-1824). Menunggu verifikasi: nama, jenis, alamat, zona\nwaktu, dan sumber sistem, dengan aturan yang sama dengan pendaftaran; bila nama badan usaha atau jenis berubah,\ndokumen izin yang sudah Disetujui kembali ke Menunggu pemeriksaan. Aktif: hanya nama tampil, alamat, dan zona waktu\n(field lain yang berbeda dari data tersimpan `422` `not_allowed`); jadwal yang sudah tersimpan tetap memakai zona\nwaktu saat dijadwalkan. Rekening tidak diubah. Membalas detail terbaru. Dicatat E-10 (hanya field yang berubah;\nisian yang sama dengan data tersimpan tidak dicatat).",
+        "summary": "Mengubah data rekanan (TD-656, KEPUTUSAN-1823, KEPUTUSAN-1824). Menunggu verifikasi: nama, jenis, alamat, zona\nwaktu, dan sumber sistem, dengan aturan yang sama dengan pendaftaran; bila nama badan usaha atau jenis berubah,\ndokumen izin yang sudah Disetujui kembali ke Menunggu pemeriksaan. Aktif: nama tampil, alamat, dan zona waktu; nama\nbadan usaha atau jenis (termasuk \"sekaligus outlet\") boleh diubah dengan `confirm_reverification = true`, lalu\nrekanan kembali ke Menunggu verifikasi dan dokumen Disetujui diperiksa ulang (KEPUTUSAN-1832); sumber sistem yang\nberbeda dari data tersimpan `422` `not_allowed`; jadwal yang sudah tersimpan tetap memakai zona waktu saat\ndijadwalkan. Rekanan yang dikembalikan ke verifikasi: semua kecuali sumber sistem. Rekening tidak diubah. Membalas\ndetail terbaru. Dicatat E-10 (hanya field yang berubah; isian yang sama dengan data tersimpan tidak dicatat).",
         "operationId": "partner_onboarding_update",
         "parameters": [
           {
@@ -13617,7 +13617,7 @@
             }
           },
           "422": {
-            "description": "Isian tidak valid (galat per isian), atau field terkunci rekanan Aktif diubah (`not_allowed`).",
+            "description": "Isian tidak valid (galat per isian), field terkunci diubah (`not_allowed`), atau nama badan/jenis rekanan Aktif diubah tanpa `confirm_reverification` (`required`).",
             "content": {
               "application/json": {
                 "schema": {
@@ -13724,7 +13724,7 @@
             }
           },
           "409": {
-            "description": "3005: rekanan tidak Menunggu verifikasi atau Ditolak.",
+            "description": "3005: rekanan tidak Menunggu verifikasi atau Ditolak, atau pernah Aktif lalu dikembalikan ke verifikasi (KEPUTUSAN-1832).",
             "content": {
               "application/json": {
                 "schema": {
@@ -25672,7 +25672,8 @@
           "settlement",
           "conditions",
           "data_version",
-          "editable_fields"
+          "editable_fields",
+          "reverification_fields"
         ],
         "properties": {
           "address_line": {
@@ -25703,7 +25704,7 @@
             "items": {
               "$ref": "#/components/schemas/EditableFieldDto"
             },
-            "description": "Data yang dapat diubah lewat `PUT` menurut status: semua data selama Menunggu verifikasi; nama tampil, alamat,\ndan zona waktu saat Aktif; kosong saat Nonaktif atau Ditolak. Isian lain wajib dikirim sama dengan data ini."
+            "description": "Data yang dapat diubah lewat `PUT` menurut status: semua data selama Menunggu verifikasi; semua kecuali sumber\nsistem saat Aktif atau saat Menunggu verifikasi ulang setelah Aktif; kosong saat Nonaktif atau Ditolak. Isian lain\nwajib dikirim sama dengan data ini."
           },
           "integration_status": {
             "$ref": "#/components/schemas/IntegrationStatusDto"
@@ -25738,6 +25739,21 @@
           "registered_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "reverification_fields": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EditableFieldDto"
+            },
+            "description": "Data yang bila diubah mengembalikan rekanan Aktif ke Menunggu verifikasi (`confirm_reverification` wajib;\nKEPUTUSAN-1832): nama badan usaha dan jenis (termasuk \"sekaligus outlet\"); kosong untuk status lain."
+          },
+          "reverification_requested_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Terakhir kali rekanan Aktif dikembalikan ke Menunggu verifikasi karena nama badan usaha atau jenis diubah\n(KEPUTUSAN-1832); `null` bila belum pernah. Rekanan seperti ini tidak dapat dihapus lewat hapus pendaftaran."
           },
           "settlement": {
             "$ref": "#/components/schemas/SettlementSummaryDto"
@@ -25862,6 +25878,14 @@
             "type": "string",
             "format": "date-time"
           },
+          "reverification_requested_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Terakhir kali rekanan Aktif dikembalikan ke Menunggu verifikasi karena nama badan usaha atau jenis diubah\n(KEPUTUSAN-1832); `null` bila belum pernah."
+          },
           "system_source": {
             "$ref": "#/components/schemas/SystemSource"
           }
@@ -25983,7 +26007,7 @@
       },
       "PartnerRegistrationUpdateRequest": {
         "type": "object",
-        "description": "Ubah data rekanan (TD-656, KEPUTUSAN-1823). Semua field data rekanan dikirim ulang (pengganti utuh, aturan sama\ndengan pendaftaran); field di luar `editable_fields` detail wajib sama dengan data tersimpan. Dokumen izin dan\nrekening tidak diubah lewat permintaan ini.",
+        "description": "Ubah data rekanan (TD-656, KEPUTUSAN-1823, KEPUTUSAN-1832). Semua field data rekanan dikirim ulang (pengganti utuh,\naturan sama dengan pendaftaran); field di luar `editable_fields` detail wajib sama dengan data tersimpan. Dokumen\nizin dan rekening tidak diubah lewat permintaan ini.",
         "required": [
           "legal_name",
           "display_name",
@@ -26010,6 +26034,10 @@
             "type": "string",
             "example": "Jakarta Selatan",
             "maxLength": 100
+          },
+          "confirm_reverification": {
+            "type": "boolean",
+            "description": "Wajib `true` bila nama badan usaha atau jenis rekanan Aktif (`reverification_fields` detail, termasuk\n\"sekaligus outlet\") diubah: Verifikator mengonfirmasi rekanan kembali ke Menunggu verifikasi (KEPUTUSAN-1832).\nTanpa konfirmasi `422` `confirm_reverification` `required`. Diabaikan bila perubahan tidak menuntutnya."
           },
           "data_version": {
             "type": "string",

@@ -1,16 +1,28 @@
-//! Ubah data rekanan oleh Verifikator (TD-656 melengkapi US-205 AC1; TD-761: KEPUTUSAN-1823, KEPUTUSAN-1824).
+//! Ubah data rekanan oleh Verifikator (TD-656 melengkapi US-205 AC1; TD-761: KEPUTUSAN-1823, KEPUTUSAN-1824; TD-764:
+//! KEPUTUSAN-1832).
 //!
 //! - **Cakupan per status** ([`editable_fields`]):
 //!   - Menunggu verifikasi: semua data yang diisi saat mendaftarkan (nama badan dan nama tampil, jenis dan "sekaligus
 //!     outlet", alamat, zona waktu, sumber sistem), aturan validasi sama ([`super::onboarding::partner_fields`])
-//!     (KEPUTUSAN-1821).
-//!   - Aktif: hanya nama tampil, alamat (alamat, provinsi, kota, kode pos), dan zona waktu (KEPUTUSAN-1823). Permintaan
-//!     tetap membawa data utuh; nama badan, jenis, "sekaligus outlet", dan sumber sistem yang berbeda dari data
-//!     tersimpan ditolak `422` `1001` per field (`not_allowed`) tanpa efek. Penulisan memakai `UPDATE` yang tidak
-//!     menyebut kolom terkunci sama sekali, dan kemampuan tidak disentuh.
+//!     (KEPUTUSAN-1821). Rekanan yang dikembalikan ke verifikasi setelah Aktif: semua kecuali sumber sistem.
+//!   - Aktif: nama tampil, alamat (alamat, provinsi, kota, kode pos), dan zona waktu (KEPUTUSAN-1823), ditambah nama
+//!     badan usaha dan jenis rekanan termasuk "sekaligus outlet" (KEPUTUSAN-1832). Sumber sistem terkunci: berbeda dari
+//!     data tersimpan ditolak `422` `1001` (`not_allowed`) tanpa efek. Perubahan yang tidak menyentuh nama badan atau
+//!     jenis ditulis lewat `UPDATE` yang tidak menyebut kolom terkunci sama sekali, dan kemampuan tidak disentuh.
 //!   - Nonaktif dan Ditolak: terkunci `409` `3005`; terhapus atau tidak ada `404`.
-//! - **Dokumen izin** (KEPUTUSAN-1824): bila nama badan usaha atau jenis rekanan diubah selama Menunggu verifikasi,
-//!   setiap dokumen yang sudah Disetujui kembali ke Menunggu pemeriksaan di transaksi yang sama, dengan E-10
+//! - **Kembali ke verifikasi** (KEPUTUSAN-1832, [`reverification_fields`]): nama badan usaha atau jenis rekanan Aktif
+//!   (termasuk "sekaligus outlet") yang berubah mengembalikan rekanan ke Menunggu verifikasi di transaksi yang sama
+//!   (`active -> pending_verification`, `reverification_requested_at` diisi), dengan E-10 `partner_updated` lalu
+//!   `partner_returned_to_verification` (`lifecycle_status` lama-baru). Permintaan wajib membawa
+//!   `confirm_reverification = true`; tanpa itu `422` `1001` `confirm_reverification` `required` tanpa efek. Rekanan
+//!   lalu mengikuti alur verifikasi biasa (pemeriksaan dokumen, keputusan verifikasi). Selama Menunggu verifikasi
+//!   rekanan tidak tampil di katalog pasien dan korporat, direktori klinik, dan pemesanan baru (semua menyaring
+//!   `lifecycle_status = 'active'`); pesanan, jadwal, slot, layanan dan harga, perjanjian korporat, rekening, dan status
+//!   integrasi tidak diubah, dan Partner Integration API tetap menerima rekanan Menunggu verifikasi
+//!   (`partner_slot::partner_accepts_integration`) sehingga pesanan berjalan tetap diproses; bila akhirnya Ditolak,
+//!   integrasi tetap terbuka untuk pesanan yang sudah ada (KEPUTUSAN-1838).
+//! - **Dokumen izin** (KEPUTUSAN-1824, KEPUTUSAN-1832): bila nama badan usaha atau jenis rekanan diubah (Menunggu
+//!   verifikasi, atau Aktif yang karenanya kembali ke verifikasi), setiap dokumen yang sudah Disetujui kembali ke Menunggu pemeriksaan di transaksi yang sama, dengan E-10
 //!   `partner_license_document_review_revoked` per dokumen (`review_status` approved -> pending). Dokumen Ditolak tidak
 //!   berubah. Dokumen izin tidak diubah di luar itu (diperiksa per dokumen, US-205 AC2); rekening dimasukkan Keuangan
 //!   (US-1923).
@@ -54,9 +66,13 @@ pub(super) const PENDING_FIELDS: &[&str] = &[
     "system_source",
 ];
 
-/// Data rekanan Aktif yang dapat diubah (KEPUTUSAN-1823): nama tampil, alamat, dan zona waktu.
+/// Data rekanan Aktif yang dapat diubah: nama tampil, alamat, dan zona waktu (KEPUTUSAN-1823), nama badan usaha dan
+/// jenis (KEPUTUSAN-1832, kembali ke verifikasi). Juga cakupan rekanan yang dikembalikan ke verifikasi setelah Aktif:
+/// sumber sistem tetap terkunci karena integrasi dan pesanannya sudah berjalan.
 pub(super) const ACTIVE_FIELDS: &[&str] = &[
+    "legal_name",
     "display_name",
+    "partner_type",
     "address_line",
     "province_name",
     "city_name",
@@ -64,12 +80,27 @@ pub(super) const ACTIVE_FIELDS: &[&str] = &[
     "time_zone",
 ];
 
-/// Data yang dapat diubah Verifikator menurut status rekanan; kosong = terkunci (`3005`).
-pub(super) fn editable_fields(lifecycle_status: &str) -> &'static [&'static str] {
+/// Data rekanan Aktif yang perubahannya mengembalikan rekanan ke Menunggu verifikasi (KEPUTUSAN-1832).
+/// `partner_type` mencakup "sekaligus outlet".
+pub(super) const REVERIFICATION_FIELDS: &[&str] = &["legal_name", "partner_type"];
+
+/// Data yang dapat diubah Verifikator menurut status rekanan dan apakah rekanan pernah dikembalikan ke verifikasi
+/// setelah Aktif (`reverified`); kosong = terkunci (`3005`).
+pub(super) fn editable_fields(lifecycle_status: &str, reverified: bool) -> &'static [&'static str] {
     match lifecycle_status {
+        "pending_verification" if reverified => ACTIVE_FIELDS,
         "pending_verification" => PENDING_FIELDS,
         "active" => ACTIVE_FIELDS,
         _ => &[],
+    }
+}
+
+/// Data yang, bila diubah, mengembalikan rekanan ke Menunggu verifikasi: hanya untuk rekanan Aktif.
+pub(super) fn reverification_fields(lifecycle_status: &str) -> &'static [&'static str] {
+    if lifecycle_status == "active" {
+        REVERIFICATION_FIELDS
+    } else {
+        &[]
     }
 }
 
@@ -153,12 +184,15 @@ pub(super) fn version_token(e: &mut Vec<FieldError>, raw: &str) -> Option<String
 pub(super) struct PartnerEdit {
     pub(super) fields: PartnerFields,
     pub(super) data_version: String,
+    /// Verifikator sudah mengonfirmasi bahwa rekanan Aktif kembali ke Menunggu verifikasi (KEPUTUSAN-1832).
+    pub(super) confirm_reverification: bool,
 }
 
 /// Validasi ubah data (`1001` per field): aturan data rekanan sama dengan pendaftaran, ditambah token versi.
 pub(super) fn edit_input(
     raw: &RawPartnerFields<'_>,
     data_version: &str,
+    confirm_reverification: bool,
 ) -> Result<PartnerEdit, CatalogError> {
     let mut e = Vec::new();
     let fields = partner_fields(&mut e, raw);
@@ -167,6 +201,7 @@ pub(super) fn edit_input(
         (Some(fields), Some(data_version)) if e.is_empty() => Ok(PartnerEdit {
             fields,
             data_version,
+            confirm_reverification,
         }),
         _ => Err(CatalogError::Validation(e)),
     }
@@ -218,44 +253,55 @@ fn also_outlet(partner_type: &str, capabilities: &[&str]) -> bool {
     partner_type == PartnerType::Clinic.as_str() && capabilities.contains(&"outlet")
 }
 
-/// Field terkunci rekanan Aktif (KEPUTUSAN-1823) yang isiannya berbeda dari data tersimpan: `1001` `not_allowed` per
-/// field. "Sekaligus outlet" dibandingkan sebagai pilihan klinik, bukan daftar kemampuan, sehingga rekanan lama tanpa
-/// baris kemampuan tidak tertolak tanpa sebab.
-fn locked_fields(row: &EditableRow, old_caps: &[String], new: &PartnerFields) -> Vec<FieldError> {
+/// Jenis rekanan berubah: kode jenis, atau pilihan "sekaligus outlet" klinik. "Sekaligus outlet" dibandingkan sebagai
+/// pilihan klinik, bukan daftar kemampuan, sehingga rekanan lama tanpa baris kemampuan tidak dianggap berubah.
+fn type_changed(row: &EditableRow, old_caps: &[String], new: &PartnerFields) -> bool {
+    let old: Vec<&str> = old_caps.iter().map(String::as_str).collect();
+    row.partner_type != new.partner_type.as_str()
+        || also_outlet(&row.partner_type, &old)
+            != also_outlet(new.partner_type.as_str(), &new.capabilities)
+}
+
+/// Field di luar `allowed` (KEPUTUSAN-1823, KEPUTUSAN-1832) yang isiannya berbeda dari data tersimpan: `1001`
+/// `not_allowed` per field ("sekaligus outlet" sebagai `also_outlet` bila kode jenis sama).
+fn locked_fields(
+    row: &EditableRow,
+    old_caps: &[String],
+    new: &PartnerFields,
+    allowed: &[&str],
+) -> Vec<FieldError> {
     let mut e = Vec::new();
     let mut lock = |name: &str, label: &str| {
         e.push(FieldError::new(
             name,
             "not_allowed",
-            format!("{label} tidak dapat diubah setelah rekanan Aktif"),
+            format!("{label} tidak dapat diubah setelah rekanan pernah Aktif"),
         ));
     };
-    if row.legal_name != new.legal_name {
+    if !allowed.contains(&"legal_name") && row.legal_name != new.legal_name {
         lock("legal_name", "Nama badan usaha");
     }
-    if row.partner_type != new.partner_type.as_str() {
-        lock("partner_type", "Jenis rekanan");
-    } else {
-        let old: Vec<&str> = old_caps.iter().map(String::as_str).collect();
-        if also_outlet(&row.partner_type, &old)
-            != also_outlet(new.partner_type.as_str(), &new.capabilities)
-        {
+    if !allowed.contains(&"partner_type") && type_changed(row, old_caps, new) {
+        if row.partner_type == new.partner_type.as_str() {
             lock("also_outlet", "Pilihan sekaligus outlet");
+        } else {
+            lock("partner_type", "Jenis rekanan");
         }
     }
-    if row.system_source != new.system_source.as_str() {
+    if !allowed.contains(&"system_source") && row.system_source != new.system_source.as_str() {
         lock("system_source", "Sumber sistem");
     }
     e
 }
 
 /// Daftar perubahan untuk E-10, hanya untuk field di `allowed`: teks bebas hanya nama field, kode dan kemampuan
-/// (`serves_*`, ikut `partner_type`) dengan nilai lama dan baru.
+/// (`serves_*`, hanya bila kemampuan ditulis ulang: `replace_capabilities`) dengan nilai lama dan baru.
 fn changes(
     row: &EditableRow,
     old_caps: &[String],
     new: &PartnerFields,
     allowed: &[&str],
+    replace_capabilities: bool,
 ) -> Result<Vec<FieldChange>, CatalogError> {
     let mut out = Vec::new();
     for (name, old, new) in [
@@ -310,7 +356,7 @@ fn changes(
             ));
         }
     }
-    if allowed.contains(&"partner_type") {
+    if replace_capabilities {
         for (name, cap) in [
             ("serves_clinic", "clinic"),
             ("serves_lab", "lab"),
@@ -330,16 +376,35 @@ fn changes(
     Ok(out)
 }
 
-/// Mengubah data rekanan Menunggu verifikasi atau Aktif sesuai [`editable_fields`]. `Ok(Some(n))` bila ada yang berubah
-/// (E-10 `partner_updated`; `n` dokumen izin kembali ke Menunggu pemeriksaan, KEPUTUSAN-1824), `Ok(None)` bila isian
-/// sama dengan data tersimpan (tanpa tulis, tanpa event).
+/// Hasil ubah data yang menulis sesuatu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Edited {
+    /// Dokumen izin yang kembali ke Menunggu pemeriksaan (KEPUTUSAN-1824).
+    pub(super) revoked_documents: usize,
+    /// Rekanan Aktif kembali ke Menunggu verifikasi (KEPUTUSAN-1832).
+    pub(super) returned_to_verification: bool,
+}
+
+/// Galat permintaan yang mengubah nama badan atau jenis rekanan Aktif tanpa konfirmasi kembali ke verifikasi.
+fn confirmation_required() -> CatalogError {
+    CatalogError::Validation(vec![FieldError::new(
+        "confirm_reverification",
+        "required",
+        "Konfirmasi bahwa rekanan kembali ke Menunggu verifikasi karena nama badan usaha atau jenis rekanan diubah",
+    )])
+}
+
+/// Mengubah data rekanan Menunggu verifikasi atau Aktif sesuai [`editable_fields`]. `Ok(Some(_))` bila ada yang berubah
+/// (E-10 `partner_updated`; dokumen izin yang kembali ke Menunggu pemeriksaan, KEPUTUSAN-1824; rekanan Aktif yang
+/// kembali ke Menunggu verifikasi, KEPUTUSAN-1832), `Ok(None)` bila isian sama dengan data tersimpan (tanpa tulis,
+/// tanpa event).
 pub(super) async fn update(
     pool: &PgPool,
     clock: &dyn Clock,
     principal: &Principal,
     partner_id: Uuid,
     input: PartnerEdit,
-) -> Result<Option<usize>, CatalogError> {
+) -> Result<Option<Edited>, CatalogError> {
     gate(principal, DETAIL_ROUTE)?;
     let ctx = context(principal)?;
     let tx_actor = actor(principal)?;
@@ -352,7 +417,7 @@ pub(super) async fn update(
                 capabilities: old_caps,
                 version,
             } = lock_current(conn, partner_id).await?;
-            let allowed = editable_fields(&row.lifecycle_status);
+            let allowed = editable_fields(&row.lifecycle_status, row.reverified);
             if allowed.is_empty() {
                 return Err(CatalogError::Conflict);
             }
@@ -361,19 +426,42 @@ pub(super) async fn update(
             }
             let active = row.lifecycle_status == "active";
             let f = &input.fields;
-            if active {
-                let locked = locked_fields(&row, &old_caps, f);
-                if !locked.is_empty() {
-                    return Err(CatalogError::Validation(locked));
-                }
+            let locked = locked_fields(&row, &old_caps, f, allowed);
+            if !locked.is_empty() {
+                return Err(CatalogError::Validation(locked));
             }
-            let field_changes = changes(&row, &old_caps, f, allowed)?;
+            let reverify =
+                active && (row.legal_name != f.legal_name || type_changed(&row, &old_caps, f));
+            let replace_capabilities = !active || reverify;
+            let field_changes = changes(&row, &old_caps, f, allowed, replace_capabilities)?;
             if field_changes.is_empty() {
                 return Err(CatalogError::Unchanged);
             }
-            let identity_changed = !active
-                && (row.legal_name != f.legal_name || row.partner_type != f.partner_type.as_str());
-            let written = if active {
+            if reverify && !input.confirm_reverification {
+                return Err(confirmation_required());
+            }
+            // Dokumen izin dicocokkan ulang bila nama badan usaha atau kode jenis berubah (KEPUTUSAN-1824); untuk
+            // rekanan Aktif keduanya hanya dapat berubah bersama kembali ke verifikasi.
+            let identity_changed =
+                row.legal_name != f.legal_name || row.partner_type != f.partner_type.as_str();
+            let full = PartnerUpdate {
+                id: partner_id,
+                updated_by: me,
+                legal_name: &f.legal_name,
+                display_name: &f.display_name,
+                partner_type: f.partner_type.as_str(),
+                address_line: &f.address_line,
+                province_name: &f.province_name,
+                city_name: &f.city_name,
+                postal_code: f.postal_code.as_deref(),
+                time_zone: f.time_zone,
+                // Sumber sistem di luar `allowed` sudah dipastikan sama dengan data tersimpan (`locked_fields`).
+                system_source: f.system_source.as_str(),
+                now,
+            };
+            let written = if reverify {
+                repo::return_to_verification(conn, &full).await?
+            } else if active {
                 repo::update_active_partner_data(
                     conn,
                     &ActivePartnerUpdate {
@@ -390,30 +478,13 @@ pub(super) async fn update(
                 )
                 .await?
             } else {
-                repo::update_partner_data(
-                    conn,
-                    &PartnerUpdate {
-                        id: partner_id,
-                        updated_by: me,
-                        legal_name: &f.legal_name,
-                        display_name: &f.display_name,
-                        partner_type: f.partner_type.as_str(),
-                        address_line: &f.address_line,
-                        province_name: &f.province_name,
-                        city_name: &f.city_name,
-                        postal_code: f.postal_code.as_deref(),
-                        time_zone: f.time_zone,
-                        system_source: f.system_source.as_str(),
-                        now,
-                    },
-                )
-                .await?
+                repo::update_partner_data(conn, &full).await?
             };
             if written != 1 {
                 // Baris terkunci dengan status yang diperiksa di atas; selain itu invarian rusak.
                 return Err(CatalogError::Internal("partner_update_rows"));
             }
-            if !active {
+            if replace_capabilities {
                 for old in &old_caps {
                     if !f.capabilities.contains(&old.as_str()) {
                         repo::soft_delete_capability(conn, partner_id, old, me, now).await?;
@@ -435,6 +506,22 @@ pub(super) async fn update(
                 field_changes,
                 &ctx,
             )?];
+            if reverify {
+                events.push(event(
+                    EventCode::E10,
+                    "partner_returned_to_verification",
+                    &tx_actor,
+                    &PARTNER_POLICY,
+                    partner_id,
+                    partner_id,
+                    vec![FieldChange::new(
+                        "lifecycle_status",
+                        Some(code_value("active")?),
+                        Some(code_value("pending_verification")?),
+                    )],
+                    &ctx,
+                )?);
+            }
             let revoked = if identity_changed {
                 repo::revoke_approved_documents(conn, partner_id, me, now).await?
             } else {
@@ -456,14 +543,25 @@ pub(super) async fn update(
                     &ctx,
                 )?);
             }
-            Ok((revoked.len(), events))
+            Ok((
+                Edited {
+                    revoked_documents: revoked.len(),
+                    returned_to_verification: reverify,
+                },
+                events,
+            ))
         })
     })
     .await;
     match audited(result) {
-        Ok(revoked_documents) => {
-            tracing::info!(partner_id = %partner_id, revoked_documents, "partner_data_updated");
-            Ok(Some(revoked_documents))
+        Ok(edited) => {
+            tracing::info!(
+                partner_id = %partner_id,
+                revoked_documents = edited.revoked_documents,
+                returned_to_verification = edited.returned_to_verification,
+                "partner_data_updated"
+            );
+            Ok(Some(edited))
         }
         Err(CatalogError::Unchanged) => Ok(None),
         Err(e) => Err(e),
@@ -487,6 +585,7 @@ mod tests {
             time_zone: "Asia/Jakarta".into(),
             system_source: "own_system".into(),
             lifecycle_status: "pending_verification".into(),
+            reverified: false,
         }
     }
 
@@ -576,7 +675,7 @@ mod tests {
     // trace: TD-656 negatif (aturan validasi sama dengan pendaftaran; versi wajib berbentuk token)
     #[test]
     fn edit_input_validates_fields_and_version() {
-        let ok = edit_input(&raw(), V).unwrap();
+        let ok = edit_input(&raw(), V, false).unwrap();
         assert_eq!(ok.fields.legal_name, "PT Klinik Sintetis");
         assert_eq!(ok.fields.capabilities, ["clinic"]);
         let mut bad = raw();
@@ -584,7 +683,7 @@ mod tests {
         bad.time_zone = "Asia/Singapore";
         bad.partner_type = PartnerType::Lab;
         bad.also_outlet = true;
-        let Err(CatalogError::Validation(e)) = edit_input(&bad, "bukan-token") else {
+        let Err(CatalogError::Validation(e)) = edit_input(&bad, "bukan-token", false) else {
             panic!("harus galat validasi");
         };
         let got = codes(&e);
@@ -599,9 +698,9 @@ mod tests {
                 "{f} {c}: {got:?}"
             );
         }
-        assert!(edit_input(&raw(), &V.to_uppercase()).is_err());
-        assert!(edit_input(&raw(), &V[1..]).is_err());
-        let Err(CatalogError::Validation(e)) = edit_input(&raw(), "") else {
+        assert!(edit_input(&raw(), &V.to_uppercase(), false).is_err());
+        assert!(edit_input(&raw(), &V[1..], false).is_err());
+        let Err(CatalogError::Validation(e)) = edit_input(&raw(), "", false) else {
             panic!("versi kosong harus galat validasi");
         };
         assert_eq!(
@@ -615,9 +714,9 @@ mod tests {
     fn changes_lists_only_changed_fields() {
         let r = row();
         let caps = vec!["clinic".to_string()];
-        let same = edit_input(&raw(), V).unwrap();
+        let same = edit_input(&raw(), V, false).unwrap();
         assert!(
-            changes(&r, &caps, &same.fields, PENDING_FIELDS)
+            changes(&r, &caps, &same.fields, PENDING_FIELDS, true)
                 .unwrap()
                 .is_empty()
         );
@@ -627,8 +726,8 @@ mod tests {
         x.postal_code = None;
         x.partner_type = PartnerType::Lab;
         x.system_source = SystemSource::RmeMinimal;
-        let e = edit_input(&x, V).unwrap();
-        let c = changes(&r, &caps, &e.fields, PENDING_FIELDS).unwrap();
+        let e = edit_input(&x, V, false).unwrap();
+        let c = changes(&r, &caps, &e.fields, PENDING_FIELDS, true).unwrap();
         assert_eq!(
             names(&c),
             [
@@ -648,77 +747,117 @@ mod tests {
 
         let mut outlet = raw();
         outlet.also_outlet = true;
-        let e = edit_input(&outlet, V).unwrap();
+        let e = edit_input(&outlet, V, false).unwrap();
         assert_eq!(
-            names(&changes(&r, &caps, &e.fields, PENDING_FIELDS).unwrap()),
+            names(&changes(&r, &caps, &e.fields, PENDING_FIELDS, true).unwrap()),
             ["serves_outlet"]
         );
-        // Rekanan Aktif: hanya field yang boleh diubah yang dicatat, kemampuan tidak pernah.
+        // Kemampuan tidak ditulis ulang (rekanan Aktif tanpa kembali ke verifikasi): `serves_*` tidak dicatat.
         assert_eq!(
-            names(&changes(&r, &caps, &e.fields, ACTIVE_FIELDS).unwrap()),
+            names(&changes(&r, &caps, &e.fields, ACTIVE_FIELDS, false).unwrap()),
             Vec::<String>::new()
         );
     }
 
-    // trace: TD-761 / KEPUTUSAN-1823 (rekanan Aktif: hanya nama tampil, alamat, zona waktu; Nonaktif dan Ditolak
-    // terkunci)
+    // trace: TD-761 / KEPUTUSAN-1823, TD-764 / KEPUTUSAN-1832 (rekanan Aktif: nama tampil, alamat, zona waktu, nama badan,
+    // jenis; sumber sistem terkunci; rekanan yang dikembalikan ke verifikasi tetap tanpa sumber sistem; Nonaktif dan
+    // Ditolak terkunci)
     #[test]
     fn editable_fields_follow_lifecycle_status() {
-        assert_eq!(editable_fields("pending_verification").len(), 9);
+        assert_eq!(editable_fields("pending_verification", false).len(), 9);
+        let without_source = [
+            "legal_name",
+            "display_name",
+            "partner_type",
+            "address_line",
+            "province_name",
+            "city_name",
+            "postal_code",
+            "time_zone",
+        ];
+        assert_eq!(editable_fields("active", false), without_source);
+        assert_eq!(editable_fields("active", true), without_source);
         assert_eq!(
-            editable_fields("active"),
-            [
-                "display_name",
-                "address_line",
-                "province_name",
-                "city_name",
-                "postal_code",
-                "time_zone"
-            ]
+            editable_fields("pending_verification", true),
+            without_source
         );
         for s in ["inactive", "rejected", "", "lain"] {
-            assert!(editable_fields(s).is_empty(), "{s}");
+            assert!(editable_fields(s, false).is_empty(), "{s}");
+            assert!(editable_fields(s, true).is_empty(), "{s}");
+            assert!(reverification_fields(s).is_empty(), "{s}");
         }
-        for f in ACTIVE_FIELDS {
+        assert_eq!(
+            reverification_fields("active"),
+            ["legal_name", "partner_type"]
+        );
+        assert!(reverification_fields("pending_verification").is_empty());
+        for f in ACTIVE_FIELDS.iter().chain(REVERIFICATION_FIELDS) {
             assert!(PENDING_FIELDS.contains(f), "{f}");
+            assert!(ACTIVE_FIELDS.contains(f), "{f}");
         }
     }
 
-    // trace: TD-761 / KEPUTUSAN-1823 negatif (nama badan, jenis, sekaligus outlet, sumber sistem rekanan Aktif
-    // terkunci per field; field yang boleh diubah tidak dianggap terkunci; rekanan lama tanpa baris kemampuan)
+    // trace: TD-764 / KEPUTUSAN-1832 (jenis berubah = kode jenis atau pilihan sekaligus outlet; rekanan lama tanpa baris
+    // kemampuan tidak dianggap berubah)
     #[test]
-    fn locked_fields_of_active_partner() {
-        let mut r = row();
-        r.lifecycle_status = "active".into();
+    fn type_change_includes_also_outlet() {
+        let r = row();
+        let caps = vec!["clinic".to_string()];
+        let e = edit_input(&raw(), V, false).unwrap();
+        assert!(!type_changed(&r, &caps, &e.fields));
+        let mut lab = raw();
+        lab.partner_type = PartnerType::Lab;
+        let e = edit_input(&lab, V, false).unwrap();
+        assert!(type_changed(&r, &caps, &e.fields));
+        let mut outlet = raw();
+        outlet.also_outlet = true;
+        let e = edit_input(&outlet, V, false).unwrap();
+        assert!(type_changed(&r, &caps, &e.fields));
+        let both = vec!["clinic".to_string(), "outlet".to_string()];
+        assert!(!type_changed(&r, &both, &e.fields));
+        let mut old_lab = row();
+        old_lab.partner_type = "lab".into();
+        let e = edit_input(&lab, V, false).unwrap();
+        assert!(!type_changed(&old_lab, &[], &e.fields));
+    }
+
+    // trace: TD-761 / KEPUTUSAN-1823, TD-764 / KEPUTUSAN-1832 negatif (field di luar cakupan per field `not_allowed`:
+    // sumber sistem rekanan Aktif dan rekanan yang dikembalikan ke verifikasi; nama badan dan jenis bila di luar cakupan;
+    // field yang boleh diubah tidak dianggap terkunci; rekanan lama tanpa baris kemampuan)
+    #[test]
+    fn locked_fields_outside_allowed_scope() {
         let caps = vec!["clinic".to_string()];
         let mut allowed = raw();
+        allowed.legal_name = "PT Nama Badan Baru";
         allowed.display_name = "Nama Tampil Baru";
+        allowed.partner_type = PartnerType::Lab;
         allowed.address_line = "Jl. Baru No. 2";
         allowed.province_name = "Sulawesi Selatan";
         allowed.city_name = "Makassar";
         allowed.postal_code = None;
         allowed.time_zone = "Asia/Makassar";
-        let e = edit_input(&allowed, V).unwrap();
-        assert!(locked_fields(&r, &caps, &e.fields).is_empty());
-        assert_eq!(
-            names(&changes(&r, &caps, &e.fields, ACTIVE_FIELDS).unwrap()),
-            [
-                "display_name",
-                "address_line",
-                "province_name",
-                "city_name",
-                "time_zone",
-                "postal_code"
-            ]
-        );
+        let e = edit_input(&allowed, V, false).unwrap();
+        assert!(locked_fields(&row(), &caps, &e.fields, ACTIVE_FIELDS).is_empty());
+        assert!(locked_fields(&row(), &caps, &e.fields, PENDING_FIELDS).is_empty());
 
+        let mut source = raw();
+        source.system_source = SystemSource::RmeMinimal;
+        let e = edit_input(&source, V, false).unwrap();
+        assert_eq!(
+            codes(&locked_fields(&row(), &caps, &e.fields, ACTIVE_FIELDS)),
+            [("system_source".to_string(), "not_allowed".to_string())]
+        );
+        assert!(locked_fields(&row(), &caps, &e.fields, PENDING_FIELDS).is_empty());
+
+        // Cakupan tanpa nama badan dan jenis: ketiganya terkunci per field.
+        let narrow: &[&str] = &["display_name", "address_line", "time_zone"];
         let mut locked = raw();
         locked.legal_name = "PT Nama Lain";
         locked.system_source = SystemSource::RmeMinimal;
         locked.also_outlet = true;
-        let e = edit_input(&locked, V).unwrap();
+        let e = edit_input(&locked, V, false).unwrap();
         assert_eq!(
-            codes(&locked_fields(&r, &caps, &e.fields)),
+            codes(&locked_fields(&row(), &caps, &e.fields, narrow)),
             [
                 ("legal_name".to_string(), "not_allowed".to_string()),
                 ("also_outlet".to_string(), "not_allowed".to_string()),
@@ -727,29 +866,16 @@ mod tests {
         );
         let mut lab = raw();
         lab.partner_type = PartnerType::Lab;
-        let e = edit_input(&lab, V).unwrap();
+        let e = edit_input(&lab, V, false).unwrap();
         assert_eq!(
-            codes(&locked_fields(&r, &caps, &e.fields)),
+            codes(&locked_fields(&row(), &caps, &e.fields, narrow)),
             [("partner_type".to_string(), "not_allowed".to_string())]
         );
-
         // Rekanan lab lama tanpa baris kemampuan: isian yang sama tidak terkunci.
         let mut old_lab = row();
         old_lab.partner_type = "lab".into();
         old_lab.lifecycle_status = "active".into();
-        let e = edit_input(&lab, V).unwrap();
-        assert!(locked_fields(&old_lab, &[], &e.fields).is_empty());
-        // Klinik + outlet tetap klinik + outlet: tidak terkunci; dilepas: terkunci.
-        let both = vec!["clinic".to_string(), "outlet".to_string()];
-        let mut keep = raw();
-        keep.also_outlet = true;
-        let e = edit_input(&keep, V).unwrap();
-        assert!(locked_fields(&r, &both, &e.fields).is_empty());
-        let e = edit_input(&raw(), V).unwrap();
-        assert_eq!(
-            codes(&locked_fields(&r, &both, &e.fields)),
-            [("also_outlet".to_string(), "not_allowed".to_string())]
-        );
+        assert!(locked_fields(&old_lab, &[], &e.fields, narrow).is_empty());
     }
 
     #[test]
@@ -757,8 +883,11 @@ mod tests {
         for c in [
             "partner_updated",
             "partner_license_document_review_revoked",
+            "partner_returned_to_verification",
             "approved",
             "pending",
+            "active",
+            "pending_verification",
         ] {
             assert!(audit::Code::new(c).is_ok(), "{c}");
         }

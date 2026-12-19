@@ -19,6 +19,8 @@ pub(super) struct OnboardingRow {
     pub(super) lifecycle_status: String,
     pub(super) integration_status: String,
     pub(super) created_at: OffsetDateTime,
+    /// Terakhir kali rekanan Aktif dikembalikan ke Menunggu verifikasi (KEPUTUSAN-1832); `None` = belum pernah.
+    pub(super) reverification_requested_at: Option<OffsetDateTime>,
     /// Dokumen izin yang masih berlaku untuk diperiksa (bukan `superseded`).
     pub(super) document_count: i64,
     /// Dokumen yang sudah disetujui.
@@ -35,7 +37,7 @@ pub(super) async fn list(pool: &PgPool) -> Result<Vec<OnboardingRow>, sqlx::Erro
                            WHERE c.partner_id = p.id AND c.capability = 'outlet' AND c.deleted_at IS NULL)
                       AND p.partner_type = 'clinic' AS "also_outlet!",
                   p.city_name, p.province_name, p.system_source, p.lifecycle_status, p.integration_status,
-                  p.created_at,
+                  p.created_at, p.reverification_requested_at,
                   (SELECT count(*) FROM app.partner_license_document d
                     WHERE d.partner_id = p.id AND d.deleted_at IS NULL
                       AND d.review_status <> 'superseded') AS "document_count!",
@@ -72,6 +74,8 @@ pub(super) struct PartnerRow {
     pub(super) status_reason: Option<String>,
     pub(super) integration_status: String,
     pub(super) created_at: OffsetDateTime,
+    /// Terakhir kali rekanan Aktif dikembalikan ke Menunggu verifikasi (KEPUTUSAN-1832); `None` = belum pernah.
+    pub(super) reverification_requested_at: Option<OffsetDateTime>,
     pub(super) margin_configured: bool,
     /// Rekening Aktif (4 digit terakhir) dan ada rekening Menunggu persetujuan (CR-057 Paket 1, diisi Keuangan).
     pub(super) active_account_last4: Option<String>,
@@ -86,7 +90,7 @@ pub(super) async fn partner(
         PartnerRow,
         r#"SELECT p.id, p.legal_name, p.display_name, p.partner_type, p.address_line, p.province_name,
                   p.city_name, p.postal_code, p.time_zone, p.system_source, p.lifecycle_status,
-                  p.status_reason, p.integration_status, p.created_at,
+                  p.status_reason, p.integration_status, p.created_at, p.reverification_requested_at,
                   (EXISTS (SELECT 1 FROM app.margin_rule m
                             WHERE m.partner_id = p.id AND m.deleted_at IS NULL AND m.effective_from <= now())
                    OR EXISTS (SELECT 1 FROM app.default_margin dm
@@ -263,15 +267,24 @@ pub(super) async fn insert_license_document(
     Ok(())
 }
 
+/// Status siklus hidup rekanan terkunci untuk hapus lunak.
+pub(super) struct DeletableRow {
+    pub(super) lifecycle_status: String,
+    /// Rekanan pernah Aktif lalu dikembalikan ke verifikasi (KEPUTUSAN-1832): tidak boleh dihapus lewat jalur ini.
+    pub(super) reverified: bool,
+}
+
 /// Mengunci rekanan yang belum terhapus FOR UPDATE lalu mengembalikan status siklus hidupnya. Kontrak TD-92 (review DBA
 /// C-1): hapus lunak rekanan berjalan di transaksi yang memegang kunci baris ini, sehingga bentrok dengan `FOR SHARE`
 /// di pengisian layanan (`repo::lock_partner`) dan rekening settlement (`finance_repo::lock_partner_legal_name`).
 pub(super) async fn lock_partner_for_delete(
     conn: &mut PgConnection,
     id: Uuid,
-) -> Result<Option<String>, sqlx::Error> {
-    sqlx::query_scalar!(
-        "SELECT lifecycle_status FROM app.partner WHERE id = $1 AND deleted_at IS NULL FOR UPDATE",
+) -> Result<Option<DeletableRow>, sqlx::Error> {
+    sqlx::query_as!(
+        DeletableRow,
+        r#"SELECT lifecycle_status, reverification_requested_at IS NOT NULL AS "reverified!"
+             FROM app.partner WHERE id = $1 AND deleted_at IS NULL FOR UPDATE"#,
         id,
     )
     .fetch_optional(conn)
@@ -417,6 +430,8 @@ pub(super) struct EditableRow {
     pub(super) time_zone: String,
     pub(super) system_source: String,
     pub(super) lifecycle_status: String,
+    /// Rekanan pernah Aktif lalu dikembalikan ke verifikasi (KEPUTUSAN-1832).
+    pub(super) reverified: bool,
 }
 
 pub(super) async fn lock_partner_for_edit(
@@ -425,9 +440,10 @@ pub(super) async fn lock_partner_for_edit(
 ) -> Result<Option<EditableRow>, sqlx::Error> {
     sqlx::query_as!(
         EditableRow,
-        "SELECT legal_name, display_name, partner_type, address_line, province_name, city_name, postal_code, \
-                time_zone, system_source, lifecycle_status \
-           FROM app.partner WHERE id = $1 AND deleted_at IS NULL FOR UPDATE",
+        r#"SELECT legal_name, display_name, partner_type, address_line, province_name, city_name, postal_code,
+                  time_zone, system_source, lifecycle_status,
+                  reverification_requested_at IS NOT NULL AS "reverified!"
+             FROM app.partner WHERE id = $1 AND deleted_at IS NULL FOR UPDATE"#,
         id,
     )
     .fetch_optional(conn)
@@ -538,6 +554,40 @@ pub(super) async fn update_active_partner_data(
         p.city_name,
         p.postal_code,
         p.time_zone,
+        p.now,
+    )
+    .execute(conn)
+    .await?;
+    Ok(r.rows_affected())
+}
+
+// ---------------------------------------------------------------- kembali ke verifikasi (KEPUTUSAN-1832)
+
+/// Menulis data rekanan Aktif yang nama badan usaha atau jenisnya diubah, sekaligus mengembalikannya ke Menunggu
+/// verifikasi (`active -> pending_verification`) dan mencatat waktu `reverification_requested_at`, dalam satu `UPDATE`.
+/// Sumber sistem ditulis dengan nilai tersimpan (pemanggil menolak perubahan sumber sistem lebih dulu). Status integrasi,
+/// layanan, harga, slot, dan pesanan tidak disentuh. Penjaga status diulang di `WHERE`; mengembalikan jumlah baris.
+pub(super) async fn return_to_verification(
+    conn: &mut PgConnection,
+    p: &PartnerUpdate<'_>,
+) -> Result<u64, sqlx::Error> {
+    let r = sqlx::query!(
+        "UPDATE app.partner SET legal_name = $3, display_name = $4, partner_type = $5, address_line = $6, \
+                province_name = $7, city_name = $8, postal_code = $9, time_zone = $10, system_source = $11, \
+                lifecycle_status = 'pending_verification', status_reason = NULL, \
+                reverification_requested_at = $12, updated_at = $12, updated_by = $2 \
+          WHERE id = $1 AND deleted_at IS NULL AND lifecycle_status = 'active'",
+        p.id,
+        p.updated_by,
+        p.legal_name,
+        p.display_name,
+        p.partner_type,
+        p.address_line,
+        p.province_name,
+        p.city_name,
+        p.postal_code,
+        p.time_zone,
+        p.system_source,
         p.now,
     )
     .execute(conn)

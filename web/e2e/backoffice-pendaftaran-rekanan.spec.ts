@@ -5,9 +5,10 @@
 // menyetujui dokumen izin lalu memverifikasi rekanan (Aktif); dokumen kedaluwarsa tidak dapat disetujui; dokumen dan
 // pendaftaran ditolak dengan alasan; pendaftaran Ditolak dapat dihapus (TD-656). TD-656: data pendaftaran Menunggu
 // verifikasi dapat diubah, versi basi ditolak dengan tawaran muat ulang. TD-761: nama badan usaha berubah setelah
-// dokumen disetujui = dokumen kembali Menunggu pemeriksaan (KEPUTUSAN-1824); rekanan Aktif hanya dapat diubah nama
-// tampil, alamat, dan zona waktunya (KEPUTUSAN-1823). TD-760: keputusan atas data yang sudah berubah ditolak lalu
-// dimuat ulang. Data sintetis.
+// dokumen disetujui = dokumen kembali Menunggu pemeriksaan (KEPUTUSAN-1824); rekanan Aktif dapat diubah nama tampil,
+// alamat, dan zona waktunya (KEPUTUSAN-1823). TD-764: nama badan usaha rekanan Aktif diubah dengan konfirmasi =
+// rekanan kembali ke Menunggu verifikasi lalu aktif lagi lewat alur verifikasi (KEPUTUSAN-1832). TD-760: keputusan
+// atas data yang sudah berubah ditolak lalu dimuat ulang. Data sintetis.
 //
 // Dijalankan hanya lewat `bash scripts/e2e-korporat.sh backoffice-pendaftaran-rekanan.spec.ts` (stack sekali pakai),
 // bukan oleh vitest atau scripts/verify.sh. Mode serial. Tangkapan layar desain hanya bila `E2E_TANGKAPAN=<direktori>`.
@@ -274,17 +275,17 @@ test("PR-6: Verifikator menyetujui dokumen izin lalu memverifikasi rekanan; stat
   labAktif = id;
 });
 
-test("PR-6b: rekanan Aktif: hanya nama tampil, alamat, dan zona waktu yang dapat diubah; data lain terkunci (KEPUTUSAN-1823)", async () => {
+test("PR-6b: rekanan Aktif: nama tampil, alamat, dan zona waktu diubah tanpa verifikasi ulang; sumber sistem terkunci (KEPUTUSAN-1823, KEPUTUSAN-1832)", async () => {
   const p = verifikator;
   const nama = `Lab Prima Uji ${AKHIRAN}`;
   await p.goto(`${E2E.backoffice()}/pendaftaran-rekanan/${labAktif}`);
   await p.getByRole("link", { name: "Ubah data" }).click();
   await expect(p.getByRole("heading", { level: 1, name: "Ubah data rekanan" })).toBeVisible();
-  await expect(p.getByText("Sebagian data terkunci")).toBeVisible();
-  await expect(p.getByRole("textbox", { name: "Nama badan usaha" })).toHaveCount(0);
-  await expect(p.getByRole("group", { name: "Nama badan usaha" })).toContainText(`PT ${nama}`);
-  await expect(p.getByRole("group", { name: "Jenis rekanan" })).toContainText("Laboratorium");
+  await expect(p.getByText("Nama badan usaha dan jenis rekanan memerlukan verifikasi ulang")).toBeVisible();
+  await expect(p.getByRole("textbox", { name: "Nama badan usaha" })).toHaveValue(`PT ${nama}`);
+  await expect(p.getByRole("radio", { name: /^Laboratorium/ })).toBeChecked();
   await expect(p.getByRole("group", { name: "Data layanan rekanan berasal dari" })).toContainText("RME minimalis");
+  await expect(p.getByRole("group", { name: "Data layanan rekanan berasal dari" })).toContainText("Terkunci");
   await tangkap(p, "13b-ubah-aktif");
   await p.setViewportSize({ width: 390, height: 844 });
   await tangkap(p, "13c-ubah-aktif-ponsel");
@@ -311,6 +312,64 @@ test("PR-6b: rekanan Aktif: hanya nama tampil, alamat, dan zona waktu yang dapat
   await p.setViewportSize({ width: 390, height: 844 });
   await tangkap(p, "13f-aktif-diubah-ponsel");
   await p.setViewportSize({ width: 1280, height: 800 });
+});
+
+test("PR-6c: nama badan usaha rekanan Aktif diubah dengan konfirmasi; rekanan kembali ke Menunggu verifikasi, dokumen diperiksa ulang, lalu Aktif lagi (KEPUTUSAN-1832)", async () => {
+  const p = verifikator;
+  const nama = `Lab Prima Uji ${AKHIRAN}`;
+  const badanBaru = `PT ${nama} Sejahtera`;
+  await p.goto(`${E2E.backoffice()}/pendaftaran-rekanan/${labAktif}/ubah`);
+  const badan = p.getByRole("textbox", { name: "Nama badan usaha" });
+  await expect(badan).toHaveValue(`PT ${nama}`);
+  await badan.fill(badanBaru);
+  await expect(p.getByText("Rekanan akan kembali ke Menunggu verifikasi")).toBeVisible();
+  await expect(p.getByText(/1 dokumen izin yang sudah disetujui kembali ke Menunggu pemeriksaan/)).toBeVisible();
+  await p.getByText("Rekanan akan kembali ke Menunggu verifikasi").scrollIntoViewIfNeeded();
+  await tangkap(p, "13g-aktif-nama-badan-berubah");
+  await p.setViewportSize({ width: 390, height: 844 });
+  await p.getByText("Rekanan akan kembali ke Menunggu verifikasi").scrollIntoViewIfNeeded();
+  await tangkap(p, "13h-aktif-nama-badan-berubah-ponsel");
+  await p.setViewportSize({ width: 1280, height: 800 });
+
+  // Batal di dialog: tidak ada yang tersimpan.
+  await p.evaluate(() => { window.scrollTo(0, 0); });
+  await p.getByRole("button", { name: "Simpan perubahan" }).click();
+  const dialog = p.getByRole("alertdialog", { name: "Kembalikan rekanan ke verifikasi?" });
+  await expect(dialog.getByText(/1 dokumen izin yang sudah disetujui kembali ke Menunggu pemeriksaan/)).toBeVisible();
+  await tangkap(p, "13i-dialog-verifikasi-ulang");
+  await p.setViewportSize({ width: 390, height: 844 });
+  await tangkap(p, "13j-dialog-verifikasi-ulang-ponsel");
+  await p.setViewportSize({ width: 1280, height: 800 });
+  await dialog.getByRole("button", { name: "Batal" }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(sql(E2E.dbSuperuser(), "SELECT lifecycle_status FROM app.partner WHERE id = :'p'", { p: labAktif })).toBe("active");
+
+  await p.getByRole("button", { name: "Simpan perubahan" }).click();
+  await p.getByRole("alertdialog").getByRole("button", { name: "Simpan dan verifikasi ulang" }).click();
+  await expect(p.getByText("Rekanan kembali ke Menunggu verifikasi")).toBeVisible({ timeout: 30_000 });
+  await expect(p.getByText("Verifikasi ulang", { exact: true })).toBeVisible();
+  await expect(p.getByText("Menunggu verifikasi", { exact: true }).first()).toBeVisible();
+  await expect(p.getByRole("button", { name: "Hapus pendaftaran" })).toHaveCount(0);
+  expect(
+    sql(
+      E2E.dbSuperuser(),
+      "SELECT legal_name || '|' || lifecycle_status || '|' || (reverification_requested_at IS NOT NULL)::text FROM app.partner WHERE id = :'p'",
+      { p: labAktif },
+    ),
+  ).toBe(`${badanBaru}|pending_verification|true`);
+  expect(sql(E2E.dbSuperuser(), "SELECT review_status FROM app.partner_license_document WHERE partner_id = :'p'", { p: labAktif })).toBe("pending");
+  await tangkap(p, "13k-kembali-verifikasi");
+  await p.setViewportSize({ width: 390, height: 844 });
+  await tangkap(p, "13l-kembali-verifikasi-ponsel");
+  await p.setViewportSize({ width: 1280, height: 800 });
+
+  // Alur verifikasi biasa: dokumen diperiksa ulang, lalu rekanan diverifikasi dan Aktif lagi.
+  await p.getByRole("button", { name: "Setujui dokumen izin usaha 1" }).click();
+  await expect(p.getByText("1 dari 1 dokumen disetujui.")).toBeVisible();
+  await p.getByRole("button", { name: "Verifikasi rekanan" }).click();
+  await p.getByRole("alertdialog").getByRole("button", { name: "Verifikasi rekanan" }).click();
+  await expect(p.getByText("Rekanan terverifikasi")).toBeVisible();
+  expect(sql(E2E.dbSuperuser(), "SELECT lifecycle_status FROM app.partner WHERE id = :'p'", { p: labAktif })).toBe("active");
 });
 
 test("PR-7: dokumen kedaluwarsa tidak dapat disetujui; dokumen dan pendaftaran ditolak dengan alasan, lalu dapat dihapus", async () => {

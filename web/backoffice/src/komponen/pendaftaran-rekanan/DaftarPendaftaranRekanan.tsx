@@ -142,6 +142,9 @@ export function DaftarPendaftaranRekanan({ csrfToken, klien }: DaftarPendaftaran
                     </th>
                     <td>
                       <Badge tone={st.tone}>{st.label}</Badge>
+                      {r.lifecycle_status === "pending_verification" && r.reverification_requested_at !== null && r.reverification_requested_at !== undefined ? (
+                        <span className="bo-sub">Verifikasi ulang</span>
+                      ) : null}
                     </td>
                     <td className="bo-dp-opsional">
                       <SyaratTampil
