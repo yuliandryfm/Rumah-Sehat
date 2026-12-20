@@ -5,7 +5,16 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import * as halamanAntrean from "../../app/(terautentikasi)/hak-subjek/page.tsx";
 import * as halamanDetail from "../../app/(terautentikasi)/hak-subjek/[id]/page.tsx";
 import { buatKlienHakSubjek, galat, type KlienHakSubjek } from "../../lib/hak-subjek/klien.ts";
-import { bolehSelesai, formatSisa, formatWib, nomorSah, type DetailPermintaan as Detail, type ItemPermintaan } from "../../lib/hak-subjek/model.ts";
+import {
+  alasanCabutUntuk,
+  bolehSelesai,
+  formatSisa,
+  formatWib,
+  membatasi,
+  nomorSah,
+  type DetailPermintaan as Detail,
+  type ItemPermintaan,
+} from "../../lib/hak-subjek/model.ts";
 import { AntreanHakSubjek } from "./AntreanHakSubjek.tsx";
 import { DetailHakSubjek } from "./DetailHakSubjek.tsx";
 
@@ -34,6 +43,7 @@ const detail = (o: Partial<Detail> = {}): Detail => ({
   detail: KETERANGAN,
   stages: [{ status: "received", reason_code: null, actor_type: "patient", changed_at: "2027-03-01T03:00:00Z" }],
   response: null,
+  processing_status: "normal",
   ...o,
 });
 
@@ -48,6 +58,7 @@ function klienUji(o: Partial<KlienHakSubjek> = {}): KlienHakSubjek {
     detail: () => ok(detail()),
     mulai: () => berubah("in_progress"),
     putuskan: () => berubah("completed"),
+    cabutPembatasan: () => ok({ request_id: ID, processing_status: "normal" as const, changed_at: "2027-03-02T04:00:00Z" }),
     ...o,
   };
 }
@@ -224,6 +235,104 @@ describe("detail dan keputusan (US-1603 AC3, AC7)", () => {
   });
 });
 
+describe("pembatasan pemrosesan (US-1603 AC6)", () => {
+  const selesai = (o: Partial<Detail> = {}): Detail =>
+    detail({ status: "completed", urgency: "closed", seconds_remaining: null, request_type: "restriction", processing_status: "restricted", ...o });
+
+  test("Selesai atas pembatasan menjelaskan akibatnya di catatan, pilihan, dan konfirmasi", async () => {
+    const putuskan = vi.fn(() => berubah("completed"));
+    render(
+      <DetailHakSubjek
+        csrfToken="csrf"
+        requestId={ID}
+        klien={klienUji({ detail: () => ok(detail({ status: "in_progress", request_type: "restriction" })), putuskan })}
+      />,
+    );
+    await screen.findByText("Keputusan dan tanggapan");
+    expect(screen.getByText(/menerapkan status "Pemrosesan dibatasi" pada akun pasien/)).toBeTruthy();
+    expect(screen.getByText("Normal")).toBeTruthy();
+    fireEvent.click(screen.getByRole("radio", { name: /Selesai/ }));
+    fireEvent.change(screen.getByLabelText("Tanggapan kepada pasien"), { target: { value: "Pemrosesan data Anda kami batasi." } });
+    fireEvent.click(screen.getByRole("button", { name: "Selesaikan dan kirim tanggapan" }));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(within(dialog).getByText(/langsung berstatus "Pemrosesan dibatasi"/)).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Selesaikan permintaan" }));
+    await waitFor(() => {
+      expect(putuskan).toHaveBeenCalledWith(ID, { hasil: "completed", tanggapan: "Pemrosesan data Anda kami batasi." });
+    });
+    expect(await screen.findByText(/Akun pasien kini berstatus "Pemrosesan dibatasi"/)).toBeTruthy();
+  });
+
+  test("pembatasan atas anggota keluarga tidak dapat dinyatakan Selesai", async () => {
+    render(
+      <DetailHakSubjek
+        csrfToken="csrf"
+        requestId={ID}
+        klien={klienUji({ detail: () => ok(detail({ status: "in_progress", request_type: "objection", subject_is_account_owner: false })) })}
+      />,
+    );
+    await screen.findByText("Keputusan dan tanggapan");
+    expect(screen.getByRole<HTMLInputElement>("radio", { name: /Selesai/ }).disabled).toBe(true);
+    expect(screen.getByText("Belum tersedia untuk anggota keluarga.")).toBeTruthy();
+    expect(screen.getByText(/belum pada anggota keluarga/)).toBeTruthy();
+  });
+
+  test("pembatasan yang Selesai dan masih berlaku dapat dicabut atas permintaan pasien setelah dikonfirmasi", async () => {
+    const cabutPembatasan = vi.fn(() => ok({ request_id: ID, processing_status: "consent_withdrawn" as const, changed_at: "2027-03-02T04:00:00Z" }));
+    render(<DetailHakSubjek csrfToken="csrf" requestId={ID} klien={klienUji({ detail: () => ok(selesai()), cabutPembatasan })} />);
+    const panel = await screen.findByRole("region", { name: "Pembatasan pemrosesan" });
+    expect(within(panel).getByText("Pemrosesan dibatasi")).toBeTruthy();
+    // Pembatasan hanya punya satu alasan: langsung terpilih.
+    expect(within(panel).getByRole<HTMLInputElement>("radio", { name: /Atas permintaan pasien/ }).checked).toBe(true);
+    expect(within(panel).queryByRole("radio", { name: /Keberatan sudah diputuskan/ })).toBeNull();
+    fireEvent.click(within(panel).getByRole("button", { name: "Cabut pembatasan" }));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(within(dialog).getByText(/kembali ke status sebelum dibatasi/)).toBeTruthy();
+    expect(within(dialog).getByText("Alasan: Atas permintaan pasien")).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cabut pembatasan" }));
+    await waitFor(() => {
+      expect(cabutPembatasan).toHaveBeenCalledWith(ID, "patient_request");
+    });
+    expect(await screen.findByText("Pembatasan dicabut. Status akun pasien: Persetujuan ditarik.")).toBeTruthy();
+  });
+
+  test("keberatan: alasan wajib dipilih; 409 menjelaskan pembatasan sudah dicabut dan memuat ulang", async () => {
+    const detailFn = vi.fn(() => ok(selesai({ request_type: "objection" })));
+    const cabutPembatasan = vi.fn(() => gagal(409, amplopGalat(RC.konflikStatus)));
+    render(<DetailHakSubjek csrfToken="csrf" requestId={ID} klien={klienUji({ detail: detailFn, cabutPembatasan })} />);
+    const panel = await screen.findByRole("region", { name: "Pembatasan pemrosesan" });
+    fireEvent.click(within(panel).getByRole("button", { name: "Cabut pembatasan" }));
+    expect(await within(panel).findByText("Pilih alasan pencabutan.")).toBeTruthy();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    fireEvent.click(within(panel).getByRole("radio", { name: /Keberatan sudah diputuskan/ }));
+    expect(within(panel).queryByText("Pilih alasan pencabutan.")).toBeNull();
+    fireEvent.click(within(panel).getByRole("button", { name: "Cabut pembatasan" }));
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Cabut pembatasan" }));
+    await waitFor(() => {
+      expect(cabutPembatasan).toHaveBeenCalledWith(ID, "objection_decided");
+    });
+    expect(await screen.findByText(/tidak sedang dibatasi/)).toBeTruthy();
+    expect(detailFn).toHaveBeenCalledTimes(2);
+  });
+
+  test("pembatasan yang sudah dicabut tidak menawarkan pencabutan; jenis lain tanpa panel", async () => {
+    render(<DetailHakSubjek csrfToken="csrf" requestId={ID} klien={klienUji({ detail: () => ok(selesai({ processing_status: "normal" })) })} />);
+    const panel = await screen.findByRole("region", { name: "Pembatasan pemrosesan" });
+    expect(within(panel).getByText(/tidak berlaku lagi/)).toBeTruthy();
+    expect(within(panel).queryByRole("button", { name: "Cabut pembatasan" })).toBeNull();
+    cleanup();
+    render(
+      <DetailHakSubjek
+        csrfToken="csrf"
+        requestId={ID}
+        klien={klienUji({ detail: () => ok(selesai({ request_type: "information", processing_status: "restricted" })) })}
+      />,
+    );
+    await screen.findByText(KETERANGAN);
+    expect(screen.queryByRole("region", { name: "Pembatasan pemrosesan" })).toBeNull();
+  });
+});
+
 describe("klien dan model", () => {
   test("klien memanggil BFF dengan CSRF dan saringan; jaringan putus = 503; galat isian dipetakan", async () => {
     const dipanggil: Request[] = [];
@@ -249,6 +358,14 @@ describe("klien dan model", () => {
     if (!g.ok) expect(g.status).toBe(503);
     const isian = galat(422, { metadata: { rc: "1001", errors: [{ field: "outcome", code: "erasure_blocked", message: "x" }] } });
     expect(isian.isian["outcome"]).toMatch(/belum dapat dinyatakan Selesai/);
+    const keluarga = galat(422, { metadata: { rc: "1001", errors: [{ field: "outcome", code: "restriction_subject_not_account_owner", message: "x" }] } });
+    expect(keluarga.isian["outcome"]).toMatch(/belum pada anggota keluarga/);
+    const k2 = buatKlienHakSubjek("token-csrf", { basis: "http://bff.test/bff", fetch: fetchUji as unknown as typeof fetch });
+    await k2.cabutPembatasan(ID, "objection_decided");
+    const cabut = dipanggil.at(-1);
+    expect(cabut?.method).toBe("POST");
+    expect(cabut?.url).toBe(`http://bff.test/bff/backoffice/v1/data-subject-requests/${ID}/restriction-lift`);
+    expect(await cabut?.text()).toBe(JSON.stringify({ reason: "objection_decided" }));
   });
 
   test("sisa waktu, nomor, jenis yang dapat diselesaikan, dan waktu WIB", () => {
@@ -263,6 +380,14 @@ describe("klien dan model", () => {
     expect(nomorSah("DS-270301-B7R1KO")).toBe(false);
     expect(bolehSelesai("erasure")).toBe(false);
     expect(bolehSelesai("information")).toBe(true);
+    expect(bolehSelesai("restriction", true)).toBe(true);
+    expect(bolehSelesai("restriction", false)).toBe(false);
+    expect(bolehSelesai("objection", null)).toBe(false);
+    expect(membatasi("objection")).toBe(true);
+    expect(membatasi("rectification")).toBe(false);
+    expect(alasanCabutUntuk("restriction")).toEqual(["patient_request"]);
+    expect(alasanCabutUntuk("objection")).toEqual(["objection_decided", "patient_request"]);
+    expect(alasanCabutUntuk("erasure")).toEqual([]);
     expect(formatWib("2027-03-04T03:00:00Z")).toBe("4 Mar 2027, 10.00 WIB");
   });
 

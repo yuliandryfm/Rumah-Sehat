@@ -11,6 +11,10 @@
 //         dapat dimundurkan di E2E; batas tepat 12 jam diuji di test Rust (`privacy_dsr_backoffice.rs`).
 //   HS-3  AC3 + US-1605 AC3: penghapusan tidak dapat dinyatakan Selesai; Petugas PDP menolak dengan alasan kewajiban
 //         simpan; pasien melihat penolakan, kode alasan, dan tanggapannya.
+//   HS-5  AC6: permintaan pembatasan yang Selesai membuat akun pasien "Pemrosesan dibatasi" (pasien melihatnya lewat
+//         API pasien); Petugas PDP mencabutnya atas permintaan pasien setelah konfirmasi, akun kembali Normal; E-13
+//         penerapan dan pencabutan tercatat; mencabut ulang ditolak API (409). Dijalankan tepat sesudah HS-1 karena
+//         pengajuan wajib autentikasi ulang pasien dalam 5 menit.
 //   HS-4  Hanya sub-peran Petugas PDP: Super Admin tidak melihat menu, layar menolak, API 403. Membuka permintaan oleh
 //         Petugas PDP tercatat E-05; keterangan dan tanggapan tidak pernah masuk audit trail dan tersimpan terenkripsi.
 //
@@ -84,7 +88,8 @@ function barisAntrean(p: Page) {
 }
 
 async function bukaAntrean(p: Page): Promise<void> {
-  await p.goto(E2E.backoffice());
+  // CR-063: menu Hak subjek data ada di aplikasi "Aplikasi Pasien".
+  await p.goto(`${E2E.backoffice()}/aplikasi/pasien`);
   await p
     .getByRole("navigation", { name: "Menu" })
     .getByRole("link", { name: /^Hak subjek/ })
@@ -178,6 +183,64 @@ test("HS-1: antrean dengan sisa waktu; Petugas PDP memproses, menyelesaikan, dan
   expect(sql(E2E.dbSuperuser(), "SELECT count(*) FROM app.data_subject_request_response WHERE data_subject_request_id = :'id'", { id: r1.id })).toBe("1");
 });
 
+async function statusPemrosesanPasien(): Promise<string> {
+  const r = await apiPasien("GET", "/patient/v1/consent-status", pasien.token.access);
+  expect(r.status, r.teks).toBe(200);
+  return (JSON.parse(r.teks) as { data: { processing_status: string } }).data.processing_status;
+}
+
+test("HS-5: pembatasan yang Selesai membatasi akun pasien sampai Petugas PDP mencabutnya (AC6)", async () => {
+  test.setTimeout(240_000);
+  const r5 = await ajukan("restriction", `Mohon hentikan sementara pemrosesan data saya (${PENANDA} batasi).`);
+  expect(await statusPemrosesanPasien()).toBe("normal");
+  await pPdp.goto(`${E2E.backoffice()}/hak-subjek/${r5.id}`);
+  await expect(pPdp.getByRole("heading", { level: 1, name: `Permintaan ${r5.nomor}` })).toBeVisible();
+  await pPdp.getByRole("button", { name: "Mulai proses" }).click();
+  await expect(pPdp.getByText(/berstatus Diproses/)).toBeVisible();
+  await expect(pPdp.getByText(/menerapkan status "Pemrosesan dibatasi" pada akun pasien/)).toBeVisible();
+  await pPdp.getByRole("radio", { name: "Selesai" }).check();
+  await pPdp.getByLabel("Tanggapan kepada pasien").fill(`Pemrosesan data Anda kami batasi sesuai permintaan (${PENANDA} tanggapan batasi).`);
+  await pPdp.getByRole("button", { name: "Selesaikan dan kirim tanggapan" }).click();
+  const dialog = pPdp.getByRole("alertdialog");
+  await expect(dialog).toContainText('langsung berstatus "Pemrosesan dibatasi"');
+  await dialog.getByRole("button", { name: "Selesaikan permintaan" }).click();
+  await expect(pPdp.getByText(/Akun pasien kini berstatus "Pemrosesan dibatasi"/)).toBeVisible();
+  const panel = pPdp.getByRole("region", { name: "Pembatasan pemrosesan" });
+  await expect(panel).toContainText("Pemrosesan dibatasi");
+  await expect(panel.getByRole("radio", { name: /Atas permintaan pasien/ })).toBeChecked();
+  expect(await statusPemrosesanPasien()).toBe("restricted");
+  await cuplik(pPdp, "hak-subjek-pembatasan-aktif");
+
+  await panel.getByRole("button", { name: "Cabut pembatasan" }).click();
+  const konfirmasi = pPdp.getByRole("alertdialog");
+  await expect(konfirmasi).toContainText("kembali ke status sebelum dibatasi");
+  await cuplik(pPdp, "hak-subjek-pembatasan-konfirmasi-cabut");
+  await konfirmasi.getByRole("button", { name: "Cabut pembatasan" }).click();
+  await expect(pPdp.getByText("Pembatasan dicabut. Status akun pasien: Normal.")).toBeVisible();
+  await expect(panel).toContainText("tidak berlaku lagi");
+  await expect(panel.getByRole("button", { name: "Cabut pembatasan" })).toHaveCount(0);
+  expect(await statusPemrosesanPasien()).toBe("normal");
+  await cuplik(pPdp, "hak-subjek-pembatasan-dicabut");
+
+  // NEGATIF: mencabut ulang ditolak API tanpa efek.
+  const ulang = await bff(pPdp, "POST", `/backoffice/v1/data-subject-requests/${r5.id}/restriction-lift`, { reason: "patient_request" });
+  expect(ulang.status).toBe(409);
+  expect(await statusPemrosesanPasien()).toBe("normal");
+
+  await tungguRelayAudit();
+  const pasienId = sql(E2E.dbSuperuser(), "SELECT id::text FROM app.patient WHERE account_id = :'akun'", { akun: pasien.accountId });
+  const n = (aksi: string): number =>
+    Number(
+      sqlAudit(
+        `SELECT count(*) FROM audit.audit_event WHERE event_code = 'e_13' AND action_name = :'aksi'
+            AND object_type = 'patient' AND object_id = :'id' AND actor_account_id = :'aktor' AND outcome = 'success'`,
+        { aksi, id: pasienId, aktor: pdpId },
+      ),
+    );
+  expect(n("processing_restricted")).toBe(1);
+  expect(n("processing_restriction_lifted")).toBe(1);
+});
+
 test("HS-2: sisa waktu 12 jam atau kurang ditandai Mendesak (AC2)", async () => {
   const r2 = await ajukan("access_copy");
   // Hanya di database sekali pakai: geser waktu pengajuan 62 jam ke belakang (sisa 10 jam), CHECK tetap berlaku.
@@ -229,7 +292,7 @@ test("HS-3: penghapusan tidak dapat Selesai; ditolak dengan alasan dan pasien me
 });
 
 test("HS-4: hanya Petugas PDP; pembukaan tercatat E-05; keterangan dan tanggapan tidak masuk audit dan terenkripsi", async () => {
-  await pSuper.goto(E2E.backoffice());
+  await pSuper.goto(`${E2E.backoffice()}/aplikasi/pasien`);
   await expect(pSuper.getByRole("navigation", { name: "Menu" }).getByRole("link", { name: /^Hak subjek/ })).toHaveCount(0);
   await pSuper.goto(`${E2E.backoffice()}/hak-subjek`);
   await expect(pSuper.getByText("Akun Anda tidak memiliki sub-peran Petugas PDP untuk memproses permintaan hak subjek data.")).toBeVisible();
@@ -242,6 +305,7 @@ test("HS-4: hanya Petugas PDP; pembukaan tercatat E-05; keterangan dan tanggapan
     ["GET", `/backoffice/v1/data-subject-requests/${r1.id}`, undefined],
     ["POST", `/backoffice/v1/data-subject-requests/${r1.id}/start`, undefined],
     ["POST", `/backoffice/v1/data-subject-requests/${r1.id}/decision`, { outcome: "completed", response: "x" }],
+    ["POST", `/backoffice/v1/data-subject-requests/${r1.id}/restriction-lift`, { reason: "patient_request" }],
   ] as const) {
     expect((await bff(pSuper, metode, jalur, badan)).status, `${metode} ${jalur}`).toBe(403);
   }

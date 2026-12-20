@@ -455,13 +455,16 @@ tests = [
 
 # US-1603: Petugas PDP membuka detail permintaan (E-05 berhasil, di-commit sebelum keterangan dan tanggapan
 # didekripsi), mulai memproses dan memutuskan (E-13: perubahan status dan kode alasan, subjek = penerima layanan, tanpa
-# isi tanggapan); E-13 ditulis di transaksi yang sama dengan riwayat status dan tanggapan.
+# isi tanggapan); E-13 ditulis di transaksi yang sama dengan riwayat status dan tanggapan. US-1603 AC6: Selesai atas
+# pembatasan/keberatan menulis E-13 `processing_restricted` (objek pasien: status sebelum/sesudah, ID permintaan) di
+# transaksi keputusan; pencabutan menulis E-13 `processing_restriction_lifted` (status, ID permintaan, kode alasan).
 [[emitter]]
 file = "apps/rs-backend/src/modules/privacy/dsr_staff_service.rs"
 codes = ["E05", "E13"]
 tests = [
   "apps/rs-backend/tests/privacy_dsr_backoffice.rs::privacy_officer_opens_starts_and_completes_a_request_and_the_patient_sees_the_response",
   "apps/rs-backend/tests/privacy_dsr_backoffice.rs::rejection_requires_a_reason_and_is_recorded_with_its_code",
+  "apps/rs-backend/tests/privacy_dsr_backoffice.rs::completing_a_restriction_request_restricts_the_account_until_the_officer_lifts_it",
 ]
 
 # E-12 unduhan salinan data pribadi (US-1604 AC2): ID paket dan format (kode), subjek = penerima layanan subjek

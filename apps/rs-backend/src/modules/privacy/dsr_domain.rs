@@ -266,6 +266,45 @@ pub(super) const fn completion_blocked(t: DataSubjectRequestType) -> bool {
     matches!(t, DataSubjectRequestType::Erasure)
 }
 
+/// Jenis yang bila dinyatakan Selesai menerapkan "Pemrosesan dibatasi" pada akun pasien (US-1603 AC6): penundaan atau
+/// pembatasan, dan keberatan.
+pub(super) const fn applies_restriction(t: DataSubjectRequestType) -> bool {
+    matches!(
+        t,
+        DataSubjectRequestType::Restriction | DataSubjectRequestType::Objection
+    )
+}
+
+/// Alasan Petugas PDP mencabut "Pemrosesan dibatasi" (US-1603 AC6: atas permintaan pasien, atau setelah keberatan
+/// diputuskan).
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, utoipa::ToSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum RestrictionLiftReason {
+    /// Pasien meminta pembatasan diakhiri.
+    PatientRequest,
+    /// Keberatan sudah diputuskan (hanya untuk permintaan keberatan).
+    ObjectionDecided,
+}
+
+impl RestrictionLiftReason {
+    pub(super) const fn as_str(self) -> &'static str {
+        match self {
+            Self::PatientRequest => "patient_request",
+            Self::ObjectionDecided => "objection_decided",
+        }
+    }
+
+    /// Alasan yang sah untuk permintaan berjenis `t`: "keberatan sudah diputuskan" hanya untuk keberatan.
+    pub(super) const fn allowed_for(self, t: DataSubjectRequestType) -> bool {
+        match self {
+            Self::PatientRequest => applies_restriction(t),
+            Self::ObjectionDecided => matches!(t, DataSubjectRequestType::Objection),
+        }
+    }
+}
+
 /// Tanggapan Petugas PDP (wajib): dipangkas; kosong ditolak; paling banyak [`MAX_RESPONSE_CHARS`] karakter; karakter
 /// kendali selain baris baru dan tab ditolak. Galat tidak menyalin isi teks.
 pub(super) fn normalize_response(raw: &str) -> Result<String, FieldError> {
@@ -483,6 +522,43 @@ mod tests {
         assert!(completion_blocked(DataSubjectRequestType::Erasure));
         assert!(!completion_blocked(DataSubjectRequestType::Rectification));
         assert!(!completion_blocked(DataSubjectRequestType::Information));
+    }
+
+    // trace: US-1603 AC6 (pembatasan dan keberatan membatasi pemrosesan; alasan pencabutan per jenis)
+    #[test]
+    fn only_restriction_and_objection_restrict_and_objection_decided_fits_objections_only() {
+        use DataSubjectRequestType as T;
+        let all = [
+            T::Information,
+            T::AccessCopy,
+            T::Rectification,
+            T::Erasure,
+            T::Restriction,
+            T::Objection,
+            T::Portability,
+        ];
+        for t in all {
+            let restricts = matches!(t, T::Restriction | T::Objection);
+            assert_eq!(applies_restriction(t), restricts, "{t:?}");
+            assert_eq!(
+                RestrictionLiftReason::PatientRequest.allowed_for(t),
+                restricts,
+                "{t:?}"
+            );
+            assert_eq!(
+                RestrictionLiftReason::ObjectionDecided.allowed_for(t),
+                t == T::Objection,
+                "{t:?}"
+            );
+        }
+        assert_eq!(
+            RestrictionLiftReason::PatientRequest.as_str(),
+            "patient_request"
+        );
+        assert_eq!(
+            RestrictionLiftReason::ObjectionDecided.as_str(),
+            "objection_decided"
+        );
     }
 
     // trace: US-1603 AC3, AC7 (tanggapan tertulis wajib), coding-standards §5.1

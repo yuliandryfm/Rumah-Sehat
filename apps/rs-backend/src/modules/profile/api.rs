@@ -24,8 +24,9 @@ pub use super::error::ProfileError;
 /// Status pemrosesan data pasien (US-1601 AC2, US-1603 AC6): dibaca gerbang modul lain, diubah modul `privacy` di
 /// transaksinya.
 pub use super::processing::{
-    ProcessingStatus, ProcessingStatusChange, ProcessingStatusError,
-    mark_primary_consent_regranted, mark_primary_consent_withdrawn, processing_status,
+    ProcessingStatus, ProcessingStatusChange, ProcessingStatusError, lift_processing_restriction,
+    mark_primary_consent_regranted, mark_primary_consent_withdrawn, mark_processing_restricted,
+    processing_status,
 };
 use crate::modules::platform::api::{DownloadTicket, FileStorage, UploadTicket};
 

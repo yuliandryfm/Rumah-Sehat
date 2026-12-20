@@ -1708,9 +1708,31 @@ export interface paths {
         /**
          * Menyelesaikan atau menolak permintaan yang sedang diproses dengan tanggapan tertulis kepada pasien (US-1603 AC3,
          *     AC7). Penolakan wajib berkode alasan. Permintaan penghapusan belum dapat diselesaikan (US-1605 AC3). Tanggapan
-         *     tampil di detail permintaan pasien.
+         *     tampil di detail permintaan pasien. Menyelesaikan permintaan penundaan/pembatasan atau keberatan menerapkan
+         *     "Pemrosesan dibatasi" pada akun pasien (US-1603 AC6); untuk subjek anggota keluarga belum tersedia (422).
          */
         post: operations["data_subject_request_staff_decide"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backoffice/v1/data-subject-requests/{request_id}/restriction-lift": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mencabut "Pemrosesan dibatasi" akun pasien lewat permintaan penundaan/pembatasan atau keberatan yang sudah Selesai
+         *     (US-1603 AC6), atas permintaan pasien atau setelah keberatan diputuskan. Akun kembali ke "Persetujuan ditarik" bila
+         *     persetujuan utama pasien sedang ditarik, selain itu Normal. Pencabutan tercatat di audit trail (E-13).
+         */
+        post: operations["data_subject_request_staff_lift_restriction"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4821,10 +4843,33 @@ export interface components {
              */
             text: string | null;
         };
+        /** @description Pencabutan "Pemrosesan dibatasi" oleh Petugas PDP (US-1603 AC6). */
+        DsrRestrictionLiftRequest: {
+            /** @description Alasan pencabutan: atas permintaan pasien, atau keberatan sudah diputuskan (hanya untuk permintaan keberatan). */
+            reason: components["schemas"]["RestrictionLiftReason"];
+        };
+        /** @description Hasil pencabutan pembatasan. */
+        DsrRestrictionLiftedDto: {
+            /** Format: date-time */
+            changed_at: string;
+            /**
+             * @description Status pemrosesan akun sesudah pencabutan: `normal`, atau `consent_withdrawn` bila persetujuan utama pasien
+             *     sedang ditarik.
+             */
+            processing_status: components["schemas"]["ProcessingStatusDto"];
+            /** @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b */
+            request_id: string;
+        };
+        /** @description Bentuk dokumentasi respons pencabutan pembatasan pemrosesan. */
+        DsrRestrictionLiftedEnvelope: {
+            data: components["schemas"]["DsrRestrictionLiftedDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
         /** @description Detail permintaan untuk Petugas PDP. Pembukaannya tercatat di audit trail (E-05). */
         DsrStaffDetailDto: components["schemas"]["DsrStaffSummaryDto"] & {
             /** @description Keterangan pemohon; `null` bila tidak diisi atau datanya sudah dimusnahkan sesuai retensi. */
             detail: string | null;
+            processing_status: components["schemas"]["ProcessingStatusDto"] | null;
             /**
              * Format: date-time
              * @description Waktu pemohon mengautentikasi ulang dengan password saat mengajukan (verifikasi identitas, US-1602 AC1).
@@ -7013,6 +7058,11 @@ export interface components {
             /** @example confirm */
             response: string;
         };
+        /**
+         * @description Status pemrosesan data akun.
+         * @enum {string}
+         */
+        ProcessingStatusDto: "normal" | "consent_withdrawn" | "restricted";
         /** @description `data` daftar berpaginasi kursor, sama dengan `envelope::ItemPage`. */
         QueueData: {
             /** @description Apakah masih ada data setelah halaman ini. */
@@ -7406,6 +7456,12 @@ export interface components {
          * @enum {string}
          */
         RequestStatusDto: "pending" | "approved" | "rejected" | "cancelled";
+        /**
+         * @description Alasan Petugas PDP mencabut "Pemrosesan dibatasi" (US-1603 AC6: atas permintaan pasien, atau setelah keberatan
+         *     diputuskan).
+         * @enum {string}
+         */
+        RestrictionLiftReason: "patient_request" | "objection_decided";
         /**
          * @description Status pemeriksaan dokumen izin (DD A5.3).
          * @enum {string}
@@ -16309,7 +16365,115 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Tanggapan kosong atau terlalu panjang, kode alasan tidak sesuai hasil, atau penghapusan yang belum dapat diselesaikan (erasure_blocked). */
+            /** @description Tanggapan kosong atau terlalu panjang, kode alasan tidak sesuai hasil, penghapusan yang belum dapat diselesaikan (erasure_blocked), atau pembatasan/keberatan atas subjek yang bukan pemilik akun (restriction_subject_not_account_owner). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    data_subject_request_staff_lift_restriction: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID permintaan (UUID). */
+                request_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DsrRestrictionLiftRequest"];
+            };
+        };
+        responses: {
+            /** @description Pembatasan dicabut; status pemrosesan akun sesudahnya. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DsrRestrictionLiftedEnvelope"];
+                };
+            };
+            /** @description Badan permintaan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Akun tanpa sub-peran Petugas PDP, atau token CSRF tidak sah. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permintaan tidak ada. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permintaan bukan penundaan/pembatasan atau keberatan yang Selesai atas pemilik akun, atau akun tidak sedang dibatasi (3005). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789). */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan bukan JSON. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Alasan tidak dikenal, atau "keberatan sudah diputuskan" untuk permintaan selain keberatan (not_applicable). */
             422: {
                 headers: {
                     [name: string]: unknown;

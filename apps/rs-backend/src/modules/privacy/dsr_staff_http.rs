@@ -8,7 +8,8 @@ use super::dsr_dto::DtoError;
 use super::dsr_service::Ctx;
 use super::dsr_staff_dto::{
     DsrDecisionRequest, DsrOutcomeDto, DsrQueueCountsDto, DsrQueueCountsEnvelope, DsrQueueParams,
-    DsrQueueStatusDto, DsrStaffDetailDto, DsrStaffDetailEnvelope, DsrStaffListEnvelope,
+    DsrQueueStatusDto, DsrRestrictionLiftRequest, DsrRestrictionLiftedDto,
+    DsrRestrictionLiftedEnvelope, DsrStaffDetailDto, DsrStaffDetailEnvelope, DsrStaffListEnvelope,
     DsrStaffSummaryDto, DsrStatusChangedDto, DsrStatusChangedEnvelope, DsrUrgencyDto,
 };
 use super::dsr_staff_service::{self as svc, DecideInput, QueueInput, QueueStatus, UrgencyFilter};
@@ -35,6 +36,7 @@ pub(super) fn router() -> PolicyRouter<AppState> {
         .routes(policy::privacy_officer(), routes!(staff_detail))
         .routes(policy::privacy_officer(), routes!(staff_start))
         .routes(policy::privacy_officer(), routes!(staff_decide))
+        .routes(policy::privacy_officer(), routes!(staff_lift_restriction))
 }
 
 fn fail(state: &AppState, cid: CorrelationId, e: RequestError) -> Response {
@@ -313,7 +315,8 @@ async fn staff_start(
 
 /// Menyelesaikan atau menolak permintaan yang sedang diproses dengan tanggapan tertulis kepada pasien (US-1603 AC3,
 /// AC7). Penolakan wajib berkode alasan. Permintaan penghapusan belum dapat diselesaikan (US-1605 AC3). Tanggapan
-/// tampil di detail permintaan pasien.
+/// tampil di detail permintaan pasien. Menyelesaikan permintaan penundaan/pembatasan atau keberatan menerapkan
+/// "Pemrosesan dibatasi" pada akun pasien (US-1603 AC6); untuk subjek anggota keluarga belum tersedia (422).
 #[utoipa::path(
     post,
     path = "/backoffice/v1/data-subject-requests/{request_id}/decision",
@@ -331,7 +334,7 @@ async fn staff_start(
         (status = 409, description = "Permintaan tidak berstatus Diproses (3005).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 413, description = "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 415, description = "Badan bukan JSON.", body = ErrorEnvelope, content_type = "application/json"),
-        (status = 422, description = "Tanggapan kosong atau terlalu panjang, kode alasan tidak sesuai hasil, atau penghapusan yang belum dapat diselesaikan (erasure_blocked).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 422, description = "Tanggapan kosong atau terlalu panjang, kode alasan tidak sesuai hasil, penghapusan yang belum dapat diselesaikan (erasure_blocked), atau pembatasan/keberatan atas subjek yang bukan pemilik akun (restriction_subject_not_account_owner).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
     )
 )]
@@ -383,6 +386,53 @@ async fn staff_decide(
         &state,
         cid,
         DsrStatusChangedDto::from_view(v).map_err(dto_error)
+    );
+    no_store(ApiSuccess(Success::ok(dto).with_correlation_id(cid)).into_response())
+}
+
+/// Mencabut "Pemrosesan dibatasi" akun pasien lewat permintaan penundaan/pembatasan atau keberatan yang sudah Selesai
+/// (US-1603 AC6), atas permintaan pasien atau setelah keberatan diputuskan. Akun kembali ke "Persetujuan ditarik" bila
+/// persetujuan utama pasien sedang ditarik, selain itu Normal. Pencabutan tercatat di audit trail (E-13).
+#[utoipa::path(
+    post,
+    path = "/backoffice/v1/data-subject-requests/{request_id}/restriction-lift",
+    tag = "data-subject-request",
+    operation_id = "data_subject_request_staff_lift_restriction",
+    security(("bearer" = [])),
+    params(("request_id" = String, Path, description = "ID permintaan (UUID).")),
+    request_body(content = DsrRestrictionLiftRequest, content_type = "application/json"),
+    responses(
+        (status = 200, description = "Pembatasan dicabut; status pemrosesan akun sesudahnya.", body = DsrRestrictionLiftedEnvelope, content_type = "application/json"),
+        (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 403, description = "Akun tanpa sub-peran Petugas PDP, atau token CSRF tidak sah.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 404, description = "Permintaan tidak ada.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 409, description = "Permintaan bukan penundaan/pembatasan atau keberatan yang Selesai atas pemilik akun, atau akun tidak sedang dibatasi (3005).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 413, description = "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 415, description = "Badan bukan JSON.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 422, description = "Alasan tidak dikenal, atau \"keberatan sudah diputuskan\" untuk permintaan selain keberatan (not_applicable).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
+    )
+)]
+async fn staff_lift_restriction(
+    State(state): State<AppState>,
+    Extension(cid): Extension<CorrelationId>,
+    principal: Principal,
+    Path(raw): Path<String>,
+    body: Result<Json<DsrRestrictionLiftRequest>, JsonRejection>,
+) -> Response {
+    let id = tri!(&state, cid, path_id(&raw));
+    let Json(req) = tri!(&state, cid, body.map_err(|e| body_error(&e)));
+    let c = tri!(&state, cid, ctx(&state));
+    let v = tri!(
+        &state,
+        cid,
+        svc::lift_restriction(&c, &principal, id, req.reason).await
+    );
+    let dto = tri!(
+        &state,
+        cid,
+        DsrRestrictionLiftedDto::from_view(v).map_err(dto_error)
     );
     no_store(ApiSuccess(Success::ok(dto).with_correlation_id(cid)).into_response())
 }

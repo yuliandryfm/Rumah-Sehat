@@ -50,7 +50,7 @@ pub(super) const WITHDRAW_ITEMS_MAX: usize = 20;
 const ROUTE: &str = "/patient/v1/consents/withdrawals";
 
 /// Jenis teks yang butirnya dapat ditarik pasien lewat aplikasi.
-const WITHDRAWABLE_TYPE: &str = "patient_data_processing";
+pub(super) const WITHDRAWABLE_TYPE: &str = "patient_data_processing";
 
 /// Objek E-13 perubahan status pemrosesan pasien (DD A2.1); nilai yang boleh dicatat hanya kode status.
 pub(super) static PATIENT_PROCESSING_OBJECT: ObjectPolicy =

@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT r.action AS \"action!\"\n           FROM app.consent_record r\n           JOIN app.consent_item i ON i.id = r.consent_item_id AND i.deleted_at IS NULL\n           JOIN app.consent_text_version v\n             ON v.id = r.consent_text_version_id AND v.id = i.consent_text_version_id AND v.deleted_at IS NULL\n          WHERE r.patient_id = $1 AND r.care_recipient_id IS NULL AND i.is_primary AND v.consent_type = $2\n          ORDER BY r.created_at DESC, r.id DESC\n          LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "action!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "consent_record",
+            "name": "action"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "adcb075dfd97e7038d59aea885410ecfd0189f5219562939259ed407e77fdf08"
+}

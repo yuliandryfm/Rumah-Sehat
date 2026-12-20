@@ -8,6 +8,8 @@ export type StatusPermintaan = S["DsrStatusDto"];
 export type JenisPermintaan = S["DataSubjectRequestType"];
 export type TandaBatas = S["DsrUrgencyDto"];
 export type AlasanTolak = S["RejectionReason"];
+export type StatusPemrosesan = S["ProcessingStatusDto"];
+export type AlasanCabut = S["RestrictionLiftReason"];
 /** Kelompok status antrean (parameter `status` API, enum inline di spesifikasi). */
 export type KelompokStatus = "open" | "received" | "in_progress" | "completed" | "rejected";
 
@@ -104,13 +106,54 @@ export const CATATAN_JENIS: Partial<Record<JenisPermintaan, string>> = {
   access_copy: "Salinan data otomatis belum tersedia di rilis ini. Tuliskan di tanggapan bagaimana salinan diberikan kepada pasien.",
   portability: "Salinan data otomatis belum tersedia di rilis ini. Tuliskan di tanggapan bagaimana data diberikan kepada pasien.",
   rectification: "Perubahan data dari halaman ini belum tersedia. Lakukan perbaikan lewat proses yang berlaku, lalu tuliskan hasilnya di tanggapan.",
-  restriction: 'Status akun "Pemrosesan dibatasi" belum dapat diterapkan dari halaman ini. Tuliskan tindak lanjutnya di tanggapan.',
-  objection: 'Status akun "Pemrosesan dibatasi" belum dapat diterapkan dari halaman ini. Tuliskan tindak lanjutnya di tanggapan.',
+  restriction:
+    'Menyelesaikan permintaan ini menerapkan status "Pemrosesan dibatasi" pada akun pasien: pemesanan dan pembayaran layanan baru ditolak sampai Anda mencabutnya dari halaman ini.',
+  objection:
+    'Menyelesaikan keberatan ini menerapkan status "Pemrosesan dibatasi" pada akun pasien sampai keberatan diputuskan atau pasien meminta pembatasan diakhiri. Cabut pembatasan dari halaman ini.',
 };
 
-/** Jenis yang tidak dapat dinyatakan Selesai (API menolak 422 `erasure_blocked`). */
-export function bolehSelesai(jenis: JenisPermintaan): boolean {
-  return jenis !== "erasure";
+/** Catatan pengganti untuk pembatasan atau keberatan atas anggota keluarga (API menolak Selesai). */
+export const CATATAN_PEMBATASAN_KELUARGA =
+  'Status "Pemrosesan dibatasi" baru dapat diterapkan pada akun pemiliknya, belum pada anggota keluarga. Anda dapat menolak dengan alasan, atau membiarkan permintaan tetap Diproses.';
+
+/** Jenis yang bila Selesai membatasi pemrosesan akun pasien (US-1603 AC6). */
+export function membatasi(jenis: JenisPermintaan): boolean {
+  return jenis === "restriction" || jenis === "objection";
+}
+
+/**
+ * Jenis yang tidak dapat dinyatakan Selesai (API menolak 422 `erasure_blocked`, dan
+ * `restriction_subject_not_account_owner` untuk pembatasan/keberatan yang subjeknya bukan pemilik akun).
+ */
+export function bolehSelesai(jenis: JenisPermintaan, subjekPemilik: boolean | null = true): boolean {
+  if (jenis === "erasure") return false;
+  if (membatasi(jenis)) return subjekPemilik === true;
+  return true;
+}
+
+/** Nama status pemrosesan akun persis seperti PRD US-1601 AC2 dan US-1603 AC6. */
+export const LABEL_PEMROSESAN: Record<StatusPemrosesan, string> = {
+  normal: "Normal",
+  consent_withdrawn: "Persetujuan ditarik",
+  restricted: "Pemrosesan dibatasi",
+};
+
+export const NADA_PEMROSESAN: Record<StatusPemrosesan, "success" | "warning" | "danger"> = {
+  normal: "success",
+  consent_withdrawn: "warning",
+  restricted: "danger",
+};
+
+export const LABEL_ALASAN_CABUT: Record<AlasanCabut, string> = {
+  patient_request: "Atas permintaan pasien",
+  objection_decided: "Keberatan sudah diputuskan",
+};
+
+/** Alasan pencabutan yang sah per jenis: "keberatan sudah diputuskan" hanya untuk keberatan (API 422 bila lain). */
+export function alasanCabutUntuk(jenis: JenisPermintaan): readonly AlasanCabut[] {
+  if (jenis === "objection") return ["objection_decided", "patient_request"];
+  if (jenis === "restriction") return ["patient_request"];
+  return [];
 }
 
 /**

@@ -134,6 +134,59 @@ pub async fn mark_primary_consent_regranted(
     .await
 }
 
+/// Status tujuan saat Petugas PDP menerapkan pembatasan (US-1603 AC6): status apa pun menjadi `restricted`, termasuk
+/// `consent_withdrawn` (pembatasan lebih kuat dan baru berakhir lewat pencabutan oleh Petugas PDP).
+fn after_restriction_applied(_: ProcessingStatus) -> ProcessingStatus {
+    ProcessingStatus::Restricted
+}
+
+/// Status tujuan saat Petugas PDP mencabut pembatasan (US-1603 AC6): `restricted` kembali ke status menurut bukti
+/// persetujuan (`consent_withdrawn` bila bukti butir utama terakhir adalah penarikan, selain itu `normal`); status lain
+/// tidak diubah.
+fn after_restriction_lifted(before: ProcessingStatus, primary_withdrawn: bool) -> ProcessingStatus {
+    match before {
+        ProcessingStatus::Restricted if primary_withdrawn => ProcessingStatus::ConsentWithdrawn,
+        ProcessingStatus::Restricted => ProcessingStatus::Normal,
+        other => other,
+    }
+}
+
+/// Petugas PDP `actor_account_id` menerapkan "Pemrosesan dibatasi" pada pasien `patient_id` (US-1603 AC6) di
+/// transaksi pemanggil. Pasien yang sudah dibatasi tidak ditulis ulang (`changed() == false`).
+pub async fn mark_processing_restricted(
+    conn: &mut PgConnection,
+    patient_id: Uuid,
+    actor_account_id: Uuid,
+    now: OffsetDateTime,
+) -> Result<ProcessingStatusChange, ProcessingStatusError> {
+    transition(
+        conn,
+        patient_id,
+        actor_account_id,
+        now,
+        after_restriction_applied,
+    )
+    .await
+}
+
+/// Petugas PDP `actor_account_id` mencabut "Pemrosesan dibatasi" pasien `patient_id` (US-1603 AC6) di transaksi
+/// pemanggil. `primary_withdrawn` = bukti butir persetujuan utama terakhir pasien adalah penarikan (dibaca pemanggil di
+/// transaksi yang sama, di bawah kunci persetujuan pasien). Pasien yang tidak sedang dibatasi tidak diubah.
+pub async fn lift_processing_restriction(
+    conn: &mut PgConnection,
+    patient_id: Uuid,
+    actor_account_id: Uuid,
+    now: OffsetDateTime,
+    primary_withdrawn: bool,
+) -> Result<ProcessingStatusChange, ProcessingStatusError> {
+    let rule: fn(ProcessingStatus) -> ProcessingStatus = if primary_withdrawn {
+        |b| after_restriction_lifted(b, true)
+    } else {
+        |b| after_restriction_lifted(b, false)
+    };
+    transition(conn, patient_id, actor_account_id, now, rule).await
+}
+
 /// Status pemrosesan pasien `patient_id` di koneksi pemanggil, tanpa kunci. `None` bila pasien tidak ada atau
 /// terhapus. Untuk gerbang modul lain (mis. pemesanan baru ditolak saat "Persetujuan ditarik", US-1601 AC2).
 pub async fn processing_status(
@@ -205,6 +258,37 @@ mod tests {
             after_primary_regranted(ProcessingStatus::Restricted),
             ProcessingStatus::Restricted
         );
+    }
+
+    // trace: US-1603 AC6 (pembatasan menimpa status apa pun; pencabutan kembali ke status menurut bukti persetujuan)
+    #[test]
+    fn restriction_applies_to_any_status_and_lifting_restores_the_consent_based_status() {
+        for s in [
+            ProcessingStatus::Normal,
+            ProcessingStatus::ConsentWithdrawn,
+            ProcessingStatus::Restricted,
+        ] {
+            assert_eq!(after_restriction_applied(s), ProcessingStatus::Restricted);
+        }
+        assert_eq!(
+            after_restriction_lifted(ProcessingStatus::Restricted, false),
+            ProcessingStatus::Normal
+        );
+        assert_eq!(
+            after_restriction_lifted(ProcessingStatus::Restricted, true),
+            ProcessingStatus::ConsentWithdrawn
+        );
+        // Pencabutan tidak mengubah akun yang tidak sedang dibatasi.
+        for w in [false, true] {
+            assert_eq!(
+                after_restriction_lifted(ProcessingStatus::Normal, w),
+                ProcessingStatus::Normal
+            );
+            assert_eq!(
+                after_restriction_lifted(ProcessingStatus::ConsentWithdrawn, w),
+                ProcessingStatus::ConsentWithdrawn
+            );
+        }
     }
 
     // trace: DD A2.1 CHECK `ck_patient_processing_status`

@@ -10626,7 +10626,7 @@
         "tags": [
           "data-subject-request"
         ],
-        "summary": "Menyelesaikan atau menolak permintaan yang sedang diproses dengan tanggapan tertulis kepada pasien (US-1603 AC3,\nAC7). Penolakan wajib berkode alasan. Permintaan penghapusan belum dapat diselesaikan (US-1605 AC3). Tanggapan\ntampil di detail permintaan pasien.",
+        "summary": "Menyelesaikan atau menolak permintaan yang sedang diproses dengan tanggapan tertulis kepada pasien (US-1603 AC3,\nAC7). Penolakan wajib berkode alasan. Permintaan penghapusan belum dapat diselesaikan (US-1605 AC3). Tanggapan\ntampil di detail permintaan pasien. Menyelesaikan permintaan penundaan/pembatasan atau keberatan menerapkan\n\"Pemrosesan dibatasi\" pada akun pasien (US-1603 AC6); untuk subjek anggota keluarga belum tersedia (422).",
         "operationId": "data_subject_request_staff_decide",
         "parameters": [
           {
@@ -10731,7 +10731,144 @@
             }
           },
           "422": {
-            "description": "Tanggapan kosong atau terlalu panjang, kode alasan tidak sesuai hasil, atau penghapusan yang belum dapat diselesaikan (erasure_blocked).",
+            "description": "Tanggapan kosong atau terlalu panjang, kode alasan tidak sesuai hasil, penghapusan yang belum dapat diselesaikan (erasure_blocked), atau pembatasan/keberatan atas subjek yang bukan pemilik akun (restriction_subject_not_account_owner).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/backoffice/v1/data-subject-requests/{request_id}/restriction-lift": {
+      "post": {
+        "tags": [
+          "data-subject-request"
+        ],
+        "summary": "Mencabut \"Pemrosesan dibatasi\" akun pasien lewat permintaan penundaan/pembatasan atau keberatan yang sudah Selesai\n(US-1603 AC6), atas permintaan pasien atau setelah keberatan diputuskan. Akun kembali ke \"Persetujuan ditarik\" bila\npersetujuan utama pasien sedang ditarik, selain itu Normal. Pencabutan tercatat di audit trail (E-13).",
+        "operationId": "data_subject_request_staff_lift_restriction",
+        "parameters": [
+          {
+            "name": "request_id",
+            "in": "path",
+            "description": "ID permintaan (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DsrRestrictionLiftRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Pembatasan dicabut; status pemrosesan akun sesudahnya.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DsrRestrictionLiftedEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Akun tanpa sub-peran Petugas PDP, atau token CSRF tidak sah.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Permintaan tidak ada.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Permintaan bukan penundaan/pembatasan atau keberatan yang Selesai atas pemilik akun, atau akun tidak sedang dibatasi (3005).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Badan bukan JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Alasan tidak dikenal, atau \"keberatan sudah diputuskan\" untuk permintaan selain keberatan (not_applicable).",
             "content": {
               "application/json": {
                 "schema": {
@@ -22345,6 +22482,59 @@
           }
         }
       },
+      "DsrRestrictionLiftRequest": {
+        "type": "object",
+        "description": "Pencabutan \"Pemrosesan dibatasi\" oleh Petugas PDP (US-1603 AC6).",
+        "required": [
+          "reason"
+        ],
+        "properties": {
+          "reason": {
+            "$ref": "#/components/schemas/RestrictionLiftReason",
+            "description": "Alasan pencabutan: atas permintaan pasien, atau keberatan sudah diputuskan (hanya untuk permintaan keberatan)."
+          }
+        },
+        "additionalProperties": false
+      },
+      "DsrRestrictionLiftedDto": {
+        "type": "object",
+        "description": "Hasil pencabutan pembatasan.",
+        "required": [
+          "request_id",
+          "processing_status",
+          "changed_at"
+        ],
+        "properties": {
+          "changed_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "processing_status": {
+            "$ref": "#/components/schemas/ProcessingStatusDto",
+            "description": "Status pemrosesan akun sesudah pencabutan: `normal`, atau `consent_withdrawn` bila persetujuan utama pasien\nsedang ditarik."
+          },
+          "request_id": {
+            "type": "string",
+            "example": "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b"
+          }
+        }
+      },
+      "DsrRestrictionLiftedEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons pencabutan pembatasan pemrosesan.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/DsrRestrictionLiftedDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
       "DsrStaffDetailDto": {
         "allOf": [
           {
@@ -22357,7 +22547,8 @@
               "subject_is_account_owner",
               "detail",
               "stages",
-              "response"
+              "response",
+              "processing_status"
             ],
             "properties": {
               "detail": {
@@ -22366,6 +22557,17 @@
                   "null"
                 ],
                 "description": "Keterangan pemohon; `null` bila tidak diisi atau datanya sudah dimusnahkan sesuai retensi."
+              },
+              "processing_status": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/ProcessingStatusDto",
+                    "description": "Status pemrosesan akun pasien pemohon saat ini (US-1603 AC6: `restricted` = \"Pemrosesan dibatasi\"); `null` bila\ndata pasien sudah terhapus."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
               "reauthenticated_at": {
                 "type": "string",
@@ -27648,6 +27850,15 @@
           }
         }
       },
+      "ProcessingStatusDto": {
+        "type": "string",
+        "description": "Status pemrosesan data akun.",
+        "enum": [
+          "normal",
+          "consent_withdrawn",
+          "restricted"
+        ]
+      },
       "QueueData": {
         "type": "object",
         "description": "`data` daftar berpaginasi kursor, sama dengan `envelope::ItemPage`.",
@@ -28574,6 +28785,14 @@
           "approved",
           "rejected",
           "cancelled"
+        ]
+      },
+      "RestrictionLiftReason": {
+        "type": "string",
+        "description": "Alasan Petugas PDP mencabut \"Pemrosesan dibatasi\" (US-1603 AC6: atas permintaan pasien, atau setelah keberatan\ndiputuskan).",
+        "enum": [
+          "patient_request",
+          "objection_decided"
         ]
       },
       "ReviewStatusDto": {

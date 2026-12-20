@@ -44,3 +44,28 @@ pub(super) async fn own_items(
     .fetch_all(conn)
     .await
 }
+
+/// Aksi bukti butir utama terakhir pasien `patient_id` atas persetujuan dirinya sendiri untuk teks berjenis
+/// `consent_type` (`granted` atau `withdrawn`); `None` bila belum ada bukti. Dipakai saat Petugas PDP mencabut
+/// "Pemrosesan dibatasi" (US-1603 AC6): bukti terakhir berupa penarikan = akun kembali "Persetujuan ditarik". Urutan
+/// bukti sama dengan [`own_items`]; butir dan versi terhapus tidak ikut (ADR-003).
+pub(super) async fn last_primary_action(
+    conn: &mut PgConnection,
+    patient_id: Uuid,
+    consent_type: &str,
+) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar!(
+        r#"SELECT r.action AS "action!"
+           FROM app.consent_record r
+           JOIN app.consent_item i ON i.id = r.consent_item_id AND i.deleted_at IS NULL
+           JOIN app.consent_text_version v
+             ON v.id = r.consent_text_version_id AND v.id = i.consent_text_version_id AND v.deleted_at IS NULL
+          WHERE r.patient_id = $1 AND r.care_recipient_id IS NULL AND i.is_primary AND v.consent_type = $2
+          ORDER BY r.created_at DESC, r.id DESC
+          LIMIT 1"#,
+        patient_id,
+        consent_type,
+    )
+    .fetch_optional(conn)
+    .await
+}

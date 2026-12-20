@@ -14,11 +14,18 @@
 //!   diberi tahu lewat email dan di dalam aplikasi (matriks EP-10, `notification::api::notify_patient`) di transaksi
 //!   yang sama; tanpa push (CR-007).
 //!
+//! - Pembatasan pemrosesan (US-1603 AC6): keputusan Selesai atas permintaan penundaan/pembatasan atau keberatan
+//!   menerapkan "Pemrosesan dibatasi" pada akun pasien di transaksi keputusan (E-13 `processing_restricted`); hanya
+//!   bila subjeknya pemilik akun (status ada di akun, belum per anggota keluarga). Petugas PDP mencabutnya lewat
+//!   [`lift_restriction`] atas permintaan pasien atau setelah keberatan diputuskan (E-13
+//!   `processing_restriction_lifted`); akun kembali ke status menurut bukti persetujuan terakhir. Keduanya di bawah kunci
+//!   persetujuan pasien yang sama dengan penarikan dan persetujuan ulang, sehingga berjalan berurutan.
+//!
 //! Tidak pernah mencatat isi keterangan, isi tanggapan, nomor permintaan, atau ID subjek di application log.
 
 use super::dsr_domain::{
-    Actor, DataSubjectRequestType, Decision, RequestRules, RequestStatus, URGENT_WINDOW, Urgency,
-    completion_blocked, normalize_response, urgency,
+    Actor, DataSubjectRequestType, Decision, RequestRules, RequestStatus, RestrictionLiftReason,
+    URGENT_WINDOW, Urgency, applies_restriction, completion_blocked, normalize_response, urgency,
 };
 use super::dsr_repo::{EventDetails, RepoError, RequestStatusStore};
 use super::dsr_service::{
@@ -27,11 +34,17 @@ use super::dsr_service::{
 };
 use super::dsr_staff_repo::{self as repo, NewResponse, QueueFilter, StaffRow};
 use super::error::RequestError;
+use super::grant_repo;
+use super::withdraw_repo;
+use super::withdraw_service::WITHDRAWABLE_TYPE;
 use crate::modules::notification::api::{NotificationEvent, notify_patient};
-use crate::modules::profile::api as profile;
+use crate::modules::profile::api::{
+    self as profile, ProcessingStatus, ProcessingStatusChange, ProcessingStatusError,
+};
 use audit::{
     Actor as AuditActor, AuditContext, AuditEvent, AuditedTxError, EventCode, FieldChange,
-    ObjectRef, Outcome, Source, SourceComponent, Subject, Value, in_audited_tx,
+    FieldRule, ObjectPolicy, ObjectRef, Outcome, Source, SourceComponent, Subject, Value,
+    in_audited_tx,
 };
 use authz::Principal;
 use crypto::EncryptionContext;
@@ -48,6 +61,19 @@ const OPENED_ACTION: &str = "data_subject_request_opened";
 const STARTED_ACTION: &str = "data_subject_request_processing_started";
 const COMPLETED_ACTION: &str = "data_subject_request_completed";
 const REJECTED_ACTION: &str = "data_subject_request_rejected";
+const RESTRICTED_ACTION: &str = "processing_restricted";
+const RESTRICTION_LIFTED_ACTION: &str = "processing_restriction_lifted";
+
+/// Objek E-13 pembatasan pemrosesan pasien oleh Petugas PDP (DD A2.1): kode status, permintaan dasarnya, dan kode
+/// alasan pencabutan; tanpa isi tanggapan atau data pasien.
+pub(super) static PATIENT_RESTRICTION_OBJECT: ObjectPolicy = ObjectPolicy::non_clinical(
+    "patient",
+    &[
+        FieldRule::value("processing_status"),
+        FieldRule::value("data_subject_request_id"),
+        FieldRule::value("lift_reason"),
+    ],
+);
 
 /// Kelompok status antrean (parameter `status`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -236,6 +262,8 @@ pub(super) struct StaffView {
     pub(super) detail: Option<String>,
     pub(super) stages: Vec<StaffStage>,
     pub(super) response: Option<ResponseView>,
+    /// Status pemrosesan akun pasien pemohon saat ini (US-1603 AC6); `None` bila pasien sudah terhapus.
+    pub(super) processing_status: Option<ProcessingStatus>,
 }
 
 impl fmt::Debug for StaffView {
@@ -244,6 +272,7 @@ impl fmt::Debug for StaffView {
             .field("summary", &self.summary)
             .field("stages", &self.stages)
             .field("response", &self.response)
+            .field("processing_status", &self.processing_status)
             .finish_non_exhaustive()
     }
 }
@@ -327,6 +356,16 @@ pub(super) async fn staff_request(
             })
         })
         .collect::<Result<Vec<_>, RequestError>>()?;
+    let processing_status = {
+        let mut conn = ctx
+            .pool
+            .acquire()
+            .await
+            .map_err(|_| RequestError::Unavailable)?;
+        profile::processing_status(&mut conn, row.patient_id)
+            .await
+            .map_err(processing_error)?
+    };
     let detail = open_detail(ctx, request_id).await?;
     let response = open_response(ctx, request_id).await?;
     Ok(StaffView {
@@ -336,6 +375,7 @@ pub(super) async fn staff_request(
         detail,
         stages,
         response,
+        processing_status,
     })
 }
 
@@ -458,6 +498,17 @@ pub(super) async fn decide(
              alasan kewajiban simpan atau biarkan tetap diproses",
         )]));
     }
+    // US-1603 AC6: Selesai atas pembatasan/keberatan membatasi akun pasien. Status pemrosesan ada di akun pemilik, jadi
+    // subjek anggota keluarga (atau yang datanya sudah terhapus) belum dapat dinyatakan Selesai; penolakan tetap boleh.
+    let restricts = input.decision == Decision::Complete && applies_restriction(request_type);
+    if restricts && !subject_is_owner(ctx, row.care_recipient_id).await? {
+        return Err(RequestError::Validation(vec![FieldError::new(
+            "outcome",
+            "restriction_subject_not_account_owner",
+            "Pembatasan pemrosesan baru dapat diterapkan pada akun pemiliknya, belum pada anggota keluarga. Tolak \
+             dengan alasan atau biarkan tetap diproses",
+        )]));
+    }
     let text = normalize_response(input.response).map_err(|e| RequestError::Validation(vec![e]))?;
     let ip = client_ip(principal)?;
     // Status dibaca ulang di transaksi oleh status-flow; pemeriksaan awal ini hanya menghindari panggilan Transit untuk
@@ -524,6 +575,34 @@ pub(super) async fn decide(
                 },
             )
             .await?;
+            let mut events = Vec::with_capacity(2);
+            if restricts {
+                grant_repo::lock_patient_consent(&mut *conn, target.patient_id)
+                    .await
+                    .map_err(|_| RequestError::Unavailable)?;
+                let change = profile::mark_processing_restricted(
+                    &mut *conn,
+                    target.patient_id,
+                    account_id,
+                    now,
+                )
+                .await
+                .map_err(processing_error)?;
+                if change.changed() {
+                    events.push(restriction_event(
+                        RESTRICTED_ACTION,
+                        actor.clone(),
+                        &RestrictionTarget {
+                            patient_id: target.patient_id,
+                            care_recipient_id: target.care_recipient_id,
+                            request_id,
+                        },
+                        change,
+                        None,
+                        &audit_ctx,
+                    )?);
+                }
+            }
             notify_requester(&mut *conn, target.patient_id, request_id, decision, now).await?;
             let action = match decision {
                 Decision::Complete => COMPLETED_ACTION,
@@ -548,8 +627,8 @@ pub(super) async fn decide(
                     Some(code_value(reason)?),
                 ));
             }
-            let event = event.outcome(Outcome::success()).context(&audit_ctx);
-            Ok(((), vec![event]))
+            events.insert(0, event.outcome(Outcome::success()).context(&audit_ctx));
+            Ok(((), events))
         })
     })
     .await
@@ -587,9 +666,176 @@ async fn notify_requester(
         .map_err(|_| RequestError::Internal("dsr_decision_notification"))
 }
 
+fn processing_error(e: ProcessingStatusError) -> RequestError {
+    match e {
+        ProcessingStatusError::Database => RequestError::Unavailable,
+        // Pasien pemohon terhapus: tidak ada akun yang dapat dibatasi atau dicabut pembatasannya.
+        ProcessingStatusError::NotFound => RequestError::StatusConflict,
+        ProcessingStatusError::Corrupt => RequestError::Internal("processing_status_corrupt"),
+    }
+}
+
+/// `true` bila subjek data `care_recipient_id` adalah pemilik akun yang masih ada (US-1603 AC6: status pemrosesan
+/// melekat pada akun pemilik).
+async fn subject_is_owner(ctx: &Ctx<'_>, care_recipient_id: Uuid) -> Result<bool, RequestError> {
+    Ok(profile::care_recipient_owner(ctx.pool, care_recipient_id)
+        .await
+        .map_err(profile_error)?
+        .is_some_and(|o| o.is_account_owner()))
+}
+
+/// Akun dan permintaan yang menjadi dasar pembatasan.
+struct RestrictionTarget {
+    patient_id: Uuid,
+    /// Subjek data permintaan (= penerima layanan pemilik akun).
+    care_recipient_id: Uuid,
+    request_id: Uuid,
+}
+
+/// Event E-13 perubahan status pemrosesan pasien oleh Petugas PDP (US-1603 AC6): kode status sebelum dan sesudah,
+/// permintaan dasarnya, dan kode alasan pencabutan bila ada.
+fn restriction_event(
+    action: &str,
+    actor: AuditActor,
+    target: &RestrictionTarget,
+    change: ProcessingStatusChange,
+    lift_reason: Option<RestrictionLiftReason>,
+    ctx: &AuditContext,
+) -> Result<AuditEvent, RequestError> {
+    let mut event = AuditEvent::new(
+        EventCode::E13,
+        audit_code(action)?,
+        actor,
+        ObjectRef::with_uuid(&PATIENT_RESTRICTION_OBJECT, target.patient_id),
+    )
+    .subject(Subject::care_recipient(target.care_recipient_id))
+    .change(FieldChange::new(
+        "processing_status",
+        Some(code_value(change.before.as_str())?),
+        Some(code_value(change.after.as_str())?),
+    ))
+    .change(FieldChange::new(
+        "data_subject_request_id",
+        None,
+        Some(Value::Uuid(target.request_id)),
+    ));
+    if let Some(r) = lift_reason {
+        event = event.change(FieldChange::new(
+            "lift_reason",
+            None,
+            Some(code_value(r.as_str())?),
+        ));
+    }
+    Ok(event.outcome(Outcome::success()).context(ctx))
+}
+
+/// Hasil pencabutan pembatasan.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct RestrictionLifted {
+    pub(super) request_id: Uuid,
+    pub(super) processing_status: ProcessingStatus,
+    pub(super) changed_at: OffsetDateTime,
+}
+
+/// US-1603 AC6: Petugas PDP mencabut "Pemrosesan dibatasi" akun pasien lewat permintaan penundaan/pembatasan atau
+/// keberatan yang sudah Selesai, atas permintaan pasien atau (untuk keberatan) setelah keberatan diputuskan. Akun
+/// kembali ke "Persetujuan ditarik" bila bukti butir persetujuan utama terakhirnya penarikan, selain itu Normal.
+/// Permintaan jenis lain, belum Selesai, subjek bukan pemilik akun, atau akun yang tidak sedang dibatasi = `409`
+/// `3005` tanpa efek.
+pub(super) async fn lift_restriction(
+    ctx: &Ctx<'_>,
+    principal: &Principal,
+    request_id: Uuid,
+    reason: RestrictionLiftReason,
+) -> Result<RestrictionLifted, RequestError> {
+    let now = ctx.clock.now();
+    let Some(row) = repo::staff_request(ctx.pool, request_id).await? else {
+        return Err(RequestError::NotFound);
+    };
+    let request_type = DataSubjectRequestType::parse(&row.request_type)
+        .ok_or(RequestError::Internal("corrupt_row"))?;
+    let status = RequestStatus::parse(&row.status).ok_or(RequestError::Internal("corrupt_row"))?;
+    if !applies_restriction(request_type) || status != RequestStatus::Completed {
+        return Err(RequestError::StatusConflict);
+    }
+    if !reason.allowed_for(request_type) {
+        return Err(RequestError::Validation(vec![FieldError::new(
+            "reason",
+            "not_applicable",
+            "Alasan \"keberatan sudah diputuskan\" hanya untuk permintaan keberatan",
+        )]));
+    }
+    if !subject_is_owner(ctx, row.care_recipient_id).await? {
+        return Err(RequestError::StatusConflict);
+    }
+    let ip = client_ip(principal)?;
+    let actor = staff_actor(principal)?;
+    let audit_ctx = staff_context(principal, ip);
+    let account_id = principal.account_id();
+    let target = RestrictionTarget {
+        patient_id: row.patient_id,
+        care_recipient_id: row.care_recipient_id,
+        request_id,
+    };
+    let after = in_audited_tx(ctx.pool, ctx.clock, move |conn| {
+        Box::pin(async move {
+            grant_repo::lock_patient_consent(&mut *conn, target.patient_id)
+                .await
+                .map_err(|_| RequestError::Unavailable)?;
+            let primary_withdrawn = match withdraw_repo::last_primary_action(
+                &mut *conn,
+                target.patient_id,
+                WITHDRAWABLE_TYPE,
+            )
+            .await
+            .map_err(|_| RequestError::Unavailable)?
+            .as_deref()
+            {
+                None | Some("granted") => false,
+                Some("withdrawn") => true,
+                Some(_) => return Err(RequestError::Internal("corrupt_row")),
+            };
+            let change = profile::lift_processing_restriction(
+                &mut *conn,
+                target.patient_id,
+                account_id,
+                now,
+                primary_withdrawn,
+            )
+            .await
+            .map_err(processing_error)?;
+            if !change.changed() {
+                // Akun tidak sedang dibatasi (sudah dicabut, mungkin oleh Petugas PDP lain): tanpa tulisan dan event.
+                return Err(RequestError::StatusConflict);
+            }
+            let event = restriction_event(
+                RESTRICTION_LIFTED_ACTION,
+                actor,
+                &target,
+                change,
+                Some(reason),
+                &audit_ctx,
+            )?;
+            Ok((change.after, vec![event]))
+        })
+    })
+    .await
+    .map_err(audited_error)?;
+    Ok(RestrictionLifted {
+        request_id,
+        processing_status: after,
+        changed_at: now,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn restriction_audit_policy_is_valid() {
+        assert!(PATIENT_RESTRICTION_OBJECT.validate().is_ok());
+    }
 
     // trace: US-1603 AC1 (antrean bawaan = belum selesai)
     #[test]

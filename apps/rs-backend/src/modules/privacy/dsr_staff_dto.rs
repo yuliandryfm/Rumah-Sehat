@@ -3,11 +3,12 @@
 //! menolak field yang tidak dikenal. DTO yang memuat keterangan atau tanggapan memakai `Debug` manual tanpa isi (PII,
 //! ADR-005).
 
-use super::dsr_domain::{DataSubjectRequestType, RejectionReason, Urgency};
+use super::dsr_domain::{DataSubjectRequestType, RejectionReason, RestrictionLiftReason, Urgency};
 use super::dsr_dto::{DsrResponseDto, DsrStatusDto, DtoError, ts};
 use super::dsr_staff_service::{
-    QueueCountsView, StaffStage, StaffSummary, StaffView, StatusChanged,
+    QueueCountsView, RestrictionLifted, StaffStage, StaffSummary, StaffView, StatusChanged,
 };
+use super::withdraw_http::ProcessingStatusDto;
 use crate::openapi::envelope_schema;
 use serde::{Deserialize, Serialize};
 use std::fmt;
@@ -238,6 +239,10 @@ pub(super) struct DsrStaffDetailDto {
     /// Tanggapan tertulis; `null` selama belum diputuskan.
     #[schema(required)]
     pub(super) response: Option<DsrResponseDto>,
+    /// Status pemrosesan akun pasien pemohon saat ini (US-1603 AC6: `restricted` = "Pemrosesan dibatasi"); `null` bila
+    /// data pasien sudah terhapus.
+    #[schema(required)]
+    pub(super) processing_status: Option<ProcessingStatusDto>,
 }
 
 impl fmt::Debug for DsrStaffDetailDto {
@@ -246,6 +251,7 @@ impl fmt::Debug for DsrStaffDetailDto {
             .field("summary", &self.summary)
             .field("stages", &self.stages)
             .field("response", &self.response)
+            .field("processing_status", &self.processing_status)
             .finish_non_exhaustive()
     }
 }
@@ -263,6 +269,7 @@ impl DsrStaffDetailDto {
                 .map(DsrStaffStageDto::from_view)
                 .collect::<Result<Vec<_>, _>>()?,
             response: v.response.map(DsrResponseDto::from_view).transpose()?,
+            processing_status: v.processing_status.map(Into::into),
         })
     }
 }
@@ -287,6 +294,42 @@ impl DsrStatusChangedDto {
     }
 }
 
+/// Pencabutan "Pemrosesan dibatasi" oleh Petugas PDP (US-1603 AC6).
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct DsrRestrictionLiftRequest {
+    /// Alasan pencabutan: atas permintaan pasien, atau keberatan sudah diputuskan (hanya untuk permintaan keberatan).
+    pub(super) reason: RestrictionLiftReason,
+}
+
+/// Hasil pencabutan pembatasan.
+#[derive(Debug, Serialize, ToSchema)]
+pub(super) struct DsrRestrictionLiftedDto {
+    #[schema(example = "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b")]
+    pub(super) request_id: String,
+    /// Status pemrosesan akun sesudah pencabutan: `normal`, atau `consent_withdrawn` bila persetujuan utama pasien
+    /// sedang ditarik.
+    pub(super) processing_status: ProcessingStatusDto,
+    #[schema(format = DateTime)]
+    pub(super) changed_at: String,
+}
+
+impl DsrRestrictionLiftedDto {
+    pub(super) fn from_view(v: RestrictionLifted) -> Result<Self, DtoError> {
+        Ok(Self {
+            request_id: v.request_id.hyphenated().to_string(),
+            processing_status: v.processing_status.into(),
+            changed_at: ts(v.changed_at)?,
+        })
+    }
+}
+
+envelope_schema!(
+    /// Bentuk dokumentasi respons pencabutan pembatasan pemrosesan.
+    DsrRestrictionLiftedEnvelope {
+        data: DsrRestrictionLiftedDto
+    }
+);
 envelope_schema!(
     /// Bentuk dokumentasi respons antrean permintaan hak subjek data.
     DsrStaffListEnvelope {

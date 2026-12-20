@@ -10,7 +10,10 @@
 //! dengan kode alasan (E-13 lengkap, tanggapan terenkripsi, pasien melihat tanggapan, US-1603 AC3, AC7); transisi tidak
 //! sah 409; pemberitahuan tanggapan ke akun pemohon lewat email dan di dalam aplikasi, tidak ke pasien lain dan tanpa isi
 //! tanggapan (US-1603 AC3 lewat US-1001); penghapusan belum dapat diselesaikan (US-1605 AC3); hanya sub-peran Petugas PDP (403 untuk Super Admin dan
-//! Layanan Pelanggan, 401 untuk realm pasien); validasi masukan.
+//! Layanan Pelanggan, 401 untuk realm pasien); validasi masukan. US-1603 AC6: Selesai atas pembatasan/keberatan
+//! membatasi akun (gerbang pemesanan menolak, pasien melihat statusnya), pencabutan atas permintaan pasien atau setelah
+//! keberatan diputuskan kembali ke status menurut bukti persetujuan, E-13 keduanya, dan penolakan tanpa efek (jenis lain,
+//! belum Selesai, sudah dicabut, alasan tidak sesuai, subjek anggota keluarga, bukan Petugas PDP).
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -33,6 +36,7 @@ use identity_support::{Patient, TestKek, new_admin, new_family_member, new_patie
 use observability::EnvSource;
 use rs_backend::access_audit::AuditDenialRecorder;
 use rs_backend::app::{AppServices, AppState, build_router};
+use rs_backend::modules::privacy::api as privacy;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
@@ -927,4 +931,347 @@ async fn only_privacy_officers_reach_the_requests_and_unknown_requests_are_not_f
         .await;
     assert_eq!((r.status, code(&r).as_str()), (404, "3001"));
     common::assert_gagal("GET", "/backoffice/v1/data-subject-requests/{request_id}");
+}
+
+/// Versi dan butir utama draf hasil seed migrasi (`20261126200000_privacy_consent_text_draft_seed.sql`).
+const SEED_VERSION: &str = "01a2008d-7400-7000-8000-000000000a49";
+const SEED_ITEM: &str = "01a2008d-7400-7000-8000-000000000a4a";
+const LIFT: &str = "/backoffice/v1/data-subject-requests/{request_id}/restriction-lift";
+
+async fn patient_id(f: &Fixture, p: &Patient) -> Uuid {
+    sqlx::query_scalar("SELECT id FROM app.patient WHERE account_id = $1")
+        .bind(p.account_id)
+        .fetch_one(&f.pool)
+        .await
+        .unwrap()
+}
+
+/// Satu bukti butir persetujuan utama seed (`granted`/`withdrawn`) di transaksi sendiri, seperti yang ditulis
+/// pendaftaran dan penarikan pasien.
+async fn primary_consent(f: &Fixture, pid: Uuid, action: &str) {
+    sqlx::query(
+        "INSERT INTO app.consent_record \
+           (id, patient_id, care_recipient_id, consent_text_version_id, consent_item_id, action, channel, correlation_id) \
+         VALUES ($1, $2, NULL, $3, $4, $5, 'patient_app', $6)",
+    )
+    .bind(new_id())
+    .bind(pid)
+    .bind(Uuid::parse_str(SEED_VERSION).unwrap())
+    .bind(Uuid::parse_str(SEED_ITEM).unwrap())
+    .bind(action)
+    .bind(new_id())
+    .execute(&f.pool)
+    .await
+    .unwrap();
+}
+
+/// Status pemrosesan, waktu, dan pelaku perubahan terakhir pasien.
+async fn processing(f: &Fixture, pid: Uuid) -> (String, Option<OffsetDateTime>, Option<Uuid>) {
+    sqlx::query_as(
+        "SELECT processing_status, processing_status_changed_at, updated_by FROM app.patient WHERE id = $1",
+    )
+    .bind(pid)
+    .fetch_one(&f.pool)
+    .await
+    .unwrap()
+}
+
+/// Mulai lalu selesaikan permintaan `id` dengan tanggapan; mengembalikan respons keputusan.
+async fn start_and_complete(f: &Fixture, officer: &str, id: Uuid) -> Resp {
+    let r = f.post(&format!("{QUEUE}/{id}/start"), officer, None).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    f.post(
+        &format!("{QUEUE}/{id}/decision"),
+        officer,
+        Some(&json!({ "outcome": "completed", "response": "Pemrosesan data Anda kami batasi." })),
+    )
+    .await
+}
+
+/// Event E-13 atas objek pasien `pid` dengan aksi `action` (outbox, belum direlai).
+async fn restriction_events(f: &Fixture, pid: Uuid, action: &str) -> Vec<Value> {
+    f.outbox("e_13", pid)
+        .await
+        .into_iter()
+        .filter(|e| e["action_name"] == action)
+        .collect()
+}
+
+/// Perubahan field `field` di payload event: `"<sebelum> -> <sesudah>"` (JSON; `null` bila tidak ada). Field wajib
+/// tercatat di `changed_fields`.
+fn change(e: &Value, field: &str) -> String {
+    assert!(
+        e["changed_fields"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|f| f == field),
+        "{field} tidak ada di {e}"
+    );
+    format!(
+        "{} -> {}",
+        e["before_values"][field], e["after_values"][field]
+    )
+}
+
+// trace: US-1603 AC6 (pembatasan disetujui = "Pemrosesan dibatasi" dengan efek US-1601 AC2 sampai Petugas PDP
+// mencabutnya atas permintaan pasien; pencabutan tercatat E-13), UP-54; ADR-009 butir 2 (E-13 satu transaksi)
+#[tokio::test]
+async fn completing_a_restriction_request_restricts_the_account_until_the_officer_lifts_it() {
+    let f = Fixture::new().await;
+    let p = new_patient(&f.pool).await;
+    let pid = patient_id(&f, &p).await;
+    primary_consent(&f, pid, "granted").await;
+    let (id, _) = f
+        .submit(&p, "restriction", Some("Batasi pemrosesan data saya"))
+        .await;
+    let (officer_id, officer) = f.officer().await;
+
+    let r = f.get(&format!("{QUEUE}/{id}"), &officer).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(r.json()["data"]["processing_status"], "normal");
+
+    // Selesai = akun dibatasi di transaksi keputusan, E-13 dengan permintaan dasarnya.
+    let r = start_and_complete(&f, &officer, id).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let (status, at, by) = processing(&f, pid).await;
+    assert_eq!(
+        (status.as_str(), at, by),
+        ("restricted", Some(T0), Some(officer_id))
+    );
+    let applied = restriction_events(&f, pid, "processing_restricted").await;
+    assert_eq!(applied.len(), 1, "{applied:?}");
+    assert_event_complete(&applied[0], "e_13");
+    assert_eq!(applied[0]["object_type"], "patient");
+    assert_eq!(applied[0]["actor_account_id"], officer_id.to_string());
+    assert_eq!(
+        applied[0]["subjects"][0]["subject_id"],
+        p.owner_care_recipient_id.to_string()
+    );
+    assert!(change(&applied[0], "data_subject_request_id").contains(&id.to_string()));
+    assert!(change(&applied[0], "processing_status").contains("restricted"));
+    assert!(!applied[0].to_string().contains("Pemrosesan data Anda"));
+
+    // Efek US-1601 AC2: pasien melihat status dan pemesanan baru ditolak gerbang persetujuan.
+    let r = f
+        .get("/patient/v1/consent-status", &f.patient_token(&p))
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(r.json()["data"]["processing_status"], "restricted");
+    let gate = privacy::booking_consent_gate(
+        &f.pool,
+        &FixedClock::new(T0),
+        privacy::DraftPolicy::Allow,
+        pid,
+    )
+    .await
+    .unwrap();
+    assert_eq!(gate, privacy::BookingConsent::ProcessingRestricted);
+    let r = f.get(&format!("{QUEUE}/{id}"), &officer).await;
+    assert_eq!(r.json()["data"]["processing_status"], "restricted");
+
+    // Penarikan butir utama selama dibatasi tidak menimpa pembatasan (bukti tetap tercatat).
+    primary_consent(&f, pid, "withdrawn").await;
+    assert_eq!(processing(&f, pid).await.0, "restricted");
+
+    // NEGATIF: alasan keberatan untuk permintaan pembatasan, alasan tak dikenal, tanpa alasan, field tak dikenal = 422
+    // tanpa efek.
+    let lift = format!("{QUEUE}/{id}/restriction-lift");
+    let r = f
+        .post(
+            &lift,
+            &officer,
+            Some(&json!({ "reason": "objection_decided" })),
+        )
+        .await;
+    assert_eq!(r.status, 422, "{}", r.body);
+    assert_eq!(
+        field_codes(&r),
+        vec![("reason".into(), "not_applicable".into())]
+    );
+    for body in [
+        json!({ "reason": "karena_saja" }),
+        json!({}),
+        json!({ "reason": "patient_request", "lain": 1 }),
+    ] {
+        let r = f.post(&lift, &officer, Some(&body)).await;
+        assert_eq!(r.status, 422, "{body} {}", r.body);
+    }
+    assert_eq!(processing(&f, pid).await.0, "restricted");
+    assert!(
+        restriction_events(&f, pid, "processing_restriction_lifted")
+            .await
+            .is_empty()
+    );
+
+    // Dicabut atas permintaan pasien: kembali "Persetujuan ditarik" karena bukti utama terakhir penarikan.
+    let r = f
+        .post(
+            &lift,
+            &officer,
+            Some(&json!({ "reason": "patient_request" })),
+        )
+        .await;
+    common::assert_envelope("POST", LIFT, &r);
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(r.header("cache-control"), Some("no-store"));
+    let d = r.json()["data"].clone();
+    assert_eq!(d["request_id"], id.to_string());
+    assert_eq!(d["processing_status"], "consent_withdrawn");
+    assert_eq!(ts(&d["changed_at"]), T0);
+    common::assert_sukses(
+        "POST",
+        "/backoffice/v1/data-subject-requests/{request_id}/restriction-lift",
+    );
+    assert_eq!(processing(&f, pid).await.0, "consent_withdrawn");
+    let lifted = restriction_events(&f, pid, "processing_restriction_lifted").await;
+    assert_eq!(lifted.len(), 1, "{lifted:?}");
+    assert_event_complete(&lifted[0], "e_13");
+    assert_eq!(lifted[0]["actor_account_id"], officer_id.to_string());
+    assert!(change(&lifted[0], "lift_reason").contains("patient_request"));
+    let s = change(&lifted[0], "processing_status");
+    assert!(
+        s.contains("restricted") && s.contains("consent_withdrawn"),
+        "{s}"
+    );
+
+    // NEGATIF: mencabut lagi = 409 3005 tanpa tulisan dan event baru.
+    let r = f
+        .post(
+            &lift,
+            &officer,
+            Some(&json!({ "reason": "patient_request" })),
+        )
+        .await;
+    assert_eq!((r.status, code(&r).as_str()), (409, "3005"), "{}", r.body);
+    assert_eq!(
+        restriction_events(&f, pid, "processing_restriction_lifted")
+            .await
+            .len(),
+        1
+    );
+    assert_eq!(processing(&f, pid).await.0, "consent_withdrawn");
+    common::assert_gagal(
+        "POST",
+        "/backoffice/v1/data-subject-requests/{request_id}/restriction-lift",
+    );
+}
+
+// trace: US-1603 AC6 (keberatan disetujui membatasi akun; dicabut setelah keberatan diputuskan kembali Normal;
+// permintaan lain, belum Selesai, subjek anggota keluarga, dan pelaku selain Petugas PDP ditolak tanpa efek), KU-03
+#[tokio::test]
+async fn objection_restriction_lifts_after_decision_and_invalid_lifts_change_nothing() {
+    let f = Fixture::new().await;
+    let p = new_patient(&f.pool).await;
+    let pid = patient_id(&f, &p).await;
+    primary_consent(&f, pid, "granted").await;
+    let (officer_id, officer) = f.officer().await;
+    let (objection, _) = f.submit(&p, "objection", None).await;
+    let lift = format!("{QUEUE}/{objection}/restriction-lift");
+    let reason = json!({ "reason": "objection_decided" });
+
+    // Belum Selesai: 409 tanpa efek.
+    let r = f.post(&lift, &officer, Some(&reason)).await;
+    assert_eq!((r.status, code(&r).as_str()), (409, "3005"), "{}", r.body);
+
+    let r = start_and_complete(&f, &officer, objection).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(processing(&f, pid).await.0, "restricted");
+
+    // Permintaan pembatasan kedua diselesaikan saat akun sudah dibatasi: status tetap, tanpa event status baru.
+    let (second, _) = f.submit(&p, "restriction", None).await;
+    let r = start_and_complete(&f, &officer, second).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(
+        restriction_events(&f, pid, "processing_restricted")
+            .await
+            .len(),
+        1
+    );
+
+    // Bukan Petugas PDP: 403 (realm pasien 401) tanpa efek.
+    let (_, super_admin) = f.admin(&[AdminSubRole::SuperAdmin]).await;
+    let (_, cs) = f.admin(&[AdminSubRole::CustomerService]).await;
+    for token in [&super_admin, &cs] {
+        assert_eq!(f.post(&lift, token, Some(&reason)).await.status, 403);
+    }
+    assert_eq!(
+        f.post(&lift, &f.patient_token(&p), Some(&reason))
+            .await
+            .status,
+        401
+    );
+    assert_eq!(processing(&f, pid).await.0, "restricted");
+
+    // Jenis lain yang Selesai: 409. Permintaan tidak ada: 404.
+    let (info, _) = f.submit(&p, "information", None).await;
+    let r = start_and_complete(&f, &officer, info).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let r = f
+        .post(
+            &format!("{QUEUE}/{info}/restriction-lift"),
+            &officer,
+            Some(&json!({ "reason": "patient_request" })),
+        )
+        .await;
+    assert_eq!((r.status, code(&r).as_str()), (409, "3005"), "{}", r.body);
+    let ghost = format!("{QUEUE}/{}/restriction-lift", new_id());
+    let r = f.post(&ghost, &officer, Some(&reason)).await;
+    assert_eq!((r.status, code(&r).as_str()), (404, "3001"), "{}", r.body);
+    assert_eq!(processing(&f, pid).await.0, "restricted");
+
+    // Keberatan diputuskan: kembali Normal (bukti utama terakhir = disetujui).
+    let r = f.post(&lift, &officer, Some(&reason)).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(r.json()["data"]["processing_status"], "normal");
+    let (status, at, by) = processing(&f, pid).await;
+    assert_eq!(
+        (status.as_str(), at, by),
+        ("normal", Some(T0), Some(officer_id))
+    );
+    let lifted = restriction_events(&f, pid, "processing_restriction_lifted").await;
+    assert_eq!(lifted.len(), 1, "{lifted:?}");
+    assert!(change(&lifted[0], "lift_reason").contains("objection_decided"));
+    assert!(change(&lifted[0], "data_subject_request_id").contains(&objection.to_string()));
+
+    // Subjek anggota keluarga: pembatasan belum tersedia, Selesai 422 tanpa efek; penolakan tetap boleh.
+    let family = new_family_member(&f.pool, p.account_id).await;
+    let (fam, _) = f
+        .submit_at(T0, &p, family, "restriction", Some("Batasi data anak saya"))
+        .await;
+    let r = start_and_complete(&f, &officer, fam).await;
+    assert_eq!(r.status, 422, "{}", r.body);
+    assert_eq!(
+        field_codes(&r),
+        vec![(
+            "outcome".into(),
+            "restriction_subject_not_account_owner".into()
+        )]
+    );
+    let state: String = sqlx::query_scalar(
+        "SELECT status FROM app.data_subject_request_state WHERE data_subject_request_id = $1",
+    )
+    .bind(fam)
+    .fetch_one(&f.pool)
+    .await
+    .unwrap();
+    assert_eq!(state, "in_progress");
+    let responses: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM app.data_subject_request_response WHERE data_subject_request_id = $1",
+    )
+    .bind(fam)
+    .fetch_one(&f.pool)
+    .await
+    .unwrap();
+    assert_eq!(responses, 0);
+    assert_eq!(processing(&f, pid).await.0, "normal");
+    let r = f
+        .post(
+            &format!("{QUEUE}/{fam}/decision"),
+            &officer,
+            Some(&json!({ "outcome": "rejected", "reason_code": "other", "response": "Belum dapat dibatasi." })),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(processing(&f, pid).await.0, "normal");
 }

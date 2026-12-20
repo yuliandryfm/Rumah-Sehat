@@ -1,5 +1,5 @@
 import { createBackofficeClient, RC, bacaData, bacaGalat, bacaHalaman, type BackofficeComponents } from "@rs/api-client";
-import type { AlasanTolak, AngkaAntrean, DetailPermintaan, ItemPermintaan, JenisPermintaan, KelompokStatus, TandaBatas } from "./model.ts";
+import type { AlasanCabut, AlasanTolak, AngkaAntrean, DetailPermintaan, ItemPermintaan, JenisPermintaan, KelompokStatus, TandaBatas } from "./model.ts";
 
 type S = BackofficeComponents["schemas"];
 
@@ -40,6 +40,9 @@ const PESAN_ISIAN: Record<string, string> = {
   "response:invalid_format": "Tanggapan memuat karakter yang tidak diizinkan.",
   "reason_code:required": "Pilih alasan penolakan.",
   "outcome:erasure_blocked": "Permintaan penghapusan belum dapat dinyatakan Selesai. Tolak dengan alasan, atau biarkan tetap Diproses.",
+  "outcome:restriction_subject_not_account_owner":
+    "Pembatasan pemrosesan baru dapat diterapkan pada akun pemiliknya, belum pada anggota keluarga. Tolak dengan alasan, atau biarkan tetap Diproses.",
+  "reason:not_applicable": 'Alasan "Keberatan sudah diputuskan" hanya untuk permintaan keberatan.',
   "request_number:invalid_format": "Nomor permintaan berformat DS-YYMMDD-XXXXXX.",
 };
 
@@ -85,6 +88,8 @@ export interface KlienHakSubjek {
   detail(id: string): Promise<Hasil<DetailPermintaan>>;
   mulai(id: string): Promise<Hasil<S["DsrStatusChangedDto"]>>;
   putuskan(id: string, k: Keputusan): Promise<Hasil<S["DsrStatusChangedDto"]>>;
+  /** US-1603 AC6: cabut "Pemrosesan dibatasi" lewat permintaan pembatasan/keberatan yang sudah Selesai. */
+  cabutPembatasan(id: string, alasan: AlasanCabut): Promise<Hasil<S["DsrRestrictionLiftedDto"]>>;
 }
 
 interface Respons {
@@ -148,6 +153,11 @@ export function buatKlienHakSubjek(csrfToken: string, opsi: OpsiKlien = {}): Kli
           },
         }),
         (d) => d as S["DsrStatusChangedDto"],
+      ),
+    cabutPembatasan: (id, alasan) =>
+      kerjakan(
+        c.POST("/backoffice/v1/data-subject-requests/{request_id}/restriction-lift", { ...path(id), body: { reason: alasan } }),
+        (d) => d as S["DsrRestrictionLiftedDto"],
       ),
   };
 }

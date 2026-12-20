@@ -802,7 +802,8 @@ mod tests {
         // + 2 pesanan dan invoice satu perusahaan khusus Verifikator (US-1916 AC1, TD-643)
         // + 1 ubah data pendaftaran rekanan Menunggu verifikasi khusus Verifikator (TD-656, KEPUTUSAN-1821)
         // + 1 ganti aplikasi Back Office akun admin khusus Super Admin (CR-063, KEPUTUSAN-1850; aplikasi Umum)
-        assert_eq!(entries.len(), 171);
+        // + 1 cabut pembatasan pemrosesan khusus Petugas PDP (US-1603 AC6; aplikasi Pasien)
+        assert_eq!(entries.len(), 172);
         for ((method, path), policy) in entries {
             assert!(path.starts_with("/backoffice/v1/"), "{path}");
             // CR-063: setiap endpoint menyatakan aplikasi Back Office-nya (diperiksa terpisah dari sub-peran di bawah).

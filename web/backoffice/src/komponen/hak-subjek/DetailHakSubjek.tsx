@@ -8,20 +8,28 @@ import { buatKlienHakSubjek, type Gagal, type KlienHakSubjek } from "../../lib/h
 import {
   BATAS_TANGGAPAN,
   CATATAN_JENIS,
+  CATATAN_PEMBATASAN_KELUARGA,
   LABEL_ALASAN,
+  LABEL_ALASAN_CABUT,
   LABEL_JENIS,
   LABEL_PELAKU,
+  LABEL_PEMROSESAN,
   LABEL_STATUS,
   LABEL_TANDA,
+  NADA_PEMROSESAN,
   NADA_STATUS,
   NADA_TANDA,
   URUTAN_ALASAN,
+  alasanCabutUntuk,
   bolehSelesai,
+  membatasi,
   labelAlasan,
   formatSisa,
   formatWib,
+  type AlasanCabut,
   type AlasanTolak,
   type DetailPermintaan as Detail,
+  type StatusPemrosesan,
 } from "../../lib/hak-subjek/model.ts";
 import { Halaman } from "../Halaman.tsx";
 import { LayarTanpaAksesHakSubjek } from "./LayarTanpaAksesHakSubjek.tsx";
@@ -63,6 +71,13 @@ function PeringatanBatas({ d }: { d: Detail }) {
   return null;
 }
 
+function BadgePemrosesan({ status }: { status: StatusPemrosesan | null }) {
+  if (status === null) return <span className="bo-sub">Tidak diketahui (data pasien terhapus)</span>;
+  return <Badge tone={NADA_PEMROSESAN[status]}>{LABEL_PEMROSESAN[status]}</Badge>;
+}
+
+const PESAN_SUDAH_DICABUT = "Akun pasien tidak sedang dibatasi, mungkin pembatasan baru saja dicabut Petugas PDP lain. Halaman dimuat ulang.";
+
 /**
  * Halaman permintaan hak subjek data untuk Petugas PDP (US-1603): data permintaan, bukti autentikasi ulang pemohon,
  * keterangan pemohon, riwayat status, lalu tindakan sesuai status: mulai proses (Diterima) atau keputusan dengan
@@ -87,6 +102,8 @@ export function DetailHakSubjek({ csrfToken, requestId, klien }: DetailHakSubjek
     });
   };
   const [konfirmasi, setKonfirmasi] = useState(false);
+  const [alasanCabut, setAlasanCabut] = useState<AlasanCabut | "">("");
+  const [konfirmasiCabut, setKonfirmasiCabut] = useState(false);
   const idAlasan = useId();
   const idTanggapan = useId();
 
@@ -120,8 +137,21 @@ export function DetailHakSubjek({ csrfToken, requestId, klien }: DetailHakSubjek
   if (detail === null) return <Card loading aria-label="Memuat permintaan" />;
 
   const d = detail;
-  const catatan = CATATAN_JENIS[d.request_type];
-  const selesaiBoleh = bolehSelesai(d.request_type);
+  const subjekPemilik = d.subject_is_account_owner === true;
+  const jenisMembatasi = membatasi(d.request_type);
+  const catatan = jenisMembatasi && !subjekPemilik ? CATATAN_PEMBATASAN_KELUARGA : CATATAN_JENIS[d.request_type];
+  const selesaiBoleh = bolehSelesai(d.request_type, d.subject_is_account_owner);
+  const keteranganSelesai = selesaiBoleh
+    ? jenisMembatasi
+      ? "Permintaan dipenuhi; akun pasien dibatasi."
+      : "Permintaan dipenuhi."
+    : d.request_type === "erasure"
+      ? "Belum tersedia untuk penghapusan."
+      : "Belum tersedia untuk anggota keluarga.";
+  const pilihanCabut = alasanCabutUntuk(d.request_type);
+  // Satu-satunya alasan yang sah langsung terpilih (pembatasan hanya dicabut atas permintaan pasien).
+  const alasanCabutAktif: AlasanCabut | "" = alasanCabut !== "" ? alasanCabut : pilihanCabut.length === 1 ? (pilihanCabut[0] ?? "") : "";
+  const panelPembatasan = d.status === "completed" && jenisMembatasi && subjekPemilik;
 
   const mulai = async () => {
     setSibuk(true);
@@ -169,9 +199,35 @@ export function DetailHakSubjek({ csrfToken, requestId, klien }: DetailHakSubjek
     setTanggapan("");
     setInfo(
       hasil === "completed"
-        ? "Permintaan Selesai. Tanggapan tampil di aplikasi pasien."
+        ? jenisMembatasi
+          ? 'Permintaan Selesai. Akun pasien kini berstatus "Pemrosesan dibatasi"; tanggapan tampil di aplikasi pasien.'
+          : "Permintaan Selesai. Tanggapan tampil di aplikasi pasien."
         : "Permintaan Ditolak. Alasan dan tanggapan tampil di aplikasi pasien.",
     );
+    await muat();
+  };
+
+  const cabut = async () => {
+    if (alasanCabutAktif === "") {
+      setGalatIsian({ reason: "Pilih alasan pencabutan." });
+      setKonfirmasiCabut(false);
+      return;
+    }
+    setSibuk(true);
+    setInfo(null);
+    const h = await api.cabutPembatasan(d.request_id, alasanCabutAktif);
+    setSibuk(false);
+    setKonfirmasiCabut(false);
+    if (!h.ok) {
+      setGalatAksi(h.status === 409 ? { ...h, pesan: PESAN_SUDAH_DICABUT } : h);
+      setGalatIsian({ ...h.isian });
+      if (h.status === 409) await muat();
+      return;
+    }
+    setGalatAksi(null);
+    setGalatIsian({});
+    setAlasanCabut("");
+    setInfo(`Pembatasan dicabut. Status akun pasien: ${LABEL_PEMROSESAN[h.data.processing_status]}.`);
     await muat();
   };
 
@@ -243,7 +299,7 @@ export function DetailHakSubjek({ csrfToken, requestId, klien }: DetailHakSubjek
                   <RadioCard
                     name="hasil"
                     title="Selesai"
-                    description={selesaiBoleh ? "Permintaan dipenuhi." : "Belum tersedia untuk penghapusan."}
+                    description={keteranganSelesai}
                     checked={hasil === "completed"}
                     disabled={!selesaiBoleh}
                     onChange={() => {
@@ -339,6 +395,58 @@ export function DetailHakSubjek({ csrfToken, requestId, klien }: DetailHakSubjek
             </section>
           ) : null}
 
+          {panelPembatasan ? (
+            <section className="bo-panel" aria-labelledby="judul-pembatasan">
+              <h2 id="judul-pembatasan">Pembatasan pemrosesan</h2>
+              {d.processing_status === "restricted" ? (
+                <>
+                  <p>
+                    Akun pasien berstatus <BadgePemrosesan status="restricted" /> karena permintaan ini. Pemesanan dan pembayaran layanan baru ditolak
+                    sampai pembatasan dicabut.
+                  </p>
+                  <RadioCardGroup legend="Alasan pencabutan" {...(galatIsian["reason"] === undefined ? {} : { error: galatIsian["reason"] })}>
+                    {pilihanCabut.map((a) => (
+                      <RadioCard
+                        key={a}
+                        name="alasan-cabut"
+                        title={LABEL_ALASAN_CABUT[a]}
+                        description={
+                          a === "objection_decided"
+                            ? "Keberatan pasien sudah selesai diputuskan."
+                            : "Pasien meminta agar pembatasan pemrosesan datanya diakhiri."
+                        }
+                        checked={alasanCabutAktif === a}
+                        onChange={() => {
+                          setAlasanCabut(a);
+                          hapusGalat("reason");
+                        }}
+                      />
+                    ))}
+                  </RadioCardGroup>
+                  <div className="bo-aksi">
+                    <Button
+                      variant="secondary"
+                      disabled={sibuk}
+                      onClick={() => {
+                        if (alasanCabutAktif === "") {
+                          setGalatIsian({ reason: "Pilih alasan pencabutan." });
+                          return;
+                        }
+                        setKonfirmasiCabut(true);
+                      }}
+                    >
+                      Cabut pembatasan
+                    </Button>
+                  </div>
+                </>
+              ) : (
+                <p>
+                  Pembatasan dari permintaan ini tidak berlaku lagi. Status akun pasien saat ini: <BadgePemrosesan status={d.processing_status} />
+                </p>
+              )}
+            </section>
+          ) : null}
+
           {d.response === null ? null : (
             <section className="bo-panel" aria-labelledby="judul-tanggapan">
               <h2 id="judul-tanggapan">Tanggapan kepada pasien</h2>
@@ -367,6 +475,10 @@ export function DetailHakSubjek({ csrfToken, requestId, klien }: DetailHakSubjek
                   : d.subject_is_account_owner
                     ? "Pemilik akun"
                     : "Anggota keluarga pemilik akun"}
+              </dd>
+              <dt>Status pemrosesan akun</dt>
+              <dd>
+                <BadgePemrosesan status={d.processing_status} />
               </dd>
               <dt>Verifikasi pemohon</dt>
               <dd>Masuk ulang dengan password {formatWib(d.reauthenticated_at)}</dd>
@@ -409,6 +521,9 @@ export function DetailHakSubjek({ csrfToken, requestId, klien }: DetailHakSubjek
           <>
             Tanggapan dikirim ke aplikasi pasien dan status menjadi {hasil === "rejected" ? "Ditolak" : "Selesai"}. Keputusan tidak dapat diubah setelah
             dikirim.
+            {hasil === "completed" && jenisMembatasi
+              ? ' Akun pasien langsung berstatus "Pemrosesan dibatasi": pemesanan dan pembayaran layanan baru ditolak sampai pembatasan dicabut.'
+              : null}
           </>
         }
         dismissible={!sibuk}
@@ -433,6 +548,40 @@ export function DetailHakSubjek({ csrfToken, requestId, klien }: DetailHakSubjek
         }
       >
         {hasil === "rejected" && alasan !== "" ? <p>Alasan: {LABEL_ALASAN[alasan]}</p> : null}
+      </Dialog>
+
+      <Dialog
+        open={konfirmasiCabut}
+        role="alertdialog"
+        title="Cabut pembatasan pemrosesan?"
+        description={
+          <>
+            Akun pasien kembali ke status sebelum dibatasi: Normal, atau Persetujuan ditarik bila pasien sedang menarik persetujuan utamanya. Pencabutan
+            tercatat di audit trail.
+          </>
+        }
+        dismissible={!sibuk}
+        onClose={() => {
+          setKonfirmasiCabut(false);
+        }}
+        actions={
+          <>
+            <Button
+              variant="text"
+              disabled={sibuk}
+              onClick={() => {
+                setKonfirmasiCabut(false);
+              }}
+            >
+              Periksa lagi
+            </Button>
+            <Button variant="primary" loading={sibuk} onClick={() => void cabut()}>
+              Cabut pembatasan
+            </Button>
+          </>
+        }
+      >
+        {alasanCabutAktif === "" ? null : <p>Alasan: {LABEL_ALASAN_CABUT[alasanCabutAktif]}</p>}
       </Dialog>
     </Halaman>
   );
