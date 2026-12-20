@@ -564,9 +564,8 @@ button.bo-antre-item:focus-visible { outline: none; box-shadow: var(--focus-ring
 .bo-tabel--banding caption { text-align: left; font-weight: 700; padding: var(--s3) var(--s4) var(--s2); }
 /* Isi grid/fieldset boleh menyempit: tabel lebar menggulir di dalam bungkusnya, bukan melebarkan halaman ponsel. */
 .bo-verif-antrean, .bo-pilih-hr { min-width: 0; }
-/* Buat perusahaan (US-1903): kontrol unggah bawaan peramban punya lebar minimum; fieldset dan isian berkas menyempit di ponsel. */
+/* Buat perusahaan (US-1903): fieldset menyempit di ponsel (isian berkas FileInput membungkus sendiri, TD-821). */
 .bo-form-buat .bo-fieldset { min-width: 0; }
-.bo-form-buat input[type="file"] { min-width: 0; max-width: 100%; }
 .bo-tabel--banding td, .bo-tabel--banding th { overflow-wrap: anywhere; }
 
 /* Keuangan rekanan (CR-057 Paket 1): bagian bertumpuk di satu lembar, dipisah garis tipis */

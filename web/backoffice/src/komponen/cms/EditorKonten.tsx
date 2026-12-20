@@ -1,6 +1,6 @@
 "use client";
 
-import { Alert, Button, Card, Icon, TextField } from "@rs/ui";
+import { Alert, Button, Card, FileInput, Icon, TextField } from "@rs/ui";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useId, useMemo, useState, type ReactNode } from "react";
@@ -449,13 +449,7 @@ export function EditorKonten({ csrfToken, kontenId, klien }: EditorKontenProps) 
                   <label className="rs-field__label" htmlFor={idBerkas}>
                     Berkas gambar (JPG atau PNG, maksimal 5 MiB)
                   </label>
-                  <input
-                    id={idBerkas}
-                    type="file"
-                    accept="image/jpeg,image/png"
-                    className="rs-field__input"
-                    onChange={(e) => { setBerkas(e.target.files?.[0] ?? null); }}
-                  />
+                  <FileInput id={idBerkas} file={berkas} accept="image/jpeg,image/png" onFileChange={setBerkas} />
                 </div>
                 <TextField
                   label="Teks alternatif gambar"

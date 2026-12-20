@@ -1,6 +1,6 @@
 "use client";
 
-import { Alert, Button, Icon, TextField } from "@rs/ui";
+import { Alert, Button, FileInput, Icon, TextField } from "@rs/ui";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useId, useMemo, useRef, useState } from "react";
@@ -188,14 +188,13 @@ export function FormPendaftaranRekanan({ csrfToken, klien }: FormPendaftaranReka
                     <label className="rs-field__label" htmlFor={idInput}>
                       Berkas dokumen
                     </label>
-                    <input
+                    <FileInput
                       id={idInput}
-                      className="rs-field__input"
-                      type="file"
+                      file={d.berkas}
                       accept={JENIS_BERKAS}
-                      aria-invalid={galatBerkas === undefined ? undefined : true}
-                      aria-describedby={galatBerkas === undefined ? undefined : `${idInput}-galat`}
-                      onChange={(e) => { ubahDokumen(n, { berkas: e.target.files?.[0] ?? null }); }}
+                      invalid={galatBerkas !== undefined}
+                      {...(galatBerkas === undefined ? {} : { "aria-describedby": `${idInput}-galat` })}
+                      onFileChange={(f) => { ubahDokumen(n, { berkas: f }); }}
                     />
                     {galatBerkas === undefined ? null : (
                       <p className="rs-field__error" id={`${idInput}-galat`}>

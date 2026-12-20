@@ -1,6 +1,6 @@
 "use client";
 
-import { Alert, Badge, Button, TextField } from "@rs/ui";
+import { Alert, Badge, Button, FileInput, TextField } from "@rs/ui";
 import { useId, useState, type SyntheticEvent } from "react";
 import type { Gagal, KlienDataPerusahaan } from "../../lib/data-perusahaan/klien.ts";
 import {
@@ -276,15 +276,14 @@ export function FormTetapkanSuperAdmin({
             <label className="rs-field__label" htmlFor={`${uid}-bukti`}>
               Bukti kewenangan
             </label>
-            <input
+            <FileInput
               id={`${uid}-bukti`}
-              className="rs-field__input"
-              type="file"
+              file={bukti}
               accept={JENIS_BUKTI}
-              aria-invalid={galatBukti === undefined ? undefined : true}
+              invalid={galatBukti !== undefined}
               aria-describedby={`${uid}-bukti-hint${galatBukti === undefined ? "" : ` ${uid}-bukti-galat`}`}
-              onChange={(e) => {
-                setBukti(e.target.files?.[0] ?? null);
+              onFileChange={(f) => {
+                setBukti(f);
                 setGalatIsian((x) => tanpa(x, "bukti"));
               }}
             />

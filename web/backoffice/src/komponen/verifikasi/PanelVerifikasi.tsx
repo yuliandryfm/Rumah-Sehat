@@ -218,9 +218,11 @@ export function PanelVerifikasi({ csrfToken, klien }: PanelVerifikasiProps) {
   const bisaMemutuskan = detail !== null && detail.can_decide && !terkunci;
   const pemisahanTugas = galatPanel?.kode === KODE_PEMISAHAN_TUGAS;
   const sudahDiputuskan = detail !== null && !detail.can_decide && detail.status !== "pending";
-  // Pending tetapi can_decide false: backend sengaja hanya mengirim satu boolean
-  // (fail-closed), jadi alasan pastinya tidak ditampilkan.
+  // Pending tetapi can_decide false: alasan pemisahan tugas berbasis NIK staf sengaja tidak dibuka (gagal-tertutup).
+  // Satu-satunya alasan yang dibuka: pengajuan dibuat akun ini sendiri (verifikasi ulang dari perbaikan data oleh
+  // Petugas PDP, KEPUTUSAN-1912; TD-831).
   const tidakBerwenang = detail !== null && !detail.can_decide && detail.status === "pending";
+  const buatanSendiri = tidakBerwenang && detail.requested_by_you;
 
   // Tampilan (CR-055): umur relatif terhadap pengajuan terlama yang dimuat; posisi dan "Berikutnya" dari daftar yang dimuat.
   const kini = diperbarui ?? 0;
@@ -369,6 +371,18 @@ export function PanelVerifikasi({ csrfToken, klien }: PanelVerifikasiProps) {
             {detail === null ? null : sudahDiputuskan ? (
               <section>
                 <p className="bo-bantu">Pengajuan ini tidak menunggu keputusan lagi.</p>
+                <div className="bo-aksi">
+                  <Button variant="text" onClick={tutupPanel}>
+                    Tutup
+                  </Button>
+                </div>
+              </section>
+            ) : buatanSendiri ? (
+              <section>
+                <Alert variant="info" title="Pengajuan ini terbuka karena perbaikan data oleh Anda">
+                  Anda memperbaiki data diri subjek ini sebagai Petugas PDP, sehingga verifikasi ulangnya harus diputuskan Verifikator lain. Perbaikan
+                  dan persetujuannya selalu oleh dua orang berbeda.
+                </Alert>
                 <div className="bo-aksi">
                   <Button variant="text" onClick={tutupPanel}>
                     Tutup

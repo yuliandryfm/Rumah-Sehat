@@ -619,6 +619,10 @@ pub struct VerificationDetailView {
     pub decided_at: Option<OffsetDateTime>,
     /// Setuju/tolak tersedia untuk pemanggil.
     pub can_decide: bool,
+    /// Pengajuan dibuat akun pemanggil sendiri (verifikasi ulang dari perbaikan data oleh Petugas PDP, US-1603 AC5),
+    /// sehingga pemanggil tidak dapat memutuskannya (KEPUTUSAN-1912). Hanya alasan ini yang dibuka; alasan pemisahan
+    /// tugas lain (NIK staf) tetap tersembunyi di balik `can_decide` (TD-831).
+    pub requested_by_you: bool,
 }
 
 impl fmt::Debug for VerificationDetailView {

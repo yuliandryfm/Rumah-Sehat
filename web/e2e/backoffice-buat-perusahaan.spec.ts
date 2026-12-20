@@ -93,7 +93,9 @@ test("BP-1: Verifikator membuat perusahaan beserta tiga dokumen; formulir belum 
   await form.getByLabel("Email HR pertama").fill(d.emailHr);
   await form.getByLabel("Dokumen NPWP").setInputFiles({ name: "npwp.png", mimeType: "image/png", buffer: pngSintetis(202) });
   await form.getByLabel("Bukti kewenangan HR pertama").setInputFiles({ name: "surat-kuasa.png", mimeType: "image/png", buffer: pngSintetis(203) });
-  await expect(form.getByText("Terpilih: surat-kuasa.png")).toBeVisible();
+  // Isian unggah bergaya (TD-821): nama berkas terpilih tampil, tombol berbahasa Indonesia.
+  await expect(form.getByText("surat-kuasa.png", { exact: true })).toBeVisible();
+  await expect(form.locator(".rs-file__tombol", { hasText: "Ganti berkas" })).toHaveCount(3);
   await foto(verifikator, "12-buat-perusahaan-lengkap");
   await form.getByRole("button", { name: "Buat perusahaan" }).click();
   await expect(

@@ -1,7 +1,7 @@
 "use client";
 
 import { RC } from "@rs/api-client";
-import { Alert, Badge, Button, Card, Checkbox, Icon, TextField } from "@rs/ui";
+import { Alert, Badge, Button, Card, Checkbox, FileInput, Icon, TextField } from "@rs/ui";
 import Link from "next/link";
 import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import {
@@ -526,14 +526,13 @@ function FormRekening({
         <label className="rs-field__label" htmlFor={idDok}>
           Dokumen kepemilikan rekening
         </label>
-        <input
+        <FileInput
           id={idDok}
-          className="rs-field__input"
-          type="file"
+          file={dok}
           accept={JENIS_DOKUMEN}
-          aria-invalid={gi.dokumen === undefined ? undefined : true}
+          invalid={gi.dokumen !== undefined}
           aria-describedby={`${idDok}-hint${gi.dokumen === undefined ? "" : ` ${idDok}-galat`}`}
-          onChange={(e) => { setDok(e.target.files?.[0] ?? null); }}
+          onFileChange={setDok}
         />
         <p className="rs-field__hint" id={`${idDok}-hint`}>
           Misalnya halaman depan buku tabungan atau surat keterangan bank. PDF, JPG, atau PNG. Hanya Keuangan dan Verifikator yang dapat membuka.

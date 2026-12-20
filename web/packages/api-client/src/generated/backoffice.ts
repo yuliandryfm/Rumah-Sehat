@@ -8348,6 +8348,12 @@ export interface components {
              * @example photo_unreadable
              */
             rejection_reason?: string | null;
+            /**
+             * @description `true` bila pengajuan dibuat akun pemanggil sendiri (verifikasi ulang yang terbuka karena pemanggil, sebagai
+             *     Petugas PDP, memperbaiki data diri subjek). Pengajuan seperti ini selalu `can_decide=false` dan harus
+             *     diputuskan Verifikator lain (KEPUTUSAN-1912). Alasan lain `can_decide=false` tidak dibuka.
+             */
+            requested_by_you: boolean;
             /** @example female */
             sex: string;
             status: components["schemas"]["RequestStatusDto"];

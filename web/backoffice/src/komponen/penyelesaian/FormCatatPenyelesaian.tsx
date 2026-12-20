@@ -212,7 +212,7 @@ export function FormCatatPenyelesaian({ csrfToken, awal, klien, onTersimpan }: F
             galat={galatIsian.summary}
             onUbah={setRingkasan}
           />
-          <IsianBukti label="Bukti penyelesaian" galat={galatIsian.bukti} onPilih={setBukti} />
+          <IsianBukti label="Bukti penyelesaian" galat={galatIsian.bukti} berkas={bukti} onPilih={setBukti} />
         </fieldset>
         <div className="bo-tombol-baris">
           <Link className="rs-btn rs-btn--secondary" href="/penyelesaian-kasus" prefetch={false}>

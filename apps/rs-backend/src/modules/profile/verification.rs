@@ -249,6 +249,7 @@ pub(super) async fn detail(
             None
         },
         can_decide,
+        requested_by_you: row.requested_by == Some(principal.account_id()),
     })
 }
 

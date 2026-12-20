@@ -31155,7 +31155,8 @@
           "nik",
           "submitted_at",
           "status",
-          "can_decide"
+          "can_decide",
+          "requested_by_you"
         ],
         "properties": {
           "birth_date": {
@@ -31206,6 +31207,10 @@
             ],
             "description": "Kode alasan penolakan (hanya bila `rejected`).",
             "example": "photo_unreadable"
+          },
+          "requested_by_you": {
+            "type": "boolean",
+            "description": "`true` bila pengajuan dibuat akun pemanggil sendiri (verifikasi ulang yang terbuka karena pemanggil, sebagai\nPetugas PDP, memperbaiki data diri subjek). Pengajuan seperti ini selalu `can_decide=false` dan harus\ndiputuskan Verifikator lain (KEPUTUSAN-1912). Alasan lain `can_decide=false` tidak dibuka."
           },
           "sex": {
             "type": "string",

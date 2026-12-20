@@ -347,6 +347,8 @@ async fn officer_corrects_the_approved_owner_name_and_identity_returns_to_pendin
     let r = f.send("GET", &ivr_path, &officer, None).await;
     assert_eq!(r.status, 200, "{}", r.body);
     assert_eq!(r.json()["data"]["can_decide"], false);
+    // TD-831: layar Verifikator dapat menjelaskan alasannya (dibuat oleh akun ini sendiri).
+    assert_eq!(r.json()["data"]["requested_by_you"], true, "{}", r.body);
     let r = f
         .send("POST", &format!("{ivr_path}/approve"), &officer, None)
         .await;
@@ -355,6 +357,8 @@ async fn officer_corrects_the_approved_owner_name_and_identity_returns_to_pendin
     identity_support::set_staff_nik(&f.env, other_id, &synthetic_nik(), 2).await;
     let r = f.send("GET", &ivr_path, &other, None).await;
     assert_eq!(r.json()["data"]["can_decide"], true, "{}", r.body);
+    // NEGATIF: Verifikator lain tidak melihat pengajuan itu sebagai buatannya.
+    assert_eq!(r.json()["data"]["requested_by_you"], false, "{}", r.body);
     assert_eq!(latest_verification(f.pool(), cr).await.2, "pending");
 
     // E-10 (profil dan verifikasi ulang) dan E-13 (permintaan), tanpa nilai nama.

@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ReactElement, ReactNode } from "react";
@@ -350,5 +350,22 @@ describe("layar akses ditolak, akun nonaktif, galat", () => {
     const html = renderToStaticMarkup(<GalatGlobal error={galat} reset={() => undefined} />);
     expect(html).toContain("Kode referensi: abcdef123456");
     expect(html).not.toContain("rahasia");
+  });
+});
+
+describe("unggah berkas memakai komponen design system (TD-821)", () => {
+  test("tidak ada input file bawaan peramban di layar Back Office; semuanya lewat FileInput @rs/ui", () => {
+    const akarSrc = join(akarApp, "..");
+    const telanjang: string[] = [];
+    const pemakai: string[] = [];
+    for (const rel of readdirSync(akarSrc, { recursive: true, encoding: "utf8" })) {
+      if (!rel.endsWith(".tsx") || rel.includes(".test.")) continue;
+      const isi = readFileSync(join(akarSrc, rel), "utf8");
+      if (/type=\{?["'`]file/.test(isi)) telanjang.push(rel);
+      if (/<FileInput\b/.test(isi)) pemakai.push(rel);
+    }
+    expect(telanjang).toEqual([]);
+    // Delapan berkas layar unggah per 2026-12-20 (TD-821); bertambah bila ada layar unggah baru.
+    expect(pemakai.length).toBeGreaterThanOrEqual(8);
   });
 });

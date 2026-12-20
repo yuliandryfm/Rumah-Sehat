@@ -1,7 +1,7 @@
 "use client";
 
 import { RC } from "@rs/api-client";
-import { Alert, Button, Icon, TextField } from "@rs/ui";
+import { Alert, Button, FileInput, Icon, TextField } from "@rs/ui";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useId, useMemo, useState } from "react";
@@ -206,14 +206,13 @@ export function FormCatatMutasi({ csrfToken, klien, onTersimpan }: FormCatatMuta
             <label className="rs-field__label" htmlFor={idBukti}>
               Berkas bukti transfer
             </label>
-            <input
+            <FileInput
               id={idBukti}
-              className="rs-field__input"
-              type="file"
+              file={bukti}
               accept={JENIS_BUKTI}
-              aria-invalid={galatIsian.bukti === undefined ? undefined : true}
+              invalid={galatIsian.bukti !== undefined}
               aria-describedby={`${idBukti}-hint${galatIsian.bukti === undefined ? "" : ` ${idBukti}-galat`}`}
-              onChange={(e) => { setBukti(e.target.files?.[0] ?? null); }}
+              onFileChange={setBukti}
             />
             <p className="rs-field__hint" id={`${idBukti}-hint`}>
               PDF, JPG, atau PNG. Hanya Keuangan yang dapat membuka. Isi berkas tidak pernah masuk log atau audit trail.

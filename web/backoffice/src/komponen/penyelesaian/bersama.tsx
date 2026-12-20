@@ -1,5 +1,6 @@
 "use client";
 
+import { FileInput } from "@rs/ui";
 import { useId } from "react";
 import { BATAS_TEKS, sisaKarakter } from "../../lib/penyelesaian/model.ts";
 
@@ -53,25 +54,26 @@ export function IsianTeks({ label, nilai, bantu, galat, onUbah }: IsianTeksProps
 export interface IsianBuktiProps {
   readonly label: string;
   readonly galat: string | undefined;
+  /** Berkas terpilih (ditampilkan nama dan ukurannya). */
+  readonly berkas: File | null;
   readonly onPilih: (f: File | null) => void;
 }
 
 /** Berkas bukti penyelesaian (PDF/JPG/PNG), diunggah lewat slot bertanda tangan (ADR-018). */
-export function IsianBukti({ label, galat, onPilih }: IsianBuktiProps) {
+export function IsianBukti({ label, galat, berkas, onPilih }: IsianBuktiProps) {
   const id = useId();
   return (
     <div className="rs-field">
       <label className="rs-field__label" htmlFor={id}>
         {label}
       </label>
-      <input
+      <FileInput
         id={id}
-        className="rs-field__input"
-        type="file"
+        file={berkas}
         accept={JENIS_BUKTI}
-        aria-invalid={galat === undefined ? undefined : true}
+        invalid={galat !== undefined}
         aria-describedby={`${id}-hint${galat === undefined ? "" : ` ${id}-galat`}`}
-        onChange={(e) => { onPilih(e.target.files?.[0] ?? null); }}
+        onFileChange={onPilih}
       />
       <p className="rs-field__hint" id={`${id}-hint`}>
         PDF, JPG, atau PNG, misalnya bukti transfer balik atau berita acara. Hanya Keuangan yang dapat membuka.

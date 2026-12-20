@@ -7,6 +7,7 @@ export { ATRIBUT_TAUTAN_BARIS, bolehTeruskanKlikBaris, ChevronCell, ChevronHeade
 export { DataTable, TwoLineCell, type DataTableProps, type TwoLineCellProps } from "./DataTable.tsx";
 export { Dialog, type DialogProps } from "./Dialog.tsx";
 export { EmptyState, type EmptyStateProps } from "./EmptyState.tsx";
+export { FileInput, formatUkuranBerkas, type FileInputProps } from "./FileInput.tsx";
 export { Icon, JALUR_IKON, type IconName, type IconProps } from "./Icon.tsx";
 export { BrandLogo, BrandWatermark, JALUR_LOGO, WARNA_LOGO, type BrandLogoProps } from "./Logo.tsx";
 export { PageHeader, type PageHeaderProps } from "./PageHeader.tsx";

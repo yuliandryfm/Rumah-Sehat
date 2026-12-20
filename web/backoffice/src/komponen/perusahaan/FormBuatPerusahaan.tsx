@@ -1,6 +1,6 @@
 "use client";
 
-import { Alert, Button, TextField } from "@rs/ui";
+import { Alert, Button, FileInput, TextField } from "@rs/ui";
 import { useId, useRef, useState, type SyntheticEvent } from "react";
 import { KODE_CSRF_DITOLAK, KODE_EMAIL_HR_DIPAKAI, KODE_NIB_TERDAFTAR, type Gagal, type KlienPerusahaan } from "../../lib/perusahaan/klien.ts";
 import {
@@ -191,19 +191,18 @@ export function FormBuatPerusahaan({ api, onGalatAkses, onSelesai, onBatal }: Fo
               <label className="rs-field__label" htmlFor={id}>
                 {d.label}
               </label>
-              <input
+              <FileInput
                 id={id}
-                className="rs-field__input"
-                type="file"
+                file={f}
                 accept={TERIMA_BERKAS}
-                aria-invalid={pesan === undefined ? undefined : true}
+                invalid={pesan !== undefined}
                 aria-describedby={`${id}-hint${pesan === undefined ? "" : ` ${id}-galat`}`}
-                onChange={(ev) => {
-                  pilihBerkas(d.jenis, ev.target.files?.[0] ?? null);
+                onFileChange={(berkasBaru) => {
+                  pilihBerkas(d.jenis, berkasBaru);
                 }}
               />
               <p className="rs-field__hint" id={`${id}-hint`}>
-                {f === null ? d.hint : `Terpilih: ${f.name}`}
+                {d.hint}
               </p>
               {pesan === undefined ? null : (
                 <p className="rs-field__error" id={`${id}-galat`}>

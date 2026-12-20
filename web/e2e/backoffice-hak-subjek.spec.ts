@@ -394,8 +394,16 @@ test("HS-6: Petugas PDP menyelesaikan dengan berkas bukti pengerjaan dan membuka
   expect(asing.teks).toContain("evidence_upload_slot_id");
   expect(sql(E2E.dbSuperuser(), "SELECT count(*) FROM app.data_subject_request_response WHERE data_subject_request_id = :'id'", { id: r6.request_id })).toBe("0");
 
+  // Isian unggah bergaya (TD-821): pilih, tampil nama berkas, Hapus mengosongkan, lalu pilih lagi.
   await isianBukti.setInputFiles({ name: "surat-tanggapan.png", mimeType: "image/png", buffer: pngSintetis(161) });
   await expect(pPdp.getByText("Berkas bukti harus PDF, JPG, atau PNG.")).toHaveCount(0);
+  await expect(pPdp.getByText("surat-tanggapan.png", { exact: true })).toBeVisible();
+  await pPdp.getByRole("button", { name: "Hapus berkas surat-tanggapan.png" }).click();
+  await expect(pPdp.getByText("Belum ada berkas dipilih")).toBeVisible();
+  await expect(isianBukti).toBeFocused();
+  await pPdp.locator(".rs-file__tombol", { hasText: "Pilih berkas" }).waitFor();
+  await isianBukti.setInputFiles({ name: "surat-tanggapan.png", mimeType: "image/png", buffer: pngSintetis(161) });
+  await expect(pPdp.getByText("surat-tanggapan.png", { exact: true })).toBeVisible();
   await cuplik(pPdp, "hak-subjek-bukti-diisi");
   await pPdp.getByRole("button", { name: "Selesaikan dan kirim tanggapan" }).click();
   const dialog = pPdp.getByRole("alertdialog");

@@ -58,6 +58,7 @@ const detail = (o: Partial<Detail> = {}): Detail => ({
   submitted_at: "2027-03-01T01:01:00Z",
   status: "pending",
   can_decide: true,
+  requested_by_you: false,
   ...o,
 });
 
@@ -177,6 +178,23 @@ describe("panel detail", () => {
     expect(screen.queryByText("Pengajuan ini tidak menunggu keputusan lagi.")).toBeNull();
     expect(screen.queryByRole("button", { name: "Setujui" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Tolak" })).toBeNull();
+    // NEGATIF TD-831: tanpa tanda buatan sendiri, alasan perbaikan data tidak ditampilkan.
+    expect(screen.queryByText(/perbaikan data oleh Anda/)).toBeNull();
+  });
+
+  test("pengajuan buatan sendiri (perbaikan data Petugas PDP): alasan dijelaskan, tanpa tombol keputusan (TD-831)", async () => {
+    await bukaPanel(klienUji({ detail: () => ok(detail({ can_decide: false, status: "pending", requested_by_you: true })) }));
+    expect(await screen.findByText("Pengajuan ini terbuka karena perbaikan data oleh Anda")).toBeTruthy();
+    expect(screen.getByText(/harus diputuskan Verifikator lain/)).toBeTruthy();
+    expect(screen.queryByText(/Anda tidak dapat memutuskan pengajuan ini/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Setujui" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Tolak" })).toBeNull();
+  });
+
+  test("tanda buatan sendiri diabaikan bila pengajuan tidak lagi menunggu", async () => {
+    await bukaPanel(klienUji({ detail: () => ok(detail({ can_decide: false, status: "approved", requested_by_you: true })) }));
+    expect(screen.getByText("Pengajuan ini tidak menunggu keputusan lagi.")).toBeTruthy();
+    expect(screen.queryByText(/perbaikan data oleh Anda/)).toBeNull();
   });
 });
 

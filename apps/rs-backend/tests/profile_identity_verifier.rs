@@ -336,6 +336,8 @@ async fn queue_detail_photo_and_approve() {
     );
     assert_eq!(d["status"], "pending");
     assert_eq!(d["can_decide"], true);
+    // TD-831: pengajuan pasien bukan buatan Verifikator.
+    assert_eq!(d["requested_by_you"], false);
     assert_eq!(d["document_type"], "ktp");
     assert_eq!(d["birth_date"], "1990-01-01");
     assert_eq!(
@@ -983,6 +985,8 @@ async fn verifier_cannot_decide_own_account() {
         .await;
     let r = f.get(&format!("{BASE}/{pending}"), &tn).await;
     assert_eq!(r.json()["data"]["can_decide"], false);
+    // TD-831 NEGATIF: alasan selain "dibuat sendiri" tidak dibuka (tetap gagal-tertutup).
+    assert_eq!(r.json()["data"]["requested_by_you"], false);
     let r = f.approve(&tn, pending).await;
     assert_eq!(denied(&r), (409, "3205".to_string()), "{}", r.body);
     assert_eq!(request_status(&f, pending).await, "pending");

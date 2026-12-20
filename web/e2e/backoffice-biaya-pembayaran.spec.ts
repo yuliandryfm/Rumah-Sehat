@@ -53,7 +53,13 @@ test.afterAll(async () => {
 
 test("BP-1: halaman biaya layanan pembayaran memuat tabel tarif dan formulir; menu tampil untuk Keuangan", async () => {
   await keuangan.goto(`${E2E.backoffice()}/aplikasi/umum`);
-  await expect(keuangan.locator(`a[href="/biaya-pembayaran"]`).first()).toBeVisible();
+  // Menu Umum Keuangan tidak muat satu baris di 1440 px: tautan bisa berada di panel "Lainnya" (TD-658).
+  const nav = keuangan.getByRole("navigation", { name: "Menu" });
+  const tautan = nav.locator(`a[href="/biaya-pembayaran"]`);
+  await expect(nav).toHaveClass(/bo-tabs--terukur/);
+  await expect(tautan).toHaveCount(1);
+  if (!(await tautan.isVisible())) await nav.getByRole("button", { name: /^Lainnya/ }).click();
+  await expect(tautan).toBeVisible();
   await keuangan.goto(`${E2E.backoffice()}/biaya-pembayaran`);
   await expect(keuangan.getByRole("heading", { level: 1, name: "Biaya layanan pembayaran" })).toBeVisible();
   await expect(keuangan.getByRole("heading", { level: 2, name: "Simpan tarif" })).toBeVisible();

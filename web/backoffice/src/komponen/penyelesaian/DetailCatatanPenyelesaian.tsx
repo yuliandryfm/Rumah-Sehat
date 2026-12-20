@@ -222,7 +222,7 @@ export function DetailCatatanPenyelesaian({ csrfToken, noteId, baru, klien }: De
           <h2>Catatan pembalik</h2>
           <p className="bo-bantu">Catatan yang sudah disetujui tidak diubah. Koreksi dicatat sebagai pembalik dan berlaku setelah disetujui Keuangan lain.</p>
           <IsianTeks label="Alasan koreksi" nilai={alasan} bantu="Apa yang salah pada catatan asal. Disimpan terenkripsi." galat={galatPembalik.alasan} onUbah={setAlasan} />
-          <IsianBukti label="Bukti koreksi" galat={galatPembalik.bukti} onPilih={setBukti} />
+          <IsianBukti label="Bukti koreksi" galat={galatPembalik.bukti} berkas={bukti} onPilih={setBukti} />
           <div className="bo-tombol-baris">
             <Button variant="secondary" type="button" onClick={() => { setBukaPembalik(false); }}>
               Batal

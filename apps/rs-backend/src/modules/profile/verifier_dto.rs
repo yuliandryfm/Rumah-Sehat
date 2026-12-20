@@ -159,6 +159,10 @@ pub(super) struct VerificationDetailDto {
     pub(super) decided_at: Option<String>,
     /// Setuju/tolak tersedia (masih menunggu).
     pub(super) can_decide: bool,
+    /// `true` bila pengajuan dibuat akun pemanggil sendiri (verifikasi ulang yang terbuka karena pemanggil, sebagai
+    /// Petugas PDP, memperbaiki data diri subjek). Pengajuan seperti ini selalu `can_decide=false` dan harus
+    /// diputuskan Verifikator lain (KEPUTUSAN-1912). Alasan lain `can_decide=false` tidak dibuka.
+    pub(super) requested_by_you: bool,
 }
 
 impl fmt::Debug for VerificationDetailDto {
@@ -199,6 +203,7 @@ impl VerificationDetailDto {
             rejection_reason: v.rejection_reason,
             decided_at: v.decided_at.map(ts).transpose()?,
             can_decide: v.can_decide,
+            requested_by_you: v.requested_by_you,
         })
     }
 }
@@ -351,6 +356,7 @@ mod tests {
             rejection_reason: None,
             decided_at: None,
             can_decide: true,
+            requested_by_you: false,
         };
         let d = format!("{detail:?}");
         for secret in [

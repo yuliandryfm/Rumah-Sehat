@@ -1,7 +1,7 @@
 "use client";
 
 import { RC } from "@rs/api-client";
-import { Alert, Badge, Button, Card, Dialog, Icon, RadioCard, RadioCardGroup } from "@rs/ui";
+import { Alert, Badge, Button, Card, Dialog, FileInput, Icon, RadioCard, RadioCardGroup } from "@rs/ui";
 import Link from "next/link";
 import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import { ISIAN_BUKTI, buatKlienHakSubjek, type Gagal, type KlienHakSubjek } from "../../lib/hak-subjek/klien.ts";
@@ -102,8 +102,6 @@ export function DetailHakSubjek({ csrfToken, requestId, klien, bukaUrl, klienPer
   const [alasan, setAlasan] = useState<AlasanTolak | "">("");
   const [tanggapan, setTanggapan] = useState("");
   const [bukti, setBukti] = useState<File | null>(null);
-  // Kunci input berkas: diganti untuk mengosongkan pilihan berkas setelah keputusan terkirim.
-  const [kunciBukti, setKunciBukti] = useState(0);
   const [galatIsian, setGalatIsian] = useState<Record<string, string>>({});
   // Galat per isian hilang begitu isian itu diubah, supaya pesan merah tidak tertinggal di isian yang sudah benar.
   const hapusGalat = (kunci: string): void => {
@@ -217,7 +215,6 @@ export function DetailHakSubjek({ csrfToken, requestId, klien, bukaUrl, klienPer
     setGalatIsian({});
     setTanggapan("");
     setBukti(null);
-    setKunciBukti((k) => k + 1);
     setInfo(
       hasil === "completed"
         ? jenisMembatasi
@@ -427,16 +424,14 @@ export function DetailHakSubjek({ csrfToken, requestId, klien, bukaUrl, klienPer
                   <label className="rs-field__label" htmlFor={idBukti}>
                     Berkas bukti pengerjaan (opsional)
                   </label>
-                  <input
-                    key={kunciBukti}
+                  <FileInput
                     id={idBukti}
-                    className="rs-field__input"
-                    type="file"
+                    file={bukti}
                     accept={JENIS_BUKTI.join(",")}
                     aria-describedby={`${idBukti}-bantu`}
-                    aria-invalid={galatIsian["bukti"] === undefined ? undefined : true}
-                    onChange={(e) => {
-                      setBukti(e.target.files?.[0] ?? null);
+                    invalid={galatIsian["bukti"] !== undefined}
+                    onFileChange={(f) => {
+                      setBukti(f);
                       hapusGalat("bukti");
                     }}
                   />
