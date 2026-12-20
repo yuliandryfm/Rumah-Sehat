@@ -17,6 +17,11 @@
 //         pengajuan wajib autentikasi ulang pasien dalam 5 menit.
 //   HS-4  Hanya sub-peran Petugas PDP: Super Admin tidak melihat menu, layar menolak, API 403. Membuka permintaan oleh
 //         Petugas PDP tercatat E-05; keterangan dan tanggapan tidak pernah masuk audit trail dan tersimpan terenkripsi.
+//   HS-6  AC7: permintaan informasi dikerjakan di luar sistem; Petugas PDP menyelesaikannya dengan tanggapan dan berkas
+//         bukti (unggah langsung ke object storage lewat slot), lalu membuka bukti lewat URL berumur pendek (E-05 atas
+//         berkas tercatat). Berkas yang bukan PDF/JPG/PNG ditolak di layar sebelum dikirim; slot milik orang lain ditolak
+//         API (422) tanpa efek; Super Admin 403; pasien tidak melihat bukti. Memakai pasien baru (autentikasi ulang
+//         pengajuan dalam 5 menit).
 //
 // Dijalankan hanya lewat `bash scripts/e2e-korporat.sh backoffice-hak-subjek.spec.ts` (stack sekali pakai;
 // KEPUTUSAN-816, KEPUTUSAN-820), bukan oleh vitest atau scripts/verify.sh. Mode serial. Data sintetis. Cuplikan layar
@@ -24,7 +29,7 @@
 
 import { randomUUID } from "node:crypto";
 import { expect, test, type Browser, type BrowserContext, type Page } from "@playwright/test";
-import { masuk } from "./lib/alur.ts";
+import { masuk, pngSintetis } from "./lib/alur.ts";
 import { sqlAudit, tungguRelayAudit } from "./lib/audit.ts";
 import { bff } from "./lib/bff.ts";
 import { cuplik } from "./lib/cuplikan.ts";
@@ -51,10 +56,12 @@ let penerima = "";
 let pPdp: Page;
 let pSuper: Page;
 let pdpId = "";
+let pdpAkun: Awaited<ReturnType<typeof buatAdmin>>["akun"];
 let r1: Permintaan;
 
-async function halamanBaru(browser: Browser): Promise<Page> {
-  const k = await browser.newContext({ locale: "id-ID", timezoneId: "Asia/Jakarta", viewport: { width: 1440, height: 900 } });
+async function halamanBaru(browser: Browser, unggah = false): Promise<Page> {
+  // bypassCSP hanya untuk unggah langsung ke object storage uji http (TD-190); konteks lain memakai CSP sungguhan.
+  const k = await browser.newContext({ bypassCSP: unggah, locale: "id-ID", timezoneId: "Asia/Jakarta", viewport: { width: 1440, height: 900 } });
   konteks.push(k);
   return k.newPage();
 }
@@ -102,6 +109,7 @@ test.beforeAll(async ({ browser }) => {
   test.setTimeout(600_000);
   const [pdp, superAdmin] = [await buatAdmin("pdp-hak-subjek", ["privacy_officer"]), await buatAdmin("super-hak-subjek", ["super_admin"])];
   pdpId = pdp.accountId;
+  pdpAkun = pdp.akun;
   pPdp = await halamanBaru(browser);
   await masuk(pPdp, E2E.backoffice(), pdp.akun);
   pSuper = await halamanBaru(browser);
@@ -331,4 +339,118 @@ test("HS-4: hanya Petugas PDP; pembukaan tercatat E-05; keterangan dan tanggapan
      UNION ALL SELECT coalesce(string_agg(row_to_json(t)::text, E'\\n'), '') FROM app.data_subject_request_response t`,
   );
   expect(isiApp.includes(PENANDA), "keterangan atau tanggapan tersimpan polos").toBe(false);
+});
+
+test("HS-6: Petugas PDP menyelesaikan dengan berkas bukti pengerjaan dan membukanya lagi (AC7)", async ({ browser }) => {
+  test.setTimeout(240_000);
+  const pPdp = await halamanBaru(browser, true);
+  await masuk(pPdp, E2E.backoffice(), pdpAkun);
+  const pasien6 = await pasienAktif(await halamanBaru(browser), "pasien-bukti-hsd", "Rina Pasien Sintetis");
+  const penerima6 = sql(
+    E2E.dbSuperuser(),
+    `SELECT cr.id::text FROM app.care_recipient cr JOIN app.patient p ON p.id = cr.patient_id
+      WHERE p.account_id = :'akun' AND cr.is_account_owner AND cr.deleted_at IS NULL`,
+    { akun: pasien6.accountId },
+  );
+  const aju = await apiPasien("POST", "/patient/v1/data-subject-requests", pasien6.token.access, {
+    request_type: "information",
+    care_recipient_id: penerima6,
+    detail: `Data apa saja yang disimpan tentang saya? (${PENANDA} informasi)`,
+  });
+  expect(aju.status, aju.teks).toBe(201);
+  const r6 = (JSON.parse(aju.teks) as { data: { request_id: string; request_number: string } }).data;
+
+  await pPdp.goto(`${E2E.backoffice()}/hak-subjek/${r6.request_id}`);
+  await expect(pPdp.getByRole("heading", { level: 1, name: `Permintaan ${r6.request_number}` })).toBeVisible();
+  await pPdp.getByRole("button", { name: "Mulai proses" }).click();
+  await expect(pPdp.getByText(/berstatus Diproses/)).toBeVisible();
+  await pPdp.getByRole("radio", { name: "Selesai" }).check();
+  const tanggapan6 = `Daftar data pribadi Anda sudah kami kirim lewat surat tercatat (${PENANDA} tanggapan informasi).`;
+  await pPdp.getByLabel("Tanggapan kepada pasien").fill(tanggapan6);
+  const isianBukti = pPdp.getByLabel("Berkas bukti pengerjaan (opsional)");
+
+  // NEGATIF di layar: jenis berkas di luar PDF/JPG/PNG tidak dikirim.
+  await isianBukti.setInputFiles({ name: "catatan.txt", mimeType: "text/plain", buffer: Buffer.from("catatan sintetis") });
+  await pPdp.getByRole("button", { name: "Selesaikan dan kirim tanggapan" }).click();
+  await expect(pPdp.getByText("Berkas bukti harus PDF, JPG, atau PNG.")).toBeVisible();
+  await expect(pPdp.getByRole("alertdialog")).toHaveCount(0);
+  await cuplik(pPdp, "hak-subjek-bukti-galat");
+
+  // NEGATIF API: slot milik Petugas PDP lain ditolak 422 tanpa efek.
+  const lain = await buatAdmin("pdp-lain-bukti", ["privacy_officer"]);
+  const slotLain = sql(
+    E2E.dbSuperuser(),
+    `INSERT INTO app.upload_slot (id, expires_at, owner_account_id, bucket, object_key, allowed_mime_type, max_size_bytes)
+     VALUES (gen_random_uuid(), now() + interval '10 minutes', :'akun', 'export', 'incoming/' || gen_random_uuid(), 'image/png', 5242880)
+     RETURNING id::text`,
+    { akun: lain.accountId },
+  );
+  const asing = await bff(pPdp, "POST", `/backoffice/v1/data-subject-requests/${r6.request_id}/decision`, {
+    outcome: "completed",
+    response: "x",
+    evidence_upload_slot_id: slotLain,
+  });
+  expect(asing.status, asing.teks).toBe(422);
+  expect(asing.teks).toContain("evidence_upload_slot_id");
+  expect(sql(E2E.dbSuperuser(), "SELECT count(*) FROM app.data_subject_request_response WHERE data_subject_request_id = :'id'", { id: r6.request_id })).toBe("0");
+
+  await isianBukti.setInputFiles({ name: "surat-tanggapan.png", mimeType: "image/png", buffer: pngSintetis(161) });
+  await expect(pPdp.getByText("Berkas bukti harus PDF, JPG, atau PNG.")).toHaveCount(0);
+  await cuplik(pPdp, "hak-subjek-bukti-diisi");
+  await pPdp.getByRole("button", { name: "Selesaikan dan kirim tanggapan" }).click();
+  const dialog = pPdp.getByRole("alertdialog");
+  await expect(dialog).toContainText("Berkas bukti pengerjaan ikut diunggah");
+  await dialog.getByRole("button", { name: "Selesaikan permintaan" }).click();
+  await expect(pPdp.getByText("Permintaan Selesai. Tanggapan tampil di aplikasi pasien.")).toBeVisible();
+  const panel = pPdp.getByRole("region", { name: "Bukti pengerjaan" });
+  await expect(panel).toContainText("tidak tampil ke pasien");
+  await cuplik(pPdp, "hak-subjek-bukti-tersimpan");
+
+  const berkas = sql(
+    E2E.dbSuperuser(),
+    `SELECT f.id::text || '|' || f.bucket || '|' || f.category || '|' || f.container_type || '|' || f.container_id::text
+       FROM app.data_subject_request_response t JOIN app.stored_file f ON f.id = t.evidence_file_id
+      WHERE t.data_subject_request_id = :'id'`,
+    { id: r6.request_id },
+  );
+  const [fileId, bucket, kategori, wadah, idWadah] = berkas.split("|");
+  expect([bucket, kategori, wadah, idWadah]).toEqual(["export", "data_subject_request_evidence", "data_subject_request", r6.request_id]);
+
+  // Membuka bukti: URL bertanda tangan berumur pendek, berkas PNG yang sudah dikode ulang.
+  const [halamanBukti] = await Promise.all([pPdp.context().waitForEvent("page"), panel.getByRole("button", { name: "Buka bukti" }).click()]);
+  await halamanBukti.close();
+  const unduh = await bff(pPdp, "POST", `/backoffice/v1/data-subject-requests/${r6.request_id}/evidence-download-url`);
+  expect(unduh.status, unduh.teks).toBe(200);
+  const url = (JSON.parse(unduh.teks) as { data: { url: string; mime_type: string } }).data;
+  expect(url.mime_type).toBe("image/png");
+  const isi = await fetch(url.url);
+  expect(isi.status).toBe(200);
+  expect(Buffer.from(await isi.arrayBuffer()).subarray(1, 4).toString("latin1")).toBe("PNG");
+
+  // NEGATIF: Super Admin tidak dapat meminta slot atau membuka bukti.
+  expect((await bff(pSuper, "POST", "/backoffice/v1/data-subject-request-evidence-upload-slots", { content_type: "image/png", size_bytes: 100 })).status).toBe(403);
+  expect((await bff(pSuper, "POST", `/backoffice/v1/data-subject-requests/${r6.request_id}/evidence-download-url`)).status).toBe(403);
+
+  // Pasien melihat tanggapan, tanpa apa pun tentang bukti.
+  const lihat = await apiPasien("GET", `/patient/v1/data-subject-requests/${r6.request_id}`, pasien6.token.access);
+  expect(lihat.status, lihat.teks).toBe(200);
+  expect(lihat.teks).toContain("surat tercatat");
+  expect(lihat.teks).not.toContain("evidence");
+  expect(lihat.teks).not.toContain(fileId ?? "tidak-ada");
+
+  await tungguRelayAudit();
+  const dibuka = Number(
+    sqlAudit(
+      `SELECT count(*) FROM audit.audit_event WHERE event_code = 'e_05' AND action_name = 'stored_file_opened'
+          AND object_id = :'id' AND actor_account_id = :'aktor' AND outcome = 'success' AND subject_count = 1`,
+      { id: fileId ?? "", aktor: pdpId },
+    ),
+  );
+  expect(dibuka).toBeGreaterThanOrEqual(2);
+  const keputusan = sqlAudit(
+    `SELECT coalesce(after_values::text, '') FROM audit.audit_event WHERE event_code = 'e_13' AND action_name = 'data_subject_request_completed'
+        AND object_id = :'id'`,
+    { id: r6.request_id },
+  );
+  expect(keputusan).toContain(fileId ?? "tidak-ada");
 });

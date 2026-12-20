@@ -9,6 +9,7 @@ use super::dsr_staff_service::{
     QueueCountsView, RestrictionLifted, StaffStage, StaffSummary, StaffView, StatusChanged,
 };
 use super::withdraw_http::ProcessingStatusDto;
+use crate::modules::platform::api::{DownloadTicket, UploadInstruction, UploadTicket};
 use crate::openapi::envelope_schema;
 use serde::{Deserialize, Serialize};
 use std::fmt;
@@ -108,6 +109,13 @@ pub(super) struct DsrDecisionRequest {
         example = "Data alamat domisili Anda sudah kami perbaiki sesuai permintaan."
     )]
     pub(super) response: String,
+    /// Opsional: ID slot dari `POST /backoffice/v1/data-subject-request-evidence-upload-slots` yang berkas bukti
+    /// pengerjaannya sudah diunggah (US-1603 AC7). Bukti hanya untuk catatan internal Petugas PDP, tidak tampil ke pasien.
+    #[schema(
+        example = "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b",
+        pattern = "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+    )]
+    pub(super) evidence_upload_slot_id: Option<String>,
 }
 
 impl fmt::Debug for DsrDecisionRequest {
@@ -115,6 +123,7 @@ impl fmt::Debug for DsrDecisionRequest {
         f.debug_struct("DsrDecisionRequest")
             .field("outcome", &self.outcome)
             .field("reason_code", &self.reason_code)
+            .field("evidence", &self.evidence_upload_slot_id.is_some())
             .finish_non_exhaustive()
     }
 }
@@ -239,6 +248,9 @@ pub(super) struct DsrStaffDetailDto {
     /// Tanggapan tertulis; `null` selama belum diputuskan.
     #[schema(required)]
     pub(super) response: Option<DsrResponseDto>,
+    /// `true` bila tanggapan melampirkan berkas bukti pengerjaan (US-1603 AC7); buka lewat
+    /// `POST /backoffice/v1/data-subject-requests/{request_id}/evidence-download-url`.
+    pub(super) evidence_attached: bool,
     /// Status pemrosesan akun pasien pemohon saat ini (US-1603 AC6: `restricted` = "Pemrosesan dibatasi"); `null` bila
     /// data pasien sudah terhapus.
     #[schema(required)]
@@ -251,6 +263,7 @@ impl fmt::Debug for DsrStaffDetailDto {
             .field("summary", &self.summary)
             .field("stages", &self.stages)
             .field("response", &self.response)
+            .field("evidence_attached", &self.evidence_attached)
             .field("processing_status", &self.processing_status)
             .finish_non_exhaustive()
     }
@@ -269,6 +282,7 @@ impl DsrStaffDetailDto {
                 .map(DsrStaffStageDto::from_view)
                 .collect::<Result<Vec<_>, _>>()?,
             response: v.response.map(DsrResponseDto::from_view).transpose()?,
+            evidence_attached: v.evidence_attached,
             processing_status: v.processing_status.map(Into::into),
         })
     }
@@ -353,5 +367,142 @@ envelope_schema!(
     /// Bentuk dokumentasi respons perubahan status permintaan hak subjek data.
     DsrStatusChangedEnvelope {
         data: DsrStatusChangedDto
+    }
+);
+
+/// Permintaan slot unggah berkas bukti pengerjaan (US-1603 AC7).
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct DsrEvidenceSlotRequest {
+    /// Jenis yang dinyatakan: `image/jpeg`, `image/png`, atau `application/pdf` (isi tetap diperiksa saat keputusan
+    /// dikirim; ekstensi dan header tidak dipercaya).
+    #[schema(example = "application/pdf")]
+    pub(super) content_type: String,
+    /// Ukuran berkas (byte): maksimal 5.242.880 untuk foto dan 10.485.760 untuk PDF (NFR-SEC-08).
+    #[schema(example = 204800, minimum = 1, maximum = 10485760)]
+    pub(super) size_bytes: u64,
+}
+
+/// Pasangan nama-nilai (field formulir POST atau header PUT); bagian dari tanda tangan URL unggah (rahasia berumur
+/// pendek, tanpa `Debug`, KEPUTUSAN-122).
+#[derive(Serialize, ToSchema)]
+pub(super) struct DsrEvidenceNameValueDto {
+    pub(super) name: String,
+    pub(super) value: String,
+}
+
+/// Cara unggah langsung ke object storage.
+#[derive(Debug, Clone, Copy, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum DsrEvidenceUploadMethodDto {
+    /// `multipart/form-data` POST ke `url` dengan semua `fields`, berkas sebagai field `file` terakhir.
+    Post,
+    /// `PUT` ke `url` dengan `headers` persis.
+    Put,
+}
+
+/// Slot unggah bukti yang diterbitkan. `url`, `fields`, dan `headers` rahasia berumur pendek: `Debug` manual
+/// menyamarkannya.
+#[derive(Serialize, ToSchema)]
+pub(super) struct DsrEvidenceUploadSlotDto {
+    #[schema(example = "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b")]
+    pub(super) upload_slot_id: String,
+    #[schema(format = DateTime)]
+    pub(super) expires_at: String,
+    pub(super) method: DsrEvidenceUploadMethodDto,
+    pub(super) url: String,
+    /// Field formulir (POST); kosong untuk PUT.
+    pub(super) fields: Vec<DsrEvidenceNameValueDto>,
+    /// Header wajib (PUT); kosong untuk POST.
+    pub(super) headers: Vec<DsrEvidenceNameValueDto>,
+}
+
+impl fmt::Debug for DsrEvidenceUploadSlotDto {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("DsrEvidenceUploadSlotDto")
+            .field("upload_slot_id", &self.upload_slot_id)
+            .field("expires_at", &self.expires_at)
+            .field("method", &self.method)
+            .field("url", &"[REDACTED]")
+            .finish_non_exhaustive()
+    }
+}
+
+fn pairs(v: Vec<(String, String)>) -> Vec<DsrEvidenceNameValueDto> {
+    v.into_iter()
+        .map(|(name, value)| DsrEvidenceNameValueDto { name, value })
+        .collect()
+}
+
+impl DsrEvidenceUploadSlotDto {
+    pub(super) fn from_ticket(t: UploadTicket) -> Result<Self, DtoError> {
+        let (method, url, fields, headers) = match t.instruction {
+            UploadInstruction::Post { url, fields } => (
+                DsrEvidenceUploadMethodDto::Post,
+                url,
+                pairs(fields),
+                Vec::new(),
+            ),
+            UploadInstruction::Put { url, headers } => (
+                DsrEvidenceUploadMethodDto::Put,
+                url,
+                Vec::new(),
+                pairs(headers),
+            ),
+        };
+        Ok(Self {
+            upload_slot_id: t.upload_slot_id.hyphenated().to_string(),
+            expires_at: ts(t.expires_at)?,
+            method,
+            url,
+            fields,
+            headers,
+        })
+    }
+}
+
+/// URL unduh berkas bukti berumur pendek (ADR-018 butir 3). URL rahasia: `Debug` menyamarkannya.
+#[derive(Serialize, ToSchema)]
+pub(super) struct DsrEvidenceUrlDto {
+    pub(super) url: String,
+    #[schema(format = DateTime)]
+    pub(super) expires_at: String,
+    #[schema(example = "application/pdf")]
+    pub(super) mime_type: String,
+    #[schema(example = 204_800)]
+    pub(super) size_bytes: i32,
+}
+
+impl fmt::Debug for DsrEvidenceUrlDto {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("DsrEvidenceUrlDto")
+            .field("url", &"[REDACTED]")
+            .field("expires_at", &self.expires_at)
+            .finish_non_exhaustive()
+    }
+}
+
+impl DsrEvidenceUrlDto {
+    pub(super) fn from_ticket(t: DownloadTicket) -> Result<Self, DtoError> {
+        Ok(Self {
+            url: t.url,
+            expires_at: ts(t.expires_at)?,
+            mime_type: t.mime_type,
+            size_bytes: t.size_bytes,
+        })
+    }
+}
+
+envelope_schema!(
+    /// Bentuk dokumentasi respons slot unggah bukti pengerjaan.
+    DsrEvidenceUploadSlotEnvelope {
+        data: DsrEvidenceUploadSlotDto,
+        created
+    }
+);
+envelope_schema!(
+    /// Bentuk dokumentasi respons URL unduh bukti pengerjaan.
+    DsrEvidenceUrlEnvelope {
+        data: DsrEvidenceUrlDto
     }
 );

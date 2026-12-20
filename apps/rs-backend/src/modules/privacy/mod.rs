@@ -11,7 +11,7 @@
 //! A17.1-A17.3), berkas `dsr_*`.
 //!
 //! US-1603 (bagian backend): pemrosesan permintaan oleh Petugas PDP (`/backoffice/v1/data-subject-requests`; tabel DD
-//! A17.4 tanggapan), berkas `dsr_staff_*`.
+//! A17.4 tanggapan), berkas `dsr_staff_*`; berkas bukti pengerjaan (AC7) di `dsr_evidence`.
 //!
 //! US-1601 AC1 (bagian backend, baca saja): daftar persetujuan milik pasien `GET /patient/v1/consents`, berkas
 //! `records_*`.
@@ -38,6 +38,7 @@ pub mod api;
 mod domain;
 mod dsr_domain;
 mod dsr_dto;
+mod dsr_evidence;
 mod dsr_http;
 mod dsr_repo;
 mod dsr_service;

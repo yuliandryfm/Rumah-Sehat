@@ -1638,6 +1638,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/backoffice/v1/data-subject-request-evidence-upload-slots": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Slot unggah berkas bukti pengerjaan (US-1603 AC7): JPG/PNG ≤ 5 MiB atau PDF ≤ 10 MiB; isinya diperiksa saat keputusan
+         *     dikirim dengan `evidence_upload_slot_id`.
+         */
+        post: operations["data_subject_request_evidence_upload_slot"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/backoffice/v1/data-subject-request-summary": {
         parameters: {
             query?: never;
@@ -1712,6 +1732,26 @@ export interface paths {
          *     "Pemrosesan dibatasi" pada akun pasien (US-1603 AC6); untuk subjek anggota keluarga belum tersedia (422).
          */
         post: operations["data_subject_request_staff_decide"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backoffice/v1/data-subject-requests/{request_id}/evidence-download-url": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * URL unduh berumur pendek untuk berkas bukti pengerjaan permintaan (US-1603 AC7). Pembukaan tercatat di audit trail
+         *     (E-05) sebelum URL diterbitkan. Permintaan tanpa bukti dijawab `404`.
+         */
+        post: operations["data_subject_request_evidence_download_url"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4786,6 +4826,12 @@ export interface components {
         };
         /** @description Keputusan Petugas PDP atas permintaan yang sedang diproses (US-1603 AC3, AC7). */
         DsrDecisionRequest: {
+            /**
+             * @description Opsional: ID slot dari `POST /backoffice/v1/data-subject-request-evidence-upload-slots` yang berkas bukti
+             *     pengerjaannya sudah diunggah (US-1603 AC7). Bukti hanya untuk catatan internal Petugas PDP, tidak tampil ke pasien.
+             * @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b
+             */
+            evidence_upload_slot_id?: string | null;
             outcome: components["schemas"]["DsrOutcomeDto"];
             reason_code?: components["schemas"]["RejectionReason"] | null;
             /**
@@ -4794,6 +4840,73 @@ export interface components {
              * @example Data alamat domisili Anda sudah kami perbaiki sesuai permintaan.
              */
             response: string;
+        };
+        /**
+         * @description Pasangan nama-nilai (field formulir POST atau header PUT); bagian dari tanda tangan URL unggah (rahasia berumur
+         *     pendek, tanpa `Debug`, KEPUTUSAN-122).
+         */
+        DsrEvidenceNameValueDto: {
+            name: string;
+            value: string;
+        };
+        /** @description Permintaan slot unggah berkas bukti pengerjaan (US-1603 AC7). */
+        DsrEvidenceSlotRequest: {
+            /**
+             * @description Jenis yang dinyatakan: `image/jpeg`, `image/png`, atau `application/pdf` (isi tetap diperiksa saat keputusan
+             *     dikirim; ekstensi dan header tidak dipercaya).
+             * @example application/pdf
+             */
+            content_type: string;
+            /**
+             * Format: int64
+             * @description Ukuran berkas (byte): maksimal 5.242.880 untuk foto dan 10.485.760 untuk PDF (NFR-SEC-08).
+             * @example 204800
+             */
+            size_bytes: number;
+        };
+        /**
+         * @description Cara unggah langsung ke object storage.
+         * @enum {string}
+         */
+        DsrEvidenceUploadMethodDto: "post" | "put";
+        /**
+         * @description Slot unggah bukti yang diterbitkan. `url`, `fields`, dan `headers` rahasia berumur pendek: `Debug` manual
+         *     menyamarkannya.
+         */
+        DsrEvidenceUploadSlotDto: {
+            /** Format: date-time */
+            expires_at: string;
+            /** @description Field formulir (POST); kosong untuk PUT. */
+            fields: components["schemas"]["DsrEvidenceNameValueDto"][];
+            /** @description Header wajib (PUT); kosong untuk POST. */
+            headers: components["schemas"]["DsrEvidenceNameValueDto"][];
+            method: components["schemas"]["DsrEvidenceUploadMethodDto"];
+            /** @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b */
+            upload_slot_id: string;
+            url: string;
+        };
+        /** @description Bentuk dokumentasi respons slot unggah bukti pengerjaan. */
+        DsrEvidenceUploadSlotEnvelope: {
+            data: components["schemas"]["DsrEvidenceUploadSlotDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /** @description URL unduh berkas bukti berumur pendek (ADR-018 butir 3). URL rahasia: `Debug` menyamarkannya. */
+        DsrEvidenceUrlDto: {
+            /** Format: date-time */
+            expires_at: string;
+            /** @example application/pdf */
+            mime_type: string;
+            /**
+             * Format: int32
+             * @example 204800
+             */
+            size_bytes: number;
+            url: string;
+        };
+        /** @description Bentuk dokumentasi respons URL unduh bukti pengerjaan. */
+        DsrEvidenceUrlEnvelope: {
+            data: components["schemas"]["DsrEvidenceUrlDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
         };
         /**
          * @description Hasil keputusan.
@@ -4869,6 +4982,11 @@ export interface components {
         DsrStaffDetailDto: components["schemas"]["DsrStaffSummaryDto"] & {
             /** @description Keterangan pemohon; `null` bila tidak diisi atau datanya sudah dimusnahkan sesuai retensi. */
             detail: string | null;
+            /**
+             * @description `true` bila tanggapan melampirkan berkas bukti pengerjaan (US-1603 AC7); buka lewat
+             *     `POST /backoffice/v1/data-subject-requests/{request_id}/evidence-download-url`.
+             */
+            evidence_attached: boolean;
             processing_status: components["schemas"]["ProcessingStatusDto"] | null;
             /**
              * Format: date-time
@@ -16096,6 +16214,102 @@ export interface operations {
             };
         };
     };
+    data_subject_request_evidence_upload_slot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DsrEvidenceSlotRequest"];
+            };
+        };
+        responses: {
+            /** @description Slot unggah. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DsrEvidenceUploadSlotEnvelope"];
+                };
+            };
+            /** @description Badan permintaan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Akun tanpa sub-peran Petugas PDP, atau token CSRF tidak sah. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ukuran yang dinyatakan melebihi batas. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Jenis berkas tidak didukung, atau badan bukan JSON. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Isian tidak valid. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Terlalu banyak slot unggah dalam satu jam. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     data_subject_request_staff_summary: {
         parameters: {
             query?: never;
@@ -16347,7 +16561,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789). */
+            /** @description Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789), atau berkas bukti melebihi batas ukuran. */
             413: {
                 headers: {
                     [name: string]: unknown;
@@ -16356,7 +16570,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Badan bukan JSON. */
+            /** @description Badan bukan JSON, atau isi berkas bukti bukan JPG/PNG/PDF aman. */
             415: {
                 headers: {
                     [name: string]: unknown;
@@ -16365,8 +16579,67 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Tanggapan kosong atau terlalu panjang, kode alasan tidak sesuai hasil, penghapusan yang belum dapat diselesaikan (erasure_blocked), atau pembatasan/keberatan atas subjek yang bukan pemilik akun (restriction_subject_not_account_owner). */
+            /** @description Tanggapan kosong atau terlalu panjang, kode alasan tidak sesuai hasil, penghapusan yang belum dapat diselesaikan (erasure_blocked), pembatasan/keberatan atas subjek yang bukan pemilik akun (restriction_subject_not_account_owner), atau slot bukti tidak dapat dipakai: bukan milik pemanggil, kedaluwarsa, sudah dipakai, atau belum diunggah (evidence_upload_slot_id not_found). */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    data_subject_request_evidence_download_url: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID permintaan (UUID). */
+                request_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description URL unduh berumur pendek. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DsrEvidenceUrlEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Akun tanpa sub-peran Petugas PDP, atau token CSRF tidak sah. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permintaan tidak ada atau tanpa berkas bukti. */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

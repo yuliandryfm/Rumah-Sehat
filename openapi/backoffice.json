@@ -10352,6 +10352,122 @@
         ]
       }
     },
+    "/backoffice/v1/data-subject-request-evidence-upload-slots": {
+      "post": {
+        "tags": [
+          "data-subject-request"
+        ],
+        "summary": "Slot unggah berkas bukti pengerjaan (US-1603 AC7): JPG/PNG ≤ 5 MiB atau PDF ≤ 10 MiB; isinya diperiksa saat keputusan\ndikirim dengan `evidence_upload_slot_id`.",
+        "operationId": "data_subject_request_evidence_upload_slot",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DsrEvidenceSlotRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Slot unggah.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DsrEvidenceUploadSlotEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Akun tanpa sub-peran Petugas PDP, atau token CSRF tidak sah.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Ukuran yang dinyatakan melebihi batas.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Jenis berkas tidak didukung, atau badan bukan JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Isian tidak valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Terlalu banyak slot unggah dalam satu jam.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/backoffice/v1/data-subject-request-summary": {
       "get": {
         "tags": [
@@ -10711,7 +10827,7 @@
             }
           },
           "413": {
-            "description": "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).",
+            "description": "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789), atau berkas bukti melebihi batas ukuran.",
             "content": {
               "application/json": {
                 "schema": {
@@ -10721,7 +10837,7 @@
             }
           },
           "415": {
-            "description": "Badan bukan JSON.",
+            "description": "Badan bukan JSON, atau isi berkas bukti bukan JPG/PNG/PDF aman.",
             "content": {
               "application/json": {
                 "schema": {
@@ -10731,7 +10847,84 @@
             }
           },
           "422": {
-            "description": "Tanggapan kosong atau terlalu panjang, kode alasan tidak sesuai hasil, penghapusan yang belum dapat diselesaikan (erasure_blocked), atau pembatasan/keberatan atas subjek yang bukan pemilik akun (restriction_subject_not_account_owner).",
+            "description": "Tanggapan kosong atau terlalu panjang, kode alasan tidak sesuai hasil, penghapusan yang belum dapat diselesaikan (erasure_blocked), pembatasan/keberatan atas subjek yang bukan pemilik akun (restriction_subject_not_account_owner), atau slot bukti tidak dapat dipakai: bukan milik pemanggil, kedaluwarsa, sudah dipakai, atau belum diunggah (evidence_upload_slot_id not_found).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/backoffice/v1/data-subject-requests/{request_id}/evidence-download-url": {
+      "post": {
+        "tags": [
+          "data-subject-request"
+        ],
+        "summary": "URL unduh berumur pendek untuk berkas bukti pengerjaan permintaan (US-1603 AC7). Pembukaan tercatat di audit trail\n(E-05) sebelum URL diterbitkan. Permintaan tanpa bukti dijawab `404`.",
+        "operationId": "data_subject_request_evidence_download_url",
+        "parameters": [
+          {
+            "name": "request_id",
+            "in": "path",
+            "description": "ID permintaan (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "URL unduh berumur pendek.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DsrEvidenceUrlEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Akun tanpa sub-peran Petugas PDP, atau token CSRF tidak sah.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Permintaan tidak ada atau tanpa berkas bukti.",
             "content": {
               "application/json": {
                 "schema": {
@@ -22375,6 +22568,15 @@
           "response"
         ],
         "properties": {
+          "evidence_upload_slot_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Opsional: ID slot dari `POST /backoffice/v1/data-subject-request-evidence-upload-slots` yang berkas bukti\npengerjaannya sudah diunggah (US-1603 AC7). Bukti hanya untuk catatan internal Petugas PDP, tidak tampil ke pasien.",
+            "example": "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b",
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+          },
           "outcome": {
             "$ref": "#/components/schemas/DsrOutcomeDto"
           },
@@ -22397,6 +22599,156 @@
           }
         },
         "additionalProperties": false
+      },
+      "DsrEvidenceNameValueDto": {
+        "type": "object",
+        "description": "Pasangan nama-nilai (field formulir POST atau header PUT); bagian dari tanda tangan URL unggah (rahasia berumur\npendek, tanpa `Debug`, KEPUTUSAN-122).",
+        "required": [
+          "name",
+          "value"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          }
+        }
+      },
+      "DsrEvidenceSlotRequest": {
+        "type": "object",
+        "description": "Permintaan slot unggah berkas bukti pengerjaan (US-1603 AC7).",
+        "required": [
+          "content_type",
+          "size_bytes"
+        ],
+        "properties": {
+          "content_type": {
+            "type": "string",
+            "description": "Jenis yang dinyatakan: `image/jpeg`, `image/png`, atau `application/pdf` (isi tetap diperiksa saat keputusan\ndikirim; ekstensi dan header tidak dipercaya).",
+            "example": "application/pdf"
+          },
+          "size_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Ukuran berkas (byte): maksimal 5.242.880 untuk foto dan 10.485.760 untuk PDF (NFR-SEC-08).",
+            "example": 204800,
+            "maximum": 10485760,
+            "minimum": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "DsrEvidenceUploadMethodDto": {
+        "type": "string",
+        "description": "Cara unggah langsung ke object storage.",
+        "enum": [
+          "post",
+          "put"
+        ]
+      },
+      "DsrEvidenceUploadSlotDto": {
+        "type": "object",
+        "description": "Slot unggah bukti yang diterbitkan. `url`, `fields`, dan `headers` rahasia berumur pendek: `Debug` manual\nmenyamarkannya.",
+        "required": [
+          "upload_slot_id",
+          "expires_at",
+          "method",
+          "url",
+          "fields",
+          "headers"
+        ],
+        "properties": {
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DsrEvidenceNameValueDto"
+            },
+            "description": "Field formulir (POST); kosong untuk PUT."
+          },
+          "headers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DsrEvidenceNameValueDto"
+            },
+            "description": "Header wajib (PUT); kosong untuk POST."
+          },
+          "method": {
+            "$ref": "#/components/schemas/DsrEvidenceUploadMethodDto"
+          },
+          "upload_slot_id": {
+            "type": "string",
+            "example": "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b"
+          },
+          "url": {
+            "type": "string"
+          }
+        }
+      },
+      "DsrEvidenceUploadSlotEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons slot unggah bukti pengerjaan.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/DsrEvidenceUploadSlotDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "DsrEvidenceUrlDto": {
+        "type": "object",
+        "description": "URL unduh berkas bukti berumur pendek (ADR-018 butir 3). URL rahasia: `Debug` menyamarkannya.",
+        "required": [
+          "url",
+          "expires_at",
+          "mime_type",
+          "size_bytes"
+        ],
+        "properties": {
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "mime_type": {
+            "type": "string",
+            "example": "application/pdf"
+          },
+          "size_bytes": {
+            "type": "integer",
+            "format": "int32",
+            "example": 204800
+          },
+          "url": {
+            "type": "string"
+          }
+        }
+      },
+      "DsrEvidenceUrlEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons URL unduh bukti pengerjaan.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/DsrEvidenceUrlDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
       },
       "DsrOutcomeDto": {
         "type": "string",
@@ -22548,6 +22900,7 @@
               "detail",
               "stages",
               "response",
+              "evidence_attached",
               "processing_status"
             ],
             "properties": {
@@ -22557,6 +22910,10 @@
                   "null"
                 ],
                 "description": "Keterangan pemohon; `null` bila tidak diisi atau datanya sudah dimusnahkan sesuai retensi."
+              },
+              "evidence_attached": {
+                "type": "boolean",
+                "description": "`true` bila tanggapan melampirkan berkas bukti pengerjaan (US-1603 AC7); buka lewat\n`POST /backoffice/v1/data-subject-requests/{request_id}/evidence-download-url`."
               },
               "processing_status": {
                 "oneOf": [

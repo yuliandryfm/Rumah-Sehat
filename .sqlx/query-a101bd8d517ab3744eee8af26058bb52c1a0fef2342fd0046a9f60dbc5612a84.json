@@ -1,0 +1,20 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.data_subject_request_response (id, created_at, created_by, data_subject_request_id, response_enc, evidence_file_id, data_key_id) VALUES ($1, $2, $3, $4, $5, $6, $7)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz",
+        "Uuid",
+        "Uuid",
+        "Bytea",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "a101bd8d517ab3744eee8af26058bb52c1a0fef2342fd0046a9f60dbc5612a84"
+}

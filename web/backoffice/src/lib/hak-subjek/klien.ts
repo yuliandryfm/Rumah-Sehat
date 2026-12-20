@@ -28,6 +28,8 @@ const PESAN_STATUS: Record<number, string> = {
   403: "Akun Anda tidak memiliki sub-peran Petugas PDP.",
   404: "Permintaan tidak ditemukan.",
   409: PESAN_STATUS_BERUBAH,
+  413: "Berkas bukti terlalu besar. Foto paling besar 5 MB, PDF paling besar 10 MB.",
+  415: "Berkas bukti harus PDF, JPG, atau PNG tanpa konten aktif.",
   422: "Isian tidak valid. Periksa isian lalu coba lagi.",
   429: "Terlalu banyak permintaan. Coba lagi sebentar lagi.",
   503: "Layanan sedang tidak tersedia. Coba lagi nanti.",
@@ -44,7 +46,13 @@ const PESAN_ISIAN: Record<string, string> = {
     "Pembatasan pemrosesan baru dapat diterapkan pada akun pemiliknya, belum pada anggota keluarga. Tolak dengan alasan, atau biarkan tetap Diproses.",
   "reason:not_applicable": 'Alasan "Keberatan sudah diputuskan" hanya untuk permintaan keberatan.',
   "request_number:invalid_format": "Nomor permintaan berformat DS-YYMMDD-XXXXXX.",
+  "evidence_upload_slot_id:not_found": "Berkas bukti belum terunggah atau sudah kedaluwarsa. Pilih ulang berkasnya lalu kirim lagi.",
+  "evidence_upload_slot_id:invalid_format": "Berkas bukti belum terunggah. Pilih ulang berkasnya lalu kirim lagi.",
+  "size_bytes:out_of_range": "Berkas bukti kosong. Pilih berkas lain.",
 };
+
+/** Isian galat API yang ditampilkan di isian berkas bukti. */
+export const ISIAN_BUKTI: readonly string[] = ["evidence_upload_slot_id", "content_type", "size_bytes"];
 
 /**
  * Galat dari respons API (ADR-034). Teks dipilih dari kode, bukan dari isi respons mentah, dan isi galat tidak pernah
@@ -80,6 +88,8 @@ export interface Keputusan {
   readonly hasil: "completed" | "rejected";
   readonly alasan?: AlasanTolak;
   readonly tanggapan: string;
+  /** Berkas bukti pengerjaan (US-1603 AC7), opsional: diunggah lewat slot sebelum keputusan dikirim. */
+  readonly bukti?: File;
 }
 
 export interface KlienHakSubjek {
@@ -90,6 +100,8 @@ export interface KlienHakSubjek {
   putuskan(id: string, k: Keputusan): Promise<Hasil<S["DsrStatusChangedDto"]>>;
   /** US-1603 AC6: cabut "Pemrosesan dibatasi" lewat permintaan pembatasan/keberatan yang sudah Selesai. */
   cabutPembatasan(id: string, alasan: AlasanCabut): Promise<Hasil<S["DsrRestrictionLiftedDto"]>>;
+  /** US-1603 AC7: URL unduh berumur pendek untuk berkas bukti pengerjaan (pembukaan tercatat di audit trail). */
+  bukaBukti(id: string): Promise<Hasil<{ readonly url: string }>>;
 }
 
 interface Respons {
@@ -101,11 +113,14 @@ interface Respons {
 export interface OpsiKlien {
   readonly basis?: string;
   readonly fetch?: typeof fetch;
+  /** Unggah langsung ke object storage (test). */
+  readonly fetchUnggah?: typeof fetch;
 }
 
 /** Klien dari browser lewat BFF; token CSRF sesi di `X-CSRF-Token` (token OIDC tidak ada di browser). */
 export function buatKlienHakSubjek(csrfToken: string, opsi: OpsiKlien = {}): KlienHakSubjek {
   const fetchBff = opsi.fetch;
+  const fetchUnggah: typeof fetch = opsi.fetchUnggah ?? ((...a) => fetch(...a));
   const c = createBackofficeClient({
     baseUrl: opsi.basis ?? BASIS_BFF,
     headers: { "x-csrf-token": csrfToken },
@@ -142,22 +157,62 @@ export function buatKlienHakSubjek(csrfToken: string, opsi: OpsiKlien = {}): Kli
     angka: () => kerjakan(c.GET("/backoffice/v1/data-subject-request-summary"), (d) => d as AngkaAntrean),
     detail: (id) => kerjakan(c.GET("/backoffice/v1/data-subject-requests/{request_id}", path(id)), (d) => d as DetailPermintaan),
     mulai: (id) => kerjakan(c.POST("/backoffice/v1/data-subject-requests/{request_id}/start", path(id)), (d) => d as S["DsrStatusChangedDto"]),
-    putuskan: (id, k) =>
-      kerjakan(
+    putuskan: async (id, k) => {
+      let slotBukti: string | undefined;
+      if (k.bukti !== undefined) {
+        const bukti = k.bukti;
+        const slot = await kerjakan(
+          c.POST("/backoffice/v1/data-subject-request-evidence-upload-slots", { body: { content_type: bukti.type, size_bytes: bukti.size } }),
+          (d) => d as S["DsrEvidenceUploadSlotDto"],
+        );
+        if (!slot.ok) return { ...slot, isian: { evidence_upload_slot_id: slot.pesan, ...slot.isian } };
+        try {
+          // URL bertanda tangan ke object storage (ADR-018): tanpa cookie dan tanpa CSRF. Isi berkas diperiksa backend.
+          const s = slot.data;
+          let res: Response;
+          if (s.method === "post") {
+            const f = new FormData();
+            for (const p of s.fields) f.append(p.name, p.value);
+            f.append("file", bukti);
+            res = await fetchUnggah(s.url, { method: "POST", body: f, credentials: "omit", referrerPolicy: "no-referrer" });
+          } else {
+            const h = new Headers();
+            for (const p of s.headers) h.set(p.name, p.value);
+            res = await fetchUnggah(s.url, { method: "PUT", body: bukti, headers: h, credentials: "omit", referrerPolicy: "no-referrer" });
+          }
+          if (!res.ok) return gagalUnggah();
+        } catch {
+          return gagalUnggah();
+        }
+        slotBukti = slot.data.upload_slot_id;
+      }
+      return kerjakan(
         c.POST("/backoffice/v1/data-subject-requests/{request_id}/decision", {
           ...path(id),
           body: {
             outcome: k.hasil,
             response: k.tanggapan,
             ...(k.hasil === "rejected" && k.alasan !== undefined ? { reason_code: k.alasan } : {}),
+            ...(slotBukti === undefined ? {} : { evidence_upload_slot_id: slotBukti }),
           },
         }),
         (d) => d as S["DsrStatusChangedDto"],
-      ),
+      );
+    },
     cabutPembatasan: (id, alasan) =>
       kerjakan(
         c.POST("/backoffice/v1/data-subject-requests/{request_id}/restriction-lift", { ...path(id), body: { reason: alasan } }),
         (d) => d as S["DsrRestrictionLiftedDto"],
       ),
+    bukaBukti: (id) =>
+      kerjakan(c.POST("/backoffice/v1/data-subject-requests/{request_id}/evidence-download-url", path(id)), (d) => ({
+        url: (d as S["DsrEvidenceUrlDto"]).url,
+      })),
   };
+}
+
+const PESAN_GAGAL_UNGGAH = "Berkas bukti gagal diunggah. Periksa koneksi lalu coba lagi; keputusan belum dikirim.";
+
+function gagalUnggah(): Gagal {
+  return { ok: false, status: 503, kode: null, pesan: PESAN_GAGAL_UNGGAH, isian: { evidence_upload_slot_id: PESAN_GAGAL_UNGGAH } };
 }

@@ -12,6 +12,7 @@ import {
   formatWib,
   membatasi,
   nomorSah,
+  periksaBukti,
   type DetailPermintaan as Detail,
   type ItemPermintaan,
 } from "../../lib/hak-subjek/model.ts";
@@ -43,6 +44,7 @@ const detail = (o: Partial<Detail> = {}): Detail => ({
   detail: KETERANGAN,
   stages: [{ status: "received", reason_code: null, actor_type: "patient", changed_at: "2027-03-01T03:00:00Z" }],
   response: null,
+  evidence_attached: false,
   processing_status: "normal",
   ...o,
 });
@@ -59,6 +61,7 @@ function klienUji(o: Partial<KlienHakSubjek> = {}): KlienHakSubjek {
     mulai: () => berubah("in_progress"),
     putuskan: () => berubah("completed"),
     cabutPembatasan: () => ok({ request_id: ID, processing_status: "normal" as const, changed_at: "2027-03-02T04:00:00Z" }),
+    bukaBukti: () => ok({ url: "https://storage.test/bukti" }),
     ...o,
   };
 }
@@ -232,6 +235,136 @@ describe("detail dan keputusan (US-1603 AC3, AC7)", () => {
     expect(await screen.findByText("Alamat Anda sudah kami perbaiki.")).toBeTruthy();
     expect(screen.queryByText("Keputusan dan tanggapan")).toBeNull();
     expect(screen.queryByRole("button", { name: "Mulai proses" })).toBeNull();
+  });
+});
+
+describe("bukti pengerjaan (US-1603 AC7)", () => {
+  const sedang = () => ok(detail({ status: "in_progress", request_type: "information" }));
+  const pdf = () => new File(["%PDF-1.7 sintetis"], "bukti.pdf", { type: "application/pdf" });
+
+  test("bukti opsional ikut keputusan dan disebut di konfirmasi; pilihan dikosongkan setelah terkirim", async () => {
+    const putuskan = vi.fn(() => berubah("completed"));
+    render(<DetailHakSubjek csrfToken="csrf" requestId={ID} klien={klienUji({ detail: sedang, putuskan })} />);
+    await screen.findByText("Keputusan dan tanggapan");
+    expect(screen.getByText(/tidak dikirim ke pasien/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("radio", { name: /Selesai/ }));
+    fireEvent.change(screen.getByLabelText("Tanggapan kepada pasien"), { target: { value: "Informasi sudah kami kirim lewat surat." } });
+    const berkas = pdf();
+    fireEvent.change(screen.getByLabelText("Berkas bukti pengerjaan (opsional)"), { target: { files: [berkas] } });
+    fireEvent.click(screen.getByRole("button", { name: "Selesaikan dan kirim tanggapan" }));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(within(dialog).getByText(/Berkas bukti pengerjaan ikut diunggah/)).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Selesaikan permintaan" }));
+    await waitFor(() => {
+      expect(putuskan).toHaveBeenCalledWith(ID, { hasil: "completed", tanggapan: "Informasi sudah kami kirim lewat surat.", bukti: berkas });
+    });
+    expect(await screen.findByText(/Permintaan Selesai/)).toBeTruthy();
+  });
+
+  test("berkas yang pasti ditolak tidak dikirim; galat slot dari API tampil di isian bukti", async () => {
+    const putuskan = vi.fn(() =>
+      gagal(422, { metadata: { rc: "1001", errors: [{ field: "evidence_upload_slot_id", code: "not_found", message: "x" }] } }),
+    );
+    render(<DetailHakSubjek csrfToken="csrf" requestId={ID} klien={klienUji({ detail: sedang, putuskan })} />);
+    await screen.findByText("Keputusan dan tanggapan");
+    fireEvent.click(screen.getByRole("radio", { name: /Selesai/ }));
+    fireEvent.change(screen.getByLabelText("Tanggapan kepada pasien"), { target: { value: "Selesai." } });
+    const isianBukti = screen.getByLabelText("Berkas bukti pengerjaan (opsional)");
+    fireEvent.change(isianBukti, { target: { files: [new File(["teks"], "catatan.txt", { type: "text/plain" })] } });
+    fireEvent.click(screen.getByRole("button", { name: "Selesaikan dan kirim tanggapan" }));
+    expect(await screen.findByText("Berkas bukti harus PDF, JPG, atau PNG.")).toBeTruthy();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(putuskan).not.toHaveBeenCalled();
+    fireEvent.change(isianBukti, { target: { files: [pdf()] } });
+    expect(screen.queryByText("Berkas bukti harus PDF, JPG, atau PNG.")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Selesaikan dan kirim tanggapan" }));
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Selesaikan permintaan" }));
+    expect((await screen.findAllByText(/belum terunggah atau sudah kedaluwarsa/)).length).toBeGreaterThan(0);
+    expect(isianBukti.getAttribute("aria-invalid")).toBe("true");
+  });
+
+  test("permintaan yang diputuskan: bukti dibuka lewat URL berumur pendek, atau dinyatakan tidak ada", async () => {
+    const bukaUrl = vi.fn();
+    const bukaBukti = vi.fn(() => ok({ url: "https://storage.test/bukti-sintetis" }));
+    const diputuskan = (evidence_attached: boolean) =>
+      ok(
+        detail({
+          status: "completed",
+          urgency: "closed",
+          seconds_remaining: null,
+          response: { text: "Sudah kami tanggapi.", responded_at: "2027-03-02T03:00:00Z" },
+          evidence_attached,
+        }),
+      );
+    render(<DetailHakSubjek csrfToken="csrf" requestId={ID} bukaUrl={bukaUrl} klien={klienUji({ detail: () => diputuskan(true), bukaBukti })} />);
+    const panel = await screen.findByRole("region", { name: "Bukti pengerjaan" });
+    expect(within(panel).getByText(/tidak tampil ke pasien/)).toBeTruthy();
+    fireEvent.click(within(panel).getByRole("button", { name: "Buka bukti" }));
+    await waitFor(() => {
+      expect(bukaUrl).toHaveBeenCalledWith("https://storage.test/bukti-sintetis");
+    });
+    expect(bukaBukti).toHaveBeenCalledWith(ID);
+    cleanup();
+    render(<DetailHakSubjek csrfToken="csrf" requestId={ID} klien={klienUji({ detail: () => diputuskan(false) })} />);
+    const kosong = await screen.findByRole("region", { name: "Bukti pengerjaan" });
+    expect(within(kosong).getByText("Tidak ada berkas bukti yang dilampirkan.")).toBeTruthy();
+    expect(within(kosong).queryByRole("button")).toBeNull();
+  });
+
+  test("klien: slot, unggah langsung tanpa cookie, lalu keputusan dengan ID slot; unggah gagal = keputusan tidak dikirim", async () => {
+    const dipanggil: Request[] = [];
+    const balas = (data: unknown, status = 200) =>
+      Promise.resolve(new Response(JSON.stringify({ metadata: { rc: "0000" }, data }), { status, headers: { "content-type": "application/json" } }));
+    const fetchUji = (r: Request) => {
+      dipanggil.push(r);
+      if (r.url.endsWith("/data-subject-request-evidence-upload-slots")) {
+        return balas(
+          { upload_slot_id: "slot-1", expires_at: "2027-03-01T03:10:00Z", method: "post", url: "https://storage.test/up", fields: [{ name: "key", value: "k" }], headers: [] },
+          201,
+        );
+      }
+      return balas({ request_id: ID, status: "completed", changed_at: "2027-03-01T04:00:00Z" });
+    };
+    const unggah = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>(() => Promise.resolve(new Response(null, { status: 204 })));
+    const k = buatKlienHakSubjek("token-csrf", {
+      basis: "http://bff.test/bff",
+      fetch: fetchUji as unknown as typeof fetch,
+      fetchUnggah: unggah as unknown as typeof fetch,
+    });
+    const berkas = pdf();
+    const h = await k.putuskan(ID, { hasil: "completed", tanggapan: "Selesai.", bukti: berkas });
+    expect(h.ok).toBe(true);
+    expect(dipanggil[0]?.url).toBe("http://bff.test/bff/backoffice/v1/data-subject-request-evidence-upload-slots");
+    expect(await dipanggil[0]?.text()).toBe(JSON.stringify({ content_type: "application/pdf", size_bytes: berkas.size }));
+    expect(unggah).toHaveBeenCalledTimes(1);
+    const [url, init] = unggah.mock.calls[0] ?? [];
+    expect(url).toBe("https://storage.test/up");
+    expect(init?.credentials).toBe("omit");
+    expect(await dipanggil[1]?.text()).toBe(JSON.stringify({ outcome: "completed", response: "Selesai.", evidence_upload_slot_id: "slot-1" }));
+
+    dipanggil.length = 0;
+    const gagalUnggah = buatKlienHakSubjek("t", {
+      basis: "http://bff.test/bff",
+      fetch: fetchUji as unknown as typeof fetch,
+      fetchUnggah: (() => Promise.resolve(new Response(null, { status: 403 }))) as unknown as typeof fetch,
+    });
+    const g = await gagalUnggah.putuskan(ID, { hasil: "completed", tanggapan: "Selesai.", bukti: pdf() });
+    expect(g.ok).toBe(false);
+    if (!g.ok) expect(g.isian["evidence_upload_slot_id"]).toMatch(/gagal diunggah/);
+    expect(dipanggil.map((r) => r.url)).toEqual(["http://bff.test/bff/backoffice/v1/data-subject-request-evidence-upload-slots"]);
+
+    await k.bukaBukti(ID);
+    expect(dipanggil.at(-1)?.url).toBe(`http://bff.test/bff/backoffice/v1/data-subject-requests/${ID}/evidence-download-url`);
+    expect(dipanggil.at(-1)?.method).toBe("POST");
+  });
+
+  test("pemeriksaan awal berkas: jenis, kosong, dan batas foto 5 MB / PDF 10 MB", () => {
+    expect(periksaBukti({ type: "application/pdf", size: 10 * 1024 * 1024 })).toBeNull();
+    expect(periksaBukti({ type: "application/pdf", size: 10 * 1024 * 1024 + 1 })).toBe("PDF paling besar 10 MB.");
+    expect(periksaBukti({ type: "image/png", size: 5 * 1024 * 1024 + 1 })).toBe("Foto paling besar 5 MB.");
+    expect(periksaBukti({ type: "image/jpeg", size: 1 })).toBeNull();
+    expect(periksaBukti({ type: "image/gif", size: 1 })).toMatch(/PDF, JPG, atau PNG/);
+    expect(periksaBukti({ type: "image/png", size: 0 })).toMatch(/kosong/);
   });
 });
 

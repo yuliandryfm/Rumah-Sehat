@@ -62,6 +62,8 @@ pub enum RequestError {
     UnsupportedMediaType,
     /// Validasi gagal dengan galat per isian (422, KU-01).
     Validation(Vec<FieldError>),
+    /// Kuota per akun terlampaui, misalnya slot unggah bukti per jam (429, US-1603 AC7).
+    RateLimited,
     /// Database, keyring, atau dependensi belum terpasang (503).
     Unavailable,
     /// Galat tak terduga (500); sumbernya hanya untuk log.
@@ -78,6 +80,7 @@ impl fmt::Display for RequestError {
             Self::PayloadTooLarge => f.write_str("badan terlalu besar"),
             Self::UnsupportedMediaType => f.write_str("jenis media tidak didukung"),
             Self::Validation(_) => f.write_str("data tidak valid"),
+            Self::RateLimited => f.write_str("batas laju"),
             Self::Unavailable => f.write_str("layanan tidak tersedia"),
             Self::Internal(what) => write!(f, "galat internal: {what}"),
         }
@@ -96,6 +99,7 @@ impl ApiError for RequestError {
             Self::PayloadTooLarge => codes::PAYLOAD_TOO_LARGE,
             Self::UnsupportedMediaType => codes::UNSUPPORTED_MEDIA_TYPE,
             Self::Validation(_) => codes::INVALID,
+            Self::RateLimited => codes::RATE_LIMITED,
             Self::Unavailable => codes::UNAVAILABLE,
             Self::Internal(_) => codes::INTERNAL,
         }

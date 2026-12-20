@@ -694,6 +694,7 @@ mod tests {
             | "identity-verifications"
             | "complaints"
             | "data-subject-request-summary"
+            | "data-subject-request-evidence-upload-slots"
             | "data-subject-requests" => PatientApp,
             "health-worker-licenses"
             | "health-worker-verification-reasons"
@@ -803,7 +804,9 @@ mod tests {
         // + 1 ubah data pendaftaran rekanan Menunggu verifikasi khusus Verifikator (TD-656, KEPUTUSAN-1821)
         // + 1 ganti aplikasi Back Office akun admin khusus Super Admin (CR-063, KEPUTUSAN-1850; aplikasi Umum)
         // + 1 cabut pembatasan pemrosesan khusus Petugas PDP (US-1603 AC6; aplikasi Pasien)
-        assert_eq!(entries.len(), 172);
+        // + 2 berkas bukti pengerjaan hak subjek data khusus Petugas PDP (US-1603 AC7: slot unggah, URL unduh; aplikasi
+        //   Pasien)
+        assert_eq!(entries.len(), 174);
         for ((method, path), policy) in entries {
             assert!(path.starts_with("/backoffice/v1/"), "{path}");
             // CR-063: setiap endpoint menyatakan aplikasi Back Office-nya (diperiksa terpisah dari sub-peran di bawah).

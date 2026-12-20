@@ -5,12 +5,15 @@
 
 use super::dsr_domain::{Decision, RequestStatus};
 use super::dsr_dto::DtoError;
+use super::dsr_evidence::{self as evidence, SLOT_FIELD};
 use super::dsr_service::Ctx;
 use super::dsr_staff_dto::{
-    DsrDecisionRequest, DsrOutcomeDto, DsrQueueCountsDto, DsrQueueCountsEnvelope, DsrQueueParams,
-    DsrQueueStatusDto, DsrRestrictionLiftRequest, DsrRestrictionLiftedDto,
-    DsrRestrictionLiftedEnvelope, DsrStaffDetailDto, DsrStaffDetailEnvelope, DsrStaffListEnvelope,
-    DsrStaffSummaryDto, DsrStatusChangedDto, DsrStatusChangedEnvelope, DsrUrgencyDto,
+    DsrDecisionRequest, DsrEvidenceSlotRequest, DsrEvidenceUploadSlotDto,
+    DsrEvidenceUploadSlotEnvelope, DsrEvidenceUrlDto, DsrEvidenceUrlEnvelope, DsrOutcomeDto,
+    DsrQueueCountsDto, DsrQueueCountsEnvelope, DsrQueueParams, DsrQueueStatusDto,
+    DsrRestrictionLiftRequest, DsrRestrictionLiftedDto, DsrRestrictionLiftedEnvelope,
+    DsrStaffDetailDto, DsrStaffDetailEnvelope, DsrStaffListEnvelope, DsrStaffSummaryDto,
+    DsrStatusChangedDto, DsrStatusChangedEnvelope, DsrUrgencyDto,
 };
 use super::dsr_staff_service::{self as svc, DecideInput, QueueInput, QueueStatus, UrgencyFilter};
 use super::error::RequestError;
@@ -37,6 +40,8 @@ pub(super) fn router() -> PolicyRouter<AppState> {
         .routes(policy::privacy_officer(), routes!(staff_start))
         .routes(policy::privacy_officer(), routes!(staff_decide))
         .routes(policy::privacy_officer(), routes!(staff_lift_restriction))
+        .routes(policy::privacy_officer(), routes!(staff_evidence_slot))
+        .routes(policy::privacy_officer(), routes!(staff_evidence_download))
 }
 
 fn fail(state: &AppState, cid: CorrelationId, e: RequestError) -> Response {
@@ -332,9 +337,9 @@ async fn staff_start(
         (status = 403, description = "Akun tanpa sub-peran Petugas PDP, atau token CSRF tidak sah.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 404, description = "Permintaan tidak ada.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 409, description = "Permintaan tidak berstatus Diproses (3005).", body = ErrorEnvelope, content_type = "application/json"),
-        (status = 413, description = "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).", body = ErrorEnvelope, content_type = "application/json"),
-        (status = 415, description = "Badan bukan JSON.", body = ErrorEnvelope, content_type = "application/json"),
-        (status = 422, description = "Tanggapan kosong atau terlalu panjang, kode alasan tidak sesuai hasil, penghapusan yang belum dapat diselesaikan (erasure_blocked), atau pembatasan/keberatan atas subjek yang bukan pemilik akun (restriction_subject_not_account_owner).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 413, description = "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789), atau berkas bukti melebihi batas ukuran.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 415, description = "Badan bukan JSON, atau isi berkas bukti bukan JPG/PNG/PDF aman.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 422, description = "Tanggapan kosong atau terlalu panjang, kode alasan tidak sesuai hasil, penghapusan yang belum dapat diselesaikan (erasure_blocked), pembatasan/keberatan atas subjek yang bukan pemilik akun (restriction_subject_not_account_owner), atau slot bukti tidak dapat dipakai: bukan milik pemanggil, kedaluwarsa, sudah dipakai, atau belum diunggah (evidence_upload_slot_id not_found).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
     )
 )]
@@ -367,17 +372,28 @@ async fn staff_decide(
                 )])),
         }
     );
+    let evidence_slot = tri!(
+        &state,
+        cid,
+        req.evidence_upload_slot_id
+            .as_deref()
+            .map(Uuid::parse_str)
+            .transpose()
+            .map_err(|_| invalid(SLOT_FIELD, "ID slot bukti tidak valid"))
+    );
     let c = tri!(&state, cid, ctx(&state));
     let v = tri!(
         &state,
         cid,
         svc::decide(
             &c,
+            state.files(),
             &principal,
             id,
             DecideInput {
                 decision,
                 response: &req.response,
+                evidence_upload_slot_id: evidence_slot,
             },
         )
         .await
@@ -433,6 +449,93 @@ async fn staff_lift_restriction(
         &state,
         cid,
         DsrRestrictionLiftedDto::from_view(v).map_err(dto_error)
+    );
+    no_store(ApiSuccess(Success::ok(dto).with_correlation_id(cid)).into_response())
+}
+
+/// Slot unggah berkas bukti pengerjaan (US-1603 AC7): JPG/PNG ≤ 5 MiB atau PDF ≤ 10 MiB; isinya diperiksa saat keputusan
+/// dikirim dengan `evidence_upload_slot_id`.
+#[utoipa::path(
+    post,
+    path = "/backoffice/v1/data-subject-request-evidence-upload-slots",
+    tag = "data-subject-request",
+    operation_id = "data_subject_request_evidence_upload_slot",
+    security(("bearer" = [])),
+    request_body(content = DsrEvidenceSlotRequest, content_type = "application/json"),
+    responses(
+        (status = 201, description = "Slot unggah.", body = DsrEvidenceUploadSlotEnvelope, content_type = "application/json"),
+        (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 403, description = "Akun tanpa sub-peran Petugas PDP, atau token CSRF tidak sah.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 413, description = "Ukuran yang dinyatakan melebihi batas.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 415, description = "Jenis berkas tidak didukung, atau badan bukan JSON.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 422, description = "Isian tidak valid.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 429, description = "Terlalu banyak slot unggah dalam satu jam.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
+    )
+)]
+async fn staff_evidence_slot(
+    State(state): State<AppState>,
+    Extension(cid): Extension<CorrelationId>,
+    principal: Principal,
+    body: Result<Json<DsrEvidenceSlotRequest>, JsonRejection>,
+) -> Response {
+    let Json(req) = tri!(&state, cid, body.map_err(|e| body_error(&e)));
+    let c = tri!(&state, cid, ctx(&state));
+    let t = tri!(
+        &state,
+        cid,
+        evidence::create_slot(
+            &c,
+            state.files(),
+            &principal,
+            req.content_type,
+            req.size_bytes
+        )
+        .await
+    );
+    let dto = tri!(
+        &state,
+        cid,
+        DsrEvidenceUploadSlotDto::from_ticket(t).map_err(dto_error)
+    );
+    no_store(ApiSuccess(Success::created(dto).with_correlation_id(cid)).into_response())
+}
+
+/// URL unduh berumur pendek untuk berkas bukti pengerjaan permintaan (US-1603 AC7). Pembukaan tercatat di audit trail
+/// (E-05) sebelum URL diterbitkan. Permintaan tanpa bukti dijawab `404`.
+#[utoipa::path(
+    post,
+    path = "/backoffice/v1/data-subject-requests/{request_id}/evidence-download-url",
+    tag = "data-subject-request",
+    operation_id = "data_subject_request_evidence_download_url",
+    security(("bearer" = [])),
+    params(("request_id" = String, Path, description = "ID permintaan (UUID).")),
+    responses(
+        (status = 200, description = "URL unduh berumur pendek.", body = DsrEvidenceUrlEnvelope, content_type = "application/json"),
+        (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 403, description = "Akun tanpa sub-peran Petugas PDP, atau token CSRF tidak sah.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 404, description = "Permintaan tidak ada atau tanpa berkas bukti.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
+    )
+)]
+async fn staff_evidence_download(
+    State(state): State<AppState>,
+    Extension(cid): Extension<CorrelationId>,
+    principal: Principal,
+    Path(raw): Path<String>,
+) -> Response {
+    let id = tri!(&state, cid, path_id(&raw));
+    let c = tri!(&state, cid, ctx(&state));
+    let t = tri!(
+        &state,
+        cid,
+        evidence::download_url(&c, state.files(), &principal, id).await
+    );
+    let dto = tri!(
+        &state,
+        cid,
+        DsrEvidenceUrlDto::from_ticket(t).map_err(dto_error)
     );
     no_store(ApiSuccess(Success::ok(dto).with_correlation_id(cid)).into_response())
 }

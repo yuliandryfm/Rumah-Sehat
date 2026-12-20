@@ -176,6 +176,8 @@ pub(super) struct NewResponse<'a> {
     pub(super) created_by: Uuid,
     pub(super) request_id: Uuid,
     pub(super) response_enc: &'a [u8],
+    /// Berkas bukti pengerjaan (US-1603 AC7); `None` bila tidak dilampirkan.
+    pub(super) evidence_file_id: Option<Uuid>,
     pub(super) data_key_id: Uuid,
 }
 
@@ -185,13 +187,14 @@ pub(super) async fn insert_response(
 ) -> Result<(), RepoError> {
     sqlx::query!(
         "INSERT INTO app.data_subject_request_response \
-             (id, created_at, created_by, data_subject_request_id, response_enc, data_key_id) \
-         VALUES ($1, $2, $3, $4, $5, $6)",
+             (id, created_at, created_by, data_subject_request_id, response_enc, evidence_file_id, data_key_id) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7)",
         r.id,
         r.created_at,
         r.created_by,
         r.request_id,
         r.response_enc,
+        r.evidence_file_id,
         r.data_key_id,
     )
     .execute(conn)
@@ -220,5 +223,20 @@ pub(super) async fn response(
     )
     .fetch_optional(pool)
     .await
+    .map_err(map_db)
+}
+
+/// Berkas bukti tanggapan satu permintaan (US-1603 AC7): `Ok(None)` bila belum ada tanggapan atau tanggapan tanpa bukti.
+pub(super) async fn evidence_file(
+    pool: &PgPool,
+    request_id: Uuid,
+) -> Result<Option<Uuid>, RepoError> {
+    sqlx::query_scalar!(
+        "SELECT evidence_file_id FROM app.data_subject_request_response WHERE data_subject_request_id = $1",
+        request_id,
+    )
+    .fetch_optional(pool)
+    .await
+    .map(Option::flatten)
     .map_err(map_db)
 }

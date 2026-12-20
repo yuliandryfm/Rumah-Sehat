@@ -21,12 +21,16 @@
 //!   `processing_restriction_lifted`); akun kembali ke status menurut bukti persetujuan terakhir. Keduanya di bawah kunci
 //!   persetujuan pasien yang sama dengan penarikan dan persetujuan ulang, sehingga berjalan berurutan.
 //!
+//! - Bukti pengerjaan (US-1603 AC7): keputusan dapat melampirkan satu berkas bukti (modul [`super::dsr_evidence`]);
+//!   `stored_file` dan `evidence_file_id` ditulis di transaksi keputusan, E-13 keputusan memuat `evidence_file_id`.
+//!
 //! Tidak pernah mencatat isi keterangan, isi tanggapan, nomor permintaan, atau ID subjek di application log.
 
 use super::dsr_domain::{
     Actor, DataSubjectRequestType, Decision, RequestRules, RequestStatus, RestrictionLiftReason,
     URGENT_WINDOW, Urgency, applies_restriction, completion_blocked, normalize_response, urgency,
 };
+use super::dsr_evidence as evidence;
 use super::dsr_repo::{EventDetails, RepoError, RequestStatusStore};
 use super::dsr_service::{
     Ctx, DATA_SUBJECT_REQUEST_OBJECT, ResponseView, audit_code, audited_error, crypto_error,
@@ -38,6 +42,7 @@ use super::grant_repo;
 use super::withdraw_repo;
 use super::withdraw_service::WITHDRAWABLE_TYPE;
 use crate::modules::notification::api::{NotificationEvent, notify_patient};
+use crate::modules::platform::api::{FileStorage, ValidatedUpload};
 use crate::modules::profile::api::{
     self as profile, ProcessingStatus, ProcessingStatusChange, ProcessingStatusError,
 };
@@ -55,6 +60,7 @@ use status_flow::TransitionError;
 use std::convert::Infallible;
 use std::fmt;
 use std::net::IpAddr;
+use std::sync::Arc;
 use time::OffsetDateTime;
 
 const OPENED_ACTION: &str = "data_subject_request_opened";
@@ -262,6 +268,8 @@ pub(super) struct StaffView {
     pub(super) detail: Option<String>,
     pub(super) stages: Vec<StaffStage>,
     pub(super) response: Option<ResponseView>,
+    /// Tanggapan melampirkan berkas bukti pengerjaan (US-1603 AC7); dibuka lewat URL unduh tersendiri.
+    pub(super) evidence_attached: bool,
     /// Status pemrosesan akun pasien pemohon saat ini (US-1603 AC6); `None` bila pasien sudah terhapus.
     pub(super) processing_status: Option<ProcessingStatus>,
 }
@@ -272,12 +280,13 @@ impl fmt::Debug for StaffView {
             .field("summary", &self.summary)
             .field("stages", &self.stages)
             .field("response", &self.response)
+            .field("evidence_attached", &self.evidence_attached)
             .field("processing_status", &self.processing_status)
             .finish_non_exhaustive()
     }
 }
 
-fn client_ip(p: &Principal) -> Result<IpAddr, RequestError> {
+pub(super) fn client_ip(p: &Principal) -> Result<IpAddr, RequestError> {
     p.client_ip().ok_or_else(|| {
         tracing::error!("data_subject_request_client_ip_missing");
         RequestError::Internal("client_ip_missing")
@@ -297,7 +306,7 @@ fn staff_actor(p: &Principal) -> Result<AuditActor, RequestError> {
     ))
 }
 
-fn staff_context(p: &Principal, ip: IpAddr) -> AuditContext {
+pub(super) fn staff_context(p: &Principal, ip: IpAddr) -> AuditContext {
     AuditContext::new(
         p.correlation_id(),
         Source::component(SourceComponent::Backoffice).ip(ip),
@@ -368,6 +377,7 @@ pub(super) async fn staff_request(
     };
     let detail = open_detail(ctx, request_id).await?;
     let response = open_response(ctx, request_id).await?;
+    let evidence_attached = repo::evidence_file(ctx.pool, request_id).await?.is_some();
     Ok(StaffView {
         summary,
         reauthenticated_at: row.reauthenticated_at,
@@ -375,6 +385,7 @@ pub(super) async fn staff_request(
         detail,
         stages,
         response,
+        evidence_attached,
         processing_status,
     })
 }
@@ -466,25 +477,30 @@ pub(super) async fn start(
 pub(super) struct DecideInput<'a> {
     pub(super) decision: Decision,
     pub(super) response: &'a str,
+    /// Slot unggah berkas bukti pengerjaan yang sudah diunggah (US-1603 AC7); opsional.
+    pub(super) evidence_upload_slot_id: Option<Uuid>,
 }
 
 impl fmt::Debug for DecideInput<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("DecideInput")
             .field("decision", &self.decision)
+            .field("evidence", &self.evidence_upload_slot_id.is_some())
             .finish_non_exhaustive()
     }
 }
 
 /// US-1603 AC3, AC7: Petugas PDP menyelesaikan atau menolak permintaan yang sedang diproses dengan tanggapan tertulis
-/// (dan kode alasan untuk penolakan). Tanggapan tersimpan terenkripsi dan tampil di detail permintaan pasien.
+/// (dan kode alasan untuk penolakan). Tanggapan tersimpan terenkripsi dan tampil di detail permintaan pasien. Berkas
+/// bukti pengerjaan (opsional, AC7) divalidasi sebelum transaksi dan dicatat di transaksi keputusan; keputusan yang gagal
+/// membuang berkasnya.
 pub(super) async fn decide(
     ctx: &Ctx<'_>,
+    storage: &FileStorage,
     principal: &Principal,
     request_id: Uuid,
     input: DecideInput<'_>,
 ) -> Result<StatusChanged, RequestError> {
-    let now = ctx.clock.now();
     let Some(row) = repo::staff_request(ctx.pool, request_id).await? else {
         return Err(RequestError::NotFound);
     };
@@ -510,12 +526,58 @@ pub(super) async fn decide(
         )]));
     }
     let text = normalize_response(input.response).map_err(|e| RequestError::Validation(vec![e]))?;
-    let ip = client_ip(principal)?;
     // Status dibaca ulang di transaksi oleh status-flow; pemeriksaan awal ini hanya menghindari panggilan Transit untuk
     // permintaan yang jelas tidak sedang diproses.
     if RequestStatus::parse(&row.status) != Some(RequestStatus::InProgress) {
         return Err(RequestError::StatusConflict);
     }
+    let upload = match input.evidence_upload_slot_id {
+        None => None,
+        Some(slot) => Some(evidence::validate(ctx, storage, principal, slot).await?),
+    };
+    let checked = CheckedDecision {
+        request_id,
+        decision: input.decision,
+        restricts,
+        text,
+        upload: upload.clone(),
+    };
+    let result = commit_decision(ctx, principal, checked).await;
+    if result.is_err()
+        && let Some(u) = upload
+    {
+        evidence::discard(ctx.clock, storage, u).await;
+    }
+    result
+}
+
+/// Keputusan yang masukannya dan berkas buktinya (bila ada) sudah diperiksa. `Debug` tidak diturunkan: memuat
+/// tanggapan (PII).
+struct CheckedDecision {
+    request_id: Uuid,
+    decision: Decision,
+    /// Selesai atas pembatasan/keberatan: akun pasien dibatasi (AC6).
+    restricts: bool,
+    text: String,
+    upload: Option<Arc<ValidatedUpload>>,
+}
+
+/// Sisa keputusan: enkripsi tanggapan (Transit di luar transaksi, KEPUTUSAN-125) lalu satu `in_audited_tx` berisi
+/// transisi status, berkas bukti, tanggapan, pembatasan, pemberitahuan, dan E-13.
+async fn commit_decision(
+    ctx: &Ctx<'_>,
+    principal: &Principal,
+    checked: CheckedDecision,
+) -> Result<StatusChanged, RequestError> {
+    let CheckedDecision {
+        request_id,
+        decision,
+        restricts,
+        text,
+        upload,
+    } = checked;
+    let now = ctx.clock.now();
+    let ip = client_ip(principal)?;
     let data_key_id = {
         let detail = super::dsr_repo::detail(ctx.pool, request_id).await?;
         detail.data_key_id
@@ -537,7 +599,6 @@ pub(super) async fn decide(
     let audit_ctx = staff_context(principal, ip);
     let account_id = principal.account_id();
     let correlation_id = principal.correlation_id();
-    let decision = input.decision;
     let to = decision.status();
     in_audited_tx(ctx.pool, ctx.clock, move |conn| {
         Box::pin(async move {
@@ -563,6 +624,12 @@ pub(super) async fn decide(
                 status_flow::transition(&mut store, &RequestRules::new(Actor::PrivacyOfficer), to)
                     .await
                     .map_err(staff_transition_error)?;
+            let evidence_file_id = match &upload {
+                None => None,
+                Some(u) => {
+                    Some(evidence::record(&mut *conn, &FixedClock::new(now), u, request_id).await?)
+                }
+            };
             repo::insert_response(
                 &mut *conn,
                 &NewResponse {
@@ -571,6 +638,7 @@ pub(super) async fn decide(
                     created_by: account_id,
                     request_id,
                     response_enc: &response_enc,
+                    evidence_file_id,
                     data_key_id,
                 },
             )
@@ -625,6 +693,13 @@ pub(super) async fn decide(
                     "reason_code",
                     None,
                     Some(code_value(reason)?),
+                ));
+            }
+            if let Some(file_id) = evidence_file_id {
+                event = event.change(FieldChange::new(
+                    "evidence_file_id",
+                    None,
+                    Some(Value::Uuid(file_id)),
                 ));
             }
             events.insert(0, event.outcome(Outcome::success()).context(&audit_ctx));

@@ -4,10 +4,11 @@ import { RC } from "@rs/api-client";
 import { Alert, Badge, Button, Card, Dialog, Icon, RadioCard, RadioCardGroup } from "@rs/ui";
 import Link from "next/link";
 import { useCallback, useEffect, useId, useMemo, useState } from "react";
-import { buatKlienHakSubjek, type Gagal, type KlienHakSubjek } from "../../lib/hak-subjek/klien.ts";
+import { ISIAN_BUKTI, buatKlienHakSubjek, type Gagal, type KlienHakSubjek } from "../../lib/hak-subjek/klien.ts";
 import {
   BATAS_TANGGAPAN,
   CATATAN_JENIS,
+  JENIS_BUKTI,
   CATATAN_PEMBATASAN_KELUARGA,
   LABEL_ALASAN,
   LABEL_ALASAN_CABUT,
@@ -23,6 +24,7 @@ import {
   alasanCabutUntuk,
   bolehSelesai,
   membatasi,
+  periksaBukti,
   labelAlasan,
   formatSisa,
   formatWib,
@@ -39,6 +41,8 @@ export interface DetailHakSubjekProps {
   readonly requestId: string;
   /** Hanya untuk test. */
   readonly klien?: KlienHakSubjek;
+  /** Hanya untuk test: pengganti `window.open` saat membuka bukti. */
+  readonly bukaUrl?: (url: string) => void;
 }
 
 function Remah() {
@@ -83,7 +87,7 @@ const PESAN_SUDAH_DICABUT = "Akun pasien tidak sedang dibatasi, mungkin pembatas
  * keterangan pemohon, riwayat status, lalu tindakan sesuai status: mulai proses (Diterima) atau keputusan dengan
  * tanggapan tertulis (Diproses). Tanggapan tampil di aplikasi pasien. Pembukaan halaman tercatat E-05 di server.
  */
-export function DetailHakSubjek({ csrfToken, requestId, klien }: DetailHakSubjekProps) {
+export function DetailHakSubjek({ csrfToken, requestId, klien, bukaUrl }: DetailHakSubjekProps) {
   const api = useMemo(() => klien ?? buatKlienHakSubjek(csrfToken), [klien, csrfToken]);
   const [detail, setDetail] = useState<Detail | null>(null);
   const [galat, setGalat] = useState<Gagal | null>(null);
@@ -93,6 +97,9 @@ export function DetailHakSubjek({ csrfToken, requestId, klien }: DetailHakSubjek
   const [hasil, setHasil] = useState<"completed" | "rejected" | "">("");
   const [alasan, setAlasan] = useState<AlasanTolak | "">("");
   const [tanggapan, setTanggapan] = useState("");
+  const [bukti, setBukti] = useState<File | null>(null);
+  // Kunci input berkas: diganti untuk mengosongkan pilihan berkas setelah keputusan terkirim.
+  const [kunciBukti, setKunciBukti] = useState(0);
   const [galatIsian, setGalatIsian] = useState<Record<string, string>>({});
   // Galat per isian hilang begitu isian itu diubah, supaya pesan merah tidak tertinggal di isian yang sudah benar.
   const hapusGalat = (kunci: string): void => {
@@ -106,6 +113,7 @@ export function DetailHakSubjek({ csrfToken, requestId, klien }: DetailHakSubjek
   const [konfirmasiCabut, setKonfirmasiCabut] = useState(false);
   const idAlasan = useId();
   const idTanggapan = useId();
+  const idBukti = useId();
 
   const muat = useCallback(async () => {
     const h = await api.detail(requestId);
@@ -173,6 +181,8 @@ export function DetailHakSubjek({ csrfToken, requestId, klien }: DetailHakSubjek
     if (hasil === "") g["outcome"] = "Pilih hasil: Selesai atau Tolak.";
     if (hasil === "rejected" && alasan === "") g["reason_code"] = "Pilih alasan penolakan.";
     if (tanggapan.trim() === "") g["response"] = "Tanggapan kepada pasien wajib diisi.";
+    const masalahBukti = bukti === null ? null : periksaBukti(bukti);
+    if (masalahBukti !== null) g["bukti"] = masalahBukti;
     setGalatIsian(g);
     return Object.keys(g).length === 0;
   };
@@ -185,18 +195,25 @@ export function DetailHakSubjek({ csrfToken, requestId, klien }: DetailHakSubjek
       hasil,
       tanggapan,
       ...(hasil === "rejected" && alasan !== "" ? { alasan } : {}),
+      ...(bukti === null ? {} : { bukti }),
     });
     setSibuk(false);
     setKonfirmasi(false);
     if (!h.ok) {
       setGalatAksi(h);
-      setGalatIsian({ ...h.isian });
+      // Galat berkas dari API (slot, jenis, ukuran) ditampilkan di isian berkas bukti.
+      const isian: Record<string, string> = {};
+      for (const [k, v] of Object.entries(h.isian)) isian[ISIAN_BUKTI.includes(k) ? "bukti" : k] = v;
+      if (bukti !== null && (h.status === 413 || h.status === 415)) isian["bukti"] = h.pesan;
+      setGalatIsian(isian);
       if (h.status === 409) await muat();
       return;
     }
     setGalatAksi(null);
     setGalatIsian({});
     setTanggapan("");
+    setBukti(null);
+    setKunciBukti((k) => k + 1);
     setInfo(
       hasil === "completed"
         ? jenisMembatasi
@@ -229,6 +246,18 @@ export function DetailHakSubjek({ csrfToken, requestId, klien }: DetailHakSubjek
     setAlasanCabut("");
     setInfo(`Pembatasan dicabut. Status akun pasien: ${LABEL_PEMROSESAN[h.data.processing_status]}.`);
     await muat();
+  };
+
+  const bukaBukti = async () => {
+    setInfo(null);
+    const h = await api.bukaBukti(d.request_id);
+    if (!h.ok) {
+      setGalatAksi(h.status === 404 ? { ...h, pesan: "Berkas bukti tidak ditemukan untuk permintaan ini." } : h);
+      return;
+    }
+    setGalatAksi(null);
+    if (bukaUrl !== undefined) bukaUrl(h.data.url);
+    else window.open(h.data.url, "_blank", "noopener,noreferrer");
   };
 
   const sisaKarakter = BATAS_TANGGAPAN - tanggapan.length;
@@ -380,6 +409,36 @@ export function DetailHakSubjek({ csrfToken, requestId, klien }: DetailHakSubjek
                     </p>
                   )}
                 </div>
+                <div className="rs-field">
+                  <label className="rs-field__label" htmlFor={idBukti}>
+                    Berkas bukti pengerjaan (opsional)
+                  </label>
+                  <input
+                    key={kunciBukti}
+                    id={idBukti}
+                    className="rs-field__input"
+                    type="file"
+                    accept={JENIS_BUKTI.join(",")}
+                    aria-describedby={`${idBukti}-bantu`}
+                    aria-invalid={galatIsian["bukti"] === undefined ? undefined : true}
+                    onChange={(e) => {
+                      setBukti(e.target.files?.[0] ?? null);
+                      hapusGalat("bukti");
+                    }}
+                  />
+                  <p id={`${idBukti}-bantu`} className="bo-bantu">
+                    Mis. surat tanggapan yang dikirim di luar sistem atau tangkapan layar hasil perbaikan. PDF paling besar 10 MB, JPG atau PNG paling besar
+                    5 MB. Hanya untuk catatan internal Petugas PDP; tidak dikirim ke pasien.
+                  </p>
+                  {galatIsian["bukti"] === undefined ? null : (
+                    <p role="alert" className="rs-field__error">
+                      <span aria-hidden="true" className="rs-field__error-icon">
+                        !
+                      </span>
+                      <span>{galatIsian["bukti"]}</span>
+                    </p>
+                  )}
+                </div>
                 <div className="bo-aksi">
                   <Button
                     variant={hasil === "rejected" ? "destructive" : "primary"}
@@ -455,6 +514,24 @@ export function DetailHakSubjek({ csrfToken, requestId, klien }: DetailHakSubjek
                 <p className="bo-sub">Isi tanggapan sudah dimusnahkan sesuai retensi.</p>
               ) : (
                 <p className="bo-teks-panjang">{d.response.text}</p>
+              )}
+            </section>
+          )}
+
+          {d.response === null ? null : (
+            <section className="bo-panel" aria-labelledby="judul-bukti">
+              <h2 id="judul-bukti">Bukti pengerjaan</h2>
+              {d.evidence_attached ? (
+                <>
+                  <div className="bo-aksi">
+                    <Button variant="secondary" onClick={() => void bukaBukti()}>
+                      Buka bukti
+                    </Button>
+                  </div>
+                  <p className="bo-bantu">Catatan internal, tidak tampil ke pasien. Tautan berlaku singkat dan setiap pembukaan tercatat di audit trail.</p>
+                </>
+              ) : (
+                <p className="bo-sub">Tidak ada berkas bukti yang dilampirkan.</p>
               )}
             </section>
           )}
@@ -548,6 +625,7 @@ export function DetailHakSubjek({ csrfToken, requestId, klien }: DetailHakSubjek
         }
       >
         {hasil === "rejected" && alasan !== "" ? <p>Alasan: {LABEL_ALASAN[alasan]}</p> : null}
+        <p>{bukti === null ? "Tanpa berkas bukti pengerjaan." : "Berkas bukti pengerjaan ikut diunggah dan disimpan sebagai catatan internal."}</p>
       </Dialog>
 
       <Dialog

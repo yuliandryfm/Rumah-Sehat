@@ -96,6 +96,23 @@ export const LABEL_PELAKU: Record<string, string> = {
 /** Batas tanggapan (karakter), sama dengan validasi API. */
 export const BATAS_TANGGAPAN = 4000;
 
+/** Jenis berkas bukti pengerjaan yang diterima (US-1603 AC7; isi tetap diperiksa backend). */
+export const JENIS_BUKTI = ["application/pdf", "image/jpeg", "image/png"] as const;
+const BATAS_FOTO = 5 * 1024 * 1024;
+const BATAS_PDF = 10 * 1024 * 1024;
+
+/**
+ * Pemeriksaan awal berkas bukti di browser (NFR-SEC-08: foto ≤ 5 MB, PDF ≤ 10 MB), supaya Petugas PDP tidak menunggu
+ * unggahan yang pasti ditolak. `null` = boleh diunggah; backend tetap memeriksa isinya.
+ */
+export function periksaBukti(berkas: { readonly type: string; readonly size: number }): string | null {
+  if (!(JENIS_BUKTI as readonly string[]).includes(berkas.type)) return "Berkas bukti harus PDF, JPG, atau PNG.";
+  if (berkas.size === 0) return "Berkas bukti kosong. Pilih berkas lain.";
+  const batas = berkas.type === "application/pdf" ? BATAS_PDF : BATAS_FOTO;
+  if (berkas.size > batas) return berkas.type === "application/pdf" ? "PDF paling besar 10 MB." : "Foto paling besar 5 MB.";
+  return null;
+}
+
 /**
  * Catatan per jenis untuk Petugas PDP saat memutuskan. Hanya menjelaskan apa yang dilakukan dan belum dilakukan sistem
  * di rilis ini; tidak mengubah aturan (API tetap memutuskan).

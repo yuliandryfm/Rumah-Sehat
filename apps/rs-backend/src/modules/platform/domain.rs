@@ -189,6 +189,11 @@ pub enum UploadPurpose {
     /// `data_export`. Tidak pernah diunggah klien (slot unggah ditolak, [`Self::allows`] selalu `false`); berkas ditulis
     /// lewat `api::upload_generated_file` dan dibuka pemiliknya lewat `api::issue_download_url`.
     DataExport,
+    /// Berkas bukti pengerjaan permintaan hak subjek data yang diunggah Petugas PDP saat memutuskan (US-1603 AC7, DD
+    /// A17.4 `data_subject_request_response.evidence_file_id`, "Bucket `export`"), kategori
+    /// `data_subject_request_evidence`, wadah retensi `data_subject_request`. Foto JPG/PNG atau PDF dengan pemeriksaan
+    /// konten aktif (seperti bukti lain yang diunggah admin).
+    DataSubjectRequestEvidence,
 }
 
 impl UploadPurpose {
@@ -203,7 +208,7 @@ impl UploadPurpose {
             Self::PartnerLicenseDocument => LogicalBucket::LicenseDocument,
             Self::HealthWorkerLicenseDocument => LogicalBucket::LicenseDocument,
             Self::ComplaintPhoto => LogicalBucket::ClaimEvidence,
-            Self::DataExport => LogicalBucket::Export,
+            Self::DataExport | Self::DataSubjectRequestEvidence => LogicalBucket::Export,
         }
     }
 
@@ -220,6 +225,7 @@ impl UploadPurpose {
             Self::HealthWorkerLicenseDocument => "health_worker_license_document",
             Self::ComplaintPhoto => "complaint_photo",
             Self::DataExport => "data_export",
+            Self::DataSubjectRequestEvidence => "data_subject_request_evidence",
         }
     }
 
@@ -239,7 +245,8 @@ impl UploadPurpose {
             | Self::BankTransferProof
             | Self::PartnerBankDocument
             | Self::PartnerLicenseDocument
-            | Self::HealthWorkerLicenseDocument => true,
+            | Self::HealthWorkerLicenseDocument
+            | Self::DataSubjectRequestEvidence => true,
             // Berkas buatan sistem: tidak ada jalur unggah klien.
             Self::DataExport => false,
         }
@@ -590,6 +597,23 @@ mod tests {
         assert!(UploadPurpose::ComplaintPhoto.allows(FileFormat::Jpeg));
         assert!(UploadPurpose::ComplaintPhoto.allows(FileFormat::Png));
         assert!(!UploadPurpose::ComplaintPhoto.allows(FileFormat::Pdf));
+        // trace: US-1603 AC7 (bukti pengerjaan hak subjek data: bucket export DD A17.4, kategori sendiri, foto atau PDF;
+        // berbeda kategori dengan salinan data US-1604 sehingga endpoint unduh salinan tidak dapat membukanya).
+        assert_eq!(
+            UploadPurpose::DataSubjectRequestEvidence.bucket(),
+            LogicalBucket::Export
+        );
+        assert_eq!(
+            UploadPurpose::DataSubjectRequestEvidence.category(),
+            "data_subject_request_evidence"
+        );
+        assert_ne!(
+            UploadPurpose::DataSubjectRequestEvidence.category(),
+            UploadPurpose::DataExport.category()
+        );
+        for f in [FileFormat::Jpeg, FileFormat::Png, FileFormat::Pdf] {
+            assert!(UploadPurpose::DataSubjectRequestEvidence.allows(f));
+        }
         for b in LogicalBucket::ALL {
             assert_eq!(LogicalBucket::parse(b.as_str()), Some(b));
         }

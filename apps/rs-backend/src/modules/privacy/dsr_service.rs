@@ -57,6 +57,7 @@ pub(super) static DATA_SUBJECT_REQUEST_OBJECT: ObjectPolicy = ObjectPolicy::non_
         FieldRule::value("request_type"),
         FieldRule::value("status"),
         FieldRule::value("reason_code"),
+        FieldRule::value("evidence_file_id"),
     ],
 );
 
