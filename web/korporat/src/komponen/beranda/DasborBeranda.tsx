@@ -174,7 +174,7 @@ function AlertJatuhTempo({ r }: { readonly r: RingkasanBeranda }) {
         {satu
           ? `${pertama.invoice_number} untuk ${pertama.service_name} jatuh tempo ${formatTanggalHari(pertama.due_date)}. `
           : "Segera selesaikan pembayaran invoice yang lewat jatuh tempo. "}
-        Bila Anda sudah transfer, status berubah setelah transfer diperiksa Keuangan Ruang Sehat.
+        Pilih metode pembayaran di halaman invoice; status menjadi Lunas setelah pembayaran dikonfirmasi.
       </p>
       <Link className="rs-btn rs-btn--secondary kp-alert-aksi" href={satu ? ruteInvoice(pertama.invoice_number) : "/tagihan"} prefetch={false}>
         {satu ? "Lihat invoice" : "Lihat tagihan"}
@@ -222,8 +222,10 @@ function PesananTerbaru({ pesanan, galat }: { readonly pesanan: readonly Ringkas
           <thead>
             <tr>
               <th scope="col">Layanan dan rekanan</th>
-              <th scope="col">Pelaksanaan</th>
-              <th scope="col" className="kp-kol-status">
+              <th scope="col" className="kp-dasbor-kol-lebar">
+                Pelaksanaan
+              </th>
+              <th scope="col" className="kp-kol-status kp-dasbor-kol-lebar">
                 Status
               </th>
               <ChevronHeader />
@@ -248,13 +250,18 @@ function PesananTerbaru({ pesanan, galat }: { readonly pesanan: readonly Ringkas
                           }
                           secondary={p.partner_name}
                         />
+                        {/* Ponsel (<600 px): pelaksanaan dan status di bawah nama layanan, bukan kolom yang terpotong. */}
+                        <span className="kp-dasbor-ponsel">
+                          <SelPelaksanaan status={p.status} mulai={p.schedule_starts_at} zona={p.schedule_time_zone} />
+                          <StatusBadge tone={s.tone} label={s.label} />
+                        </span>
                       </span>
                     </span>
                   </td>
-                  <td>
+                  <td className="kp-dasbor-kol-lebar">
                     <SelPelaksanaan status={p.status} mulai={p.schedule_starts_at} zona={p.schedule_time_zone} />
                   </td>
-                  <td>
+                  <td className="kp-dasbor-kol-lebar">
                     <StatusBadge tone={s.tone} label={s.label} />
                   </td>
                   <ChevronCell />
@@ -411,8 +418,8 @@ export interface DasborBerandaProps {
  * pesanan" dan "Kelola peserta"; peringatan invoice lewat jatuh tempo; "Perlu tindakan" (invoice belum dibayar, pesanan
  * menunggu pembayaran); ringkasan (peserta dan grup, pesanan per status, nilai pesanan tahun ini, Tim HR dengan tautan
  * "Undang rekan HR"); kartu layanan; pesanan terbaru; invoice perlu dibayar. Angka seluruhnya dari server; tanpa hasil
- * pemeriksaan atau data kesehatan apa pun (BR-143). "Peserta dengan data belum lengkap" belum tampil karena aturannya
- * belum ada `[TIDAK DIKETAHUI]`.
+ * pemeriksaan atau data kesehatan apa pun (BR-143). Tanpa butir "peserta dengan data belum lengkap" (KEPUTUSAN-1884,
+ * owner B: data wajib peserta sudah dipaksa saat input).
  */
 export function DasborBeranda({ csrfToken, klien, sekarang, arahkan }: DasborBerandaProps) {
   const api = useMemo(() => klien ?? buatKlienBeranda(csrfToken), [klien, csrfToken]);

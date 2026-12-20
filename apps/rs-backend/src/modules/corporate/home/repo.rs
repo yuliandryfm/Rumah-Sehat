@@ -113,6 +113,11 @@ pub(super) struct UnpaidInvoiceRow {
 }
 
 /// Invoice belum lunas perusahaan `client_id`, jatuh tempo terdekat dulu, paling banyak `limit`.
+///
+/// Himpunan baris sama dengan [`unpaid_totals`] (TD-574): baris invoice ke-1 di-LEFT JOIN karena skema tidak menjamin
+/// invoice punya baris, dan nama layanan jatuh ke `service_name` harga terkunci pesanannya. Harga terkunci selalu ada:
+/// `b2b_invoice.corporate_order_id` ber-FK ke `corporate_order_price_lock` (`fk_b2b_invoice_corporate_order_id_price_lock`),
+/// jadi JOIN biasa ke sana tidak membuang invoice apa pun.
 pub(super) async fn unpaid_invoices(
     pool: &PgPool,
     client_id: Uuid,
@@ -120,11 +125,12 @@ pub(super) async fn unpaid_invoices(
 ) -> Result<Vec<UnpaidInvoiceRow>, sqlx::Error> {
     sqlx::query_as!(
         UnpaidInvoiceRow,
-        r#"SELECT i.id, i.invoice_number, i.corporate_order_id, l.description AS service_name, i.due_date,
-                  i.total_idr, s.status
+        r#"SELECT i.id, i.invoice_number, i.corporate_order_id,
+                  COALESCE(l.description, pl.service_name) AS "service_name!", i.due_date, i.total_idr, s.status
            FROM app.b2b_invoice i
            JOIN app.b2b_invoice_state s ON s.b2b_invoice_id = i.id AND s.corporate_client_id = i.corporate_client_id
-           JOIN app.b2b_invoice_line l ON l.b2b_invoice_id = i.id AND l.line_no = 1
+           JOIN app.corporate_order_price_lock pl ON pl.corporate_order_id = i.corporate_order_id
+           LEFT JOIN app.b2b_invoice_line l ON l.b2b_invoice_id = i.id AND l.line_no = 1
            WHERE i.corporate_client_id = $1 AND s.status IN ('issued', 'overdue')
            ORDER BY i.due_date, i.issued_at, i.id
            LIMIT $2"#,

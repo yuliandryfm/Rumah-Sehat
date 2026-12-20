@@ -3,9 +3,9 @@ import { amplopGalat } from "@rs/api-client/testing";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { galat } from "../../lib/hr/klien.ts";
-import { isiBeranda } from "../../lib/beranda/model.ts";
+import { isiBeranda, type MuatanDokumen } from "../../lib/beranda/model.ts";
 import type { KlienBeranda } from "../../lib/beranda/klien.ts";
-import type { KlienVerifikasi, Muatan, Ringkasan } from "../../lib/verifikasi/klien.ts";
+import type { KlienVerifikasi, Ringkasan } from "../../lib/verifikasi/klien.ts";
 import * as halaman from "../../app/(terautentikasi)/page.tsx";
 import { Beranda } from "./Beranda.tsx";
 
@@ -39,14 +39,14 @@ const ringkasan = (o: Partial<Ringkasan> = {}): Ringkasan => ({
 
 const ok = <T,>(data: T) => Promise.resolve({ ok: true as const, data });
 const gagal = (status: number, kode?: string) => Promise.resolve(galat(status, kode === undefined ? {} : amplopGalat(kode)));
-const dokumen = (r: Ringkasan): Muatan => ({ jenis: "dokumen", ringkasan: r });
+const dokumen = (r: Ringkasan): MuatanDokumen => ({ jenis: "dokumen", ringkasan: r });
 
 function klien(muat: KlienVerifikasi["muat"]): KlienVerifikasi {
   const tak = () => Promise.reject(new Error("tidak dipakai Beranda"));
   return { muat, unggah: tak, urlUnduh: tak, ajukanUlang: tak, koreksiDanAjukanUlang: tak };
 }
 
-const KASUS: readonly (readonly [string, Muatan, string, string, string, string])[] = [
+const KASUS: readonly (readonly [string, MuatanDokumen, string, string, string, string])[] = [
   ["dokumen belum lengkap", dokumen(ringkasan({ documents: DOK(true, false, false) })), "Lengkapi dokumen perusahaan", "Unggah dokumen", "/verifikasi", "Menunggu verifikasi"],
   ["menunggu verifikasi (dokumen lengkap)", dokumen(ringkasan({ complete: true, documents: DOK(true, true, true) })), "Dokumen sedang diperiksa", "Lihat status pemeriksaan", "/verifikasi", "Menunggu verifikasi"],
   ["ditolak", dokumen(ringkasan({ status: "rejected", complete: true, rejection_reason: "authority_proof_insufficient", documents: DOK(true, true, true) })), "Pengajuan perlu diperbaiki", "Perbaiki dan ajukan ulang", "/verifikasi", "Ditolak"],

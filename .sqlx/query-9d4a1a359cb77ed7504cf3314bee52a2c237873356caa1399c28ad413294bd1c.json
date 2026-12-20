@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT i.id, i.invoice_number, i.corporate_order_id, l.description AS service_name, i.due_date,\n                  i.total_idr, s.status\n           FROM app.b2b_invoice i\n           JOIN app.b2b_invoice_state s ON s.b2b_invoice_id = i.id AND s.corporate_client_id = i.corporate_client_id\n           JOIN app.b2b_invoice_line l ON l.b2b_invoice_id = i.id AND l.line_no = 1\n           WHERE i.corporate_client_id = $1 AND s.status IN ('issued', 'overdue')\n           ORDER BY i.due_date, i.issued_at, i.id\n           LIMIT $2",
+  "query": "SELECT i.id, i.invoice_number, i.corporate_order_id,\n                  COALESCE(l.description, pl.service_name) AS \"service_name!\", i.due_date, i.total_idr, s.status\n           FROM app.b2b_invoice i\n           JOIN app.b2b_invoice_state s ON s.b2b_invoice_id = i.id AND s.corporate_client_id = i.corporate_client_id\n           JOIN app.corporate_order_price_lock pl ON pl.corporate_order_id = i.corporate_order_id\n           LEFT JOIN app.b2b_invoice_line l ON l.b2b_invoice_id = i.id AND l.line_no = 1\n           WHERE i.corporate_client_id = $1 AND s.status IN ('issued', 'overdue')\n           ORDER BY i.due_date, i.issued_at, i.id\n           LIMIT $2",
   "describe": {
     "columns": [
       {
@@ -38,14 +38,9 @@
       },
       {
         "ordinal": 3,
-        "name": "service_name",
+        "name": "service_name!",
         "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "b2b_invoice_line",
-            "name": "description"
-          }
-        }
+        "origin": "Expression"
       },
       {
         "ordinal": 4,
@@ -91,11 +86,11 @@
       false,
       false,
       false,
-      false,
+      null,
       false,
       false,
       false
     ]
   },
-  "hash": "4f87decb265501b9b4171bd2bb8972bdfda55b136303d8053b910d7585d82f40"
+  "hash": "9d4a1a359cb77ed7504cf3314bee52a2c237873356caa1399c28ad413294bd1c"
 }

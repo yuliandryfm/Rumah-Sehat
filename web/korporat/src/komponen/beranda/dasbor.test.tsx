@@ -168,6 +168,10 @@ describe("DasborBeranda: perusahaan Aktif dengan data (KEPUTUSAN-1439, ringkasan
     const tautan = screen.getByRole("link", { name: "Lihat invoice" });
     expect(tautan.getAttribute("href")).toContain("INV-RS-2026-000101");
     expect(screen.getByText(/INV-RS-2026-000101 untuk Paket MCU dasar jatuh tempo Jumat, 4 Desember 2026/)).toBeDefined();
+    // CR-057: invoice dibayar lewat payment gateway di halaman invoice; transfer manual (US-1910) Won't untuk korporat.
+    const peringatan = screen.getByText("1 invoice lewat jatuh tempo").closest("[role]")?.textContent ?? "";
+    expect(peringatan).toContain("Pilih metode pembayaran di halaman invoice");
+    expect(peringatan).not.toMatch(/transfer|Keuangan Ruang Sehat/);
   });
 
   test("beberapa invoice lewat jatuh tempo → peringatan umum menaut ke Tagihan", async () => {

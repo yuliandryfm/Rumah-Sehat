@@ -19,7 +19,7 @@ mod common;
 use common::{
     ADMIN_AUD, ADMIN_ISS, KORPORAT_AUD, KORPORAT_ISS, PASIEN_AUD, PASIEN_ISS, Resp, TestKeys, token,
 };
-use foundation::{SystemClock, Uuid, new_id};
+use foundation::{Clock, SystemClock, Uuid, new_id};
 use observability::EnvSource;
 use rs_backend::app::{AppServices, AppState};
 use serde_json::Value;
@@ -27,6 +27,7 @@ use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 use std::net::SocketAddr;
 use std::sync::Arc;
+use time::{Date, Duration, OffsetDateTime, UtcOffset};
 
 const ME: &str = "/v1/corporate/me";
 const SUMMARY: &str = "/v1/corporate/home-summary";
@@ -185,14 +186,26 @@ async fn insert_offer(pool: &PgPool) -> Offer {
 }
 
 /// Pesanan Menunggu pembayaran (status versi 1) dengan harga terkunci 10 peserta, dibuat `days_ago` hari lalu.
-async fn insert_order(pool: &PgPool, client: Uuid, hr: Uuid, o: &Offer, days_ago: i32) -> Uuid {
+async fn insert_order(pool: &PgPool, client: Uuid, hr: Uuid, o: &Offer, days_ago: i64) -> Uuid {
+    let at = SystemClock.now() - Duration::days(days_ago);
+    insert_order_at(pool, client, hr, o, at).await
+}
+
+/// Seperti [`insert_order`], dengan waktu dibuat `created_at` persis (uji batas tahun WIB).
+async fn insert_order_at(
+    pool: &PgPool,
+    client: Uuid,
+    hr: Uuid,
+    o: &Offer,
+    created_at: OffsetDateTime,
+) -> Uuid {
     let id = new_id();
     sqlx::query!(
         "INSERT INTO app.corporate_order (id, created_at, created_by, corporate_client_id, partner_service_offer_id, \
                                           partner_id, location_kind, participant_count) \
-         VALUES ($1, now() - make_interval(days => $2), $3, $4, $5, $6, 'partner_site', 10)",
+         VALUES ($1, $2, $3, $4, $5, $6, 'partner_site', 10)",
         id,
-        days_ago,
+        created_at,
         hr,
         client,
         o.offer,
@@ -287,6 +300,18 @@ async fn insert_invoice(
     order: Uuid,
     issue_offset: i32,
 ) -> (Uuid, String) {
+    insert_invoice_with(pool, client, hr, order, issue_offset, true).await
+}
+
+/// Seperti [`insert_invoice`]; `with_line = false` membuat invoice tanpa baris (skema tidak mewajibkan baris, TD-574).
+async fn insert_invoice_with(
+    pool: &PgPool,
+    client: Uuid,
+    hr: Uuid,
+    order: Uuid,
+    issue_offset: i32,
+    with_line: bool,
+) -> (Uuid, String) {
     let id = new_id();
     let number: String = sqlx::query_scalar!(
         r#"INSERT INTO app.b2b_invoice
@@ -310,17 +335,19 @@ async fn insert_invoice(
     .fetch_one(pool)
     .await
     .unwrap();
-    sqlx::query!(
-        "INSERT INTO app.b2b_invoice_line (id, created_by, b2b_invoice_id, line_no, description, quantity, \
-                                           unit_price_idr, amount_idr) \
-         VALUES ($1, $2, $3, 1, 'Paket MCU Beranda', 10, 110000, 1100000)",
-        new_id(),
-        hr,
-        id,
-    )
-    .execute(pool)
-    .await
-    .unwrap();
+    if with_line {
+        sqlx::query!(
+            "INSERT INTO app.b2b_invoice_line (id, created_by, b2b_invoice_id, line_no, description, quantity, \
+                                               unit_price_idr, amount_idr) \
+             VALUES ($1, $2, $3, 1, 'Baris Invoice Beranda', 10, 110000, 1100000)",
+            new_id(),
+            hr,
+            id,
+        )
+        .execute(pool)
+        .await
+        .unwrap();
+    }
     sqlx::query!(
         "INSERT INTO app.b2b_invoice_status_event \
              (id, b2b_invoice_id, version, to_status, actor_type, actor_account_id, correlation_id) \
@@ -562,7 +589,7 @@ async fn summary_counts_only_the_callers_company() {
     assert_eq!(items[1]["status"], "issued");
     assert_eq!(unpaid["nearest_due_date"], items[0]["due_date"]);
     assert_eq!(items[0]["total_idr"], ORDER_TOTAL);
-    assert_eq!(items[0]["service_name"], "Paket MCU Beranda");
+    assert_eq!(items[0]["service_name"], "Baris Invoice Beranda");
     assert!(
         !r.body.contains(&a.cancelled_number),
         "invoice Dibatalkan tidak tampil"
@@ -761,4 +788,91 @@ async fn new_active_company_gets_zeroes_not_errors() {
     assert_eq!(d["participants"]["active_count"], 0);
     assert_eq!(d["participants"]["group_count"], 0);
     assert_eq!(d["hr_team"]["active_count"], 1);
+}
+
+const WIB: UtcOffset = match UtcOffset::from_hms(7, 0, 0) {
+    Ok(o) => o,
+    Err(_) => UtcOffset::UTC,
+};
+
+/// Perusahaan Aktif kosong dengan satu HR aktif dan satu paket fixture: (sub HR, ID perusahaan, ID HR, paket).
+async fn bare_company(w: &World, tag: &str) -> (String, Uuid, Uuid, Offer) {
+    let client = insert_client(&w.app, "active", &format!("PT {tag} {}", random_hex(3))).await;
+    let (hr, sub, _) = insert_hr(&w.app, client, "active", Some("HR Batas")).await;
+    let o = insert_offer(&w.app).await;
+    (sub, client, hr, o)
+}
+
+// trace: TD-574 (batas tahun WIB 31 Des 23:30), KEPUTUSAN-1439 (nilai pesanan tahun ini = tahun kalender WIB)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn order_value_this_year_starts_at_midnight_wib_on_january_first() {
+    let w = world().await;
+    let (sub, client, hr, o) = bare_company(&w, "Batas Tahun").await;
+    let year = SystemClock.now().to_offset(WIB).year();
+    let start = Date::from_calendar_date(year, time::Month::January, 1)
+        .unwrap()
+        .midnight()
+        .assume_offset(WIB);
+    // 31 Desember tahun lalu 23:30 WIB (16:30 UTC): masih tahun lalu.
+    insert_order_at(&w.app, client, hr, &o, start - Duration::minutes(30)).await;
+    // 31 Desember tahun lalu 23:59:59 WIB: tahun lalu.
+    insert_order_at(&w.app, client, hr, &o, start - Duration::seconds(1)).await;
+    // 1 Januari 00:00:00 WIB (17:00 UTC tanggal 31 Desember): tahun ini walau tanggal UTC-nya masih tahun lalu.
+    insert_order_at(&w.app, client, hr, &o, start).await;
+
+    let d = data(&w.get(&sub, SUMMARY).await);
+    assert_eq!(d["order_value_this_year"]["year"], i64::from(year));
+    assert_eq!(d["order_value_this_year"]["total_idr"], ORDER_TOTAL);
+    // Ketiganya tetap dihitung di jumlah pesanan per status (tidak dibatasi tahun).
+    assert_eq!(d["orders"]["awaiting_payment"], 3);
+}
+
+// trace: TD-574 (invoice Terbit jatuh tempo kemarin), KEPUTUSAN-1371/KEPUTUSAN-1561 (lewat jatuh tempo bila
+// due_date < hari ini WIB; jatuh tempo hari ini belum lewat)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_invoice_is_overdue_from_the_day_after_its_due_date() {
+    let w = world().await;
+    let (sub, client, hr, o) = bare_company(&w, "Jatuh Tempo").await;
+    let due_today = insert_order(&w.app, client, hr, &o, 0).await;
+    let (_, due_today_number) = insert_invoice(&w.app, client, hr, due_today, -14).await;
+    let due_yesterday = insert_order(&w.app, client, hr, &o, 0).await;
+    let (_, due_yesterday_number) = insert_invoice(&w.app, client, hr, due_yesterday, -15).await;
+
+    let d = data(&w.get(&sub, SUMMARY).await);
+    let unpaid = &d["unpaid_invoices"];
+    assert_eq!(unpaid["count"], 2);
+    assert_eq!(unpaid["overdue_count"], 1);
+    let items = unpaid["items"].as_array().unwrap();
+    assert_eq!(items[0]["invoice_number"], due_yesterday_number.as_str());
+    assert_eq!(items[0]["status"], "overdue");
+    assert_eq!(items[1]["invoice_number"], due_today_number.as_str());
+    assert_eq!(items[1]["status"], "issued");
+    // Tanggal WIB hari ini dari jam test (sama dengan jam server di proses yang sama).
+    let as_of = SystemClock.now().to_offset(WIB).date();
+    assert_eq!(d["as_of_date"], as_of.to_string());
+    assert_eq!(items[1]["due_date"], as_of.to_string());
+    assert_eq!(
+        items[0]["due_date"],
+        (as_of - Duration::days(1)).to_string()
+    );
+    assert_eq!(unpaid["nearest_due_date"], items[0]["due_date"]);
+}
+
+// trace: TD-574 (daftar dan total invoice belum dibayar memakai himpunan yang sama)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_invoice_without_lines_is_listed_with_the_locked_service_name() {
+    let w = world().await;
+    let (sub, client, hr, o) = bare_company(&w, "Tanpa Baris").await;
+    let order = insert_order(&w.app, client, hr, &o, 0).await;
+    let (_, number) = insert_invoice_with(&w.app, client, hr, order, 0, false).await;
+
+    let d = data(&w.get(&sub, SUMMARY).await);
+    let unpaid = &d["unpaid_invoices"];
+    assert_eq!(unpaid["count"], 1);
+    assert_eq!(unpaid["total_idr"], ORDER_TOTAL);
+    let items = unpaid["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1, "jumlah di kartu sama dengan isi daftar");
+    assert_eq!(items[0]["invoice_number"], number.as_str());
+    // Nama layanan dari harga terkunci pesanan (fixture `insert_order`), bukan kosong.
+    assert_eq!(items[0]["service_name"], "Paket MCU Beranda");
 }

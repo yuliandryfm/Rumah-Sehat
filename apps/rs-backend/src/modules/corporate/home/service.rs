@@ -12,9 +12,8 @@
 //! data pribadi orang lain dan tidak mengubah data (pola baca daftar pesanan/invoice, `billing::read`; usulan
 //! KEPUTUSAN di laporan paket).
 //!
-//! Angka yang belum dapat dihitung dari data yang ada tidak dikarang: "peserta dengan data belum lengkap" tidak punya
-//! aturan di model peserta (`corporate_participant` sudah mewajibkan nama, tanggal lahir, dan salah satu kontak di
-//! CHECK; tidak ada field wajib lain di PRD US-1918) sehingga tidak dikirim `[TIDAK DIKETAHUI]`.
+//! "Peserta dengan data belum lengkap" tidak termasuk ringkasan (KEPUTUSAN-1884, owner B): `corporate_participant`
+//! sudah mewajibkan nama, tanggal lahir, dan salah satu kontak di CHECK, sehingga butir itu dihapus dari Beranda.
 //!
 //! Jadwal terdekat (TD-572, KEPUTUSAN-1439 "jadwal terdekat"): pesanan Terjadwal yang hari pelaksanaannya hari ini atau
 //! sesudahnya di zona lokasinya (AB-40), dari jadwal berlaku (US-1911, perubahan KEPUTUSAN-1791), dibaca lewat
