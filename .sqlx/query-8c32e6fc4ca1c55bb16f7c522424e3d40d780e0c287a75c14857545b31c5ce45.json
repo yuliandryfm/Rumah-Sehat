@@ -1,0 +1,101 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT cr.is_account_owner, cr.relationship, cr.full_name, cr.birth_date, cr.sex,\n                  cr.latest_verification_request_id, s.status AS \"identity_status?\"\n           FROM app.care_recipient cr\n           JOIN app.patient p ON p.id = cr.patient_id AND p.deleted_at IS NULL\n           LEFT JOIN app.identity_verification_request_state s\n                  ON s.identity_verification_request_id = cr.latest_verification_request_id\n           WHERE cr.id = $1 AND cr.patient_id = $2 AND cr.deleted_at IS NULL",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "is_account_owner",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "care_recipient",
+            "name": "is_account_owner"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "relationship",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "care_recipient",
+            "name": "relationship"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "full_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "care_recipient",
+            "name": "full_name"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "birth_date",
+        "type_info": "Date",
+        "origin": {
+          "Table": {
+            "table": "care_recipient",
+            "name": "birth_date"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "sex",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "care_recipient",
+            "name": "sex"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "latest_verification_request_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "care_recipient",
+            "name": "latest_verification_request_id"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "identity_status?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "identity_verification_request_state",
+            "name": "status"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      false,
+      false,
+      false,
+      true,
+      true
+    ]
+  },
+  "hash": "8c32e6fc4ca1c55bb16f7c522424e3d40d780e0c287a75c14857545b31c5ce45"
+}

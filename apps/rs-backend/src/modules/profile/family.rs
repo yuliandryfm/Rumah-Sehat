@@ -28,6 +28,7 @@ use super::api::{
     FamilyMemberInput, FamilyMemberView, FamilyRequirementsView, IdentityServices,
     NewFamilyMemberInput,
 };
+use super::correction::open_profile_reverification;
 use super::domain::{
     DocumentType, IdentityStatus, TriggerType, VerificationActor, VerificationRules,
     VerificationStatus,
@@ -656,8 +657,15 @@ pub(super) async fn update(
                     .latest_verification_request_id
                     .ok_or(ProfileError::Internal("approved_without_request"))?;
                 events.push(
-                    request_reverification(conn, &event_actor, &context, care_recipient_id, latest)
-                        .await?,
+                    open_profile_reverification(
+                        conn,
+                        &event_actor,
+                        &context,
+                        care_recipient_id,
+                        latest,
+                        VerificationActor::Patient,
+                    )
+                    .await?,
                 );
             }
             Ok(((), events))
@@ -680,77 +688,6 @@ pub(super) async fn update(
         Err(audit::AuditedTxError::Database { .. }) => return Err(ProfileError::Database),
     }
     read_member(s, care_recipient_id).await
-}
-
-/// US-109 AC1 (pola US-105 AC3): permintaan verifikasi baru berpemicu `profile_changed` atas dokumen dan NIK
-/// permintaan efektif `latest`, status `pending`. Tidak dapat dibatalkan pasien (`VerificationRules`).
-async fn request_reverification(
-    conn: &mut sqlx::PgConnection,
-    principal: &Principal,
-    context: &AuditContext,
-    care_recipient_id: Uuid,
-    latest: Uuid,
-) -> Result<AuditEvent, ProfileError> {
-    let account_id = principal.account_id();
-    let doc = repo::effective_document(conn, latest)
-        .await?
-        .ok_or(ProfileError::Internal("dangling_document"))?;
-    let request_id = new_id();
-    repo::insert_request(
-        conn,
-        request_id,
-        account_id,
-        care_recipient_id,
-        doc.document_id,
-        TriggerType::ProfileChanged,
-    )
-    .await?;
-    let step = {
-        let mut store = IvrStatusStore {
-            conn: &mut *conn,
-            request_id,
-            details: EventDetails {
-                event_id: new_id(),
-                actor_type: "patient",
-                actor_account_id: account_id,
-                reason_code: None,
-                note_enc: None,
-                note_data_key_id: None,
-                correlation_id: principal.correlation_id(),
-            },
-        };
-        status_flow::transition(
-            &mut store,
-            &VerificationRules::new(VerificationActor::Patient, TriggerType::ProfileChanged),
-            VerificationStatus::Pending,
-        )
-        .await
-        .map_err(transition_error)?
-    };
-    repo::set_effective_request(
-        conn,
-        care_recipient_id,
-        Some(request_id),
-        Some(RecipientNik {
-            bidx: &doc.nik_bidx,
-            key_version: doc.nik_bidx_key_version,
-            last4: &doc.nik_last4,
-        }),
-        account_id,
-    )
-    .await?;
-    request_event(
-        principal,
-        RequestEvent {
-            code: EventCode::E10,
-            action: "identity_reverification_requested",
-            request_id,
-            subject: care_recipient_id,
-            changes: vec![status_change(step.from, step.to)?],
-            outcome: Outcome::success(),
-            context,
-        },
-    )
 }
 
 /// Galat pemeriksaan pesanan (modul `ordering`) saat menghapus anggota keluarga; rinciannya hanya di log modul itu.

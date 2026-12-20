@@ -219,6 +219,7 @@ pub(super) async fn detail(
             .may_decide(
                 principal,
                 row.owner_account_id,
+                row.requested_by,
                 row.is_account_owner.then_some(&nik),
             )
             .await?;
@@ -391,7 +392,12 @@ async fn guard_decision(
     request_nik: Option<&Nik>,
 ) -> Result<(), ProfileError> {
     if SelfDecisionGuard::new(s)
-        .may_decide(principal, target.owner_account_id, request_nik)
+        .may_decide(
+            principal,
+            target.owner_account_id,
+            target.requested_by,
+            request_nik,
+        )
         .await?
     {
         return Ok(());

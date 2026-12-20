@@ -13,6 +13,10 @@
 //! US-1603 (bagian backend): pemrosesan permintaan oleh Petugas PDP (`/backoffice/v1/data-subject-requests`; tabel DD
 //! A17.4 tanggapan), berkas `dsr_staff_*`; berkas bukti pengerjaan (AC7) di `dsr_evidence`.
 //!
+//! US-1603 AC5: perbaikan data diri subjek permintaan perbaikan oleh Petugas PDP
+//! (`/backoffice/v1/data-subject-requests/{request_id}/subject-profile`; tulisan lewat `profile::api`), berkas
+//! `dsr_correction_*`.
+//!
 //! US-1601 AC1 (bagian backend, baca saja): daftar persetujuan milik pasien `GET /patient/v1/consents`, berkas
 //! `records_*`.
 //!
@@ -36,6 +40,10 @@
 
 pub mod api;
 mod domain;
+mod dsr_correction_dto;
+mod dsr_correction_http;
+mod dsr_correction_repo;
+mod dsr_correction_service;
 mod dsr_domain;
 mod dsr_dto;
 mod dsr_evidence;
@@ -88,5 +96,5 @@ pub(crate) fn patient_router() -> PolicyRouter<AppState> {
 /// Rute API backoffice modul ini (`openapi/backoffice.json`): pemrosesan permintaan hak subjek data oleh Petugas PDP
 /// (US-1603).
 pub(crate) fn backoffice_router() -> PolicyRouter<AppState> {
-    dsr_staff_http::router()
+    dsr_staff_http::router().merge(dsr_correction_http::router())
 }

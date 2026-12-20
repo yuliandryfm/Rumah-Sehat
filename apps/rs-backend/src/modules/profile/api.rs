@@ -20,6 +20,12 @@ use std::sync::Arc;
 use time::OffsetDateTime;
 use valkey::Valkey;
 
+/// Perbaikan data diri penerima layanan oleh Petugas PDP atas permintaan perbaikan (US-1603 AC5): dibaca dan ditulis
+/// modul `privacy` di transaksinya.
+pub use super::correction::{
+    CorrectionActor, CorrectionInput, CorrectionOutcome, CorrectionSubject, correct_subject,
+    correction_subject,
+};
 pub use super::error::ProfileError;
 /// Status pemrosesan data pasien (US-1601 AC2, US-1603 AC6): dibaca gerbang modul lain, diubah modul `privacy` di
 /// transaksinya.

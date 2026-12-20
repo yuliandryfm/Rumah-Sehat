@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT r.care_recipient_id, cr.is_account_owner, p.account_id AS owner_account_id, d.id AS document_id, d.document_type, d.nik_enc, d.data_key_id, d.file_id FROM app.identity_verification_request r JOIN app.identity_document d ON d.id = r.identity_document_id JOIN app.care_recipient cr ON cr.id = r.care_recipient_id JOIN app.patient p ON p.id = cr.patient_id WHERE r.id = $1 AND cr.deleted_at IS NULL AND p.deleted_at IS NULL AND d.deleted_at IS NULL",
+  "query": "SELECT r.care_recipient_id, cr.is_account_owner, p.account_id AS owner_account_id, r.created_by AS requested_by, d.id AS document_id, d.document_type, d.nik_enc, d.data_key_id, d.file_id FROM app.identity_verification_request r JOIN app.identity_document d ON d.id = r.identity_document_id JOIN app.care_recipient cr ON cr.id = r.care_recipient_id JOIN app.patient p ON p.id = cr.patient_id WHERE r.id = $1 AND cr.deleted_at IS NULL AND p.deleted_at IS NULL AND d.deleted_at IS NULL",
   "describe": {
     "columns": [
       {
@@ -38,6 +38,17 @@
       },
       {
         "ordinal": 3,
+        "name": "requested_by",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "identity_verification_request",
+            "name": "created_by"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
         "name": "document_id",
         "type_info": "Uuid",
         "origin": {
@@ -48,7 +59,7 @@
         }
       },
       {
-        "ordinal": 4,
+        "ordinal": 5,
         "name": "document_type",
         "type_info": "Text",
         "origin": {
@@ -59,7 +70,7 @@
         }
       },
       {
-        "ordinal": 5,
+        "ordinal": 6,
         "name": "nik_enc",
         "type_info": "Bytea",
         "origin": {
@@ -70,7 +81,7 @@
         }
       },
       {
-        "ordinal": 6,
+        "ordinal": 7,
         "name": "data_key_id",
         "type_info": "Uuid",
         "origin": {
@@ -81,7 +92,7 @@
         }
       },
       {
-        "ordinal": 7,
+        "ordinal": 8,
         "name": "file_id",
         "type_info": "Uuid",
         "origin": {
@@ -101,6 +112,7 @@
       false,
       false,
       false,
+      true,
       false,
       false,
       false,
@@ -108,5 +120,5 @@
       false
     ]
   },
-  "hash": "bff900e70e0ec88136d71ad507e1b1ec626706c0418446886bf00f5513138c4c"
+  "hash": "6481829afddeb713a58efea6d64f68678b07b251e490fb6a875aa98b5f88737a"
 }

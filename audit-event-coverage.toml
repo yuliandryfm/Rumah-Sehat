@@ -467,6 +467,28 @@ tests = [
   "apps/rs-backend/tests/privacy_dsr_backoffice.rs::completing_a_restriction_request_restricts_the_account_until_the_officer_lifts_it",
 ]
 
+# US-1603 AC5: Petugas PDP membuka data diri subjek permintaan perbaikan (E-05 berhasil, di-commit sebelum data dibaca)
+# dan memperbaikinya (E-13 `data_subject_request_correction_applied` atas permintaan: nama field dan penanda verifikasi
+# ulang, tanpa nilai data pribadi), di transaksi yang sama dengan tulisan data diri dan E-10 milik modul profile.
+[[emitter]]
+file = "apps/rs-backend/src/modules/privacy/dsr_correction_service.rs"
+codes = ["E05", "E13"]
+tests = [
+  "apps/rs-backend/tests/privacy_dsr_correction.rs::officer_corrects_the_approved_owner_name_and_identity_returns_to_pending",
+  "apps/rs-backend/tests/privacy_dsr_correction.rs::family_member_correction_keeps_age_group_rules_and_invalid_input_changes_nothing",
+]
+
+# US-1603 AC5: E-10 `profile_corrected` (nama field saja) atas data diri yang diperbaiki Petugas PDP, dan E-10
+# `identity_reverification_requested` bila nama/tanggal lahir identitas Disetujui berubah (pelaku Petugas PDP; juga
+# dipakai perubahan anggota keluarga oleh pasien, US-109 AC1).
+[[emitter]]
+file = "apps/rs-backend/src/modules/profile/correction.rs"
+codes = ["E10"]
+tests = [
+  "apps/rs-backend/tests/privacy_dsr_correction.rs::officer_corrects_the_approved_owner_name_and_identity_returns_to_pending",
+  "apps/rs-backend/tests/privacy_dsr_correction.rs::family_member_correction_keeps_age_group_rules_and_invalid_input_changes_nothing",
+]
+
 # E-12 unduhan salinan data pribadi (US-1604 AC2): ID paket dan format (kode), subjek = penerima layanan subjek
 # permintaan, tanpa isi salinan atau URL; ditulis dan di-commit sebelum URL unduh terbit (unduhan pertama: satu transaksi
 # dengan stored_file dan data_export_package).

@@ -245,7 +245,7 @@ async fn document_photo_url(
         (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 403, description = "Akun tanpa sub-peran Verifikator.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 404, description = "Pengajuan tidak ada.", body = ErrorEnvelope, content_type = "application/json"),
-        (status = 409, description = "3203: NIK sudah disetujui sebagai pemilik akun lain; tolak dengan alasan nik_unavailable (US-201 AC7). 3204: pengajuan sudah diputuskan (US-201 AC5). 3205: pemisahan tugas, pengajuan akun pasien milik Verifikator sendiri atau Verifikator tanpa NIK staf (US-201 AC8).", body = ErrorEnvelope, content_type = "application/json",
+        (status = 409, description = "3203: NIK sudah disetujui sebagai pemilik akun lain; tolak dengan alasan nik_unavailable (US-201 AC7). 3204: pengajuan sudah diputuskan (US-201 AC5). 3205: pemisahan tugas, pengajuan akun pasien milik Verifikator sendiri, pengajuan verifikasi ulang yang dibuat Verifikator itu sendiri saat memperbaiki data sebagai Petugas PDP (US-1603 AC5), atau Verifikator tanpa NIK staf (US-201 AC8).", body = ErrorEnvelope, content_type = "application/json",
             examples(
                 ("owner_nik_taken" = (summary = "NIK dipegang pemilik akun lain", value = json!({
                     "metadata": {

@@ -1,0 +1,40 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT r.request_type, s.status FROM app.data_subject_request r JOIN app.data_subject_request_state s ON s.data_subject_request_id = r.id WHERE r.id = $1 FOR SHARE OF s",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "request_type",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "data_subject_request",
+            "name": "request_type"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "data_subject_request_state",
+            "name": "status"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "56a6dea0e5ddc02fe4a26f86277937208775ad4200cfa335ac22d68363b6eca3"
+}

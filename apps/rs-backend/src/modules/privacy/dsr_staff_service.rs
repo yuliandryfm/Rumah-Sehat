@@ -293,7 +293,7 @@ pub(super) fn client_ip(p: &Principal) -> Result<IpAddr, RequestError> {
     })
 }
 
-fn staff_actor(p: &Principal) -> Result<AuditActor, RequestError> {
+pub(super) fn staff_actor(p: &Principal) -> Result<AuditActor, RequestError> {
     let roles = p
         .sub_roles()
         .iter()
@@ -313,7 +313,7 @@ pub(super) fn staff_context(p: &Principal, ip: IpAddr) -> AuditContext {
     )
 }
 
-fn code_value(v: &str) -> Result<Value, RequestError> {
+pub(super) fn code_value(v: &str) -> Result<Value, RequestError> {
     Value::code(v).map_err(|_| RequestError::Internal("audit_value"))
 }
 

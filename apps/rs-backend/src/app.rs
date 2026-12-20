@@ -806,7 +806,8 @@ mod tests {
         // + 1 cabut pembatasan pemrosesan khusus Petugas PDP (US-1603 AC6; aplikasi Pasien)
         // + 2 berkas bukti pengerjaan hak subjek data khusus Petugas PDP (US-1603 AC7: slot unggah, URL unduh; aplikasi
         //   Pasien)
-        assert_eq!(entries.len(), 174);
+        // + 2 data diri subjek permintaan perbaikan khusus Petugas PDP (US-1603 AC5: baca, perbaiki; aplikasi Pasien)
+        assert_eq!(entries.len(), 176);
         for ((method, path), policy) in entries {
             assert!(path.starts_with("/backoffice/v1/"), "{path}");
             // CR-063: setiap endpoint menyatakan aplikasi Back Office-nya (diperiksa terpisah dari sub-peran di bawah).

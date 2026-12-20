@@ -13,6 +13,8 @@
 //! US-108/US-109: anggota keluarga (`family*.rs`, `/patient/v1/family-members`, `/patient/v1/family-member-requirements`).
 
 pub mod api;
+mod correction;
+mod correction_repo;
 mod domain;
 mod dto;
 mod eligibility;

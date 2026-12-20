@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT r.id AS request_id, r.care_recipient_id, r.trigger_type, r.created_at AS submitted_at, d.id AS document_id, d.document_type, d.nik_enc, d.data_key_id, cr.full_name, cr.birth_date, cr.sex, cr.is_account_owner, p.account_id AS owner_account_id, s.status, e.reason_code, e.created_at AS status_changed_at FROM app.identity_verification_request r JOIN app.identity_verification_request_state s ON s.identity_verification_request_id = r.id JOIN app.identity_verification_request_status_event e ON e.identity_verification_request_id = r.id AND e.version = s.version JOIN app.identity_document d ON d.id = r.identity_document_id JOIN app.care_recipient cr ON cr.id = r.care_recipient_id JOIN app.patient p ON p.id = cr.patient_id WHERE r.id = $1 AND cr.deleted_at IS NULL AND p.deleted_at IS NULL AND d.deleted_at IS NULL",
+  "query": "SELECT r.id AS request_id, r.care_recipient_id, r.trigger_type, r.created_at AS submitted_at, d.id AS document_id, d.document_type, d.nik_enc, d.data_key_id, cr.full_name, cr.birth_date, cr.sex, cr.is_account_owner, p.account_id AS owner_account_id, r.created_by AS requested_by, s.status, e.reason_code, e.created_at AS status_changed_at FROM app.identity_verification_request r JOIN app.identity_verification_request_state s ON s.identity_verification_request_id = r.id JOIN app.identity_verification_request_status_event e ON e.identity_verification_request_id = r.id AND e.version = s.version JOIN app.identity_document d ON d.id = r.identity_document_id JOIN app.care_recipient cr ON cr.id = r.care_recipient_id JOIN app.patient p ON p.id = cr.patient_id WHERE r.id = $1 AND cr.deleted_at IS NULL AND p.deleted_at IS NULL AND d.deleted_at IS NULL",
   "describe": {
     "columns": [
       {
@@ -148,6 +148,17 @@
       },
       {
         "ordinal": 13,
+        "name": "requested_by",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "identity_verification_request",
+            "name": "created_by"
+          }
+        }
+      },
+      {
+        "ordinal": 14,
         "name": "status",
         "type_info": "Text",
         "origin": {
@@ -158,7 +169,7 @@
         }
       },
       {
-        "ordinal": 14,
+        "ordinal": 15,
         "name": "reason_code",
         "type_info": "Text",
         "origin": {
@@ -169,7 +180,7 @@
         }
       },
       {
-        "ordinal": 15,
+        "ordinal": 16,
         "name": "status_changed_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -199,10 +210,11 @@
       false,
       false,
       false,
+      true,
       false,
       true,
       false
     ]
   },
-  "hash": "325a706944ca7d5764a24fc2782c9afecb25c453622c73912cd1a85c2e79bd91"
+  "hash": "a37a8650bc19720ffe221de8c62bd7ded1c519961564a25c2116f8960f202bec"
 }

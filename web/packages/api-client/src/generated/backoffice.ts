@@ -1799,6 +1799,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/backoffice/v1/data-subject-requests/{request_id}/subject-profile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Data diri subjek permintaan perbaikan yang sedang Diproses (nama, tanggal lahir, jenis kelamin, status identitas),
+         *     untuk diperiksa sebelum diperbaiki (US-1603 AC5). Pembukaannya dicatat di audit trail (E-05) sebelum data dibaca.
+         */
+        get: operations["data_subject_request_staff_subject_profile"];
+        /**
+         * Memperbaiki nama, tanggal lahir, dan jenis kelamin subjek permintaan perbaikan yang sedang Diproses (US-1603 AC5;
+         *     penggantian penuh). Perbaikan nama atau tanggal lahir saat identitas Disetujui mengembalikan status identitas ke
+         *     "Menunggu verifikasi" (US-105 AC3). Perubahan tercatat di audit trail (E-10, E-13). Isian yang sama dengan data
+         *     tersimpan tidak mengubah apa pun (`changed_fields` kosong). NIK tidak diperbaiki lewat sini.
+         */
+        put: operations["data_subject_request_staff_correct_subject_profile"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/backoffice/v1/finance-approvals": {
         parameters: {
             query?: never;
@@ -4824,6 +4850,48 @@ export interface components {
             data: components["schemas"]["DocumentUrlDto"];
             metadata: components["schemas"]["SuccessMetadata"];
         };
+        /**
+         * @description Field data diri yang dapat diperbaiki.
+         * @enum {string}
+         */
+        DsrCorrectableFieldDto: "full_name" | "birth_date" | "sex";
+        /** @description Hasil perbaikan data diri subjek. */
+        DsrCorrectionDto: {
+            /** @description Field yang berubah; kosong = isian sama dengan data tersimpan (tanpa perubahan dan tanpa catatan audit). */
+            changed_fields: components["schemas"]["DsrCorrectableFieldDto"][];
+            /** Format: date-time */
+            corrected_at: string;
+            /**
+             * @description `true` bila status identitas kembali "Menunggu verifikasi" karena nama atau tanggal lahir yang sudah
+             *     disetujui berubah (US-105 AC3).
+             */
+            reverification_requested: boolean;
+            /** @description Data diri sesudah perbaikan. */
+            subject: components["schemas"]["DsrSubjectProfileDto"];
+        };
+        /** @description Bentuk dokumentasi respons perbaikan data diri subjek. */
+        DsrCorrectionEnvelope: {
+            data: components["schemas"]["DsrCorrectionDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /**
+         * @description Perbaikan data diri subjek (US-1603 AC5): penggantian penuh nama, tanggal lahir, dan jenis kelamin. Aturan isian sama
+         *     dengan perubahan oleh pasien (pemilik akun: usia minimum; anggota keluarga: tanpa perpindahan kelompok usia).
+         */
+        DsrCorrectionRequest: {
+            /**
+             * Format: date
+             * @description Tanggal sah `TTTT-BB-HH`.
+             * @example 1990-01-31
+             */
+            birth_date: string;
+            /**
+             * @description 1-100 karakter setelah dipangkas; huruf, spasi, titik, koma, apostrof, tanda hubung.
+             * @example Sari Sintetis
+             */
+            full_name: string;
+            sex: components["schemas"]["DsrSubjectSexDto"];
+        };
         /** @description Keputusan Petugas PDP atas permintaan yang sedang diproses (US-1603 AC3, AC7). */
         DsrDecisionRequest: {
             /**
@@ -5087,6 +5155,40 @@ export interface components {
          * @enum {string}
          */
         DsrStatusDto: "received" | "in_progress" | "completed" | "rejected";
+        /**
+         * @description Status identitas subjek (AB-05).
+         * @enum {string}
+         */
+        DsrSubjectIdentityStatusDto: "not_uploaded" | "pending" | "approved" | "rejected";
+        /** @description Data diri subjek permintaan perbaikan (US-1603 AC5). */
+        DsrSubjectProfileDto: {
+            /**
+             * Format: date
+             * @example 1990-01-31
+             */
+            birth_date: string;
+            /** @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2c */
+            care_recipient_id: string;
+            /** @example Sari Sintetis */
+            full_name: string;
+            /** @description Status identitas sekarang. Perbaikan nama atau tanggal lahir saat `approved` mengubahnya ke `pending`. */
+            identity_status: components["schemas"]["DsrSubjectIdentityStatusDto"];
+            /** @description Subjek adalah pemilik akun (`true`) atau anggota keluarganya (`false`). */
+            is_account_owner: boolean;
+            /** @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b */
+            request_id: string;
+            sex: components["schemas"]["DsrSubjectSexDto"];
+        };
+        /** @description Bentuk dokumentasi respons data diri subjek permintaan perbaikan. */
+        DsrSubjectProfileEnvelope: {
+            data: components["schemas"]["DsrSubjectProfileDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /**
+         * @description Jenis kelamin subjek.
+         * @enum {string}
+         */
+        DsrSubjectSexDto: "male" | "female";
         /**
          * @description Tanda batas waktu (US-1603 AC1, AC2).
          * @enum {string}
@@ -16834,6 +16936,182 @@ export interface operations {
             };
         };
     };
+    data_subject_request_staff_subject_profile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID permintaan (UUID). */
+                request_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Data diri subjek. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DsrSubjectProfileEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Akun tanpa sub-peran Petugas PDP atau tanpa aplikasi Aplikasi Pasien. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permintaan tidak ada. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permintaan bukan perbaikan yang sedang Diproses, atau data subjek sudah terhapus (3005). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    data_subject_request_staff_correct_subject_profile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID permintaan (UUID). */
+                request_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DsrCorrectionRequest"];
+            };
+        };
+        responses: {
+            /** @description Perbaikan tersimpan (atau tanpa perubahan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DsrCorrectionEnvelope"];
+                };
+            };
+            /** @description Badan permintaan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Akun tanpa sub-peran Petugas PDP atau tanpa aplikasi Aplikasi Pasien, atau token CSRF tidak sah. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permintaan tidak ada. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Permintaan bukan perbaikan yang sedang Diproses, atau data subjek sudah terhapus (3005). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789). */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan bukan JSON. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Isian tidak sah: nama, tanggal lahir (termasuk usia minimum pemilik akun, atau perpindahan kelompok usia anggota keluarga `age_group_changed`), atau jenis kelamin. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     finance_approval_list: {
         parameters: {
             query?: never;
@@ -17650,7 +17928,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description 3203: NIK sudah disetujui sebagai pemilik akun lain; tolak dengan alasan nik_unavailable (US-201 AC7). 3204: pengajuan sudah diputuskan (US-201 AC5). 3205: pemisahan tugas, pengajuan akun pasien milik Verifikator sendiri atau Verifikator tanpa NIK staf (US-201 AC8). */
+            /** @description 3203: NIK sudah disetujui sebagai pemilik akun lain; tolak dengan alasan nik_unavailable (US-201 AC7). 3204: pengajuan sudah diputuskan (US-201 AC5). 3205: pemisahan tugas, pengajuan akun pasien milik Verifikator sendiri, pengajuan verifikasi ulang yang dibuat Verifikator itu sendiri saat memperbaiki data sebagai Petugas PDP (US-1603 AC5), atau Verifikator tanpa NIK staf (US-201 AC8). */
             409: {
                 headers: {
                     [name: string]: unknown;

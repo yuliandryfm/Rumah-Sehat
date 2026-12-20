@@ -183,6 +183,9 @@ pub(super) enum VerificationActor {
     Patient,
     /// Admin Ruang Sehat bersub-peran Verifikator (US-201).
     Verifier,
+    /// Admin Ruang Sehat bersub-peran Petugas PDP yang memperbaiki data diri atas permintaan perbaikan (US-1603 AC5):
+    /// hanya membuat permintaan verifikasi ulang berpemicu `profile_changed`.
+    PrivacyOfficer,
 }
 
 /// Aturan transisi permintaan verifikasi untuk satu pelaku dan pemicu (tabel transisi AB-05/AB-05a):
@@ -190,6 +193,7 @@ pub(super) enum VerificationActor {
 /// | Dari | Ke | Pelaku | Syarat |
 /// | --- | --- | --- | --- |
 /// | (baru) | `pending` | pasien | — |
+/// | (baru) | `pending` | Petugas PDP | pemicu `profile_changed` (US-1603 AC5) |
 /// | `pending` | `approved`, `rejected` | Verifikator | — |
 /// | `pending` | `cancelled` | pasien | pemicu `document_submitted` (US-106 AC5) |
 ///
@@ -213,6 +217,7 @@ impl TransitionRules<VerificationStatus> for VerificationRules {
         use VerificationStatus as S;
         match (from, to, self.actor) {
             (None, S::Pending, A::Patient) => true,
+            (None, S::Pending, A::PrivacyOfficer) => self.trigger == TriggerType::ProfileChanged,
             (Some(S::Pending), S::Approved | S::Rejected, A::Verifier) => true,
             (Some(S::Pending), S::Cancelled, A::Patient) => {
                 self.trigger == TriggerType::DocumentSubmitted
@@ -368,12 +373,15 @@ mod tests {
     #[test]
     fn transition_table_is_exactly_ab05() {
         use TriggerType::{DocumentSubmitted, ProfileChanged};
-        use VerificationActor::{Patient, Verifier};
+        use VerificationActor::{Patient, PrivacyOfficer, Verifier};
         assert_eq!(
             allowed(Patient, DocumentSubmitted),
             [("-", "pending"), ("pending", "cancelled")]
         );
         assert_eq!(allowed(Patient, ProfileChanged), [("-", "pending")]);
+        // trace: US-1603 AC5 (Petugas PDP hanya membuka verifikasi ulang karena perbaikan data, tanpa memutuskan)
+        assert_eq!(allowed(PrivacyOfficer, ProfileChanged), [("-", "pending")]);
+        assert!(allowed(PrivacyOfficer, DocumentSubmitted).is_empty());
         for trigger in [DocumentSubmitted, ProfileChanged] {
             assert_eq!(
                 allowed(Verifier, trigger),

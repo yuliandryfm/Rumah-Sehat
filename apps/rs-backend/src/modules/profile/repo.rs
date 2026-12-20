@@ -726,6 +726,8 @@ pub(super) struct DecisionTarget {
     pub(super) care_recipient_id: Uuid,
     pub(super) is_account_owner: bool,
     pub(super) owner_account_id: Uuid,
+    /// Akun pembuat pengajuan (pasien, atau Petugas PDP untuk verifikasi ulang karena perbaikan data, US-1603 AC5).
+    pub(super) requested_by: Option<Uuid>,
     pub(super) document_id: Uuid,
     /// `ktp` | `kk` (menentukan tujuan berkas saat URL foto diterbitkan, US-108 AC2).
     pub(super) document_type: String,
@@ -740,7 +742,7 @@ pub(super) async fn decision_target(
 ) -> Result<Option<DecisionTarget>, RepoError> {
     sqlx::query_as!(
         DecisionTarget,
-        "SELECT r.care_recipient_id, cr.is_account_owner, p.account_id AS owner_account_id, \
+        "SELECT r.care_recipient_id, cr.is_account_owner, p.account_id AS owner_account_id, r.created_by AS requested_by, \
                 d.id AS document_id, d.document_type, d.nik_enc, d.data_key_id, d.file_id \
          FROM app.identity_verification_request r \
          JOIN app.identity_document d ON d.id = r.identity_document_id \
@@ -769,6 +771,8 @@ pub(super) struct DetailRow {
     pub(super) sex: String,
     pub(super) is_account_owner: bool,
     pub(super) owner_account_id: Uuid,
+    /// Akun pembuat pengajuan (lihat [`DecisionTarget::requested_by`]).
+    pub(super) requested_by: Option<Uuid>,
     pub(super) status: String,
     pub(super) reason_code: Option<String>,
     pub(super) status_changed_at: OffsetDateTime,
@@ -783,7 +787,7 @@ pub(super) async fn verification_detail(
         "SELECT r.id AS request_id, r.care_recipient_id, r.trigger_type, r.created_at AS submitted_at, \
                 d.id AS document_id, d.document_type, d.nik_enc, d.data_key_id, \
                 cr.full_name, cr.birth_date, cr.sex, cr.is_account_owner, p.account_id AS owner_account_id, \
-                s.status, e.reason_code, e.created_at AS status_changed_at \
+                r.created_by AS requested_by, s.status, e.reason_code, e.created_at AS status_changed_at \
          FROM app.identity_verification_request r \
          JOIN app.identity_verification_request_state s ON s.identity_verification_request_id = r.id \
          JOIN app.identity_verification_request_status_event e \

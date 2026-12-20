@@ -122,7 +122,8 @@ export const CATATAN_JENIS: Partial<Record<JenisPermintaan, string>> = {
     "Penghapusan belum dapat dinyatakan Selesai sampai aturan retensi per jenis data ditetapkan. Anda dapat menolak dengan alasan kewajiban simpan, atau membiarkan permintaan tetap Diproses.",
   access_copy: "Salinan data otomatis belum tersedia di rilis ini. Tuliskan di tanggapan bagaimana salinan diberikan kepada pasien.",
   portability: "Salinan data otomatis belum tersedia di rilis ini. Tuliskan di tanggapan bagaimana data diberikan kepada pasien.",
-  rectification: "Perubahan data dari halaman ini belum tersedia. Lakukan perbaikan lewat proses yang berlaku, lalu tuliskan hasilnya di tanggapan.",
+  rectification:
+    "Perbaiki nama lengkap, tanggal lahir, atau jenis kelamin subjek di panel Perbaikan data diri subjek, lalu selesaikan dengan tanggapan yang menyebut data yang diperbaiki. Bila permintaan tidak dapat dipenuhi, tolak dengan alasan.",
   restriction:
     'Menyelesaikan permintaan ini menerapkan status "Pemrosesan dibatasi" pada akun pasien: pemesanan dan pembayaran layanan baru ditolak sampai Anda mencabutnya dari halaman ini.',
   objection:

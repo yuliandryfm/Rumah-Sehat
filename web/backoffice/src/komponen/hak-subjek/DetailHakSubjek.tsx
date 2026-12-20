@@ -5,6 +5,7 @@ import { Alert, Badge, Button, Card, Dialog, Icon, RadioCard, RadioCardGroup } f
 import Link from "next/link";
 import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import { ISIAN_BUKTI, buatKlienHakSubjek, type Gagal, type KlienHakSubjek } from "../../lib/hak-subjek/klien.ts";
+import type { KlienPerbaikan } from "../../lib/hak-subjek/perbaikan.ts";
 import {
   BATAS_TANGGAPAN,
   CATATAN_JENIS,
@@ -35,6 +36,7 @@ import {
 } from "../../lib/hak-subjek/model.ts";
 import { Halaman } from "../Halaman.tsx";
 import { LayarTanpaAksesHakSubjek } from "./LayarTanpaAksesHakSubjek.tsx";
+import { PerbaikanDataSubjek } from "./PerbaikanDataSubjek.tsx";
 
 export interface DetailHakSubjekProps {
   readonly csrfToken: string;
@@ -43,6 +45,8 @@ export interface DetailHakSubjekProps {
   readonly klien?: KlienHakSubjek;
   /** Hanya untuk test: pengganti `window.open` saat membuka bukti. */
   readonly bukaUrl?: (url: string) => void;
+  /** Hanya untuk test (perbaikan data subjek, US-1603 AC5). */
+  readonly klienPerbaikan?: KlienPerbaikan;
 }
 
 function Remah() {
@@ -87,7 +91,7 @@ const PESAN_SUDAH_DICABUT = "Akun pasien tidak sedang dibatasi, mungkin pembatas
  * keterangan pemohon, riwayat status, lalu tindakan sesuai status: mulai proses (Diterima) atau keputusan dengan
  * tanggapan tertulis (Diproses). Tanggapan tampil di aplikasi pasien. Pembukaan halaman tercatat E-05 di server.
  */
-export function DetailHakSubjek({ csrfToken, requestId, klien, bukaUrl }: DetailHakSubjekProps) {
+export function DetailHakSubjek({ csrfToken, requestId, klien, bukaUrl, klienPerbaikan }: DetailHakSubjekProps) {
   const api = useMemo(() => klien ?? buatKlienHakSubjek(csrfToken), [klien, csrfToken]);
   const [detail, setDetail] = useState<Detail | null>(null);
   const [galat, setGalat] = useState<Gagal | null>(null);
@@ -313,6 +317,16 @@ export function DetailHakSubjek({ csrfToken, requestId, klien, bukaUrl }: Detail
                 </Button>
               </div>
             </section>
+          ) : null}
+
+          {d.status === "in_progress" && d.request_type === "rectification" ? (
+            <PerbaikanDataSubjek
+              csrfToken={csrfToken}
+              requestId={d.request_id}
+              subjekPemilik={d.subject_is_account_owner}
+              onKonflik={() => void muat()}
+              {...(klienPerbaikan === undefined ? {} : { klien: klienPerbaikan })}
+            />
           ) : null}
 
           {d.status === "in_progress" ? (
