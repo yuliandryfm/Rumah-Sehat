@@ -121,6 +121,8 @@ tables = [
   "corporate_order_attendance",
   # Perubahan jadwal pesanan korporat Terjadwal oleh Layanan Pelanggan (PT-63 sebagian, KEPUTUSAN-1791).
   "corporate_order_schedule_change",
+  # Nomor pesanan korporat PK-YYMMDD-XXXXXX (TD-573, KEPUTUSAN-1883, submodul corporate/order).
+  "corporate_order_number",
   # Invoice B2B (CR-047 Paket 5a, submodul corporate/billing, ADR-029 butir 1).
   "b2b_invoice",
   "b2b_invoice_line",

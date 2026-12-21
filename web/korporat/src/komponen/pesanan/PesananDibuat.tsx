@@ -6,7 +6,7 @@ import { useEffect, useMemo, useState } from "react";
 import { GalatAkses, adalahGalatAkses } from "../hr/GalatAkses.tsx";
 import { formatRupiah } from "../../lib/katalog/model.ts";
 import { buatKlienPesanan, type DetailPesanan, type Gagal, type KlienPesanan } from "../../lib/pesanan/klien.ts";
-import { formatTanggal, labelStatusInvoice, labelStatusPesanan, rutePesanan, rutePesertaPesanan } from "../../lib/pesanan/model.ts";
+import { formatTanggal, labelStatusInvoice, labelStatusPesanan, nomorPesanan, rutePesanan, rutePesertaPesanan } from "../../lib/pesanan/model.ts";
 import { TEKS_PESANAN_DIBUAT, ruteInvoice } from "../../lib/tagihan/model.ts";
 
 export interface PesananDibuatProps {
@@ -83,6 +83,8 @@ export function PesananDibuat({ csrfToken, id, klien, arahkan }: PesananDibuatPr
       </Alert>
       <div className="kp-panel">
         <dl className="kp-profil">
+          <dt>Nomor pesanan</dt>
+          <dd className="kp-nomor">{nomorPesanan(data) ?? "-"}</dd>
           <dt>Layanan</dt>
           <dd>{data.service_name}</dd>
           <dt>Status pesanan</dt>

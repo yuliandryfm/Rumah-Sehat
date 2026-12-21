@@ -558,13 +558,16 @@ impl World {
         .unwrap()
     }
 
-    /// Pesanan tanpa proyeksi status atau tanpa harga terkunci (harus selalu 0: satu transaksi).
+    /// Pesanan tanpa proyeksi status, tanpa harga terkunci, atau tanpa nomor pesanan (TD-573) (harus selalu 0: satu
+    /// transaksi).
     async fn incomplete_orders_of(&self, client: Uuid) -> i64 {
         sqlx::query_scalar!(
             r#"SELECT count(*) AS "n!" FROM app.corporate_order o
                 LEFT JOIN app.corporate_order_state s ON s.corporate_order_id = o.id
                 LEFT JOIN app.corporate_order_price_lock l ON l.corporate_order_id = o.id
-               WHERE o.corporate_client_id = $1 AND (s.corporate_order_id IS NULL OR l.id IS NULL)"#,
+                LEFT JOIN app.corporate_order_number n ON n.corporate_order_id = o.id
+               WHERE o.corporate_client_id = $1
+                 AND (s.corporate_order_id IS NULL OR l.id IS NULL OR n.id IS NULL)"#,
             client
         )
         .fetch_one(&self.app)
@@ -2347,6 +2350,232 @@ async fn invoice_number_and_dates_follow_the_wib_day_around_midnight() {
             (Some(issue), Some(due))
         );
     }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// TD-573 (KEPUTUSAN-1883): nomor pesanan PK-YYMMDD-XXXXXX.
+// ---------------------------------------------------------------------------------------------------------------------
+
+/// Nomor pesanan sah: `PK-` + 6 digit + `-` + 6 karakter alfabet 32 (tanpa I, L, O, U).
+fn is_order_number(n: &str) -> bool {
+    let b = n.as_bytes();
+    b.len() == 16
+        && n.starts_with("PK-")
+        && b[3..9].iter().all(u8::is_ascii_digit)
+        && b[9] == b'-'
+        && b[10..]
+            .iter()
+            .all(|c| b"0123456789ABCDEFGHJKMNPQRSTVWXYZ".contains(c))
+}
+
+// trace: TD-573, KEPUTUSAN-1883 (nomor terbit bersama pesanan di transaksi konfirmasi, tanggal WIB jam database, tampil
+// di daftar dan detail HR; ulangan KU-05 tidak menerbitkan nomor kedua; perusahaan lain tidak melihatnya)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn confirmed_order_gets_one_pk_number_shown_only_to_its_company() {
+    let w = world().await;
+    let _g = w.rates(1_100).await;
+    let a = w.company("active").await;
+    let b = w.company("active").await;
+    let p = w
+        .package(50_000, 500, (1, 100), Some("taxable"), false)
+        .await;
+    let body = w.quote_body(&a, &p, 4).await;
+    let q = w.quote(&a.hr, &body).await;
+    let confirm = confirm_from(&body, &q);
+    let first = w.post(&a.hr, ORDERS, &confirm).await;
+    assert_eq!(first.status, 201, "{}", first.body);
+    let d = first.json()["data"].clone();
+    let order: Uuid = d["corporate_order_id"].as_str().unwrap().parse().unwrap();
+    let number = d["order_number"].as_str().unwrap().to_string();
+    assert!(is_order_number(&number), "{number}");
+
+    // Satu baris nomor, tenant pesanan, tanggal = tanggal WIB pesanan dibuat (jam database transaksi yang sama).
+    let row = sqlx::query!(
+        r#"SELECT n.order_number, n.corporate_client_id, n.created_by,
+                  n.created_at = o.created_at AS "same_time!",
+                  to_char(o.created_at AT TIME ZONE 'Asia/Jakarta', 'YYMMDD') AS "day!"
+           FROM app.corporate_order_number n JOIN app.corporate_order o ON o.id = n.corporate_order_id
+           WHERE n.corporate_order_id = $1"#,
+        order
+    )
+    .fetch_all(&w.app)
+    .await
+    .unwrap();
+    assert_eq!(row.len(), 1);
+    assert_eq!(row[0].order_number, number);
+    assert_eq!(row[0].corporate_client_id, a.client);
+    assert_eq!(row[0].created_by, Some(a.account));
+    assert!(row[0].same_time);
+    assert_eq!(&number[3..9], row[0].day.as_str());
+
+    // Ulangan konfirmasi (KU-05): pesanan dan nomor yang sama, tanpa baris nomor kedua.
+    let again = w.post(&a.hr, ORDERS, &confirm).await;
+    assert_eq!(again.status, 200, "{}", again.body);
+    assert_eq!(again.json()["data"]["order_number"], json!(number));
+    assert_eq!(w.incomplete_orders_of(a.client).await, 0);
+
+    // Daftar dan detail HR perusahaan pemilik memuat nomor yang sama.
+    let list = w.get(&a.hr, ORDERS).await;
+    assert_eq!(list.status, 200, "{}", list.body);
+    common::assert_sukses("GET", "/v1/corporate/orders");
+    let items = list.json()["data"]["items"].as_array().unwrap().clone();
+    let item = items
+        .iter()
+        .find(|i| i["corporate_order_id"] == json!(order.to_string()))
+        .unwrap();
+    assert_eq!(item["order_number"], json!(number));
+    let detail = w.get(&a.hr, &format!("{ORDERS}/{order}")).await;
+    assert_eq!(detail.status, 200, "{}", detail.body);
+    common::assert_sukses("GET", "/v1/corporate/orders/{corporate_order_id}");
+    assert_eq!(detail.json()["data"]["order_number"], json!(number));
+
+    // Perusahaan lain: tidak ada di daftarnya, detail 404 tanpa nomor (ADR-028 butir 1, KU-03).
+    let other = w.get(&b.hr, ORDERS).await;
+    assert_eq!(other.status, 200, "{}", other.body);
+    assert!(!other.body.contains(&number), "{}", other.body);
+    let other = w.get(&b.hr, &format!("{ORDERS}/{order}")).await;
+    assert_eq!(
+        (other.status, rc(&other)),
+        (404, "3001".into()),
+        "{}",
+        other.body
+    );
+    assert!(!other.body.contains(&number));
+    common::assert_gagal("GET", "/v1/corporate/orders/{corporate_order_id}");
+}
+
+// trace: TD-573 (nomor unik global; aplikasi tidak dapat mengubah, menghapus, atau memindahkan nomor ke perusahaan lain)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn order_numbers_are_unique_immutable_and_bound_to_the_order_company() {
+    let w = world().await;
+    let _g = w.rates(1_100).await;
+    let a = w.company("active").await;
+    let b = w.company("active").await;
+    let p = w
+        .package(50_000, 500, (1, 100), Some("taxable"), false)
+        .await;
+    let d1 = w.order(&a.hr, &w.quote_body(&a, &p, 2).await).await;
+    let d2 = w.order(&a.hr, &w.quote_body(&a, &p, 3).await).await;
+    let (n1, n2) = (
+        d1["order_number"].as_str().unwrap().to_string(),
+        d2["order_number"].as_str().unwrap().to_string(),
+    );
+    assert_ne!(n1, n2);
+    let o2: Uuid = d2["corporate_order_id"].as_str().unwrap().parse().unwrap();
+    // Pesanan tanpa nomor milik A (baris fixture di transaksi yang di-ROLLBACK, bukan jalur produksi) untuk menguji
+    // constraint satu per satu; setiap percobaan di savepoint sendiri.
+    let mut tx = w.app.begin().await.unwrap();
+    let bare = new_id();
+    sqlx::query!(
+        "INSERT INTO app.corporate_order (id, created_by, corporate_client_id, partner_service_offer_id, partner_id, \
+                                          location_kind, participant_count) \
+         SELECT $1, created_by, corporate_client_id, partner_service_offer_id, partner_id, 'partner_site', 1 \
+         FROM app.corporate_order WHERE id = $2",
+        bare,
+        o2,
+    )
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    let today: String = sqlx::query_scalar!(
+        r#"SELECT to_char(now() AT TIME ZONE 'Asia/Jakarta', 'YYMMDD') AS "d!""#
+    )
+    .fetch_one(&mut *tx)
+    .await
+    .unwrap();
+    for (order, client, number, expected) in [
+        // Nomor pesanan lain (UQ nomor global).
+        (bare, a.client, n1.clone(), "uq_co_number_order_number"),
+        // Nomor kedua untuk pesanan yang sudah bernomor (UQ pesanan).
+        (
+            o2,
+            a.client,
+            format!("PK-{today}-ZZZZZZ"),
+            "uq_co_number_corporate_order_id",
+        ),
+        // Pesanan A dengan perusahaan B, atau pesanan yang tidak ada (FK komposit tenant).
+        (
+            bare,
+            b.client,
+            format!("PK-{today}-YYYYYY"),
+            "fk_co_number_order_client",
+        ),
+        (
+            new_id(),
+            a.client,
+            format!("PK-{today}-XXXXXX"),
+            "fk_co_number_order_client",
+        ),
+        // Format salah dan tanggal tidak sama dengan tanggal WIB created_at (CHECK).
+        (
+            bare,
+            a.client,
+            format!("pk-{today}-XXXXXX"),
+            "ck_co_number_order_number",
+        ),
+        (
+            bare,
+            a.client,
+            format!("PK-{today}-XXXXXI"),
+            "ck_co_number_order_number",
+        ),
+        (
+            bare,
+            a.client,
+            "PK-000101-XXXXXX".into(),
+            "ck_co_number_date",
+        ),
+    ] {
+        let mut sp = sqlx::Connection::begin(&mut *tx).await.unwrap();
+        let e = sqlx::query!(
+            "INSERT INTO app.corporate_order_number (id, corporate_order_id, corporate_client_id, order_number) \
+             VALUES ($1, $2, $3, $4)",
+            new_id(),
+            order,
+            client,
+            number,
+        )
+        .execute(&mut *sp)
+        .await
+        .unwrap_err();
+        let name = e
+            .as_database_error()
+            .and_then(|d| d.constraint().map(str::to_owned))
+            .unwrap_or_else(|| e.to_string());
+        assert_eq!(name, expected, "{number}");
+        sp.rollback().await.unwrap();
+    }
+    // Nomor sah untuk pesanan tanpa nomor diterima (kontrol positif), lalu semuanya dibatalkan.
+    let mut sp = sqlx::Connection::begin(&mut *tx).await.unwrap();
+    sqlx::query!(
+        "INSERT INTO app.corporate_order_number (id, corporate_order_id, corporate_client_id, order_number) \
+         VALUES ($1, $2, $3, $4)",
+        new_id(),
+        bare,
+        a.client,
+        format!("PK-{today}-WWWWWW"),
+    )
+    .execute(&mut *sp)
+    .await
+    .unwrap();
+    sp.rollback().await.unwrap();
+    tx.rollback().await.unwrap();
+    // Role runtime tidak dapat mengubah atau menghapus nomor (kelas T, ADR-004).
+    for sql in [
+        "UPDATE app.corporate_order_number SET order_number = order_number",
+        "DELETE FROM app.corporate_order_number",
+    ] {
+        let e = sqlx::raw_sql(sql).execute(&w.app).await.unwrap_err();
+        assert!(e.to_string().contains("permission denied"), "{sql}: {e}");
+    }
+    let stored: String = sqlx::query_scalar!(
+        "SELECT order_number FROM app.corporate_order_number WHERE corporate_order_id = $1",
+        o2
+    )
+    .fetch_one(&w.app)
+    .await
+    .unwrap();
+    assert_eq!(stored, n2);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

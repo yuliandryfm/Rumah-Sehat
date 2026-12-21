@@ -284,6 +284,10 @@ pub(super) struct InvoiceListRow {
 
 /// Invoice perusahaan `client_id`, terbaru dulu, sesudah kursor `(after_issued_at, after_id)` bila ada (HR; filter
 /// tenant di query, ADR-028 butir 1).
+///
+/// Invoice tanpa baris tetap tercantum (TD-800, pola KEPUTUSAN-1880): baris ke-1 di-LEFT JOIN karena skema tidak
+/// menjamin invoice punya baris, dan nama layanan jatuh ke `service_name` harga terkunci pesanannya. Harga terkunci selalu
+/// ada (FK `fk_b2b_invoice_corporate_order_id_price_lock`), jadi JOIN biasa ke sana tidak membuang invoice apa pun.
 pub(super) async fn list_for_client(
     pool: &PgPool,
     client_id: Uuid,
@@ -294,11 +298,12 @@ pub(super) async fn list_for_client(
     sqlx::query_as!(
         InvoiceListRow,
         r#"SELECT i.id, i.invoice_number, i.corporate_client_id, i.company_legal_name, i.corporate_order_id,
-                  l.description AS service_name, i.issued_at, i.issue_date, i.due_date, i.total_idr, s.status,
-                  r.invoice_number AS "replaces_invoice_number?"
+                  COALESCE(l.description, pl.service_name) AS "service_name!", i.issued_at, i.issue_date, i.due_date,
+                  i.total_idr, s.status, r.invoice_number AS "replaces_invoice_number?"
            FROM app.b2b_invoice i
            JOIN app.b2b_invoice_state s ON s.b2b_invoice_id = i.id AND s.corporate_client_id = i.corporate_client_id
-           JOIN app.b2b_invoice_line l ON l.b2b_invoice_id = i.id AND l.line_no = 1
+           JOIN app.corporate_order_price_lock pl ON pl.corporate_order_id = i.corporate_order_id
+           LEFT JOIN app.b2b_invoice_line l ON l.b2b_invoice_id = i.id AND l.line_no = 1
            LEFT JOIN app.b2b_invoice r ON r.id = i.replaces_invoice_id AND r.corporate_client_id = i.corporate_client_id
            WHERE i.corporate_client_id = $1
              AND ($2::timestamptz IS NULL OR $3::uuid IS NULL OR (i.issued_at, i.id) < ($2, $3))
@@ -315,7 +320,8 @@ pub(super) async fn list_for_client(
 
 /// Semua invoice lintas perusahaan untuk Keuangan (backoffice), terbaru dulu, berhalaman kursor. `status` (CR-055)
 /// menyaring menurut status yang **dilihat** pengguna: Terbit yang jatuh temponya sebelum `today` (tanggal WIB) dibaca
-/// `overdue`, sama dengan [`super::domain::effective_status`] (KEPUTUSAN-1371); `None` = semua status.
+/// `overdue`, sama dengan [`super::domain::effective_status`] (KEPUTUSAN-1371); `None` = semua status. Invoice tanpa
+/// baris tetap tercantum seperti [`list_for_client`] (TD-800).
 pub(super) async fn list_all(
     pool: &PgPool,
     after_issued_at: Option<OffsetDateTime>,
@@ -327,11 +333,12 @@ pub(super) async fn list_all(
     sqlx::query_as!(
         InvoiceListRow,
         r#"SELECT i.id, i.invoice_number, i.corporate_client_id, i.company_legal_name, i.corporate_order_id,
-                  l.description AS service_name, i.issued_at, i.issue_date, i.due_date, i.total_idr, s.status,
-                  r.invoice_number AS "replaces_invoice_number?"
+                  COALESCE(l.description, pl.service_name) AS "service_name!", i.issued_at, i.issue_date, i.due_date,
+                  i.total_idr, s.status, r.invoice_number AS "replaces_invoice_number?"
            FROM app.b2b_invoice i
            JOIN app.b2b_invoice_state s ON s.b2b_invoice_id = i.id AND s.corporate_client_id = i.corporate_client_id
-           JOIN app.b2b_invoice_line l ON l.b2b_invoice_id = i.id AND l.line_no = 1
+           JOIN app.corporate_order_price_lock pl ON pl.corporate_order_id = i.corporate_order_id
+           LEFT JOIN app.b2b_invoice_line l ON l.b2b_invoice_id = i.id AND l.line_no = 1
            LEFT JOIN app.b2b_invoice r ON r.id = i.replaces_invoice_id AND r.corporate_client_id = i.corporate_client_id
            WHERE ($1::timestamptz IS NULL OR $2::uuid IS NULL OR (i.issued_at, i.id) < ($1, $2))
              AND ($4::text IS NULL
@@ -489,6 +496,29 @@ pub(super) struct InvoiceLineRow {
     pub(super) quantity: i32,
     pub(super) unit_price_idr: i64,
     pub(super) amount_idr: i64,
+}
+
+/// Baris ke-1 invoice `id` milik perusahaan `client_id` yang disusun ulang dari harga terkunci pesanannya, persis seperti
+/// [`insert_line`] menulisnya saat terbit (uraian = nama paket, jumlah = peserta ditagih, harga per peserta, jumlah =
+/// subtotal). Hanya untuk invoice yang tidak punya baris tersimpan (TD-800); `None` bila invoice tidak ada atau milik
+/// perusahaan lain.
+pub(super) async fn line_from_price_lock(
+    pool: &PgPool,
+    client_id: Uuid,
+    id: Uuid,
+) -> Result<Option<InvoiceLineRow>, sqlx::Error> {
+    sqlx::query_as!(
+        InvoiceLineRow,
+        r#"SELECT 1::integer AS "line_no!", pl.service_name AS description, pl.billed_participants AS quantity,
+                  pl.unit_price_idr, pl.subtotal_idr AS amount_idr
+           FROM app.b2b_invoice i
+           JOIN app.corporate_order_price_lock pl ON pl.corporate_order_id = i.corporate_order_id
+           WHERE i.id = $1 AND i.corporate_client_id = $2"#,
+        id,
+        client_id,
+    )
+    .fetch_optional(pool)
+    .await
 }
 
 /// Baris invoice `id` milik perusahaan `client_id`, urut nomor baris.

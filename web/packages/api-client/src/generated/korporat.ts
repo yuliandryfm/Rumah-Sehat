@@ -1858,6 +1858,11 @@ export interface components {
              * @example Jl. Jenderal Sudirman Kav. 1, Jakarta Pusat
              */
             onsite_address?: string | null;
+            /**
+             * @description Nomor pesanan yang dibaca manusia (`PK-YYMMDD-XXXXXX`, TD-573). Kosong hanya untuk pesanan lama tanpa nomor.
+             * @example PK-261220-7K3QXP
+             */
+            order_number?: string | null;
             package_kind?: components["schemas"]["PackageKind"] | null;
             /**
              * Format: int32
@@ -2356,6 +2361,11 @@ export interface components {
             /** Format: date-time */
             created_at: string;
             location_kind: components["schemas"]["CorporateOrderLocationDto"];
+            /**
+             * @description Nomor pesanan yang dibaca manusia (`PK-YYMMDD-XXXXXX`, TD-573). Kosong hanya untuk pesanan lama tanpa nomor.
+             * @example PK-261220-7K3QXP
+             */
+            order_number?: string | null;
             package_kind?: components["schemas"]["PackageKind"] | null;
             /**
              * Format: int32

@@ -45,6 +45,8 @@ pub(super) struct OrderView {
     pub(super) location_kind: LocationKind,
     pub(super) onsite_address: Option<String>,
     pub(super) participant_count: i32,
+    /// Nomor pesanan `PK-YYMMDD-XXXXXX` (TD-573); `None` hanya untuk pesanan tanpa baris nomor.
+    pub(super) order_number: Option<String>,
 }
 
 /// Jadwal ringkas untuk daftar (tanpa alamat): saat mulai dan zona waktu lokasi (AB-40).
@@ -205,6 +207,7 @@ pub(super) fn to_view(
             .ok_or_else(|| corrupt("location_kind"))?,
         onsite_address: r.onsite_address,
         participant_count: r.participant_count,
+        order_number: r.order_number,
     })
 }
 

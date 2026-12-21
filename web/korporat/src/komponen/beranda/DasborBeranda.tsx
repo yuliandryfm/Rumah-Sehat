@@ -22,6 +22,7 @@ import {
   labelLokasi,
   labelStatusInvoice,
   labelStatusPesanan,
+  nomorPesanan,
   rutePesanan,
 } from "../../lib/pesanan/model.ts";
 import { ruteInvoice } from "../../lib/tagihan/model.ts";
@@ -221,6 +222,9 @@ function PesananTerbaru({ pesanan, galat }: { readonly pesanan: readonly Ringkas
         <DataTable caption="Pesanan terbaru perusahaan Anda" framed={false}>
           <thead>
             <tr>
+              <th scope="col" className="kp-dasbor-kol-lebar">
+                Nomor
+              </th>
               <th scope="col">Layanan dan rekanan</th>
               <th scope="col" className="kp-dasbor-kol-lebar">
                 Pelaksanaan
@@ -234,8 +238,12 @@ function PesananTerbaru({ pesanan, galat }: { readonly pesanan: readonly Ringkas
           <tbody>
             {pesanan.map((p) => {
               const s = labelStatusPesanan(p.status);
+              const nomor = nomorPesanan(p);
               return (
                 <ClickableRow key={p.corporate_order_id}>
+                  {/* Nomor pesanan (TD-573) sebagai teks; tautan baris tetap di nama layanan karena kolom ini disembunyikan
+                      di ponsel (tautan tersembunyi tidak dapat difokus). */}
+                  <td className="kp-dasbor-kol-lebar kp-nomor">{nomor ?? "-"}</td>
                   <td>
                     <span className="kp-paket-sel">
                       <span className="kp-paket-sel__ikon" aria-hidden="true">
@@ -250,8 +258,9 @@ function PesananTerbaru({ pesanan, galat }: { readonly pesanan: readonly Ringkas
                           }
                           secondary={p.partner_name}
                         />
-                        {/* Ponsel (<600 px): pelaksanaan dan status di bawah nama layanan, bukan kolom yang terpotong. */}
+                        {/* Ponsel (<600 px): nomor, pelaksanaan, dan status di bawah nama layanan, bukan kolom yang terpotong. */}
                         <span className="kp-dasbor-ponsel">
+                          {nomor === null ? null : <span className="kp-nomor kp-dasbor-ponsel__nomor">{nomor}</span>}
                           <SelPelaksanaan status={p.status} mulai={p.schedule_starts_at} zona={p.schedule_time_zone} />
                           <StatusBadge tone={s.tone} label={s.label} />
                         </span>

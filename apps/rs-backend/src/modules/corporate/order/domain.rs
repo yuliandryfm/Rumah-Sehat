@@ -172,6 +172,31 @@ pub(in crate::modules::corporate) fn actor_may_from(
     }
 }
 
+/// Alfabet 32 karakter nomor yang dibaca manusia (skema fisik §8, KEPUTUSAN-107): tanpa I, L, O, U.
+const NUMBER_ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+
+/// Nomor pesanan korporat `PK-YYMMDD-XXXXXX` (TD-573, KEPUTUSAN-1883, pola KEPUTUSAN-107) dari tanggal WIB menurut jam
+/// database transaksi konfirmasi (sama dengan CHECK `ck_co_number_date` atas `created_at` bawaan `now()`) dan enam byte
+/// acak RNG. 256 habis dibagi 32, jadi `byte & 31` tidak bias. Awalan `PK-` berbeda dari referensi pembayaran `KP-` dan
+/// nomor invoice `IV-`.
+pub(in crate::modules::corporate) fn order_number(date_wib: time::Date, random: [u8; 6]) -> String {
+    let mut s = format!(
+        "PK-{:02}{:02}{:02}-",
+        date_wib.year().rem_euclid(100),
+        u8::from(date_wib.month()),
+        date_wib.day()
+    );
+    for b in random {
+        s.push(
+            NUMBER_ALPHABET
+                .get(usize::from(b & 31))
+                .copied()
+                .map_or('0', char::from),
+        );
+    }
+    s
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -293,6 +318,23 @@ mod tests {
                 actor_may_from(Some(S::AwaitingPayment), S::PaidAwaitingSchedule, actor),
                 actor_may(S::PaidAwaitingSchedule, actor)
             );
+        }
+    }
+
+    // trace: TD-573, KEPUTUSAN-1883 (PK-YYMMDD-XXXXXX, tanggal WIB, alfabet 32 tanpa I/L/O/U, tanpa bias)
+    #[test]
+    fn order_number_uses_the_wib_date_and_the_32_character_alphabet() {
+        let d = time::macros::date!(2027 - 03 - 01);
+        assert_eq!(order_number(d, [0, 1, 31, 32, 255, 18]), "PK-270301-01Z0ZJ");
+        assert_eq!(
+            order_number(time::macros::date!(2026 - 12 - 20), [7; 6]),
+            "PK-261220-777777"
+        );
+        // Setiap nilai byte memetakan ke alfabet; tidak pernah I, L, O, U.
+        for b in 0..=255u8 {
+            let n = order_number(d, [b; 6]);
+            assert_eq!(n.len(), 16);
+            assert!(!n[10..].contains(['I', 'L', 'O', 'U']), "{n}");
         }
     }
 }

@@ -400,6 +400,7 @@ describe("DetailTagihan", () => {
 describe("PesananDibuat (KR-24)", () => {
   const pesanan = (o: Partial<DetailPesanan> = {}): DetailPesanan => ({
     corporate_order_id: PESANAN,
+    order_number: "PK-261206-7K3QXP",
     catalog_item_id: ID,
     created_at: "2026-12-06T03:00:00Z",
     status: "awaiting_payment",
@@ -434,6 +435,8 @@ describe("PesananDibuat (KR-24)", () => {
     for (const s of ["Menunggu pembayaran", NOMOR, "Terbit", "20 Desember 2026", "Rp3.052.500", ...TEKS_PESANAN_DIBUAT.langkah]) {
       expect(teks, s).toContain(s);
     }
+    // trace: TD-573 (nomor pesanan tampil saat pesanan dibuat)
+    expect(screen.getByText("Nomor pesanan").nextElementSibling?.textContent).toBe("PK-261206-7K3QXP");
     expect(screen.getByRole("link", { name: "Lihat invoice" }).getAttribute("href")).toBe(`/tagihan/${ID}`);
     expect(screen.getByRole("link", { name: "Pesan lagi" }).getAttribute("href")).toBe("/katalog");
     // Peserta sudah dibekukan saat konfirmasi (CR-051 P4): "Unggah peserta" diganti tautan ke tab Peserta pesanan.
@@ -585,6 +588,10 @@ describe("pembayaran invoice lewat payment gateway (CR-057 Paket 3, US-1921)", (
     cleanup();
     render(<DetailTagihan csrfToken="c" rujukan={NOMOR} klien={klien({ detail: () => ok(detail()) })} />, dalamMain);
     expect(await screen.findByText("Pembayaran online belum tersedia")).toBeTruthy();
+    // TD-800, KEPUTUSAN-1881: tanpa saran transfer manual (CR-057, ADR-036 butir 11).
+    const belumTersedia = screen.getByText("Pembayaran online belum tersedia").closest(".rs-alert");
+    expect(belumTersedia?.textContent).toMatch(/Layanan Pelanggan Ruang Sehat/);
+    expect(belumTersedia?.textContent).not.toMatch(/transfer|rekening/i);
     cleanup();
     const pilihanBayar = vi.fn(() => ok(pilihanKosong()));
     render(

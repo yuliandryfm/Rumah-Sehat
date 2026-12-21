@@ -115,6 +115,12 @@ pub(super) struct CorporateOrderListParams {
 pub(super) struct CorporateOrderSummaryDto {
     #[schema(example = "01890a5d-ac96-774b-bcce-b302099a8057")]
     corporate_order_id: String,
+    /// Nomor pesanan yang dibaca manusia (`PK-YYMMDD-XXXXXX`, TD-573). Kosong hanya untuk pesanan lama tanpa nomor.
+    #[schema(
+        example = "PK-261220-7K3QXP",
+        pattern = "^PK-[0-9]{6}-[0-9A-HJKMNP-TV-Z]{6}$"
+    )]
+    order_number: Option<String>,
     #[schema(format = DateTime)]
     created_at: String,
     status: CorporateOrderStatusDto,
@@ -153,6 +159,12 @@ pub(super) struct CorporateOrderStatusChangeDto {
 pub(super) struct CorporateOrderDetailDto {
     #[schema(example = "01890a5d-ac96-774b-bcce-b302099a8057")]
     corporate_order_id: String,
+    /// Nomor pesanan yang dibaca manusia (`PK-YYMMDD-XXXXXX`, TD-573). Kosong hanya untuk pesanan lama tanpa nomor.
+    #[schema(
+        example = "PK-261220-7K3QXP",
+        pattern = "^PK-[0-9]{6}-[0-9A-HJKMNP-TV-Z]{6}$"
+    )]
+    order_number: Option<String>,
     /// `catalog_item_id` paket yang dipesan; dipakai wizard untuk mengisi ulang pesanan pengganti (US-1920 AC2). Paket
     /// itu bisa saja tidak lagi tersedia di katalog perusahaan.
     #[schema(example = "01890a5d-ac96-774b-bcce-b302099a8058")]
@@ -437,6 +449,12 @@ pub(super) struct BackofficeCorporateOrderListParams {
 pub(super) struct BackofficeCorporateOrderSummaryDto {
     #[schema(example = "01890a5d-ac96-774b-bcce-b302099a8057")]
     corporate_order_id: String,
+    /// Nomor pesanan yang dibaca manusia (`PK-YYMMDD-XXXXXX`, TD-573). Kosong hanya untuk pesanan lama tanpa nomor.
+    #[schema(
+        example = "PK-261220-7K3QXP",
+        pattern = "^PK-[0-9]{6}-[0-9A-HJKMNP-TV-Z]{6}$"
+    )]
+    order_number: Option<String>,
     #[schema(format = DateTime)]
     created_at: String,
     status: CorporateOrderStatusDto,
@@ -499,6 +517,7 @@ impl BackofficeCorporateOrderSummaryDto {
         };
         Ok(Self {
             corporate_order_id: o.id.hyphenated().to_string(),
+            order_number: o.order_number,
             created_at: ts(o.created_at)?,
             status: o.status.into(),
             corporate_client_id: v.corporate_client_id.hyphenated().to_string(),
@@ -1016,6 +1035,7 @@ impl CorporateOrderSummaryDto {
         };
         Ok(Self {
             corporate_order_id: v.id.hyphenated().to_string(),
+            order_number: v.order_number,
             created_at: ts(v.created_at)?,
             status: v.status.into(),
             service_name: v.service_name,
@@ -1034,6 +1054,7 @@ impl CorporateOrderDetailDto {
         let o = v.order;
         Ok(Self {
             corporate_order_id: o.id.hyphenated().to_string(),
+            order_number: o.order_number,
             catalog_item_id: o.offer_id.hyphenated().to_string(),
             created_at: ts(o.created_at)?,
             status: o.status.into(),

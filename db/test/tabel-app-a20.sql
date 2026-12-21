@@ -2977,3 +2977,78 @@ BEGIN
   END IF;
   RAISE NOTICE 'LULUS pembersihan tabel-app-a20 KEPUTUSAN-1791: tidak ada data uji tersisa (ROLLBACK)';
 END $$;
+
+-- 17. TD-573, KEPUTUSAN-1883 (migrasi 20261220500000): corporate_order_number (T), nomor pesanan PK-YYMMDD-XXXXXX.
+-- Aturan kelas T generik juga diperiksa kelas-app.sql; perilaku UQ/FK/CHECK dengan role runtime diuji test integrasi
+-- corporate_order_confirm.rs (order_numbers_are_unique_immutable_and_bound_to_the_order_company).
+SELECT pg_temp.uji_nol('A20 TD-573: komentar kelas T, hak persis rs_app S,I, FK persis, CHECK/UQ persis, trigger persis',
+  ARRAY(SELECT format('komentar: %s', coalesce(obj_description('app.corporate_order_number'::regclass, 'pg_class'), '<tidak ada>'))
+         WHERE obj_description('app.corporate_order_number'::regclass, 'pg_class') IS DISTINCT FROM 'class:T module:korporat alias:co_number'
+        UNION ALL
+        SELECT format('hak: %s', coalesce(a.k, '<kosong>'))
+          FROM (SELECT string_agg(CASE WHEN x.grantee = 0 THEN 'PUBLIC' ELSE pg_get_userbyid(x.grantee) END || ':' || x.privilege_type,
+                                  ',' ORDER BY 1) AS k
+                  FROM pg_class c, aclexplode(c.relacl) x
+                 WHERE c.oid = 'app.corporate_order_number'::regclass AND x.grantee <> c.relowner) a
+         WHERE a.k IS DISTINCT FROM 'rs_app:INSERT,rs_app:SELECT'
+        UNION ALL
+        SELECT format('FK: %s', coalesce(f.x, '<kosong>'))
+          FROM (SELECT string_agg(conname || '=' || pg_get_constraintdef(oid), ';' ORDER BY conname) AS x FROM pg_constraint
+                 WHERE conrelid = 'app.corporate_order_number'::regclass AND contype = 'f') f
+         WHERE f.x IS DISTINCT FROM
+           'fk_co_number_created_by=FOREIGN KEY (created_by) REFERENCES app.account(id);'
+           || 'fk_co_number_order_client=FOREIGN KEY (corporate_order_id, corporate_client_id) REFERENCES app.corporate_order(id, corporate_client_id)'
+        UNION ALL
+        SELECT format('CHECK/UQ: %s', coalesce(k.x, '<kosong>'))
+          FROM (SELECT string_agg(conname, ',' ORDER BY conname) AS x FROM pg_constraint
+                 WHERE conrelid = 'app.corporate_order_number'::regclass AND contype IN ('c', 'u')) k
+         WHERE k.x IS DISTINCT FROM 'ck_co_number_date,ck_co_number_order_number,uq_co_number_corporate_order_id,uq_co_number_order_number'
+        UNION ALL
+        SELECT format('trigger: %s', coalesce(s.x, '<kosong>'))
+          FROM (SELECT string_agg(tgname::text, ',' ORDER BY tgname) AS x FROM pg_trigger
+                 WHERE tgrelid = 'app.corporate_order_number'::regclass AND NOT tgisinternal) s
+         WHERE s.x IS DISTINCT FROM 'tg_corporate_order_number_reject_truncate,tg_corporate_order_number_reject_ud'));
+
+BEGIN;
+SET LOCAL ROLE rs_migration;
+INSERT INTO app.account (id, account_type, idp_realm, idp_subject, email, status, status_changed_at, full_name) VALUES
+  ('00000000-0000-7000-8000-0000000a7001', 'corporate_admin', 'korporat', 'sub-a20-nomor-hr', 'a20-nomor-hr@contoh.invalid', 'active', now(), NULL);
+INSERT INTO app.corporate_client (id, legal_name, nib, npwp, office_address, office_phone, status, origin) VALUES
+  ('00000000-0000-7000-8000-0000000a7011', 'PT Nomor Pesanan Sintetis', '9900000000701', '9900000000000701', 'Jl. Uji Nomor 1', '0210000701', 'active', 'self_registered');
+INSERT INTO app.partner (id, legal_name, display_name, partner_type, address_line, province_name, city_name, time_zone, system_source, lifecycle_status, integration_status, integration_status_changed_at) VALUES
+  ('00000000-0000-7000-8000-0000000a7021', 'PT Klinik Nomor Sintetis', 'Klinik Nomor', 'clinic', 'Jl. Uji 7', 'DKI Jakarta', 'Jakarta Selatan', 'Asia/Jakarta', 'own_system', 'active', 'active', now());
+INSERT INTO app.service_type (id, code, name, package_kind) VALUES
+  ('00000000-0000-7000-8000-0000000a7031', 'mcu_nomor_uji', 'MCU nomor uji', 'mass_mcu');
+INSERT INTO app.partner_service_offer (id, partner_id, service_type_id) VALUES
+  ('00000000-0000-7000-8000-0000000a7041', '00000000-0000-7000-8000-0000000a7021', '00000000-0000-7000-8000-0000000a7031');
+INSERT INTO app.corporate_order (id, created_by, corporate_client_id, partner_service_offer_id, partner_id, location_kind, participant_count) VALUES
+  ('00000000-0000-7000-8000-0000000a7051', '00000000-0000-7000-8000-0000000a7001', '00000000-0000-7000-8000-0000000a7011',
+   '00000000-0000-7000-8000-0000000a7041', '00000000-0000-7000-8000-0000000a7021', 'partner_site', 5);
+RESET ROLE;
+-- Positif: rs_api menulis nomor bertanggal WIB hari ini untuk pesanan tenant yang sama.
+SET LOCAL ROLE rs_api;
+INSERT INTO app.corporate_order_number (id, created_by, corporate_order_id, corporate_client_id, order_number) VALUES
+  ('00000000-0000-7000-8000-0000000a7061', '00000000-0000-7000-8000-0000000a7001', '00000000-0000-7000-8000-0000000a7051',
+   '00000000-0000-7000-8000-0000000a7011', 'PK-' || to_char(now() AT TIME ZONE 'Asia/Jakarta', 'YYMMDD') || '-7K3QXP');
+RESET ROLE;
+SELECT pg_temp.uji_tolak('A20 NEG TD-573: rs_api UPDATE nomor pesanan (Transaksi, ADR-004)', 'rs_api',
+  'UPDATE app.corporate_order_number SET order_number = order_number', '42501', 'permission denied for table corporate_order_number');
+SELECT pg_temp.uji_tolak('A20 NEG TD-573: rs_api DELETE nomor pesanan', 'rs_api',
+  'DELETE FROM app.corporate_order_number', '42501', 'permission denied for table corporate_order_number');
+SELECT pg_temp.uji_tolak('A20 NEG TD-573: pemilik UPDATE nomor pesanan ditolak trigger', 'rs_migration',
+  'UPDATE app.corporate_order_number SET order_number = order_number', '42501', '^immutable_violation: UPDATE on app\.corporate_order_number rejected$');
+SELECT pg_temp.uji_tolak('A20 NEG TD-573: pemilik TRUNCATE nomor pesanan ditolak trigger', 'rs_migration',
+  'TRUNCATE app.corporate_order_number', '42501', '^immutable_violation: TRUNCATE on app\.corporate_order_number rejected$');
+SELECT pg_temp.uji_tolak('A20 NEG TD-573: tanggal nomor berbeda dari tanggal WIB created_at', 'rs_api',
+  'INSERT INTO app.corporate_order_number (id, corporate_order_id, corporate_client_id, order_number) VALUES (''00000000-0000-7000-8000-0000000a7062'', ''00000000-0000-7000-8000-0000000a7051'', ''00000000-0000-7000-8000-0000000a7011'', ''PK-000101-7K3QXP'')',
+  '23514', 'ck_co_number_date');
+ROLLBACK;
+
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM app.corporate_order_number) OR EXISTS (SELECT 1 FROM app.corporate_order)
+     OR EXISTS (SELECT 1 FROM app.account) THEN
+    RAISE EXCEPTION 'GAGAL pembersihan tabel-app-a20 TD-573: data uji tersisa';
+  END IF;
+  RAISE NOTICE 'LULUS pembersihan tabel-app-a20 TD-573: tidak ada data uji tersisa (ROLLBACK)';
+END $$;

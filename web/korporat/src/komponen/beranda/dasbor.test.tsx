@@ -88,6 +88,7 @@ const ISI: RingkasanBeranda = {
 const PESANAN: readonly RingkasanPesanan[] = [
   {
     corporate_order_id: "019b0000-0000-7000-8000-0000000000a1",
+    order_number: "PK-261201-7K3QXP",
     created_at: "2026-12-01T03:00:00Z",
     status: "awaiting_payment",
     service_name: "Paket MCU dasar",
@@ -192,12 +193,21 @@ describe("DasborBeranda: perusahaan Aktif dengan data (KEPUTUSAN-1439, ringkasan
     expect(inv.getByText("Total belum dibayar").parentElement?.textContent).toContain("Rp30.525.000");
   });
 
-  test("pesanan terbaru: kolom Pelaksanaan berisi jadwal berzona lokasi atau 'Menunggu jadwal' (TD-573)", async () => {
+  test("pesanan terbaru: kolom Nomor dan Pelaksanaan berisi nomor PK dan jadwal berzona lokasi atau 'Menunggu jadwal' (TD-573)", async () => {
     tampil(klien());
     const pesanan = within(bagian(await screen.findByRole("heading", { level: 2, name: "Pesanan terbaru" })));
     await pesanan.findByRole("columnheader", { name: "Pelaksanaan" });
-    // Kolom mengikuti mockup Beranda arah B (paket dan rekanan, pelaksanaan, status); nomor pesanan belum ada (TD-351).
-    expect(pesanan.getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["Layanan dan rekanan", "Pelaksanaan", "Status", "Buka detail"]);
+    // Kolom mengikuti mockup Beranda (nomor, paket dan rekanan, pelaksanaan, status).
+    expect(pesanan.getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["Nomor", "Layanan dan rekanan", "Pelaksanaan", "Status", "Buka detail"]);
+    // Nomor sebagai teks (kolom disembunyikan di ponsel, lalu tampil di bawah nama layanan); tautan baris tetap di nama.
+    const baris = pesanan.getByRole("link", { name: "Paket MCU dasar" }).closest("tr");
+    expect(baris?.querySelector("td")?.textContent).toBe("PK-261201-7K3QXP");
+    expect(baris?.querySelector(".kp-dasbor-ponsel")?.textContent).toContain("PK-261201-7K3QXP");
+    expect(pesanan.queryByRole("link", { name: "PK-261201-7K3QXP" })).toBeNull();
+    // Pesanan tanpa nomor (data lama): "-" tanpa baris nomor di bawah nama.
+    const lama = pesanan.getByRole("link", { name: "Vaksinasi Influenza" }).closest("tr");
+    expect(lama?.querySelector("td")?.textContent).toBe("-");
+    expect(lama?.querySelector(".kp-dasbor-ponsel__nomor")).toBeNull();
     const terjadwal = pesanan.getByRole("link", { name: "Vaksinasi Influenza" }).closest("tr");
     expect(terjadwal?.textContent).toContain("Sen, 14 Des 2026");
     expect(terjadwal?.textContent).toContain("10.00 WITA");

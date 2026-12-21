@@ -395,9 +395,21 @@ pub(super) async fn load_detail(
         .await
         .map_err(db)?
         .ok_or(CorporateError::NotFound)?;
-    let lines: Vec<InvoiceLineView> = repo::invoice_lines(pool, client_id, id)
-        .await
-        .map_err(db)?
+    let mut rows = repo::invoice_lines(pool, client_id, id).await.map_err(db)?;
+    if rows.is_empty() {
+        // TD-800 (pola KEPUTUSAN-1880): invoice yang tercantum di daftar tetap dapat dibuka. Skema tidak menjamin baris;
+        // baris ke-1 disusun ulang dari harga terkunci (sumber yang sama dengan saat terbit) dan anomali dicatat.
+        tracing::warn!(invoice_id = %id, "b2b_invoice_without_lines");
+        rows = repo::line_from_price_lock(pool, client_id, id)
+            .await
+            .map_err(db)?
+            .into_iter()
+            .collect();
+    }
+    if rows.is_empty() {
+        return Err(corrupt("lines_empty"));
+    }
+    let lines: Vec<InvoiceLineView> = rows
         .into_iter()
         .map(|l| InvoiceLineView {
             line_no: l.line_no,
@@ -407,9 +419,6 @@ pub(super) async fn load_detail(
             amount_idr: l.amount_idr,
         })
         .collect();
-    if lines.is_empty() {
-        return Err(corrupt("lines_empty"));
-    }
     let tax_invoice = tax_invoice_ref::active_for_company(pool, client_id, id).await?;
     detail_view(row, lines, tax_invoice, wib_date(clock.now()))
 }

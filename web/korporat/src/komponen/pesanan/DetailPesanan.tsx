@@ -14,6 +14,7 @@ import {
   labelLokasi,
   labelStatusInvoice,
   labelStatusPesanan,
+  nomorPesanan,
   ruteBuatPengganti,
   teksJumlahPeserta,
 } from "../../lib/pesanan/model.ts";
@@ -204,11 +205,13 @@ export function DetailPesanan({ csrfToken, id, klien, arahkan }: DetailPesananPr
   const dibatalkan = data.status === "cancelled";
   const riwayat = riwayatPesanan(data);
   const nomorInvoice = data.invoice?.invoice_number;
+  const nomor = nomorPesanan(data);
   return (
     <section aria-labelledby="judul-detail-pesanan" className="kp-halaman">
       <PageHeader
         title={data.service_name}
         titleId="judul-detail-pesanan"
+        {...(nomor === null ? {} : { description: <span className="kp-nomor">{`Nomor pesanan ${nomor}`}</span> })}
         badge={
           <p className="kp-baris-status">
             <span className="rs-sr-only">Status pesanan:</span>

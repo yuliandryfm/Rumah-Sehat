@@ -52,6 +52,9 @@ pub(super) struct OrderRow {
     /// diisi bacaan daftar HR dan jadwal terdekat Beranda (TD-351, TD-572); bacaan detail memakai `schedule::find`.
     pub(super) starts_at: Option<OffsetDateTime>,
     pub(super) time_zone: Option<String>,
+    /// Nomor pesanan `PK-YYMMDD-XXXXXX` (TD-573, KEPUTUSAN-1883); `None` hanya untuk pesanan tanpa baris nomor (tidak
+    /// dibuat jalur produksi).
+    pub(super) order_number: Option<String>,
 }
 
 /// Satu baris riwayat status untuk linimasa HR (tanpa pelaku dan catatan).
@@ -74,11 +77,14 @@ pub(super) async fn list_orders(
                   o.participant_count, s.status,
                   l.service_name AS "locked_service_name?", l.partner_name AS "locked_partner_name?",
                   COALESCE(ch.starts_at, sc.starts_at) AS "starts_at?",
-                  COALESCE(ch.time_zone, sc.time_zone) AS "time_zone?"
+                  COALESCE(ch.time_zone, sc.time_zone) AS "time_zone?",
+                  num.order_number AS "order_number?"
            FROM app.corporate_order o
            JOIN app.corporate_order_state s
              ON s.corporate_order_id = o.id AND s.corporate_client_id = o.corporate_client_id
            LEFT JOIN app.corporate_order_price_lock l ON l.corporate_order_id = o.id
+           LEFT JOIN app.corporate_order_number num
+             ON num.corporate_order_id = o.id AND num.corporate_client_id = o.corporate_client_id
            LEFT JOIN app.corporate_order_schedule sc
              ON sc.corporate_order_id = o.id AND sc.corporate_client_id = o.corporate_client_id
            LEFT JOIN LATERAL (
@@ -115,13 +121,15 @@ pub(super) async fn upcoming_scheduled(
                     o.participant_count, s.status, l.service_name AS locked_service_name,
                     l.partner_name AS locked_partner_name,
                     COALESCE(ch.starts_at, sc.starts_at) AS starts_at,
-                    COALESCE(ch.time_zone, sc.time_zone) AS time_zone
+                    COALESCE(ch.time_zone, sc.time_zone) AS time_zone, num.order_number
              FROM app.corporate_order o
              JOIN app.corporate_order_state s
                ON s.corporate_order_id = o.id AND s.corporate_client_id = o.corporate_client_id
              JOIN app.corporate_order_schedule sc
                ON sc.corporate_order_id = o.id AND sc.corporate_client_id = o.corporate_client_id
              LEFT JOIN app.corporate_order_price_lock l ON l.corporate_order_id = o.id
+             LEFT JOIN app.corporate_order_number num
+               ON num.corporate_order_id = o.id AND num.corporate_client_id = o.corporate_client_id
              LEFT JOIN LATERAL (
                SELECT c.starts_at, c.time_zone FROM app.corporate_order_schedule_change c
                 WHERE c.corporate_order_id = o.id AND c.corporate_client_id = o.corporate_client_id
@@ -131,7 +139,7 @@ pub(super) async fn upcoming_scheduled(
                   location_kind AS "location_kind!", onsite_address AS "onsite_address?",
                   participant_count AS "participant_count!", status AS "status!",
                   locked_service_name AS "locked_service_name?", locked_partner_name AS "locked_partner_name?",
-                  starts_at AS "starts_at?", time_zone AS "time_zone?"
+                  starts_at AS "starts_at?", time_zone AS "time_zone?", order_number AS "order_number?"
            FROM eff
            WHERE (starts_at AT TIME ZONE time_zone)::date >= ($2::timestamptz AT TIME ZONE time_zone)::date
            ORDER BY starts_at, id
@@ -210,11 +218,14 @@ pub(super) async fn find_order(
         r#"SELECT o.id, o.created_at, o.partner_service_offer_id, o.location_kind, o.onsite_address,
                   o.participant_count, s.status,
                   l.service_name AS "locked_service_name?", l.partner_name AS "locked_partner_name?",
-                  NULL::timestamptz AS "starts_at?", NULL::text AS "time_zone?"
+                  NULL::timestamptz AS "starts_at?", NULL::text AS "time_zone?",
+                  num.order_number AS "order_number?"
            FROM app.corporate_order o
            JOIN app.corporate_order_state s
              ON s.corporate_order_id = o.id AND s.corporate_client_id = o.corporate_client_id
            LEFT JOIN app.corporate_order_price_lock l ON l.corporate_order_id = o.id
+           LEFT JOIN app.corporate_order_number num
+             ON num.corporate_order_id = o.id AND num.corporate_client_id = o.corporate_client_id
            WHERE o.id = $1 AND o.corporate_client_id = $2"#,
         order_id,
         client_id,
@@ -261,6 +272,7 @@ pub(super) struct BackofficeOrderRow {
     pub(super) locked_partner_name: Option<String>,
     pub(super) starts_at: Option<OffsetDateTime>,
     pub(super) time_zone: Option<String>,
+    pub(super) order_number: Option<String>,
 }
 
 impl BackofficeOrderRow {
@@ -278,6 +290,7 @@ impl BackofficeOrderRow {
             locked_partner_name: self.locked_partner_name.clone(),
             starts_at: self.starts_at,
             time_zone: self.time_zone.clone(),
+            order_number: self.order_number.clone(),
         }
     }
 }
@@ -297,12 +310,15 @@ pub(super) async fn list_all_orders(
                   o.partner_service_offer_id, o.location_kind, o.onsite_address, o.participant_count, s.status,
                   l.service_name AS "locked_service_name?", l.partner_name AS "locked_partner_name?",
                   COALESCE(ch.starts_at, sc.starts_at) AS "starts_at?",
-                  COALESCE(ch.time_zone, sc.time_zone) AS "time_zone?"
+                  COALESCE(ch.time_zone, sc.time_zone) AS "time_zone?",
+                  num.order_number AS "order_number?"
            FROM app.corporate_order o
            JOIN app.corporate_order_state s
              ON s.corporate_order_id = o.id AND s.corporate_client_id = o.corporate_client_id
            JOIN app.corporate_client c ON c.id = o.corporate_client_id
            LEFT JOIN app.corporate_order_price_lock l ON l.corporate_order_id = o.id
+           LEFT JOIN app.corporate_order_number num
+             ON num.corporate_order_id = o.id AND num.corporate_client_id = o.corporate_client_id
            LEFT JOIN app.corporate_order_schedule sc
              ON sc.corporate_order_id = o.id AND sc.corporate_client_id = o.corporate_client_id
            LEFT JOIN LATERAL (
@@ -333,12 +349,15 @@ pub(super) async fn find_any_order(
                   o.partner_service_offer_id, o.location_kind, o.onsite_address, o.participant_count, s.status,
                   l.service_name AS "locked_service_name?", l.partner_name AS "locked_partner_name?",
                   COALESCE(ch.starts_at, sc.starts_at) AS "starts_at?",
-                  COALESCE(ch.time_zone, sc.time_zone) AS "time_zone?"
+                  COALESCE(ch.time_zone, sc.time_zone) AS "time_zone?",
+                  num.order_number AS "order_number?"
            FROM app.corporate_order o
            JOIN app.corporate_order_state s
              ON s.corporate_order_id = o.id AND s.corporate_client_id = o.corporate_client_id
            JOIN app.corporate_client c ON c.id = o.corporate_client_id
            LEFT JOIN app.corporate_order_price_lock l ON l.corporate_order_id = o.id
+           LEFT JOIN app.corporate_order_number num
+             ON num.corporate_order_id = o.id AND num.corporate_client_id = o.corporate_client_id
            LEFT JOIN app.corporate_order_schedule sc
              ON sc.corporate_order_id = o.id AND sc.corporate_client_id = o.corporate_client_id
            LEFT JOIN LATERAL (
@@ -564,6 +583,41 @@ pub(super) async fn insert_order(
         o.location_kind,
         o.onsite_address,
         o.participant_count,
+    )
+    .execute(conn)
+    .await
+    .map(|_| ())
+}
+
+/// Nama constraint unik nomor pesanan: pelanggarannya = nomor acak bentrok, diulang dengan nomor baru.
+pub(super) const ORDER_NUMBER_UNIQUE: &str = "uq_co_number_order_number";
+
+/// Tanggal WIB menurut jam database transaksi (bagian tanggal nomor `PK-`, sama dengan CHECK `ck_co_number_date` yang
+/// memakai `created_at` bawaan `now()`).
+pub(super) async fn db_date_wib(conn: &mut PgConnection) -> Result<time::Date, sqlx::Error> {
+    sqlx::query_scalar!(r#"SELECT (now() AT TIME ZONE 'Asia/Jakarta')::date AS "d!""#)
+        .fetch_one(conn)
+        .await
+}
+
+/// Menyisipkan nomor pesanan di transaksi konfirmasi (TD-573). Nomor bentrok = galat database dengan constraint
+/// [`ORDER_NUMBER_UNIQUE`].
+pub(super) async fn insert_order_number(
+    conn: &mut PgConnection,
+    id: Uuid,
+    created_by: Uuid,
+    order_id: Uuid,
+    client_id: Uuid,
+    order_number: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query!(
+        "INSERT INTO app.corporate_order_number (id, created_by, corporate_order_id, corporate_client_id, order_number) \
+         VALUES ($1, $2, $3, $4, $5)",
+        id,
+        created_by,
+        order_id,
+        client_id,
+        order_number,
     )
     .execute(conn)
     .await

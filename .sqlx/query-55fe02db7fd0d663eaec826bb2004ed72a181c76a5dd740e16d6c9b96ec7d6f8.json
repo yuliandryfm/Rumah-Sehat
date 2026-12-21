@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT o.id, o.created_at, o.corporate_client_id, c.legal_name AS company_legal_name, o.partner_id,\n                  o.partner_service_offer_id, o.location_kind, o.onsite_address, o.participant_count, s.status,\n                  l.service_name AS \"locked_service_name?\", l.partner_name AS \"locked_partner_name?\",\n                  COALESCE(ch.starts_at, sc.starts_at) AS \"starts_at?\",\n                  COALESCE(ch.time_zone, sc.time_zone) AS \"time_zone?\"\n           FROM app.corporate_order o\n           JOIN app.corporate_order_state s\n             ON s.corporate_order_id = o.id AND s.corporate_client_id = o.corporate_client_id\n           JOIN app.corporate_client c ON c.id = o.corporate_client_id\n           LEFT JOIN app.corporate_order_price_lock l ON l.corporate_order_id = o.id\n           LEFT JOIN app.corporate_order_schedule sc\n             ON sc.corporate_order_id = o.id AND sc.corporate_client_id = o.corporate_client_id\n           LEFT JOIN LATERAL (\n             SELECT c.starts_at, c.time_zone FROM app.corporate_order_schedule_change c\n              WHERE c.corporate_order_id = o.id AND c.corporate_client_id = o.corporate_client_id\n              ORDER BY c.revision DESC LIMIT 1) ch ON true\n           WHERE ($1::text IS NULL OR s.status = $1)\n             AND ($2::timestamptz IS NULL OR $3::uuid IS NULL OR (o.created_at, o.id) < ($2, $3))\n           ORDER BY o.created_at DESC, o.id DESC\n           LIMIT $4",
+  "query": "SELECT o.id, o.created_at, o.corporate_client_id, c.legal_name AS company_legal_name, o.partner_id,\n                  o.partner_service_offer_id, o.location_kind, o.onsite_address, o.participant_count, s.status,\n                  l.service_name AS \"locked_service_name?\", l.partner_name AS \"locked_partner_name?\",\n                  COALESCE(ch.starts_at, sc.starts_at) AS \"starts_at?\",\n                  COALESCE(ch.time_zone, sc.time_zone) AS \"time_zone?\",\n                  num.order_number AS \"order_number?\"\n           FROM app.corporate_order o\n           JOIN app.corporate_order_state s\n             ON s.corporate_order_id = o.id AND s.corporate_client_id = o.corporate_client_id\n           JOIN app.corporate_client c ON c.id = o.corporate_client_id\n           LEFT JOIN app.corporate_order_price_lock l ON l.corporate_order_id = o.id\n           LEFT JOIN app.corporate_order_number num\n             ON num.corporate_order_id = o.id AND num.corporate_client_id = o.corporate_client_id\n           LEFT JOIN app.corporate_order_schedule sc\n             ON sc.corporate_order_id = o.id AND sc.corporate_client_id = o.corporate_client_id\n           LEFT JOIN LATERAL (\n             SELECT c.starts_at, c.time_zone FROM app.corporate_order_schedule_change c\n              WHERE c.corporate_order_id = o.id AND c.corporate_client_id = o.corporate_client_id\n              ORDER BY c.revision DESC LIMIT 1) ch ON true\n           WHERE o.id = $1",
   "describe": {
     "columns": [
       {
@@ -146,14 +146,22 @@
         "name": "time_zone?",
         "type_info": "Text",
         "origin": "Expression"
+      },
+      {
+        "ordinal": 14,
+        "name": "order_number?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "corporate_order_number",
+            "name": "order_number"
+          }
+        }
       }
     ],
     "parameters": {
       "Left": [
-        "Text",
-        "Timestamptz",
-        "Uuid",
-        "Int8"
+        "Uuid"
       ]
     },
     "nullable": [
@@ -167,11 +175,12 @@
       true,
       false,
       false,
-      false,
-      false,
+      true,
+      true,
       null,
-      null
+      null,
+      true
     ]
   },
-  "hash": "ce4a945b2f6bd2acfa061c56be73299cc35dadbf3d2d36f9a1624469d6afe781"
+  "hash": "55fe02db7fd0d663eaec826bb2004ed72a181c76a5dd740e16d6c9b96ec7d6f8"
 }

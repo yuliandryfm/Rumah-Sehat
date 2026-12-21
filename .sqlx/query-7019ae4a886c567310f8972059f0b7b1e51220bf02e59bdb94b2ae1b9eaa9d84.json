@@ -1,0 +1,72 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT 1::integer AS \"line_no!\", pl.service_name AS description, pl.billed_participants AS quantity,\n                  pl.unit_price_idr, pl.subtotal_idr AS amount_idr\n           FROM app.b2b_invoice i\n           JOIN app.corporate_order_price_lock pl ON pl.corporate_order_id = i.corporate_order_id\n           WHERE i.id = $1 AND i.corporate_client_id = $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "line_no!",
+        "type_info": "Int4",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "description",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "corporate_order_price_lock",
+            "name": "service_name"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "quantity",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "corporate_order_price_lock",
+            "name": "billed_participants"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "unit_price_idr",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "corporate_order_price_lock",
+            "name": "unit_price_idr"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "amount_idr",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "corporate_order_price_lock",
+            "name": "subtotal_idr"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "7019ae4a886c567310f8972059f0b7b1e51220bf02e59bdb94b2ae1b9eaa9d84"
+}

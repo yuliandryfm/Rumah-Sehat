@@ -158,10 +158,12 @@ test("BD-2: peserta, dua invoice belum dibayar (satu lewat jatuh tempo), dan dua
   await expect(butir.nth(1)).toContainText(baru.nomor);
   await expect(butir.nth(1)).toContainText(paketBaru.namaLayanan);
   await expect(kartuInvoice.locator(".kp-invoice-total")).toContainText(rupiah(total));
-  // Pesanan terbaru: dua pesanan Menunggu pembayaran, kolom Pelaksanaan "Menunggu jadwal" (KEPUTUSAN-1808).
+  // Pesanan terbaru: dua pesanan Menunggu pembayaran, kolom Pelaksanaan "Menunggu jadwal" (KEPUTUSAN-1808), nomor
+  // pesanan PK (TD-573).
   const tabel = halamanA.getByRole("table", { name: "Pesanan terbaru perusahaan Anda" });
-  for (const p of [paketLama, paketBaru]) {
+  for (const [p, inv] of [[paketLama, lewat], [paketBaru, baru]] as const) {
     const baris = tabel.getByRole("row").filter({ hasText: p.namaLayanan });
+    await expect(baris.locator("td").first()).toHaveText(inv.nomorPesanan);
     await expect(baris).toContainText(p.namaRekanan);
     await expect(baris).toContainText("Menunggu jadwal");
     await expect(baris).toContainText("Menunggu pembayaran");
@@ -212,9 +214,13 @@ test("BD-5: HR perusahaan lain melihat angkanya sendiri saja, di layar maupun le
   await expect(ubin(halamanB, "Peserta")).toContainText("0karyawan");
   await expect(ubin(halamanB, `Nilai pesanan ${TAHUN}`)).toContainText("Rp0");
   const isi = await halamanB.locator("main").innerText();
-  for (const bocor of [lewat.nomor, baru.nomor, paketLama.namaLayanan, paketBaru.namaLayanan, perusahaanA.namaBadan]) {
+  for (const bocor of [lewat.nomor, baru.nomor, lewat.nomorPesanan, baru.nomorPesanan, paketLama.namaLayanan, paketBaru.namaLayanan, perusahaanA.namaBadan]) {
     expect(isi).not.toContain(bocor);
   }
+  // Daftar pesanan lewat BFF juga tanpa nomor pesanan perusahaan A (TD-573).
+  const daftar = await bff(halamanB, "GET", "/v1/corporate/orders");
+  expect(daftar.status).toBe(200);
+  for (const bocor of [lewat.nomorPesanan, baru.nomorPesanan]) expect(daftar.teks).not.toContain(bocor);
   const r = await bff(halamanB, "GET", "/v1/corporate/home-summary");
   expect(r.status).toBe(200);
   expect(r.teks).toContain('"count":0');

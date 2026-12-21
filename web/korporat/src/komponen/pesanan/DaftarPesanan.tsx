@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { GalatAkses, adalahGalatAkses } from "../hr/GalatAkses.tsx";
 import { buatKlienPesanan, type Gagal, type KlienPesanan, type RingkasanPesanan } from "../../lib/pesanan/klien.ts";
-import { RUTE_BUAT_PESANAN, labelLokasi, labelStatusPesanan, rutePesanan, teksJumlahPeserta } from "../../lib/pesanan/model.ts";
+import { RUTE_BUAT_PESANAN, labelLokasi, labelStatusPesanan, nomorPesanan, rutePesanan, teksJumlahPeserta } from "../../lib/pesanan/model.ts";
 import { KepalaHero } from "../KepalaHero.tsx";
 import { SelPelaksanaan } from "./SelPelaksanaan.tsx";
 
@@ -17,10 +17,10 @@ export interface DaftarPesananProps {
 }
 
 /**
- * Daftar pesanan perusahaan (brief web korporat KR-25, CR-047 Paket 2): paket, rekanan, pelaksanaan (jadwal berlaku di
- * zona lokasi, TD-351), lokasi, jumlah peserta, dan status pesanan (UP-80), terbaru dulu, dengan halaman berikutnya
- * lewat "Muat lebih banyak". Kolom nomor pesanan (format `[TIDAK DIKETAHUI]`), status invoice, filter status, dan
- * pencarian belum ada (TD-351).
+ * Daftar pesanan perusahaan (brief web korporat KR-25, CR-047 Paket 2): nomor pesanan `PK-YYMMDD-XXXXXX` (TD-573,
+ * KEPUTUSAN-1883; tautan baris seperti mockup pesanan), paket, rekanan, pelaksanaan (jadwal berlaku di zona lokasi,
+ * TD-351), lokasi, jumlah peserta, dan status pesanan (UP-80), terbaru dulu, dengan halaman berikutnya lewat "Muat lebih
+ * banyak". Status invoice, filter status, dan pencarian belum ada (TD-351, TD-501).
  * Perusahaan yang belum Aktif dijawab server 403 dan ditampilkan sebagai layar akses. Isolasi data perusahaan
  * ditegakkan API Rust (ADR-028), bukan layar ini.
  */
@@ -93,6 +93,7 @@ export function DaftarPesanan({ csrfToken, klien, arahkan }: DaftarPesananProps)
         <DataTable caption="Pesanan perusahaan Anda, terbaru di atas">
           <thead>
             <tr>
+              <th scope="col">Nomor pesanan</th>
               <th scope="col">Layanan dan rekanan</th>
               <th scope="col">Pelaksanaan</th>
               <th scope="col">Lokasi</th>
@@ -108,17 +109,18 @@ export function DaftarPesanan({ csrfToken, klien, arahkan }: DaftarPesananProps)
           <tbody>
             {butir.map((p) => {
               const s = labelStatusPesanan(p.status);
+              const nomor = nomorPesanan(p);
+              const tautan = (isi: string) => (
+                <Link className="kp-tautan-tabel" href={rutePesanan(p.corporate_order_id)} prefetch={false} data-row-link="">
+                  {isi}
+                </Link>
+              );
               return (
                 <ClickableRow key={p.corporate_order_id}>
+                  {/* Tautan baris di nomor (mockup pesanan); pesanan lama tanpa nomor: tautan di nama layanan. */}
+                  <td className="kp-nomor">{nomor === null ? "-" : tautan(nomor)}</td>
                   <td>
-                    <TwoLineCell
-                      primary={
-                        <Link className="kp-tautan-tabel" href={rutePesanan(p.corporate_order_id)} prefetch={false} data-row-link="">
-                          {p.service_name}
-                        </Link>
-                      }
-                      secondary={p.partner_name}
-                    />
+                    <TwoLineCell primary={nomor === null ? tautan(p.service_name) : p.service_name} secondary={p.partner_name} />
                   </td>
                   <td>
                     <SelPelaksanaan status={p.status} mulai={p.schedule_starts_at} zona={p.schedule_time_zone} />

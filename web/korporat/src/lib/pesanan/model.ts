@@ -204,6 +204,13 @@ export function pelaksanaan(status: string, mulai: string | null | undefined, zo
 /** Jumlah peserta untuk teks, misalnya `25 orang`. */
 export const teksJumlahPeserta = (n: number): string => `${String(n)} orang`;
 
+/**
+ * Nomor pesanan yang dibaca manusia (`PK-YYMMDD-XXXXXX`, TD-573, KEPUTUSAN-1883) dari server; kosong (pesanan lama tanpa
+ * nomor) = `null`, ditampilkan "-" oleh layar. Nilai tidak dibentuk atau ditebak di klien.
+ */
+export const nomorPesanan = (p: { readonly order_number?: string | null }): string | null =>
+  p.order_number === undefined || p.order_number === null || p.order_number === "" ? null : p.order_number;
+
 /** Rute detail pesanan; ID di-encode supaya tidak pernah membentuk jalur lain. */
 export const rutePesanan = (id: string): string => `/pesanan/${encodeURIComponent(id)}`;
 

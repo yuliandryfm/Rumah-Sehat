@@ -876,3 +876,70 @@ async fn an_invoice_without_lines_is_listed_with_the_locked_service_name() {
     // Nama layanan dari harga terkunci pesanan (fixture `insert_order`), bukan kosong.
     assert_eq!(items[0]["service_name"], "Paket MCU Beranda");
 }
+
+// trace: TD-800 (pola KEPUTUSAN-1880): invoice tanpa baris tetap tercantum di daftar Tagihan HR dan detailnya dapat
+// dibuka; baris ke-1 disusun ulang dari harga terkunci pesanan (nilai sama dengan yang ditulis saat terbit); perusahaan
+// lain tetap 404
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_invoice_without_lines_is_listed_and_opens_in_tagihan() {
+    let w = world().await;
+    let (sub, client, hr, o) = bare_company(&w, "Tagihan Tanpa Baris").await;
+    let (other_sub, _, _, _) = bare_company(&w, "Tagihan Lain").await;
+    let order = insert_order(&w.app, client, hr, &o, 0).await;
+    let (invoice, number) = insert_invoice_with(&w.app, client, hr, order, 0, false).await;
+
+    let list = data(&w.get(&sub, "/v1/corporate/invoices").await);
+    common::assert_sukses("GET", "/v1/corporate/invoices");
+    let items = list["items"].as_array().unwrap();
+    let item = items
+        .iter()
+        .find(|i| i["invoice_number"] == number.as_str())
+        .expect("invoice tanpa baris tercantum");
+    assert_eq!(item["service_name"], "Paket MCU Beranda");
+    assert_eq!(item["total_idr"], ORDER_TOTAL);
+
+    let d = data(
+        &w.get(&sub, &format!("/v1/corporate/invoices/{invoice}"))
+            .await,
+    );
+    common::assert_sukses("GET", "/v1/corporate/invoices/{b2b_invoice_id}");
+    let lines = d["lines"].as_array().unwrap();
+    assert_eq!(lines.len(), 1);
+    assert_eq!(lines[0]["line_no"], 1);
+    assert_eq!(lines[0]["description"], "Paket MCU Beranda");
+    assert_eq!(lines[0]["quantity"], 10);
+    assert_eq!(lines[0]["unit_price_idr"], 110_000);
+    assert_eq!(lines[0]["amount_idr"], 1_100_000);
+    assert_eq!(d["subtotal_idr"], 1_100_000);
+
+    // Isolasi tetap: perusahaan lain tidak melihatnya di daftar dan detailnya 404.
+    let other = w.get(&other_sub, "/v1/corporate/invoices").await;
+    assert_eq!(other.status, 200);
+    assert!(!other.body.contains(&number));
+    let other = w
+        .get(&other_sub, &format!("/v1/corporate/invoices/{invoice}"))
+        .await;
+    assert_eq!(
+        (other.status, rc(&other)),
+        (404, "3001".into()),
+        "{}",
+        other.body
+    );
+    assert!(!other.body.contains(&number));
+    common::assert_gagal("GET", "/v1/corporate/invoices/{b2b_invoice_id}");
+}
+
+// trace: TD-573 (pesanan tanpa baris nomor, mis. data lama: `order_number` kosong, bukan galat)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_order_without_a_number_row_is_listed_with_an_empty_number() {
+    let w = world().await;
+    let (sub, client, hr, o) = bare_company(&w, "Tanpa Nomor").await;
+    let order = insert_order(&w.app, client, hr, &o, 0).await;
+    let list = data(&w.get(&sub, "/v1/corporate/orders").await);
+    let items = list["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0]["corporate_order_id"], order.to_string());
+    assert!(items[0]["order_number"].is_null(), "{}", items[0]);
+    let d = data(&w.get(&sub, &format!("/v1/corporate/orders/{order}")).await);
+    assert!(d["order_number"].is_null(), "{d}");
+}

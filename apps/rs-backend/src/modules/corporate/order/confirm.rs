@@ -14,7 +14,8 @@
 //! **Konfirmasi** ([`confirm`]): SATU transaksi `audit::in_audited_tx` (TD-354 butir 1, TD-352 butir 1):
 //! 1. himpunan peserta dan ringkasan dihitung ulang di koneksi transaksi; himpunan berbeda = `3131`, sidik ringkasan
 //!    berbeda dari yang disetujui HR = `409` `3123`, keduanya tanpa efek (US-1906 AC4, pola AB-15);
-//! 2. baris `corporate_order` (tenant dan pembuat dari sesi, ADR-028 butir 1);
+//! 2. baris `corporate_order` (tenant dan pembuat dari sesi, ADR-028 butir 1) dan nomor pesanan `PK-YYMMDD-XXXXXX`
+//!    (`corporate_order_number`, TD-573, KEPUTUSAN-1883; tanggal WIB jam database, nomor bentrok diulang di savepoint);
 //! 3. status versi 1 "Menunggu pembayaran" dan proyeksinya lewat jalur tulis status (`service::transition`,
 //!    KEPUTUSAN-1164) di dalam savepoint (`Connection::begin` pada koneksi transaksi pustaka, kontrak TD-352 butir 1);
 //! 4. harga terkunci `corporate_order_price_lock` (ID baris harga, margin, tarif beserta nilainya, nama paket dan rekanan
@@ -42,10 +43,12 @@
 //! seluruhnya lalu dijawab sebagai ulangan.
 //!
 
-use super::domain::CorporateOrderStatus;
+use super::domain::{CorporateOrderStatus, order_number};
 use super::participants::{self, ResolvedSet};
 use super::quote::{self, OrderRequest, PARTICIPANTS_MAX, RawOrderRequest, StoredRequest};
-use super::repo::{self, NewOrder, NewPriceLock, NewTaxLock, OrderActor, QUOTE_ID_UNIQUE};
+use super::repo::{
+    self, NewOrder, NewPriceLock, NewTaxLock, ORDER_NUMBER_UNIQUE, OrderActor, QUOTE_ID_UNIQUE,
+};
 use super::service::{self, OrderTransitionError, require_active};
 use crate::modules::catalog::api::{
     self as catalog, CatalogError, CorporateQuote, CorporateQuoteError, MarginSource, MarginTerms,
@@ -72,6 +75,8 @@ pub(super) const CONFIRM_ROUTE: &str = "/v1/corporate/orders";
 /// Pola rute ringkasan.
 pub(super) const QUOTE_ROUTE: &str = "/v1/corporate/order-quotes";
 const CONFIRMED_ACTION: &str = "corporate_order_confirmed";
+/// Percobaan nomor pesanan acak sebelum menyerah (bentrok 30 bit acak per hari sangat jarang; pola nomor invoice).
+const ORDER_NUMBER_ATTEMPTS: usize = 5;
 
 /// Kebijakan audit objek pesanan korporat (daftar izin before/after, ADR-009 butir 7). Alamat on-site, harga rekanan,
 /// margin, dan pembagian PPN tidak terdaftar sehingga pustaka menolak event yang mencoba mencatatnya.
@@ -360,6 +365,49 @@ fn margin_source_columns(s: MarginSource) -> (Option<Uuid>, Option<Uuid>) {
     }
 }
 
+/// Nomor pesanan `PK-YYMMDD-XXXXXX` untuk pesanan baru di transaksi konfirmasi (TD-573, KEPUTUSAN-1883). Tanggal = tanggal
+/// WIB jam database (sama dengan `created_at` pesanan); nomor yang bentrok hanya membatalkan savepoint sisipannya lalu
+/// diulang dengan nomor acak baru. Habis percobaan = galat internal (transaksi konfirmasi batal seluruhnya).
+async fn insert_number(
+    conn: &mut PgConnection,
+    order_id: Uuid,
+    client_id: Uuid,
+    account_id: Uuid,
+) -> Result<(), CorporateError> {
+    let date = repo::db_date_wib(&mut *conn).await.map_err(db)?;
+    for _ in 0..ORDER_NUMBER_ATTEMPTS {
+        let mut random = [0u8; 6];
+        crypto::fill_random(&mut random)
+            .map_err(|_| CorporateError::Internal("order_number_rng"))?;
+        let candidate = order_number(date, random);
+        let mut sp = conn.begin().await.map_err(db)?;
+        match repo::insert_order_number(
+            &mut sp,
+            new_id(),
+            account_id,
+            order_id,
+            client_id,
+            &candidate,
+        )
+        .await
+        {
+            Ok(()) => {
+                sp.commit().await.map_err(db)?;
+                return Ok(());
+            }
+            Err(e)
+                if e.as_database_error()
+                    .and_then(|d| d.constraint())
+                    .is_some_and(|c| c == ORDER_NUMBER_UNIQUE) =>
+            {
+                sp.rollback().await.map_err(db)?;
+            }
+            Err(_) => return Err(CorporateError::Database),
+        }
+    }
+    Err(CorporateError::Internal("order_number_exhausted"))
+}
+
 /// Hasil konfirmasi di dalam transaksi.
 struct Confirmed {
     order_id: Uuid,
@@ -400,6 +448,7 @@ async fn confirm_in_tx(
     )
     .await
     .map_err(db)?;
+    insert_number(&mut *conn, order_id, client_id, account_id).await?;
     // Savepoint di dalam transaksi pustaka audit (TD-352 butir 1): jalur tulis status menuntut `Transaction`.
     let mut savepoint = conn.begin().await.map_err(db)?;
     let step = service::transition(

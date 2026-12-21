@@ -16,6 +16,8 @@
 // US-1908: PS-8 memeriksa status undangan per peserta di tab Peserta pesanan baru (dibuat lewat API), kirim undangan oleh
 // HR sesudah lunas (fixture transisi sistem), isolasi HR lain, dan E-18 bertenant. Pengiriman email sungguhan diuji di
 // apps/rs-backend/tests/corporate_invitations.rs (pengirim tiruan). Cuplikan bila E2E_CUPLIKAN_UNDANGAN diisi.
+// TD-573: PS-4 memeriksa nomor pesanan PK-YYMMDD-XXXXXX di layar dibuat, detail, dan daftar, serta tidak bocor ke HR
+// perusahaan lain lewat BFF. Cuplikan bila E2E_CUPLIKAN_NOMOR diisi.
 //
 // Fixture (lib/katalog.ts): dua rekanan Aktif dengan jenis layanan kena PPN dan harga berlaku, satu DENGAN aturan margin
 // (10%), satu TANPA (margin default 5%), serta tarif PPN berlaku, dibuat lewat SQL superuser database uji (pola
@@ -111,6 +113,8 @@ let grupBesar: GrupUji;
 let pesertaTambahan: GrupUji;
 let grupB: GrupUji;
 let nomorInvoice = "";
+/** Nomor pesanan PK-YYMMDD-XXXXXX pesanan PS-4 (TD-573, KEPUTUSAN-1883). */
+let nomorPesanan = "";
 
 /** Konteks peramban baru per aktor. `bypassCSP` hanya untuk unggah dokumen (object storage uji http, TD-190). */
 async function konteksBaru(browser: Browser, unggah = false): Promise<Page> {
@@ -396,11 +400,18 @@ test("PS-4: konfirmasi menerbitkan pesanan berstatus Menunggu pembayaran dengan 
   // Pesanan baru membuka layar KR-24 (CR-047 Paket 5b, TD-382; isinya diuji korporat-tagihan.spec.ts TG-1), lalu detail.
   await halamanA.waitForURL(/\/pesanan\/[0-9a-f-]{36}\/dibuat$/);
   await expect(halamanA.getByRole("heading", { level: 1, name: "Pesanan dibuat dan invoice terbit" })).toBeVisible();
+  // TD-573: nomor pesanan PK-YYMMDD-XXXXXX terbit bersama pesanan, bertanggal WIB saat konfirmasi.
+  nomorPesanan = (await halamanA.locator("dt", { hasText: "Nomor pesanan" }).locator("xpath=following-sibling::dd[1]").innerText()).trim();
+  expect(nomorPesanan).toMatch(/^PK-\d{6}-[0-9A-HJKMNP-TV-Z]{6}$/);
+  expect([sebelum, tanggalWib(new Date())].map((t) => t.slice(2).replaceAll("-", ""))).toContain(nomorPesanan.slice(3, 9));
+  await foto(halamanA, "ps-4-dibuat", "E2E_CUPLIKAN_NOMOR");
   await halamanA.getByRole("link", { name: "Lihat detail pesanan" }).click();
   await halamanA.waitForURL(/\/pesanan\/[0-9a-f-]{36}$/);
   idPesanan = new URL(halamanA.url()).pathname.split("/").pop() ?? "";
   expect(idPesanan).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}$/);
   await expect(halamanA.getByRole("heading", { level: 1, name: paketDefault.namaLayanan })).toBeVisible();
+  await expect(halamanA.locator(".rs-page-header")).toContainText(`Nomor pesanan ${nomorPesanan}`);
+  await foto(halamanA, "ps-4-detail", "E2E_CUPLIKAN_NOMOR");
   await expect(halamanA.locator(".kp-baris-status")).toContainText("Menunggu pembayaran");
   const tabel = halamanA.getByRole("table").filter({ hasText: "Harga per peserta" });
   await expect(tabel.getByRole("row", { name: /^Harga per peserta/ })).toContainText("Rp10.511");
@@ -442,6 +453,15 @@ test("PS-4: konfirmasi menerbitkan pesanan berstatus Menunggu pembayaran dengan 
   await expect(baris).toContainText("4 orang");
   await expect(baris).toContainText("Menunggu pembayaran");
   await expect(baris).toContainText("On-site");
+  // TD-573: kolom pertama = nomor pesanan yang menaut ke detail; HR perusahaan lain tidak menerimanya lewat BFF.
+  await expect(baris.getByRole("link", { name: nomorPesanan })).toHaveAttribute("href", `/pesanan/${idPesanan}`);
+  await foto(halamanA, "ps-4-daftar", "E2E_CUPLIKAN_NOMOR");
+  const daftarB = await bff(halamanB, "GET", "/v1/corporate/orders");
+  expect(daftarB.status).toBe(200);
+  expect(daftarB.teks).not.toContain(nomorPesanan);
+  const detailB = await bff(halamanB, "GET", `/v1/corporate/orders/${idPesanan}`);
+  expect(detailB.status).toBe(404);
+  expect(detailB.teks).not.toContain(nomorPesanan);
 });
 
 test("PS-4c: tab Peserta pesanan menampilkan 4 peserta beku dengan kontak tersamar; perubahan data sesudah konfirmasi tidak mengubahnya (US-1906 AC2, KR-24, KR-26)", async () => {

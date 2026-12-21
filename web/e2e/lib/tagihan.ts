@@ -19,6 +19,8 @@ export interface InvoiceLama {
   readonly terbit: string;
   readonly jatuhTempo: string;
   readonly total: number;
+  /** Nomor pesanan `PK-YYMMDD-XXXXXX` (TD-573), bertanggal hari pesanan dibuat (hari ini, WIB). */
+  readonly nomorPesanan: string;
 }
 
 function akhiranAcak(): string {
@@ -34,6 +36,7 @@ export function invoiceLewatJatuhTempo(nib: string, emailHr: string, namaLayanan
   const pesanan = uuidv7();
   const invoice = uuidv7();
   const akhiran = akhiranAcak();
+  const akhiranPesanan = akhiranAcak();
   const keluaran = sql(
     E2E.dbSuperuser(),
     `BEGIN;
@@ -69,6 +72,10 @@ export function invoiceLewatJatuhTempo(nib: string, emailHr: string, namaLayanan
      INSERT INTO app.corporate_order (id, created_by, corporate_client_id, partner_service_offer_id, partner_id, location_kind,
                                       participant_count)
        SELECT :'pesanan', hr, klien, penawaran, rekanan, 'partner_site', peserta FROM f;
+     -- Nomor pesanan (TD-573): created_at bawaan now() = created_at pesanan di transaksi yang sama (CHECK ck_co_number_date).
+     INSERT INTO app.corporate_order_number (id, created_by, corporate_order_id, corporate_client_id, order_number)
+       SELECT '${uuidv7()}', hr, :'pesanan', klien,
+              'PK-' || to_char(now() AT TIME ZONE 'Asia/Jakarta', 'YYMMDD') || '-' || :'akhiran_pesanan' FROM f;
      INSERT INTO app.corporate_order_status_event (id, corporate_order_id, version, to_status, actor_type, actor_account_id,
                                                    correlation_id)
        SELECT '${uuidv7()}', :'pesanan', 1, 'awaiting_payment', 'corporate_admin', hr, '${uuidv7()}' FROM f;
@@ -108,7 +115,9 @@ export function invoiceLewatJatuhTempo(nib: string, emailHr: string, namaLayanan
        SELECT '${uuidv7()}', :'invoice', 1, 'issued', 'corporate_admin', hr, '${uuidv7()}' FROM f;
      INSERT INTO app.b2b_invoice_state (b2b_invoice_id, status, version, corporate_client_id)
        SELECT :'invoice', 'issued', 1, klien FROM f;
-     SELECT invoice_number || '|' || issue_date || '|' || due_date || '|' || total_idr FROM app.b2b_invoice WHERE id = :'invoice';
+     SELECT i.invoice_number || '|' || i.issue_date || '|' || i.due_date || '|' || i.total_idr || '|' || n.order_number
+       FROM app.b2b_invoice i JOIN app.corporate_order_number n ON n.corporate_order_id = i.corporate_order_id
+      WHERE i.id = :'invoice';
      COMMIT;`,
     {
       nib,
@@ -117,6 +126,7 @@ export function invoiceLewatJatuhTempo(nib: string, emailHr: string, namaLayanan
       pesanan,
       invoice,
       akhiran,
+      akhiran_pesanan: akhiranPesanan,
       profil_klinik: uuidv7(),
       profil_rs: uuidv7(),
       perlakuan: uuidv7(),
@@ -125,7 +135,9 @@ export function invoiceLewatJatuhTempo(nib: string, emailHr: string, namaLayanan
       rekening: "0000000000",
     },
   );
-  const [nomor = "", terbit = "", jatuhTempo = "", total = "0"] = keluaran.split("|");
-  if (!/^IV-\d{6}-[0-9A-HJKMNP-TV-Z]{6}$/.test(nomor)) throw new Error("fixture invoice lewat jatuh tempo gagal dibuat");
-  return { id: invoice, nomor, terbit, jatuhTempo, total: Number(total) };
+  const [nomor = "", terbit = "", jatuhTempo = "", total = "0", nomorPesanan = ""] = keluaran.split("|");
+  if (!/^IV-\d{6}-[0-9A-HJKMNP-TV-Z]{6}$/.test(nomor) || !/^PK-\d{6}-[0-9A-HJKMNP-TV-Z]{6}$/.test(nomorPesanan)) {
+    throw new Error("fixture invoice lewat jatuh tempo gagal dibuat");
+  }
+  return { id: invoice, nomor, terbit, jatuhTempo, total: Number(total), nomorPesanan };
 }

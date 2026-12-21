@@ -348,7 +348,9 @@ export function PembayaranInvoice({ api, invoiceId, bukaHalamanBayar, buatKunci,
         </>
       ) : !pilihan.payable ? null : pilihan.methods.length === 0 ? (
         <Alert variant="info" title="Pembayaran online belum tersedia">
-          Invoice ini belum dapat dibayar online. Gunakan transfer ke rekening tujuan, atau coba lagi nanti.
+          {/* CR-057 (ADR-036 butir 11, KEPUTUSAN-1881): transfer manual tidak dipakai untuk korporat, jadi tidak disarankan. */}
+          Metode pembayaran untuk invoice ini belum tersedia. Coba lagi nanti, atau hubungi Layanan Pelanggan Ruang Sehat
+          bila masih belum tersedia.
         </Alert>
       ) : (
         <PilihMetode
