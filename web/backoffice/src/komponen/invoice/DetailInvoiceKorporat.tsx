@@ -147,10 +147,23 @@ export function DetailInvoiceKorporat({ csrfToken, invoiceId, klien, klienFaktur
           <dl className="bo-dl">
             <dt>Status pesanan</dt>
             <dd>{d.order_status === null || d.order_status === undefined ? "-" : <Penanda label={[labelStatusPesanan(d.order_status)]} />}</dd>
-            <dt>Rekening tujuan</dt>
-            <dd>{d.destination_bank_name}</dd>
-            <dt>Berita transfer</dt>
-            <dd>{d.invoice_number}</dd>
+            {d.issuer_legal_name === null || d.issuer_legal_name === undefined ? null : (
+              <>
+                <dt>Penerbit</dt>
+                <dd>{d.issuer_legal_name}</dd>
+              </>
+            )}
+            {d.destination_bank_name === null || d.destination_bank_name === undefined ? null : (
+              <>
+                <dt>Rekening tujuan (invoice lama)</dt>
+                <dd>
+                  {d.destination_bank_name}
+                  {d.destination_account_last4 === null || d.destination_account_last4 === undefined ? null : ` •••• ${d.destination_account_last4}`}
+                </dd>
+                <dt>Berita transfer</dt>
+                <dd>{d.invoice_number}</dd>
+              </>
+            )}
           </dl>
           <p className="rs-field__hint">HR melihat status pesanan ini di Web Korporat.</p>
         </div>

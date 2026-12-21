@@ -87,6 +87,25 @@ pub async fn selectable_clinic(
     super::clinic_directory::selectable_clinic(conn, partner_id).await
 }
 
+pub use super::consultation_clinic::ConsultationClinic;
+
+/// Klinik penaung yang dapat tampil di pencarian tenaga kesehatan oleh pasien (US-303 AC1-AC2): klinik aktif dan
+/// terintegrasi dengan margin berlaku (US-205 AC2, AB-54), urut ID. Harga bayar konsultasi dihitung lewat
+/// [`ConsultationClinic::patient_price_idr`]; margin tidak pernah keluar (AB-13). Hanya baca.
+pub async fn consultation_clinics(pool: &PgPool) -> Result<Vec<ConsultationClinic>, CatalogError> {
+    super::consultation_clinic::consultation_clinics(pool).await
+}
+
+/// Klinik penaung uji dengan margin persen (basis poin) untuk test unit modul lain.
+#[cfg(test)]
+pub fn consultation_clinic_for_test(
+    id: Uuid,
+    display_name: &str,
+    percent_bp: i32,
+) -> ConsultationClinic {
+    super::consultation_clinic::for_test(id, display_name, percent_bp)
+}
+
 /// Klinik penaung untuk tampilan Verifikator tenaga kesehatan (US-203 AC1): nama tampilan, kota, dan apakah masih aktif.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClinicLabel {

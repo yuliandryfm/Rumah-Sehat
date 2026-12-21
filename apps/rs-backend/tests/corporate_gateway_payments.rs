@@ -1484,6 +1484,103 @@ async fn payment_fails_closed_when_the_clinic_tax_or_fee_is_not_ready() {
     );
 }
 
+// trace: US-1927 AC1 (tarif baru dipakai percobaan baru; percobaan yang sudah dibuat tetap memakai biaya terkuncinya),
+// ADR-015 butir 5 (nominal dikunci saat percobaan dibuat), ADR-036 butir 5
+#[tokio::test]
+async fn an_existing_attempt_keeps_its_locked_fee_after_the_rate_changes() {
+    let w = world().await;
+    let c = w.company().await;
+    let b = w.invoice(&c, true).await;
+    let tax = w.payment_fee_tax().await;
+    let locked = INVOICE_TOTAL + VA_FEE;
+    let new_fee = VA_FEE + 1_500;
+
+    // HR memilih VA dengan tarif yang berlaku saat itu.
+    let o = w.options(&c, b.invoice).await;
+    let va = method(&o, &w.fees.va_code).clone();
+    assert_eq!(
+        (va["fee_idr"].clone(), va["amount_idr"].clone()),
+        (json!(VA_FEE), json!(locked))
+    );
+    let key = new_id();
+    let r = w
+        .hr_post(&c, &attempts_path(b.invoice), &pay_body(&va, key))
+        .await;
+    assert_eq!((r.status, rc(&r)), (200, "0000".into()), "{}", r.body);
+    let attempt = r.json()["data"]["attempt"]["b2b_payment_attempt_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let reference = w.attempt_ref(&attempt).await;
+
+    // Keuangan menetapkan tarif VA baru sesudah percobaan dibuat.
+    w.fees.change_va_fee(new_fee).await;
+
+    // Tarif baru ditawarkan untuk percobaan baru; percobaan yang ada tetap dengan biaya dan nominal terkuncinya.
+    let o = w.options(&c, b.invoice).await;
+    let offered = method(&o, &w.fees.va_code);
+    assert_eq!(
+        (offered["fee_idr"].clone(), offered["amount_idr"].clone()),
+        (json!(new_fee), json!(INVOICE_TOTAL + new_fee))
+    );
+    assert_ne!(
+        offered["payment_method_fee_id"],
+        va["payment_method_fee_id"]
+    );
+    let a = &o["data"]["attempt"];
+    assert_eq!(a["b2b_payment_attempt_id"], json!(attempt));
+    assert_eq!(
+        (a["fee_idr"].clone(), a["amount_idr"].clone()),
+        (json!(VA_FEE), json!(locked))
+    );
+
+    // Kiriman ulang dengan kunci dan isian lama: jawaban ulang percobaan yang sama, bukan 3155 biaya berubah.
+    let r = w
+        .hr_post(&c, &attempts_path(b.invoice), &pay_body(&va, key))
+        .await;
+    assert_eq!((r.status, rc(&r)), (200, "0000".into()), "{}", r.body);
+    assert_eq!(
+        r.json()["data"]["attempt"]["b2b_payment_attempt_id"],
+        json!(attempt)
+    );
+    // Melanjutkan instruksi: DOKU tetap menerima nominal terkunci.
+    let r = w.hr_post(&c, &resume_path(b.invoice), &json!({})).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let creates = w.gateway.creates();
+    assert_eq!(creates.len(), 3);
+    assert!(
+        creates
+            .iter()
+            .all(|p| p.amount == Idr::new(locked) && p.idempotency_key == key),
+        "{creates:?}"
+    );
+    assert_eq!(w.counts(b.invoice).await, (1, 0, 0));
+
+    // Dana sebesar nominal terkunci melunasi invoice; biaya terkunci di baris percobaan tidak berubah.
+    w.gateway
+        .set_status(&reference, GatewayPaymentStatus::Paid, Some(locked));
+    let out = w.notify(&reference, locked).await;
+    assert_eq!(
+        out,
+        ProcessOutcome::Delivered {
+            channel: "corporate",
+            outcome: SinkOutcome::Applied
+        }
+    );
+    assert_eq!(
+        w.statuses(&b).await,
+        ("paid".into(), "paid_awaiting_schedule".into())
+    );
+    let row: (i64, i64) =
+        sqlx::query_as("SELECT fee_idr, amount_idr FROM app.b2b_payment_attempt WHERE id = $1")
+            .bind(attempt.parse::<Uuid>().unwrap())
+            .fetch_one(&w.app)
+            .await
+            .unwrap();
+    assert_eq!(row, (VA_FEE, locked));
+    let _ = tax;
+}
+
 // trace: US-1921 AC4 (invoice dibatalkan), ADR-028 (perusahaan lain 404), layanan tidak dipasang 3151
 #[tokio::test]
 async fn cancelled_or_foreign_invoices_cannot_be_paid() {

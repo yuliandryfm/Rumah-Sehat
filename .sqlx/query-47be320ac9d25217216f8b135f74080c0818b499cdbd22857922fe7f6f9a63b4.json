@@ -1,0 +1,67 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT sl.id, sl.consultation_mode, sl.start_at, sl.end_at\n           FROM app.consultation_slot sl\n           WHERE sl.health_worker_id = $1 AND sl.deleted_at IS NULL AND sl.booked_order_id IS NULL\n             AND sl.start_at > now() AND sl.consultation_mode = ANY($2::text[])\n             AND ($3::uuid IS NULL\n                  OR (sl.start_at, sl.id) > (SELECT c.start_at, c.id FROM app.consultation_slot c\n                                              WHERE c.id = $3 AND c.health_worker_id = $1))\n           ORDER BY sl.start_at, sl.id\n           LIMIT $4",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "consultation_slot",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "consultation_mode",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "consultation_slot",
+            "name": "consultation_mode"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "start_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "consultation_slot",
+            "name": "start_at"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "end_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "consultation_slot",
+            "name": "end_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "TextArray",
+        "Uuid",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "47be320ac9d25217216f8b135f74080c0818b499cdbd22857922fe7f6f9a63b4"
+}

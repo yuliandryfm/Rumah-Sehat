@@ -919,7 +919,7 @@ pub(super) async fn open_invoices(
     .await
 }
 
-/// Header invoice untuk detail Keuangan (tanpa NPWP dan alamat).
+/// Header invoice untuk detail Keuangan (tanpa NPWP dan alamat perusahaan maupun klinik penerbit).
 pub(super) struct FinanceInvoiceRow {
     pub(super) id: Uuid,
     pub(super) invoice_number: String,
@@ -933,6 +933,8 @@ pub(super) struct FinanceInvoiceRow {
     /// Rekening invoice lama (transfer manual); `None` untuk invoice atas nama klinik (US-1909 AC7).
     pub(super) bank_name: Option<String>,
     pub(super) bank_account_number: Option<String>,
+    /// Nama badan klinik penerbit yang disalin saat invoice terbit (US-1909 AC1); `None` untuk invoice lama.
+    pub(super) issuer_legal_name: Option<String>,
     pub(super) status: String,
     pub(super) order_status: Option<String>,
 }
@@ -945,11 +947,13 @@ pub(super) async fn finance_invoice(
         FinanceInvoiceRow,
         r#"SELECT i.id, i.invoice_number, i.corporate_client_id, i.company_legal_name, i.corporate_order_id,
                   l.description AS service_name, i.issue_date, i.due_date, i.total_idr, i.bank_name, i.bank_account_number,
-                  s.status, os.status AS "order_status?"
+                  iss.issuer_legal_name AS "issuer_legal_name?", s.status, os.status AS "order_status?"
            FROM app.b2b_invoice i
            JOIN app.b2b_invoice_state s ON s.b2b_invoice_id = i.id AND s.corporate_client_id = i.corporate_client_id
            JOIN app.b2b_invoice_line l ON l.b2b_invoice_id = i.id AND l.line_no = 1
            LEFT JOIN app.corporate_order_state os ON os.corporate_order_id = i.corporate_order_id
+           LEFT JOIN app.b2b_invoice_issuer iss
+             ON iss.b2b_invoice_id = i.id AND iss.corporate_client_id = i.corporate_client_id
            WHERE i.id = $1"#,
         id,
     )

@@ -19,6 +19,9 @@
 //!    menit terakhir dicabut seketika (E-03 per sesi), lalu niat `end_other_sessions` bertujuan `user_request` mengakhiri
 //!    di Keycloak semua sesi selain "Sesi ini", termasuk sesi yang belum ada di potret (AC3).
 //!
+//! Batas laju (TD-699, [`SESSION_ACTION_BUDGET`]): meminta daftar dan mengakhiri sesi masing-masing 10 per akun per
+//! menit, diperiksa sebelum validasi, autentikasi ulang, dan tulisan apa pun (`429` `1006` tanpa efek).
+//!
 //! "Sesi ini" tidak diakhiri lewat endpoint ini: `422` dan aplikasi memakai keluar (US-103 AC5, AC4). Tidak ada token,
 //! alamat IP, atau ID sesi di log; audit hanya nama field (ADR-005).
 
@@ -32,6 +35,7 @@ use super::service::{
     record_revocation_in_tx,
 };
 use super::session_repo::{self as repo, NewSessionRequest};
+use crate::rate_limit::{RateBudget, RateLimiter, Verdict};
 use audit::{
     Actor, AuditContext, AuditEvent, AuditedTxError, Code, EventCode, FieldChange, FieldRule,
     ObjectPolicy, ObjectRef, Outcome, Source, SourceComponent, in_audited_tx,
@@ -70,6 +74,72 @@ pub struct SessionDeps<'a> {
 impl fmt::Debug for SessionDeps<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("SessionDeps").finish_non_exhaustive()
+    }
+}
+
+/// Anggaran batas laju aksi sesi per akun pasien per menit (TD-699): 10 per akun, 600 seluruh akun, terpisah untuk
+/// meminta daftar dan untuk mengakhiri sesi (satu sesi dan semua sesi lain dihitung bersama). Setiap daftar baru dan
+/// setiap pengakhiran menambah job worker IdP yang memanggil Admin REST Keycloak; pemakaian wajar (buka layar, akhiri
+/// satu atau dua sesi) jauh di bawahnya, sedangkan penebakan ID sesi dan klik berulang dibatasi. Pembaca daftar (`GET`,
+/// ditanya berulang sampai `ready`) tidak dibatasi. Pembatas dalam proses dengan kunci ID akun (pola KEPUTUSAN-389);
+/// angka teknis keputusan implementasi, bukan angka PRD.
+pub const SESSION_ACTION_BUDGET: RateBudget = RateBudget {
+    per_source: 10,
+    global: 600,
+};
+
+/// Aksi sesi yang dibatasi.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SessionAction {
+    /// `POST /patient/v1/session-lists`.
+    List,
+    /// `DELETE /patient/v1/sessions/{id}` dan `POST /patient/v1/sessions/end-others` (anggaran bersama).
+    End,
+}
+
+/// Pembatas laju aksi sesi pasien (TD-699), dipasang di `AppState`.
+#[derive(Debug)]
+pub struct SessionLimits {
+    list: RateLimiter<Uuid>,
+    end: RateLimiter<Uuid>,
+}
+
+impl Default for SessionLimits {
+    fn default() -> Self {
+        Self::new(SESSION_ACTION_BUDGET)
+    }
+}
+
+impl SessionLimits {
+    /// Pembatas dengan anggaran `budget` untuk tiap aksi.
+    pub fn new(budget: RateBudget) -> Self {
+        Self {
+            list: RateLimiter::new(budget),
+            end: RateLimiter::new(budget),
+        }
+    }
+
+    /// Menghitung satu aksi akun pemanggil; di atas anggaran `429` `1006` tanpa efek, dan penolakan pertama per
+    /// jendela dicatat di security log (tanpa ID sesi atau alamat IP).
+    pub(super) fn check(
+        &self,
+        action: SessionAction,
+        principal: &Principal,
+        route: &'static str,
+    ) -> Result<(), SessionError> {
+        let limiter = match action {
+            SessionAction::List => &self.list,
+            SessionAction::End => &self.end,
+        };
+        match limiter.check(principal.account_id()) {
+            Verdict::Allowed => Ok(()),
+            Verdict::Limited { first } => {
+                if first {
+                    observability::security::rate_limited(Some(principal.account_id()), route);
+                }
+                Err(SessionError::RateLimited)
+            }
+        }
     }
 }
 

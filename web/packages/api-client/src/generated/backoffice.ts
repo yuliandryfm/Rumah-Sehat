@@ -5425,6 +5425,12 @@ export interface components {
              * @example 2026-12-06
              */
             issue_date: string;
+            /**
+             * @description Nama badan klinik penerbit invoice (salinan saat terbit, US-1909 AC1, KEPUTUSAN-1950). `null` untuk invoice lama
+             *     yang terbit sebelum invoice atas nama klinik.
+             * @example PT Klinik Contoh Sehat
+             */
+            issuer_legal_name?: string | null;
             order_status?: components["schemas"]["FinanceOrderStatusDto"] | null;
             /**
              * Format: int64

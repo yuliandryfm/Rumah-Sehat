@@ -300,3 +300,48 @@ pub(super) async fn visible_offer(
     .fetch_optional(pool)
     .await
 }
+
+/// Satu klinik penaung yang tampil untuk pencarian tenaga kesehatan (US-303) beserta kolom margin berlakunya (hanya
+/// untuk dihitung server lewat `pricing::effective_margin`; tidak pernah keluar ke respons, AB-13). Satu pernyataan
+/// dengan satu `now()`.
+pub(super) struct ConsultationClinicRow {
+    pub(super) id: Uuid,
+    pub(super) display_name: String,
+    pub(super) city_name: String,
+    pub(super) margin_rule_id: Option<Uuid>,
+    pub(super) margin_type: Option<String>,
+    pub(super) margin_percent_bp: Option<i32>,
+    pub(super) margin_fixed_idr: Option<i64>,
+    pub(super) default_margin_id: Option<Uuid>,
+    pub(super) default_margin_percent_bp: Option<i32>,
+}
+
+/// Klinik aktif dan terintegrasi (syarat `consultation_clinic`), urut ID.
+pub(super) async fn consultation_clinics(
+    pool: &PgPool,
+) -> Result<Vec<ConsultationClinicRow>, sqlx::Error> {
+    sqlx::query_as!(
+        ConsultationClinicRow,
+        r#"SELECT p.id, p.display_name, p.city_name,
+                  mr.id AS "margin_rule_id?",
+                  mr.margin_type AS "margin_type?",
+                  mr.percent_bp AS "margin_percent_bp?",
+                  mr.fixed_idr AS "margin_fixed_idr?",
+                  dm.id AS "default_margin_id?",
+                  dm.percent_bp AS "default_margin_percent_bp?"
+           FROM app.partner p
+           LEFT JOIN LATERAL (
+                SELECT m.id, m.margin_type, m.percent_bp, m.fixed_idr FROM app.margin_rule m
+                 WHERE m.partner_id = p.id AND m.deleted_at IS NULL AND m.effective_from <= now()
+                 ORDER BY m.effective_from DESC LIMIT 1) mr ON true
+           LEFT JOIN LATERAL (
+                SELECT d.id, d.percent_bp FROM app.default_margin d
+                 WHERE d.deleted_at IS NULL AND d.effective_from <= now()
+                 ORDER BY d.effective_from DESC LIMIT 1) dm ON true
+           WHERE p.deleted_at IS NULL AND p.partner_type = 'clinic'
+             AND p.lifecycle_status = 'active' AND p.integration_status = 'active'
+           ORDER BY p.id"#,
+    )
+    .fetch_all(pool)
+    .await
+}

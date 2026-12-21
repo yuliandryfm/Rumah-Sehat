@@ -484,6 +484,39 @@ fn failure_requires_reason_and_payload_has_prd_7_2_fields() {
     }
 }
 
+/// US-1501 AC1 (TC-US-1501-16): aksi pada jam setempat WITA (UTC+8) dan WIB (UTC+7) untuk instan yang sama tercatat
+/// dalam satu acuan baku (UTC, akhiran `Z`), sehingga urutan dan penyaringan waktu tidak bergantung zona perangkat.
+/// Tampilan WIB diuji di Back Office (`web/backoffice/src/komponen/audit/audit.test.tsx`).
+#[test]
+fn time_from_wita_and_wib_is_recorded_in_one_utc_reference() {
+    let ctx = user_ctx();
+    let event = || {
+        AuditEvent::new(
+            EventCode::E05,
+            code("chat_history_read"),
+            Actor::account(new_id(), code("practitioner"), vec![code("doctor")]),
+            ObjectRef::with_uuid(&ACCOUNT, new_id()),
+        )
+        .subject(Subject::care_recipient(new_id()))
+        .outcome(Outcome::success())
+        .context(&ctx)
+    };
+    let wita = event()
+        .finish(&FixedClock::new(datetime!(2027-03-01 09:15:00 +8)))
+        .unwrap();
+    let wib = event()
+        .finish(&FixedClock::new(datetime!(2027-03-01 08:15:00 +7)))
+        .unwrap();
+    assert_eq!(wita.payload()["occurred_at"], json!("2027-03-01T01:15:00Z"));
+    assert_eq!(wita.payload()["occurred_at"], wib.payload()["occurred_at"]);
+    assert_eq!(wita.occurred_at(), wib.occurred_at());
+    assert_eq!(
+        wita.occurred_at(),
+        datetime!(2027-03-01 01:15:00 UTC),
+        "instan yang dikirim ke outbox sama dengan acuan UTC"
+    );
+}
+
 #[test]
 fn invalid_app_version_and_codes_rejected() {
     let ctx = AuditContext::new(

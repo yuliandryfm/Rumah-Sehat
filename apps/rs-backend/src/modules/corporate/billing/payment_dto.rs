@@ -910,6 +910,10 @@ pub(super) struct FinanceInvoiceDetailDto {
     due_date: String,
     #[schema(example = 3052500)]
     total_idr: i64,
+    /// Nama badan klinik penerbit invoice (salinan saat terbit, US-1909 AC1, KEPUTUSAN-1950). `null` untuk invoice lama
+    /// yang terbit sebelum invoice atas nama klinik.
+    #[schema(example = "PT Klinik Contoh Sehat")]
+    issuer_legal_name: Option<String>,
     /// Rekening tujuan pada invoice lama (transfer manual). `null` untuk invoice atas nama klinik yang dibayar lewat
     /// payment gateway (US-1909 AC7, CR-057).
     #[schema(example = "Bank Contoh")]
@@ -977,6 +981,7 @@ impl FinanceInvoiceDetailDto {
             issue_date: date(i.issue_date)?,
             due_date: date(i.due_date)?,
             total_idr: i.total_idr,
+            issuer_legal_name: i.issuer_legal_name,
             destination_bank_name: i.bank_name,
             destination_account_last4: i.bank_account_number.as_deref().map(last4),
             status: effective_status(status, i.due_date, today).into(),

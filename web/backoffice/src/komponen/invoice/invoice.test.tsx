@@ -109,12 +109,12 @@ describe("model dan klien invoice Keuangan", () => {
     expect([undefined, "", "OVERDUE", "semua", ["overdue", "paid"]].map(saringanStatusDariUrl)).toEqual([undefined, undefined, undefined, undefined, undefined]);
   });
 
-  test("negatif: 3125, 3005, 3124, 403 punya teks sendiri; galat jaringan 503", async () => {
+  test("negatif: 3125, 3005, 403 punya teks sendiri; 3124 tidak lagi dari penggantian (KEPUTUSAN-1951); galat jaringan 503", async () => {
     expect(galatInvoice(409, amplopGalat(RC.invoicePerusahaanDihapus)).pesan).toBe(
       "Perusahaan sudah dihapus sehingga invoice tidak dapat diganti. Invoice lama tetap berlaku.",
     );
     expect(galatInvoice(409, amplopGalat(RC.konflikStatus)).pesan).toMatch(/sudah tidak dapat dibatalkan/);
-    expect(galatInvoice(409, amplopGalat(RC.penagihanBelumAktif)).pesan).toMatch(/Penagihan korporat belum aktif/);
+    expect(galatInvoice(409, amplopGalat(RC.penagihanBelumAktif)).pesan).toBe("Permintaan gagal. Coba lagi.");
     expect(galatInvoice(403, amplopGalat(RC.tidakDiizinkan)).pesan).toBe("Menu ini hanya untuk sub-peran Keuangan.");
     const k = buatKlienInvoice("c", { fetch: (() => Promise.reject(new Error("x"))) as unknown as typeof fetch, basis: "http://bff.invalid/bff" });
     expect(await k.daftar()).toMatchObject({ ok: false, status: 503 });

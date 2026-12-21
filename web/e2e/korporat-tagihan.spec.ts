@@ -274,6 +274,14 @@ test("TG-6: Keuangan membatalkan invoice dan menerbitkan pengganti dengan alasan
   expect(nomorPengganti).toMatch(NOMOR_INVOICE);
   expect(nomorPengganti).not.toBe(nomorInvoice);
   await expect(halamanKeuangan.getByRole("row").filter({ hasText: nomorInvoice }).first()).toBeVisible();
+  // TD-870: detail Keuangan menampilkan klinik penerbit, tanpa rekening tujuan dan berita transfer kosong.
+  await halamanKeuangan.getByRole("row").filter({ hasText: nomorPengganti }).getByRole("link", { name: nomorPengganti }).click();
+  await expect(halamanKeuangan.getByRole("heading", { level: 1, name: nomorPengganti })).toBeVisible();
+  const pesanan = halamanKeuangan.locator(".bo-dl");
+  await expect(pesanan).toContainText(`Penerbit${paket.namaRekanan}`);
+  await expect(pesanan).not.toContainText("Rekening tujuan");
+  await expect(pesanan).not.toContainText("Berita transfer");
+  await cuplik(halamanKeuangan, "backoffice-invoice-penerbit-klinik");
 
   await halamanA.goto(`${E2E.korporat()}/tagihan`);
   const barisPengganti = halamanA.getByRole("row").filter({ hasText: nomorPengganti });

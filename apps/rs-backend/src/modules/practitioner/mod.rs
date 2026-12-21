@@ -10,6 +10,8 @@
 //! berkas STR/SIP (`/practitioner/v1`, realm `nakes`).
 //! US-203 (verifikasi tenaga kesehatan oleh Verifikator di Back Office): `review*` (antrean, detail, berkas, konfirmasi
 //! afiliasi `health_worker_affiliation_confirmation` A4.3, keputusan `health_worker_verification_decision` A4.4).
+//! US-303 (aplikasi pasien): `patient_search*` membaca tarif `consultation_rate` (A4.5) dan slot `consultation_slot`
+//! (A4.8) untuk mencari tenaga kesehatan yang siap melayani; penulis tarif (US-301) dan jadwal (US-302) belum ada.
 
 use crate::app::AppState;
 use authz::PolicyRouter;
@@ -26,6 +28,16 @@ mod self_service_repo;
 /// unggah berkas dokumen izin oleh tenaga kesehatan sendiri (US-202 B2).
 pub(crate) fn practitioner_router() -> PolicyRouter<AppState> {
     self_service_http::router()
+}
+
+mod patient_search;
+mod patient_search_http;
+mod patient_search_repo;
+
+/// Rute aplikasi pasien modul ini (`openapi/pasien.json`, `/patient/v1`): cari dan pilih tenaga kesehatan yang siap
+/// melayani beserta slot kosongnya (US-303), hanya akun pasien.
+pub(crate) fn patient_router() -> PolicyRouter<AppState> {
+    patient_search_http::router()
 }
 
 mod review;

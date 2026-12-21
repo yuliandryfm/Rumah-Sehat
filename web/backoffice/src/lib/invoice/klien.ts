@@ -25,14 +25,12 @@ export interface Halaman {
 
 /** Kode 409 pembatalan + pengganti (docs/05-response-codes.md). */
 export const KODE_STATUS_BERUBAH = RC.konflikStatus;
-export const KODE_PENAGIHAN_BELUM_AKTIF = RC.penagihanBelumAktif;
 export const KODE_PERUSAHAAN_DIHAPUS = RC.invoicePerusahaanDihapus;
 
 /** Teks per kode, dipilih dari kode (bukan dari isi respons mentah). */
 const PESAN_KODE: Record<string, string> = {
   [RC.csrfDitolak]: "Permintaan tidak dapat diverifikasi. Muat ulang halaman lalu coba lagi.",
   [KODE_STATUS_BERUBAH]: "Invoice ini sudah tidak dapat dibatalkan (status berubah, misalnya sudah dibatalkan atau lunas). Muat ulang daftar.",
-  [KODE_PENAGIHAN_BELUM_AKTIF]: "Penagihan korporat belum aktif (rekening tujuan belum dikonfigurasi), sehingga invoice pengganti belum dapat diterbitkan.",
   [KODE_PERUSAHAAN_DIHAPUS]: "Perusahaan sudah dihapus sehingga invoice tidak dapat diganti. Invoice lama tetap berlaku.",
 };
 

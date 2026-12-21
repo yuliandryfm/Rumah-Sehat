@@ -24072,6 +24072,14 @@
             "format": "date",
             "example": "2026-12-06"
           },
+          "issuer_legal_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Nama badan klinik penerbit invoice (salinan saat terbit, US-1909 AC1, KEPUTUSAN-1950). `null` untuk invoice lama\nyang terbit sebelum invoice atas nama klinik.",
+            "example": "PT Klinik Contoh Sehat"
+          },
           "order_status": {
             "oneOf": [
               {

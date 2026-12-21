@@ -259,6 +259,8 @@ pub enum SessionError {
     ReauthRequired,
     /// Daftar atau sesi tidak ada, kedaluwarsa sebagai bukti, atau milik akun lain (404 `3001`, AC5, KU-03).
     NotFound,
+    /// Batas laju aksi sesi per akun terlampaui (429 `1006`, TD-699).
+    RateLimited,
     /// Database atau dependensi tidak tersedia (503).
     Unavailable,
 }
@@ -269,6 +271,7 @@ impl fmt::Display for SessionError {
             Self::Validation(_) => "data tidak valid",
             Self::ReauthRequired => "autentikasi ulang diperlukan",
             Self::NotFound => "data tidak ditemukan",
+            Self::RateLimited => "batas laju",
             Self::Unavailable => "layanan tidak tersedia",
         })
     }
@@ -282,6 +285,7 @@ impl ApiError for SessionError {
             Self::Validation(_) => codes::INVALID,
             Self::ReauthRequired => codes::REAUTHENTICATION_REQUIRED,
             Self::NotFound => codes::NOT_FOUND,
+            Self::RateLimited => codes::RATE_LIMITED,
             Self::Unavailable => codes::UNAVAILABLE,
         }
     }
@@ -382,6 +386,7 @@ mod tests {
             (SessionError::Validation(vec![]), "1001"),
             (SessionError::ReauthRequired, "2008"),
             (SessionError::NotFound, "3001"),
+            (SessionError::RateLimited, "1006"),
             (SessionError::Unavailable, "9003"),
         ] {
             assert_eq!(e.response_code().as_str(), code);

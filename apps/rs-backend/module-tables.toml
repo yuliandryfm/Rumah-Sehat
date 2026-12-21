@@ -45,6 +45,10 @@ tables = [
   "health_worker_license",
   "health_worker_affiliation_confirmation",
   "health_worker_verification_decision",
+  # A4.5, A4.6, A4.8 (US-303, migrasi 20261221900000): tarif, jadwal praktik, dan slot konsultasi.
+  "consultation_rate",
+  "practice_schedule",
+  "consultation_slot",
 ]
 
 # A3 persetujuan (F1-T19): modul Privasi menurut docs/04-arsitektur.md §3.

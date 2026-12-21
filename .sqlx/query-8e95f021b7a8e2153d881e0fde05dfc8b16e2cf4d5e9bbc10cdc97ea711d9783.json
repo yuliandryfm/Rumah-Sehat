@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id FROM app.account WHERE id = ANY($1) AND idp_realm = 'nakes' AND account_type = 'health_worker' AND deleted_at IS NULL AND status = 'active' AND anonymized_at IS NULL ORDER BY id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "account",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "8e95f021b7a8e2153d881e0fde05dfc8b16e2cf4d5e9bbc10cdc97ea711d9783"
+}

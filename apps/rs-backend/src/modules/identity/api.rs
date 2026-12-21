@@ -123,10 +123,12 @@ pub use super::patient_factor_reset::{
     TOKEN_CHARS as FACTOR_RESET_TOKEN_CHARS,
 };
 pub use super::quota::{EmailQuota, NoticeKind};
+// US-110 (TD-699): batas laju aksi sesi pasien per akun.
 pub use super::rate::{
     Decision as PatientRateDecision, DistributedLimiter, RateLimitSettings,
     Scope as PatientRateScope,
 };
+pub use super::session_list::{SESSION_ACTION_BUDGET, SessionLimits};
 // A32-T13b: dukungan pemulihan akses HR korporat (fakta akun, niat reset faktor WhatsApp).
 pub use super::recovery_support::{
     RecoveryAccount, RecoveryAccountLookupFailed, WA_RESET_JOB_TYPE, WA_RESET_OPERATION,
@@ -199,6 +201,18 @@ pub async fn active_corporate_hr_accounts(
     account_ids: &[Uuid],
 ) -> Result<Vec<Uuid>, RecipientLookupFailed> {
     super::idp_repo::active_corporate_hr_ids(conn, account_ids)
+        .await
+        .map_err(|_| RecipientLookupFailed)
+}
+
+/// Dari `account_ids`, akun tenaga kesehatan yang aktif: realm `nakes`, jenis `health_worker`, status `active`,
+/// belum terhapus, dan tidak dianonimkan; urut ID. Dipakai pencarian tenaga kesehatan oleh pasien (US-303 AC1, AB-54
+/// "akunnya aktif"); hanya baca, tanpa data akun lain.
+pub async fn active_health_worker_accounts(
+    pool: &sqlx::PgPool,
+    account_ids: &[Uuid],
+) -> Result<Vec<Uuid>, RecipientLookupFailed> {
+    super::idp_repo::active_health_worker_ids(pool, account_ids)
         .await
         .map_err(|_| RecipientLookupFailed)
 }

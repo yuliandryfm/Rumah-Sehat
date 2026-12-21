@@ -590,7 +590,9 @@ CREATE TABLE app.session_revocation (
   CONSTRAINT fk_session_revocation_account_id FOREIGN KEY (account_id) REFERENCES app.account (id),
   CONSTRAINT uq_session_revocation_idp_session_id UNIQUE (idp_session_id),
   CONSTRAINT ck_session_revocation_reason_code CHECK (reason_code IN
-    ('logout','admin_revoke','account_deactivated','role_changed','factor_reset'))  -- factor_reset sejak 20261205600000 (KEPUTUSAN-1023)
+    ('logout','admin_revoke','account_deactivated','role_changed','factor_reset','email_changed','user_revoke'))
+    -- factor_reset sejak 20261205600000 (KEPUTUSAN-1023); email_changed sejak 20261207900000 (US-105 AC4d);
+    -- user_revoke sejak 20261213100000 (US-110, KEPUTUSAN-1740)
 );
 CREATE INDEX ix_session_revocation_expires_at ON app.session_revocation (expires_at);
 COMMENT ON TABLE app.session_revocation IS 'class:O module:identitas';

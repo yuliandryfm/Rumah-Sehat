@@ -5,7 +5,8 @@
 use super::error::SessionError;
 use super::policy;
 use super::session_list::{
-    self as use_case, SessionApp, SessionDeps, SessionListState, SessionListView, SessionView,
+    self as use_case, SessionAction, SessionApp, SessionDeps, SessionListState, SessionListView,
+    SessionView,
 };
 use crate::app::AppState;
 use crate::http_support::{ApiFailure, ApiSuccess, ClientAddr};
@@ -21,6 +22,10 @@ use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 use utoipa::ToSchema;
 use utoipa_axum::routes;
+
+const LISTS_ROUTE: &str = "/patient/v1/session-lists";
+const END_ROUTE: &str = "/patient/v1/sessions/{session_id}";
+const END_OTHERS_ROUTE: &str = "/patient/v1/sessions/end-others";
 
 pub(super) fn router() -> PolicyRouter<AppState> {
     PolicyRouter::new()
@@ -184,7 +189,8 @@ fn deps<'a>(state: &'a AppState, cid: CorrelationId, addr: &ClientAddr) -> Sessi
 
 /// Meminta daftar sesi aktif akun pemanggil (US-110 AC1). Daftar dibuat di latar belakang dari server autentikasi:
 /// jawaban `202` memuat `session_list_id` berkeadaan `pending`; tanyakan `GET /patient/v1/session-lists/{id}` sampai
-/// `ready`. Permintaan ulang saat daftar sebelumnya masih dibuat memakai daftar yang sama.
+/// `ready`. Permintaan ulang saat daftar sebelumnya masih dibuat memakai daftar yang sama. Paling banyak 10 permintaan
+/// per akun per menit (`429` `1006`).
 #[utoipa::path(
     post,
     path = "/patient/v1/session-lists",
@@ -194,6 +200,7 @@ fn deps<'a>(state: &'a AppState, cid: CorrelationId, addr: &ClientAddr) -> Sessi
     responses(
         (status = 202, description = "Diterima: daftar sedang dibuat (`pending`).", body = SessionListAcceptedEnvelope, content_type = "application/json"),
         (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 429, description = "Lebih dari 10 permintaan per menit untuk akun ini (1006); coba lagi sebentar lagi.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 503, description = "Layanan tidak tersedia; coba lagi.", body = ErrorEnvelope, content_type = "application/json")
     )
 )]
@@ -203,6 +210,12 @@ async fn session_list_create(
     principal: Principal,
     addr: ClientAddr,
 ) -> Response {
+    if let Err(e) = state
+        .session_limits()
+        .check(SessionAction::List, &principal, LISTS_ROUTE)
+    {
+        return fail(&state, cid, e);
+    }
     match use_case::request_session_list(&deps(&state, cid, &addr), &principal).await {
         Ok(id) => ApiSuccess(
             Success::accepted(SessionListDto {
@@ -256,7 +269,8 @@ async fn session_list_get(
 /// (`401` `2008`: masuk ulang `max_age=0` lalu kirim ulang). Sesi harus ada di daftar sesi akun ini yang dibuat dalam 10
 /// menit terakhir; selain itu `404` `3001` tanpa efek (sesi akun lain tidak berubah). Diterima = setiap permintaan
 /// berikutnya dengan token sesi itu ditolak `401` `2001`, dan sesi diakhiri di server autentikasi di latar belakang.
-/// "Sesi ini" tidak dapat diakhiri di sini (`422`); pakai keluar.
+/// "Sesi ini" tidak dapat diakhiri di sini (`422`); pakai keluar. Paling banyak 10 pengakhiran per akun per menit,
+/// dihitung bersama dengan mengakhiri semua sesi lain (`429` `1006`, diperiksa lebih dulu).
 #[utoipa::path(
     delete,
     path = "/patient/v1/sessions/{session_id}",
@@ -269,6 +283,7 @@ async fn session_list_get(
         (status = 401, description = "Belum login, token tidak sah, sesi dicabut, akun nonaktif, atau autentikasi terakhir lebih dari 5 menit lalu (2008: masuk ulang lalu kirim ulang).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 404, description = "Sesi tidak ada di daftar sesi akun ini 10 menit terakhir, atau milik akun lain (3001).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 422, description = "Sesi yang sedang dipakai (1001, field `session_id`, kode `current_session`): pakai keluar.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 429, description = "Lebih dari 10 pengakhiran sesi per menit untuk akun ini, satu sesi dan semua sesi lain dihitung bersama (1006); coba lagi sebentar lagi.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 503, description = "Layanan tidak tersedia; coba lagi.", body = ErrorEnvelope, content_type = "application/json")
     )
 )]
@@ -279,6 +294,12 @@ async fn session_end(
     addr: ClientAddr,
     Path(raw): Path<String>,
 ) -> Response {
+    if let Err(e) = state
+        .session_limits()
+        .check(SessionAction::End, &principal, END_ROUTE)
+    {
+        return fail(&state, cid, e);
+    }
     match use_case::end_session(&deps(&state, cid, &addr), &principal, &raw).await {
         Ok(()) => accepted(cid, 1),
         Err(e) => fail(&state, cid, e),
@@ -287,7 +308,8 @@ async fn session_end(
 
 /// Mengakhiri semua sesi lain milik akun pemanggil; "Sesi ini" tetap berjalan (US-110 AC3, AC8). Menuntut autentikasi
 /// dalam 5 menit terakhir (`401` `2008`). Sesi pada daftar sesi 10 menit terakhir langsung ditolak API; semua sesi lain
-/// di server autentikasi (termasuk yang belum ada di daftar) diakhiri di latar belakang.
+/// di server autentikasi (termasuk yang belum ada di daftar) diakhiri di latar belakang. Anggaran batas laju sama dengan
+/// mengakhiri satu sesi (`429` `1006`).
 #[utoipa::path(
     post,
     path = "/patient/v1/sessions/end-others",
@@ -297,6 +319,7 @@ async fn session_end(
     responses(
         (status = 202, description = "Diterima: sesi lain diakhiri.", body = SessionEndAcceptedEnvelope, content_type = "application/json"),
         (status = 401, description = "Belum login, token tidak sah, sesi dicabut, akun nonaktif, atau autentikasi terakhir lebih dari 5 menit lalu (2008: masuk ulang lalu kirim ulang).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 429, description = "Lebih dari 10 pengakhiran sesi per menit untuk akun ini, satu sesi dan semua sesi lain dihitung bersama (1006); coba lagi sebentar lagi.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 503, description = "Layanan tidak tersedia; coba lagi.", body = ErrorEnvelope, content_type = "application/json")
     )
 )]
@@ -306,6 +329,12 @@ async fn other_sessions_end(
     principal: Principal,
     addr: ClientAddr,
 ) -> Response {
+    if let Err(e) = state
+        .session_limits()
+        .check(SessionAction::End, &principal, END_OTHERS_ROUTE)
+    {
+        return fail(&state, cid, e);
+    }
     match use_case::end_other_sessions(&deps(&state, cid, &addr), &principal).await {
         Ok(n) => accepted(cid, n),
         Err(e) => fail(&state, cid, e),

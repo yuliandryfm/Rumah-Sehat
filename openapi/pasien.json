@@ -4771,6 +4771,280 @@
         ]
       }
     },
+    "/patient/v1/health-workers": {
+      "get": {
+        "tags": [
+          "consultation"
+        ],
+        "summary": "Cari tenaga kesehatan yang siap melayani (AB-54) dan punya minimal satu slot di masa depan, berdasarkan jenis\ndan/atau bagian nama (US-303 AC1). Kartu memuat nama, jenis, klinik penaung, harga dan durasi per jenis konsultasi,\nserta slot terdekat (AC2). Urut nama. Halaman kosong bukan galat (AC3).",
+        "operationId": "patient_health_worker_search",
+        "parameters": [
+          {
+            "name": "profession",
+            "in": "query",
+            "description": "Jenis tenaga kesehatan; kosong = semua jenis.",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/ProfessionDto"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Bagian nama tenaga kesehatan (tanpa membedakan huruf besar/kecil, paling banyak 100 karakter).",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 100
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Cursor dari `data.next_cursor` halaman sebelumnya (UUID).",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Jumlah item (1-100, bawaan 20).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "maximum": 100,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Satu halaman tenaga kesehatan, urut nama.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthWorkerPageEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Parameter tidak valid (jenis, teks pencarian, cursor, atau jumlah item).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/patient/v1/health-workers/{health_worker_id}": {
+      "get": {
+        "tags": [
+          "consultation"
+        ],
+        "summary": "Kartu satu tenaga kesehatan (US-303 AC2), dibuka ulang aplikasi sebelum memilih slot. Tenaga kesehatan yang tidak\nada atau tidak siap melayani dijawab 404 yang sama.",
+        "operationId": "patient_health_worker_get",
+        "parameters": [
+          {
+            "name": "health_worker_id",
+            "in": "path",
+            "description": "ID tenaga kesehatan (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Kartu tenaga kesehatan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthWorkerEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Tenaga kesehatan tidak ada atau tidak siap melayani.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/patient/v1/health-workers/{health_worker_id}/slots": {
+      "get": {
+        "tags": [
+          "consultation"
+        ],
+        "summary": "Slot kosong di masa depan satu tenaga kesehatan untuk jenis yang dapat dipesan (US-303 \"melihat jadwalnya\";\ndipilih saat memesan US-304 AC1), urut waktu mulai. Tenaga kesehatan yang tidak ada atau tidak siap melayani\ndijawab 404 yang sama.",
+        "operationId": "patient_health_worker_slot_list",
+        "parameters": [
+          {
+            "name": "health_worker_id",
+            "in": "path",
+            "description": "ID tenaga kesehatan (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "mode",
+            "in": "query",
+            "description": "Jenis konsultasi; kosong = semua jenis yang dapat dipesan.",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/ConsultationModeDto"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Cursor dari `data.next_cursor` halaman sebelumnya (UUID slot).",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Jumlah item (1-100, bawaan 20).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "maximum": 100,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Satu halaman slot kosong, urut waktu mulai.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthWorkerSlotPageEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Tenaga kesehatan tidak ada atau tidak siap melayani.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Parameter tidak valid (jenis konsultasi, cursor, atau jumlah item).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/patient/v1/ktp-photos/upload-slots": {
       "post": {
         "tags": [
@@ -6169,7 +6443,7 @@
         "tags": [
           "session"
         ],
-        "summary": "Meminta daftar sesi aktif akun pemanggil (US-110 AC1). Daftar dibuat di latar belakang dari server autentikasi:\njawaban `202` memuat `session_list_id` berkeadaan `pending`; tanyakan `GET /patient/v1/session-lists/{id}` sampai\n`ready`. Permintaan ulang saat daftar sebelumnya masih dibuat memakai daftar yang sama.",
+        "summary": "Meminta daftar sesi aktif akun pemanggil (US-110 AC1). Daftar dibuat di latar belakang dari server autentikasi:\njawaban `202` memuat `session_list_id` berkeadaan `pending`; tanyakan `GET /patient/v1/session-lists/{id}` sampai\n`ready`. Permintaan ulang saat daftar sebelumnya masih dibuat memakai daftar yang sama. Paling banyak 10 permintaan\nper akun per menit (`429` `1006`).",
         "operationId": "session_list_create",
         "responses": {
           "202": {
@@ -6184,6 +6458,16 @@
           },
           "401": {
             "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Lebih dari 10 permintaan per menit untuk akun ini (1006); coba lagi sebentar lagi.",
             "content": {
               "application/json": {
                 "schema": {
@@ -6282,7 +6566,7 @@
         "tags": [
           "session"
         ],
-        "summary": "Mengakhiri semua sesi lain milik akun pemanggil; \"Sesi ini\" tetap berjalan (US-110 AC3, AC8). Menuntut autentikasi\ndalam 5 menit terakhir (`401` `2008`). Sesi pada daftar sesi 10 menit terakhir langsung ditolak API; semua sesi lain\ndi server autentikasi (termasuk yang belum ada di daftar) diakhiri di latar belakang.",
+        "summary": "Mengakhiri semua sesi lain milik akun pemanggil; \"Sesi ini\" tetap berjalan (US-110 AC3, AC8). Menuntut autentikasi\ndalam 5 menit terakhir (`401` `2008`). Sesi pada daftar sesi 10 menit terakhir langsung ditolak API; semua sesi lain\ndi server autentikasi (termasuk yang belum ada di daftar) diakhiri di latar belakang. Anggaran batas laju sama dengan\nmengakhiri satu sesi (`429` `1006`).",
         "operationId": "other_sessions_end",
         "responses": {
           "202": {
@@ -6297,6 +6581,16 @@
           },
           "401": {
             "description": "Belum login, token tidak sah, sesi dicabut, akun nonaktif, atau autentikasi terakhir lebih dari 5 menit lalu (2008: masuk ulang lalu kirim ulang).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Lebih dari 10 pengakhiran sesi per menit untuk akun ini, satu sesi dan semua sesi lain dihitung bersama (1006); coba lagi sebentar lagi.",
             "content": {
               "application/json": {
                 "schema": {
@@ -6328,7 +6622,7 @@
         "tags": [
           "session"
         ],
-        "summary": "Mengakhiri satu sesi lain milik akun pemanggil (US-110 AC2, AC5, AC8). Menuntut autentikasi dalam 5 menit terakhir\n(`401` `2008`: masuk ulang `max_age=0` lalu kirim ulang). Sesi harus ada di daftar sesi akun ini yang dibuat dalam 10\nmenit terakhir; selain itu `404` `3001` tanpa efek (sesi akun lain tidak berubah). Diterima = setiap permintaan\nberikutnya dengan token sesi itu ditolak `401` `2001`, dan sesi diakhiri di server autentikasi di latar belakang.\n\"Sesi ini\" tidak dapat diakhiri di sini (`422`); pakai keluar.",
+        "summary": "Mengakhiri satu sesi lain milik akun pemanggil (US-110 AC2, AC5, AC8). Menuntut autentikasi dalam 5 menit terakhir\n(`401` `2008`: masuk ulang `max_age=0` lalu kirim ulang). Sesi harus ada di daftar sesi akun ini yang dibuat dalam 10\nmenit terakhir; selain itu `404` `3001` tanpa efek (sesi akun lain tidak berubah). Diterima = setiap permintaan\nberikutnya dengan token sesi itu ditolak `401` `2001`, dan sesi diakhiri di server autentikasi di latar belakang.\n\"Sesi ini\" tidak dapat diakhiri di sini (`422`); pakai keluar. Paling banyak 10 pengakhiran per akun per menit,\ndihitung bersama dengan mengakhiri semua sesi lain (`429` `1006`, diperiksa lebih dulu).",
         "operationId": "session_end",
         "parameters": [
           {
@@ -6374,6 +6668,16 @@
           },
           "422": {
             "description": "Sesi yang sedang dipakai (1001, field `session_id`, kode `current_session`): pakai keluar.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Lebih dari 10 pengakhiran sesi per menit untuk akun ini, satu sesi dan semua sesi lain dihitung bersama (1006); coba lagi sebentar lagi.",
             "content": {
               "application/json": {
                 "schema": {
@@ -7448,6 +7752,46 @@
           }
         },
         "additionalProperties": false
+      },
+      "ConsultationModeDto": {
+        "type": "string",
+        "description": "Jenis konsultasi.",
+        "enum": [
+          "chat",
+          "video"
+        ]
+      },
+      "ConsultationModeOfferDto": {
+        "type": "object",
+        "description": "Satu jenis konsultasi yang dapat dipesan.",
+        "required": [
+          "mode",
+          "price_idr",
+          "duration_minutes",
+          "next_slot_start_at"
+        ],
+        "properties": {
+          "duration_minutes": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Durasi sesi dalam menit.",
+            "example": 30
+          },
+          "mode": {
+            "$ref": "#/components/schemas/ConsultationModeDto"
+          },
+          "next_slot_start_at": {
+            "type": "string",
+            "description": "Waktu mulai slot kosong terdekat untuk jenis ini (RFC 3339, UTC).",
+            "example": "2027-03-01T02:00:00Z"
+          },
+          "price_idr": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Harga bayar sesi dalam Rupiah (tarif tenaga kesehatan + margin, AB-10), tanpa PPN dan biaya transaksi.",
+            "example": 82500
+          }
+        }
       },
       "ContentType": {
         "type": "string",
@@ -8551,6 +8895,205 @@
             "type": "string",
             "description": "Pesan Bahasa Indonesia untuk pengguna.",
             "example": "Format email tidak valid"
+          }
+        }
+      },
+      "HealthWorkerCardDto": {
+        "type": "object",
+        "description": "Kartu tenaga kesehatan (US-303 AC2).",
+        "required": [
+          "id",
+          "full_name",
+          "profession",
+          "clinic",
+          "modes",
+          "next_slot_start_at"
+        ],
+        "properties": {
+          "clinic": {
+            "$ref": "#/components/schemas/HealthWorkerClinicDto"
+          },
+          "full_name": {
+            "type": "string",
+            "description": "Nama tenaga kesehatan.",
+            "example": "dr. Contoh Sintetis"
+          },
+          "id": {
+            "type": "string",
+            "example": "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b"
+          },
+          "modes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConsultationModeOfferDto"
+            },
+            "description": "Jenis yang dapat dipesan (tarif ada dan slot kosong di masa depan), urut chat lalu video; minimal satu."
+          },
+          "next_slot_start_at": {
+            "type": "string",
+            "description": "Slot kosong terdekat di antara jenis yang dapat dipesan (RFC 3339, UTC).",
+            "example": "2027-03-01T02:00:00Z"
+          },
+          "profession": {
+            "$ref": "#/components/schemas/ProfessionDto"
+          }
+        }
+      },
+      "HealthWorkerClinicDto": {
+        "type": "object",
+        "description": "Klinik penaung tenaga kesehatan (BR-014).",
+        "required": [
+          "id",
+          "display_name",
+          "city_name"
+        ],
+        "properties": {
+          "city_name": {
+            "type": "string",
+            "example": "Kota Makassar"
+          },
+          "display_name": {
+            "type": "string",
+            "description": "Nama tampilan klinik.",
+            "example": "Klinik Rekanan Sehat"
+          },
+          "id": {
+            "type": "string",
+            "example": "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2d"
+          }
+        }
+      },
+      "HealthWorkerEnvelope": {
+        "type": "object",
+        "description": "Respons kartu satu tenaga kesehatan.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/HealthWorkerCardDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "HealthWorkerPageData": {
+        "type": "object",
+        "description": "`data` daftar berpaginasi kursor, sama dengan `envelope::ItemPage`.",
+        "required": [
+          "items",
+          "next_cursor",
+          "has_more"
+        ],
+        "properties": {
+          "has_more": {
+            "type": "boolean",
+            "description": "Apakah masih ada data setelah halaman ini."
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HealthWorkerCardDto"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Cursor halaman berikutnya; `null` bila tidak ada."
+          }
+        }
+      },
+      "HealthWorkerPageEnvelope": {
+        "type": "object",
+        "description": "Respons satu halaman hasil pencarian tenaga kesehatan.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/HealthWorkerPageData"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "HealthWorkerSlotDto": {
+        "type": "object",
+        "description": "Satu slot kosong yang dapat dipilih.",
+        "required": [
+          "id",
+          "mode",
+          "start_at",
+          "end_at"
+        ],
+        "properties": {
+          "end_at": {
+            "type": "string",
+            "description": "Waktu selesai (RFC 3339, UTC).",
+            "example": "2027-03-01T02:30:00Z"
+          },
+          "id": {
+            "type": "string",
+            "description": "ID slot (dipakai saat memesan, US-304).",
+            "example": "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2e"
+          },
+          "mode": {
+            "$ref": "#/components/schemas/ConsultationModeDto"
+          },
+          "start_at": {
+            "type": "string",
+            "description": "Waktu mulai (RFC 3339, UTC).",
+            "example": "2027-03-01T02:00:00Z"
+          }
+        }
+      },
+      "HealthWorkerSlotPageData": {
+        "type": "object",
+        "description": "`data` daftar berpaginasi kursor, sama dengan `envelope::ItemPage`.",
+        "required": [
+          "items",
+          "next_cursor",
+          "has_more"
+        ],
+        "properties": {
+          "has_more": {
+            "type": "boolean",
+            "description": "Apakah masih ada data setelah halaman ini."
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HealthWorkerSlotDto"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Cursor halaman berikutnya; `null` bila tidak ada."
+          }
+        }
+      },
+      "HealthWorkerSlotPageEnvelope": {
+        "type": "object",
+        "description": "Respons satu halaman slot kosong.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/HealthWorkerSlotPageData"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
           }
         }
       },
@@ -9915,6 +10458,16 @@
           "normal",
           "consent_withdrawn",
           "restricted"
+        ]
+      },
+      "ProfessionDto": {
+        "type": "string",
+        "description": "Jenis tenaga kesehatan (US-202 AC1).",
+        "enum": [
+          "doctor",
+          "psychologist",
+          "physiotherapist",
+          "medical_staff"
         ]
       },
       "ProfileDto": {
@@ -11419,6 +11972,10 @@
     {
       "name": "partner-catalog",
       "description": "Cari klinik dan lab rekanan yang aktif dan terintegrasi beserta layanannya (US-401)"
+    },
+    {
+      "name": "consultation",
+      "description": "Cari dan pilih tenaga kesehatan yang siap melayani: kartu dengan harga, durasi, dan slot terdekat, serta slot kosong (US-303)"
     },
     {
       "name": "price-info",

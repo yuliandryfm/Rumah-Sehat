@@ -536,6 +536,23 @@ pub(super) async fn active_corporate_hr_ids(
     .map_err(map_db)
 }
 
+/// Dari `ids`, akun tenaga kesehatan realm `nakes` yang aktif (belum terhapus, tidak dianonimkan), urut ID; hanya baca.
+pub(super) async fn active_health_worker_ids(
+    pool: &sqlx::PgPool,
+    ids: &[Uuid],
+) -> Result<Vec<Uuid>, RepoError> {
+    sqlx::query_scalar!(
+        "SELECT id FROM app.account \
+          WHERE id = ANY($1) AND idp_realm = 'nakes' AND account_type = 'health_worker' \
+            AND deleted_at IS NULL AND status = 'active' AND anonymized_at IS NULL \
+          ORDER BY id",
+        ids,
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(map_db)
+}
+
 /// Akun HR korporat aktif dengan email `email` (bentuk ternormalisasi `normalize_hr_email`); hanya baca.
 pub(super) async fn active_corporate_hr_by_email(
     pool: &sqlx::PgPool,

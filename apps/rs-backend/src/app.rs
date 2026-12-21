@@ -13,7 +13,7 @@ use crate::modules::corporate::api::CorporateRecoveryServices;
 use crate::modules::corporate::api::{CorporateBilling, CorporateInvitations, CorporatePayments};
 use crate::modules::identity;
 use crate::modules::identity::api::{
-    AccountDirectory, AdminAccounts, CorporateHrAccounts, PatientRegistrationGuard,
+    AccountDirectory, AdminAccounts, CorporateHrAccounts, PatientRegistrationGuard, SessionLimits,
 };
 use crate::modules::integration_gateway;
 use crate::modules::integration_gateway::api::{IntegrationClientDirectory, PartnerApiServices};
@@ -129,6 +129,7 @@ pub struct AppState {
     partner_api: Option<Arc<PartnerApiServices>>,
     registration_outbound: Option<Arc<RegistrationOutbound>>,
     session_revocations: Option<Arc<AccountDirectory>>,
+    session_limits: Arc<SessionLimits>,
 }
 
 /// Anggaran batas laju pengajuan ulang verifikasi perusahaan per akun HR (F1-T109, KEPUTUSAN-389): 10 per akun dan
@@ -183,6 +184,7 @@ impl AppState {
             partner_api: None,
             registration_outbound: None,
             session_revocations: None,
+            session_limits: Arc::new(SessionLimits::default()),
         }
     }
 
@@ -196,6 +198,11 @@ impl AppState {
 
     pub(crate) fn session_revocations(&self) -> Option<&AccountDirectory> {
         self.session_revocations.as_deref()
+    }
+
+    /// Batas laju aksi sesi pasien per akun (US-110, TD-699).
+    pub(crate) fn session_limits(&self) -> &SessionLimits {
+        &self.session_limits
     }
 
     /// Memasang pembayaran invoice korporat lewat payment gateway (CR-057 Paket 3, ADR-036). Tanpa pemasangan HR tidak
@@ -501,6 +508,7 @@ pub(crate) fn patient_router() -> PolicyRouter<AppState> {
         .merge(catalog::patient_router())
         .merge(ordering::patient_router())
         .merge(payment::patient_router())
+        .merge(practitioner::patient_router())
 }
 
 /// Router API aplikasi tenaga kesehatan (`openapi/nakes.json`, awalan `/practitioner/v1`, KEPUTUSAN-120, realm `nakes`).
@@ -1168,7 +1176,8 @@ mod tests {
         // + 2 persetujuan berbagi ringkasan hasil oleh peserta tertaut (US-1913: baca, beri/tarik)
         // + 4 pembayaran pendaftaran klinik/lab (US-802 slice 2: ringkasan, bayar, halaman simulasi, hasil simulasi)
         // + 1 bukti pembayaran pendaftaran klinik/lab (US-804 AC1)
-        assert_eq!(entries.len(), 70);
+        // + 3 cari dan pilih tenaga kesehatan (US-303: daftar, kartu, slot kosong)
+        assert_eq!(entries.len(), 73);
         for ((method, path), policy) in entries {
             assert!(path.starts_with("/patient/v1/"), "{path}");
             match (method.as_str(), path.as_str()) {

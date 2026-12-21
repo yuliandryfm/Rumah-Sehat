@@ -23,7 +23,7 @@ mod identity_support;
 mod valkey_support;
 
 use authz::DenialSink;
-use common::{PASIEN_AUD, PASIEN_ISS, Resp, TestKeys, request, request_json};
+use common::{ADMIN_AUD, ADMIN_ISS, PASIEN_AUD, PASIEN_ISS, Resp, TestKeys, request, request_json};
 use foundation::{SystemClock, Uuid, new_id};
 use identity_support::{
     Env, Patient, audit_events, new_family_member, new_patient, new_unconfirmed_patient,
@@ -32,6 +32,7 @@ use identity_support::{
 use observability::EnvSource;
 use rs_backend::access_audit::AuditDenialRecorder;
 use rs_backend::app::{AppServices, AppState, build_router};
+use rs_backend::modules::identity::api::{AccountDirectory, RevocationReason};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
@@ -53,6 +54,7 @@ struct Fixture {
     addr: SocketAddr,
     keys: TestKeys,
     relay: PgPool,
+    directory: Arc<AccountDirectory>,
 }
 
 async fn relay_pool() -> PgPool {
@@ -104,7 +106,7 @@ impl Fixture {
             ))),
         )
         .unwrap();
-        let app = build_router(state, auth, directory.clone(), directory, denials).unwrap();
+        let app = build_router(state, auth, directory.clone(), directory.clone(), denials).unwrap();
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         tokio::spawn(async move {
@@ -117,6 +119,7 @@ impl Fixture {
             addr,
             keys,
             relay: relay_pool().await,
+            directory,
         }
     }
 
@@ -800,4 +803,188 @@ async fn requirements_validation_unconfirmed_profile_limit_and_draft_rejection()
         )
         .await;
     assert_eq!((r.status, code(&r).as_str()), (503, "9003"), "{}", r.body);
+}
+
+// trace: coding-standards §7.3 butir 1-4 dan reference implementation §10 (tanpa token; kedaluwarsa, issuer/audience
+// salah, algoritma tidak diizinkan, tanpa faktor kedua di `amr`, token realm admin → 401 `2001`; akun nonaktif → 401
+// `2004`; sesi dicabut → 401 `2001`; admin aktif dengan semua sub-peran → 401), US-108, US-109, ADR-011 butir 8,
+// ADR-012 butir 1, KU-10: semua endpoint anggota keluarga, tanpa efek
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn every_family_endpoint_rejects_missing_invalid_inactive_revoked_and_admin_callers() {
+    let _g = SERIAL.lock().await;
+    let f = Fixture::new().await;
+    let p = new_patient(f.pool()).await;
+    let member = f.add_ok(&p, ADULT_BIRTH, &synthetic_nik()).await;
+    let add_body = f.add_body(&p, ADULT_BIRTH, &synthetic_nik()).await;
+    let update = json!({
+        "full_name": "Pengubah Tanpa Hak",
+        "relationship": "spouse",
+        "birth_date": ADULT_BIRTH,
+        "sex": "female",
+    });
+    let endpoints: Vec<(&'static str, String, Option<&Value>)> = vec![
+        ("GET", MEMBERS.to_string(), None),
+        ("POST", MEMBERS.to_string(), Some(&add_body)),
+        (
+            "GET",
+            format!("{REQUIREMENTS}?birth_date={ADULT_BIRTH}"),
+            None,
+        ),
+        ("GET", member_path(member), None),
+        ("PUT", member_path(member), Some(&update)),
+        ("DELETE", member_path(member), None),
+    ];
+    let call = |m: &'static str, path: String, body: Option<&Value>, token: Option<String>| {
+        let headers: Vec<String> = token
+            .map(|t| vec![format!("Authorization: Bearer {t}")])
+            .unwrap_or_default();
+        let addr = f.addr;
+        let body = body.cloned();
+        async move {
+            let refs: Vec<&str> = headers.iter().map(String::as_str).collect();
+            match body {
+                None => request(addr, m, &path, &refs).await,
+                Some(b) => request_json(addr, m, &path, &refs, &b).await,
+            }
+        }
+    };
+
+    let now = foundation::Clock::now(&SystemClock).unix_timestamp();
+    let sign = |iss: &str, aud: &str, iat: i64, exp: i64, amr: Option<Value>| {
+        let mut c = json!({
+            "iss": iss, "aud": aud, "sub": p.subject, "typ": "Bearer",
+            "sid": "sesi-uji", "azp": "rs-pasien-mobile", "iat": iat, "exp": exp,
+        });
+        if let Some(a) = amr {
+            c["amr"] = a;
+        }
+        f.keys.pasien.sign(&c).unwrap()
+    };
+    let ok_amr = || Some(json!(["pwd", "wa_otp"]));
+    let payload = f.token(&p).split('.').nth(1).unwrap().to_string();
+    let invalid = [
+        (
+            "expired",
+            sign(PASIEN_ISS, PASIEN_AUD, now - 900, now - 600, ok_amr()),
+        ),
+        (
+            "wrong_issuer",
+            sign(
+                "https://auth.ruang-sehat.invalid/realms/lain",
+                PASIEN_AUD,
+                now - 5,
+                now + 300,
+                ok_amr(),
+            ),
+        ),
+        (
+            "wrong_audience",
+            sign(PASIEN_ISS, ADMIN_AUD, now - 5, now + 300, ok_amr()),
+        ),
+        (
+            "amr_absent",
+            sign(PASIEN_ISS, PASIEN_AUD, now - 5, now + 300, None),
+        ),
+        (
+            "amr_password_only",
+            sign(
+                PASIEN_ISS,
+                PASIEN_AUD,
+                now - 5,
+                now + 300,
+                Some(json!(["pwd"])),
+            ),
+        ),
+        (
+            "admin_realm",
+            common::token(&f.keys.admin, ADMIN_ISS, ADMIN_AUD, &p.subject),
+        ),
+        (
+            "alg_none",
+            format!("eyJhbGciOiJub25lIiwia2lkIjoia2lkLXBhc2llbiIsInR5cCI6IkpXVCJ9.{payload}."),
+        ),
+    ];
+
+    // Akun nonaktif (dinonaktifkan sebelum permintaan pertamanya) dan sesi yang dicabut dengan token masih berlaku.
+    let inactive = new_patient(f.pool()).await;
+    sqlx::query!(
+        "UPDATE app.account SET status = 'inactive', status_changed_at = now() WHERE id = $1",
+        inactive.account_id
+    )
+    .execute(f.pool())
+    .await
+    .unwrap();
+    let revoked_sid = format!("sesi-dicabut-{}", files::random_hex(6));
+    let revoked_token = f
+        .keys
+        .pasien
+        .sign(&json!({
+            "iss": PASIEN_ISS, "aud": PASIEN_AUD, "sub": p.subject, "typ": "Bearer",
+            "sid": revoked_sid, "azp": "rs-pasien-mobile", "amr": ["pwd", "wa_otp"],
+            "iat": now - 5, "exp": now + 300,
+        }))
+        .unwrap();
+    let mut tx = f.pool().begin().await.unwrap();
+    f.directory
+        .record_revocation(
+            &mut tx,
+            p.account_id,
+            &revoked_sid,
+            RevocationReason::Logout,
+            foundation::Clock::now(&SystemClock) + time::Duration::hours(1),
+        )
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let (_admin_id, admin_sub) =
+        identity_support::new_admin(f.pool(), &authz::AdminSubRole::ALL).await;
+    let admin_token = common::token(&f.keys.admin, ADMIN_ISS, ADMIN_AUD, &admin_sub);
+
+    for &(m, ref path, body) in &endpoints {
+        let r = call(m, path.clone(), body, None).await;
+        assert_eq!(
+            (r.status, code(&r).as_str()),
+            (401, "2001"),
+            "tanpa token {m} {path}"
+        );
+        for (why, tok) in &invalid {
+            let r = call(m, path.clone(), body, Some(tok.clone())).await;
+            assert_eq!(
+                (r.status, code(&r).as_str()),
+                (401, "2001"),
+                "{why} {m} {path}: {}",
+                r.body
+            );
+        }
+        let r = call(m, path.clone(), body, Some(f.token(&inactive))).await;
+        assert_eq!(
+            (r.status, code(&r).as_str()),
+            (401, "2004"),
+            "nonaktif {m} {path}: {}",
+            r.body
+        );
+        let r = call(m, path.clone(), body, Some(revoked_token.clone())).await;
+        assert_eq!(
+            (r.status, code(&r).as_str()),
+            (401, "2001"),
+            "sesi dicabut {m} {path}: {}",
+            r.body
+        );
+        let r = call(m, path.clone(), body, Some(admin_token.clone())).await;
+        assert_eq!(
+            (r.status, code(&r).as_str()),
+            (401, "2001"),
+            "admin {m} {path}: {}",
+            r.body
+        );
+    }
+
+    // Tanpa efek: anggota tetap satu dengan data semula; sesi lain akun yang sama tetap berlaku.
+    assert_eq!(f.member_count(&p).await, 1);
+    let r = f
+        .send("GET", &member_path(member), &f.token(&p), None)
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(r.json()["data"]["full_name"], "Anggota Sintetis");
+    assert_eq!(f.member_count(&inactive).await, 0);
 }

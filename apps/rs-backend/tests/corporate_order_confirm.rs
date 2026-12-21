@@ -1585,7 +1585,15 @@ async fn invoices_are_issued_without_a_configured_bank_account() {
         assert!(row.no_bank);
         assert_eq!(row.issuer, p.partner_name);
         assert_eq!(row.payment_term_days, 14);
+        // TD-870: detail Keuangan menampilkan klinik penerbit dan tanpa rekening tujuan.
+        let r = w.admin_get(&finance, &format!("{INVOICES}/{id}")).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        let d = &r.json()["data"];
+        assert_eq!(d["issuer_legal_name"], json!(p.partner_name));
+        assert!(d["destination_bank_name"].is_null(), "{d}");
+        assert!(d["destination_account_last4"].is_null(), "{d}");
     }
+    common::assert_sukses("GET", "/backoffice/v1/corporate-invoices/{b2b_invoice_id}");
 }
 
 // trace: US-1909 AC2 ([USER] 2026-12-06 Q4 = A: Keuangan saja, tanpa orang kedua, hanya Terbit/Lewat jatuh tempo,

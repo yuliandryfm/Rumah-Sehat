@@ -235,6 +235,85 @@ SELECT pg_temp.uji_tolak('US-203 NEG pekerja privasi membaca keputusan', 'rs_pri
   'SELECT id FROM app.health_worker_verification_decision', '42501', 'permission denied for table health_worker_verification_decision');
 SELECT pg_temp.uji_tolak('US-203 NEG pekerja privasi mengubah tanggal konfirmasi', 'rs_privacy_worker_login',
   'UPDATE app.health_worker_affiliation_confirmation SET confirmed_on = ''2026-01-01'' WHERE id = ''00000000-0000-7000-8000-0000000a4061''', '42501', 'permission denied for table health_worker_affiliation_confirmation');
+-- US-303 (migrasi 20261221900000): tarif (M berlaku-mulai), jadwal praktik (M), dan slot (M). Struktur khusus di sini;
+-- aturan kelas generik (termasuk trigger berlaku-mulai consultation_rate) di db/test/kelas-app.sql.
+SELECT pg_temp.uji_nol('US-303 komentar kelas: tiga tabel kelas M modul tenaga_kesehatan',
+  ARRAY(SELECT format('%s: %s', t, coalesce(obj_description(to_regclass('app.' || t), 'pg_class'), '<tidak ada>'))
+          FROM (VALUES ('consultation_rate'), ('practice_schedule'), ('consultation_slot')) v(t)
+         WHERE obj_description(to_regclass('app.' || t), 'pg_class') IS DISTINCT FROM 'class:M module:tenaga_kesehatan'));
+SELECT pg_temp.uji_nol('US-303 tanpa kolom anonymize (DD A4.5, A4.6, A4.8 tanpa data pribadi)',
+  ARRAY(SELECT format('%s.%s', attrelid::regclass, attname) FROM pg_attribute
+         WHERE attrelid IN ('app.consultation_rate'::regclass, 'app.practice_schedule'::regclass, 'app.consultation_slot'::regclass)
+           AND attnum > 0 AND NOT attisdropped AND col_description(attrelid, attnum) IS NOT NULL));
+SELECT pg_temp.uji_nol('US-303 hak tabel persis (M: rs_app S,I,U + pekerja privasi S); tanpa DELETE dan PUBLIC',
+  ARRAY(SELECT format('%s: %s', v.t, coalesce(a.k, '<kosong>'))
+          FROM (VALUES ('consultation_rate'), ('practice_schedule'), ('consultation_slot')) v(t)
+          LEFT JOIN LATERAL (
+            SELECT string_agg(CASE WHEN x.grantee = 0 THEN 'PUBLIC' ELSE pg_get_userbyid(x.grantee) END || ':' || x.privilege_type,
+                              ',' ORDER BY 1) AS k
+              FROM pg_class c, aclexplode(c.relacl) x
+             WHERE c.oid = to_regclass('app.' || v.t) AND x.grantee <> c.relowner) a ON true
+         WHERE a.k IS DISTINCT FROM 'rs_app:INSERT,rs_app:SELECT,rs_app:UPDATE,rs_privacy_worker:SELECT'));
+SELECT pg_temp.uji_nol('US-303 index persis (DD A4.5, A4.8 + pelayan FK)',
+  ARRAY(SELECT x FROM (VALUES
+      ('uqp_consultation_rate_health_worker_id_mode_effective_from',
+       'CREATE UNIQUE INDEX uqp_consultation_rate_health_worker_id_mode_effective_from ON app.consultation_rate USING btree (health_worker_id, consultation_mode, effective_from) WHERE (deleted_at IS NULL)'),
+      ('uqp_consultation_slot_health_worker_id_start_at',
+       'CREATE UNIQUE INDEX uqp_consultation_slot_health_worker_id_start_at ON app.consultation_slot USING btree (health_worker_id, start_at) WHERE (deleted_at IS NULL)'),
+      ('uqp_consultation_slot_booked_order_id',
+       'CREATE UNIQUE INDEX uqp_consultation_slot_booked_order_id ON app.consultation_slot USING btree (booked_order_id) WHERE (booked_order_id IS NOT NULL)'),
+      ('ix_consultation_slot_health_worker_id_start_at_open',
+       'CREATE INDEX ix_consultation_slot_health_worker_id_start_at_open ON app.consultation_slot USING btree (health_worker_id, start_at) WHERE ((deleted_at IS NULL) AND (booked_order_id IS NULL))')) v(n, def),
+        LATERAL (SELECT format('%s: %s', v.n, coalesce(pg_get_indexdef(to_regclass('app.' || v.n)), '<tidak ada>')) AS x) z
+         WHERE x IS DISTINCT FROM format('%s: %s', v.n, v.def)));
+
+SELECT pg_temp.uji_boleh('US-303 rs_api mencatat tarif chat berlaku sekarang, jadwal mingguan, dan slot', 'rs_api',
+  'INSERT INTO app.consultation_rate (id, health_worker_id, consultation_mode, fee_idr, duration_minutes, effective_from) VALUES '
+  || '(''00000000-0000-7000-8000-0000000a4081'', ''00000000-0000-7000-8000-0000000a4041'', ''chat'', 75000, 30, now()); '
+  || 'INSERT INTO app.practice_schedule (id, health_worker_id, consultation_mode, day_of_week, local_start_time, local_end_time, time_zone, valid_from) VALUES '
+  || '(''00000000-0000-7000-8000-0000000a4082'', ''00000000-0000-7000-8000-0000000a4041'', ''chat'', 1, ''09:00'', ''12:00'', ''Asia/Jakarta'', ''2026-12-21''); '
+  || 'INSERT INTO app.consultation_slot (id, health_worker_id, practice_schedule_id, consultation_mode, start_at, end_at) VALUES '
+  || '(''00000000-0000-7000-8000-0000000a4083'', ''00000000-0000-7000-8000-0000000a4041'', ''00000000-0000-7000-8000-0000000a4082'', ''chat'', ''2030-01-07 02:00+00'', ''2030-01-07 02:30+00'')', 1);
+SELECT pg_temp.uji_tolak('US-303 NEG tarif yang sudah berlaku tidak dapat diubah (pola berlaku-mulai §0.8)', 'rs_api',
+  'UPDATE app.consultation_rate SET fee_idr = 1 WHERE id = ''00000000-0000-7000-8000-0000000a4081''',
+  '42501', 'effective_row_locked');
+SELECT pg_temp.uji_tolak('US-303 NEG tarif baru ditanggalmundurkan', 'rs_api',
+  'INSERT INTO app.consultation_rate (id, health_worker_id, consultation_mode, fee_idr, duration_minutes, effective_from) VALUES (''00000000-0000-7000-8000-0000000a4084'', ''00000000-0000-7000-8000-0000000a4041'', ''video'', 75000, 30, now() - interval ''1 day'')',
+  '42501', 'effective_row_backdated');
+SELECT pg_temp.uji_tolak('US-303 NEG tarif 0 (US-301 AC1)', 'rs_api',
+  'INSERT INTO app.consultation_rate (id, health_worker_id, consultation_mode, fee_idr, duration_minutes, effective_from) VALUES (''00000000-0000-7000-8000-0000000a4084'', ''00000000-0000-7000-8000-0000000a4041'', ''video'', 0, 30, now() + interval ''1 day'')',
+  '23514', 'ck_consultation_rate_fee_idr');
+SELECT pg_temp.uji_tolak('US-303 NEG durasi bukan kelipatan 5 menit (UP-29)', 'rs_api',
+  'INSERT INTO app.consultation_rate (id, health_worker_id, consultation_mode, fee_idr, duration_minutes, effective_from) VALUES (''00000000-0000-7000-8000-0000000a4084'', ''00000000-0000-7000-8000-0000000a4041'', ''video'', 75000, 32, now() + interval ''1 day'')',
+  '23514', 'ck_consultation_rate_duration_minutes');
+SELECT pg_temp.uji_tolak('US-303 NEG durasi di atas 120 menit (UP-29)', 'rs_api',
+  'INSERT INTO app.consultation_rate (id, health_worker_id, consultation_mode, fee_idr, duration_minutes, effective_from) VALUES (''00000000-0000-7000-8000-0000000a4084'', ''00000000-0000-7000-8000-0000000a4041'', ''video'', 75000, 125, now() + interval ''1 day'')',
+  '23514', 'ck_consultation_rate_duration_minutes');
+SELECT pg_temp.uji_tolak('US-303 NEG jenis konsultasi di luar chat/video', 'rs_api',
+  'INSERT INTO app.consultation_rate (id, health_worker_id, consultation_mode, fee_idr, duration_minutes, effective_from) VALUES (''00000000-0000-7000-8000-0000000a4084'', ''00000000-0000-7000-8000-0000000a4041'', ''phone'', 75000, 30, now() + interval ''1 day'')',
+  '23514', 'ck_consultation_rate_consultation_mode');
+SELECT pg_temp.uji_tolak('US-303 NEG jam selesai jadwal tidak setelah jam mulai', 'rs_api',
+  'INSERT INTO app.practice_schedule (id, health_worker_id, consultation_mode, day_of_week, local_start_time, local_end_time, time_zone, valid_from) VALUES (''00000000-0000-7000-8000-0000000a4085'', ''00000000-0000-7000-8000-0000000a4041'', ''chat'', 2, ''12:00'', ''09:00'', ''Asia/Jakarta'', ''2026-12-21'')',
+  '23514', 'ck_practice_schedule_local_time');
+SELECT pg_temp.uji_tolak('US-303 NEG hari di luar 1-7', 'rs_api',
+  'INSERT INTO app.practice_schedule (id, health_worker_id, consultation_mode, day_of_week, local_start_time, local_end_time, time_zone, valid_from) VALUES (''00000000-0000-7000-8000-0000000a4085'', ''00000000-0000-7000-8000-0000000a4041'', ''chat'', 8, ''09:00'', ''12:00'', ''Asia/Jakarta'', ''2026-12-21'')',
+  '23514', 'ck_practice_schedule_day_of_week');
+SELECT pg_temp.uji_tolak('US-303 NEG slot hidup kedua pada waktu mulai yang sama (DD A4.8)', 'rs_api',
+  'INSERT INTO app.consultation_slot (id, health_worker_id, consultation_mode, start_at, end_at) VALUES (''00000000-0000-7000-8000-0000000a4086'', ''00000000-0000-7000-8000-0000000a4041'', ''video'', ''2030-01-07 02:00+00'', ''2030-01-07 02:30+00'')',
+  '23505', 'uqp_consultation_slot_health_worker_id_start_at');
+SELECT pg_temp.uji_tolak('US-303 NEG slot berakhir sebelum mulai', 'rs_api',
+  'INSERT INTO app.consultation_slot (id, health_worker_id, consultation_mode, start_at, end_at) VALUES (''00000000-0000-7000-8000-0000000a4086'', ''00000000-0000-7000-8000-0000000a4041'', ''chat'', ''2030-01-08 02:00+00'', ''2030-01-08 01:30+00'')',
+  '23514', 'ck_consultation_slot_range');
+SELECT pg_temp.uji_tolak('US-303 NEG slot yang dipesan tidak dapat dihapus lunak (US-302 AC3)', 'rs_api',
+  'UPDATE app.consultation_slot SET booked_order_id = ''00000000-0000-7000-8000-0000000a4099'', deleted_at = now(), delete_reason = ''uji'' WHERE id = ''00000000-0000-7000-8000-0000000a4083''',
+  '23514', 'ck_consultation_slot_booked_not_deleted');
+SELECT pg_temp.uji_tolak('US-303 NEG slot merujuk pesanan yang tidak ada (FK)', 'rs_api',
+  'UPDATE app.consultation_slot SET booked_order_id = ''00000000-0000-7000-8000-0000000a4099'' WHERE id = ''00000000-0000-7000-8000-0000000a4083''',
+  '23503', 'fk_consultation_slot_booked_order_id');
+SELECT pg_temp.uji_tolak('US-303 NEG DELETE slot untuk rs_api (ADR-003)', 'rs_api',
+  'DELETE FROM app.consultation_slot', '42501', 'permission denied for table consultation_slot');
+SELECT pg_temp.uji_tolak('US-303 NEG pekerja privasi mengubah tarif', 'rs_privacy_worker_login',
+  'UPDATE app.consultation_rate SET fee_idr = 1', '42501', 'permission denied for table consultation_rate');
 ROLLBACK;
 
 DO $$
@@ -242,6 +321,8 @@ BEGIN
   IF EXISTS (SELECT 1 FROM app.health_worker) OR EXISTS (SELECT 1 FROM app.health_worker_license)
      OR EXISTS (SELECT 1 FROM app.health_worker_affiliation_confirmation)
      OR EXISTS (SELECT 1 FROM app.health_worker_verification_decision)
+     OR EXISTS (SELECT 1 FROM app.consultation_rate) OR EXISTS (SELECT 1 FROM app.practice_schedule)
+     OR EXISTS (SELECT 1 FROM app.consultation_slot)
      OR EXISTS (SELECT 1 FROM app.account WHERE email LIKE 'a4-%@contoh.invalid') THEN
     RAISE EXCEPTION 'GAGAL pembersihan tabel-app-a4: data uji tersisa';
   END IF;

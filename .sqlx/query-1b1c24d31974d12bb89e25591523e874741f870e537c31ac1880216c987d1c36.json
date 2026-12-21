@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT i.id, i.invoice_number, i.corporate_client_id, i.company_legal_name, i.corporate_order_id,\n                  l.description AS service_name, i.issue_date, i.due_date, i.total_idr, i.bank_name, i.bank_account_number,\n                  s.status, os.status AS \"order_status?\"\n           FROM app.b2b_invoice i\n           JOIN app.b2b_invoice_state s ON s.b2b_invoice_id = i.id AND s.corporate_client_id = i.corporate_client_id\n           JOIN app.b2b_invoice_line l ON l.b2b_invoice_id = i.id AND l.line_no = 1\n           LEFT JOIN app.corporate_order_state os ON os.corporate_order_id = i.corporate_order_id\n           WHERE i.id = $1",
+  "query": "SELECT i.id, i.invoice_number, i.corporate_client_id, i.company_legal_name, i.corporate_order_id,\n                  l.description AS service_name, i.issue_date, i.due_date, i.total_idr, i.bank_name, i.bank_account_number,\n                  iss.issuer_legal_name AS \"issuer_legal_name?\", s.status, os.status AS \"order_status?\"\n           FROM app.b2b_invoice i\n           JOIN app.b2b_invoice_state s ON s.b2b_invoice_id = i.id AND s.corporate_client_id = i.corporate_client_id\n           JOIN app.b2b_invoice_line l ON l.b2b_invoice_id = i.id AND l.line_no = 1\n           LEFT JOIN app.corporate_order_state os ON os.corporate_order_id = i.corporate_order_id\n           LEFT JOIN app.b2b_invoice_issuer iss\n             ON iss.b2b_invoice_id = i.id AND iss.corporate_client_id = i.corporate_client_id\n           WHERE i.id = $1",
   "describe": {
     "columns": [
       {
@@ -126,6 +126,17 @@
       },
       {
         "ordinal": 11,
+        "name": "issuer_legal_name?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "b2b_invoice_issuer",
+            "name": "issuer_legal_name"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
         "name": "status",
         "type_info": "Text",
         "origin": {
@@ -136,7 +147,7 @@
         }
       },
       {
-        "ordinal": 12,
+        "ordinal": 13,
         "name": "order_status?",
         "type_info": "Text",
         "origin": {
@@ -164,9 +175,10 @@
       false,
       true,
       true,
+      true,
       false,
       true
     ]
   },
-  "hash": "8d06fd6f9f4c07117fe95071fdb1b46708669dda174eaa2d8dfeb3d7d74bdfa0"
+  "hash": "1b1c24d31974d12bb89e25591523e874741f870e537c31ac1880216c987d1c36"
 }

@@ -848,3 +848,220 @@ async fn worker_rejects_user_request_without_session_request() {
     .unwrap();
     assert_eq!(entries, 0);
 }
+
+impl Env {
+    /// Permintaan sesi (daftar dan pengakhiran) milik akun `p`; tanpa hitungan global (DB test dipakai bersama).
+    async fn session_requests(&self, p: &Patient) -> i64 {
+        sqlx::query_scalar("SELECT count(*) FROM app.idp_session_request WHERE account_id = $1")
+            .bind(p.account_id)
+            .fetch_one(&self.pool)
+            .await
+            .unwrap()
+    }
+}
+
+// trace: US-110 AC1, AC2, AC3 (TD-699: batas laju meminta daftar dan mengakhiri sesi per akun, `429` `1006`, tanpa
+// efek; mengakhiri satu sesi dan semua sesi lain dihitung bersama; akun lain tidak terpengaruh; membaca daftar tidak
+// dibatasi)
+#[tokio::test]
+async fn session_actions_are_rate_limited_per_account() {
+    let _g = SERIAL.lock().await;
+    let env = start().await;
+    let budget = rs_backend::modules::identity::api::SESSION_ACTION_BUDGET.per_source;
+    let p = env.patient(&["sesi-laju-lain"]).await;
+    let q = env.patient(&["sesi-laju-q"]).await;
+    let me = env.token(&p, None);
+
+    // Meminta daftar: permintaan yang masih `pending` dipakai ulang, jadi anggaran habis tanpa menumpuk job.
+    let mut list_id = String::new();
+    for i in 0..budget {
+        let r = env.call("POST", LISTS, &me).await;
+        assert_eq!(r.status, 202, "{i}: {}", r.body);
+        list_id = r.json()["data"]["session_list_id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+    }
+    let r = env.call("POST", LISTS, &me).await;
+    common::assert_envelope("POST", LISTS, &r);
+    assert_eq!((r.status, rc(&r).as_str()), (429, "1006"), "{}", r.body);
+    common::assert_gagal("POST", "/patient/v1/session-lists");
+    assert_eq!(env.session_requests(&p).await, 1, "penolakan tanpa efek");
+    // Membaca daftar tetap dilayani; akun lain punya anggaran sendiri.
+    let r = env.call("GET", &format!("{LISTS}/{list_id}"), &me).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let r = env.call("POST", LISTS, &env.token(&q, None)).await;
+    assert_eq!(r.status, 202, "{}", r.body);
+
+    // Mengakhiri: anggaran dihitung sebelum pemeriksaan kepemilikan, sehingga penebakan ID sesi ikut terbatas.
+    let fresh = env.token(&p, Some(30));
+    for i in 0..budget {
+        let r = env
+            .call("DELETE", "/patient/v1/sessions/sesi-tebakan", &fresh)
+            .await;
+        assert_eq!(
+            (r.status, rc(&r).as_str()),
+            (404, "3001"),
+            "{i}: {}",
+            r.body
+        );
+    }
+    let r = env
+        .call("DELETE", "/patient/v1/sessions/sesi-laju-lain", &fresh)
+        .await;
+    common::assert_envelope("DELETE", "/patient/v1/sessions/{session_id}", &r);
+    assert_eq!((r.status, rc(&r).as_str()), (429, "1006"), "{}", r.body);
+    common::assert_gagal("DELETE", "/patient/v1/sessions/{session_id}");
+    let r = env.call("POST", END_OTHERS, &fresh).await;
+    common::assert_envelope("POST", END_OTHERS, &r);
+    assert_eq!((r.status, rc(&r).as_str()), (429, "1006"), "{}", r.body);
+    common::assert_gagal("POST", "/patient/v1/sessions/end-others");
+    assert!(!env.revoked("sesi-laju-lain").await);
+    assert_eq!(env.revocation_count(&p).await, 0);
+    assert_eq!(env.session_requests(&p).await, 1, "tanpa niat pengakhiran");
+    // Token sesi lain tetap dilayani (tidak ada sesi yang diakhiri).
+    let r = env
+        .call(
+            "GET",
+            &format!("{LISTS}/{list_id}"),
+            &env.token_sid(&p, "sesi-laju-lain", None),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    // Akun lain tetap dapat mengakhiri sesinya (anggaran terpisah); kedua daftar disiapkan worker dulu.
+    env.run(IdpJobKind::ListSessions).await;
+    env.run(IdpJobKind::ListSessions).await;
+    let r = env
+        .call(
+            "DELETE",
+            "/patient/v1/sessions/sesi-laju-q",
+            &env.token(&q, Some(30)),
+        )
+        .await;
+    assert_eq!(r.status, 202, "{}", r.body);
+    assert!(env.revoked("sesi-laju-q").await);
+    env.cleanup_jobs(IdpJobKind::EndSession.job_type()).await;
+}
+
+// trace: coding-standards §7.3 butir 1-4 (tanpa token, kedaluwarsa, issuer/audience salah, algoritma tidak diizinkan,
+// tanpa faktor kedua di `amr`, token realm admin → 401 `2001`; akun nonaktif → 401 `2004`), US-110 AC1-AC3, ADR-011
+// butir 8, KU-10: semua endpoint sesi pasien, tanpa efek
+#[tokio::test]
+async fn every_session_endpoint_rejects_missing_invalid_and_inactive_callers() {
+    let _g = SERIAL.lock().await;
+    let env = start().await;
+    let p = env.patient(&["sesi-tolak-lain"]).await;
+    // Dinonaktifkan sebelum permintaan pertamanya (tanpa salinan status akun di penjaga sesi).
+    let inactive = env.patient(&["sesi-tolak-nonaktif"]).await;
+    sqlx::query(
+        "UPDATE app.account SET status = 'inactive', status_changed_at = now() WHERE id = $1",
+    )
+    .bind(inactive.account_id)
+    .execute(&env.pool)
+    .await
+    .unwrap();
+    let (list_id, _) = env.ready_list(&p).await;
+    let before = env.session_requests(&p).await;
+    let now = SystemClock.now().unix_timestamp();
+    let sign = |iss: &str, aud: &str, iat: i64, exp: i64, amr: Option<Value>| {
+        let mut c = json!({
+            "iss": iss, "aud": aud, "sub": p.subject, "typ": "Bearer", "sid": MY_SESSION,
+            "azp": "rs-pasien-mobile", "iat": iat, "exp": exp, "auth_time": iat,
+        });
+        if let Some(a) = amr {
+            c["amr"] = a;
+        }
+        env.keys.pasien.sign(&c).unwrap()
+    };
+    let ok_amr = || Some(json!(["pwd", "wa_otp"]));
+    let payload = env
+        .token(&p, Some(30))
+        .split('.')
+        .nth(1)
+        .unwrap()
+        .to_string();
+    let invalid = [
+        (
+            "expired",
+            sign(PASIEN_ISS, PASIEN_AUD, now - 900, now - 600, ok_amr()),
+        ),
+        (
+            "wrong_issuer",
+            sign(
+                "https://auth.ruang-sehat.invalid/realms/lain",
+                PASIEN_AUD,
+                now - 5,
+                now + 300,
+                ok_amr(),
+            ),
+        ),
+        (
+            "wrong_audience",
+            sign(PASIEN_ISS, common::ADMIN_AUD, now - 5, now + 300, ok_amr()),
+        ),
+        (
+            "amr_absent",
+            sign(PASIEN_ISS, PASIEN_AUD, now - 5, now + 300, None),
+        ),
+        (
+            "amr_password_only",
+            sign(
+                PASIEN_ISS,
+                PASIEN_AUD,
+                now - 5,
+                now + 300,
+                Some(json!(["pwd"])),
+            ),
+        ),
+        (
+            "admin_realm",
+            common::token(
+                &env.keys.admin,
+                common::ADMIN_ISS,
+                common::ADMIN_AUD,
+                &p.subject,
+            ),
+        ),
+        (
+            "alg_none",
+            format!("eyJhbGciOiJub25lIiwia2lkIjoia2lkLXBhc2llbiIsInR5cCI6IkpXVCJ9.{payload}."),
+        ),
+    ];
+    let endpoints = [
+        ("POST", LISTS.to_string()),
+        ("GET", format!("{LISTS}/{list_id}")),
+        ("DELETE", "/patient/v1/sessions/sesi-tolak-lain".to_string()),
+        ("POST", END_OTHERS.to_string()),
+    ];
+    let inactive_token = env.token(&inactive, Some(30));
+    for (m, path) in &endpoints {
+        let r = request(env.addr, m, path, &[]).await;
+        assert_eq!(
+            (r.status, rc(&r).as_str()),
+            (401, "2001"),
+            "tanpa token {m} {path}"
+        );
+        for (why, tok) in &invalid {
+            let r = env.call(m, path, tok).await;
+            assert_eq!(
+                (r.status, rc(&r).as_str()),
+                (401, "2001"),
+                "{why} {m} {path}: {}",
+                r.body
+            );
+        }
+        // Akun nonaktif dengan token yang masih berlaku.
+        let r = env.call(m, path, &inactive_token).await;
+        assert_eq!(
+            (r.status, rc(&r).as_str()),
+            (401, "2004"),
+            "nonaktif {m} {path}: {}",
+            r.body
+        );
+    }
+    // Tanpa efek: tidak ada permintaan sesi baru, tidak ada pencabutan.
+    assert_eq!(env.session_requests(&p).await, before);
+    assert_eq!(env.session_requests(&inactive).await, 0);
+    assert_eq!(env.revocation_count(&p).await, 0);
+    assert!(!env.revoked("sesi-tolak-lain").await);
+}
