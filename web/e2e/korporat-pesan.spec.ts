@@ -17,7 +17,7 @@
 // HR sesudah lunas (fixture transisi sistem), isolasi HR lain, dan E-18 bertenant. Pengiriman email sungguhan diuji di
 // apps/rs-backend/tests/corporate_invitations.rs (pengirim tiruan). Cuplikan bila E2E_CUPLIKAN_UNDANGAN diisi.
 // TD-573: PS-4 memeriksa nomor pesanan PK-YYMMDD-XXXXXX di layar dibuat, detail, dan daftar, serta tidak bocor ke HR
-// perusahaan lain lewat BFF. Cuplikan bila E2E_CUPLIKAN_NOMOR diisi.
+// perusahaan lain lewat BFF. Cuplikan bila E2E_CUPLIKAN_NOMOR diisi. TD-853: daftar di ponsel 390 px tanpa gulir samping.
 //
 // Fixture (lib/katalog.ts): dua rekanan Aktif dengan jenis layanan kena PPN dan harga berlaku, satu DENGAN aturan margin
 // (10%), satu TANPA (margin default 5%), serta tarif PPN berlaku, dibuat lewat SQL superuser database uji (pola
@@ -456,6 +456,29 @@ test("PS-4: konfirmasi menerbitkan pesanan berstatus Menunggu pembayaran dengan 
   // TD-573: kolom pertama = nomor pesanan yang menaut ke detail; HR perusahaan lain tidak menerimanya lewat BFF.
   await expect(baris.getByRole("link", { name: nomorPesanan })).toHaveAttribute("href", `/pesanan/${idPesanan}`);
   await foto(halamanA, "ps-4-daftar", "E2E_CUPLIKAN_NOMOR");
+  // TD-853: di ponsel 390 px status pesanan terlihat tanpa gulir menyamping (pola Beranda); nomor dan peserta di bawah
+  // nama layanan, dan tautan nama layanan membuka detail yang sama.
+  await halamanA.setViewportSize({ width: 390, height: 844 });
+  const barisPonsel = halamanA.getByRole("row").filter({ hasText: paketDefault.namaLayanan });
+  const ponsel = barisPonsel.locator(".kp-pesanan-ponsel");
+  await expect(ponsel).toBeVisible();
+  await expect(ponsel).toContainText(nomorPesanan);
+  await expect(ponsel).toContainText("4 orang");
+  const lencana = ponsel.locator(".rs-badge");
+  await expect(lencana).toContainText("Menunggu pembayaran");
+  await expect(lencana).toBeInViewport({ ratio: 1 });
+  await expect(halamanA.getByRole("columnheader", { name: "Status pesanan" })).toBeHidden();
+  const lebar = await halamanA.locator(".kp-daftar-pesanan").evaluate((t) => {
+    const w = t.parentElement;
+    return { gulir: w === null ? 0 : w.scrollWidth - w.clientWidth, halaman: document.documentElement.scrollWidth };
+  });
+  expect(lebar.gulir).toBeLessThanOrEqual(0);
+  expect(lebar.halaman).toBeLessThanOrEqual(390);
+  await expect(barisPonsel.getByRole("link")).toHaveCount(1);
+  await barisPonsel.getByRole("link", { name: paketDefault.namaLayanan }).click();
+  await halamanA.waitForURL(new RegExp(`/pesanan/${idPesanan}$`));
+  await halamanA.setViewportSize({ width: 1280, height: 720 });
+  await halamanA.goto(`${E2E.korporat()}/pesanan`);
   const daftarB = await bff(halamanB, "GET", "/v1/corporate/orders");
   expect(daftarB.status).toBe(200);
   expect(daftarB.teks).not.toContain(nomorPesanan);

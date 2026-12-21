@@ -6022,7 +6022,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description 3005: pesanan tidak lagi Menunggu pembayaran (Lunas, terjadwal, atau selesai) atau invoicenya baru saja diubah; hubungi Layanan Pelanggan. 3133: invoice pesanan sudah menerima pembayaran (termasuk sebagian); hubungi Layanan Pelanggan. */
+            /** @description 3005: pesanan tidak lagi Menunggu pembayaran (Lunas, terjadwal, atau selesai) atau invoicenya baru saja diubah; hubungi Layanan Pelanggan. 3133: invoice pesanan sudah menerima pembayaran (termasuk sebagian); hubungi Layanan Pelanggan. 3152: masih ada instruksi pembayaran aktif untuk invoice pesanan; lanjutkan instruksi itu atau tunggu sampai berakhir (US-1920 AC10). */
             409: {
                 headers: {
                     [name: string]: unknown;

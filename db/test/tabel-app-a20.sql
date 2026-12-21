@@ -1425,6 +1425,25 @@ SELECT pg_temp.uji_tolak('A20 NEG Paket 4A: pemilik TRUNCATE penerbit ditolak tr
   'TRUNCATE app.b2b_invoice_issuer', '42501', '^immutable_violation: TRUNCATE on app\.b2b_invoice_issuer rejected$');
 SELECT pg_temp.uji_tolak('A20 NEG Paket 4A: pekerja privasi membaca penerbit', 'rs_privacy_worker_login',
   'SELECT id FROM app.b2b_invoice_issuer', '42501', 'permission denied for table b2b_invoice_issuer');
+-- TD-872 (migrasi 20261221910000): invoice yang ada tetapi pesanannya tanpa harga terkunci tidak mendapat penerbit. Keadaan ini
+-- tidak dapat dibuat role aplikasi (tg_b2b_invoice_from_price_lock menolak invoice tanpa harga terkunci), jadi invoice
+-- a22a8 untuk pesanan rekaan a22f8 disisipkan superuser dengan session_replication_role = replica di sub-transaksi yang
+-- dibatalkan sesudah pemeriksaan; baris penerbit disisipkan rs_api dengan trigger aktif.
+DO $$
+BEGIN
+  BEGIN
+    SET LOCAL session_replication_role = replica;
+    INSERT INTO app.b2b_invoice SELECT (pg_temp.a20_inv_gw(
+      '{"id": "00000000-0000-7000-8000-0000000a22a8", "invoice_number": "IV-261206-7K3QXW", "corporate_order_id": "00000000-0000-7000-8000-0000000a22f8"}'::jsonb)).*;
+    SET LOCAL session_replication_role = origin;
+    PERFORM pg_temp.uji_tolak('A20 NEG TD-872: penerbit untuk invoice yang pesanannya tanpa harga terkunci', 'rs_api',
+      $q$INSERT INTO app.b2b_invoice_issuer SELECT (pg_temp.a20_issuer('{"id": "00000000-0000-7000-8000-0000000a22e8", "b2b_invoice_id": "00000000-0000-7000-8000-0000000a22a8"}'::jsonb)).*$q$,
+      '23514', 'ck_b2b_inv_issuer_requires_price_lock');
+    RAISE EXCEPTION USING ERRCODE = 'P0098', MESSAGE = 'batalkan invoice tanpa harga terkunci';
+  EXCEPTION WHEN SQLSTATE 'P0098' THEN
+    NULL;
+  END;
+END $$;
 
 -- US-1910 (migrasi 20261207950000; KEPUTUSAN-1540..1550): perilaku mutasi bank (T/R/P) dan alokasi pembayaran (T/R/P)
 -- di atas invoice pengganti a22a3: kunci unik hidup, empat mata, pemeriksaan rekening koran, batas sisa mutasi dan
@@ -3026,6 +3045,26 @@ SELECT pg_temp.uji_nol('A20 Paket 4A: komentar kelas T, kolom, hak persis rs_app
         SELECT format('fungsi %s SECURITY DEFINER atau dapat dieksekusi PUBLIC', p.oid::regprocedure)
           FROM pg_proc p WHERE p.oid IN ('app.fn_b2b_inv_issuer_guard()'::regprocedure, 'app.fn_b2b_invoice_requires_issuer()'::regprocedure)
            AND (p.prosecdef OR has_function_privilege('public', p.oid, 'EXECUTE'))));
+
+-- TD-872 butir 2: alamat penerbit disalin dari baris alamat, kota, provinsi, dan kode pos rekanan (repo.rs
+-- IssuerSource::address, pemisah ", ", ", ", " " = 5 karakter), paling banyak 500 + 100 + 100 + 16 + 5 = 721 karakter, di
+-- bawah ck_b2b_inv_issuer_address (800). Bila batas sumber atau batas salinan diubah, test ini gagal supaya jumlahnya
+-- dihitung ulang (kegagalan CHECK di sini menggagalkan konfirmasi pesanan).
+SELECT pg_temp.uji_nol('A20 TD-872: batas panjang alamat sumber rekanan dan alamat penerbit tetap (721 <= 800)',
+  ARRAY(SELECT format('%s: %s', v.c, coalesce(pg_get_constraintdef(k.oid), '<tidak ada>'))
+          FROM (VALUES
+            ('app.partner', 'ck_partner_address_line_length',
+             'CHECK (((char_length(btrim(address_line)) >= 1) AND (char_length(btrim(address_line)) <= 500)))'),
+            ('app.partner', 'ck_partner_city_name_length',
+             'CHECK (((char_length(btrim(city_name)) >= 1) AND (char_length(btrim(city_name)) <= 100)))'),
+            ('app.partner', 'ck_partner_province_name_length',
+             'CHECK (((char_length(btrim(province_name)) >= 1) AND (char_length(btrim(province_name)) <= 100)))'),
+            ('app.partner', 'ck_partner_postal_code_length',
+             'CHECK (((postal_code IS NULL) OR ((char_length(postal_code) >= 1) AND (char_length(postal_code) <= 16))))'),
+            ('app.b2b_invoice_issuer', 'ck_b2b_inv_issuer_address',
+             'CHECK (((char_length(btrim(issuer_address)) >= 1) AND (char_length(btrim(issuer_address)) <= 800)))')) v(t, c, harap)
+          LEFT JOIN pg_constraint k ON k.conrelid = v.t::regclass AND k.conname = v.c AND k.convalidated
+         WHERE pg_get_constraintdef(k.oid) IS DISTINCT FROM v.harap));
 
 -- 16. KEPUTUSAN-1791 (migrasi 20261217800000; PT-63 sebagian): corporate_order_schedule_change (T), perubahan jadwal
 -- pesanan Terjadwal oleh Layanan Pelanggan. Aturan kelas T generik juga diperiksa kelas-app.sql; penjaga terdaftar di

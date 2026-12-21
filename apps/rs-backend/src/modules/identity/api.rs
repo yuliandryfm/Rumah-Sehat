@@ -147,6 +147,11 @@ pub use super::registration_expiry::{
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RecipientLookupFailed;
 
+/// Galat baca umum data akun (tanpa isi; ID akun dan teks pustaka tidak diteruskan). Dipakai pembacaan akun yang bukan
+/// pencarian penerima notifikasi (TD-942), misalnya penyaringan akun tenaga kesehatan aktif untuk pencarian pasien.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AccountLookupFailed;
+
 /// Alamat email pasien `account_id` untuk modul `notification` (US-1001); hanya baca. `None` bila akun tidak ada,
 /// bukan pasien, terhapus, dianonimkan, belum/tidak aktif, atau alamatnya bukan bentuk [`normalize_patient_email`]
 /// (gagal-tertutup).
@@ -211,10 +216,10 @@ pub async fn active_corporate_hr_accounts(
 pub async fn active_health_worker_accounts(
     pool: &sqlx::PgPool,
     account_ids: &[Uuid],
-) -> Result<Vec<Uuid>, RecipientLookupFailed> {
+) -> Result<Vec<Uuid>, AccountLookupFailed> {
     super::idp_repo::active_health_worker_ids(pool, account_ids)
         .await
-        .map_err(|_| RecipientLookupFailed)
+        .map_err(|_| AccountLookupFailed)
 }
 
 /// Nama tampilan HR `account_id` untuk kerangka member area HR (`GET /v1/corporate/me`, TD-500); hanya baca, tanpa

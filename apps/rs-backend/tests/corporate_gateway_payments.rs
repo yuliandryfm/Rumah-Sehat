@@ -14,7 +14,7 @@
 //! Negatif: notifikasi tanpa cek status yang cocok (palsu), nominal berbeda, notifikasi ganda (dobel bayar), percobaan
 //! kedua selama instruksi aktif `3152`, kunci dipakai ulang dengan isi lain `3006`, biaya berubah `3155`, metode tanpa
 //! PPN biaya layanan `3150`, rekening klinik tidak aktif / perjanjian tidak berlaku `3151`, invoice dibatalkan `3153`,
-//! pembatalan pesanan selama instruksi aktif `3152`, perusahaan lain `404`, DOKU timeout `4001` lalu kiriman ulang,
+//! pembatalan pesanan dan invoice pengganti Keuangan selama instruksi aktif `3152`, perusahaan lain `404`, DOKU timeout `4001` lalu kiriman ulang,
 //! DOKU menolak `4002`, dua pembayaran bersamaan (hanya satu instruksi), simulasi saat mode simulasi mati `404`,
 //! referensi simulasi perusahaan lain `404`, hasil simulasi kedua `409 3005`.
 //!
@@ -1161,7 +1161,7 @@ fn actions(events: &[Value]) -> Vec<String> {
         .collect()
 }
 
-// trace: US-1921 AC1-AC3, AC6, AC9; US-1922 AC1, AC2, AC5; ADR-036 butir 1, 6, 7
+// trace: US-1921 AC1-AC3, AC6, AC9; US-1922 AC1, AC2, AC5; US-1920 AC10; US-1909 AC8; ADR-036 butir 1, 6, 7
 #[tokio::test]
 async fn hr_pays_with_qris_and_the_invoice_is_settled_only_after_the_status_check() {
     let w = world().await;
@@ -1266,6 +1266,38 @@ async fn hr_pays_with_qris_and_the_invoice_is_settled_only_after_the_status_chec
         )
         .await;
     assert_eq!((r.status, rc(&r)), (409, "3152".into()), "{}", r.body);
+    common::assert_gagal("POST", "/v1/corporate/orders/{corporate_order_id}/cancel");
+    // Invoice pengganti oleh Keuangan selama instruksi aktif: 3152 tanpa efek (US-1909 AC8, TD-871); invoice tetap
+    // Terbit, pesanan tetap Menunggu pembayaran, tanpa invoice kedua.
+    let finance = w.admin_with(&["finance"]).await;
+    let r = common::request_json(
+        w.addr,
+        "POST",
+        &format!(
+            "/backoffice/v1/corporate-invoices/{}/replacement",
+            b.invoice
+        ),
+        &[&finance],
+        &json!({"reason_code": "other"}),
+    )
+    .await;
+    assert_eq!((r.status, rc(&r)), (409, "3152".into()), "{}", r.body);
+    common::assert_gagal(
+        "POST",
+        "/backoffice/v1/corporate-invoices/{b2b_invoice_id}/replacement",
+    );
+    assert_eq!(
+        w.statuses(&b).await,
+        ("issued".to_string(), "awaiting_payment".to_string())
+    );
+    let invoices: i64 = sqlx::query_scalar!(
+        r#"SELECT count(*) AS "n!" FROM app.b2b_invoice WHERE corporate_order_id = $1"#,
+        b.order
+    )
+    .fetch_one(&w.app)
+    .await
+    .unwrap();
+    assert_eq!(invoices, 1);
 
     // Notifikasi palsu (DOKU belum mencatat pembayaran): bukan Lunas.
     let out = w.notify(&reference, INVOICE_TOTAL).await;

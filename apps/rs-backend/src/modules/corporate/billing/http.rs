@@ -166,7 +166,7 @@ async fn list_invoices(
         (status = 401, description = "Belum login, token tidak sah, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 403, description = "Bukan Keuangan.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 404, description = "Invoice tidak ditemukan.", body = ErrorEnvelope, content_type = "application/json"),
-        (status = 409, description = "3005: invoice tidak dapat dibatalkan pada status ini (sudah Dibatalkan atau Lunas) atau sedang diubah bersamaan. 3125: perusahaan sudah dihapus; invoice lama tetap berlaku. 3145: invoice masih punya alokasi pembayaran (menunggu atau Berlaku); balik alokasinya dulu.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 409, description = "3005: invoice tidak dapat dibatalkan pada status ini (sudah Dibatalkan atau Lunas) atau sedang diubah bersamaan. 3125: perusahaan sudah dihapus; invoice lama tetap berlaku. 3145: invoice masih punya alokasi pembayaran (menunggu atau Berlaku); balik alokasinya dulu. 3152: invoice masih punya instruksi pembayaran aktif; tunggu sampai instruksi berakhir (US-1909 AC8).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 413, description = "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 415, description = "Badan bukan application/json.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 422, description = "Alasan pembatalan tidak valid atau field tidak dikenal.", body = ErrorEnvelope, content_type = "application/json"),

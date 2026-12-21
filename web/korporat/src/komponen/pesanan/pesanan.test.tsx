@@ -49,6 +49,13 @@ async function pelanggaranA11y(wadah: HTMLElement): Promise<string[]> {
 /** Komponen halaman dirender di dalam `<main>` kerangka (KerangkaKorporat). */
 const dalamMain = { wrapper: ({ children }: { children: React.ReactNode }) => <main>{children}</main> };
 
+/** Teks sel seperti terlihat di layar lebar: isi khusus ponsel (TD-853, `kp-pesanan-ponsel`, `kp-ponsel-saja`) dibuang. */
+const teksLebar = (sel: HTMLElement): string => {
+  const salinan = sel.cloneNode(true) as HTMLElement;
+  for (const e of salinan.querySelectorAll(".kp-pesanan-ponsel, .kp-ponsel-saja")) e.remove();
+  return salinan.textContent;
+};
+
 const ID = "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b";
 
 const ringkasan = (o: Partial<RingkasanPesanan> = {}): RingkasanPesanan => ({
@@ -226,24 +233,71 @@ describe("DaftarPesanan", () => {
       "Buka detail",
     ]);
     const baris = within(tabel).getAllByRole("row").slice(1);
-    // Pelaksanaan (TD-351): jadwal berlaku di zona lokasi (AB-40); belum dijadwalkan = "Menunggu jadwal".
-    expect(baris.map((b) => within(b).getAllByRole("cell").map((c) => c.textContent))).toEqual([
+    // Pelaksanaan (TD-351): jadwal berlaku di zona lokasi (AB-40); belum dijadwalkan = "Menunggu jadwal". Isi khusus ponsel
+    // (TD-853, disembunyikan CSS di layar lebar; jsdom tanpa CSS) dikeluarkan di sini dan diuji tersendiri.
+    expect(baris.map((b) => within(b).getAllByRole("cell").map(teksLebar))).toEqual([
       ["PK-261201-7K3QXP", "Paket MCU dasarKlinik Sehat Sentosa", "Menunggu jadwal", "Di rekanan", "25 orang", "!Menunggu pembayaran", ""],
       ["PK-261130-ZZ09AB", "Vaksin influenzaKlinik Sehat Sentosa", "Sen, 11 Jan 202710.00 WITA", "On-site (di kantor perusahaan)", "40 orang", "●Terjadwal", ""],
       ["-", "Pemeriksaan labKlinik Sehat Sentosa", "Tidak dilaksanakan", "Di rekanan", "10 orang", "○Dibatalkan", ""],
     ]);
     // Seluruh baris dapat diklik ke detail (permintaan user 2026-12-07 02:06 UTC); tautan nama paket tetap jalur keyboard.
     for (const b of baris) expect(b.className).toContain("rs-dt__baris-klik");
-    // Satu tautan per baris: di nomor bila ada (mockup pesanan), di nama layanan untuk pesanan tanpa nomor.
-    expect(within(tabel).getAllByRole("link").map((a) => a.textContent)).toEqual(["PK-261201-7K3QXP", "PK-261130-ZZ09AB", "Pemeriksaan lab"]);
-    for (const a of within(tabel).getAllByRole("link")) expect(a.hasAttribute("data-row-link")).toBe(true);
-    expect(within(tabel).queryByRole("link", { name: "Paket MCU dasar" })).toBeNull();
+    // Satu tautan baris per baris: di nomor bila ada (mockup pesanan), di nama layanan untuk pesanan tanpa nomor.
+    const tautanLebar = within(tabel)
+      .getAllByRole("link")
+      .filter((a) => !a.classList.contains("kp-ponsel-saja"));
+    expect(tautanLebar.map((a) => a.textContent)).toEqual(["PK-261201-7K3QXP", "PK-261130-ZZ09AB", "Pemeriksaan lab"]);
+    for (const a of tautanLebar) expect(a.hasAttribute("data-row-link")).toBe(true);
+    expect(within(tabel).getByRole("link", { name: "Paket MCU dasar" }).className).toContain("kp-ponsel-saja");
     expect(within(tabel).getAllByText("Klinik Sehat Sentosa").map((e) => e.className)).toEqual(["rs-dt__sub", "rs-dt__sub", "rs-dt__sub"]);
-    expect(within(tabel).getByRole("columnheader", { name: "Jumlah peserta" }).className).toBe("rs-dt__num");
+    expect(within(tabel).getByRole("columnheader", { name: "Jumlah peserta" }).classList.contains("rs-dt__num")).toBe(true);
     expect(within(tabel).getByRole("link", { name: "PK-261201-7K3QXP" }).getAttribute("href")).toBe(`/pesanan/${ID}`);
     expect(within(tabel).getByRole("link", { name: "Pemeriksaan lab" }).getAttribute("href")).toBe("/pesanan/c");
-    expect(document.body.textContent).not.toMatch(/Rp|margin|harga/i);
+    // Tanpa harga di layar lebar maupun ponsel (teks per elemen, supaya sambungan "dasar" + "Paket" bukan "rP").
+    for (const e of document.body.querySelectorAll("td, th")) expect(e.textContent).not.toMatch(/Rp\s?\d|margin|harga/i);
     expect(screen.queryByRole("button", { name: "Muat lebih banyak" })).toBeNull();
+  });
+  // trace: TD-853 (ponsel: status terlihat tanpa gulir samping; pola dua baris Beranda KEPUTUSAN-1882)
+  test("ponsel: kolom lebar bertanda; nomor, pelaksanaan, status, peserta, dan lokasi di bawah nama layanan; satu tautan ponsel per baris bernomor", async () => {
+    render(
+      <DaftarPesanan
+        csrfToken="c"
+        klien={klien({
+          daftar: () =>
+            ok(
+              halaman([
+                ringkasan({ order_number: "PK-261201-7K3QXP" }),
+                ringkasan({ corporate_order_id: "c", status: "cancelled", service_name: "Pemeriksaan lab", participant_count: 10, location_kind: "onsite" }),
+              ]),
+            ),
+        })}
+      />,
+    );
+    const tabel = await screen.findByRole("table", { name: "Pesanan perusahaan Anda, terbaru di atas" });
+    expect(tabel.className).toContain("kp-daftar-pesanan");
+    // Hanya kolom "Layanan dan rekanan" dan panah yang tetap di ponsel.
+    expect(
+      within(tabel)
+        .getAllByRole("columnheader")
+        .filter((h) => !h.classList.contains("kp-kol-lebar"))
+        .map((h) => h.textContent),
+    ).toEqual(["Layanan dan rekanan", "Buka detail"]);
+    const semua = within(tabel).getAllByRole("row");
+    const b1 = semua[1];
+    const b2 = semua[2];
+    if (b1 === undefined || b2 === undefined) throw new Error("dua baris pesanan");
+    expect(within(b1).getAllByRole("cell").filter((c) => !c.classList.contains("kp-kol-lebar"))).toHaveLength(2);
+    const ponsel1 = b1.querySelector(".kp-pesanan-ponsel");
+    expect(ponsel1?.textContent).toBe("PK-261201-7K3QXPMenunggu jadwal!Menunggu pembayaran25 orang · Di rekanan");
+    expect(b2.querySelector(".kp-pesanan-ponsel")?.textContent).toBe("Tidak dilaksanakan○Dibatalkan10 orang · On-site (di kantor perusahaan)");
+    // Baris bernomor: tautan ponsel di nama layanan ke detail yang sama, bukan tautan baris kedua.
+    const ponsel = within(b1).getByRole("link", { name: "Paket MCU dasar" });
+    expect(ponsel.className).toContain("kp-ponsel-saja");
+    expect(ponsel.getAttribute("href")).toBe(`/pesanan/${ID}`);
+    expect(ponsel.hasAttribute("data-row-link")).toBe(false);
+    expect(b1.querySelector(".kp-lebar-saja")?.textContent).toBe("Paket MCU dasar");
+    // Baris tanpa nomor: tautan nama layanan dipakai di semua lebar, tanpa salinan.
+    expect(within(b2).getAllByRole("link").map((a) => a.textContent)).toEqual(["Pemeriksaan lab"]);
   });
   test("kosong: 'Belum ada pesanan' dengan tautan 'Lihat katalog'", async () => {
     render(<DaftarPesanan csrfToken="c" klien={klien({ daftar: () => ok(halaman([])) })} />);

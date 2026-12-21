@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT issuer_address FROM app.b2b_invoice_issuer WHERE b2b_invoice_id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "issuer_address",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "b2b_invoice_issuer",
+            "name": "issuer_address"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "556b73ecf08f55de85e7bfb022801ca0e19775d9038be82ea3e654b901858057"
+}

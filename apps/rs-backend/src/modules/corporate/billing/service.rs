@@ -531,4 +531,31 @@ mod tests {
             );
         }
     }
+
+    // trace: TD-872 butir 2, US-1909 AC1 (alamat penerbit dari batas sumber terpanjang muat di ck_b2b_inv_issuer_address)
+    #[test]
+    fn longest_partner_address_fits_the_issuer_copy() {
+        // Batas sumber rekanan (ck_partner_*_length, diukur setelah btrim): baris alamat 500, kota 100, provinsi 100, kode
+        // pos 16 tanpa btrim. Huruf beraksen dua byte memastikan yang dihitung karakter, bukan byte; spasi tepi dibuang.
+        let s = IssuerSource {
+            partner_id: new_id(),
+            legal_name: "Klinik Uji".into(),
+            address_line: format!("  {}\t", "\u{e9}".repeat(500)),
+            city_name: format!(" {} ", "K".repeat(100)),
+            province_name: format!("{} ", "P".repeat(100)),
+            postal_code: Some("9".repeat(16)),
+            npwp: None,
+        };
+        let a = s.address();
+        assert_eq!(a.chars().count(), 721);
+        assert!(a.chars().count() <= 800, "ck_b2b_inv_issuer_address");
+        assert!(a.starts_with('\u{e9}') && a.ends_with(&"9".repeat(16)));
+        // Kode pos kosong atau hanya spasi tidak meninggalkan spasi di ujung.
+        let tanpa_pos = IssuerSource {
+            postal_code: Some("   ".into()),
+            ..s
+        };
+        assert_eq!(tanpa_pos.address().chars().count(), 704);
+        assert!(!tanpa_pos.address().ends_with(' '));
+    }
 }

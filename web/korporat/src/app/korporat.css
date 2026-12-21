@@ -642,6 +642,16 @@ h1, h2, h3 { font-family: var(--f-heading); }
   .kp-dasbor-ponsel { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1) var(--s2); margin-top: var(--s2); }
   .kp-dasbor-ponsel__nomor { flex-basis: 100%; color: var(--c-text-secondary); font-size: var(--t-body-sm-size); line-height: var(--t-body-sm-line); } /* K2 */
 }
+/* Daftar /pesanan (TD-853): di ponsel hanya kolom layanan dan panah; nomor, pelaksanaan, status, peserta, dan lokasi di
+   bawah nama layanan (pola Beranda KEPUTUSAN-1882), tanpa gulir samping yang menyembunyikan Status. */
+.kp-pesanan-ponsel, .kp-daftar-pesanan .kp-ponsel-saja { display: none; }
+@media (max-width: 599px) {
+  .kp-daftar-pesanan .kp-kol-lebar, .kp-daftar-pesanan .kp-lebar-saja { display: none; }
+  .kp-daftar-pesanan .kp-ponsel-saja { display: inline; }
+  .kp-pesanan-ponsel { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1) var(--s2); margin-top: var(--s2); }
+  .kp-pesanan-ponsel .rs-badge { white-space: nowrap; }
+  .kp-pesanan-ponsel__nomor, .kp-pesanan-ponsel__fakta { flex-basis: 100%; color: var(--c-text-secondary); font-size: var(--t-body-sm-size); line-height: var(--t-body-sm-line); } /* K2 */
+}
 .kp-ubin__satuan { font-family: var(--f-sans); font-size: 15px; line-height: 22px; font-weight: 500; letter-spacing: 0; color: var(--c-text-secondary); } /* K2 */
 .kp-ubin__detail { color: var(--c-text-secondary); font-size: var(--t-body-sm-size); line-height: var(--t-body-sm-line); } /* K2 */
 .kp-ubin__tautan { display: inline-flex; align-items: center; gap: 2px; min-height: 32px; margin-top: var(--s1); align-self: flex-start; font-weight: 700; text-decoration: none; } /* K6 */

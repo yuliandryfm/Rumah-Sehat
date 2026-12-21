@@ -20,7 +20,8 @@ export interface DaftarPesananProps {
  * Daftar pesanan perusahaan (brief web korporat KR-25, CR-047 Paket 2): nomor pesanan `PK-YYMMDD-XXXXXX` (TD-573,
  * KEPUTUSAN-1883; tautan baris seperti mockup pesanan), paket, rekanan, pelaksanaan (jadwal berlaku di zona lokasi,
  * TD-351), lokasi, jumlah peserta, dan status pesanan (UP-80), terbaru dulu, dengan halaman berikutnya lewat "Muat lebih
- * banyak". Status invoice, filter status, dan pencarian belum ada (TD-351, TD-501).
+ * banyak". Status invoice, filter status, dan pencarian belum ada (TD-351, TD-501). Ponsel (<600 px, TD-853): kolom selain
+ * layanan disembunyikan; nomor, pelaksanaan, status, peserta, dan lokasi tampil di bawah nama layanan tanpa gulir samping.
  * Perusahaan yang belum Aktif dijawab server 403 dan ditampilkan sebagai layar akses. Isolasi data perusahaan
  * ditegakkan API Rust (ADR-028), bukan layar ini.
  */
@@ -90,17 +91,23 @@ export function DaftarPesanan({ csrfToken, klien, arahkan }: DaftarPesananProps)
         </div>
       ) : null}
       {butir !== null && butir.length > 0 ? (
-        <DataTable caption="Pesanan perusahaan Anda, terbaru di atas">
+        <DataTable caption="Pesanan perusahaan Anda, terbaru di atas" className="kp-daftar-pesanan">
           <thead>
             <tr>
-              <th scope="col">Nomor pesanan</th>
+              <th scope="col" className="kp-kol-lebar">
+                Nomor pesanan
+              </th>
               <th scope="col">Layanan dan rekanan</th>
-              <th scope="col">Pelaksanaan</th>
-              <th scope="col">Lokasi</th>
-              <th scope="col" className="rs-dt__num">
+              <th scope="col" className="kp-kol-lebar">
+                Pelaksanaan
+              </th>
+              <th scope="col" className="kp-kol-lebar">
+                Lokasi
+              </th>
+              <th scope="col" className="rs-dt__num kp-kol-lebar">
                 Jumlah peserta
               </th>
-              <th scope="col" className="kp-kol-status">
+              <th scope="col" className="kp-kol-status kp-kol-lebar">
                 Status pesanan
               </th>
               <ChevronHeader />
@@ -118,21 +125,47 @@ export function DaftarPesanan({ csrfToken, klien, arahkan }: DaftarPesananProps)
               return (
                 <ClickableRow key={p.corporate_order_id}>
                   {/* Tautan baris di nomor (mockup pesanan); pesanan lama tanpa nomor: tautan di nama layanan. */}
-                  <td className="kp-nomor">{nomor === null ? "-" : tautan(nomor)}</td>
+                  <td className="kp-nomor kp-kol-lebar">{nomor === null ? "-" : tautan(nomor)}</td>
                   <td>
-                    <TwoLineCell primary={nomor === null ? tautan(p.service_name) : p.service_name} secondary={p.partner_name} />
+                    <TwoLineCell
+                      primary={
+                        nomor === null ? (
+                          tautan(p.service_name)
+                        ) : (
+                          <>
+                            <span className="kp-lebar-saja">{p.service_name}</span>
+                            {/* Ponsel: kolom nomor disembunyikan, jadi tautan tersembunyinya tidak dapat difokus; tautan ke
+                                detail pindah ke nama layanan (hanya satu dari keduanya tampil pada satu lebar layar). */}
+                            <Link className="kp-tautan-tabel kp-ponsel-saja" href={rutePesanan(p.corporate_order_id)} prefetch={false}>
+                              {p.service_name}
+                            </Link>
+                          </>
+                        )
+                      }
+                      secondary={p.partner_name}
+                    />
+                    {/* TD-853 ponsel (<600 px): nomor, pelaksanaan, status, peserta, dan lokasi di bawah nama layanan, bukan
+                        kolom yang hanya tampil setelah gulir menyamping (pola Beranda, KEPUTUSAN-1882). */}
+                    <span className="kp-pesanan-ponsel">
+                      {nomor === null ? null : <span className="kp-nomor kp-pesanan-ponsel__nomor">{nomor}</span>}
+                      <SelPelaksanaan status={p.status} mulai={p.schedule_starts_at} zona={p.schedule_time_zone} />
+                      <StatusBadge tone={s.tone} label={s.label} />
+                      <span className="kp-pesanan-ponsel__fakta">
+                        {teksJumlahPeserta(p.participant_count)} · {labelLokasi(p.location_kind)}
+                      </span>
+                    </span>
                   </td>
-                  <td>
+                  <td className="kp-kol-lebar">
                     <SelPelaksanaan status={p.status} mulai={p.schedule_starts_at} zona={p.schedule_time_zone} />
                   </td>
-                  <td>
+                  <td className="kp-kol-lebar">
                     <span className="kp-sel-ikon">
                       <Icon name={p.location_kind === "onsite" ? "domain" : "location_on"} size={16} />
                       <span>{labelLokasi(p.location_kind)}</span>
                     </span>
                   </td>
-                  <td className="rs-dt__num">{teksJumlahPeserta(p.participant_count)}</td>
-                  <td>
+                  <td className="rs-dt__num kp-kol-lebar">{teksJumlahPeserta(p.participant_count)}</td>
+                  <td className="kp-kol-lebar">
                     <StatusBadge tone={s.tone} label={s.label} />
                   </td>
                   <ChevronCell />

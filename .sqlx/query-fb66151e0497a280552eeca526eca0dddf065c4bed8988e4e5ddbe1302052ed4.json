@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE app.partner p SET address_line = $2, city_name = $3, province_name = $4, postal_code = $5 FROM app.partner_service_offer o WHERE o.id = $1 AND p.id = o.partner_id",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "fb66151e0497a280552eeca526eca0dddf065c4bed8988e4e5ddbe1302052ed4"
+}

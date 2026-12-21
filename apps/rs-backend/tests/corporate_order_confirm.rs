@@ -1596,6 +1596,65 @@ async fn invoices_are_issued_without_a_configured_bank_account() {
     common::assert_sukses("GET", "/backoffice/v1/corporate-invoices/{b2b_invoice_id}");
 }
 
+// trace: TD-872 butir 2, US-1909 AC1 (alamat klinik terpanjang yang diizinkan data master tetap tersalin sebagai penerbit;
+// konfirmasi pesanan dan unduhan PDF tidak gagal), US-1906 AC2
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn longest_clinic_address_is_copied_and_the_order_still_confirms() {
+    let w = world().await;
+    let _g = w.rates(1_100).await;
+    let a = w.company("active").await;
+    let p = w
+        .package(100_000, 1_000, (1, 100), Some("taxable"), false)
+        .await;
+    // Batas terpanjang data master rekanan (ck_partner_*_length): baris alamat 500 setelah btrim (ditambah spasi tepi),
+    // kota 100, provinsi 100, kode pos 16. Data sintetis.
+    let line = "A".repeat(500);
+    let city = "K".repeat(100);
+    let province = "P".repeat(100);
+    let postal = "9".repeat(16);
+    sqlx::query!(
+        "UPDATE app.partner p SET address_line = $2, city_name = $3, province_name = $4, postal_code = $5 \
+           FROM app.partner_service_offer o WHERE o.id = $1 AND p.id = o.partner_id",
+        p.offer,
+        format!("   {line}   "),
+        city,
+        province,
+        postal,
+    )
+    .execute(&w.app)
+    .await
+    .unwrap();
+    let d = w.order(&a.hr, &w.quote_body(&a, &p, 10).await).await;
+    let invoice: Uuid = d["invoice"]["b2b_invoice_id"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    let expected = format!("{line}, {city}, {province} {postal}");
+    assert_eq!(expected.chars().count(), 721);
+    let stored = sqlx::query_scalar!(
+        "SELECT issuer_address FROM app.b2b_invoice_issuer WHERE b2b_invoice_id = $1",
+        invoice
+    )
+    .fetch_one(&w.app)
+    .await
+    .unwrap();
+    assert_eq!(stored, expected);
+    let r = w.get(&a.hr, &format!("{HR_INVOICES}/{invoice}")).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(r.json()["data"]["issuer"]["address"], json!(expected));
+    // Isolasi tenant (ADR-028, KU-03): HR perusahaan lain tidak melihat invoice ini maupun alamat penerbitnya.
+    let other = w.company("active").await;
+    let r = w.get(&other.hr, &format!("{HR_INVOICES}/{invoice}")).await;
+    assert_eq!(r.status, 404, "{}", r.body);
+    assert!(!r.body.contains(&line), "{}", r.body);
+    let (status, _, body) = w
+        .get_raw(&a.hr, &format!("{HR_INVOICES}/{invoice}/document"))
+        .await;
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+    assert!(body.starts_with(b"%PDF-1.4"));
+}
+
 // trace: US-1909 AC2 ([USER] 2026-12-06 Q4 = A: Keuangan saja, tanpa orang kedua, hanya Terbit/Lewat jatuh tempo,
 // nominal dari harga terkunci yang sama, data perusahaan dan rekening disalin ulang, jatuh tempo dihitung ulang, email
 // ke HR), ADR-004 (invoice lama immutable), KEPUTUSAN-1325..1327, TD-421 butir 1
