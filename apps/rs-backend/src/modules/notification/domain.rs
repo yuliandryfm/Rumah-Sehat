@@ -204,6 +204,9 @@ pub enum CorporateNotificationEvent {
     SuperAdminAssigned,
     /// Alamat/telepon kantor diubah Super Admin HR (CR-054 P2 Bagian A, KEPUTUSAN-1618, TD-605).
     OfficeContactChanged,
+    /// Peran Super Admin HR anggota Tim HR diubah Super Admin HR (dijadikan, dicabut, atau mundur; CR-054, TD-605 sisa,
+    /// KEPUTUSAN-1970): dijadwalkan di transaksi ubah peran, subjek dedupe = baris riwayat peran.
+    MemberRoleChanged,
     /// Invoice korporat Lunas lewat payment gateway (CR-057 Paket 3, US-1922 AC1): dijadwalkan di transaksi pelunasan.
     InvoicePaid,
     /// Pesanan korporat Ditutup manual setelah persetujuan orang kedua (US-1925 AC6): dijadwalkan di transaksi
@@ -220,13 +223,14 @@ pub enum CorporateNotificationEvent {
 
 impl CorporateNotificationEvent {
     /// Semua kejadian.
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::InvoiceIssued,
         Self::InvoicePaid,
         Self::LegalChangeApproved,
         Self::LegalChangeRejected,
         Self::SuperAdminAssigned,
         Self::OfficeContactChanged,
+        Self::MemberRoleChanged,
         Self::OrderClosedManually,
         Self::OrderRescheduled,
         Self::OrderScheduled,
@@ -240,6 +244,7 @@ impl CorporateNotificationEvent {
             Self::LegalChangeRejected => "corporate_legal_change_rejected",
             Self::SuperAdminAssigned => "corporate_super_admin_assigned",
             Self::OfficeContactChanged => "corporate_office_contact_changed",
+            Self::MemberRoleChanged => "corporate_member_role_changed",
             Self::InvoicePaid => "corporate_invoice_paid",
             Self::OrderClosedManually => "corporate_order_closed_manually",
             Self::OrderRescheduled => "corporate_order_rescheduled",
@@ -266,6 +271,7 @@ impl CorporateNotificationEvent {
             Self::LegalChangeRejected => catalog::corporate_legal_change_decision(false),
             Self::SuperAdminAssigned => catalog::corporate_super_admin_assigned(),
             Self::OfficeContactChanged => catalog::corporate_office_contact_changed(),
+            Self::MemberRoleChanged => catalog::corporate_member_role_changed(),
             Self::InvoicePaid => catalog::corporate_invoice_paid(),
             Self::OrderClosedManually => catalog::corporate_order_closed_manually(),
             Self::OrderRescheduled => catalog::corporate_order_rescheduled(),
@@ -295,6 +301,11 @@ mod tests {
             CorporateNotificationEvent::OfficeContactChanged.template(),
             catalog::corporate_office_contact_changed()
         );
+        assert_eq!(
+            CorporateNotificationEvent::MemberRoleChanged.template(),
+            catalog::corporate_member_role_changed()
+        );
+        assert!(!CorporateNotificationEvent::MemberRoleChanged.carries_subject());
         assert_ne!(JOB_CORPORATE_EMAIL, JOB_EMAIL);
     }
 

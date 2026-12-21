@@ -89,7 +89,8 @@ export function dataPerusahaan(huruf: string): DataPerusahaan {
     namaBadan: `PT Uji Sintetis ${huruf} ${angka(4)}`,
     nib: angka(13),
     npwp: angka(16),
-    alamat: `Jl. Contoh Sintetis No. ${angka(2)}, Jakarta`,
+    // Blok acak 4 digit: nomor 2 digit sempat bertabrakan antar-perusahaan dan menggagalkan uji isolasi PR-3 (TD-891).
+    alamat: `Jl. Contoh Sintetis No. ${angka(2)} Blok ${angka(4)}, Jakarta`,
     telepon: `021${angka(8)}`,
     namaHr: `HR Sintetis ${huruf}`,
     jabatan: "Manajer HR",

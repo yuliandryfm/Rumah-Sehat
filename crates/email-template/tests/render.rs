@@ -403,6 +403,7 @@ fn company_data_emails_never_mention_tax_or_business_numbers() {
         catalog::corporate_legal_change_decision(false),
         catalog::corporate_super_admin_assigned(),
         catalog::corporate_office_contact_changed(),
+        catalog::corporate_member_role_changed(),
     ] {
         let r = render(&n, &Recipient::anonymous(), &branding());
         let hay = format!("{} {} {}", n.subject(), r.text, r.html).to_lowercase();
@@ -428,6 +429,36 @@ fn office_contact_email_is_static_and_points_to_customer_service() {
     let plain = format!("{} {}", n.subject(), r.text).to_lowercase();
     assert!(!plain.chars().any(|c| c.is_ascii_digit()));
     for banned in ["jl.", "jalan ", "pt ", "cv ", "npwp", "nib"] {
+        assert!(!plain.contains(banned), "{banned}");
+    }
+    assert_eq!(n.button_label(), catalog::CORPORATE_BUTTON_LABEL);
+}
+
+// trace: CR-054 (TD-605 sisa, KEPUTUSAN-1970: email ubah peran Super Admin HR ke semua HR aktif tanpa nama,
+// email, arah perubahan, atau identitas perusahaan; arahan ke Tim HR dan Layanan Pelanggan)
+#[test]
+fn member_role_email_is_static_and_names_nobody() {
+    let n = catalog::corporate_member_role_changed();
+    assert!(catalog::all().contains(&n));
+    assert_ne!(n, catalog::corporate_super_admin_assigned());
+    let r = render(&n, &Recipient::anonymous(), &branding());
+    let hay = format!("{} {} {}", n.subject(), r.text, r.html).to_lowercase();
+    assert!(hay.contains("super admin hr"));
+    assert!(hay.contains("tim hr"));
+    assert!(hay.contains("layanan pelanggan"));
+    assert!(hay.contains("bukan perubahan yang sah"));
+    // Tanpa arah perubahan (siapa naik/turun/mundur) dan tanpa nilai: tidak ada angka atau identitas perusahaan.
+    let plain = format!("{} {}", n.subject(), r.text).to_lowercase();
+    assert!(!plain.chars().any(|c| c.is_ascii_digit()));
+    for banned in [
+        "dicabut",
+        "mundur",
+        "dijadikan",
+        "pt ",
+        "cv ",
+        "npwp",
+        "nib",
+    ] {
         assert!(!plain.contains(banned), "{banned}");
     }
     assert_eq!(n.button_label(), catalog::CORPORATE_BUTTON_LABEL);

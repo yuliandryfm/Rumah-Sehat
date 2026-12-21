@@ -10,7 +10,8 @@
 //! Admin (baris `corporate_client_contact_change`, E-10 `corporate_client_contact_changed` tanpa NIB/NPWP/email),
 //! perusahaan belum Aktif `403`, isian kosong/sama/tak dikenal `422`; email ubah kontak ke semua HR aktif perusahaan
 //! (KEPUTUSAN-1618, TD-605), tidak ke HR belum aktif/nonaktif atau perusahaan lain, tidak saat ditolak atau tanpa
-//! perubahan.
+//! perubahan; email ubah peran Super Admin HR (dijadikan, dicabut, mundur) ke semua HR aktif perusahaan (usulan
+//! KEPUTUSAN-1970, TD-605 sisa), tidak saat ditolak dan tidak lintas perusahaan.
 //!
 //! Isolasi lintas perusahaan untuk kedua endpoint juga dijalankan harness `corporate_isolation.rs`; undangan "jadikan
 //! Super Admin" di `corporate_hr_invite.rs`; penolakan J3 setelah ubah telepon di `corporate_access_recovery_staff.rs`.
@@ -805,4 +806,172 @@ async fn office_contact_change_emails_every_active_hr_of_the_company_only() {
         2,
         "satu set job per perubahan"
     );
+}
+
+/// Job email ubah peran Super Admin HR perusahaan `client`: (ID baris riwayat peran dari kunci dedupe, ID akun
+/// penerima, payload utuh), urut subjek lalu akun (KEPUTUSAN-1970).
+async fn role_mail_jobs(pool: &PgPool, client: Uuid) -> Vec<(String, String, Value)> {
+    let mut rows: Vec<(String, String, Value)> = sqlx::query!(
+        r#"SELECT dedupe_key AS "dedupe_key!", payload AS "payload!" FROM app.job
+           WHERE job_type = 'notification_corporate_email'
+             AND dedupe_key LIKE 'notification_corporate_email:corporate_member_role_changed:%'
+             AND payload ->> 'corporate_client_id' = $1"#,
+        client.to_string(),
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap()
+    .into_iter()
+    .map(|r| {
+        let parts: Vec<&str> = r.dedupe_key.split(':').collect();
+        assert_eq!(parts.len(), 4, "{}", r.dedupe_key);
+        assert_eq!(parts[3], r.payload["account_id"].as_str().unwrap());
+        (parts[2].to_string(), parts[3].to_string(), r.payload)
+    })
+    .collect();
+    rows.sort_by(|a, b| (&a.0, &a.1).cmp(&(&b.0, &b.1)));
+    rows
+}
+
+/// ID baris riwayat peran perusahaan `client` hasil ubah peran oleh HR (bukan backfill, undangan, atau Verifikator),
+/// urut waktu.
+async fn role_change_event_ids(pool: &PgPool, client: Uuid) -> Vec<String> {
+    sqlx::query_scalar!(
+        "SELECT id FROM app.corporate_member_role_event \
+         WHERE corporate_client_id = $1 AND reason IN ('promoted', 'demoted', 'resigned') ORDER BY created_at, id",
+        client
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap()
+    .into_iter()
+    .map(|id| id.to_string())
+    .collect()
+}
+
+// trace: CR-054 (TD-605 sisa, KEPUTUSAN-1970: ubah peran Super Admin HR (dijadikan, dicabut, mundur) mengirim
+// email ke semua HR aktif perusahaan termasuk pengubah dan HR yang perannya berubah, di transaksi yang sama; satu set
+// job per baris riwayat peran; HR belum aktif/nonaktif dan perusahaan lain tidak; penolakan 403/404/409/422 tanpa
+// email; payload hanya kode kejadian dan ID)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn member_role_change_emails_every_active_hr_of_the_company_only() {
+    let w = world().await;
+    let (client, nib, npwp) = insert_client(&w.app, "active").await;
+    let a = admin(&w.app, client).await;
+    let b = regular(&w.app, client).await;
+    let pending = insert_member_with_status(&w.app, client, "hr", "pending_activation").await;
+    let inactive = insert_member_with_status(&w.app, client, "hr", "inactive").await;
+    let (other, _, _) = insert_client(&w.app, "active").await;
+    let o = admin(&w.app, other).await;
+    let o2 = regular(&w.app, other).await;
+
+    let mut active = vec![a.account_id.to_string(), b.account_id.to_string()];
+    active.sort();
+
+    // Dijadikan Super Admin: satu job per HR aktif (pengubah A dan B yang dinaikkan), subjek = baris riwayat peran.
+    let r = w.set_role(&a, b.member_id, "super_admin").await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let events = role_change_event_ids(&w.app, client).await;
+    assert_eq!(events.len(), 1);
+    let jobs = role_mail_jobs(&w.app, client).await;
+    assert_eq!(
+        jobs.iter().map(|j| j.1.clone()).collect::<Vec<_>>(),
+        active,
+        "semua HR aktif termasuk pengubah dan yang dinaikkan; belum aktif/nonaktif tidak"
+    );
+    for (subject, account, payload) in &jobs {
+        assert_eq!(subject, &events[0], "dedupe per baris riwayat peran");
+        assert_ne!(account, &pending.account_id.to_string());
+        assert_ne!(account, &inactive.account_id.to_string());
+        assert_eq!(
+            payload,
+            &json!({
+                "event": "corporate_member_role_changed",
+                "account_id": account,
+                "corporate_client_id": client.to_string(),
+            })
+        );
+        let raw = payload.to_string();
+        for leak in [
+            a.email.as_str(),
+            b.email.as_str(),
+            nib.as_str(),
+            npwp.as_str(),
+            "super_admin",
+            "@",
+        ] {
+            assert!(!raw.contains(leak), "{leak}");
+        }
+    }
+
+    // Peran sama: 422 tanpa email.
+    let r = w.set_role(&a, b.member_id, "super_admin").await;
+    assert_eq!(r.status, 422, "{}", r.body);
+    assert_eq!(role_mail_jobs(&w.app, client).await.len(), 2);
+
+    // Dicabut: B menurunkan A (kejadian baru, set job baru ke A dan B).
+    let r = w.set_role(&b, a.member_id, "hr").await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    // A kini HR biasa: ditolak 403 tanpa email.
+    let r = w.set_role(&a, b.member_id, "hr").await;
+    assert_eq!(
+        (r.status, code(&r)),
+        (403, "2003".to_string()),
+        "{}",
+        r.body
+    );
+    // B Super Admin aktif terakhir tidak dapat mundur: 409 3134 tanpa email.
+    let r = w.set_role(&b, b.member_id, "hr").await;
+    assert_eq!(
+        (r.status, code(&r)),
+        (409, "3134".to_string()),
+        "{}",
+        r.body
+    );
+    // Isolasi tenant: Super Admin perusahaan lain tidak dapat mengubah peran HR perusahaan ini (404 3001 sebelum badan
+    // dibaca) dan tidak memicu email di perusahaan mana pun.
+    for (target, role) in [(&b, "hr"), (&a, "super_admin")] {
+        let r = w.set_role(&o, target.member_id, role).await;
+        assert_eq!(
+            (r.status, code(&r)),
+            (404, "3001".to_string()),
+            "{}",
+            r.body
+        );
+    }
+    assert_eq!(w.role(&b).await, "super_admin");
+    assert_eq!(w.role(&a).await, "hr");
+    let events = role_change_event_ids(&w.app, client).await;
+    assert_eq!(events.len(), 2);
+    assert_eq!(
+        role_mail_jobs(&w.app, client).await.len(),
+        4,
+        "dua kejadian sukses × dua HR aktif"
+    );
+
+    // Mundur: B menaikkan A lalu mundur sendiri; setiap kejadian mengirim email ke A dan B.
+    assert_eq!(w.set_role(&b, a.member_id, "super_admin").await.status, 200);
+    let r = w.set_role(&b, b.member_id, "hr").await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let events = role_change_event_ids(&w.app, client).await;
+    assert_eq!(events.len(), 4);
+    let jobs = role_mail_jobs(&w.app, client).await;
+    assert_eq!(jobs.len(), 8);
+    for e in &events {
+        let per_event: Vec<String> = jobs
+            .iter()
+            .filter(|j| &j.0 == e)
+            .map(|j| j.1.clone())
+            .collect();
+        assert_eq!(per_event, active, "kejadian {e}");
+    }
+
+    // Perusahaan lain: tidak ada job ubah peran, dan HR-nya tidak menerima job dari perusahaan ini.
+    assert!(role_mail_jobs(&w.app, other).await.is_empty());
+    for hr in [&o, &o2] {
+        let id = hr.account_id.to_string();
+        assert!(!jobs.iter().any(|j| j.1 == id), "HR perusahaan lain");
+    }
+    common::assert_sukses("PUT", "/v1/corporate/members/{corporate_member_id}/role");
+    common::assert_gagal("PUT", "/v1/corporate/members/{corporate_member_id}/role");
 }

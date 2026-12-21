@@ -237,7 +237,7 @@ impl RoleChangeReason {
 }
 
 /// Mencatat riwayat peran di transaksi pemanggil (hanya `INSERT`). `previous` kosong = pemberian awal saat keanggotaan
-/// dibuat.
+/// dibuat. Mengembalikan ID baris riwayat (subjek dedupe email ubah peran, KEPUTUSAN-1970).
 #[allow(clippy::too_many_arguments)]
 pub async fn record_role_event(
     conn: &mut PgConnection,
@@ -249,11 +249,12 @@ pub async fn record_role_event(
     reason: RoleChangeReason,
     by: Uuid,
     now: OffsetDateTime,
-) -> Result<(), sqlx::Error> {
+) -> Result<Uuid, sqlx::Error> {
+    let id = foundation::new_id();
     repo::insert_role_event(
         conn,
         &repo::NewRoleEvent {
-            id: foundation::new_id(),
+            id,
             created_by: Some(by),
             corporate_member_id,
             account_id,
@@ -264,7 +265,8 @@ pub async fn record_role_event(
             now,
         },
     )
-    .await
+    .await?;
+    Ok(id)
 }
 
 /// Mengubah peran keanggotaan hidup di transaksi pemanggil setelah [`lock_members`] (CR-054 P2). `false` bila baris

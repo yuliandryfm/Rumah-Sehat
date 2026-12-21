@@ -453,6 +453,8 @@ describe("Super Admin HR (CR-054 P2, KEPUTUSAN-1587)", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Jadikan Super Admin Budi" }));
     const dlg = await screen.findByRole("alertdialog", { name: "Jadikan Budi Super Admin HR?" });
     expect(within(dlg).getByText(/mengubah alamat dan telepon kantor/)).toBeDefined();
+    // Usulan KEPUTUSAN-1970: dialog memberi tahu bahwa semua HR aktif menerima email perubahan peran.
+    expect(within(dlg).getByText(/Semua HR aktif perusahaan akan menerima email pemberitahuan perubahan peran ini/)).toBeDefined();
     fireEvent.click(within(dlg).getByRole("button", { name: "Jadikan Super Admin" }));
     expect(await screen.findByText("Budi kini Super Admin HR.")).toBeDefined();
     expect(ubahPeran).toHaveBeenCalledWith(ID_B, "super_admin");
@@ -468,7 +470,9 @@ describe("Super Admin HR (CR-054 P2, KEPUTUSAN-1587)", () => {
     fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Batal" }));
     expect(ubahPeran).not.toHaveBeenCalled();
     fireEvent.click(tombol);
-    fireEvent.click(within(await screen.findByRole("alertdialog", { name: "Cabut peran Super Admin Budi?" })).getByRole("button", { name: "Cabut peran" }));
+    const dlg = await screen.findByRole("alertdialog", { name: "Cabut peran Super Admin Budi?" });
+    expect(within(dlg).getByText(/Semua HR aktif perusahaan akan menerima email pemberitahuan/)).toBeDefined();
+    fireEvent.click(within(dlg).getByRole("button", { name: "Cabut peran" }));
     expect(await screen.findByText(/Peran Super Admin Budi dicabut/)).toBeDefined();
     expect(ubahPeran).toHaveBeenCalledWith(ID_B, "hr");
   });
@@ -489,7 +493,9 @@ describe("Super Admin HR (CR-054 P2, KEPUTUSAN-1587)", () => {
     const DUA_SA = DAFTAR.map((a) => (a.corporate_member_id === ID_B ? { ...a, role: "super_admin" as const } : a));
     render(<KelolaHr csrfToken="t" klien={klien({ daftar: () => ok(DUA_SA), ubahPeran: () => gagal(409, RC.superAdminHrTerakhir) })} />);
     fireEvent.click(await screen.findByRole("button", { name: "Mundur dari Super Admin HR" }));
-    fireEvent.click(within(await screen.findByRole("alertdialog", { name: "Mundur dari Super Admin HR?" })).getByRole("button", { name: "Mundur" }));
+    const dlg = await screen.findByRole("alertdialog", { name: "Mundur dari Super Admin HR?" });
+    expect(within(dlg).getByText(/Semua HR aktif perusahaan akan menerima email pemberitahuan/)).toBeDefined();
+    fireEvent.click(within(dlg).getByRole("button", { name: "Mundur" }));
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toContain("Tidak dapat mundur dari Super Admin HR");
     expect(alert.textContent).toContain("minimal satu Super Admin HR aktif");

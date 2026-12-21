@@ -45,7 +45,9 @@
 //! aturan murni). Undangan dapat langsung menjadikan Super Admin (`invited_as_super_admin`). Ubah peran
 //! ([`CorporateHrAccounts::change_member_role`]): satu transaksi `lock_members` → baca ulang daftar beserta peran →
 //! [`check_role_change`] (Super Admin aktif terakhir dijaga, `3134`) → `UPDATE` bersyarat peran lama → riwayat
-//! `corporate_member_role_event` → E-11 `corporate_member_role_changed` (nilai sebelum/sesudah hanya kode peran).
+//! `corporate_member_role_event` → email `corporate_member_role_changed` ke semua HR aktif perusahaan
+//! (`notification::enqueue_corporate`, dedupe per baris riwayat peran dan akun; KEPUTUSAN-1970, TD-605 sisa) →
+//! E-11 `corporate_member_role_changed` (nilai sebelum/sesudah hanya kode peran).
 //! Penolakan aturan tercatat E-11 hasil gagal di transaksi tersendiri. Tidak ada efek Keycloak: peran hanya di database
 //! aplikasi dan dibaca middleware di setiap permintaan, jadi berlaku pada permintaan berikutnya.
 //!
@@ -62,6 +64,7 @@ use super::error::IdentityError;
 use super::idp_service::IntentActor;
 use super::service::AccountDirectory;
 use crate::modules::corporate::api as corporate;
+use crate::modules::notification::api::{CorporateNotificationEvent, enqueue_corporate};
 use audit::{
     Actor, AuditContext, AuditEvent, AuditedTxError, Code, EventCode, FieldChange, FieldRule,
     ObjectPolicy, ObjectRef, Outcome, Source, SourceComponent, Value, in_audited_tx,
@@ -824,7 +827,7 @@ impl CorporateHrAccounts {
                     }
                     CorporateMemberRole::Hr => corporate::RoleChangeReason::Demoted,
                 };
-                corporate::record_role_event(
+                let role_event_id = corporate::record_role_event(
                     conn,
                     corporate_member_id,
                     target.account_id,
@@ -836,6 +839,17 @@ impl CorporateHrAccounts {
                     now,
                 )
                 .await?;
+                // Usulan KEPUTUSAN-1970 (TD-605 sisa): email ke semua HR aktif perusahaan, termasuk pengubah dan HR
+                // yang perannya berubah, di transaksi yang sama; subjek dedupe = baris riwayat peran (per kejadian).
+                enqueue_corporate(
+                    &mut *conn,
+                    CorporateNotificationEvent::MemberRoleChanged,
+                    client,
+                    role_event_id,
+                    &FixedClock::new(now),
+                )
+                .await
+                .map_err(|_| Work::Db)?;
                 let e11 = event(
                     EventCode::E11,
                     ROLE_CHANGED_ACTION,

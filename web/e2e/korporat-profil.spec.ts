@@ -19,11 +19,12 @@ import {
   type DataPerusahaan,
 } from "./lib/alur.ts";
 import { RC } from "../packages/api-client/src/amplop.ts";
-import { bff } from "./lib/bff.ts";
+import { bff, rc } from "./lib/bff.ts";
+import { cuplik } from "./lib/cuplikan.ts";
 import { emailUntuk, tautanAksi } from "./lib/email.ts";
-import { buatAdmin, emailAcak, passwordAcak } from "./lib/fixture.ts";
+import { buatAdmin, emailAcak, passwordAcak, sql } from "./lib/fixture.ts";
 import { E2E } from "./lib/lingkungan.ts";
-import { akunBaru } from "./lib/mfa.ts";
+import { akunBaru, type Akun } from "./lib/mfa.ts";
 
 test.describe.configure({ mode: "serial" });
 
@@ -34,6 +35,8 @@ let halamanA: Page;
 let halamanB: Page;
 let dataA: DataPerusahaan;
 let dataB: DataPerusahaan;
+let halamanBiasa: Page;
+let akunBiasa: Akun;
 
 const LEBAR = [
   { label: "desktop", width: 1440, height: 900 },
@@ -229,6 +232,8 @@ test("SA-3: HR biasa yang diundang hanya melihat Tim HR dan profil; API menolak 
   const p = await konteksBaru(browser);
   await aktivasiDariEmail(p, biasa, emailTerpakai);
   await masukPertama(p, E2E.korporat(), biasa);
+  halamanBiasa = p;
+  akunBiasa = biasa;
   await p.goto(`${E2E.korporat()}/kelola-hr`);
   await expect(p.getByText("Tim HR dikelola Super Admin HR")).toBeVisible();
   await expect(p.getByRole("button", { name: "Undang rekan HR" })).toHaveCount(0);
@@ -240,6 +245,117 @@ test("SA-3: HR biasa yang diundang hanya melihat Tim HR dan profil; API menolak 
   await foto(p, "45-profil-hr-biasa");
   const tolak = await bff(p, "POST", "/v1/corporate/member-invitations", { email: "x@uji.invalid" });
   expect(tolak.status, tolak.teks).toBe(403);
+});
+
+// CR-054 penuntasan (TD-605 sisa, KEPUTUSAN-1970): ubah peran Super Admin HR dari Tim HR di peramban (dijadikan,
+// mundur, dicabut); setiap perubahan dijadwalkan email ke semua HR aktif perusahaan itu saja; Super Admin perusahaan
+// lain (A, Aktif sejak PR-2) tidak dapat mengubah peran HR perusahaan B (404 tanpa efek dan tanpa email).
+interface AnggotaE2e {
+  readonly corporate_member_id: string;
+  readonly email: string;
+  readonly role: string;
+}
+
+async function anggotaB(): Promise<AnggotaE2e[]> {
+  const r = await bff(halamanB, "GET", "/v1/corporate/members");
+  expect(r.status, r.teks).toBe(200);
+  return (JSON.parse(r.teks) as { data: { items: AnggotaE2e[] } }).data.items;
+}
+
+/** Jumlah job email ubah peran untuk akun HR aktif ber-email `email` (antrean `notification_corporate_email`). */
+function jobEmailPeran(email: string): number {
+  return Number(
+    sql(
+      E2E.dbSuperuser(),
+      `SELECT count(*) FROM app.job j JOIN app.account a ON a.id::text = j.payload ->> 'account_id'
+       WHERE j.job_type = 'notification_corporate_email'
+         AND j.dedupe_key LIKE 'notification_corporate_email:corporate_member_role_changed:%' AND a.email = :'email'`,
+      { email },
+    ),
+  );
+}
+
+/** Lebar halaman tetap 390 px di ponsel (tanpa gulir menyamping). */
+async function lebarPonselTetap(p: Page): Promise<void> {
+  const awal = p.viewportSize();
+  await p.setViewportSize({ width: 390, height: 844 });
+  await jeda(300);
+  expect(await p.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  if (awal !== null) await p.setViewportSize(awal);
+}
+
+test("SA-4: Super Admin menjadikan HR biasa Super Admin, lalu mundur, lalu peran dipulihkan dan dicabut; dialog menyebut email ke semua HR aktif; satu email per HR aktif per perubahan; Super Admin perusahaan lain ditolak 404 tanpa efek", async () => {
+  const emailB = dataB.emailHr;
+  const emailBiasa = akunBiasa.email;
+  const emailA = dataA.emailHr;
+  expect([jobEmailPeran(emailB), jobEmailPeran(emailBiasa), jobEmailPeran(emailA)]).toEqual([0, 0, 0]);
+  const tabelB = halamanB.getByRole("table");
+
+  // 1. B (Super Admin satu-satunya) menjadikan HR biasa Super Admin; dialog menyebut email pemberitahuan.
+  await halamanB.goto(`${E2E.korporat()}/kelola-hr`);
+  await tabelB.getByRole("row", { name: new RegExp(emailBiasa) }).getByRole("button", { name: /^Jadikan Super Admin / }).click();
+  const naik = halamanB.getByRole("alertdialog", { name: /Super Admin HR\?$/ });
+  await expect(naik).toContainText("Semua HR aktif perusahaan akan menerima email pemberitahuan perubahan peran ini.");
+  await cuplik(halamanB, "cr054-sa4-01-dialog-jadikan-super-admin");
+  await naik.getByRole("button", { name: "Jadikan Super Admin" }).click();
+  await expect(halamanB.getByText(/kini Super Admin HR\./)).toBeVisible();
+  await expect(tabelB.getByRole("row", { name: new RegExp(emailBiasa) })).toContainText("Super Admin HR");
+  expect([jobEmailPeran(emailB), jobEmailPeran(emailBiasa), jobEmailPeran(emailA)]).toEqual([1, 1, 0]);
+
+  // Dua Super Admin aktif: B kini ditawari Mundur; HR yang dinaikkan langsung melihat tombol kelola.
+  const diriB = tabelB.getByRole("row", { name: new RegExp(emailB) });
+  await expect(diriB.getByRole("button", { name: "Mundur dari Super Admin HR" })).toBeVisible();
+  await cuplik(halamanB, "cr054-sa4-02-tim-hr-dua-super-admin");
+  await lebarPonselTetap(halamanB);
+  await halamanBiasa.goto(`${E2E.korporat()}/kelola-hr`);
+  await expect(halamanBiasa.getByRole("button", { name: "Undang rekan HR" })).toBeVisible();
+
+  // Isolasi tenant: Super Admin perusahaan A tidak dapat mengubah peran HR perusahaan B (404 3001, tanpa efek, tanpa email).
+  const anggota = await anggotaB();
+  const idBiasa = anggota.find((x) => x.email === emailBiasa)?.corporate_member_id ?? "";
+  const idB = anggota.find((x) => x.email === emailB)?.corporate_member_id ?? "";
+  expect(idBiasa).toMatch(/^[0-9a-f-]{36}$/);
+  for (const [id, role] of [
+    [idBiasa, "hr"],
+    [idB, "hr"],
+  ] as const) {
+    const tolak = await bff(halamanA, "PUT", `/v1/corporate/members/${id}/role`, { role });
+    expect(tolak.status, tolak.teks).toBe(404);
+    expect(rc(tolak.teks)).toBe(RC.tidakDitemukan);
+  }
+  expect((await anggotaB()).filter((x) => x.role === "super_admin").map((x) => x.email).sort()).toEqual([emailB, emailBiasa].sort());
+  expect([jobEmailPeran(emailB), jobEmailPeran(emailBiasa), jobEmailPeran(emailA)]).toEqual([1, 1, 0]);
+
+  // 2. B mundur; tampilannya menjadi HR biasa.
+  await diriB.getByRole("button", { name: "Mundur dari Super Admin HR" }).click();
+  const mundur = halamanB.getByRole("alertdialog", { name: "Mundur dari Super Admin HR?" });
+  await expect(mundur).toContainText("Semua HR aktif perusahaan akan menerima email pemberitahuan perubahan peran ini.");
+  await cuplik(halamanB, "cr054-sa4-03-dialog-mundur");
+  await mundur.getByRole("button", { name: "Mundur" }).click();
+  await expect(halamanB.getByText("Anda tidak lagi Super Admin HR. Anda tetap dapat memakai menu kerja.")).toBeVisible();
+  await halamanB.reload();
+  await expect(halamanB.getByText("Tim HR dikelola Super Admin HR")).toBeVisible();
+  await expect(halamanB.getByRole("button", { name: "Undang rekan HR" })).toHaveCount(0);
+  expect([jobEmailPeran(emailB), jobEmailPeran(emailBiasa), jobEmailPeran(emailA)]).toEqual([2, 2, 0]);
+
+  // 3. Super Admin baru memulihkan B, lalu B mencabut peran Super Admin HR yang tadi dinaikkan (keadaan awal kembali).
+  const tabelBiasa = halamanBiasa.getByRole("table");
+  await halamanBiasa.reload();
+  await tabelBiasa.getByRole("row", { name: new RegExp(emailB) }).getByRole("button", { name: /^Jadikan Super Admin / }).click();
+  await halamanBiasa.getByRole("alertdialog").getByRole("button", { name: "Jadikan Super Admin" }).click();
+  await expect(halamanBiasa.getByText(/kini Super Admin HR\./)).toBeVisible();
+  await halamanB.reload();
+  await tabelB.getByRole("row", { name: new RegExp(emailBiasa) }).getByRole("button", { name: /^Cabut Super Admin / }).click();
+  const cabut = halamanB.getByRole("alertdialog", { name: /^Cabut peran Super Admin / });
+  await expect(cabut).toContainText("Semua HR aktif perusahaan akan menerima email pemberitahuan perubahan peran ini.");
+  await cuplik(halamanB, "cr054-sa4-04-dialog-cabut");
+  await cabut.getByRole("button", { name: "Cabut peran" }).click();
+  await expect(halamanB.getByText(/dicabut\./)).toBeVisible();
+  expect((await anggotaB()).filter((x) => x.role === "super_admin").map((x) => x.email)).toEqual([emailB]);
+  // Empat perubahan sukses = empat email per HR aktif perusahaan B; HR perusahaan A tidak menerima satu pun.
+  expect([jobEmailPeran(emailB), jobEmailPeran(emailBiasa), jobEmailPeran(emailA)]).toEqual([4, 4, 0]);
+  await halamanBiasa.reload();
+  await expect(halamanBiasa.getByText("Tim HR dikelola Super Admin HR")).toBeVisible();
 });
 
 // US-1903 sisi web korporat (penuntasan 2026-12-09; lampiran dokumen TD-633): perusahaan yang dibuatkan Verifikator di

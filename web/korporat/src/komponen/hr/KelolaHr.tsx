@@ -414,6 +414,9 @@ function judulDialog({ jenis, a }: Konfirmasi): string {
   }
 }
 
+/** Usulan KEPUTUSAN-1970: setiap perubahan peran Super Admin HR diberitahukan lewat email ke semua HR aktif. */
+const EMAIL_PERAN = "Semua HR aktif perusahaan akan menerima email pemberitahuan perubahan peran ini.";
+
 function IsiDialog({ k }: { readonly k: Konfirmasi }) {
   const nama = namaTampil(k.a);
   switch (k.jenis) {
@@ -426,20 +429,22 @@ function IsiDialog({ k }: { readonly k: Konfirmasi }) {
     case "naikkan":
       return (
         <Alert variant="info" title="Hak Super Admin HR">
-          {nama} akan dapat mengundang dan menonaktifkan HR, mengatur peran HR, serta mengubah alamat dan telepon kantor.
+          {nama} akan dapat mengundang dan menonaktifkan HR, mengatur peran HR, serta mengubah alamat dan telepon kantor.{" "}
+          {EMAIL_PERAN}
         </Alert>
       );
     case "turunkan":
       return (
         <Alert variant="warning" title="Dampak pencabutan peran">
-          {nama} tetap dapat memakai semua menu kerja, tetapi tidak lagi dapat mengelola Tim HR atau mengubah kontak kantor.
+          {nama} tetap dapat memakai semua menu kerja, tetapi tidak lagi dapat mengelola Tim HR atau mengubah kontak kantor.{" "}
+          {EMAIL_PERAN}
         </Alert>
       );
     case "mundur":
       return (
         <Alert variant="warning" title="Dampak mundur">
           Anda tetap dapat memakai semua menu kerja, tetapi tidak lagi dapat mengelola Tim HR atau mengubah kontak kantor.
-          Perusahaan harus tetap punya minimal satu Super Admin HR aktif.
+          Perusahaan harus tetap punya minimal satu Super Admin HR aktif. {EMAIL_PERAN}
         </Alert>
       );
   }

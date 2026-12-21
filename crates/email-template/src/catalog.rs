@@ -147,6 +147,21 @@ pub fn corporate_office_contact_changed() -> Notification {
     )
 }
 
+/// Peran Super Admin HR salah satu anggota Tim HR diubah oleh Super Admin HR di member area: dijadikan Super Admin,
+/// dicabut, atau mundur (CR-054, TD-605 sisa; KEPUTUSAN-1970). Dikirim ke semua HR
+/// aktif perusahaan termasuk pengubah dan HR yang perannya berubah, sama dengan penetapan oleh Verifikator
+/// (KEPUTUSAN-1599) dan ubah kontak kantor (KEPUTUSAN-1618). Kalimat tidak memuat nama, email, arah perubahan, nama
+/// perusahaan, NIB, atau NPWP; susunan peran terbaru dibaca di menu Tim HR. Teks DRAF netral; wajib diganti teks yang
+/// disetujui user sebelum production (TD-420).
+pub fn corporate_member_role_changed() -> Notification {
+    Notification::with_button(
+        "Peran Super Admin HR di perusahaan Anda berubah",
+        "Peran Super Admin HR berubah",
+        "Peran Super Admin HR salah satu anggota Tim HR perusahaan Anda di Ruang Sehat baru saja diubah oleh Super Admin HR. Susunan peran terbaru dapat dilihat di menu Tim HR pada member area korporat Ruang Sehat. Bila ini bukan perubahan yang sah, segera hubungi Layanan Pelanggan Ruang Sehat.",
+        CORPORATE_BUTTON_LABEL,
+    )
+}
+
 /// Pesanan korporat ditutup manual oleh tim Ruang Sehat setelah kasusnya diselesaikan di luar aplikasi (US-1925 AC6;
 /// kejadian `corporate_order_closed_manually`, `[USER]` Q5 = A, KEPUTUSAN-1638). Tanpa nominal, nomor invoice, dan
 /// alasan internal Keuangan (AC6 "email tanpa nominal", AC9 "HR tidak melihat alasan internal"); status dibaca HR di
@@ -228,6 +243,7 @@ pub fn all() -> Vec<Notification> {
         corporate_legal_change_decision(false),
         corporate_super_admin_assigned(),
         corporate_office_contact_changed(),
+        corporate_member_role_changed(),
         corporate_order_closed_manually(),
         corporate_order_rescheduled(),
         corporate_service_rescheduled(),
