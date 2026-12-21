@@ -67,8 +67,8 @@ fn query_error() -> CatalogError {
 }
 
 /// Cari klinik dan lab rekanan yang aktif dan terintegrasi beserta layanannya, berdasarkan jenis, kota, dan nama
-/// layanan (US-401 AC1, AC3). Lokasi perangkat tidak diperlukan. Harga dan jadwal belum termasuk (sumbernya belum
-/// tersedia).
+/// layanan (US-401 AC1, AC3). Lokasi perangkat tidak diperlukan. Setiap layanan membawa harga bayar satu orang yang
+/// sama dengan informasi biaya (`patient_price_idr`, `null` = sementara tidak tersedia, KU-08); jadwal belum termasuk.
 #[utoipa::path(
     get,
     path = "/patient/v1/partners",

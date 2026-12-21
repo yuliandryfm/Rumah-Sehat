@@ -22,6 +22,8 @@ export function jumlahTab(href: string, d: DataAntrean): string | null {
     case "/persetujuan-keuangan":
       if (d.persetujuanRingkas !== undefined) return d.persetujuanRingkas.total === 0 ? null : String(d.persetujuanRingkas.total);
       return d.persetujuan === null || d.persetujuan === undefined || d.persetujuan.length === 0 ? null : String(d.persetujuan.length);
+    case "/integrasi-rekanan":
+      return d.integrasi === null || d.integrasi === undefined || d.integrasi.total === 0 ? null : String(d.integrasi.total);
     default:
       return null;
   }

@@ -38,7 +38,7 @@ export const APLIKASI: readonly InfoAplikasi[] = [
   { kode: "patient_app", slug: "pasien", nama: "Aplikasi Pasien", ikon: "group", deskripsi: "Akun pasien, verifikasi identitas, keluhan, dan permintaan hak subjek data." },
   { kode: "practitioner_app", slug: "tenaga-kesehatan", nama: "Aplikasi Tenaga Kesehatan", ikon: "stethoscope", deskripsi: "Verifikasi pendaftaran tenaga kesehatan." },
   { kode: "corporate_web", slug: "korporat", nama: "Web Korporat", ikon: "domain", deskripsi: "Verifikasi dan data perusahaan klien, pesanan korporat, pemulihan akses HR, dan invoice korporat." },
-  { kode: "partner_portal", slug: "rekanan", nama: "Portal Rekanan", ikon: "storefront", deskripsi: "Pendaftaran rekanan, layanan dan harga rekanan, serta keuangan rekanan." },
+  { kode: "partner_portal", slug: "rekanan", nama: "Portal Rekanan", ikon: "storefront", deskripsi: "Pendaftaran rekanan, layanan dan harga rekanan, keuangan rekanan, dan pemantauan integrasi." },
   { kode: "public_site", slug: "situs", nama: "Situs Ruang Sehat", ikon: "description", deskripsi: "Konten situs Ruang Sehat." },
   { kode: "general", slug: "umum", nama: "Umum", ikon: "stacks", deskripsi: "Keuangan platform, pajak, master layanan, parameter bisnis, audit log, dan kelola admin." },
 ];
@@ -100,6 +100,8 @@ export const ITEM_NAV: readonly ItemNav[] = [
   { href: "/layanan-master", label: "Master jenis layanan", labelPendek: "Jenis layanan", untuk: ["Super Admin", "Keuangan"], aplikasi: "general" },
   // TD-758: layanan dan harga rekanan hanya Super Admin ("satu pintu", KEPUTUSAN-578); sengaja tidak untuk Verifikator.
   { href: "/rekanan-layanan", label: "Layanan dan harga rekanan", labelPendek: "Harga rekanan", untuk: ["Super Admin"], aplikasi: "partner_portal" },
+  // US-1405 (KEPUTUSAN-2042): pemantauan dan ubah status integrasi rekanan, Super Admin dan Verifikator.
+  { href: "/integrasi-rekanan", label: "Pemantauan integrasi", labelPendek: "Integrasi", untuk: ["Super Admin", "Verifikator"], aplikasi: "partner_portal" },
   { href: "/akun-pasien", label: "Akun pasien", labelPendek: "Pasien", untuk: ["Layanan Pelanggan", "Super Admin"], aplikasi: "patient_app" },
   { href: "/kelola-admin", label: "Kelola admin", labelPendek: "Admin", untuk: ["Super Admin"], aplikasi: "general" },
   { href: "/parameter-bisnis", label: "Parameter bisnis", labelPendek: "Parameter", untuk: ["Super Admin"], aplikasi: "general" },

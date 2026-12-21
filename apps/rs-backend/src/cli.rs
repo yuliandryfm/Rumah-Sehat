@@ -810,6 +810,15 @@ fn run_worker(config: WorkerConfig) -> ExitCode {
             Arc::clone(&clock),
             crate::modules::ordering::api::AttendanceSweepSettings::DEFAULT,
         );
+        // Kesehatan integrasi rekanan (US-1405 AC2): Aktif tanpa sinkron berhasil 30 menit menjadi Terganggu dan
+        // pulih saat sinkron kembali berhasil. Mengunci baris rekanan dan memeriksa ulang di bawah kunci, aman dijalankan
+        // semua instans worker.
+        let integration_health_loop =
+            crate::modules::integration_gateway::api::run_integration_health_sweep(
+                shared.clone(),
+                Arc::clone(&clock),
+                crate::modules::integration_gateway::api::HealthSweepSettings::DEFAULT,
+            );
         // Pemulihan akses HR (A32-T13b bagian 3e): eksekusi, kedaluwarsa, dan pembersihan token. Antrean memakai
         // FOR UPDATE SKIP LOCKED dan kunci advisory batas harian, aman dijalankan semua instans worker.
         let recovery_loop = crate::modules::corporate::api::run_recovery_worker(
@@ -915,6 +924,7 @@ fn run_worker(config: WorkerConfig) -> ExitCode {
             () = reminder_loop => {}
             () = unpaid_expiry_loop => {}
             () = attendance_loop => {}
+            () = integration_health_loop => {}
             () = recovery_loop => {}
             () = recovery_notice_loop => {}
             () = invitation_loop => {}

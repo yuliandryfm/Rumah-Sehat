@@ -492,6 +492,7 @@ pub(crate) fn backoffice_router() -> PolicyRouter<AppState> {
         .merge(platform::backoffice_router())
         .merge(privacy::backoffice_router())
         .merge(practitioner::backoffice_router())
+        .merge(integration_gateway::backoffice_router())
         // CR-063: setiap endpoint menyatakan aplikasi Back Office-nya lewat tabel pusat; yang belum dipetakan = start gagal.
         .scope_admin_apps(crate::backoffice_apps::backoffice_app_scope)
 }
@@ -722,6 +723,7 @@ mod tests {
             | "partner-license-document-upload-slots"
             | "partner-license-documents"
             | "partner-finance"
+            | "partner-integrations"
             | "partners"
             | "settlement-account-document-upload-slots"
             | "settlement-accounts" => PartnerPortal,
@@ -815,7 +817,8 @@ mod tests {
         // + 2 berkas bukti pengerjaan hak subjek data khusus Petugas PDP (US-1603 AC7: slot unggah, URL unduh; aplikasi
         //   Pasien)
         // + 2 data diri subjek permintaan perbaikan khusus Petugas PDP (US-1603 AC5: baca, perbaiki; aplikasi Pasien)
-        assert_eq!(entries.len(), 176);
+        // + 3 pemantauan integrasi rekanan Super Admin atau Verifikator (US-1405: daftar, detail, ubah status)
+        assert_eq!(entries.len(), 179);
         for ((method, path), policy) in entries {
             assert!(path.starts_with("/backoffice/v1/"), "{path}");
             // CR-063: setiap endpoint menyatakan aplikasi Back Office-nya (diperiksa terpisah dari sub-peran di bawah).
@@ -970,6 +973,19 @@ mod tests {
                 assert_eq!(
                     policy,
                     &Policy::rs_admin(&[authz::AdminSubRole::Verifier]),
+                    "{method} {path}"
+                );
+                continue;
+            }
+            // trace: US-1405 AC1 (KEPUTUSAN-2042): pemantauan dan ubah status integrasi rekanan Super Admin atau
+            // Verifikator; sub-peran lain (Konten, Petugas PDP, ...) ditolak (TC-US-1405-4).
+            if path.starts_with("/backoffice/v1/partner-integrations") {
+                assert_eq!(
+                    policy,
+                    &Policy::rs_admin(&[
+                        authz::AdminSubRole::SuperAdmin,
+                        authz::AdminSubRole::Verifier
+                    ]),
                     "{method} {path}"
                 );
                 continue;

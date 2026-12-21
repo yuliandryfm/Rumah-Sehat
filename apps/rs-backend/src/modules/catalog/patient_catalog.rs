@@ -1,15 +1,21 @@
 //! Use case pencarian klinik dan lab untuk aplikasi pasien (US-401 AC1, AC3; bagian backend). Hanya baca, tanpa aksi
 //! sensitif (PRD US-401 "Audit: tidak ada aksi sensitif"), sehingga tanpa audit trail.
 //!
+//! Harga (AB-10, KEPUTUSAN-2060): setiap layanan membawa `patient_price_idr` = harga bayar satu orang yang SAMA dengan
+//! informasi biaya US-601 (`patient_price::price_for_one_person`, KEPUTUSAN-1766: harga rekanan berlaku yang rentang
+//! pesertanya mencakup 1 orang + margin berlaku, tanpa PPN). `None` = harga sementara tidak tersedia (KU-08,
+//! gagal-tertutup KEPUTUSAN-1310); syarat tampil tidak bergantung pada harga. Harga rekanan dan margin tidak pernah
+//! keluar ke respons (AB-13).
+//!
 //! Yang belum ada di respons dan alasannya (tidak ditebak, anti-halu):
-//! - harga (AB-10): harga rekanan yang ada hanya harga **per paket korporat** dengan batas peserta (DD A7.10); sumber
-//!   harga per pasien belum diputuskan (TD-90, TD-431), jadi tidak ada harga yang ditampilkan;
-//! - jadwal tersedia (AB-40): belum ada sumber jadwal/slot rekanan (Partner Integration API EN-21 belum dibangun).
-//!   Zona waktu rekanan (IANA) dikirim agar label zona dapat dibentuk saat jadwal tersedia;
+//! - jadwal tersedia (AB-40): slot rekanan (A7.4) dikunci `service_external_id` milik rekanan tanpa pemetaan ke
+//!   pilihan layanan Ruang Sehat (TD-90, TD-731), sehingga slot belum dapat ditampilkan per layanan. Zona waktu
+//!   rekanan (IANA) dikirim agar label zona dapat dibentuk saat jadwal tersedia;
 //! - jarak dari lokasi perangkat: dokumen tidak menetapkan aturan urutan atau radius; koordinat rekanan (bila ada)
 //!   dikirim apa adanya. Pencarian tidak memerlukan lokasi (AC3).
 
 use super::error::CatalogError;
+use super::patient_price::{self, PriceInputs};
 use super::patient_repo::{self, PartnerSearch, PatientPartnerRow, PatientServiceRow};
 use envelope::{FieldError, Meta};
 use foundation::Uuid;
@@ -63,6 +69,8 @@ pub(super) struct PatientService {
     pub(super) service_type_id: Uuid,
     pub(super) name: String,
     pub(super) description: Option<String>,
+    /// Harga bayar di aplikasi untuk satu orang, tanpa PPN (sama dengan US-601); `None` = sementara tidak tersedia.
+    pub(super) patient_price_idr: Option<i64>,
 }
 
 /// Satu rekanan beserta layanannya.
@@ -146,6 +154,7 @@ fn assemble(
                 service_type_id: s.service_type_id,
                 name: s.name.clone(),
                 description: s.description.clone(),
+                patient_price_idr: patient_price::price_for_one_person(&PriceInputs::from(s)),
             })
             .collect();
         out.push(PatientPartner {
@@ -264,6 +273,74 @@ mod tests {
         assert_eq!(rejected_field(page_size(Some(101))), "limit");
         assert_eq!(cursor(None).unwrap(), None);
         assert_eq!(rejected_field(cursor(Some("bukan-uuid"))), "cursor");
+    }
+
+    fn partner_row(id: Uuid) -> PatientPartnerRow {
+        PatientPartnerRow {
+            id,
+            display_name: "Lab Rekanan".into(),
+            partner_type: "lab".into(),
+            address_line: "Jl. Contoh No. 1".into(),
+            city_name: "Kota Contoh".into(),
+            province_name: "Provinsi Contoh".into(),
+            time_zone: "Asia/Makassar".into(),
+            latitude: None,
+            longitude: None,
+        }
+    }
+
+    fn service_row(
+        partner_id: Uuid,
+        price: Option<i64>,
+        default_bp: Option<i32>,
+    ) -> PatientServiceRow {
+        PatientServiceRow {
+            partner_id,
+            offer_id: foundation::new_id(),
+            service_type_id: foundation::new_id(),
+            name: "Pemeriksaan darah".into(),
+            description: None,
+            partner_price_idr: price,
+            min_participants: price.map(|_| 1),
+            max_participants: price.map(|_| 1),
+            margin_rule_id: None,
+            margin_type: None,
+            margin_percent_bp: None,
+            margin_fixed_idr: None,
+            default_margin_id: default_bp.map(|_| foundation::new_id()),
+            default_margin_percent_bp: default_bp,
+        }
+    }
+
+    // trace: US-401 AC1 (harga AB-10 per layanan), KEPUTUSAN-2060 (rumus sama dengan US-601, KEPUTUSAN-1766),
+    // KEPUTUSAN-1310 (tanpa margin = tidak tersedia), KU-08
+    #[test]
+    fn services_carry_the_patient_price_and_fail_closed() {
+        let id = foundation::new_id();
+        let mut rule = service_row(id, Some(10_010), Some(500));
+        rule.margin_rule_id = Some(foundation::new_id());
+        rule.margin_type = Some("fixed".into());
+        rule.margin_fixed_idr = Some(2_500);
+        let mut corporate_range = service_row(id, Some(10_000), Some(500));
+        corporate_range.min_participants = Some(2);
+        corporate_range.max_participants = Some(50);
+        let rows = vec![
+            service_row(id, Some(10_010), Some(500)),
+            rule,
+            service_row(id, Some(10_000), None),
+            service_row(id, None, Some(500)),
+            corporate_range,
+            service_row(foundation::new_id(), Some(1), Some(0)),
+        ];
+        let got = assemble(vec![partner_row(id)], rows).unwrap();
+        let prices: Vec<Option<i64>> = got[0]
+            .services
+            .iter()
+            .map(|s| s.patient_price_idr)
+            .collect();
+        // 10.010 + 5% (500,5 -> 501); aturan nominal rekanan menang atas default; sisanya tidak tersedia. Layanan
+        // rekanan lain tidak ikut.
+        assert_eq!(prices, [Some(10_511), Some(12_510), None, None, None]);
     }
 
     // trace: US-401 AC1 (hanya klinik dan lab)

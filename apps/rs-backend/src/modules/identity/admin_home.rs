@@ -6,7 +6,8 @@
 //!   7 hari terakhir termasuk hari ini.
 //!
 //! Modul ini hanya merakit: angka dibaca modul pemilik tabel lewat `api` (`profile::api` untuk verifikasi identitas,
-//! `corporate::api` untuk verifikasi perusahaan, pemulihan akses HR, dan persetujuan Keuangan). Modul pemilik juga
+//! `corporate::api` untuk verifikasi perusahaan, pemulihan akses HR, dan persetujuan Keuangan, `integration_gateway::api`
+//! untuk rekanan berintegrasi Terganggu, US-1405 AC2). Modul pemilik juga
 //! yang memutuskan visibilitas per sub-peran dengan sub-peran kebijakan rute antrean/keputusannya (`None` = tidak
 //! dikirim), dan akun keputusan selalu `Principal::account_id`, sehingga keputusan staf lain tidak dapat dihitung.
 //!
@@ -22,6 +23,7 @@
 //! hari tepat 86.400 detik dan modul pemilik mengelompokkan per 24 jam sejak tengah malam WIB hari pertama.
 
 use crate::modules::corporate::api::{self as corporate, CorporateError, StaffDecisionDayCount};
+use crate::modules::integration_gateway::api::{self as gateway, MonitoringError};
 use crate::modules::profile::api::{self as profile, DecisionDayCount, ProfileError};
 use authz::{AdminApp, Principal};
 use foundation::Clock;
@@ -64,6 +66,13 @@ fn from_profile(e: ProfileError) -> HomeError {
     }
 }
 
+fn from_gateway(e: MonitoringError) -> HomeError {
+    match e {
+        MonitoringError::Database => HomeError::Database,
+        _ => HomeError::Internal("integration_stats"),
+    }
+}
+
 fn from_corporate(e: CorporateError) -> HomeError {
     match e {
         CorporateError::Database => HomeError::Database,
@@ -84,6 +93,8 @@ pub(super) enum QueueKind {
     AccessRecoveryApproval,
     /// Persetujuan orang kedua Keuangan (US-1910 AC6).
     FinanceApproval,
+    /// Rekanan berintegrasi Terganggu (US-1405 AC2: peringatan untuk admin Ruang Sehat).
+    PartnerIntegrationDisrupted,
 }
 
 impl QueueKind {
@@ -95,6 +106,7 @@ impl QueueKind {
             | Self::AccessRecoveryIntake
             | Self::AccessRecoveryApproval => AdminApp::CorporateWeb,
             Self::FinanceApproval => AdminApp::General,
+            Self::PartnerIntegrationDisrupted => AdminApp::PartnerPortal,
         }
     }
 }
@@ -209,7 +221,7 @@ fn corporate_days(rows: Vec<StaffDecisionDayCount>) -> impl Iterator<Item = (i32
 }
 
 /// Antrean yang boleh dilihat pemanggil, urutan tetap: verifikasi identitas, verifikasi perusahaan, pemulihan akses
-/// (tahap Layanan Pelanggan, tahap Verifikator), persetujuan Keuangan.
+/// (tahap Layanan Pelanggan, tahap Verifikator), persetujuan Keuangan, integrasi rekanan Terganggu.
 pub(super) async fn work_queues(
     pool: &PgPool,
     clock: &dyn Clock,
@@ -263,6 +275,17 @@ pub(super) async fn work_queues(
     {
         queues.push(QueueView {
             kind: QueueKind::FinanceApproval,
+            waiting: s.waiting,
+            oldest_since: s.oldest_since,
+        });
+    }
+    if has(QueueKind::PartnerIntegrationDisrupted)
+        && let Some(s) = gateway::disrupted_partner_stats(pool, principal)
+            .await
+            .map_err(from_gateway)?
+    {
+        queues.push(QueueView {
+            kind: QueueKind::PartnerIntegrationDisrupted,
             waiting: s.waiting,
             oldest_since: s.oldest_since,
         });
@@ -356,6 +379,12 @@ mod tests {
         assert_eq!(
             route("/backoffice/v1/finance-approvals"),
             Some(AdminAppScope::app(QueueKind::FinanceApproval.app()))
+        );
+        assert_eq!(
+            route("/backoffice/v1/partner-integrations"),
+            Some(AdminAppScope::app(
+                QueueKind::PartnerIntegrationDisrupted.app()
+            ))
         );
         assert_eq!(
             DecisionKind::IdentityVerification.app(),

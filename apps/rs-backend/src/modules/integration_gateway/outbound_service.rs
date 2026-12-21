@@ -16,6 +16,7 @@ use super::outbound_http::{OutboundHeaders, PartnerHttpClient};
 use super::outbound_repo::{
     self as repo, EndpointKind, NewAttempt, NewOutboundError, OutboundConfigRow,
 };
+use super::{health_repo, monitoring};
 use crate::modules::platform::api as platform;
 use audit::{
     Actor, AuditContext, AuditEvent, Code, Disclosure, EventCode, ObjectPolicy, ObjectRef, Outcome,
@@ -200,6 +201,10 @@ impl HttpsPartnerOutbound {
             }),
             Err(e) => Err(e),
         };
+        if result.is_ok() {
+            // US-1405 (A18.6): jawaban pemeriksaan sinkron yang sah = sinkron berhasil.
+            monitoring::note_success(&self.pool, partner_id, self.clock.now()).await;
+        }
         if let Err(e) = &result
             && !matches!(
                 e,
@@ -224,6 +229,7 @@ impl HttpsPartnerOutbound {
             if logged.is_err() {
                 tracing::warn!("partner_sync_check_error_log_failed");
             }
+            monitoring::note_failure(&self.pool, partner_id, self.clock.now()).await;
             tracing::warn!(%partner_id, outcome = e.attempt_outcome(), "partner_sync_check_failed");
         }
         result
@@ -739,11 +745,18 @@ async fn apply_attempt(conn: &mut PgConnection, r: &AttemptRecord) -> Result<Ste
         )
         .await
         .map_err(internal)?;
+        // US-1405 (A18.6): webhook gagal = pesan gagal untuk kesehatan integrasi, satu transaksi dengan log galatnya.
+        health_repo::record_failure(conn, r.m.partner_id, r.now)
+            .await
+            .map_err(|_| OutboundError::Internal)?;
         platform::reschedule_integration_message(conn, r.m.id, r.m.attempt_count, r.next_at, r.now)
             .await
             .map_err(|_| OutboundError::Internal)?;
         Ok(Step::Retried)
     } else {
+        health_repo::record_success(conn, r.m.partner_id, r.now)
+            .await
+            .map_err(|_| OutboundError::Internal)?;
         platform::finish_integration_message(
             conn,
             r.m.id,

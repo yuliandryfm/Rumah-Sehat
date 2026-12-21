@@ -1042,8 +1042,8 @@ export interface paths {
         };
         /**
          * Cari klinik dan lab rekanan yang aktif dan terintegrasi beserta layanannya, berdasarkan jenis, kota, dan nama
-         *     layanan (US-401 AC1, AC3). Lokasi perangkat tidak diperlukan. Harga dan jadwal belum termasuk (sumbernya belum
-         *     tersedia).
+         *     layanan (US-401 AC1, AC3). Lokasi perangkat tidak diperlukan. Setiap layanan membawa harga bayar satu orang yang
+         *     sama dengan informasi biaya (`patient_price_idr`, `null` = sementara tidak tersedia, KU-08); jadwal belum termasuk.
          */
         get: operations["patient_partner_search"];
         put?: never;
@@ -2955,6 +2955,15 @@ export interface components {
              * @example Pemeriksaan darah lengkap
              */
             name: string;
+            /**
+             * Format: int64
+             * @description Harga bayar di aplikasi untuk satu orang dalam Rupiah (AB-10, AB-14), sama dengan `patient_price_idr` layanan
+             *     ini di `GET /patient/v1/service-offers` dan dengan harga yang diminta saat memesan (`quoted_price_idr`): harga
+             *     layanan rekanan + margin, belum termasuk PPN dan biaya transaksi yang tampil terpisah saat memesan. `null` =
+             *     harga sementara tidak tersedia (KU-08); aplikasi tidak menampilkan angka lama atau perkiraan.
+             * @example 250000
+             */
+            patient_price_idr: number | null;
             /**
              * @description ID jenis layanan di master Ruang Sehat (sama untuk rekanan yang berbeda).
              * @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2c

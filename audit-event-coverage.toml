@@ -802,6 +802,16 @@ tests = [
 # (pelaku `partner_system`, bertenant rekanan, subjek penerima layanan), penolakan transisi sebagai E-09 hasil gagal
 # (`transition_not_allowed`, `not_service_day`), serta Selesai di akhir hari kalender rekanan dan Pasien tidak hadir oleh
 # pelaku sistem. Tanpa kode check-in, nama, dan harga.
+# E-10 status integrasi rekanan (US-1405): ubah status oleh Super Admin/Verifikator dengan alasan (teks alasan tidak
+# disalin), serta Terganggu dan pulih oleh pekerja (pelaku sistem).
+[[emitter]]
+file = "apps/rs-backend/src/modules/integration_gateway/monitoring.rs"
+codes = ["E10"]
+tests = [
+  "apps/rs-backend/tests/integration_gateway_monitoring.rs::super_admin_and_verifier_change_the_status_with_a_reason_audited_without_its_text",
+  "apps/rs-backend/tests/integration_gateway_monitoring.rs::the_sweep_disrupts_after_thirty_minutes_without_success_and_recovers_after_a_success",
+]
+
 [[emitter]]
 file = "apps/rs-backend/src/modules/ordering/attendance.rs"
 codes = ["E09"]

@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.partner_integration_health AS h (id, created_at, updated_at, partner_id, last_success_at, last_failure_at, failing_since) VALUES ($1, $3, $3, $2, $3, NULL, NULL) ON CONFLICT (partner_id) DO UPDATE SET last_success_at = GREATEST(h.last_success_at, EXCLUDED.last_success_at), failing_since = CASE WHEN h.failing_since <= EXCLUDED.last_success_at THEN NULL ELSE h.failing_since END, updated_at = EXCLUDED.updated_at WHERE h.last_success_at IS NULL OR h.failing_since IS NOT NULL OR h.last_success_at < EXCLUDED.last_success_at - make_interval(secs => $4)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Timestamptz",
+        "Float8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "0ef72be3f8065ae908603dde5f2b2e53ad44fea720a7ceed9e7320275df70188"
+}

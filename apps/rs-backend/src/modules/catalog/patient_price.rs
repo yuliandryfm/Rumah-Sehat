@@ -37,7 +37,7 @@
 use super::domain;
 use super::error::CatalogError;
 use super::patient_catalog::{self, PatientPartnerType};
-use super::patient_repo::{self, OfferSearch, PriceOfferRow};
+use super::patient_repo::{self, OfferSearch, PatientServiceRow, PriceOfferRow};
 use super::pricing::{self, MarginColumns};
 use envelope::{FieldError, Meta};
 use foundation::Uuid;
@@ -90,30 +90,69 @@ pub(super) struct PriceOffer {
     pub(super) patient_price_idr: Option<i64>,
 }
 
-/// Harga bayar satu orang untuk satu baris (KEPUTUSAN-1766): harga rekanan berlaku yang rentang pesertanya mencakup
-/// 1 orang, ditambah margin berlaku, lewat [`pricing::effective_margin`] dan [`domain::retail_unit_price_idr`].
-/// `None` bila salah satu tidak ada atau tidak sah (gagal-tertutup).
-fn price_for_one_person(r: &PriceOfferRow) -> Option<i64> {
-    let partner_price_idr = r.partner_price_idr?;
-    let (min, max) = (r.min_participants?, r.max_participants?);
+/// Kolom harga rekanan berlaku dan margin berlaku satu pilihan layanan (dibaca satu pernyataan SQL). Dipakai bersama
+/// informasi biaya (US-601) dan layanan di pencarian/detail klinik dan lab (US-401, KEPUTUSAN-2060), sehingga harga
+/// yang tampil di kedua layar selalu sama.
+pub(super) struct PriceInputs<'a> {
+    pub(super) partner_price_idr: Option<i64>,
+    pub(super) min_participants: Option<i32>,
+    pub(super) max_participants: Option<i32>,
+    pub(super) margin: MarginColumns<'a>,
+}
+
+impl<'a> From<&'a PriceOfferRow> for PriceInputs<'a> {
+    fn from(r: &'a PriceOfferRow) -> Self {
+        Self {
+            partner_price_idr: r.partner_price_idr,
+            min_participants: r.min_participants,
+            max_participants: r.max_participants,
+            margin: MarginColumns {
+                rule_id: r.margin_rule_id,
+                rule_type: r.margin_type.as_deref(),
+                rule_percent_bp: r.margin_percent_bp,
+                rule_fixed_idr: r.margin_fixed_idr,
+                default_id: r.default_margin_id,
+                default_percent_bp: r.default_margin_percent_bp,
+            },
+        }
+    }
+}
+
+impl<'a> From<&'a PatientServiceRow> for PriceInputs<'a> {
+    fn from(r: &'a PatientServiceRow) -> Self {
+        Self {
+            partner_price_idr: r.partner_price_idr,
+            min_participants: r.min_participants,
+            max_participants: r.max_participants,
+            margin: MarginColumns {
+                rule_id: r.margin_rule_id,
+                rule_type: r.margin_type.as_deref(),
+                rule_percent_bp: r.margin_percent_bp,
+                rule_fixed_idr: r.margin_fixed_idr,
+                default_id: r.default_margin_id,
+                default_percent_bp: r.default_margin_percent_bp,
+            },
+        }
+    }
+}
+
+/// Harga bayar satu orang (KEPUTUSAN-1766): harga rekanan berlaku yang rentang pesertanya mencakup 1 orang, ditambah
+/// margin berlaku, lewat [`pricing::effective_margin`] dan [`domain::retail_unit_price_idr`]. `None` bila salah satu
+/// tidak ada atau tidak sah (gagal-tertutup).
+pub(super) fn price_for_one_person(p: &PriceInputs<'_>) -> Option<i64> {
+    let partner_price_idr = p.partner_price_idr?;
+    let (min, max) = (p.min_participants?, p.max_participants?);
     if !(min..=max).contains(&1) {
         return None;
     }
-    let (_, margin) = pricing::effective_margin(&MarginColumns {
-        rule_id: r.margin_rule_id,
-        rule_type: r.margin_type.as_deref(),
-        rule_percent_bp: r.margin_percent_bp,
-        rule_fixed_idr: r.margin_fixed_idr,
-        default_id: r.default_margin_id,
-        default_percent_bp: r.default_margin_percent_bp,
-    })?;
+    let (_, margin) = pricing::effective_margin(&p.margin)?;
     domain::retail_unit_price_idr(partner_price_idr, margin)
 }
 
 fn to_offer(r: PriceOfferRow) -> Result<PriceOffer, CatalogError> {
     let partner_type = PatientPartnerType::parse(&r.partner_type)
         .ok_or(CatalogError::Internal("partner_type_invalid"))?;
-    let patient_price_idr = price_for_one_person(&r);
+    let patient_price_idr = price_for_one_person(&PriceInputs::from(&r));
     Ok(PriceOffer {
         offer_id: r.offer_id,
         service_type_id: r.service_type_id,
@@ -237,6 +276,10 @@ mod tests {
     use super::*;
     use foundation::new_id;
 
+    fn price(r: &PriceOfferRow) -> Option<i64> {
+        price_for_one_person(&PriceInputs::from(r))
+    }
+
     // trace: US-601 AC1 (filter jenis layanan untuk membandingkan satu layanan antar-rekanan)
     #[test]
     fn service_type_filter_accepts_uuid_and_rejects_the_rest() {
@@ -304,10 +347,7 @@ mod tests {
     #[test]
     fn price_is_partner_price_plus_effective_margin_for_one_person() {
         // Default 5%: 10.010 × 5% = 500,5 -> 501.
-        assert_eq!(
-            price_for_one_person(&with_default(row(Some(10_010)), 500)),
-            Some(10_511)
-        );
+        assert_eq!(price(&with_default(row(Some(10_010)), 500)), Some(10_511));
         // Aturan rekanan menang atas default, termasuk 0% dan nominal.
         let r = with_rule(
             with_default(row(Some(10_010)), 500),
@@ -315,42 +355,42 @@ mod tests {
             Some(1_000),
             None,
         );
-        assert_eq!(price_for_one_person(&r), Some(11_011));
+        assert_eq!(price(&r), Some(11_011));
         let r = with_rule(
             with_default(row(Some(10_010)), 500),
             "percent",
             Some(0),
             None,
         );
-        assert_eq!(price_for_one_person(&r), Some(10_010));
+        assert_eq!(price(&r), Some(10_010));
         let r = with_rule(
             with_default(row(Some(10_010)), 500),
             "fixed",
             None,
             Some(2_500),
         );
-        assert_eq!(price_for_one_person(&r), Some(12_510));
+        assert_eq!(price(&r), Some(12_510));
         // Rentang yang mencakup 1 orang di batasnya.
         let mut r = with_default(row(Some(10_000)), 500);
         r.max_participants = Some(1);
-        assert_eq!(price_for_one_person(&r), Some(10_500));
+        assert_eq!(price(&r), Some(10_500));
     }
 
     // trace: KEPUTUSAN-1766 (tanpa baris/tanpa margin = tidak tersedia), KU-08, KEPUTUSAN-1310 (gagal-tertutup)
     #[test]
     fn price_is_unavailable_fail_closed() {
         // Tanpa harga rekanan berlaku.
-        assert_eq!(price_for_one_person(&with_default(row(None), 500)), None);
+        assert_eq!(price(&with_default(row(None), 500)), None);
         // Tanpa margin berlaku sama sekali.
-        assert_eq!(price_for_one_person(&row(Some(10_000))), None);
+        assert_eq!(price(&row(Some(10_000))), None);
         // Rentang peserta tidak mencakup 1 orang.
         let mut r = with_default(row(Some(10_000)), 500);
         r.min_participants = Some(2);
-        assert_eq!(price_for_one_person(&r), None);
+        assert_eq!(price(&r), None);
         // Kolom rentang tidak lengkap.
         let mut r = with_default(row(Some(10_000)), 500);
         r.max_participants = None;
-        assert_eq!(price_for_one_person(&r), None);
+        assert_eq!(price(&r), None);
         // Aturan rusak tidak jatuh ke default.
         let r = with_rule(
             with_default(row(Some(10_000)), 500),
@@ -358,10 +398,10 @@ mod tests {
             Some(10_001),
             None,
         );
-        assert_eq!(price_for_one_person(&r), None);
+        assert_eq!(price(&r), None);
         // Hasil melewati batas Rupiah.
         let r = with_default(row(Some(domain::PRICE_MAX_IDR)), 500);
-        assert_eq!(price_for_one_person(&r), None);
+        assert_eq!(price(&r), None);
     }
 
     fn offer(price: Option<i64>) -> PriceOffer {

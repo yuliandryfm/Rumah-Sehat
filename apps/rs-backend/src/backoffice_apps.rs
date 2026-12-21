@@ -52,6 +52,7 @@ const BY_PREFIX: &[(&str, AdminApp)] = &[
     ("partner-onboarding", AdminApp::PartnerPortal),
     ("partner-license-document", AdminApp::PartnerPortal),
     ("partner-finance", AdminApp::PartnerPortal),
+    ("partner-integrations", AdminApp::PartnerPortal),
     ("partners", AdminApp::PartnerPortal),
     ("settlement-account", AdminApp::PartnerPortal),
     // Situs Ruang Sehat

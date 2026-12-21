@@ -5445,7 +5445,7 @@
         "tags": [
           "partner-catalog"
         ],
-        "summary": "Cari klinik dan lab rekanan yang aktif dan terintegrasi beserta layanannya, berdasarkan jenis, kota, dan nama\nlayanan (US-401 AC1, AC3). Lokasi perangkat tidak diperlukan. Harga dan jadwal belum termasuk (sumbernya belum\ntersedia).",
+        "summary": "Cari klinik dan lab rekanan yang aktif dan terintegrasi beserta layanannya, berdasarkan jenis, kota, dan nama\nlayanan (US-401 AC1, AC3). Lokasi perangkat tidak diperlukan. Setiap layanan membawa harga bayar satu orang yang\nsama dengan informasi biaya (`patient_price_idr`, `null` = sementara tidak tersedia, KU-08); jadwal belum termasuk.",
         "operationId": "patient_partner_search",
         "parameters": [
           {
@@ -10201,7 +10201,8 @@
           "id",
           "service_type_id",
           "name",
-          "description"
+          "description",
+          "patient_price_idr"
         ],
         "properties": {
           "description": {
@@ -10220,6 +10221,15 @@
             "type": "string",
             "description": "Nama layanan atau pemeriksaan.",
             "example": "Pemeriksaan darah lengkap"
+          },
+          "patient_price_idr": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Harga bayar di aplikasi untuk satu orang dalam Rupiah (AB-10, AB-14), sama dengan `patient_price_idr` layanan\nini di `GET /patient/v1/service-offers` dan dengan harga yang diminta saat memesan (`quoted_price_idr`): harga\nlayanan rekanan + margin, belum termasuk PPN dan biaya transaksi yang tampil terpisah saat memesan. `null` =\nharga sementara tidak tersedia (KU-08); aplikasi tidak menampilkan angka lama atau perkiraan.",
+            "example": 250000
           },
           "service_type_id": {
             "type": "string",

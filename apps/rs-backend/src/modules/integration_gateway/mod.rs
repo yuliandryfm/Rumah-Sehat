@@ -12,14 +12,20 @@
 //! pencegahan SSRF, outbox `integration_outbox` (lewat modul platform) dengan pekerja percobaan ulang, log percobaan
 //! (A18.5), dan URL endpoint rekanan (A18.2).
 //!
-//! Belum di sini (task lain): penyusun isi pesanan dan pemanggilan dari alur pemesanan (US-402), pemasangan pekerja
-//! outbox dan adaptor di proses `worker`/`api`, status integrasi dan pemantauan (US-1405, A18.6), pengelolaan klien
-//! integrasi dan URL endpoint di Backoffice, serta pembersihan kunci dan outbox selesai.
+//! US-1405 (`monitoring*`, `health_repo`): kesehatan integrasi per rekanan (A18.6) dari setiap pesan masuk/keluar yang
+//! berhasil atau gagal, pekerja penanda Terganggu setelah 30 menit tanpa sinkron berhasil dan pemulihannya, serta layar
+//! Back Office pemantauan dan ubah status integrasi dengan alasan.
+//!
+//! Belum di sini (task lain): pengelolaan klien integrasi dan URL endpoint di Backoffice, serta pembersihan kunci dan
+//! outbox selesai.
 
 pub mod api;
 mod domain;
 mod error;
+mod health_repo;
 mod http;
+mod monitoring;
+mod monitoring_http;
 mod outbound;
 mod outbound_http;
 mod outbound_repo;
@@ -33,4 +39,9 @@ use authz::PolicyRouter;
 /// Rute Partner Integration API v1 (`openapi/partner-v1.json`), masing-masing dengan kebijakan klien integrasi.
 pub(crate) fn partner_router() -> PolicyRouter<AppState> {
     http::router()
+}
+
+/// Rute Back Office pemantauan integrasi rekanan (US-1405), Super Admin atau Verifikator.
+pub(crate) fn backoffice_router() -> PolicyRouter<AppState> {
+    monitoring_http::router()
 }

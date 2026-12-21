@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE app.partner SET integration_status = $3, integration_status_reason = $4, integration_status_changed_at = $6, updated_at = $6, updated_by = $5 WHERE id = $1 AND deleted_at IS NULL AND integration_status = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text",
+        "Text",
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "627682579ffc9359806fb3224caf14528804307a550d6bcc487c6a90a315a51a"
+}

@@ -74,6 +74,12 @@ pub(super) struct PatientServiceDto {
     /// Deskripsi atau isi layanan; `null` bila tidak ada.
     #[schema(required)]
     description: Option<String>,
+    /// Harga bayar di aplikasi untuk satu orang dalam Rupiah (AB-10, AB-14), sama dengan `patient_price_idr` layanan
+    /// ini di `GET /patient/v1/service-offers` dan dengan harga yang diminta saat memesan (`quoted_price_idr`): harga
+    /// layanan rekanan + margin, belum termasuk PPN dan biaya transaksi yang tampil terpisah saat memesan. `null` =
+    /// harga sementara tidak tersedia (KU-08); aplikasi tidak menampilkan angka lama atau perkiraan.
+    #[schema(required, example = 250000)]
+    patient_price_idr: Option<i64>,
 }
 
 impl From<PatientService> for PatientServiceDto {
@@ -83,6 +89,7 @@ impl From<PatientService> for PatientServiceDto {
             service_type_id: s.service_type_id.hyphenated().to_string(),
             name: s.name,
             description: s.description,
+            patient_price_idr: s.patient_price_idr,
         }
     }
 }

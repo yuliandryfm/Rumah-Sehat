@@ -286,6 +286,7 @@ const APLIKASI_KARTU = {
   invoiceLewat: "corporate_web",
   persetujuan: "general",
   mutasi: "general",
+  integrasi: "partner_portal",
 } as const satisfies Record<string, KodeAplikasi>;
 
 /** Aplikasi yang punya jenis keputusan "Keputusan Anda" (verifikasi identitas, perusahaan/pemulihan, Persetujuan Keuangan). */
@@ -447,6 +448,34 @@ export function Beranda({ sekarang, aplikasi }: { sekarang?: () => number; aplik
           nilai: i.status === "reversal_pending" ? "Pembalik" : formatRupiah(i.amount_idr),
         }))}
         href="/persetujuan-keuangan"
+        utama={kartu.length === 0}
+      />,
+    );
+  }
+
+  if (data.integrasi !== undefined) {
+    // US-1405 AC2: peringatan rekanan berintegrasi Terganggu (bukan antrean keputusan; tidak masuk batang sebaran).
+    const r = data.integrasi;
+    const lama = r === null ? null : terlama([], t, r.tertua);
+    kartu.push(
+      <KartuAntrean
+        key="integrasi"
+        judul="Integrasi terganggu"
+        ikon="warning"
+        nada="amber"
+        angka={r === null ? null : String(r.total)}
+        satuan="rekanan"
+        keterangan={
+          r === null ? undefined : r.total === 0 ? (
+            "Semua integrasi Aktif berjalan"
+          ) : (
+            <>
+              Terlama <b>{lama ?? "-"}</b> · tidak tampil untuk pasien
+            </>
+          )
+        }
+        baris={[]}
+        href="/integrasi-rekanan"
         utama={kartu.length === 0}
       />,
     );

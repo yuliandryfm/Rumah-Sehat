@@ -61,6 +61,11 @@ export interface DataAntrean {
   readonly persetujuanRingkas?: { readonly total: number; readonly tertua: string | null };
   /** `undefined` = tidak berlaku untuk sub-peran; `null` = gagal dimuat (kartu tampil galat, Beranda tetap jalan). */
   readonly invoiceLewat?: InvoiceLewatJatuhTempo | null;
+  /**
+   * Rekanan berintegrasi Terganggu (US-1405 AC2) dari `work-queue-summary`, untuk Super Admin dan Verifikator yang
+   * memegang Portal Rekanan. `null` = ringkasan gagal dimuat.
+   */
+  readonly integrasi?: { readonly total: number; readonly tertua: string | null } | null;
   readonly keputusan?: KeputusanTujuhHari | null;
   /** Waktu data terakhir dimuat (ms epoch, jam peramban). */
   readonly dimuatPada: number | null;
@@ -115,6 +120,7 @@ export async function muatData(
   const pasien = aplikasi.includes("patient_app");
   const korporat = aplikasi.includes("corporate_web");
   const umum = aplikasi.includes("general");
+  const integrasi = punya(sub, "Super Admin", "Verifikator") && aplikasi.includes("partner_portal");
   const verifikator = punya(sub, "Verifikator");
   const pemulihan = punya(sub, "Layanan Pelanggan", "Verifikator") && korporat;
   const keuangan = punya(sub, "Keuangan") && umum;
@@ -137,6 +143,7 @@ export async function muatData(
   const kodePemulihan: KodeAntrean | null =
     tab?.kunci === "new" ? "corporate_access_recovery_intake" : tab?.kunci === "verified" ? "corporate_access_recovery_approval" : null;
   const finance = antrean("finance_approval");
+  const terganggu = antrean("partner_integration_disrupted");
   return {
     ...(a === undefined ? {} : { identitas: gabung(a, antrean("identity_verification")) }),
     ...(b === undefined ? {} : { perusahaan: gabung(b, antrean("corporate_verification")) }),
@@ -146,6 +153,9 @@ export async function muatData(
     ...(e === undefined ? {} : { mutasi: e }),
     ...(kep === undefined ? {} : { keputusan: kep === null ? null : keputusanDariApi(kep) }),
     ...(inv === undefined ? {} : { invoiceLewat: inv === null ? null : invoiceDariApi(inv) }),
+    ...(integrasi
+      ? { integrasi: ringkas === null || ringkas === undefined ? null : { total: terganggu?.waiting_count ?? 0, tertua: terganggu?.oldest_waiting_since ?? null } }
+      : {}),
     dimuatPada: sekarang(),
   };
 }

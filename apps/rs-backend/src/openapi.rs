@@ -171,7 +171,8 @@ pub struct OpsApiDoc;
         (name = "session", description = "Profil sesi admin untuk menu sesuai sub-peran (TD-89)"),
         (name = "staff-home", description = "Beranda staf: angka antrean kerja dan keputusan Anda 7 hari per sub-peran (CR-055)"),
         (name = "payment-fee", description = "Tarif biaya layanan pembayaran per metode untuk segmen korporat dan pasien, diatur Keuangan (US-1927, ADR-036 butir 5; TD-749(g), AB-12)"),
-        (name = "business-parameter", description = "Parameter bisnis PB-01-PB-10 dan PB-15-PB-20 berlaku-mulai, diatur Super Admin (US-812)")
+        (name = "business-parameter", description = "Parameter bisnis PB-01-PB-10 dan PB-15-PB-20 berlaku-mulai, diatur Super Admin (US-812)"),
+        (name = "partner-integrations", description = "Pemantauan dan status integrasi per rekanan oleh Super Admin dan Verifikator (US-1405)")
     ),
     modifiers(&BearerAuth)
 )]

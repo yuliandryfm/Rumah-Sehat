@@ -1,0 +1,64 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT partner_id, last_success_at, last_failure_at, failing_since FROM app.partner_integration_health WHERE partner_id = ANY($1)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "partner_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "partner_integration_health",
+            "name": "partner_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "last_success_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "partner_integration_health",
+            "name": "last_success_at"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "last_failure_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "partner_integration_health",
+            "name": "last_failure_at"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "failing_since",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "partner_integration_health",
+            "name": "failing_since"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "f5dbfe381a78807bea194eb76d31ee6edd4993c8ca729b9bbdfef842f6902a55"
+}

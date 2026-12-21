@@ -10,8 +10,8 @@
 //! `margin_rule` di task-nya.
 //! Rancangan: master hanya ditulis Super Admin (KEPUTUSAN-577); besaran margin masih belum diputuskan (gagal-tertutup):
 //! `docs/cr/CR-047-bo-korporat-fase-1.md` §18. US-401 (bagian backend): pencarian klinik dan lab aktif dan terintegrasi
-//! beserta layanannya untuk aplikasi pasien (`patient_catalog`), tanpa harga dan jadwal (TD-90, TD-431). US-601/US-602
-//! (bagian backend): informasi biaya per layanan per rekanan tanpa login (`patient_price`), harga bayar = harga
+//! beserta layanannya untuk aplikasi pasien (`patient_catalog`) dengan harga bayar yang sama dengan US-601
+//! (KEPUTUSAN-2060), tanpa jadwal (TD-731). US-601/US-602 (bagian backend): informasi biaya per layanan per rekanan tanpa login (`patient_price`), harga bayar = harga
 //! rekanan + margin berlaku untuk satu orang (KEPUTUSAN-1766). US-202 bagian B1:
 //! daftar klinik penaung aktif untuk pendaftaran tenaga kesehatan (`clinic_directory`). US-1402: slot dan kuota dari
 //! sistem rekanan (`partner_slot`, A7.4), ditulis modul `integration_gateway` lewat `api` dengan `authz::PartnerScope`.
@@ -31,6 +31,7 @@ mod finance_dto;
 mod finance_http;
 mod finance_repo;
 mod http;
+mod integration_status;
 mod onboarding;
 mod onboarding_dto;
 mod onboarding_edit;

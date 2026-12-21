@@ -5,7 +5,9 @@
 //!
 //! Skenario: hanya rekanan klinik/lab yang aktif (US-205) **dan** terintegrasi tampil (TC-US-401-1: nonaktif, menunggu
 //! verifikasi, integrasi Belum/Uji/Terganggu/Nonaktif, terhapus, apotek, dan rekanan tanpa layanan tidak tampil);
-//! paket korporat dan layanan terhapus tidak tampil; filter jenis, kota, dan nama layanan (tanpa lokasi perangkat,
+//! paket korporat, layanan terhapus, dan jenis layanan master terhapus (TD-704) tidak tampil; harga bayar per layanan
+//! sama dengan informasi biaya US-601 (KEPUTUSAN-2060: aturan margin menang, default, null bila tidak tersedia, tanpa
+//! harga rekanan atau margin di respons); filter jenis, kota, dan nama layanan (tanpa lokasi perangkat,
 //! AC3); teks pencarian tanpa wildcard; halaman berkursor; hasil kosong tanpa galat (TC-US-401-2); detail dengan
 //! 404 seragam; negatif: tanpa token, token realm admin, parameter tidak valid. Data sintetis dengan kota unik per
 //! test, sehingga rekanan test lain di database yang sama tidak terbaca.
@@ -174,9 +176,98 @@ async fn soft_delete(pool: &PgPool, table: &str, id: Uuid) {
         "partner_service_offer" => {
             "UPDATE app.partner_service_offer SET deleted_at = now(), delete_reason = 'uji' WHERE id = $1"
         }
+        "service_type" => {
+            "UPDATE app.service_type SET deleted_at = now(), delete_reason = 'uji' WHERE id = $1"
+        }
         other => panic!("tabel tidak dikenal: {other}"),
     };
     sqlx::query(sql).bind(id).execute(pool).await.unwrap();
+}
+
+/// Baris harga rekanan dengan rentang peserta `range` yang berlaku `offset_secs` detik dari sekarang.
+async fn price_row(
+    pool: &PgPool,
+    offer_id: Uuid,
+    price_idr: i64,
+    range: (i32, i32),
+    offset_secs: i64,
+) {
+    sqlx::query(
+        "INSERT INTO app.partner_service_price (id, partner_service_offer_id, price_idr, min_participants, \
+                                                max_participants, effective_from) \
+         VALUES ($1, $2, $3, $4, $5, clock_timestamp() + ($6::bigint * interval '1 second'))",
+    )
+    .bind(new_id())
+    .bind(offer_id)
+    .bind(price_idr)
+    .bind(range.0)
+    .bind(range.1)
+    .bind(offset_secs)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+/// `margin_rule` rekanan (persen dalam basis poin atau nominal Rupiah) yang berlaku `offset_secs` detik dari sekarang.
+async fn margin_rule(
+    pool: &PgPool,
+    partner_id: Uuid,
+    percent_bp: Option<i32>,
+    fixed_idr: Option<i64>,
+    offset_secs: i64,
+) {
+    let kind = if percent_bp.is_some() {
+        "percent"
+    } else {
+        "fixed"
+    };
+    sqlx::query(
+        "INSERT INTO app.margin_rule (id, partner_id, margin_type, percent_bp, fixed_idr, effective_from) \
+         VALUES ($1, $2, $3, $4, $5, clock_timestamp() + ($6::bigint * interval '1 second'))",
+    )
+    .bind(new_id())
+    .bind(partner_id)
+    .bind(kind)
+    .bind(percent_bp)
+    .bind(fixed_idr)
+    .bind(offset_secs)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+/// Prasyarat: margin default berlaku adalah nilai awal migrasi 500 bp (deret bersama yang tidak diubah test mana pun).
+async fn assert_seed_default_margin(pool: &PgPool) {
+    let bp: i32 = sqlx::query_scalar(
+        "SELECT percent_bp FROM app.default_margin \
+          WHERE deleted_at IS NULL AND effective_from <= now() ORDER BY effective_from DESC LIMIT 1",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!(bp, 500, "margin default berlaku bukan nilai awal migrasi");
+}
+
+/// Kunci satu layanan: tepat field yang dijanjikan kontrak, tanpa harga rekanan atau margin (AB-13).
+fn assert_service_fields(service: &Value) {
+    let mut keys: Vec<&str> = service
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    keys.sort_unstable();
+    assert_eq!(
+        keys,
+        [
+            "description",
+            "id",
+            "name",
+            "patient_price_idr",
+            "service_type_id"
+        ],
+        "{service}"
+    );
 }
 
 fn rc(r: &Resp) -> String {
@@ -318,8 +409,10 @@ async fn search_lists_only_active_integrated_clinics_and_labs_with_their_service
     assert_eq!(b_service["id"], b_offer.to_string());
     assert_eq!(b_service["service_type_id"], darah.to_string());
     assert_eq!(b_service["description"], "Deskripsi sintetis");
-    // Tanpa harga dan margin (sumber harga per pasien belum ditetapkan, TD-90/TD-431).
-    for k in ["price", "margin", "partner_price"] {
+    // Tepat field kontrak: harga bayar (null tanpa harga rekanan berlaku), tanpa harga rekanan atau margin (AB-13).
+    assert_service_fields(b_service);
+    assert!(b_service["patient_price_idr"].is_null(), "{}", r.body);
+    for k in ["margin", "partner_price"] {
         assert!(!r.body.contains(k), "{k}: {}", r.body);
     }
 
@@ -452,6 +545,202 @@ async fn detail_shows_visible_partner_and_hides_the_rest_with_one_not_found() {
         .unwrap();
     let r = f.get(&path).await;
     assert_eq!(r.status, 404, "{}", r.body);
+}
+
+fn service_price(partner: &Value, offer_id: Uuid) -> Value {
+    partner["services"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["id"] == offer_id.to_string())
+        .unwrap_or_else(|| panic!("layanan {offer_id} tidak ada: {partner}"))["patient_price_idr"]
+        .clone()
+}
+
+// trace: US-401 AC1 (harga AB-10 di hasil dan detail), TC-US-401-1 (harga = rekanan + margin), KEPUTUSAN-2060
+// (harga sama dengan informasi biaya US-601, KEPUTUSAN-1766), KEPUTUSAN-1310 (aturan menang; default bila tanpa
+// aturan), KU-08 (tanpa harga berlaku atau rentang tidak mencakup 1 orang = null, rekanan tetap tampil), AB-13
+#[tokio::test]
+async fn services_carry_the_same_patient_price_as_price_info() {
+    let f = Fixture::new().await;
+    assert_seed_default_margin(&f.pool).await;
+    let city = unique("Kota Harga Rekanan");
+    let s = service_type(&f.pool, &unique("Profil lipid"), None).await;
+    let s2 = service_type(&f.pool, &unique("Gula darah puasa"), None).await;
+    let corporate = service_type(&f.pool, &unique("Lab massal"), Some("mass_lab")).await;
+
+    // Aturan persen 10% menang atas default: 10.010 + 1.001 = 11.011. Layanan kedua tanpa harga rekanan = null.
+    // Paket korporat rekanan yang sama berharga lebih murah, tidak tampil dan tidak dipakai.
+    let a = partner(&f.pool, "A Aturan Persen", &city, "lab", "active", "active").await;
+    margin_rule(&f.pool, a, Some(1_000), None, 0).await;
+    let a_priced = offer(&f.pool, a, s).await;
+    price_row(&f.pool, a_priced, 10_010, (1, 10), 0).await;
+    let a_unpriced = offer(&f.pool, a, s2).await;
+    let a_corporate = offer(&f.pool, a, corporate).await;
+    price_row(&f.pool, a_corporate, 7_007, (1, 50), 0).await;
+    // Aturan nominal Rp2.500: 10.010 + 2.500 = 12.510.
+    let b = partner(
+        &f.pool,
+        "B Aturan Nominal",
+        &city,
+        "clinic",
+        "active",
+        "active",
+    )
+    .await;
+    margin_rule(&f.pool, b, None, Some(2_500), 0).await;
+    let b_offer = offer(&f.pool, b, s).await;
+    price_row(&f.pool, b_offer, 10_010, (1, 10), 0).await;
+    // Hanya aturan mendatang: default 5%, 10.010 × 5% = 500,5 -> 501: 10.511.
+    let c = partner(&f.pool, "C Default", &city, "lab", "active", "active").await;
+    margin_rule(&f.pool, c, Some(2_000), None, 3_600).await;
+    let c_offer = offer(&f.pool, c, s).await;
+    price_row(&f.pool, c_offer, 10_010, (1, 10), 0).await;
+    // Harga berlaku sekarang hanya untuk grup (mulai 5 orang) walau harga lama mencakup 1 orang; harga hanya di masa
+    // depan. Keduanya null dan rekanannya tetap tampil.
+    let d = partner(&f.pool, "D Kini Grup", &city, "lab", "active", "active").await;
+    let d_offer = offer(&f.pool, d, s).await;
+    price_row(&f.pool, d_offer, 9_009, (1, 10), 0).await;
+    price_row(&f.pool, d_offer, 9_009, (5, 10), 0).await;
+    let e = partner(
+        &f.pool,
+        "E Harga Mendatang",
+        &city,
+        "lab",
+        "active",
+        "active",
+    )
+    .await;
+    let e_offer = offer(&f.pool, e, s).await;
+    price_row(&f.pool, e_offer, 9_009, (1, 10), 3_600).await;
+
+    let r = f
+        .get(&format!("/patient/v1/partners?city={}", enc(&city)))
+        .await;
+    assert_eq!((r.status, rc(&r).as_str()), (200, "0000"), "{}", r.body);
+    common::assert_sukses("GET", "/patient/v1/partners");
+    assert_eq!(
+        names(&r),
+        [
+            "A Aturan Persen",
+            "B Aturan Nominal",
+            "C Default",
+            "D Kini Grup",
+            "E Harga Mendatang"
+        ],
+        "{}",
+        r.body
+    );
+    let got = items(&r);
+    let want = [
+        (0, a_priced, Value::from(11_011)),
+        (0, a_unpriced, Value::Null),
+        (1, b_offer, Value::from(12_510)),
+        (2, c_offer, Value::from(10_511)),
+        (3, d_offer, Value::Null),
+        (4, e_offer, Value::Null),
+    ];
+    for (i, offer_id, price) in &want {
+        assert_eq!(
+            &service_price(&got[*i], *offer_id),
+            price,
+            "{offer_id}: {}",
+            r.body
+        );
+    }
+    for p in &got {
+        for svc in p["services"].as_array().unwrap() {
+            assert_service_fields(svc);
+        }
+    }
+    for k in ["margin", "partner_price", "massal"] {
+        assert!(!r.body.contains(k), "{k}: {}", r.body);
+    }
+
+    // Detail rekanan dan informasi biaya US-601 menampilkan harga yang sama untuk pilihan layanan yang sama.
+    for (i, offer_id, price) in &want {
+        let partner_id = got[*i]["id"].as_str().unwrap().to_string();
+        let path = format!("/patient/v1/partners/{partner_id}");
+        let detail = f.get(&path).await;
+        assert_eq!(detail.status, 200, "{}", detail.body);
+        assert_eq!(
+            &service_price(&detail.json()["data"], *offer_id),
+            price,
+            "{}",
+            detail.body
+        );
+        assert!(!detail.body.contains("margin"), "{}", detail.body);
+        let info = f
+            .get(&format!("/patient/v1/service-offers/{offer_id}"))
+            .await;
+        assert_eq!(info.status, 200, "{}", info.body);
+        assert_eq!(
+            &info.json()["data"]["patient_price_idr"],
+            price,
+            "{}",
+            info.body
+        );
+    }
+    common::assert_sukses("GET", "/patient/v1/partners/{partner_id}");
+
+    // Filter jenis rekanan tetap membawa harga layanannya.
+    let r = f
+        .get(&format!(
+            "/patient/v1/partners?city={}&partner_type=clinic",
+            enc(&city)
+        ))
+        .await;
+    assert_eq!(names(&r), ["B Aturan Nominal"], "{}", r.body);
+    assert_eq!(service_price(&items(&r)[0], b_offer), Value::from(12_510));
+}
+
+// trace: US-401 AC1, TD-704 (jenis layanan master terhapus lunak tidak tampil; rekanan yang hanya punya layanan itu
+// tidak tampil), ADR-003
+#[tokio::test]
+async fn soft_deleted_service_type_hides_its_services_and_partners() {
+    let f = Fixture::new().await;
+    let city = unique("Kota Master Dihapus");
+    let kept_name = unique("Rontgen dada");
+    let kept = service_type(&f.pool, &kept_name, None).await;
+    let removed = service_type(&f.pool, &unique("Tes lama"), None).await;
+    let a = partner(
+        &f.pool,
+        "A Klinik Campur",
+        &city,
+        "clinic",
+        "active",
+        "active",
+    )
+    .await;
+    offer(&f.pool, a, kept).await;
+    let a_removed = offer(&f.pool, a, removed).await;
+    let b = partner(&f.pool, "B Hanya Lama", &city, "lab", "active", "active").await;
+    offer(&f.pool, b, removed).await;
+    soft_delete(&f.pool, "service_type", removed).await;
+
+    let r = f
+        .get(&format!("/patient/v1/partners?city={}", enc(&city)))
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(names(&r), ["A Klinik Campur"], "{}", r.body);
+    assert_eq!(
+        service_names(&items(&r)[0]),
+        std::slice::from_ref(&kept_name)
+    );
+    let detail = f.get(&format!("/patient/v1/partners/{a}")).await;
+    assert_eq!(detail.status, 200, "{}", detail.body);
+    assert_eq!(service_names(&detail.json()["data"]), [kept_name]);
+    let hidden = f.get(&format!("/patient/v1/partners/{b}")).await;
+    assert_eq!(
+        (hidden.status, rc(&hidden).as_str()),
+        (404, "3001"),
+        "{}",
+        hidden.body
+    );
+    let info = f
+        .get(&format!("/patient/v1/service-offers/{a_removed}"))
+        .await;
+    assert_eq!(info.status, 404, "{}", info.body);
 }
 
 // trace: coding-standards §7.3 (parameter tidak valid ditolak 422 dengan field)

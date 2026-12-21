@@ -271,3 +271,48 @@ pub async fn corporate_invoice_issuer(
         .await
         .map_err(|_| CatalogError::Database)
 }
+
+pub use super::integration_status::{
+    IntegratedPartnerCounts, IntegrationStatusChange, PartnerIntegrationRow,
+};
+
+/// US-1405: semua rekanan tidak terhapus untuk pemantauan integrasi (nama tampil lalu ID).
+pub async fn partner_integration_rows(
+    pool: &PgPool,
+) -> Result<Vec<PartnerIntegrationRow>, CatalogError> {
+    super::integration_status::rows(pool).await
+}
+
+/// US-1405: satu rekanan tidak terhapus; `lock` = kunci baris (FOR UPDATE) di transaksi pemanggil.
+pub async fn partner_integration_row(
+    conn: &mut PgConnection,
+    partner_id: Uuid,
+    lock: bool,
+) -> Result<Option<PartnerIntegrationRow>, CatalogError> {
+    super::integration_status::row(conn, partner_id, lock).await
+}
+
+/// US-1405: mengubah status integrasi bila status sekarang masih `change.from` (`false` = tidak ada perubahan). Aturan
+/// transisi, otorisasi, dan audit E-10 milik pemanggil (modul `integration_gateway`).
+pub async fn set_partner_integration_status(
+    conn: &mut PgConnection,
+    change: &IntegrationStatusChange<'_>,
+) -> Result<bool, CatalogError> {
+    super::integration_status::apply(conn, change).await
+}
+
+/// US-1405: rekanan tidak terhapus berstatus integrasi `status` beserta waktu perubahannya, terlama dulu.
+pub async fn partners_in_integration_status(
+    pool: &PgPool,
+    status: &str,
+) -> Result<Vec<(Uuid, OffsetDateTime)>, CatalogError> {
+    super::integration_status::in_status(pool, status).await
+}
+
+/// US-1405 AC3 (KPI-03/KPI-04, AB-64): jumlah klinik dan lab terintegrasi; `scope` hanya untuk test.
+pub async fn integrated_partner_counts(
+    pool: &PgPool,
+    scope: Option<&[Uuid]>,
+) -> Result<IntegratedPartnerCounts, CatalogError> {
+    super::integration_status::integrated_counts(pool, scope).await
+}

@@ -90,6 +90,9 @@ pub(super) enum StaffWorkQueueCode {
     /// Persetujuan orang kedua Keuangan: mutasi, alokasi, pembalik (`GET /backoffice/v1/finance-approvals`; Keuangan
     /// dan Super Admin).
     FinanceApproval,
+    /// Rekanan berstatus integrasi Terganggu: sinkron gagal terus 30 menit (`GET /backoffice/v1/partner-integrations`;
+    /// Super Admin dan Verifikator, US-1405 AC2). "Terlama" = waktu rekanan terlama menjadi Terganggu.
+    PartnerIntegrationDisrupted,
 }
 
 impl From<QueueKind> for StaffWorkQueueCode {
@@ -100,6 +103,7 @@ impl From<QueueKind> for StaffWorkQueueCode {
             QueueKind::AccessRecoveryIntake => Self::CorporateAccessRecoveryIntake,
             QueueKind::AccessRecoveryApproval => Self::CorporateAccessRecoveryApproval,
             QueueKind::FinanceApproval => Self::FinanceApproval,
+            QueueKind::PartnerIntegrationDisrupted => Self::PartnerIntegrationDisrupted,
         }
     }
 }

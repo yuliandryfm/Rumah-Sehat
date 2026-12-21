@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT count(*) FILTER (WHERE partner_type = 'clinic') AS \"clinics!\",\n                  count(*) FILTER (WHERE partner_type = 'lab') AS \"labs!\"\n             FROM app.partner\n            WHERE deleted_at IS NULL AND lifecycle_status = 'active' AND integration_status = 'active'\n              AND ($1::uuid[] IS NULL OR id = ANY($1))",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "clinics!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "labs!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "c657395668029c93ce4b02508b167fd99f4f9ce822a834fbe892c249b32fb3b3"
+}

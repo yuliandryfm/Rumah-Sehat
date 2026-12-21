@@ -72,7 +72,7 @@ function tataLetak(lebarNav: number) {
 const namaTautan = (wadah: HTMLElement) => within(wadah).queryAllByRole("link").map((a) => a.getAttribute("aria-label"));
 
 describe("NavTab Verifikator (TD-658): semua menu terjangkau tanpa terpotong", () => {
-  test("Verifikator punya 9 menu; tanpa tata letak (render server/jsdom) semuanya tampil di baris dan tidak ada Lainnya", () => {
+  test("Verifikator punya 10 menu; tanpa tata letak (render server/jsdom) semuanya tampil di baris dan tidak ada Lainnya", () => {
     expect(MENU_VERIFIKATOR.map((i) => i.label)).toEqual([
       "Beranda",
       "Verifikasi identitas",
@@ -83,6 +83,7 @@ describe("NavTab Verifikator (TD-658): semua menu terjangkau tanpa terpotong", (
       "Pendaftaran rekanan",
       "Verifikasi tenaga kesehatan",
       "Keuangan rekanan",
+      "Pemantauan integrasi",
     ]);
     render(<NavTab menu={MENU_VERIFIKATOR} />);
     const nav = screen.getByRole("navigation", { name: "Menu" });
@@ -91,18 +92,18 @@ describe("NavTab Verifikator (TD-658): semua menu terjangkau tanpa terpotong", (
   });
 
   test("lebar cukup: semua tab tampil, tanpa Lainnya", () => {
-    tataLetak(900);
+    tataLetak(1100);
     render(<NavTab menu={MENU_VERIFIKATOR} />);
-    expect(namaTautan(screen.getByRole("navigation", { name: "Menu" }))).toHaveLength(9);
+    expect(namaTautan(screen.getByRole("navigation", { name: "Menu" }))).toHaveLength(10);
     expect(screen.queryByRole("button", { name: /^Lainnya/ })).toBeNull();
   });
 
   test("lebar kurang: tab sisa pindah ke panel Lainnya; panel tertutup sampai tombol ditekan; urutan menu tetap", () => {
-    // 500 px: Lainnya 90 + 4 tab * 100 = 490 <= 500; lima tab sisanya di panel.
+    // 500 px: Lainnya 90 + 4 tab * 100 = 490 <= 500; enam tab sisanya di panel.
     tataLetak(500);
     render(<NavTab menu={MENU_VERIFIKATOR} />);
     const nav = screen.getByRole("navigation", { name: "Menu" });
-    const tombol = within(nav).getByRole("button", { name: "Lainnya: 5 menu" });
+    const tombol = within(nav).getByRole("button", { name: "Lainnya: 6 menu" });
     expect(tombol.getAttribute("aria-expanded")).toBe("false");
     expect(namaTautan(nav)).toEqual(["Beranda", "Verifikasi identitas", "Verifikasi perusahaan", "Daftar perusahaan"]);
     const panel = document.getElementById(tombol.getAttribute("aria-controls") ?? "");
@@ -111,11 +112,11 @@ describe("NavTab Verifikator (TD-658): semua menu terjangkau tanpa terpotong", (
     fireEvent.click(tombol);
     expect(tombol.getAttribute("aria-expanded")).toBe("true");
     expect(panel?.hidden).toBe(false);
-    // Semua 9 menu terjangkau: 4 di baris + 5 di panel, dengan label lengkap, urutan menu dipertahankan.
+    // Semua 10 menu terjangkau: 4 di baris + 6 di panel, dengan label lengkap, urutan menu dipertahankan.
     expect(namaTautan(nav)).toEqual(MENU_VERIFIKATOR.map((i) => i.label));
     // Urutan DOM = urutan fokus: tab tampil, tombol Lainnya, lalu tautan panel.
     const fokus = [...nav.querySelectorAll("a, button")].map((el) => el.getAttribute("aria-label"));
-    expect(fokus).toEqual(["Beranda", "Verifikasi identitas", "Verifikasi perusahaan", "Daftar perusahaan", "Lainnya: 5 menu", "Perubahan data perusahaan", "Pemulihan akses HR", "Pendaftaran rekanan", "Verifikasi tenaga kesehatan", "Keuangan rekanan"]);
+    expect(fokus).toEqual(["Beranda", "Verifikasi identitas", "Verifikasi perusahaan", "Daftar perusahaan", "Lainnya: 6 menu", "Perubahan data perusahaan", "Pemulihan akses HR", "Pendaftaran rekanan", "Verifikasi tenaga kesehatan", "Keuangan rekanan", "Pemantauan integrasi"]);
   });
 
   test("Escape menutup panel dan mengembalikan fokus ke tombol; klik di luar menutup panel", () => {
@@ -139,7 +140,7 @@ describe("NavTab Verifikator (TD-658): semua menu terjangkau tanpa terpotong", (
     jalur.nilai = "/rekanan-keuangan/abc";
     tataLetak(500);
     render(<NavTab menu={MENU_VERIFIKATOR} />);
-    const tombol = screen.getByRole("button", { name: "Lainnya: 5 menu, berisi halaman ini" });
+    const tombol = screen.getByRole("button", { name: "Lainnya: 6 menu, berisi halaman ini" });
     expect(tombol.classList.contains("bo-lainnya__tombol--aktif")).toBe(true);
     fireEvent.click(tombol);
     expect(screen.getByRole("link", { name: "Keuangan rekanan" }).getAttribute("aria-current")).toBe("page");
@@ -178,14 +179,14 @@ describe("NavTab Verifikator (TD-658): semua menu terjangkau tanpa terpotong", (
     });
     render(<NavTab menu={MENU_VERIFIKATOR} />);
     act(() => panggil());
-    expect(screen.getByRole("button", { name: "Lainnya: 5 menu" })).toBeDefined();
+    expect(screen.getByRole("button", { name: "Lainnya: 6 menu" })).toBeDefined();
     // Laporan ulang tanpa perubahan lebar tidak memicu ukur ulang (tanpa putaran tak berujung).
     act(() => panggil());
-    expect(screen.getByRole("button", { name: "Lainnya: 5 menu" })).toBeDefined();
-    lebar = 900;
+    expect(screen.getByRole("button", { name: "Lainnya: 6 menu" })).toBeDefined();
+    lebar = 1100;
     act(() => panggil());
     expect(screen.queryByRole("button", { name: /^Lainnya/ })).toBeNull();
-    expect(namaTautan(screen.getByRole("navigation", { name: "Menu" }))).toHaveLength(9);
+    expect(namaTautan(screen.getByRole("navigation", { name: "Menu" }))).toHaveLength(10);
     vi.unstubAllGlobals();
   });
 
@@ -202,7 +203,7 @@ describe("NavTab Verifikator (TD-658): semua menu terjangkau tanpa terpotong", (
   test("negatif: ukur ulang (angka antrean berubah) tidak menjatuhkan fokus papan ketik dan tidak menutup panel", () => {
     tataLetak(500);
     const { rerender } = render(<NavTab menu={MENU_VERIFIKATOR} />);
-    const tombol = screen.getByRole("button", { name: "Lainnya: 5 menu" });
+    const tombol = screen.getByRole("button", { name: "Lainnya: 6 menu" });
     fireEvent.click(tombol);
     const tautan = screen.getByRole("link", { name: "Pemulihan akses HR" });
     act(() => {
@@ -216,7 +217,7 @@ describe("NavTab Verifikator (TD-658): semua menu terjangkau tanpa terpotong", (
     expect(document.activeElement).toBe(tautan);
     expect(tombol.getAttribute("aria-expanded")).toBe("true");
     expect(tombol.closest(".bo-lainnya")?.hasAttribute("inert")).toBe(false);
-    expect(screen.getByRole("button", { name: "Lainnya: 5 menu, 3 menunggu" })).toBe(tombol);
+    expect(screen.getByRole("button", { name: "Lainnya: 6 menu, 3 menunggu" })).toBe(tombol);
 
     // Fokus di tombol Lainnya (panel tertutup) juga bertahan saat angka berubah lagi.
     fireEvent.keyDown(tautan, { key: "Escape" });
@@ -230,6 +231,6 @@ describe("NavTab Verifikator (TD-658): semua menu terjangkau tanpa terpotong", (
     act(() => {
       tombol.blur();
     });
-    expect(screen.getByRole("button", { name: "Lainnya: 5 menu, 5 menunggu" })).toBeDefined();
+    expect(screen.getByRole("button", { name: "Lainnya: 6 menu, 5 menunggu" })).toBeDefined();
   });
 });

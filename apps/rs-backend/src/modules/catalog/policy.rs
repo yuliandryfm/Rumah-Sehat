@@ -28,8 +28,8 @@ pub(super) fn service_master_read() -> Policy {
     Policy::rs_admin(&AdminSubRole::ALL)
 }
 
-/// Pencarian klinik dan lab untuk aplikasi pasien (US-401): akun pasien realm `pasien` (data rekanan tanpa harga
-/// dan tanpa data pribadi; tanpa relasi objek).
+/// Pencarian klinik dan lab untuk aplikasi pasien (US-401): akun pasien realm `pasien` (data rekanan dan harga bayar
+/// tanpa harga rekanan atau margin, tanpa data pribadi; tanpa relasi objek).
 pub(super) fn patient_catalog() -> Policy {
     Policy::patient()
 }

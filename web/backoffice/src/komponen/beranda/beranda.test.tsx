@@ -535,3 +535,43 @@ describe("klien ringkasan Beranda (stub fetch, lewat BFF dengan token CSRF)", ()
     expect(invoiceDariApi(banyak as never).items).toHaveLength(5);
   });
 });
+
+describe("integrasi rekanan Terganggu (US-1405 AC2: peringatan untuk admin Ruang Sehat)", () => {
+  const RINGKASAN_TERGANGGU = {
+    as_of: "2027-03-01T07:20:00Z",
+    queues: [{ queue: "partner_integration_disrupted", waiting_count: 2, oldest_waiting_since: "2027-03-01T05:20:00Z" }],
+  };
+
+  test("muatData: Super Admin dan Verifikator yang memegang Portal Rekanan; ringkasan gagal = null; sub-peran atau aplikasi lain tanpa angka", async () => {
+    const dasar = { ringkasanAntrean: () => ok(RINGKASAN_TERGANGGU as never) };
+    expect((await muatData(klien(dasar), ["Verifikator"])).integrasi).toEqual({ total: 2, tertua: "2027-03-01T05:20:00Z" });
+    expect((await muatData(klien(dasar), ["Super Admin"])).integrasi?.total).toBe(2);
+    expect((await muatData(klien({ ringkasanAntrean: () => ok(RINGKASAN_KOSONG as never) }), ["Super Admin"])).integrasi).toEqual({ total: 0, tertua: null });
+    expect((await muatData(klien({ ringkasanAntrean: gagal }), ["Verifikator"])).integrasi).toBeNull();
+    expect((await muatData(klien(dasar), ["Layanan Pelanggan", "Keuangan"])).integrasi).toBeUndefined();
+    expect((await muatData(klien(dasar), ["Verifikator"], () => SEKARANG, ["patient_app"])).integrasi).toBeUndefined();
+  });
+
+  test("angka tab, angka kartu Pilih aplikasi, dan kartu hanya di Beranda Portal Rekanan", async () => {
+    const d: DataAntrean = { integrasi: { total: 2, tertua: null }, dimuatPada: 1 };
+    expect(jumlahTab("/integrasi-rekanan", d)).toBe("2");
+    expect(jumlahTab("/integrasi-rekanan", { integrasi: { total: 0, tertua: null }, dimuatPada: 1 })).toBeNull();
+    expect(jumlahTab("/integrasi-rekanan", { integrasi: null, dimuatPada: 1 })).toBeNull();
+    expect(menungguAplikasi("partner_portal", d)).toBe(2);
+    expect(menungguAplikasi("partner_portal", { dimuatPada: 1 })).toBeNull();
+    expect(saringData(d, "patient_app").integrasi).toBeUndefined();
+    expect(saringData(d, "partner_portal").integrasi).toEqual({ total: 2, tertua: null });
+
+    render(
+      <PenyediaAntrean csrfToken="t" subPeran={["Super Admin"]} aplikasi={["partner_portal"]} klien={klien({ ringkasanAntrean: () => ok(RINGKASAN_TERGANGGU as never) })}>
+        <Beranda sekarang={() => SEKARANG} aplikasi="partner_portal" />
+      </PenyediaAntrean>,
+    );
+    const kartu = await screen.findByRole("region", { name: "Integrasi terganggu" });
+    await waitFor(() => {
+      expect(kartu.textContent).toMatch(/2rekanan/);
+    });
+    expect(kartu.textContent).toMatch(/Terlama 2 j 00 m/);
+    expect(within(kartu).getByRole("link", { name: "Buka antrean Integrasi terganggu" }).getAttribute("href")).toBe("/integrasi-rekanan");
+  });
+});

@@ -225,6 +225,8 @@ tables = [
   "integration_error_log",
   "partner_endpoint",
   "outbound_delivery_attempt",
+  # US-1405: ringkasan kesehatan integrasi per rekanan (A18.6).
+  "partner_integration_health",
 ]
 
 # A12 notifikasi payment gateway (US-802 slice 1, CR-047): modul Pembayaran (kode modul 08). Tabel jurnal A13 TIDAK

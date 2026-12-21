@@ -17,6 +17,7 @@
 use super::api::PartnerApiServices;
 use super::domain::{self, MAX_BODY_BYTES, RawSlot};
 use super::error::GatewayError;
+use super::monitoring;
 use super::repo::{self, NewErrorLog};
 use super::service::{self, Idempotency, SyncMessage};
 use crate::app::AppState;
@@ -217,6 +218,18 @@ fn ok<T: Serialize>(cid: CorrelationId, d: T) -> Response {
     no_store(ApiSuccess(Success::ok(d).with_correlation_id(cid)).into_response())
 }
 
+/// Jawaban `200` untuk pesan rekanan yang diterima, sekaligus mencatat sinkron berhasil (US-1405 AC1, A18.6). Gagal
+/// mencatat tidak mengubah jawaban.
+async fn accepted<T: Serialize>(
+    state: &AppState,
+    cid: CorrelationId,
+    client: &PartnerClient,
+    d: T,
+) -> Response {
+    monitoring::note_success(state.pool(), client.partner_id(), state.clock().now()).await;
+    ok(cid, d)
+}
+
 fn fail(state: &AppState, cid: CorrelationId, e: GatewayError) -> Response {
     if let GatewayError::Internal(what) = &e {
         tracing::error!(error = *what, "partner_api_failed");
@@ -266,6 +279,8 @@ async fn reject(
         if repo::insert_error_log(state.pool(), &entry).await.is_err() {
             tracing::warn!(message_type, "integration_error_log_failed");
         }
+        // US-1405 (A18.6): setiap baris log galat adalah pesan gagal untuk kesehatan integrasi rekanan.
+        monitoring::note_failure(state.pool(), client.partner_id(), entry.created_at).await;
     }
     fail(state, cid, e)
 }
@@ -462,7 +477,7 @@ async fn slot_changes(
         )
         .await
     );
-    ok(cid, data)
+    accepted(&state, cid, &client, data).await
 }
 
 /// Snapshot lengkap slot satu layanan rekanan (ADR-014 butir 6, rekonsiliasi): slot yang dikirim disimpan, dan slot aktif
@@ -565,7 +580,7 @@ async fn slot_snapshot(
         )
         .await
     );
-    ok(cid, data)
+    accepted(&state, cid, &client, data).await
 }
 
 fn ts(t: time::OffsetDateTime) -> Result<String, GatewayError> {
@@ -627,7 +642,7 @@ async fn slot_read(
     }
     .await;
     match result {
-        Ok(dto) => ok(cid, dto),
+        Ok(dto) => accepted(&state, cid, &client, dto).await,
         Err(e) => fail(&state, cid, e),
     }
 }
@@ -788,7 +803,7 @@ async fn corporate_attendance(
         )
         .await
     );
-    ok(cid, data)
+    accepted(&state, cid, &client, data).await
 }
 
 /// Status pendaftaran yang dikirim sistem rekanan.
@@ -948,5 +963,5 @@ async fn registration_status(
         )
         .await
     );
-    ok(cid, data)
+    accepted(&state, cid, &client, data).await
 }

@@ -2268,6 +2268,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/backoffice/v1/partner-integrations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Pemantauan integrasi semua rekanan (US-1405 AC1, AC3): status integrasi, sinkron terakhir berhasil, jumlah galat 24
+         *     jam terakhir, dan jumlah klinik/lab terintegrasi (KPI-03/KPI-04).
+         */
+        get: operations["partner_integration_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backoffice/v1/partner-integrations/{partner_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Detail pemantauan integrasi satu rekanan: status beserta alasan terakhir, status yang dapat dipilih, dan 20 galat
+         *     terbaru (tanpa isi pesan).
+         */
+        get: operations["partner_integration_detail"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backoffice/v1/partner-integrations/{partner_id}/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Mengubah status integrasi rekanan menjadi Uji, Aktif, atau Nonaktif dengan alasan (US-1405 AC1, US-1402 AC2).
+         *     Terganggu hanya ditetapkan sistem (AC2). Dicatat E-10 tanpa teks alasan. Membalas detail terbaru.
+         */
+        put: operations["partner_integration_status_change"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/backoffice/v1/partner-license-document-upload-slots": {
         parameters: {
             query?: never;
@@ -5765,6 +5825,19 @@ export interface components {
              */
             size_bytes: number;
         };
+        /** @description Jumlah klinik dan lab terintegrasi (KPI-03, KPI-04; US-1405 AC3, AB-64). */
+        IntegratedPartnerCountsDto: {
+            /**
+             * Format: int64
+             * @description KPI-03: klinik Aktif berstatus integrasi Aktif, termasuk pengguna RME minimalis.
+             */
+            clinics: number;
+            /**
+             * Format: int64
+             * @description KPI-04: lab Aktif berstatus integrasi Aktif, termasuk pengguna RME minimalis.
+             */
+            labs: number;
+        };
         /**
          * @description Status integrasi rekanan (DD A5.1, US-1405 AC1).
          * @enum {string}
@@ -6554,11 +6627,115 @@ export interface components {
             /** @example clinic */
             partner_type: string;
         };
+        /** @description Detail pemantauan satu rekanan. */
+        PartnerIntegrationDetailDto: {
+            /** @description Status yang dapat dipilih admin sekarang (Uji, Aktif, Nonaktif selain status sekarang). */
+            allowed_statuses: components["schemas"]["PartnerIntegrationStatusDto"][];
+            /** Format: date-time */
+            as_of: string;
+            /** Format: int64 */
+            disrupted_after_minutes: number;
+            partner: components["schemas"]["PartnerIntegrationSummaryDto"];
+            /** @description Paling banyak 20 galat terbaru, terbaru dulu. */
+            recent_errors: components["schemas"]["PartnerIntegrationErrorDto"][];
+            /** @description Alasan perubahan status terakhir oleh admin; `null` bila diubah sistem atau belum pernah diubah admin. */
+            status_reason: string | null;
+        };
+        /** @description Detail pemantauan integrasi satu rekanan. */
+        PartnerIntegrationDetailEnvelope: {
+            data: components["schemas"]["PartnerIntegrationDetailDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /** @description Satu galat integrasi (tanpa isi pesan dan tanpa data pribadi, DD A18.4). */
+        PartnerIntegrationErrorDto: {
+            /**
+             * @description `inbound` (pesan dari rekanan), `outbound_webhook` (pesan ke rekanan), atau `outbound_sync_check` (pemeriksaan
+             *     ketersediaan sinkron).
+             */
+            direction: string;
+            /** @description Kode respons ADR-034 empat digit. */
+            error_code: string;
+            /** Format: int32 */
+            http_status: number | null;
+            /** @description Jenis pesan, mis. `slot_changes` atau `order_paid`. */
+            message_type: string;
+            /** Format: date-time */
+            occurred_at: string;
+        };
+        /** @description Layar pemantauan integrasi. */
+        PartnerIntegrationOverviewDto: {
+            /**
+             * Format: date-time
+             * @description Waktu server saat data dibaca (acuan "24 jam terakhir").
+             */
+            as_of: string;
+            /**
+             * Format: int64
+             * @description Batas tanpa sinkron berhasil sebelum Aktif menjadi Terganggu (menit).
+             */
+            disrupted_after_minutes: number;
+            integrated: components["schemas"]["IntegratedPartnerCountsDto"];
+            /** @description Semua rekanan, nama tampil lalu ID. */
+            partners: components["schemas"]["PartnerIntegrationSummaryDto"][];
+        };
+        /** @description Layar pemantauan integrasi rekanan. */
+        PartnerIntegrationOverviewEnvelope: {
+            data: components["schemas"]["PartnerIntegrationOverviewDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
         /**
          * @description Status integrasi klinik pelaksana (DD A5.1, US-1405).
          * @enum {string}
          */
         PartnerIntegrationStatusDto: "not_started" | "testing" | "active" | "disrupted" | "inactive";
+        /** @description Ubah status integrasi rekanan. */
+        PartnerIntegrationStatusRequest: {
+            /** @description Status yang dilihat admin saat memutuskan; berbeda dengan status sekarang = `409 3005` tanpa efek. */
+            expected_status: components["schemas"]["PartnerIntegrationStatusDto"];
+            /** @description Alasan 1-500 karakter (dipangkas). */
+            reason: string;
+            /** @description Status baru: `testing`, `active`, atau `inactive`. */
+            status: components["schemas"]["PartnerIntegrationStatusDto"];
+        };
+        /** @description Satu rekanan di pemantauan integrasi. */
+        PartnerIntegrationSummaryDto: {
+            city_name: string;
+            display_name: string;
+            /**
+             * Format: int64
+             * @description Jumlah galat integrasi masuk dan keluar dalam 24 jam terakhir.
+             */
+            error_count_24h: number;
+            /**
+             * Format: date-time
+             * @description Awal rentetan gagal tanpa satu pun sinkron berhasil; `null` bila tidak sedang gagal.
+             */
+            failing_since: string | null;
+            integration_status: components["schemas"]["PartnerIntegrationStatusDto"];
+            /**
+             * Format: date-time
+             * @description Waktu galat terakhir; `null` bila belum pernah.
+             */
+            last_failure_at: string | null;
+            /**
+             * Format: date-time
+             * @description Waktu sinkron terakhir yang berhasil (presisi satu menit); `null` bila belum pernah.
+             */
+            last_success_at: string | null;
+            legal_name: string;
+            /** @description Status siklus hidup rekanan: `pending_verification`, `active`, `inactive`, atau `rejected` (DD A5.1). */
+            lifecycle_status: string;
+            partner_id: string;
+            /** @description `clinic`, `lab`, `beauty_store`, `medical_device_store`, atau `pharmacy` (DD A5.1). */
+            partner_type: string;
+            /**
+             * Format: date-time
+             * @description Waktu status integrasi terakhir berubah.
+             */
+            status_changed_at: string;
+            /** @description `own_system` (sistem sendiri) atau `rme_minimal` (RME minimalis, AB-64). */
+            system_source: string;
+        };
         /** @description `data` daftar tanpa paginasi, sama dengan `envelope::ItemList`. */
         PartnerListData: {
             items: components["schemas"]["PartnerDto"][];
@@ -8022,7 +8199,7 @@ export interface components {
          * @description Antrean kerja (CR-055). Setiap antrean hanya dikirim ke sub-peran yang lolos kebijakan rute daftar antreannya.
          * @enum {string}
          */
-        StaffWorkQueueCode: "identity_verification" | "corporate_verification" | "corporate_access_recovery_intake" | "corporate_access_recovery_approval" | "finance_approval";
+        StaffWorkQueueCode: "identity_verification" | "corporate_verification" | "corporate_access_recovery_intake" | "corporate_access_recovery_approval" | "finance_approval" | "partner_integration_disrupted";
         /** @description Satu antrean kerja. */
         StaffWorkQueueDto: {
             /**
@@ -18844,6 +19021,220 @@ export interface operations {
             };
             /** @description Bukan Keuangan atau Verifikator. */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    partner_integration_list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Pemantauan integrasi. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PartnerIntegrationOverviewEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan Super Admin atau Verifikator, atau tanpa akses aplikasi Portal Rekanan. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    partner_integration_detail: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID rekanan (UUID). */
+                partner_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Detail pemantauan. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PartnerIntegrationDetailEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan Super Admin atau Verifikator, atau tanpa akses aplikasi Portal Rekanan. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Rekanan tidak ada atau sudah dihapus. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    partner_integration_status_change: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID rekanan (UUID). */
+                partner_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PartnerIntegrationStatusRequest"];
+            };
+        };
+        responses: {
+            /** @description Status tersimpan; detail terbaru. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PartnerIntegrationDetailEnvelope"];
+                };
+            };
+            /** @description Badan permintaan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan Super Admin atau Verifikator, atau tanpa akses aplikasi Portal Rekanan. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Rekanan tidak ada atau sudah dihapus. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3005: status integrasi sudah berubah sejak dilihat, atau status yang sama dipilih. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789). */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan bukan application/json. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Isian tidak valid: status selain Uji/Aktif/Nonaktif (`not_allowed`), alasan kosong (`required`), lebih dari 500 karakter (`too_long`), atau berkarakter kendali (`invalid_format`). */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

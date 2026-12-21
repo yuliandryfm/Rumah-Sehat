@@ -9,10 +9,10 @@
 //!   (`package_kind IS NULL`; paket korporat dihargai per kegiatan dengan batas peserta, DD A7.10, KEPUTUSAN-575/576);
 //! - rekanan tanpa satu pun layanan yang memenuhi syarat tidak tampil.
 //!
-//! Pencarian klinik dan lab tanpa harga dan margin. Informasi biaya (US-601) membaca harga rekanan dan margin berlaku
-//! hanya untuk dihitung server (KEPUTUSAN-1766); kolom itu tidak pernah keluar ke respons (AB-13). Syarat tampil
-//! informasi biaya tidak bergantung pada ada tidaknya harga. Pola teks pencarian di-escape pemanggil (`%`, `_`, `\`)
-//! dan dicocokkan `ILIKE ... ESCAPE '\'`.
+//! Layanan di pencarian dan detail klinik/lab (US-401 AC1, KEPUTUSAN-2060) dan informasi biaya (US-601) membaca harga
+//! rekanan dan margin berlaku hanya untuk dihitung server (KEPUTUSAN-1766); kolom itu tidak pernah keluar ke respons
+//! (AB-13). Syarat tampil tidak bergantung pada ada tidaknya harga. Pola teks pencarian di-escape pemanggil (`%`,
+//! `_`, `\`) dan dicocokkan `ILIKE ... ESCAPE '\'`.
 
 use foundation::Uuid;
 use sqlx::PgPool;
@@ -30,13 +30,23 @@ pub(super) struct PatientPartnerRow {
     pub(super) longitude: Option<f64>,
 }
 
-/// Satu layanan rekanan yang tampil ke pasien.
+/// Satu layanan rekanan yang tampil ke pasien beserta kolom harga rekanan dan margin berlakunya (arti sama dengan
+/// [`PriceOfferRow`]; hanya untuk dihitung server, tidak pernah keluar ke respons, AB-13).
 pub(super) struct PatientServiceRow {
     pub(super) partner_id: Uuid,
     pub(super) offer_id: Uuid,
     pub(super) service_type_id: Uuid,
     pub(super) name: String,
     pub(super) description: Option<String>,
+    pub(super) partner_price_idr: Option<i64>,
+    pub(super) min_participants: Option<i32>,
+    pub(super) max_participants: Option<i32>,
+    pub(super) margin_rule_id: Option<Uuid>,
+    pub(super) margin_type: Option<String>,
+    pub(super) margin_percent_bp: Option<i32>,
+    pub(super) margin_fixed_idr: Option<i64>,
+    pub(super) default_margin_id: Option<Uuid>,
+    pub(super) default_margin_percent_bp: Option<i32>,
 }
 
 /// Filter pencarian yang sudah divalidasi; pola `ILIKE` sudah di-escape dan dibungkus `%...%`.
@@ -113,7 +123,9 @@ pub(super) async fn visible_partner(
 }
 
 /// Layanan yang tampil untuk rekanan `partner_ids`, disaring nama bila `service_pattern` ada; urut rekanan, nama,
-/// lalu ID pilihan layanan.
+/// lalu ID pilihan layanan. Harga rekanan dan margin dibaca dengan aturan yang sama dengan [`search_offers`] (baris
+/// harga berlaku terbaru per pilihan layanan, aturan margin berlaku rekanan, margin default berlaku) dalam satu
+/// pernyataan dengan satu `now()`.
 pub(super) async fn visible_services(
     pool: &PgPool,
     partner_ids: &[Uuid],
@@ -121,10 +133,31 @@ pub(super) async fn visible_services(
 ) -> Result<Vec<PatientServiceRow>, sqlx::Error> {
     sqlx::query_as!(
         PatientServiceRow,
-        r#"SELECT o.partner_id, o.id AS offer_id, st.id AS service_type_id, st.name, st.description
+        r#"SELECT o.partner_id, o.id AS offer_id, st.id AS service_type_id, st.name, st.description,
+                  pr.price_idr AS "partner_price_idr?",
+                  pr.min_participants AS "min_participants?",
+                  pr.max_participants AS "max_participants?",
+                  mr.id AS "margin_rule_id?",
+                  mr.margin_type AS "margin_type?",
+                  mr.percent_bp AS "margin_percent_bp?",
+                  mr.fixed_idr AS "margin_fixed_idr?",
+                  dm.id AS "default_margin_id?",
+                  dm.percent_bp AS "default_margin_percent_bp?"
            FROM app.partner_service_offer o
            JOIN app.service_type st
                 ON st.id = o.service_type_id AND st.deleted_at IS NULL AND st.package_kind IS NULL
+           LEFT JOIN LATERAL (
+                SELECT x.price_idr, x.min_participants, x.max_participants FROM app.partner_service_price x
+                 WHERE x.partner_service_offer_id = o.id AND x.deleted_at IS NULL AND x.effective_from <= now()
+                 ORDER BY x.effective_from DESC LIMIT 1) pr ON true
+           LEFT JOIN LATERAL (
+                SELECT m.id, m.margin_type, m.percent_bp, m.fixed_idr FROM app.margin_rule m
+                 WHERE m.partner_id = o.partner_id AND m.deleted_at IS NULL AND m.effective_from <= now()
+                 ORDER BY m.effective_from DESC LIMIT 1) mr ON true
+           LEFT JOIN LATERAL (
+                SELECT d.id, d.percent_bp FROM app.default_margin d
+                 WHERE d.deleted_at IS NULL AND d.effective_from <= now()
+                 ORDER BY d.effective_from DESC LIMIT 1) dm ON true
            WHERE o.partner_id = ANY($1::uuid[]) AND o.deleted_at IS NULL
              AND ($2::text IS NULL OR st.name ILIKE $2 ESCAPE '\')
            ORDER BY o.partner_id, st.name, o.id"#,

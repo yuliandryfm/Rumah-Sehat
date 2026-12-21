@@ -8,7 +8,8 @@ import { useAntrean, type DataAntrean } from "../PenyediaAntrean.tsx";
 
 /**
  * Jumlah menunggu per aplikasi dari angka antrean kerangka (sama dengan angka di tab): Aplikasi Pasien = verifikasi
- * identitas; Web Korporat = verifikasi perusahaan + pemulihan akses; Umum = Persetujuan Keuangan. `null` = tanpa angka.
+ * identitas; Web Korporat = verifikasi perusahaan + pemulihan akses; Umum = Persetujuan Keuangan; Portal Rekanan = rekanan
+ * berintegrasi Terganggu (US-1405 AC2). `null` = tanpa angka.
  */
 export function menungguAplikasi(kode: KodeAplikasi, d: DataAntrean): number | null {
   const n = (r: { readonly items: readonly unknown[]; readonly total?: number } | null | undefined) => (r === null || r === undefined ? 0 : (r.total ?? r.items.length));
@@ -16,6 +17,7 @@ export function menungguAplikasi(kode: KodeAplikasi, d: DataAntrean): number | n
   if (kode === "patient_app") total = n(d.identitas);
   else if (kode === "corporate_web") total = n(d.perusahaan) + n(d.pemulihan);
   else if (kode === "general") total = d.persetujuanRingkas?.total ?? d.persetujuan?.length ?? 0;
+  else if (kode === "partner_portal") total = d.integrasi?.total ?? 0;
   return total === 0 ? null : total;
 }
 

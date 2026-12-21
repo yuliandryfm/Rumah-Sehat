@@ -380,6 +380,12 @@ button.bo-antre-item:focus-visible { outline: none; box-shadow: var(--focus-ring
 .bo-pemilik { display: grid; gap: var(--s2); margin-top: var(--s4); padding-top: var(--s4); border-top: 1px solid var(--c-bo4h-garis); } /* US-201 AC4 */
 .bo-pemilik .bo-bantu { margin: 0; font-size: 13px; line-height: 18px; }
 .bo-keputusan .bo-dl { grid-template-columns: 7.5rem 1fr; } /* data pengajuan dan pemilik akun sejajar */
+/* Kesehatan integrasi (US-1405): nilai panjang membungkus; di ponsel label di atas nilai agar layar tidak melebar. */
+.bo-dl-integrasi { grid-template-columns: max-content minmax(0, 1fr); }
+@media (max-width: 599px) {
+  .bo-dl-integrasi { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  .bo-dl-integrasi dd + dt { margin-top: var(--s2); }
+}
 .bo-setuju { background: linear-gradient(180deg, var(--c-bg-surface), var(--c-bo4h-hover)); }
 .bo-setuju .rs-btn { min-height: 44px; font-size: 15px; width: 100%; }
 .bo-berikut { display: flex; align-items: center; gap: 10px; width: 100%; padding: 12px 20px; background: var(--c-bo4h-kanvas); border: 0; border-top: 1px solid var(--c-bo4h-garis); font: inherit; font-size: 13px; line-height: 18px; color: var(--c-text-secondary); text-align: left; cursor: pointer; } /* H4 */

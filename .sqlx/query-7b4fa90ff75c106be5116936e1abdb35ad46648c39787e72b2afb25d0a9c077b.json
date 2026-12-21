@@ -1,0 +1,134 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id, legal_name, display_name, partner_type, city_name, system_source, lifecycle_status, integration_status, integration_status_changed_at, integration_status_reason FROM app.partner WHERE deleted_at IS NULL ORDER BY display_name, id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "partner",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "legal_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "partner",
+            "name": "legal_name"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "display_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "partner",
+            "name": "display_name"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "partner_type",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "partner",
+            "name": "partner_type"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "city_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "partner",
+            "name": "city_name"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "system_source",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "partner",
+            "name": "system_source"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "lifecycle_status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "partner",
+            "name": "lifecycle_status"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "integration_status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "partner",
+            "name": "integration_status"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "integration_status_changed_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "partner",
+            "name": "integration_status_changed_at"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "integration_status_reason",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "partner",
+            "name": "integration_status_reason"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "7b4fa90ff75c106be5116936e1abdb35ad46648c39787e72b2afb25d0a9c077b"
+}

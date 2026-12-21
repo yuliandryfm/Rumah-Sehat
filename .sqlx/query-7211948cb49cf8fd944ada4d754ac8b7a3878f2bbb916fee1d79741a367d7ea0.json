@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT partner_id FROM app.partner_integration_health WHERE partner_id = ANY($1) AND failing_since IS NOT NULL AND failing_since <= $2 ORDER BY failing_since, partner_id LIMIT $3",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "partner_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "partner_integration_health",
+            "name": "partner_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "UuidArray",
+        "Timestamptz",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "7211948cb49cf8fd944ada4d754ac8b7a3878f2bbb916fee1d79741a367d7ea0"
+}

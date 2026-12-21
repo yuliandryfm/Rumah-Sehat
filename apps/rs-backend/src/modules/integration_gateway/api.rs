@@ -12,6 +12,10 @@ use foundation::Uuid;
 use sqlx::PgPool;
 use std::time::Duration;
 
+pub use super::monitoring::{
+    DISRUPTED_AFTER, DisruptedPartnerStats, HealthSweepReport, HealthSweepSettings,
+    MonitoringError, run_integration_health_sweep, sweep_integration_health,
+};
 pub use super::outbound::{
     AvailabilityOutcome, AvailabilityRequest, CheckItem, Delivery, DeliveryReceipt, EndpointUrl,
     HEADER_CORRELATION_ID, HEADER_IDEMPOTENCY_KEY, HEADER_SIGNATURE, HEADER_TIMESTAMP, ItemQuote,
@@ -164,6 +168,15 @@ impl IntegrationClientResolver for IntegrationClientDirectory {
             }))
         })
     }
+}
+
+/// Ringkasan rekanan berintegrasi Terganggu untuk Beranda staf (US-1405 AC2). `None` bila pemanggil bukan Super Admin
+/// atau Verifikator.
+pub async fn disrupted_partner_stats(
+    pool: &PgPool,
+    principal: &authz::Principal,
+) -> Result<Option<DisruptedPartnerStats>, MonitoringError> {
+    super::monitoring::disrupted_stats(pool, principal).await
 }
 
 #[cfg(test)]

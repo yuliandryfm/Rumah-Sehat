@@ -952,7 +952,8 @@ async fn work_queue_summary_counts_every_waiting_item_per_visible_queue() {
     assert_eq!(oldest("finance_approval"), json!(rfc3339(oldest_finance)));
     assert_eq!(after["as_of"], json!(rfc3339(LAST_SECOND_OF_NOV_10_WIB)));
 
-    // Visibilitas per sub-peran = kebijakan rute daftar antreannya (urutan tetap).
+    // Visibilitas per sub-peran = kebijakan rute daftar antreannya (urutan tetap). Integrasi rekanan Terganggu
+    // (US-1405 AC2): Super Admin dan Verifikator.
     assert_eq!(
         queue_codes(&after),
         [
@@ -960,7 +961,8 @@ async fn work_queue_summary_counts_every_waiting_item_per_visible_queue() {
             "corporate_verification",
             "corporate_access_recovery_intake",
             "corporate_access_recovery_approval",
-            "finance_approval"
+            "finance_approval",
+            "partner_integration_disrupted"
         ]
     );
     assert_eq!(
@@ -969,7 +971,8 @@ async fn work_queue_summary_counts_every_waiting_item_per_visible_queue() {
             "identity_verification",
             "corporate_verification",
             "corporate_access_recovery_intake",
-            "corporate_access_recovery_approval"
+            "corporate_access_recovery_approval",
+            "partner_integration_disrupted"
         ]
     );
     assert_eq!(
@@ -984,7 +987,10 @@ async fn work_queue_summary_counts_every_waiting_item_per_visible_queue() {
         ["finance_approval"]
     );
     let sa = w.get(&super_admin, QUEUES).await;
-    assert_eq!(queue_codes(&sa), ["finance_approval"]);
+    assert_eq!(
+        queue_codes(&sa),
+        ["finance_approval", "partner_integration_disrupted"]
+    );
     assert_eq!(
         waiting(&sa, "finance_approval"),
         waiting(&after, "finance_approval")
@@ -1179,6 +1185,10 @@ async fn endpoints_require_the_route_app_and_home_summaries_follow_held_apps() {
             "corporate_access_recovery_approval"
         ]
     );
+    // US-1405 AC2: integrasi rekanan Terganggu milik Portal Rekanan.
+    let verifier_partner = w.staff_with_apps(&["verifier"], &["partner_portal"]).await;
+    let q = w.get(&verifier_partner, QUEUES).await;
+    assert_eq!(queue_codes(&q), ["partner_integration_disrupted"]);
     // Keuangan tanpa Umum: tidak ada antrean Persetujuan Keuangan dan tidak ada jenis keputusan.
     let q = w.get(&finance_corporate, QUEUES).await;
     assert!(queue_codes(&q).is_empty(), "{q}");
