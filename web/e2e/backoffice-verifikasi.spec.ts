@@ -9,7 +9,7 @@
 //   VI-2  AC3, AC3a: penolakan tanpa alasan dan "Lainnya" tanpa keterangan tidak tersimpan; penolakan dengan alasan
 //         menjadi "Ditolak", alasan dan keterangan tampil ke pasien, pasien dapat mengunggah ulang.
 //   VI-3  AC2 (status), AC5: dua Verifikator membuka pengajuan yang sama; keputusan pertama tersimpan ("Disetujui"),
-//         yang kedua diberi tahu "Pengajuan sudah diputuskan". Pemberitahuan ke pasien (US-1001) di Fase 2.
+//         yang kedua diberi tahu "Pengajuan sudah diputuskan". Pemberitahuan ke pasien (US-1001) di VI-7.
 //   VI-4  AC8: Verifikator yang NIK stafnya sama dengan NIK pengajuan tidak melihat tombol setuju/tolak; API menolak
 //         dengan pesan pemisahan tugas (`RC.pemisahanTugas`) dan percobaan tercatat E-07 hasil gagal; status tidak berubah.
 //   VI-5  AC6: akun bukan Verifikator tidak dapat membuka antrean, detail, atau foto dokumen (403) dan penolakan tercatat
@@ -17,7 +17,14 @@
 //   VI-6  TD-831 (KEPUTUSAN-1912): admin yang juga Petugas PDP memperbaiki nama subjek berstatus Disetujui (US-1603 AC5)
 //         sehingga verifikasi ulang terbuka atas namanya; di layar Verifikator ia melihat penjelasan bahwa pengajuan itu
 //         harus diputuskan Verifikator lain, tanpa tombol setuju/tolak; Verifikator lain melihat tombolnya.
-// AC4 (KK anak) dan AC7 (NIK sudah dipakai akun lain) diuji di test Rust `profile_identity_verifier.rs`, tidak di E2E.
+//   VI-7  AC2, AC3 (pemberitahuan, US-1001): pasien yang pengajuannya ditolak (VI-2) lalu disetujui (VI-3) menerima
+//         notifikasi di dalam aplikasi untuk masing-masing keputusan, menunjuk pengajuannya.
+//   VI-8  AC7: NIK pengajuan pasien lain disetujui sebagai pemilik akun (pasien 2) sesudah pasien 4 mengajukan NIK yang
+//         sama; Setujui dijawab "NIK sudah dipakai", tombol Setujui nonaktif, alasan "NIK tidak tersedia" terpilih;
+//         penolakan tersimpan dan pasien melihat alasan `nik_unavailable` serta notifikasi penolakan.
+//   VI-9  AC4: pengajuan anak dengan KK (anggota keluarga, US-108) menampilkan hubungan dan pemilik akun (nama, tanggal
+//         lahir, status identitas) untuk dicocokkan dengan KK; pemilik akun tidak tercantum → tolak dengan alasan itu,
+//         pasien melihat alasan dan dapat mengunggah ulang; pengajuan ulang disetujui (TC-US-201-10, -11).
 //
 // Dijalankan hanya lewat `bash scripts/e2e-korporat.sh backoffice-verifikasi.spec.ts` (stack sekali pakai;
 // KEPUTUSAN-816, KEPUTUSAN-820), bukan oleh vitest atau scripts/verify.sh. Mode serial. Data sintetis; NIK sintetis hanya
@@ -33,7 +40,16 @@ import { bff, rc } from "./lib/bff.ts";
 import { cuplik } from "./lib/cuplikan.ts";
 import { buatAdmin } from "./lib/fixture.ts";
 import { E2E } from "./lib/lingkungan.ts";
-import { ajukanIdentitas, apiPasien, nikSintetis, pasienAktif, penerimaPemilik, statusIdentitas, type PasienAktif } from "./lib/pasien.ts";
+import {
+  ajukanIdentitas,
+  apiPasien,
+  nikSintetis,
+  pasienAktif,
+  penerimaPemilik,
+  statusIdentitas,
+  tambahAnggotaKeluarga,
+  type PasienAktif,
+} from "./lib/pasien.ts";
 
 test.describe.configure({ mode: "serial" });
 
@@ -329,4 +345,106 @@ test("VI-6: verifikasi ulang dari perbaikan data oleh admin itu sendiri dijelask
   await periksa(v3, namaBaru);
   await expect(v3.getByRole("button", { name: "Setujui" })).toBeVisible();
   await expect(v3.getByText("Pengajuan ini terbuka karena perbaikan data oleh Anda")).toHaveCount(0);
+});
+
+/** Notifikasi di dalam aplikasi milik pasien (US-1001) yang menunjuk pengajuan verifikasi `idPengajuan`. */
+async function notifikasiPengajuan(akses: string, idPengajuan: string): Promise<string[]> {
+  const r = await apiPasien("GET", "/patient/v1/notifications?limit=100", akses);
+  expect(r.status, r.teks).toBe(200);
+  const items = (JSON.parse(r.teks) as { data: { items: { event_type: string; target_type: string | null; target_id: string | null }[] } }).data.items;
+  return items
+    .filter((n) => n.target_type === "identity_verification_request" && n.target_id === idPengajuan)
+    .map((n) => n.event_type);
+}
+
+test("VI-7: pasien diberi tahu di dalam aplikasi untuk penolakan dan persetujuan pengajuannya (AC2, AC3)", async () => {
+  const r = await apiPasien("GET", "/patient/v1/notifications?limit=100", p1.token.access);
+  expect(r.status, r.teks).toBe(200);
+  const items = (JSON.parse(r.teks) as { data: { items: { event_type: string; target_type: string | null }[] } }).data.items;
+  const identitas = items.filter((n) => n.target_type === "identity_verification_request").map((n) => n.event_type);
+  // VI-2 menolak pengajuan pertama, VI-3 menyetujui pengajuan ulang: tepat satu pemberitahuan per keputusan.
+  expect(identitas.filter((e) => e === "identity_rejected")).toHaveLength(1);
+  expect(identitas.filter((e) => e === "identity_approved")).toHaveLength(1);
+  expect(await notifikasiPengajuan(p1.token.access, req1)).toEqual(["identity_approved"]);
+});
+
+test("VI-8: NIK yang sudah disetujui sebagai pemilik akun lain tidak dapat disetujui; ditolak dengan NIK tidak tersedia (AC7)", async () => {
+  test.setTimeout(600_000);
+  const nama = "Dimas Keempat Sintetis";
+  const p4 = await pasienAktif(await halamanBaru(browserUji), "pasien-verif-4", nama);
+  const cr4 = await penerimaPemilik(p4.token.access, nama);
+  // NIK yang sudah disetujui ditolak saat diajukan (US-106 AC4, `3202`), jadi bentrok AC7 terjadi bila NIK disetujui
+  // untuk akun lain sesudah pengajuan: pasien 4 mengajukan NIK_2 selagi pengajuan pasien 2 (VI-4) masih menunggu,
+  // lalu pengajuan pasien 2 disetujui.
+  const req4 = await ajukanIdentitas(p4.token.access, cr4, NIK_2, pngSintetis(44));
+  const setuju = await bff(v1, "POST", `/backoffice/v1/identity-verifications/${req2}/approve`);
+  expect(setuju.status, setuju.teks).toBe(200);
+
+  await bukaAntrean(v1);
+  await periksa(v1, nama);
+  await v1.getByRole("button", { name: "Setujui" }).click();
+  await expect(v1.getByText("NIK sudah dipakai", { exact: true })).toBeVisible();
+  await expect(v1.getByRole("button", { name: "Setujui" })).toBeDisabled();
+  await expect(v1.getByLabel("Alasan penolakan")).toHaveValue("nik_unavailable");
+  await cuplik(v1, "verifikasi-nik-terpakai");
+  expect((await statusIdentitas(p4.token.access, cr4)).status).toBe("pending");
+  // NEGATIF di API: persetujuan langsung tetap 409 NIK terpakai.
+  const r = await bff(v1, "POST", `/backoffice/v1/identity-verifications/${req4}/approve`);
+  expect([r.status, rc(r.teks)]).toEqual([409, RC.nikTerpakai]);
+
+  await v1.getByRole("button", { name: "Tolak", exact: true }).click();
+  await expect(v1.getByText("Pengajuan ditolak. Alasan tampil ke pasien dan pasien dapat mengunggah ulang.")).toBeVisible();
+  const s = await statusIdentitas(p4.token.access, cr4);
+  expect(s).toEqual(expect.objectContaining({ status: "rejected", rejection_reason: "nik_unavailable" }));
+  expect(await notifikasiPengajuan(p4.token.access, req4)).toEqual(["identity_rejected"]);
+  // Pemilik NIK yang disetujui lebih dulu tidak terpengaruh.
+  expect((await statusIdentitas(p2.token.access, cr2)).status).toBe("approved");
+});
+
+test("VI-9: pengajuan anak dengan KK memuat pemilik akun untuk dicocokkan; tidak tercantum ditolak, pengajuan ulang disetujui (AC4)", async () => {
+  test.setTimeout(600_000);
+  const namaAnak = "Elok Anak Sintetis";
+  // Pemilik akun pasien 1 (NAMA_1, lahir 17 Mei 1990, identitas Disetujui di VI-3) menambah anak.
+  const crAnak = await tambahAnggotaKeluarga(p1.token.access, {
+    nama: namaAnak,
+    hubungan: "child",
+    tanggalLahir: "2019-03-14",
+    nik: nikSintetis(),
+    foto: pngSintetis(55),
+  });
+  expect((await statusIdentitas(p1.token.access, crAnak)).status).toBe("pending");
+
+  await bukaAntrean(v1);
+  const b = baris(v1).filter({ hasText: namaAnak });
+  await expect(b).toContainText("Anggota keluarga");
+  await expect(b).toContainText("KK");
+  await periksa(v1, namaAnak);
+  const data = v1.getByRole("region", { name: "Detail pengajuan" });
+  await expect(data).toContainText("Anggota keluarga");
+  await expect(data).toContainText("Anak");
+  await expect(data).toContainText("14 Mar 2019");
+  const pemilik = data.getByRole("region", { name: "Pemilik akun" });
+  await expect(pemilik).toContainText(NAMA_1);
+  await expect(pemilik).toContainText("17 Mei 1990");
+  await expect(pemilik).toContainText("Disetujui");
+  await expect(data.getByText(/Cocokkan nama dan tanggal lahir pemilik akun di atas/)).toBeVisible();
+  // NIK pemilik akun tidak pernah tampil di pengajuan anak.
+  expect((await v1.locator("main").innerText()).includes(NIK_1)).toBe(false);
+  await cuplik(v1, "verifikasi-kk-anak");
+
+  await v1.getByLabel("Alasan penolakan").selectOption("guardian_not_listed");
+  await v1.getByRole("button", { name: "Tolak", exact: true }).click();
+  await expect(v1.getByText("Pengajuan ditolak. Alasan tampil ke pasien dan pasien dapat mengunggah ulang.")).toBeVisible();
+  const s = await statusIdentitas(p1.token.access, crAnak);
+  expect(s).toEqual(expect.objectContaining({ status: "rejected", rejection_reason: "guardian_not_listed", can_submit: true }));
+
+  // Pasien mengunggah ulang KK yang benar; Verifikator menyetujuinya (TC-US-201-11).
+  const ulang = await ajukanIdentitas(p1.token.access, crAnak, nikSintetis(), pngSintetis(66));
+  await bukaAntrean(v1);
+  await periksa(v1, namaAnak);
+  await expect(v1.getByRole("region", { name: "Pemilik akun" })).toContainText(NAMA_1);
+  await v1.getByRole("button", { name: "Setujui" }).click();
+  await expect(v1.getByText("Pengajuan disetujui. Status baru tampil di aplikasi pasien.")).toBeVisible();
+  expect((await statusIdentitas(p1.token.access, crAnak)).status).toBe("approved");
+  expect(await notifikasiPengajuan(p1.token.access, ulang)).toEqual(["identity_approved"]);
 });

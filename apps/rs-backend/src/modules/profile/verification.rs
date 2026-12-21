@@ -35,13 +35,15 @@
 //!   sama untuk `can_decide`.
 
 use super::api::{
-    DecisionView, IdentityServices, QueueItemView, RejectionReasonView, VerificationDetailView,
+    AccountOwnerView, DecisionView, IdentityServices, QueueItemView, RejectionReasonView,
+    VerificationDetailView,
 };
 use super::domain::{
     DocumentType, RejectionNoteError, RejectionReason, TriggerType, VerificationActor,
     VerificationRules, VerificationStatus, normalize_rejection_note,
 };
 use super::error::ProfileError;
+use super::family_rules::Relationship;
 use super::repo::{self, DecisionTarget, EventDetails, IvrStatusStore, RepoError};
 use super::self_decision::SelfDecisionGuard;
 use super::service::{
@@ -250,7 +252,37 @@ pub(super) async fn detail(
         },
         can_decide,
         requested_by_you: row.requested_by == Some(principal.account_id()),
+        relationship: match row.relationship.as_deref() {
+            None => None,
+            Some(code) => Some(corrupt(Relationship::parse(code))?.as_str()),
+        },
+        account_owner: account_owner(
+            row.is_account_owner,
+            row.owner_full_name,
+            row.owner_birth_date,
+            row.owner_identity_status.as_deref(),
+        )?,
     })
+}
+
+/// US-201 AC4: data pemilik akun untuk pengajuan anggota keluarga (`None` untuk pengajuan pemilik akun). Anggota
+/// keluarga tanpa pemilik akun aktif tidak mungkin (pasien dan pemilik akun dihapus bersama) = baris rusak.
+fn account_owner(
+    is_account_owner: bool,
+    full_name: Option<String>,
+    birth_date: Option<time::Date>,
+    identity_status: Option<&str>,
+) -> Result<Option<AccountOwnerView>, ProfileError> {
+    if is_account_owner {
+        return Ok(None);
+    }
+    Ok(Some(AccountOwnerView {
+        full_name: corrupt(full_name)?,
+        birth_date: corrupt(birth_date)?,
+        identity_status: identity_status
+            .map(|code| corrupt(VerificationStatus::parse(code)).map(VerificationStatus::as_str))
+            .transpose()?,
+    }))
 }
 
 /// US-201 AC1, AC6: URL unduh foto dokumen (E-05 dulu, modul `platform` F1-T30).

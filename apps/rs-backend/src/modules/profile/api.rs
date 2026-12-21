@@ -623,6 +623,35 @@ pub struct VerificationDetailView {
     /// sehingga pemanggil tidak dapat memutuskannya (KEPUTUSAN-1912). Hanya alasan ini yang dibuka; alasan pemisahan
     /// tugas lain (NIK staf) tetap tersembunyi di balik `can_decide` (TD-831).
     pub requested_by_you: bool,
+    /// Hubungan anggota keluarga dengan pemilik akun (`child` | `spouse` | `parent` | `other`); `None` untuk
+    /// pengajuan pemilik akun.
+    pub relationship: Option<&'static str>,
+    /// Pemilik akun, hanya untuk pengajuan anggota keluarga (US-201 AC4).
+    pub account_owner: Option<AccountOwnerView>,
+}
+
+/// Data pemilik akun untuk pengajuan anggota keluarga (US-201 AC4): Verifikator mencocokkannya dengan baris orang
+/// tua/wali di Kartu Keluarga. Sengaja tanpa NIK pemilik akun (minimisasi; nama, tanggal lahir, dan status
+/// verifikasinya cukup untuk pencocokan, KEPUTUSAN-1960).
+#[derive(Clone, PartialEq, Eq)]
+pub struct AccountOwnerView {
+    /// Nama di profil pemilik akun.
+    pub full_name: String,
+    /// Tanggal lahir di profil pemilik akun.
+    pub birth_date: time::Date,
+    /// Status permintaan verifikasi terakhir pemilik akun (`pending` | `approved` | `rejected` | `cancelled`);
+    /// `None` = belum pernah mengajukan.
+    pub identity_status: Option<&'static str>,
+}
+
+impl fmt::Debug for AccountOwnerView {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AccountOwnerView")
+            .field("full_name", &"[REDACTED]")
+            .field("birth_date", &"[REDACTED]")
+            .field("identity_status", &self.identity_status)
+            .finish()
+    }
 }
 
 impl fmt::Debug for VerificationDetailView {

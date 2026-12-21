@@ -18624,6 +18624,37 @@
   },
   "components": {
     "schemas": {
+      "AccountOwnerDto": {
+        "type": "object",
+        "description": "Pemilik akun pada pengajuan anggota keluarga (US-201 AC4). Tanpa NIK pemilik akun (minimisasi, KEPUTUSAN-1960).",
+        "required": [
+          "full_name",
+          "birth_date",
+          "identity_status"
+        ],
+        "properties": {
+          "birth_date": {
+            "type": "string",
+            "format": "date",
+            "example": "1990-01-01"
+          },
+          "full_name": {
+            "type": "string",
+            "example": "Pasien Sintetis"
+          },
+          "identity_status": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RequestStatusDto",
+                "description": "Status permintaan verifikasi identitas terakhir pemilik akun; `null` = belum pernah mengajukan."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
       "AdminAccountCreatedDto": {
         "type": "object",
         "description": "Akun admin yang baru dibuat.",
@@ -31179,9 +31210,22 @@
           "submitted_at",
           "status",
           "can_decide",
-          "requested_by_you"
+          "requested_by_you",
+          "relationship",
+          "account_owner"
         ],
         "properties": {
+          "account_owner": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AccountOwnerDto",
+                "description": "Pemilik akun, hanya untuk pengajuan anggota keluarga (`null` untuk pengajuan pemilik akun). Untuk KK anak,\nVerifikator memastikan pemilik akun ini tercantum sebagai orang tua/wali (US-201 AC4)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "birth_date": {
             "type": "string",
             "format": "date",
@@ -31230,6 +31274,14 @@
             ],
             "description": "Kode alasan penolakan (hanya bila `rejected`).",
             "example": "photo_unreadable"
+          },
+          "relationship": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Hubungan anggota keluarga dengan pemilik akun (`child` | `spouse` | `parent` | `other`, isian pasien);\n`null` untuk pengajuan pemilik akun.",
+            "example": "child"
           },
           "requested_by_you": {
             "type": "boolean",

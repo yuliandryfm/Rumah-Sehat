@@ -16,6 +16,12 @@ export const LABEL_STATUS: Record<StatusPengajuan, string> = {
 };
 export const LABEL_SEX: Record<string, string> = { male: "Laki-laki", female: "Perempuan" };
 
+/** Hubungan anggota keluarga dengan pemilik akun (isian pasien; daftar usulan wireframe A04). */
+const LABEL_HUBUNGAN: Record<string, string> = { child: "Anak", spouse: "Suami/istri", parent: "Orang tua", other: "Lainnya" };
+export function labelHubungan(kode: string): string {
+  return LABEL_HUBUNGAN[kode] ?? kode;
+}
+
 /** Kode alasan untuk NIK terpakai (US-201 AC7); daftar alasan tetap dari API, kode ini hanya untuk menyorot pilihan. */
 export const KODE_NIK_TIDAK_TERSEDIA = "nik_unavailable";
 /** Kode alasan yang mewajibkan keterangan (US-201 AC3a). */

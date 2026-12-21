@@ -776,6 +776,14 @@ pub(super) struct DetailRow {
     pub(super) status: String,
     pub(super) reason_code: Option<String>,
     pub(super) status_changed_at: OffsetDateTime,
+    /// Hubungan dengan pemilik akun (`None` untuk pemilik akun).
+    pub(super) relationship: Option<String>,
+    /// Data pemilik akun, hanya untuk pengajuan anggota keluarga (US-201 AC4: Verifikator memastikan pemilik akun
+    /// tercantum sebagai orang tua/wali di KK). `None` untuk pengajuan pemilik akun.
+    pub(super) owner_full_name: Option<String>,
+    pub(super) owner_birth_date: Option<time::Date>,
+    /// Status permintaan verifikasi terakhir pemilik akun (`None` = belum pernah mengajukan).
+    pub(super) owner_identity_status: Option<String>,
 }
 
 pub(super) async fn verification_detail(
@@ -784,18 +792,25 @@ pub(super) async fn verification_detail(
 ) -> Result<Option<DetailRow>, RepoError> {
     sqlx::query_as!(
         DetailRow,
-        "SELECT r.id AS request_id, r.care_recipient_id, r.trigger_type, r.created_at AS submitted_at, \
-                d.id AS document_id, d.document_type, d.nik_enc, d.data_key_id, \
-                cr.full_name, cr.birth_date, cr.sex, cr.is_account_owner, p.account_id AS owner_account_id, \
-                r.created_by AS requested_by, s.status, e.reason_code, e.created_at AS status_changed_at \
-         FROM app.identity_verification_request r \
-         JOIN app.identity_verification_request_state s ON s.identity_verification_request_id = r.id \
-         JOIN app.identity_verification_request_status_event e \
-              ON e.identity_verification_request_id = r.id AND e.version = s.version \
-         JOIN app.identity_document d ON d.id = r.identity_document_id \
-         JOIN app.care_recipient cr ON cr.id = r.care_recipient_id \
-         JOIN app.patient p ON p.id = cr.patient_id \
-         WHERE r.id = $1 AND cr.deleted_at IS NULL AND p.deleted_at IS NULL AND d.deleted_at IS NULL",
+        r#"SELECT r.id AS request_id, r.care_recipient_id, r.trigger_type, r.created_at AS submitted_at,
+                  d.id AS document_id, d.document_type, d.nik_enc, d.data_key_id,
+                  cr.full_name, cr.birth_date, cr.sex, cr.is_account_owner, p.account_id AS owner_account_id,
+                  r.created_by AS requested_by, s.status, e.reason_code, e.created_at AS status_changed_at,
+                  cr.relationship, o.full_name AS "owner_full_name?", o.birth_date AS "owner_birth_date?",
+                  os.status AS "owner_identity_status?"
+           FROM app.identity_verification_request r
+           JOIN app.identity_verification_request_state s ON s.identity_verification_request_id = r.id
+           JOIN app.identity_verification_request_status_event e
+                ON e.identity_verification_request_id = r.id AND e.version = s.version
+           JOIN app.identity_document d ON d.id = r.identity_document_id
+           JOIN app.care_recipient cr ON cr.id = r.care_recipient_id
+           JOIN app.patient p ON p.id = cr.patient_id
+           LEFT JOIN app.care_recipient o
+                  ON NOT cr.is_account_owner AND o.patient_id = p.id AND o.is_account_owner
+                     AND o.deleted_at IS NULL
+           LEFT JOIN app.identity_verification_request_state os
+                  ON os.identity_verification_request_id = o.latest_verification_request_id
+           WHERE r.id = $1 AND cr.deleted_at IS NULL AND p.deleted_at IS NULL AND d.deleted_at IS NULL"#,
         request_id,
     )
     .fetch_optional(pool)

@@ -2,7 +2,9 @@
 //! (coding-standards §2.5); waktu ISO 8601 dengan offset (ADR-017 butir 1); tanggal lahir `YYYY-MM-DD`;
 //! permintaan menolak field yang tidak dikenal. NIK lengkap hanya di detail (PRD §3.1: hanya Verifikator).
 
-use super::api::{DecisionView, QueueItemView, RejectionReasonView, VerificationDetailView};
+use super::api::{
+    AccountOwnerView, DecisionView, QueueItemView, RejectionReasonView, VerificationDetailView,
+};
 use super::dto::DtoError;
 use crate::modules::platform::api::DownloadTicket;
 use crate::openapi::envelope_schema;
@@ -163,6 +165,47 @@ pub(super) struct VerificationDetailDto {
     /// Petugas PDP, memperbaiki data diri subjek). Pengajuan seperti ini selalu `can_decide=false` dan harus
     /// diputuskan Verifikator lain (KEPUTUSAN-1912). Alasan lain `can_decide=false` tidak dibuka.
     pub(super) requested_by_you: bool,
+    /// Hubungan anggota keluarga dengan pemilik akun (`child` | `spouse` | `parent` | `other`, isian pasien);
+    /// `null` untuk pengajuan pemilik akun.
+    #[schema(required, example = "child")]
+    pub(super) relationship: Option<String>,
+    /// Pemilik akun, hanya untuk pengajuan anggota keluarga (`null` untuk pengajuan pemilik akun). Untuk KK anak,
+    /// Verifikator memastikan pemilik akun ini tercantum sebagai orang tua/wali (US-201 AC4).
+    #[schema(required)]
+    pub(super) account_owner: Option<AccountOwnerDto>,
+}
+
+/// Pemilik akun pada pengajuan anggota keluarga (US-201 AC4). Tanpa NIK pemilik akun (minimisasi, KEPUTUSAN-1960).
+// `Debug` manual tanpa data diri (KEPUTUSAN-122, ADR-005).
+#[derive(Serialize, ToSchema)]
+pub(super) struct AccountOwnerDto {
+    #[schema(example = "Pasien Sintetis")]
+    pub(super) full_name: String,
+    #[schema(format = Date, example = "1990-01-01")]
+    pub(super) birth_date: String,
+    /// Status permintaan verifikasi identitas terakhir pemilik akun; `null` = belum pernah mengajukan.
+    #[schema(required)]
+    pub(super) identity_status: Option<RequestStatusDto>,
+}
+
+impl fmt::Debug for AccountOwnerDto {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AccountOwnerDto")
+            .field("full_name", &"[REDACTED]")
+            .field("birth_date", &"[REDACTED]")
+            .field("identity_status", &self.identity_status)
+            .finish()
+    }
+}
+
+impl AccountOwnerDto {
+    fn from_view(v: AccountOwnerView) -> Result<Self, DtoError> {
+        Ok(Self {
+            full_name: v.full_name,
+            birth_date: date(v.birth_date)?,
+            identity_status: v.identity_status.map(RequestStatusDto::parse).transpose()?,
+        })
+    }
 }
 
 impl fmt::Debug for VerificationDetailDto {
@@ -204,6 +247,11 @@ impl VerificationDetailDto {
             decided_at: v.decided_at.map(ts).transpose()?,
             can_decide: v.can_decide,
             requested_by_you: v.requested_by_you,
+            relationship: v.relationship.map(str::to_string),
+            account_owner: v
+                .account_owner
+                .map(AccountOwnerDto::from_view)
+                .transpose()?,
         })
     }
 }
@@ -357,6 +405,12 @@ mod tests {
             decided_at: None,
             can_decide: true,
             requested_by_you: false,
+            relationship: Some("child".to_string()),
+            account_owner: Some(AccountOwnerDto {
+                full_name: "Pemilik Rahasia Sintetis".to_string(),
+                birth_date: "1988-07-09".to_string(),
+                identity_status: Some(RequestStatusDto::Approved),
+            }),
         };
         let d = format!("{detail:?}");
         for secret in [
@@ -364,6 +418,8 @@ mod tests {
             "Nama Rahasia Sintetis",
             "1990-01-01",
             "female",
+            "Pemilik Rahasia Sintetis",
+            "1988-07-09",
         ] {
             assert!(!d.contains(secret), "{secret} bocor di Debug: {d}");
         }

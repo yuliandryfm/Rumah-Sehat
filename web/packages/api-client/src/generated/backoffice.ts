@@ -3027,6 +3027,17 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** @description Pemilik akun pada pengajuan anggota keluarga (US-201 AC4). Tanpa NIK pemilik akun (minimisasi, KEPUTUSAN-1960). */
+        AccountOwnerDto: {
+            /**
+             * Format: date
+             * @example 1990-01-01
+             */
+            birth_date: string;
+            /** @example Pasien Sintetis */
+            full_name: string;
+            identity_status: components["schemas"]["RequestStatusDto"] | null;
+        };
         /** @description Akun admin yang baru dibuat. */
         AdminAccountCreatedDto: {
             /** @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b */
@@ -8331,6 +8342,7 @@ export interface components {
         };
         /** @description Detail pengajuan dengan NIK lengkap (US-201 AC1; membuka detail tercatat E-05). */
         VerificationDetailDto: {
+            account_owner: components["schemas"]["AccountOwnerDto"] | null;
             /**
              * Format: date
              * @example 1990-01-01
@@ -8362,6 +8374,12 @@ export interface components {
              * @example photo_unreadable
              */
             rejection_reason?: string | null;
+            /**
+             * @description Hubungan anggota keluarga dengan pemilik akun (`child` | `spouse` | `parent` | `other`, isian pasien);
+             *     `null` untuk pengajuan pemilik akun.
+             * @example child
+             */
+            relationship: string | null;
             /**
              * @description `true` bila pengajuan dibuat akun pemanggil sendiri (verifikasi ulang yang terbuka karena pemanggil, sebagai
              *     Petugas PDP, memperbaiki data diri subjek). Pengajuan seperti ini selalu `can_decide=false` dan harus

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT r.id AS request_id, r.care_recipient_id, r.trigger_type, r.created_at AS submitted_at, d.id AS document_id, d.document_type, d.nik_enc, d.data_key_id, cr.full_name, cr.birth_date, cr.sex, cr.is_account_owner, p.account_id AS owner_account_id, r.created_by AS requested_by, s.status, e.reason_code, e.created_at AS status_changed_at FROM app.identity_verification_request r JOIN app.identity_verification_request_state s ON s.identity_verification_request_id = r.id JOIN app.identity_verification_request_status_event e ON e.identity_verification_request_id = r.id AND e.version = s.version JOIN app.identity_document d ON d.id = r.identity_document_id JOIN app.care_recipient cr ON cr.id = r.care_recipient_id JOIN app.patient p ON p.id = cr.patient_id WHERE r.id = $1 AND cr.deleted_at IS NULL AND p.deleted_at IS NULL AND d.deleted_at IS NULL",
+  "query": "SELECT r.id AS request_id, r.care_recipient_id, r.trigger_type, r.created_at AS submitted_at,\n                  d.id AS document_id, d.document_type, d.nik_enc, d.data_key_id,\n                  cr.full_name, cr.birth_date, cr.sex, cr.is_account_owner, p.account_id AS owner_account_id,\n                  r.created_by AS requested_by, s.status, e.reason_code, e.created_at AS status_changed_at,\n                  cr.relationship, o.full_name AS \"owner_full_name?\", o.birth_date AS \"owner_birth_date?\",\n                  os.status AS \"owner_identity_status?\"\n           FROM app.identity_verification_request r\n           JOIN app.identity_verification_request_state s ON s.identity_verification_request_id = r.id\n           JOIN app.identity_verification_request_status_event e\n                ON e.identity_verification_request_id = r.id AND e.version = s.version\n           JOIN app.identity_document d ON d.id = r.identity_document_id\n           JOIN app.care_recipient cr ON cr.id = r.care_recipient_id\n           JOIN app.patient p ON p.id = cr.patient_id\n           LEFT JOIN app.care_recipient o\n                  ON NOT cr.is_account_owner AND o.patient_id = p.id AND o.is_account_owner\n                     AND o.deleted_at IS NULL\n           LEFT JOIN app.identity_verification_request_state os\n                  ON os.identity_verification_request_id = o.latest_verification_request_id\n           WHERE r.id = $1 AND cr.deleted_at IS NULL AND p.deleted_at IS NULL AND d.deleted_at IS NULL",
   "describe": {
     "columns": [
       {
@@ -189,6 +189,50 @@
             "name": "created_at"
           }
         }
+      },
+      {
+        "ordinal": 17,
+        "name": "relationship",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "care_recipient",
+            "name": "relationship"
+          }
+        }
+      },
+      {
+        "ordinal": 18,
+        "name": "owner_full_name?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "care_recipient",
+            "name": "full_name"
+          }
+        }
+      },
+      {
+        "ordinal": 19,
+        "name": "owner_birth_date?",
+        "type_info": "Date",
+        "origin": {
+          "Table": {
+            "table": "care_recipient",
+            "name": "birth_date"
+          }
+        }
+      },
+      {
+        "ordinal": 20,
+        "name": "owner_identity_status?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "identity_verification_request_state",
+            "name": "status"
+          }
+        }
       }
     ],
     "parameters": {
@@ -213,8 +257,12 @@
       true,
       false,
       true,
-      false
+      false,
+      true,
+      true,
+      true,
+      true
     ]
   },
-  "hash": "a37a8650bc19720ffe221de8c62bd7ded1c519961564a25c2116f8960f202bec"
+  "hash": "7f40a1f2d864eb4c8dbe1da0047fe516315ca008d3b5fc029fb35bd3548ac5b1"
 }

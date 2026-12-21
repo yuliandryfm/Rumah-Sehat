@@ -377,6 +377,9 @@ button.bo-antre-item:focus-visible { outline: none; box-shadow: var(--focus-ring
 .bo-verifikasi-wa p { margin: 0; }
 .bo-cek { display: flex; gap: 10px; padding: 12px 14px; border-radius: 12px; background: var(--c-warning-bg); color: var(--c-text-primary); font-size: 13px; line-height: 18px; margin: 0; } /* K12 */
 .bo-cek svg { color: var(--c-warning); flex: none; }
+.bo-pemilik { display: grid; gap: var(--s2); margin-top: var(--s4); padding-top: var(--s4); border-top: 1px solid var(--c-bo4h-garis); } /* US-201 AC4 */
+.bo-pemilik .bo-bantu { margin: 0; font-size: 13px; line-height: 18px; }
+.bo-keputusan .bo-dl { grid-template-columns: 7.5rem 1fr; } /* data pengajuan dan pemilik akun sejajar */
 .bo-setuju { background: linear-gradient(180deg, var(--c-bg-surface), var(--c-bo4h-hover)); }
 .bo-setuju .rs-btn { min-height: 44px; font-size: 15px; width: 100%; }
 .bo-berikut { display: flex; align-items: center; gap: 10px; width: 100%; padding: 12px 20px; background: var(--c-bo4h-kanvas); border: 0; border-top: 1px solid var(--c-bo4h-garis); font: inherit; font-size: 13px; line-height: 18px; color: var(--c-text-secondary); text-align: left; cursor: pointer; } /* H4 */

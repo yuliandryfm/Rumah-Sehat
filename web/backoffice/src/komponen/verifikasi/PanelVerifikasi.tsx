@@ -14,6 +14,7 @@ import {
   LABEL_STATUS,
   formatTanggal,
   formatWib,
+  labelHubungan,
   nikTermasking,
   type AlasanTolak,
   type Detail,
@@ -74,6 +75,35 @@ function FotoDokumenView({ foto, jenis, onKedaluwarsa }: { foto: FotoDokumen; je
       referrerPolicy="no-referrer"
       onError={() => { setGagalMuat(true); }}
     />
+  );
+}
+
+/**
+ * Pemilik akun pada pengajuan anggota keluarga (US-201 AC4): bahan pencocokan dengan baris orang tua/wali di KK.
+ * Tanpa NIK pemilik akun (KEPUTUSAN-1960). Bila identitas pemilik akun belum disetujui, nama dan tanggal lahirnya
+ * baru isian pasien, sehingga diberi catatan.
+ */
+function PemilikAkun({ pemilik }: { pemilik: NonNullable<Detail["account_owner"]> }) {
+  const status = pemilik.identity_status;
+  return (
+    <section aria-label="Pemilik akun" className="bo-pemilik">
+      <h3 className="bo-subjudul">Pemilik akun</h3>
+      <dl className="bo-dl">
+        <dt>Nama</dt>
+        <dd>{pemilik.full_name}</dd>
+        <dt>Tanggal lahir</dt>
+        <dd>{formatTanggal(pemilik.birth_date)}</dd>
+        <dt>Identitas</dt>
+        <dd>
+          <Badge tone={status === "approved" ? "success" : status === "pending" ? "warning" : "neutral"}>
+            {status === null ? "Belum mengajukan" : LABEL_STATUS[status]}
+          </Badge>
+        </dd>
+      </dl>
+      {status === "approved" ? null : (
+        <p className="bo-bantu">Identitas pemilik akun belum disetujui, jadi nama dan tanggal lahirnya belum terverifikasi.</p>
+      )}
+    </section>
   );
 }
 
@@ -325,6 +355,12 @@ export function PanelVerifikasi({ csrfToken, klien }: PanelVerifikasiProps) {
                 <dl className="bo-dl">
                   <dt>Peran</dt>
                   <dd>{detail.is_account_owner ? "Pemilik akun" : "Anggota keluarga"}</dd>
+                  {detail.relationship === null ? null : (
+                    <>
+                      <dt>Hubungan</dt>
+                      <dd>{labelHubungan(detail.relationship)}</dd>
+                    </>
+                  )}
                   <dt>Dokumen</dt>
                   <dd>{dokumen(detail.document_type)}</dd>
                   <dt>Tanggal lahir</dt>
@@ -342,10 +378,17 @@ export function PanelVerifikasi({ csrfToken, klien }: PanelVerifikasiProps) {
                     </>
                   )}
                 </dl>
+                {detail.account_owner === null ? null : (
+                  <PemilikAkun pemilik={detail.account_owner} />
+                )}
                 {detail.document_type === "kk" ? (
                   <p className="bo-cek">
                     <Icon name="shield" size={16} />
-                    <span>Pastikan pemilik akun tercantum sebagai orang tua atau wali di KK. Kalau tidak tercantum, tolak dengan alasan itu.</span>
+                    <span>
+                      {detail.account_owner === null
+                        ? "Pastikan pemilik akun tercantum sebagai orang tua atau wali di KK. Kalau tidak tercantum, tolak dengan alasan itu."
+                        : "Cocokkan nama dan tanggal lahir pemilik akun di atas dengan baris orang tua atau wali di KK. Kalau tidak tercantum, tolak dengan alasan pemilik akun tidak tercantum di KK."}
+                    </span>
                   </p>
                 ) : null}
               </section>

@@ -196,6 +196,46 @@ export async function penerimaPemilik(akses: string, nama: string): Promise<stri
  * header persis atau POST multipart dengan field), lalu `identity-submissions`. Mengembalikan ID permintaan verifikasi.
  */
 export async function ajukanIdentitas(akses: string, idPenerima: string, nik: string, foto: Buffer): Promise<string> {
+  const r = await apiPasien("POST", `/patient/v1/care-recipients/${idPenerima}/identity-submissions`, akses, {
+    nik,
+    upload_slot_id: await unggahFotoIdentitas(akses, foto),
+  });
+  expect(r.status, r.teks).toBe(201);
+  const d = (JSON.parse(r.teks) as { data: { identity_verification_request_id: string; status: string } }).data;
+  expect(d.status).toBe("pending");
+  return d.identity_verification_request_id;
+}
+
+/**
+ * Anggota keluarga ditambahkan seperti aplikasi (US-108): persyaratan untuk tanggal lahir (dewasa = KTP, anak = KK
+ * beserta teks persetujuan orang tua/wali), unggah foto dokumen, semua butir persetujuan wajib dipilih. Mengembalikan
+ * ID penerima layanan anggota keluarga; pengajuan verifikasinya langsung Menunggu verifikasi.
+ */
+export async function tambahAnggotaKeluarga(
+  akses: string,
+  anggota: { nama: string; hubungan: "child" | "spouse" | "parent" | "other"; tanggalLahir: string; nik: string; foto: Buffer },
+): Promise<string> {
+  const q = await apiPasien("GET", `/patient/v1/family-member-requirements?birth_date=${anggota.tanggalLahir}`, akses);
+  expect(q.status, q.teks).toBe(200);
+  const syarat = (JSON.parse(q.teks) as {
+    data: { consent: { consent_text_version_id: string; items: { consent_item_id: string; is_required: boolean }[] } };
+  }).data;
+  const r = await apiPasien("POST", "/patient/v1/family-members", akses, {
+    full_name: anggota.nama,
+    relationship: anggota.hubungan,
+    birth_date: anggota.tanggalLahir,
+    sex: "male",
+    nik: anggota.nik,
+    upload_slot_id: await unggahFotoIdentitas(akses, anggota.foto),
+    consent_text_version_id: syarat.consent.consent_text_version_id,
+    accepted_consent_item_ids: syarat.consent.items.map((i) => i.consent_item_id),
+  });
+  expect(r.status, r.teks).toBe(201);
+  return (JSON.parse(r.teks) as { data: { care_recipient_id: string } }).data.care_recipient_id;
+}
+
+/** Slot unggah foto dokumen identitas (KTP atau KK) lalu unggah langsung ke object storage; mengembalikan ID slot. */
+async function unggahFotoIdentitas(akses: string, foto: Buffer): Promise<string> {
   const s = await apiPasien("POST", "/patient/v1/ktp-photos/upload-slots", akses, { content_type: "image/png", size_bytes: foto.length });
   expect(s.status, s.teks).toBe(201);
   const slot = (JSON.parse(s.teks) as {
@@ -220,15 +260,8 @@ export async function ajukanIdentitas(akses: string, idPenerima: string, nik: st
     f.append("file", new Blob([new Uint8Array(foto)], { type: "image/png" }), "ktp.png");
     unggah = await fetch(slot.url, { method: "POST", body: f });
   }
-  expect(unggah.ok, `unggah foto KTP (HTTP ${String(unggah.status)})`).toBe(true);
-  const r = await apiPasien("POST", `/patient/v1/care-recipients/${idPenerima}/identity-submissions`, akses, {
-    nik,
-    upload_slot_id: slot.upload_slot_id,
-  });
-  expect(r.status, r.teks).toBe(201);
-  const d = (JSON.parse(r.teks) as { data: { identity_verification_request_id: string; status: string } }).data;
-  expect(d.status).toBe("pending");
-  return d.identity_verification_request_id;
+  expect(unggah.ok, `unggah foto dokumen identitas (HTTP ${String(unggah.status)})`).toBe(true);
+  return slot.upload_slot_id;
 }
 
 export interface StatusIdentitas {

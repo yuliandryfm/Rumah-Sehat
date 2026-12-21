@@ -59,6 +59,8 @@ const detail = (o: Partial<Detail> = {}): Detail => ({
   status: "pending",
   can_decide: true,
   requested_by_you: false,
+  relationship: "child",
+  account_owner: { full_name: "Dewi Pemilik", birth_date: "1988-07-09", identity_status: "approved" },
   ...o,
 });
 
@@ -195,6 +197,45 @@ describe("panel detail", () => {
     await bukaPanel(klienUji({ detail: () => ok(detail({ can_decide: false, status: "approved", requested_by_you: true })) }));
     expect(screen.getByText("Pengajuan ini tidak menunggu keputusan lagi.")).toBeTruthy();
     expect(screen.queryByText(/perbaikan data oleh Anda/)).toBeNull();
+  });
+});
+
+// trace: US-201 AC4 (layar): pengajuan anak dengan KK memuat hubungan dan pemilik akun untuk dicocokkan dengan KK.
+describe("pemilik akun pada pengajuan anggota keluarga (AC4)", () => {
+  const pemilik = { full_name: "Dewi Pemilik", birth_date: "1988-07-09", identity_status: "approved" as const };
+
+  test("KK anak: hubungan, nama, tanggal lahir, dan status identitas pemilik akun tampil; petunjuk mencocokkan", async () => {
+    await bukaPanel(klienUji({ detail: () => ok(detail({ relationship: "child", account_owner: pemilik })) }));
+    const data = screen.getByRole("region", { name: "Detail pengajuan" });
+    expect(within(data).getByText("Hubungan")).toBeTruthy();
+    expect(within(data).getByText("Anak")).toBeTruthy();
+    const blok = within(data).getByRole("region", { name: "Pemilik akun" });
+    expect(within(blok).getByText("Dewi Pemilik")).toBeTruthy();
+    expect(within(blok).getByText("9 Jul 1988")).toBeTruthy();
+    expect(within(blok).getByText("Disetujui")).toBeTruthy();
+    expect(within(blok).queryByText(/belum terverifikasi/)).toBeNull();
+    expect(screen.getByText(/Cocokkan nama dan tanggal lahir pemilik akun di atas/)).toBeTruthy();
+  });
+
+  test("identitas pemilik akun belum diajukan atau menunggu: diberi catatan belum terverifikasi", async () => {
+    await bukaPanel(klienUji({ detail: () => ok(detail({ relationship: "child", account_owner: { ...pemilik, identity_status: null } })) }));
+    let blok = screen.getByRole("region", { name: "Pemilik akun" });
+    expect(within(blok).getByText("Belum mengajukan")).toBeTruthy();
+    expect(within(blok).getByText(/belum terverifikasi/)).toBeTruthy();
+    cleanup();
+    await bukaPanel(klienUji({ detail: () => ok(detail({ relationship: "child", account_owner: { ...pemilik, identity_status: "pending" } })) }));
+    blok = screen.getByRole("region", { name: "Pemilik akun" });
+    expect(within(blok).getByText("Menunggu verifikasi")).toBeTruthy();
+    expect(within(blok).getByText(/belum terverifikasi/)).toBeTruthy();
+  });
+
+  test("NEGATIF: pengajuan pemilik akun tanpa blok pemilik akun dan tanpa hubungan", async () => {
+    await bukaPanel(
+      klienUji({ detail: () => ok(detail({ is_account_owner: true, document_type: "ktp", relationship: null, account_owner: null })) }),
+    );
+    expect(screen.queryByRole("region", { name: "Pemilik akun" })).toBeNull();
+    expect(screen.queryByText("Hubungan")).toBeNull();
+    expect(screen.queryByText(/Cocokkan nama/)).toBeNull();
   });
 });
 

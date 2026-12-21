@@ -680,6 +680,122 @@ async fn owner_nik_held_by_other_account() {
     assert_eq!(approved.iter().filter(|s| *s == "approved").count(), 1);
 }
 
+/// Anak (kelompok usia anak = foto Kartu Keluarga) di akun `account_id`, dibuat langsung di database seperti
+/// [`new_family_member`].
+async fn new_child_member(pool: &PgPool, account_id: Uuid) -> Uuid {
+    let id = foundation::new_id();
+    sqlx::query(
+        "INSERT INTO app.care_recipient (id, patient_id, is_account_owner, relationship, full_name, birth_date, sex) \
+         SELECT $1, p.id, false, 'child', 'Anak Sintetis', '2018-05-20', 'female' \
+         FROM app.patient p WHERE p.account_id = $2",
+    )
+    .bind(id)
+    .bind(account_id)
+    .execute(pool)
+    .await
+    .unwrap();
+    id
+}
+
+/// Nama dan tanggal lahir (`YYYY-MM-DD`) pemilik akun di profil.
+async fn owner_profile(f: &Fixture, care_recipient_id: Uuid) -> (String, String) {
+    sqlx::query_as(
+        "SELECT full_name, to_char(birth_date, 'YYYY-MM-DD') FROM app.care_recipient WHERE id = $1",
+    )
+    .bind(care_recipient_id)
+    .fetch_one(&f.env.pool)
+    .await
+    .unwrap()
+}
+
+// trace: US-201 AC4 (pengajuan anak memakai KK: detail memuat hubungan dan pemilik akun (nama, tanggal lahir,
+// status verifikasi) agar Verifikator dapat memastikan pemilik akun tercantum sebagai orang tua/wali; tidak
+// tercantum → tolak `guardian_not_listed`, alasan tampil ke pasien yang dapat mengunggah ulang, pemilik akun diberi
+// tahu), TC-US-201-10, -11; NEGATIF: pengajuan pemilik akun tanpa data pemilik akun/hubungan, NIK pemilik akun
+// tidak pernah ada di detail anggota keluarga, sub-peran lain (Super Admin) 403
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn child_kk_detail_shows_account_owner_for_guardian_check() {
+    let _g = SERIAL.lock().await;
+    let f = Fixture::new().await;
+    let (_v, t) = f.verifier().await;
+    let p = new_patient(&f.env.pool).await;
+    let (owner_name, owner_birth) = owner_profile(&f, p.owner_care_recipient_id).await;
+    let child = new_child_member(&f.env.pool, p.account_id).await;
+    let child_req = f.submit(&p, child, &synthetic_nik()).await;
+
+    // Pemilik akun belum pernah mengajukan: status verifikasi pemilik akun `null`.
+    let r = f.get(&format!("{BASE}/{child_req}"), &t).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let d = r.json()["data"].clone();
+    assert_eq!(d["document_type"], "kk");
+    assert_eq!(d["is_account_owner"], false);
+    assert_eq!(d["relationship"], "child");
+    assert_eq!(
+        d["account_owner"],
+        json!({ "full_name": owner_name, "birth_date": owner_birth, "identity_status": null })
+    );
+
+    // Pemilik akun mengajukan lalu disetujui: statusnya ikut tampil, NIK pemilik akun tidak pernah tampil.
+    let owner_nik = synthetic_nik();
+    let owner_req = f.submit(&p, p.owner_care_recipient_id, &owner_nik).await;
+    let r = f.get(&format!("{BASE}/{child_req}"), &t).await;
+    assert_eq!(
+        r.json()["data"]["account_owner"]["identity_status"],
+        "pending"
+    );
+    // NEGATIF: pengajuan pemilik akun sendiri tanpa blok pemilik akun maupun hubungan.
+    let r = f.get(&format!("{BASE}/{owner_req}"), &t).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert!(r.json()["data"]["account_owner"].is_null(), "{}", r.body);
+    assert!(r.json()["data"]["relationship"].is_null(), "{}", r.body);
+    assert_eq!(f.approve(&t, owner_req).await.status, 200);
+    let r = f.get(&format!("{BASE}/{child_req}"), &t).await;
+    assert_eq!(
+        r.json()["data"]["account_owner"]["identity_status"],
+        "approved"
+    );
+    assert!(
+        !r.body.contains(&owner_nik),
+        "NIK pemilik akun tidak ada di detail anak"
+    );
+
+    // NEGATIF: sub-peran lain tidak dapat membuka detail (termasuk data pemilik akun).
+    let (_s, sub) = new_admin(&f.env.pool, &[AdminSubRole::SuperAdmin]).await;
+    let r = f
+        .get(&format!("{BASE}/{child_req}"), &f.admin_token(&sub))
+        .await;
+    assert_eq!(r.status, 403, "{}", r.body);
+    assert!(!r.body.contains(&owner_name));
+
+    // Pemilik akun tidak tercantum di KK: ditolak dengan alasan itu; pasien melihat alasan dan dapat mengunggah ulang.
+    let r = f
+        .reject(
+            &t,
+            child_req,
+            &json!({ "reason_code": "guardian_not_listed" }),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(r.json()["data"]["rejection_reason"], "guardian_not_listed");
+    let s = f.patient_status(&p, child).await;
+    assert_eq!(s["status"], "rejected");
+    assert_eq!(s["rejection_reason"], "guardian_not_listed");
+    assert_eq!(s["can_submit"], true);
+    // US-201 AC2/AC3 + US-1001: pemilik akun (bukan anak) diberi tahu, satu kali.
+    assert_eq!(
+        decision_notices(&f, p.account_id, child_req).await,
+        (vec!["identity_rejected".to_string()], 1)
+    );
+    // Pengajuan ulang masuk antrean lagi dengan blok pemilik akun.
+    let again = f.submit(&p, child, &synthetic_nik()).await;
+    let r = f.get(&format!("{BASE}/{again}"), &t).await;
+    assert_eq!(r.json()["data"]["status"], "pending");
+    assert_eq!(r.json()["data"]["account_owner"]["full_name"], owner_name);
+    // TC-US-201-11: pemilik akun tercantum → disetujui.
+    assert_eq!(f.approve(&t, again).await.status, 200);
+    assert_eq!(f.patient_status(&p, child).await["status"], "approved");
+}
+
 // trace: US-106 AC1 (NIK lama tetap tercatat sampai NIK baru disetujui), ADR-003 (registri NIK lama
 // di-soft-delete saat NIK baru penerima layanan yang sama disetujui; NIK lama bebas dipakai akun lain)
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
