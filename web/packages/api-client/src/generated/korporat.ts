@@ -303,8 +303,10 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Detail satu invoice perusahaan Anda dengan ID atau nomornya (US-1909 AC1, KR-28): data perusahaan dan rekening tujuan
-         *     salinan saat terbit, baris paket tanpa peserta, pajak, total, jatuh tempo, dan rujukan invoice pengganti. Invoice
+         * Detail satu invoice perusahaan Anda dengan ID atau nomornya (US-1909 AC1, KR-28): klinik penerbit dan data perusahaan
+         *     salinan saat terbit, baris paket tanpa peserta, rincian harga klinik dan biaya platform Ruang Sehat, PPN per pihak,
+         *     total, jatuh tempo, dan rujukan invoice pengganti. Tanpa rekening tujuan: pembayaran hanya lewat menu Tagihan
+         *     (US-1909 AC7). Invoice
          *     perusahaan lain dijawab sama dengan invoice yang tidak ada (US-1909 AC4).
          */
         get: operations["corporate_invoice_get"];
@@ -1483,14 +1485,45 @@ export interface components {
          * @enum {string}
          */
         CorporateInvitationStatusDto: "not_sent" | "no_email" | "queued" | "sent" | "expired" | "send_failed" | "accepted" | "declined" | "cancelled";
-        /** @description Rekening tujuan pembayaran (salinan saat terbit, KEPUTUSAN-1323; arah dana menunggu PT-59/L-21). */
-        CorporateInvoiceBankAccountDto: {
-            /** @example PT Contoh Penerima */
-            account_holder: string;
-            /** @example 0000012345 */
-            account_number: string;
-            /** @example Bank Contoh */
-            bank_name: string;
+        /**
+         * @description Rincian harga klinik dan biaya platform Ruang Sehat (US-1909 AC1, pengecualian korporat AB-13), dari harga dan pajak
+         *     yang dikunci saat konfirmasi (AB-81); sama dengan ringkasan pesanan (US-1906 AC1).
+         */
+        CorporateInvoiceBreakdownDto: {
+            /**
+             * Format: int32
+             * @description Jumlah peserta yang ditagih.
+             * @example 10
+             */
+            billed_participants: number;
+            /**
+             * Format: int64
+             * @description Harga layanan klinik x jumlah ditagih.
+             * @example 1000000
+             */
+            partner_amount_idr: number;
+            /** @description PPN bagian klinik. */
+            partner_tax: components["schemas"]["CorporateInvoicePartyTaxDto"];
+            /**
+             * Format: int64
+             * @description Harga layanan klinik per peserta.
+             * @example 100000
+             */
+            partner_unit_price_idr: number;
+            /**
+             * Format: int64
+             * @description Biaya platform Ruang Sehat x jumlah ditagih.
+             * @example 100000
+             */
+            platform_fee_amount_idr: number;
+            /**
+             * Format: int64
+             * @description Biaya platform Ruang Sehat per peserta.
+             * @example 10000
+             */
+            platform_fee_unit_idr: number;
+            /** @description PPN bagian Ruang Sehat. */
+            platform_tax: components["schemas"]["CorporateInvoicePartyTaxDto"];
         };
         /** @description Data perusahaan pada invoice (salinan saat terbit, KEPUTUSAN-1323). */
         CorporateInvoiceCompanyDto: {
@@ -1508,7 +1541,7 @@ export interface components {
         CorporateInvoiceDetailDto: {
             /** @example 01890a5d-ac96-774b-bcce-b302099a8057 */
             b2b_invoice_id: string;
-            bank_account: components["schemas"]["CorporateInvoiceBankAccountDto"];
+            breakdown?: components["schemas"]["CorporateInvoiceBreakdownDto"] | null;
             company: components["schemas"]["CorporateInvoiceCompanyDto"];
             /** @example 01890a5d-ac96-774b-bcce-b302099a8056 */
             corporate_order_id: string;
@@ -1527,6 +1560,7 @@ export interface components {
             issue_date: string;
             /** Format: date-time */
             issued_at: string;
+            issuer?: components["schemas"]["CorporateInvoiceIssuerDto"] | null;
             lines: components["schemas"]["CorporateInvoiceLineDto"][];
             /**
              * Format: int32
@@ -1566,6 +1600,21 @@ export interface components {
         CorporateInvoiceEnvelope: {
             data: components["schemas"]["CorporateInvoiceDetailDto"];
             metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /** @description Klinik pelaksana sebagai penyedia jasa dan penerbit invoice (US-1909 AC1, ADR-036 butir 3), disalin saat terbit. */
+        CorporateInvoiceIssuerDto: {
+            /** @example Jl. Contoh No. 2, Jakarta Selatan, DKI Jakarta 12345 */
+            address: string;
+            /**
+             * @description Nama badan klinik.
+             * @example PT Klinik Contoh Sehat
+             */
+            legal_name: string;
+            /**
+             * @description NPWP klinik bila ada.
+             * @example 0123456789012345
+             */
+            npwp?: string | null;
         };
         /** @description Satu baris invoice: paket, jumlah, harga per peserta, jumlah harga. Tidak pernah menyebut peserta (AB-87). */
         CorporateInvoiceLineDto: {
@@ -1613,6 +1662,21 @@ export interface components {
             /** @description Cursor halaman berikutnya; `null` bila tidak ada. */
             next_cursor: string | null;
         };
+        /** @description PPN satu pihak (klinik atau Ruang Sehat). */
+        CorporateInvoicePartyTaxDto: {
+            status: components["schemas"]["CorporateInvoicePartyTaxStatusDto"];
+            /**
+             * Format: int64
+             * @example 110000
+             */
+            tax_idr: number;
+        };
+        /**
+         * @description Status PPN satu pihak di invoice. Netral: alasan PPN tidak dikenakan (status PKP atau pembebasan) tidak ditampilkan
+         *     (sama dengan ringkasan pesanan, review B-1 CR-057 Paket 1).
+         * @enum {string}
+         */
+        CorporateInvoicePartyTaxStatusDto: "charged" | "not_charged";
         /** @description Pilihan pembayaran satu invoice. */
         CorporateInvoicePaymentOptionsDto: {
             attempt?: components["schemas"]["CorporatePaymentAttemptDto"] | null;

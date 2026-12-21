@@ -930,8 +930,9 @@ pub(super) struct FinanceInvoiceRow {
     pub(super) issue_date: Date,
     pub(super) due_date: Date,
     pub(super) total_idr: i64,
-    pub(super) bank_name: String,
-    pub(super) bank_account_number: String,
+    /// Rekening invoice lama (transfer manual); `None` untuk invoice atas nama klinik (US-1909 AC7).
+    pub(super) bank_name: Option<String>,
+    pub(super) bank_account_number: Option<String>,
     pub(super) status: String,
     pub(super) order_status: Option<String>,
 }

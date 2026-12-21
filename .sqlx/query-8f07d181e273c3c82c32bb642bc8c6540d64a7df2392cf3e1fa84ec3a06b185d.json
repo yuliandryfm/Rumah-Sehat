@@ -1,0 +1,31 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.b2b_invoice (id, created_by, invoice_number, corporate_client_id, corporate_order_id, replaces_invoice_id, issued_at, issue_date, payment_term_days, due_date, company_legal_name, company_npwp, company_office_address, subtotal_idr, tax_treatment, tax_rate_bp, tax_idr, total_idr) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Timestamptz",
+        "Date",
+        "Int4",
+        "Date",
+        "Text",
+        "Text",
+        "Text",
+        "Int8",
+        "Text",
+        "Int4",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "8f07d181e273c3c82c32bb642bc8c6540d64a7df2392cf3e1fa84ec3a06b185d"
+}

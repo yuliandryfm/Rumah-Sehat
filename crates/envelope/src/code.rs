@@ -308,13 +308,13 @@ pub mod codes {
         StatusCode::CONFLICT,
         "Harga atau ketersediaan paket berubah. Tinjau ringkasan terbaru lalu konfirmasi ulang",
     );
-    /// Penagihan korporat belum aktif (rekening tujuan invoice belum dikonfigurasi, PT-59): konfirmasi pesanan dan
-    /// invoice pengganti ditolak tanpa efek, karena setiap pesanan terkonfirmasi wajib punya invoice (US-1906 AC2;
-    /// CR-047 Paket 5a, KEPUTUSAN-1321).
+    /// Penagihan korporat belum aktif (rekening tujuan transfer manual belum dikonfigurasi): pencatatan mutasi bank
+    /// US-1910 ditolak tanpa efek. Sejak US-1909 AC7 (CR-057 Paket 4A) invoice terbit atas nama klinik tanpa rekening,
+    /// jadi konfirmasi pesanan dan invoice pengganti tidak lagi memakai kode ini (dulu KEPUTUSAN-1321).
     pub const CORPORATE_BILLING_INACTIVE: ResponseCode = ResponseCode::new(
         "3124",
         StatusCode::CONFLICT,
-        "Penagihan korporat belum aktif sehingga pesanan belum dapat dikonfirmasi. Hubungi kami",
+        "Penagihan korporat belum aktif sehingga mutasi bank belum dapat dicatat. Hubungi kami",
     );
     /// Invoice pengganti untuk perusahaan yang sudah dihapus lunak ditolak tanpa efek: invoice lama tidak dibatalkan
     /// dan tetap berlaku (CR-047 Paket 5b, TD-443; keputusan orkestrator Q3 = A, KEPUTUSAN-1373).

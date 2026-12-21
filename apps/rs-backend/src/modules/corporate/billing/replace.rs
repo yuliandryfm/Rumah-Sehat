@@ -7,7 +7,7 @@
 //!    perusahaan yang sudah dihapus lunak ditolak `409` `3125` tanpa efek (TD-443, KEPUTUSAN-1373);
 //! 2. status Dibatalkan dengan kode alasan lewat `status_flow` di savepoint;
 //! 3. invoice pengganti terbit lewat [`super::service::issue_in_tx`]: nominal dari harga terkunci yang sama, data
-//!    perusahaan dan rekening disalin ulang saat itu, jatuh tempo dihitung dari tanggal terbit pengganti, email
+//!    perusahaan dan klinik penerbit disalin ulang saat itu (tanpa rekening tujuan, US-1909 AC7), jatuh tempo dihitung dari tanggal terbit pengganti, email
 //!    `corporate_invoice_issued` ke HR (TD-421 butir 1);
 //! 4. event E-08 pembatalan dan penerbitan, bertenant perusahaan.
 //!
@@ -73,9 +73,6 @@ pub(super) async fn replace(
             observability::security::AccessDenial::RoleNotAllowed,
         );
         return Err(CorporateError::Forbidden);
-    }
-    if billing.account().is_none() {
-        return Err(CorporateError::BillingInactive);
     }
     let ip = principal.client_ip().ok_or_else(|| {
         tracing::error!(route = REPLACE_ROUTE, "client_ip_missing");

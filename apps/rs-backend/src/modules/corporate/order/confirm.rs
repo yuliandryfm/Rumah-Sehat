@@ -31,8 +31,8 @@
 //! 7. snapshot peserta (`corporate_order_participant`) dan grup terpilih (`corporate_order_group_snapshot`) dari
 //!    himpunan yang sama (US-1906 AC2, CR-051 P4); peserta yang berubah di antara hitungan dan penulisan = `3131`.
 //!
-//! Penagihan tidak aktif (rekening tujuan belum dikonfigurasi, PT-59) = `409` `3124` tanpa efek, karena pesanan tanpa
-//! invoice melanggar AC2 (KEPUTUSAN-1321). Ulangan pesanan yang sudah dibuat tetap dijawab.
+//! Invoice terbit atas nama klinik tanpa rekening tujuan (US-1909 AC7, ADR-036 butir 3), sehingga rekening dari
+//! konfigurasi tidak lagi menjadi syarat konfirmasi (dulu `3124`, KEPUTUSAN-1321).
 //!
 //! Galat di langkah mana pun membatalkan seluruhnya, sehingga tidak ada pesanan tanpa status, tanpa harga terkunci, atau
 //! tanpa event (TD-354 butir 1). Peta galat jalur tulis status mengikuti TD-352 butir 4.
@@ -621,10 +621,6 @@ pub(super) async fn confirm(
     let ip = client_ip(scope)?;
     if let Some(outcome) = replay(pool, scope, quote_id, &request).await? {
         return Ok(outcome);
-    }
-    // KEPUTUSAN-1321: tanpa rekening tujuan tidak ada invoice, jadi tidak ada pesanan (US-1906 AC2).
-    if billing.account().is_none() {
-        return Err(CorporateError::BillingInactive);
     }
     participants::require_owned_groups(pool, scope, CONFIRM_ROUTE, &request.selection).await?;
     let billing = billing.clone();

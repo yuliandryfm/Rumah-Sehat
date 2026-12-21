@@ -1356,6 +1356,76 @@ SELECT pg_temp.uji_tolak('A20 NEG pekerja privasi membaca invoice', 'rs_privacy_
 SELECT pg_temp.uji_tolak('A20 NEG relay audit membaca invoice', 'rs_audit_relay_login',
   'SELECT id FROM app.b2b_invoice', '42501', 'permission denied for table b2b_invoice');
 
+-- CR-057 Paket 4A (migrasi 20261221100000; US-1909 AC1, AC7, ADR-036 butir 3): invoice atas nama klinik tanpa rekening
+-- tujuan wajib punya salinan penerbit di transaksi yang sama (constraint trigger tertunda), penerbit hanya untuk invoice
+-- tanpa rekening, klinik = klinik harga terkunci, NPWP = profil pajak terkunci, tenant ikut invoice. Invoice a22a5 =
+-- pesanan a2262 (perusahaan a2212, harga terkunci bebas PPN a2293, kunci pajak a22b2 dengan profil a22a1).
+CREATE FUNCTION pg_temp.a20_inv_gw(p_ubah jsonb) RETURNS app.b2b_invoice
+LANGUAGE sql AS $f$
+  SELECT (pg_temp.a20_inv(jsonb_build_object(
+    'id', '00000000-0000-7000-8000-0000000a22a5', 'invoice_number', 'IV-261206-7K3QXV',
+    'corporate_client_id', '00000000-0000-7000-8000-0000000a2212', 'corporate_order_id', '00000000-0000-7000-8000-0000000a2262',
+    'bank_name', NULL, 'bank_account_holder', NULL, 'bank_account_number', NULL,
+    'subtotal_idr', 1100000, 'tax_treatment', 'exempt', 'tax_idr', 0, 'total_idr', 1100000) || p_ubah)).*
+$f$;
+CREATE FUNCTION pg_temp.a20_issuer(p_ubah jsonb) RETURNS app.b2b_invoice_issuer
+LANGUAGE sql AS $f$
+  SELECT jsonb_populate_record(NULL::app.b2b_invoice_issuer, jsonb_build_object(
+    'id', '00000000-0000-7000-8000-0000000a22e1', 'created_at', now(), 'created_by', '00000000-0000-7000-8000-0000000a2201',
+    'b2b_invoice_id', '00000000-0000-7000-8000-0000000a22a5', 'corporate_client_id', '00000000-0000-7000-8000-0000000a2212',
+    'partner_id', '00000000-0000-7000-8000-0000000a2221', 'issuer_legal_name', 'PT Klinik Pesanan Sintetis',
+    'issuer_address', 'Jl. Uji 2, Jakarta Selatan, DKI Jakarta', 'issuer_npwp', '0000000000000001') || p_ubah)
+$f$;
+SELECT pg_temp.uji_tolak('A20 NEG Paket 4A: rekening terisi sebagian', 'rs_api',
+  $q$INSERT INTO app.b2b_invoice SELECT (pg_temp.a20_inv_gw('{"bank_name": "Bank Uji"}'::jsonb)).*$q$,
+  '23514', 'ck_b2b_invoice_bank_all_or_none');
+SELECT pg_temp.uji_tolak('A20 NEG Paket 4A: invoice tanpa rekening dan tanpa penerbit ditolak saat diperiksa (tertunda)', 'rs_api',
+  $q$INSERT INTO app.b2b_invoice SELECT (pg_temp.a20_inv_gw('{}'::jsonb)).*;
+     SET CONSTRAINTS app.tg_b2b_invoice_requires_issuer IMMEDIATE$q$,
+  '23514', 'ck_b2b_invoice_issuer_required');
+SET CONSTRAINTS app.tg_b2b_invoice_requires_issuer DEFERRED;
+SELECT pg_temp.uji_tolak('A20 NEG Paket 4A: penerbit untuk invoice lama yang memuat rekening', 'rs_api',
+  $q$INSERT INTO app.b2b_invoice_issuer SELECT (pg_temp.a20_issuer('{"b2b_invoice_id": "00000000-0000-7000-8000-0000000a22a3", "corporate_client_id": "00000000-0000-7000-8000-0000000a2211"}'::jsonb)).*$q$,
+  '23514', 'ck_b2b_inv_issuer_invoice_without_bank');
+SELECT pg_temp.uji_boleh('A20 rs_api menerbitkan invoice tanpa rekening (kanal payment gateway)', 'rs_api',
+  $q$INSERT INTO app.b2b_invoice SELECT (pg_temp.a20_inv_gw('{}'::jsonb)).*$q$, 1);
+SELECT pg_temp.uji_tolak('A20 NEG Paket 4A: penerbit dengan perusahaan lain (FK komposit tenant)', 'rs_api',
+  $q$INSERT INTO app.b2b_invoice_issuer SELECT (pg_temp.a20_issuer('{"corporate_client_id": "00000000-0000-7000-8000-0000000a2211"}'::jsonb)).*$q$,
+  '23503', 'fk_b2b_inv_issuer_b2b_invoice_id_corporate_client_id');
+SELECT pg_temp.uji_tolak('A20 NEG Paket 4A: penerbit bukan klinik harga terkunci', 'rs_api',
+  $q$INSERT INTO app.b2b_invoice_issuer SELECT (pg_temp.a20_issuer('{"partner_id": "00000000-0000-7000-8000-0000000a2222"}'::jsonb)).*$q$,
+  '23514', 'ck_b2b_inv_issuer_partner_matches_price_lock');
+SELECT pg_temp.uji_tolak('A20 NEG Paket 4A: NPWP penerbit berbeda dari profil pajak terkunci', 'rs_api',
+  $q$INSERT INTO app.b2b_invoice_issuer SELECT (pg_temp.a20_issuer('{"issuer_npwp": "0000000000000002"}'::jsonb)).*$q$,
+  '23514', 'ck_b2b_inv_issuer_npwp_matches_tax_lock');
+SELECT pg_temp.uji_tolak('A20 NEG Paket 4A: NPWP penerbit kosong padahal profil terkunci ber-NPWP', 'rs_api',
+  $q$INSERT INTO app.b2b_invoice_issuer SELECT (pg_temp.a20_issuer('{"issuer_npwp": null}'::jsonb)).*$q$,
+  '23514', 'ck_b2b_inv_issuer_npwp_matches_tax_lock');
+SELECT pg_temp.uji_tolak('A20 NEG Paket 4A: nama penerbit kosong', 'rs_api',
+  $q$INSERT INTO app.b2b_invoice_issuer SELECT (pg_temp.a20_issuer('{"issuer_legal_name": " "}'::jsonb)).*$q$,
+  '23514', 'ck_b2b_inv_issuer_legal_name');
+SELECT pg_temp.uji_tolak('A20 NEG Paket 4A: alamat penerbit lebih dari 800 karakter', 'rs_api',
+  format($q$INSERT INTO app.b2b_invoice_issuer SELECT (pg_temp.a20_issuer('{"issuer_address": "%s"}'::jsonb)).*$q$, repeat('x', 801)),
+  '23514', 'ck_b2b_inv_issuer_address');
+SELECT pg_temp.uji_boleh('A20 rs_api menyalin penerbit klinik untuk invoice tanpa rekening', 'rs_api',
+  $q$INSERT INTO app.b2b_invoice_issuer SELECT (pg_temp.a20_issuer('{}'::jsonb)).*$q$, 1);
+SELECT pg_temp.uji_boleh('A20 Paket 4A: invoice tanpa rekening punya penerbit (constraint trigger diperiksa sekarang)', 'rs_api',
+  'SET CONSTRAINTS app.tg_b2b_invoice_requires_issuer IMMEDIATE');
+SET CONSTRAINTS app.tg_b2b_invoice_requires_issuer DEFERRED;
+SELECT pg_temp.uji_tolak('A20 NEG Paket 4A: penerbit kedua untuk invoice yang sama', 'rs_api',
+  $q$INSERT INTO app.b2b_invoice_issuer SELECT (pg_temp.a20_issuer('{"id": "00000000-0000-7000-8000-0000000a22e2"}'::jsonb)).*$q$,
+  '23505', 'uq_b2b_inv_issuer_b2b_invoice_id');
+SELECT pg_temp.uji_tolak('A20 NEG Paket 4A: rs_api UPDATE penerbit (Transaksi, ADR-004)', 'rs_api',
+  'UPDATE app.b2b_invoice_issuer SET issuer_legal_name = ''x''', '42501', 'permission denied for table b2b_invoice_issuer');
+SELECT pg_temp.uji_tolak('A20 NEG Paket 4A: rs_api DELETE penerbit (Transaksi, ADR-004)', 'rs_api',
+  'DELETE FROM app.b2b_invoice_issuer', '42501', 'permission denied for table b2b_invoice_issuer');
+SELECT pg_temp.uji_tolak('A20 NEG Paket 4A: pemilik UPDATE penerbit ditolak trigger', 'rs_migration',
+  'UPDATE app.b2b_invoice_issuer SET created_by = NULL', '42501', '^immutable_violation: UPDATE on app\.b2b_invoice_issuer rejected$');
+SELECT pg_temp.uji_tolak('A20 NEG Paket 4A: pemilik TRUNCATE penerbit ditolak trigger', 'rs_migration',
+  'TRUNCATE app.b2b_invoice_issuer', '42501', '^immutable_violation: TRUNCATE on app\.b2b_invoice_issuer rejected$');
+SELECT pg_temp.uji_tolak('A20 NEG Paket 4A: pekerja privasi membaca penerbit', 'rs_privacy_worker_login',
+  'SELECT id FROM app.b2b_invoice_issuer', '42501', 'permission denied for table b2b_invoice_issuer');
+
 -- US-1910 (migrasi 20261207950000; KEPUTUSAN-1540..1550): perilaku mutasi bank (T/R/P) dan alokasi pembayaran (T/R/P)
 -- di atas invoice pengganti a22a3: kunci unik hidup, empat mata, pemeriksaan rekening koran, batas sisa mutasi dan
 -- invoice (Q2 = b), Lunas hanya bila alokasi Berlaku = total, pembalik alokasi invoice Lunas ditolak database, pembalik
@@ -1689,7 +1759,7 @@ SELECT pg_temp.uji_nol('A20 invoice: kolom persis (STD-T, STD-R tanpa catatan, S
              'id:uuid:nn,created_at:timestamp with time zone:nn,created_by:uuid:n,invoice_number:text:nn,corporate_client_id:uuid:nn,'
              || 'corporate_order_id:uuid:nn,replaces_invoice_id:uuid:n,issued_at:timestamp with time zone:nn,issue_date:date:nn,'
              || 'payment_term_days:integer:nn,due_date:date:nn,company_legal_name:text:nn,company_npwp:text:nn,'
-             || 'company_office_address:text:nn,bank_name:text:nn,bank_account_holder:text:nn,bank_account_number:text:nn,'
+             || 'company_office_address:text:nn,bank_name:text:n,bank_account_holder:text:n,bank_account_number:text:n,'
              || 'subtotal_idr:bigint:nn,tax_treatment:text:nn,tax_rate_bp:integer:nn,tax_idr:bigint:nn,total_idr:bigint:nn'),
             ('b2b_invoice_line',
              'id:uuid:nn,created_at:timestamp with time zone:nn,created_by:uuid:n,b2b_invoice_id:uuid:nn,line_no:integer:nn,'
@@ -1775,7 +1845,7 @@ SELECT pg_temp.uji_nol('A20 invoice: FK persis tanpa CASCADE (pesanan + tenant, 
 SELECT pg_temp.uji_nol('A20 invoice: trigger persis (penolak T/R, sumber nominal, rantai versi, proyeksi maju saja)',
   ARRAY(SELECT format('%s: %s', v.t, coalesce(s.x, '<kosong>'))
           FROM (VALUES
-            ('b2b_invoice', 'tg_b2b_invoice_from_price_lock,tg_b2b_invoice_reject_truncate,tg_b2b_invoice_reject_ud'),
+            ('b2b_invoice', 'tg_b2b_invoice_from_price_lock,tg_b2b_invoice_reject_truncate,tg_b2b_invoice_reject_ud,tg_b2b_invoice_requires_issuer'),
             ('b2b_invoice_line', 'tg_b2b_inv_line_reject_truncate,tg_b2b_inv_line_reject_ud'),
             ('b2b_invoice_status_event', 'tg_b2b_inv_status_event_reject_truncate,tg_b2b_inv_status_event_reject_ud,tg_b2b_inv_status_event_version_chain'),
             ('b2b_invoice_state', 'tg_b2b_inv_state_forward_only,tg_b2b_inv_state_payment_guard')) v(t, harap)
@@ -2897,6 +2967,64 @@ SELECT pg_temp.uji_nol('A20 US-1926: komentar kelas T, hak persis rs_app S,I, FK
         UNION ALL
         SELECT 'fungsi penjaga bukan SECURITY INVOKER atau dapat dieksekusi PUBLIC'
           FROM pg_proc p WHERE p.oid = 'app.fn_b2b_tax_inv_ref_guard()'::regprocedure
+           AND (p.prosecdef OR has_function_privilege('public', p.oid, 'EXECUTE'))));
+
+-- 15b. CR-057 Paket 4A (migrasi 20261221100000; US-1909 AC1, AC7, ADR-036 butir 3): b2b_invoice_issuer (T) dan
+-- pasangan kanal invoice (rekening NULL <=> ada penerbit). Perilaku di blok bagian 6.
+SELECT pg_temp.uji_nol('A20 Paket 4A: komentar kelas T, kolom, hak persis rs_app S,I, FK, CHECK/UQ, index, trigger, fungsi penjaga',
+  ARRAY(SELECT format('komentar: %s', coalesce(obj_description('app.b2b_invoice_issuer'::regclass, 'pg_class'), '<tidak ada>'))
+         WHERE obj_description('app.b2b_invoice_issuer'::regclass, 'pg_class') IS DISTINCT FROM 'class:T module:korporat alias:b2b_inv_issuer'
+        UNION ALL
+        SELECT format('kolom: %s', coalesce(c.x, '<kosong>'))
+          FROM (SELECT string_agg(attname || ':' || format_type(atttypid, atttypmod) || ':' || CASE WHEN attnotnull THEN 'nn' ELSE 'n' END,
+                                  ',' ORDER BY attnum) AS x
+                  FROM pg_attribute WHERE attrelid = 'app.b2b_invoice_issuer'::regclass AND attnum > 0 AND NOT attisdropped) c
+         WHERE c.x IS DISTINCT FROM
+           'id:uuid:nn,created_at:timestamp with time zone:nn,created_by:uuid:n,b2b_invoice_id:uuid:nn,corporate_client_id:uuid:nn,'
+           || 'partner_id:uuid:nn,issuer_legal_name:text:nn,issuer_address:text:nn,issuer_npwp:text:n'
+        UNION ALL
+        SELECT format('hak: %s', coalesce(a.k, '<kosong>'))
+          FROM (SELECT string_agg(CASE WHEN x.grantee = 0 THEN 'PUBLIC' ELSE pg_get_userbyid(x.grantee) END || ':' || x.privilege_type,
+                                  ',' ORDER BY 1) AS k
+                  FROM pg_class c, aclexplode(c.relacl) x
+                 WHERE c.oid = 'app.b2b_invoice_issuer'::regclass AND x.grantee <> c.relowner) a
+         WHERE a.k IS DISTINCT FROM 'rs_app:INSERT,rs_app:SELECT'
+        UNION ALL
+        SELECT format('FK: %s', coalesce(f.x, '<kosong>'))
+          FROM (SELECT string_agg(conname || '=' || pg_get_constraintdef(oid), ';' ORDER BY conname) AS x FROM pg_constraint
+                 WHERE conrelid = 'app.b2b_invoice_issuer'::regclass AND contype = 'f') f
+         WHERE f.x IS DISTINCT FROM
+           'fk_b2b_inv_issuer_b2b_invoice_id_corporate_client_id=FOREIGN KEY (b2b_invoice_id, corporate_client_id) REFERENCES app.b2b_invoice(id, corporate_client_id);'
+           || 'fk_b2b_inv_issuer_created_by=FOREIGN KEY (created_by) REFERENCES app.account(id);'
+           || 'fk_b2b_inv_issuer_partner_id=FOREIGN KEY (partner_id) REFERENCES app.partner(id)'
+        UNION ALL
+        SELECT format('CHECK/UQ: %s', coalesce(k.x, '<kosong>'))
+          FROM (SELECT string_agg(conname, ',' ORDER BY conname) AS x FROM pg_constraint
+                 WHERE conrelid = 'app.b2b_invoice_issuer'::regclass AND contype IN ('c', 'u')) k
+         WHERE k.x IS DISTINCT FROM
+           'ck_b2b_inv_issuer_address,ck_b2b_inv_issuer_legal_name,ck_b2b_inv_issuer_npwp,uq_b2b_inv_issuer_b2b_invoice_id'
+        UNION ALL
+        SELECT pg_temp.uji_indeks('app.b2b_invoice_issuer', ARRAY[
+          'CREATE UNIQUE INDEX pk_b2b_invoice_issuer ON app.b2b_invoice_issuer USING btree (id)',
+          'CREATE UNIQUE INDEX uq_b2b_inv_issuer_b2b_invoice_id ON app.b2b_invoice_issuer USING btree (b2b_invoice_id)'])
+        UNION ALL
+        SELECT format('trigger: %s', coalesce(t.x, '<kosong>'))
+          FROM (SELECT string_agg(tgname::text, ',' ORDER BY tgname) AS x FROM pg_trigger
+                 WHERE tgrelid = 'app.b2b_invoice_issuer'::regclass AND NOT tgisinternal) t
+         WHERE t.x IS DISTINCT FROM 'tg_b2b_inv_issuer_guard,tg_b2b_invoice_issuer_reject_truncate,tg_b2b_invoice_issuer_reject_ud'
+        UNION ALL
+        SELECT 'b2b_invoice: ck_b2b_invoice_bank_all_or_none tidak ada atau belum VALID'
+         WHERE NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'app.b2b_invoice'::regclass
+                              AND conname = 'ck_b2b_invoice_bank_all_or_none' AND convalidated)
+        UNION ALL
+        SELECT 'tg_b2b_invoice_requires_issuer bukan constraint trigger AFTER INSERT DEFERRABLE INITIALLY DEFERRED'
+         WHERE NOT EXISTS (SELECT 1 FROM pg_trigger g JOIN pg_constraint c ON c.oid = g.tgconstraint
+                            WHERE g.tgrelid = 'app.b2b_invoice'::regclass AND g.tgname = 'tg_b2b_invoice_requires_issuer'
+                              AND c.condeferrable AND c.condeferred
+                              AND g.tgfoid = 'app.fn_b2b_invoice_requires_issuer'::regproc)
+        UNION ALL
+        SELECT format('fungsi %s SECURITY DEFINER atau dapat dieksekusi PUBLIC', p.oid::regprocedure)
+          FROM pg_proc p WHERE p.oid IN ('app.fn_b2b_inv_issuer_guard()'::regprocedure, 'app.fn_b2b_invoice_requires_issuer()'::regprocedure)
            AND (p.prosecdef OR has_function_privilege('public', p.oid, 'EXECUTE'))));
 
 -- 16. KEPUTUSAN-1791 (migrasi 20261217800000; PT-63 sebagian): corporate_order_schedule_change (T), perubahan jadwal

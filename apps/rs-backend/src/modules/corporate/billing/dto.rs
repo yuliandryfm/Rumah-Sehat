@@ -3,7 +3,10 @@
 //! peserta.
 
 use super::domain::{CancelReason, InvoiceStatus};
-use super::read::{InvoiceDetailView, InvoiceLinkView, InvoiceSummaryView, OverdueSummaryView};
+use super::read::{
+    InvoiceBreakdownView, InvoiceDetailView, InvoiceLinkView, InvoiceSummaryView,
+    OverdueSummaryView, PartyTaxView,
+};
 use super::service::{CurrentInvoiceView, IssuedInvoice};
 use super::tax_invoice_ref::{ActiveTaxInvoiceRef, TaxInvoiceRefView};
 use crate::modules::corporate::error::CorporateError;
@@ -391,15 +394,88 @@ pub(super) struct CorporateInvoiceCompanyDto {
     office_address: String,
 }
 
-/// Rekening tujuan pembayaran (salinan saat terbit, KEPUTUSAN-1323; arah dana menunggu PT-59/L-21).
+/// Klinik pelaksana sebagai penyedia jasa dan penerbit invoice (US-1909 AC1, ADR-036 butir 3), disalin saat terbit.
 #[derive(Debug, Serialize, ToSchema)]
-pub(super) struct CorporateInvoiceBankAccountDto {
-    #[schema(example = "Bank Contoh")]
-    bank_name: String,
-    #[schema(example = "PT Contoh Penerima")]
-    account_holder: String,
-    #[schema(example = "0000012345")]
-    account_number: String,
+pub(super) struct CorporateInvoiceIssuerDto {
+    /// Nama badan klinik.
+    #[schema(example = "PT Klinik Contoh Sehat")]
+    legal_name: String,
+    #[schema(example = "Jl. Contoh No. 2, Jakarta Selatan, DKI Jakarta 12345")]
+    address: String,
+    /// NPWP klinik bila ada.
+    #[schema(example = "0123456789012345")]
+    npwp: Option<String>,
+}
+
+/// Status PPN satu pihak di invoice. Netral: alasan PPN tidak dikenakan (status PKP atau pembebasan) tidak ditampilkan
+/// (sama dengan ringkasan pesanan, review B-1 CR-057 Paket 1).
+#[derive(Debug, Clone, Copy, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum CorporateInvoicePartyTaxStatusDto {
+    /// Dikenakan (nominal boleh 0 bila tarif 0).
+    Charged,
+    /// Tidak dikenakan.
+    NotCharged,
+}
+
+/// PPN satu pihak (klinik atau Ruang Sehat).
+#[derive(Debug, Serialize, ToSchema)]
+pub(super) struct CorporateInvoicePartyTaxDto {
+    status: CorporateInvoicePartyTaxStatusDto,
+    #[schema(example = 110000)]
+    tax_idr: i64,
+}
+
+/// Rincian harga klinik dan biaya platform Ruang Sehat (US-1909 AC1, pengecualian korporat AB-13), dari harga dan pajak
+/// yang dikunci saat konfirmasi (AB-81); sama dengan ringkasan pesanan (US-1906 AC1).
+#[derive(Debug, Serialize, ToSchema)]
+pub(super) struct CorporateInvoiceBreakdownDto {
+    /// Harga layanan klinik per peserta.
+    #[schema(example = 100000)]
+    partner_unit_price_idr: i64,
+    /// Jumlah peserta yang ditagih.
+    #[schema(example = 10)]
+    billed_participants: i32,
+    /// Harga layanan klinik x jumlah ditagih.
+    #[schema(example = 1000000)]
+    partner_amount_idr: i64,
+    /// Biaya platform Ruang Sehat per peserta.
+    #[schema(example = 10000)]
+    platform_fee_unit_idr: i64,
+    /// Biaya platform Ruang Sehat x jumlah ditagih.
+    #[schema(example = 100000)]
+    platform_fee_amount_idr: i64,
+    /// PPN bagian klinik.
+    partner_tax: CorporateInvoicePartyTaxDto,
+    /// PPN bagian Ruang Sehat.
+    platform_tax: CorporateInvoicePartyTaxDto,
+}
+
+impl From<&PartyTaxView> for CorporateInvoicePartyTaxDto {
+    fn from(p: &PartyTaxView) -> Self {
+        Self {
+            status: if p.charged {
+                CorporateInvoicePartyTaxStatusDto::Charged
+            } else {
+                CorporateInvoicePartyTaxStatusDto::NotCharged
+            },
+            tax_idr: p.tax_idr,
+        }
+    }
+}
+
+impl From<&InvoiceBreakdownView> for CorporateInvoiceBreakdownDto {
+    fn from(b: &InvoiceBreakdownView) -> Self {
+        Self {
+            partner_unit_price_idr: b.partner_unit_price_idr,
+            billed_participants: b.billed_participants,
+            partner_amount_idr: b.partner_amount_idr(),
+            platform_fee_unit_idr: b.platform_fee_unit_idr,
+            platform_fee_amount_idr: b.platform_fee_amount_idr(),
+            partner_tax: (&b.partner_tax).into(),
+            platform_tax: (&b.platform_tax).into(),
+        }
+    }
 }
 
 /// Satu baris invoice: paket, jumlah, harga per peserta, jumlah harga. Tidak pernah menyebut peserta (AB-87).
@@ -479,7 +555,11 @@ pub(super) struct CorporateInvoiceDetailDto {
     tax_idr: i64,
     #[schema(example = 3080250)]
     total_idr: i64,
-    bank_account: CorporateInvoiceBankAccountDto,
+    /// Klinik penerbit invoice (US-1909 AC1). `null` untuk invoice lama yang terbit sebelum invoice atas nama klinik
+    /// (CR-057). Invoice tidak memuat rekening tujuan; pembayaran hanya lewat menu Tagihan (US-1909 AC7).
+    issuer: Option<CorporateInvoiceIssuerDto>,
+    /// Rincian harga klinik, biaya platform Ruang Sehat, dan PPN per pihak; ada bila `issuer` ada.
+    breakdown: Option<CorporateInvoiceBreakdownDto>,
     /// Invoice yang digantikan invoice ini.
     replaces: Option<CorporateInvoiceLinkDto>,
     /// Invoice pengganti bila invoice ini Dibatalkan dan diganti.
@@ -548,11 +628,12 @@ impl CorporateInvoiceDetailDto {
             tax_rate_bp: v.tax_rate_bp,
             tax_idr: v.tax_idr,
             total_idr: v.total_idr,
-            bank_account: CorporateInvoiceBankAccountDto {
-                bank_name: v.bank_name,
-                account_holder: v.bank_account_holder,
-                account_number: v.bank_account_number,
-            },
+            breakdown: v.breakdown.as_ref().map(Into::into),
+            issuer: v.issuer.map(|i| CorporateInvoiceIssuerDto {
+                legal_name: i.legal_name,
+                address: i.address,
+                npwp: i.npwp,
+            }),
             replaces: v.replaces.map(Into::into),
             replaced_by: v.replaced_by.map(Into::into),
             tax_invoice: v

@@ -120,7 +120,7 @@ export const ERROR_CODES: Readonly<Record<string, { readonly http: number; reado
   "3121": { http: 409, message: "Jumlah peserta melebihi maksimal paket. Hubungi kami untuk pesanan dengan peserta lebih banyak" },
   "3122": { http: 409, message: "Pesanan belum dapat dibuat karena pengaturan pajak belum lengkap. Hubungi kami" },
   "3123": { http: 409, message: "Harga atau ketersediaan paket berubah. Tinjau ringkasan terbaru lalu konfirmasi ulang" },
-  "3124": { http: 409, message: "Penagihan korporat belum aktif sehingga pesanan belum dapat dikonfirmasi. Hubungi kami" },
+  "3124": { http: 409, message: "Penagihan korporat belum aktif sehingga mutasi bank belum dapat dicatat. Hubungi kami" },
   "3125": { http: 409, message: "Perusahaan sudah dihapus sehingga invoice tidak dapat diganti. Invoice lama tetap berlaku" },
   "3126": { http: 409, message: "Data peserta sama dengan peserta lain di perusahaan Anda" },
   "3127": { http: 409, message: "Data peserta sudah diubah. Muat ulang lalu ulangi" },

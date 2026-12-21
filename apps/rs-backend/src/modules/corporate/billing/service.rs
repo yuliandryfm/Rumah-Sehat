@@ -2,7 +2,9 @@
 //! berlaku pesanan untuk HR.
 //!
 //! [`issue_in_tx`] dipanggil di dalam `audit::in_audited_tx` pemanggil (konfirmasi pesanan dan invoice pengganti):
-//! 1. rekening tujuan dari konfigurasi; tanpa rekening = penagihan tidak aktif `3124` (KEPUTUSAN-1321);
+//! 1. invoice atas nama klinik pelaksana tanpa rekening tujuan (US-1909 AC1, AC7; ADR-036 butir 3): identitas klinik
+//!    disalin ke `b2b_invoice_issuer` di transaksi yang sama; rekening dari konfigurasi tidak dipakai lagi (dulu
+//!    KEPUTUSAN-1321/1324, kini hanya untuk jalur transfer manual US-1910 yang tidak dipakai korporat);
 //! 2. salinan data perusahaan dan nominal harga terkunci (KEPUTUSAN-1323, AB-81); trigger database memeriksa ulang
 //!    nominal terhadap harga terkunci;
 //! 3. nomor `IV-YYMMDD-XXXXXX` acak di savepoint, dibangkitkan ulang saat bentrok (KEPUTUSAN-1320, skema fisik §8);
@@ -21,15 +23,17 @@ use super::domain::{
     due_date, effective_status, invoice_number, wib_date,
 };
 use super::repo::{
-    self, INVOICE_NUMBER_UNIQUE, InvoiceActor, InvoiceRepoError, InvoiceStatusStore, NewInvoice,
+    self, INVOICE_NUMBER_UNIQUE, InvoiceActor, InvoiceRepoError, InvoiceStatusStore, IssuerSource,
+    NewInvoice,
 };
+use crate::modules::catalog::api as catalog;
 use crate::modules::corporate::error::CorporateError;
 use crate::modules::notification::api::{CorporateNotificationEvent, enqueue_corporate};
 use audit::{
     Actor, AuditContext, AuditEvent, Code, EventCode, FieldChange, FieldRule, ObjectPolicy,
     ObjectRef, Outcome, Value,
 };
-use foundation::{Clock, CorrelationId, Idr, Sensitive, Uuid, new_id};
+use foundation::{Clock, CorrelationId, Idr, Uuid, new_id};
 use sqlx::{Connection, PgConnection, PgPool, Postgres, Transaction};
 use status_flow::{StatusStore, Step, TransitionError};
 use time::{Date, OffsetDateTime};
@@ -37,8 +41,8 @@ use time::{Date, OffsetDateTime};
 /// Percobaan nomor invoice saat bentrok (skema fisik §8: paling banyak 5).
 const NUMBER_ATTEMPTS: usize = 5;
 
-/// Kebijakan audit objek invoice (daftar izin before/after, ADR-009 butir 7). Nomor rekening hanya 4 digit terakhir
-/// (ADR-005); NPWP, nama, dan alamat perusahaan tidak terdaftar sehingga pustaka menolak event yang mencoba
+/// Kebijakan audit objek invoice (daftar izin before/after, ADR-009 butir 7). Klinik penerbit hanya ID-nya; NPWP, nama,
+/// dan alamat perusahaan maupun klinik tidak terdaftar sehingga pustaka menolak event yang mencoba
 /// mencatatnya. Nomor invoice tidak dicatat (memuat deret 6 digit tanggal, PRD §7.3); ID objek cukup.
 pub(super) static INVOICE_POLICY: ObjectPolicy = ObjectPolicy::non_clinical(
     "b2b_invoice",
@@ -49,7 +53,7 @@ pub(super) static INVOICE_POLICY: ObjectPolicy = ObjectPolicy::non_clinical(
         FieldRule::value("total_idr"),
         FieldRule::value("payment_term_days"),
         FieldRule::value("reason_code"),
-        FieldRule::last4("bank_account_number"),
+        FieldRule::value("issuer_partner_id"),
     ],
 );
 
@@ -74,7 +78,8 @@ pub(in crate::modules::corporate) struct IssuedInvoice {
     pub(in crate::modules::corporate) due_date: Date,
     pub(in crate::modules::corporate) payment_term_days: u16,
     pub(in crate::modules::corporate) total_idr: i64,
-    bank_account_number: String,
+    /// Klinik penerbit (US-1909 AC1).
+    issuer_partner_id: Uuid,
 }
 
 /// Galat jalur tulis status invoice.
@@ -197,7 +202,6 @@ pub(in crate::modules::corporate) async fn issue_in_tx(
     req: &IssueRequest,
     route: &'static str,
 ) -> Result<IssuedInvoice, CorporateError> {
-    let account = billing.account().ok_or(CorporateError::BillingInactive)?;
     let company = repo::company_snapshot(&mut *conn, req.corporate_client_id)
         .await
         .map_err(db)?
@@ -206,6 +210,24 @@ pub(in crate::modules::corporate) async fn issue_in_tx(
         .await
         .map_err(db)?
         .ok_or(CorporateError::Internal("invoice_price_lock_missing"))?;
+    let lock = repo::issuer_lock(&mut *conn, req.corporate_client_id, req.corporate_order_id)
+        .await
+        .map_err(db)?
+        .ok_or(CorporateError::Internal("invoice_issuer_missing"))?;
+    let partner =
+        catalog::corporate_invoice_issuer(&mut *conn, lock.partner_id, lock.partner_tax_profile_id)
+            .await
+            .map_err(|_| CorporateError::Database)?
+            .ok_or(CorporateError::Internal("invoice_issuer_missing"))?;
+    let issuer = IssuerSource {
+        partner_id: lock.partner_id,
+        legal_name: partner.legal_name,
+        address_line: partner.address_line,
+        city_name: partner.city_name,
+        province_name: partner.province_name,
+        postal_code: partner.postal_code,
+        npwp: partner.npwp,
+    };
     let issued_at: OffsetDateTime = clock.now();
     let issue_date = wib_date(issued_at);
     let term = billing.payment_term_days();
@@ -236,9 +258,6 @@ pub(in crate::modules::corporate) async fn issue_in_tx(
                 payment_term_days: i32::from(term),
                 due_date: due,
                 company: &company,
-                bank_name: account.bank_name(),
-                bank_account_holder: account.holder(),
-                bank_account_number: account.number(),
                 amounts: &amounts,
             },
         )
@@ -267,6 +286,26 @@ pub(in crate::modules::corporate) async fn issue_in_tx(
         }
     }
     let number = number.ok_or(CorporateError::Internal("invoice_number_exhausted"))?;
+    repo::insert_issuer(
+        &mut *conn,
+        new_id(),
+        created_by,
+        invoice_id,
+        req.corporate_client_id,
+        &issuer,
+    )
+    .await
+    .map_err(|e| {
+        let what = e
+            .as_database_error()
+            .and_then(|d| d.constraint())
+            .map(str::to_owned);
+        tracing::error!(
+            constraint = what.as_deref().unwrap_or("-"),
+            "b2b_invoice_issuer_insert_failed"
+        );
+        CorporateError::Database
+    })?;
     repo::insert_line(&mut *conn, new_id(), created_by, invoice_id, &amounts)
         .await
         .map_err(db)?;
@@ -313,7 +352,7 @@ pub(in crate::modules::corporate) async fn issue_in_tx(
         due_date: due,
         payment_term_days: term,
         total_idr: amounts.total_idr,
-        bank_account_number: account.number().to_string(),
+        issuer_partner_id: issuer.partner_id,
     })
 }
 
@@ -326,7 +365,7 @@ fn action(name: &str) -> Result<Code, CorporateError> {
 }
 
 /// Event E-08 `b2b_invoice_issued` (PRD §7.1 E-08: penagihan/pembayaran) bertenant perusahaan: status, pesanan,
-/// invoice yang digantikan, total, jangka jatuh tempo, dan 4 digit terakhir rekening tujuan (B2B-03).
+/// invoice yang digantikan, total, jangka jatuh tempo, dan ID klinik penerbit (tanpa rekening, US-1909 AC7).
 pub(in crate::modules::corporate) fn issued_event(
     actor: Actor,
     context: &AuditContext,
@@ -363,11 +402,9 @@ pub(in crate::modules::corporate) fn issued_event(
         Some(Value::Int(i64::from(invoice.payment_term_days))),
     ))
     .change(FieldChange::new(
-        "bank_account_number",
+        "issuer_partner_id",
         None,
-        Some(Value::digits(Sensitive::new(
-            invoice.bank_account_number.clone(),
-        ))),
+        Some(Value::Uuid(invoice.issuer_partner_id)),
     ));
     if let Some(old) = invoice.replaces_invoice_id {
         e = e.change(FieldChange::new(

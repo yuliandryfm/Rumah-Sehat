@@ -156,6 +156,8 @@ SELECT pg_temp.uji_nol('A19 trigger non-util di skema app hanya yang terdaftar d
                                              ('partner_bank_account', 'tg_partner_bank_account_guard'),  -- CR-057 P1A, kolom rekening tetap dan transisi status hanya lewat keputusan Verifikator (ADR-036 butir 12)
                                              ('corporate_order_tax_lock', 'tg_co_tax_lock_matches_price_lock'),  -- CR-057 P1B, kunci pajak = pengaturan berlaku saat harga dikunci (US-1926 AC2)
                                              ('corporate_order_price_lock', 'tg_co_price_lock_requires_tax_lock'),  -- CR-057 P1B, harga terkunci wajib punya kunci pajak (tertunda)
+                                             ('b2b_invoice_issuer', 'tg_b2b_inv_issuer_guard'),  -- CR-057 P4A, penerbit hanya untuk invoice tanpa rekening, klinik harga terkunci, NPWP profil terkunci (US-1909 AC1)
+                                             ('b2b_invoice', 'tg_b2b_invoice_requires_issuer'),  -- CR-057 P4A, invoice tanpa rekening wajib punya penerbit (tertunda, US-1909 AC7)
                                              ('order_price_lock', 'tg_order_price_lock_fee_guard'),  -- US-802 slice 2, tarif terkunci = tarif pasien metode yang sama (AB-12)
                                              ('payment_attempt', 'tg_payment_attempt_order_guard'),  -- US-802 slice 2, percobaan hanya atas pesanan Menunggu pembayaran, instruksi dalam PB-07
                                              ('payment_attempt_status_event', 'tg_payment_attempt_status_event_chain'),  -- US-802 slice 2, rantai versi riwayat percobaan pasien

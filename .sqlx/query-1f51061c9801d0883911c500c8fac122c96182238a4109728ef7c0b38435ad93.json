@@ -1,0 +1,89 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT p.legal_name, p.address_line, p.city_name, p.province_name, p.postal_code,\n                  tp.npwp AS \"npwp?\"\n           FROM app.partner p\n           LEFT JOIN app.partner_tax_profile tp ON tp.id = $2 AND tp.partner_id = p.id\n           WHERE p.id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "legal_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "partner",
+            "name": "legal_name"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "address_line",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "partner",
+            "name": "address_line"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "city_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "partner",
+            "name": "city_name"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "province_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "partner",
+            "name": "province_name"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "postal_code",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "partner",
+            "name": "postal_code"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "npwp?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "partner_tax_profile",
+            "name": "npwp"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      true,
+      true
+    ]
+  },
+  "hash": "1f51061c9801d0883911c500c8fac122c96182238a4109728ef7c0b38435ad93"
+}

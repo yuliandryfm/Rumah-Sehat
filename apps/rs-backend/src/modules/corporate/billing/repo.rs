@@ -91,7 +91,9 @@ pub(super) async fn lock_amounts(
     .await
 }
 
-/// Invoice baru (header). Nominal dari [`LockAmounts`]; rekening dari konfigurasi.
+/// Invoice baru (header). Nominal dari [`LockAmounts`]. Tanpa rekening tujuan: invoice diterbitkan atas nama klinik dan
+/// dibayar lewat payment gateway (US-1909 AC7, ADR-036 butir 3); penerbitnya disalin lewat [`insert_issuer`] di transaksi
+/// yang sama (constraint trigger `ck_b2b_invoice_issuer_required`).
 pub(super) struct NewInvoice<'a> {
     pub(super) id: Uuid,
     pub(super) created_by: Uuid,
@@ -104,9 +106,6 @@ pub(super) struct NewInvoice<'a> {
     pub(super) payment_term_days: i32,
     pub(super) due_date: Date,
     pub(super) company: &'a CompanySnapshot,
-    pub(super) bank_name: &'a str,
-    pub(super) bank_account_holder: &'a str,
-    pub(super) bank_account_number: &'a str,
     pub(super) amounts: &'a LockAmounts,
 }
 
@@ -119,9 +118,8 @@ pub(super) async fn insert_invoice(
         "INSERT INTO app.b2b_invoice \
              (id, created_by, invoice_number, corporate_client_id, corporate_order_id, replaces_invoice_id, issued_at, \
               issue_date, payment_term_days, due_date, company_legal_name, company_npwp, company_office_address, \
-              bank_name, bank_account_holder, bank_account_number, subtotal_idr, tax_treatment, tax_rate_bp, tax_idr, \
-              total_idr) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)",
+              subtotal_idr, tax_treatment, tax_rate_bp, tax_idr, total_idr) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)",
         i.id,
         i.created_by,
         i.invoice_number,
@@ -135,14 +133,100 @@ pub(super) async fn insert_invoice(
         i.company.legal_name,
         i.company.npwp,
         i.company.office_address,
-        i.bank_name,
-        i.bank_account_holder,
-        i.bank_account_number,
         i.amounts.subtotal_idr,
         i.amounts.tax_treatment,
         i.amounts.tax_rate_bp,
         i.amounts.tax_idr,
         i.amounts.total_idr,
+    )
+    .execute(conn)
+    .await
+    .map(|_| ())
+}
+
+/// Identitas klinik pelaksana yang disalin ke invoice saat terbit (US-1909 AC1, ADR-036 butir 3). Nama dan alamat dari
+/// modul Katalog, NPWP dari profil pajak klinik yang dikunci saat konfirmasi (`corporate_order_tax_lock`), `None` bila
+/// tidak ada; berklasifikasi Terbatas, tidak pernah ke log maupun audit.
+pub(super) struct IssuerSource {
+    pub(super) partner_id: Uuid,
+    pub(super) legal_name: String,
+    pub(super) address_line: String,
+    pub(super) city_name: String,
+    pub(super) province_name: String,
+    pub(super) postal_code: Option<String>,
+    pub(super) npwp: Option<String>,
+}
+
+impl IssuerSource {
+    /// Alamat satu baris: baris alamat, kota, provinsi, dan kode pos bila ada.
+    pub(super) fn address(&self) -> String {
+        let mut a = format!(
+            "{}, {}, {}",
+            self.address_line.trim(),
+            self.city_name.trim(),
+            self.province_name.trim()
+        );
+        if let Some(p) = self
+            .postal_code
+            .as_deref()
+            .map(str::trim)
+            .filter(|p| !p.is_empty())
+        {
+            a.push(' ');
+            a.push_str(p);
+        }
+        a
+    }
+}
+
+/// Klinik harga terkunci dan profil pajak klinik terkunci pesanan `order_id` milik perusahaan `client_id`, di transaksi
+/// pemanggil. `None` = tidak ada harga terkunci untuk pasangan itu.
+pub(super) struct IssuerLock {
+    pub(super) partner_id: Uuid,
+    pub(super) partner_tax_profile_id: Option<Uuid>,
+}
+
+pub(super) async fn issuer_lock(
+    conn: &mut PgConnection,
+    client_id: Uuid,
+    order_id: Uuid,
+) -> Result<Option<IssuerLock>, sqlx::Error> {
+    sqlx::query_as!(
+        IssuerLock,
+        r#"SELECT l.partner_id, t.partner_tax_profile_id AS "partner_tax_profile_id?"
+           FROM app.corporate_order_price_lock l
+           JOIN app.corporate_order o ON o.id = l.corporate_order_id
+           LEFT JOIN app.corporate_order_tax_lock t ON t.corporate_order_id = l.corporate_order_id
+           WHERE l.corporate_order_id = $1 AND o.corporate_client_id = $2"#,
+        order_id,
+        client_id,
+    )
+    .fetch_optional(conn)
+    .await
+}
+
+/// Menyisipkan salinan penerbit invoice `invoice_id` (T, 1:1). Penjaga database `tg_b2b_inv_issuer_guard`.
+pub(super) async fn insert_issuer(
+    conn: &mut PgConnection,
+    id: Uuid,
+    created_by: Uuid,
+    invoice_id: Uuid,
+    client_id: Uuid,
+    s: &IssuerSource,
+) -> Result<(), sqlx::Error> {
+    sqlx::query!(
+        "INSERT INTO app.b2b_invoice_issuer \
+             (id, created_by, b2b_invoice_id, corporate_client_id, partner_id, issuer_legal_name, issuer_address, \
+              issuer_npwp) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+        id,
+        created_by,
+        invoice_id,
+        client_id,
+        s.partner_id,
+        s.legal_name.trim(),
+        s.address(),
+        s.npwp,
     )
     .execute(conn)
     .await
@@ -452,15 +536,25 @@ pub(super) struct InvoiceDetailRow {
     pub(super) company_legal_name: String,
     pub(super) company_npwp: String,
     pub(super) company_office_address: String,
-    pub(super) bank_name: String,
-    pub(super) bank_account_holder: String,
-    pub(super) bank_account_number: String,
     pub(super) subtotal_idr: i64,
     pub(super) tax_treatment: String,
     pub(super) tax_rate_bp: i32,
     pub(super) tax_idr: i64,
     pub(super) total_idr: i64,
     pub(super) status: String,
+    /// Salinan penerbit (invoice kanal payment gateway, US-1909 AC1); `None` untuk invoice lama ber-rekening.
+    pub(super) issuer_legal_name: Option<String>,
+    pub(super) issuer_address: Option<String>,
+    pub(super) issuer_npwp: Option<String>,
+    /// Rincian harga terkunci per pihak (AB-81, pengecualian korporat AB-13; tabel T yang tidak berubah).
+    pub(super) partner_unit_price_idr: i64,
+    pub(super) unit_margin_idr: i64,
+    pub(super) billed_participants: i32,
+    pub(super) partner_tax_idr: i64,
+    pub(super) platform_tax_idr: i64,
+    /// Kunci pajak per pihak (sejak CR-057 Paket 1B); `None` untuk pesanan sebelum kunci pajak ada.
+    pub(super) partner_tax_applies: Option<bool>,
+    pub(super) platform_tax_applies: Option<bool>,
 }
 
 /// Invoice `id` milik perusahaan `client_id` (selain itu `None`).
@@ -474,11 +568,19 @@ pub(super) async fn find_invoice(
         r#"SELECT i.id, i.invoice_number, i.corporate_order_id, i.replaces_invoice_id,
                   r.invoice_number AS "replaces_invoice_number?", n.id AS "replaced_by_invoice_id?",
                   n.invoice_number AS "replaced_by_invoice_number?", i.issued_at, i.issue_date, i.payment_term_days,
-                  i.due_date, i.company_legal_name, i.company_npwp, i.company_office_address, i.bank_name,
-                  i.bank_account_holder, i.bank_account_number, i.subtotal_idr, i.tax_treatment, i.tax_rate_bp,
-                  i.tax_idr, i.total_idr, s.status
+                  i.due_date, i.company_legal_name, i.company_npwp, i.company_office_address, i.subtotal_idr,
+                  i.tax_treatment, i.tax_rate_bp, i.tax_idr, i.total_idr, s.status,
+                  iss.issuer_legal_name AS "issuer_legal_name?", iss.issuer_address AS "issuer_address?",
+                  iss.issuer_npwp AS "issuer_npwp?", l.partner_unit_price_idr, l.unit_margin_idr,
+                  l.billed_participants, l.partner_tax_idr, l.platform_tax_idr,
+                  (t.partner_is_pkp AND t.partner_tax_treatment = 'taxable') AS "partner_tax_applies?",
+                  (t.platform_is_pkp AND t.platform_tax_treatment = 'taxable') AS "platform_tax_applies?"
            FROM app.b2b_invoice i
            JOIN app.b2b_invoice_state s ON s.b2b_invoice_id = i.id AND s.corporate_client_id = i.corporate_client_id
+           JOIN app.corporate_order_price_lock l ON l.corporate_order_id = i.corporate_order_id
+           LEFT JOIN app.corporate_order_tax_lock t ON t.corporate_order_id = i.corporate_order_id
+           LEFT JOIN app.b2b_invoice_issuer iss
+             ON iss.b2b_invoice_id = i.id AND iss.corporate_client_id = i.corporate_client_id
            LEFT JOIN app.b2b_invoice r ON r.id = i.replaces_invoice_id AND r.corporate_client_id = i.corporate_client_id
            LEFT JOIN app.b2b_invoice n ON n.replaces_invoice_id = i.id AND n.corporate_client_id = i.corporate_client_id
            WHERE i.id = $1 AND i.corporate_client_id = $2"#,

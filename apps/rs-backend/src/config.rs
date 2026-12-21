@@ -109,7 +109,8 @@ pub struct ApiConfig {
     pub audit_reader_database_url: Option<Sensitive<String>>,
     /// Penagihan korporat (CR-047 Paket 5a, KEPUTUSAN-1321, -1322, -1324): `CORPORATE_BILLING_BANK_NAME`,
     /// `CORPORATE_BILLING_ACCOUNT_HOLDER`, `CORPORATE_BILLING_ACCOUNT_NUMBER` (5-34 digit) diisi ketiganya atau tidak
-    /// sama sekali; tidak diisi atau kosong = penagihan tidak aktif (konfirmasi pesanan korporat `409` `3124`).
+    /// sama sekali; tidak diisi atau kosong = rekening transfer manual tidak ada (pencatatan mutasi bank US-1910 `409`
+    /// `3124`; invoice tidak memuat rekening sejak US-1909 AC7).
     /// Sebagian terisi atau tidak valid = start gagal tanpa mencetak nilainya. Nomor seluruhnya nol (dummy lokal/demo)
     /// ditolak di `DEPLOY_ENV=production`. `CORPORATE_INVOICE_PAYMENT_TERM_DAYS` (bawaan 14 hari kalender, 1..=365;
     /// `[USER]` 2026-12-06). Perubahan rekening lewat deploy, belum E-14 + orang kedua (US-1909 AC7, TD-440).
@@ -606,7 +607,11 @@ fn load_corporate_billing(
         optional_text(env, NUMBER)?,
     );
     let (bank, holder, number) = match parts {
-        (None, None, None) => return Ok(CorporateBilling::inactive()),
+        // Jangka tetap berlaku tanpa rekening: invoice terbit tanpa rekening (US-1909 AC7).
+        (None, None, None) => {
+            return CorporateBilling::without_account(term)
+                .ok_or_else(|| ConfigError::invalid(TERM));
+        }
         (Some(b), Some(h), Some(n)) => (b, h, n),
         (None, _, _) => return Err(ConfigError::invalid(BANK)),
         (_, None, _) => return Err(ConfigError::invalid(HOLDER)),
@@ -3656,6 +3661,11 @@ mod tests {
         let c = ApiConfig::load(&api_env(&[])).unwrap();
         assert!(c.corporate_billing.account().is_none());
         assert_eq!(c.corporate_billing.payment_term_days(), 14);
+        // Jangka berlaku walau tanpa rekening (US-1909 AC7: invoice tanpa rekening).
+        let term_only =
+            ApiConfig::load(&api_env(&[("CORPORATE_INVOICE_PAYMENT_TERM_DAYS", "21")])).unwrap();
+        assert!(term_only.corporate_billing.account().is_none());
+        assert_eq!(term_only.corporate_billing.payment_term_days(), 21);
         let empty = [
             ("CORPORATE_BILLING_BANK_NAME", ""),
             ("CORPORATE_BILLING_ACCOUNT_HOLDER", ""),

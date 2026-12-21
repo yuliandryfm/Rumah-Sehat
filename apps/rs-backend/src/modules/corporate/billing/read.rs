@@ -87,6 +87,42 @@ pub(super) struct InvoiceLinkView {
     pub(super) number: String,
 }
 
+/// Klinik pelaksana sebagai penyedia jasa dan penerbit invoice (US-1909 AC1, salinan saat terbit).
+pub(super) struct InvoiceIssuerView {
+    pub(super) legal_name: String,
+    pub(super) address: String,
+    /// NPWP klinik bila ada (Terbatas: tidak pernah ke log maupun audit).
+    pub(super) npwp: Option<String>,
+}
+
+/// PPN satu pihak: dikenakan atau tidak, tanpa alasan (status PKP dan pembebasan data internal, review B-1 CR-057).
+pub(super) struct PartyTaxView {
+    pub(super) charged: bool,
+    pub(super) tax_idr: i64,
+}
+
+/// Rincian harga klinik dan biaya platform Ruang Sehat (US-1909 AC1, AB-13 pengecualian korporat) dari harga dan pajak
+/// terkunci pesanan (AB-81), sama dengan ringkasan sebelum konfirmasi (US-1906 AC1).
+pub(super) struct InvoiceBreakdownView {
+    pub(super) partner_unit_price_idr: i64,
+    pub(super) platform_fee_unit_idr: i64,
+    pub(super) billed_participants: i32,
+    pub(super) partner_tax: PartyTaxView,
+    pub(super) platform_tax: PartyTaxView,
+}
+
+impl InvoiceBreakdownView {
+    pub(super) fn partner_amount_idr(&self) -> i64 {
+        self.partner_unit_price_idr
+            .saturating_mul(i64::from(self.billed_participants))
+    }
+
+    pub(super) fn platform_fee_amount_idr(&self) -> i64 {
+        self.platform_fee_unit_idr
+            .saturating_mul(i64::from(self.billed_participants))
+    }
+}
+
 /// Detail invoice untuk HR (US-1909 AC1).
 pub(super) struct InvoiceDetailView {
     pub(super) id: Uuid,
@@ -100,9 +136,10 @@ pub(super) struct InvoiceDetailView {
     pub(super) company_legal_name: String,
     pub(super) company_npwp: String,
     pub(super) company_office_address: String,
-    pub(super) bank_name: String,
-    pub(super) bank_account_holder: String,
-    pub(super) bank_account_number: String,
+    /// Penerbit klinik; `None` untuk invoice lama sebelum CR-057 Paket 4A (diterbitkan tanpa salinan penerbit).
+    pub(super) issuer: Option<InvoiceIssuerView>,
+    /// Rincian per pihak; hanya untuk invoice atas nama klinik (ada penerbit).
+    pub(super) breakdown: Option<InvoiceBreakdownView>,
     pub(super) lines: Vec<InvoiceLineView>,
     pub(super) subtotal_idr: i64,
     pub(super) tax_treatment: String,
@@ -351,13 +388,48 @@ fn link(id: Option<Uuid>, number: Option<String>) -> Option<InvoiceLinkView> {
     }
 }
 
+/// Penerbit dan rincian per pihak. Rekening tujuan tidak pernah dibaca untuk HR (US-1909 AC7): invoice lama yang masih
+/// memuat rekening tampil tanpa rekening karena transfer manual tidak dipakai untuk korporat (ADR-036 butir 11).
+fn issuer_and_breakdown(
+    r: &InvoiceDetailRow,
+) -> Result<(Option<InvoiceIssuerView>, Option<InvoiceBreakdownView>), CorporateError> {
+    let (Some(legal_name), Some(address)) = (&r.issuer_legal_name, &r.issuer_address) else {
+        return Ok((None, None));
+    };
+    let party = |applies: Option<bool>, tax_idr: i64| PartyTaxView {
+        // Pesanan tanpa kunci pajak per pihak (sebelum CR-057 Paket 1B): dikenakan bila nominalnya ada.
+        charged: applies.unwrap_or(tax_idr > 0),
+        tax_idr,
+    };
+    if r.billed_participants < 1 || r.unit_margin_idr < 0 || r.partner_unit_price_idr < 0 {
+        return Err(corrupt("price_lock_breakdown"));
+    }
+    Ok((
+        Some(InvoiceIssuerView {
+            legal_name: legal_name.clone(),
+            address: address.clone(),
+            npwp: r.issuer_npwp.clone(),
+        }),
+        Some(InvoiceBreakdownView {
+            partner_unit_price_idr: r.partner_unit_price_idr,
+            platform_fee_unit_idr: r.unit_margin_idr,
+            billed_participants: r.billed_participants,
+            partner_tax: party(r.partner_tax_applies, r.partner_tax_idr),
+            platform_tax: party(r.platform_tax_applies, r.platform_tax_idr),
+        }),
+    ))
+}
+
 fn detail_view(
     r: InvoiceDetailRow,
     lines: Vec<InvoiceLineView>,
     tax_invoice: Option<ActiveTaxInvoiceRef>,
     today: Date,
 ) -> Result<InvoiceDetailView, CorporateError> {
+    let (issuer, breakdown) = issuer_and_breakdown(&r)?;
     Ok(InvoiceDetailView {
+        issuer,
+        breakdown,
         status: status_of(&r.status, r.due_date, today)?,
         replaces: link(r.replaces_invoice_id, r.replaces_invoice_number),
         replaced_by: link(r.replaced_by_invoice_id, r.replaced_by_invoice_number),
@@ -371,9 +443,6 @@ fn detail_view(
         company_legal_name: r.company_legal_name,
         company_npwp: r.company_npwp,
         company_office_address: r.company_office_address,
-        bank_name: r.bank_name,
-        bank_account_holder: r.bank_account_holder,
-        bank_account_number: r.bank_account_number,
         lines,
         subtotal_idr: r.subtotal_idr,
         tax_treatment: r.tax_treatment,

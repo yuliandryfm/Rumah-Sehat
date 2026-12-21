@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT issuer_legal_name FROM app.b2b_invoice_issuer WHERE b2b_invoice_id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "issuer_legal_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "b2b_invoice_issuer",
+            "name": "issuer_legal_name"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "987a286267aa0e5685e28c02f9292a6b2945bd67137eec3ed70c35818110291a"
+}

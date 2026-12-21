@@ -10,15 +10,21 @@ export const rujukanSah = (rujukan: string): boolean => UUID.test(rujukan) || NO
 const REFERENSI_BAYAR = /^KP-[0-9]{6}-[0-9A-HJKMNP-TV-Z]{6}$/;
 export const referensiBayarSah = (referensi: string): boolean => REFERENSI_BAYAR.test(referensi);
 
-/**
- * Tampilan rekening tujuan di detail invoice: bank, pemilik, dan nomor rekening LENGKAP dari salinan invoice (PRD US-1909
- * AC1; `[USER]` Telegram 2026-12-06, KEPUTUSAN-1392, mengganti penanda brief KR-28). Bila keputusan itu berubah, cukup ubah
- * nilai ini menjadi `false` (satu baris, KEPUTUSAN-1375).
- */
-export const TAMPILKAN_REKENING_LENGKAP = true;
+/** Peran Ruang Sehat di invoice atas nama klinik (US-1909 AC1, ADR-036 butir 3); sama dengan kalimat di PDF invoice. */
+export const TEKS_PERAN_RUANG_SEHAT = "Ruang Sehat bertindak sebagai platform dan penagih lewat payment gateway.";
 
-/** Penanda pengganti rekening bila {@link TAMPILKAN_REKENING_LENGKAP} = `false` (brief KR-29: "[rekening tujuan]"). */
-export const PENANDA_REKENING = "[rekening tujuan]";
+/** Keterangan wajib invoice (US-1909 AC1); faktur pajak diterbitkan klinik di luar aplikasi (US-1926). */
+export const TEKS_BUKAN_FAKTUR_PAJAK = "Dokumen ini bukan Faktur Pajak.";
+
+/**
+ * Arahan invoice lewat jatuh tempo (US-1909 AC9, PB-26): tidak ada tombol Bayar; HR menghubungi Layanan Pelanggan supaya
+ * Keuangan menerbitkan invoice pengganti dengan jatuh tempo baru (AC2). Kanal kontak Layanan Pelanggan `[TIDAK DIKETAHUI]`
+ * (TD-599), jadi tidak ada nomor atau alamat yang dikarang. Invoice tidak memuat rekening tujuan (US-1909 AC7).
+ */
+export const TEKS_LEWAT_JATUH_TEMPO = {
+  judul: "Invoice sudah lewat jatuh tempo",
+  isi: "Invoice ini tidak dapat dibayar lagi. Hubungi Layanan Pelanggan Ruang Sehat untuk meminta invoice pengganti dengan jatuh tempo baru.",
+} as const;
 
 /**
  * Teks layar KR-24 "Pesanan dibuat dan invoice terbit" (brief web korporat, `[USULAN-DESAIN]`). DRAF: susunan langkah

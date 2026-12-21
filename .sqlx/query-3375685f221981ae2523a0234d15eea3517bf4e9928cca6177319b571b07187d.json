@@ -1,0 +1,47 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT (i.bank_name IS NULL AND i.bank_account_number IS NULL) AS \"no_bank!\",\n                      s.issuer_legal_name AS \"issuer!\", i.payment_term_days\n                 FROM app.b2b_invoice i\n                 JOIN app.b2b_invoice_issuer s ON s.b2b_invoice_id = i.id\n                WHERE i.id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "no_bank!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "issuer!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "b2b_invoice_issuer",
+            "name": "issuer_legal_name"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "payment_term_days",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "b2b_invoice",
+            "name": "payment_term_days"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null,
+      false,
+      false
+    ]
+  },
+  "hash": "3375685f221981ae2523a0234d15eea3517bf4e9928cca6177319b571b07187d"
+}

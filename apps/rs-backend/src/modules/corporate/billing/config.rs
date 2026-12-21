@@ -1,9 +1,10 @@
-//! Konfigurasi penagihan korporat (CR-047 Paket 5a, KEPUTUSAN-1321, -1322, -1324): rekening tujuan invoice dan
-//! jangka jatuh tempo. Rekening kosong = penagihan tidak aktif (PT-59): konfirmasi pesanan ditolak `409` `3124` tanpa
-//! efek, karena setiap pesanan terkonfirmasi wajib punya invoice (US-1906 AC2, keputusan orkestrator Q3 = A).
+//! Konfigurasi penagihan korporat (CR-047 Paket 5a, KEPUTUSAN-1322, -1324): jangka jatuh tempo invoice dan rekening
+//! tujuan transfer manual.
 //!
-//! Syarat US-1909 AC7 (perubahan rekening tercatat E-14 dan disetujui orang kedua, UP-84) belum terpenuhi: rekening
-//! dari variabel lingkungan proses `api`, diganti lewat deploy (TD-440).
+//! Sejak US-1909 AC7 (CR-057 Paket 4A, ADR-036 butir 3) invoice terbit atas nama klinik **tanpa** rekening tujuan dan
+//! dibayar lewat payment gateway, jadi rekening di sini tidak lagi disalin ke invoice dan tidak lagi menjadi syarat
+//! konfirmasi pesanan (dulu `3124`, KEPUTUSAN-1321). Rekening hanya dipakai jalur pencatatan mutasi bank US-1910 (transfer
+//! manual, tidak dipakai korporat menurut ADR-036 butir 11); tanpa rekening, pencatatan mutasi ditolak `3124`.
 
 use std::fmt;
 
@@ -99,12 +100,22 @@ pub struct CorporateBilling {
 }
 
 impl CorporateBilling {
-    /// Penagihan tidak aktif (tanpa rekening): konfirmasi pesanan ditolak `3124`.
+    /// Tanpa rekening transfer manual, jangka jatuh tempo bawaan.
     pub fn inactive() -> Self {
         Self {
             account: None,
             payment_term_days: DEFAULT_PAYMENT_TERM_DAYS,
         }
+    }
+
+    /// Tanpa rekening transfer manual dengan jangka jatuh tempo `payment_term_days` (`None` bila di luar 1..=365).
+    pub fn without_account(payment_term_days: u16) -> Option<Self> {
+        (1..=MAX_PAYMENT_TERM_DAYS)
+            .contains(&payment_term_days)
+            .then_some(Self {
+                account: None,
+                payment_term_days,
+            })
     }
 
     /// Penagihan dengan rekening tujuan dan jangka jatuh tempo (`None` bila di luar 1..=365).
@@ -170,5 +181,12 @@ mod tests {
         assert!(CorporateBilling::active(a(), 0).is_none());
         assert!(CorporateBilling::active(a(), 366).is_none());
         assert!(CorporateBilling::active(a(), 14).is_some_and(|b| b.account().is_some()));
+        // Jangka tetap berlaku tanpa rekening (invoice tanpa rekening, US-1909 AC7).
+        assert!(CorporateBilling::without_account(0).is_none());
+        assert!(CorporateBilling::without_account(366).is_none());
+        assert!(
+            CorporateBilling::without_account(30)
+                .is_some_and(|b| b.account().is_none() && b.payment_term_days() == 30)
+        );
     }
 }

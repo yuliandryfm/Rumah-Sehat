@@ -10,9 +10,12 @@
 //
 // Angka acuan (tarif uji 10%, margin aturan 10%, AB-11a): harga rekanan Rp10.010 + margin 1.001 = Rp11.011 per peserta;
 // 4 peserta: subtotal Rp44.044, PPN per pihak (rekanan 40.040 x 10% = 4.004, Ruang Sehat 4.004 x 10% = 400,4 menjadi
-// 400) = Rp4.404, total Rp48.448. Rekening uji = `CORPORATE_BILLING_*` di scripts/e2e-korporat.sh (sintetis).
+// 400) = Rp4.404, total Rp48.448. CR-057 Paket 4A (US-1909 AC1, AC7): invoice baru atas nama klinik (salinan penerbit
+// dari fixture rekanan lib/katalog.ts) dengan baris harga klinik dan "Biaya platform Ruang Sehat" serta PPN per pihak,
+// tanpa rekening tujuan. Rekening `CORPORATE_BILLING_*` di scripts/e2e-korporat.sh (sintetis) tetap diisi justru untuk
+// membuktikan rekening konfigurasi tidak pernah masuk invoice, layar, maupun PDF.
 
-import { expect, test, type Browser, type BrowserContext, type Page } from "@playwright/test";
+import { expect, test, type Browser, type BrowserContext, type Locator, type Page } from "@playwright/test";
 import { LABEL_DOKUMEN, aktivasiDariEmail, dataPerusahaan, daftarPerusahaan, masuk, masukPertama, unggahDokumen, type DataPerusahaan } from "./lib/alur.ts";
 import { bff, rc } from "./lib/bff.ts";
 import { buatAdmin, passwordAcak, sql } from "./lib/fixture.ts";
@@ -20,6 +23,7 @@ import { buatPaket, pasangTarifPpn, type PaketUji } from "./lib/katalog.ts";
 import { E2E } from "./lib/lingkungan.ts";
 import { akunBaru, type Akun } from "./lib/mfa.ts";
 import { buatGrupPeserta, jumlahTerpilih, pilihGrup, type GrupUji } from "./lib/peserta-pesanan.ts";
+import { cuplik } from "./lib/cuplikan.ts";
 import { invoiceLewatJatuhTempo, type InvoiceLama } from "./lib/tagihan.ts";
 
 test.describe.configure({ mode: "serial" });
@@ -29,6 +33,8 @@ const TEKS_SYARAT = "Saya menyetujui syarat dan ketentuan pemesanan layanan korp
 const TOMBOL_KONFIRMASI = "Konfirmasi pesanan dan terbitkan invoice";
 const REKENING = { bank: "Bank Uji Sintetis", pemilik: "PT Uji Sintetis Ruang Sehat", nomor: "0000000000" };
 const NOMOR_INVOICE = /^IV-\d{6}-[0-9A-HJKMNP-TV-Z]{6}$/;
+/** Nomor rekening uji berdiri sendiri (bukan bagian NPWP klinik uji yang 16 digit nol, lib/katalog.ts). */
+const NOMOR_REKENING_LEPAS = /(?<![0-9])0{10}(?![0-9])/;
 
 const emailTerpakai = new Set<string>();
 const konteks: BrowserContext[] = [];
@@ -71,7 +77,15 @@ async function perusahaanAktif(browser: Browser, verifikator: Page, huruf: strin
 }
 
 /** Nilai `dd` sesudah `dt` berlabel `label` di halaman. */
-function nilai(p: Page, label: string) {
+/** Lebar ponsel 390 px: halaman tidak melebar (tabel rincian bergulir di wadahnya sendiri). */
+async function pasDiPonsel(p: Page): Promise<void> {
+  const awal = p.viewportSize();
+  await p.setViewportSize({ width: 390, height: 844 });
+  expect(await p.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+  if (awal !== null) await p.setViewportSize(awal);
+}
+
+function nilai(p: Page | Locator, label: string) {
   return p.locator("dt", { hasText: new RegExp(`^${label}$`) }).locator("xpath=following-sibling::dd[1]");
 }
 
@@ -127,26 +141,38 @@ test("TG-1: konfirmasi pesanan membuka layar KR-24 dengan status, nomor invoice,
   expect(idInvoice).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}$/);
 });
 
-test("TG-2: detail invoice memuat semua isian AC1 (nomor, data perusahaan, paket, harga per satuan, jumlah, pajak, total, tanggal terbit, jatuh tempo, rekening tujuan) tanpa peserta (US-1909 AC1, AC6)", async () => {
+test("TG-2: detail invoice memuat semua isian AC1 (penerbit klinik, data perusahaan, harga klinik, biaya platform, PPN per pihak, total, bukan Faktur Pajak) tanpa peserta dan tanpa rekening tujuan (US-1909 AC1, AC6, AC7)", async () => {
   await expect(halamanA.getByRole("heading", { level: 1, name: `Invoice ${nomorInvoice}` })).toBeVisible();
   await expect(halamanA.locator(".kp-baris-status")).toContainText("Terbit");
-  await expect(nilai(halamanA, "Nama perusahaan")).toHaveText(perusahaanA.namaBadan);
-  await expect(nilai(halamanA, "NPWP")).toHaveText(perusahaanA.npwp);
-  await expect(nilai(halamanA, "Alamat kantor")).toHaveText(perusahaanA.alamat);
+  const ditagihkan = halamanA.getByRole("region", { name: "Ditagihkan kepada" });
+  await expect(nilai(ditagihkan, "Nama perusahaan")).toHaveText(perusahaanA.namaBadan);
+  await expect(nilai(ditagihkan, "NPWP")).toHaveText(perusahaanA.npwp);
+  await expect(nilai(ditagihkan, "Alamat kantor")).toHaveText(perusahaanA.alamat);
   await expect(nilai(halamanA, "Jatuh tempo")).toContainText("(14 hari kalender)");
-  const baris = halamanA.getByRole("row").filter({ hasText: paket.namaLayanan });
-  await expect(baris).toContainText("4");
-  await expect(baris).toContainText("Rp11.011");
-  await expect(baris).toContainText("Rp44.044");
-  await expect(halamanA.getByRole("row", { name: /^Pajak PPN \(10%\)/ })).toContainText("Rp4.404");
+  // Penerbit = klinik pelaksana (salinan saat terbit), Ruang Sehat sebagai platform dan penagih.
+  const penerbit = halamanA.getByRole("region", { name: "Diterbitkan oleh" });
+  await expect(nilai(penerbit, "Klinik")).toHaveText(paket.namaRekanan);
+  await expect(nilai(penerbit, "Alamat")).toHaveText("Jl. Uji Sintetis No. 2, Jakarta Selatan, DKI Jakarta");
+  await expect(nilai(penerbit, "NPWP")).toHaveText("0000000000000000");
+  await expect(penerbit).toContainText("Ruang Sehat bertindak sebagai platform dan penagih lewat payment gateway.");
+  const klinik = halamanA.getByRole("row").filter({ hasText: `Harga layanan klinik: ${paket.namaLayanan}` });
+  await expect(klinik).toContainText("4 orang × Rp10.010");
+  await expect(klinik).toContainText("Rp40.040");
+  const platform = halamanA.getByRole("row").filter({ hasText: "Biaya platform Ruang Sehat" });
+  await expect(platform).toContainText("4 orang × Rp1.001");
+  await expect(platform).toContainText("Rp4.004");
+  await expect(halamanA.getByRole("row", { name: /^Subtotal/ })).toContainText("Rp44.044");
+  await expect(halamanA.getByRole("row", { name: /^PPN klinik \(10%\)/ })).toContainText("Rp4.004");
+  await expect(halamanA.getByRole("row", { name: /^PPN Ruang Sehat \(10%\)/ })).toContainText("Rp400");
   await expect(halamanA.getByRole("row", { name: /^Total/ })).toContainText("Rp48.448");
-  await expect(nilai(halamanA, "Bank")).toHaveText(REKENING.bank);
-  await expect(nilai(halamanA, "Atas nama")).toHaveText(REKENING.pemilik);
-  await expect(nilai(halamanA, "Nomor rekening")).toHaveText(REKENING.nomor);
+  await expect(halamanA.getByText("Dokumen ini bukan Faktur Pajak.")).toBeVisible();
   const teks = await halamanA.locator("body").innerText();
-  expect(teks).not.toMatch(/margin/i);
+  expect(teks).not.toMatch(/margin|pkp|rekening/i);
   expect(teks).not.toContain(hrA.email);
-  expect(teks).not.toContain("Rp10.010");
+  for (const r of [REKENING.bank, REKENING.pemilik]) expect(teks).not.toContain(r);
+  expect(teks).not.toMatch(NOMOR_REKENING_LEPAS);
+  await pasDiPonsel(halamanA);
+  await cuplik(halamanA, "tagihan-detail-atas-nama-klinik");
   // Detail dengan nomor invoice di URL menampilkan invoice yang sama.
   await halamanA.goto(`${E2E.korporat()}/tagihan/${nomorInvoice}`);
   await expect(halamanA.getByRole("heading", { level: 1, name: `Invoice ${nomorInvoice}` })).toBeVisible();
@@ -167,9 +193,18 @@ test("TG-3: unduh menghasilkan PDF invoice-<nomor>.pdf berisi nomor, NPWP perusa
   expect(teks).toContain(perusahaanA.npwp);
   expect(teks).toContain("Rp48.448");
   expect(teks).not.toContain(perusahaanB.npwp);
+  // CR-057 Paket 4A: PDF atas nama klinik, bukan Faktur Pajak, tanpa rekening tujuan (US-1909 AC1, AC7).
+  expect(teks).toContain(paket.namaRekanan);
+  expect(teks).toContain("Biaya platform Ruang Sehat");
+  expect(teks).toContain("Dokumen ini bukan Faktur Pajak.");
+  for (const r of [REKENING.bank, REKENING.pemilik, "Rekening"]) expect(teks).not.toContain(r);
+  // Hanya string teks halaman (operand `(...)`), bukan tabel xref PDF yang memuat offset 10 digit nol.
+  const teksHalaman = [...teks.matchAll(/\(((?:\\.|[^\\)])*)\)/g)].map((m) => m[1]).join("\n");
+  expect(teksHalaman).toContain("Dokumen ini bukan Faktur Pajak.");
+  expect(teksHalaman).not.toMatch(NOMOR_REKENING_LEPAS);
 });
 
-test("TG-4: invoice Terbit yang melewati jatuh tempo tampil 'Lewat jatuh tempo' di daftar dan detail, tanpa sanksi yang dikarang (US-1909 AC5, PT-63)", async () => {
+test("TG-4: invoice Terbit yang melewati jatuh tempo tampil 'Lewat jatuh tempo' di daftar dan detail tanpa tombol Bayar, dengan arahan ke Layanan Pelanggan dan tanpa sanksi yang dikarang (US-1909 AC5, AC9, PT-63)", async () => {
   lama = invoiceLewatJatuhTempo(perusahaanA.nib, hrA.email, paket.namaLayanan, 2, 30);
   await halamanA.goto(`${E2E.korporat()}/tagihan`);
   await expect(halamanA.getByRole("heading", { level: 1, name: "Tagihan" })).toBeVisible();
@@ -181,7 +216,17 @@ test("TG-4: invoice Terbit yang melewati jatuh tempo tampil 'Lewat jatuh tempo' 
   await barisLama.getByRole("link", { name: lama.nomor }).click();
   await expect(halamanA.getByRole("heading", { level: 1, name: `Invoice ${lama.nomor}` })).toBeVisible();
   await expect(halamanA.locator(".kp-baris-status")).toContainText("Lewat jatuh tempo");
-  expect(await halamanA.locator("body").innerText()).not.toMatch(/denda|sanksi/i);
+  await expect(halamanA.getByText("Invoice sudah lewat jatuh tempo")).toBeVisible();
+  await expect(halamanA.getByText(/Hubungi Layanan Pelanggan Ruang Sehat untuk meminta invoice pengganti/)).toBeVisible();
+  await expect(halamanA.getByRole("region", { name: "Pembayaran" })).toHaveCount(0);
+  await expect(halamanA.getByRole("button", { name: /^Bayar/ })).toHaveCount(0);
+  const teksLama = await halamanA.locator("body").innerText();
+  expect(teksLama).not.toMatch(/denda|sanksi|rekening/i);
+  // Invoice lama (sebelum Paket 4A) memuat rekening di basis data, tetapi HR tidak pernah melihatnya (AC7).
+  for (const r of [REKENING.bank, REKENING.pemilik]) expect(teksLama).not.toContain(r);
+  expect(teksLama).not.toMatch(NOMOR_REKENING_LEPAS);
+  await pasDiPonsel(halamanA);
+  await cuplik(halamanA, "tagihan-detail-lewat-jatuh-tempo");
   // Status tersimpan tetap Terbit; "Lewat jatuh tempo" diturunkan saat dibaca (KEPUTUSAN-1371).
   expect(sql(E2E.dbSuperuser(), "SELECT status FROM app.b2b_invoice_state WHERE b2b_invoice_id = :'id'", { id: lama.id })).toBe("issued");
 });

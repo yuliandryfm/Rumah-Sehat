@@ -112,8 +112,10 @@ async fn list_invoices(
     }
 }
 
-/// Detail satu invoice perusahaan Anda dengan ID atau nomornya (US-1909 AC1, KR-28): data perusahaan dan rekening tujuan
-/// salinan saat terbit, baris paket tanpa peserta, pajak, total, jatuh tempo, dan rujukan invoice pengganti. Invoice
+/// Detail satu invoice perusahaan Anda dengan ID atau nomornya (US-1909 AC1, KR-28): klinik penerbit dan data perusahaan
+/// salinan saat terbit, baris paket tanpa peserta, rincian harga klinik dan biaya platform Ruang Sehat, PPN per pihak,
+/// total, jatuh tempo, dan rujukan invoice pengganti. Tanpa rekening tujuan: pembayaran hanya lewat menu Tagihan
+/// (US-1909 AC7). Invoice
 /// perusahaan lain dijawab sama dengan invoice yang tidak ada (US-1909 AC4).
 #[utoipa::path(
     get,

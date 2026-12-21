@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT i.invoice_number, i.corporate_client_id, i.replaces_invoice_id, i.payment_term_days,\n                  (i.due_date = i.issue_date + 14) AS \"due_ok!\",\n                  (i.issue_date = (i.issued_at AT TIME ZONE 'Asia/Jakarta')::date) AS \"wib_ok!\",\n                  (i.subtotal_idr, i.tax_treatment, i.tax_rate_bp, i.tax_idr, i.total_idr)\n                    = (l.subtotal_idr, l.tax_treatment, l.tax_rate_bp, l.tax_idr, l.total_idr) AS \"amounts_ok!\",\n                  i.company_legal_name = c.legal_name AND i.company_npwp = c.npwp\n                    AND i.company_office_address = c.office_address AS \"company_ok!\",\n                  i.bank_name, i.bank_account_holder, i.bank_account_number,\n                  ln.line_no, ln.description, ln.quantity, ln.unit_price_idr, ln.amount_idr,\n                  (SELECT count(*) FROM app.b2b_invoice_line x WHERE x.b2b_invoice_id = i.id) AS \"lines!\"\n             FROM app.b2b_invoice i\n             JOIN app.corporate_order_price_lock l ON l.corporate_order_id = i.corporate_order_id\n             JOIN app.corporate_client c ON c.id = i.corporate_client_id\n             JOIN app.b2b_invoice_line ln ON ln.b2b_invoice_id = i.id\n            WHERE i.id = $1",
+  "query": "SELECT i.invoice_number, i.corporate_client_id, i.replaces_invoice_id, i.payment_term_days,\n                  (i.due_date = i.issue_date + 14) AS \"due_ok!\",\n                  (i.issue_date = (i.issued_at AT TIME ZONE 'Asia/Jakarta')::date) AS \"wib_ok!\",\n                  (i.subtotal_idr, i.tax_treatment, i.tax_rate_bp, i.tax_idr, i.total_idr)\n                    = (l.subtotal_idr, l.tax_treatment, l.tax_rate_bp, l.tax_idr, l.total_idr) AS \"amounts_ok!\",\n                  i.company_legal_name = c.legal_name AND i.company_npwp = c.npwp\n                    AND i.company_office_address = c.office_address AS \"company_ok!\",\n                  (i.bank_name IS NULL AND i.bank_account_holder IS NULL AND i.bank_account_number IS NULL) AS \"no_bank!\",\n                  s.partner_id AS \"issuer_partner_id!\", s.issuer_legal_name AS \"issuer_legal_name!\",\n                  s.issuer_address AS \"issuer_address!\", s.issuer_npwp, s.created_by AS issuer_created_by,\n                  ln.line_no, ln.description, ln.quantity, ln.unit_price_idr, ln.amount_idr,\n                  (SELECT count(*) FROM app.b2b_invoice_line x WHERE x.b2b_invoice_id = i.id) AS \"lines!\"\n             FROM app.b2b_invoice i\n             JOIN app.corporate_order_price_lock l ON l.corporate_order_id = i.corporate_order_id\n             JOIN app.corporate_client c ON c.id = i.corporate_client_id\n             JOIN app.b2b_invoice_line ln ON ln.b2b_invoice_id = i.id\n             LEFT JOIN app.b2b_invoice_issuer s ON s.b2b_invoice_id = i.id AND s.corporate_client_id = i.corporate_client_id\n            WHERE i.id = $1",
   "describe": {
     "columns": [
       {
@@ -73,39 +73,67 @@
       },
       {
         "ordinal": 8,
-        "name": "bank_name",
-        "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "b2b_invoice",
-            "name": "bank_name"
-          }
-        }
+        "name": "no_bank!",
+        "type_info": "Bool",
+        "origin": "Expression"
       },
       {
         "ordinal": 9,
-        "name": "bank_account_holder",
-        "type_info": "Text",
+        "name": "issuer_partner_id!",
+        "type_info": "Uuid",
         "origin": {
           "Table": {
-            "table": "b2b_invoice",
-            "name": "bank_account_holder"
+            "table": "b2b_invoice_issuer",
+            "name": "partner_id"
           }
         }
       },
       {
         "ordinal": 10,
-        "name": "bank_account_number",
+        "name": "issuer_legal_name!",
         "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "b2b_invoice",
-            "name": "bank_account_number"
+            "table": "b2b_invoice_issuer",
+            "name": "issuer_legal_name"
           }
         }
       },
       {
         "ordinal": 11,
+        "name": "issuer_address!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "b2b_invoice_issuer",
+            "name": "issuer_address"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "issuer_npwp",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "b2b_invoice_issuer",
+            "name": "issuer_npwp"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "issuer_created_by",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "b2b_invoice_issuer",
+            "name": "created_by"
+          }
+        }
+      },
+      {
+        "ordinal": 14,
         "name": "line_no",
         "type_info": "Int4",
         "origin": {
@@ -116,7 +144,7 @@
         }
       },
       {
-        "ordinal": 12,
+        "ordinal": 15,
         "name": "description",
         "type_info": "Text",
         "origin": {
@@ -127,7 +155,7 @@
         }
       },
       {
-        "ordinal": 13,
+        "ordinal": 16,
         "name": "quantity",
         "type_info": "Int4",
         "origin": {
@@ -138,7 +166,7 @@
         }
       },
       {
-        "ordinal": 14,
+        "ordinal": 17,
         "name": "unit_price_idr",
         "type_info": "Int8",
         "origin": {
@@ -149,7 +177,7 @@
         }
       },
       {
-        "ordinal": 15,
+        "ordinal": 18,
         "name": "amount_idr",
         "type_info": "Int8",
         "origin": {
@@ -160,7 +188,7 @@
         }
       },
       {
-        "ordinal": 16,
+        "ordinal": 19,
         "name": "lines!",
         "type_info": "Int8",
         "origin": "Expression"
@@ -180,9 +208,12 @@
       null,
       null,
       null,
+      null,
       false,
       false,
       false,
+      true,
+      true,
       false,
       false,
       false,
@@ -191,5 +222,5 @@
       null
     ]
   },
-  "hash": "42250e422651b31f24087bb91fc8493c53017a193370f4ef36864e84cf861bc6"
+  "hash": "307bcb5533e7f278d93922891ae602ff8d922966fd4da245c28b7efe3bd75e2f"
 }

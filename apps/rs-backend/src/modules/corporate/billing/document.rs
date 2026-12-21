@@ -2,10 +2,13 @@
 //!
 //! - Isi berkas hanya dari invoice perusahaan pemanggil yang sudah diputuskan [`super::read::resolve`] (perusahaan lain
 //!   atau tidak ada = `404`, tanpa berkas dan tanpa event audit).
-//! - Isi sama dengan detail di layar (US-1909 AC1): nomor, status, tanggal terbit, jatuh tempo, data perusahaan
-//!   (salinan saat terbit), baris paket tanpa peserta (AB-87), subtotal, pajak, total, rekening tujuan (salinan saat
-//!   terbit, KEPUTUSAN-1323), rujukan invoice yang digantikan atau penggantinya, dan nomor serta tanggal faktur pajak
-//!   klinik yang berlaku bila sudah dicatat Keuangan (US-1926 AC4). Tanpa margin dan harga rekanan (AB-13).
+//! - Isi sama dengan detail di layar (US-1909 AC1): nomor, status, tanggal terbit, jatuh tempo, klinik penerbit
+//!   (nama badan, alamat, NPWP bila ada; salinan saat terbit), Ruang Sehat sebagai platform dan penagih lewat payment
+//!   gateway, data perusahaan (salinan saat terbit), baris harga layanan klinik dan "Biaya platform Ruang Sehat"
+//!   (pengecualian korporat AB-13) tanpa peserta (AB-87), PPN per pihak, total, keterangan "Dokumen ini bukan Faktur
+//!   Pajak", rujukan invoice yang digantikan atau penggantinya, dan nomor serta tanggal faktur pajak klinik yang berlaku
+//!   bila sudah dicatat Keuangan (US-1926 AC4). Tanpa rekening tujuan (US-1909 AC7): pembayaran hanya lewat menu
+//!   Tagihan. Invoice lama tanpa salinan penerbit dicetak dengan baris paket dan satu baris pajak seperti semula.
 //! - Berkas dibentuk di memori lewat crate `pdf-text` (tanpa dependensi, keputusan orkestrator Q1 = B). Karakter di luar
 //!   Latin-1 diganti `?`.
 //! - E-12 `b2b_invoice_downloaded` (PRD §7.1 E-12 "Ekspor atau unduh data") bertenant perusahaan dicatat di transaksi
@@ -13,7 +16,7 @@
 //!   invoice: tanpa nomor, NPWP, nama, alamat, atau rekening.
 
 use super::domain::InvoiceStatus;
-use super::read::{self, DOCUMENT_ROUTE, InvoiceDetailView};
+use super::read::{self, DOCUMENT_ROUTE, InvoiceBreakdownView, InvoiceDetailView};
 use super::service::INVOICE_POLICY;
 use crate::modules::corporate::error::CorporateError;
 use audit::{
@@ -106,6 +109,15 @@ fn label_pajak(treatment: &str, bp: i32) -> String {
         "Pajak PPN (bebas PPN)".to_string()
     } else {
         format!("Pajak PPN ({})", tarif(bp))
+    }
+}
+
+/// Label PPN satu pihak, sama dengan web korporat (`labelPpnPihak`): alasan tidak dikenakan tidak ditampilkan.
+fn label_ppn_pihak(nama: &str, charged: bool, bp: i32) -> String {
+    if charged {
+        format!("{nama} ({})", tarif(bp))
+    } else {
+        format!("{nama} (tidak dikenakan)")
     }
 }
 
@@ -218,44 +230,8 @@ impl Writer {
     }
 }
 
-/// Isi PDF invoice (US-1909 AC1). `made_at` = jam server saat berkas dibuat (dicetak di kaki dokumen).
-pub(super) fn render(v: &InvoiceDetailView, made_at: OffsetDateTime) -> Vec<u8> {
-    let mut w = Writer::new();
-    w.text(18, Font::Bold, "Invoice");
-    w.gap(4);
-    w.pair("Nomor invoice", &v.number);
-    w.pair("Status", label_status(v.status));
-    w.pair("Tanggal terbit", &tanggal(v.issue_date));
-    w.pair(
-        "Jatuh tempo",
-        &format!(
-            "{} ({} hari kalender)",
-            tanggal(v.due_date),
-            v.payment_term_days
-        ),
-    );
-    if let Some(old) = &v.replaces {
-        w.pair("Menggantikan invoice", &old.number);
-    }
-    if let Some(new) = &v.replaced_by {
-        w.pair("Digantikan oleh invoice", &new.number);
-    }
-    // US-1926 AC4: rujukan faktur pajak yang diterbitkan klinik di luar aplikasi, bila sudah dicatat Keuangan.
-    if let Some(t) = &v.tax_invoice {
-        w.pair("Nomor faktur pajak klinik", &t.number);
-        w.pair("Tanggal faktur pajak", &tanggal(t.date));
-    }
-    w.gap(8);
-    w.text(12, Font::Bold, "Ditagihkan kepada");
-    for l in wrap(&v.company_legal_name, 80) {
-        w.text(10, Font::Regular, &l);
-    }
-    w.text(10, Font::Regular, &format!("NPWP: {}", v.company_npwp));
-    for l in wrap(&v.company_office_address, 90) {
-        w.text(10, Font::Regular, &l);
-    }
-    w.gap(8);
-    w.text(12, Font::Bold, "Rincian tagihan");
+/// Baris paket dan satu baris pajak (invoice lama tanpa salinan penerbit).
+fn legacy_rows(w: &mut Writer, v: &InvoiceDetailView) {
     w.row(
         10,
         &[
@@ -291,7 +267,6 @@ pub(super) fn render(v: &InvoiceDetailView, made_at: OffsetDateTime) -> Vec<u8> 
     let pajak = label_pajak(&v.tax_treatment, v.tax_rate_bp);
     let subtotal = rupiah(v.subtotal_idr);
     let tax = rupiah(v.tax_idr);
-    let total = rupiah(v.total_idr);
     w.row(
         10,
         &[
@@ -303,20 +278,155 @@ pub(super) fn render(v: &InvoiceDetailView, made_at: OffsetDateTime) -> Vec<u8> 
         10,
         &[(300, Font::Regular, &pajak), (470, Font::Regular, &tax)],
     );
+}
+
+/// Baris harga layanan klinik dan biaya platform Ruang Sehat, subtotal, dan PPN per pihak (US-1909 AC1, CR-057).
+fn breakdown_rows(w: &mut Writer, v: &InvoiceDetailView, b: &InvoiceBreakdownView) {
+    w.row(
+        10,
+        &[
+            (LEFT, Font::Bold, "Uraian"),
+            (300, Font::Bold, "Jumlah"),
+            (360, Font::Bold, "Harga per peserta"),
+            (470, Font::Bold, "Jumlah harga"),
+        ],
+    );
+    w.rule();
+    let qty = format!("{} orang", b.billed_participants);
+    let service = v
+        .lines
+        .first()
+        .map_or("Layanan klinik", |l| l.description.as_str());
+    let rows = [
+        (
+            format!("Harga layanan klinik: {service}"),
+            b.partner_unit_price_idr,
+            b.partner_amount_idr(),
+        ),
+        (
+            "Biaya platform Ruang Sehat".to_string(),
+            b.platform_fee_unit_idr,
+            b.platform_fee_amount_idr(),
+        ),
+    ];
+    for (desc, unit, amount) in rows {
+        let unit = rupiah(unit);
+        let amount = rupiah(amount);
+        for (i, d) in wrap(&desc, 45).iter().enumerate() {
+            if i == 0 {
+                w.row(
+                    10,
+                    &[
+                        (LEFT, Font::Regular, d),
+                        (300, Font::Regular, &qty),
+                        (360, Font::Regular, &unit),
+                        (470, Font::Regular, &amount),
+                    ],
+                );
+            } else {
+                w.text(10, Font::Regular, d);
+            }
+        }
+    }
+    w.rule();
+    let subtotal = rupiah(v.subtotal_idr);
+    w.row(
+        10,
+        &[
+            (300, Font::Regular, "Subtotal"),
+            (470, Font::Regular, &subtotal),
+        ],
+    );
+    for (nama, p) in [
+        ("PPN klinik", &b.partner_tax),
+        ("PPN Ruang Sehat", &b.platform_tax),
+    ] {
+        let label = label_ppn_pihak(nama, p.charged, v.tax_rate_bp);
+        let tax = rupiah(p.tax_idr);
+        w.row(
+            10,
+            &[(300, Font::Regular, &label), (470, Font::Regular, &tax)],
+        );
+    }
+}
+
+/// Isi PDF invoice (US-1909 AC1). `made_at` = jam server saat berkas dibuat (dicetak di kaki dokumen).
+pub(super) fn render(v: &InvoiceDetailView, made_at: OffsetDateTime) -> Vec<u8> {
+    let mut w = Writer::new();
+    w.text(18, Font::Bold, "Invoice");
+    w.gap(4);
+    w.pair("Nomor invoice", &v.number);
+    w.pair("Status", label_status(v.status));
+    w.pair("Tanggal terbit", &tanggal(v.issue_date));
+    w.pair(
+        "Jatuh tempo",
+        &format!(
+            "{} ({} hari kalender)",
+            tanggal(v.due_date),
+            v.payment_term_days
+        ),
+    );
+    if let Some(old) = &v.replaces {
+        w.pair("Menggantikan invoice", &old.number);
+    }
+    if let Some(new) = &v.replaced_by {
+        w.pair("Digantikan oleh invoice", &new.number);
+    }
+    // US-1926 AC4: rujukan faktur pajak yang diterbitkan klinik di luar aplikasi, bila sudah dicatat Keuangan.
+    if let Some(t) = &v.tax_invoice {
+        w.pair("Nomor faktur pajak klinik", &t.number);
+        w.pair("Tanggal faktur pajak", &tanggal(t.date));
+    }
+    w.gap(8);
+    if let Some(issuer) = &v.issuer {
+        w.text(12, Font::Bold, "Diterbitkan oleh");
+        for l in wrap(&issuer.legal_name, 80) {
+            w.text(10, Font::Regular, &l);
+        }
+        for l in wrap(&issuer.address, 90) {
+            w.text(10, Font::Regular, &l);
+        }
+        if let Some(npwp) = &issuer.npwp {
+            w.text(10, Font::Regular, &format!("NPWP: {npwp}"));
+        }
+        w.text(
+            9,
+            Font::Regular,
+            "Ruang Sehat bertindak sebagai platform dan penagih lewat payment gateway.",
+        );
+        w.gap(8);
+    }
+    w.text(12, Font::Bold, "Ditagihkan kepada");
+    for l in wrap(&v.company_legal_name, 80) {
+        w.text(10, Font::Regular, &l);
+    }
+    w.text(10, Font::Regular, &format!("NPWP: {}", v.company_npwp));
+    for l in wrap(&v.company_office_address, 90) {
+        w.text(10, Font::Regular, &l);
+    }
+    w.gap(8);
+    w.text(12, Font::Bold, "Rincian tagihan");
+    match &v.breakdown {
+        Some(b) => breakdown_rows(&mut w, v, b),
+        None => legacy_rows(&mut w, v),
+    }
+    let total = rupiah(v.total_idr);
     w.row(11, &[(300, Font::Bold, "Total"), (470, Font::Bold, &total)]);
     w.gap(8);
-    // Invoice Dibatalkan tidak dibayar: blok rekening tujuan tidak dicetak, sama dengan layar (US-1920 AC9).
+    w.text(10, Font::Bold, "Dokumen ini bukan Faktur Pajak.");
+    // Tanpa rekening tujuan (US-1909 AC7): pembayaran hanya lewat menu Tagihan; invoice Dibatalkan tidak dibayar.
     if v.status == InvoiceStatus::Cancelled {
         w.text(
             10,
             Font::Bold,
             "Invoice ini sudah dibatalkan dan tidak perlu dibayar.",
         );
-    } else {
-        w.text(12, Font::Bold, "Rekening tujuan");
-        w.pair("Bank", &v.bank_name);
-        w.pair("Atas nama", &v.bank_account_holder);
-        w.pair("Nomor rekening", &v.bank_account_number);
+    } else if v.status != InvoiceStatus::Paid {
+        w.text(
+            10,
+            Font::Regular,
+            "Pembayaran hanya lewat menu Tagihan di akun perusahaan Anda di Ruang Sehat.",
+        );
     }
     w.gap(12);
     w.text(
@@ -401,7 +511,9 @@ pub(super) async fn download(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::modules::corporate::billing::read::{InvoiceLineView, InvoiceLinkView};
+    use crate::modules::corporate::billing::read::{
+        InvoiceIssuerView, InvoiceLineView, InvoiceLinkView, PartyTaxView,
+    };
     use time::macros::{date, datetime};
 
     fn view() -> InvoiceDetailView {
@@ -417,9 +529,25 @@ mod tests {
             company_legal_name: "PT Contoh (Uji) \\ Sintetis 漢字".into(),
             company_npwp: "0123456789012345".into(),
             company_office_address: "Jl. Contoh Sintetis No. 7, Jakarta ".repeat(10),
-            bank_name: "Bank Contoh Uji".into(),
-            bank_account_holder: "PT Ruang Sehat Uji".into(),
-            bank_account_number: "0000012345".into(),
+            issuer: Some(InvoiceIssuerView {
+                legal_name: "PT Klinik Uji Sintetis".into(),
+                address: "Jl. Klinik Uji No. 2, Jakarta Selatan, DKI Jakarta 12345".into(),
+                npwp: Some("0000000000000016".into()),
+            }),
+            // Harga klinik 9.555 + biaya platform 956 = 10.511 per peserta; PPN 10%: klinik 3.822, Ruang Sehat 382.
+            breakdown: Some(InvoiceBreakdownView {
+                partner_unit_price_idr: 9_555,
+                platform_fee_unit_idr: 956,
+                billed_participants: 4,
+                partner_tax: PartyTaxView {
+                    charged: true,
+                    tax_idr: 3_822,
+                },
+                platform_tax: PartyTaxView {
+                    charged: true,
+                    tax_idr: 382,
+                },
+            }),
             lines: vec![InvoiceLineView {
                 line_no: 1,
                 description: "Paket MCU Karyawan".into(),
@@ -462,16 +590,26 @@ mod tests {
             "IV-261205-AAAAAA",
             "PT Contoh (Uji) \\ Sintetis ??",
             "NPWP: 0123456789012345",
-            "Paket MCU Karyawan",
+            "Diterbitkan oleh",
+            "PT Klinik Uji Sintetis",
+            "Jl. Klinik Uji No. 2, Jakarta Selatan, DKI Jakarta 12345",
+            "NPWP: 0000000000000016",
+            "Ruang Sehat bertindak sebagai platform dan penagih lewat payment gateway.",
+            "Harga layanan klinik: Paket MCU Karyawan",
             "4 orang",
-            "Rp10.511",
+            "Rp9.555",
+            "Rp38.220",
+            "Biaya platform Ruang Sehat",
+            "Rp956",
+            "Rp3.824",
             "Rp42.044",
-            "Pajak PPN (10%)",
-            "Rp4.204",
+            "PPN klinik (10%)",
+            "Rp3.822",
+            "PPN Ruang Sehat (10%)",
+            "Rp382",
             "Rp46.248",
-            "Bank Contoh Uji",
-            "PT Ruang Sehat Uji",
-            "0000012345",
+            "Dokumen ini bukan Faktur Pajak.",
+            "Pembayaran hanya lewat menu Tagihan di akun perusahaan Anda di Ruang Sehat.",
             "Dokumen dibuat sistem Ruang Sehat pada 21 Desember 2026 13.05 WIB.",
         ] {
             assert!(contains(&pdf, s), "{s}");
@@ -503,19 +641,79 @@ mod tests {
         }
     }
 
-    // trace: US-1909 AC6 (AB-87: baris invoice tanpa peserta), AB-13 (tanpa margin dan harga rekanan)
+    // trace: US-1909 AC6 (AB-87: baris invoice tanpa peserta), AB-13 (istilah margin tidak dipakai; rincian sebagai
+    // "Biaya platform Ruang Sehat"), review B-1 CR-057 (alasan PPN tidak dikenakan tidak dicetak)
     #[test]
-    fn invoice_pdf_mentions_no_participant_margin_or_partner_price() {
-        let pdf = render(&view(), datetime!(2026-12-21 06:05:00 UTC));
+    fn invoice_pdf_mentions_no_participant_margin_or_tax_status_reason() {
+        let mut v = view();
+        if let Some(b) = v.breakdown.as_mut() {
+            b.platform_tax = PartyTaxView {
+                charged: false,
+                tax_idr: 0,
+            };
+        }
+        let pdf = render(&v, datetime!(2026-12-21 06:05:00 UTC));
+        assert!(contains(&pdf, "PPN Ruang Sehat (tidak dikenakan)"));
         let text = String::from_utf8_lossy(&pdf).to_lowercase();
-        for banned in ["peserta:", "nik", "margin", "rekanan", "partner"] {
+        for banned in [
+            "peserta:",
+            "(nik:",
+            " nik:",
+            "nomor induk",
+            "margin",
+            "rekanan",
+            "partner",
+            "pkp",
+            "dibebaskan",
+        ] {
             assert!(!text.contains(banned), "{banned}");
         }
     }
 
-    // trace: US-1920 AC9 (invoice Dibatalkan tanpa rekening tujuan, juga di berkas), skenario negatif
+    // trace: US-1909 AC7 (tanpa rekening tujuan di berkas, baik invoice baru maupun lama), skenario negatif
     #[test]
-    fn cancelled_invoice_pdf_prints_no_destination_account() {
+    fn invoice_pdf_never_prints_a_destination_account() {
+        let mut legacy = view();
+        legacy.issuer = None;
+        legacy.breakdown = None;
+        for v in [view(), legacy] {
+            let pdf = render(&v, datetime!(2026-12-21 06:05:00 UTC));
+            let text = String::from_utf8_lossy(&pdf).to_lowercase();
+            for banned in ["rekening", "atas nama", "transfer"] {
+                assert!(!text.contains(banned), "{banned}");
+            }
+        }
+    }
+
+    // trace: US-1909 AC1 (invoice lama tanpa salinan penerbit tetap dapat diunduh dengan baris paket dan satu pajak)
+    #[test]
+    fn legacy_invoice_pdf_keeps_the_package_line_and_single_tax_row() {
+        let mut v = view();
+        v.issuer = None;
+        v.breakdown = None;
+        let pdf = render(&v, datetime!(2026-12-21 06:05:00 UTC));
+        for s in [
+            "Paket MCU Karyawan",
+            "Rp10.511",
+            "Rp42.044",
+            "Pajak PPN (10%)",
+            "Rp4.204",
+            "Rp46.248",
+        ] {
+            assert!(contains(&pdf, s), "{s}");
+        }
+        for s in [
+            "Diterbitkan oleh",
+            "Biaya platform Ruang Sehat",
+            "PPN klinik",
+        ] {
+            assert!(!contains(&pdf, s), "{s}");
+        }
+    }
+
+    // trace: US-1920 AC9 (invoice Dibatalkan tidak perlu dibayar, juga di berkas), skenario negatif
+    #[test]
+    fn cancelled_invoice_pdf_says_no_payment_is_needed() {
         let mut v = view();
         v.status = InvoiceStatus::Cancelled;
         let pdf = render(&v, datetime!(2026-12-21 06:05:00 UTC));
@@ -524,18 +722,8 @@ mod tests {
             &pdf,
             "Invoice ini sudah dibatalkan dan tidak perlu dibayar."
         ));
-        for banned in [
-            "Rekening tujuan",
-            "Nomor rekening",
-            "Bank Contoh Uji",
-            "PT Ruang Sehat Uji",
-            "0000012345",
-        ] {
-            assert!(!contains(&pdf, banned), "{banned}");
-        }
-        // Invoice yang belum dibatalkan tetap memuat rekening tujuan.
+        assert!(!contains(&pdf, "Pembayaran hanya lewat menu Tagihan"));
         let pdf = render(&view(), datetime!(2026-12-21 06:05:00 UTC));
-        assert!(contains(&pdf, "Rekening tujuan"));
         assert!(!contains(&pdf, "tidak perlu dibayar"));
     }
 

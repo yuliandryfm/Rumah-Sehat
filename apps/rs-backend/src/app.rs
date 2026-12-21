@@ -254,8 +254,8 @@ impl AppState {
         self
     }
 
-    /// Memasang konfigurasi penagihan korporat (CR-047 Paket 5a): rekening tujuan invoice dan jangka jatuh tempo. Tanpa
-    /// pemasangan penagihan tidak aktif: konfirmasi pesanan korporat menjawab `409` `3124` tanpa efek (KEPUTUSAN-1321).
+    /// Memasang konfigurasi penagihan korporat (CR-047 Paket 5a): jangka jatuh tempo invoice dan rekening transfer manual
+    /// US-1910. Tanpa pemasangan: jangka bawaan 14 hari dan pencatatan mutasi bank `409` `3124`.
     #[must_use]
     pub fn with_corporate_billing(mut self, billing: CorporateBilling) -> Self {
         self.corporate_billing = Arc::new(billing);

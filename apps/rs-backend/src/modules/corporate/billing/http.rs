@@ -150,7 +150,7 @@ async fn list_invoices(
 
 /// Membatalkan invoice B2B dan menerbitkan invoice pengganti dalam satu transaksi (US-1909 AC2). Hanya invoice Terbit
 /// atau Lewat jatuh tempo (tanpa alokasi pembayaran). Nominal pengganti dari harga terkunci yang sama; data perusahaan
-/// dan rekening tujuan disalin ulang; jatuh tempo dihitung dari tanggal terbit pengganti; HR menerima email
+/// dan klinik penerbit disalin ulang (tanpa rekening tujuan); jatuh tempo dihitung dari tanggal terbit pengganti; HR menerima email
 /// pemberitahuan. Baris invoice lama tidak diubah.
 #[utoipa::path(
     post,
@@ -166,7 +166,7 @@ async fn list_invoices(
         (status = 401, description = "Belum login, token tidak sah, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 403, description = "Bukan Keuangan.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 404, description = "Invoice tidak ditemukan.", body = ErrorEnvelope, content_type = "application/json"),
-        (status = 409, description = "3005: invoice tidak dapat dibatalkan pada status ini (sudah Dibatalkan atau Lunas) atau sedang diubah bersamaan. 3124: penagihan korporat belum aktif. 3125: perusahaan sudah dihapus; invoice lama tetap berlaku. 3145: invoice masih punya alokasi pembayaran (menunggu atau Berlaku); balik alokasinya dulu.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 409, description = "3005: invoice tidak dapat dibatalkan pada status ini (sudah Dibatalkan atau Lunas) atau sedang diubah bersamaan. 3125: perusahaan sudah dihapus; invoice lama tetap berlaku. 3145: invoice masih punya alokasi pembayaran (menunggu atau Berlaku); balik alokasinya dulu.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 413, description = "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 415, description = "Badan bukan application/json.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 422, description = "Alasan pembatalan tidak valid atau field tidak dikenal.", body = ErrorEnvelope, content_type = "application/json"),

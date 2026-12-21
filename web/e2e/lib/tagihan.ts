@@ -30,7 +30,8 @@ function akhiranAcak(): string {
 /**
  * Pesanan perusahaan bernomor NIB `nib` atas paket bernama `namaLayanan` (rekanan WAJIB punya aturan margin persen),
  * `peserta` peserta, dengan invoice Terbit bertanggal terbit `hariLalu` hari lalu (WIB) dan jatuh tempo 14 hari
- * sesudahnya. Rekening = rekening uji proses `api` (`CORPORATE_BILLING_*` di scripts/e2e-korporat.sh).
+ * sesudahnya. Bentuk invoice lama sebelum CR-057 Paket 4A: rekening tujuan tersalin (rekening uji proses `api`,
+ * `CORPORATE_BILLING_*` di scripts/e2e-korporat.sh) tanpa salinan penerbit; HR tetap tidak pernah melihat rekeningnya.
  */
 export function invoiceLewatJatuhTempo(nib: string, emailHr: string, namaLayanan: string, peserta: number, hariLalu: number): InvoiceLama {
   const pesanan = uuidv7();

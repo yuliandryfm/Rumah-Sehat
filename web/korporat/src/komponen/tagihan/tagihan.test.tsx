@@ -19,8 +19,9 @@ import {
   type SimulasiBayar,
 } from "../../lib/tagihan/klien.ts";
 import {
-  PENANDA_REKENING,
-  TAMPILKAN_REKENING_LENGKAP,
+  TEKS_BUKAN_FAKTUR_PAJAK,
+  TEKS_LEWAT_JATUH_TEMPO,
+  TEKS_PERAN_RUANG_SEHAT,
   TEKS_PESANAN_DIBUAT,
   referensiBayarSah,
   ruteInvoice,
@@ -29,7 +30,6 @@ import {
 import { PesananDibuat } from "../pesanan/PesananDibuat.tsx";
 import { DaftarTagihan } from "./DaftarTagihan.tsx";
 import { DetailTagihan } from "./DetailTagihan.tsx";
-import { RekeningTujuan } from "./RekeningTujuan.tsx";
 import { SimulasiPembayaran } from "./SimulasiPembayaran.tsx";
 
 beforeAll(() => {
@@ -51,7 +51,7 @@ const ID = "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b";
 const ID_LAMA = "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a20";
 const PESANAN = "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2c";
 const NOMOR = "IV-261206-7K3QXP";
-const REKENING = "1234567890";
+const KLINIK = "PT Klinik Sehat Sintetis";
 
 const ringkasan = (o: Partial<RingkasanInvoice> = {}): RingkasanInvoice => ({
   b2b_invoice_id: ID,
@@ -82,7 +82,16 @@ const detail = (o: Partial<DetailInvoice> = {}): DetailInvoice => ({
   tax_rate_bp: 1_100,
   tax_idr: 302_500,
   total_idr: 3_052_500,
-  bank_account: { bank_name: "Bank Contoh", account_holder: "PT Ruang Sehat", account_number: REKENING },
+  issuer: { legal_name: KLINIK, address: "Jl. Uji Sintetis No. 2, Jakarta Selatan, DKI Jakarta", npwp: "0000000000000016" },
+  breakdown: {
+    partner_unit_price_idr: 100_000,
+    billed_participants: 25,
+    partner_amount_idr: 2_500_000,
+    platform_fee_unit_idr: 10_000,
+    platform_fee_amount_idr: 250_000,
+    partner_tax: { status: "charged", tax_idr: 275_000 },
+    platform_tax: { status: "charged", tax_idr: 27_500 },
+  },
   replaces: null,
   replaced_by: null,
   tax_invoice: null,
@@ -132,9 +141,11 @@ describe("model dan klien tagihan", () => {
     expect(ruteInvoice("a/../b")).toBe("/tagihan/a%2F..%2Fb");
   });
 
-  test("rekening lengkap tampil (KEPUTUSAN-1392); peralihan ke penanda hanya satu nilai", () => {
-    expect(TAMPILKAN_REKENING_LENGKAP).toBe(true);
-    expect(PENANDA_REKENING).toBe("[rekening tujuan]");
+  test("teks invoice atas nama klinik sama dengan PDF; arahan lewat jatuh tempo tanpa kontak yang dikarang", () => {
+    expect(TEKS_BUKAN_FAKTUR_PAJAK).toBe("Dokumen ini bukan Faktur Pajak.");
+    expect(TEKS_PERAN_RUANG_SEHAT).toBe("Ruang Sehat bertindak sebagai platform dan penagih lewat payment gateway.");
+    expect(TEKS_LEWAT_JATUH_TEMPO.isi).toContain("Layanan Pelanggan Ruang Sehat");
+    expect(TEKS_LEWAT_JATUH_TEMPO.isi).not.toMatch(/[0-9]|@|rekening|transfer/i);
   });
 
   test("nama berkas hanya dari Content-Disposition yang aman; selain itu nama bawaan", () => {
@@ -274,7 +285,8 @@ describe("DaftarTagihan", () => {
 });
 
 describe("DetailTagihan", () => {
-  test("semua isian US-1909 AC1: nomor, perusahaan, paket, harga per satuan, jumlah, pajak, total, tanggal, jatuh tempo, rekening", async () => {
+  // trace: US-1909 AC1, AC7 (CR-057 Paket 4A: atas nama klinik, harga klinik + biaya platform, PPN per pihak, tanpa rekening)
+  test("semua isian US-1909 AC1: penerbit klinik, perusahaan, rincian klinik dan biaya platform, PPN per pihak, total, bukan Faktur Pajak", async () => {
     const { container } = render(<DetailTagihan csrfToken="c" rujukan={NOMOR} klien={klien({ detail: () => ok(detail()) })} />, dalamMain);
     expect(await screen.findByRole("heading", { level: 1, name: `Invoice ${NOMOR}` })).toBeTruthy();
     const teks = document.body.textContent;
@@ -285,23 +297,73 @@ describe("DetailTagihan", () => {
       "PT Maju Bersama",
       "01.234.567.8-901.000",
       "Jl. Sudirman No. 1, Jakarta",
-      "Paket MCU dasar",
-      "25",
-      "Rp110.000",
+      "Harga layanan klinik: Paket MCU dasar",
+      "25 orang × Rp100.000",
+      "Rp2.500.000",
+      "Biaya platform Ruang Sehat",
+      "25 orang × Rp10.000",
+      "Rp250.000",
       "Rp2.750.000",
-      "Pajak PPN (11%)",
-      "Rp302.500",
+      "PPN klinik (11%)",
+      "Rp275.000",
+      "PPN Ruang Sehat (11%)",
+      "Rp27.500",
       "Rp3.052.500",
-      "Bank Contoh",
-      "PT Ruang Sehat",
-      REKENING,
+      TEKS_BUKAN_FAKTUR_PAJAK,
+      TEKS_PERAN_RUANG_SEHAT,
+      KLINIK,
+      "Jl. Uji Sintetis No. 2, Jakarta Selatan, DKI Jakarta",
+      "0000000000000016",
     ]) {
       expect(teks, s).toContain(s);
     }
+    const penerbit = screen.getByRole("region", { name: "Diterbitkan oleh" });
+    expect(within(penerbit).getByText(KLINIK)).toBeTruthy();
+    const tabel = screen.getByRole("table", { name: /Rincian tagihan/ });
+    expect(within(tabel).getAllByRole("row")).toHaveLength(7);
     expect(screen.getByRole("link", { name: "Lihat pesanan" }).getAttribute("href")).toBe(`/pesanan/${PESANAN}`);
-    // Baris invoice tidak menyebut peserta dan tidak ada margin (AB-87, AB-13).
-    expect(teks).not.toMatch(/margin|@/i);
+    // Tanpa peserta, tanpa kata margin, tanpa status PKP atau alasan pajak, tanpa rekening tujuan (AB-87, B-1, AC7).
+    expect(teks).not.toMatch(/margin|@|pkp|dibebaskan|rekening|bank/i);
+    expect(screen.queryByText("Lewat jatuh tempo")).toBeNull();
     expect(await pelanggaranA11y(container)).toEqual([]);
+  });
+
+  test("PPN pihak yang tidak dikenakan berlabel netral; klinik tanpa NPWP tidak menampilkan baris NPWP penerbit", async () => {
+    const d = detail({
+      tax_idr: 27_500,
+      total_idr: 2_777_500,
+      issuer: { legal_name: KLINIK, address: "Jl. Uji Sintetis No. 2, Jakarta Selatan, DKI Jakarta", npwp: null },
+    });
+    const b = d.breakdown;
+    if (b === null || b === undefined) throw new Error("fixture");
+    const { container } = render(
+      <DetailTagihan
+        csrfToken="c"
+        rujukan={ID}
+        klien={klien({ detail: () => ok({ ...d, breakdown: { ...b, partner_tax: { status: "not_charged", tax_idr: 0 } } }) })}
+      />,
+      dalamMain,
+    );
+    expect(await screen.findByText("PPN klinik (tidak dikenakan)")).toBeTruthy();
+    expect(screen.getByText("PPN Ruang Sehat (11%)")).toBeTruthy();
+    const penerbit = screen.getByRole("region", { name: "Diterbitkan oleh" });
+    expect(within(penerbit).queryByText("NPWP")).toBeNull();
+    expect(document.body.textContent).not.toMatch(/pkp|dibebaskan|bebas ppn/i);
+    expect(await pelanggaranA11y(container)).toEqual([]);
+  });
+
+  test("invoice lama tanpa salinan penerbit: baris paket dan satu baris pajak, tanpa panel penerbit dan tanpa rekening", async () => {
+    render(
+      <DetailTagihan csrfToken="c" rujukan={ID} klien={klien({ detail: () => ok(detail({ issuer: null, breakdown: null })) })} />,
+      dalamMain,
+    );
+    expect(await screen.findByText("Pajak PPN (11%)")).toBeTruthy();
+    const teks = document.body.textContent;
+    for (const s of ["Paket MCU dasar", "25 orang × Rp110.000", "Rp2.750.000", "Rp302.500", "Rp3.052.500", TEKS_BUKAN_FAKTUR_PAJAK]) {
+      expect(teks, s).toContain(s);
+    }
+    expect(screen.queryByRole("region", { name: "Diterbitkan oleh" })).toBeNull();
+    expect(teks).not.toMatch(/Biaya platform|rekening|bank/i);
   });
 
   test("US-1926 AC4: nomor dan tanggal faktur pajak klinik tampil bila sudah dicatat; tanpa nomor tidak ada barisnya", async () => {
@@ -324,10 +386,28 @@ describe("DetailTagihan", () => {
     expect(document.body.textContent).not.toContain("Nomor faktur pajak klinik");
   });
 
-  test("Lewat jatuh tempo tampil sebagai status saja, tanpa sanksi yang dikarang (PT-63)", async () => {
-    render(<DetailTagihan csrfToken="c" rujukan={ID} klien={klien({ detail: () => ok(detail({ status: "overdue" })) })} />, dalamMain);
+  // trace: US-1909 AC9 (lewat jatuh tempo: tanpa tombol Bayar, diarahkan ke Layanan Pelanggan)
+  test("Lewat jatuh tempo: tanpa tombol Bayar, arahan ke Layanan Pelanggan untuk invoice pengganti, tanpa sanksi yang dikarang (PT-63)", async () => {
+    const pilihanBayar = vi.fn(() => ok(pilihanKosong({ payable: false, methods: [QRIS] })));
+    const { container } = render(
+      <DetailTagihan
+        csrfToken="c"
+        rujukan={ID}
+        klien={klien({
+          detail: () => ok(detail({ status: "overdue" })),
+          pilihanBayar,
+        })}
+      />,
+      dalamMain,
+    );
     expect(await screen.findByText("Lewat jatuh tempo")).toBeTruthy();
+    expect(screen.getByText(TEKS_LEWAT_JATUH_TEMPO.judul)).toBeTruthy();
+    expect(pilihanBayar).not.toHaveBeenCalled();
+    expect(document.body.textContent).toContain(TEKS_LEWAT_JATUH_TEMPO.isi);
+    expect(screen.queryByRole("heading", { name: "Pembayaran" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Bayar/ })).toBeNull();
     expect(document.body.textContent).not.toMatch(/denda|sanksi|dibatalkan otomatis/i);
+    expect(await pelanggaranA11y(container)).toEqual([]);
   });
 
   test("invoice Dibatalkan menaut ke penggantinya; pengganti menaut ke invoice yang digantikan", async () => {
@@ -363,8 +443,8 @@ describe("DetailTagihan", () => {
     expect(await screen.findByText("Invoice ini sudah dibatalkan")).toBeTruthy();
     expect(document.body.textContent).toContain("Invoice ini tidak perlu dibayar.");
     expect(screen.getByRole("link", { name: "pesanan" }).getAttribute("href")).toBe(`/pesanan/${PESANAN}`);
-    expect(screen.queryByRole("heading", { name: "Rekening tujuan" })).toBeNull();
-    expect(document.body.textContent).not.toContain(REKENING);
+    expect(document.body.textContent).not.toMatch(/rekening|bank/i);
+    expect(screen.queryByText(TEKS_LEWAT_JATUH_TEMPO.judul)).toBeNull();
     expect(await pelanggaranA11y(container)).toEqual([]);
   });
 
@@ -388,12 +468,6 @@ describe("DetailTagihan", () => {
     expect(await screen.findByRole("heading", { level: 1, name: "Data tidak ditemukan" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: /Unduh/ })).toBeNull();
     expect(document.body.textContent).not.toContain(NOMOR);
-  });
-
-  test("rekening: penanda saja bila peralihan dimatikan, tanpa nomor rekening", () => {
-    render(<RekeningTujuan rekening={detail().bank_account} lengkap={false} />);
-    expect(screen.getByText(PENANDA_REKENING)).toBeTruthy();
-    expect(document.body.textContent).not.toContain(REKENING);
   });
 });
 

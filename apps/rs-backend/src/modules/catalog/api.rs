@@ -16,7 +16,7 @@ pub use super::partner_slot::{PartnerSlotView, REMOVED_BY_PARTNER, SlotSyncCount
 pub use super::patient_booking::{
     BookingPartnerType, OfferUnitPrice, PartnerCard, PartnerIntegration, RegistrationOffer,
 };
-pub use super::payment_target::{CorporatePaymentTarget, SettlementAccount};
+pub use super::payment_target::{CorporatePaymentTarget, InvoiceIssuer, SettlementAccount};
 pub use super::pricing::{
     CorporateQuote, CorporateQuoteError, EffectiveTaxRate, FeeTreatmentTerms, MarginSource,
     MarginTerms, PartyTax, PpnSplit, QuoteRejection, TaxProfileTerms, TaxRateError,
@@ -239,4 +239,16 @@ pub async fn partner_time_zone(
     partner_id: Uuid,
 ) -> Result<Option<String>, CatalogError> {
     super::patient_booking::partner_time_zone(conn, partner_id).await
+}
+
+/// Identitas klinik penerbit invoice korporat (CR-057 Paket 4A, US-1909 AC1, ADR-036 butir 3): nama badan, alamat, dan
+/// NPWP profil pajak `tax_profile_id` yang dikunci pesanan, dibaca di transaksi pemanggil. `None` = rekanan tidak ada.
+pub async fn corporate_invoice_issuer(
+    conn: &mut PgConnection,
+    partner_id: Uuid,
+    tax_profile_id: Option<Uuid>,
+) -> Result<Option<InvoiceIssuer>, CatalogError> {
+    super::payment_target::corporate_invoice_issuer(conn, partner_id, tax_profile_id)
+        .await
+        .map_err(|_| CatalogError::Database)
 }

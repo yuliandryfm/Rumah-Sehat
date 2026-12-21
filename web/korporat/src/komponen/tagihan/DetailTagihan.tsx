@@ -1,16 +1,30 @@
 "use client";
 
-import { Alert, Badge, Button, DataTable, Icon, PageHeader, Skeleton } from "@rs/ui";
+import { Alert, Badge, Button, DataTable, Icon, PageHeader, Skeleton, TwoLineCell } from "@rs/ui";
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { GalatAkses, adalahGalatAkses } from "../hr/GalatAkses.tsx";
 import { formatRupiah } from "../../lib/katalog/model.ts";
-import { formatTanggal, labelBarisPajak, labelStatusInvoice, rutePesanan } from "../../lib/pesanan/model.ts";
-import { buatKlienTagihan, type BerkasInvoice, type DetailInvoice, type Gagal, type KlienTagihan } from "../../lib/tagihan/klien.ts";
-import { ruteInvoice } from "../../lib/tagihan/model.ts";
+import {
+  formatTanggal,
+  labelBarisPajak,
+  labelPpnPihak,
+  labelStatusInvoice,
+  rutePesanan,
+  teksJumlahPeserta,
+} from "../../lib/pesanan/model.ts";
+import {
+  buatKlienTagihan,
+  type BerkasInvoice,
+  type DetailInvoice,
+  type Gagal,
+  type KlienTagihan,
+  type RincianInvoice,
+} from "../../lib/tagihan/klien.ts";
+import { TEKS_BUKAN_FAKTUR_PAJAK, TEKS_LEWAT_JATUH_TEMPO, ruteInvoice } from "../../lib/tagihan/model.ts";
 import { formatWib } from "../../lib/verifikasi/model.ts";
 import { PembayaranInvoice } from "./PembayaranInvoice.tsx";
-import { RekeningTujuan } from "./RekeningTujuan.tsx";
+import { PenerbitInvoice } from "./PenerbitInvoice.tsx";
 
 export interface DetailTagihanProps {
   readonly csrfToken: string;
@@ -40,10 +54,13 @@ function simpanBawaan(berkas: BerkasInvoice): void {
 }
 
 /**
- * Detail invoice dan unduh (brief web korporat KR-28, US-1909 AC1-AC6): nomor, status UP-80 (Terbit yang melewati jatuh
- * tempo tampil "Lewat jatuh tempo" tanpa sanksi yang dikarang, PT-63), tanggal terbit, jatuh tempo, data perusahaan,
- * baris paket tanpa peserta (AB-87), pajak, total, rekening tujuan, dan rujukan invoice pengganti. Unduh = PDF dari
- * server yang berisi data sama. Invoice perusahaan lain tampil sama persis dengan yang tidak ada (KR-14, US-1909 AC4).
+ * Detail invoice dan unduh (brief web korporat KR-28, US-1909 AC1-AC9): nomor, status UP-80 (Terbit yang melewati jatuh
+ * tempo tampil "Lewat jatuh tempo" dengan arahan ke Layanan Pelanggan, tanpa sanksi yang dikarang, PT-63), tanggal
+ * terbit, jatuh tempo, penerbit (klinik, CR-057 Paket 4A), data perusahaan, rincian harga klinik dan "Biaya platform
+ * Ruang Sehat" dengan PPN per pihak tanpa peserta (AB-87), total, keterangan bukan Faktur Pajak, dan rujukan invoice
+ * pengganti. Tanpa rekening tujuan (AC7). Invoice lama tanpa salinan penerbit tampil dengan baris paket dan satu baris
+ * pajak. Unduh = PDF dari server yang berisi data sama. Invoice perusahaan lain tampil sama persis dengan yang tidak ada
+ * (KR-14, US-1909 AC4).
  */
 export function DetailTagihan({ csrfToken, rujukan, klien, arahkan, simpan, bukaHalamanBayar, buatKunci }: DetailTagihanProps) {
   const api = useMemo(() => klien ?? buatKlienTagihan(csrfToken), [klien, csrfToken]);
@@ -143,6 +160,11 @@ export function DetailTagihan({ csrfToken, rujukan, klien, arahkan, simpan, buka
           untuk membuat pesanan pengganti.
         </Alert>
       ) : null}
+      {data.status === "overdue" ? (
+        <Alert variant="warning" title={TEKS_LEWAT_JATUH_TEMPO.judul}>
+          {TEKS_LEWAT_JATUH_TEMPO.isi}
+        </Alert>
+      ) : null}
       <div className="kp-dua-kolom">
         <div className="kp-kolom">
           <section aria-labelledby="judul-rincian-invoice" className="kp-panel">
@@ -183,55 +205,16 @@ export function DetailTagihan({ csrfToken, rujukan, klien, arahkan, simpan, buka
           </section>
           <section aria-labelledby="judul-rincian-tagihan" className="kp-panel">
             <h2 id="judul-rincian-tagihan">Rincian tagihan</h2>
-            <DataTable framed={false} caption="Baris invoice (paket, jumlah, dan harga)">
-              <thead>
-                <tr>
-                  <th scope="col">Paket</th>
-                  <th scope="col" className="rs-dt__num">
-                    Jumlah
-                  </th>
-                  <th scope="col" className="rs-dt__num">
-                    Harga per peserta
-                  </th>
-                  <th scope="col" className="rs-dt__num">
-                    Jumlah harga
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {data.lines.map((b) => (
-                  <tr key={b.line_no}>
-                    <td>{b.description}</td>
-                    <td className="rs-dt__num">{String(b.quantity)}</td>
-                    <td className="rs-dt__num">{formatRupiah(b.unit_price_idr)}</td>
-                    <td className="rs-dt__num">{formatRupiah(b.amount_idr)}</td>
-                  </tr>
-                ))}
-              </tbody>
-              <tfoot>
-                <tr>
-                  <th scope="row" colSpan={3}>
-                    Subtotal
-                  </th>
-                  <td className="rs-dt__num">{formatRupiah(data.subtotal_idr)}</td>
-                </tr>
-                <tr>
-                  <th scope="row" colSpan={3}>
-                    {labelBarisPajak(data.tax_treatment, data.tax_rate_bp)}
-                  </th>
-                  <td className="rs-dt__num">{formatRupiah(data.tax_idr)}</td>
-                </tr>
-                <tr className="rs-dt__total">
-                  <th scope="row" colSpan={3}>
-                    Total
-                  </th>
-                  <td className="rs-dt__num">{formatRupiah(data.total_idr)}</td>
-                </tr>
-              </tfoot>
-            </DataTable>
+            {data.breakdown === null || data.breakdown === undefined ? (
+              <TabelBarisLama data={data} />
+            ) : (
+              <TabelRincian data={data} rincian={data.breakdown} />
+            )}
+            <p className="kp-catatan">{TEKS_BUKAN_FAKTUR_PAJAK}</p>
           </section>
         </div>
         <div className="kp-kolom">
+          {data.issuer === null || data.issuer === undefined ? null : <PenerbitInvoice penerbit={data.issuer} />}
           <section aria-labelledby="judul-ditagihkan" className="kp-panel">
             <h2 id="judul-ditagihkan">Ditagihkan kepada</h2>
             <dl className="kp-profil">
@@ -243,8 +226,9 @@ export function DetailTagihan({ csrfToken, rujukan, klien, arahkan, simpan, buka
               <dd>{data.company.office_address}</dd>
             </dl>
           </section>
-          {/* Pembayaran lewat payment gateway (CR-057 Paket 3, US-1921): tidak untuk invoice Dibatalkan. */}
-          {data.status === "cancelled" ? null : (
+          {/* Pembayaran lewat payment gateway (CR-057 Paket 3, US-1921): tidak untuk invoice Dibatalkan, dan tidak untuk invoice
+              lewat jatuh tempo karena instruksi tidak boleh melewati jatuh tempo (PB-26, US-1909 AC9; arahan di atas). */}
+          {data.status === "cancelled" || data.status === "overdue" ? null : (
             <PembayaranInvoice
               api={api}
               invoiceId={data.b2b_invoice_id}
@@ -253,10 +237,99 @@ export function DetailTagihan({ csrfToken, rujukan, klien, arahkan, simpan, buka
               {...(buatKunci === undefined ? {} : { buatKunci })}
             />
           )}
-          {/* Invoice Dibatalkan tidak dibayar: blok rekening tujuan tidak tampil (US-1920 AC9). */}
-          {data.status === "cancelled" ? null : <RekeningTujuan rekening={data.bank_account} />}
         </div>
       </div>
     </section>
+  );
+}
+
+/** Keterangan baris: jumlah ditagih × harga per peserta (tanpa daftar peserta, AB-87). */
+const kali = (jumlah: number, harga: number): string => `${teksJumlahPeserta(jumlah)} × ${formatRupiah(harga)}`;
+
+/** Baris ringkasan di kaki tabel dua kolom (uraian, jumlah harga). */
+function BarisKaki({ label, nilai, total = false }: { readonly label: string; readonly nilai: number; readonly total?: boolean }) {
+  return (
+    <tr className={total ? "rs-dt__total" : undefined}>
+      <th scope="row">{label}</th>
+      <td className="rs-dt__num">{formatRupiah(nilai)}</td>
+    </tr>
+  );
+}
+
+/**
+ * Rincian invoice atas nama klinik (US-1909 AC1): harga layanan klinik dan biaya platform per peserta, PPN per pihak yang
+ * netral. Dua kolom (uraian dengan keterangan "n orang × harga", lalu jumlah) supaya tetap terbaca utuh di layar ponsel
+ * tanpa gulir mendatar.
+ */
+function TabelRincian({ data, rincian }: { readonly data: DetailInvoice; readonly rincian: RincianInvoice }) {
+  const layanan = data.lines[0]?.description ?? null;
+  return (
+    <DataTable framed={false} caption="Rincian tagihan (harga layanan klinik, biaya platform, dan PPN)">
+      <thead>
+        <tr>
+          <th scope="col">Uraian</th>
+          <th scope="col" className="rs-dt__num">
+            Jumlah harga
+          </th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>
+            <TwoLineCell
+              primary={layanan === null ? "Harga layanan klinik" : `Harga layanan klinik: ${layanan}`}
+              secondary={kali(rincian.billed_participants, rincian.partner_unit_price_idr)}
+            />
+          </td>
+          <td className="rs-dt__num">{formatRupiah(rincian.partner_amount_idr)}</td>
+        </tr>
+        <tr>
+          <td>
+            <TwoLineCell
+              primary="Biaya platform Ruang Sehat"
+              secondary={kali(rincian.billed_participants, rincian.platform_fee_unit_idr)}
+            />
+          </td>
+          <td className="rs-dt__num">{formatRupiah(rincian.platform_fee_amount_idr)}</td>
+        </tr>
+      </tbody>
+      <tfoot>
+        <BarisKaki label="Subtotal" nilai={data.subtotal_idr} />
+        <BarisKaki label={labelPpnPihak("klinik", rincian.partner_tax.status, data.tax_rate_bp)} nilai={rincian.partner_tax.tax_idr} />
+        <BarisKaki label={labelPpnPihak("ruang_sehat", rincian.platform_tax.status, data.tax_rate_bp)} nilai={rincian.platform_tax.tax_idr} />
+        <BarisKaki label="Total" nilai={data.total_idr} total />
+      </tfoot>
+    </DataTable>
+  );
+}
+
+/** Invoice terbit sebelum CR-057 Paket 4A (tanpa salinan penerbit): baris paket dan satu baris pajak seperti saat terbit. */
+function TabelBarisLama({ data }: { readonly data: DetailInvoice }) {
+  return (
+    <DataTable framed={false} caption="Baris invoice (paket, jumlah, dan harga)">
+      <thead>
+        <tr>
+          <th scope="col">Paket</th>
+          <th scope="col" className="rs-dt__num">
+            Jumlah harga
+          </th>
+        </tr>
+      </thead>
+      <tbody>
+        {data.lines.map((b) => (
+          <tr key={b.line_no}>
+            <td>
+              <TwoLineCell primary={b.description} secondary={kali(b.quantity, b.unit_price_idr)} />
+            </td>
+            <td className="rs-dt__num">{formatRupiah(b.amount_idr)}</td>
+          </tr>
+        ))}
+      </tbody>
+      <tfoot>
+        <BarisKaki label="Subtotal" nilai={data.subtotal_idr} />
+        <BarisKaki label={labelBarisPajak(data.tax_treatment, data.tax_rate_bp)} nilai={data.tax_idr} />
+        <BarisKaki label="Total" nilai={data.total_idr} total />
+      </tfoot>
+    </DataTable>
   );
 }

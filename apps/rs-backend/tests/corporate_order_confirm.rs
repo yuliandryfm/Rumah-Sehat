@@ -24,8 +24,8 @@
 //!
 //! CR-047 Paket 5a (US-1906 AC2, US-1909 AC2): konfirmasi menerbitkan tepat satu invoice B2B di transaksi yang sama
 //! dan satu email `InvoiceIssued` (TD-421 butir 4); nominal invoice sama dengan harga terkunci; replay dan konfirmasi
-//! bersamaan tidak menerbitkan invoice atau email kedua; invoice perusahaan lain tidak terlihat; penagihan tidak aktif
-//! (rekening kosong) menolak konfirmasi dan pembatalan `409` `3124` tanpa efek; pembatalan + invoice pengganti oleh
+//! bersamaan tidak menerbitkan invoice atau email kedua; invoice perusahaan lain tidak terlihat; sejak US-1909 AC7
+//! (CR-057 Paket 4A) invoice terbit atas nama klinik tanpa rekening tujuan, juga tanpa rekening di konfigurasi; pembatalan + invoice pengganti oleh
 //! Keuangan saja (sub-peran lain `403`, HR `401`) menjaga invoice lama tetap identik, dan pembatalan bersamaan hanya
 //! menghasilkan satu pengganti. Rekening uji `TEST_ACCOUNT` adalah nomor dummy, bukan rekening sungguhan.
 //!
@@ -990,13 +990,16 @@ async fn hr_quotes_then_confirms_one_order_with_locked_price_and_audit() {
                     = (l.subtotal_idr, l.tax_treatment, l.tax_rate_bp, l.tax_idr, l.total_idr) AS "amounts_ok!",
                   i.company_legal_name = c.legal_name AND i.company_npwp = c.npwp
                     AND i.company_office_address = c.office_address AS "company_ok!",
-                  i.bank_name, i.bank_account_holder, i.bank_account_number,
+                  (i.bank_name IS NULL AND i.bank_account_holder IS NULL AND i.bank_account_number IS NULL) AS "no_bank!",
+                  s.partner_id AS "issuer_partner_id!", s.issuer_legal_name AS "issuer_legal_name!",
+                  s.issuer_address AS "issuer_address!", s.issuer_npwp, s.created_by AS issuer_created_by,
                   ln.line_no, ln.description, ln.quantity, ln.unit_price_idr, ln.amount_idr,
                   (SELECT count(*) FROM app.b2b_invoice_line x WHERE x.b2b_invoice_id = i.id) AS "lines!"
              FROM app.b2b_invoice i
              JOIN app.corporate_order_price_lock l ON l.corporate_order_id = i.corporate_order_id
              JOIN app.corporate_client c ON c.id = i.corporate_client_id
              JOIN app.b2b_invoice_line ln ON ln.b2b_invoice_id = i.id
+             LEFT JOIN app.b2b_invoice_issuer s ON s.b2b_invoice_id = i.id AND s.corporate_client_id = i.corporate_client_id
             WHERE i.id = $1"#,
         invoices[0]
     )
@@ -1008,14 +1011,24 @@ async fn hr_quotes_then_confirms_one_order_with_locked_price_and_audit() {
     assert!(stored.replaces_invoice_id.is_none());
     assert_eq!(stored.payment_term_days, 14);
     assert!(stored.due_ok && stored.wib_ok && stored.amounts_ok && stored.company_ok);
+    // US-1909 AC1, AC7 (ADR-036 butir 3): tanpa rekening tujuan walau rekening transfer manual dikonfigurasi; klinik
+    // harga terkunci disalin sebagai penerbit (nama badan, alamat lengkap, NPWP profil pajak terkunci).
+    assert!(stored.no_bank, "invoice baru tanpa rekening tujuan");
+    assert_eq!(stored.issuer_legal_name, p.partner_name);
     assert_eq!(
-        (
-            stored.bank_name.as_str(),
-            stored.bank_account_holder.as_str(),
-            stored.bank_account_number.as_str()
-        ),
-        ("Bank Contoh Uji", "PT Ruang Sehat Uji", TEST_ACCOUNT)
+        stored.issuer_address,
+        "Jl. Uji No. 2, Jakarta Selatan, DKI Jakarta"
     );
+    assert_eq!(stored.issuer_npwp.as_deref(), Some("0000000000000000"));
+    assert_eq!(stored.issuer_created_by, Some(a.account));
+    let lock_partner: Uuid = sqlx::query_scalar!(
+        "SELECT partner_id FROM app.corporate_order_price_lock WHERE corporate_order_id = $1",
+        order
+    )
+    .fetch_one(&w.app)
+    .await
+    .unwrap();
+    assert_eq!(stored.issuer_partner_id, lock_partner);
     assert_eq!(
         (
             stored.lines,
@@ -1059,9 +1072,15 @@ async fn hr_quotes_then_confirms_one_order_with_locked_price_and_audit() {
     assert_eq!(events[0]["object_id"], json!(order.to_string()));
     assert_eq!(events[1]["action_name"], json!("b2b_invoice_issued"));
     assert_eq!(events[1]["object_id"], json!(invoices[0].to_string()));
+    // Klinik penerbit hanya ID-nya; tanpa rekening (US-1909 AC7).
     assert!(
-        events[1].to_string().contains("2345"),
-        "4 digit terakhir rekening tercatat: {}",
+        events[1].to_string().contains(&lock_partner.to_string()),
+        "ID klinik penerbit tercatat: {}",
+        events[1]
+    );
+    assert!(
+        !events[1].to_string().contains("bank_account"),
+        "tanpa rekening: {}",
         events[1]
     );
     common::assert_sukses("POST", "/v1/corporate/order-quotes");
@@ -1518,45 +1537,55 @@ async fn other_companies_and_unauthorised_callers_get_nothing() {
     assert_eq!(w.orders_of(a.client).await, 1);
 }
 
-// trace: KEPUTUSAN-1321 (keputusan orkestrator Q3 = A: rekening kosong = penagihan tidak aktif, konfirmasi 3124 tanpa
-// efek), US-1906 AC2 (setiap pesanan terkonfirmasi punya invoice), PT-59
+// trace: US-1909 AC1, AC7 (CR-057, ADR-036 butir 3): rekening transfer manual di konfigurasi tidak lagi syarat; tanpa
+// rekening, konfirmasi dan invoice pengganti tetap terbit atas nama klinik tanpa rekening tujuan (dulu `3124`,
+// KEPUTUSAN-1321), US-1906 AC2 (setiap pesanan terkonfirmasi punya invoice)
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn confirmation_is_refused_without_effects_while_billing_is_inactive() {
-    // Penjaga tarif lewat proses dengan penagihan aktif: skenario "tarif belum diatur" (3122) milik pemegang pertama
-    // diperiksa di dalam transaksi konfirmasi, sesudah pemeriksaan penagihan (TD-380).
+async fn invoices_are_issued_without_a_configured_bank_account() {
     let _g = world().await.rates(1_100).await;
     let w = world_with(None).await;
     let a = w.company("active").await;
     let p = w
         .package(100_000, 1_000, (1, 100), Some("taxable"), false)
         .await;
-    let body = w.quote_body(&a, &p, 10).await;
-    // Ringkasan tetap tersedia (tidak menulis apa pun).
-    let q = w.quote(&a.hr, &body).await;
-    let r = w.post(&a.hr, ORDERS, &confirm_from(&body, &q)).await;
-    assert_eq!((r.status, rc(&r)), (409, "3124".into()), "{}", r.body);
-    assert_eq!(w.orders_of(a.client).await, 0);
-    assert_eq!(w.invoices_of_client(a.client).await, 0);
-    assert!(w.events(a.client).await.is_empty());
-    let jobs: i64 = sqlx::query_scalar!(
-        r#"SELECT count(*) AS "n!" FROM app.job
-           WHERE job_type = 'notification_corporate_email' AND payload ->> 'corporate_client_id' = $1"#,
-        a.client.hyphenated().to_string()
-    )
-    .fetch_one(&w.app)
-    .await
-    .unwrap();
-    assert_eq!(jobs, 0);
-    // Pembatalan invoice oleh Keuangan juga ditolak 3124 saat penagihan tidak aktif (sebelum membaca invoice).
+    let d = w.order(&a.hr, &w.quote_body(&a, &p, 10).await).await;
+    let order: Uuid = d["corporate_order_id"].as_str().unwrap().parse().unwrap();
+    let original: Uuid = d["invoice"]["b2b_invoice_id"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
     let finance = w.admin(&["finance"]).await;
     let r = w
         .admin_post(
             &finance,
-            &format!("{INVOICES}/{}/replacement", new_id()),
+            &format!("{INVOICES}/{original}/replacement"),
             &json!({"reason_code": "other"}),
         )
         .await;
-    assert_eq!((r.status, rc(&r)), (409, "3124".into()), "{}", r.body);
+    assert_eq!(r.status, 201, "{}", r.body);
+    common::assert_sukses(
+        "POST",
+        "/backoffice/v1/corporate-invoices/{b2b_invoice_id}/replacement",
+    );
+    let invoices = w.invoices_of(order).await;
+    assert_eq!(invoices.len(), 2);
+    for id in invoices {
+        let row = sqlx::query!(
+            r#"SELECT (i.bank_name IS NULL AND i.bank_account_number IS NULL) AS "no_bank!",
+                      s.issuer_legal_name AS "issuer!", i.payment_term_days
+                 FROM app.b2b_invoice i
+                 JOIN app.b2b_invoice_issuer s ON s.b2b_invoice_id = i.id
+                WHERE i.id = $1"#,
+            id
+        )
+        .fetch_one(&w.app)
+        .await
+        .unwrap();
+        assert!(row.no_bank);
+        assert_eq!(row.issuer, p.partner_name);
+        assert_eq!(row.payment_term_days, 14);
+    }
 }
 
 // trace: US-1909 AC2 ([USER] 2026-12-06 Q4 = A: Keuangan saja, tanpa orang kedua, hanya Terbit/Lewat jatuh tempo,
@@ -1845,7 +1874,7 @@ async fn ordered_invoice(w: &World, c: &Company, participants: i32) -> (Uuid, Uu
 }
 
 // trace: US-1909 AC1 (semua isian), AC3 (unduhan hanya data perusahaannya, E-12), KR-27, KR-28, KEPUTUSAN-1370,
-// KEPUTUSAN-1372; jawaban orkestrator Q4 (nomor rekening lengkap dari salinan invoice)
+// KEPUTUSAN-1372; CR-057 Paket 4A (US-1909 AC1 invoice atas nama klinik dengan rincian per pihak, AC7 tanpa rekening)
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn hr_lists_opens_and_downloads_own_invoice_with_e12() {
     let w = world().await;
@@ -1891,9 +1920,36 @@ async fn hr_lists_opens_and_downloads_own_invoice_with_e12() {
     assert_eq!(d["payment_term_days"], json!(14));
     assert_eq!(d["tax_treatment"], json!("taxable"));
     assert_eq!(d["tax_rate_bp"], json!(1_000));
+    // US-1909 AC1: klinik penerbit (nama badan, alamat, NPWP) dan rincian per pihak dari harga terkunci: harga klinik
+    // 10.010 + biaya platform 1.001 per peserta x 4; PPN 10% klinik 4.004, Ruang Sehat 400,4 -> 400.
+    let issuer_name = sqlx::query_scalar!(
+        "SELECT p.legal_name FROM app.corporate_order_price_lock l JOIN app.partner p ON p.id = l.partner_id \
+         WHERE l.corporate_order_id = $1",
+        order
+    )
+    .fetch_one(&w.app)
+    .await
+    .unwrap();
     assert_eq!(
-        d["bank_account"],
-        json!({"bank_name": "Bank Contoh Uji", "account_holder": "PT Ruang Sehat Uji", "account_number": TEST_ACCOUNT})
+        d["issuer"],
+        json!({"legal_name": issuer_name, "address": "Jl. Uji No. 2, Jakarta Selatan, DKI Jakarta",
+               "npwp": "0000000000000000"})
+    );
+    assert_eq!(
+        d["breakdown"],
+        json!({
+            "partner_unit_price_idr": 10_010, "billed_participants": 4, "partner_amount_idr": 40_040,
+            "platform_fee_unit_idr": 1_001, "platform_fee_amount_idr": 4_004,
+            "partner_tax": {"status": "charged", "tax_idr": 4_004},
+            "platform_tax": {"status": "charged", "tax_idr": 400}
+        })
+    );
+    // US-1909 AC7: tanpa rekening tujuan dalam bentuk apa pun.
+    assert!(d.get("bank_account").is_none(), "{d}");
+    assert!(
+        !by_id.body.contains(TEST_ACCOUNT) && !by_id.body.contains("bank"),
+        "{}",
+        by_id.body
     );
     let lines = d["lines"].as_array().unwrap();
     assert_eq!(lines.len(), 1);
@@ -1910,14 +1966,15 @@ async fn hr_lists_opens_and_downloads_own_invoice_with_e12() {
     let issue = d["issue_date"].as_str().unwrap().replace('-', "");
     assert_eq!(&number[3..9], &issue[2..]);
     assert!(d["replaces"].is_null() && d["replaced_by"].is_null());
-    // Margin dan harga rekanan tidak pernah ada (AB-13).
+    // Istilah margin dan alasan PPN (status PKP) tidak pernah ada (AB-13 pengecualian korporat, review B-1 CR-057).
     assert!(
-        !by_id.body.contains("margin") && !by_id.body.contains("partner"),
+        !by_id.body.contains("margin") && !by_id.body.to_lowercase().contains("pkp"),
         "{}",
         by_id.body
     );
 
-    // Unduh: PDF lampiran no-store berisi nomor, NPWP, status, pajak, dan rekening; E-12 tercatat sekali per unduhan.
+    // Unduh: PDF lampiran no-store berisi nomor, NPWP, status, penerbit, dan PPN per pihak, tanpa rekening; E-12 tercatat
+    // sekali per unduhan.
     assert!(w.download_events(invoice).await.is_empty());
     let (status, headers, body) = w
         .get_raw(&a.hr, &format!("{HR_INVOICES}/{invoice}/document"))
@@ -1935,13 +1992,20 @@ async fn hr_lists_opens_and_downloads_own_invoice_with_e12() {
     for s in [
         number.as_str(),
         npwp.as_str(),
-        TEST_ACCOUNT,
+        issuer_name.as_str(),
         "Terbit",
-        r"Pajak PPN \(10%\)",
+        "Diterbitkan oleh",
+        "Biaya platform Ruang Sehat",
+        r"PPN klinik \(10%\)",
         "Rincian tagihan",
+        "Dokumen ini bukan Faktur Pajak.",
     ] {
         assert!(text.contains(s), "{s}");
     }
+    assert!(
+        !text.contains(TEST_ACCOUNT) && !text.to_lowercase().contains("rekening"),
+        "PDF tanpa rekening"
+    );
     let (status, _, by_number_pdf) = w
         .get_raw(&a.hr, &format!("{HR_INVOICES}/{number}/document"))
         .await;
@@ -1971,6 +2035,14 @@ async fn other_company_gets_404_by_id_or_number_without_file_or_audit() {
     let b = w.company("active").await;
     let (legal_name, npwp) = w.company_identity(a.client).await;
     let (_, invoice, number, _) = ordered_invoice(&w, &a, 3).await;
+    // CR-057 Paket 4A: klinik penerbit invoice A (nama badan dan alamat) juga tidak boleh bocor ke HR B.
+    let issuer_name: String = sqlx::query_scalar!(
+        "SELECT issuer_legal_name FROM app.b2b_invoice_issuer WHERE b2b_invoice_id = $1",
+        invoice
+    )
+    .fetch_one(&w.app)
+    .await
+    .unwrap();
     let unknown = w.get(&b.hr, &format!("{HR_INVOICES}/{}", new_id())).await;
     assert_eq!((unknown.status, rc(&unknown)), (404, "3001".into()));
     let unknown_message = unknown.json()["metadata"]["message"].clone();
@@ -2000,6 +2072,8 @@ async fn other_company_gets_404_by_id_or_number_without_file_or_audit() {
             npwp.as_str(),
             number.as_str(),
             TEST_ACCOUNT,
+            issuer_name.as_str(),
+            "Jl. Uji No. 2",
         ] {
             assert!(!r.body.contains(marker), "{path}: {marker}");
         }

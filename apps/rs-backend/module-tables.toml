@@ -144,6 +144,8 @@ tables = [
   "b2b_payment_capture",
   # Nomor faktur pajak klinik per invoice Lunas (US-1926 AC4-AC5, CR-057 Paket 4A, submodul corporate/billing).
   "b2b_invoice_tax_invoice_ref",
+  # Salinan identitas klinik penerbit invoice (US-1909 AC1, CR-057 Paket 4A, ADR-036 butir 3, submodul corporate/billing).
+  "b2b_invoice_issuer",
   # Catatan penyelesaian kasus khusus dan penutupan manual pesanan (CR-057 Paket 5B, US-1925, submodul
   # corporate/manual_settlement).
   "b2b_manual_settlement_note",

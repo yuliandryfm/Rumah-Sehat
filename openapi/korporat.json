@@ -1464,7 +1464,7 @@
         "tags": [
           "corporate-invoices"
         ],
-        "summary": "Detail satu invoice perusahaan Anda dengan ID atau nomornya (US-1909 AC1, KR-28): data perusahaan dan rekening tujuan\nsalinan saat terbit, baris paket tanpa peserta, pajak, total, jatuh tempo, dan rujukan invoice pengganti. Invoice\nperusahaan lain dijawab sama dengan invoice yang tidak ada (US-1909 AC4).",
+        "summary": "Detail satu invoice perusahaan Anda dengan ID atau nomornya (US-1909 AC1, KR-28): klinik penerbit dan data perusahaan\nsalinan saat terbit, baris paket tanpa peserta, rincian harga klinik dan biaya platform Ruang Sehat, PPN per pihak,\ntotal, jatuh tempo, dan rujukan invoice pengganti. Tanpa rekening tujuan: pembayaran hanya lewat menu Tagihan\n(US-1909 AC7). Invoice\nperusahaan lain dijawab sama dengan invoice yang tidak ada (US-1909 AC4).",
         "operationId": "corporate_invoice_get",
         "parameters": [
           {
@@ -6660,26 +6660,56 @@
           "cancelled"
         ]
       },
-      "CorporateInvoiceBankAccountDto": {
+      "CorporateInvoiceBreakdownDto": {
         "type": "object",
-        "description": "Rekening tujuan pembayaran (salinan saat terbit, KEPUTUSAN-1323; arah dana menunggu PT-59/L-21).",
+        "description": "Rincian harga klinik dan biaya platform Ruang Sehat (US-1909 AC1, pengecualian korporat AB-13), dari harga dan pajak\nyang dikunci saat konfirmasi (AB-81); sama dengan ringkasan pesanan (US-1906 AC1).",
         "required": [
-          "bank_name",
-          "account_holder",
-          "account_number"
+          "partner_unit_price_idr",
+          "billed_participants",
+          "partner_amount_idr",
+          "platform_fee_unit_idr",
+          "platform_fee_amount_idr",
+          "partner_tax",
+          "platform_tax"
         ],
         "properties": {
-          "account_holder": {
-            "type": "string",
-            "example": "PT Contoh Penerima"
+          "billed_participants": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Jumlah peserta yang ditagih.",
+            "example": 10
           },
-          "account_number": {
-            "type": "string",
-            "example": "0000012345"
+          "partner_amount_idr": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Harga layanan klinik x jumlah ditagih.",
+            "example": 1000000
           },
-          "bank_name": {
-            "type": "string",
-            "example": "Bank Contoh"
+          "partner_tax": {
+            "$ref": "#/components/schemas/CorporateInvoicePartyTaxDto",
+            "description": "PPN bagian klinik."
+          },
+          "partner_unit_price_idr": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Harga layanan klinik per peserta.",
+            "example": 100000
+          },
+          "platform_fee_amount_idr": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Biaya platform Ruang Sehat x jumlah ditagih.",
+            "example": 100000
+          },
+          "platform_fee_unit_idr": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Biaya platform Ruang Sehat per peserta.",
+            "example": 10000
+          },
+          "platform_tax": {
+            "$ref": "#/components/schemas/CorporateInvoicePartyTaxDto",
+            "description": "PPN bagian Ruang Sehat."
           }
         }
       },
@@ -6725,16 +6755,23 @@
           "tax_treatment",
           "tax_rate_bp",
           "tax_idr",
-          "total_idr",
-          "bank_account"
+          "total_idr"
         ],
         "properties": {
           "b2b_invoice_id": {
             "type": "string",
             "example": "01890a5d-ac96-774b-bcce-b302099a8057"
           },
-          "bank_account": {
-            "$ref": "#/components/schemas/CorporateInvoiceBankAccountDto"
+          "breakdown": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CorporateInvoiceBreakdownDto",
+                "description": "Rincian harga klinik, biaya platform Ruang Sehat, dan PPN per pihak; ada bila `issuer` ada."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "company": {
             "$ref": "#/components/schemas/CorporateInvoiceCompanyDto"
@@ -6761,6 +6798,17 @@
           "issued_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "issuer": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CorporateInvoiceIssuerDto",
+                "description": "Klinik penerbit invoice (US-1909 AC1). `null` untuk invoice lama yang terbit sebelum invoice atas nama klinik\n(CR-057). Invoice tidak memuat rekening tujuan; pembayaran hanya lewat menu Tagihan (US-1909 AC7)."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "lines": {
             "type": "array",
@@ -6850,6 +6898,33 @@
           },
           "metadata": {
             "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "CorporateInvoiceIssuerDto": {
+        "type": "object",
+        "description": "Klinik pelaksana sebagai penyedia jasa dan penerbit invoice (US-1909 AC1, ADR-036 butir 3), disalin saat terbit.",
+        "required": [
+          "legal_name",
+          "address"
+        ],
+        "properties": {
+          "address": {
+            "type": "string",
+            "example": "Jl. Contoh No. 2, Jakarta Selatan, DKI Jakarta 12345"
+          },
+          "legal_name": {
+            "type": "string",
+            "description": "Nama badan klinik.",
+            "example": "PT Klinik Contoh Sehat"
+          },
+          "npwp": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "NPWP klinik bila ada.",
+            "example": "0123456789012345"
           }
         }
       },
@@ -6952,6 +7027,32 @@
             "description": "Cursor halaman berikutnya; `null` bila tidak ada."
           }
         }
+      },
+      "CorporateInvoicePartyTaxDto": {
+        "type": "object",
+        "description": "PPN satu pihak (klinik atau Ruang Sehat).",
+        "required": [
+          "status",
+          "tax_idr"
+        ],
+        "properties": {
+          "status": {
+            "$ref": "#/components/schemas/CorporateInvoicePartyTaxStatusDto"
+          },
+          "tax_idr": {
+            "type": "integer",
+            "format": "int64",
+            "example": 110000
+          }
+        }
+      },
+      "CorporateInvoicePartyTaxStatusDto": {
+        "type": "string",
+        "description": "Status PPN satu pihak di invoice. Netral: alasan PPN tidak dikenakan (status PKP atau pembebasan) tidak ditampilkan\n(sama dengan ringkasan pesanan, review B-1 CR-057 Paket 1).",
+        "enum": [
+          "charged",
+          "not_charged"
+        ]
       },
       "CorporateInvoicePaymentOptionsDto": {
         "type": "object",

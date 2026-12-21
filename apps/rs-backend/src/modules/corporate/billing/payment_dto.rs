@@ -910,11 +910,13 @@ pub(super) struct FinanceInvoiceDetailDto {
     due_date: String,
     #[schema(example = 3052500)]
     total_idr: i64,
+    /// Rekening tujuan pada invoice lama (transfer manual). `null` untuk invoice atas nama klinik yang dibayar lewat
+    /// payment gateway (US-1909 AC7, CR-057).
     #[schema(example = "Bank Contoh")]
-    destination_bank_name: String,
-    /// 4 digit terakhir rekening tujuan pada invoice.
+    destination_bank_name: Option<String>,
+    /// 4 digit terakhir rekening tujuan pada invoice lama; `null` untuk invoice tanpa rekening.
     #[schema(example = "2345")]
-    destination_account_last4: String,
+    destination_account_last4: Option<String>,
     /// Terbit yang melewati jatuh tempo tampil `overdue`.
     status: CorporateInvoiceStatusDto,
     order_status: Option<FinanceOrderStatusDto>,
@@ -976,7 +978,7 @@ impl FinanceInvoiceDetailDto {
             due_date: date(i.due_date)?,
             total_idr: i.total_idr,
             destination_bank_name: i.bank_name,
-            destination_account_last4: last4(&i.bank_account_number),
+            destination_account_last4: i.bank_account_number.as_deref().map(last4),
             status: effective_status(status, i.due_date, today).into(),
             order_status,
             paid_idr: paid,
