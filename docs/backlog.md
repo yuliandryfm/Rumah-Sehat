@@ -154,7 +154,7 @@ Story yang terblokir pertanyaan terbuka: US-1605 dan US-1606 (PT-24, L-06). Stor
 
 | Story | Judul | Induk BR | Prioritas | Fase | Status |
 | --- | --- | --- | --- | --- | --- |
-| US-1101 | Pengelolaan konten (CMS) | BR-061, BR-131 | Must | **1** (v0.3, dipindah dari Fase 3 untuk situs CR-021; F1-T91–F1-T95) `[USER] C21-P4` | Berjalan (audit CR-053 2026-12-07): backend `a2cd966`, layar CMS backoffice; E2E-1 (AC1–AC2) di `06f0d30`; demo ya. Sisa: AC4 (promo tidak mengubah harga) tanpa test (TC-US-1101-5) |
+| US-1101 | Pengelolaan konten (CMS) | BR-061, BR-131 | Must | **1** (v0.3, dipindah dari Fase 3 untuk situs CR-021; F1-T91–F1-T95) `[USER] C21-P4` | Selesai Fase 1 (2026-12-21): AC1 kolom Kategori + catatan gambar di editor Back Office (KEPUTUSAN-1940–1942); E2E AC1–AC3 `web/e2e/backoffice-konten.spec.ts` KN-1..KN-3 + KN-4 negatif CR-063; AC4 sudah diuji `content_cms.rs::site_promo_is_information_only_and_never_changes_prices` + `situs-promo.spec.ts` (catatan "AC4 tanpa test" sebelumnya basi); demo ya |
 | US-1102 | Konten di aplikasi pasien | BR-061 | Must | 3 | Selesai (backend) 2026-12-14: daftar dan detail konten aplikasi publik (KEPUTUSAN-1748); layar di repo mobile |
 | US-1103 | Ajukan keluhan | BR-062 | Must | 3; **bagian backend dimajukan ke Fase 1** (CR-047, KEPUTUSAN-533; layar di repositori mobile) | Backend selesai (commit `3aab789`); AC bertahap KEPUTUSAN-564 |
 | US-1104 | Kelola keluhan | BR-062, BR-064, BR-065 | Must | 3; **dimajukan ke Fase 1** (CR-047, set prioritas 2026-12-15, KEPUTUSAN-540) | Selesai Fase 1 (2026-12-10, KEPUTUSAN-1688): AC1, AC3 terbukti E2E KL-1..KL-4; AC2 penerusan ke rekanan bertahap (TD-94, US-1203). Sebelumnya: Berjalan (audit CR-053 2026-12-07: merge `0ca9239`, review T1 LULUS; E2E dan demo berlogin belum ada). Kode selesai kecuali AC bertahap AC2 (portal rekanan, KEPUTUSAN-564); commit `3aab789`. **Penuntasan 2026-12-10 (commit 2026-12-10):** E2E `web/e2e/backoffice-keluhan.spec.ts` KL-1–KL-4 (AC1 antrean terlama dulu, status Baru → Diproses → Menunggu pasien → Selesai, balasan dua arah, transisi tidak sah `409`; AC3 balasan pasien membuka kembali ke Diproses; AC2 penerusan nonaktif bawaan tanpa baris penerusan; tanpa sub-peran 403; E-05 per pembukaan isi tanpa teks pesan, isi terenkripsi); antrean tidak lagi melebarkan halaman ponsel (`.bo-tabel-bungkus`). Sisa: AC2 portal rekanan (US-1203, KEPUTUSAN-564, TD-94); demo berlogin di luar repo |
@@ -1629,7 +1629,7 @@ Keputusan: **Diterima** `[USER]` Telegram 2026-12-07 (disetujui user, diteruskan
 | TD-830 | US-1603 AC5: koreksi NIK dari Back Office (teks AC5 menyebut NIK; kini lewat pasien unggah ulang KTP, KEPUTUSAN-1913); kerjakan hanya bila owner meminta | Tahap 8 Back Office | Terbuka |
 | TD-831 | Verifikasi identitas: layar Verifikator menjelaskan alasan tombol keputusan nonaktif saat pengajuan dibuat oleh akun yang sama (KEPUTUSAN-1912) | Tahap 8 Back Office | Ditutup 2026-12-20 (KEPUTUSAN-1921, e2e VI-6) |
 | TD-832 | US-1603 AC5: rapikan duplikasi query `subject`/`lock_subject` di `profile/correction_repo.rs` | Tahap 8 Back Office | Terbuka |
-| TD-840 | `FileInput` belum punya pratinjau gambar dan bilah progres unggah (DG §4 "Unggah berkas"); unggah kini satu PUT ke slot bertanda tangan | Tahap 8 Back Office | Terbuka |
+| TD-840 | `FileInput` belum punya pratinjau gambar dan bilah progres unggah (DG §4 "Unggah berkas"); unggah kini satu PUT ke slot bertanda tangan | Tahap 8 Back Office | Terbuka; pratinjau gambar perlu keputusan `blob:` di CSP img-src (KEPUTUSAN-1941) |
 | TD-841 | e2e `backoffice-beranda` BERANDA-4 sekali berhenti di halaman kode pemulihan Keycloak setelah `selesaikanMfa` (`web/e2e/lib/alur.ts`); lulus saat diulang, kemungkinan masalah waktu di helper login | Tahap 8 Back Office | Terbuka |
 | TD-842 | Back Office: input tanggal bawaan tampil format peramban (mm/dd/yyyy pada peramban berbahasa Inggris); ganti dengan komponen tanggal bergaya design system berformat Indonesia | Tahap 8 Back Office | Terbuka |
 | TD-850 | Back Office: layar pesanan korporat belum menampilkan dan mencari nomor pesanan (API sudah mengembalikan `order_number`) | Tahap 8 Web Korporat | Terbuka |
@@ -1637,6 +1637,10 @@ Keputusan: **Diterima** `[USER]` Telegram 2026-12-07 (disetujui user, diteruskan
 | TD-852 | Blok RekeningTujuan masih ada di detail invoice HR, bertentangan dengan ADR-036 butir 11 (lingkup CR-057) | Tahap 8 Web Korporat | Terbuka |
 | TD-853 | Ponsel: daftar /pesanan menampilkan Status hanya setelah gulir menyamping; terapkan pola dua baris ponsel seperti Beranda | Tahap 8 Web Korporat | Terbuka |
 | TD-854 | Cari pesanan berdasarkan nomor (terkait TD-501) | Tahap 8 Web Korporat | Terbuka |
+| TD-860 | US-1101: Back Office tidak dapat menampilkan gambar terpasang pada draf (gambar hanya disajikan endpoint publik untuk konten tayang); perlu endpoint gambar admin + passthrough biner di BFF | Tahap 8 Back Office | Terbuka |
+| TD-861 | US-1101: tujuan tautan banner (`link_target_type`/`ref`) belum dapat diubah di editor (penting untuk US-1102, Fase 3) | Tahap 8 Back Office | Terbuka |
+| TD-862 | US-1101: `category` belum diperiksa sebagai teks polos (karakter kontrol/tak terlihat), berbeda dengan `site_text` | Tahap 8 Back Office | Terbuka |
+| TD-863 | Back Office: di ponsel tabel daftar konten menyembunyikan Status di balik gulir menyamping; pertimbangkan tata letak kartu di bawah 768 px | Tahap 8 Back Office | Terbuka |
 
 _Belum ada._
 

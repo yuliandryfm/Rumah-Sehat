@@ -102,6 +102,7 @@ export function EditorKonten({ csrfToken, kontenId, klien }: EditorKontenProps) 
   const [kanal, setKanal] = useState<Kanal>("site");
   const [halaman, setHalaman] = useState<HalamanSitus>("about");
   const [isi, setIsi] = useState("");
+  const [kategori, setKategori] = useState("");
   // Teks situs (CR-043): slot dan isian per slot; `tayang` = versi tayang saat ini, untuk mengisi awal draf baru.
   const [slot, setSlot] = useState<SlotTeks>("hero_cards");
   const [isian, setIsian] = useState<Record<string, string>>({});
@@ -128,6 +129,7 @@ export function EditorKonten({ csrfToken, kontenId, klien }: EditorKontenProps) 
     setKanal(k.channel);
     if (k.site_page !== null && k.site_page !== undefined) setHalaman(k.site_page);
     setIsi(k.body ?? "");
+    setKategori(k.category ?? "");
     setTeksAlt(k.image_alt_text ?? "");
     if (k.text_slot !== null && k.text_slot !== undefined) setSlot(k.text_slot);
     setIsian(k.text_fields ?? {});
@@ -184,9 +186,14 @@ export function EditorKonten({ csrfToken, kontenId, klien }: EditorKontenProps) 
   // isian halaman situs disembunyikan dan tidak dikirim untuk promo (TD-668 Q2, jawaban pemilik 2026-12-11).
   const promoSitus = untukSitus && jenis === "promo";
   const pilihHalaman = untukSitus && !promoSitus;
+  // Kategori tampil sebagai chip di kartu dan detail artikel serta promo situs (US-1101 AC1); jenis lain tidak
+  // menampilkannya, sehingga isian hanya untuk Artikel dan Promo.
+  const pakaiKategori = jenis === "article" || jenis === "promo";
+  const galatKategori = galat?.isian.filter((e) => e.field === "category") ?? [];
   const galatJudul = galat?.isian.filter((e) => e.field === "title") ?? [];
   const galatIsi = galat?.isian.filter((e) => e.field === "body") ?? [];
-  const galatLain = galat?.isian.filter((e) => e.field !== "title" && e.field !== "body" && !e.field.startsWith("text_fields.")) ?? [];
+  const galatLain =
+    galat?.isian.filter((e) => e.field !== "title" && e.field !== "body" && e.field !== "category" && !e.field.startsWith("text_fields.")) ?? [];
   const galatIsian = (kunci: string) => galat?.isian.find((e) => e.field === `text_fields.${kunci}`)?.message;
   const spek = SPEK_SLOT[slot];
 
@@ -210,7 +217,8 @@ export function EditorKonten({ csrfToken, kontenId, klien }: EditorKontenProps) 
     channel: kanal,
     site_page: pilihHalaman ? halaman : null,
     body: isi,
-    category: konten?.category ?? null,
+    // Jenis lain tidak menampilkan isian kategori; nilai yang sudah tersimpan dikirim ulang apa adanya.
+    category: pakaiKategori ? (kategori.trim() === "" ? null : kategori.trim()) : (konten?.category ?? null),
     link_target_type: konten?.link_target_type ?? null,
     link_target_ref: konten?.link_target_ref ?? null,
     image_alt_text: teksAlt.trim() === "" ? null : teksAlt.trim(),
@@ -396,6 +404,17 @@ export function EditorKonten({ csrfToken, kontenId, klien }: EditorKontenProps) 
           {pilihHalaman ? (
             <Pilih label="Halaman situs tujuan" nilai={halaman} disabled={terkunci} opsi={URUTAN_HALAMAN.map((v) => ({ v, l: LABEL_HALAMAN[v] }))} onUbah={setHalaman} />
           ) : null}
+          {pakaiKategori ? (
+            <TextField
+              label="Kategori (opsional)"
+              hint="Tampil sebagai label pada kartu dan halaman detail. Maksimal 100 karakter."
+              value={kategori}
+              maxLength={100}
+              disabled={terkunci}
+              onChange={(e) => { setKategori(e.target.value); }}
+              {...(galatKategori[0] === undefined ? {} : { error: galatKategori[0].message })}
+            />
+          ) : null}
           {promoSitus ? (
             <p className="bo-bantu">Promo kanal situs tampil di bagian Promo Beranda (tiga terbaru) dan di halaman Promo situs.</p>
           ) : null}
@@ -443,7 +462,16 @@ export function EditorKonten({ csrfToken, kontenId, klien }: EditorKontenProps) 
               <fieldset className="bo-fieldset" disabled={terkunci}>
                 <legend>Gambar (opsional)</legend>
                 {konten?.image_file_id === null || konten?.image_file_id === undefined ? null : (
-                  <p className="bo-kecil">Gambar terpasang. ID berkas: {konten.image_file_id}</p>
+                  // Gambar draf tidak dapat dibuka di Back Office: berkas hanya dilayani endpoint publik untuk konten
+                  // tayang (KEPUTUSAN-1701), jadi yang ditampilkan adalah keterangan, bukan ID berkas.
+                  <p className="bo-gambar-terpasang">
+                    <Icon name="check" size={20} />
+                    <span>
+                      <strong>Gambar terpasang</strong>
+                      {konten.image_alt_text === null || konten.image_alt_text === undefined ? null : <> dengan teks alternatif &quot;{konten.image_alt_text}&quot;</>}
+                      . Gambar tampil di aplikasi dan situs setelah konten tayang. Memilih berkas baru akan menggantinya.
+                    </span>
+                  </p>
                 )}
                 <div className="rs-field">
                   <label className="rs-field__label" htmlFor={idBerkas}>

@@ -190,6 +190,43 @@ async fn new_content_is_draft_and_can_be_previewed() {
     assert_eq!(u.status, 200, "{}", u.body);
     assert_eq!(u.json()["data"]["title"], "Judul baru");
     assert_eq!(u.json()["data"]["channel"], "site");
+    assert_eq!(p.json()["data"]["category"], "edukasi");
+
+    // Kategori artikel (US-1101 AC1): dipangkas, kosong = tanpa kategori, lebih dari 100 karakter ditolak per isian
+    // tanpa mengubah draf; setelah tayang kategori ikut tampil di detail publik.
+    let path = format!("/backoffice/v1/contents/{id}");
+    for (raw, stored) in [
+        ("   ", Value::Null),
+        ("  Gizi keluarga  ", json!("Gizi keluarga")),
+    ] {
+        let mut b = article("site", Some("articles"));
+        b["category"] = json!(raw);
+        let r = f.send("PUT", &path, &b).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        assert_eq!(r.json()["data"]["category"], stored, "{raw:?}");
+    }
+    let mut long = article("site", Some("articles"));
+    long["category"] = json!("k".repeat(101));
+    let r = f.send("PUT", &path, &long).await;
+    assert_eq!(r.status, 422, "{}", r.body);
+    assert_eq!(r.json()["metadata"]["errors"][0]["field"], "category");
+    assert_eq!(
+        f.get(&path).await.json()["data"]["category"],
+        "Gizi keluarga"
+    );
+    let r = f
+        .send("POST", &format!("{path}/schedule"), &json!({}))
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let public = request(
+        f.addr,
+        "GET",
+        &format!("/v1/public/content/items/{id}"),
+        &[],
+    )
+    .await;
+    assert_eq!(public.status, 200, "{}", public.body);
+    assert_eq!(public.json()["data"]["category"], "Gizi keluarga");
     common::assert_sukses("POST", "/backoffice/v1/contents");
     common::assert_sukses("GET", "/backoffice/v1/contents/{content_id}");
     common::assert_sukses("PUT", "/backoffice/v1/contents/{content_id}");

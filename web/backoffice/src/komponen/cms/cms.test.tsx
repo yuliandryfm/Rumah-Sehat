@@ -150,6 +150,19 @@ describe("DaftarKonten", () => {
     expect(await screen.findByText("konten usang")).toBeDefined();
     fireEvent.click(screen.getByRole("button", { name: "Pulihkan" }));
     await waitFor(() => { expect(pulihkan).toHaveBeenCalledWith(ID); });
+    expect(await screen.findByText("Konten dipulihkan dengan status Draf.")).toBeDefined();
+  });
+
+  // trace: US-1101 AC3
+  test("pulihkan konten yang tadinya tayang: pesan menyebut konten kembali tayang", async () => {
+    const pulihkan = vi.fn(() => ok(konten({ display_status: "live" })));
+    const daftar = vi.fn(() =>
+      ok({ items: [konten({ display_status: "deleted", deleted_at: "2027-01-02T00:00:00Z", delete_reason: "salah unggah" })], hasMore: false, nextCursor: null }),
+    );
+    render(<DaftarKonten csrfToken="c" klien={klienUji({ daftar, pulihkan })} />);
+    fireEvent.change(await screen.findByLabelText("Status"), { target: { value: "deleted" } });
+    fireEvent.click(await screen.findByRole("button", { name: "Pulihkan" }));
+    expect(await screen.findByText("Konten dipulihkan dan kembali tayang di kanalnya.")).toBeDefined();
   });
 });
 
@@ -309,5 +322,72 @@ describe("EditorKonten", () => {
     await waitFor(() => {
       expect(ubah).toHaveBeenCalledWith(ID, expect.objectContaining({ content_type: "promo", site_page: null }));
     });
+  });
+
+  // trace: US-1101 AC1
+  test("kategori: hanya untuk Artikel dan Promo, dikirim tanpa spasi tepi; kosong = null", async () => {
+    const buat = vi.fn(() => ok(konten()));
+    render(<EditorKonten csrfToken="c" klien={klienUji({ buat })} />);
+    // Bawaan Halaman info: tanpa isian kategori.
+    expect(screen.queryByLabelText("Kategori (opsional)")).toBeNull();
+    fireEvent.change(screen.getByLabelText("Jenis"), { target: { value: "banner" } });
+    expect(screen.queryByLabelText("Kategori (opsional)")).toBeNull();
+    fireEvent.change(screen.getByLabelText("Jenis"), { target: { value: "article" } });
+    const isian = screen.getByLabelText<HTMLInputElement>("Kategori (opsional)");
+    expect(isian.maxLength).toBe(100);
+    fireEvent.change(isian, { target: { value: "  Gizi keluarga  " } });
+    fireEvent.change(screen.getByLabelText("Judul"), { target: { value: "Artikel sintetis" } });
+    fireEvent.click(screen.getByRole("button", { name: "Simpan draf" }));
+    await waitFor(() => {
+      expect(buat).toHaveBeenCalledWith(expect.objectContaining({ content_type: "article", category: "Gizi keluarga" }));
+    });
+    fireEvent.change(screen.getByLabelText("Jenis"), { target: { value: "promo" } });
+    fireEvent.change(screen.getByLabelText("Kategori (opsional)"), { target: { value: "   " } });
+    fireEvent.click(screen.getByRole("button", { name: "Simpan draf" }));
+    await waitFor(() => {
+      expect(buat).toHaveBeenLastCalledWith(expect.objectContaining({ content_type: "promo", category: null }));
+    });
+  });
+
+  // trace: US-1101 AC1
+  test("kategori tersimpan dimuat ke isian; galat kategori dari API tampil di bawah isian, bukan di daftar galat lain", async () => {
+    const artikel = konten({ content_type: "article", site_page: "articles", category: "Kesehatan mental" });
+    const ubah = vi.fn(() =>
+      gagal(422, amplopGalat(RC.dataTidakValid, [{ field: "category", code: "too_long", message: "Maksimal 100 karakter" }])),
+    );
+    render(<EditorKonten csrfToken="c" kontenId={ID} klien={klienUji({ ambil: () => ok(artikel), ubah })} />);
+    await siap();
+    expect(screen.getByLabelText<HTMLInputElement>("Kategori (opsional)").value).toBe("Kesehatan mental");
+    fireEvent.click(screen.getByRole("button", { name: "Simpan draf" }));
+    await waitFor(() => { expect(ubah).toHaveBeenCalledWith(ID, expect.objectContaining({ category: "Kesehatan mental" })); });
+    expect(await screen.findByText("Maksimal 100 karakter")).toBeDefined();
+    expect(screen.getByLabelText("Kategori (opsional)").getAttribute("aria-invalid")).toBe("true");
+    expect(screen.queryByRole("list", { name: "Galat isian lain" })).toBeNull();
+  });
+
+  test("halaman info yang menyimpan kategori lama: isian tidak tampil, nilai lama dikirim ulang apa adanya", async () => {
+    const ubah = vi.fn(() => ok(konten({ category: "Lama" })));
+    render(<EditorKonten csrfToken="c" kontenId={ID} klien={klienUji({ ambil: () => ok(konten({ category: "Lama" })), ubah })} />);
+    await siap();
+    expect(screen.queryByLabelText("Kategori (opsional)")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Simpan draf" }));
+    await waitFor(() => { expect(ubah).toHaveBeenCalledWith(ID, expect.objectContaining({ category: "Lama" })); });
+  });
+
+  // trace: US-1101 AC1
+  test("gambar terpasang: keterangan berisi teks alternatif, tanpa ID berkas", async () => {
+    const FILE = "0193a1b2-c3d4-7e5f-8a6b-000000000abc";
+    render(
+      <EditorKonten
+        csrfToken="c"
+        kontenId={ID}
+        klien={klienUji({ ambil: () => ok(konten({ image_file_id: FILE, image_alt_text: "Ilustrasi dokter" })) })}
+      />,
+    );
+    await siap();
+    const ket = screen.getByText("Gambar terpasang").closest("p");
+    expect(ket?.textContent).toContain('teks alternatif "Ilustrasi dokter"');
+    expect(ket?.textContent).toContain("setelah konten tayang");
+    expect(document.body.textContent).not.toContain(FILE);
   });
 });

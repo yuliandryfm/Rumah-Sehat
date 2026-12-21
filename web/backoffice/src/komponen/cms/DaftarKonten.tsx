@@ -128,7 +128,13 @@ export function DaftarKonten({ csrfToken, klien }: DaftarKontenProps) {
       setGalat(h);
       return;
     }
-    setInfo("Konten dipulihkan.");
+    // Pemulihan hanya membersihkan penanda hapus (ADR-003): konten yang tadinya tayang langsung tampil lagi, jadi
+    // status hasilnya disebut agar admin tahu konten sudah kembali di kanalnya.
+    setInfo(
+      h.data.display_status === "live"
+        ? "Konten dipulihkan dan kembali tayang di kanalnya."
+        : `Konten dipulihkan dengan status ${LABEL_STATUS[h.data.display_status]}.`,
+    );
     await muat();
   };
 

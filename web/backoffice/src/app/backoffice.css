@@ -714,3 +714,6 @@ a.bo-app-kartu:focus-visible { box-shadow: var(--focus-ring); }
 .bo-daftar-aplikasi { display: flex; flex-wrap: wrap; gap: 4px; margin: 0; padding: 0; list-style: none; }
 .bo-daftar-aplikasi li { font-size: 12px; font-weight: 600; line-height: 18px; padding: 1px 8px; border-radius: 6px; background: var(--c-bo4h-pilih); color: var(--c-text-primary); white-space: nowrap; } /* H6 */
 .bo-daftar-aplikasi li.bo-daftar-aplikasi__semua { background: var(--c-bo4h-zamrud-bg); color: var(--c-primary-strong); }
+/* US-1101 AC1: keterangan gambar terpasang di editor konten (ikon + teks, bukan warna saja). */
+.bo-gambar-terpasang { display: flex; gap: var(--s2); align-items: flex-start; margin: 0; padding: 10px 12px; border-radius: 8px; background: var(--c-mint); color: var(--c-text-primary); font-size: var(--t-body-sm-size); line-height: var(--t-body-sm-line); overflow-wrap: anywhere; }
+.bo-gambar-terpasang svg { flex: none; color: var(--c-primary-strong); margin-top: 1px; }
