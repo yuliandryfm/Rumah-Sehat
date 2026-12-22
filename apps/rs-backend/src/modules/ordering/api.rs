@@ -7,12 +7,13 @@ pub use super::attendance::{
     run_registration_attendance, sweep_registration_attendance,
 };
 pub use super::error::OrderingError;
+pub use super::order_ref::{PatientOrderRef, patient_order_ref};
 pub use super::payment_link::{
-    ElapsedHoldExpiry, LockedFee, LockedRegistration, PATIENT_ORDER_ENTITY, PaidConfirmation,
-    PayableRegistration, ReceiptPricing, RegistrationPrice, ServicePrice, SystemTransitionError,
-    confirm_paid_in_tx, elapsed_hold_orders, expire_elapsed_hold_in_tx, expire_unpaid_in_tx,
-    insert_price_lock_in_tx, lock_registration_in_tx, payable_registration, price_lock_fee,
-    receipt_pricing,
+    CancellationTerms, ElapsedHoldExpiry, LockedFee, LockedRegistration, PATIENT_ORDER_ENTITY,
+    PaidConfirmation, PayableRegistration, ReceiptPricing, RegistrationPrice, ServicePrice,
+    SystemTransitionError, cancellation_terms, confirm_paid_in_tx, elapsed_hold_orders,
+    expire_elapsed_hold_in_tx, expire_unpaid_in_tx, insert_price_lock_in_tx,
+    lock_registration_in_tx, payable_registration, price_lock_fee, receipt_pricing,
 };
 pub use super::reminder::{
     ReminderReport, ReminderSettings, run_appointment_reminders, sweep_appointment_reminders,

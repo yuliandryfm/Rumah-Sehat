@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT t.id, t.ticket_number, t.category, t.patient_id, t.created_at, t.data_key_id, s.status, s.updated_at AS status_since FROM app.complaint_ticket t JOIN app.complaint_ticket_state s ON s.complaint_ticket_id = t.id WHERE t.patient_id = $1 AND ($2::uuid IS NULL OR (t.created_at, t.id) < (SELECT c.created_at, c.id FROM app.complaint_ticket c WHERE c.id = $2 AND c.patient_id = $1)) ORDER BY t.created_at DESC, t.id DESC LIMIT $3",
+  "query": "SELECT t.id, t.ticket_number, t.category, t.patient_id, t.created_at, t.data_key_id, t.patient_order_id, s.status, s.updated_at AS status_since FROM app.complaint_ticket t JOIN app.complaint_ticket_state s ON s.complaint_ticket_id = t.id WHERE t.patient_id = $1 AND ($2::uuid IS NULL OR (t.created_at, t.id) < (SELECT c.created_at, c.id FROM app.complaint_ticket c WHERE c.id = $2 AND c.patient_id = $1)) ORDER BY t.created_at DESC, t.id DESC LIMIT $3",
   "describe": {
     "columns": [
       {
@@ -71,6 +71,17 @@
       },
       {
         "ordinal": 6,
+        "name": "patient_order_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "complaint_ticket",
+            "name": "patient_order_id"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
         "name": "status",
         "type_info": "Text",
         "origin": {
@@ -81,7 +92,7 @@
         }
       },
       {
-        "ordinal": 7,
+        "ordinal": 8,
         "name": "status_since",
         "type_info": "Timestamptz",
         "origin": {
@@ -106,9 +117,10 @@
       false,
       false,
       false,
+      true,
       false,
       false
     ]
   },
-  "hash": "16afaf44c64757041e53f2624f660178e5ab3428fe074c3db4c1ef723181119d"
+  "hash": "f38d56c1b1a8d786b1489243f068c4c84b488cac524c53b0bcd96873305e0a8d"
 }

@@ -63,10 +63,10 @@ SELECT pg_temp.uji_nol('A16.3 index proyeksi persis: pk, antrean satu status, an
     'CREATE UNIQUE INDEX pk_complaint_ticket_state ON app.complaint_ticket_state USING btree (complaint_ticket_id)',
     'CREATE INDEX ix_ct_state_status_updated_at_id ON app.complaint_ticket_state USING btree (status, updated_at, complaint_ticket_id)',
     'CREATE INDEX ix_ct_state_open_updated_at_id ON app.complaint_ticket_state USING btree (updated_at, complaint_ticket_id) WHERE (status <> ''closed''::text)'])));
-SELECT pg_temp.uji_nol('A16 kolom persis: tiket tanpa data pribadi selain FK pasien; pesan memuat body_enc dan visible_to_partner',
+SELECT pg_temp.uji_nol('A16 kolom persis: tiket tanpa data pribadi selain FK pasien (dan pesanan terkait opsional, TD-94); pesan memuat body_enc dan visible_to_partner',
   ARRAY(SELECT format('%s kolom %s', v.t, x) FROM (VALUES
           ('app.complaint_ticket',
-           'id:uuid:nn,created_at:timestamp with time zone:nn,created_by:uuid:n,ticket_number:text:nn,patient_id:uuid:nn,category:text:nn,data_key_id:uuid:nn'),
+           'id:uuid:nn,created_at:timestamp with time zone:nn,created_by:uuid:n,ticket_number:text:nn,patient_id:uuid:nn,category:text:nn,data_key_id:uuid:nn,patient_order_id:uuid:n'),
           ('app.complaint_ticket_message',
            'id:uuid:nn,created_at:timestamp with time zone:nn,created_by:uuid:n,complaint_ticket_id:uuid:nn,author_type:text:nn,author_account_id:uuid:nn,body_enc:bytea:nn,visible_to_partner:boolean:nn,data_key_id:uuid:nn'),
           ('app.complaint_ticket_forward',
@@ -143,6 +143,11 @@ SELECT pg_temp.uji_tolak('A16 NEG tiket untuk pasien yang tidak ada', 'rs_api',
   $q$INSERT INTO app.complaint_ticket (id, ticket_number, patient_id, category, data_key_id)
        VALUES ('00000000-0000-7000-8000-0000000a1632', 'TK-270301-3HQ8WN', '00000000-0000-7000-8000-0000000affff', 'service', '00000000-0000-7000-8000-0000000a1622')$q$,
   '23503', 'fk_complaint_ticket_patient_id');
+SELECT pg_temp.uji_tolak('A16 NEG pesanan terkait yang tidak ada (FK patient_order, TD-94)', 'rs_api',
+  $q$INSERT INTO app.complaint_ticket (id, ticket_number, patient_id, category, data_key_id, patient_order_id)
+       VALUES ('00000000-0000-7000-8000-0000000a1632', 'TK-270301-3HQ8WN', '00000000-0000-7000-8000-0000000a1611', 'service', '00000000-0000-7000-8000-0000000a1622',
+               '00000000-0000-7000-8000-0000000affff')$q$,
+  '23503', 'fk_complaint_ticket_patient_order_id');
 SELECT pg_temp.uji_tolak('A16 NEG riwayat versi 2 tanpa status asal', 'rs_api',
   $q$INSERT INTO app.complaint_ticket_status_event (id, complaint_ticket_id, version, from_status, to_status, actor_type, correlation_id)
        VALUES ('00000000-0000-7000-8000-0000000a1642', '00000000-0000-7000-8000-0000000a1631', 2, NULL, 'closed', 'rs_admin', '00000000-0000-7000-8000-0000000a16c1')$q$,

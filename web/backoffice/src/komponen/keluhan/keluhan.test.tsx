@@ -26,6 +26,7 @@ const item = (o: Partial<ItemKeluhan> = {}): ItemKeluhan => ({
 const detail = (o: Partial<Detail> = {}): Detail => ({
   ...item(),
   patient_id: "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2c",
+  related_order: null,
   messages: [
     {
       message_id: "m1",

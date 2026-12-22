@@ -222,23 +222,49 @@ fn list_item(
     })
 }
 
-/// Daftar pesanan perusahaan pemanggil, terbaru dulu, berhalaman kursor, dengan jadwal berlaku bila ada.
+/// Panjang teks pencarian nomor pesanan paling panjang: sepanjang nomor penuh `PK-YYMMDD-XXXXXX` (TD-910).
+pub(super) const ORDER_NUMBER_QUERY_MAX_CHARS: usize = 16;
+
+/// Membaca teks pencarian nomor pesanan (TD-910): spasi di tepi dibuang, kosong = tanpa saringan, huruf dijadikan huruf
+/// besar (nomor tersimpan berhuruf besar, KEPUTUSAN-1930). Selain huruf/angka ASCII dan tanda hubung, atau lebih dari
+/// [`ORDER_NUMBER_QUERY_MAX_CHARS`] karakter, = galat isian `q` (tanpa menggemakan teksnya).
+pub(super) fn parse_order_number_query(q: Option<&str>) -> Result<Option<String>, CorporateError> {
+    let Some(t) = q.map(str::trim).filter(|t| !t.is_empty()) else {
+        return Ok(None);
+    };
+    if t.chars().count() > ORDER_NUMBER_QUERY_MAX_CHARS
+        || !t.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+    {
+        return Err(CorporateError::Validation(vec![FieldError::new(
+            "q",
+            "invalid_format",
+            "Nomor pesanan berisi huruf, angka, atau tanda hubung, paling banyak 16 karakter",
+        )]));
+    }
+    Ok(Some(t.to_ascii_uppercase()))
+}
+
+/// Daftar pesanan perusahaan pemanggil, terbaru dulu, berhalaman kursor, dengan jadwal berlaku bila ada; `number`
+/// (hasil [`parse_order_number_query`]) menyaring pesanan yang nomornya memuat teks itu (TD-910).
 pub(super) async fn list(
     pool: &PgPool,
     scope: &CorporateScope,
+    number: Option<&str>,
     cursor: Option<QueueCursor>,
     limit: Option<i64>,
 ) -> Result<(Vec<OrderListItem>, Meta), CorporateError> {
     require_active(scope)?;
-    list_for_client(pool, scope.corporate_client_id(), cursor, limit).await
+    list_for_client(pool, scope.corporate_client_id(), number, cursor, limit).await
 }
 
-/// Satu halaman pesanan perusahaan `client_id`, terbaru dulu, dengan jadwal berlaku bila ada. Pemanggil yang
+/// Satu halaman pesanan perusahaan `client_id`, terbaru dulu, dengan jadwal berlaku bila ada, disaring nomor pesanan
+/// `number` bila ada (TD-910). Pemanggil yang
 /// menetapkan `client_id`: HR lewat [`list`] (perusahaan dari `CorporateScope`, ADR-028 butir 1) atau Verifikator
 /// lewat [`super::backoffice::list_for_company`] (US-1916 AC1).
 pub(super) async fn list_for_client(
     pool: &PgPool,
     client_id: Uuid,
+    number: Option<&str>,
     cursor: Option<QueueCursor>,
     limit: Option<i64>,
 ) -> Result<(Vec<OrderListItem>, Meta), CorporateError> {
@@ -246,6 +272,7 @@ pub(super) async fn list_for_client(
     let mut rows = repo::list_orders(
         pool,
         client_id,
+        number,
         cursor.map(|c| c.submitted_at),
         cursor.map(|c| c.id),
         limit.saturating_add(1),
@@ -464,4 +491,44 @@ pub(in crate::modules::corporate) async fn transition(
                 OrderTransitionError::Storage
             }
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn field(e: CorporateError) -> Option<String> {
+        match e {
+            CorporateError::Validation(f) => f.first().map(|f| f.field.clone()),
+            _ => None,
+        }
+    }
+
+    // trace: TD-910 (cari pesanan menurut nomor), TD-854
+    #[test]
+    fn an_order_number_query_is_trimmed_upper_cased_and_limited_to_number_characters() {
+        assert_eq!(parse_order_number_query(None).ok(), Some(None));
+        assert_eq!(parse_order_number_query(Some("   ")).ok(), Some(None));
+        assert_eq!(
+            parse_order_number_query(Some(" pk-261220-7k3qxp ")).ok(),
+            Some(Some("PK-261220-7K3QXP".to_string()))
+        );
+        assert_eq!(
+            parse_order_number_query(Some("7k3")).ok(),
+            Some(Some("7K3".to_string()))
+        );
+        // Negatif: karakter pola LIKE, spasi di tengah, karakter kontrol, huruf non-ASCII, dan lebih dari 16 karakter
+        // ditolak sebagai isian `q`.
+        for bad in [
+            "PK%",
+            "PK_1",
+            "PK 26",
+            "PK-26122\u{0}",
+            "\u{c4}7K3",
+            "PK-261220-7K3QXPX",
+        ] {
+            let e = parse_order_number_query(Some(bad)).expect_err(bad);
+            assert_eq!(field(e).as_deref(), Some("q"), "{bad}");
+        }
+    }
 }

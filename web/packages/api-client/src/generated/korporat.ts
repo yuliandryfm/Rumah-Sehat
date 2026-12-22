@@ -550,8 +550,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Daftar pesanan perusahaan Anda, terbaru dulu (CR-047 Paket 2; status UP-80). Tanpa harga: harga terkunci ada di
-         *     detail pesanan.
+         * Daftar pesanan perusahaan Anda, terbaru dulu (CR-047 Paket 2; status UP-80), dapat dicari menurut nomor pesanan
+         *     (TD-910). Tanpa harga: harga terkunci ada di detail pesanan.
          */
         get: operations["corporate_order_list"];
         put?: never;
@@ -5575,6 +5575,13 @@ export interface operations {
     corporate_order_list: {
         parameters: {
             query?: {
+                /**
+                 * @description Cari nomor pesanan, penuh atau sebagian (mis. `PK-261220-7K3QXP` atau `7K3QXP`), tanpa membedakan huruf besar
+                 *     dan kecil; 1-16 karakter huruf, angka, atau tanda hubung setelah spasi di tepi dibuang. Kosong = semua pesanan.
+                 *     Pesanan tanpa nomor tidak pernah cocok.
+                 * @example 7K3QXP
+                 */
+                q?: string;
                 /** @description Cursor dari `data.next_cursor` halaman sebelumnya (opaque). */
                 cursor?: string;
                 /** @description Jumlah item (1-100, bawaan 20). */
@@ -5613,7 +5620,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Parameter tidak valid (cursor atau limit). */
+            /** @description Parameter tidak valid (cursor, limit, atau `q` bukan nomor pesanan). */
             422: {
                 headers: {
                     [name: string]: unknown;

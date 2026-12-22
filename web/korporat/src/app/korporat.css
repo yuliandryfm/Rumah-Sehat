@@ -374,6 +374,7 @@ h1, h2, h3 { font-family: var(--f-heading); }
 .kp-cari__isian { width: 100%; min-height: 42px; padding-left: calc(var(--s4) + 20px + var(--s2)); border-radius: var(--r-full); }
 .kp-cari .kp-cari__ikon { left: var(--s4); }
 .kp-cari__isian::-webkit-search-cancel-button { cursor: pointer; }
+.kp-petunjuk-cari { margin: 0; flex-basis: 100%; color: var(--c-danger); font-size: var(--t-body-sm-size); line-height: var(--t-body-sm-line); } /* TD-910 */
 .kp-tanpa-nilai { color: var(--c-text-secondary); } /* K2 */
 .kp-angka { font-variant-numeric: tabular-nums; white-space: nowrap; }
 /* Nomor pesanan PK-YYMMDD-XXXXXX (TD-573): satu baris, angka tabular agar kolom rata. */

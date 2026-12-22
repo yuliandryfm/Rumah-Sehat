@@ -1211,7 +1211,7 @@
         "tags": [
           "payment"
         ],
-        "summary": "Ringkasan pembayaran pendaftaran klinik/lab Anda (US-801 AC1): harga layanan, PPN, ongkos kirim, metode yang dapat\ndipilih beserta biaya transaksi dan total yang dihitung server (QRIS tanpa biaya transaksi), batas bayar, dan\npercobaan terakhir. Metode yang belum dapat dipakai tidak ditampilkan.",
+        "summary": "Ringkasan pembayaran pendaftaran klinik/lab Anda (US-801 AC1, AC3): harga layanan, PPN, ongkos kirim, metode yang\ndapat dipilih beserta biaya transaksi dan total yang dihitung server (QRIS tanpa biaya transaksi), batas bayar,\npercobaan terakhir, dan batas pembatalan berbayar-kembali (PB-01) selama pesanan menunggu pembayaran. Metode yang\nbelum dapat dipakai tidak ditampilkan.",
         "operationId": "clinic_lab_registration_payment_options",
         "parameters": [
           {
@@ -1613,7 +1613,7 @@
             }
           },
           "404": {
-            "description": "Akun belum memiliki data pasien, atau slot foto tidak ada, milik akun lain, kedaluwarsa, atau sudah dipakai (KU-03).",
+            "description": "Akun belum memiliki data pasien, pesanan terkait tidak ada atau milik akun lain, atau slot foto tidak ada, milik akun lain, kedaluwarsa, atau sudah dipakai (KU-03).",
             "content": {
               "application/json": {
                 "schema": {
@@ -1643,7 +1643,7 @@
             }
           },
           "422": {
-            "description": "Kategori atau deskripsi tidak valid (deskripsi 1-2000 karakter), ID slot foto tidak valid/berulang/lebih dari 3, atau foto belum diunggah.",
+            "description": "Kategori atau deskripsi tidak valid (deskripsi 1-2000 karakter), ID pesanan terkait bukan UUID, ID slot foto tidak valid/berulang/lebih dari 3, atau foto belum diunggah.",
             "content": {
               "application/json": {
                 "schema": {
@@ -4776,7 +4776,7 @@
         "tags": [
           "consultation"
         ],
-        "summary": "Cari tenaga kesehatan yang siap melayani (AB-54) dan punya minimal satu slot di masa depan, berdasarkan jenis\ndan/atau bagian nama (US-303 AC1). Kartu memuat nama, jenis, klinik penaung, harga dan durasi per jenis konsultasi,\nserta slot terdekat (AC2). Urut nama. Halaman kosong bukan galat (AC3).",
+        "summary": "Cari tenaga kesehatan yang siap melayani (AB-54) dan punya minimal satu slot di masa depan, berdasarkan jenis\ndan/atau bagian nama (US-303 AC1). Kartu memuat nama, jenis, klinik penaung, harga dan durasi per jenis konsultasi,\nserta slot terdekat (AC2). Urut slot kosong terdekat kartu (di antara jenis yang dapat dipesan) lebih dahulu; slot\nsama cepat diurut nama, lalu ID. Slot terdekat yang terpesan, lewat, atau ditambah di antara dua halaman dapat\nmenggeser kartu, sehingga kartu yang sama dapat muncul lagi di halaman berikutnya (saring dengan `id`). Halaman\nkosong bukan galat (AC3).",
         "operationId": "patient_health_worker_search",
         "parameters": [
           {
@@ -4801,11 +4801,11 @@
           {
             "name": "cursor",
             "in": "query",
-            "description": "Cursor dari `data.next_cursor` halaman sebelumnya (UUID).",
+            "description": "Cursor dari `data.next_cursor` halaman sebelumnya, dikirim apa adanya (opaque; berisi posisi kartu terakhir\nyang sudah diperiksa).",
             "required": false,
             "schema": {
               "type": "string",
-              "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+              "maxLength": 591
             }
           },
           {
@@ -4823,7 +4823,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Satu halaman tenaga kesehatan, urut nama.",
+            "description": "Satu halaman tenaga kesehatan, urut slot kosong terdekat lalu nama.",
             "content": {
               "application/json": {
                 "schema": {
@@ -7966,7 +7966,7 @@
       },
       "CreateComplaintRequest": {
         "type": "object",
-        "description": "Pengajuan tiket (US-1103 AC1). Pesanan terkait belum didukung (AC bertahap, TD-94).",
+        "description": "Pengajuan tiket (US-1103 AC1).",
         "required": [
           "category",
           "body"
@@ -7981,6 +7981,14 @@
           "category": {
             "$ref": "#/components/schemas/Category",
             "description": "Kategori: layanan, pembayaran, akun, atau lainnya."
+          },
+          "patient_order_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Pesanan terkait (opsional, UUID): pesanan milik akun pemanggil dari riwayat pesanan. Pesanan yang tidak ada atau\nmilik akun lain = `404`.",
+            "example": "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2d"
           },
           "photo_upload_slot_ids": {
             "type": "array",
@@ -9493,6 +9501,32 @@
           "support"
         ]
       },
+      "PatientCancellationPolicyDto": {
+        "type": "object",
+        "description": "Ringkasan aturan pembatalan pesanan terjadwal (US-801 AC3; RF-01, RF-02, RF-03, PB-01). Teks aturan dirender\naplikasi: batal paling lambat `refund_cutoff_at` = refund harga layanan (biaya transaksi non-QRIS tidak kembali,\nRF-01); sesudahnya tanpa refund (RF-02); tidak hadir tanpa refund (RF-03). Untuk klinik dan lab, aplikasi juga\nmenampilkan bahwa harga hanya mencakup layanan yang tercantum dan tindakan tambahan dibayar di luar aplikasi (AB-16).",
+        "required": [
+          "refund_window_hours",
+          "refund_cutoff_at",
+          "refund_cutoff_passed"
+        ],
+        "properties": {
+          "refund_cutoff_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Batas pembatalan berbayar-kembali (mulai jadwal dikurangi PB-01)."
+          },
+          "refund_cutoff_passed": {
+            "type": "boolean",
+            "description": "Batas itu sudah lewat menurut jam server: pembatalan tidak lagi mendapat refund (RF-02)."
+          },
+          "refund_window_hours": {
+            "type": "integer",
+            "format": "int64",
+            "description": "PB-01 yang berlaku sekarang untuk jenis layanan ini (jam sebelum jadwal).",
+            "example": 24
+          }
+        }
+      },
       "PatientCorporateServiceDto": {
         "type": "object",
         "description": "Satu layanan korporat yang ditautkan peserta (US-1911 AC3): perusahaan, paket, rekanan, status, dan jadwal.",
@@ -9961,12 +9995,13 @@
       },
       "PatientPaymentOptionsDto": {
         "type": "object",
-        "description": "Ringkasan pembayaran satu pesanan pendaftaran (US-801 AC1).",
+        "description": "Ringkasan pembayaran satu pesanan pendaftaran (US-801 AC1, AC3).",
         "required": [
           "order_id",
           "payable",
           "shipping_fee_idr",
-          "methods"
+          "methods",
+          "cancellation_policy"
         ],
         "properties": {
           "attempt": {
@@ -9974,6 +10009,17 @@
               {
                 "$ref": "#/components/schemas/PatientPaymentAttemptDto",
                 "description": "Percobaan terakhir, bila ada."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "cancellation_policy": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PatientCancellationPolicyDto",
+                "description": "Ringkasan aturan pembatalan (US-801 AC3). Hanya saat pesanan \"Menunggu pembayaran\"; `null` sesudahnya (nilai\nyang mengikat pesanan dikunci saat pembayaran dibuat, AB-17) atau bila PB-01 belum berlaku."
               },
               {
                 "type": "null"
@@ -10247,6 +10293,7 @@
             "type": "object",
             "required": [
               "can_reply",
+              "related_order",
               "messages"
             ],
             "properties": {
@@ -10259,6 +10306,17 @@
                 "items": {
                   "$ref": "#/components/schemas/PatientMessageDto"
                 }
+              },
+              "related_order": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/RelatedOrderDto",
+                    "description": "Pesanan terkait yang dipilih saat mengajukan tiket; `null` bila tanpa pesanan terkait."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             }
           }
@@ -11033,6 +11091,31 @@
           }
         },
         "additionalProperties": false
+      },
+      "RelatedOrderDto": {
+        "type": "object",
+        "description": "Pesanan terkait tiket (US-1103 AC1): hanya identitas pesanan, tanpa harga, jadwal, atau data penerima layanan.",
+        "required": [
+          "order_id",
+          "order_number",
+          "order_kind"
+        ],
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "example": "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2d"
+          },
+          "order_kind": {
+            "type": "string",
+            "description": "Jenis pesanan: `consultation`, `clinic_registration`, `lab_registration`, `home_visit`, atau `product`.",
+            "example": "clinic_registration"
+          },
+          "order_number": {
+            "type": "string",
+            "description": "Nomor pesanan yang dibaca manusia.",
+            "example": "RS-270301-2HQ8WN"
+          }
+        }
       },
       "RelationshipDto": {
         "type": "string",

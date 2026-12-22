@@ -17,15 +17,18 @@
 //!   "Menunggu pembayaran" yang penahanan slotnya habis menjadi "Kedaluwarsa" oleh sistem dan penahanannya dilepas.
 //! - [`receipt_pricing`]: rincian harga terkunci dan nama rekanan untuk bukti pembayaran (US-804 AC1).
 
-use super::domain::OrderStatus;
+use super::domain::{OrderStatus, RegistrationKind};
 use super::error::OrderingError;
 use super::payment_repo::{self as prepo, NewPriceLock};
 use super::repo::{OrderStatusStore, RepoError};
-use super::service::{PATIENT_ORDER_POLICY, catalog_err, profile_err, repo_err};
+use super::service::{
+    PATIENT_ORDER_POLICY, catalog_err, parameter_duration, profile_err, repo_err,
+};
 use crate::modules::catalog::api::{self as catalog, MarginSource, MarginTerms, TaxTreatment};
 use crate::modules::integration_gateway::api::{
     OutboundError, OutboundMessage, OutboundMessageType, enqueue_partner_message,
 };
+use crate::modules::platform::api::{self as platform, ParameterKey};
 use crate::modules::profile::api as profile;
 use audit::{
     Actor, AuditContext, AuditEvent, Code, EventCode, FieldChange, ObjectRef, Outcome, Subject,
@@ -76,8 +79,12 @@ pub struct PayableRegistration {
     pub patient_id: Uuid,
     /// Nomor pesanan.
     pub order_number: String,
+    /// Jenis pesanan (`clinic_registration` | `lab_registration`), juga lingkup PB-01.
+    pub order_kind: &'static str,
     /// Rekanan pelaksana.
     pub partner_id: Uuid,
+    /// Mulai jadwal (dasar batas pembatalan PB-01, US-801 AC3).
+    pub scheduled_start_at: OffsetDateTime,
     /// Status "Menunggu pembayaran".
     pub awaiting_payment: bool,
     /// Kode status pesanan.
@@ -115,6 +122,8 @@ pub async fn payable_registration(
         .map_err(repo_err)?
         .ok_or(OrderingError::NotFound)?;
     let status = OrderStatus::parse(&row.status).ok_or(OrderingError::Internal("order_status"))?;
+    let kind =
+        RegistrationKind::parse(&row.order_kind).ok_or(OrderingError::Internal("order_kind"))?;
     let price = match catalog::offer_tax_treatment(pool, row.offer_id)
         .await
         .map_err(catalog_err)?
@@ -145,11 +154,66 @@ pub async fn payable_registration(
         order_id: row.order_id,
         patient_id,
         order_number: row.order_number,
+        order_kind: kind.as_str(),
         partner_id: row.partner_id,
+        scheduled_start_at: row.scheduled_start_at,
         awaiting_payment: status == OrderStatus::AwaitingPayment,
         status: status.as_str(),
         hold_expires_at: row.hold_expires_at,
         price,
+    })
+}
+
+/// Ringkasan aturan pembatalan pesanan terjadwal yang tampil sebelum membayar (US-801 AC3; RF-01, RF-02, PB-01).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CancellationTerms {
+    /// PB-01 lingkup jenis pesanan yang berlaku sekarang, dalam jam (satuan PB-01 selalu jam, DD A6.3).
+    pub refund_window_hours: i64,
+    /// Batas pembatalan berbayar-kembali = mulai jadwal − PB-01. Pembatalan sesudahnya tanpa refund (RF-02).
+    pub refund_cutoff_at: OffsetDateTime,
+    /// Batas itu sudah lewat menurut jam server.
+    pub refund_cutoff_passed: bool,
+}
+
+/// US-801 AC3: aturan pembatalan untuk ringkasan pesanan yang masih "Menunggu pembayaran", memakai PB-01 yang berlaku
+/// `now` untuk lingkup jenis pesanan. Nilai yang mengikat pesanan dikunci saat pembayaran dibuat (AB-17, US-812 AC2) dan
+/// belum disalin ke pesanan (TD-659), sehingga pesanan yang tidak lagi menunggu pembayaran = `None` (bukan nilai
+/// sekarang yang mungkin berbeda). PB-01 belum berlaku = `None` dengan log galat (tanpa angka bawaan). Tidak menulis.
+pub async fn cancellation_terms(
+    pool: &PgPool,
+    reg: &PayableRegistration,
+    now: OffsetDateTime,
+) -> Result<Option<CancellationTerms>, OrderingError> {
+    if !reg.awaiting_payment {
+        return Ok(None);
+    }
+    let key =
+        ParameterKey::new("pb_01", reg.order_kind).ok_or(OrderingError::Internal("pb_01_key"))?;
+    let mut conn = pool.acquire().await.map_err(|_| OrderingError::Database)?;
+    let Some(value) = platform::business_parameter_at(&mut conn, key, now)
+        .await
+        .map_err(|_| OrderingError::Database)?
+    else {
+        tracing::error!("pb_01_missing");
+        return Ok(None);
+    };
+    terms_from(value.value, value.unit, reg.scheduled_start_at, now).map(Some)
+}
+
+fn terms_from(
+    value: i64,
+    unit: platform::ParameterUnit,
+    scheduled_start_at: OffsetDateTime,
+    now: OffsetDateTime,
+) -> Result<CancellationTerms, OrderingError> {
+    let window = parameter_duration(value, unit).ok_or(OrderingError::Internal("pb_01"))?;
+    let cutoff = scheduled_start_at
+        .checked_sub(window)
+        .ok_or(OrderingError::Internal("pb_01"))?;
+    Ok(CancellationTerms {
+        refund_window_hours: window.whole_hours(),
+        refund_cutoff_at: cutoff,
+        refund_cutoff_passed: now > cutoff,
     })
 }
 
@@ -605,6 +669,51 @@ mod tests {
         assert!(SystemExpires.allows(Some(AwaitingPayment), Expired));
         for from in [None, Some(Confirmed), Some(Expired)] {
             assert!(!SystemExpires.allows(from, Expired));
+        }
+    }
+
+    // trace: US-801 AC3 (batas pembatalan RF-01/RF-02 = mulai jadwal − PB-01; tepat di batas masih berbayar-kembali)
+    #[test]
+    fn cancellation_cutoff_is_schedule_start_minus_pb_01() {
+        use platform::ParameterUnit;
+        use time::macros::datetime;
+        let start = datetime!(2027-03-10 09:00 +07:00);
+        let t = terms_from(
+            24,
+            ParameterUnit::Hour,
+            start,
+            datetime!(2027-03-09 08:00 +07:00),
+        )
+        .unwrap();
+        assert_eq!(t.refund_window_hours, 24);
+        assert_eq!(t.refund_cutoff_at, datetime!(2027-03-09 09:00 +07:00));
+        assert!(!t.refund_cutoff_passed);
+        let at = terms_from(
+            24,
+            ParameterUnit::Hour,
+            start,
+            datetime!(2027-03-09 09:00 +07:00),
+        )
+        .unwrap();
+        assert!(!at.refund_cutoff_passed);
+        let late = terms_from(
+            24,
+            ParameterUnit::Hour,
+            start,
+            datetime!(2027-03-09 09:00:01 +07:00),
+        )
+        .unwrap();
+        assert!(late.refund_cutoff_passed);
+        // Nilai tidak sah atau satuan yang bukan durasi gagal-tertutup, bukan memakai angka bawaan.
+        for (v, u) in [
+            (0, ParameterUnit::Hour),
+            (-1, ParameterUnit::Hour),
+            (24, ParameterUnit::Count),
+        ] {
+            assert!(matches!(
+                terms_from(v, u, start, start),
+                Err(OrderingError::Internal("pb_01"))
+            ));
         }
     }
 }

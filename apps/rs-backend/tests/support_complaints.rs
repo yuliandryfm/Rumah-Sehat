@@ -416,7 +416,7 @@ async fn patient_creates_ticket_with_number_status_new_and_encrypted_text() {
     .await
     .unwrap();
     assert_eq!((ctype.as_str(), cid), ("complaint_ticket", id));
-    // Tabel tiket tidak memuat data pribadi selain FK pasien.
+    // Tabel tiket tidak memuat data pribadi selain FK pasien (dan FK pesanan terkait opsional).
     let cols: Vec<String> = sqlx::query_scalar(
         "SELECT column_name::text FROM information_schema.columns \
          WHERE table_schema = 'app' AND table_name = 'complaint_ticket' ORDER BY ordinal_position",
@@ -433,7 +433,8 @@ async fn patient_creates_ticket_with_number_status_new_and_encrypted_text() {
             "ticket_number",
             "patient_id",
             "category",
-            "data_key_id"
+            "data_key_id",
+            "patient_order_id"
         ]
     );
 
@@ -470,7 +471,9 @@ async fn create_validates_input_and_rejects_unknown_fields() {
         json!({ "category": "refund", "body": "x" }),
         json!({ "category": "service" }),
         json!({ "category": "service", "body": "x", "patient_id": Uuid::nil().to_string() }),
-        json!({ "category": "service", "body": "x", "patient_order_id": Uuid::nil().to_string() }),
+        // Pesanan terkait harus UUID string (US-1103 AC1); pesanan yang tidak ada = 404 (test pesanan terkait).
+        json!({ "category": "service", "body": "x", "patient_order_id": 123 }),
+        json!({ "category": "service", "body": "x", "patient_order_id": "bukan-uuid" }),
         json!({ "category": "service", "body": "a\u{0}b" }),
     ];
     for body in cases {
@@ -1681,4 +1684,165 @@ async fn staff_open_fails_closed_when_the_audit_write_fails() {
     let r = f.get(&format!("{STAFF}/{id}"), &staff).await;
     assert_eq!(r.status, 200, "{}", r.body);
     assert_eq!(e05_payloads(id, "complaint_ticket_opened").await.len(), 1);
+}
+
+/// Enam karakter alfabet nomor pesanan (tanpa I, L, O, U).
+fn order_code() -> String {
+    const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+    let mut b = [0u8; 6];
+    crypto::fill_random(&mut b).unwrap();
+    b.iter()
+        .map(|x| char::from(ALPHABET[usize::from(x & 31)]))
+        .collect()
+}
+
+/// Pesanan pendaftaran klinik sintetis milik pasien `p` (hanya baris `patient_order` + rekanan; tanpa status, jadwal,
+/// atau harga, sehingga tidak tersentuh sapuan pesanan): (ID, nomor).
+async fn order_of(f: &Fixture, p: &Patient) -> (Uuid, String) {
+    let patient_id: Uuid = sqlx::query_scalar("SELECT id FROM app.patient WHERE account_id = $1")
+        .bind(p.account_id)
+        .fetch_one(&f.pool)
+        .await
+        .unwrap();
+    let partner = new_id();
+    sqlx::query(
+        "INSERT INTO app.partner (id, legal_name, display_name, partner_type, address_line, province_name, city_name, \
+                                  time_zone, system_source, lifecycle_status, integration_status, \
+                                  integration_status_changed_at) \
+         VALUES ($1, $2, $2, 'clinic', 'Jl. Contoh No. 7', 'DKI Jakarta', 'Jakarta Selatan', 'Asia/Jakarta', \
+                 'own_system', 'active', 'active', now())",
+    )
+    .bind(partner)
+    .bind(format!("Klinik Keluhan {}", order_code()))
+    .execute(&f.pool)
+    .await
+    .unwrap();
+    let (id, number) = (new_id(), format!("RS-270110-{}", order_code()));
+    sqlx::query(
+        "INSERT INTO app.patient_order (id, created_by, order_number, order_kind, patient_id, care_recipient_id, \
+                                        partner_id, client_request_id) \
+         VALUES ($1, $2, $3, 'clinic_registration', $4, $5, $6, $7)",
+    )
+    .bind(id)
+    .bind(p.account_id)
+    .bind(&number)
+    .bind(patient_id)
+    .bind(p.owner_care_recipient_id)
+    .bind(partner)
+    .bind(new_id())
+    .execute(&f.pool)
+    .await
+    .unwrap();
+    (id, number)
+}
+
+async fn ticket_count(f: &Fixture, p: &Patient) -> i64 {
+    sqlx::query_scalar(
+        "SELECT count(*) FROM app.complaint_ticket t JOIN app.patient pa ON pa.id = t.patient_id \
+         WHERE pa.account_id = $1",
+    )
+    .bind(p.account_id)
+    .fetch_one(&f.pool)
+    .await
+    .unwrap()
+}
+
+// trace: US-1103 AC1 (pesanan terkait opsional; pesanan akun lain/tidak ada = 404 tanpa efek, KU-03), TD-94
+#[tokio::test]
+async fn patient_links_an_own_order_and_foreign_or_unknown_orders_are_not_found() {
+    let f = Fixture::new().await;
+    let p = new_patient(&f.pool).await;
+    let other = new_patient(&f.pool).await;
+    let (own_order, own_number) = order_of(&f, &p).await;
+    let (foreign_order, _) = order_of(&f, &other).await;
+    let token = f.patient_token(&p);
+
+    let r = f
+        .post(
+            OWN,
+            &token,
+            &json!({ "category": "service", "body": "Klinik tutup saat saya datang (sintetis).",
+                     "patient_order_id": own_order.hyphenated().to_string() }),
+        )
+        .await;
+    assert_eq!(r.status, 201, "{}", r.body);
+    common::assert_sukses("POST", "/patient/v1/complaints");
+    let id: Uuid = r.json()["data"]["ticket_id"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    let stored: Option<Uuid> =
+        sqlx::query_scalar("SELECT patient_order_id FROM app.complaint_ticket WHERE id = $1")
+            .bind(id)
+            .fetch_one(&f.pool)
+            .await
+            .unwrap();
+    assert_eq!(stored, Some(own_order));
+
+    // Detail pasien dan Layanan Pelanggan memuat nomor pesanan terkait (tanpa harga atau jadwal).
+    let expected = json!({
+        "order_id": own_order.hyphenated().to_string(),
+        "order_number": own_number,
+        "order_kind": "clinic_registration",
+    });
+    let d = f.get(&format!("{OWN}/{id}"), &token).await;
+    assert_eq!(d.status, 200, "{}", d.body);
+    common::assert_sukses("GET", "/patient/v1/complaints/{ticket_id}");
+    assert_eq!(d.json()["data"]["related_order"], expected);
+    let staff = f.staff().await;
+    let s = f.get(&format!("{STAFF}/{id}"), &staff).await;
+    assert_eq!(s.status, 200, "{}", s.body);
+    common::assert_sukses("GET", "/backoffice/v1/complaints/{ticket_id}");
+    assert_eq!(s.json()["data"]["related_order"], expected);
+
+    // Tanpa pesanan terkait: `null` di kedua tampilan.
+    let (plain, _) = f.create(&p, "Keluhan tanpa pesanan (sintetis).").await;
+    let d = f.get(&format!("{OWN}/{plain}"), &token).await;
+    assert_eq!(d.json()["data"]["related_order"], Value::Null, "{}", d.body);
+    let s = f.get(&format!("{STAFF}/{plain}"), &staff).await;
+    assert_eq!(s.json()["data"]["related_order"], Value::Null, "{}", s.body);
+
+    // Pesanan pasien lain dan pesanan yang tidak ada: 404 3001 yang sama, tanpa tiket baru.
+    let before = ticket_count(&f, &p).await;
+    for order in [foreign_order, new_id()] {
+        let r = f
+            .post(
+                OWN,
+                &token,
+                &json!({ "category": "service", "body": "Coba pesanan lain (sintetis).",
+                         "patient_order_id": order.hyphenated().to_string() }),
+            )
+            .await;
+        assert_eq!(
+            (r.status, code(&r).as_str()),
+            (404, NOT_FOUND),
+            "{}",
+            r.body
+        );
+        common::assert_gagal("POST", "/patient/v1/complaints");
+    }
+    // Bukan UUID: 422 pada field itu.
+    let r = f
+        .post(
+            OWN,
+            &token,
+            &json!({ "category": "service", "body": "ID rusak (sintetis).",
+                     "patient_order_id": "RS-270110-AAAAAA" }),
+        )
+        .await;
+    assert_eq!((r.status, code(&r).as_str()), (422, INVALID), "{}", r.body);
+    assert!(r.body.contains("patient_order_id"), "{}", r.body);
+    assert_eq!(ticket_count(&f, &p).await, before);
+
+    // Pemilik pesanan lain tetap dapat merujuk pesanannya sendiri.
+    let r = f
+        .post(
+            OWN,
+            &f.patient_token(&other),
+            &json!({ "category": "payment", "body": "Pesanan saya (sintetis).",
+                     "patient_order_id": foreign_order.hyphenated().to_string() }),
+        )
+        .await;
+    assert_eq!(r.status, 201, "{}", r.body);
 }

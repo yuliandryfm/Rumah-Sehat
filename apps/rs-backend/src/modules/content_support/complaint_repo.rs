@@ -51,6 +51,8 @@ pub(super) struct TicketHeader {
     pub(super) patient_id: Uuid,
     pub(super) created_at: OffsetDateTime,
     pub(super) data_key_id: Uuid,
+    /// Pesanan terkait (US-1103 AC1, opsional); milik pasien yang sama, diperiksa saat tiket dibuat.
+    pub(super) patient_order_id: Option<Uuid>,
     pub(super) status: String,
     /// Waktu masuk ke status terkini (untuk Selesai: waktu penutupan).
     pub(super) status_since: OffsetDateTime,
@@ -66,7 +68,7 @@ pub(super) async fn owned_ticket(
     sqlx::query_as!(
         TicketHeader,
         "SELECT t.id, t.ticket_number, t.category, t.patient_id, t.created_at, t.data_key_id, \
-                s.status, s.updated_at AS status_since \
+                t.patient_order_id, s.status, s.updated_at AS status_since \
          FROM app.complaint_ticket t \
          JOIN app.complaint_ticket_state s ON s.complaint_ticket_id = t.id \
          WHERE t.id = $1 AND t.patient_id = $2",
@@ -86,7 +88,7 @@ pub(super) async fn any_ticket(
     sqlx::query_as!(
         TicketHeader,
         "SELECT t.id, t.ticket_number, t.category, t.patient_id, t.created_at, t.data_key_id, \
-                s.status, s.updated_at AS status_since \
+                t.patient_order_id, s.status, s.updated_at AS status_since \
          FROM app.complaint_ticket t \
          JOIN app.complaint_ticket_state s ON s.complaint_ticket_id = t.id \
          WHERE t.id = $1",
@@ -108,7 +110,7 @@ pub(super) async fn owned_tickets(
     sqlx::query_as!(
         TicketHeader,
         "SELECT t.id, t.ticket_number, t.category, t.patient_id, t.created_at, t.data_key_id, \
-                s.status, s.updated_at AS status_since \
+                t.patient_order_id, s.status, s.updated_at AS status_since \
          FROM app.complaint_ticket t \
          JOIN app.complaint_ticket_state s ON s.complaint_ticket_id = t.id \
          WHERE t.patient_id = $1 \
@@ -147,7 +149,7 @@ pub(super) async fn staff_queue_open(
     sqlx::query_as!(
         TicketHeader,
         "SELECT t.id, t.ticket_number, t.category, t.patient_id, t.created_at, t.data_key_id, \
-                s.status, s.updated_at AS status_since \
+                t.patient_order_id, s.status, s.updated_at AS status_since \
          FROM app.complaint_ticket_state s \
          JOIN app.complaint_ticket t ON t.id = s.complaint_ticket_id \
          WHERE s.status <> 'closed' AND (s.updated_at, s.complaint_ticket_id) > ($1, $2) \
@@ -173,7 +175,7 @@ pub(super) async fn staff_queue_by_status(
     sqlx::query_as!(
         TicketHeader,
         "SELECT t.id, t.ticket_number, t.category, t.patient_id, t.created_at, t.data_key_id, \
-                s.status, s.updated_at AS status_since \
+                t.patient_order_id, s.status, s.updated_at AS status_since \
          FROM app.complaint_ticket_state s \
          JOIN app.complaint_ticket t ON t.id = s.complaint_ticket_id \
          WHERE s.status = $1 AND (s.updated_at, s.complaint_ticket_id) > ($2, $3) \
@@ -229,6 +231,7 @@ pub(super) struct NewTicket<'a> {
     pub(super) patient_id: Uuid,
     pub(super) category: &'a str,
     pub(super) data_key_id: Uuid,
+    pub(super) patient_order_id: Option<Uuid>,
 }
 
 pub(super) async fn insert_ticket(
@@ -237,8 +240,8 @@ pub(super) async fn insert_ticket(
 ) -> Result<(), RepoError> {
     sqlx::query!(
         "INSERT INTO app.complaint_ticket \
-             (id, created_at, created_by, ticket_number, patient_id, category, data_key_id) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7)",
+             (id, created_at, created_by, ticket_number, patient_id, category, data_key_id, patient_order_id) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
         t.id,
         t.created_at,
         t.created_by,
@@ -246,6 +249,7 @@ pub(super) async fn insert_ticket(
         t.patient_id,
         t.category,
         t.data_key_id,
+        t.patient_order_id,
     )
     .execute(conn)
     .await

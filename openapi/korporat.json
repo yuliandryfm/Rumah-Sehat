@@ -2688,9 +2688,20 @@
         "tags": [
           "corporate-orders"
         ],
-        "summary": "Daftar pesanan perusahaan Anda, terbaru dulu (CR-047 Paket 2; status UP-80). Tanpa harga: harga terkunci ada di\ndetail pesanan.",
+        "summary": "Daftar pesanan perusahaan Anda, terbaru dulu (CR-047 Paket 2; status UP-80), dapat dicari menurut nomor pesanan\n(TD-910). Tanpa harga: harga terkunci ada di detail pesanan.",
         "operationId": "corporate_order_list",
         "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Cari nomor pesanan, penuh atau sebagian (mis. `PK-261220-7K3QXP` atau `7K3QXP`), tanpa membedakan huruf besar\ndan kecil; 1-16 karakter huruf, angka, atau tanda hubung setelah spasi di tepi dibuang. Kosong = semua pesanan.\nPesanan tanpa nomor tidak pernah cocok.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 16
+            },
+            "example": "7K3QXP"
+          },
           {
             "name": "cursor",
             "in": "query",
@@ -2745,7 +2756,7 @@
             }
           },
           "422": {
-            "description": "Parameter tidak valid (cursor atau limit).",
+            "description": "Parameter tidak valid (cursor, limit, atau `q` bukan nomor pesanan).",
             "content": {
               "application/json": {
                 "schema": {

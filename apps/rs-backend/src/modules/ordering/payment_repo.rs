@@ -10,9 +10,11 @@ use time::OffsetDateTime;
 pub(super) struct PayableRow {
     pub(super) order_id: Uuid,
     pub(super) order_number: String,
+    pub(super) order_kind: String,
     pub(super) partner_id: Uuid,
     pub(super) status: String,
     pub(super) offer_id: Uuid,
+    pub(super) scheduled_start_at: OffsetDateTime,
     pub(super) partner_service_price_id: Uuid,
     pub(super) unit_partner_price_idr: i64,
     pub(super) unit_price_idr: i64,
@@ -27,8 +29,8 @@ pub(super) async fn payable_row(
 ) -> Result<Option<PayableRow>, RepoError> {
     sqlx::query_as!(
         PayableRow,
-        r#"SELECT o.id AS order_id, o.order_number, o.partner_id, s.status,
-                  a.partner_service_offer_id AS offer_id,
+        r#"SELECT o.id AS order_id, o.order_number, o.order_kind, o.partner_id, s.status,
+                  a.partner_service_offer_id AS offer_id, a.scheduled_start_at,
                   q.partner_service_price_id, q.unit_partner_price_idr, q.unit_price_idr,
                   h.expires_at AS "hold_expires_at?"
              FROM app.patient_order o

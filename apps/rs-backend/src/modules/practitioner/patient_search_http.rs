@@ -129,10 +129,10 @@ pub(super) struct HealthWorkerSearchParams {
     /// Bagian nama tenaga kesehatan (tanpa membedakan huruf besar/kecil, paling banyak 100 karakter).
     #[param(max_length = 100)]
     q: Option<String>,
-    /// Cursor dari `data.next_cursor` halaman sebelumnya (UUID).
-    #[param(
-        pattern = "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
-    )]
+    /// Cursor dari `data.next_cursor` halaman sebelumnya, dikirim apa adanya (opaque; berisi posisi kartu terakhir
+    /// yang sudah diperiksa).
+    // Sama dengan `patient_search::MAX_CURSOR_CHARS`.
+    #[param(max_length = 591)]
     cursor: Option<String>,
     /// Jumlah item (1-100, bawaan 20).
     #[param(minimum = 1, maximum = 100)]
@@ -275,7 +275,10 @@ envelope_schema!(
 
 /// Cari tenaga kesehatan yang siap melayani (AB-54) dan punya minimal satu slot di masa depan, berdasarkan jenis
 /// dan/atau bagian nama (US-303 AC1). Kartu memuat nama, jenis, klinik penaung, harga dan durasi per jenis konsultasi,
-/// serta slot terdekat (AC2). Urut nama. Halaman kosong bukan galat (AC3).
+/// serta slot terdekat (AC2). Urut slot kosong terdekat kartu (di antara jenis yang dapat dipesan) lebih dahulu; slot
+/// sama cepat diurut nama, lalu ID. Slot terdekat yang terpesan, lewat, atau ditambah di antara dua halaman dapat
+/// menggeser kartu, sehingga kartu yang sama dapat muncul lagi di halaman berikutnya (saring dengan `id`). Halaman
+/// kosong bukan galat (AC3).
 #[utoipa::path(
     get,
     path = "/patient/v1/health-workers",
@@ -284,7 +287,7 @@ envelope_schema!(
     security(("bearer" = [])),
     params(HealthWorkerSearchParams),
     responses(
-        (status = 200, description = "Satu halaman tenaga kesehatan, urut nama.", body = HealthWorkerPageEnvelope, content_type = "application/json"),
+        (status = 200, description = "Satu halaman tenaga kesehatan, urut slot kosong terdekat lalu nama.", body = HealthWorkerPageEnvelope, content_type = "application/json"),
         (status = 401, description = READ_401, body = ErrorEnvelope, content_type = "application/json"),
         (status = 422, description = "Parameter tidak valid (jenis, teks pencarian, cursor, atau jumlah item).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")

@@ -82,8 +82,9 @@ function barisAntrean(p: Page) {
 
 /** Membuka antrean dari menu dan menunggu tabel (atau kartu kosong) tampil. */
 async function bukaAntrean(p: Page): Promise<void> {
-  await p.goto(E2E.backoffice());
-  await p.getByRole("navigation", { name: "Menu" }).getByRole("link", { name: /^Keluhan pasien/ }).click();
+  // Back Office dibuka lewat pilihan aplikasi (CR-063): menu Keluhan ada di Aplikasi Pasien.
+  await p.goto(`${E2E.backoffice()}/aplikasi/pasien`);
+  await p.getByRole("navigation", { name: "Menu" }).getByRole("link", { name: /^Keluhan/ }).click();
   await expect(p.getByRole("heading", { level: 1, name: "Keluhan pasien" })).toBeVisible();
   await expect(p.getByLabel("Memuat antrean")).toHaveCount(0);
 }

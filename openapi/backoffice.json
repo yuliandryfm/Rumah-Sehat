@@ -30092,6 +30092,31 @@
           }
         }
       },
+      "RelatedOrderDto": {
+        "type": "object",
+        "description": "Pesanan terkait tiket (US-1103 AC1): hanya identitas pesanan, tanpa harga, jadwal, atau data penerima layanan.",
+        "required": [
+          "order_id",
+          "order_number",
+          "order_kind"
+        ],
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "example": "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2d"
+          },
+          "order_kind": {
+            "type": "string",
+            "description": "Jenis pesanan: `consultation`, `clinic_registration`, `lab_registration`, `home_visit`, atau `product`.",
+            "example": "clinic_registration"
+          },
+          "order_number": {
+            "type": "string",
+            "description": "Nomor pesanan yang dibaca manusia.",
+            "example": "RS-270301-2HQ8WN"
+          }
+        }
+      },
       "RemovedDto": {
         "type": "object",
         "description": "Hasil hapus lunak.",
@@ -30873,6 +30898,7 @@
             "type": "object",
             "required": [
               "patient_id",
+              "related_order",
               "messages",
               "forwards",
               "status_history"
@@ -30894,6 +30920,17 @@
                 "type": "string",
                 "description": "ID pasien pengaju (tanpa nama atau kontak).",
                 "example": "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2c"
+              },
+              "related_order": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/RelatedOrderDto",
+                    "description": "Pesanan terkait yang dipilih pasien (US-1103 AC1); `null` bila tanpa pesanan terkait."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
               "status_history": {
                 "type": "array",

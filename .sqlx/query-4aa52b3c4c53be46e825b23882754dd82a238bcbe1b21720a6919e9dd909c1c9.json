@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT o.id AS order_id, o.order_number, o.partner_id, s.status,\n                  a.partner_service_offer_id AS offer_id,\n                  q.partner_service_price_id, q.unit_partner_price_idr, q.unit_price_idr,\n                  h.expires_at AS \"hold_expires_at?\"\n             FROM app.patient_order o\n             JOIN app.order_state s ON s.patient_order_id = o.id\n             JOIN app.appointment a ON a.patient_order_id = o.id\n             JOIN app.order_price_quote q ON q.patient_order_id = o.id\n             LEFT JOIN app.inventory_hold h ON h.patient_order_id = o.id\n            WHERE o.id = $1 AND o.patient_id = $2\n              AND o.order_kind IN ('clinic_registration', 'lab_registration')",
+  "query": "SELECT o.id AS order_id, o.order_number, o.order_kind, o.partner_id, s.status,\n                  a.partner_service_offer_id AS offer_id, a.scheduled_start_at,\n                  q.partner_service_price_id, q.unit_partner_price_idr, q.unit_price_idr,\n                  h.expires_at AS \"hold_expires_at?\"\n             FROM app.patient_order o\n             JOIN app.order_state s ON s.patient_order_id = o.id\n             JOIN app.appointment a ON a.patient_order_id = o.id\n             JOIN app.order_price_quote q ON q.patient_order_id = o.id\n             LEFT JOIN app.inventory_hold h ON h.patient_order_id = o.id\n            WHERE o.id = $1 AND o.patient_id = $2\n              AND o.order_kind IN ('clinic_registration', 'lab_registration')",
   "describe": {
     "columns": [
       {
@@ -27,6 +27,17 @@
       },
       {
         "ordinal": 2,
+        "name": "order_kind",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "patient_order",
+            "name": "order_kind"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
         "name": "partner_id",
         "type_info": "Uuid",
         "origin": {
@@ -37,7 +48,7 @@
         }
       },
       {
-        "ordinal": 3,
+        "ordinal": 4,
         "name": "status",
         "type_info": "Text",
         "origin": {
@@ -48,7 +59,7 @@
         }
       },
       {
-        "ordinal": 4,
+        "ordinal": 5,
         "name": "offer_id",
         "type_info": "Uuid",
         "origin": {
@@ -59,7 +70,18 @@
         }
       },
       {
-        "ordinal": 5,
+        "ordinal": 6,
+        "name": "scheduled_start_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "appointment",
+            "name": "scheduled_start_at"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
         "name": "partner_service_price_id",
         "type_info": "Uuid",
         "origin": {
@@ -70,7 +92,7 @@
         }
       },
       {
-        "ordinal": 6,
+        "ordinal": 8,
         "name": "unit_partner_price_idr",
         "type_info": "Int8",
         "origin": {
@@ -81,7 +103,7 @@
         }
       },
       {
-        "ordinal": 7,
+        "ordinal": 9,
         "name": "unit_price_idr",
         "type_info": "Int8",
         "origin": {
@@ -92,7 +114,7 @@
         }
       },
       {
-        "ordinal": 8,
+        "ordinal": 10,
         "name": "hold_expires_at?",
         "type_info": "Timestamptz",
         "origin": {
@@ -118,8 +140,10 @@
       false,
       false,
       false,
+      false,
+      false,
       true
     ]
   },
-  "hash": "998f8bd996d77aaac5c9ca184daf6f93c87507ebcfda423354746c8770285124"
+  "hash": "4aa52b3c4c53be46e825b23882754dd82a238bcbe1b21720a6919e9dd909c1c9"
 }

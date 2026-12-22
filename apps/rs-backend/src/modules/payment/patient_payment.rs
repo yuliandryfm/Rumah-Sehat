@@ -4,8 +4,10 @@
 //! - [`options`]: ringkasan pembayaran satu pesanan: harga layanan (satu angka), PPN (Rp0, hanya layanan "Bebas PPN"
 //!   yang ditawari pembayaran, lihat `ordering::api::payable_registration`), metode bertarif segmen pasien berlaku
 //!   beserta biaya transaksi dan total yang dihitung server (AB-12: QRIS Rp0 bagi pasien), batas bayar PB-07, dan
-//!   percobaan terakhir (percobaan `pending` yang lewat masa berlaku tampil `expired`). Pesanan "Menunggu pembayaran"
-//!   milik akun yang gerbang persetujuannya menolak (lihat [`start`]) tidak ditawari metode (`payable = false`).
+//!   percobaan terakhir (percobaan `pending` yang lewat masa berlaku tampil `expired`), serta ringkasan aturan
+//!   pembatalan PB-01 untuk pesanan yang menunggu pembayaran (US-801 AC3, `ordering::api::cancellation_terms`).
+//!   Pesanan "Menunggu pembayaran" milik akun yang gerbang persetujuannya menolak (lihat [`start`]) tidak ditawari
+//!   metode (`payable = false`).
 //! - [`start`]: membuat percobaan dengan kunci idempotensi dari aplikasi (UUID, juga `Request-Id` DOKU). Urutan:
 //!   (1) kepemilikan pesanan (pesanan pasien lain = `3001`), lalu isian; kiriman ulang dengan kunci yang sama
 //!   mengembalikan percobaan itu (KU-05, sebelum gerbang, pola KEPUTUSAN-1779); (2) pemeriksaan dan kutipan di luar
@@ -47,7 +49,8 @@ use super::patient_payment_repo::{
 };
 use super::reference::GatewayOrderRef;
 use crate::modules::ordering::api::{
-    self as ordering, LockedFee, OrderingError, PayableRegistration, RegistrationPrice,
+    self as ordering, CancellationTerms, LockedFee, OrderingError, PayableRegistration,
+    RegistrationPrice,
 };
 use crate::modules::privacy::api::{self as privacy, BookingConsent, DraftPolicy, PrivacyError};
 use audit::{
@@ -119,6 +122,8 @@ pub(super) struct PaymentOptions {
     pub(super) methods: Vec<MethodOption>,
     pub(super) payment_due_at: Option<OffsetDateTime>,
     pub(super) attempt: Option<AttemptView>,
+    /// Aturan pembatalan (US-801 AC3); hanya saat pesanan menunggu pembayaran dan PB-01 berlaku.
+    pub(super) cancellation: Option<CancellationTerms>,
 }
 
 /// Isian pembuatan percobaan.
@@ -338,6 +343,9 @@ pub(super) async fn options(
             .collect(),
         _ => Vec::new(),
     };
+    let cancellation = ordering::cancellation_terms(pool, &reg, now)
+        .await
+        .map_err(ordering_err)?;
     Ok(PaymentOptions {
         order_id,
         payable: payable && price.is_some() && payments.is_some(),
@@ -349,6 +357,7 @@ pub(super) async fn options(
             .then_some(reg.hold_expires_at)
             .flatten(),
         attempt,
+        cancellation,
     })
 }
 

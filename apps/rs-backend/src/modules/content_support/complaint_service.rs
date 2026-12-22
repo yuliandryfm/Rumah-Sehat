@@ -38,6 +38,7 @@ use super::complaint_repo::{
 };
 use super::error::ContentError;
 use crate::modules::notification::api as notification;
+use crate::modules::ordering::api::{self as ordering, OrderingError, PatientOrderRef};
 use crate::modules::platform::api::{FileStorage, ValidatedUpload};
 use crate::modules::profile::api::{self as profile, ProfileError};
 use audit::{
@@ -619,36 +620,52 @@ pub(super) struct TicketCreated {
     pub(super) photo_ids: Vec<Uuid>,
 }
 
-/// US-1103 AC1: pasien mengajukan tiket (kategori + deskripsi, lampiran foto opsional); status "Baru" dan nomor
-/// tiket tampil. Tiket hanya dapat dibuat untuk akun pemanggil sendiri (`patient_id` diturunkan dari akun, bukan
+/// US-1103 AC1: pasien mengajukan tiket (kategori + deskripsi, pesanan terkait dan lampiran foto opsional); status
+/// "Baru" dan nomor tiket tampil. Tiket hanya dapat dibuat untuk akun pemanggil sendiri (`patient_id` diturunkan dari akun, bukan
 /// dari masukan). Foto divalidasi setelah batas penggunaan lolos; bila langkah sesudahnya gagal, foto dibuang.
 pub(super) async fn create_ticket(
     ctx: &Ctx<'_>,
     principal: &Principal,
     category: Category,
     body: &str,
+    patient_order: Option<Uuid>,
     photo_slots: &[Uuid],
 ) -> Result<TicketCreated, ContentError> {
     let (account_id, patient_id) = require_patient(ctx, principal).await?;
     let body = normalize_body("body", body).map_err(validation)?;
+    // Pesanan terkait (opsional) wajib milik pasien pemanggil; tidak ada dan milik pasien lain = 404 yang sama (KU-03),
+    // diperiksa sebelum kuota dan foto supaya permintaan yang pasti ditolak tidak memakai keduanya.
+    if let Some(order_id) = patient_order {
+        related_order(ctx, patient_id, order_id)
+            .await?
+            .ok_or(ContentError::NotFound)?;
+    }
     // Batas penggunaan (KEPUTUSAN-568): tiket terbuka dari database, lalu penghitung harian di Valkey (gagal-tertutup).
     if repo::open_ticket_count(ctx.pool, patient_id).await? >= ctx.limits.open_tickets {
         return Err(ContentError::RateLimited);
     }
     if photo_slots.is_empty() {
         count_within(ctx, "ticket", patient_id, ctx.limits.tickets_per_day).await?;
-        return create_ticket_with(ctx, principal, account_id, patient_id, category, &body, &[])
-            .await;
+        let new = TicketInput {
+            account_id,
+            patient_id,
+            category,
+            patient_order,
+        };
+        return create_ticket_with(ctx, principal, &new, &body, &[]).await;
     }
     // Pra-periksa kuota tanpa menaikkannya, supaya slot foto tidak terpakai untuk tiket yang pasti ditolak.
     peek_within(ctx, "ticket", patient_id, ctx.limits.tickets_per_day).await?;
     let photos = validate_photos(ctx, account_id, photo_slots).await?;
     let result = match count_within(ctx, "ticket", patient_id, ctx.limits.tickets_per_day).await {
         Ok(()) => {
-            create_ticket_with(
-                ctx, principal, account_id, patient_id, category, &body, &photos,
-            )
-            .await
+            let new = TicketInput {
+                account_id,
+                patient_id,
+                category,
+                patient_order,
+            };
+            create_ticket_with(ctx, principal, &new, &body, &photos).await
         }
         Err(e) => Err(e),
     };
@@ -658,15 +675,56 @@ pub(super) async fn create_ticket(
     result
 }
 
-async fn create_ticket_with(
-    ctx: &Ctx<'_>,
-    principal: &Principal,
+/// Isian tiket yang sudah diperiksa (pasien dari akun pemanggil, pesanan terkait milik pasien itu).
+struct TicketInput {
     account_id: Uuid,
     patient_id: Uuid,
     category: Category,
+    patient_order: Option<Uuid>,
+}
+
+/// Pesanan `order_id` milik pasien `patient_id` lewat `ordering::api` (modul ini tidak membaca tabel pesanan).
+async fn related_order(
+    ctx: &Ctx<'_>,
+    patient_id: Uuid,
+    order_id: Uuid,
+) -> Result<Option<PatientOrderRef>, ContentError> {
+    ordering::patient_order_ref(ctx.pool, patient_id, order_id)
+        .await
+        .map_err(|e| match e {
+            OrderingError::Database => ContentError::Unavailable,
+            _ => ContentError::Internal("related_order"),
+        })
+}
+
+/// Pesanan terkait tiket untuk tampilan detail. Rujukan yang tersimpan selalu milik pemilik tiket (diperiksa saat
+/// dibuat, kedua baris immutable), jadi tidak ditemukan = galat internal, bukan disembunyikan.
+async fn header_order(
+    ctx: &Ctx<'_>,
+    header: &TicketHeader,
+) -> Result<Option<PatientOrderRef>, ContentError> {
+    match header.patient_order_id {
+        None => Ok(None),
+        Some(order_id) => related_order(ctx, header.patient_id, order_id)
+            .await?
+            .ok_or(ContentError::Internal("related_order_missing"))
+            .map(Some),
+    }
+}
+
+async fn create_ticket_with(
+    ctx: &Ctx<'_>,
+    principal: &Principal,
+    input: &TicketInput,
     body: &str,
     photos: &[ValidatedUpload],
 ) -> Result<TicketCreated, ContentError> {
+    let TicketInput {
+        account_id,
+        patient_id,
+        category,
+        patient_order,
+    } = *input;
     let ticket_id = new_id();
     let message_id = new_id();
     let (key_row, key) = ctx
@@ -696,6 +754,7 @@ async fn create_ticket_with(
                 patient_id,
                 category: category.as_str(),
                 data_key_id: key.id(),
+                patient_order_id: patient_order,
             },
         )
         .await;
@@ -762,6 +821,8 @@ pub(super) struct PatientTicketView {
     pub(super) summary: TicketSummary,
     /// Pasien masih dapat membalas: tiket belum Selesai, atau Selesai dalam jendela 7 hari (US-1104 AC3).
     pub(super) can_reply: bool,
+    /// Pesanan terkait (US-1103 AC1), bila ada.
+    pub(super) related_order: Option<PatientOrderRef>,
     pub(super) messages: Vec<MessageView>,
 }
 
@@ -786,9 +847,11 @@ pub(super) async fn own_ticket(
     let key = open_ticket_key(ctx, ticket_id, header.data_key_id).await?;
     let can_reply =
         summary.status != TicketStatus::Closed || may_reopen(summary.status_since, ctx.clock.now());
+    let related_order = header_order(ctx, &header).await?;
     Ok(PatientTicketView {
         summary,
         can_reply,
+        related_order,
         messages: open_messages(key.as_ref(), rows, &attachments)?,
     })
 }
@@ -992,6 +1055,8 @@ pub(super) struct ForwardView {
 pub(super) struct StaffTicketView {
     pub(super) summary: TicketSummary,
     pub(super) patient_id: Uuid,
+    /// Pesanan terkait (US-1103 AC1), bila ada; dasar penerusan ke rekanan pelaksana (US-1104 AC2).
+    pub(super) related_order: Option<PatientOrderRef>,
     pub(super) messages: Vec<MessageView>,
     pub(super) forwards: Vec<ForwardView>,
     pub(super) history: Vec<HistoryView>,
@@ -1029,6 +1094,7 @@ pub(super) async fn staff_ticket(
     let forwards = repo::forwards(ctx.pool, ticket_id).await?;
     let events = repo::status_events(ctx.pool, ticket_id).await?;
     let key = open_ticket_key(ctx, ticket_id, header.data_key_id).await?;
+    let related_order = header_order(ctx, &header).await?;
     let history = events
         .into_iter()
         .map(|e| {
@@ -1044,6 +1110,7 @@ pub(super) async fn staff_ticket(
     Ok(StaffTicketView {
         summary,
         patient_id: header.patient_id,
+        related_order,
         messages: open_messages(key.as_ref(), rows, &attachments)?,
         forwards: forwards
             .into_iter()
@@ -1271,6 +1338,7 @@ mod tests {
             patient_id: new_id(),
             created_at: datetime!(2027-01-10 03:00:00 UTC),
             data_key_id: new_id(),
+            patient_order_id: None,
             status: "new".into(),
             status_since: datetime!(2027-01-10 03:00:00.123456 UTC),
         };
@@ -1315,11 +1383,13 @@ mod tests {
         let p = PatientTicketView {
             summary: s.clone(),
             can_reply: true,
+            related_order: None,
             messages: vec![m.clone()],
         };
         let st = StaffTicketView {
             summary: s,
             patient_id: new_id(),
+            related_order: None,
             messages: vec![m.clone()],
             forwards: vec![],
             history: vec![],

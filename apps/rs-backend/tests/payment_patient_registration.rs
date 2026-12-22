@@ -734,7 +734,8 @@ impl World {
 
 // trace: US-801 AC1 (rincian harga, biaya metode, total oleh server), AB-12 (QRIS Rp0 bagi pasien, MDR dari bagian
 // klinik), US-802 AC1 (bayar lewat payment gateway, nominal = total), AC2 (pesanan Terkonfirmasi sekali saja), US-402
-// AC2 (status pesanan setelah bayar), AB-17 (harga dikunci saat bayar), E-08, E-09, KEPUTUSAN-1797
+// AC2 (status pesanan setelah bayar), AB-17 (harga dikunci saat bayar), E-08, E-09, KEPUTUSAN-1797, US-801 AC3 (batas
+// pembatalan PB-01 di ringkasan sebelum membayar, kosong sesudah dibayar)
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn patient_pays_with_qris_via_simulation_and_the_order_is_confirmed_once() {
     let w = world(Payments::Simulation).await;
@@ -759,6 +760,28 @@ async fn patient_pays_with_qris_via_simulation_and_the_order_is_confirmed_once()
         (&json!(VA_FEE), &json!(PRICE + VA_FEE))
     );
     assert!(opts.get("expected_mdr_idr").is_none() && qris.get("expected_mdr_idr").is_none());
+    // US-801 AC3: batas pembatalan berbayar-kembali = mulai jadwal − PB-01 berlaku untuk jenis pesanan ini.
+    let (hours, start): (i64, time::OffsetDateTime) = sqlx::query_as(
+        "SELECT (SELECT b.value_number FROM app.business_parameter b \
+                  WHERE b.param_code = 'pb_01' AND b.scope_key = o.order_kind AND b.deleted_at IS NULL \
+                    AND b.effective_from <= now() ORDER BY b.effective_from DESC LIMIT 1), a.scheduled_start_at \
+           FROM app.patient_order o JOIN app.appointment a ON a.patient_order_id = o.id WHERE o.id = $1",
+    )
+    .bind(o.id)
+    .fetch_one(&w.app)
+    .await
+    .unwrap();
+    let rfc = &time::format_description::well_known::Rfc3339;
+    let policy = &opts["cancellation_policy"];
+    assert_eq!(policy["refund_window_hours"], hours, "{opts}");
+    assert_eq!(
+        time::OffsetDateTime::parse(policy["refund_cutoff_at"].as_str().unwrap(), rfc).unwrap(),
+        start - time::Duration::hours(hours)
+    );
+    // Slot uji dimulai tepat 1 hari sesudah dibuat dan PB-01 = 24 jam, jadi batasnya sudah lewat saat ringkasan dibuka
+    // (RF-02: pembatalan tanpa refund). Nilai PB-01 lain menurut jam server.
+    let expect_passed = SystemClock.now() > start - time::Duration::hours(hours);
+    assert_eq!(policy["refund_cutoff_passed"], expect_passed, "{opts}");
 
     let key = new_id();
     let r = w.pay(&p, o.id, key, &pay_body(&qris)).await;
@@ -847,6 +870,8 @@ async fn patient_pays_with_qris_via_simulation_and_the_order_is_confirmed_once()
     assert_eq!(after["methods"], json!([]));
     assert_eq!(after["payment_due_at"], Value::Null);
     assert_eq!(after["attempt"]["status"], "succeeded");
+    // Sesudah dibayar, nilai PB-01 yang mengikat dikunci saat pembayaran (AB-17), bukan nilai sekarang.
+    assert_eq!(after["cancellation_policy"], Value::Null);
     let r = w.pay(&p, o.id, new_id(), &pay_body(&qris)).await;
     assert_eq!((r.status, rc(&r).as_str()), (409, "3210"));
 

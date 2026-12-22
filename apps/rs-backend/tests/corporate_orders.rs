@@ -431,6 +431,98 @@ async fn list_pages_with_cursor_and_rejects_bad_parameters() {
     }
 }
 
+/// Nomor pesanan `PK-<tanggal WIB hari ini>-<6 karakter acak>` untuk pesanan `order` (pola jalur konfirmasi,
+/// KEPUTUSAN-1930; CHECK tanggal = tanggal WIB `created_at`). Mengembalikan nomornya.
+async fn number_order(pool: &PgPool, order: Uuid, client: Uuid) -> String {
+    const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+    let mut b = [0u8; 6];
+    crypto::fill_random(&mut b).unwrap();
+    let suffix: String = b
+        .iter()
+        .map(|x| char::from(ALPHABET[usize::from(*x) % 32]))
+        .collect();
+    sqlx::query_scalar::<_, String>(
+        "INSERT INTO app.corporate_order_number (id, corporate_order_id, corporate_client_id, order_number) \
+         VALUES ($1, $2, $3, 'PK-' || to_char(now() AT TIME ZONE 'Asia/Jakarta', 'YYMMDD') || '-' || $4) \
+         RETURNING order_number",
+    )
+    .bind(new_id())
+    .bind(order)
+    .bind(client)
+    .bind(suffix)
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+// trace: TD-910 (cari pesanan menurut nomor, TD-854), US-1904 AC3 dan KU-03 (isolasi tenant, negatif T1)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn hr_finds_own_orders_by_number_and_never_another_companys() {
+    let w = world().await;
+    let a = w.company("Cari").await;
+    let b = w.company("Cari Lain").await;
+    let (offer, partner, _, _) = insert_offer(&w.app).await;
+    let a1 = insert_order(&w.app, a.client, a.hr_account, (offer, partner), None, 3).await;
+    let a2 = insert_order(&w.app, a.client, a.hr_account, (offer, partner), None, 4).await;
+    let unnumbered = insert_order(&w.app, a.client, a.hr_account, (offer, partner), None, 5).await;
+    let b1 = insert_order(&w.app, b.client, b.hr_account, (offer, partner), None, 6).await;
+    let n1 = number_order(&w.app, a1, a.client).await;
+    let n2 = number_order(&w.app, a2, a.client).await;
+    let nb = number_order(&w.app, b1, b.client).await;
+
+    // Nomor penuh dan akhiran berhuruf kecil (spasi di tepi dibuang) menemukan tepat pesanan itu.
+    let r = w.get(&a.hr, &format!("{ORDERS}?q={n1}")).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(r.header("cache-control"), Some("no-store"));
+    assert_eq!(ids(&r), [a1.to_string()]);
+    assert_eq!(r.json()["data"]["items"][0]["order_number"], n1.as_str());
+    let tail = n2[10..].to_ascii_lowercase();
+    let r = w.get(&a.hr, &format!("{ORDERS}?q=%20{tail}%20")).await;
+    assert_eq!(ids(&r), [a2.to_string()], "{}", r.body);
+    common::assert_sukses("GET", "/v1/corporate/orders");
+
+    // Awalan bersama (tanggal hari ini) memuat semua pesanan bernomor A, terbaru dulu, berhalaman kursor yang
+    // mempertahankan saringan; pesanan tanpa nomor dan pesanan B tidak pernah ikut.
+    let prefix = &n1[..9];
+    let p1 = w.get(&a.hr, &format!("{ORDERS}?q={prefix}&limit=1")).await;
+    assert_eq!(ids(&p1), [a2.to_string()], "{}", p1.body);
+    assert_eq!(p1.json()["data"]["has_more"], true);
+    let cursor = p1.json()["data"]["next_cursor"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let p2 = w
+        .get(
+            &a.hr,
+            &format!("{ORDERS}?q={prefix}&limit=1&cursor={cursor}"),
+        )
+        .await;
+    assert_eq!(ids(&p2), [a1.to_string()], "{}", p2.body);
+    assert_eq!(p2.json()["data"]["has_more"], false);
+    let all = w.get(&a.hr, ORDERS).await;
+    assert!(ids(&all).contains(&unnumbered.to_string()));
+
+    // Negatif isolasi: nomor pesanan B dicari HR A = daftar kosong 200 (sama dengan nomor yang tidak ada), tanpa bocor.
+    let foreign = w.get(&a.hr, &format!("{ORDERS}?q={nb}")).await;
+    assert_eq!(foreign.status, 200, "{}", foreign.body);
+    assert!(ids(&foreign).is_empty());
+    assert!(!foreign.body.contains(&b1.to_string()) && !foreign.body.contains(&nb));
+    let missing = w.get(&a.hr, &format!("{ORDERS}?q=PK-000000-000000")).await;
+    assert_eq!(foreign.json()["data"], missing.json()["data"]);
+    // Pembanding positif: B menemukan pesanannya sendiri.
+    let own = w.get(&b.hr, &format!("{ORDERS}?q={nb}")).await;
+    assert_eq!(ids(&own), [b1.to_string()]);
+
+    // Negatif isian: karakter pola, karakter di luar nomor, dan lebih dari 16 karakter = 422 1001 tanpa data.
+    for bad in ["PK%25", "PK_1", "PK%2026", "PK-261220-7K3QXPX", "%C3%847K3"] {
+        let r = w.get(&a.hr, &format!("{ORDERS}?q={bad}")).await;
+        assert_eq!(r.status, 422, "{bad}: {}", r.body);
+        assert_eq!(rc(&r), "1001", "{bad}");
+        assert!(!r.body.contains(&n1), "{bad}");
+    }
+    common::assert_gagal("GET", "/v1/corporate/orders");
+}
+
 // trace: US-1904 AC3, KU-03, ADR-028 butir 1 (isolasi tenant), CR-047 Paket 2 (negatif T1)
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn other_company_order_is_not_found_and_not_leaked() {

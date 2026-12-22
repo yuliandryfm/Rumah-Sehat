@@ -325,6 +325,69 @@ describe("DaftarPesanan", () => {
     expect(daftar).toHaveBeenLastCalledWith("k2");
     expect(screen.queryByRole("button", { name: "Muat lebih banyak" })).toBeNull();
   });
+  // trace: TD-910 (cari pesanan menurut nomor, TD-854)
+  test("cari nomor: Enter mengirim q ke server, hasil kosong menampilkan pesan dan 'Hapus pencarian' yang memuat ulang semua", async () => {
+    const lab = ringkasan({ corporate_order_id: "b", service_name: "Paket lab", order_number: "PK-261221-ABCDEF" });
+    const daftar = vi.fn((_cursor?: string, q?: string) =>
+      q === undefined ? ok(halaman([ringkasan(), lab])) : q === "ABCDEF" ? ok(halaman([lab], "k2")) : ok(halaman([])),
+    );
+    const { container } = render(<DaftarPesanan csrfToken="c" jedaCari={60_000} klien={klien({ daftar })} />, dalamMain);
+    const kotak = await screen.findByRole("searchbox", { name: "Cari nomor pesanan" });
+    fireEvent.change(kotak, { target: { value: " ABCDEF " } });
+    fireEvent.submit(screen.getByRole("search", { name: "Cari pesanan" }));
+    await waitFor(() => {
+      expect(screen.queryByText("Paket MCU dasar")).toBeNull();
+    });
+    expect(daftar).toHaveBeenLastCalledWith(undefined, "ABCDEF");
+    // Halaman berikutnya mempertahankan saringan.
+    fireEvent.click(await screen.findByRole("button", { name: "Muat lebih banyak" }));
+    await waitFor(() => {
+      expect(daftar).toHaveBeenLastCalledWith("k2", "ABCDEF");
+    });
+    fireEvent.change(kotak, { target: { value: "PK-000000" } });
+    fireEvent.submit(screen.getByRole("search", { name: "Cari pesanan" }));
+    expect(await screen.findByRole("heading", { name: "Tidak ada pesanan dengan nomor itu" })).toBeTruthy();
+    expect(screen.getByRole("searchbox", { name: "Cari nomor pesanan" })).toBeTruthy();
+    expect(await pelanggaranA11y(container)).toEqual([]);
+    fireEvent.click(screen.getByRole("button", { name: "Hapus pencarian" }));
+    expect(await screen.findByText("Paket MCU dasar")).toBeTruthy();
+    expect(daftar).toHaveBeenLastCalledWith();
+    expect(screen.getByRole<HTMLInputElement>("searchbox", { name: "Cari nomor pesanan" }).value).toBe("");
+  });
+  test("cari nomor: mengetik mengirim setelah jeda; teks di luar huruf, angka, dan tanda hubung tidak dikirim dan diberi petunjuk", async () => {
+    const daftar = vi.fn((_cursor?: string, q?: string) => ok(halaman(q === undefined ? [ringkasan()] : [])));
+    render(<DaftarPesanan csrfToken="c" jedaCari={0} klien={klien({ daftar })} />);
+    const kotak = await screen.findByRole("searchbox", { name: "Cari nomor pesanan" });
+    expect(kotak.getAttribute("maxlength")).toBe("16");
+    fireEvent.change(kotak, { target: { value: "PK 2612%" } });
+    expect(await screen.findByText("Nomor pesanan hanya berisi huruf, angka, dan tanda hubung.")).toBeTruthy();
+    expect(kotak.getAttribute("aria-invalid")).toBe("true");
+    fireEvent.submit(screen.getByRole("search", { name: "Cari pesanan" }));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(daftar).toHaveBeenCalledTimes(1);
+    fireEvent.change(kotak, { target: { value: "7k3qxp" } });
+    await waitFor(() => {
+      expect(daftar).toHaveBeenLastCalledWith(undefined, "7k3qxp");
+    });
+    expect(screen.queryByText("Nomor pesanan hanya berisi huruf, angka, dan tanda hubung.")).toBeNull();
+  });
+  test("perusahaan tanpa pesanan sama sekali tidak melihat kotak cari", async () => {
+    render(<DaftarPesanan csrfToken="c" klien={klien({ daftar: () => ok(halaman([])) })} />);
+    await screen.findByRole("heading", { level: 2, name: "Belum ada pesanan" });
+    expect(screen.queryByRole("searchbox")).toBeNull();
+  });
+  test("klien: q dikirim sebagai parameter query bersama limit dan cursor", async () => {
+    const dipanggil: string[] = [];
+    const f = vi.fn((r: Request) => {
+      const u = new URL(r.url);
+      dipanggil.push(`${u.pathname}${u.search}`);
+      return json(200, amplopDaftar([]));
+    });
+    const k = buatKlienPesanan("c", { fetch: f as unknown as typeof fetch, basis: "http://bff.invalid/bff" });
+    await k.daftar(undefined, "PK-261221");
+    await k.daftar("k2", "PK-261221");
+    expect(dipanggil).toEqual(["/bff/v1/corporate/orders?limit=20&q=PK-261221", "/bff/v1/corporate/orders?limit=20&cursor=k2&q=PK-261221"]);
+  });
   test("galat halaman berikutnya tampil sebagai pesan; data yang sudah ada tetap", async () => {
     const daftar = (cursor?: string) => (cursor === undefined ? ok(halaman([ringkasan()], "k2")) : Promise.resolve(galat(503, null)));
     render(<DaftarPesanan csrfToken="c" klien={klien({ daftar })} />);

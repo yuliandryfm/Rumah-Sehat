@@ -130,8 +130,11 @@ export const UKURAN_HALAMAN = 20;
 export const UKURAN_HALAMAN_PESERTA = 50;
 
 export interface KlienPesanan {
-  /** Pesanan perusahaan sesi, terbaru dulu; `cursor` = `nextCursor` halaman sebelumnya. */
-  daftar(cursor?: string): Promise<Hasil<HalamanApi<RingkasanPesanan>>>;
+  /**
+   * Pesanan perusahaan sesi, terbaru dulu; `cursor` = `nextCursor` halaman sebelumnya; `q` = nomor pesanan penuh atau
+   * sebagian (TD-910).
+   */
+  daftar(cursor?: string, q?: string): Promise<Hasil<HalamanApi<RingkasanPesanan>>>;
   /** Detail satu pesanan. Pesanan perusahaan lain dijawab server sama dengan yang tidak ada (404, US-1904 AC3). */
   detail(id: string): Promise<Hasil<DetailPesanan>>;
   /** Ringkasan harga dari server (US-1906 AC1); tidak menyimpan apa pun. */
@@ -275,10 +278,10 @@ export function buatKlienPesanan(csrfToken: string, opsi: OpsiKlien = {}): Klien
         }),
         (r) => bacaHalaman<PesertaPesanan>(r.data),
       ),
-    daftar: (cursor) =>
+    daftar: (cursor, q) =>
       kerjakan(
         c.GET("/v1/corporate/orders", {
-          params: { query: { limit: UKURAN_HALAMAN, ...(cursor === undefined ? {} : { cursor }) } },
+          params: { query: { limit: UKURAN_HALAMAN, ...(cursor === undefined ? {} : { cursor }), ...(q === undefined ? {} : { q }) } },
         }),
         (r) => bacaHalaman<RingkasanPesanan>(r.data),
       ),

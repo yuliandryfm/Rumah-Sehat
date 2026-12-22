@@ -8,6 +8,7 @@ use super::complaint_service::{
     ForwardView, HistoryView, MessageView, PatientTicketView, ReplyAccepted, StaffTicketView,
     TicketCreated, TicketSummary,
 };
+use crate::modules::ordering::api::PatientOrderRef;
 use crate::modules::platform::api::{DownloadTicket, UploadInstruction, UploadTicket};
 use crate::openapi::envelope_schema;
 use foundation::Uuid;
@@ -98,7 +99,7 @@ pub(super) struct QueueParams {
 
 // ----- permintaan -----
 
-/// Pengajuan tiket (US-1103 AC1). Pesanan terkait belum didukung (AC bertahap, TD-94).
+/// Pengajuan tiket (US-1103 AC1).
 #[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub(super) struct CreateComplaintRequest {
@@ -107,6 +108,11 @@ pub(super) struct CreateComplaintRequest {
     /// Deskripsi keluhan (1-2000 karakter). Dapat memuat data kesehatan; tidak pernah diteruskan ke rekanan.
     #[schema(max_length = 2000, example = "Pembayaran saya terpotong dua kali.")]
     pub(super) body: String,
+    /// Pesanan terkait (opsional, UUID): pesanan milik akun pemanggil dari riwayat pesanan. Pesanan yang tidak ada atau
+    /// milik akun lain = `404`.
+    #[serde(default)]
+    #[schema(example = "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2d")]
+    pub(super) patient_order_id: Option<String>,
     /// Lampiran foto opsional: ID slot dari `POST /patient/v1/complaint-photo-upload-slots` yang berkasnya sudah
     /// diunggah (paling banyak 3, tanpa duplikat).
     #[serde(default)]
@@ -118,6 +124,7 @@ impl fmt::Debug for CreateComplaintRequest {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("CreateComplaintRequest")
             .field("category", &self.category)
+            .field("patient_order_id", &self.patient_order_id)
             .finish_non_exhaustive()
     }
 }
@@ -366,6 +373,29 @@ impl TicketSummaryDto {
     }
 }
 
+/// Pesanan terkait tiket (US-1103 AC1): hanya identitas pesanan, tanpa harga, jadwal, atau data penerima layanan.
+#[derive(Debug, Serialize, ToSchema)]
+pub(super) struct RelatedOrderDto {
+    #[schema(example = "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2d")]
+    pub(super) order_id: String,
+    /// Nomor pesanan yang dibaca manusia.
+    #[schema(example = "RS-270301-2HQ8WN")]
+    pub(super) order_number: String,
+    /// Jenis pesanan: `consultation`, `clinic_registration`, `lab_registration`, `home_visit`, atau `product`.
+    #[schema(example = "clinic_registration")]
+    pub(super) order_kind: String,
+}
+
+impl RelatedOrderDto {
+    fn from_ref(r: PatientOrderRef) -> Self {
+        Self {
+            order_id: r.order_id.hyphenated().to_string(),
+            order_number: r.order_number,
+            order_kind: r.order_kind,
+        }
+    }
+}
+
 /// Pengirim pesan menurut pasien.
 #[derive(Debug, Clone, Copy, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
@@ -423,6 +453,9 @@ pub(super) struct PatientTicketDto {
     pub(super) ticket: TicketSummaryDto,
     /// Pasien masih dapat membalas: tiket belum Selesai atau baru Selesai kurang dari 7 hari (US-1104 AC3).
     pub(super) can_reply: bool,
+    /// Pesanan terkait yang dipilih saat mengajukan tiket; `null` bila tanpa pesanan terkait.
+    #[schema(required)]
+    pub(super) related_order: Option<RelatedOrderDto>,
     pub(super) messages: Vec<PatientMessageDto>,
 }
 
@@ -439,6 +472,7 @@ impl PatientTicketDto {
         Ok(Self {
             ticket: TicketSummaryDto::from_view(v.summary)?,
             can_reply: v.can_reply,
+            related_order: v.related_order.map(RelatedOrderDto::from_ref),
             messages: v
                 .messages
                 .into_iter()
@@ -579,6 +613,9 @@ pub(super) struct StaffTicketDto {
     /// ID pasien pengaju (tanpa nama atau kontak).
     #[schema(example = "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2c")]
     pub(super) patient_id: String,
+    /// Pesanan terkait yang dipilih pasien (US-1103 AC1); `null` bila tanpa pesanan terkait.
+    #[schema(required)]
+    pub(super) related_order: Option<RelatedOrderDto>,
     pub(super) messages: Vec<StaffMessageDto>,
     pub(super) forwards: Vec<ForwardDto>,
     pub(super) status_history: Vec<HistoryDto>,
@@ -597,6 +634,7 @@ impl StaffTicketDto {
         Ok(Self {
             ticket: TicketSummaryDto::from_view(v.summary)?,
             patient_id: v.patient_id.hyphenated().to_string(),
+            related_order: v.related_order.map(RelatedOrderDto::from_ref),
             messages: v
                 .messages
                 .into_iter()

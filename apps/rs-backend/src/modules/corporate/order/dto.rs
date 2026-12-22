@@ -109,6 +109,23 @@ pub(super) struct CorporateOrderListParams {
     pub(super) limit: Option<i64>,
 }
 
+/// Parameter daftar pesanan HR (TD-910): halaman kursor ditambah pencarian nomor pesanan.
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+#[serde(deny_unknown_fields)]
+pub(super) struct CorporateOrderSearchParams {
+    /// Cari nomor pesanan, penuh atau sebagian (mis. `PK-261220-7K3QXP` atau `7K3QXP`), tanpa membedakan huruf besar
+    /// dan kecil; 1-16 karakter huruf, angka, atau tanda hubung setelah spasi di tepi dibuang. Kosong = semua pesanan.
+    /// Pesanan tanpa nomor tidak pernah cocok.
+    #[param(max_length = 16, example = "7K3QXP")]
+    pub(super) q: Option<String>,
+    /// Cursor dari `data.next_cursor` halaman sebelumnya (opaque).
+    pub(super) cursor: Option<String>,
+    /// Jumlah item (1-100, bawaan 20).
+    #[param(minimum = 1, maximum = 100)]
+    pub(super) limit: Option<i64>,
+}
+
 /// Satu pesanan di daftar pesanan satu perusahaan (HR untuk perusahaannya; Verifikator di panel Daftar perusahaan,
 /// US-1916 AC1). Tanpa harga, alamat on-site, dan data peserta.
 #[derive(Debug, Serialize, ToSchema)]

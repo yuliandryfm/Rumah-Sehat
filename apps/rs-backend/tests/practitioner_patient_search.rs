@@ -8,7 +8,8 @@
 //! (menunggu/ditolak verifikasi, terhapus, akun nonaktif, SIP berakhir atau belum disetujui, STR belum disetujui,
 //! klinik nonaktif atau belum terintegrasi, tanpa tarif, tarif baru berlaku nanti, hanya slot lampau/terhapus); harga
 //! = tarif berlaku terbaru + margin klinik; kartu tanpa data pribadi lain, tarif rekanan, dan margin; filter jenis dan
-//! nama; halaman berkursor; hasil kosong tanpa galat; kartu dan slot dengan 404 seragam; parameter tidak valid; token
+//! nama; urutan slot terdekat lalu nama lalu ID dan halaman berkursor (termasuk cursor tenaga kesehatan
+//! yang tidak lagi tampil); hasil kosong tanpa galat; kartu dan slot dengan 404 seragam; parameter tidak valid; token
 //! bukan pasien. Data sintetis dengan token nama unik per test, sehingga tenaga kesehatan test lain di database yang
 //! sama tidak terbaca.
 #![allow(
@@ -455,11 +456,12 @@ async fn search_shows_only_ready_health_workers_with_future_slots_and_priced_car
     let r = f.get(&path).await;
     assert_eq!((r.status, rc(&r).as_str()), (200, "0000"), "{}", r.body);
     common::assert_sukses("GET", "/patient/v1/health-workers");
-    assert_eq!(names(&r), [format!("B Psikolog {t}"), format!("dr. A {t}")]);
+    // Urut slot terdekat (KEPUTUSAN-2023): dr. A (video 3 jam lagi) sebelum B (4 jam lagi) walau namanya lebih akhir.
+    assert_eq!(names(&r), [format!("dr. A {t}"), format!("B Psikolog {t}")]);
     assert_eq!(r.json()["data"]["has_more"], false, "{}", r.body);
 
     let list = items(&r);
-    let card_a = &list[1];
+    let card_a = &list[0];
     assert_eq!(card_a["id"], a.hyphenated().to_string());
     assert_eq!(card_a["profession"], "doctor");
     assert_eq!(card_a["clinic"]["id"], k.hyphenated().to_string());
@@ -516,7 +518,7 @@ async fn search_shows_only_ready_health_workers_with_future_slots_and_priced_car
     ] {
         assert!(!r.body.contains(forbidden), "{forbidden}: {}", r.body);
     }
-    let card_b = &list[0];
+    let card_b = &list[1];
     assert_eq!(card_b["profession"], "psychologist");
     assert_eq!(card_b["modes"].as_array().unwrap().len(), 1);
     assert_eq!(card_b["modes"][0]["price_idr"], 132_000);
@@ -550,57 +552,214 @@ async fn search_shows_only_ready_health_workers_with_future_slots_and_priced_car
     assert_eq!(items(&r).len(), 0, "{}", r.body);
 }
 
-// trace: US-303 AC1 (halaman berkursor urut nama; baris yang gugur di pemeriksaan akun dilewati tanpa halaman kosong)
+/// Titik acuan waktu slot: menit penuh sehari dari sekarang (jam database), supaya slot yang sama cepat benar-benar sama.
+async fn base_time(pool: &PgPool) -> time::OffsetDateTime {
+    sqlx::query_scalar("SELECT date_trunc('minute', now()) + interval '1 day'")
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+/// Slot jenis `mode` yang mulai tepat `at`, lama 30 menit.
+async fn slot_at(pool: &PgPool, hw: Uuid, mode: &str, at: time::OffsetDateTime) {
+    sqlx::query(
+        "INSERT INTO app.consultation_slot (id, health_worker_id, consultation_mode, start_at, end_at) \
+         VALUES ($1, $2, $3, $4, $4 + interval '30 minutes')",
+    )
+    .bind(new_id())
+    .bind(hw)
+    .bind(mode)
+    .bind(at)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+fn rfc3339(t: time::OffsetDateTime) -> String {
+    t.format(&time::format_description::well_known::Rfc3339)
+        .unwrap()
+}
+
+/// Tenaga kesehatan siap melayani dengan tarif chat 50.000 dan satu slot chat `minutes` menit setelah `base`.
+async fn ready_at(
+    pool: &PgPool,
+    partner: Uuid,
+    name: &str,
+    base: time::OffsetDateTime,
+    minutes: i64,
+) -> Uuid {
+    let hw = health_worker(pool, partner, name, READY).await;
+    rate(pool, hw, "chat", 50_000, 30, 0).await;
+    slot_at(pool, hw, "chat", base + time::Duration::minutes(minutes)).await;
+    hw
+}
+
+fn ids(r: &Resp) -> Vec<String> {
+    items(r)
+        .iter()
+        .map(|i| i["id"].as_str().unwrap().to_string())
+        .collect()
+}
+
+/// Semua halaman `path` dengan `limit`; setiap halaman tidak kosong, `has_more` benar kecuali halaman terakhir.
+async fn all_pages(f: &Fixture, path: &str, limit: usize) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cursor: Option<String> = None;
+    for _ in 0..50 {
+        let page = match &cursor {
+            Some(c) => format!("{path}&limit={limit}&cursor={c}"),
+            None => format!("{path}&limit={limit}"),
+        };
+        let r = f.get(&page).await;
+        assert_eq!(r.status, 200, "{page}: {}", r.body);
+        let got = ids(&r);
+        assert!(!got.is_empty() && got.len() <= limit, "{page}: {}", r.body);
+        out.extend(got);
+        if r.json()["data"]["has_more"] == false {
+            assert!(r.json()["data"]["next_cursor"].is_null(), "{}", r.body);
+            return out;
+        }
+        cursor = Some(
+            r.json()["data"]["next_cursor"]
+                .as_str()
+                .unwrap()
+                .to_string(),
+        );
+    }
+    panic!("halaman tidak berakhir: {path}");
+}
+
+// trace: KEPUTUSAN-2023 (urut slot kosong terdekat di antara jenis yang dapat dipesan, lalu nama, lalu ID), US-303
+// AC1/AC2, US-301 AC2/AC5 (jenis tanpa tarif atau tanpa harga tidak ikut kunci urutan)
 #[tokio::test]
-async fn search_pages_by_name_with_cursor() {
+async fn search_orders_by_nearest_bookable_slot_then_name_then_id() {
     let f = Fixture::new().await;
     let t = token();
-    let k = clinic(&f.pool, &format!("Klinik Halaman {t}"), "active", "active").await;
-    ready(&f.pool, k, &format!("A1 {t}"), "doctor").await;
-    let gone = health_worker(
+    let base = base_time(&f.pool).await;
+    let at = |m: i64| base + time::Duration::minutes(m);
+    let k = clinic(&f.pool, &format!("Klinik Urut {t}"), "active", "active").await;
+
+    let zeta = ready_at(&f.pool, k, &format!("Zeta {t}"), base, 60).await;
+    let beta = ready_at(&f.pool, k, &format!("Beta {t}"), base, 120).await;
+    // Alfa: hanya video, slot sama cepat dengan Beta -> nama memutus seri.
+    let alfa = health_worker(&f.pool, k, &format!("Alfa {t}"), READY).await;
+    rate(&f.pool, alfa, "video", 50_000, 30, 0).await;
+    slot_at(&f.pool, alfa, "video", at(120)).await;
+    // Nama dan slot sama persis -> ID memutus seri.
+    let mut same = [
+        ready_at(&f.pool, k, &format!("Sama {t}"), base, 180).await,
+        ready_at(&f.pool, k, &format!("Sama {t}"), base, 180).await,
+    ];
+    same.sort_unstable();
+    // Mahal: tarif chat tidak dapat diberi harga (melewati batas Rupiah setelah margin) -> slot chat 30 menit lagi
+    // tidak ikut; kuncinya slot video.
+    let mahal = health_worker(&f.pool, k, &format!("Mahal {t}"), READY).await;
+    rate(&f.pool, mahal, "chat", 999_999_999_999, 30, 0).await;
+    slot_at(&f.pool, mahal, "chat", at(30)).await;
+    rate(&f.pool, mahal, "video", 50_000, 30, 0).await;
+    slot_at(&f.pool, mahal, "video", at(240)).await;
+    // Awal: slot video 10 menit lagi tanpa tarif video -> kuncinya slot chat.
+    let awal = ready_at(&f.pool, k, &format!("Awal {t}"), base, 300).await;
+    slot_at(&f.pool, awal, "video", at(10)).await;
+    // Antara: akun nonaktif, seri dengan Alfa/Beta dan namanya di antara keduanya -> gugur setelah SQL.
+    let antara = health_worker(
         &f.pool,
         k,
-        &format!("A2 {t}"),
+        &format!("Antara {t}"),
         Shape {
             account_status: "inactive",
             ..READY
         },
     )
     .await;
-    rate(&f.pool, gone, "chat", 50_000, 30, 0).await;
-    slot(&f.pool, gone, "chat", 2).await;
-    ready(&f.pool, k, &format!("A3 {t}"), "doctor").await;
-    ready(&f.pool, k, &format!("A4 {t}"), "medical_staff").await;
+    rate(&f.pool, antara, "chat", 50_000, 30, 0).await;
+    slot_at(&f.pool, antara, "chat", at(120)).await;
 
-    let r = f
-        .get(&format!("/patient/v1/health-workers?q={t}&limit=2"))
-        .await;
+    let expected: Vec<String> = [zeta, alfa, beta, same[0], same[1], mahal, awal]
+        .iter()
+        .map(|i| i.hyphenated().to_string())
+        .collect();
+    let path = format!("/patient/v1/health-workers?q={t}");
+    let r = f.get(&format!("{path}&limit=100")).await;
+    assert_eq!(ids(&r), expected, "{}", r.body);
+    assert_eq!(r.json()["data"]["has_more"], false);
+    let slots: Vec<String> = items(&r)
+        .iter()
+        .map(|i| i["next_slot_start_at"].as_str().unwrap().to_string())
+        .collect();
     assert_eq!(
-        names(&r),
-        [format!("A1 {t}"), format!("A3 {t}")],
-        "{}",
-        r.body
+        slots,
+        [60, 120, 120, 180, 180, 240, 300].map(|m| rfc3339(at(m)))
     );
+    let mahal_card = &items(&r)[5];
+    assert_eq!(
+        mahal_card["modes"].as_array().unwrap().len(),
+        1,
+        "{mahal_card}"
+    );
+    assert_eq!(mahal_card["modes"][0]["mode"], "video");
+    let awal_card = &items(&r)[6];
+    assert_eq!(
+        awal_card["modes"].as_array().unwrap().len(),
+        1,
+        "{awal_card}"
+    );
+    assert_eq!(awal_card["modes"][0]["mode"], "chat");
+
+    // Halaman berurutan untuk beberapa ukuran: tanpa ganda, tanpa celah, termasuk melewati baris yang gugur.
+    for limit in [1, 2, 3, 6, 7] {
+        assert_eq!(all_pages(&f, &path, limit).await, expected, "limit {limit}");
+    }
+    // Filter jenis tetap memakai urutan yang sama.
+    let r = f.get(&format!("{path}&profession=doctor")).await;
+    assert_eq!(ids(&r), expected, "{}", r.body);
+}
+
+// trace: KEPUTUSAN-2023 (cursor membawa posisi utuh: tenaga kesehatan cursor yang tidak lagi tampil tidak membuat
+// halaman berikutnya kosong)
+#[tokio::test]
+async fn search_cursor_survives_hidden_health_worker() {
+    let f = Fixture::new().await;
+    let t = token();
+    let base = base_time(&f.pool).await;
+    let k = clinic(&f.pool, &format!("Klinik Kursor {t}"), "active", "active").await;
+    let c1 = ready_at(&f.pool, k, &format!("C1 {t}"), base, 60).await;
+    let c2 = ready_at(&f.pool, k, &format!("C2 {t}"), base, 120).await;
+    let c3 = ready_at(&f.pool, k, &format!("C3 {t}"), base, 180).await;
+    let path = format!("/patient/v1/health-workers?q={t}&limit=1");
+
+    let r = f.get(&path).await;
+    assert_eq!(ids(&r), [c1.hyphenated().to_string()], "{}", r.body);
+    let cursor = r.json()["data"]["next_cursor"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    // C1 terhapus di antara dua halaman.
+    sqlx::query(
+        "UPDATE app.health_worker SET deleted_at = now(), delete_reason = 'uji' WHERE id = $1",
+    )
+    .bind(c1)
+    .execute(&f.pool)
+    .await
+    .unwrap();
+    let r = f.get(&format!("{path}&cursor={cursor}")).await;
+    assert_eq!(ids(&r), [c2.hyphenated().to_string()], "{}", r.body);
     assert_eq!(r.json()["data"]["has_more"], true);
     let cursor = r.json()["data"]["next_cursor"]
         .as_str()
         .unwrap()
         .to_string();
-    let r = f
-        .get(&format!(
-            "/patient/v1/health-workers?q={t}&limit=2&cursor={cursor}"
-        ))
-        .await;
-    assert_eq!(names(&r), [format!("A4 {t}")], "{}", r.body);
+    // C2 kehilangan slotnya (terhapus) di antara dua halaman: cursor tetap berlaku.
+    sqlx::query(
+        "UPDATE app.consultation_slot SET deleted_at = now(), delete_reason = 'uji' WHERE health_worker_id = $1",
+    )
+    .bind(c2)
+    .execute(&f.pool)
+    .await
+    .unwrap();
+    let r = f.get(&format!("{path}&cursor={cursor}")).await;
+    assert_eq!(ids(&r), [c3.hyphenated().to_string()], "{}", r.body);
     assert_eq!(r.json()["data"]["has_more"], false);
-    // Cursor yang tidak menunjuk tenaga kesehatan terverifikasi = halaman kosong.
-    let r = f
-        .get(&format!(
-            "/patient/v1/health-workers?q={t}&cursor={}",
-            new_id()
-        ))
-        .await;
-    assert_eq!((r.status, items(&r).len()), (200, 0));
 }
 
 // trace: US-303 AC2 (kartu dan jadwal), US-304 AC1 (slot yang dapat dipilih), KU-03 (404 seragam)
@@ -707,6 +866,12 @@ async fn invalid_parameters_are_rejected() {
         ("limit=0", "limit"),
         ("limit=101", "limit"),
         ("cursor=bukan-uuid", "cursor"),
+        // Cursor lama (UUID saja) dan cursor rusak ditolak, bukan halaman kosong (KEPUTUSAN-2023).
+        ("cursor=0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b", "cursor"),
+        (
+            "cursor=1893895200000000.0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b.%2A%2A",
+            "cursor",
+        ),
         (long_q.as_str(), "q"),
         ("unknown=1", "$query"),
     ] {

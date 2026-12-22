@@ -17,6 +17,7 @@ use super::patient_payment_receipt::{self as receipt_svc, PaymentReceiptView};
 use super::policy;
 use crate::app::AppState;
 use crate::http_support::{ApiFailure, ApiSuccess};
+use crate::modules::ordering::api::CancellationTerms;
 use crate::openapi::{ErrorEnvelope, envelope_schema};
 use authz::{PolicyRouter, Principal};
 use axum::extract::rejection::JsonRejection;
@@ -177,7 +178,33 @@ impl PatientPaymentAttemptDto {
     }
 }
 
-/// Ringkasan pembayaran satu pesanan pendaftaran (US-801 AC1).
+/// Ringkasan aturan pembatalan pesanan terjadwal (US-801 AC3; RF-01, RF-02, RF-03, PB-01). Teks aturan dirender
+/// aplikasi: batal paling lambat `refund_cutoff_at` = refund harga layanan (biaya transaksi non-QRIS tidak kembali,
+/// RF-01); sesudahnya tanpa refund (RF-02); tidak hadir tanpa refund (RF-03). Untuk klinik dan lab, aplikasi juga
+/// menampilkan bahwa harga hanya mencakup layanan yang tercantum dan tindakan tambahan dibayar di luar aplikasi (AB-16).
+#[derive(Debug, Serialize, ToSchema)]
+pub(super) struct PatientCancellationPolicyDto {
+    /// PB-01 yang berlaku sekarang untuk jenis layanan ini (jam sebelum jadwal).
+    #[schema(example = 24)]
+    refund_window_hours: i64,
+    /// Batas pembatalan berbayar-kembali (mulai jadwal dikurangi PB-01).
+    #[schema(format = DateTime)]
+    refund_cutoff_at: String,
+    /// Batas itu sudah lewat menurut jam server: pembatalan tidak lagi mendapat refund (RF-02).
+    refund_cutoff_passed: bool,
+}
+
+impl PatientCancellationPolicyDto {
+    fn from_terms(t: CancellationTerms) -> Result<Self, E> {
+        Ok(Self {
+            refund_window_hours: t.refund_window_hours,
+            refund_cutoff_at: rfc3339(t.refund_cutoff_at)?,
+            refund_cutoff_passed: t.refund_cutoff_passed,
+        })
+    }
+}
+
+/// Ringkasan pembayaran satu pesanan pendaftaran (US-801 AC1, AC3).
 #[derive(Debug, Serialize, ToSchema)]
 pub(super) struct PatientPaymentOptionsDto {
     #[schema(example = "01890a5d-ac96-774b-bcce-b302099a8055")]
@@ -199,6 +226,10 @@ pub(super) struct PatientPaymentOptionsDto {
     payment_due_at: Option<String>,
     /// Percobaan terakhir, bila ada.
     attempt: Option<PatientPaymentAttemptDto>,
+    /// Ringkasan aturan pembatalan (US-801 AC3). Hanya saat pesanan "Menunggu pembayaran"; `null` sesudahnya (nilai
+    /// yang mengikat pesanan dikunci saat pembayaran dibuat, AB-17) atau bila PB-01 belum berlaku.
+    #[schema(required)]
+    cancellation_policy: Option<PatientCancellationPolicyDto>,
 }
 
 impl PatientPaymentOptionsDto {
@@ -214,6 +245,10 @@ impl PatientPaymentOptionsDto {
             attempt: v
                 .attempt
                 .map(PatientPaymentAttemptDto::from_view)
+                .transpose()?,
+            cancellation_policy: v
+                .cancellation
+                .map(PatientCancellationPolicyDto::from_terms)
                 .transpose()?,
         })
     }
@@ -414,9 +449,10 @@ envelope_schema!(
 const R401: &str = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.";
 const R403: &str = "Bukan akun pasien.";
 
-/// Ringkasan pembayaran pendaftaran klinik/lab Anda (US-801 AC1): harga layanan, PPN, ongkos kirim, metode yang dapat
-/// dipilih beserta biaya transaksi dan total yang dihitung server (QRIS tanpa biaya transaksi), batas bayar, dan
-/// percobaan terakhir. Metode yang belum dapat dipakai tidak ditampilkan.
+/// Ringkasan pembayaran pendaftaran klinik/lab Anda (US-801 AC1, AC3): harga layanan, PPN, ongkos kirim, metode yang
+/// dapat dipilih beserta biaya transaksi dan total yang dihitung server (QRIS tanpa biaya transaksi), batas bayar,
+/// percobaan terakhir, dan batas pembatalan berbayar-kembali (PB-01) selama pesanan menunggu pembayaran. Metode yang
+/// belum dapat dipakai tidak ditampilkan.
 #[utoipa::path(
     get,
     path = "/patient/v1/clinic-lab-registrations/{order_id}/payment-options",

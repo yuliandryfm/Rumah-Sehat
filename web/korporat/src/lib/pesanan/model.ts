@@ -211,6 +211,19 @@ export const teksJumlahPeserta = (n: number): string => `${String(n)} orang`;
 export const nomorPesanan = (p: { readonly order_number?: string | null }): string | null =>
   p.order_number === undefined || p.order_number === null || p.order_number === "" ? null : p.order_number;
 
+/** Panjang teks cari nomor pesanan paling panjang: sepanjang nomor penuh `PK-YYMMDD-XXXXXX` (TD-910, sama dengan server). */
+export const PANJANG_CARI_NOMOR_MAKS = 16;
+
+/**
+ * Teks cari nomor pesanan dapat dikirim (TD-910): kosong (tanpa saringan), atau setelah spasi di tepi dibuang hanya huruf
+ * dan angka ASCII serta tanda hubung, paling banyak {@link PANJANG_CARI_NOMOR_MAKS} karakter. Aturannya sama dengan
+ * server (`q` di luar aturan ini dijawab 422), jadi teks yang pasti ditolak tidak dikirim.
+ */
+export const cariNomorSah = (teks: string): boolean => {
+  const t = teks.trim();
+  return t.length <= PANJANG_CARI_NOMOR_MAKS && /^[A-Za-z0-9-]*$/.test(t);
+};
+
 /** Rute detail pesanan; ID di-encode supaya tidak pernah membentuk jalur lain. */
 export const rutePesanan = (id: string): string => `/pesanan/${encodeURIComponent(id)}`;
 

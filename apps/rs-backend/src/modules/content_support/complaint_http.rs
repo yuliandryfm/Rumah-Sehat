@@ -164,6 +164,20 @@ macro_rules! tri {
 
 // ----- pasien -----
 
+/// ID pesanan terkait dari isian: kosong = tanpa pesanan terkait; bukan UUID = `422` pada field itu.
+fn patient_order_id(raw: Option<&str>) -> Result<Option<Uuid>, ContentError> {
+    raw.map(|r| {
+        Uuid::parse_str(r).map_err(|_| {
+            ContentError::Validation(vec![FieldError::new(
+                "patient_order_id",
+                "invalid_format",
+                "ID pesanan tidak valid",
+            )])
+        })
+    })
+    .transpose()
+}
+
 /// Mengajukan tiket keluhan (US-1103 AC1). Tiket berstatus "Baru" dan nomor tiket dikembalikan. Hanya untuk akun
 /// pemanggil sendiri. Klaim refund (US-807) dan permintaan hak subjek data (US-1602) memakai alurnya sendiri.
 #[utoipa::path(
@@ -178,9 +192,9 @@ macro_rules! tri {
         (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 413, description = "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789), atau foto melebihi 5 MiB.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
-        (status = 404, description = "Akun belum memiliki data pasien, atau slot foto tidak ada, milik akun lain, kedaluwarsa, atau sudah dipakai (KU-03).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 404, description = "Akun belum memiliki data pasien, pesanan terkait tidak ada atau milik akun lain, atau slot foto tidak ada, milik akun lain, kedaluwarsa, atau sudah dipakai (KU-03).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 415, description = "Badan bukan JSON, atau isi foto bukan JPG/PNG yang sah.", body = ErrorEnvelope, content_type = "application/json"),
-        (status = 422, description = "Kategori atau deskripsi tidak valid (deskripsi 1-2000 karakter), ID slot foto tidak valid/berulang/lebih dari 3, atau foto belum diunggah.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 422, description = "Kategori atau deskripsi tidak valid (deskripsi 1-2000 karakter), ID pesanan terkait bukan UUID, ID slot foto tidak valid/berulang/lebih dari 3, atau foto belum diunggah.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 429, description = "Batas penggunaan tercapai (1006): tiket per hari, balasan per hari, tiket terbuka, atau pesan per tiket (nilai sementara, KEPUTUSAN-568).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
     )
@@ -197,11 +211,16 @@ async fn patient_create(
         cid,
         photos::parse_photo_slots(&req.photo_upload_slot_ids)
     );
+    let order = tri!(
+        &state,
+        cid,
+        patient_order_id(req.patient_order_id.as_deref())
+    );
     let c = tri!(&state, cid, ctx(&state));
     let v = tri!(
         &state,
         cid,
-        svc::create_ticket(&c, &principal, req.category, &req.body, &slots).await
+        svc::create_ticket(&c, &principal, req.category, &req.body, order, &slots).await
     );
     let dto = tri!(
         &state,

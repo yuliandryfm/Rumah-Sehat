@@ -200,9 +200,10 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Ringkasan pembayaran pendaftaran klinik/lab Anda (US-801 AC1): harga layanan, PPN, ongkos kirim, metode yang dapat
-         *     dipilih beserta biaya transaksi dan total yang dihitung server (QRIS tanpa biaya transaksi), batas bayar, dan
-         *     percobaan terakhir. Metode yang belum dapat dipakai tidak ditampilkan.
+         * Ringkasan pembayaran pendaftaran klinik/lab Anda (US-801 AC1, AC3): harga layanan, PPN, ongkos kirim, metode yang
+         *     dapat dipilih beserta biaya transaksi dan total yang dihitung server (QRIS tanpa biaya transaksi), batas bayar,
+         *     percobaan terakhir, dan batas pembatalan berbayar-kembali (PB-01) selama pesanan menunggu pembayaran. Metode yang
+         *     belum dapat dipakai tidak ditampilkan.
          */
         get: operations["clinic_lab_registration_payment_options"];
         put?: never;
@@ -893,7 +894,10 @@ export interface paths {
         /**
          * Cari tenaga kesehatan yang siap melayani (AB-54) dan punya minimal satu slot di masa depan, berdasarkan jenis
          *     dan/atau bagian nama (US-303 AC1). Kartu memuat nama, jenis, klinik penaung, harga dan durasi per jenis konsultasi,
-         *     serta slot terdekat (AC2). Urut nama. Halaman kosong bukan galat (AC3).
+         *     serta slot terdekat (AC2). Urut slot kosong terdekat kartu (di antara jenis yang dapat dipesan) lebih dahulu; slot
+         *     sama cepat diurut nama, lalu ID. Slot terdekat yang terpesan, lewat, atau ditambah di antara dua halaman dapat
+         *     menggeser kartu, sehingga kartu yang sama dapat muncul lagi di halaman berikutnya (saring dengan `id`). Halaman
+         *     kosong bukan galat (AC3).
          */
         get: operations["patient_health_worker_search"];
         put?: never;
@@ -1938,7 +1942,7 @@ export interface components {
          * @enum {string}
          */
         CorporateOrderStatusDto: "awaiting_payment" | "paid_awaiting_schedule" | "scheduled" | "completed" | "cancelled" | "closed_manually";
-        /** @description Pengajuan tiket (US-1103 AC1). Pesanan terkait belum didukung (AC bertahap, TD-94). */
+        /** @description Pengajuan tiket (US-1103 AC1). */
         CreateComplaintRequest: {
             /**
              * @description Deskripsi keluhan (1-2000 karakter). Dapat memuat data kesehatan; tidak pernah diteruskan ke rekanan.
@@ -1947,6 +1951,12 @@ export interface components {
             body: string;
             /** @description Kategori: layanan, pembayaran, akun, atau lainnya. */
             category: components["schemas"]["Category"];
+            /**
+             * @description Pesanan terkait (opsional, UUID): pesanan milik akun pemanggil dari riwayat pesanan. Pesanan yang tidak ada atau
+             *     milik akun lain = `404`.
+             * @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2d
+             */
+            patient_order_id?: string | null;
             /**
              * @description Lampiran foto opsional: ID slot dari `POST /patient/v1/complaint-photo-upload-slots` yang berkasnya sudah
              *     diunggah (paling banyak 3, tanpa duplikat).
@@ -2621,6 +2631,27 @@ export interface components {
          * @enum {string}
          */
         PatientAuthorDto: "patient" | "support";
+        /**
+         * @description Ringkasan aturan pembatalan pesanan terjadwal (US-801 AC3; RF-01, RF-02, RF-03, PB-01). Teks aturan dirender
+         *     aplikasi: batal paling lambat `refund_cutoff_at` = refund harga layanan (biaya transaksi non-QRIS tidak kembali,
+         *     RF-01); sesudahnya tanpa refund (RF-02); tidak hadir tanpa refund (RF-03). Untuk klinik dan lab, aplikasi juga
+         *     menampilkan bahwa harga hanya mencakup layanan yang tercantum dan tindakan tambahan dibayar di luar aplikasi (AB-16).
+         */
+        PatientCancellationPolicyDto: {
+            /**
+             * Format: date-time
+             * @description Batas pembatalan berbayar-kembali (mulai jadwal dikurangi PB-01).
+             */
+            refund_cutoff_at: string;
+            /** @description Batas itu sudah lewat menurut jam server: pembatalan tidak lagi mendapat refund (RF-02). */
+            refund_cutoff_passed: boolean;
+            /**
+             * Format: int64
+             * @description PB-01 yang berlaku sekarang untuk jenis layanan ini (jam sebelum jadwal).
+             * @example 24
+             */
+            refund_window_hours: number;
+        };
         /** @description Satu layanan korporat yang ditautkan peserta (US-1911 AC3): perusahaan, paket, rekanan, status, dan jadwal. */
         PatientCorporateServiceDto: {
             /**
@@ -2821,9 +2852,10 @@ export interface components {
              */
             transaction_fee_idr: number;
         };
-        /** @description Ringkasan pembayaran satu pesanan pendaftaran (US-801 AC1). */
+        /** @description Ringkasan pembayaran satu pesanan pendaftaran (US-801 AC1, AC3). */
         PatientPaymentOptionsDto: {
             attempt?: components["schemas"]["PatientPaymentAttemptDto"] | null;
+            cancellation_policy: components["schemas"]["PatientCancellationPolicyDto"] | null;
             /** @description Metode yang dapat dipilih; kosong = belum dapat dibayar. */
             methods: components["schemas"]["PatientPaymentMethodDto"][];
             /** @example 01890a5d-ac96-774b-bcce-b302099a8055 */
@@ -2975,6 +3007,7 @@ export interface components {
             /** @description Pasien masih dapat membalas: tiket belum Selesai atau baru Selesai kurang dari 7 hari (US-1104 AC3). */
             can_reply: boolean;
             messages: components["schemas"]["PatientMessageDto"][];
+            related_order: components["schemas"]["RelatedOrderDto"] | null;
         };
         /** @description Bentuk dokumentasi respons detail tiket pasien. */
         PatientTicketEnvelope: {
@@ -3329,6 +3362,21 @@ export interface components {
              * @example 0812 3456 7890
              */
             whatsapp_phone: string;
+        };
+        /** @description Pesanan terkait tiket (US-1103 AC1): hanya identitas pesanan, tanpa harga, jadwal, atau data penerima layanan. */
+        RelatedOrderDto: {
+            /** @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2d */
+            order_id: string;
+            /**
+             * @description Jenis pesanan: `consultation`, `clinic_registration`, `lab_registration`, `home_visit`, atau `product`.
+             * @example clinic_registration
+             */
+            order_kind: string;
+            /**
+             * @description Nomor pesanan yang dibaca manusia.
+             * @example RS-270301-2HQ8WN
+             */
+            order_number: string;
         };
         /**
          * @description Hubungan dengan pemilik akun. Daftar final menunggu owner (usulan wireframe A04: Anak, Suami/Istri, Orang tua,
@@ -4956,7 +5004,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Akun belum memiliki data pasien, atau slot foto tidak ada, milik akun lain, kedaluwarsa, atau sudah dipakai (KU-03). */
+            /** @description Akun belum memiliki data pasien, pesanan terkait tidak ada atau milik akun lain, atau slot foto tidak ada, milik akun lain, kedaluwarsa, atau sudah dipakai (KU-03). */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -4983,7 +5031,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Kategori atau deskripsi tidak valid (deskripsi 1-2000 karakter), ID slot foto tidak valid/berulang/lebih dari 3, atau foto belum diunggah. */
+            /** @description Kategori atau deskripsi tidak valid (deskripsi 1-2000 karakter), ID pesanan terkait bukan UUID, ID slot foto tidak valid/berulang/lebih dari 3, atau foto belum diunggah. */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -7497,7 +7545,10 @@ export interface operations {
                 profession?: components["schemas"]["ProfessionDto"];
                 /** @description Bagian nama tenaga kesehatan (tanpa membedakan huruf besar/kecil, paling banyak 100 karakter). */
                 q?: string;
-                /** @description Cursor dari `data.next_cursor` halaman sebelumnya (UUID). */
+                /**
+                 * @description Cursor dari `data.next_cursor` halaman sebelumnya, dikirim apa adanya (opaque; berisi posisi kartu terakhir
+                 *     yang sudah diperiksa).
+                 */
                 cursor?: string;
                 /** @description Jumlah item (1-100, bawaan 20). */
                 limit?: number;
@@ -7508,7 +7559,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Satu halaman tenaga kesehatan, urut nama. */
+            /** @description Satu halaman tenaga kesehatan, urut slot kosong terdekat lalu nama. */
             200: {
                 headers: {
                     [name: string]: unknown;

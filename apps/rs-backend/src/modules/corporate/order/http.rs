@@ -16,7 +16,7 @@ use super::dto::{
     CorporateOrderParticipantDto, CorporateOrderParticipantListEnvelope,
     CorporateOrderParticipantPreviewDto, CorporateOrderParticipantPreviewEnvelope,
     CorporateOrderParticipantPreviewRequest, CorporateOrderQuoteDto, CorporateOrderQuoteEnvelope,
-    CorporateOrderQuoteRequest, CorporateOrderSummaryDto,
+    CorporateOrderQuoteRequest, CorporateOrderSearchParams, CorporateOrderSummaryDto,
 };
 use super::participants::{self, PreviewInput};
 use super::quote::RawOrderRequest;
@@ -76,20 +76,20 @@ fn fail(state: &AppState, cid: CorrelationId, e: CorporateError) -> Response {
     no_store(ApiFailure::new(e, cid, state.problem_type_base()).into_response())
 }
 
-/// Daftar pesanan perusahaan Anda, terbaru dulu (CR-047 Paket 2; status UP-80). Tanpa harga: harga terkunci ada di
-/// detail pesanan.
+/// Daftar pesanan perusahaan Anda, terbaru dulu (CR-047 Paket 2; status UP-80), dapat dicari menurut nomor pesanan
+/// (TD-910). Tanpa harga: harga terkunci ada di detail pesanan.
 #[utoipa::path(
     get,
     path = "/v1/corporate/orders",
     tag = "corporate-orders",
     operation_id = "corporate_order_list",
     security(("bearer" = [])),
-    params(CorporateOrderListParams),
+    params(CorporateOrderSearchParams),
     responses(
         (status = 200, description = "Daftar pesanan perusahaan Anda.", body = CorporateOrderListEnvelope, content_type = "application/json"),
         (status = 401, description = "Belum login, token tidak sah, sesi dicabut, akun atau perusahaan nonaktif (`2004`), aktivasi akun belum selesai (`2007`), atau keanggotaan dicabut.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 403, description = "Perusahaan belum Aktif (menunggu verifikasi atau ditolak).", body = ErrorEnvelope, content_type = "application/json"),
-        (status = 422, description = "Parameter tidak valid (cursor atau limit).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 422, description = "Parameter tidak valid (cursor, limit, atau `q` bukan nomor pesanan).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
     )
 )]
@@ -97,7 +97,7 @@ async fn list_orders(
     State(state): State<AppState>,
     Extension(cid): Extension<CorrelationId>,
     scope: CorporateScope,
-    params: Result<Query<CorporateOrderListParams>, QueryRejection>,
+    params: Result<Query<CorporateOrderSearchParams>, QueryRejection>,
 ) -> Response {
     let r = async {
         let Query(p) = params.map_err(|_| {
@@ -118,7 +118,9 @@ async fn list_orders(
                 )]));
             }
         };
-        let (items, meta) = service::list(state.pool(), &scope, cursor, p.limit).await?;
+        let number = service::parse_order_number_query(p.q.as_deref())?;
+        let (items, meta) =
+            service::list(state.pool(), &scope, number.as_deref(), cursor, p.limit).await?;
         let items = items
             .into_iter()
             .map(CorporateOrderSummaryDto::from_view)

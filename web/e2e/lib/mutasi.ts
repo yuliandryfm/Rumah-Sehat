@@ -1,11 +1,13 @@
 // Fixture E2E mutasi bank dan pelunasan (KHUSUS E2E, US-1910). Perusahaan Aktif + HR dibuat langsung lewat superuser
 // database uji (pendaftaran dan verifikasi perusahaan sudah diuji di korporat-cr021.spec.ts); invoice Terbit lewat
-// lib/tagihan.ts. Data sintetis.
+// lib/tagihan.ts. Data sintetis. `lunasiLewatTransfer` melunasi invoice lewat layar Keuangan (bukan SQL) untuk spec yang
+// membutuhkan pesanan lunas sungguhan (penjadwalan dan kehadiran, korporat-pelaksanaan.spec.ts).
 
 import { randomBytes } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import type { Page } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
+import { pngSintetis } from "./alur.ts";
 import { emailAcak, sql, uuidv7 } from "./fixture.ts";
 import { E2E } from "./lingkungan.ts";
 
@@ -65,4 +67,55 @@ export async function tangkap(page: Page, nama: string): Promise<void> {
   if (awal !== null) await page.setViewportSize({ width: awal.width, height: Math.max(awal.height, tinggi) });
   await page.screenshot({ path: join(dir, `${nama}.png`) });
   if (awal !== null) await page.setViewportSize(awal);
+}
+
+/**
+ * Melunasi invoice `inv` lewat jalur transfer bank Keuangan (US-1910) di Back Office, bukan lewat SQL, sehingga penjaga
+ * database pelunasan dan jadwal (AB-83) berlaku: `pencatat` mencatat mutasi sebesar total dengan bukti transfer sintetis,
+ * `penyetuju` (Keuangan lain, empat mata) menyetujui, pencatat mengalokasikan seluruh nominal ke invoice, lalu penyetuju
+ * menyetujui alokasi sehingga invoice Lunas dan pesanan "Lunas, menunggu jadwal". Kedua halaman wajib dibuka dengan
+ * `bypassCSP` (unggah bukti, pola backoffice-mutasi.spec.ts). Mengembalikan ID mutasi.
+ */
+export async function lunasiLewatTransfer(
+  pencatat: Page,
+  penyetuju: Page,
+  inv: { readonly nomor: string; readonly total: number },
+  namaPengirim: string,
+): Promise<string> {
+  const referensi = `LNS-E2E-${randomBytes(4).toString("hex").toUpperCase()}`;
+  await pencatat.goto(`${E2E.backoffice()}/mutasi-bank`);
+  await pencatat.getByRole("link", { name: "Catat mutasi" }).click();
+  await expect(pencatat.getByRole("heading", { level: 1, name: "Catat mutasi" })).toBeVisible();
+  await pencatat.getByLabel("Referensi bank").fill(referensi);
+  await pencatat.getByLabel("Nominal (Rp)").fill(String(inv.total));
+  await pencatat.getByLabel("Nama pengirim").fill(namaPengirim.toUpperCase());
+  await pencatat.getByLabel("4 digit terakhir rekening pengirim").fill(String(918).padStart(4, "0")); // dibentuk dari angka agar tidak terbaca sebagai kode respons
+  await pencatat.getByLabel("Berita transfer (opsional)").fill(inv.nomor);
+  await pencatat.getByLabel("Berkas bukti transfer").setInputFiles({ name: "bukti-transfer.png", mimeType: "image/png", buffer: pngSintetis(93) });
+  await pencatat.getByRole("button", { name: "Simpan dan kirim untuk persetujuan" }).click();
+  await pencatat.waitForURL(/\/mutasi-bank\/[0-9a-f-]{36}\?baru=1$/);
+  const idMutasi = /\/mutasi-bank\/([0-9a-f-]{36})/.exec(pencatat.url())?.[1] ?? "";
+
+  await penyetuju.goto(`${E2E.backoffice()}/persetujuan-keuangan`);
+  await penyetuju.getByRole("list", { name: "Menunggu persetujuan" }).getByRole("button", { name: new RegExp(referensi) }).click();
+  await penyetuju.getByRole("button", { name: "Setujui" }).click();
+  await penyetuju.getByLabel(/Saya sudah mencocokkan rekening tujuan/).check();
+  await penyetuju.getByRole("button", { name: "Setujui" }).click();
+  await expect(penyetuju.getByText(/Mutasi .* disetujui\./)).toBeVisible();
+
+  await pencatat.goto(`${E2E.backoffice()}/mutasi-bank/${idMutasi}/alokasi`);
+  // Berita transfer berisi nomor invoice: pencarian terisi otomatis (US-1910).
+  await expect(pencatat.getByLabel("Cari invoice (nomor atau perusahaan)")).toHaveValue(inv.nomor);
+  await expect(pencatat.getByLabel("Memuat invoice")).toHaveCount(0);
+  await pencatat.getByLabel(`Pilih ${inv.nomor}`).check();
+  await pencatat.getByLabel(`Nominal untuk ${inv.nomor}`).fill(String(inv.total));
+  await pencatat.getByRole("button", { name: "Simpan dan kirim untuk persetujuan" }).click();
+  await pencatat.waitForURL((u) => u.pathname === `/mutasi-bank/${idMutasi}`);
+
+  await penyetuju.goto(`${E2E.backoffice()}/persetujuan-keuangan`);
+  await penyetuju.getByRole("list", { name: "Menunggu persetujuan" }).getByRole("button", { name: new RegExp(`Alokasi.*${inv.nomor}`) }).first().click();
+  await penyetuju.getByRole("checkbox").check();
+  await penyetuju.getByRole("button", { name: "Setujui" }).click();
+  await expect(penyetuju.getByText(/Lunas; pesanan Lunas, menunggu jadwal\./)).toBeVisible();
+  return idMutasi;
 }

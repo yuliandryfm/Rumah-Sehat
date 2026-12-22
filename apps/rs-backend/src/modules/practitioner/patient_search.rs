@@ -15,14 +15,22 @@
 //! terdekat. Tidak memuat telepon, nomor STR/SIP, berkas, akun, maupun tarif rekanan dan margin (AB-13). Hasil kosong
 //! bukan galat (AC3: aplikasi menampilkan "tidak ada tenaga kesehatan tersedia").
 //!
-//! Urutan: nama lalu ID (keyset). Aturan peringkat lain (misalnya slot terdekat dahulu) tidak ditetapkan dokumen
-//! (`[TIDAK DIKETAHUI]`, pertanyaan owner). Waktu slot instan UTC (RFC 3339); aplikasi menampilkannya di zona waktu
-//! perangkat (AB-41, ADR-017 butir 3).
+//! Urutan (keputusan owner 2026-12-21, KEPUTUSAN-2023): slot kosong terdekat kartu (di antara jenis yang dapat
+//! dipesan) lebih dahulu, sama cepat diurut nama, lalu ID. Halaman memakai keyset `(slot terdekat, nama, ID)` yang
+//! dibawa utuh di cursor ([`SearchCursor`]); cursor tidak membaca ulang tenaga kesehatannya, sehingga tetap berlaku
+//! walaupun tenaga kesehatan itu tidak lagi tampil di antara dua halaman. Kunci urutan berubah bila slot terdekat
+//! terpesan, lewat, atau ditambah di antara dua halaman; tenaga kesehatan itu dapat muncul lagi atau terlewat di
+//! halaman berikutnya (sifat keyset atas nilai yang berubah; aplikasi menyaring ID ganda). Waktu slot instan UTC
+//! (RFC 3339); aplikasi menampilkannya di zona waktu perangkat (AB-41, ADR-017 butir 3).
 
 use super::domain::Profession;
-use super::patient_search_repo::{self as repo, CandidateRow, CandidateSearch};
+use super::patient_search_repo::{
+    self as repo, After, CandidateRow, CandidateSearch, ClinicFilter,
+};
 use crate::modules::catalog::api::{self as catalog, ConsultationClinic};
 use crate::modules::identity::api as identity;
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use envelope::{ApiError, FieldError, Meta, ResponseCode, codes};
 use foundation::Uuid;
 use sqlx::PgPool;
@@ -38,6 +46,12 @@ const MAX_SEARCH_CHARS: usize = 100;
 /// Batas putaran baca satu halaman daftar. Baris yang lolos SQL tetapi gugur di pemeriksaan akun atau harga (jarang)
 /// dilewati dengan membaca batch berikutnya; setelah batas ini halaman dikembalikan apa adanya dengan `has_more`.
 const MAX_SCAN_ROUNDS: usize = 5;
+/// Batas atas tarif konsultasi (CHECK `ck_consultation_rate_fee_idr`, migrasi 20261221900000).
+const MAX_FEE_IDR: i64 = 999_999_999_999;
+/// Panjang nama tenaga kesehatan maksimum (CHECK `ck_health_worker_full_name`).
+const MAX_NAME_CHARS: usize = 100;
+/// Panjang teks cursor maksimum: mikrodetik (19) + `.` + UUID (36) + `.` + base64url 400 byte nama (534).
+const MAX_CURSOR_CHARS: usize = 591;
 
 /// Galat use case pencarian tenaga kesehatan. Pesan database tidak pernah diteruskan.
 #[derive(Debug)]
@@ -235,6 +249,107 @@ fn cursor(raw: Option<&str>) -> Result<Option<Uuid>, PatientSearchError> {
         .map_err(|_| invalid("cursor", "invalid_format", "Cursor tidak valid"))
 }
 
+/// Cursor halaman pencarian: posisi keyset `(slot terdekat, nama, ID)` kartu terakhir yang sudah diperiksa, dibawa
+/// utuh (pola `corporate::domain::QueueCursor`). Bagi klien tidak bermakna (opaque): dikirim kembali apa adanya.
+///
+/// Bentuk teks: `<mikrodetik epoch Unix>.<UUID ber-tanda-hubung>.<nama, base64url tanpa padding>`. PostgreSQL
+/// menyimpan `timestamptz` dalam mikrodetik, jadi pembulatan ke mikrodetik tidak menggeser posisi. Nama yang sama
+/// sudah tampil di kartu halaman sebelumnya.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct SearchCursor {
+    next_slot_start_at: OffsetDateTime,
+    full_name: String,
+    id: Uuid,
+}
+
+impl SearchCursor {
+    fn of(r: &CandidateRow) -> Self {
+        Self {
+            next_slot_start_at: r.next_slot_start_at,
+            full_name: r.full_name.clone(),
+            id: r.id,
+        }
+    }
+
+    fn after(&self) -> After<'_> {
+        After {
+            next_slot_start_at: self.next_slot_start_at,
+            full_name: &self.full_name,
+            id: self.id,
+        }
+    }
+
+    /// Teks cursor untuk `data.next_cursor`.
+    fn encode(&self) -> String {
+        format!(
+            "{}.{}.{}",
+            self.next_slot_start_at.unix_timestamp_nanos() / 1_000,
+            self.id.hyphenated(),
+            URL_SAFE_NO_PAD.encode(self.full_name.as_bytes())
+        )
+    }
+
+    /// Membaca cursor dari klien; `None` bila bentuknya tidak sah (termasuk cursor lama berisi UUID saja).
+    fn parse(text: &str) -> Option<Self> {
+        if text.len() > MAX_CURSOR_CHARS {
+            return None;
+        }
+        let mut parts = text.splitn(3, '.');
+        let (micros, id, name) = (parts.next()?, parts.next()?, parts.next()?);
+        if micros.is_empty() || micros.len() > 19 || !micros.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        if id.len() != 36 || name.is_empty() {
+            return None;
+        }
+        let micros: i64 = micros.parse().ok()?;
+        let nanos = i128::from(micros).checked_mul(1_000)?;
+        let next_slot_start_at = OffsetDateTime::from_unix_timestamp_nanos(nanos).ok()?;
+        let id = Uuid::parse_str(id).ok()?;
+        let full_name = String::from_utf8(URL_SAFE_NO_PAD.decode(name).ok()?).ok()?;
+        if full_name.chars().count() > MAX_NAME_CHARS {
+            return None;
+        }
+        Some(Self {
+            next_slot_start_at,
+            full_name,
+            id,
+        })
+    }
+}
+
+fn search_cursor(raw: Option<&str>) -> Result<Option<SearchCursor>, PatientSearchError> {
+    raw.map(|t| {
+        SearchCursor::parse(t)
+            .ok_or_else(|| invalid("cursor", "invalid_format", "Cursor tidak valid"))
+    })
+    .transpose()
+}
+
+/// Tarif tertinggi yang harga bayarnya dapat dihitung di klinik `clinic` (0 = tidak ada). Harga bayar = tarif +
+/// margin, tidak turun bila tarif naik, sehingga himpunan tarif yang dapat diberi harga berbentuk `1..=maks`; dicari
+/// biner lewat [`ConsultationClinic::patient_price_idr`] tanpa membuka margin (AB-13).
+fn max_priceable_fee_idr(clinic: &ConsultationClinic) -> i64 {
+    let priced = |fee: i64| clinic.patient_price_idr(fee).is_some();
+    if !priced(1) {
+        return 0;
+    }
+    if priced(MAX_FEE_IDR) {
+        return MAX_FEE_IDR;
+    }
+    // Invarian: priced(lo) dan !priced(hi).
+    let (mut lo, mut hi) = (1_i64, MAX_FEE_IDR);
+    while hi - lo > 1 {
+        let mid = lo + (hi - lo) / 2;
+        if priced(mid) {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    lo
+}
+
 fn profession_filter(raw: Option<&str>) -> Result<Option<Profession>, PatientSearchError> {
     raw.map(|v| {
         parse_profession(v).ok_or_else(|| {
@@ -337,8 +452,16 @@ async fn active_accounts(
         .collect())
 }
 
-/// Cari tenaga kesehatan yang siap melayani berdasarkan jenis dan/atau bagian nama (US-303 AC1). Urut nama lalu ID;
-/// cursor = ID tenaga kesehatan terakhir halaman sebelumnya.
+/// Klinik yang tampil dalam bentuk filter SQL: ID dan tarif tertinggi yang dapat diberi harga (indeks sejajar).
+fn clinic_filter(clinics: &[ConsultationClinic]) -> (Vec<Uuid>, Vec<i64>) {
+    clinics
+        .iter()
+        .map(|c| (c.id, max_priceable_fee_idr(c)))
+        .unzip()
+}
+
+/// Cari tenaga kesehatan yang siap melayani berdasarkan jenis dan/atau bagian nama (US-303 AC1). Urut slot kosong
+/// terdekat, lalu nama, lalu ID (KEPUTUSAN-2023); cursor = [`SearchCursor`] baris terakhir yang sudah diperiksa.
 pub(super) async fn search(
     pool: &PgPool,
     input: &SearchInput<'_>,
@@ -346,7 +469,7 @@ pub(super) async fn search(
     let profession = profession_filter(input.profession)?;
     let pattern = name_pattern(input.q)?;
     let limit = page_size(input.limit)?;
-    let mut after = cursor(input.cursor)?;
+    let mut after = search_cursor(input.cursor)?;
     let keep = usize::try_from(limit).map_err(|_| PatientSearchError::Internal("limit"))?;
 
     let clinics = catalog::consultation_clinics(pool).await?;
@@ -359,22 +482,25 @@ pub(super) async fn search(
             },
         ));
     }
-    let clinic_ids: Vec<Uuid> = clinics.iter().map(|c| c.id).collect();
+    let (clinic_ids, max_fee_idr) = clinic_filter(&clinics);
     let by_id: HashMap<Uuid, &ConsultationClinic> = clinics.iter().map(|c| (c.id, c)).collect();
 
     let fetch = limit.saturating_add(1);
-    let mut out: Vec<HealthWorkerCard> = Vec::with_capacity(keep + 1);
-    let mut last_scanned: Option<Uuid> = None;
+    // Kartu beserta posisi keyset barisnya.
+    let mut out: Vec<(HealthWorkerCard, SearchCursor)> = Vec::with_capacity(keep + 1);
     let mut exhausted = false;
     for _ in 0..MAX_SCAN_ROUNDS {
         let rows = repo::candidates(
             pool,
             &CandidateSearch {
-                clinic_ids: &clinic_ids,
+                clinics: ClinicFilter {
+                    ids: &clinic_ids,
+                    max_fee_idr: &max_fee_idr,
+                },
                 profession: profession.map(Profession::as_str),
                 name_pattern: pattern.as_deref(),
                 only_id: None,
-                after,
+                after: after.as_ref().map(SearchCursor::after),
                 fetch,
             },
         )
@@ -382,11 +508,10 @@ pub(super) async fn search(
         exhausted = i64::try_from(rows.len()).map_or(true, |n| n < fetch);
         let active = active_accounts(pool, &rows).await?;
         for r in rows {
-            let id = r.id;
-            last_scanned = Some(id);
-            after = Some(id);
+            let position = SearchCursor::of(&r);
+            after = Some(position.clone());
             if let Some(c) = card(r, &by_id, &active)? {
-                out.push(c);
+                out.push((c, position));
                 if out.len() > keep {
                     break;
                 }
@@ -398,17 +523,17 @@ pub(super) async fn search(
     }
     let (has_more, next_cursor) = if out.len() > keep {
         out.truncate(keep);
-        (true, out.last().map(|c| c.id))
+        (true, out.last().map(|(_, p)| p.encode()))
     } else if exhausted {
         (false, None)
     } else {
         // Batas putaran tercapai: lanjutkan dari baris terakhir yang sudah diperiksa.
-        (true, last_scanned)
+        (true, after.as_ref().map(SearchCursor::encode))
     };
     Ok((
-        out,
+        out.into_iter().map(|(c, _)| c).collect(),
         Meta {
-            next_cursor: next_cursor.map(|id| id.hyphenated().to_string()),
+            next_cursor,
             has_more,
         },
     ))
@@ -422,15 +547,18 @@ pub(super) async fn detail(
     health_worker_id: Uuid,
 ) -> Result<HealthWorkerCard, PatientSearchError> {
     let clinics = catalog::consultation_clinics(pool).await?;
-    let clinic_ids: Vec<Uuid> = clinics.iter().map(|c| c.id).collect();
-    if clinic_ids.is_empty() {
+    if clinics.is_empty() {
         return Err(PatientSearchError::NotFound);
     }
+    let (clinic_ids, max_fee_idr) = clinic_filter(&clinics);
     let by_id: HashMap<Uuid, &ConsultationClinic> = clinics.iter().map(|c| (c.id, c)).collect();
     let rows = repo::candidates(
         pool,
         &CandidateSearch {
-            clinic_ids: &clinic_ids,
+            clinics: ClinicFilter {
+                ids: &clinic_ids,
+                max_fee_idr: &max_fee_idr,
+            },
             profession: None,
             name_pattern: None,
             only_id: Some(health_worker_id),
@@ -584,7 +712,104 @@ mod tests {
             video_fee_idr: video.0,
             video_duration_minutes: video.0.map(|_| 45),
             video_next_start_at: video.1,
+            next_slot_start_at: [chat.1, video.1]
+                .into_iter()
+                .flatten()
+                .min()
+                .unwrap_or(OffsetDateTime::UNIX_EPOCH),
         }
+    }
+
+    // trace: KEPUTUSAN-2023 (cursor membawa posisi utuh slot terdekat, nama, ID; opaque; bentuk lain ditolak)
+    #[test]
+    fn search_cursor_round_trips_and_rejects_malformed_text() {
+        let c = SearchCursor {
+            next_slot_start_at: datetime!(2030-01-06 02:00:00.123456 UTC),
+            full_name: "dr. Sintetis, Sp.A. (Anak) ü 名".into(),
+            id: Uuid::parse_str("0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b").unwrap(),
+        };
+        let text = c.encode();
+        assert!(
+            text.starts_with("1893895200123456.0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b."),
+            "{text}"
+        );
+        assert!(
+            text.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b)),
+            "aman di URL tanpa escape: {text}"
+        );
+        assert_eq!(SearchCursor::parse(&text), Some(c));
+        assert_eq!(
+            search_cursor(Some(&text))
+                .unwrap()
+                .unwrap()
+                .full_name
+                .chars()
+                .count(),
+            30
+        );
+
+        // Nama terpanjang (100 karakter 4 byte) muat dalam batas panjang cursor.
+        let longest = SearchCursor {
+            next_slot_start_at: datetime!(2030-01-06 02:00 UTC),
+            full_name: "😀".repeat(MAX_NAME_CHARS),
+            id: Uuid::max(),
+        };
+        let text = longest.encode();
+        assert!(text.len() <= MAX_CURSOR_CHARS, "{}", text.len());
+        assert_eq!(SearchCursor::parse(&text), Some(longest));
+
+        let id = "0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b";
+        let name = URL_SAFE_NO_PAD.encode("dr. A");
+        for bad in [
+            id.to_string(), // cursor lama: UUID saja
+            String::new(),
+            format!("1893895200000000.{id}"),
+            format!("1893895200000000.{id}."),
+            format!("-1.{id}.{name}"),
+            format!("x.{id}.{name}"),
+            format!("99999999999999999999.{id}.{name}"),
+            format!("1893895200000000.bukan-uuid-bukan-uuid-bukan-uuid-xxxx.{name}"),
+            format!("1893895200000000.{id}.***"),
+            format!(
+                "1893895200000000.{id}.{}",
+                URL_SAFE_NO_PAD.encode([0xff, 0xfe])
+            ),
+            format!(
+                "1893895200000000.{id}.{}",
+                URL_SAFE_NO_PAD.encode("a".repeat(MAX_NAME_CHARS + 1))
+            ),
+            format!("1893895200000000.{id}.{}", "A".repeat(MAX_CURSOR_CHARS)),
+        ] {
+            assert_eq!(SearchCursor::parse(&bad), None, "{bad}");
+            assert_eq!(rejected_field(search_cursor(Some(&bad))), "cursor", "{bad}");
+        }
+    }
+
+    // trace: KEPUTUSAN-2023, US-301 AC5 (slot terdekat di SQL hanya untuk tarif yang dapat diberi harga)
+    #[test]
+    fn max_priceable_fee_is_the_last_fee_with_a_price() {
+        for bp in [0, 1, 1_000, 10_000] {
+            let clinic = crate::modules::catalog::api::consultation_clinic_for_test(
+                Uuid::nil(),
+                "Klinik Sintetis",
+                bp,
+            );
+            let max = max_priceable_fee_idr(&clinic);
+            assert!(clinic.patient_price_idr(max).is_some(), "{bp}");
+            if max < MAX_FEE_IDR {
+                assert!(clinic.patient_price_idr(max + 1).is_none(), "{bp}");
+            }
+        }
+        let ten =
+            crate::modules::catalog::api::consultation_clinic_for_test(Uuid::nil(), "K", 1_000);
+        assert_eq!(max_priceable_fee_idr(&ten), 909_090_909_090);
+        let zero = crate::modules::catalog::api::consultation_clinic_for_test(Uuid::nil(), "K", 0);
+        assert_eq!(max_priceable_fee_idr(&zero), MAX_FEE_IDR);
+        // Margin rusak: tidak ada tarif yang dapat diberi harga.
+        let broken =
+            crate::modules::catalog::api::consultation_clinic_for_test(Uuid::nil(), "K", 10_001);
+        assert_eq!(max_priceable_fee_idr(&broken), 0);
     }
 
     // trace: US-303 AC1, AC2; US-301 AC2 (jenis tanpa tarif atau tanpa slot tidak dapat dipesan); AB-54 (akun aktif,

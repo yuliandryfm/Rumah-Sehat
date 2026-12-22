@@ -1,0 +1,163 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT hw.id, hw.account_id, hw.partner_id, hw.full_name, hw.profession,\n                  cr.fee_idr AS \"chat_fee_idr?\", cr.duration_minutes AS \"chat_duration_minutes?\",\n                  cs.start_at AS \"chat_next_start_at?\",\n                  vr.fee_idr AS \"video_fee_idr?\", vr.duration_minutes AS \"video_duration_minutes?\",\n                  vs.start_at AS \"video_next_start_at?\",\n                  LEAST(cs.start_at, vs.start_at) AS \"next_slot_start_at!\"\n           FROM app.health_worker hw\n           JOIN unnest($1::uuid[], $2::bigint[]) AS pc(partner_id, max_fee_idr) ON pc.partner_id = hw.partner_id\n           LEFT JOIN LATERAL (\n                SELECT r.fee_idr, r.duration_minutes FROM app.consultation_rate r\n                 WHERE r.health_worker_id = hw.id AND r.consultation_mode = 'chat' AND r.deleted_at IS NULL\n                   AND r.effective_from <= now()\n                 ORDER BY r.effective_from DESC LIMIT 1) cr ON true\n           LEFT JOIN LATERAL (\n                SELECT sl.start_at FROM app.consultation_slot sl\n                 WHERE sl.health_worker_id = hw.id AND sl.consultation_mode = 'chat' AND sl.deleted_at IS NULL\n                   AND sl.booked_order_id IS NULL AND sl.start_at > now()\n                 ORDER BY sl.start_at LIMIT 1) cs ON cr.fee_idr <= pc.max_fee_idr\n           LEFT JOIN LATERAL (\n                SELECT r.fee_idr, r.duration_minutes FROM app.consultation_rate r\n                 WHERE r.health_worker_id = hw.id AND r.consultation_mode = 'video' AND r.deleted_at IS NULL\n                   AND r.effective_from <= now()\n                 ORDER BY r.effective_from DESC LIMIT 1) vr ON true\n           LEFT JOIN LATERAL (\n                SELECT sl.start_at FROM app.consultation_slot sl\n                 WHERE sl.health_worker_id = hw.id AND sl.consultation_mode = 'video' AND sl.deleted_at IS NULL\n                   AND sl.booked_order_id IS NULL AND sl.start_at > now()\n                 ORDER BY sl.start_at LIMIT 1) vs ON vr.fee_idr <= pc.max_fee_idr\n           WHERE hw.deleted_at IS NULL AND hw.verification_status = 'approved'\n             AND ($3::text IS NULL OR hw.profession = $3)\n             AND ($4::text IS NULL OR hw.full_name ILIKE $4 ESCAPE '\\')\n             AND ($5::uuid IS NULL OR hw.id = $5)\n             AND EXISTS (\n                   SELECT 1 FROM app.health_worker_license l\n                    WHERE l.health_worker_id = hw.id AND l.deleted_at IS NULL\n                      AND l.document_type_code = 'str' AND l.review_status = 'approved')\n             AND EXISTS (\n                   SELECT 1 FROM app.health_worker_license l\n                    WHERE l.health_worker_id = hw.id AND l.deleted_at IS NULL\n                      AND l.document_type_code = 'sip' AND l.review_status = 'approved'\n                      AND l.expires_on >= (now() AT TIME ZONE 'Asia/Jakarta')::date)\n             AND LEAST(cs.start_at, vs.start_at) IS NOT NULL\n             AND ($6::timestamptz IS NULL\n                  OR (LEAST(cs.start_at, vs.start_at), hw.full_name, hw.id) > ($6::timestamptz, $7::text, $8::uuid))\n           ORDER BY LEAST(cs.start_at, vs.start_at), hw.full_name, hw.id\n           LIMIT $9",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "health_worker",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "account_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "health_worker",
+            "name": "account_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "partner_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "health_worker",
+            "name": "partner_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "full_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "health_worker",
+            "name": "full_name"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "profession",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "health_worker",
+            "name": "profession"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "chat_fee_idr?",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "consultation_rate",
+            "name": "fee_idr"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "chat_duration_minutes?",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "consultation_rate",
+            "name": "duration_minutes"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "chat_next_start_at?",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "consultation_slot",
+            "name": "start_at"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "video_fee_idr?",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "consultation_rate",
+            "name": "fee_idr"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "video_duration_minutes?",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "consultation_rate",
+            "name": "duration_minutes"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "video_next_start_at?",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "consultation_slot",
+            "name": "start_at"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "next_slot_start_at!",
+        "type_info": "Timestamptz",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "UuidArray",
+        "Int8Array",
+        "Text",
+        "Text",
+        "Uuid",
+        "Timestamptz",
+        "Text",
+        "Uuid",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      null
+    ]
+  },
+  "hash": "db730dddab38c1bb2da3164b27d449e32bf1f420b820a515eaa84ea658a7cbac"
+}

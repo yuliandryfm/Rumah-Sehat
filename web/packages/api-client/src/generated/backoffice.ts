@@ -7870,6 +7870,21 @@ export interface components {
             data: components["schemas"]["RejectionReasonsData"];
             metadata: components["schemas"]["SuccessMetadata"];
         };
+        /** @description Pesanan terkait tiket (US-1103 AC1): hanya identitas pesanan, tanpa harga, jadwal, atau data penerima layanan. */
+        RelatedOrderDto: {
+            /** @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2d */
+            order_id: string;
+            /**
+             * @description Jenis pesanan: `consultation`, `clinic_registration`, `lab_registration`, `home_visit`, atau `product`.
+             * @example clinic_registration
+             */
+            order_kind: string;
+            /**
+             * @description Nomor pesanan yang dibaca manusia.
+             * @example RS-270301-2HQ8WN
+             */
+            order_number: string;
+        };
         /** @description Hasil hapus lunak. */
         RemovedDto: {
             removed: boolean;
@@ -8188,6 +8203,7 @@ export interface components {
              * @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2c
              */
             patient_id: string;
+            related_order: components["schemas"]["RelatedOrderDto"] | null;
             status_history: components["schemas"]["HistoryDto"][];
         };
         /** @description Bentuk dokumentasi respons detail tiket untuk Layanan Pelanggan. */
