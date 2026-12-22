@@ -642,7 +642,8 @@ pub mod codes {
         StatusCode::CONFLICT,
         "Identitas penerima layanan belum disetujui",
     );
-    /// Slot yang dipilih tidak lagi tersedia menurut sistem rekanan (KU-09, US-402 AC1).
+    /// Slot yang dipilih tidak lagi tersedia menurut sistem rekanan, atau bukan slot layanan yang dipesan (KU-09,
+    /// US-402 AC1, KEPUTUSAN-2061).
     pub const ORDER_SLOT_UNAVAILABLE: ResponseCode = ResponseCode::new(
         "3208",
         StatusCode::CONFLICT,
@@ -676,7 +677,8 @@ pub mod codes {
         "Total pembayaran berubah. Periksa total terbaru lalu setujui untuk membayar",
     );
     /// Pembayaran pesanan pasien belum dapat dibuat: layanan pembayaran tidak terpasang, harga tidak tersedia, atau
-    /// perlakuan PPN layanan belum didukung (gagal-tertutup); tanpa efek.
+    /// perlakuan PPN layanan belum didukung (gagal-tertutup); juga pemesanan layanan yang belum dapat dipesan
+    /// (KEPUTUSAN-2062/2063), ditolak sebelum slot ditahan; tanpa efek.
     pub const ORDER_PAYMENT_NOT_READY: ResponseCode = ResponseCode::new(
         "3213",
         StatusCode::CONFLICT,
@@ -749,6 +751,14 @@ pub mod codes {
         "3224",
         StatusCode::CONFLICT,
         "Status pendaftaran tidak mengizinkan perubahan ini",
+    );
+    /// Hasil lab dari sistem lab rekanan untuk pendaftaran lab yang belum atau tidak lagi menerima hasil: belum
+    /// "Check-in"/"Selesai" (belum dibayar, kedaluwarsa, dibatalkan, pasien tidak hadir), atau wadah hasil sudah
+    /// dimusnahkan (US-901). Bergantung status, jadi 409; tanpa efek.
+    pub const LAB_RESULT_NOT_ACCEPTED: ResponseCode = ResponseCode::new(
+        "3225",
+        StatusCode::CONFLICT,
+        "Pendaftaran ini belum atau tidak lagi menerima hasil lab",
     );
     /// Nomor faktur pajak klinik dicatat saat invoice sudah punya nomor berlaku (US-1926 AC4, CR-057 Paket 4A): satu
     /// nomor berlaku per invoice; nomor lama dibatalkan lewat baris pembalik dulu. Bergantung data, jadi 409; tanpa efek.
@@ -830,7 +840,7 @@ pub mod codes {
     ];
 
     /// Semua kode modul; test registry mencocokkannya dengan §4 dokumen (dua arah).
-    pub const MODULE: [ResponseCode; 99] = [
+    pub const MODULE: [ResponseCode; 100] = [
         CSRF_REJECTED,
         REAUTHENTICATION_REQUIRED,
         PAYMENT_NOTIFICATION_REJECTED,
@@ -921,6 +931,7 @@ pub mod codes {
         BOOKING_PROCESSING_RESTRICTED,
         REGISTRATION_CHECK_IN_NOT_SERVICE_DAY,
         REGISTRATION_STATUS_NOT_ALLOWED,
+        LAB_RESULT_NOT_ACCEPTED,
         CORPORATE_TAX_INVOICE_REF_ACTIVE,
         CORPORATE_ATTENDANCE_UNAVAILABLE,
         CORPORATE_ATTENDANCE_BEFORE_SERVICE_DAY,

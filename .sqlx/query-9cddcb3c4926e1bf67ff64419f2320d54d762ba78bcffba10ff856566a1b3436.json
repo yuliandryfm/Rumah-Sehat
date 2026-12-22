@@ -1,0 +1,20 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.lab_result_version (id, created_at, lab_result_id, version, pdf_file_id, correction_reason_enc, payload_schema_version) VALUES ($1, $2, $3, $4, $5, $6, $7)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz",
+        "Uuid",
+        "Int4",
+        "Uuid",
+        "Bytea",
+        "Int2"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "9cddcb3c4926e1bf67ff64419f2320d54d762ba78bcffba10ff856566a1b3436"
+}

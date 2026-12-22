@@ -369,3 +369,99 @@ test("PE-9: hapus lewat dialog dengan alasan wajib: alasan kosong ditolak; sesud
   await halamanB.goto(`${E2E.korporat()}/peserta`);
   await expect(tabelPeserta(halamanB)).toContainText("Budi Santoso Uji");
 });
+
+/**
+ * Tanggal lahir `YYYY-MM-DD` berjarak `tahun` tahun ditambah `hari` hari dari hari ini menurut WIB (acuan server,
+ * KEPUTUSAN-1786). Batas uji sengaja tidak tepat di hari ulang tahun ke-18 (itu diuji di test Rust dan vitest), supaya
+ * pergantian tanggal saat test berjalan tidak membalik hasil.
+ */
+function lahirRelatif(tahun: number, hari: number): string {
+  const hariIni = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Jakarta", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+  const [t = 0, b = 1, h = 1] = hariIni.split("-").map(Number);
+  return new Date(Date.UTC(t - tahun, b - 1, h + hari)).toISOString().slice(0, 10);
+}
+
+test("PE-10: negatif usia di bawah 18 tahun (US-1918 AC4 = US-1907 AC13, KEPUTUSAN-1783/1786): ditolak di layar tanpa permintaan dan oleh server (tambah dan ubah); perusahaan lain = jawaban ID acak, isian sah 404; 18 tahun lebih diterima", async () => {
+  const remaja = lahirRelatif(18, 30);
+  const dewasa = lahirRelatif(18, -1);
+  await halamanA.goto(`${E2E.korporat()}/peserta/tambah`);
+  const kelompok = halamanA.getByRole("group", { name: "Tanggal lahir" });
+  await expect(kelompok.getByText("Peserta harus berusia 18 tahun atau lebih.")).toBeVisible();
+  let kiriman = 0;
+  const hitung = (r: { url(): string; method(): string }) => {
+    if (r.method() === "POST" && r.url().includes("/bff/v1/corporate/participants")) kiriman += 1;
+  };
+  halamanA.on("request", hitung);
+  await isiFormulir(halamanA, { nama: "Rina Remaja Uji", email: emailAcak("peserta-rina"), lahir: remaja });
+  await halamanA.getByRole("button", { name: "Simpan peserta" }).click();
+  await expect(kelompok.getByText("Peserta di bawah 18 tahun belum dapat ditambahkan")).toBeVisible();
+  await expect(kelompok.getByText("Peserta harus berusia 18 tahun atau lebih.")).toHaveCount(0);
+  await expect(kelompok.getByLabel("Tahun", { exact: true })).toHaveAttribute("aria-invalid", "true");
+  expect(kiriman).toBe(0);
+  halamanA.off("request", hitung);
+  await fotoAc10(halamanA, "tambah-peserta-di-bawah-18");
+
+  // Server penentu akhir: kiriman langsung lewat BFF ditolak per field tanpa efek (bukan hanya layar).
+  const galat = (teks: string) =>
+    ((JSON.parse(teks) as { metadata?: { errors?: { field: string; code: string; message: string }[] } }).metadata?.errors ?? []).map(
+      (e) => [e.field, e.code, e.message],
+    );
+  const idRina = uuidv7();
+  const tambah = await bff(halamanA, "POST", "/v1/corporate/participants", {
+    corporate_participant_id: idRina,
+    full_name: "Rina Remaja Uji",
+    email: emailAcak("peserta-rina2"),
+    birth_date: remaja,
+  });
+  expect([tambah.status, rc(tambah.teks)]).toEqual([422, RC.dataTidakValid]);
+  expect(galat(tambah.teks)).toEqual([["birth_date", "underage", "Peserta di bawah 18 tahun belum dapat ditambahkan"]]);
+  expect(tambah.teks).not.toContain(remaja);
+  expect((await bff(halamanA, "GET", `/v1/corporate/participants/${idRina}`)).status).toBe(404);
+
+  // Ubah peserta tersimpan menjadi di bawah 18 tahun juga ditolak; datanya tidak berubah.
+  const daftar = JSON.parse((await bff(halamanA, "GET", "/v1/corporate/participants?limit=100")).teks) as {
+    data: { items: { corporate_participant_id: string; full_name: string }[] };
+  };
+  const idDewi = daftar.data.items.find((x) => x.full_name === DEWI.nama)?.corporate_participant_id ?? "";
+  expect(idDewi).not.toBe("");
+  const dewi = (
+    JSON.parse((await bff(halamanA, "GET", `/v1/corporate/participants/${idDewi}`)).teks) as {
+      data: { version: number; full_name: string; email: string | null; phone: string | null; birth_date: string; employee_number: string | null };
+    }
+  ).data;
+  const ubahRemaja = {
+    version: dewi.version,
+    full_name: dewi.full_name,
+    email: dewi.email,
+    phone: dewi.phone,
+    birth_date: remaja,
+    employee_number: dewi.employee_number,
+  };
+  const ubah = await bff(halamanA, "PUT", `/v1/corporate/participants/${idDewi}`, ubahRemaja);
+  expect([ubah.status, rc(ubah.teks)]).toEqual([422, RC.dataTidakValid]);
+  expect(galat(ubah.teks).map(([f, c]) => [f, c])).toEqual([["birth_date", "underage"]]);
+  const dewiSesudah = JSON.parse((await bff(halamanA, "GET", `/v1/corporate/participants/${idDewi}`)).teks) as {
+    data: { version: number; birth_date: string };
+  };
+  expect([dewiSesudah.data.version, dewiSesudah.data.birth_date]).toEqual([dewi.version, DEWI.lahir]);
+
+  // Isolasi (US-1904 AC3): HR perusahaan lain yang mengubah peserta A mendapat jawaban yang sama persis dengan ID acak
+  // (validasi isian berjalan sebelum peserta dicari, jadi tidak menjadi oracle keberadaan), tanpa data A dan tanpa efek;
+  // dengan isian sah keduanya 404.
+  const asing = await bff(halamanB, "PUT", `/v1/corporate/participants/${idDewi}`, ubahRemaja);
+  const acak = await bff(halamanB, "PUT", `/v1/corporate/participants/${uuidv7()}`, ubahRemaja);
+  expect([asing.status, rc(asing.teks), galat(asing.teks)]).toEqual([acak.status, rc(acak.teks), galat(acak.teks)]);
+  expect(asing.teks).not.toContain(DEWI.nama);
+  const sahAsing = await bff(halamanB, "PUT", `/v1/corporate/participants/${idDewi}`, { ...ubahRemaja, birth_date: dewasa });
+  expect([sahAsing.status, rc(sahAsing.teks)]).toEqual([404, RC.tidakDitemukan]);
+  const dewiAkhir = JSON.parse((await bff(halamanA, "GET", `/v1/corporate/participants/${idDewi}`)).teks) as {
+    data: { version: number; birth_date: string };
+  };
+  expect([dewiAkhir.data.version, dewiAkhir.data.birth_date]).toEqual([dewi.version, DEWI.lahir]);
+
+  // 18 tahun lebih sehari diterima lewat formulir yang sama.
+  await halamanA.goto(`${E2E.korporat()}/peserta/tambah`);
+  await isiFormulir(halamanA, { nama: "Sinta Dewasa Uji", email: emailAcak("peserta-sinta"), lahir: dewasa });
+  await halamanA.getByRole("button", { name: "Simpan peserta" }).click();
+  await expect(halamanA.getByRole("status").filter({ hasText: "Peserta disimpan" })).toContainText("Sinta Dewasa Uji sudah masuk daftar peserta.");
+});

@@ -7,8 +7,10 @@
 //! 2. Gerbang persetujuan pasien (`privacy::api::booking_consent_gate`): "Persetujuan ditarik" `3221`, "Pemrosesan
 //!    dibatasi" `3222` (US-1601 AC2, US-1603 AC6, TD-708), versi teks berlaku belum disetujui `3220` (US-104 AC5,
 //!    TD-736). Relasi penerima layanan (KU-03, `3001`), gerbang identitas US-107 (`3207`), pilihan layanan tampil (`3001`),
-//!    harga bayar satu orang = harga yang ditampilkan (`3209`), slot ada di salinan A7.4 dan belum lewat (`3208`),
-//!    PB-07 berlaku (gagal-tertutup `9003`). Semua tanpa efek.
+//!    layanan dapat dipesan (`RegistrationOffer::bookable`: harga tersedia dan "Bebas PPN", `3213`, KEPUTUSAN-2062/2063),
+//!    harga bayar satu orang = harga yang ditampilkan (`3209`), slot ada di salinan A7.4 untuk pilihan layanan ini
+//!    (`service_external_id` = ID pilihan layanan, KEPUTUSAN-2061) dan belum lewat (`3208`), PB-07 berlaku
+//!    (gagal-tertutup `9003`). Semua tanpa efek.
 //! 3. Pemeriksaan sinkron dan penahanan di sistem rekanan lewat [`PartnerOutboundPort`] dengan batas waktu (ADR-014
 //!    butir 2 dan 5): belum terhubung, habis waktu, atau jawaban salah → KU-08 tanpa menulis apa pun; tidak tersedia
 //!    → `3208`; harga rekanan menghasilkan harga bayar lain → `3209` (AB-15).
@@ -565,7 +567,11 @@ pub(super) async fn create(
         .await
         .map_err(catalog_err)?
         .ok_or(OrderingError::NotFound)?;
-    let base = offer.price.ok_or(OrderingError::Unavailable)?;
+    // KEPUTUSAN-2062/2063: layanan tanpa harga atau belum "Bebas PPN" tidak dapat dibayar; tolak sebelum slot ditahan.
+    if !offer.bookable() {
+        return Err(OrderingError::NotBookable);
+    }
+    let base = offer.price.ok_or(OrderingError::NotBookable)?;
     if base.unit_price_idr != req.quoted_price_idr {
         return Err(OrderingError::PriceChanged);
     }
@@ -574,12 +580,17 @@ pub(super) async fn create(
     let now = now
         .replace_nanosecond(now.nanosecond() / 1_000 * 1_000)
         .map_err(|_| OrderingError::Internal("clock"))?;
-    let slot = catalog::booking_slot(ctx.pool, offer.partner_id, &req.slot_external_id)
-        .await
-        .map_err(catalog_err)?
-        // Kuota tidak dikirim rekanan (`None`) = diputuskan pemeriksaan sinkron.
-        .filter(|s| s.start_at > now && s.available_count.is_none_or(|n| n > 0))
-        .ok_or(OrderingError::SlotUnavailable)?;
+    let slot = catalog::booking_slot(
+        ctx.pool,
+        offer.partner_id,
+        offer.offer_id,
+        &req.slot_external_id,
+    )
+    .await
+    .map_err(catalog_err)?
+    // Kuota tidak dikirim rekanan (`None`) = diputuskan pemeriksaan sinkron.
+    .filter(|s| s.start_at > now && s.available_count.is_none_or(|n| n > 0))
+    .ok_or(OrderingError::SlotUnavailable)?;
     let hold_until = hold_until(ctx, now).await?;
     let request = AvailabilityRequest {
         request_id: key,

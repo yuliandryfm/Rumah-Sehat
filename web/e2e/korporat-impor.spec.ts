@@ -367,3 +367,71 @@ test("IM-7: negatif XLSX: rusak, zip bomb kecil, amplifikasi gaya, bermakro 422 
   await foto(halamanA, "8-xlsx-zip-bomb");
   expect(await jumlahPeserta(halamanA)).toBe(sebelum);
 });
+
+/**
+ * Tanggal lahir `YYYY-MM-DD` berjarak `tahun` tahun ditambah `hari` hari dari hari ini menurut WIB (acuan server,
+ * KEPUTUSAN-1786). Sengaja tidak tepat di hari ulang tahun ke-18 (diuji di test Rust), supaya pergantian tanggal saat
+ * test berjalan tidak membalik hasil.
+ */
+function lahirRelatif(tahun: number, hari: number): { iso: string; t: number; b: number; h: number } {
+  const hariIni = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Jakarta", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+  const [t = 0, b = 1, h = 1] = hariIni.split("-").map(Number);
+  const d = new Date(Date.UTC(t - tahun, b - 1, h + hari));
+  return { iso: d.toISOString().slice(0, 10), t: d.getUTCFullYear(), b: d.getUTCMonth() + 1, h: d.getUTCDate() };
+}
+
+/** Cuplikan 1440 dan 390 px untuk tinjauan visual; hanya bila E2E_CUPLIKAN_IMPOR diisi. */
+async function fotoDuaUkuran(p: Page, nama: string): Promise<void> {
+  const dir = process.env["E2E_CUPLIKAN_IMPOR"];
+  if (dir === undefined || dir === "") return;
+  await p.addStyleTag({ content: '*{font-family:"Liberation Sans",Arial,sans-serif !important}' });
+  const ukuran = p.viewportSize() ?? { width: 1280, height: 900 };
+  for (const lebar of [1440, 390]) {
+    await p.setViewportSize({ width: lebar, height: 900 });
+    const tinggi = await p.evaluate(() => document.documentElement.scrollHeight);
+    await p.setViewportSize({ width: lebar, height: Math.min(Math.max(900, tinggi), 3200) });
+    await p.screenshot({ path: `${dir}/${nama}-${String(lebar)}.png` });
+  }
+  await p.setViewportSize(ukuran);
+}
+
+test("IM-8: negatif usia dan jebakan Excel (AC13, KEPUTUSAN-1783/1786, TD-742): baris di bawah 18 tahun, sel angka di nomor_hp dan tanggal_lahir, angka 16 digit ditolak per baris tanpa isi sel; hanya baris 18 tahun lebih yang diimpor", async () => {
+  await halamanA.goto(`${E2E.korporat()}/peserta/impor`);
+  const panduan = halamanA.getByRole("complementary", { name: "Kolom di berkas" });
+  await expect(panduan).toContainText("Peserta harus berusia 18 tahun atau lebih.");
+  await expect(panduan).toContainText("format kolom ini sebagai Teks di Excel agar angka 0 di depan tidak hilang");
+  const sebelum = await jumlahPeserta(halamanA);
+  const remaja = lahirRelatif(18, 30);
+  const dewasa = lahirRelatif(18, -1);
+  const buku = bukuKerja([
+    HEADER_XLSX,
+    [t("Lina Remaja Uji"), t(emailAcak("impor-lina")), null, t(remaja.iso), null],
+    [t("Mira Dewasa Uji"), t(emailAcak("impor-mira")), null, { tanggal: serialExcel(dewasa.t, dewasa.b, dewasa.h) }, t("KRY-401")],
+    [t("Nanda Uji"), null, { angka: 81234567792 }, t("1990-01-01"), null],
+    [t("Oki Uji"), t(emailAcak("impor-oki")), null, { angka: 33000 }, null],
+    [t("Putri Uji"), t(emailAcak("impor-putri")), null, t("1991-06-01"), { angka: 1234567890123456 }],
+  ]);
+  await pilihBerkas(halamanA, "karyawan-usia.xlsx", buku);
+  await halamanA.getByRole("button", { name: "Periksa berkas" }).click();
+  const ringkas = halamanA.getByRole("list", { name: "Ringkasan hasil pemeriksaan" });
+  await expect(ringkas.getByRole("listitem")).toHaveText([/Peserta baru\s*1/, /Sudah terdaftar\s*0/, /Perlu diperbaiki\s*4/, /Ganda\s*0/]);
+  const tabel = halamanA.getByRole("table", { name: "Hasil pemeriksaan per baris berkas" });
+  const baris = (teks: string) => tabel.getByRole("row").filter({ hasText: teks });
+  await expect(baris("Peserta di bawah 18 tahun belum dapat diimpor")).toContainText("2");
+  await expect(baris("Nomor HP terbaca sebagai angka di Excel")).toContainText("4");
+  await expect(baris("Tanggal lahir terbaca sebagai angka di Excel")).toContainText("5");
+  await expect(baris("Nomor induk karyawan lebih dari 15 digit")).toContainText("6");
+  const isi = (await halamanA.locator("main").textContent()) ?? "";
+  for (const mentah of [remaja.iso, "81234567792", "1234567890123456", "33000"]) expect(isi).not.toContain(mentah);
+  await fotoDuaUkuran(halamanA, "9-usia-dan-jebakan-excel");
+
+  await halamanA.getByRole("button", { name: "Impor 1 peserta baru" }).click();
+  await expect(halamanA.getByRole("heading", { name: "Impor selesai" })).toBeVisible();
+  expect(await jumlahPeserta(halamanA)).toBe(sebelum + 1);
+  const r = await bff(halamanA, "GET", "/v1/corporate/participants?limit=100");
+  const nama = (JSON.parse(r.teks) as { data: { items: { full_name: string }[] } }).data.items.map((x) => x.full_name);
+  expect(nama).toContain("Mira Dewasa Uji");
+  for (const ditolak of ["Lina Remaja Uji", "Nanda Uji", "Oki Uji", "Putri Uji"]) expect(nama).not.toContain(ditolak);
+  // Perusahaan B tidak tersentuh impor A.
+  expect(await jumlahPeserta(halamanB)).toBe(1);
+});

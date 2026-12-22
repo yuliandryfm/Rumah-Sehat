@@ -260,6 +260,7 @@ fn assert_service_fields(service: &Value) {
     assert_eq!(
         keys,
         [
+            "bookable",
             "description",
             "id",
             "name",

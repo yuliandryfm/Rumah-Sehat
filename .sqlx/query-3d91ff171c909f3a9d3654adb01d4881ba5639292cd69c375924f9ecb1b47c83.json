@@ -1,0 +1,77 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT o.id AS order_id, o.order_number, o.patient_id, o.care_recipient_id, s.status\n             FROM app.patient_order o\n             JOIN app.order_state s ON s.patient_order_id = o.id\n            WHERE o.order_number = $1 AND o.partner_id = $2 AND o.order_kind = 'lab_registration'\n              FOR SHARE OF s",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "order_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "patient_order",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "order_number",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "patient_order",
+            "name": "order_number"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "patient_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "patient_order",
+            "name": "patient_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "care_recipient_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "patient_order",
+            "name": "care_recipient_id"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "order_state",
+            "name": "status"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      false
+    ]
+  },
+  "hash": "3d91ff171c909f3a9d3654adb01d4881ba5639292cd69c375924f9ecb1b47c83"
+}

@@ -45,6 +45,8 @@ const PESAN: Readonly<Record<string, string>> = {
   slot_snapshot: "Snapshot slot",
   corporate_attendance: "Kehadiran peserta korporat",
   registration_status: "Status pendaftaran",
+  lab_result_file: "Slot unggah hasil lab",
+  lab_result: "Hasil lab",
   availability_check: "Cek ketersediaan",
   order_paid: "Pesanan terbayar",
   order_cancelled: "Pembatalan pesanan",

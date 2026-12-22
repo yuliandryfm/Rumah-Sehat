@@ -11,7 +11,8 @@
 //! Rancangan: master hanya ditulis Super Admin (KEPUTUSAN-577); besaran margin masih belum diputuskan (gagal-tertutup):
 //! `docs/cr/CR-047-bo-korporat-fase-1.md` §18. US-401 (bagian backend): pencarian klinik dan lab aktif dan terintegrasi
 //! beserta layanannya untuk aplikasi pasien (`patient_catalog`) dengan harga bayar yang sama dengan US-601
-//! (KEPUTUSAN-2060), tanpa jadwal (TD-731). US-601/US-602 (bagian backend): informasi biaya per layanan per rekanan tanpa login (`patient_price`), harga bayar = harga
+//! (KEPUTUSAN-2060), penanda dapat dipesan (KEPUTUSAN-2062), dan jadwal tersedia satu layanan dari salinan slot
+//! rekanan yang dipetakan ke ID pilihan layanan (`patient_slots`, KEPUTUSAN-2061). US-601/US-602 (bagian backend): informasi biaya per layanan per rekanan tanpa login (`patient_price`), harga bayar = harga
 //! rekanan + margin berlaku untuk satu orang (KEPUTUSAN-1766). US-202 bagian B1:
 //! daftar klinik penaung aktif untuk pendaftaran tenaga kesehatan (`clinic_directory`). US-1402: slot dan kuota dari
 //! sistem rekanan (`partner_slot`, A7.4), ditulis modul `integration_gateway` lewat `api` dengan `authz::PartnerScope`.
@@ -44,6 +45,7 @@ mod patient_dto;
 mod patient_http;
 mod patient_price;
 mod patient_repo;
+mod patient_slots;
 mod payment_target;
 mod policy;
 mod pricing;
@@ -61,7 +63,8 @@ pub(crate) fn backoffice_router() -> PolicyRouter<AppState> {
         .merge(onboarding_http::router())
 }
 
-/// Rute pencarian klinik dan lab untuk aplikasi pasien (`/patient/v1/partners`, `openapi/pasien.json`, US-401) dan
+/// Rute pencarian klinik dan lab untuk aplikasi pasien (`/patient/v1/partners`, `openapi/pasien.json`, US-401), jadwal
+/// tersedia satu layanan (`/patient/v1/service-offers/{offer_id}/slots`, US-401/US-402, login pasien), dan
 /// informasi biaya MCU dan lab tanpa login (`/patient/v1/service-offers`, US-601, US-602).
 pub(crate) fn patient_router() -> PolicyRouter<AppState> {
     patient_http::router()

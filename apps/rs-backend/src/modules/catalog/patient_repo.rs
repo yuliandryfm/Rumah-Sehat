@@ -1,6 +1,7 @@
 //! SQL pencarian klinik dan lab (US-401) dan informasi biaya per layanan (US-601) untuk aplikasi pasien: hanya baca
 //! tabel milik modul `catalog` (`partner` A5.1, `margin_rule` A6.1, `default_margin` A6.9, `service_type` A7.8,
-//! `partner_service_offer` A7.9, `partner_service_price` A7.10). Syarat tampil sama di daftar dan detail:
+//! `partner_service_offer` A7.9, `partner_service_price` A7.10, `partner_slot` A7.4 untuk jadwal satu layanan).
+//! Syarat tampil sama di daftar dan detail:
 //!
 //! - rekanan belum terhapus (ADR-003), berjenis `clinic` atau `lab`, `lifecycle_status = 'active'` (US-205) **dan**
 //!   `integration_status = 'active'` ("rekanan aktif dan terintegrasi", US-401 AC1; TC-US-401-1 mengecualikan status
@@ -16,6 +17,7 @@
 
 use foundation::Uuid;
 use sqlx::PgPool;
+use time::OffsetDateTime;
 
 /// Satu rekanan di hasil pencarian atau detail.
 pub(super) struct PatientPartnerRow {
@@ -38,6 +40,8 @@ pub(super) struct PatientServiceRow {
     pub(super) service_type_id: Uuid,
     pub(super) name: String,
     pub(super) description: Option<String>,
+    /// Perlakuan PPN jenis layanan (`service_type.tax_treatment`, KEPUTUSAN-1140); `None` = belum ditandai Keuangan.
+    pub(super) tax_treatment: Option<String>,
     pub(super) partner_price_idr: Option<i64>,
     pub(super) min_participants: Option<i32>,
     pub(super) max_participants: Option<i32>,
@@ -133,7 +137,7 @@ pub(super) async fn visible_services(
 ) -> Result<Vec<PatientServiceRow>, sqlx::Error> {
     sqlx::query_as!(
         PatientServiceRow,
-        r#"SELECT o.partner_id, o.id AS offer_id, st.id AS service_type_id, st.name, st.description,
+        r#"SELECT o.partner_id, o.id AS offer_id, st.id AS service_type_id, st.name, st.description, st.tax_treatment,
                   pr.price_idr AS "partner_price_idr?",
                   pr.min_participants AS "min_participants?",
                   pr.max_participants AS "max_participants?",
@@ -181,6 +185,8 @@ pub(super) struct PriceOfferRow {
     pub(super) service_type_id: Uuid,
     pub(super) service_name: String,
     pub(super) service_description: Option<String>,
+    /// Perlakuan PPN jenis layanan (`service_type.tax_treatment`, KEPUTUSAN-1140); `None` = belum ditandai Keuangan.
+    pub(super) tax_treatment: Option<String>,
     pub(super) partner_id: Uuid,
     pub(super) display_name: String,
     pub(super) partner_type: String,
@@ -229,7 +235,8 @@ pub(super) async fn search_offers(
     sqlx::query_as!(
         PriceOfferRow,
         r#"SELECT o.id AS offer_id, st.id AS service_type_id, st.name AS service_name,
-                  st.description AS service_description, p.id AS partner_id, p.display_name, p.partner_type,
+                  st.description AS service_description, st.tax_treatment, p.id AS partner_id, p.display_name,
+                  p.partner_type,
                   p.address_line, p.city_name, p.province_name, p.time_zone,
                   p.latitude::float8 AS latitude, p.longitude::float8 AS longitude,
                   pr.price_idr AS "partner_price_idr?",
@@ -297,7 +304,8 @@ pub(super) async fn visible_offer(
     sqlx::query_as!(
         PriceOfferRow,
         r#"SELECT o.id AS offer_id, st.id AS service_type_id, st.name AS service_name,
-                  st.description AS service_description, p.id AS partner_id, p.display_name, p.partner_type,
+                  st.description AS service_description, st.tax_treatment, p.id AS partner_id, p.display_name,
+                  p.partner_type,
                   p.address_line, p.city_name, p.province_name, p.time_zone,
                   p.latitude::float8 AS latitude, p.longitude::float8 AS longitude,
                   pr.price_idr AS "partner_price_idr?",
@@ -374,6 +382,47 @@ pub(super) async fn consultation_clinics(
            WHERE p.deleted_at IS NULL AND p.partner_type = 'clinic'
              AND p.lifecycle_status = 'active' AND p.integration_status = 'active'
            ORDER BY p.id"#,
+    )
+    .fetch_all(pool)
+    .await
+}
+
+/// Satu slot rekanan yang dapat dipilih pasien (A7.4). `id` hanya untuk posisi cursor; tidak keluar ke respons.
+pub(super) struct PatientSlotRow {
+    pub(super) id: Uuid,
+    pub(super) external_id: String,
+    pub(super) start_at: OffsetDateTime,
+    pub(super) end_at: OffsetDateTime,
+    pub(super) time_zone: String,
+    pub(super) available_count: Option<i32>,
+}
+
+/// Slot aktif rekanan `partner_id` untuk layanan `service_external_id` (= ID pilihan layanan Ruang Sehat,
+/// KEPUTUSAN-2061) yang mulai setelah `now()` dan kuotanya tidak habis menurut salinan (`available_count` NULL = tidak
+/// dikirim rekanan, diputuskan pemeriksaan sinkron saat memesan), urut waktu mulai lalu ID. `after` = posisi utuh
+/// `(start_at, id)` baris terakhir halaman sebelumnya (tanpa membaca ulang baris cursor).
+pub(super) async fn open_partner_slots(
+    pool: &PgPool,
+    partner_id: Uuid,
+    service_external_id: &str,
+    after: Option<(OffsetDateTime, Uuid)>,
+    fetch: i64,
+) -> Result<Vec<PatientSlotRow>, sqlx::Error> {
+    let (after_start, after_id) = after.unzip();
+    sqlx::query_as!(
+        PatientSlotRow,
+        r#"SELECT s.id, s.external_id, s.start_at, s.end_at, s.time_zone, s.available_count
+           FROM app.partner_slot s
+           WHERE s.partner_id = $1 AND s.service_external_id = $2 AND s.deleted_at IS NULL
+             AND s.start_at > now() AND (s.available_count IS NULL OR s.available_count > 0)
+             AND ($3::timestamptz IS NULL OR (s.start_at, s.id) > ($3::timestamptz, $4::uuid))
+           ORDER BY s.start_at, s.id
+           LIMIT $5"#,
+        partner_id,
+        service_external_id,
+        after_start,
+        after_id,
+        fetch,
     )
     .fetch_all(pool)
     .await

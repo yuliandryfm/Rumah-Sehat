@@ -969,6 +969,48 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/patient/v1/lab-result-versions/{version_id}/download-url": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * URL unduh berumur pendek (5 menit) untuk PDF satu versi hasil lab milik akun pemanggil atau anggota keluarganya
+         *     (US-902 AC1). Setiap permintaan dicatat E-12 (dan E-05 bila hasil milik anggota keluarga) sebelum URL terbit.
+         *     Versi yang tidak ada, tanpa PDF, atau milik akun lain dijawab `404` yang sama (US-902 AC2, KU-03).
+         */
+        post: operations["lab_result_version_download_url_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/patient/v1/lab-results": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Hasil lab pendaftaran lab milik akun pemanggil dan anggota keluarganya (US-902 AC1), hasil terbaru lebih dulu,
+         *     masing-masing dengan semua versinya (versi lama ditandai `corrected`, US-901 AC3). Tanpa nilai hasil; PDF diunduh
+         *     lewat URL per versi.
+         */
+        get: operations["lab_result_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/patient/v1/notifications": {
         parameters: {
             query?: never;
@@ -1221,6 +1263,28 @@ export interface paths {
          *     korporat, atau rekanannya tidak tampil dijawab 404 yang sama.
          */
         get: operations["patient_service_offer_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/patient/v1/service-offers/{offer_id}/slots": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Jadwal tersedia satu layanan klinik/lab dari salinan jadwal rekanan (US-401 AC1 jadwal berlabel zona waktu rekanan,
+         *     AB-40; dipilih saat memesan US-402 AC1), urut waktu mulai. Hanya jadwal yang belum lewat dan kuota salinannya belum
+         *     habis; ketersediaan akhir diperiksa ke rekanan saat memesan (`3208`). Layanan yang tidak ada, tidak lagi
+         *     disediakan, atau rekanannya tidak tampil dijawab 404 yang sama.
+         */
+        get: operations["patient_service_offer_slot_list"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2502,6 +2566,96 @@ export interface components {
              */
             size_bytes: number;
         };
+        /** @description URL unduh PDF berumur pendek (lampiran). Untuk mengunduh lagi minta URL baru. */
+        LabResultDownloadDto: {
+            /**
+             * @description Tipe isi berkas (`application/pdf`).
+             * @example application/pdf
+             */
+            mime_type: string;
+            /**
+             * Format: int32
+             * @description Ukuran berkas (byte).
+             * @example 204800
+             */
+            size_bytes: number;
+            /** @description URL GET bertanda tangan. Rahasia: jangan disimpan atau dicatat. */
+            url: string;
+            /**
+             * Format: date-time
+             * @description Kedaluwarsa URL (sekitar 5 menit).
+             * @example 2027-03-01T02:05:00Z
+             */
+            url_expires_at: string;
+        };
+        /** @description Bentuk dokumentasi respons URL unduh PDF hasil lab. */
+        LabResultDownloadEnvelope: {
+            data: components["schemas"]["LabResultDownloadDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /** @description Satu hasil lab pendaftaran lab milik akun pemanggil (pemilik akun atau anggota keluarganya). */
+        LabResultDto: {
+            /**
+             * @description Penerima layanan (pemilik akun atau anggota keluarga).
+             * @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2e
+             */
+            care_recipient_id: string;
+            /**
+             * @description Nama penerima layanan; `null` bila tidak tersedia.
+             * @example Budi Santoso
+             */
+            care_recipient_name: string | null;
+            /**
+             * @description ID hasil.
+             * @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2c
+             */
+            id: string;
+            /**
+             * @description Nomor pesanan Ruang Sehat.
+             * @example RS-270301-7KQ2MX
+             */
+            order_number: string;
+            /**
+             * @description ID pesanan pendaftaran lab.
+             * @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2d
+             */
+            patient_order_id: string;
+            /** @description Semua versi, terbaru lebih dulu. Versi pertama di daftar adalah hasil yang berlaku. */
+            versions: components["schemas"]["LabResultVersionDto"][];
+        };
+        /** @description `data` daftar tanpa paginasi, sama dengan `envelope::ItemList`. */
+        LabResultList: {
+            items: components["schemas"]["LabResultDto"][];
+        };
+        /** @description Bentuk dokumentasi respons daftar hasil lab. */
+        LabResultListEnvelope: {
+            data: components["schemas"]["LabResultList"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /** @description Satu versi hasil lab. */
+        LabResultVersionDto: {
+            /** @description `true` bila sudah ada versi lebih baru (hasil ini sudah dikoreksi lab). */
+            corrected: boolean;
+            /** @description Versi ini punya dokumen PDF yang dapat diunduh. */
+            has_pdf: boolean;
+            /**
+             * @description ID versi; dipakai untuk meminta URL unduh PDF.
+             * @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b
+             */
+            id: string;
+            /**
+             * Format: date-time
+             * @description Waktu versi ini diterima Ruang Sehat.
+             * @example 2027-03-01T02:00:00Z
+             */
+            received_at: string;
+            /**
+             * Format: int32
+             * @description Nomor versi (1 = hasil pertama, lebih besar = koreksi dari lab).
+             * @example 1
+             */
+            version: number;
+        };
         /**
          * @description Tujuan tautan banner (`ck_cms_content_link_target_type`).
          * @enum {string}
@@ -2565,7 +2719,9 @@ export interface components {
              *     pembayaran dibuka dari detail pesanan), `corporate_service_scheduled` (jadwal pertama layanan korporat
              *     ditetapkan; tujuan `corporate_service`), `registration_checked_in`, `registration_completed`,
              *     `registration_no_show` (pendaftaran klinik/lab menjadi Check-in, Selesai, atau Pasien tidak hadir; tujuan
-             *     `patient_order`; untuk tidak hadir aplikasi menyampaikan pesanan ditutup tanpa refund) (daftar bertambah).
+             *     `patient_order`; untuk tidak hadir aplikasi menyampaikan pesanan ditutup tanpa refund), `lab_result_available`,
+             *     `lab_result_corrected` (hasil lab tersedia atau dikoreksi lab; tujuan `lab_result`, dibuka lewat daftar hasil lab)
+             *     (daftar bertambah).
              * @example identity_approved
              */
             event_type: string;
@@ -2588,7 +2744,8 @@ export interface components {
             /**
              * @description Jenis tujuan saat diketuk: `identity_verification_request`, `complaint_ticket`, `data_subject_request`,
              *     `patient_order` (pesanan; untuk pendaftaran klinik/lab dibuka lewat detail pendaftaran), atau `corporate_service`
-             *     (layanan korporat; ID = `corporate_order_id` di `GET /patient/v1/corporate-services`) (daftar bertambah);
+             *     (layanan korporat; ID = `corporate_order_id` di `GET /patient/v1/corporate-services`), atau `lab_result` (hasil
+             *     lab; ID = `id` hasil di `GET /patient/v1/lab-results`) (daftar bertambah);
              *     `null` bila tanpa tujuan.
              * @example identity_verification_request
              */
@@ -2975,6 +3132,13 @@ export interface components {
         };
         /** @description Satu layanan rekanan. */
         PatientServiceDto: {
+            /**
+             * @description Layanan dapat dipesan sekarang: harga bayar tersedia **dan** perlakuan PPN layanan sudah ditetapkan Keuangan
+             *     sebagai "Bebas PPN" (KEPUTUSAN-2062). `false` = aplikasi menonaktifkan tombol pesan/daftar; pemesanan layanan
+             *     ini ditolak `3213` tanpa menahan slot.
+             * @example true
+             */
+            bookable: boolean;
             /** @description Deskripsi atau isi layanan; `null` bila tidak ada. */
             description: string | null;
             /**
@@ -3002,6 +3166,49 @@ export interface components {
              */
             service_type_id: string;
         };
+        /** @description Satu jadwal tersedia di sistem rekanan untuk satu layanan. */
+        PatientSlotDto: {
+            /**
+             * Format: int32
+             * @description Sisa kuota menurut salinan jadwal terakhir dari rekanan; `null` = rekanan tidak mengirim kuota. Ketersediaan
+             *     akhir diperiksa ke sistem rekanan saat memesan (KU-09).
+             * @example 3
+             */
+            available_count: number | null;
+            /**
+             * @description Waktu selesai (RFC 3339, UTC).
+             * @example 2027-03-01T02:30:00Z
+             */
+            end_at: string;
+            /**
+             * @description ID jadwal di sistem rekanan; dikirim sebagai `slot_id` saat memesan (`POST /patient/v1/clinic-lab-registrations`).
+             * @example slot-20270301-0900
+             */
+            slot_id: string;
+            /**
+             * @description Waktu mulai (RFC 3339, UTC).
+             * @example 2027-03-01T02:00:00Z
+             */
+            start_at: string;
+            /**
+             * @description Zona waktu lokasi rekanan (nama IANA) untuk menampilkan jam dan labelnya, misalnya "WITA" (AB-40).
+             * @example Asia/Makassar
+             */
+            time_zone: string;
+        };
+        /** @description `data` daftar berpaginasi kursor, sama dengan `envelope::ItemPage`. */
+        PatientSlotPageData: {
+            /** @description Apakah masih ada data setelah halaman ini. */
+            has_more: boolean;
+            items: components["schemas"]["PatientSlotDto"][];
+            /** @description Cursor halaman berikutnya; `null` bila tidak ada. */
+            next_cursor: string | null;
+        };
+        /** @description Respons satu halaman jadwal tersedia satu layanan. */
+        PatientSlotPageEnvelope: {
+            data: components["schemas"]["PatientSlotPageData"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
         /** @description Detail tiket untuk pasien (US-1103 AC2). */
         PatientTicketDto: components["schemas"]["TicketSummaryDto"] & {
             /** @description Pasien masih dapat membalas: tiket belum Selesai atau baru Selesai kurang dari 7 hari (US-1104 AC3). */
@@ -3024,6 +3231,13 @@ export interface components {
          *     adalah pengenal tetap yang diteruskan ke pendaftaran (US-602).
          */
         PriceOfferDto: {
+            /**
+             * @description Layanan dapat dipesan sekarang: harga bayar tersedia **dan** perlakuan PPN layanan sudah ditetapkan Keuangan
+             *     sebagai "Bebas PPN" (KEPUTUSAN-2062). `false` = aplikasi menonaktifkan tombol pesan/daftar; pemesanan layanan
+             *     ini ditolak `3213` tanpa menahan slot.
+             * @example true
+             */
+            bookable: boolean;
             /** @description Deskripsi atau isi paket; `null` bila tidak ada. */
             description: string | null;
             /**
@@ -4445,7 +4659,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description 3006: Idempotency-Key sudah dipakai dengan isian berbeda. 3207: identitas penerima layanan belum disetujui (US-107). 3220: versi teks persetujuan pemrosesan data yang berlaku belum disetujui (US-104 AC5). 3221: persetujuan ditarik (US-1601 AC2). 3222: pemrosesan dibatasi (US-1603 AC6). 3208: jadwal tidak lagi tersedia (KU-09). 3209: harga berubah; muat ulang harga (AB-15). */
+            /** @description 3006: Idempotency-Key sudah dipakai dengan isian berbeda. 3207: identitas penerima layanan belum disetujui (US-107). 3220: versi teks persetujuan pemrosesan data yang berlaku belum disetujui (US-104 AC5). 3221: persetujuan ditarik (US-1601 AC2). 3222: pemrosesan dibatasi (US-1603 AC6). 3208: jadwal tidak lagi tersedia atau bukan jadwal layanan yang dipilih (KU-09, KEPUTUSAN-2061). 3209: harga berubah; muat ulang harga (AB-15). 3213: layanan belum dapat dipesan (`bookable` false: harga tidak tersedia atau perlakuan PPN layanan belum "Bebas PPN", KEPUTUSAN-2062); tidak ada slot yang ditahan. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -4490,7 +4704,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description 9003: rekanan belum terhubung, harga atau parameter belum tersedia, atau layanan tidak tersedia (KU-08). Tidak ada pesanan. */
+            /** @description 9003: rekanan belum terhubung, parameter batas penahanan belum tersedia, atau layanan tidak tersedia (KU-08). Tidak ada pesanan. */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -7809,6 +8023,130 @@ export interface operations {
             };
         };
     };
+    lab_result_version_download_url_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID versi hasil lab (UUID). */
+                version_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description URL unduh berumur pendek. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LabResultDownloadEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan akun pasien. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3001: versi tidak ada, tanpa PDF, atau bukan milik akun ini (KU-03). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Galat internal, termasuk pencatatan audit gagal (tanpa URL). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    lab_result_list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Daftar hasil lab (kosong bila belum ada). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LabResultListEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan akun pasien. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Galat internal. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     notification_list: {
         parameters: {
             query?: {
@@ -8745,6 +9083,70 @@ export interface operations {
             };
             /** @description Batas laju per alamat IP terlampaui. */
             429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    patient_service_offer_slot_list: {
+        parameters: {
+            query?: {
+                /** @description Cursor dari `data.next_cursor` halaman sebelumnya (kirim kembali apa adanya). */
+                cursor?: string;
+                /** @description Jumlah item (1-100, bawaan 20). */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description ID pilihan layanan rekanan (UUID). */
+                offer_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Satu halaman jadwal tersedia, urut waktu mulai. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PatientSlotPageEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak ada, tidak lagi disediakan, atau rekanannya tidak tampil. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Parameter tidak valid (cursor atau jumlah item). */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

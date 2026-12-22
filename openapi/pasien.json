@@ -896,7 +896,7 @@
             }
           },
           "409": {
-            "description": "3006: Idempotency-Key sudah dipakai dengan isian berbeda. 3207: identitas penerima layanan belum disetujui (US-107). 3220: versi teks persetujuan pemrosesan data yang berlaku belum disetujui (US-104 AC5). 3221: persetujuan ditarik (US-1601 AC2). 3222: pemrosesan dibatasi (US-1603 AC6). 3208: jadwal tidak lagi tersedia (KU-09). 3209: harga berubah; muat ulang harga (AB-15).",
+            "description": "3006: Idempotency-Key sudah dipakai dengan isian berbeda. 3207: identitas penerima layanan belum disetujui (US-107). 3220: versi teks persetujuan pemrosesan data yang berlaku belum disetujui (US-104 AC5). 3221: persetujuan ditarik (US-1601 AC2). 3222: pemrosesan dibatasi (US-1603 AC6). 3208: jadwal tidak lagi tersedia atau bukan jadwal layanan yang dipilih (KU-09, KEPUTUSAN-2061). 3209: harga berubah; muat ulang harga (AB-15). 3213: layanan belum dapat dipesan (`bookable` false: harga tidak tersedia atau perlakuan PPN layanan belum \"Bebas PPN\", KEPUTUSAN-2062); tidak ada slot yang ditahan.",
             "content": {
               "application/json": {
                 "schema": {
@@ -946,7 +946,7 @@
             }
           },
           "503": {
-            "description": "9003: rekanan belum terhubung, harga atau parameter belum tersedia, atau layanan tidak tersedia (KU-08). Tidak ada pesanan.",
+            "description": "9003: rekanan belum terhubung, parameter batas penahanan belum tersedia, atau layanan tidak tersedia (KU-08). Tidak ada pesanan.",
             "content": {
               "application/json": {
                 "schema": {
@@ -5161,6 +5161,159 @@
         ]
       }
     },
+    "/patient/v1/lab-result-versions/{version_id}/download-url": {
+      "post": {
+        "tags": [
+          "lab-result"
+        ],
+        "summary": "URL unduh berumur pendek (5 menit) untuk PDF satu versi hasil lab milik akun pemanggil atau anggota keluarganya\n(US-902 AC1). Setiap permintaan dicatat E-12 (dan E-05 bila hasil milik anggota keluarga) sebelum URL terbit.\nVersi yang tidak ada, tanpa PDF, atau milik akun lain dijawab `404` yang sama (US-902 AC2, KU-03).",
+        "operationId": "lab_result_version_download_url_create",
+        "parameters": [
+          {
+            "name": "version_id",
+            "in": "path",
+            "description": "ID versi hasil lab (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "URL unduh berumur pendek.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LabResultDownloadEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan akun pasien.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "3001: versi tidak ada, tanpa PDF, atau bukan milik akun ini (KU-03).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Galat internal, termasuk pencatatan audit gagal (tanpa URL).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/patient/v1/lab-results": {
+      "get": {
+        "tags": [
+          "lab-result"
+        ],
+        "summary": "Hasil lab pendaftaran lab milik akun pemanggil dan anggota keluarganya (US-902 AC1), hasil terbaru lebih dulu,\nmasing-masing dengan semua versinya (versi lama ditandai `corrected`, US-901 AC3). Tanpa nilai hasil; PDF diunduh\nlewat URL per versi.",
+        "operationId": "lab_result_list",
+        "responses": {
+          "200": {
+            "description": "Daftar hasil lab (kosong bila belum ada).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LabResultListEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan akun pasien.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Galat internal.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/patient/v1/notifications": {
       "get": {
         "tags": [
@@ -6436,6 +6589,105 @@
             }
           }
         }
+      }
+    },
+    "/patient/v1/service-offers/{offer_id}/slots": {
+      "get": {
+        "tags": [
+          "partner-catalog"
+        ],
+        "summary": "Jadwal tersedia satu layanan klinik/lab dari salinan jadwal rekanan (US-401 AC1 jadwal berlabel zona waktu rekanan,\nAB-40; dipilih saat memesan US-402 AC1), urut waktu mulai. Hanya jadwal yang belum lewat dan kuota salinannya belum\nhabis; ketersediaan akhir diperiksa ke rekanan saat memesan (`3208`). Layanan yang tidak ada, tidak lagi\ndisediakan, atau rekanannya tidak tampil dijawab 404 yang sama.",
+        "operationId": "patient_service_offer_slot_list",
+        "parameters": [
+          {
+            "name": "offer_id",
+            "in": "path",
+            "description": "ID pilihan layanan rekanan (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Cursor dari `data.next_cursor` halaman sebelumnya (kirim kembali apa adanya).",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 80
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Jumlah item (1-100, bawaan 20).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "maximum": 100,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Satu halaman jadwal tersedia, urut waktu mulai.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PatientSlotPageEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Layanan tidak ada, tidak lagi disediakan, atau rekanannya tidak tampil.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Parameter tidak valid (cursor atau jumlah item).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
       }
     },
     "/patient/v1/session-lists": {
@@ -9241,6 +9493,174 @@
         },
         "additionalProperties": false
       },
+      "LabResultDownloadDto": {
+        "type": "object",
+        "description": "URL unduh PDF berumur pendek (lampiran). Untuk mengunduh lagi minta URL baru.",
+        "required": [
+          "url",
+          "url_expires_at",
+          "mime_type",
+          "size_bytes"
+        ],
+        "properties": {
+          "mime_type": {
+            "type": "string",
+            "description": "Tipe isi berkas (`application/pdf`).",
+            "example": "application/pdf"
+          },
+          "size_bytes": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Ukuran berkas (byte).",
+            "example": 204800
+          },
+          "url": {
+            "type": "string",
+            "description": "URL GET bertanda tangan. Rahasia: jangan disimpan atau dicatat."
+          },
+          "url_expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Kedaluwarsa URL (sekitar 5 menit).",
+            "example": "2027-03-01T02:05:00Z"
+          }
+        }
+      },
+      "LabResultDownloadEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons URL unduh PDF hasil lab.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/LabResultDownloadDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "LabResultDto": {
+        "type": "object",
+        "description": "Satu hasil lab pendaftaran lab milik akun pemanggil (pemilik akun atau anggota keluarganya).",
+        "required": [
+          "id",
+          "patient_order_id",
+          "order_number",
+          "care_recipient_id",
+          "care_recipient_name",
+          "versions"
+        ],
+        "properties": {
+          "care_recipient_id": {
+            "type": "string",
+            "description": "Penerima layanan (pemilik akun atau anggota keluarga).",
+            "example": "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2e"
+          },
+          "care_recipient_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Nama penerima layanan; `null` bila tidak tersedia.",
+            "example": "Budi Santoso"
+          },
+          "id": {
+            "type": "string",
+            "description": "ID hasil.",
+            "example": "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2c"
+          },
+          "order_number": {
+            "type": "string",
+            "description": "Nomor pesanan Ruang Sehat.",
+            "example": "RS-270301-7KQ2MX"
+          },
+          "patient_order_id": {
+            "type": "string",
+            "description": "ID pesanan pendaftaran lab.",
+            "example": "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2d"
+          },
+          "versions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LabResultVersionDto"
+            },
+            "description": "Semua versi, terbaru lebih dulu. Versi pertama di daftar adalah hasil yang berlaku."
+          }
+        }
+      },
+      "LabResultList": {
+        "type": "object",
+        "description": "`data` daftar tanpa paginasi, sama dengan `envelope::ItemList`.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LabResultDto"
+            }
+          }
+        }
+      },
+      "LabResultListEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons daftar hasil lab.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/LabResultList"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "LabResultVersionDto": {
+        "type": "object",
+        "description": "Satu versi hasil lab.",
+        "required": [
+          "id",
+          "version",
+          "received_at",
+          "corrected",
+          "has_pdf"
+        ],
+        "properties": {
+          "corrected": {
+            "type": "boolean",
+            "description": "`true` bila sudah ada versi lebih baru (hasil ini sudah dikoreksi lab)."
+          },
+          "has_pdf": {
+            "type": "boolean",
+            "description": "Versi ini punya dokumen PDF yang dapat diunduh."
+          },
+          "id": {
+            "type": "string",
+            "description": "ID versi; dipakai untuk meminta URL unduh PDF.",
+            "example": "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b"
+          },
+          "received_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Waktu versi ini diterima Ruang Sehat.",
+            "example": "2027-03-01T02:00:00Z"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Nomor versi (1 = hasil pertama, lebih besar = koreksi dari lab).",
+            "example": 1,
+            "minimum": 1
+          }
+        }
+      },
       "LinkTargetType": {
         "type": "string",
         "description": "Tujuan tautan banner (`ck_cms_content_link_target_type`).",
@@ -9362,7 +9782,7 @@
           },
           "event_type": {
             "type": "string",
-            "description": "Kejadian matriks EP-10: `identity_approved`, `identity_rejected`, `complaint_replied`,\n`data_subject_request_completed`, `data_subject_request_rejected`, `appointment_reminder`,\n`corporate_service_rescheduled`, `payment_succeeded` (pembayaran pesanan berhasil; tujuan `patient_order`, bukti\npembayaran dibuka dari detail pesanan), `corporate_service_scheduled` (jadwal pertama layanan korporat\nditetapkan; tujuan `corporate_service`), `registration_checked_in`, `registration_completed`,\n`registration_no_show` (pendaftaran klinik/lab menjadi Check-in, Selesai, atau Pasien tidak hadir; tujuan\n`patient_order`; untuk tidak hadir aplikasi menyampaikan pesanan ditutup tanpa refund) (daftar bertambah).",
+            "description": "Kejadian matriks EP-10: `identity_approved`, `identity_rejected`, `complaint_replied`,\n`data_subject_request_completed`, `data_subject_request_rejected`, `appointment_reminder`,\n`corporate_service_rescheduled`, `payment_succeeded` (pembayaran pesanan berhasil; tujuan `patient_order`, bukti\npembayaran dibuka dari detail pesanan), `corporate_service_scheduled` (jadwal pertama layanan korporat\nditetapkan; tujuan `corporate_service`), `registration_checked_in`, `registration_completed`,\n`registration_no_show` (pendaftaran klinik/lab menjadi Check-in, Selesai, atau Pasien tidak hadir; tujuan\n`patient_order`; untuk tidak hadir aplikasi menyampaikan pesanan ditutup tanpa refund), `lab_result_available`,\n`lab_result_corrected` (hasil lab tersedia atau dikoreksi lab; tujuan `lab_result`, dibuka lewat daftar hasil lab)\n(daftar bertambah).",
             "example": "identity_approved"
           },
           "is_read": {
@@ -9395,7 +9815,7 @@
               "string",
               "null"
             ],
-            "description": "Jenis tujuan saat diketuk: `identity_verification_request`, `complaint_ticket`, `data_subject_request`,\n`patient_order` (pesanan; untuk pendaftaran klinik/lab dibuka lewat detail pendaftaran), atau `corporate_service`\n(layanan korporat; ID = `corporate_order_id` di `GET /patient/v1/corporate-services`) (daftar bertambah);\n`null` bila tanpa tujuan.",
+            "description": "Jenis tujuan saat diketuk: `identity_verification_request`, `complaint_ticket`, `data_subject_request`,\n`patient_order` (pesanan; untuk pendaftaran klinik/lab dibuka lewat detail pendaftaran), atau `corporate_service`\n(layanan korporat; ID = `corporate_order_id` di `GET /patient/v1/corporate-services`), atau `lab_result` (hasil\nlab; ID = `id` hasil di `GET /patient/v1/lab-results`) (daftar bertambah);\n`null` bila tanpa tujuan.",
             "example": "identity_verification_request"
           },
           "template_code": {
@@ -10248,9 +10668,15 @@
           "service_type_id",
           "name",
           "description",
-          "patient_price_idr"
+          "patient_price_idr",
+          "bookable"
         ],
         "properties": {
+          "bookable": {
+            "type": "boolean",
+            "description": "Layanan dapat dipesan sekarang: harga bayar tersedia **dan** perlakuan PPN layanan sudah ditetapkan Keuangan\nsebagai \"Bebas PPN\" (KEPUTUSAN-2062). `false` = aplikasi menonaktifkan tombol pesan/daftar; pemesanan layanan\nini ditolak `3213` tanpa menahan slot.",
+            "example": true
+          },
           "description": {
             "type": [
               "string",
@@ -10281,6 +10707,92 @@
             "type": "string",
             "description": "ID jenis layanan di master Ruang Sehat (sama untuk rekanan yang berbeda).",
             "example": "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2c"
+          }
+        }
+      },
+      "PatientSlotDto": {
+        "type": "object",
+        "description": "Satu jadwal tersedia di sistem rekanan untuk satu layanan.",
+        "required": [
+          "slot_id",
+          "start_at",
+          "end_at",
+          "time_zone",
+          "available_count"
+        ],
+        "properties": {
+          "available_count": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Sisa kuota menurut salinan jadwal terakhir dari rekanan; `null` = rekanan tidak mengirim kuota. Ketersediaan\nakhir diperiksa ke sistem rekanan saat memesan (KU-09).",
+            "example": 3
+          },
+          "end_at": {
+            "type": "string",
+            "description": "Waktu selesai (RFC 3339, UTC).",
+            "example": "2027-03-01T02:30:00Z"
+          },
+          "slot_id": {
+            "type": "string",
+            "description": "ID jadwal di sistem rekanan; dikirim sebagai `slot_id` saat memesan (`POST /patient/v1/clinic-lab-registrations`).",
+            "example": "slot-20270301-0900"
+          },
+          "start_at": {
+            "type": "string",
+            "description": "Waktu mulai (RFC 3339, UTC).",
+            "example": "2027-03-01T02:00:00Z"
+          },
+          "time_zone": {
+            "type": "string",
+            "description": "Zona waktu lokasi rekanan (nama IANA) untuk menampilkan jam dan labelnya, misalnya \"WITA\" (AB-40).",
+            "example": "Asia/Makassar"
+          }
+        }
+      },
+      "PatientSlotPageData": {
+        "type": "object",
+        "description": "`data` daftar berpaginasi kursor, sama dengan `envelope::ItemPage`.",
+        "required": [
+          "items",
+          "next_cursor",
+          "has_more"
+        ],
+        "properties": {
+          "has_more": {
+            "type": "boolean",
+            "description": "Apakah masih ada data setelah halaman ini."
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PatientSlotDto"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Cursor halaman berikutnya; `null` bila tidak ada."
+          }
+        }
+      },
+      "PatientSlotPageEnvelope": {
+        "type": "object",
+        "description": "Respons satu halaman jadwal tersedia satu layanan.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/PatientSlotPageData"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
           }
         }
       },
@@ -10359,9 +10871,15 @@
           "service_name",
           "description",
           "partner",
-          "patient_price_idr"
+          "patient_price_idr",
+          "bookable"
         ],
         "properties": {
+          "bookable": {
+            "type": "boolean",
+            "description": "Layanan dapat dipesan sekarang: harga bayar tersedia **dan** perlakuan PPN layanan sudah ditetapkan Keuangan\nsebagai \"Bebas PPN\" (KEPUTUSAN-2062). `false` = aplikasi menonaktifkan tombol pesan/daftar; pemesanan layanan\nini ditolak `3213` tanpa menahan slot.",
+            "example": true
+          },
           "description": {
             "type": [
               "string",
@@ -12081,6 +12599,10 @@
     {
       "name": "payment",
       "description": "Ringkasan pembayaran, bayar pesanan lewat payment gateway, dan bukti pembayaran; halaman bayar simulasi hanya di mode simulasi (US-801 AC1/AC5, US-802, US-804)"
+    },
+    {
+      "name": "lab-result",
+      "description": "Hasil lab milik akun dan anggota keluarganya: daftar beserta versi koreksi dan URL unduh PDF berumur pendek (US-902, US-901 AC3)"
     }
   ]
 }

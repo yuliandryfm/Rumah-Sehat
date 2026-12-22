@@ -1,0 +1,22 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.upload_slot (id, created_at, expires_at, owner_account_id, owner_partner_id, bucket, object_key, allowed_mime_type, max_size_bytes) VALUES ($1, $8, $2, $3, $9, $4, $5, $6, $7)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz",
+        "Uuid",
+        "Text",
+        "Text",
+        "Text",
+        "Int4",
+        "Timestamptz",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "ca30528f0627871d7f4662f04e65f6bce659c499e48d61cc161ea6c7a44025f7"
+}

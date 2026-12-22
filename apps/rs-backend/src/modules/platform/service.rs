@@ -11,14 +11,14 @@
 
 use super::api::{
     DOWNLOAD_URL_TTL, DownloadRequest, DownloadTicket, FILE_RECONCILE_JOB, FileAccess,
-    FileContainer, FileStorage, PublicFile, ReadinessCheck, ReasonCode, ReasonCodeUnavailable,
-    ReconcileReport, SlotPurgeReport, UPLOAD_SLOT_PURGE_BATCH, UPLOAD_SLOT_PURGE_JOB,
-    UPLOAD_SLOT_QUOTA_RETENTION, UPLOAD_SLOT_TOMBSTONE_GRACE, UploadInstruction, UploadMethod,
-    UploadSlotRequest, UploadTicket, ValidatedUpload,
+    FileContainer, FileStorage, PartnerUploadSlotRequest, PublicFile, ReadinessCheck, ReasonCode,
+    ReasonCodeUnavailable, ReconcileReport, SlotPurgeReport, UPLOAD_SLOT_PURGE_BATCH,
+    UPLOAD_SLOT_PURGE_JOB, UPLOAD_SLOT_QUOTA_RETENTION, UPLOAD_SLOT_TOMBSTONE_GRACE,
+    UploadInstruction, UploadMethod, UploadSlotRequest, UploadTicket, ValidatedUpload,
 };
 use super::domain::{
     ContentRejection, FILES_PREFIX, FileFormat, INCOMING_PREFIX, LogicalBucket, MAX_PHOTO_BYTES,
-    UploadPurpose, precheck_pdf, sanitize_photo,
+    SlotOwner, UploadPurpose, precheck_pdf, sanitize_photo,
 };
 use super::error::FileError;
 use super::pdf::PdfVerdict;
@@ -115,15 +115,58 @@ pub(super) async fn create_upload_slot(
     storage: &FileStorage,
     request: UploadSlotRequest,
 ) -> Result<UploadTicket, FileError> {
-    let purpose = request.purpose;
-    let format = FileFormat::from_mime(&request.content_type)
+    create_slot(
+        pool,
+        clock,
+        storage,
+        SlotOwner::Account(request.owner_account_id),
+        request.purpose,
+        &request.content_type,
+        request.size_bytes,
+    )
+    .await
+}
+
+pub(super) async fn create_partner_upload_slot(
+    pool: &PgPool,
+    clock: &dyn Clock,
+    storage: &FileStorage,
+    request: PartnerUploadSlotRequest,
+) -> Result<UploadTicket, FileError> {
+    create_slot(
+        pool,
+        clock,
+        storage,
+        SlotOwner::Partner(request.owner_partner_id),
+        request.purpose,
+        &request.content_type,
+        request.size_bytes,
+    )
+    .await
+}
+
+/// Slot unggah untuk `owner`. Tujuan milik jenis pemilik lain (unggahan rekanan lewat jalur akun atau sebaliknya)
+/// ditolak seperti jenis tidak didukung.
+async fn create_slot(
+    pool: &PgPool,
+    clock: &dyn Clock,
+    storage: &FileStorage,
+    owner: SlotOwner,
+    purpose: UploadPurpose,
+    content_type: &str,
+    size_bytes: u64,
+) -> Result<UploadTicket, FileError> {
+    if !owner.may_use(purpose) {
+        return Err(FileError::UnsupportedType);
+    }
+    let format = FileFormat::from_mime(content_type)
         .filter(|f| purpose.allows(*f))
         .ok_or(FileError::UnsupportedType)?;
     // Tanpa pemeriksa PDF, PDF tidak dapat dijamin aman (ADR-018 butir 6): ditolak sejak slot (gagal-tertutup).
     if format == FileFormat::Pdf && storage.pdf_inspector.is_none() {
         return Err(FileError::UnsupportedType);
     }
-    if request.size_bytes == 0 {
+    if size_bytes == 0 {
         return Err(FileError::Validation(vec![FieldError::new(
             "size_bytes",
             "out_of_range",
@@ -131,7 +174,7 @@ pub(super) async fn create_upload_slot(
         )]));
     }
     let max = purpose.max_size_for(format);
-    if request.size_bytes > max {
+    if size_bytes > max {
         return Err(FileError::TooLarge);
     }
     let max_i32 = i32::try_from(max).map_err(|_| FileError::Internal("max_size_bytes"))?;
@@ -150,7 +193,7 @@ pub(super) async fn create_upload_slot(
             id,
             created_at: now,
             expires_at,
-            owner_account_id: request.owner_account_id,
+            owner,
             bucket: bucket.as_str(),
             object_key: &object_key,
             allowed_mime_type: format.mime(),
@@ -185,7 +228,7 @@ pub(super) async fn create_upload_slot(
                     &physical,
                     &object_key,
                     format.mime(),
-                    request.size_bytes,
+                    size_bytes,
                     now,
                     storage.slot_ttl,
                 )
@@ -293,18 +336,22 @@ pub(super) async fn validate_upload(
     pool: &PgPool,
     clock: &dyn Clock,
     storage: &FileStorage,
-    owner_account_id: Uuid,
+    owner: SlotOwner,
     upload_slot_id: Uuid,
     purpose: UploadPurpose,
 ) -> Result<ValidatedUpload, FileError> {
+    if !owner.may_use(purpose) {
+        return Err(FileError::NotFound);
+    }
     let slot = repo::find_slot(pool, upload_slot_id)
         .await
         .map_err(db_error)?
         .ok_or(FileError::NotFound)?;
-    if slot.owner_account_id != Some(owner_account_id) {
-        // Percobaan memakai slot milik akun lain: 404 seperti slot tidak ada (KU-03) + security log.
+    let (owner_account_id, owner_partner_id) = owner.columns();
+    if slot.owner_account_id != owner_account_id || slot.owner_partner_id != owner_partner_id {
+        // Percobaan memakai slot milik akun/rekanan lain: 404 seperti slot tidak ada (KU-03) + security log.
         access_denied(
-            Some(owner_account_id),
+            owner_account_id,
             VALIDATE_ROUTE,
             AccessDenial::ForeignResourceId,
         );
@@ -352,17 +399,7 @@ pub(super) async fn validate_upload(
     }
     let max_usize = usize::try_from(max).map_err(|_| FileError::Internal("max_size_bytes"))?;
     if declared == FileFormat::Pdf {
-        return validate_pdf(
-            pool,
-            clock,
-            storage,
-            &slot,
-            owner_account_id,
-            purpose,
-            &physical,
-            max,
-        )
-        .await;
+        return validate_pdf(pool, clock, storage, &slot, owner, purpose, &physical, max).await;
     }
 
     // Permit sebelum isi diunduh (TD-17): isi + dekode + kode ulang dibatasi semaphore dengan batas tunggu.
@@ -402,22 +439,14 @@ pub(super) async fn validate_upload(
     let object_key = format!("{FILES_PREFIX}{}", new_id().hyphenated());
     // Klaim sebelum objek ditulis: objek `files/` tidak pernah ada tanpa catatan di database, dan dari
     // validasi bersamaan atas slot yang sama hanya satu yang menang.
-    if !repo::claim_slot(pool, slot.id, owner_account_id, &object_key, clock.now())
+    if !repo::claim_slot(pool, slot.id, owner, &object_key, clock.now())
         .await
         .map_err(db_error)?
     {
         return Err(FileError::NotFound);
     }
     store_validated(
-        pool,
-        clock,
-        storage,
-        &slot,
-        owner_account_id,
-        purpose,
-        &physical,
-        object_key,
-        sanitized,
+        pool, clock, storage, &slot, owner, purpose, &physical, object_key, sanitized,
     )
     .await
 }
@@ -495,13 +524,13 @@ async fn validate_pdf(
     clock: &dyn Clock,
     storage: &FileStorage,
     slot: &repo::SlotRow,
-    owner_account_id: Uuid,
+    owner: SlotOwner,
     purpose: UploadPurpose,
     physical: &str,
     max: u64,
 ) -> Result<ValidatedUpload, FileError> {
     let object_key = format!("{FILES_PREFIX}{}", new_id().hyphenated());
-    if !repo::claim_slot(pool, slot.id, owner_account_id, &object_key, clock.now())
+    if !repo::claim_slot(pool, slot.id, owner, &object_key, clock.now())
         .await
         .map_err(db_error)?
     {
@@ -522,7 +551,7 @@ async fn validate_pdf(
         clock,
         storage,
         slot,
-        owner_account_id,
+        owner,
         purpose,
         physical,
         object_key,
@@ -542,7 +571,7 @@ async fn store_validated(
     clock: &dyn Clock,
     storage: &FileStorage,
     slot: &repo::SlotRow,
-    owner_account_id: Uuid,
+    owner: SlotOwner,
     purpose: UploadPurpose,
     physical: &str,
     object_key: String,
@@ -579,7 +608,7 @@ async fn store_validated(
     tracing::info!(upload_slot_id = %slot.id, "upload_validated");
     Ok(ValidatedUpload {
         upload_slot_id: slot.id,
-        owner_account_id,
+        owner,
         purpose,
         object_key,
         format,
@@ -597,10 +626,39 @@ pub(super) async fn record_stored_file(
     container: Option<FileContainer>,
 ) -> Result<Uuid, FileError> {
     upload.mark_settled();
+    let SlotOwner::Account(account) = upload.owner else {
+        return Err(FileError::Internal("upload_owner"));
+    };
+    record(conn, clock, upload, Some(account), Some(account), container).await
+}
+
+pub(super) async fn record_partner_stored_file(
+    conn: &mut PgConnection,
+    clock: &dyn Clock,
+    upload: &ValidatedUpload,
+    owner_account_id: Option<Uuid>,
+    container: Option<FileContainer>,
+) -> Result<Uuid, FileError> {
+    upload.mark_settled();
+    let SlotOwner::Partner(_) = upload.owner else {
+        return Err(FileError::Internal("upload_owner"));
+    };
+    // Dicatat oleh sistem rekanan (tanpa akun pelaku); pemilik = akun subjek data yang boleh mengunduh.
+    record(conn, clock, upload, None, owner_account_id, container).await
+}
+
+async fn record(
+    conn: &mut PgConnection,
+    clock: &dyn Clock,
+    upload: &ValidatedUpload,
+    actor_account_id: Option<Uuid>,
+    owner_account_id: Option<Uuid>,
+    container: Option<FileContainer>,
+) -> Result<Uuid, FileError> {
     if !repo::consume_slot(
         conn,
         upload.upload_slot_id,
-        upload.owner_account_id,
+        upload.owner,
         &upload.object_key,
         clock.now(),
     )
@@ -614,11 +672,11 @@ pub(super) async fn record_stored_file(
         conn,
         &repo::NewStoredFile {
             id,
-            actor_account_id: upload.owner_account_id,
+            actor_account_id,
             bucket: upload.purpose.bucket().as_str(),
             object_key: &upload.object_key,
             category: upload.purpose.category(),
-            owner_account_id: upload.owner_account_id,
+            owner_account_id,
             container_type: container.map(|c| c.container_type.as_str()),
             container_id: container.map(|c| c.container_id),
             mime_type: upload.format.mime(),

@@ -15,6 +15,7 @@ mod domain;
 mod dto;
 mod error;
 mod http;
+mod lab_link;
 mod order_ref;
 mod order_ref_repo;
 mod payment_link;

@@ -251,6 +251,8 @@ describe("ImporPeserta (US-1907)", () => {
     expect(screen.getByRole("button", { name: "Unduh templat CSV" })).toBeTruthy();
     const kolom = screen.getByRole("complementary", { name: "Kolom di berkas" });
     expect(within(kolom).getByText("nomor_induk_karyawan")).toBeTruthy();
+    // TD-742 (a): nomor induk berawalan 0 kehilangan nol bila sel Excel berformat angka; panduan menyarankan format Teks.
+    expect(kolom.textContent).toContain("format kolom ini sebagai Teks di Excel agar angka 0 di depan tidak hilang");
     await waitFor(() => {
       expect(screen.getByLabelText<HTMLButtonElement>("Masukkan ke grup (opsional)").disabled).toBe(false);
     });

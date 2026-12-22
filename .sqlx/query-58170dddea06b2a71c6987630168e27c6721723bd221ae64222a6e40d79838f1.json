@@ -1,0 +1,114 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT external_id, service_external_id, start_at, end_at, time_zone, capacity, available_count, synced_at FROM app.partner_slot WHERE partner_id = $1 AND service_external_id = $2 AND external_id = $3 AND deleted_at IS NULL",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "external_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "partner_slot",
+            "name": "external_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "service_external_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "partner_slot",
+            "name": "service_external_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "start_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "partner_slot",
+            "name": "start_at"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "end_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "partner_slot",
+            "name": "end_at"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "time_zone",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "partner_slot",
+            "name": "time_zone"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "capacity",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "partner_slot",
+            "name": "capacity"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "available_count",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "partner_slot",
+            "name": "available_count"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "synced_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "partner_slot",
+            "name": "synced_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      false
+    ]
+  },
+  "hash": "58170dddea06b2a71c6987630168e27c6721723bd221ae64222a6e40d79838f1"
+}

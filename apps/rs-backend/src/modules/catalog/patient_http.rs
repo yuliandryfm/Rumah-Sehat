@@ -1,4 +1,5 @@
-//! Handler pencarian klinik dan lab (`/patient/v1/partners`, realm `pasien`, US-401) dan informasi biaya MCU dan lab
+//! Handler pencarian klinik dan lab (`/patient/v1/partners`, realm `pasien`, US-401), jadwal tersedia satu layanan
+//! (`/patient/v1/service-offers/{offer_id}/slots`, realm `pasien`, US-401/US-402), dan informasi biaya MCU dan lab
 //! tanpa login (`/patient/v1/service-offers`, US-601, US-602) untuk aplikasi pasien. Penegakan token, status akun, dan
 //! sesi oleh middleware `authz`; rute informasi biaya publik dengan batas laju konten publik per alamat IP. Handler
 //! hanya mengurai query/path, memanggil satu fungsi use case, dan memetakan hasil ke envelope ADR-034.
@@ -6,10 +7,12 @@
 use super::error::CatalogError;
 use super::patient_catalog::{self, SearchInput};
 use super::patient_dto::{
-    OfferSearchParams, PartnerSearchParams, PatientPartnerDto, PatientPartnerEnvelope,
-    PatientPartnerPageEnvelope, PriceOfferDto, PriceOfferEnvelope, PriceOfferPageEnvelope,
+    OfferSearchParams, OfferSlotParams, PartnerSearchParams, PatientPartnerDto,
+    PatientPartnerEnvelope, PatientPartnerPageEnvelope, PatientSlotDto, PatientSlotPageEnvelope,
+    PriceOfferDto, PriceOfferEnvelope, PriceOfferPageEnvelope,
 };
 use super::patient_price::{self, OfferSearchInput};
+use super::patient_slots::{self, SlotListInput};
 use super::policy;
 use crate::app::AppState;
 use crate::http_support::{ApiFailure, ApiSuccess, ClientAddr};
@@ -29,6 +32,7 @@ pub(super) fn router() -> PolicyRouter<AppState> {
     PolicyRouter::new()
         .routes(policy::patient_catalog(), routes!(search_partners))
         .routes(policy::patient_catalog(), routes!(partner_detail))
+        .routes(policy::patient_catalog(), routes!(offer_slots))
         .routes(policy::patient_price_info(), routes!(search_offers))
         .routes(policy::patient_price_info(), routes!(offer_detail))
 }
@@ -226,6 +230,62 @@ async fn offer_detail(
     match r {
         Ok(o) => {
             ApiSuccess(Success::ok(PriceOfferDto::from(o)).with_correlation_id(cid)).into_response()
+        }
+        Err(e) => fail(&state, cid, e),
+    }
+}
+
+/// Jadwal tersedia satu layanan klinik/lab dari salinan jadwal rekanan (US-401 AC1 jadwal berlabel zona waktu rekanan,
+/// AB-40; dipilih saat memesan US-402 AC1), urut waktu mulai. Hanya jadwal yang belum lewat dan kuota salinannya belum
+/// habis; ketersediaan akhir diperiksa ke rekanan saat memesan (`3208`). Layanan yang tidak ada, tidak lagi
+/// disediakan, atau rekanannya tidak tampil dijawab 404 yang sama.
+#[utoipa::path(
+    get,
+    path = "/patient/v1/service-offers/{offer_id}/slots",
+    tag = "partner-catalog",
+    operation_id = "patient_service_offer_slot_list",
+    security(("bearer" = [])),
+    params(
+        ("offer_id" = String, Path, description = "ID pilihan layanan rekanan (UUID)."),
+        OfferSlotParams
+    ),
+    responses(
+        (status = 200, description = "Satu halaman jadwal tersedia, urut waktu mulai.", body = PatientSlotPageEnvelope, content_type = "application/json"),
+        (status = 401, description = READ_401, body = ErrorEnvelope, content_type = "application/json"),
+        (status = 404, description = "Layanan tidak ada, tidak lagi disediakan, atau rekanannya tidak tampil.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 422, description = "Parameter tidak valid (cursor atau jumlah item).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
+    )
+)]
+async fn offer_slots(
+    State(state): State<AppState>,
+    Extension(cid): Extension<CorrelationId>,
+    Path(raw): Path<String>,
+    params: Result<Query<OfferSlotParams>, QueryRejection>,
+) -> Response {
+    let r = async {
+        let id = Uuid::parse_str(&raw).map_err(|_| CatalogError::NotFound)?;
+        let Query(p) = params.map_err(|_| query_error())?;
+        let (items, meta) = patient_slots::offer_slots(
+            state.pool(),
+            id,
+            &SlotListInput {
+                cursor: p.cursor.as_deref(),
+                limit: p.limit,
+            },
+        )
+        .await?;
+        let items = items
+            .into_iter()
+            .map(PatientSlotDto::try_from_slot)
+            .collect::<Option<Vec<_>>>()
+            .ok_or(CatalogError::Internal("slot_timestamp_format"))?;
+        Ok::<_, CatalogError>((items, meta))
+    }
+    .await;
+    match r {
+        Ok((items, meta)) => {
+            ApiSuccess(Success::page(items, meta).with_correlation_id(cid)).into_response()
         }
         Err(e) => fail(&state, cid, e),
     }

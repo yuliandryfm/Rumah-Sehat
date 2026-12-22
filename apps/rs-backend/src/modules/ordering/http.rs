@@ -151,12 +151,12 @@ macro_rules! tri {
         (status = 400, description = "1003: Idempotency-Key tidak ada atau bukan UUID, atau badan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 404, description = "3001: penerima layanan bukan milik akun ini atau tidak ada, atau layanan tidak ada/tidak tampil (KU-03).", body = ErrorEnvelope, content_type = "application/json"),
-        (status = 409, description = "3006: Idempotency-Key sudah dipakai dengan isian berbeda. 3207: identitas penerima layanan belum disetujui (US-107). 3220: versi teks persetujuan pemrosesan data yang berlaku belum disetujui (US-104 AC5). 3221: persetujuan ditarik (US-1601 AC2). 3222: pemrosesan dibatasi (US-1603 AC6). 3208: jadwal tidak lagi tersedia (KU-09). 3209: harga berubah; muat ulang harga (AB-15).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 409, description = "3006: Idempotency-Key sudah dipakai dengan isian berbeda. 3207: identitas penerima layanan belum disetujui (US-107). 3220: versi teks persetujuan pemrosesan data yang berlaku belum disetujui (US-104 AC5). 3221: persetujuan ditarik (US-1601 AC2). 3222: pemrosesan dibatasi (US-1603 AC6). 3208: jadwal tidak lagi tersedia atau bukan jadwal layanan yang dipilih (KU-09, KEPUTUSAN-2061). 3209: harga berubah; muat ulang harga (AB-15). 3213: layanan belum dapat dipesan (`bookable` false: harga tidak tersedia atau perlakuan PPN layanan belum \"Bebas PPN\", KEPUTUSAN-2062); tidak ada slot yang ditahan.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 413, description = "Badan permintaan terlalu besar.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 415, description = "Badan bukan JSON.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 422, description = "Isian tidak valid.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 502, description = "4002: sistem rekanan tidak merespons dengan benar (KU-08). Tidak ada pesanan.", body = ErrorEnvelope, content_type = "application/json"),
-        (status = 503, description = "9003: rekanan belum terhubung, harga atau parameter belum tersedia, atau layanan tidak tersedia (KU-08). Tidak ada pesanan.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "9003: rekanan belum terhubung, parameter batas penahanan belum tersedia, atau layanan tidak tersedia (KU-08). Tidak ada pesanan.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 504, description = "4001: sistem rekanan melewati batas waktu 5 detik (KU-08). Tidak ada pesanan.", body = ErrorEnvelope, content_type = "application/json")
     )
 )]

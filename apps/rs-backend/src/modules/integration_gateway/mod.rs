@@ -24,6 +24,7 @@ mod domain;
 mod error;
 mod health_repo;
 mod http;
+mod lab_http;
 mod monitoring;
 mod monitoring_http;
 mod outbound;

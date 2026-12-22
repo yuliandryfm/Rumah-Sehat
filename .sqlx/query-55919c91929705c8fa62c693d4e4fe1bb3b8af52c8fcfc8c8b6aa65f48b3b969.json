@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE app.upload_slot SET consumed_at = $4 WHERE id = $1 AND owner_account_id IS NOT DISTINCT FROM $2 AND owner_partner_id IS NOT DISTINCT FROM $5 AND consumed_at IS NULL AND sanitized_object_key = $3 AND expires_at > $4",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Timestamptz",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "55919c91929705c8fa62c693d4e4fe1bb3b8af52c8fcfc8c8b6aa65f48b3b969"
+}

@@ -5,12 +5,13 @@
 //! informasi biaya US-601 (`patient_price::price_for_one_person`, KEPUTUSAN-1766: harga rekanan berlaku yang rentang
 //! pesertanya mencakup 1 orang + margin berlaku, tanpa PPN). `None` = harga sementara tidak tersedia (KU-08,
 //! gagal-tertutup KEPUTUSAN-1310); syarat tampil tidak bergantung pada harga. Harga rekanan dan margin tidak pernah
-//! keluar ke respons (AB-13).
+//! keluar ke respons (AB-13). Setiap layanan juga membawa `bookable` (KEPUTUSAN-2062/2063): harga tersedia dan Keuangan
+//! sudah menandai "Bebas PPN"; layanan lain tetap tampil tetapi pemesanan menolaknya (`3213`).
 //!
 //! Yang belum ada di respons dan alasannya (tidak ditebak, anti-halu):
-//! - jadwal tersedia (AB-40): slot rekanan (A7.4) dikunci `service_external_id` milik rekanan tanpa pemetaan ke
-//!   pilihan layanan Ruang Sehat (TD-90, TD-731), sehingga slot belum dapat ditampilkan per layanan. Zona waktu
-//!   rekanan (IANA) dikirim agar label zona dapat dibentuk saat jadwal tersedia;
+//! - jadwal tersedia (AB-40) tidak disisipkan di hasil pencarian: jadwal satu layanan dibaca terpisah lewat
+//!   `GET /patient/v1/service-offers/{offer_id}/slots` (`patient_slots`, KEPUTUSAN-2061). Zona waktu rekanan (IANA)
+//!   dikirim untuk label zona;
 //! - jarak dari lokasi perangkat: dokumen tidak menetapkan aturan urutan atau radius; koordinat rekanan (bila ada)
 //!   dikirim apa adanya. Pencarian tidak memerlukan lokasi (AC3).
 
@@ -71,6 +72,8 @@ pub(super) struct PatientService {
     pub(super) description: Option<String>,
     /// Harga bayar di aplikasi untuk satu orang, tanpa PPN (sama dengan US-601); `None` = sementara tidak tersedia.
     pub(super) patient_price_idr: Option<i64>,
+    /// Dapat dipesan sekarang (`patient_price::bookable`, KEPUTUSAN-2062): harga tersedia dan "Bebas PPN".
+    pub(super) bookable: bool,
 }
 
 /// Satu rekanan beserta layanannya.
@@ -149,12 +152,19 @@ fn assemble(
         let own = services
             .iter()
             .filter(|s| s.partner_id == r.id)
-            .map(|s| PatientService {
-                offer_id: s.offer_id,
-                service_type_id: s.service_type_id,
-                name: s.name.clone(),
-                description: s.description.clone(),
-                patient_price_idr: patient_price::price_for_one_person(&PriceInputs::from(s)),
+            .map(|s| {
+                let patient_price_idr = patient_price::price_for_one_person(&PriceInputs::from(s));
+                PatientService {
+                    offer_id: s.offer_id,
+                    service_type_id: s.service_type_id,
+                    name: s.name.clone(),
+                    description: s.description.clone(),
+                    patient_price_idr,
+                    bookable: patient_price::bookable(
+                        s.tax_treatment.as_deref(),
+                        patient_price_idr,
+                    ),
+                }
             })
             .collect();
         out.push(PatientPartner {
@@ -300,6 +310,7 @@ mod tests {
             service_type_id: foundation::new_id(),
             name: "Pemeriksaan darah".into(),
             description: None,
+            tax_treatment: Some("exempt".into()),
             partner_price_idr: price,
             min_participants: price.map(|_| 1),
             max_participants: price.map(|_| 1),
@@ -341,6 +352,9 @@ mod tests {
         // 10.010 + 5% (500,5 -> 501); aturan nominal rekanan menang atas default; sisanya tidak tersedia. Layanan
         // rekanan lain tidak ikut.
         assert_eq!(prices, [Some(10_511), Some(12_510), None, None, None]);
+        // KEPUTUSAN-2062: dapat dipesan hanya bila harga tersedia (semua baris uji "Bebas PPN").
+        let bookable: Vec<bool> = got[0].services.iter().map(|s| s.bookable).collect();
+        assert_eq!(bookable, [true, true, false, false, false]);
     }
 
     // trace: US-401 AC1 (hanya klinik dan lab)

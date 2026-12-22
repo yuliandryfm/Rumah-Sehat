@@ -252,6 +252,7 @@ fn assert_exact_fields(item: &Value) {
     assert_eq!(
         keys,
         [
+            "bookable",
             "description",
             "id",
             "partner",

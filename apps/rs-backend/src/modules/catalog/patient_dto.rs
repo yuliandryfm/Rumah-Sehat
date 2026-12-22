@@ -4,8 +4,11 @@
 
 use super::patient_catalog::{PatientPartner, PatientPartnerType, PatientService};
 use super::patient_price::{OfferSort, PriceOffer};
+use super::patient_slots::PatientSlot;
 use crate::openapi::envelope_schema;
 use serde::{Deserialize, Serialize};
+use time::OffsetDateTime;
+use time::format_description::well_known::Rfc3339;
 use utoipa::{IntoParams, ToSchema};
 
 /// Jenis rekanan yang dapat dicari pasien.
@@ -80,6 +83,11 @@ pub(super) struct PatientServiceDto {
     /// harga sementara tidak tersedia (KU-08); aplikasi tidak menampilkan angka lama atau perkiraan.
     #[schema(required, example = 250000)]
     patient_price_idr: Option<i64>,
+    /// Layanan dapat dipesan sekarang: harga bayar tersedia **dan** perlakuan PPN layanan sudah ditetapkan Keuangan
+    /// sebagai "Bebas PPN" (KEPUTUSAN-2062). `false` = aplikasi menonaktifkan tombol pesan/daftar; pemesanan layanan
+    /// ini ditolak `3213` tanpa menahan slot.
+    #[schema(example = true)]
+    bookable: bool,
 }
 
 impl From<PatientService> for PatientServiceDto {
@@ -90,6 +98,7 @@ impl From<PatientService> for PatientServiceDto {
             name: s.name,
             description: s.description,
             patient_price_idr: s.patient_price_idr,
+            bookable: s.bookable,
         }
     }
 }
@@ -239,6 +248,11 @@ pub(super) struct PriceOfferDto {
     /// menampilkan angka lama atau perkiraan.
     #[schema(required)]
     patient_price_idr: Option<i64>,
+    /// Layanan dapat dipesan sekarang: harga bayar tersedia **dan** perlakuan PPN layanan sudah ditetapkan Keuangan
+    /// sebagai "Bebas PPN" (KEPUTUSAN-2062). `false` = aplikasi menonaktifkan tombol pesan/daftar; pemesanan layanan
+    /// ini ditolak `3213` tanpa menahan slot.
+    #[schema(example = true)]
+    bookable: bool,
 }
 
 impl From<PriceOffer> for PriceOfferDto {
@@ -261,6 +275,7 @@ impl From<PriceOffer> for PriceOfferDto {
                 longitude: p.longitude,
             },
             patient_price_idr: o.patient_price_idr,
+            bookable: o.bookable,
         }
     }
 }
@@ -290,5 +305,65 @@ envelope_schema!(
     /// Respons detail satu klinik atau lab.
     PatientPartnerEnvelope {
         data: PatientPartnerDto
+    }
+);
+
+/// Halaman jadwal tersedia satu layanan (US-401 AC1, US-402 AC1).
+#[derive(Debug, Deserialize, IntoParams)]
+#[serde(deny_unknown_fields)]
+#[into_params(parameter_in = Query)]
+pub(super) struct OfferSlotParams {
+    /// Cursor dari `data.next_cursor` halaman sebelumnya (kirim kembali apa adanya).
+    #[param(max_length = 80)]
+    pub(super) cursor: Option<String>,
+    /// Jumlah item (1-100, bawaan 20).
+    #[param(minimum = 1, maximum = 100)]
+    pub(super) limit: Option<i64>,
+}
+
+/// Satu jadwal tersedia di sistem rekanan untuk satu layanan.
+#[derive(Debug, Serialize, ToSchema)]
+pub(super) struct PatientSlotDto {
+    /// ID jadwal di sistem rekanan; dikirim sebagai `slot_id` saat memesan (`POST /patient/v1/clinic-lab-registrations`).
+    #[schema(example = "slot-20270301-0900")]
+    slot_id: String,
+    /// Waktu mulai (RFC 3339, UTC).
+    #[schema(example = "2027-03-01T02:00:00Z")]
+    start_at: String,
+    /// Waktu selesai (RFC 3339, UTC).
+    #[schema(example = "2027-03-01T02:30:00Z")]
+    end_at: String,
+    /// Zona waktu lokasi rekanan (nama IANA) untuk menampilkan jam dan labelnya, misalnya "WITA" (AB-40).
+    #[schema(example = "Asia/Makassar")]
+    time_zone: String,
+    /// Sisa kuota menurut salinan jadwal terakhir dari rekanan; `null` = rekanan tidak mengirim kuota. Ketersediaan
+    /// akhir diperiksa ke sistem rekanan saat memesan (KU-09).
+    #[schema(required, example = 3)]
+    available_count: Option<i32>,
+}
+
+/// Instan sebagai RFC 3339 UTC; `None` bila tidak dapat diformat (tidak terjadi untuk `timestamptz`).
+fn rfc3339(t: OffsetDateTime) -> Option<String> {
+    t.format(&Rfc3339).ok()
+}
+
+impl PatientSlotDto {
+    /// `None` bila waktu tidak dapat diformat (pemanggil menjawab galat internal).
+    pub(super) fn try_from_slot(s: PatientSlot) -> Option<Self> {
+        Some(Self {
+            slot_id: s.slot_id,
+            start_at: rfc3339(s.start_at)?,
+            end_at: rfc3339(s.end_at)?,
+            time_zone: s.time_zone,
+            available_count: s.available_count,
+        })
+    }
+}
+
+envelope_schema!(
+    /// Respons satu halaman jadwal tersedia satu layanan.
+    PatientSlotPageEnvelope {
+        page: PatientSlotDto,
+        PatientSlotPageData
     }
 );

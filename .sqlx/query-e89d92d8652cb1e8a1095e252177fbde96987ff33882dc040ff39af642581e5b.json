@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.lab_result (id, created_at, patient_order_id, order_kind, partner_id, external_result_id, data_key_id) VALUES ($1, $2, $3, 'lab_registration', $4, $5, $6)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz",
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e89d92d8652cb1e8a1095e252177fbde96987ff33882dc040ff39af642581e5b"
+}

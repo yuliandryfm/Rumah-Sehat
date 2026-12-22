@@ -10,7 +10,8 @@
 //! - [`quote_with_partner_price`]: harga bayar satu orang dari harga rekanan lain (jawaban pemeriksaan sinkron AB-15)
 //!   dengan margin yang sama, supaya pemanggil tidak menghitung margin sendiri.
 //! - [`booking_slot`]: slot aktif rekanan (A7.4) untuk pemesanan pasien; kunci = `partner_id` dari pilihan layanan
-//!   (bukan dari masukan) + ID slot di sistem rekanan.
+//!   (bukan dari masukan) + ID pilihan layanan sebagai `service_external_id` (KEPUTUSAN-2061) + ID slot di sistem
+//!   rekanan, sehingga slot layanan lain di rekanan yang sama tidak dapat dipesan.
 //! - [`partner_cards`]: nama dan alamat rekanan untuk riwayat pesanan, termasuk rekanan yang kemudian terhapus atau
 //!   tidak aktif (riwayat tetap menunjuk rekanannya).
 //! - [`partner_integrations`]: status integrasi rekanan pelaksana pesanan korporat untuk penanda backoffice (pesanan ke
@@ -63,6 +64,19 @@ pub struct RegistrationOffer {
     pub partner_type: BookingPartnerType,
     /// Harga bayar satu orang; `None` = harga sementara tidak tersedia.
     pub price: Option<OfferUnitPrice>,
+    /// Perlakuan PPN jenis layanan; `None` = belum ditandai Keuangan atau kode tidak dikenal (KEPUTUSAN-1140).
+    pub tax_treatment: Option<TaxTreatment>,
+}
+
+impl RegistrationOffer {
+    /// Dapat dipesan sekarang (KEPUTUSAN-2062/2063), aturan yang sama dengan penanda `bookable` di katalog pasien
+    /// (`patient_price::bookable`): harga tersedia dan "Bebas PPN". Pemesanan menolak selainnya sebelum slot ditahan.
+    pub fn bookable(&self) -> bool {
+        super::patient_price::bookable(
+            self.tax_treatment.map(TaxTreatment::as_str),
+            self.price.map(|p| p.unit_price_idr),
+        )
+    }
 }
 
 /// Nama dan alamat rekanan untuk tampilan pesanan.
@@ -85,6 +99,7 @@ struct OfferRow {
     service_name: String,
     partner_id: Uuid,
     partner_type: String,
+    tax_treatment: Option<String>,
     partner_service_price_id: Option<Uuid>,
     partner_price_idr: Option<i64>,
     min_participants: Option<i32>,
@@ -144,7 +159,7 @@ pub(super) async fn registration_offer(
 ) -> Result<Option<RegistrationOffer>, CatalogError> {
     let row = sqlx::query_as!(
         OfferRow,
-        r#"SELECT o.id AS offer_id, st.name AS service_name, p.id AS partner_id, p.partner_type,
+        r#"SELECT o.id AS offer_id, st.name AS service_name, p.id AS partner_id, p.partner_type, st.tax_treatment,
                   pr.id AS "partner_service_price_id?",
                   pr.price_idr AS "partner_price_idr?",
                   pr.min_participants AS "min_participants?",
@@ -193,6 +208,7 @@ pub(super) async fn registration_offer(
         partner_id: r.partner_id,
         partner_type,
         price,
+        tax_treatment: r.tax_treatment.as_deref().and_then(TaxTreatment::parse),
     }))
 }
 
@@ -232,18 +248,23 @@ pub(super) fn quote_with_partner_price(
     )
 }
 
-/// Slot aktif `external_id` milik rekanan `partner_id` (`None` bila tidak ada, terhapus, atau milik rekanan lain).
+/// Slot aktif `external_id` milik rekanan `partner_id` untuk pilihan layanan `offer_id` (`service_external_id` = ID
+/// pilihan layanan Ruang Sehat, KEPUTUSAN-2061). `None` bila tidak ada, terhapus, milik rekanan lain, atau milik
+/// layanan lain (gagal-tertutup).
 pub(super) async fn booking_slot(
     pool: &PgPool,
     partner_id: Uuid,
+    offer_id: Uuid,
     external_id: &str,
 ) -> Result<Option<PartnerSlotView>, CatalogError> {
+    let service_external_id = offer_id.hyphenated().to_string();
     Ok(sqlx::query_as!(
         PartnerSlotView,
         "SELECT external_id, service_external_id, start_at, end_at, time_zone, capacity, available_count, synced_at \
            FROM app.partner_slot \
-          WHERE partner_id = $1 AND external_id = $2 AND deleted_at IS NULL",
+          WHERE partner_id = $1 AND service_external_id = $2 AND external_id = $3 AND deleted_at IS NULL",
         partner_id,
+        service_external_id,
         external_id,
     )
     .fetch_optional(pool)
@@ -312,6 +333,7 @@ mod tests {
             service_name: "Cek darah".into(),
             partner_id: new_id(),
             partner_type: "lab".into(),
+            tax_treatment: Some("exempt".into()),
             partner_service_price_id: price.map(|_| new_id()),
             partner_price_idr: price,
             min_participants: price.map(|_| min),

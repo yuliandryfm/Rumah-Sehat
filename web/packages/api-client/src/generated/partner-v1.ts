@@ -28,6 +28,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/partner/v1/lab-result-files": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Slot unggah PDF hasil lab milik rekanan pemanggil (US-901; ADR-014 butir 2, ADR-018 butir 2). Unggah berkas langsung
+         *     ke `url` sebelum slot kedaluwarsa, lalu kirim `POST /partner/v1/lab-results` dengan `upload_slot_id`. Isi diperiksa
+         *     saat hasil dikirim (jenis dari isi, ukuran, PDF berkonten aktif ditolak).
+         */
+        post: operations["partner_lab_result_file_slot_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/partner/v1/lab-results": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Hasil lab berupa PDF untuk satu pendaftaran lab milik rekanan pemanggil (US-901 AC1-AC3). Hasil hanya diterima untuk
+         *     pendaftaran "Check-in" atau "Selesai"; nomor pesanan yang tidak dikenal, milik rekanan lain, atau bukan pendaftaran
+         *     lab dijawab sama (ADR-014 butir 3). `external_result_id` yang sudah pernah dikirim = koreksi (versi baru, alasan
+         *     wajib); versi lama tetap tersimpan dan ditandai sudah dikoreksi. Pasien diberi tahu tanpa nilai hasil (AB-73). Wajib
+         *     `Idempotency-Key`: kiriman ulang dengan kunci dan isi sama mengembalikan hasil sama tanpa versi kedua.
+         */
+        post: operations["partner_lab_result_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/partner/v1/registration-status": {
         parameters: {
             query?: never;
@@ -160,6 +204,68 @@ export interface components {
              */
             message: string;
         };
+        /** @description Permintaan slot unggah PDF hasil lab. */
+        LabResultFileSlotRequest: {
+            /**
+             * @description Jenis yang dinyatakan: hanya `application/pdf` (isi tetap diperiksa saat hasil dikirim).
+             * @example application/pdf
+             */
+            content_type: string;
+            /**
+             * Format: int64
+             * @description Ukuran berkas (byte), 1-10.485.760.
+             * @example 204800
+             */
+            size_bytes: number;
+        };
+        /** @description Hasil yang tersimpan (kiriman ulang dengan kunci yang sama mengembalikan isi yang sama). Tanpa data pribadi. */
+        LabResultReceivedDto: {
+            /** @example HSL-0001 */
+            external_result_id: string;
+            /** @example RS-270301-7KQ2MX */
+            order_number: string;
+            /**
+             * Format: date-time
+             * @description Waktu pesan diterima (jam server).
+             * @example 2027-03-01T02:05:00Z
+             */
+            received_at: string;
+            /**
+             * Format: int32
+             * @description Versi tersimpan: 1 = hasil baru, lebih dari 1 = koreksi.
+             * @example 1
+             */
+            version: number;
+        };
+        /** @description Hasil lab yang tersimpan. */
+        LabResultReceivedEnvelope: {
+            data: components["schemas"]["LabResultReceivedDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /** @description Hasil lab satu pendaftaran lab. Tanpa `partner_id`: rekanan dari kredensial. */
+        LabResultRequest: {
+            /**
+             * @description Wajib untuk koreksi (hasil dengan `external_result_id` ini sudah pernah dikirim), dilarang untuk hasil baru;
+             *     1-500 karakter. Disimpan terenkripsi.
+             * @example Koreksi satuan hemoglobin
+             */
+            correction_reason?: string | null;
+            /**
+             * @description ID hasil di sistem lab (unik per pendaftaran). Mengirim ID yang sama lagi = koreksi hasil itu.
+             * @example HSL-0001
+             */
+            external_result_id: string;
+            /**
+             * @description Nomor pesanan Ruang Sehat untuk pendaftaran lab milik rekanan ini.
+             * @example RS-270301-7KQ2MX
+             */
+            order_number: string;
+            /**
+             * @description Slot dari `POST /partner/v1/lab-result-files` yang berkas PDF-nya sudah diunggah.
+             * @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b
+             */
+            upload_slot_id: string;
+        };
         /** @description Kehadiran satu peserta. */
         PartnerAttendanceRecordDto: {
             /**
@@ -207,6 +313,11 @@ export interface components {
          * @enum {string}
          */
         PartnerAttendanceStatusDto: "attended" | "absent";
+        /** @description Pasangan nama-nilai (field formulir POST atau header PUT); bagian dari tanda tangan URL unggah: tanpa `Debug`. */
+        PartnerNameValueDto: {
+            name: string;
+            value: string;
+        };
         /**
          * @description Status pendaftaran yang dikirim sistem rekanan.
          * @enum {string}
@@ -280,6 +391,36 @@ export interface components {
         /** @description Hasil pesan status pendaftaran. */
         PartnerRegistrationStatusResultEnvelope: {
             data: components["schemas"]["PartnerRegistrationStatusResultDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /**
+         * @description Cara unggah langsung ke object storage.
+         * @enum {string}
+         */
+        PartnerUploadMethodDto: "post" | "put";
+        /** @description Slot unggah yang diterbitkan. `url`, `fields`, dan `headers` rahasia berumur pendek: jangan dicatat. */
+        PartnerUploadSlotDto: {
+            /**
+             * Format: date-time
+             * @description Kedaluwarsa slot dan URL.
+             * @example 2027-03-01T02:10:00Z
+             */
+            expires_at: string;
+            /** @description Field formulir (POST); kosong untuk PUT. */
+            fields: components["schemas"]["PartnerNameValueDto"][];
+            /** @description Header wajib (PUT); kosong untuk POST. */
+            headers: components["schemas"]["PartnerNameValueDto"][];
+            method: components["schemas"]["PartnerUploadMethodDto"];
+            /**
+             * @description ID slot; dikirim di `POST /partner/v1/lab-results` setelah berkas diunggah.
+             * @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b
+             */
+            upload_slot_id: string;
+            url: string;
+        };
+        /** @description Slot unggah PDF hasil lab. */
+        PartnerUploadSlotEnvelope: {
+            data: components["schemas"]["PartnerUploadSlotDto"];
             metadata: components["schemas"]["SuccessMetadata"];
         };
         /**
@@ -546,6 +687,230 @@ export interface operations {
                 };
             };
             /** @description 1001: isian tidak valid (jumlah catatan, rujukan bukan UUID, berulang, atau tidak dikenal untuk rekanan ini, status tidak dikenal); seluruh pesan ditolak. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 1006: batas laju klien terlampaui. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 9001: galat tak terduga. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 9003: layanan tidak tersedia; kirim ulang dengan kunci yang sama. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    partner_lab_result_file_slot_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Maks. 524.288 byte. */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LabResultFileSlotRequest"];
+            };
+        };
+        responses: {
+            /** @description Slot unggah diterbitkan. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PartnerUploadSlotEnvelope"];
+                };
+            };
+            /** @description 1003: JSON tidak sah atau badan tidak terbaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 2001: token tidak sah, bukan realm integrasi, atau klien tidak aktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3001: Partner Integration API tidak diaktifkan di lingkungan ini. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 1005: badan melebihi 524.288 byte, atau ukuran berkas yang dinyatakan melebihi 10.485.760 byte. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 1004: Content-Type bukan application/json, atau jenis berkas yang dinyatakan bukan application/pdf. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 1001: isian tidak valid (ukuran 0). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 1006: batas laju klien terlampaui. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 9001: galat tak terduga. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 9003: layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    partner_lab_result_create: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Kunci unik per pesan dari rekanan: 1-128 karakter ASCII terlihat. Dipakai ulang hanya untuk mengirim ulang pesan yang sama. */
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Maks. 524.288 byte. */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LabResultRequest"];
+            };
+        };
+        responses: {
+            /** @description Hasil tersimpan (atau kiriman ulang pesan yang sama). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LabResultReceivedEnvelope"];
+                };
+            };
+            /** @description 1003: JSON tidak sah, Idempotency-Key tidak ada atau tidak sah, atau badan tidak terbaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 2001: token tidak sah, bukan realm integrasi, atau klien tidak aktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3001: Partner Integration API tidak diaktifkan di lingkungan ini. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3006: Idempotency-Key sudah dipakai dengan isi berbeda. 3225: pendaftaran belum atau tidak lagi menerima hasil (belum check-in, belum dibayar, kedaluwarsa, dibatalkan, pasien tidak hadir). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 1005: badan melebihi 524.288 byte, atau berkas di slot melebihi 10.485.760 byte (slot tidak dapat dipakai lagi). */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 1004: Content-Type bukan application/json, atau isi berkas bukan PDF yang aman (bukan PDF, terenkripsi, atau berkonten aktif; slot tidak dapat dipakai lagi). */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 1001: isian tidak valid (nomor pesanan tidak dikenal untuk rekanan ini, slot tidak dikenal/sudah dipakai/kedaluwarsa/belum diunggah, alasan koreksi wajib atau dilarang). */
             422: {
                 headers: {
                     [name: string]: unknown;

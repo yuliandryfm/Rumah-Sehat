@@ -228,6 +228,26 @@ pub fn corporate_service_scheduled() -> Notification {
     )
 }
 
+/// Hasil lab tersedia atau dikoreksi lab rekanan (US-901 AC2, AC3; matriks EP-10 baris "Hasil lab tersedia atau
+/// dikoreksi": email dan di dalam aplikasi). Tanpa nama pemeriksaan, nilai, rekanan, penerima layanan, atau alasan koreksi
+/// (AB-73); hasil dibuka di aplikasi setelah login. Teks DRAF netral `[TIDAK DIKETAHUI]` (TD-135); wajib diganti teks yang
+/// disetujui user sebelum production.
+pub fn lab_result_available(corrected: bool) -> Notification {
+    if corrected {
+        Notification::from_catalog(
+            "Hasil lab Anda diperbarui",
+            "Hasil lab diperbarui",
+            "Laboratorium mengirim pembaruan untuk hasil lab Anda. Buka aplikasi untuk melihat hasil terbaru.",
+        )
+    } else {
+        Notification::from_catalog(
+            "Hasil lab Anda sudah tersedia",
+            "Hasil lab sudah tersedia",
+            "Hasil lab Anda sudah dapat dilihat. Buka aplikasi untuk melihat dan mengunduhnya.",
+        )
+    }
+}
+
 /// Seluruh templat katalog (untuk test lintas templat).
 pub fn all() -> Vec<Notification> {
     vec![
@@ -249,5 +269,7 @@ pub fn all() -> Vec<Notification> {
         corporate_service_rescheduled(),
         corporate_order_scheduled(),
         corporate_service_scheduled(),
+        lab_result_available(false),
+        lab_result_available(true),
     ]
 }

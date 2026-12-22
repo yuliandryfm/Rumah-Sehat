@@ -251,6 +251,11 @@ tables = [
   "order_price_lock",
 ]
 
+# Hasil lab (kode modul 09; US-901 slice 1, US-902): hasil lab per pendaftaran lab dan versinya (DD A10.7, A10.8).
+# Pendaftaran dibaca lewat ordering::api, berkas PDF lewat platform::api, DEK lewat crate crypto.
+[modules.lab_result]
+tables = ["lab_result", "lab_result_version"]
+
 # Halaman Audit Log (US-1502; kode modul 14): hanya membaca database audit lewat crate audit-store (login
 # rs_audit_reader_login), tanpa tabel database aplikasi.
 [modules.audit_log]

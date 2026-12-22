@@ -1,7 +1,7 @@
 //! Galat Partner Integration API dan pemetaannya ke kode umum terdaftar (coding-standards §3.2,
 //! docs/05-response-codes.md §3). Kasus US-1401/US-1402 tertampung kode umum; kehadiran peserta korporat (US-1917 AC4)
 //! memakai kode modul korporat `3290`/`3291` yang sama dengan Back Office; status pendaftaran klinik/lab (US-404)
-//! memakai `3223`/`3224`.
+//! memakai `3223`/`3224`; hasil lab untuk pendaftaran yang belum/tidak lagi menerima hasil (US-901) memakai `3225`.
 
 use envelope::{ApiError, FieldError, ResponseCode, codes};
 use std::fmt;
@@ -30,6 +30,8 @@ pub(super) enum GatewayError {
     RegistrationNotServiceDay,
     /// Status pendaftaran tidak mengizinkan transisi dari rekanan (409 `3224`, US-404 AC4, US-1404 AC2).
     RegistrationStatusNotAllowed,
+    /// Pendaftaran lab belum atau tidak lagi menerima hasil (409 `3225`, US-901).
+    LabResultNotAccepted,
     /// Batas laju per klien rekanan terlampaui (429 `1006`, ADR-014 butir 7).
     RateLimited,
     /// Database tidak tersedia (503 `9003`); rekanan mencoba lagi dengan kunci yang sama.
@@ -60,6 +62,7 @@ impl fmt::Display for GatewayError {
             Self::AttendanceBeforeServiceDay => f.write_str("hari layanan belum tiba"),
             Self::RegistrationNotServiceDay => f.write_str("bukan tanggal jadwal"),
             Self::RegistrationStatusNotAllowed => f.write_str("transisi status tidak diizinkan"),
+            Self::LabResultNotAccepted => f.write_str("pendaftaran tidak menerima hasil lab"),
             Self::RateLimited => f.write_str("terlalu banyak permintaan"),
             Self::Unavailable => f.write_str("layanan tidak tersedia"),
             Self::Internal(what) => write!(f, "galat internal: {what}"),
@@ -82,6 +85,7 @@ impl ApiError for GatewayError {
             Self::AttendanceBeforeServiceDay => codes::CORPORATE_ATTENDANCE_BEFORE_SERVICE_DAY,
             Self::RegistrationNotServiceDay => codes::REGISTRATION_CHECK_IN_NOT_SERVICE_DAY,
             Self::RegistrationStatusNotAllowed => codes::REGISTRATION_STATUS_NOT_ALLOWED,
+            Self::LabResultNotAccepted => codes::LAB_RESULT_NOT_ACCEPTED,
             Self::RateLimited => codes::RATE_LIMITED,
             Self::Unavailable => codes::UNAVAILABLE,
             Self::Internal(_) => codes::INTERNAL,
@@ -114,6 +118,7 @@ mod tests {
             (GatewayError::AttendanceBeforeServiceDay, "3291", 409),
             (GatewayError::RegistrationNotServiceDay, "3223", 409),
             (GatewayError::RegistrationStatusNotAllowed, "3224", 409),
+            (GatewayError::LabResultNotAccepted, "3225", 409),
             (GatewayError::RateLimited, "1006", 429),
             (GatewayError::Unavailable, "9003", 503),
             (GatewayError::Internal("x"), "9001", 500),

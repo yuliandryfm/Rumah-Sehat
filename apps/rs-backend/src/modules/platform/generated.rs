@@ -122,11 +122,11 @@ pub async fn record_generated_file(
         conn,
         &repo::NewStoredFile {
             id,
-            actor_account_id,
+            actor_account_id: Some(actor_account_id),
             bucket: file.purpose.bucket().as_str(),
             object_key: &file.object_key,
             category: file.purpose.category(),
-            owner_account_id,
+            owner_account_id: Some(owner_account_id),
             container_type: container.map(|c| c.container_type.as_str()),
             container_id: container.map(|c| c.container_id),
             mime_type: file.format.mime(),

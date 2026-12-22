@@ -67,6 +67,7 @@ pub(super) fn router() -> PolicyRouter<AppState> {
         .routes(Policy::partner_client(), routes!(slot_read))
         .routes(Policy::partner_client(), routes!(corporate_attendance))
         .routes(Policy::partner_client(), routes!(registration_status))
+        .merge(super::lab_http::router())
 }
 
 /// Satu slot di pesan perubahan.
@@ -208,7 +209,7 @@ envelope_schema!(
     SlotEnvelope { data: SlotDto }
 );
 
-fn no_store(mut r: Response) -> Response {
+pub(super) fn no_store(mut r: Response) -> Response {
     r.headers_mut()
         .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
     r
@@ -220,7 +221,7 @@ fn ok<T: Serialize>(cid: CorrelationId, d: T) -> Response {
 
 /// Jawaban `200` untuk pesan rekanan yang diterima, sekaligus mencatat sinkron berhasil (US-1405 AC1, A18.6). Gagal
 /// mencatat tidak mengubah jawaban.
-async fn accepted<T: Serialize>(
+pub(super) async fn accepted<T: Serialize>(
     state: &AppState,
     cid: CorrelationId,
     client: &PartnerClient,
@@ -253,7 +254,7 @@ fn error_detail(e: &GatewayError) -> Option<Value> {
 
 /// Menolak pesan rekanan terautentikasi dan mencatatnya di log galat integrasi (US-1402 AC2). Kegagalan pencatatan tidak
 /// mengubah jawaban.
-async fn reject(
+pub(super) async fn reject(
     state: &AppState,
     cid: CorrelationId,
     client: &PartnerClient,
@@ -285,12 +286,12 @@ async fn reject(
     fail(state, cid, e)
 }
 
-fn services(state: &AppState) -> Result<&PartnerApiServices, GatewayError> {
+pub(super) fn services(state: &AppState) -> Result<&PartnerApiServices, GatewayError> {
     // Penegak menjawab 404 lebih dulu bila API tidak diaktifkan; ini pertahanan berlapis.
     state.partner_api().ok_or(GatewayError::NotFound)
 }
 
-fn rate_limit(
+pub(super) fn rate_limit(
     services: &PartnerApiServices,
     client: &PartnerClient,
     route: &str,
@@ -325,23 +326,42 @@ fn is_json(headers: &HeaderMap) -> bool {
 }
 
 /// Pesan masuk yang sudah dibaca: kunci idempotensi, hash permintaan, dan byte badan asli.
-struct Inbound {
-    key: String,
-    hash: [u8; 32],
-    body: Bytes,
+pub(super) struct Inbound {
+    pub(super) key: String,
+    pub(super) hash: [u8; 32],
+    pub(super) body: Bytes,
 }
 
-async fn read_message(
+pub(super) async fn read_message(
     services: &PartnerApiServices,
     request: Request,
 ) -> Result<Inbound, GatewayError> {
     let (parts, body) = request.into_parts();
     let key = idempotency_key(&parts.headers)?;
-    if !is_json(&parts.headers) {
+    let body = read_body(services, &parts.headers, body).await?;
+    let hash = domain::request_hash(parts.method.as_str(), parts.uri.path(), &body);
+    Ok(Inbound { key, hash, body })
+}
+
+/// Badan JSON permintaan tanpa kunci idempotensi: permintaan yang jawabannya tidak disimpan (slot unggah berkas, yang
+/// memuat URL bertanda tangan). Batas jenis, ukuran, dan waktu baca sama dengan pesan berkunci.
+pub(super) async fn read_unkeyed(
+    services: &PartnerApiServices,
+    request: Request,
+) -> Result<Bytes, GatewayError> {
+    let (parts, body) = request.into_parts();
+    read_body(services, &parts.headers, body).await
+}
+
+async fn read_body(
+    services: &PartnerApiServices,
+    headers: &HeaderMap,
+    body: axum::body::Body,
+) -> Result<Bytes, GatewayError> {
+    if !is_json(headers) {
         return Err(GatewayError::UnsupportedMediaType);
     }
-    let declared = parts
-        .headers
+    let declared = headers
         .get(CONTENT_LENGTH)
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.parse::<u64>().ok());
@@ -353,20 +373,18 @@ async fn read_message(
         Limited::new(body, MAX_BODY_BYTES).collect(),
     )
     .await;
-    let body = match read {
-        Err(_) => return Err(GatewayError::BadRequest),
+    match read {
+        Err(_) => Err(GatewayError::BadRequest),
         Ok(Err(e)) if e.downcast_ref::<LengthLimitError>().is_some() => {
-            return Err(GatewayError::PayloadTooLarge);
+            Err(GatewayError::PayloadTooLarge)
         }
-        Ok(Err(_)) => return Err(GatewayError::BadRequest),
-        Ok(Ok(collected)) => collected.to_bytes(),
-    };
-    let hash = domain::request_hash(parts.method.as_str(), parts.uri.path(), &body);
-    Ok(Inbound { key, hash, body })
+        Ok(Err(_)) => Err(GatewayError::BadRequest),
+        Ok(Ok(collected)) => Ok(collected.to_bytes()),
+    }
 }
 
 /// JSON tidak sah = `400` `1003`; isian hilang, bertipe salah, atau tidak dikenal (termasuk `partner_id`) = `422` `1001`.
-fn parse<T: serde::de::DeserializeOwned>(body: &[u8]) -> Result<T, GatewayError> {
+pub(super) fn parse<T: serde::de::DeserializeOwned>(body: &[u8]) -> Result<T, GatewayError> {
     serde_json::from_slice(body).map_err(|e| match e.classify() {
         serde_json::error::Category::Data => GatewayError::Validation(vec![FieldError::new(
             "$",

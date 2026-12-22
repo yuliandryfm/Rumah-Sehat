@@ -41,7 +41,7 @@ export const KOLOM_BERKAS: readonly { readonly nama: string; readonly wajib: str
   { nama: "email", wajib: "Email atau nomor HP", ket: "Salah satu dari email atau nomor HP wajib diisi." },
   { nama: "nomor_hp", wajib: "Email atau nomor HP", ket: "Contoh 081234567890 atau +6281234567890. Di Excel, format kolom ini sebagai Teks agar angka 0 di depan tidak hilang." },
   { nama: "tanggal_lahir", wajib: "Wajib", ket: "Format TTTT-BB-HH, contoh 1990-05-17. Di Excel boleh berupa sel tanggal. Peserta harus berusia 18 tahun atau lebih." },
-  { nama: "nomor_induk_karyawan", wajib: "Opsional", ket: "Nomor induk dari sistem HR Anda." },
+  { nama: "nomor_induk_karyawan", wajib: "Opsional", ket: "Nomor induk dari sistem HR Anda. Bila ada yang diawali 0, format kolom ini sebagai Teks di Excel agar angka 0 di depan tidak hilang." },
 ];
 
 export type StatusBaris = "new" | "matched" | "invalid" | "duplicate";

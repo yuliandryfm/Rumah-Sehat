@@ -6,7 +6,8 @@
 //!
 //! Skenario: ringkasan pembayaran (QRIS tanpa biaya transaksi, VA dengan biaya, AB-12), bayar QRIS lewat halaman
 //! simulasi → pesanan "Terkonfirmasi" satu kali (notifikasi ganda tanpa efek) dengan E-08/E-09; kiriman ulang idempoten
-//! dan `3006`; total berubah `3212`; metode tidak tersedia `3211`; layanan belum bebas PPN `3213`; tanpa layanan
+//! dan `3006`; total berubah `3212`; metode tidak tersedia `3211`; layanan belum bebas PPN `3213` (sudah saat memesan,
+//! KEPUTUSAN-2063, dan saat membayar bila perlakuan PPN berubah sesudah pemesanan); tanpa layanan
 //! pembayaran `3213`; batas bayar habis `3210`; pesanan pasien lain `404` sebelum isian dinilai; berganti metode
 //! menutup instruksi lama; hasil gagal membuka pilihan metode lagi; nominal berbeda → pesanan "Kedaluwarsa" tanpa
 //! capture; job kedaluwarsa PB-07 (TD-749 butir d) menjadikan pesanan "Kedaluwarsa", menutup instruksi, melepas
@@ -531,11 +532,12 @@ impl World {
         sqlx::query(
             "INSERT INTO app.partner_slot (id, partner_id, service_external_id, external_id, start_at, end_at, time_zone, \
                                            capacity, available_count, synced_at) \
-             VALUES ($1, $2, 'svc-umum', $3, now() + interval '1 day', now() + interval '1 day 30 minutes', \
+             VALUES ($1, $2, $3, $4, now() + interval '1 day', now() + interval '1 day 30 minutes', \
                      'Asia/Jakarta', 4, 2, now())",
         )
         .bind(new_id())
         .bind(partner_id)
+        .bind(offer_id.hyphenated().to_string())
         .bind(&slot)
         .execute(&self.app)
         .await
@@ -543,15 +545,9 @@ impl World {
         (partner_id, offer_id, slot)
     }
 
-    /// Pesanan "Menunggu pembayaran" lewat rute pemesanan sungguhan.
-    async fn order(&self, p: &Patient, tax: Option<&str>) -> Order {
-        self.order_for(p, p.owner, tax).await
-    }
-
-    /// Pesanan "Menunggu pembayaran" untuk penerima layanan `recipient` milik `p`.
-    async fn order_for(&self, p: &Patient, recipient: Uuid, tax: Option<&str>) -> Order {
-        let (partner_id, offer_id, slot) = self.offer(tax).await;
-        let r = common::request_json(
+    /// Memesan `slot` pilihan layanan `offer_id` untuk penerima layanan `recipient` lewat rute pemesanan sungguhan.
+    async fn book(&self, p: &Patient, recipient: Uuid, offer_id: Uuid, slot: &str) -> Resp {
+        common::request_json(
             self.addr,
             "POST",
             BOOK,
@@ -566,7 +562,18 @@ impl World {
                 "quoted_price_idr": PRICE,
             }),
         )
-        .await;
+        .await
+    }
+
+    /// Pesanan "Menunggu pembayaran" lewat rute pemesanan sungguhan.
+    async fn order(&self, p: &Patient, tax: Option<&str>) -> Order {
+        self.order_for(p, p.owner, tax).await
+    }
+
+    /// Pesanan "Menunggu pembayaran" untuk penerima layanan `recipient` milik `p`.
+    async fn order_for(&self, p: &Patient, recipient: Uuid, tax: Option<&str>) -> Order {
+        let (partner_id, offer_id, slot) = self.offer(tax).await;
+        let r = self.book(p, recipient, offer_id, &slot).await;
         assert_eq!((r.status, rc(&r).as_str()), (201, "0000"), "{}", r.body);
         Order {
             id: r.json()["data"]["order_id"]
@@ -920,7 +927,8 @@ async fn patient_pays_with_qris_via_simulation_and_the_order_is_confirmed_once()
 }
 
 // trace: US-801 AC5 (total berubah = minta persetujuan ulang), US-802 AC1 (metode yang tersedia saja), KU-03 (pesanan
-// pasien lain 404 tanpa efek), KEPUTUSAN-669 (layanan belum bebas PPN: gagal-tertutup), KU-05 (idempotensi)
+// pasien lain 404 tanpa efek), KEPUTUSAN-669 (layanan belum bebas PPN: gagal-tertutup), KEPUTUSAN-2063 (ditolak
+// sejak memesan), KU-05 (idempotensi)
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn payment_requests_fail_closed_without_effect() {
     let w = world(Payments::Simulation).await;
@@ -975,9 +983,42 @@ async fn payment_requests_fail_closed_without_effect() {
     );
     assert_eq!(w.counts(o.id).await, (0, 0, 0));
 
-    // Layanan yang belum ditandai bebas PPN: tidak ada metode, bayar 3213 (PPN pasien belum diputuskan).
+    // Layanan yang belum ditandai bebas PPN tidak dapat dipesan: 3213 saat memesan, tanpa pesanan (KEPUTUSAN-2063).
     for tax in [None, Some("taxable")] {
-        let t = w.order(&p, tax).await;
+        let (_, offer_id, slot) = w.offer(tax).await;
+        let r = w.book(&p, p.owner, offer_id, &slot).await;
+        assert_eq!((r.status, rc(&r).as_str()), (409, "3213"), "{}", r.body);
+        let orders: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM app.appointment WHERE partner_service_offer_id = $1",
+        )
+        .bind(offer_id)
+        .fetch_one(&w.app)
+        .await
+        .unwrap();
+        assert_eq!(orders, 0);
+    }
+
+    // Perlakuan PPN berubah sesudah pemesanan (pertahanan berlapis pembayaran): tidak ada metode, bayar 3213 (PPN
+    // pasien belum diputuskan, KEPUTUSAN-669).
+    for tax in [None, Some("taxable")] {
+        let (partner_id, offer_id, slot) = w.offer(Some("exempt")).await;
+        let r = w.book(&p, p.owner, offer_id, &slot).await;
+        assert_eq!((r.status, rc(&r).as_str()), (201, "0000"), "{}", r.body);
+        let t: Uuid = r.json()["data"]["order_id"]
+            .as_str()
+            .unwrap()
+            .parse()
+            .unwrap();
+        sqlx::query(
+            "UPDATE app.service_type SET tax_treatment = $2 \
+              WHERE id = (SELECT service_type_id FROM app.partner_service_offer WHERE id = $1)",
+        )
+        .bind(offer_id)
+        .bind(tax)
+        .execute(&w.owner)
+        .await
+        .unwrap();
+        let t = Order { id: t, partner_id };
         let topts = w.options(&p, t.id).await;
         assert_eq!(
             (

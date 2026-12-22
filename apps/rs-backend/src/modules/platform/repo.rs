@@ -5,6 +5,7 @@
 //! (`consumed_at`, tombstone) → dihapus pembersih setelah `expires_at` + jeda, bersama semua versi objek
 //! mentahnya. Selama tombstone, URL unggah lama yang masih berlaku tidak dapat lagi menghasilkan berkas.
 
+use super::domain::SlotOwner;
 use foundation::Uuid;
 use sqlx::{PgConnection, PgPool};
 use time::OffsetDateTime;
@@ -14,6 +15,7 @@ pub(super) struct SlotRow {
     pub(super) id: Uuid,
     pub(super) expires_at: OffsetDateTime,
     pub(super) owner_account_id: Option<Uuid>,
+    pub(super) owner_partner_id: Option<Uuid>,
     pub(super) bucket: String,
     pub(super) object_key: String,
     pub(super) allowed_mime_type: String,
@@ -28,7 +30,8 @@ pub(super) struct NewSlot<'a> {
     /// Waktu pembuatan menurut jam aplikasi (sumber waktu yang sama dengan hitungan kuota).
     pub(super) created_at: OffsetDateTime,
     pub(super) expires_at: OffsetDateTime,
-    pub(super) owner_account_id: Uuid,
+    /// Akun atau rekanan pemilik (DD A19.5, `ck_upload_slot_owner`).
+    pub(super) owner: SlotOwner,
     pub(super) bucket: &'a str,
     pub(super) object_key: &'a str,
     pub(super) allowed_mime_type: &'a str,
@@ -36,18 +39,21 @@ pub(super) struct NewSlot<'a> {
 }
 
 pub(super) async fn insert_slot(pool: &PgPool, slot: &NewSlot<'_>) -> Result<(), sqlx::Error> {
+    let (owner_account_id, owner_partner_id) = slot.owner.columns();
     sqlx::query!(
         "INSERT INTO app.upload_slot \
-           (id, created_at, expires_at, owner_account_id, bucket, object_key, allowed_mime_type, max_size_bytes) \
-         VALUES ($1, $8, $2, $3, $4, $5, $6, $7)",
+           (id, created_at, expires_at, owner_account_id, owner_partner_id, bucket, object_key, allowed_mime_type, \
+            max_size_bytes) \
+         VALUES ($1, $8, $2, $3, $9, $4, $5, $6, $7)",
         slot.id,
         slot.expires_at,
-        slot.owner_account_id,
+        owner_account_id,
         slot.bucket,
         slot.object_key,
         slot.allowed_mime_type,
         slot.max_size_bytes,
         slot.created_at,
+        owner_partner_id,
     )
     .execute(pool)
     .await?;
@@ -57,8 +63,8 @@ pub(super) async fn insert_slot(pool: &PgPool, slot: &NewSlot<'_>) -> Result<(),
 pub(super) async fn find_slot(pool: &PgPool, id: Uuid) -> Result<Option<SlotRow>, sqlx::Error> {
     sqlx::query_as!(
         SlotRow,
-        "SELECT id, expires_at, owner_account_id, bucket, object_key, allowed_mime_type, max_size_bytes, \
-                consumed_at, sanitized_object_key \
+        "SELECT id, expires_at, owner_account_id, owner_partner_id, bucket, object_key, allowed_mime_type, \
+                max_size_bytes, consumed_at, sanitized_object_key \
          FROM app.upload_slot WHERE id = $1",
         id,
     )
@@ -72,18 +78,21 @@ pub(super) async fn find_slot(pool: &PgPool, id: Uuid) -> Result<Option<SlotRow>
 pub(super) async fn claim_slot(
     pool: &PgPool,
     id: Uuid,
-    owner: Uuid,
+    owner: SlotOwner,
     sanitized_object_key: &str,
     now: OffsetDateTime,
 ) -> Result<bool, sqlx::Error> {
+    let (owner_account_id, owner_partner_id) = owner.columns();
     let r = sqlx::query!(
         "UPDATE app.upload_slot SET sanitized_object_key = $3 \
-         WHERE id = $1 AND owner_account_id = $2 AND consumed_at IS NULL \
+         WHERE id = $1 AND owner_account_id IS NOT DISTINCT FROM $2 \
+           AND owner_partner_id IS NOT DISTINCT FROM $5 AND consumed_at IS NULL \
            AND sanitized_object_key IS NULL AND expires_at > $4",
         id,
-        owner,
+        owner_account_id,
         sanitized_object_key,
         now,
+        owner_partner_id,
     )
     .execute(pool)
     .await?;
@@ -132,18 +141,21 @@ pub(super) async fn close_slot(
 pub(super) async fn consume_slot(
     conn: &mut PgConnection,
     id: Uuid,
-    owner: Uuid,
+    owner: SlotOwner,
     sanitized_object_key: &str,
     now: OffsetDateTime,
 ) -> Result<bool, sqlx::Error> {
+    let (owner_account_id, owner_partner_id) = owner.columns();
     let r = sqlx::query!(
         "UPDATE app.upload_slot SET consumed_at = $4 \
-         WHERE id = $1 AND owner_account_id = $2 AND consumed_at IS NULL \
+         WHERE id = $1 AND owner_account_id IS NOT DISTINCT FROM $2 \
+           AND owner_partner_id IS NOT DISTINCT FROM $5 AND consumed_at IS NULL \
            AND sanitized_object_key = $3 AND expires_at > $4",
         id,
-        owner,
+        owner_account_id,
         sanitized_object_key,
         now,
+        owner_partner_id,
     )
     .execute(&mut *conn)
     .await?;
@@ -309,11 +321,12 @@ pub(super) async fn find_public_content_file(
 /// Baris `stored_file` baru (lolos validasi).
 pub(super) struct NewStoredFile<'a> {
     pub(super) id: Uuid,
-    pub(super) actor_account_id: Uuid,
+    /// Akun pelaku (`created_by`); `None` = dicatat sistem rekanan atau sistem.
+    pub(super) actor_account_id: Option<Uuid>,
     pub(super) bucket: &'a str,
     pub(super) object_key: &'a str,
     pub(super) category: &'a str,
-    pub(super) owner_account_id: Uuid,
+    pub(super) owner_account_id: Option<Uuid>,
     pub(super) container_type: Option<&'a str>,
     pub(super) container_id: Option<Uuid>,
     pub(super) mime_type: &'a str,

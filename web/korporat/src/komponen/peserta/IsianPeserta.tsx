@@ -38,11 +38,15 @@ export function IsianPeserta({ isian, galat, ubah }: IsianPesertaProps) {
   const dasar = useId();
   const idKontak = `${dasar}-kontak`;
   const idTanggal = `${dasar}-tanggal`;
+  const idPetunjukTanggal = `${dasar}-tanggal-petunjuk`;
   const kontak = galat.kontak;
   const tanggal = galat.birth_date;
   const tandaKontak = kontak === undefined ? {} : { invalid: true, "aria-describedby": idKontak };
+  // Tanpa galat, tiga bagian tanggal merujuk petunjuk usia minimum (KEPUTUSAN-1786) supaya HR tahu sebelum menyimpan.
   const tandaTanggal =
-    tanggal === undefined ? {} : { "aria-invalid": true as const, "aria-describedby": idTanggal };
+    tanggal === undefined
+      ? { "aria-describedby": idPetunjukTanggal }
+      : { "aria-invalid": true as const, "aria-describedby": idTanggal };
   return (
     <>
       <TextField
@@ -148,7 +152,13 @@ export function IsianPeserta({ isian, galat, ubah }: IsianPesertaProps) {
             />
           </div>
         </div>
-        {tanggal === undefined ? null : <PesanGalat id={idTanggal} pesan={tanggal} />}
+        {tanggal === undefined ? (
+          <p id={idPetunjukTanggal} className="rs-field__hint">
+            Peserta harus berusia 18 tahun atau lebih.
+          </p>
+        ) : (
+          <PesanGalat id={idTanggal} pesan={tanggal} />
+        )}
       </fieldset>
       <TextField
         label="Nomor induk karyawan (opsional)"

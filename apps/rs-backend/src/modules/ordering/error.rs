@@ -31,7 +31,10 @@ pub enum OrderingError {
     SlotUnavailable,
     /// Harga bayar berbeda dari yang ditampilkan (409 `3209`, AB-15).
     PriceChanged,
-    /// Harga bayar atau parameter PB-07 belum tersedia (503 `9003`, KU-08 / gagal-tertutup).
+    /// Layanan belum dapat dipesan: harga bayar tidak tersedia atau perlakuan PPN belum "Bebas PPN" (409 `3213`,
+    /// KEPUTUSAN-2062/2063); ditolak sebelum slot ditahan.
+    NotBookable,
+    /// Parameter PB-07 belum tersedia (503 `9003`, gagal-tertutup).
     Unavailable,
     /// Pemeriksaan sinkron ke rekanan gagal (KU-08: `9003`, `4001`, `4002`, atau `9001`).
     Partner(OutboundError),
@@ -58,7 +61,8 @@ impl fmt::Display for OrderingError {
             Self::ProcessingRestricted => f.write_str("pemrosesan dibatasi"),
             Self::SlotUnavailable => f.write_str("slot tidak tersedia"),
             Self::PriceChanged => f.write_str("harga berubah"),
-            Self::Unavailable => f.write_str("harga atau parameter belum tersedia"),
+            Self::NotBookable => f.write_str("layanan belum dapat dipesan"),
+            Self::Unavailable => f.write_str("parameter belum tersedia"),
             Self::Partner(e) => write!(f, "rekanan: {e}"),
             Self::Database => f.write_str("database tidak tersedia"),
             Self::Internal(what) => write!(f, "galat internal: {what}"),
@@ -83,6 +87,7 @@ impl ApiError for OrderingError {
             Self::ProcessingRestricted => codes::BOOKING_PROCESSING_RESTRICTED,
             Self::SlotUnavailable => codes::ORDER_SLOT_UNAVAILABLE,
             Self::PriceChanged => codes::ORDER_PRICE_CHANGED,
+            Self::NotBookable => codes::ORDER_PAYMENT_NOT_READY,
             Self::Unavailable | Self::Database => codes::UNAVAILABLE,
             Self::Partner(e) => e.response_code(),
             Self::Internal(_) => codes::INTERNAL,
@@ -101,7 +106,8 @@ impl ApiError for OrderingError {
 mod tests {
     use super::*;
 
-    // trace: US-402 (KU-05 3006, US-107 3207, KU-09 3208, AB-15 3209, KU-08 9003/4001/4002), US-104 AC5 3220,
+    // trace: US-402 (KU-05 3006, US-107 3207, KU-09 3208, AB-15 3209, KEPUTUSAN-2062 3213, KU-08 9003/4001/4002),
+    // US-104 AC5 3220,
     // US-1601 AC2 3221, US-1603 AC6 3222
     #[test]
     fn errors_map_to_registered_codes() {
@@ -113,6 +119,7 @@ mod tests {
             (OrderingError::ProcessingRestricted, "3222", 409),
             (OrderingError::SlotUnavailable, "3208", 409),
             (OrderingError::PriceChanged, "3209", 409),
+            (OrderingError::NotBookable, "3213", 409),
             (OrderingError::NotFound, "3001", 404),
             (OrderingError::Unavailable, "9003", 503),
             (

@@ -88,6 +88,8 @@ pub(super) struct PriceOffer {
     pub(super) partner: OfferPartner,
     /// Harga bayar di aplikasi untuk satu orang, tanpa PPN (lihat dokumen modul); `None` = sementara tidak tersedia.
     pub(super) patient_price_idr: Option<i64>,
+    /// Dapat dipesan sekarang ([`bookable`], KEPUTUSAN-2062).
+    pub(super) bookable: bool,
 }
 
 /// Kolom harga rekanan berlaku dan margin berlaku satu pilihan layanan (dibaca satu pernyataan SQL). Dipakai bersama
@@ -149,10 +151,21 @@ pub(super) fn price_for_one_person(p: &PriceInputs<'_>) -> Option<i64> {
     domain::retail_unit_price_idr(partner_price_idr, margin)
 }
 
+/// Layanan dapat dipesan pasien sekarang (KEPUTUSAN-2062, KEPUTUSAN-2063): harga bayar satu orang tersedia **dan**
+/// Keuangan sudah menandai layanan "Bebas PPN". Belum ditandai (`None`, KEPUTUSAN-1140), kode tidak dikenal, atau
+/// "Kena PPN" = tidak dapat dipesan: kolom PPN pesanan pasien belum diputuskan (KEPUTUSAN-669, TD-123), sehingga
+/// pembayaran menolak layanan selain "Bebas PPN" (`3213`) dan pemesanan tidak boleh menahan slot yang tidak dapat
+/// dibayar. Aturan yang sama dipakai pemesanan lewat [`super::patient_booking::RegistrationOffer::bookable`].
+pub(super) fn bookable(tax_treatment: Option<&str>, patient_price_idr: Option<i64>) -> bool {
+    patient_price_idr.is_some()
+        && tax_treatment.and_then(domain::TaxTreatment::parse) == Some(domain::TaxTreatment::Exempt)
+}
+
 fn to_offer(r: PriceOfferRow) -> Result<PriceOffer, CatalogError> {
     let partner_type = PatientPartnerType::parse(&r.partner_type)
         .ok_or(CatalogError::Internal("partner_type_invalid"))?;
     let patient_price_idr = price_for_one_person(&PriceInputs::from(&r));
+    let bookable = bookable(r.tax_treatment.as_deref(), patient_price_idr);
     Ok(PriceOffer {
         offer_id: r.offer_id,
         service_type_id: r.service_type_id,
@@ -170,6 +183,7 @@ fn to_offer(r: PriceOfferRow) -> Result<PriceOffer, CatalogError> {
             longitude: r.longitude,
         },
         patient_price_idr,
+        bookable,
     })
 }
 
@@ -302,6 +316,7 @@ mod tests {
             service_type_id: new_id(),
             service_name: "Pemeriksaan darah lengkap".to_string(),
             service_description: None,
+            tax_treatment: None,
             partner_id: new_id(),
             display_name: "Lab Rekanan".to_string(),
             partner_type: "lab".to_string(),
@@ -402,6 +417,26 @@ mod tests {
         // Hasil melewati batas Rupiah.
         let r = with_default(row(Some(domain::PRICE_MAX_IDR)), 500);
         assert_eq!(price(&r), None);
+    }
+
+    // trace: KEPUTUSAN-2062, KEPUTUSAN-2063 (dapat dipesan = harga tersedia dan "Bebas PPN"; selain itu gagal-tertutup),
+    // KEPUTUSAN-1140, TD-729(3)
+    #[test]
+    fn only_priced_tax_exempt_services_are_bookable() {
+        assert!(bookable(Some("exempt"), Some(105_000)));
+        assert!(!bookable(Some("exempt"), None));
+        assert!(!bookable(Some("taxable"), Some(105_000)));
+        assert!(!bookable(None, Some(105_000)));
+        assert!(!bookable(Some("lainnya"), Some(105_000)));
+        let mut r = with_default(row(Some(100_000)), 500);
+        assert!(
+            !to_offer(with_default(row(Some(100_000)), 500))
+                .unwrap()
+                .bookable
+        );
+        r.tax_treatment = Some("exempt".into());
+        let o = to_offer(r).unwrap();
+        assert_eq!((o.patient_price_idr, o.bookable), (Some(105_000), true));
     }
 
     fn offer(price: Option<i64>) -> PriceOffer {

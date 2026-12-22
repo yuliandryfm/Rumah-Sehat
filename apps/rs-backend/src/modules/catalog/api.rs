@@ -190,7 +190,8 @@ pub async fn own_partner_slot(
 }
 
 /// US-402: pilihan layanan `offer_id` yang tampil ke pasien (syarat US-401/US-601) beserta harga bayar satu orang
-/// (KEPUTUSAN-1766, tanpa PPN). `None` = tidak ada atau tidak tampil (pemanggil menjawab `3001`).
+/// (KEPUTUSAN-1766, tanpa PPN) dan perlakuan PPN-nya (`RegistrationOffer::bookable`, KEPUTUSAN-2062). `None` = tidak
+/// ada atau tidak tampil (pemanggil menjawab `3001`).
 pub async fn registration_offer(
     pool: &PgPool,
     offer_id: Uuid,
@@ -215,13 +216,15 @@ pub fn quote_with_partner_price(
     super::patient_booking::quote_with_partner_price(base, unit_partner_price_idr)
 }
 
-/// US-402: slot aktif `external_id` milik rekanan `partner_id` (dari pilihan layanan, bukan masukan pasien).
+/// US-402: slot aktif `external_id` milik rekanan `partner_id` untuk pilihan layanan `offer_id` (keduanya dari pilihan
+/// layanan, bukan masukan pasien; KEPUTUSAN-2061). Slot layanan lain = `None`.
 pub async fn booking_slot(
     pool: &PgPool,
     partner_id: Uuid,
+    offer_id: Uuid,
     external_id: &str,
 ) -> Result<Option<PartnerSlotView>, CatalogError> {
-    super::patient_booking::booking_slot(pool, partner_id, external_id).await
+    super::patient_booking::booking_slot(pool, partner_id, offer_id, external_id).await
 }
 
 /// US-403/US-406: nama dan alamat rekanan `ids`, termasuk yang terhapus lunak atau tidak aktif.

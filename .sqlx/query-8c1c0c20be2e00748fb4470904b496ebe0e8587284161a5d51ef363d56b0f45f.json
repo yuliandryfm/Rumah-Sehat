@@ -1,0 +1,48 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT r.id, r.data_key_id,\n                  (SELECT max(v.version) FROM app.lab_result_version v WHERE v.lab_result_id = r.id) AS \"latest_version!\"\n             FROM app.lab_result r\n            WHERE r.patient_order_id = $1 AND r.external_result_id = $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "lab_result",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "data_key_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "lab_result",
+            "name": "data_key_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "latest_version!",
+        "type_info": "Int4",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      null
+    ]
+  },
+  "hash": "8c1c0c20be2e00748fb4470904b496ebe0e8587284161a5d51ef363d56b0f45f"
+}

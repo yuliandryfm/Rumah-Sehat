@@ -1,0 +1,83 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT r.id AS lab_result_id, r.patient_order_id, v.id AS version_id, v.version,\n                  v.created_at AS received_at, (v.pdf_file_id IS NOT NULL) AS \"has_pdf!\"\n             FROM app.lab_result r\n             JOIN app.lab_result_version v ON v.lab_result_id = r.id\n            WHERE r.patient_order_id = ANY($1)\n            ORDER BY r.created_at DESC, r.id DESC, v.version DESC",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "lab_result_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "lab_result",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "patient_order_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "lab_result",
+            "name": "patient_order_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "version_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "lab_result_version",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "version",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "lab_result_version",
+            "name": "version"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "received_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "lab_result_version",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "has_pdf!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      null
+    ]
+  },
+  "hash": "b2ffcb4d6aa72b03a71e8ab79647b34c91fe85c081d8218071726745411fc550"
+}

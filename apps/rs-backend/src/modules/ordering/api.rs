@@ -7,6 +7,11 @@ pub use super::attendance::{
     run_registration_attendance, sweep_registration_attendance,
 };
 pub use super::error::OrderingError;
+pub use super::lab_link::{
+    LabLinkError, LabRegistrationOwner, PartnerLabRegistration, PatientLabRegistration,
+    lab_registration_owner, lab_registrations_of_patient, lock_partner_lab_registration,
+    partner_lab_registration,
+};
 pub use super::order_ref::{PatientOrderRef, patient_order_ref};
 pub use super::payment_link::{
     CancellationTerms, ElapsedHoldExpiry, LockedFee, LockedRegistration, PATIENT_ORDER_ENTITY,

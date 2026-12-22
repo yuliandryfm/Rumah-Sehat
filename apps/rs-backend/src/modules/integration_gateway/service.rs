@@ -1,19 +1,25 @@
 //! Use case sinkron slot rekanan (US-1402 AC1, AC2; ADR-014 butir 4 dan 6): satu pesan = satu transaksi. Baris rekanan
 //! dikunci lebih dulu, sehingga pesan rekanan yang sama berurutan dan pemeriksaan kunci idempotensi tidak berbalapan.
 //! Kunci sama + hash sama = respons tersimpan dikembalikan tanpa efek kedua; hash berbeda = `3006` tanpa efek.
+//! Pesan hasil lab (US-901, [`record_lab_result`]) memakai pola yang sama, ditambah berkas PDF yang divalidasi di luar
+//! transaksi (KEPUTUSAN-125) dan dibuang bila transaksi tidak jadi mencatatnya.
 
 use super::domain::{IDEMPOTENCY_TTL, SlotChanges};
 use super::error::GatewayError;
 use super::repo::{self, NewKey, RepoError};
 use crate::modules::catalog::api::{self as catalog, CatalogError, SlotSyncCounts, SlotUpsert};
 use crate::modules::corporate::api as corporate;
+use crate::modules::lab_result::api as lab;
 use crate::modules::ordering::api as ordering;
+use crate::modules::platform::api::{self as platform, FileError, FileStorage, UploadPurpose};
 use audit::{AuditContext, AuditedTxError, Source, SourceComponent, in_audited_tx};
 use authz::PartnerClient;
+use crypto::DataKeyring;
 use envelope::FieldError;
-use foundation::Clock;
+use foundation::{Clock, Uuid};
 use serde_json::{Value, json};
 use sqlx::{PgConnection, PgPool};
+use std::sync::Arc;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
@@ -457,4 +463,214 @@ pub(super) async fn record_registration_status(
         Err(AuditedTxError::Audit(_)) => Err(GatewayError::Internal("registration_status_audit")),
         Err(AuditedTxError::Database { .. }) => Err(GatewayError::Unavailable),
     }
+}
+
+/// Pesan hasil lab yang isiannya sudah divalidasi bentuknya (`POST /partner/v1/lab-results`).
+pub(super) struct LabResultMessage {
+    pub(super) order_number: String,
+    pub(super) external_result_id: String,
+    pub(super) upload_slot_id: Uuid,
+    pub(super) correction_reason: Option<String>,
+}
+
+impl std::fmt::Debug for LabResultMessage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LabResultMessage")
+            .field("upload_slot_id", &self.upload_slot_id)
+            .field("correction", &self.correction_reason.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
+/// Dependensi berkas dan kunci untuk pesan hasil lab.
+pub(super) struct LabResultDeps<'a> {
+    pub(super) storage: &'a FileStorage,
+    pub(super) keyring: &'a dyn DataKeyring,
+}
+
+/// Kegagalan di dalam transaksi pesan hasil lab: galat tanpa event atau kiriman ulang (respons tersimpan).
+enum LabTxFail {
+    Gateway(GatewayError),
+    Replay(Value),
+}
+
+impl From<GatewayError> for LabTxFail {
+    fn from(e: GatewayError) -> Self {
+        Self::Gateway(e)
+    }
+}
+
+fn lab_receive_error(e: lab::ReceiveError) -> GatewayError {
+    use lab::ReceiveError as E;
+    match e {
+        E::UnknownOrder => GatewayError::Validation(vec![FieldError::new(
+            "order_number",
+            "unknown_order",
+            "Nomor pesanan tidak dikenal sebagai pendaftaran lab rekanan ini",
+        )]),
+        E::NotAccepting => GatewayError::LabResultNotAccepted,
+        E::CorrectionReasonRequired => GatewayError::Validation(vec![FieldError::new(
+            "correction_reason",
+            "required_for_correction",
+            "Hasil dengan ID ini sudah ada; koreksi wajib menyertakan alasan",
+        )]),
+        E::NotACorrection => GatewayError::Validation(vec![FieldError::new(
+            "correction_reason",
+            "not_a_correction",
+            "Hasil dengan ID ini belum ada; alasan koreksi hanya untuk koreksi",
+        )]),
+        E::UploadSlotGone => unknown_upload_slot(),
+        E::Unavailable => GatewayError::Unavailable,
+        E::Internal(w) => GatewayError::Internal(w),
+    }
+}
+
+fn unknown_upload_slot() -> GatewayError {
+    GatewayError::Validation(vec![FieldError::new(
+        "upload_slot_id",
+        "unknown_upload_slot",
+        "Slot unggah tidak dikenal, sudah dipakai, atau kedaluwarsa",
+    )])
+}
+
+/// Galat validasi berkas PDF hasil lab (ADR-018 butir 2 dan 6).
+pub(super) fn lab_file_error(e: FileError) -> GatewayError {
+    match e {
+        // Slot rekanan lain, tidak ada, sudah dipakai, atau kedaluwarsa: jawaban sama (ADR-014 butir 3).
+        FileError::NotFound => unknown_upload_slot(),
+        FileError::TooLarge => GatewayError::PayloadTooLarge,
+        FileError::UnsupportedType => GatewayError::UnsupportedMediaType,
+        FileError::Validation(v) => GatewayError::Validation(v),
+        FileError::StorageUnavailable | FileError::Busy => GatewayError::Unavailable,
+        FileError::Internal(w) => GatewayError::Internal(w),
+    }
+}
+
+/// Kiriman ulang dikenali sebelum berkas disentuh (slot unggah sekali pakai): `Some(respons)` untuk kunci dan isi sama,
+/// `Err` untuk isi berbeda. Hanya baca; kunci kedaluwarsa diperlakukan seperti tidak ada (dihapus di transaksi).
+async fn peek_key(
+    pool: &PgPool,
+    client: &PartnerClient,
+    idem: &Idempotency<'_>,
+    now: OffsetDateTime,
+) -> Result<Option<Value>, GatewayError> {
+    let mut conn = pool.acquire().await.map_err(tx_error)?;
+    let Some(stored) = repo::find_key(&mut conn, client.integration_client_id(), idem.key)
+        .await
+        .map_err(repo_error)?
+    else {
+        return Ok(None);
+    };
+    if stored.expires_at <= now {
+        return Ok(None);
+    }
+    if stored.request_hash.as_slice() != idem.request_hash.as_slice() {
+        return Err(GatewayError::IdempotencyConflict);
+    }
+    if stored.response_status != 200 {
+        return Err(GatewayError::Internal("idempotency_stored_status"));
+    }
+    Ok(Some(stored.response_body.unwrap_or_else(|| json!({}))))
+}
+
+/// Hasil lab berupa PDF dari sistem lab rekanan (US-901 slice 1; ADR-014 butir 2-4, ADR-018). Urutan: kiriman ulang
+/// dikenali dulu (tanpa menyentuh berkas); pendaftaran dan versi disiapkan (`lab_result`, termasuk kunci wadah); PDF di
+/// slot milik rekanan pemanggil divalidasi (jenis dari isi, ukuran, konten aktif); lalu satu transaksi beraudit (E-06)
+/// dengan kunci idempotensi, baris rekanan dikunci lebih dulu. Berkas tervalidasi yang tidak jadi dicatat dibuang.
+pub(super) async fn record_lab_result(
+    pool: &PgPool,
+    clock: &dyn Clock,
+    deps: LabResultDeps<'_>,
+    client: &PartnerClient,
+    idem: Idempotency<'_>,
+    msg: LabResultMessage,
+) -> Result<Value, GatewayError> {
+    let now = clock.now();
+    if let Some(stored) = peek_key(pool, client, &idem, now).await? {
+        return Ok(stored);
+    }
+    let prepared = lab::prepare_partner_result(
+        pool,
+        deps.keyring,
+        lab::PartnerLabResult {
+            partner_id: client.partner_id(),
+            order_number: &msg.order_number,
+            external_result_id: &msg.external_result_id,
+            correction_reason: msg.correction_reason.as_deref(),
+        },
+    )
+    .await
+    .map_err(lab_receive_error)?;
+    let upload = platform::validate_partner_upload(
+        pool,
+        clock,
+        deps.storage,
+        client.partner_id(),
+        msg.upload_slot_id,
+        UploadPurpose::LabResultPdf,
+    )
+    .await
+    .map_err(lab_file_error)?;
+    let received_at = now
+        .format(&Rfc3339)
+        .map_err(|_| GatewayError::Internal("received_at_format"))?;
+    let upload = Arc::new(upload);
+    let tx_upload = Arc::clone(&upload);
+    let owned_key = idem.key.to_owned();
+    let hash = idem.request_hash;
+    let tx_client = client.clone();
+    let result = in_audited_tx(pool, clock, move |conn| {
+        Box::pin(async move {
+            let idem = Idempotency {
+                key: &owned_key,
+                request_hash: hash,
+            };
+            lock_partner(&mut *conn, &tx_client).await?;
+            if let Some(stored) = check_key(&mut *conn, &tx_client, &idem, now).await? {
+                return Err(LabTxFail::Replay(stored));
+            }
+            let source = Source::component(SourceComponent::Integration);
+            let context = AuditContext::new(
+                tx_client.correlation_id(),
+                match tx_client.client_ip() {
+                    Some(ip) => source.ip(ip),
+                    None => source,
+                },
+            );
+            let (recorded, event) =
+                lab::record_partner_result_in_tx(&mut *conn, &prepared, &tx_upload, &context, now)
+                    .await
+                    .map_err(lab_receive_error)?;
+            let data = json!({
+                "order_number": recorded.order_number,
+                "external_result_id": recorded.external_result_id,
+                "version": recorded.version,
+                "received_at": received_at,
+            });
+            store_key(&mut *conn, &tx_client, &idem, now, &data).await?;
+            Ok((data, vec![event]))
+        })
+    })
+    .await;
+    let outcome = match result {
+        Ok(data) => return Ok(data),
+        Err(AuditedTxError::Work(LabTxFail::Replay(data))) => Ok(data),
+        Err(AuditedTxError::Work(LabTxFail::Gateway(e))) => Err(e),
+        Err(AuditedTxError::Audit(_)) => Err(GatewayError::Internal("lab_result_audit")),
+        Err(AuditedTxError::Database { .. }) => Err(GatewayError::Unavailable),
+    };
+    // Transaksi batal (atau kiriman ulang bersamaan): berkas tervalidasi tidak dicatat dan dibuang. Gagal membuang =
+    // objek dibersihkan pembersih slot (slot masih mengklaimnya, TD-17).
+    match Arc::try_unwrap(upload) {
+        Ok(upload) => {
+            if platform::discard_validated(clock, deps.storage, upload)
+                .await
+                .is_err()
+            {
+                tracing::warn!("lab_result_upload_discard_failed");
+            }
+        }
+        Err(_) => tracing::error!("lab_result_upload_still_shared"),
+    }
+    outcome
 }

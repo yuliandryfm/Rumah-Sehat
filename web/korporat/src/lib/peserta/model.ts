@@ -22,7 +22,7 @@ export const PANJANG_ALASAN_MAKS = 500;
  * Pesan galat isian. Teksnya sama dengan pesan server untuk aturan yang sama (`apps/rs-backend/src/modules/corporate/
  * participant/domain.rs`), tidak pernah menggemakan isi (US-1918 AC4). Pemeriksaan di layar hanya untuk aturan yang
  * pasti (wajib isi, panjang, karakter nomor induk karyawan, tanggal kalender yang sah, tidak di masa depan, tidak lebih
- * dari 120 tahun menurut tanggal WIB); format email dan nomor HP diputuskan server lalu ditampilkan per isian dari
+ * dari 120 tahun, dan berusia 18 tahun atau lebih menurut tanggal WIB; KEPUTUSAN-1786); format email dan nomor HP diputuskan server lalu ditampilkan per isian dari
  * `errors[]`. Server tetap penentu akhir untuk semua aturan.
  */
 export const PESAN_ISIAN = {
@@ -33,6 +33,7 @@ export const PESAN_ISIAN = {
   tanggalLahirTidakSah: "Tanggal lahir tidak sah. Periksa tanggal, bulan, dan tahun (4 angka).",
   tanggalLahirMasaDepan: "Tanggal lahir tidak boleh di masa depan",
   tanggalLahirTerlaluLama: "Tanggal lahir tidak boleh lebih dari 120 tahun lalu",
+  tanggalLahirDiBawahUmur: "Peserta di bawah 18 tahun belum dapat ditambahkan",
   nomorIndukPanjang: "Nomor induk karyawan paling banyak 50 karakter",
   nomorIndukFormat:
     "Nomor induk karyawan hanya boleh berisi huruf, angka, tanda hubung, titik, garis miring, dan garis bawah",
@@ -93,6 +94,12 @@ export const NAMA_BULAN = [
 ] as const;
 
 const BATAS_UMUR_TAHUN = 120;
+/** Usia minimum peserta (US-1907 AC13 = US-1918 AC4, `[USER]` KEPUTUSAN-1783, KEPUTUSAN-1786); tepat 18 tahun diterima. */
+const USIA_MINIMUM_TAHUN = 18;
+
+/** Tanggal yang sama `tahun` tahun sebelum `hariIni` (`YYYY-MM-DD`), sebagai teks untuk dibandingkan leksikal. */
+const tahunSebelum = (hariIni: string, tahun: number): string =>
+  `${String(Number(hariIni.slice(0, 4)) - tahun).padStart(4, "0")}${hariIni.slice(4)}`;
 
 /** Tanggal hari ini menurut WIB (`YYYY-MM-DD`), sama dengan acuan server (US-105 AC1a). */
 export function hariIniWib(sekarang: Date = new Date()): string {
@@ -134,8 +141,10 @@ function periksaTanggalLahir(i: IsianFormPeserta, hariIni: string): string | und
   const iso = gabungTanggal(i.birth_day, i.birth_month, i.birth_year);
   if (iso === null) return PESAN_ISIAN.tanggalLahirTidakSah;
   if (iso > hariIni) return PESAN_ISIAN.tanggalLahirMasaDepan;
-  const batas = `${String(Number(hariIni.slice(0, 4)) - BATAS_UMUR_TAHUN).padStart(4, "0")}${hariIni.slice(4)}`;
-  if (iso < batas) return PESAN_ISIAN.tanggalLahirTerlaluLama;
+  if (iso < tahunSebelum(hariIni, BATAS_UMUR_TAHUN)) return PESAN_ISIAN.tanggalLahirTerlaluLama;
+  // Sama dengan server (`participant-import` `years_before`): 29 Februari menjadi 28 Februari di tahun bukan kabisat.
+  // Perbandingan teks memberi hasil yang sama karena "YYYY-02-29" tidak pernah sah di tahun itu.
+  if (iso > tahunSebelum(hariIni, USIA_MINIMUM_TAHUN)) return PESAN_ISIAN.tanggalLahirDiBawahUmur;
   return undefined;
 }
 

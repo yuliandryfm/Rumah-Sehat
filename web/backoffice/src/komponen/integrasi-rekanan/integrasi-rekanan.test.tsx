@@ -97,6 +97,7 @@ describe("model pemantauan integrasi", () => {
     expect(badgeIntegrasi("lain")).toEqual({ label: "lain", tone: "neutral" });
     expect(labelArah("outbound_webhook")).toBe("Kirim ke rekanan");
     expect(labelPesan("slot_changes")).toBe("Perubahan slot");
+    expect(labelPesan("lab_result")).toBe("Hasil lab");
     expect(labelPesan("x_baru")).toBe("x_baru");
   });
 

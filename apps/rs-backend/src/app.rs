@@ -17,6 +17,7 @@ use crate::modules::identity::api::{
 };
 use crate::modules::integration_gateway;
 use crate::modules::integration_gateway::api::{IntegrationClientDirectory, PartnerApiServices};
+use crate::modules::lab_result;
 use crate::modules::notification;
 use crate::modules::ordering;
 use crate::modules::ordering::api::RegistrationOutbound;
@@ -123,6 +124,7 @@ pub struct AppState {
     partner_settlement_keyring: Option<Arc<dyn crypto::DataKeyring>>,
     manual_settlement_keyring: Option<Arc<dyn crypto::DataKeyring>>,
     data_subject_request_keyring: Option<Arc<dyn crypto::DataKeyring>>,
+    lab_result_keyring: Option<Arc<dyn crypto::DataKeyring>>,
     payment_notifications: Option<Arc<PaymentNotificationServices>>,
     corporate_payments: Option<Arc<CorporatePayments>>,
     patient_payments: Option<Arc<PatientPayments>>,
@@ -178,6 +180,7 @@ impl AppState {
             partner_settlement_keyring: None,
             manual_settlement_keyring: None,
             data_subject_request_keyring: None,
+            lab_result_keyring: None,
             payment_notifications: None,
             corporate_payments: None,
             patient_payments: None,
@@ -299,6 +302,14 @@ impl AppState {
     #[must_use]
     pub fn with_data_subject_requests(mut self, keyring: Arc<dyn crypto::DataKeyring>) -> Self {
         self.data_subject_request_keyring = Some(keyring);
+        self
+    }
+
+    /// Memasang keyring DEK hasil lab (US-901, wadah `lab_result`). Tanpa pemasangan, pesan hasil lab dari rekanan
+    /// dijawab `503`, bukan menyimpan alasan koreksi tanpa enkripsi.
+    #[must_use]
+    pub fn with_lab_results(mut self, keyring: Arc<dyn crypto::DataKeyring>) -> Self {
+        self.lab_result_keyring = Some(keyring);
         self
     }
 
@@ -429,6 +440,10 @@ impl AppState {
         self.data_subject_request_keyring.as_deref()
     }
 
+    pub(crate) fn lab_result_keyring(&self) -> Option<&dyn crypto::DataKeyring> {
+        self.lab_result_keyring.as_deref()
+    }
+
     pub(crate) fn complaints(&self) -> Option<&ComplaintServices> {
         self.complaints.as_deref()
     }
@@ -510,6 +525,7 @@ pub(crate) fn patient_router() -> PolicyRouter<AppState> {
         .merge(ordering::patient_router())
         .merge(payment::patient_router())
         .merge(practitioner::patient_router())
+        .merge(lab_result::patient_router())
 }
 
 /// Router API aplikasi tenaga kesehatan (`openapi/nakes.json`, awalan `/practitioner/v1`, KEPUTUSAN-120, realm `nakes`).
@@ -1193,7 +1209,9 @@ mod tests {
         // + 4 pembayaran pendaftaran klinik/lab (US-802 slice 2: ringkasan, bayar, halaman simulasi, hasil simulasi)
         // + 1 bukti pembayaran pendaftaran klinik/lab (US-804 AC1)
         // + 3 cari dan pilih tenaga kesehatan (US-303: daftar, kartu, slot kosong)
-        assert_eq!(entries.len(), 73);
+        // + 1 jadwal tersedia satu layanan klinik/lab (US-401 AC1, US-402 AC1; KEPUTUSAN-2061)
+        // + 2 hasil lab (US-902: daftar, URL unduh PDF per versi)
+        assert_eq!(entries.len(), 76);
         for ((method, path), policy) in entries {
             assert!(path.starts_with("/patient/v1/"), "{path}");
             match (method.as_str(), path.as_str()) {
@@ -1335,8 +1353,8 @@ mod tests {
         assert_eq!(users, 1);
     }
 
-    // trace: US-1401 AC1, ADR-014 butir 3, KEPUTUSAN-120: empat endpoint Partner Integration API v1 (termasuk kehadiran
-    // peserta korporat, US-1917 AC4), semuanya klien integrasi; kebijakan klien integrasi tidak dipakai di luar /partner/v1/.
+    // trace: US-1401 AC1, ADR-014 butir 3, KEPUTUSAN-120: endpoint Partner Integration API v1 (termasuk kehadiran
+    // peserta korporat, US-1917 AC4, dan hasil lab, US-901), semuanya klien integrasi; kebijakan klien integrasi tidak dipakai di luar /partner/v1/.
     #[test]
     fn partner_router_is_partner_clients_only() {
         let router = partner_router();
@@ -1361,6 +1379,16 @@ mod tests {
                 ),
                 (
                     "POST".to_string(),
+                    "/partner/v1/lab-result-files".to_string(),
+                    Policy::PartnerClient
+                ),
+                (
+                    "POST".to_string(),
+                    "/partner/v1/lab-results".to_string(),
+                    Policy::PartnerClient
+                ),
+                (
+                    "POST".to_string(),
                     "/partner/v1/registration-status".to_string(),
                     Policy::PartnerClient
                 ),
@@ -1381,7 +1409,7 @@ mod tests {
             .iter()
             .filter(|(_, p)| **p == Policy::PartnerClient)
             .count();
-        assert_eq!(users, 5);
+        assert_eq!(users, 7);
     }
 
     // trace: ADR-028 butir 1, US-1904 AC3 (endpoint korporat hanya untuk HR, awalan /v1/corporate/)

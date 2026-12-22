@@ -1,0 +1,160 @@
+-- db/test/tabel-app-a10-hasil-lab.sql: test tabel US-901 slice 1 / US-902 (migrasi 20261223990000) di database ruang_sehat:
+-- lab_result dan lab_result_version (T, DD A10.7, A10.8) serta upload_slot.owner_partner_id (DD A19.5). Didahului
+-- db/test/lib.sql; dijalankan superuser setelah migrasi. Aturan kelas T generik di db/test/kelas-app.sql. Berkas ini
+-- memeriksa struktur khusus dan perilaku dengan role sungguhan: hasil hanya untuk pendaftaran LAB milik rekanan
+-- pengirim (FK komposit), rantai versi lurus tanpa lubang (ADR-004), koreksi wajib beralasan, satu berkas satu versi,
+-- dan satu pemilik slot. Satu transaksi yang di-ROLLBACK. Data sintetis.
+
+-- 1. Struktur khusus.
+SELECT pg_temp.uji_nol('A10 US-901: komentar kelas T, hak persis, FK persis, CHECK/UQ persis, index persis, trigger persis',
+  ARRAY(SELECT format('komentar %s: %s', t, coalesce(obj_description(t::regclass, 'pg_class'), '<tidak ada>'))
+          FROM unnest(ARRAY['app.lab_result', 'app.lab_result_version']) t
+         WHERE obj_description(t::regclass, 'pg_class') IS DISTINCT FROM 'class:T module:hasil_lab'
+        UNION ALL
+        SELECT format('hak tabel %s: %s', t, coalesce(a.k, '<kosong>'))
+          FROM unnest(ARRAY['app.lab_result', 'app.lab_result_version']) t,
+               LATERAL (SELECT string_agg(CASE WHEN x.grantee = 0 THEN 'PUBLIC' ELSE pg_get_userbyid(x.grantee) END || ':' || x.privilege_type,
+                                          ',' ORDER BY 1) AS k
+                          FROM pg_class c, aclexplode(c.relacl) x
+                         WHERE c.oid = t::regclass AND x.grantee <> c.relowner) a
+         WHERE a.k IS DISTINCT FROM 'rs_app:INSERT,rs_app:SELECT'
+        UNION ALL
+        SELECT format('hak kolom %s: %s', t, coalesce(a.k, '<kosong>'))
+          FROM (VALUES ('app.lab_result', 'rs_privacy_worker:created_at:SELECT,rs_privacy_worker:data_key_id:SELECT,rs_privacy_worker:id:SELECT,rs_privacy_worker:patient_order_id:SELECT'),
+                       ('app.lab_result_version', 'rs_privacy_worker:created_at:SELECT,rs_privacy_worker:id:SELECT,rs_privacy_worker:lab_result_id:SELECT,rs_privacy_worker:pdf_file_id:SELECT')) v(t, harap),
+               LATERAL (SELECT string_agg(pg_get_userbyid(x.grantee) || ':' || a.attname || ':' || x.privilege_type, ',' ORDER BY a.attname, x.privilege_type) AS k
+                          FROM pg_attribute a, aclexplode(a.attacl) x
+                         WHERE a.attrelid = v.t::regclass AND a.attnum > 0 AND NOT a.attisdropped) a
+         WHERE a.k IS DISTINCT FROM v.harap
+        UNION ALL
+        SELECT format('FK %s: %s', t, coalesce(f.x, '<kosong>'))
+          FROM (VALUES ('app.lab_result',
+                        'fk_lab_result_created_by=FOREIGN KEY (created_by) REFERENCES app.account(id);'
+                        || 'fk_lab_result_data_key=FOREIGN KEY (data_key_id, id) REFERENCES app.data_key(id, container_id);'
+                        || 'fk_lab_result_patient_order_kind_partner=FOREIGN KEY (patient_order_id, order_kind, partner_id) REFERENCES app.patient_order(id, order_kind, partner_id)'),
+                       ('app.lab_result_version',
+                        'fk_lab_result_version_created_by=FOREIGN KEY (created_by) REFERENCES app.account(id);'
+                        || 'fk_lab_result_version_lab_result_id=FOREIGN KEY (lab_result_id) REFERENCES app.lab_result(id);'
+                        || 'fk_lab_result_version_pdf_file_id=FOREIGN KEY (pdf_file_id) REFERENCES app.stored_file(id);'
+                        || 'fk_lab_result_version_previous=FOREIGN KEY (lab_result_id, previous_version) REFERENCES app.lab_result_version(lab_result_id, version)')) v(t, harap),
+               LATERAL (SELECT string_agg(conname || '=' || pg_get_constraintdef(oid), ';' ORDER BY conname) AS x FROM pg_constraint
+                         WHERE conrelid = v.t::regclass AND contype = 'f') f
+         WHERE f.x IS DISTINCT FROM v.harap
+        UNION ALL
+        SELECT format('CHECK/UQ %s: %s', t, coalesce(k.x, '<kosong>'))
+          FROM (VALUES ('app.lab_result',
+                        'ck_lab_result_external_result_id,ck_lab_result_order_kind,uq_lab_result_data_key_id,uq_lab_result_patient_order_id_external_result_id'),
+                       ('app.lab_result_version',
+                        'ck_lab_result_version_content,ck_lab_result_version_correction_reason,ck_lab_result_version_correction_reason_enc_format,ck_lab_result_version_payload_enc_format,ck_lab_result_version_payload_schema_version,ck_lab_result_version_version,uq_lab_result_version_lab_result_id_version,uq_lab_result_version_pdf_file_id')) v(t, harap),
+               LATERAL (SELECT string_agg(conname, ',' ORDER BY conname) AS x FROM pg_constraint
+                         WHERE conrelid = v.t::regclass AND contype IN ('c', 'u')) k
+         WHERE k.x IS DISTINCT FROM v.harap
+        UNION ALL
+        SELECT pg_temp.uji_indeks('app.lab_result', ARRAY[
+          'CREATE UNIQUE INDEX pk_lab_result ON app.lab_result USING btree (id)',
+          'CREATE UNIQUE INDEX uq_lab_result_data_key_id ON app.lab_result USING btree (data_key_id)',
+          'CREATE UNIQUE INDEX uq_lab_result_patient_order_id_external_result_id ON app.lab_result USING btree (patient_order_id, external_result_id)'])
+        UNION ALL
+        SELECT pg_temp.uji_indeks('app.lab_result_version', ARRAY[
+          'CREATE UNIQUE INDEX pk_lab_result_version ON app.lab_result_version USING btree (id)',
+          'CREATE UNIQUE INDEX uq_lab_result_version_lab_result_id_version ON app.lab_result_version USING btree (lab_result_id, version)',
+          'CREATE UNIQUE INDEX uq_lab_result_version_pdf_file_id ON app.lab_result_version USING btree (pdf_file_id)'])
+        UNION ALL
+        SELECT format('trigger %s: %s', t, coalesce(s.x, '<kosong>'))
+          FROM unnest(ARRAY['app.lab_result', 'app.lab_result_version']) t,
+               LATERAL (SELECT string_agg(tgname::text, ',' ORDER BY tgname) AS x FROM pg_trigger
+                         WHERE tgrelid = t::regclass AND NOT tgisinternal) s
+         WHERE s.x IS DISTINCT FROM format('tg_%s_reject_truncate,tg_%s_reject_ud', split_part(t, '.', 2), split_part(t, '.', 2))
+        UNION ALL
+        SELECT format('upload_slot: %s', x)
+          FROM (SELECT string_agg(conname || '=' || pg_get_constraintdef(oid), ';' ORDER BY conname) AS x FROM pg_constraint
+                 WHERE conrelid = 'app.upload_slot'::regclass AND conname IN ('fk_upload_slot_owner_partner_id', 'ck_upload_slot_owner')) u
+         WHERE u.x IS DISTINCT FROM
+           'ck_upload_slot_owner=CHECK ((num_nonnulls(owner_account_id, owner_partner_id) <= 1));'
+           || 'fk_upload_slot_owner_partner_id=FOREIGN KEY (owner_partner_id) REFERENCES app.partner(id)'));
+
+-- 2. Perilaku. Fixture (superuser, session_replication_role = replica supaya riwayat status tidak perlu lengkap):
+-- R1 lab, R2 lab lain; O1 pendaftaran lab R1, O2 pendaftaran klinik R1; DEK wadah H1 dan H2; berkas F1-F3.
+BEGIN;
+SET LOCAL session_replication_role = replica;
+INSERT INTO app.account (id, account_type, idp_realm, idp_subject, email, status, status_changed_at) VALUES
+  ('00000000-0000-7000-8000-0000000a1001', 'patient', 'pasien', 'sub-a10-hasil', 'a10-hasil@contoh.invalid', 'active', now());
+INSERT INTO app.patient (id, account_id, processing_status, profile_confirmed_at) VALUES
+  ('00000000-0000-7000-8000-0000000a1002', '00000000-0000-7000-8000-0000000a1001', 'normal', now());
+INSERT INTO app.care_recipient (id, patient_id, is_account_owner, full_name, birth_date, sex) VALUES
+  ('00000000-0000-7000-8000-0000000a1003', '00000000-0000-7000-8000-0000000a1002', true, 'Pasien Hasil Sintetis', DATE '1990-01-01', 'female');
+INSERT INTO app.partner (id, legal_name, display_name, partner_type, address_line, province_name, city_name, time_zone, system_source, lifecycle_status, integration_status, integration_status_changed_at) VALUES
+  ('00000000-0000-7000-8000-0000000a1011', 'PT Lab Hasil Sintetis', 'Lab Hasil', 'lab', 'Jl. Uji 10', 'DKI Jakarta', 'Jakarta Selatan', 'Asia/Jakarta', 'own_system', 'active', 'active', now()),
+  ('00000000-0000-7000-8000-0000000a1012', 'PT Lab Lain Sintetis', 'Lab Lain', 'lab', 'Jl. Uji 11', 'DKI Jakarta', 'Jakarta Selatan', 'Asia/Jakarta', 'own_system', 'active', 'active', now());
+INSERT INTO app.patient_order (id, created_by, order_number, order_kind, patient_id, care_recipient_id, partner_id, client_request_id) VALUES
+  ('00000000-0000-7000-8000-0000000a1021', '00000000-0000-7000-8000-0000000a1001', 'RS-060401-A10H01', 'lab_registration',
+   '00000000-0000-7000-8000-0000000a1002', '00000000-0000-7000-8000-0000000a1003', '00000000-0000-7000-8000-0000000a1011', gen_random_uuid()),
+  ('00000000-0000-7000-8000-0000000a1022', '00000000-0000-7000-8000-0000000a1001', 'RS-060401-A10H02', 'clinic_registration',
+   '00000000-0000-7000-8000-0000000a1002', '00000000-0000-7000-8000-0000000a1003', '00000000-0000-7000-8000-0000000a1011', gen_random_uuid());
+INSERT INTO app.data_key (id, container_type, container_id, wrapped_dek, kek_ref) VALUES
+  ('00000000-0000-7000-8000-0000000a1031', 'lab_result', '00000000-0000-7000-8000-0000000a1041', '\x0102', 'uji-kek:v1'),
+  ('00000000-0000-7000-8000-0000000a1032', 'lab_result', '00000000-0000-7000-8000-0000000a1042', '\x0102', 'uji-kek:v1');
+INSERT INTO app.stored_file (id, bucket, object_key, category, owner_account_id, container_type, container_id, mime_type, size_bytes, sha256, validated_at)
+SELECT f, 'clinical', 'files/a10-' || right(f::text, 4), 'lab_result_pdf', '00000000-0000-7000-8000-0000000a1001',
+       'lab_result', '00000000-0000-7000-8000-0000000a1041', 'application/pdf', 100, '\x00', now()
+  FROM unnest(ARRAY['00000000-0000-7000-8000-0000000a1051', '00000000-0000-7000-8000-0000000a1052',
+                    '00000000-0000-7000-8000-0000000a1053']::uuid[]) f;
+SET LOCAL session_replication_role = origin;
+
+SELECT pg_temp.uji_boleh('A10 US-901 AC1: hasil untuk pendaftaran lab milik rekanan pengirim', 'rs_api',
+  'INSERT INTO app.lab_result (id, patient_order_id, order_kind, partner_id, external_result_id, data_key_id) VALUES (''00000000-0000-7000-8000-0000000a1041'', ''00000000-0000-7000-8000-0000000a1021'', ''lab_registration'', ''00000000-0000-7000-8000-0000000a1011'', ''HSL-0001'', ''00000000-0000-7000-8000-0000000a1031'')', 1);
+SELECT pg_temp.uji_tolak('A10 NEG US-901 AC2: hasil atas nama rekanan lain', 'rs_api',
+  'INSERT INTO app.lab_result (id, patient_order_id, order_kind, partner_id, external_result_id, data_key_id) VALUES (''00000000-0000-7000-8000-0000000a1042'', ''00000000-0000-7000-8000-0000000a1021'', ''lab_registration'', ''00000000-0000-7000-8000-0000000a1012'', ''HSL-0002'', ''00000000-0000-7000-8000-0000000a1032'')',
+  '23503', 'fk_lab_result_patient_order_kind_partner');
+SELECT pg_temp.uji_tolak('A10 NEG US-901: hasil lab untuk pendaftaran klinik', 'rs_api',
+  'INSERT INTO app.lab_result (id, patient_order_id, order_kind, partner_id, external_result_id, data_key_id) VALUES (''00000000-0000-7000-8000-0000000a1042'', ''00000000-0000-7000-8000-0000000a1022'', ''lab_registration'', ''00000000-0000-7000-8000-0000000a1011'', ''HSL-0002'', ''00000000-0000-7000-8000-0000000a1032'')',
+  '23503', 'fk_lab_result_patient_order_kind_partner');
+SELECT pg_temp.uji_tolak('A10 NEG US-901: jenis pesanan selain pendaftaran lab', 'rs_api',
+  'INSERT INTO app.lab_result (id, patient_order_id, order_kind, partner_id, external_result_id, data_key_id) VALUES (''00000000-0000-7000-8000-0000000a1042'', ''00000000-0000-7000-8000-0000000a1022'', ''clinic_registration'', ''00000000-0000-7000-8000-0000000a1011'', ''HSL-0002'', ''00000000-0000-7000-8000-0000000a1032'')',
+  '23514', 'ck_lab_result_order_kind');
+SELECT pg_temp.uji_tolak('A10 NEG DD A10.7: external_result_id ganda dalam satu pesanan', 'rs_api',
+  'INSERT INTO app.lab_result (id, patient_order_id, order_kind, partner_id, external_result_id, data_key_id) VALUES (''00000000-0000-7000-8000-0000000a1042'', ''00000000-0000-7000-8000-0000000a1021'', ''lab_registration'', ''00000000-0000-7000-8000-0000000a1011'', ''HSL-0001'', ''00000000-0000-7000-8000-0000000a1032'')',
+  '23505', 'uq_lab_result_patient_order_id_external_result_id');
+SELECT pg_temp.uji_tolak('A10 NEG DD §0.2: DEK wadah lain', 'rs_api',
+  'INSERT INTO app.lab_result (id, patient_order_id, order_kind, partner_id, external_result_id, data_key_id) VALUES (''00000000-0000-7000-8000-0000000a1043'', ''00000000-0000-7000-8000-0000000a1021'', ''lab_registration'', ''00000000-0000-7000-8000-0000000a1011'', ''HSL-0003'', ''00000000-0000-7000-8000-0000000a1032'')',
+  '23503', 'fk_lab_result_data_key');
+SELECT pg_temp.uji_tolak('A10 NEG: bentuk external_result_id', 'rs_api',
+  'INSERT INTO app.lab_result (id, patient_order_id, order_kind, partner_id, external_result_id, data_key_id) VALUES (''00000000-0000-7000-8000-0000000a1042'', ''00000000-0000-7000-8000-0000000a1021'', ''lab_registration'', ''00000000-0000-7000-8000-0000000a1011'', '' spasi'', ''00000000-0000-7000-8000-0000000a1032'')',
+  '23514', 'ck_lab_result_external_result_id');
+
+SELECT pg_temp.uji_boleh('A10 US-901 AC1: versi 1 dengan PDF', 'rs_api',
+  'INSERT INTO app.lab_result_version (id, lab_result_id, version, pdf_file_id, payload_schema_version) VALUES (gen_random_uuid(), ''00000000-0000-7000-8000-0000000a1041'', 1, ''00000000-0000-7000-8000-0000000a1051'', 1)', 1);
+SELECT pg_temp.uji_tolak('A10 NEG ADR-004: versi melompat (versi 3 tanpa versi 2)', 'rs_api',
+  'INSERT INTO app.lab_result_version (id, lab_result_id, version, pdf_file_id, correction_reason_enc, payload_schema_version) VALUES (gen_random_uuid(), ''00000000-0000-7000-8000-0000000a1041'', 3, ''00000000-0000-7000-8000-0000000a1052'', ''\x0100000000000000000000000000000000000000000000000000000000'', 1)',
+  '23503', 'fk_lab_result_version_previous');
+SELECT pg_temp.uji_tolak('A10 NEG DD A10.8: koreksi tanpa alasan', 'rs_api',
+  'INSERT INTO app.lab_result_version (id, lab_result_id, version, pdf_file_id, payload_schema_version) VALUES (gen_random_uuid(), ''00000000-0000-7000-8000-0000000a1041'', 2, ''00000000-0000-7000-8000-0000000a1052'', 1)',
+  '23514', 'ck_lab_result_version_correction_reason');
+SELECT pg_temp.uji_tolak('A10 NEG: satu berkas PDF untuk dua versi', 'rs_api',
+  'INSERT INTO app.lab_result_version (id, lab_result_id, version, pdf_file_id, correction_reason_enc, payload_schema_version) VALUES (gen_random_uuid(), ''00000000-0000-7000-8000-0000000a1041'', 2, ''00000000-0000-7000-8000-0000000a1051'', ''\x0100000000000000000000000000000000000000000000000000000000'', 1)',
+  '23505', 'uq_lab_result_version_pdf_file_id');
+SELECT pg_temp.uji_tolak('A10 NEG US-901 AC1: versi tanpa PDF dan tanpa nilai', 'rs_api',
+  'INSERT INTO app.lab_result_version (id, lab_result_id, version, correction_reason_enc, payload_schema_version) VALUES (gen_random_uuid(), ''00000000-0000-7000-8000-0000000a1041'', 2, ''\x0100000000000000000000000000000000000000000000000000000000'', 1)',
+  '23514', 'ck_lab_result_version_content');
+SELECT pg_temp.uji_tolak('A10 NEG T-20: alasan koreksi bukan amplop v1', 'rs_api',
+  'INSERT INTO app.lab_result_version (id, lab_result_id, version, pdf_file_id, correction_reason_enc, payload_schema_version) VALUES (gen_random_uuid(), ''00000000-0000-7000-8000-0000000a1041'', 2, ''00000000-0000-7000-8000-0000000a1052'', ''\x01'', 1)',
+  '23514', 'ck_lab_result_version_correction_reason_enc_format');
+SELECT pg_temp.uji_boleh('A10 US-901 AC3: koreksi = versi 2 beralasan', 'rs_api',
+  'INSERT INTO app.lab_result_version (id, lab_result_id, version, pdf_file_id, correction_reason_enc, payload_schema_version) VALUES (gen_random_uuid(), ''00000000-0000-7000-8000-0000000a1041'', 2, ''00000000-0000-7000-8000-0000000a1052'', ''\x0100000000000000000000000000000000000000000000000000000000'', 1)', 1);
+SELECT pg_temp.uji_tolak('A10 NEG: dua versi 2 (koreksi bersamaan)', 'rs_api',
+  'INSERT INTO app.lab_result_version (id, lab_result_id, version, pdf_file_id, correction_reason_enc, payload_schema_version) VALUES (gen_random_uuid(), ''00000000-0000-7000-8000-0000000a1041'', 2, ''00000000-0000-7000-8000-0000000a1053'', ''\x0100000000000000000000000000000000000000000000000000000000'', 1)',
+  '23505', 'uq_lab_result_version_lab_result_id_version');
+SELECT pg_temp.uji_tolak('A10 NEG ADR-004: UPDATE versi hasil', 'rs_api',
+  'UPDATE app.lab_result_version SET payload_schema_version = 2 WHERE lab_result_id = ''00000000-0000-7000-8000-0000000a1041''',
+  '42501', 'permission denied');
+SELECT pg_temp.uji_tolak('A10 NEG ADR-004: DELETE hasil', 'rs_api',
+  'DELETE FROM app.lab_result WHERE id = ''00000000-0000-7000-8000-0000000a1041''',
+  '42501', 'permission denied');
+
+-- upload_slot: satu pemilik.
+SELECT pg_temp.uji_boleh('A19.5: slot milik rekanan', 'rs_api',
+  'INSERT INTO app.upload_slot (id, expires_at, owner_partner_id, bucket, object_key, allowed_mime_type, max_size_bytes) VALUES (gen_random_uuid(), now() + interval ''10 minutes'', ''00000000-0000-7000-8000-0000000a1011'', ''clinical'', ''incoming/a10-1'', ''application/pdf'', 10485760)', 1);
+SELECT pg_temp.uji_tolak('A19.5 NEG: slot dengan dua pemilik', 'rs_api',
+  'INSERT INTO app.upload_slot (id, expires_at, owner_account_id, owner_partner_id, bucket, object_key, allowed_mime_type, max_size_bytes) VALUES (gen_random_uuid(), now() + interval ''10 minutes'', ''00000000-0000-7000-8000-0000000a1001'', ''00000000-0000-7000-8000-0000000a1011'', ''clinical'', ''incoming/a10-2'', ''application/pdf'', 10485760)',
+  '23514', 'ck_upload_slot_owner');
+ROLLBACK;

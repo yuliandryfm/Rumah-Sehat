@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Ruang Sehat: Partner Integration API v1",
-    "description": "Kontrak integrasi sistem rekanan (klinik, lab, home visit, outlet) dengan Ruang Sehat (ADR-014). Autentikasi: token akses OAuth 2.0 client credentials dari realm Keycloak `integrasi` di header `Authorization: Bearer`; satu klien per rekanan, dan rekanan selalu ditentukan dari klien, tidak pernah dari isi pesan. Pesan yang mengubah data wajib membawa header `Idempotency-Key` (disimpan 7 hari): kiriman ulang dengan kunci dan isi yang sama mendapat jawaban yang sama tanpa efek kedua, kunci yang sama dengan isi berbeda dijawab 409 `3006`. Setiap pesan divalidasi utuh dan diterapkan dalam satu transaksi: satu isian salah menolak seluruh pesan (422 `1001`, `errors` per isian). Batas: badan 524.288 byte, batas laju per klien (429 `1006`). Waktu RFC 3339 dengan offset zona. Format respons: ADR-034.",
+    "description": "Kontrak integrasi sistem rekanan (klinik, lab, home visit, outlet) dengan Ruang Sehat (ADR-014). Autentikasi: token akses OAuth 2.0 client credentials dari realm Keycloak `integrasi` di header `Authorization: Bearer`; satu klien per rekanan, dan rekanan selalu ditentukan dari klien, tidak pernah dari isi pesan. Pesan yang mengubah data bisnis wajib membawa header `Idempotency-Key` (disimpan 7 hari; pengecualian: permintaan slot unggah berkas, yang jawabannya memuat URL bertanda tangan dan tidak disimpan, sehingga kiriman ulang menghasilkan slot baru): kiriman ulang dengan kunci dan isi yang sama mendapat jawaban yang sama tanpa efek kedua, kunci yang sama dengan isi berbeda dijawab 409 `3006`. Setiap pesan divalidasi utuh dan diterapkan dalam satu transaksi: satu isian salah menolak seluruh pesan (422 `1001`, `errors` per isian). Batas: badan 524.288 byte, batas laju per klien (429 `1006`). Waktu RFC 3339 dengan offset zona. Format respons: ADR-034.",
     "version": "0.1.0"
   },
   "paths": {
@@ -108,6 +108,281 @@
           },
           "422": {
             "description": "1001: isian tidak valid (jumlah catatan, rujukan bukan UUID, berulang, atau tidak dikenal untuk rekanan ini, status tidak dikenal); seluruh pesan ditolak.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "1006: batas laju klien terlampaui.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "9001: galat tak terduga.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "9003: layanan tidak tersedia; kirim ulang dengan kunci yang sama.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/partner/v1/lab-result-files": {
+      "post": {
+        "tags": [
+          "partner-lab-results"
+        ],
+        "summary": "Slot unggah PDF hasil lab milik rekanan pemanggil (US-901; ADR-014 butir 2, ADR-018 butir 2). Unggah berkas langsung\nke `url` sebelum slot kedaluwarsa, lalu kirim `POST /partner/v1/lab-results` dengan `upload_slot_id`. Isi diperiksa\nsaat hasil dikirim (jenis dari isi, ukuran, PDF berkonten aktif ditolak).",
+        "operationId": "partner_lab_result_file_slot_create",
+        "requestBody": {
+          "description": "Maks. 524.288 byte.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LabResultFileSlotRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Slot unggah diterbitkan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PartnerUploadSlotEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "1003: JSON tidak sah atau badan tidak terbaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "2001: token tidak sah, bukan realm integrasi, atau klien tidak aktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "3001: Partner Integration API tidak diaktifkan di lingkungan ini.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "1005: badan melebihi 524.288 byte, atau ukuran berkas yang dinyatakan melebihi 10.485.760 byte.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "1004: Content-Type bukan application/json, atau jenis berkas yang dinyatakan bukan application/pdf.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "1001: isian tidak valid (ukuran 0).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "1006: batas laju klien terlampaui.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "9001: galat tak terduga.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "9003: layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/partner/v1/lab-results": {
+      "post": {
+        "tags": [
+          "partner-lab-results"
+        ],
+        "summary": "Hasil lab berupa PDF untuk satu pendaftaran lab milik rekanan pemanggil (US-901 AC1-AC3). Hasil hanya diterima untuk\npendaftaran \"Check-in\" atau \"Selesai\"; nomor pesanan yang tidak dikenal, milik rekanan lain, atau bukan pendaftaran\nlab dijawab sama (ADR-014 butir 3). `external_result_id` yang sudah pernah dikirim = koreksi (versi baru, alasan\nwajib); versi lama tetap tersimpan dan ditandai sudah dikoreksi. Pasien diberi tahu tanpa nilai hasil (AB-73). Wajib\n`Idempotency-Key`: kiriman ulang dengan kunci dan isi sama mengembalikan hasil sama tanpa versi kedua.",
+        "operationId": "partner_lab_result_create",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "Kunci unik per pesan dari rekanan: 1-128 karakter ASCII terlihat. Dipakai ulang hanya untuk mengirim ulang pesan yang sama.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "Maks. 524.288 byte.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LabResultRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Hasil tersimpan (atau kiriman ulang pesan yang sama).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LabResultReceivedEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "1003: JSON tidak sah, Idempotency-Key tidak ada atau tidak sah, atau badan tidak terbaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "2001: token tidak sah, bukan realm integrasi, atau klien tidak aktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "3001: Partner Integration API tidak diaktifkan di lingkungan ini.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "3006: Idempotency-Key sudah dipakai dengan isi berbeda. 3225: pendaftaran belum atau tidak lagi menerima hasil (belum check-in, belum dibayar, kedaluwarsa, dibatalkan, pasien tidak hadir).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "1005: badan melebihi 524.288 byte, atau berkas di slot melebihi 10.485.760 byte (slot tidak dapat dipakai lagi).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "1004: Content-Type bukan application/json, atau isi berkas bukan PDF yang aman (bukan PDF, terenkripsi, atau berkonten aktif; slot tidak dapat dipakai lagi).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "1001: isian tidak valid (nomor pesanan tidak dikenal untuk rekanan ini, slot tidak dikenal/sudah dipakai/kedaluwarsa/belum diunggah, alasan koreksi wajib atau dilarang).",
             "content": {
               "application/json": {
                 "schema": {
@@ -773,6 +1048,117 @@
           }
         }
       },
+      "LabResultFileSlotRequest": {
+        "type": "object",
+        "description": "Permintaan slot unggah PDF hasil lab.",
+        "required": [
+          "content_type",
+          "size_bytes"
+        ],
+        "properties": {
+          "content_type": {
+            "type": "string",
+            "description": "Jenis yang dinyatakan: hanya `application/pdf` (isi tetap diperiksa saat hasil dikirim).",
+            "example": "application/pdf"
+          },
+          "size_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Ukuran berkas (byte), 1-10.485.760.",
+            "example": 204800,
+            "maximum": 10485760,
+            "minimum": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "LabResultReceivedDto": {
+        "type": "object",
+        "description": "Hasil yang tersimpan (kiriman ulang dengan kunci yang sama mengembalikan isi yang sama). Tanpa data pribadi.",
+        "required": [
+          "order_number",
+          "external_result_id",
+          "version",
+          "received_at"
+        ],
+        "properties": {
+          "external_result_id": {
+            "type": "string",
+            "example": "HSL-0001"
+          },
+          "order_number": {
+            "type": "string",
+            "example": "RS-270301-7KQ2MX"
+          },
+          "received_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Waktu pesan diterima (jam server).",
+            "example": "2027-03-01T02:05:00Z"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Versi tersimpan: 1 = hasil baru, lebih dari 1 = koreksi.",
+            "example": 1,
+            "minimum": 1
+          }
+        }
+      },
+      "LabResultReceivedEnvelope": {
+        "type": "object",
+        "description": "Hasil lab yang tersimpan.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/LabResultReceivedDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "LabResultRequest": {
+        "type": "object",
+        "description": "Hasil lab satu pendaftaran lab. Tanpa `partner_id`: rekanan dari kredensial.",
+        "required": [
+          "order_number",
+          "external_result_id",
+          "upload_slot_id"
+        ],
+        "properties": {
+          "correction_reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Wajib untuk koreksi (hasil dengan `external_result_id` ini sudah pernah dikirim), dilarang untuk hasil baru;\n1-500 karakter. Disimpan terenkripsi.",
+            "example": "Koreksi satuan hemoglobin",
+            "maxLength": 500
+          },
+          "external_result_id": {
+            "type": "string",
+            "description": "ID hasil di sistem lab (unik per pendaftaran). Mengirim ID yang sama lagi = koreksi hasil itu.",
+            "example": "HSL-0001",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+          },
+          "order_number": {
+            "type": "string",
+            "description": "Nomor pesanan Ruang Sehat untuk pendaftaran lab milik rekanan ini.",
+            "example": "RS-270301-7KQ2MX",
+            "pattern": "^RS-[0-9]{6}-[0-9A-HJKMNP-TV-Z]{6}$"
+          },
+          "upload_slot_id": {
+            "type": "string",
+            "description": "Slot dari `POST /partner/v1/lab-result-files` yang berkas PDF-nya sudah diunggah.",
+            "example": "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b"
+          }
+        },
+        "additionalProperties": false
+      },
       "PartnerAttendanceRecordDto": {
         "type": "object",
         "description": "Kehadiran satu peserta.",
@@ -864,6 +1250,22 @@
           "attended",
           "absent"
         ]
+      },
+      "PartnerNameValueDto": {
+        "type": "object",
+        "description": "Pasangan nama-nilai (field formulir POST atau header PUT); bagian dari tanda tangan URL unggah: tanpa `Debug`.",
+        "required": [
+          "name",
+          "value"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          }
+        }
       },
       "PartnerRegistrationStatusDto": {
         "type": "string",
@@ -966,6 +1368,75 @@
         "properties": {
           "data": {
             "$ref": "#/components/schemas/PartnerRegistrationStatusResultDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "PartnerUploadMethodDto": {
+        "type": "string",
+        "description": "Cara unggah langsung ke object storage.",
+        "enum": [
+          "post",
+          "put"
+        ]
+      },
+      "PartnerUploadSlotDto": {
+        "type": "object",
+        "description": "Slot unggah yang diterbitkan. `url`, `fields`, dan `headers` rahasia berumur pendek: jangan dicatat.",
+        "required": [
+          "upload_slot_id",
+          "expires_at",
+          "method",
+          "url",
+          "fields",
+          "headers"
+        ],
+        "properties": {
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Kedaluwarsa slot dan URL.",
+            "example": "2027-03-01T02:10:00Z"
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PartnerNameValueDto"
+            },
+            "description": "Field formulir (POST); kosong untuk PUT."
+          },
+          "headers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PartnerNameValueDto"
+            },
+            "description": "Header wajib (PUT); kosong untuk POST."
+          },
+          "method": {
+            "$ref": "#/components/schemas/PartnerUploadMethodDto"
+          },
+          "upload_slot_id": {
+            "type": "string",
+            "description": "ID slot; dikirim di `POST /partner/v1/lab-results` setelah berkas diunggah.",
+            "example": "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b"
+          },
+          "url": {
+            "type": "string"
+          }
+        }
+      },
+      "PartnerUploadSlotEnvelope": {
+        "type": "object",
+        "description": "Slot unggah PDF hasil lab.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/PartnerUploadSlotDto"
           },
           "metadata": {
             "$ref": "#/components/schemas/SuccessMetadata"
@@ -1306,6 +1777,10 @@
     {
       "name": "partner-registrations",
       "description": "Status check-in dan selesai pendaftaran klinik/lab pasien dari sistem rekanan (US-404, US-1404)"
+    },
+    {
+      "name": "partner-lab-results",
+      "description": "Hasil lab berupa PDF dari sistem lab rekanan: slot unggah bertanda tangan lalu pesan hasil, koreksi sebagai versi baru (US-901)"
     }
   ]
 }

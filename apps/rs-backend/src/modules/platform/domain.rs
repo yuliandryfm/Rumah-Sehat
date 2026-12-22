@@ -194,9 +194,21 @@ pub enum UploadPurpose {
     /// `data_subject_request_evidence`, wadah retensi `data_subject_request`. Foto JPG/PNG atau PDF dengan pemeriksaan
     /// konten aktif (seperti bukti lain yang diunggah admin).
     DataSubjectRequestEvidence,
+    /// PDF hasil lab yang diunggah sistem lab rekanan lewat Partner Integration API (US-901 AC1; ADR-014 butir 2 "hasil
+    /// lab ... PDF lewat URL unggah bertanda tangan"; DD A10.8 `lab_result_version.pdf_file_id`). Bucket `clinical`
+    /// (ADR-018 butir 1 "dokumen klinis"), kategori `lab_result_pdf`, wadah retensi `lab_result`. Hanya PDF dengan
+    /// pemeriksaan konten aktif (ADR-018 butir 6). Satu-satunya tujuan unggahan rekanan ([`Self::partner_upload`]):
+    /// slot milik rekanan (`upload_slot.owner_partner_id`, DD A19.5), bukan milik akun.
+    LabResultPdf,
 }
 
 impl UploadPurpose {
+    /// Tujuan unggahan sistem rekanan (slot milik rekanan); tujuan lain milik akun. Jalur akun menolak tujuan rekanan
+    /// dan sebaliknya.
+    pub const fn partner_upload(self) -> bool {
+        matches!(self, Self::LabResultPdf)
+    }
+
     /// Bucket logis.
     pub const fn bucket(self) -> LogicalBucket {
         match self {
@@ -209,6 +221,7 @@ impl UploadPurpose {
             Self::HealthWorkerLicenseDocument => LogicalBucket::LicenseDocument,
             Self::ComplaintPhoto => LogicalBucket::ClaimEvidence,
             Self::DataExport | Self::DataSubjectRequestEvidence => LogicalBucket::Export,
+            Self::LabResultPdf => LogicalBucket::Clinical,
         }
     }
 
@@ -226,6 +239,7 @@ impl UploadPurpose {
             Self::ComplaintPhoto => "complaint_photo",
             Self::DataExport => "data_export",
             Self::DataSubjectRequestEvidence => "data_subject_request_evidence",
+            Self::LabResultPdf => "lab_result_pdf",
         }
     }
 
@@ -247,8 +261,37 @@ impl UploadPurpose {
             | Self::PartnerLicenseDocument
             | Self::HealthWorkerLicenseDocument
             | Self::DataSubjectRequestEvidence => true,
+            Self::LabResultPdf => matches!(format, FileFormat::Pdf),
             // Berkas buatan sistem: tidak ada jalur unggah klien.
             Self::DataExport => false,
+        }
+    }
+}
+
+/// Pemilik slot unggah: akun pengguna (`upload_slot.owner_account_id`) atau sistem rekanan
+/// (`upload_slot.owner_partner_id`, DD A19.5). Dari konteks autentikasi, bukan isi permintaan.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SlotOwner {
+    /// Akun pengguna.
+    Account(foundation::Uuid),
+    /// Rekanan (klien integrasi).
+    Partner(foundation::Uuid),
+}
+
+impl SlotOwner {
+    /// `(owner_account_id, owner_partner_id)`.
+    pub(crate) const fn columns(self) -> (Option<foundation::Uuid>, Option<foundation::Uuid>) {
+        match self {
+            Self::Account(a) => (Some(a), None),
+            Self::Partner(p) => (None, Some(p)),
+        }
+    }
+
+    /// Tujuan `purpose` boleh dipakai pemilik jenis ini.
+    pub(crate) const fn may_use(self, purpose: UploadPurpose) -> bool {
+        match self {
+            Self::Account(_) => !purpose.partner_upload(),
+            Self::Partner(_) => purpose.partner_upload(),
         }
     }
 }
@@ -641,6 +684,24 @@ mod tests {
         assert!(UploadPurpose::CorporateDocument.allows(FileFormat::Png));
         assert!(!UploadPurpose::KtpPhoto.allows(FileFormat::Pdf));
         assert!(!UploadPurpose::ContentImage.allows(FileFormat::Pdf));
+        // trace: US-901 AC1 (PDF hasil lab dari rekanan: bucket klinis, hanya PDF, hanya slot rekanan; ADR-018 butir 1)
+        assert_eq!(
+            UploadPurpose::LabResultPdf.bucket(),
+            LogicalBucket::Clinical
+        );
+        assert_eq!(UploadPurpose::LabResultPdf.category(), "lab_result_pdf");
+        assert!(UploadPurpose::LabResultPdf.allows(FileFormat::Pdf));
+        assert!(!UploadPurpose::LabResultPdf.allows(FileFormat::Jpeg));
+        assert!(!UploadPurpose::LabResultPdf.allows(FileFormat::Png));
+        let (a, p) = (
+            foundation::Uuid::from_u128(1),
+            foundation::Uuid::from_u128(2),
+        );
+        assert!(SlotOwner::Partner(p).may_use(UploadPurpose::LabResultPdf));
+        assert!(!SlotOwner::Account(a).may_use(UploadPurpose::LabResultPdf));
+        assert!(!SlotOwner::Partner(p).may_use(UploadPurpose::CorporateDocument));
+        assert_eq!(SlotOwner::Partner(p).columns(), (None, Some(p)));
+        assert_eq!(SlotOwner::Account(a).columns(), (Some(a), None));
     }
 
     #[test]

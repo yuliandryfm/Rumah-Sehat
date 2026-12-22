@@ -346,6 +346,21 @@ pub struct UploadSlotRequest {
     pub size_bytes: u64,
 }
 
+/// Permintaan slot unggah milik sistem rekanan (Partner Integration API; DD A19.5 `owner_partner_id`). `owner_partner_id`
+/// berasal dari kredensial klien integrasi (ADR-014 butir 3), bukan dari isi pesan. Hanya tujuan unggahan rekanan
+/// ([`UploadPurpose::partner_upload`]).
+#[derive(Debug, Clone)]
+pub struct PartnerUploadSlotRequest {
+    /// Rekanan pemilik slot.
+    pub owner_partner_id: Uuid,
+    /// Tujuan unggahan.
+    pub purpose: UploadPurpose,
+    /// Tipe MIME yang dinyatakan; isi tetap diperiksa setelah unggah.
+    pub content_type: String,
+    /// Ukuran berkas yang dinyatakan (byte); wajib persis untuk jalur PUT.
+    pub size_bytes: u64,
+}
+
 /// Cara klien mengunggah. URL dan field adalah rahasia berumur pendek: tidak boleh dicatat di log.
 #[derive(Clone, PartialEq, Eq)]
 pub enum UploadInstruction {
@@ -403,7 +418,7 @@ pub struct FileContainer {
 #[must_use = "catat dengan record_stored_file atau buang dengan discard_validated"]
 pub struct ValidatedUpload {
     pub(super) upload_slot_id: Uuid,
-    pub(super) owner_account_id: Uuid,
+    pub(super) owner: super::domain::SlotOwner,
     pub(super) purpose: UploadPurpose,
     pub(super) object_key: String,
     pub(super) format: FileFormat,
@@ -488,7 +503,39 @@ pub async fn validate_upload(
         pool,
         clock,
         storage,
-        owner_account_id,
+        super::domain::SlotOwner::Account(owner_account_id),
+        upload_slot_id,
+        purpose,
+    )
+    .await
+}
+
+/// Langkah 1 untuk sistem rekanan: seperti [`create_upload_slot`], slot milik rekanan `owner_partner_id`. Tujuan milik
+/// akun ditolak [`FileError::UnsupportedType`].
+pub async fn create_partner_upload_slot(
+    pool: &PgPool,
+    clock: &dyn Clock,
+    storage: &FileStorage,
+    request: PartnerUploadSlotRequest,
+) -> Result<UploadTicket, FileError> {
+    service::create_partner_upload_slot(pool, clock, storage, request).await
+}
+
+/// Langkah 2 untuk sistem rekanan: seperti [`validate_upload`], hanya slot milik rekanan `owner_partner_id`. Slot milik
+/// rekanan lain atau milik akun = [`FileError::NotFound`].
+pub async fn validate_partner_upload(
+    pool: &PgPool,
+    clock: &dyn Clock,
+    storage: &FileStorage,
+    owner_partner_id: Uuid,
+    upload_slot_id: Uuid,
+    purpose: UploadPurpose,
+) -> Result<ValidatedUpload, FileError> {
+    service::validate_upload(
+        pool,
+        clock,
+        storage,
+        super::domain::SlotOwner::Partner(owner_partner_id),
         upload_slot_id,
         purpose,
     )
@@ -505,6 +552,20 @@ pub async fn record_stored_file(
     container: Option<FileContainer>,
 ) -> Result<Uuid, FileError> {
     service::record_stored_file(conn, clock, upload, container).await
+}
+
+/// Langkah 3 untuk unggahan sistem rekanan (dari [`validate_partner_upload`]): seperti [`record_stored_file`], tanpa akun
+/// pelaku (`created_by` kosong). `owner_account_id` = akun subjek data yang boleh membuka berkas lewat
+/// [`FileAccess::Owner`] (misalnya pemilik pesanan untuk PDF hasil lab); `None` bila tidak ada akun. Unggahan milik akun
+/// ditolak sebagai galat internal.
+pub async fn record_partner_stored_file(
+    conn: &mut PgConnection,
+    clock: &dyn Clock,
+    upload: &ValidatedUpload,
+    owner_account_id: Option<Uuid>,
+    container: Option<FileContainer>,
+) -> Result<Uuid, FileError> {
+    service::record_partner_stored_file(conn, clock, upload, owner_account_id, container).await
 }
 
 /// Menghapus lunak satu berkas di transaksi pemanggil (ADR-003; misalnya dokumen perusahaan yang digantikan,

@@ -1476,6 +1476,8 @@ async fn serve(config: ApiConfig) -> std::io::Result<()> {
     let state = state.with_manual_settlement(Arc::clone(&dek_keyring));
     // US-1602: permintaan hak subjek data memakai keyring DEK yang sama (wadah `data_subject_request`).
     let state = state.with_data_subject_requests(Arc::clone(&dek_keyring));
+    // US-901: hasil lab dari rekanan memakai keyring DEK yang sama (wadah `lab_result`).
+    let state = state.with_lab_results(Arc::clone(&dek_keyring));
     let state = state.with_complaints(ComplaintServices::new(
         dek_keyring,
         complaint_valkey,

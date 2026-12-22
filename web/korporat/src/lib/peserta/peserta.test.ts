@@ -130,12 +130,21 @@ describe("pemeriksaan isian di layar (US-1918 AC4)", () => {
     for (const p of Object.values(PESAN_ISIAN)) expect(p).not.toContain("Budi");
   });
 
-  test("tanggal lahir (KEPUTUSAN-1487): tanggal kalender sah, tidak di masa depan, paling lama 120 tahun (WIB)", () => {
+  test("tanggal lahir (KEPUTUSAN-1487, KEPUTUSAN-1786): tanggal kalender sah, tidak di masa depan, 18 sampai 120 tahun (WIB)", () => {
     const tgl = (birth_day: string, birth_month: string, birth_year: string) =>
       periksaIsian({ ...sah, birth_day, birth_month, birth_year }, HARI_INI).birth_date;
     expect(tgl("17", "5", "1990")).toBeUndefined();
-    expect(tgl("29", "2", "2024")).toBeUndefined();
-    expect(tgl("7", "12", "2026")).toBeUndefined();
+    expect(tgl("29", "2", "2004")).toBeUndefined();
+    // Tepat 18 tahun hari ini (WIB) diterima; sehari lebih muda ditolak dengan pesan server (US-1907 AC13 = US-1918 AC4).
+    expect(tgl("7", "12", "2008")).toBeUndefined();
+    expect(tgl("8", "12", "2008")).toBe(PESAN_ISIAN.tanggalLahirDiBawahUmur);
+    expect(tgl("29", "2", "2024")).toBe(PESAN_ISIAN.tanggalLahirDiBawahUmur);
+    expect(tgl("7", "12", "2026")).toBe(PESAN_ISIAN.tanggalLahirDiBawahUmur);
+    // Hari ini 29 Februari: batas 18 tahun = 28 Februari di tahun bukan kabisat (server `years_before`).
+    const kabisat = (birth_day: string, birth_month: string, birth_year: string) =>
+      periksaIsian({ ...sah, birth_day, birth_month, birth_year }, "2028-02-29").birth_date;
+    expect(kabisat("28", "2", "2010")).toBeUndefined();
+    expect(kabisat("1", "3", "2010")).toBe(PESAN_ISIAN.tanggalLahirDiBawahUmur);
     expect(tgl("7", "12", "1906")).toBeUndefined();
     // Negatif: belum lengkap, bukan tanggal kalender, tahun bukan 4 angka, masa depan, terlalu lama.
     for (const [h, b, t] of [

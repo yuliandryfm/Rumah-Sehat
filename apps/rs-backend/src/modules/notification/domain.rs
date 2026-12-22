@@ -60,11 +60,18 @@ pub enum NotificationEvent {
     /// Pendaftaran klinik/lab "Pasien tidak hadir" oleh sistem: pesanan ditutup tanpa refund (US-404 AC3, RF-03,
     /// KEPUTUSAN-1827; KEPUTUSAN-1831: di dalam aplikasi saja). Entitas = pesanan.
     RegistrationNoShow,
+    /// Lab rekanan mengirim hasil lab baru untuk pendaftaran lab (US-901 AC2; matriks EP-10 "Hasil lab tersedia atau
+    /// dikoreksi": email dan di dalam aplikasi). Penerima = akun pemilik pesanan (juga untuk anggota keluarga). Entitas =
+    /// hasil lab; isi tanpa nama pemeriksaan, nilai, atau rekanan (AB-73).
+    LabResultAvailable,
+    /// Lab rekanan mengoreksi hasil lab (versi baru; US-901 AC3; baris matriks yang sama). Entitas = hasil lab; isi tanpa
+    /// alasan koreksi.
+    LabResultCorrected,
 }
 
 impl NotificationEvent {
     /// Semua kejadian.
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 14] = [
         Self::IdentityApproved,
         Self::IdentityRejected,
         Self::ComplaintReplied,
@@ -77,6 +84,8 @@ impl NotificationEvent {
         Self::RegistrationCheckedIn,
         Self::RegistrationCompleted,
         Self::RegistrationNoShow,
+        Self::LabResultAvailable,
+        Self::LabResultCorrected,
     ];
 
     /// Kode tetap di payload, kunci deduplikasi, dan kolom `event_type`/`template_code` kotak notifikasi.
@@ -94,6 +103,8 @@ impl NotificationEvent {
             Self::RegistrationCheckedIn => "registration_checked_in",
             Self::RegistrationCompleted => "registration_completed",
             Self::RegistrationNoShow => "registration_no_show",
+            Self::LabResultAvailable => "lab_result_available",
+            Self::LabResultCorrected => "lab_result_corrected",
         }
     }
 
@@ -112,7 +123,9 @@ impl NotificationEvent {
             | Self::AppointmentReminder
             | Self::CorporateServiceRescheduled
             | Self::PaymentSucceeded
-            | Self::CorporateServiceScheduled => true,
+            | Self::CorporateServiceScheduled
+            | Self::LabResultAvailable
+            | Self::LabResultCorrected => true,
             Self::ComplaintReplied
             | Self::RegistrationCheckedIn
             | Self::RegistrationCompleted
@@ -134,7 +147,9 @@ impl NotificationEvent {
             | Self::CorporateServiceScheduled
             | Self::RegistrationCheckedIn
             | Self::RegistrationCompleted
-            | Self::RegistrationNoShow => true,
+            | Self::RegistrationNoShow
+            | Self::LabResultAvailable
+            | Self::LabResultCorrected => true,
         }
     }
 
@@ -163,6 +178,7 @@ impl NotificationEvent {
             Self::CorporateServiceRescheduled | Self::CorporateServiceScheduled => {
                 "corporate_service"
             }
+            Self::LabResultAvailable | Self::LabResultCorrected => "lab_result",
         }
     }
 
@@ -181,6 +197,8 @@ impl NotificationEvent {
             Self::CorporateServiceRescheduled => Some(catalog::corporate_service_rescheduled()),
             Self::PaymentSucceeded => Some(catalog::payment_succeeded()),
             Self::CorporateServiceScheduled => Some(catalog::corporate_service_scheduled()),
+            Self::LabResultAvailable => Some(catalog::lab_result_available(false)),
+            Self::LabResultCorrected => Some(catalog::lab_result_available(true)),
         }
     }
 }
@@ -454,6 +472,33 @@ mod tests {
             );
             assert_eq!(e.template(), None);
             assert_eq!(e.target_type(), "patient_order");
+            assert_eq!(e.code(), c);
+            assert_eq!(NotificationEvent::parse(c), Some(e));
+        }
+    }
+
+    // trace: US-901 AC2, AC3 (matriks EP-10 "Hasil lab tersedia atau dikoreksi": email dan di dalam aplikasi; tujuan =
+    // hasil lab; tanpa ID entitas di payload karena email tanpa isi yang dibaca saat kirim)
+    #[test]
+    fn lab_result_events_use_email_and_inbox_and_target_the_result() {
+        for (e, c, corrected) in [
+            (
+                NotificationEvent::LabResultAvailable,
+                "lab_result_available",
+                false,
+            ),
+            (
+                NotificationEvent::LabResultCorrected,
+                "lab_result_corrected",
+                true,
+            ),
+        ] {
+            assert!(
+                e.sends_email() && e.shows_in_app() && !e.carries_subject(),
+                "{e:?}"
+            );
+            assert_eq!(e.template(), Some(catalog::lab_result_available(corrected)));
+            assert_eq!(e.target_type(), "lab_result");
             assert_eq!(e.code(), c);
             assert_eq!(NotificationEvent::parse(c), Some(e));
         }

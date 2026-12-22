@@ -1,0 +1,92 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT s.id, s.external_id, s.start_at, s.end_at, s.time_zone, s.available_count\n           FROM app.partner_slot s\n           WHERE s.partner_id = $1 AND s.service_external_id = $2 AND s.deleted_at IS NULL\n             AND s.start_at > now() AND (s.available_count IS NULL OR s.available_count > 0)\n             AND ($3::timestamptz IS NULL OR (s.start_at, s.id) > ($3::timestamptz, $4::uuid))\n           ORDER BY s.start_at, s.id\n           LIMIT $5",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "partner_slot",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "external_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "partner_slot",
+            "name": "external_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "start_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "partner_slot",
+            "name": "start_at"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "end_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "partner_slot",
+            "name": "end_at"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "time_zone",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "partner_slot",
+            "name": "time_zone"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "available_count",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "partner_slot",
+            "name": "available_count"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Timestamptz",
+        "Uuid",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "f9a37a5ba77de7b234935742d97673ea2e4ae3030e59668b4fedb52a8e53f19d"
+}

@@ -1,0 +1,361 @@
+//! Penerimaan hasil lab dari sistem lab rekanan (US-901 slice 1: PDF; ADR-014, ADR-018, ADR-013). Modul kritis T1.
+//!
+//! Dua langkah, dipanggil gateway integrasi (`POST /partner/v1/lab-results`):
+//!
+//! 1. [`prepare_partner_result`] di luar transaksi (memanggil layanan kunci, KEPUTUSAN-125): pendaftaran LAB bernomor
+//!    `order_number` milik rekanan pengirim dan berstatus "Check-in"/"Selesai"; hasil `external_result_id` belum ada
+//!    (versi 1, DEK baru untuk wadah `lab_result`) atau sudah ada (koreksi = versi berikutnya, alasan dienkripsi DEK
+//!    wadah itu). Gagal di sini tidak menyentuh berkas.
+//! 2. [`record_partner_result_in_tx`] di transaksi beraudit gateway (sesudah baris rekanan dikunci dan kunci
+//!    idempotensi diperiksa): status pendaftaran dikunci `FOR SHARE` dan diperiksa ulang, rantai versi diperiksa ulang
+//!    (pesan bersamaan = sementara, dikirim ulang), lalu DEK + `lab_result` (versi 1), `stored_file` PDF (pemilik = akun
+//!    pasien pemilik pesanan, wadah `lab_result`), `lab_result_version`, notifikasi "hasil lab tersedia/dikoreksi" ke
+//!    akun pemilik pesanan (tanpa nilai hasil, AB-73), dan event E-06 (aktor sistem rekanan, objek klinis tanpa nilai).
+//!
+//! E-17 tidak dicatat: penerimaan bukan pengiriman data pribadi ke pihak luar (PRD §7.1 E-17); pengiriman ke SATUSEHAT
+//! milik RME (ADR-020).
+
+use super::domain::{LAB_RESULT_POLICY, PAYLOAD_SCHEMA_VERSION};
+use super::error::ReceiveError;
+use super::repo::{self, NewResult, NewVersion, RepoError};
+use crate::modules::notification::api::{NotificationEvent, notify_patient};
+use crate::modules::ordering::api::{self as ordering, LabLinkError, PartnerLabRegistration};
+use crate::modules::platform::api::{self as platform, FileContainer, FileError, ValidatedUpload};
+use crate::modules::profile::api as profile;
+use audit::{
+    Actor, AuditContext, AuditEvent, Code, EventCode, FieldChange, ObjectRef, Outcome, Subject,
+    Value,
+};
+use crypto::{
+    Container, ContainerType, CryptoError, DataKeyring, EncryptionContext, NewDataKey,
+    insert_data_key, load_data_key,
+};
+use foundation::{FixedClock, Uuid, new_id};
+use sqlx::{PgConnection, PgPool};
+use std::fmt;
+use time::OffsetDateTime;
+
+const RECEIVED_ACTION: &str = "lab_result_received";
+const CORRECTED_ACTION: &str = "lab_result_corrected";
+
+/// Pesan hasil dari rekanan yang isiannya sudah divalidasi bentuknya.
+#[derive(Clone, Copy)]
+pub struct PartnerLabResult<'a> {
+    /// Rekanan pengirim (dari kredensial, ADR-014 butir 3).
+    pub partner_id: Uuid,
+    /// Nomor pesanan Ruang Sehat.
+    pub order_number: &'a str,
+    /// ID hasil di sistem rekanan (sudah diperiksa [`super::api::valid_external_result_id`]).
+    pub external_result_id: &'a str,
+    /// Alasan koreksi yang sudah dinormalkan ([`super::api::normalize_correction_reason`]); `None` untuk hasil baru.
+    pub correction_reason: Option<&'a str>,
+}
+
+impl fmt::Debug for PartnerLabResult<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PartnerLabResult")
+            .field("partner_id", &self.partner_id)
+            .field("correction", &self.correction_reason.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
+/// Hasil langkah 1: kunci wadah dan versi yang akan ditulis. Alasan koreksi hanya dalam bentuk terenkripsi.
+pub struct PreparedLabResult {
+    partner_id: Uuid,
+    order_number: String,
+    external_result_id: String,
+    lab_result_id: Uuid,
+    version_id: Uuid,
+    version: i32,
+    data_key_id: Uuid,
+    /// Baris DEK baru untuk versi 1; `None` untuk koreksi.
+    new_key: Option<NewDataKey>,
+    correction_reason_enc: Option<Vec<u8>>,
+}
+
+impl fmt::Debug for PreparedLabResult {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PreparedLabResult")
+            .field("lab_result_id", &self.lab_result_id)
+            .field("version", &self.version)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Hasil langkah 2 untuk jawaban ke rekanan (tanpa data pribadi).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecordedLabResult {
+    /// Nomor pesanan Ruang Sehat.
+    pub order_number: String,
+    /// ID hasil di sistem rekanan.
+    pub external_result_id: String,
+    /// Nomor versi yang tersimpan (1 = hasil baru, > 1 = koreksi).
+    pub version: i32,
+}
+
+fn link_error(e: LabLinkError) -> ReceiveError {
+    match e {
+        LabLinkError::Unavailable => ReceiveError::Unavailable,
+        LabLinkError::Internal => ReceiveError::Internal("lab_registration"),
+    }
+}
+
+fn repo_error(e: RepoError) -> ReceiveError {
+    match e {
+        RepoError::Unavailable => ReceiveError::Unavailable,
+        RepoError::Other => ReceiveError::Internal("lab_result_repo"),
+    }
+}
+
+fn crypto_error(e: CryptoError) -> ReceiveError {
+    match e {
+        CryptoError::KmsUnavailable | CryptoError::KmsTimeout | CryptoError::Store => {
+            ReceiveError::Unavailable
+        }
+        CryptoError::KeyShredded => ReceiveError::NotAccepting,
+        _ => ReceiveError::Internal("lab_result_crypto"),
+    }
+}
+
+fn accepted(reg: Option<PartnerLabRegistration>) -> Result<PartnerLabRegistration, ReceiveError> {
+    let reg = reg.ok_or(ReceiveError::UnknownOrder)?;
+    if !reg.accepts_result() {
+        return Err(ReceiveError::NotAccepting);
+    }
+    Ok(reg)
+}
+
+/// Langkah 1 (di luar transaksi). Lihat dokumentasi modul.
+pub async fn prepare_partner_result(
+    pool: &PgPool,
+    keyring: &dyn DataKeyring,
+    input: PartnerLabResult<'_>,
+) -> Result<PreparedLabResult, ReceiveError> {
+    let reg = accepted(
+        ordering::partner_lab_registration(pool, input.partner_id, input.order_number)
+            .await
+            .map_err(link_error)?,
+    )?;
+    let mut conn = pool
+        .acquire()
+        .await
+        .map_err(|e| repo_error(repo::map_db(e)))?;
+    let existing = repo::existing_result(&mut conn, reg.order_id, input.external_result_id)
+        .await
+        .map_err(repo_error)?;
+    let version_id = new_id();
+    match existing {
+        None => {
+            if input.correction_reason.is_some() {
+                return Err(ReceiveError::NotACorrection);
+            }
+            drop(conn);
+            let lab_result_id = new_id();
+            let (row, key) = keyring
+                .create_data_key(Container::new(ContainerType::LabResult, lab_result_id))
+                .await
+                .map_err(crypto_error)?;
+            let data_key_id = key.id();
+            drop(key);
+            Ok(PreparedLabResult {
+                partner_id: input.partner_id,
+                order_number: reg.order_number,
+                external_result_id: input.external_result_id.to_owned(),
+                lab_result_id,
+                version_id,
+                version: 1,
+                data_key_id,
+                new_key: Some(row),
+                correction_reason_enc: None,
+            })
+        }
+        Some(found) => {
+            let reason = input
+                .correction_reason
+                .ok_or(ReceiveError::CorrectionReasonRequired)?;
+            let record = load_data_key(&mut conn, found.data_key_id)
+                .await
+                .map_err(crypto_error)?
+                .ok_or(ReceiveError::Internal("data_key_missing"))?;
+            drop(conn);
+            // Wadah yang sudah dimusnahkan (retensi atau permintaan hapus) tidak menerima koreksi.
+            if record.shredded_at.is_some() || record.wrapped_dek.is_none() {
+                return Err(ReceiveError::NotAccepting);
+            }
+            let key = keyring
+                .open_data_key(&record, Container::new(ContainerType::LabResult, found.id))
+                .await
+                .map_err(crypto_error)?;
+            let enc = key
+                .seal(
+                    EncryptionContext::LAB_RESULT_VERSION_CORRECTION_REASON,
+                    version_id,
+                    reason.as_bytes(),
+                )
+                .map_err(crypto_error)?;
+            drop(key);
+            let version = found
+                .latest_version
+                .checked_add(1)
+                .ok_or(ReceiveError::Internal("version_overflow"))?;
+            Ok(PreparedLabResult {
+                partner_id: input.partner_id,
+                order_number: reg.order_number,
+                external_result_id: input.external_result_id.to_owned(),
+                lab_result_id: found.id,
+                version_id,
+                version,
+                data_key_id: found.data_key_id,
+                new_key: None,
+                correction_reason_enc: Some(enc),
+            })
+        }
+    }
+}
+
+fn code(v: &str) -> Result<Code, ReceiveError> {
+    Code::new(v).map_err(|_| ReceiveError::Internal("audit_code"))
+}
+
+fn received_event(
+    p: &PreparedLabResult,
+    care_recipient_id: Uuid,
+    context: &AuditContext,
+) -> Result<AuditEvent, ReceiveError> {
+    let action = if p.version == 1 {
+        RECEIVED_ACTION
+    } else {
+        CORRECTED_ACTION
+    };
+    let attached = Value::code("attached").map_err(|_| ReceiveError::Internal("audit_value"))?;
+    let mut e = AuditEvent::new(
+        EventCode::E06,
+        code(action)?,
+        Actor::partner_system(p.partner_id),
+        ObjectRef::with_uuid(&LAB_RESULT_POLICY, p.lab_result_id).version(p.version),
+    )
+    .subject(Subject::care_recipient(care_recipient_id))
+    .tenant(p.partner_id)
+    .outcome(Outcome::success())
+    .context(context)
+    // Objek klinis: hanya nama field yang tercatat (nilai dibuang kebijakan objek, PRD §7.3).
+    .change(FieldChange::new("pdf_file", None, Some(attached.clone())));
+    if p.correction_reason_enc.is_some() {
+        e = e.change(FieldChange::new("correction_reason", None, Some(attached)));
+    }
+    Ok(e)
+}
+
+/// Langkah 2 di transaksi pemanggil. Mengembalikan jawaban untuk rekanan dan event E-06 yang wajib ditulis pemanggil
+/// di transaksi yang sama. Galat apa pun = pemanggil membatalkan transaksi dan membuang `upload`.
+pub async fn record_partner_result_in_tx(
+    conn: &mut PgConnection,
+    prepared: &PreparedLabResult,
+    upload: &ValidatedUpload,
+    context: &AuditContext,
+    now: OffsetDateTime,
+) -> Result<(RecordedLabResult, AuditEvent), ReceiveError> {
+    let reg = accepted(
+        ordering::lock_partner_lab_registration(
+            &mut *conn,
+            prepared.partner_id,
+            &prepared.order_number,
+        )
+        .await
+        .map_err(link_error)?,
+    )?;
+    // Rantai versi diperiksa ulang: pesan lain untuk hasil yang sama di antara langkah 1 dan 2 = sementara.
+    let existing = repo::existing_result(&mut *conn, reg.order_id, &prepared.external_result_id)
+        .await
+        .map_err(repo_error)?;
+    let consistent = match (&prepared.new_key, existing) {
+        (Some(_), None) => true,
+        (None, Some(e)) => {
+            e.id == prepared.lab_result_id
+                && e.data_key_id == prepared.data_key_id
+                && e.latest_version.checked_add(1) == Some(prepared.version)
+        }
+        _ => false,
+    };
+    if !consistent {
+        return Err(ReceiveError::Unavailable);
+    }
+    if let Some(row) = &prepared.new_key {
+        insert_data_key(&mut *conn, row)
+            .await
+            .map_err(crypto_error)?;
+        repo::insert_result(
+            &mut *conn,
+            &NewResult {
+                id: prepared.lab_result_id,
+                created_at: now,
+                patient_order_id: reg.order_id,
+                partner_id: prepared.partner_id,
+                external_result_id: &prepared.external_result_id,
+                data_key_id: prepared.data_key_id,
+            },
+        )
+        .await
+        .map_err(repo_error)?;
+    }
+    let owner_account_id = profile::account_id_of_patient(&mut *conn, reg.patient_id)
+        .await
+        .map_err(|_| ReceiveError::Unavailable)?;
+    let clock = FixedClock::new(now);
+    let pdf_file_id = platform::record_partner_stored_file(
+        &mut *conn,
+        &clock,
+        upload,
+        owner_account_id,
+        Some(FileContainer {
+            container_type: ContainerType::LabResult,
+            container_id: prepared.lab_result_id,
+        }),
+    )
+    .await
+    .map_err(|e| match e {
+        FileError::NotFound => ReceiveError::UploadSlotGone,
+        _ => ReceiveError::Internal("stored_file"),
+    })?;
+    repo::insert_version(
+        &mut *conn,
+        &NewVersion {
+            id: prepared.version_id,
+            created_at: now,
+            lab_result_id: prepared.lab_result_id,
+            version: prepared.version,
+            pdf_file_id,
+            correction_reason_enc: prepared.correction_reason_enc.as_deref(),
+            payload_schema_version: PAYLOAD_SCHEMA_VERSION,
+        },
+    )
+    .await
+    .map_err(repo_error)?;
+    // Pemilik pesanan tanpa akun (dihapus/dianonimkan) = tanpa notifikasi; hasil tetap tersimpan.
+    if let Some(account_id) = owner_account_id {
+        let event = if prepared.version == 1 {
+            NotificationEvent::LabResultAvailable
+        } else {
+            NotificationEvent::LabResultCorrected
+        };
+        notify_patient(
+            &mut *conn,
+            event,
+            account_id,
+            prepared.lab_result_id,
+            &clock,
+        )
+        .await
+        .map_err(|_| ReceiveError::Unavailable)?;
+    }
+    let event = received_event(prepared, reg.care_recipient_id, context)?;
+    Ok((
+        RecordedLabResult {
+            order_number: prepared.order_number.clone(),
+            external_result_id: prepared.external_result_id.clone(),
+            version: prepared.version,
+        },
+        event,
+    ))
+}

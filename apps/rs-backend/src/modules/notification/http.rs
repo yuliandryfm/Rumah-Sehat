@@ -58,7 +58,9 @@ pub(super) struct NotificationDto {
     /// pembayaran dibuka dari detail pesanan), `corporate_service_scheduled` (jadwal pertama layanan korporat
     /// ditetapkan; tujuan `corporate_service`), `registration_checked_in`, `registration_completed`,
     /// `registration_no_show` (pendaftaran klinik/lab menjadi Check-in, Selesai, atau Pasien tidak hadir; tujuan
-    /// `patient_order`; untuk tidak hadir aplikasi menyampaikan pesanan ditutup tanpa refund) (daftar bertambah).
+    /// `patient_order`; untuk tidak hadir aplikasi menyampaikan pesanan ditutup tanpa refund), `lab_result_available`,
+    /// `lab_result_corrected` (hasil lab tersedia atau dikoreksi lab; tujuan `lab_result`, dibuka lewat daftar hasil lab)
+    /// (daftar bertambah).
     #[schema(example = "identity_approved")]
     event_type: String,
     /// Kode templat teks yang ditampilkan aplikasi.
@@ -66,7 +68,8 @@ pub(super) struct NotificationDto {
     template_code: String,
     /// Jenis tujuan saat diketuk: `identity_verification_request`, `complaint_ticket`, `data_subject_request`,
     /// `patient_order` (pesanan; untuk pendaftaran klinik/lab dibuka lewat detail pendaftaran), atau `corporate_service`
-    /// (layanan korporat; ID = `corporate_order_id` di `GET /patient/v1/corporate-services`) (daftar bertambah);
+    /// (layanan korporat; ID = `corporate_order_id` di `GET /patient/v1/corporate-services`), atau `lab_result` (hasil
+    /// lab; ID = `id` hasil di `GET /patient/v1/lab-results`) (daftar bertambah);
     /// `null` bila tanpa tujuan.
     #[schema(required, example = "identity_verification_request")]
     target_type: Option<String>,

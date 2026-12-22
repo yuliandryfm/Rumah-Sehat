@@ -210,6 +210,20 @@ impl EncryptionContext {
         container_type: ContainerType::OrderManualClosure,
     };
 
+    /// `lab_result_version.correction_reason_enc`: alasan koreksi hasil lab dari lab rekanan (teks bebas, dapat memuat
+    /// data kesehatan), wadah `lab_result` (DD §0.7, A10.8; US-901 AC3).
+    pub const LAB_RESULT_VERSION_CORRECTION_REASON: Self = Self {
+        id: "lab_result_version.correction_reason_enc",
+        container_type: ContainerType::LabResult,
+    };
+
+    /// `lab_result_version.payload_enc`: nilai hasil lab terstruktur (data kesehatan), wadah `lab_result` (DD §0.7,
+    /// A10.8; US-901 AC1). Kolomnya dibuat di US-901 slice 1; diisi di slice nilai terstruktur.
+    pub const LAB_RESULT_VERSION_PAYLOAD: Self = Self {
+        id: "lab_result_version.payload_enc",
+        container_type: ContainerType::LabResult,
+    };
+
     /// Seluruh registri. Kolom `_enc` baru wajib ditambahkan di sini pada task yang membuat kolomnya.
     pub const ALL: &'static [Self] = &[
         Self::IDENTITY_DOCUMENT_NIK,
@@ -226,6 +240,8 @@ impl EncryptionContext {
         Self::INTEGRATION_CLIENT_WEBHOOK_SIGNING_SECRET,
         Self::MANUAL_SETTLEMENT_NOTE_SUMMARY,
         Self::ORDER_MANUAL_CLOSURE_REASON,
+        Self::LAB_RESULT_VERSION_CORRECTION_REASON,
+        Self::LAB_RESULT_VERSION_PAYLOAD,
     ];
 
     /// Pengenal logis kolom.

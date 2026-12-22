@@ -473,6 +473,19 @@ impl World {
 
     /// Seperti [`World::offer`], dengan slot mulai `start` (`None` = besok menurut jam database).
     async fn offer_at(&self, lifecycle: &str, start: Option<OffsetDateTime>) -> Offer {
+        self.offer_with(lifecycle, start, Some("exempt"), (1, 1))
+            .await
+    }
+
+    /// Seperti [`World::offer_at`], dengan perlakuan PPN jenis layanan `tax` (`None` = belum ditandai Keuangan) dan
+    /// rentang peserta harga rekanan `range` (rentang tanpa 1 orang = harga bayar tidak tersedia, KEPUTUSAN-1766).
+    async fn offer_with(
+        &self,
+        lifecycle: &str,
+        start: Option<OffsetDateTime>,
+        tax: Option<&str>,
+        range: (i32, i32),
+    ) -> Offer {
         let (partner_id, service, offer_id) = (new_id(), new_id(), new_id());
         let name = format!("Klinik Pesan {}", random_hex(4));
         sqlx::query(
@@ -488,12 +501,16 @@ impl World {
         .execute(&self.app)
         .await
         .unwrap();
-        sqlx::query("INSERT INTO app.service_type (id, code, name) VALUES ($1, $2, 'Konsultasi dokter umum')")
-            .bind(service)
-            .bind(format!("pesan_{}", random_hex(6)))
-            .execute(&self.app)
-            .await
-            .unwrap();
+        sqlx::query(
+            "INSERT INTO app.service_type (id, code, name, tax_treatment) \
+             VALUES ($1, $2, 'Konsultasi dokter umum', $3)",
+        )
+        .bind(service)
+        .bind(format!("pesan_{}", random_hex(6)))
+        .bind(tax)
+        .execute(&self.app)
+        .await
+        .unwrap();
         sqlx::query(
             "INSERT INTO app.partner_service_offer (id, partner_id, service_type_id, onsite_available) \
              VALUES ($1, $2, $3, true)",
@@ -507,11 +524,13 @@ impl World {
         sqlx::query(
             "INSERT INTO app.partner_service_price (id, partner_service_offer_id, price_idr, min_participants, \
                                                     max_participants, effective_from) \
-             VALUES ($1, $2, $3, 1, 1, now())",
+             VALUES ($1, $2, $3, $4, $5, now())",
         )
         .bind(new_id())
         .bind(offer_id)
         .bind(PARTNER_PRICE)
+        .bind(range.0)
+        .bind(range.1)
         .execute(&self.app)
         .await
         .unwrap();
@@ -525,25 +544,48 @@ impl World {
         .execute(&self.app)
         .await
         .unwrap();
-        let slot = format!("slot-{}", random_hex(4));
-        sqlx::query(
-            "INSERT INTO app.partner_slot (id, partner_id, service_external_id, external_id, start_at, end_at, time_zone, \
-                                           capacity, available_count, synced_at) \
-             VALUES ($1, $2, 'svc-umum', $3, COALESCE($4, now() + interval '1 day'), \
-                     COALESCE($4, now() + interval '1 day') + interval '30 minutes', 'Asia/Jakarta', 4, 2, now())",
-        )
-        .bind(new_id())
-        .bind(partner_id)
-        .bind(&slot)
-        .bind(start)
-        .execute(&self.app)
-        .await
-        .unwrap();
+        let slot = self
+            .slot(
+                partner_id,
+                &offer_id.hyphenated().to_string(),
+                start,
+                Some(2),
+            )
+            .await;
         Offer {
             partner_id,
             offer_id,
             slot,
         }
+    }
+
+    /// Slot rekanan `partner_id` untuk `service_external_id` (KEPUTUSAN-2061: ID pilihan layanan Ruang Sehat) mulai
+    /// `start` (`None` = besok menurut jam database) dengan sisa kuota salinan `available`. Mengembalikan ID slot di
+    /// sistem rekanan.
+    async fn slot(
+        &self,
+        partner_id: Uuid,
+        service_external_id: &str,
+        start: Option<OffsetDateTime>,
+        available: Option<i32>,
+    ) -> String {
+        let slot = format!("slot-{}", random_hex(4));
+        sqlx::query(
+            "INSERT INTO app.partner_slot (id, partner_id, service_external_id, external_id, start_at, end_at, time_zone, \
+                                           capacity, available_count, synced_at) \
+             VALUES ($1, $2, $3, $4, COALESCE($5, now() + interval '1 day'), \
+                     COALESCE($5, now() + interval '1 day') + interval '30 minutes', 'Asia/Jakarta', 4, $6, now())",
+        )
+        .bind(new_id())
+        .bind(partner_id)
+        .bind(service_external_id)
+        .bind(&slot)
+        .bind(start)
+        .bind(available)
+        .execute(&self.app)
+        .await
+        .unwrap();
+        slot
     }
 
     async fn book(&self, p: &Patient, key: &str, body: &Value) -> Resp {
@@ -669,7 +711,8 @@ async fn patient_books_a_clinic_slot_held_awaiting_payment_with_audit() {
         assert!(matches!(
             req.items.as_slice(),
             [CheckItem::Slot { service_external_id, slot_external_id }]
-                if service_external_id == "svc-umum" && *slot_external_id == o.slot
+                if *service_external_id == o.offer_id.hyphenated().to_string()
+                    && *slot_external_id == o.slot
         ));
     }
 
@@ -856,6 +899,88 @@ async fn slot_taken_and_price_changes_are_conflicts_without_writes() {
     assert_eq!((r.status, rc(&r).as_str()), (409, "3208"), "{}", r.body);
     assert_eq!(w.writes(p.account_id).await, 0);
     assert_eq!(w.fake.calls(), 2);
+}
+
+// trace: KEPUTUSAN-2061 (slot hanya milik pilihan layanan yang dipesan; slot layanan lain di rekanan yang sama atau
+// rekanan lain = 3208), KU-09 (slot lewat atau kuota salinan 0 = 3208), TD-980(b); tanpa efek dan tanpa pemeriksaan ke
+// rekanan
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn slots_of_another_service_or_partner_past_or_full_are_3208_before_any_partner_call() {
+    let _g = SERIAL.lock().await;
+    let w = world(true).await;
+    let p = w.patient(Some("approved")).await;
+    let o = w.offer("active").await;
+    let other = w.offer("active").await;
+    let other_service = w
+        .slot(
+            o.partner_id,
+            &other.offer_id.hyphenated().to_string(),
+            None,
+            Some(2),
+        )
+        .await;
+    let legacy = w.slot(o.partner_id, "svc-umum", None, Some(2)).await;
+    let past = w
+        .slot(
+            o.partner_id,
+            &o.offer_id.hyphenated().to_string(),
+            Some(SystemClock.now() - time::Duration::hours(1)),
+            Some(2),
+        )
+        .await;
+    let full = w
+        .slot(
+            o.partner_id,
+            &o.offer_id.hyphenated().to_string(),
+            None,
+            Some(0),
+        )
+        .await;
+    for (what, slot) in [
+        ("slot rekanan lain", other.slot.as_str()),
+        ("slot layanan lain di rekanan sama", other_service.as_str()),
+        ("slot ID layanan rekanan lama", legacy.as_str()),
+        ("slot lewat", past.as_str()),
+        ("kuota salinan habis", full.as_str()),
+    ] {
+        let mut b = body(p.owner, &o, PRICE);
+        b["slot_id"] = json!(slot);
+        let r = w.book(&p, &key(), &b).await;
+        assert_eq!(
+            (r.status, rc(&r).as_str()),
+            (409, "3208"),
+            "{what}: {}",
+            r.body
+        );
+    }
+    assert_eq!(w.writes(p.account_id).await, 0);
+    assert_eq!(w.fake.calls(), 0);
+}
+
+// trace: KEPUTUSAN-2062, KEPUTUSAN-2063 (layanan belum ditandai PPN, "Kena PPN", atau tanpa harga bayar satu orang =
+// 3213 sebelum slot ditahan; sebelumnya tanpa harga = 9003), KEPUTUSAN-669, KEPUTUSAN-1140; tanpa efek dan tanpa
+// pemeriksaan ke rekanan
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn services_that_cannot_be_booked_are_refused_3213_before_holding_a_slot() {
+    let _g = SERIAL.lock().await;
+    let w = world(true).await;
+    let p = w.patient(Some("approved")).await;
+    for (what, tax, range) in [
+        ("belum ditandai Keuangan", None, (1, 1)),
+        ("kena PPN", Some("taxable"), (1, 1)),
+        ("tanpa harga satu orang", Some("exempt"), (2, 10)),
+    ] {
+        let o = w.offer_with("active", None, tax, range).await;
+        let r = w.book(&p, &key(), &body(p.owner, &o, PRICE)).await;
+        assert_eq!(
+            (r.status, rc(&r).as_str()),
+            (409, "3213"),
+            "{what}: {}",
+            r.body
+        );
+    }
+    assert_eq!(w.writes(p.account_id).await, 0);
+    assert_eq!(w.fake.calls(), 0);
 }
 
 // trace: KU-05 (kiriman ulang dengan kunci sama → pesanan yang sama tanpa efek; isi berbeda → 3006), header wajib
