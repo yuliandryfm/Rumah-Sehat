@@ -7,7 +7,13 @@
 //!   [`PaymentReceiptSource`] (bukti pembayaran di email pembayaran berhasil, US-804 AC1).
 //! - [`enqueue_corporate`] dan [`CorporateNotificationJobs`]: email aplikasi ke HR korporat (CR-047 Paket 4), antrean
 //!   [`JOB_CORPORATE_EMAIL`] dengan [`CorporateRecipientDirectory`].
+//! - [`enqueue_admin`] dan [`AdminNotificationJobs`]: email ke admin Ruang Sehat (US-1003 bagian admin, US-208 AC8),
+//!   antrean [`JOB_ADMIN_EMAIL`] dengan [`AdminRecipientDirectory`].
 
+pub use super::admin::{
+    AdminEnqueueReport, AdminNotificationEvent, AdminNotificationJobs, JOB_ADMIN_EMAIL,
+    admin_worker_config, enqueue_admin,
+};
 pub use super::domain::{
     CorporateNotificationEvent, JOB_CORPORATE_EMAIL, JOB_EMAIL, NotificationEvent,
 };
@@ -19,8 +25,9 @@ pub use super::receipt::{
     PaymentReceiptFacts, PaymentReceiptSource, ReceiptFuture, ReceiptLookupError,
 };
 pub use super::recipient::{
-    CorporateHrRecipientDirectory, CorporateRecipientDirectory, DirectoryError,
-    IdentityRecipientDirectory, RecipientDirectory, RecipientFuture,
+    AdminIdentityRecipientDirectory, AdminRecipientDirectory, CorporateHrRecipientDirectory,
+    CorporateRecipientDirectory, DirectoryError, IdentityRecipientDirectory, RecipientDirectory,
+    RecipientFuture,
 };
 pub use super::service::{
     CorporateEnqueueError, CorporateEnqueueReport, MAX_ATTEMPTS, NotifyError, enqueue,

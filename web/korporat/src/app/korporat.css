@@ -653,6 +653,22 @@ h1, h2, h3 { font-family: var(--f-heading); }
   .kp-pesanan-ponsel .rs-badge { white-space: nowrap; }
   .kp-pesanan-ponsel__nomor, .kp-pesanan-ponsel__fakta { flex-basis: 100%; color: var(--c-text-secondary); font-size: var(--t-body-sm-size); line-height: var(--t-body-sm-line); } /* K2 */
 }
+/* TD-1020 (kehadiran) dan TD-1120 (hasil impor per baris): tabel ringkas di ponsel, pola KEPUTUSAN-1882/1991. Di bawah
+   600 px kolom sekunder (.kp-kol-lebar) disembunyikan dan isinya tampil berlabel (dl) di bawah sel utama, tanpa gulir
+   menyamping yang menyembunyikan kolom penting. Struktur tabel tetap; desktop tidak berubah. */
+.kp-ringkas-ponsel { display: none; }
+@media (max-width: 599px) {
+  .kp-tabel-ringkas.rs-dt { min-width: 0; }
+  .kp-tabel-ringkas .kp-kol-lebar { display: none; }
+  .kp-tabel-ringkas .rs-badge { white-space: nowrap; }
+  .kp-tabel-ringkas .kp-undangan { min-width: 0; } /* Peserta pesanan: kolom Undangan berbagi lebar dengan Nama */
+  .kp-ringkas-ponsel { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1) var(--s4); margin: var(--s2) 0 0; font-size: var(--t-body-sm-size); line-height: var(--t-body-sm-line); font-weight: var(--t-body-weight); }
+  .kp-tabel-ringkas tbody :is(th, td) { vertical-align: top; } /* nomor baris, status, dan panah sejajar baris pertama */
+  .kp-ringkas-ponsel > div { display: flex; flex-wrap: wrap; align-items: center; gap: 2px var(--s2); min-width: 0; }
+  .kp-ringkas-ponsel > .kp-ringkas-ponsel__penuh { flex-basis: 100%; align-items: baseline; }
+  .kp-ringkas-ponsel dt { flex: none; color: var(--c-text-secondary); } /* K2 */
+  .kp-ringkas-ponsel dd { margin: 0; min-width: 0; color: var(--c-text-primary); overflow-wrap: anywhere; } /* K1 */
+}
 .kp-ubin__satuan { font-family: var(--f-sans); font-size: 15px; line-height: 22px; font-weight: 500; letter-spacing: 0; color: var(--c-text-secondary); } /* K2 */
 .kp-ubin__detail { color: var(--c-text-secondary); font-size: var(--t-body-sm-size); line-height: var(--t-body-sm-line); } /* K2 */
 .kp-ubin__tautan { display: inline-flex; align-items: center; gap: 2px; min-height: 32px; margin-top: var(--s1); align-self: flex-start; font-weight: 700; text-decoration: none; } /* K6 */

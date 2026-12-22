@@ -112,7 +112,7 @@ async fn profile_get(
         (status = 413, description = "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 404, description = "Akun belum memiliki profil.", body = ErrorEnvelope, content_type = "application/json"),
-        (status = 409, description = "Transisi status identitas kalah oleh keputusan lain yang tersimpan lebih dulu (3005).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 409, description = "Transisi status identitas kalah oleh keputusan lain yang tersimpan lebih dulu (3005). 3228: persetujuan pemrosesan data ditarik (US-1601 AC2). 3229: pemrosesan data dibatasi (US-1603 AC6).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 415, description = "Badan bukan JSON.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 422, description = "Isian tidak valid per field (1001): nama, tanggal lahir (sah, rentang, usia minimum), jenis kelamin, nomor HP.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
@@ -150,7 +150,7 @@ async fn profile_update(
         (status = 413, description = "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun belum aktif atau nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 404, description = "Akun belum memiliki profil.", body = ErrorEnvelope, content_type = "application/json"),
-        (status = 409, description = "Sudah terkonfirmasi (3005). Koreksi nama/tanggal lahir saat identitas sudah diajukan juga 3005 sebagai pengaman, tetapi keadaan itu tidak terjadi lewat API karena pengajuan identitas menunggu konfirmasi (3206).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 409, description = "Sudah terkonfirmasi (3005). Koreksi nama/tanggal lahir saat identitas sudah diajukan juga 3005 sebagai pengaman, tetapi keadaan itu tidak terjadi lewat API karena pengajuan identitas menunggu konfirmasi (3206). 3228: persetujuan pemrosesan data ditarik (US-1601 AC2). 3229: pemrosesan data dibatasi (US-1603 AC6).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 415, description = "Badan bukan JSON.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 422, description = "Isian tidak valid per field (1001).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
@@ -209,6 +209,7 @@ async fn addresses_list(
         (status = 413, description = "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 404, description = "Akun belum memiliki profil.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 409, description = "3228: persetujuan pemrosesan data ditarik (US-1601 AC2). 3229: pemrosesan data dibatasi (US-1603 AC6).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 415, description = "Badan bukan JSON.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 422, description = "Isian tidak valid per field (1001), atau jumlah alamat melebihi batas.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
@@ -245,6 +246,7 @@ async fn address_create(
         (status = 413, description = "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 404, description = "Alamat tidak ada atau bukan milik akun ini (KU-03).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 409, description = "3228: persetujuan pemrosesan data ditarik (US-1601 AC2). 3229: pemrosesan data dibatasi (US-1603 AC6).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 415, description = "Badan bukan JSON.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 422, description = "Isian tidak valid per field (1001).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")

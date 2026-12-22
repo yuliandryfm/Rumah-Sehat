@@ -23,6 +23,8 @@
 //!   hasil gagal (data anak termasuk data sensitif, KEPUTUSAN-07).
 //! - Audit (PRD §7): E-15 tambah/ubah/hapus anggota keluarga, E-13 per butir persetujuan, E-10 pengajuan dan
 //!   verifikasi ulang identitas, E-16 soft delete. Nilai data pribadi tidak disalin ke audit trail (nama field saja).
+//! - Status pemrosesan (US-1601 AC2, US-1603 AC6; TD-708): akun "Persetujuan ditarik" atau "Pemrosesan dibatasi"
+//!   tidak dapat menambah atau mengubah anggota keluarga (`3228`/`3229`, tanpa efek); hapus tetap boleh.
 
 use super::api::{
     FamilyMemberInput, FamilyMemberView, FamilyRequirementsView, IdentityServices,
@@ -43,8 +45,8 @@ use super::profile_rules::{Errors, normalize_name, parse_sex, requires_reverific
 use super::repo::{self, EventDetails, IvrStatusStore, NewIdentityDocument, RecipientNik};
 use super::service::{
     RequestEvent, actor, audit_context, audited_error, client_ip, crypto_error, discard,
-    owned_recipient, request_event, require_profile_confirmed, status_change, today_wib,
-    transition_error,
+    owned_recipient, request_event, require_processing_allowed, require_processing_allowed_in_tx,
+    require_profile_confirmed, status_change, today_wib, transition_error,
 };
 use crate::modules::ordering::api::{self as ordering, OrderingError};
 use crate::modules::platform::api::{self as files, FileContainer, UploadPurpose};
@@ -297,6 +299,8 @@ pub(super) async fn add(
     let ip = client_ip(principal, route)?;
     let account_id = principal.account_id();
     require_profile_confirmed(&s.pool, account_id).await?;
+    // TD-708: sebelum berkas, kunci data, dan teks persetujuan dipakai; diulang di transaksi sesudah kunci pasien.
+    require_processing_allowed(&s.pool, account_id).await?;
     repo::patient_id_of_account(&s.pool, account_id)
         .await
         .map_err(|_| ProfileError::Database)?
@@ -395,6 +399,7 @@ pub(super) async fn add(
             let patient = repo::lock_patient(conn, account_id)
                 .await?
                 .ok_or(ProfileError::NotFound)?;
+            require_processing_allowed_in_tx(conn, patient.patient_id).await?;
             if family_repo::count_family_members(conn, patient.patient_id).await?
                 >= MAX_FAMILY_MEMBERS
             {
@@ -601,6 +606,8 @@ pub(super) async fn update(
     let ip = client_ip(principal, route)?;
     owned_member(s, principal, route, care_recipient_id).await?;
     let account_id = principal.account_id();
+    // TD-708: sesudah kepemilikan (anggota keluarga akun lain tetap 404 + E-05).
+    require_processing_allowed(&s.pool, account_id).await?;
     let context = audit_context(principal, ip);
     let event_actor = principal.clone();
 

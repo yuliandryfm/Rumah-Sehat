@@ -1,7 +1,8 @@
 //! Galat modul `profile` dan pemetaannya ke kode terdaftar (coding-standards §3.2,
 //! docs/05-response-codes.md §3 dan §6 modul `02`). Kode khusus modul `02` didaftarkan bersama endpoint
-//! pengajuan identitas (F1-T61, US-106), keputusan Verifikator (F1-T62, US-201), dan anggota keluarga
-//! (US-108/US-109: `3216`-`3219`); arti lain memakai kode umum modul `00`.
+//! pengajuan identitas (F1-T61, US-106), keputusan Verifikator (F1-T62, US-201), anggota keluarga
+//! (US-108/US-109: `3216`-`3219`), dan gerbang status pemrosesan untuk perubahan data (TD-708: `3228`-`3229`);
+//! arti lain memakai kode umum modul `00`.
 
 use crate::modules::platform::api::FileError;
 use envelope::{ApiError, FieldError, ResponseCode, codes};
@@ -52,6 +53,12 @@ pub enum ProfileError {
     /// Data diri pendaftaran belum dikonfirmasi pasien (US-101 AC1d, KEPUTUSAN-536): aksi yang bergantung pada
     /// data itu (pengajuan identitas, unggah foto KTP) ditolak tanpa efek.
     ProfileNotConfirmed,
+    /// Akun berstatus "Persetujuan ditarik" (US-1601 AC2, TD-708): perubahan data diri, alamat, identitas, dan anggota
+    /// keluarga ditolak tanpa efek sampai pasien memberi persetujuan kembali.
+    ConsentWithdrawn,
+    /// Akun berstatus "Pemrosesan dibatasi" (US-1603 AC6, efek sama dengan US-1601 AC2; TD-708): perubahan yang sama
+    /// ditolak tanpa efek sampai Petugas PDP mencabut pembatasan.
+    ProcessingRestricted,
     /// Proyeksi status menyimpang dari riwayat (ADR-008 butir 4); transaksi dibatalkan (500).
     ProjectionMismatch,
     /// Galat berkas dari modul `platform` (404/413/415/422/503).
@@ -86,6 +93,8 @@ impl fmt::Display for ProfileError {
             Self::OwnerNikTaken => f.write_str("NIK sudah dipegang pemilik akun lain"),
             Self::SeparationOfDuties => f.write_str("pemisahan tugas Verifikator"),
             Self::ProfileNotConfirmed => f.write_str("data diri belum dikonfirmasi"),
+            Self::ConsentWithdrawn => f.write_str("persetujuan pemrosesan data ditarik"),
+            Self::ProcessingRestricted => f.write_str("pemrosesan data dibatasi"),
             Self::ProjectionMismatch => f.write_str("proyeksi status menyimpang"),
             Self::File(e) => write!(f, "berkas: {e}"),
             Self::RateLimited => f.write_str("terlalu banyak permintaan"),
@@ -117,6 +126,8 @@ impl ApiError for ProfileError {
             Self::OwnerNikTaken => codes::OWNER_NIK_TAKEN,
             Self::SeparationOfDuties => codes::SEPARATION_OF_DUTIES,
             Self::ProfileNotConfirmed => codes::PROFILE_NOT_CONFIRMED,
+            Self::ConsentWithdrawn => codes::PROFILE_CHANGE_CONSENT_WITHDRAWN,
+            Self::ProcessingRestricted => codes::PROFILE_CHANGE_PROCESSING_RESTRICTED,
             Self::ProjectionMismatch | Self::Internal(_) => codes::INTERNAL,
             Self::File(e) => e.response_code(),
             Self::RateLimited => codes::RATE_LIMITED,
@@ -157,6 +168,8 @@ mod tests {
             (ProfileError::AlreadyDecided, "3204"),
             (ProfileError::SeparationOfDuties, "3205"),
             (ProfileError::ProfileNotConfirmed, "3206"),
+            (ProfileError::ConsentWithdrawn, "3228"),
+            (ProfileError::ProcessingRestricted, "3229"),
             (ProfileError::ProjectionMismatch, "9001"),
             (ProfileError::File(FileError::TooLarge), "1005"),
             (ProfileError::File(FileError::UnsupportedType), "1004"),

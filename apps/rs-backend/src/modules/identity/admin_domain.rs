@@ -409,8 +409,8 @@ pub fn plan_invitation_cancel(s: InvitationState<'_>) -> Result<CancelPath, Canc
 }
 
 /// Sub-peran sensitif yang pemberiannya wajib diberitahukan ke semua Super Admin dan Auditor aktif
-/// (US-208 AC8, UP-76 d-2). Kanal notifikasi admin (US-1003) ada di Fase 2; sampai saat itu pemberian
-/// tercatat di E-11 dan ditandai `sensitive_grant` supaya dapat ditinjau.
+/// (US-208 AC8, UP-76 d-2). Pemberian tercatat di E-11 dengan tanda `sensitive_grant` dan, sejak kanal email admin
+/// US-1003, dijadwalkan sebagai email ke [`notice_recipients`] di transaksi yang sama.
 pub fn is_sensitive(role: AdminSubRole) -> bool {
     matches!(
         role,
@@ -420,6 +420,23 @@ pub fn is_sensitive(role: AdminSubRole) -> bool {
             | AdminSubRole::Finance
             | AdminSubRole::PrivacyOfficer
     )
+}
+
+/// Penerima pemberitahuan pemberian sub-peran sensitif (US-208 AC8): semua akun admin `active` yang memegang Super
+/// Admin atau Auditor menurut `census` (dibaca di bawah kunci `rs_admin_role`, sebelum perubahan transaksi itu), urut
+/// ID. Akun menunggu aktivasi dan nonaktif tidak termasuk; aplikasi Back Office yang dipegang tidak menentukan
+/// (AC8 "semua Super Admin dan Auditor aktif").
+pub fn notice_recipients(census: &AdminCensus) -> Vec<Uuid> {
+    let mut ids: Vec<Uuid> = census
+        .accounts
+        .iter()
+        .filter(|a| {
+            a.is_active_with(AdminSubRole::SuperAdmin) || a.is_active_with(AdminSubRole::Auditor)
+        })
+        .map(|a| a.id)
+        .collect();
+    ids.sort_unstable();
+    ids
 }
 
 /// Alamat email admin: bentuk sederhana `lokal@domain` (validasi akhir oleh Keycloak), 3–254 karakter,
@@ -944,6 +961,35 @@ mod tests {
             sensitive,
             vec![SuperAdmin, Verifier, Finance, Auditor, PrivacyOfficer]
         );
+    }
+
+    // trace: US-208 AC8, TC-US-208-26 (Super Admin dan Auditor aktif menerima; nonaktif tidak), TC-US-208-27 (sub-peran
+    // lain tidak menerima)
+    #[test]
+    fn notice_recipients_are_active_super_admins_and_auditors_only() {
+        let c = AdminCensus {
+            accounts: vec![
+                acc(5, AccountStatus::Active, &[Auditor]),
+                acc(1, AccountStatus::Active, &[SuperAdmin]),
+                acc(2, AccountStatus::Inactive, &[SuperAdmin]),
+                acc(3, AccountStatus::PendingActivation, &[Auditor]),
+                acc(
+                    4,
+                    AccountStatus::Active,
+                    &[Verifier, Finance, PrivacyOfficer],
+                ),
+                acc(6, AccountStatus::Active, &[CustomerService, Content]),
+                acc(7, AccountStatus::Active, &[SuperAdmin, Verifier]),
+                acc_apps(
+                    8,
+                    AccountStatus::Active,
+                    &[SuperAdmin],
+                    &[AdminApp::PublicSite],
+                ),
+            ],
+        };
+        assert_eq!(notice_recipients(&c), vec![id(1), id(5), id(7), id(8)]);
+        assert!(notice_recipients(&AdminCensus::default()).is_empty());
     }
 
     #[test]

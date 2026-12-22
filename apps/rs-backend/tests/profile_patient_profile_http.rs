@@ -1361,3 +1361,152 @@ async fn identity_actions_are_refused_until_the_registration_profile_is_confirme
     let r = f.send("POST", &submit_path, &t, Some(&submit_body)).await;
     assert_eq!(r.status, 201, "{}", r.body);
 }
+
+/// Status pemrosesan akun langsung di database (penarikan dan pembatasan sungguhan diuji di modul `privacy`).
+async fn set_processing_status(pool: &PgPool, account_id: Uuid, status: &str) {
+    sqlx::query(
+        "UPDATE app.patient SET processing_status = $2, processing_status_changed_at = now() \
+         WHERE account_id = $1",
+    )
+    .bind(account_id)
+    .bind(status)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+/// Jumlah alamat (termasuk yang terhapus) dan apakah data diri terkonfirmasi, untuk memastikan penolakan tanpa efek.
+async fn writes_of(pool: &PgPool, account_id: Uuid) -> (i64, bool) {
+    sqlx::query_as(
+        "SELECT (SELECT count(*) FROM app.address a WHERE a.patient_id = p.id), \
+                p.profile_confirmed_at IS NOT NULL \
+         FROM app.patient p WHERE p.account_id = $1",
+    )
+    .bind(account_id)
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+// trace: US-1601 AC2 (akun "Persetujuan ditarik" hanya dapat melihat, mengajukan hak subjek data, dan memberi
+// persetujuan kembali → 3228), US-1603 AC6 ("Pemrosesan dibatasi", efek sama → 3229), TD-708: ubah/konfirmasi data
+// diri, tambah/ubah alamat, slot foto KTP, dan pengajuan identitas ditolak tanpa efek; kepemilikan tetap diperiksa
+// lebih dulu (404 untuk objek akun lain); hapus alamat dan batalkan pengajuan tetap boleh; status normal memulihkan.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn withdrawn_or_restricted_account_cannot_change_profile_addresses_or_identity() {
+    let _g = SERIAL.lock().await;
+    let f = Fixture::new().await;
+    let other = new_patient(f.pool()).await;
+    let r = f
+        .add_address(&f.token(&other), &address_body("Alamat Lain"))
+        .await;
+    assert_eq!(r.status, 201, "{}", r.body);
+    let foreign_address = items(&r)[0]["id"].as_str().unwrap().to_string();
+    let slot_path = "/patient/v1/ktp-photos/upload-slots";
+    let slot_body = json!({ "content_type": "image/jpeg", "size_bytes": 1000 });
+
+    for (status, rc) in [("consent_withdrawn", "3228"), ("restricted", "3229")] {
+        // Konfirmasi data diri pendaftaran.
+        let u = new_unconfirmed_patient(f.pool()).await;
+        set_processing_status(f.pool(), u.account_id, status).await;
+        let r = f
+            .send(
+                "POST",
+                CONFIRM,
+                &f.token(&u),
+                Some(&confirm_body("Pasien Sintetis", "1990-01-01")),
+            )
+            .await;
+        assert_eq!((r.status, code(&r).as_str()), (409, rc), "{}", r.body);
+        assert_eq!(writes_of(f.pool(), u.account_id).await, (0, false));
+
+        // Pasien dengan satu alamat dan satu pengajuan identitas menunggu, dibuat saat status masih normal.
+        let p = new_patient(f.pool()).await;
+        let t = f.token(&p);
+        let cr = p.owner_care_recipient_id;
+        let r = f.add_address(&t, &address_body("Alamat Satu")).await;
+        assert_eq!(r.status, 201, "{}", r.body);
+        let a1 = items(&r)[0]["id"].as_str().unwrap().to_string();
+        let submit_path = format!("/patient/v1/care-recipients/{cr}/identity-submissions");
+        let slot = f.env.uploaded_slot(p.account_id).await;
+        let submit_body =
+            json!({ "nik": synthetic_nik(), "upload_slot_id": slot.hyphenated().to_string() });
+        let r = f.send("POST", &submit_path, &t, Some(&submit_body)).await;
+        assert_eq!(r.status, 201, "{}", r.body);
+        let before_requests = identity_support::request_count(f.pool(), cr).await;
+        set_processing_status(f.pool(), p.account_id, status).await;
+
+        let profile = profile_body("Nama Baru Sintetis", "1990-01-01");
+        let fresh_slot = f.env.uploaded_slot(p.account_id).await;
+        let resubmit = json!({ "nik": synthetic_nik(), "upload_slot_id": fresh_slot.hyphenated().to_string() });
+        let new_address = address_body("Alamat Dua");
+        let changed_address = address_body("Alamat Ubah");
+        for (method, path, body) in [
+            ("PUT", PROFILE.to_string(), &profile),
+            ("POST", ADDRESSES.to_string(), &new_address),
+            ("PUT", format!("{ADDRESSES}/{a1}"), &changed_address),
+            ("POST", slot_path.to_string(), &slot_body),
+            ("POST", submit_path.clone(), &resubmit),
+        ] {
+            let r = f.send(method, &path, &t, Some(body)).await;
+            assert_eq!(
+                (r.status, code(&r).as_str()),
+                (409, rc),
+                "{status} {method} {path}: {}",
+                r.body
+            );
+        }
+        // Tanpa efek: profil, alamat, dan pengajuan tidak berubah.
+        let r = f.send("GET", PROFILE, &t, None).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        assert_ne!(r.json()["data"]["full_name"], "Nama Baru Sintetis");
+        let r = f.send("GET", ADDRESSES, &t, None).await;
+        let list = items(&r);
+        assert_eq!(list.len(), 1, "{}", r.body);
+        assert_eq!(list[0]["recipient_name"], "Alamat Satu");
+        assert_eq!(
+            identity_support::request_count(f.pool(), cr).await,
+            before_requests
+        );
+
+        // Kepemilikan diperiksa lebih dulu: objek akun lain tetap 404, tidak 409.
+        let r = f
+            .send(
+                "PUT",
+                &format!("{ADDRESSES}/{foreign_address}"),
+                &t,
+                Some(&address_body("Alamat Asing")),
+            )
+            .await;
+        assert_eq!((r.status, code(&r).as_str()), (404, "3001"), "{}", r.body);
+        let foreign_submit = format!(
+            "/patient/v1/care-recipients/{}/identity-submissions",
+            other.owner_care_recipient_id
+        );
+        let r = f.send("POST", &foreign_submit, &t, Some(&resubmit)).await;
+        assert_eq!((r.status, code(&r).as_str()), (404, "3001"), "{}", r.body);
+
+        // Mengurangi data tetap boleh: batalkan pengajuan dan hapus alamat.
+        let r = f
+            .send(
+                "POST",
+                &format!("{submit_path}/cancel"),
+                &t,
+                Some(&json!({})),
+            )
+            .await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        let r = f
+            .send("DELETE", &format!("{ADDRESSES}/{a1}"), &t, None)
+            .await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        assert_eq!(items(&r).len(), 0, "{}", r.body);
+
+        // Status kembali normal (persetujuan kembali / pembatasan dicabut): perubahan diterima lagi.
+        set_processing_status(f.pool(), p.account_id, "normal").await;
+        let r = f.send("PUT", PROFILE, &t, Some(&profile)).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        let r = f.add_address(&t, &new_address).await;
+        assert_eq!(r.status, 201, "{}", r.body);
+    }
+}

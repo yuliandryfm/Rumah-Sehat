@@ -768,6 +768,65 @@ pub(super) async fn start(
     .await
 }
 
+/// Instruksi pembayaran pesanan pada saat pasien membatalkan pesanan "Menunggu pembayaran" (PRD §3.6 transisi bersama,
+/// KEPUTUSAN-2240).
+#[derive(Debug)]
+pub enum InstructionOnCancel {
+    /// Tidak ada percobaan `pending`.
+    Absent,
+    /// Masih ada percobaan `pending` yang belum lewat masa berlakunya: dana masih dapat masuk, pembatalan instruksi di
+    /// penyedia tidak tersedia (DOKU Checkout `Unsupported`) dan refund belum dibangun (TD-749), sehingga pembatalan
+    /// pesanan ditolak (pola US-1920 AC10).
+    Active,
+    /// Percobaan `pending` yang sudah lewat masa berlakunya ditutup `expired` oleh sistem (alasan `instruction_expired`,
+    /// sama dengan berganti metode); event E-08 ditulis pemanggil di transaksi yang sama.
+    LapsedClosed(Box<AuditEvent>),
+}
+
+/// Memeriksa (dan merapikan) instruksi pembayaran pesanan `order_id` di transaksi pembatalan pasien `conn`. Pemanggil
+/// sudah mengunci proyeksi pesanan (`FOR UPDATE`, urutan kunci sama dengan pembuatan percobaan dan penerima notifikasi),
+/// sehingga percobaan baru tidak dapat dibuat bersamaan. `now` dari `Clock` (pembanding sama dengan [`start`]).
+pub(super) async fn instruction_on_cancel_in_tx(
+    conn: &mut sqlx::PgConnection,
+    order_id: Uuid,
+    partner_id: Uuid,
+    now: OffsetDateTime,
+    correlation_id: CorrelationId,
+    context: &AuditContext,
+) -> Result<InstructionOnCancel, E> {
+    let Some(open) = repo::pending_attempt(&mut *conn, order_id)
+        .await
+        .map_err(dbe)?
+    else {
+        return Ok(InstructionOnCancel::Absent);
+    };
+    if open.expires_at > now {
+        return Ok(InstructionOnCancel::Active);
+    }
+    let reason = "instruction_expired";
+    let mut store = AttemptStatusStore {
+        conn: &mut *conn,
+        attempt_id: open.id,
+        order_id,
+        actor_account_id: None,
+        reason_code: Some(reason),
+        correlation_id,
+    };
+    let step = status_flow::transition(&mut store, &AttemptRules, AttemptStatus::Expired)
+        .await
+        .map_err(status_error)?;
+    Ok(InstructionOnCancel::LapsedClosed(Box::new(attempt_event(
+        Actor::system(),
+        context,
+        Some(partner_id),
+        open.id,
+        step.version,
+        Some(AttemptStatus::Pending),
+        AttemptStatus::Expired,
+        Some(reason),
+    )?)))
+}
+
 /// Membatalkan instruksi lama di penyedia bila didukung (US-802 AC4 "bila penyedia mendukungnya"); best-effort.
 pub(super) async fn cancel_at_gateway(gateway: &dyn PaymentGateway, reference: &str) {
     let Ok(r) = GatewayOrderRef::parse(reference) else {

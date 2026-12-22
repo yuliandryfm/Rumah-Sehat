@@ -556,3 +556,82 @@ pub async fn list_admins(
     }
     Ok(Some(out))
 }
+
+/// Alamat email akun admin `account_id` bila akun itu saat ini penerima pemberitahuan admin (US-208 AC8): admin Ruang
+/// Sehat `active`, belum dihapus, tidak dianonimkan, dan memegang sub-peran Super Admin atau Auditor yang belum dicabut.
+/// `None` untuk akun lain.
+pub async fn notice_recipient_email(
+    pool: &sqlx::PgPool,
+    account_id: Uuid,
+) -> Result<Option<String>, sqlx::Error> {
+    let row = sqlx::query!(
+        r#"SELECT a.email FROM app.account a
+           WHERE a.id = $1 AND a.account_type = 'rs_admin' AND a.status = 'active'
+             AND a.deleted_at IS NULL AND a.anonymized_at IS NULL
+             AND EXISTS (SELECT 1 FROM app.rs_admin_role r
+                         WHERE r.account_id = a.id AND r.deleted_at IS NULL
+                           AND r.sub_role IN ('super_admin', 'auditor'))"#,
+        account_id,
+    )
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.map(|r| r.email))
+}
+
+/// Satu baris pemberian sub-peran (`rs_admin_role`) beserta nama dan email penerima dan pemberinya, untuk email
+/// pemberitahuan pemberian sub-peran sensitif (US-208 AC8). Baris dibaca walaupun sub-perannya sudah dicabut atau
+/// akunnya sudah dihapus lunak: pemberitahuan menyangkut pemberian yang sudah terjadi.
+pub struct GrantRow {
+    /// `rs_admin_role.sub_role`.
+    pub sub_role: String,
+    /// `rs_admin_role.created_at`.
+    pub granted_at: OffsetDateTime,
+    /// Penerima sub-peran: nama dan email; `None` bila bukan akun admin Ruang Sehat, tanpa nama, atau dianonimkan.
+    pub granted_to: Option<(String, String)>,
+    /// `rs_admin_role.created_by` (`None` = perintah bootstrap, aktor sistem).
+    pub granted_by_id: Option<Uuid>,
+    /// Pemberi: nama dan email; `None` bila `granted_by_id` kosong, bukan akun admin Ruang Sehat, tanpa nama, atau
+    /// dianonimkan.
+    pub granted_by: Option<(String, String)>,
+}
+
+/// Nama dan email satu pihak; `None` bila tanpa nama, tanpa email, atau dianonimkan.
+fn grant_party(
+    name: Option<String>,
+    email: Option<String>,
+    anonymized: Option<OffsetDateTime>,
+) -> Option<(String, String)> {
+    match (name, email, anonymized) {
+        (Some(n), Some(e), None) => Some((n, e)),
+        _ => None,
+    }
+}
+
+/// Baris pemberian `grant_id`; `None` bila tidak ada.
+pub async fn grant_row(
+    pool: &sqlx::PgPool,
+    grant_id: Uuid,
+) -> Result<Option<GrantRow>, sqlx::Error> {
+    let row = sqlx::query!(
+        r#"SELECT r.sub_role, r.created_at, r.created_by,
+                  t.full_name AS "to_name?", t.email AS "to_email?", t.anonymized_at AS "to_anonymized?",
+                  g.id AS "by_id?", g.full_name AS "by_name?", g.email AS "by_email?",
+                  g.anonymized_at AS "by_anonymized?"
+           FROM app.rs_admin_role r
+           LEFT JOIN app.account t ON t.id = r.account_id AND t.account_type = 'rs_admin'
+           LEFT JOIN app.account g ON g.id = r.created_by AND g.account_type = 'rs_admin'
+           WHERE r.id = $1"#,
+        grant_id,
+    )
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.map(|r| GrantRow {
+        sub_role: r.sub_role,
+        granted_at: r.created_at,
+        granted_to: grant_party(r.to_name, r.to_email, r.to_anonymized),
+        granted_by_id: r.created_by,
+        granted_by: r
+            .by_id
+            .and_then(|_| grant_party(r.by_name, r.by_email, r.by_anonymized)),
+    }))
+}

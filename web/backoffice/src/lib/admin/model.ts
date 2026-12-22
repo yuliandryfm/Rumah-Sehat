@@ -82,6 +82,20 @@ export interface GalatForm {
   readonly nik?: string;
 }
 
+/** Sub-peran sensitif (US-208 AC8, sama dengan `admin_domain::is_sensitive` di backend). */
+export const SUB_PERAN_SENSITIF: readonly KodeSubPeran[] = ["super_admin", "auditor", "verifier", "finance", "privacy_officer"];
+
+/**
+ * Catatan pemberitahuan untuk sub-peran sensitif yang baru diberikan (US-208 AC8, US-1003 bagian admin): API
+ * menjadwalkan email ke semua Super Admin dan Auditor aktif. `undefined` bila tidak ada sub-peran sensitif baru.
+ */
+export function catatanPemberitahuan(semula: readonly KodeSubPeran[], dipilih: readonly KodeSubPeran[]): string | undefined {
+  const baru = SUB_PERAN_ADMIN.filter((s) => SUB_PERAN_SENSITIF.includes(s.kode) && dipilih.includes(s.kode) && !semula.includes(s.kode));
+  if (baru.length === 0) return undefined;
+  const daftar = baru.map((s) => s.label).join(", ");
+  return `Pemberian sub-peran ${daftar} diberitahukan lewat email ke semua Super Admin dan Auditor aktif.`;
+}
+
 /** NIK staf wajib hanya saat Verifikator baru diberikan. */
 export const perluNik = (semula: readonly KodeSubPeran[], dipilih: readonly KodeSubPeran[]): boolean =>
   dipilih.includes("verifier") && !semula.includes("verifier");

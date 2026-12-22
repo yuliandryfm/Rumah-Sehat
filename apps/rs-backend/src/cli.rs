@@ -562,6 +562,7 @@ fn run_worker(config: WorkerConfig) -> ExitCode {
     let email_change_notices = config.email_change_notices.clone();
     let recovery_timings = config.corporate_recovery_timings;
     let corporate_notification = config.notice_email.clone();
+    let admin_notification = config.notice_email.clone();
     let invitation_email = config.notice_email.clone();
     let invitation_worker = config.corporate_invitation_worker.clone();
     let corporate_payments = config.corporate_payments.clone();
@@ -760,6 +761,36 @@ fn run_worker(config: WorkerConfig) -> ExitCode {
                 }
             }
         };
+        // Email admin Ruang Sehat (US-1003 bagian admin, US-208 AC8): mati bila NOTICE_EMAIL_FROM,
+        // NOTICE_BACKOFFICE_APP_LINK, atau NOTICE_SUPPORT_CONTACT tidak diisi (gagal-tertutup, job tetap antre). Antrean
+        // terpisah dari email pasien dan HR korporat.
+        let admin_pool = shared.clone();
+        let admin_clock = Arc::clone(&clock);
+        let admin_notification_loop = async move {
+            let Some((cfg, branding)) =
+                admin_notification.and_then(|c| c.admin_branding.clone().map(|b| (c, b)))
+            else {
+                tracing::warn!("notification_admin_worker_disabled");
+                std::future::pending::<()>().await;
+                return;
+            };
+            loop {
+                let started = admin_notification_worker(
+                    &cfg,
+                    branding.clone(),
+                    admin_pool.clone(),
+                    Arc::clone(&admin_clock),
+                )
+                .await;
+                match started {
+                    Ok(jobs) => jobs.run(Duration::from_secs(2)).await,
+                    Err(stage) => {
+                        tracing::error!(stage, "notification_admin_worker_start_failed_retrying");
+                        tokio::time::sleep(Duration::from_secs(60)).await;
+                    }
+                }
+            }
+        };
         // Pembersihan pendaftaran pasien yang tidak diaktivasi dalam 7 hari (KEPUTUSAN-526). Penyapu per akun memakai
         // FOR UPDATE SKIP LOCKED, aman dijalankan semua instans worker.
         let expiry_loop = crate::modules::identity::api::run_expiry_sweep(
@@ -920,6 +951,7 @@ fn run_worker(config: WorkerConfig) -> ExitCode {
             () = notice_loop => {}
             () = notification_loop => {}
             () = corporate_notification_loop => {}
+            () = admin_notification_loop => {}
             () = expiry_loop => {}
             () = reminder_loop => {}
             () = unpaid_expiry_loop => {}
@@ -1127,6 +1159,36 @@ async fn corporate_notification_worker(
     let config = corporate_worker_config().map_err(|_| "notification_corporate_worker_config")?;
     tracing::info!("notification_corporate_worker_starting");
     Ok(CorporateNotificationJobs::new(
+        pool,
+        Arc::new(directory),
+        Arc::new(sender),
+        branding,
+        clock,
+        config,
+    ))
+}
+
+/// Merakit pekerja email admin Ruang Sehat (US-1003 bagian admin). Galat = tahap (tanpa nilai rahasia).
+async fn admin_notification_worker(
+    cfg: &crate::config::NoticeEmailConfig,
+    branding: email_template::Branding,
+    pool: sqlx::PgPool,
+    clock: Arc<dyn Clock>,
+) -> Result<crate::modules::notification::api::AdminNotificationJobs, &'static str> {
+    use crate::modules::notification::api::{
+        AdminIdentityRecipientDirectory, AdminNotificationJobs, ProviderMailSender,
+        admin_worker_config,
+    };
+    let sender = ProviderMailSender::new(
+        notice_email_sender(cfg, Arc::clone(&clock)).await?,
+        cfg.from_address.clone(),
+        cfg.from_header(),
+        Arc::clone(&clock),
+    );
+    let directory = AdminIdentityRecipientDirectory::new(pool.clone());
+    let config = admin_worker_config().map_err(|_| "notification_admin_worker_config")?;
+    tracing::info!("notification_admin_worker_starting");
+    Ok(AdminNotificationJobs::new(
         pool,
         Arc::new(directory),
         Arc::new(sender),

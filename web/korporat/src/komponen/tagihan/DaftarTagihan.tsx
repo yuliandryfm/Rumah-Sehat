@@ -83,17 +83,25 @@ export function DaftarTagihan({ csrfToken, klien, arahkan }: DaftarTagihanProps)
         </div>
       ) : null}
       {butir !== null && butir.length > 0 ? (
-        <DataTable caption="Invoice perusahaan Anda, terbaru di atas">
+        // Ponsel (<600 px, KEPUTUSAN-1882): hanya Nomor invoice dan panah; paket, jatuh tempo, total, dan status berlabel di
+        // bawah nomor, tanpa gulir menyamping yang menyembunyikan Total dan Status.
+        <DataTable caption="Invoice perusahaan Anda, terbaru di atas" className="kp-tabel-ringkas">
           <thead>
             <tr>
               <th scope="col">Nomor invoice</th>
-              <th scope="col">Paket</th>
-              <th scope="col">Tanggal terbit</th>
-              <th scope="col">Jatuh tempo</th>
-              <th scope="col" className="rs-dt__num">
+              <th scope="col" className="kp-kol-lebar">
+                Paket
+              </th>
+              <th scope="col" className="kp-kol-lebar">
+                Tanggal terbit
+              </th>
+              <th scope="col" className="kp-kol-lebar">
+                Jatuh tempo
+              </th>
+              <th scope="col" className="rs-dt__num kp-kol-lebar">
                 Total
               </th>
-              <th scope="col" className="kp-kol-status">
+              <th scope="col" className="kp-kol-status kp-kol-lebar">
                 Status
               </th>
               <ChevronHeader />
@@ -117,12 +125,32 @@ export function DaftarTagihan({ csrfToken, klien, arahkan }: DaftarTagihanProps)
                           : `Pengganti ${i.replaces_invoice_number}`
                       }
                     />
+                    <dl className="kp-ringkas-ponsel">
+                      <div className="kp-ringkas-ponsel__penuh">
+                        <dt>Paket</dt>
+                        <dd>{i.service_name}</dd>
+                      </div>
+                      <div className="kp-ringkas-ponsel__penuh">
+                        <dt>Jatuh tempo</dt>
+                        <dd>{formatTanggal(i.due_date)}</dd>
+                      </div>
+                      <div>
+                        <dt>Total</dt>
+                        <dd className="kp-angka">{formatRupiah(i.total_idr)}</dd>
+                      </div>
+                      <div>
+                        <dt>Status</dt>
+                        <dd>
+                          <StatusBadge tone={s.tone} label={s.label} />
+                        </dd>
+                      </div>
+                    </dl>
                   </td>
-                  <td>{i.service_name}</td>
-                  <td>{formatTanggal(i.issue_date)}</td>
-                  <td>{formatTanggal(i.due_date)}</td>
-                  <td className="rs-dt__num">{formatRupiah(i.total_idr)}</td>
-                  <td>
+                  <td className="kp-kol-lebar">{i.service_name}</td>
+                  <td className="kp-kol-lebar">{formatTanggal(i.issue_date)}</td>
+                  <td className="kp-kol-lebar">{formatTanggal(i.due_date)}</td>
+                  <td className="rs-dt__num kp-kol-lebar">{formatRupiah(i.total_idr)}</td>
+                  <td className="kp-kol-lebar">
                     <StatusBadge tone={s.tone} label={s.label} />
                   </td>
                   <ChevronCell />

@@ -78,6 +78,8 @@ User menetapkan satu format respons untuk semua API (`docs/API-STANDARD.md`). Fo
 | `3220`–`3222` baru | Gerbang persetujuan dan status pemrosesan pemesanan (US-104 AC4/AC5, US-1601 AC2, US-1603 AC6; TD-736, TD-708): versi teks persetujuan berlaku belum disetujui, persetujuan ditarik, pemrosesan dibatasi; urutan sama | `4090220`–`4090222` |
 | `3223`–`3224` baru | Status pendaftaran klinik/lab dari sistem rekanan (US-404 AC4, US-1404 AC2, KEPUTUSAN-1825): check-in di luar tanggal jadwal, status pendaftaran tidak mengizinkan perubahan; urutan sama | `4090223`–`4090224` |
 | `3225` baru | Hasil lab dari sistem lab rekanan (US-901): pendaftaran lab belum atau tidak lagi menerima hasil | `4090225` |
+| `3227` baru | Pembatalan pendaftaran klinik/lab oleh pasien sebelum bayar (PRD §3.6, KEPUTUSAN-2240): instruksi pembayaran masih berlaku | `4090227` |
+| `3228`–`3229` baru | Gerbang status pemrosesan untuk perubahan data pasien (US-1601 AC2, US-1603 AC6; TD-708): persetujuan ditarik, pemrosesan dibatasi; urutan sama | `4090228`–`4090229` |
 | `3501`–`3503` baru | Katalog layanan, urutan sama | `4090501`–`4090503` |
 | `3504` baru | Ubah data pendaftaran rekanan (TD-656): data rekanan sudah diubah sejak dibuka | `4090504` |
 | `3701` baru | Tiket tidak dapat dibuka kembali | `4091101` |

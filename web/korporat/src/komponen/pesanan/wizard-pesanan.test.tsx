@@ -500,7 +500,10 @@ describe("Detail pesanan: tab Ringkasan dan Peserta", () => {
     );
     const { container } = render(<PesertaPesanan csrfToken="c" id={PESANAN} klien={pesanan({ detail: () => ok(detail()), peserta })} />, dalamMain);
     expect(await screen.findByText("Budi Santoso")).toBeTruthy();
-    expect(screen.getByText("b***@contoh.co.id")).toBeTruthy();
+    // Sel Email (desktop) dan ringkasan ponsel di bawah nama (KEPUTUSAN-2220); CSS menampilkan salah satunya.
+    expect(screen.getAllByText("b***@contoh.co.id")).toHaveLength(2);
+    const baris = screen.getByRole("row", { name: /Budi Santoso/ });
+    expect([...baris.querySelectorAll(".kp-ringkas-ponsel dt")].map((d) => d.textContent)).toEqual(["Email", "Nomor HP", "Nomor induk"]);
     expect(await pelanggaranA11y(container)).toEqual([]);
     fireEvent.click(screen.getByRole("button", { name: "Tampilkan lebih banyak" }));
     expect(await screen.findByText("Dewi Lestari")).toBeTruthy();

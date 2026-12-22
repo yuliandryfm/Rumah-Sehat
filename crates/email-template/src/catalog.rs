@@ -248,6 +248,24 @@ pub fn lab_result_available(corrected: bool) -> Notification {
     }
 }
 
+/// Label tombol email admin Ruang Sehat (tujuan: `Branding::app_link` pekerja email admin = Back Office).
+pub const ADMIN_BUTTON_LABEL: &str = "Buka Back Office";
+
+/// Sub-peran sensitif (Super Admin, Auditor, Verifikator, Keuangan, Petugas PDP) diberikan ke sebuah akun admin
+/// (US-208 AC8, UP-76 d-2, KEPUTUSAN-220; kejadian `admin_sensitive_role_granted`, kanal email admin US-1003). Dikirim ke
+/// semua Super Admin dan Auditor aktif. Pekerja email admin wajib melampirkan blok rincian lewat
+/// [`crate::Notification::with_role_grant`] (pemberi, penerima, sub-peran, waktu WIB). Tanpa password, kode faktor
+/// kedua, tautan undangan, atau NIK staf. Teks DRAF netral `[TIDAK DIKETAHUI]`; wajib diganti teks yang disetujui user
+/// sebelum production.
+pub fn admin_sensitive_role_granted() -> Notification {
+    Notification::with_button(
+        "Sub-peran sensitif diberikan di Back Office Ruang Sehat",
+        "Sub-peran sensitif diberikan",
+        "Sub-peran sensitif baru saja diberikan ke sebuah akun admin Ruang Sehat. Rinciannya tercantum di bawah. Bila pemberian ini tidak Anda kenali, periksa akun itu di menu Kelola admin dan jejaknya di Audit Log Back Office.",
+        ADMIN_BUTTON_LABEL,
+    )
+}
+
 /// Seluruh templat katalog (untuk test lintas templat).
 pub fn all() -> Vec<Notification> {
     vec![
@@ -271,5 +289,6 @@ pub fn all() -> Vec<Notification> {
         corporate_service_scheduled(),
         lab_result_available(false),
         lab_result_available(true),
+        admin_sensitive_role_granted(),
     ]
 }

@@ -28,7 +28,14 @@
 //!
 //! US-404 (`[USER]` KEPUTUSAN-1831): pendaftaran klinik/lab menjadi Check-in, Selesai, atau Pasien tidak hadir memberi
 //! tahu pemilik akun pesanan di dalam aplikasi saja (tanpa email), dipasang modul `ordering` di transaksi transisinya.
+//!
+//! US-1003 bagian admin (US-208 AC8, UP-76 d-2, KEPUTUSAN-220): email ke admin Ruang Sehat. `api::enqueue_admin` menulis
+//! satu job per penerima (Super Admin dan Auditor aktif yang ditetapkan modul `identity` di bawah kunci sensus admin) di
+//! transaksi pemberian sub-peran sensitif, antrean `notification_admin_email` terpisah, dan `AdminNotificationJobs`
+//! memeriksa ulang penerima serta membaca rincian pemberian (pemberi, penerima, sub-peran, waktu WIB) saat kirim. Tautan
+//! email ke Back Office (`NOTICE_BACKOFFICE_APP_LINK`).
 
+mod admin;
 pub mod api;
 mod domain;
 mod error;

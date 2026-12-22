@@ -2,6 +2,7 @@
 
 use crate::escape::clean_text;
 use crate::receipt::PaymentReceipt;
+use crate::role_grant::RoleGrantNotice;
 use crate::schedule::ServiceSchedule;
 use std::fmt;
 
@@ -19,6 +20,9 @@ pub enum TemplateError {
     InvalidReceipt,
     /// Jadwal layanan tidak sah: waktu di luar batas atau nama layanan kosong/terlalu panjang.
     InvalidSchedule,
+    /// Rincian pemberian sub-peran tidak sah: nama atau email pihak kosong/terlalu panjang, email tanpa `@`, sub-peran
+    /// bukan sub-peran sensitif, atau waktu di luar batas.
+    InvalidRoleGrant,
 }
 
 impl fmt::Display for TemplateError {
@@ -29,6 +33,7 @@ impl fmt::Display for TemplateError {
             Self::InvalidContact => "invalid_contact",
             Self::InvalidReceipt => "invalid_receipt",
             Self::InvalidSchedule => "invalid_schedule",
+            Self::InvalidRoleGrant => "invalid_role_grant",
         })
     }
 }
@@ -205,6 +210,7 @@ pub struct Notification {
     pub(crate) reference: Option<Reference>,
     pub(crate) receipt: Option<PaymentReceipt>,
     pub(crate) schedule: Option<ServiceSchedule>,
+    pub(crate) role_grant: Option<RoleGrantNotice>,
 }
 
 impl Notification {
@@ -233,6 +239,7 @@ impl Notification {
             reference: None,
             receipt: None,
             schedule: None,
+            role_grant: None,
         }
     }
 
@@ -255,6 +262,14 @@ impl Notification {
     #[must_use]
     pub fn with_schedule(mut self, schedule: ServiceSchedule) -> Self {
         self.schedule = Some(schedule);
+        self
+    }
+
+    /// Menambahkan blok rincian pemberian sub-peran sensitif (US-208 AC8; hanya untuk
+    /// [`crate::catalog::admin_sensitive_role_granted`]).
+    #[must_use]
+    pub fn with_role_grant(mut self, grant: RoleGrantNotice) -> Self {
+        self.role_grant = Some(grant);
         self
     }
 

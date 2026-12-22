@@ -1242,6 +1242,10 @@ pub struct NoticeEmailConfig {
     /// dan `NOTICE_SUPPORT_CONTACT` yang sama. Tanpa nilai bawaan; `None` bila salah satunya tidak diisi, sehingga
     /// pekerja email korporat mati dan job `notification_corporate_email` tetap antre (gagal-tertutup).
     pub corporate_branding: Option<email_template::Branding>,
+    /// Email admin Ruang Sehat (US-1003 bagian admin, US-208 AC8): `NOTICE_BACKOFFICE_APP_LINK` (Back Office) dan
+    /// `NOTICE_SUPPORT_CONTACT` yang sama. Tanpa nilai bawaan; `None` bila salah satunya tidak diisi, sehingga pekerja
+    /// email admin mati dan job `notification_admin_email` tetap antre (gagal-tertutup, pola KEPUTUSAN-1292).
+    pub admin_branding: Option<email_template::Branding>,
 }
 
 /// `SES_TIMEOUT_MS` (bawaan 8000): 1 ms sampai [`ses::MAX_TIMEOUT`] (9 detik), ditolak saat start bila di luar itu.
@@ -1265,6 +1269,12 @@ fn notice_corporate_branding(
     env: &EnvSource,
 ) -> Result<Option<email_template::Branding>, ConfigError> {
     branding_from(env, "NOTICE_CORPORATE_APP_LINK")
+}
+
+/// `NOTICE_BACKOFFICE_APP_LINK` dan `NOTICE_SUPPORT_CONTACT` (email admin Ruang Sehat); aturan sama dengan
+/// [`notice_branding`].
+fn notice_admin_branding(env: &EnvSource) -> Result<Option<email_template::Branding>, ConfigError> {
+    branding_from(env, "NOTICE_BACKOFFICE_APP_LINK")
 }
 
 fn branding_from(
@@ -1516,6 +1526,7 @@ impl NoticeEmailConfig {
             openbao_token: env.required_secret("OPENBAO_TOKEN")?,
             branding: notice_branding(env)?,
             corporate_branding: notice_corporate_branding(env)?,
+            admin_branding: notice_admin_branding(env)?,
         }))
     }
 
@@ -2940,6 +2951,45 @@ mod tests {
             ]))
             .unwrap_err();
             assert_eq!(e.name(), "NOTICE_CORPORATE_APP_LINK");
+            assert!(!format!("{e} {e:?}").contains("rahasia"));
+        }
+    }
+
+    // trace: US-1003 bagian admin, US-208 AC8: tautan email admin ke Back Office terpisah, tanpa nilai bawaan; nilai
+    // tidak sah ditolak saat start tanpa mencetak nilainya.
+    #[test]
+    fn admin_branding_has_its_own_link_and_no_default() {
+        let corporate = (
+            "NOTICE_CORPORATE_APP_LINK",
+            "https://korporat.example.test/tagihan",
+        );
+        let admin = (
+            "NOTICE_BACKOFFICE_APP_LINK",
+            "https://backoffice.example.test",
+        );
+        let contact = ("NOTICE_SUPPORT_CONTACT", "bantuan@example.test");
+        for (extra, corporate_on, admin_on) in [
+            (vec![corporate, contact], true, false),
+            (vec![admin], false, false),
+            (vec![admin, contact], false, true),
+            (vec![corporate, admin, contact], true, true),
+        ] {
+            let c = NoticeEmailConfig::load(&notice_env(&extra))
+                .unwrap()
+                .unwrap();
+            assert_eq!(c.corporate_branding.is_some(), corporate_on);
+            assert_eq!(c.admin_branding.is_some(), admin_on);
+        }
+        for bad in [
+            "http://backoffice.example.test/rahasia",
+            "https://backoffice.example.test/x?token=rahasia",
+        ] {
+            let e = NoticeEmailConfig::load(&notice_env(&[
+                ("NOTICE_BACKOFFICE_APP_LINK", bad),
+                contact,
+            ]))
+            .unwrap_err();
+            assert_eq!(e.name(), "NOTICE_BACKOFFICE_APP_LINK");
             assert!(!format!("{e} {e:?}").contains("rahasia"));
         }
     }

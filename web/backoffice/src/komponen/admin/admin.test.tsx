@@ -4,7 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import * as halaman from "../../app/(terautentikasi)/kelola-admin/page.tsx";
 import { buatKlienAdmin, galatAdmin, type KlienAdmin } from "../../lib/admin/klien.ts";
-import { bisaBatalkanUndangan, periksaAkunBaru, periksaAplikasi, periksaPerubahan, perluNik, type AkunAdmin } from "../../lib/admin/model.ts";
+import { bisaBatalkanUndangan, catatanPemberitahuan, periksaAkunBaru, periksaAplikasi, periksaPerubahan, perluNik, type AkunAdmin } from "../../lib/admin/model.ts";
 import { ITEM_NAV, menuUntuk } from "../../lib/navigasi.ts";
 import { PanelKelolaAdmin } from "./PanelKelolaAdmin.tsx";
 
@@ -145,6 +145,20 @@ describe("ubah sub-peran", () => {
     expect(ubahSubPeran).toHaveBeenCalledWith(ID_STAF, ["finance"], undefined);
     expect(daftar).toHaveBeenCalledTimes(2);
     expect(screen.queryByRole("form")).toBeNull();
+  });
+
+  // trace: US-208 AC8 (pemberian sub-peran sensitif diberitahukan ke Super Admin dan Auditor; US-1003 bagian admin)
+  test("sub-peran sensitif baru menampilkan catatan pemberitahuan email, yang tidak sensitif tidak", async () => {
+    const f = await buka(klienUji({}));
+    expect(within(f).queryByText(/diberitahukan lewat email/)).toBeNull();
+    fireEvent.click(within(f).getByLabelText("Layanan Pelanggan"));
+    expect(within(f).queryByText(/diberitahukan lewat email/)).toBeNull();
+    fireEvent.click(within(f).getByLabelText("Keuangan"));
+    expect(
+      within(f).getByText("Pemberian sub-peran Keuangan diberitahukan lewat email ke semua Super Admin dan Auditor aktif."),
+    ).toBeTruthy();
+    fireEvent.click(within(f).getByLabelText("Keuangan"));
+    expect(within(f).queryByText(/diberitahukan lewat email/)).toBeNull();
   });
 
   // trace: US-208 AC6 (pemisahan tugas Auditor)
@@ -588,6 +602,14 @@ describe("klien, model, dan menu", () => {
     expect(periksaPerubahan(["verifier"], ["verifier", "content"], "")).toEqual({});
     expect(perluNik(["verifier"], ["verifier", "content"])).toBe(false);
     expect(perluNik(["content"], ["verifier"])).toBe(true);
+    expect(catatanPemberitahuan(["content"], ["content", "customer_service"])).toBeUndefined();
+    expect(catatanPemberitahuan(["finance"], ["finance", "content"])).toBeUndefined();
+    expect(catatanPemberitahuan(["verifier", "finance"], ["content"])).toBeUndefined();
+    expect(catatanPemberitahuan([], ["privacy_officer", "super_admin", "content"])).toBe(
+      "Pemberian sub-peran Super Admin, Petugas PDP diberitahukan lewat email ke semua Super Admin dan Auditor aktif.",
+    );
+    expect(catatanPemberitahuan(["content"], ["auditor"])).toMatch(/^Pemberian sub-peran Auditor /);
+    expect(catatanPemberitahuan([], ["verifier"])).toMatch(/^Pemberian sub-peran Verifikator /);
     expect(periksaAkunBaru("a@b.example", "A", ["content"], "", ["general"])).toEqual({});
     expect(periksaAkunBaru("bukan", " ", [], "", [])).toEqual({
       email: "Masukkan alamat email kerja yang valid.",

@@ -1,0 +1,136 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT r.sub_role, r.created_at, r.created_by,\n                  t.full_name AS \"to_name?\", t.email AS \"to_email?\", t.anonymized_at AS \"to_anonymized?\",\n                  g.id AS \"by_id?\", g.full_name AS \"by_name?\", g.email AS \"by_email?\",\n                  g.anonymized_at AS \"by_anonymized?\"\n           FROM app.rs_admin_role r\n           LEFT JOIN app.account t ON t.id = r.account_id AND t.account_type = 'rs_admin'\n           LEFT JOIN app.account g ON g.id = r.created_by AND g.account_type = 'rs_admin'\n           WHERE r.id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "sub_role",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "rs_admin_role",
+            "name": "sub_role"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "rs_admin_role",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "created_by",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "rs_admin_role",
+            "name": "created_by"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "to_name?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "account",
+            "name": "full_name"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "to_email?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "account",
+            "name": "email"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "to_anonymized?",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "account",
+            "name": "anonymized_at"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "by_id?",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "account",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "by_name?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "account",
+            "name": "full_name"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "by_email?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "account",
+            "name": "email"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "by_anonymized?",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "account",
+            "name": "anonymized_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "332f54ea175f3009cd19cf883c6bbf5fa9c83c61d58f41c42cf4dc22d79e28a5"
+}

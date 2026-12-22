@@ -6,11 +6,13 @@
 //! Pengingat jadwal PB-08 untuk pesanan "Terkonfirmasi" (US-1002) lewat pekerja `run_appointment_reminders`.
 //! Kedatangan (US-404, US-1404): status check-in/selesai dari sistem rekanan lewat gateway integrasi, dan pekerja
 //! `run_registration_attendance` (Selesai di akhir hari kalender rekanan, Pasien tidak hadir).
+//! Pembatalan oleh pasien sebelum membayar (PRD §3.6, KEPUTUSAN-2240): `POST .../{order_id}/cancel`.
 //! Modul kritis T1 (harga dan penahanan rekanan). Submodul privat (coding-standards §1.3); hanya `api` terlihat.
 
 pub mod api;
 mod attendance;
 mod attendance_repo;
+mod cancel;
 mod domain;
 mod dto;
 mod error;

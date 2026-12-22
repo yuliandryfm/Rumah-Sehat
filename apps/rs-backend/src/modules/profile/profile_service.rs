@@ -20,6 +20,10 @@
 //!   pribadi (nama, tanggal lahir, nomor HP, alamat) tidak disalin ke audit trail: hanya nama field yang
 //!   berubah (`FieldRule::name_only`), minimisasi data pribadi; nilai bertipe (status, `is_default`)
 //!   dicatat apa adanya.
+//! - Status pemrosesan (US-1601 AC2, US-1603 AC6; TD-708): akun "Persetujuan ditarik" atau "Pemrosesan dibatasi"
+//!   tidak dapat mengubah atau mengonfirmasi data diri, menambah alamat, atau mengubah alamat (`3228`/`3229`, tanpa
+//!   efek), diperiksa di transaksi sesudah baris `patient` dikunci (dan sesudah kepemilikan alamat). Hapus alamat
+//!   tetap boleh.
 
 use super::api::{AddressInput, AddressView, ProfileConfirmInput, ProfileInput, ProfileView};
 use super::domain::{
@@ -35,8 +39,8 @@ use super::repo::{
     RepoError,
 };
 use super::service::{
-    RequestEvent, audit_context, client_ip, record_failed, request_event, status_change,
-    transition_error,
+    RequestEvent, audit_context, client_ip, record_failed, request_event,
+    require_processing_allowed_in_tx, status_change, transition_error,
 };
 use crate::modules::identity::api as identity;
 use audit::{
@@ -206,6 +210,7 @@ pub(super) async fn update_profile(
             let before = repo::lock_own_profile(conn, account_id)
                 .await?
                 .ok_or(ProfileError::NotFound)?;
+            require_processing_allowed_in_tx(conn, before.patient_id).await?;
             let status = identity_status(&before)?;
             let name_changed = before.full_name != full_name;
             let birth_changed = before.birth_date != birth_date;
@@ -393,6 +398,7 @@ pub(super) async fn confirm_profile(
             let before = repo::lock_own_profile(conn, account_id)
                 .await?
                 .ok_or(ProfileError::NotFound)?;
+            require_processing_allowed_in_tx(conn, before.patient_id).await?;
             if before.profile_confirmed_at.is_some() {
                 return Err(Abort::Error(ProfileError::TransitionConflict));
             }
@@ -595,6 +601,7 @@ pub(super) async fn create_address(
             let patient = repo::lock_patient(conn, account_id)
                 .await?
                 .ok_or(ProfileError::NotFound)?;
+            require_processing_allowed_in_tx(conn, patient.patient_id).await?;
             let count = repo::count_addresses(conn, patient.patient_id).await?;
             if count >= MAX_ADDRESSES {
                 return Err(Abort::Error(ProfileError::Validation(vec![
@@ -705,6 +712,8 @@ pub(super) async fn update_address(
             let current = repo::find_address(conn, patient.patient_id, address_id)
                 .await?
                 .ok_or(ProfileError::NotFound)?;
+            // TD-708: sesudah kepemilikan (alamat akun lain tetap 404), sebelum validasi bisnis lain.
+            require_processing_allowed_in_tx(conn, patient.patient_id).await?;
             if current.is_default && want_default == Some(false) {
                 return Err(Abort::Error(ProfileError::Validation(vec![FieldError::new(
                     "is_default",

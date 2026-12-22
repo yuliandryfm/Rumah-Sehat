@@ -241,6 +241,22 @@ test("C-4: peserta, grup, Tim HR, pemulihan akses", async () => {
   await foto(hr, "cr-seragam-impor-grup-dropdown", hr.getByRole("listbox"));
   await hr.getByRole("option", { name: "Kantor Pusat Jakarta" }).click();
   await foto(hr, "cr-seragam-impor-grup-dipilih", hr.getByRole("combobox", { name: "Masukkan ke grup (opsional)" }));
+  // TD-1120: hasil per baris (baris baru, terdaftar, galat, ganda) di ponsel; hanya pratinjau, tidak dikonfirmasi, jadi
+  // peserta dan grup untuk C-4b tidak berubah.
+  await hr.getByLabel("Pilih berkas Excel atau CSV").setInputFiles({
+    name: "karyawan-baru.csv",
+    mimeType: "text/csv",
+    buffer: Buffer.from(
+      "nama,email,nomor_hp,tanggal_lahir,nomor_induk_karyawan\r\n" +
+        "Rudi Hermawan,rudi.hermawan@uji.invalid,081200009001,1991-04-12,KRY-0111\r\n" +
+        "Agus Setiawan,,081200004410,1990-05-17,KRY-0101\r\n" +
+        "Sari Wulandari,sari-bukan-email,,1993-08-21,\r\n" +
+        "Tono Prasetyo,,081200009001,1989-11-02,\r\n",
+      "utf8",
+    ),
+  });
+  await hr.getByRole("button", { name: "Periksa berkas" }).click();
+  await foto(hr, "39-impor-hasil-per-baris", hr.getByRole("table", { name: "Hasil pemeriksaan per baris berkas" }));
   await hr.goto(`${E2E.korporat()}/profil-perusahaan`);
   await foto(hr, "cr-seragam-profil-perusahaan", hr.getByRole("heading", { name: "Tim HR" }));
   await hr.goto(`${E2E.korporat()}/peserta/${idPeserta}`);

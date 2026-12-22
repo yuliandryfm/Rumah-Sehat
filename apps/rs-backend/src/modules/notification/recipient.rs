@@ -1,7 +1,9 @@
 //! Pencarian alamat penerima saat kirim; alamat tidak pernah disimpan di job dan tidak ditulis ke log.
 
 use crate::modules::corporate::api::CorporateDirectory;
-use crate::modules::identity::api::{corporate_hr_notification_email, patient_notification_email};
+use crate::modules::identity::api::{
+    admin_notification_email, corporate_hr_notification_email, patient_notification_email,
+};
 use authz::CorporateClientStatus;
 use foundation::{Sensitive, Uuid};
 use sqlx::PgPool;
@@ -87,6 +89,36 @@ impl RecipientDirectory for IdentityRecipientDirectory {
     fn email(&self, account_id: Uuid) -> RecipientFuture<'_> {
         Box::pin(async move {
             patient_notification_email(&self.pool, account_id)
+                .await
+                .map_err(|_| DirectoryError)
+        })
+    }
+}
+
+/// Sumber alamat email admin Ruang Sehat (US-1003 bagian admin, US-208 AC8). Produksi:
+/// [`AdminIdentityRecipientDirectory`]; test dapat memakai tiruan.
+pub trait AdminRecipientDirectory: Send + Sync {
+    /// Alamat akun `account_id` bila akun itu saat ini Super Admin atau Auditor aktif; `None` bila tidak (dinonaktifkan,
+    /// sub-peran dicabut, terhapus, dianonimkan, bukan admin Ruang Sehat, alamat tidak sah).
+    fn email(&self, account_id: Uuid) -> RecipientFuture<'_>;
+}
+
+/// Alamat admin Ruang Sehat dari api modul `identity` (dibaca segar saat kirim, tanpa cache).
+pub struct AdminIdentityRecipientDirectory {
+    pool: PgPool,
+}
+
+impl AdminIdentityRecipientDirectory {
+    /// Direktori atas pool database aplikasi.
+    pub fn new(pool: PgPool) -> Self {
+        Self { pool }
+    }
+}
+
+impl AdminRecipientDirectory for AdminIdentityRecipientDirectory {
+    fn email(&self, account_id: Uuid) -> RecipientFuture<'_> {
+        Box::pin(async move {
+            admin_notification_email(&self.pool, account_id)
                 .await
                 .map_err(|_| DirectoryError)
         })

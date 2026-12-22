@@ -169,6 +169,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/patient/v1/clinic-lab-registrations/{order_id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Membatalkan pendaftaran milik pemanggil yang masih "Menunggu pembayaran" (PRD §3.6 "Pasien membatalkan sebelum
+         *     membayar", tanpa refund; KEPUTUSAN-2240). Penahanan slot dilepas. Kiriman ulang atas pesanan yang sudah dibatalkan
+         *     pasien dijawab pesanan yang sama tanpa efek (`200`, KU-05). Pembatalan setelah membayar (US-805) belum tersedia.
+         *     Tanpa badan permintaan.
+         */
+        post: operations["clinic_lab_registration_cancel"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/patient/v1/clinic-lab-registrations/{order_id}/payment-attempts": {
         parameters: {
             query?: never;
@@ -4097,6 +4119,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description 3228: persetujuan pemrosesan data ditarik (US-1601 AC2). 3229: pemrosesan data dibatasi (US-1603 AC6). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             /** @description Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789). */
             413: {
                 headers: {
@@ -4180,6 +4211,15 @@ export interface operations {
             };
             /** @description Alamat tidak ada atau bukan milik akun ini (KU-03). */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3228: persetujuan pemrosesan data ditarik (US-1601 AC2). 3229: pemrosesan data dibatasi (US-1603 AC6). */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -4377,7 +4417,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description 3201: pengajuan sebelumnya masih menunggu verifikasi (US-106 AC5). 3202: NIK tidak dapat dipakai untuk akun ini, pesan umum (US-106 AC4). 3206: data diri pendaftaran belum dikonfirmasi (US-101 AC1d). */
+            /** @description 3201: pengajuan sebelumnya masih menunggu verifikasi (US-106 AC5). 3202: NIK tidak dapat dipakai untuk akun ini, pesan umum (US-106 AC4). 3206: data diri pendaftaran belum dikonfirmasi (US-101 AC1d). 3228: persetujuan pemrosesan data ditarik (US-1601 AC2). 3229: pemrosesan data dibatasi (US-1603 AC6). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -4756,6 +4796,65 @@ export interface operations {
             };
             /** @description 3001: pendaftaran tidak ada atau bukan milik akun ini (KU-03). */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    clinic_lab_registration_cancel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID pesanan (UUID). */
+                order_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Pendaftaran berstatus cancelled_by_patient (baru dibatalkan, atau sudah dibatalkan pasien sebelumnya); check_in_code dan payment_due_at kosong. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RegistrationEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3001: pendaftaran tidak ada atau bukan milik akun ini (KU-03). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3005: pendaftaran tidak lagi Menunggu pembayaran (sudah dibayar, kedaluwarsa, dibatalkan pihak lain, check-in, selesai) atau status berubah bersamaan. 3227: instruksi pembayaran pesanan ini masih berlaku; selesaikan pembayaran atau tunggu sampai batas waktunya berakhir. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -7497,7 +7596,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description 3104: versi teks persetujuan sudah berganti, muat ulang persyaratan. 3206: data diri pendaftaran belum dikonfirmasi. 3216: NIK sudah tercatat untuk pemilik akun atau anggota keluarga lain di akun ini (US-108 AC4, AC5). 3218: jumlah anggota keluarga mencapai batas. */
+            /** @description 3104: versi teks persetujuan sudah berganti, muat ulang persyaratan. 3206: data diri pendaftaran belum dikonfirmasi. 3216: NIK sudah tercatat untuk pemilik akun atau anggota keluarga lain di akun ini (US-108 AC4, AC5). 3218: jumlah anggota keluarga mencapai batas. 3228: persetujuan pemrosesan data ditarik (US-1601 AC2). 3229: pemrosesan data dibatasi (US-1603 AC6). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -7646,7 +7745,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description 3217: tanggal lahir baru memindahkan anggota keluarga antara alur dewasa (KTP) dan anak (Kartu Keluarga); hapus lalu tambahkan kembali. 3005: transisi status kalah oleh keputusan lain. */
+            /** @description 3217: tanggal lahir baru memindahkan anggota keluarga antara alur dewasa (KTP) dan anak (Kartu Keluarga); hapus lalu tambahkan kembali. 3005: transisi status kalah oleh keputusan lain. 3228: persetujuan pemrosesan data ditarik (US-1601 AC2). 3229: pemrosesan data dibatasi (US-1603 AC6). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -7967,7 +8066,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description 3206: data diri pendaftaran belum dikonfirmasi (US-101 AC1d); konfirmasi lewat POST /patient/v1/profile/confirmation. */
+            /** @description 3206: data diri pendaftaran belum dikonfirmasi (US-101 AC1d); konfirmasi lewat POST /patient/v1/profile/confirmation. 3228: persetujuan pemrosesan data ditarik (US-1601 AC2). 3229: pemrosesan data dibatasi (US-1603 AC6). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -8750,7 +8849,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Transisi status identitas kalah oleh keputusan lain yang tersimpan lebih dulu (3005). */
+            /** @description Transisi status identitas kalah oleh keputusan lain yang tersimpan lebih dulu (3005). 3228: persetujuan pemrosesan data ditarik (US-1601 AC2). 3229: pemrosesan data dibatasi (US-1603 AC6). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -8846,7 +8945,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Sudah terkonfirmasi (3005). Koreksi nama/tanggal lahir saat identitas sudah diajukan juga 3005 sebagai pengaman, tetapi keadaan itu tidak terjadi lewat API karena pengajuan identitas menunggu konfirmasi (3206). */
+            /** @description Sudah terkonfirmasi (3005). Koreksi nama/tanggal lahir saat identitas sudah diajukan juga 3005 sebagai pengaman, tetapi keadaan itu tidak terjadi lewat API karena pengajuan identitas menunggu konfirmasi (3206). 3228: persetujuan pemrosesan data ditarik (US-1601 AC2). 3229: pemrosesan data dibatasi (US-1603 AC6). */
             409: {
                 headers: {
                     [name: string]: unknown;

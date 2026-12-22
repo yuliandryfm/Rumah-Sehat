@@ -782,6 +782,7 @@ file = "apps/rs-backend/src/modules/payment/patient_payment.rs"
 codes = ["E08"]
 tests = [
   "apps/rs-backend/tests/payment_patient_registration.rs::patient_pays_with_qris_via_simulation_and_the_order_is_confirmed_once",
+  "apps/rs-backend/tests/payment_patient_registration.rs::cancel_waits_for_an_active_payment_instruction_and_late_funds_stay_unconfirmed",
 ]
 
 [[emitter]]
@@ -811,6 +812,17 @@ codes = ["E10"]
 tests = [
   "apps/rs-backend/tests/integration_gateway_monitoring.rs::super_admin_and_verifier_change_the_status_with_a_reason_audited_without_its_text",
   "apps/rs-backend/tests/integration_gateway_monitoring.rs::the_sweep_disrupts_after_thirty_minutes_without_success_and_recovers_after_a_success",
+]
+
+# E-09 pasien membatalkan pendaftaran klinik/lab "Menunggu pembayaran" (PRD §3.6 transisi bersama, KEPUTUSAN-2240):
+# pelaku pasien, bertenant rekanan, subjek penerima layanan; tanpa harga. Kiriman ulang atas pesanan yang sudah dibatalkan
+# tidak memancarkan event.
+[[emitter]]
+file = "apps/rs-backend/src/modules/ordering/cancel.rs"
+codes = ["E09"]
+tests = [
+  "apps/rs-backend/tests/payment_patient_registration.rs::patient_cancels_an_unpaid_registration_and_other_states_or_owners_are_refused",
+  "apps/rs-backend/tests/payment_patient_registration.rs::cancel_waits_for_an_active_payment_instruction_and_late_funds_stay_unconfirmed",
 ]
 
 [[emitter]]

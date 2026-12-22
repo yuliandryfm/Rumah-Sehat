@@ -172,7 +172,7 @@ fn client_ip(principal: &Principal) -> Result<IpAddr, OrderingError> {
     })
 }
 
-fn actor(principal: &Principal) -> Result<Actor, OrderingError> {
+pub(super) fn actor(principal: &Principal) -> Result<Actor, OrderingError> {
     let code = |v: &str| Code::new(v).map_err(|_| OrderingError::Internal("actor"));
     let roles = principal
         .sub_roles()
@@ -186,7 +186,7 @@ fn actor(principal: &Principal) -> Result<Actor, OrderingError> {
     ))
 }
 
-fn audit_value(v: &str) -> Result<Value, OrderingError> {
+pub(super) fn audit_value(v: &str) -> Result<Value, OrderingError> {
     Value::code(v).map_err(|_| OrderingError::Internal("audit_value"))
 }
 
@@ -221,7 +221,10 @@ fn created_event(
     )))
 }
 
-async fn patient_id(ctx: &Ctx<'_>, principal: &Principal) -> Result<Uuid, OrderingError> {
+pub(super) async fn patient_id(
+    ctx: &Ctx<'_>,
+    principal: &Principal,
+) -> Result<Uuid, OrderingError> {
     profile::patient_id_of_account(ctx.pool, principal.account_id())
         .await
         .map_err(profile_err)?
@@ -738,7 +741,7 @@ async fn decorate(
     Ok(())
 }
 
-async fn own_order(
+pub(super) async fn own_order(
     ctx: &Ctx<'_>,
     patient_id: Uuid,
     order_id: Uuid,

@@ -1,9 +1,9 @@
 //! Test templat email: escape HTML, anti kebocoran (AB-73), tanpa jarak jauh/pelacak, MIME aman header.
 
 use email_template::{
-    AppLink, Branding, PaymentReceipt, ReceiptAmounts, ReceiptTime, Recipient, Reference,
-    ScheduleTime, ScheduleZone, ServiceSchedule, SupportContact, TemplateError, catalog,
-    mime_message, render,
+    AppLink, Branding, GrantParty, PaymentReceipt, ReceiptAmounts, ReceiptTime, Recipient,
+    Reference, RoleGrantNotice, ScheduleTime, ScheduleZone, SensitiveSubRole, ServiceSchedule,
+    SupportContact, TemplateError, catalog, mime_message, render,
 };
 
 fn branding() -> Branding {
@@ -760,5 +760,108 @@ fn schedule_service_name_is_escaped_and_debug_is_opaque() {
     assert_eq!(
         TemplateError::InvalidSchedule.to_string(),
         "invalid_schedule"
+    );
+}
+
+fn party(name: &str, email: &str) -> GrantParty {
+    GrantParty::new(name, email).unwrap_or_else(|_| unreachable!())
+}
+
+fn grant_at() -> ScheduleTime {
+    ScheduleTime::new(2026, 12, 22, 7, 30, ScheduleZone::Wib).unwrap_or_else(|_| unreachable!())
+}
+
+// trace: US-208 AC8, TC-US-208-26 (isi pemberitahuan: pemberi, penerima, sub-peran, waktu), TC-US-208-27 (tanpa
+// password, kode faktor kedua, atau tautan undangan), US-1003 bagian admin (kanal email admin, tombol ke Back Office)
+#[test]
+fn admin_role_grant_email_names_grantor_grantee_role_and_time_only() {
+    let n = catalog::admin_sensitive_role_granted();
+    assert!(catalog::all().contains(&n));
+    assert_eq!(n.button_label(), catalog::ADMIN_BUTTON_LABEL);
+    let block = RoleGrantNotice::new(
+        Some(party("Sari Superadmin", "sari@example.test")),
+        party("Budi Keuangan", "budi@example.test"),
+        SensitiveSubRole::Finance,
+        grant_at(),
+    );
+    let r = render(
+        &n.clone().with_role_grant(block),
+        &Recipient::anonymous(),
+        &branding(),
+    );
+    for want in [
+        "Rincian pemberian",
+        "Diberikan oleh: Sari Superadmin (sari@example.test)",
+        "Diberikan kepada: Budi Keuangan (budi@example.test)",
+        "Sub-peran: Keuangan",
+        "Waktu: 22 Desember 2026 07.30 WIB",
+        "Buka Back Office: https://app.example.test/buka",
+    ] {
+        assert!(r.text.contains(want), "{want}");
+    }
+    assert!(r.html.contains("Sari Superadmin (sari@example.test)"));
+    let hay = format!("{} {}", r.text, r.html).to_lowercase();
+    for banned in [
+        "password",
+        "kata sandi",
+        "otp",
+        "totp",
+        "token",
+        "kode pemulihan",
+        "nik",
+        "undangan",
+    ] {
+        assert!(!hay.contains(banned), "{banned}");
+    }
+    assert_eq!(r.html.to_ascii_lowercase().matches("https://").count(), 1);
+    // Bootstrap: pemberi = sistem; templat tanpa blok tidak memuat baris rincian.
+    let system = RoleGrantNotice::new(
+        None,
+        party("Ani Admin", "ani@example.test"),
+        SensitiveSubRole::SuperAdmin,
+        grant_at(),
+    );
+    let r = render(
+        &n.clone().with_role_grant(system),
+        &Recipient::anonymous(),
+        &branding(),
+    );
+    assert!(r.text.contains("Diberikan oleh: Sistem (bootstrap)"));
+    assert!(r.text.contains("Sub-peran: Super Admin"));
+    let bare = render(&n, &Recipient::anonymous(), &branding());
+    assert!(!bare.text.contains("Rincian pemberian"));
+}
+
+// trace: UI-04 (escape HTML nilai dinamis rincian pemberian; KEPUTUSAN-175), ADR-005 (Debug tanpa isi), US-208 AC8
+// negatif (pihak tidak sah ditolak, gagal-tertutup)
+#[test]
+fn admin_role_grant_values_are_escaped_validated_and_opaque() {
+    let block = RoleGrantNotice::new(
+        Some(party("<b>Sari</b>\r\nBcc: x & Co", "sari@example.test")),
+        party("Budi", "budi@example.test"),
+        SensitiveSubRole::Auditor,
+        grant_at(),
+    );
+    let n = catalog::admin_sensitive_role_granted().with_role_grant(block.clone());
+    let r = render(&n, &Recipient::anonymous(), &branding());
+    assert!(!r.html.contains("<b>Sari"));
+    assert!(r.html.contains("&lt;b&gt;Sari&lt;/b&gt;Bcc: x &amp; Co"));
+    assert!(!r.text.contains("\r\nBcc"));
+    for dbg in [format!("{block:?}"), format!("{n:?}")] {
+        assert!(!dbg.contains("Sari") && !dbg.contains("budi@"), "{dbg}");
+    }
+    for (name, email) in [
+        ("", "a@example.test"),
+        ("Budi", "bukan-email"),
+        ("Budi", ""),
+    ] {
+        assert_eq!(
+            GrantParty::new(name, email),
+            Err(TemplateError::InvalidRoleGrant)
+        );
+    }
+    assert_eq!(
+        TemplateError::InvalidRoleGrant.to_string(),
+        "invalid_role_grant"
     );
 }

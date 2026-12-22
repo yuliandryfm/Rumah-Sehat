@@ -760,6 +760,28 @@ pub mod codes {
         StatusCode::CONFLICT,
         "Pendaftaran ini belum atau tidak lagi menerima hasil lab",
     );
+    /// Pasien membatalkan pendaftaran klinik/lab "Menunggu pembayaran" saat instruksi pembayarannya masih berlaku
+    /// (KEPUTUSAN-2240, pola US-1920 AC10): dana masih dapat masuk dan instruksi tidak dapat dibatalkan di penyedia.
+    /// Bergantung data, jadi 409; tanpa efek.
+    pub const ORDER_PAYMENT_IN_PROGRESS: ResponseCode = ResponseCode::new(
+        "3227",
+        StatusCode::CONFLICT,
+        "Pembayaran pesanan ini masih berjalan. Selesaikan pembayaran atau tunggu sampai batas waktunya berakhir sebelum membatalkan",
+    );
+    /// Gerbang status pemrosesan perubahan data pasien (US-1601 AC2, TD-708): akun berstatus "Persetujuan ditarik"
+    /// mengubah data diri, alamat, identitas, atau anggota keluarga; tanpa efek.
+    pub const PROFILE_CHANGE_CONSENT_WITHDRAWN: ResponseCode = ResponseCode::new(
+        "3228",
+        StatusCode::CONFLICT,
+        "Persetujuan pemrosesan data Anda sudah ditarik. Berikan persetujuan kembali untuk mengubah data",
+    );
+    /// Gerbang status pemrosesan perubahan data pasien (US-1603 AC6, US-1601 AC2, TD-708): akun berstatus "Pemrosesan
+    /// dibatasi"; tanpa efek.
+    pub const PROFILE_CHANGE_PROCESSING_RESTRICTED: ResponseCode = ResponseCode::new(
+        "3229",
+        StatusCode::CONFLICT,
+        "Pemrosesan data Anda sedang dibatasi sehingga data belum dapat diubah",
+    );
     /// Nomor faktur pajak klinik dicatat saat invoice sudah punya nomor berlaku (US-1926 AC4, CR-057 Paket 4A): satu
     /// nomor berlaku per invoice; nomor lama dibatalkan lewat baris pembalik dulu. Bergantung data, jadi 409; tanpa efek.
     pub const CORPORATE_TAX_INVOICE_REF_ACTIVE: ResponseCode = ResponseCode::new(
@@ -840,7 +862,7 @@ pub mod codes {
     ];
 
     /// Semua kode modul; test registry mencocokkannya dengan §4 dokumen (dua arah).
-    pub const MODULE: [ResponseCode; 100] = [
+    pub const MODULE: [ResponseCode; 103] = [
         CSRF_REJECTED,
         REAUTHENTICATION_REQUIRED,
         PAYMENT_NOTIFICATION_REJECTED,
@@ -932,6 +954,9 @@ pub mod codes {
         REGISTRATION_CHECK_IN_NOT_SERVICE_DAY,
         REGISTRATION_STATUS_NOT_ALLOWED,
         LAB_RESULT_NOT_ACCEPTED,
+        ORDER_PAYMENT_IN_PROGRESS,
+        PROFILE_CHANGE_CONSENT_WITHDRAWN,
+        PROFILE_CHANGE_PROCESSING_RESTRICTED,
         CORPORATE_TAX_INVOICE_REF_ACTIVE,
         CORPORATE_ATTENDANCE_UNAVAILABLE,
         CORPORATE_ATTENDANCE_BEFORE_SERVICE_DAY,

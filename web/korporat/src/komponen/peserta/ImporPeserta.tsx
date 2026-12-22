@@ -582,17 +582,25 @@ function LangkahPeriksa({
           </div>
         )}
       </div>
-      <DataTable caption="Hasil pemeriksaan per baris berkas" className="kp-impor__tabel">
+      <DataTable caption="Hasil pemeriksaan per baris berkas" className="kp-impor__tabel kp-tabel-ringkas">
         <thead>
           <tr>
             <th scope="col" className="rs-dt__num">
               Baris
             </th>
-            <th scope="col">Status</th>
+            <th scope="col" className="kp-kol-lebar">
+              Status
+            </th>
             <th scope="col">Nama</th>
-            <th scope="col">Email</th>
-            <th scope="col">Nomor HP</th>
-            <th scope="col">Keterangan</th>
+            <th scope="col" className="kp-kol-lebar">
+              Email
+            </th>
+            <th scope="col" className="kp-kol-lebar">
+              Nomor HP
+            </th>
+            <th scope="col" className="kp-kol-lebar">
+              Keterangan
+            </th>
           </tr>
         </thead>
         <tbody>
@@ -631,16 +639,45 @@ function BarisPratinjau({ r, adaGrup }: { r: BarisImpor; adaGrup: boolean }) {
     if (beda !== null) ket.push(beda);
   }
   if (status === "new" && adaGrup) ket.push("Akan dimasukkan ke grup");
+  const lencana = <Badge tone={NADA_STATUS[status]}>{LABEL_STATUS[status]}</Badge>;
   return (
     <tr data-status={status}>
       <td className="rs-dt__num">{r.row_number}</td>
-      <td>
-        <Badge tone={NADA_STATUS[status]}>{LABEL_STATUS[status]}</Badge>
+      <td className="kp-kol-lebar">{lencana}</td>
+      <td className="kp-impor__nama">
+        {r.full_name === null ? kosong : <span>{r.full_name}</span>}
+        {/* TD-1120 ponsel (<600 px): status, keterangan, email, dan nomor HP berlabel di bawah nama (pola KEPUTUSAN-1882),
+            tanpa gulir menyamping yang menyembunyikan alasan penolakan. */}
+        <dl className="kp-ringkas-ponsel">
+          <div>
+            <dt>Status</dt>
+            <dd>{lencana}</dd>
+          </div>
+          {ket.length === 0 ? null : (
+            <div className="kp-ringkas-ponsel__penuh kp-impor__ket">
+              <dt>Keterangan</dt>
+              <dd>
+                <ul>
+                  {ket.map((k) => (
+                    <li key={k}>{k}</li>
+                  ))}
+                </ul>
+              </dd>
+            </div>
+          )}
+          <div className="kp-ringkas-ponsel__penuh">
+            <dt>Email</dt>
+            <dd>{r.email_masked ?? "-"}</dd>
+          </div>
+          <div className="kp-ringkas-ponsel__penuh">
+            <dt>Nomor HP</dt>
+            <dd>{r.phone_masked ?? "-"}</dd>
+          </div>
+        </dl>
       </td>
-      <td className="kp-impor__nama">{r.full_name ?? kosong}</td>
-      <td>{r.email_masked ?? kosong}</td>
-      <td>{r.phone_masked ?? kosong}</td>
-      <td className="kp-impor__ket">
+      <td className="kp-kol-lebar">{r.email_masked ?? kosong}</td>
+      <td className="kp-kol-lebar">{r.phone_masked ?? kosong}</td>
+      <td className="kp-impor__ket kp-kol-lebar">
         {ket.length === 0 ? (
           kosong
         ) : (

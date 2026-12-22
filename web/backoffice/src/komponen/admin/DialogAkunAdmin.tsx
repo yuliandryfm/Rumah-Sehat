@@ -7,6 +7,7 @@ import {
   APLIKASI_ADMIN,
   SUB_PERAN_ADMIN,
   adaGalat,
+  catatanPemberitahuan,
   periksaAkunBaru,
   periksaAplikasi,
   type AkunAdmin,
@@ -174,6 +175,7 @@ export function DialogTambahAdmin({
   const [galatServer, setGalatServer] = useState<string | null>(null);
   const [kirim, setKirim] = useState(false);
   const butuhNik = dipilih.includes("verifier");
+  const catatan = catatanPemberitahuan([], dipilih);
 
   const alih = (kode: KodeSubPeran, nyala: boolean) => {
     setDipilih((d) => (nyala ? [...d.filter((k) => k !== kode), kode] : d.filter((k) => k !== kode)));
@@ -264,6 +266,7 @@ export function DialogTambahAdmin({
             />
           ))}
           <GalatKelompok teks={galat.subPeran} />
+          {catatan === undefined ? null : <p className="bo-kecil bo-bantu">{catatan}</p>}
         </fieldset>
         <PilihanAplikasi
           dipilih={aplikasi}

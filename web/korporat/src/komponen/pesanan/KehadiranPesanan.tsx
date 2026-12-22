@@ -236,12 +236,18 @@ export function KehadiranPesanan({ csrfToken, id, klien, arahkan, simpan }: Keha
                 />
               ) : (
                 <>
-                  <DataTable caption="Kehadiran peserta">
+                  {/* TD-1020: di bawah 600 px tabel dua kolom (Nama, Kehadiran); nomor induk dan undangan berlabel di bawah
+                      nama (pola KEPUTUSAN-1882/1991), tanpa gulir menyamping yang memotong kolom Undangan. */}
+                  <DataTable caption="Kehadiran peserta" className="kp-tabel-ringkas">
                     <thead>
                       <tr>
                         <th scope="col">Nama</th>
-                        <th scope="col">Nomor induk karyawan</th>
-                        <th scope="col">Undangan</th>
+                        <th scope="col" className="kp-kol-lebar">
+                          Nomor induk karyawan
+                        </th>
+                        <th scope="col" className="kp-kol-lebar">
+                          Undangan
+                        </th>
                         <th scope="col">Kehadiran</th>
                       </tr>
                     </thead>
@@ -251,9 +257,23 @@ export function KehadiranPesanan({ csrfToken, id, klien, arahkan, simpan }: Keha
                         const k = labelStatusKehadiran(p.attendance_status);
                         return (
                           <tr key={p.participant_id}>
-                            <th scope="row">{p.full_name}</th>
-                            <td>{p.employee_number ?? <span className="kp-tanpa-nilai">-</span>}</td>
-                            <td>
+                            <th scope="row">
+                              <span>{p.full_name}</span>
+                              <dl className="kp-ringkas-ponsel">
+                                <div>
+                                  <dt>Nomor induk</dt>
+                                  <dd>{p.employee_number ?? "-"}</dd>
+                                </div>
+                                <div>
+                                  <dt>Undangan</dt>
+                                  <dd>
+                                    <Badge tone={u.tone}>{u.label}</Badge>
+                                  </dd>
+                                </div>
+                              </dl>
+                            </th>
+                            <td className="kp-kol-lebar">{p.employee_number ?? <span className="kp-tanpa-nilai">-</span>}</td>
+                            <td className="kp-kol-lebar">
                               <Badge tone={u.tone}>{u.label}</Badge>
                             </td>
                             <td>

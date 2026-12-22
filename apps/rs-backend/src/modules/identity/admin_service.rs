@@ -24,8 +24,9 @@
 //!
 //! Aktor bootstrap = "sistem (bootstrap)": `Actor::system()`, aksi `admin_account_bootstrapped`, ditambah
 //! ID entitas OpenBao operator dan penyetuju dari Control Group (US-208 AC4). Pemberian sub-peran sensitif
-//! (AC8) ditandai `sensitive_grant` di E-11; pemberitahuan ke Super Admin dan Auditor menyusul bersama kanal
-//! notifikasi admin US-1003 (Fase 2).
+//! (AC8) ditandai `sensitive_grant` di E-11 dan, di transaksi yang sama, dijadwalkan sebagai email ke semua Super Admin
+//! dan Auditor aktif lewat kanal email admin US-1003 (`notification::api::enqueue_admin`, satu job per penerima per
+//! baris pemberian); bila job tidak dapat ditulis, pemberian sub-peran ikut batal.
 //!
 //! NIK staf Verifikator (US-201 AC8, KEPUTUSAN-294 = jawaban user PT-57 opsi A): setiap kali sub-peran
 //! Verifikator diberikan (akun baru atau perubahan sub-peran), NIK staf wajib dan disimpan sebagai blind
@@ -48,6 +49,7 @@ use super::idp_service::{
 };
 use super::keycloak::{KeycloakClient, KeycloakError};
 use super::service::AccountDirectory;
+use crate::modules::notification::api::{AdminNotificationEvent, enqueue_admin};
 use audit::{
     Actor, AuditContext, AuditEvent, AuditedTxError, Code, EventCode, FieldChange, FieldRule,
     ObjectPolicy, ObjectRef, Outcome, Value, in_audited_tx,
@@ -438,6 +440,39 @@ async fn census(conn: &mut PgConnection) -> Result<AdminCensus, Work> {
     admin_repo::load_census(conn).await?.ok_or(Work::Db)
 }
 
+/// Memberi sub-peran `role` (baris `rs_admin_role` baru) dan, bila sensitif (US-208 AC8), menjadwalkan email
+/// pemberitahuan ke semua Super Admin dan Auditor aktif menurut `census` di transaksi yang sama (US-1003 bagian
+/// admin). Penerima ditetapkan dari sensus di bawah kunci `rs_admin_role`; pekerja memeriksa ulang saat kirim. Gagal
+/// menulis job = transaksi batal (pemberian tanpa pemberitahuan tidak boleh terjadi).
+async fn grant_and_notify(
+    conn: &mut PgConnection,
+    census: &AdminCensus,
+    account_id: Uuid,
+    role: AdminSubRole,
+    by: Option<Uuid>,
+    now: time::OffsetDateTime,
+    clock: &dyn Clock,
+) -> Result<(), Work> {
+    let grant_id = new_id();
+    admin_repo::grant_role(conn, grant_id, account_id, role, by, now).await?;
+    if admin_domain::is_sensitive(role) {
+        let recipients = admin_domain::notice_recipients(census);
+        enqueue_admin(
+            conn,
+            AdminNotificationEvent::SensitiveRoleGranted,
+            &recipients,
+            grant_id,
+            clock,
+        )
+        .await
+        .map_err(|_| {
+            tracing::error!("admin_sensitive_grant_notice_enqueue_failed");
+            Work::Db
+        })?;
+    }
+    Ok(())
+}
+
 /// Aktor audit admin dari sensus (sub-peran saat aksi).
 fn admin_actor(census: &AdminCensus, id: Uuid) -> Result<Actor, Work> {
     let roles = census
@@ -799,8 +834,16 @@ impl AdminAccounts {
                     .await?;
                 }
                 for role in &roles {
-                    admin_repo::grant_role(conn, new_id(), account_id, *role, Some(actor_id), now)
-                        .await?;
+                    grant_and_notify(
+                        conn,
+                        &census,
+                        account_id,
+                        *role,
+                        Some(actor_id),
+                        now,
+                        clock.as_ref(),
+                    )
+                    .await?;
                     events.push(grant_event(&actor, account_id, *role, &ctx)?);
                 }
                 for app in &apps {
@@ -871,6 +914,7 @@ impl AdminAccounts {
             let full_name = full_name.to_string();
             let ctx = context.clone();
             let creator = creator.clone();
+            let clock = Arc::clone(&self.clock);
             in_audited_tx(&self.pool, self.clock.as_ref(), move |conn| {
                 Box::pin(async move {
                     admin_repo::lock_admin_roles(conn).await?;
@@ -929,8 +973,16 @@ impl AdminAccounts {
                         .await?;
                     }
                     for role in &roles {
-                        admin_repo::grant_role(conn, new_id(), account_id, *role, created_by, now)
-                            .await?;
+                        grant_and_notify(
+                            conn,
+                            &census,
+                            account_id,
+                            *role,
+                            created_by,
+                            now,
+                            clock.as_ref(),
+                        )
+                        .await?;
                         let mut e = grant_event(&actor, account_id, *role, &ctx)?;
                         if let Creator::Bootstrap(a) = &creator {
                             e = bootstrap_fields(e, a);
@@ -1129,6 +1181,7 @@ impl AdminAccounts {
         let actor_id = actor.account_id;
         let ctx = actor.context.clone();
         let now = self.clock.now();
+        let clock = Arc::clone(&self.clock);
         let result = in_audited_tx(&self.pool, self.clock.as_ref(), move |conn| {
             Box::pin(async move {
                 admin_repo::lock_admin_roles(conn).await?;
@@ -1158,8 +1211,16 @@ impl AdminAccounts {
                     events.push(revoke_event(&actor, target, *role, &ctx)?);
                 }
                 for role in &diff.granted {
-                    admin_repo::grant_role(conn, new_id(), target, *role, Some(actor_id), now)
-                        .await?;
+                    grant_and_notify(
+                        conn,
+                        &census,
+                        target,
+                        *role,
+                        Some(actor_id),
+                        now,
+                        clock.as_ref(),
+                    )
+                    .await?;
                     events.push(grant_event(&actor, target, *role, &ctx)?);
                 }
                 let subject = admin_repo::admin_subject(conn, target)

@@ -98,7 +98,7 @@ fn identity_response(
         (status = 201, description = "Slot unggah diterbitkan.", body = UploadSlotEnvelope, content_type = "application/json"),
         (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
-        (status = 409, description = "3206: data diri pendaftaran belum dikonfirmasi (US-101 AC1d); konfirmasi lewat POST /patient/v1/profile/confirmation.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 409, description = "3206: data diri pendaftaran belum dikonfirmasi (US-101 AC1d); konfirmasi lewat POST /patient/v1/profile/confirmation. 3228: persetujuan pemrosesan data ditarik (US-1601 AC2). 3229: pemrosesan data dibatasi (US-1603 AC6).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 413, description = "Ukuran melebihi 5.242.880 byte, atau badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 415, description = "Jenis bukan image/jpeg atau image/png, atau badan bukan JSON.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 422, description = "Isian tidak valid.", body = ErrorEnvelope, content_type = "application/json"),
@@ -177,7 +177,7 @@ async fn get_identity(
         (status = 400, description = "Badan permintaan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 404, description = "Penerima layanan atau slot unggah tidak ada atau bukan milik akun ini (KU-03).", body = ErrorEnvelope, content_type = "application/json"),
-        (status = 409, description = "3201: pengajuan sebelumnya masih menunggu verifikasi (US-106 AC5). 3202: NIK tidak dapat dipakai untuk akun ini, pesan umum (US-106 AC4). 3206: data diri pendaftaran belum dikonfirmasi (US-101 AC1d).", body = ErrorEnvelope, content_type = "application/json",
+        (status = 409, description = "3201: pengajuan sebelumnya masih menunggu verifikasi (US-106 AC5). 3202: NIK tidak dapat dipakai untuk akun ini, pesan umum (US-106 AC4). 3206: data diri pendaftaran belum dikonfirmasi (US-101 AC1d). 3228: persetujuan pemrosesan data ditarik (US-1601 AC2). 3229: pemrosesan data dibatasi (US-1603 AC6).", body = ErrorEnvelope, content_type = "application/json",
             examples(
                 ("submission_locked" = (summary = "Masih menunggu verifikasi", value = json!({
                     "metadata": {

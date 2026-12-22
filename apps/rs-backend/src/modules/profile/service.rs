@@ -37,6 +37,7 @@ use super::domain::{
 use super::error::ProfileError;
 use super::family_repo;
 use super::family_rules;
+use super::processing::{ProcessingStatus, ProcessingStatusError, processing_status};
 use super::repo::{self, EventDetails, IvrStatusStore, RecipientNik, RepoError};
 use crate::modules::platform::api::{
     self as files, FileContainer, UploadPurpose, UploadSlotRequest, UploadTicket, ValidatedUpload,
@@ -50,7 +51,7 @@ use crypto::{Container, ContainerType, CryptoError, EncryptionContext, Nik, inse
 use envelope::FieldError;
 use foundation::{Clock, Sensitive, Uuid, new_id};
 use observability::security;
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
 use status_flow::TransitionError;
 use std::convert::Infallible;
 use std::net::IpAddr;
@@ -260,6 +261,55 @@ pub(super) async fn require_profile_confirmed(
     }
 }
 
+/// Keputusan gerbang status pemrosesan untuk perubahan data (US-1601 AC2, US-1603 AC6; TD-708). Pasien tidak ada lolos
+/// supaya jawaban alurnya tetap `NotFound` seperti semula.
+fn processing_gate(
+    status: Result<Option<ProcessingStatus>, ProcessingStatusError>,
+) -> Result<(), ProfileError> {
+    match status {
+        Ok(Some(ProcessingStatus::Normal) | None) => Ok(()),
+        Ok(Some(ProcessingStatus::ConsentWithdrawn)) => Err(ProfileError::ConsentWithdrawn),
+        Ok(Some(ProcessingStatus::Restricted)) => Err(ProfileError::ProcessingRestricted),
+        Err(ProcessingStatusError::Database) => Err(ProfileError::Database),
+        Err(ProcessingStatusError::Corrupt) => {
+            Err(ProfileError::Internal("processing_status_corrupt"))
+        }
+        Err(ProcessingStatusError::NotFound) => Err(ProfileError::NotFound),
+    }
+}
+
+/// Gerbang status pemrosesan untuk perubahan data pasien (US-1601 AC2: akun "Persetujuan ditarik" hanya dapat melihat
+/// riwayat dan status, mengajukan hak subjek data, dan memberi persetujuan kembali; US-1603 AC6: "Pemrosesan dibatasi"
+/// berefek sama; TD-708). Pemeriksaan awal tanpa kunci untuk slot foto KTP, pengajuan identitas, dan tambah/ubah
+/// anggota keluarga: sesudah validasi dan kepemilikan, sebelum berkas, kunci data, atau kuota dipakai; ditolak tanpa
+/// efek. Ubah/konfirmasi data diri, tambah/ubah alamat, dan tambah anggota keluarga memeriksa di transaksi
+/// ([`require_processing_allowed_in_tx`]). Hapus alamat, hapus anggota keluarga, dan batalkan pengajuan identitas tidak
+/// digerbang karena mengurangi data yang diproses.
+pub(super) async fn require_processing_allowed(
+    pool: &PgPool,
+    account_id: Uuid,
+) -> Result<(), ProfileError> {
+    let Some(patient_id) = repo::patient_id_of_account(pool, account_id)
+        .await
+        .map_err(|_| ProfileError::Database)?
+    else {
+        return Ok(());
+    };
+    let mut conn = pool.acquire().await.map_err(|_| ProfileError::Database)?;
+    processing_gate(processing_status(&mut conn, patient_id).await)
+}
+
+/// Pemeriksaan ulang [`require_processing_allowed`] di transaksi pemanggil **sesudah** baris `patient` dikunci
+/// `FOR UPDATE` (`repo::lock_patient`, `repo::lock_own_profile`). Penarikan, persetujuan kembali, dan pembatasan juga
+/// mengunci baris itu (`processing::transition`), sehingga perubahan yang lolos sudah tersimpan sebelum status berubah,
+/// atau melihat status sesudahnya.
+pub(super) async fn require_processing_allowed_in_tx(
+    conn: &mut PgConnection,
+    patient_id: Uuid,
+) -> Result<(), ProfileError> {
+    processing_gate(processing_status(conn, patient_id).await)
+}
+
 // ----------------------------------------------------------------------------------------------------
 // Batas NIK berlapis (US-106 AC4, KEPUTUSAN-192) di Valkey: penghitung jendela tetap sejak penolakan
 // pertama + kunci penahanan. Nilai NIK tidak pernah menjadi kunci: kunci memakai SHA-256 dari blind index
@@ -420,6 +470,8 @@ pub(super) async fn submit(
     .await?;
     let account_id = principal.account_id();
     require_profile_confirmed(&s.pool, account_id).await?;
+    // TD-708: sesudah kepemilikan (penerima layanan akun lain tetap 404), sebelum berkas dan kunci data dipakai.
+    require_processing_allowed(&s.pool, account_id).await?;
     let facts = family_repo::recipient_facts(&s.pool, care_recipient_id)
         .await?
         .ok_or(ProfileError::NotFound)?;
@@ -777,6 +829,8 @@ pub(super) async fn create_ktp_upload_slot(
 ) -> Result<UploadTicket, ProfileError> {
     let account_id = principal.account_id();
     require_profile_confirmed(&s.pool, account_id).await?;
+    // TD-708: sebelum kuota slot terpakai.
+    require_processing_allowed(&s.pool, account_id).await?;
     let key = format!(
         "rs:profile:ktp-upload-slot:account:{}:count",
         account_id.hyphenated()
@@ -926,4 +980,33 @@ fn cancel_conflict_event(
     .subject(Subject::care_recipient(care_recipient_id))
     .outcome(Outcome::failure(code("transition_conflict")?))
     .context(context))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // trace: US-1601 AC2, US-1603 AC6 (TD-708): hanya status normal yang boleh mengubah data; pasien tidak ada lolos
+    // supaya alurnya tetap menjawab 404; galat baca gagal-tertutup.
+    #[test]
+    fn processing_gate_allows_only_normal_accounts() {
+        assert!(processing_gate(Ok(Some(ProcessingStatus::Normal))).is_ok());
+        assert!(processing_gate(Ok(None)).is_ok());
+        assert!(matches!(
+            processing_gate(Ok(Some(ProcessingStatus::ConsentWithdrawn))),
+            Err(ProfileError::ConsentWithdrawn)
+        ));
+        assert!(matches!(
+            processing_gate(Ok(Some(ProcessingStatus::Restricted))),
+            Err(ProfileError::ProcessingRestricted)
+        ));
+        assert!(matches!(
+            processing_gate(Err(ProcessingStatusError::Database)),
+            Err(ProfileError::Database)
+        ));
+        assert!(matches!(
+            processing_gate(Err(ProcessingStatusError::Corrupt)),
+            Err(ProfileError::Internal(_))
+        ));
+    }
 }

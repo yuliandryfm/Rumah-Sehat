@@ -9,6 +9,7 @@ import {
   LABEL_STATUS_ADMIN,
   SUB_PERAN_ADMIN,
   bisaBatalkanUndangan,
+  catatanPemberitahuan,
   labelAplikasi,
   labelSubPeran,
   perluNik,
@@ -72,6 +73,7 @@ function FormUbah({
   const [galatServer, setGalatServer] = useState<string | null>(null);
   const [kirim, setKirim] = useState(false);
   const butuhNik = perluNik(akun.sub_roles, dipilih);
+  const catatan = catatanPemberitahuan(akun.sub_roles, dipilih);
 
   const alih = (kode: KodeSubPeran, nyala: boolean) => {
     setDipilih((d) => (nyala ? [...d.filter((k) => k !== kode), kode] : d.filter((k) => k !== kode)));
@@ -121,6 +123,7 @@ function FormUbah({
           </p>
         )}
       </fieldset>
+      {catatan === undefined ? null : <p className="bo-kecil bo-bantu">{catatan}</p>}
       {butuhNik ? (
         <TextField
           label="NIK staf (16 digit)"

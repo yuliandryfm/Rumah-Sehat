@@ -74,6 +74,36 @@ pub async fn patient_order_paid_totals(
 ) -> Result<std::collections::HashMap<foundation::Uuid, i64>, PaymentError> {
     super::patient_payment_receipt::paid_totals(pool, order_ids).await
 }
+/// Instruksi pembayaran pada pembatalan pesanan "Menunggu pembayaran" oleh pasien (KEPUTUSAN-2240).
+pub use super::patient_payment::InstructionOnCancel;
+
+/// Memeriksa instruksi pembayaran pesanan pasien `order_id` di transaksi pembatalan pasien `conn` (modul `ordering`,
+/// sesudah proyeksi pesanan dikunci): tanpa percobaan `pending` = [`InstructionOnCancel::Absent`]; percobaan `pending`
+/// yang masih berlaku = [`InstructionOnCancel::Active`] tanpa efek; yang sudah lewat masa berlaku ditutup `expired`
+/// oleh sistem dan event E-08-nya dikembalikan untuk ditulis pemanggil. Galat apa pun = [`PaymentError::Database`]
+/// (pemanggil membatalkan transaksi); sebabnya hanya di log.
+pub async fn patient_order_instruction_on_cancel_in_tx(
+    conn: &mut sqlx::PgConnection,
+    order_id: foundation::Uuid,
+    partner_id: foundation::Uuid,
+    now: time::OffsetDateTime,
+    correlation_id: foundation::CorrelationId,
+    context: &audit::AuditContext,
+) -> Result<InstructionOnCancel, PaymentError> {
+    super::patient_payment::instruction_on_cancel_in_tx(
+        conn,
+        order_id,
+        partner_id,
+        now,
+        correlation_id,
+        context,
+    )
+    .await
+    .map_err(|e| {
+        tracing::warn!(error = %e, "patient_order_cancel_instruction_check_failed");
+        PaymentError::Database
+    })
+}
 pub use super::patient_payment_sink::PatientPaymentSink;
 pub use super::reference::{GatewayOrderRef, InvalidOrderRef, PaymentChannel, classify};
 pub use super::service::Ingested;

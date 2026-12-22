@@ -199,6 +199,83 @@ pub async fn corporate_hr_notification_email(
         .map(Sensitive::new))
 }
 
+/// Alamat email admin Ruang Sehat `account_id` untuk email pemberitahuan admin modul `notification` (US-1003 bagian
+/// admin, US-208 AC8); hanya baca, dibaca saat kirim. `Some` hanya bila akun itu SAAT INI Super Admin atau Auditor
+/// aktif (belum dihapus, tidak dianonimkan) dan alamatnya berbentuk email admin ternormalisasi; selain itu `None`
+/// (gagal-tertutup: admin yang dinonaktifkan atau dicabut sub-perannya setelah job dijadwalkan tidak menerima email).
+pub async fn admin_notification_email(
+    pool: &sqlx::PgPool,
+    account_id: Uuid,
+) -> Result<Option<Sensitive<String>>, RecipientLookupFailed> {
+    let email = super::admin_repo::notice_recipient_email(pool, account_id)
+        .await
+        .map_err(|_| RecipientLookupFailed)?;
+    Ok(email
+        .filter(|e| super::admin_domain::normalize_email(e).as_deref() == Some(e.as_str()))
+        .map(Sensitive::new))
+}
+
+/// Nama dan email satu pihak pemberian sub-peran (akun admin Ruang Sehat). Hanya di [`Sensitive`]; tidak ke log.
+#[derive(Debug, Clone)]
+pub struct GrantPartyFacts {
+    /// `account.full_name`.
+    pub full_name: Sensitive<String>,
+    /// `account.email`.
+    pub email: Sensitive<String>,
+}
+
+/// Rincian satu pemberian sub-peran sensitif untuk email pemberitahuan admin (US-208 AC8: siapa memberi, kepada
+/// siapa, sub-peran apa, kapan).
+#[derive(Debug, Clone)]
+pub struct SensitiveGrantFacts {
+    /// Sub-peran yang diberikan (selalu sensitif menurut [`is_sensitive`]).
+    pub sub_role: authz::AdminSubRole,
+    /// Waktu pemberian (`rs_admin_role.created_at`).
+    pub granted_at: time::OffsetDateTime,
+    /// Pemberi; `None` = perintah bootstrap (aktor sistem, US-208 AC4).
+    pub granted_by: Option<GrantPartyFacts>,
+    /// Penerima sub-peran.
+    pub granted_to: GrantPartyFacts,
+}
+
+/// Rincian pemberian `grant_id` (`rs_admin_role.id`) untuk modul `notification`; hanya baca, dibaca saat kirim.
+/// `None` (gagal-tertutup) bila baris tidak ada, sub-perannya bukan sub-peran sensitif, penerima atau pemberinya tidak
+/// dapat dibaca (bukan admin Ruang Sehat, tanpa nama, dianonimkan), atau pemberi tercatat tetapi akunnya tidak dapat
+/// dibaca. Pemberian yang sudah dicabut tetap dibaca: pemberitahuan menyangkut pemberian yang sudah terjadi.
+pub async fn sensitive_grant_facts(
+    pool: &sqlx::PgPool,
+    grant_id: Uuid,
+) -> Result<Option<SensitiveGrantFacts>, RecipientLookupFailed> {
+    let Some(row) = super::admin_repo::grant_row(pool, grant_id)
+        .await
+        .map_err(|_| RecipientLookupFailed)?
+    else {
+        return Ok(None);
+    };
+    let party = |(full_name, email): (String, String)| GrantPartyFacts {
+        full_name: Sensitive::new(full_name),
+        email: Sensitive::new(email),
+    };
+    let Some(sub_role) = authz::AdminSubRole::parse(&row.sub_role).filter(|r| is_sensitive(*r))
+    else {
+        return Ok(None);
+    };
+    let Some(granted_to) = row.granted_to.map(party) else {
+        return Ok(None);
+    };
+    let granted_by = match (row.granted_by_id, row.granted_by) {
+        (None, _) => None,
+        (Some(_), Some(p)) => Some(party(p)),
+        (Some(_), None) => return Ok(None),
+    };
+    Ok(Some(SensitiveGrantFacts {
+        sub_role,
+        granted_at: row.granted_at,
+        granted_by,
+        granted_to,
+    }))
+}
+
 /// Dari `account_ids`, akun HR korporat yang aktif (syarat sama dengan [`corporate_hr_notification_email`] tanpa
 /// membaca alamat), urut ID; dipakai penjadwal email korporat di transaksi pemanggil.
 pub async fn active_corporate_hr_accounts(

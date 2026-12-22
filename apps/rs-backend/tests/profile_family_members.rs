@@ -988,3 +988,81 @@ async fn every_family_endpoint_rejects_missing_invalid_inactive_revoked_and_admi
     assert_eq!(r.json()["data"]["full_name"], "Anggota Sintetis");
     assert_eq!(f.member_count(&inactive).await, 0);
 }
+
+/// Status pemrosesan akun langsung di database (penarikan dan pembatasan sungguhan diuji di modul `privacy`).
+async fn set_processing_status(pool: &PgPool, account_id: Uuid, status: &str) {
+    sqlx::query(
+        "UPDATE app.patient SET processing_status = $2, processing_status_changed_at = now() \
+         WHERE account_id = $1",
+    )
+    .bind(account_id)
+    .bind(status)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+// trace: US-1601 AC2 (akun "Persetujuan ditarik" → 3228), US-1603 AC6 ("Pemrosesan dibatasi" → 3229), TD-708:
+// tambah dan ubah anggota keluarga ditolak tanpa efek (tanpa anggota, dokumen, bukti persetujuan, atau event baru);
+// anggota keluarga akun lain tetap 404; hapus tetap boleh; status normal memulihkan.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn withdrawn_or_restricted_account_cannot_add_or_change_family_members() {
+    let _g = SERIAL.lock().await;
+    let f = Fixture::new().await;
+    let other = new_patient(f.pool()).await;
+    let foreign = new_family_member(f.pool(), other.account_id).await;
+
+    for (status, rc) in [("consent_withdrawn", "3228"), ("restricted", "3229")] {
+        let p = new_patient(f.pool()).await;
+        let t = f.token(&p);
+        let member = f.add_ok(&p, ADULT_BIRTH, &synthetic_nik()).await;
+        let add = f.add_body(&p, CHILD_BIRTH, &synthetic_nik()).await;
+        let events_before = audit_events("e_15", member).await.len();
+        set_processing_status(f.pool(), p.account_id, status).await;
+
+        let r = f.send("POST", MEMBERS, &t, Some(&add)).await;
+        assert_eq!(
+            (r.status, code(&r).as_str()),
+            (409, rc),
+            "{status}: {}",
+            r.body
+        );
+        let renamed = json!({
+            "full_name": "Anggota Sintetis Baru",
+            "relationship": "spouse",
+            "birth_date": ADULT_BIRTH,
+            "sex": "female",
+        });
+        let r = f
+            .send("PUT", &member_path(member), &t, Some(&renamed))
+            .await;
+        assert_eq!(
+            (r.status, code(&r).as_str()),
+            (409, rc),
+            "{status}: {}",
+            r.body
+        );
+        // Tanpa efek.
+        assert_eq!(f.member_count(&p).await, 1);
+        let r = f.send("GET", &member_path(member), &t, None).await;
+        assert_eq!(r.json()["data"]["full_name"], "Anggota Sintetis");
+        assert_eq!(audit_events("e_15", member).await.len(), events_before);
+        // Anggota keluarga akun lain: 404 seperti semula, tidak 409.
+        let r = f
+            .send("PUT", &member_path(foreign), &t, Some(&renamed))
+            .await;
+        assert_eq!((r.status, code(&r).as_str()), (404, "3001"), "{}", r.body);
+
+        // Hapus tetap boleh (mengurangi data yang diproses).
+        let r = f.send("DELETE", &member_path(member), &t, None).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        assert_eq!(f.member_count(&p).await, 1, "soft delete tetap tercatat");
+        let r = f.send("GET", MEMBERS, &t, None).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+
+        // Status normal: tambah diterima lagi.
+        set_processing_status(f.pool(), p.account_id, "normal").await;
+        let r = f.add(&p, ADULT_BIRTH, &synthetic_nik()).await;
+        assert_eq!(r.status, 201, "{}", r.body);
+    }
+}

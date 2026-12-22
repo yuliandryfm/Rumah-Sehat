@@ -1211,7 +1211,8 @@ mod tests {
         // + 3 cari dan pilih tenaga kesehatan (US-303: daftar, kartu, slot kosong)
         // + 1 jadwal tersedia satu layanan klinik/lab (US-401 AC1, US-402 AC1; KEPUTUSAN-2061)
         // + 2 hasil lab (US-902: daftar, URL unduh PDF per versi)
-        assert_eq!(entries.len(), 76);
+        // + 1 batalkan pendaftaran klinik/lab sebelum bayar (PRD §3.6, KEPUTUSAN-2240)
+        assert_eq!(entries.len(), 77);
         for ((method, path), policy) in entries {
             assert!(path.starts_with("/patient/v1/"), "{path}");
             match (method.as_str(), path.as_str()) {

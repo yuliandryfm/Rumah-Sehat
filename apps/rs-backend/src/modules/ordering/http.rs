@@ -2,6 +2,7 @@
 //! US-403/US-406). Token, status akun, dan sesi ditegakkan middleware `authz` sebelum handler; handler hanya mengurai
 //! DTO, memanggil satu fungsi service, dan memetakan hasil ke envelope ADR-034. Respons tidak disimpan cache.
 
+use super::cancel as cancel_svc;
 use super::domain;
 use super::dto::{
     CreateRegistrationRequest, ListParams, RegistrationCreatedEnvelope, RegistrationDto,
@@ -31,6 +32,7 @@ pub(super) fn patient_router() -> PolicyRouter<AppState> {
     PolicyRouter::new()
         .routes(policy::patient(), routes!(create, list))
         .routes(policy::patient(), routes!(detail))
+        .routes(policy::patient(), routes!(cancel))
 }
 
 fn fail(state: &AppState, cid: CorrelationId, e: OrderingError) -> Response {
@@ -283,6 +285,50 @@ async fn detail(
         Uuid::parse_str(&raw).map_err(|_| OrderingError::NotFound)
     );
     let view = tri!(&state, cid, svc::detail(&ctx(&state), &principal, id).await);
+    let dto = tri!(
+        &state,
+        cid,
+        RegistrationDto::from_view(view).map_err(dto_error)
+    );
+    no_store(ApiSuccess(Success::ok(dto).with_correlation_id(cid)).into_response())
+}
+
+/// Membatalkan pendaftaran milik pemanggil yang masih "Menunggu pembayaran" (PRD §3.6 "Pasien membatalkan sebelum
+/// membayar", tanpa refund; KEPUTUSAN-2240). Penahanan slot dilepas. Kiriman ulang atas pesanan yang sudah dibatalkan
+/// pasien dijawab pesanan yang sama tanpa efek (`200`, KU-05). Pembatalan setelah membayar (US-805) belum tersedia.
+/// Tanpa badan permintaan.
+#[utoipa::path(
+    post,
+    path = "/patient/v1/clinic-lab-registrations/{order_id}/cancel",
+    tag = "clinic-lab-registration",
+    operation_id = "clinic_lab_registration_cancel",
+    security(("bearer" = [])),
+    params(("order_id" = String, Path, description = "ID pesanan (UUID).")),
+    responses(
+        (status = 200, description = "Pendaftaran berstatus cancelled_by_patient (baru dibatalkan, atau sudah dibatalkan pasien sebelumnya); check_in_code dan payment_due_at kosong.", body = RegistrationEnvelope, content_type = "application/json"),
+        (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 404, description = "3001: pendaftaran tidak ada atau bukan milik akun ini (KU-03).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 409, description = "3005: pendaftaran tidak lagi Menunggu pembayaran (sudah dibayar, kedaluwarsa, dibatalkan pihak lain, check-in, selesai) atau status berubah bersamaan. 3227: instruksi pembayaran pesanan ini masih berlaku; selesaikan pembayaran atau tunggu sampai batas waktunya berakhir.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
+    )
+)]
+async fn cancel(
+    State(state): State<AppState>,
+    Extension(cid): Extension<CorrelationId>,
+    principal: Principal,
+    Path(raw): Path<String>,
+) -> Response {
+    // ID bukan UUID = tidak ada (404, sama dengan milik orang lain, KU-03).
+    let id = tri!(
+        &state,
+        cid,
+        Uuid::parse_str(&raw).map_err(|_| OrderingError::NotFound)
+    );
+    let (view, _changed) = tri!(
+        &state,
+        cid,
+        cancel_svc::cancel_unpaid(&ctx(&state), &principal, id).await
+    );
     let dto = tri!(
         &state,
         cid,

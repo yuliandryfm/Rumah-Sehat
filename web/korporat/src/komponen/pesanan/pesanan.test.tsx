@@ -779,6 +779,22 @@ describe("KehadiranPesanan (US-1912)", () => {
     expect(unduhKehadiran).toHaveBeenCalledWith(ID);
   });
 
+  // TD-1020: di ponsel (<600 px, CSS) hanya kolom Nama dan Kehadiran; nomor induk dan undangan berlabel di bawah nama.
+  test("ponsel: kolom sekunder kp-kol-lebar, nomor induk dan undangan berlabel di sel nama", async () => {
+    const { container } = render(<KehadiranPesanan csrfToken="c" id={ID} klien={klien({ detail: () => ok(terjadwal), kehadiran: () => ok(rekap()) })} />, dalamMain);
+    const tabel = await screen.findByRole("table", { name: "Kehadiran peserta" });
+    expect(tabel.classList.contains("kp-tabel-ringkas")).toBe(true);
+    const kepala = within(tabel).getAllByRole("columnheader");
+    expect(kepala.filter((h) => !h.classList.contains("kp-kol-lebar")).map((h) => h.textContent)).toEqual(["Nama", "Kehadiran"]);
+    const ringkas = (nama: RegExp) =>
+      [...within(tabel).getByRole("rowheader", { name: nama }).querySelectorAll(".kp-ringkas-ponsel > div")].map(
+        (d) => `${d.querySelector("dt")?.textContent ?? ""}=${d.querySelector("dd")?.textContent ?? ""}`,
+      );
+    expect(ringkas(/Andi Wijaya/)).toEqual(["Nomor induk=KRY-001", "Undangan=✓Diterima"]);
+    expect(ringkas(/Budi Santoso/)).toEqual(["Nomor induk=-", "Undangan=✓Diterima"]);
+    expect(await pelanggaranA11y(container)).toEqual([]);
+  });
+
   test("pesanan belum Terjadwal: penjelasan tanpa memanggil rekap; 409 3290 dari server diperlakukan sama", async () => {
     const kehadiran = vi.fn(() => ok(rekap()));
     render(<KehadiranPesanan csrfToken="c" id={ID} klien={klien({ detail: () => ok(detail()), kehadiran })} />, dalamMain);
