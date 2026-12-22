@@ -92,18 +92,28 @@ export class OidcClient {
    * `reauth` (TD-247, KEPUTUSAN-1040): login ulang paksa. URL memuat `max_age=0` (OIDC Core §3.1.2.1: setara
    * `prompt=login`, dan ID token wajib memuat `auth_time`, SRC-1746) dan transaksi menyimpan `max_age: 0`.
    * `reauth.sub` = subjek sesi aktif yang dibaca pemanggil dari sesi server (KEPUTUSAN-1041).
+   *
+   * `action` (US-103 AC6, KEPUTUSAN-630): aksi akun `UPDATE_PASSWORD` atas permintaan aplikasi untuk subjek sesi aktif
+   * `action.sub`. URL memuat `kc_action=UPDATE_PASSWORD` tanpa `max_age` (autentikasi ulang dipaksa kebijakan
+   * `maxAuthAge(0)` realm, SRC-1009/SRC-1014); transaksi menyimpan `kc_action` dan `reauth_sub`. Bila `action` ada,
+   * `reauth` diabaikan.
    */
-  async beginLogin(returnTo: string, reauth?: { readonly sub?: string }): Promise<{ url: URL; tx: LoginTransaction }> {
+  async beginLogin(
+    returnTo: string,
+    reauth?: { readonly sub?: string },
+    action?: { readonly kind: "UPDATE_PASSWORD"; readonly sub: string },
+  ): Promise<{ url: URL; tx: LoginTransaction }> {
     const codeVerifier = oidc.randomPKCECodeVerifier();
     const sub = reauth?.sub;
-    const tx: LoginTransaction = {
-      state: oidc.randomState(),
-      nonce: oidc.randomNonce(),
-      code_verifier: codeVerifier,
-      return_to: returnTo,
-      ...(reauth === undefined ? {} : { max_age: 0 as const }),
-      ...(reauth === undefined || sub === undefined || sub === "" ? {} : { reauth_sub: sub }),
-    };
+    const dasar = { state: oidc.randomState(), nonce: oidc.randomNonce(), code_verifier: codeVerifier, return_to: returnTo };
+    const tx: LoginTransaction =
+      action !== undefined && action.sub !== ""
+        ? { ...dasar, kc_action: action.kind, reauth_sub: action.sub }
+        : {
+            ...dasar,
+            ...(reauth === undefined ? {} : { max_age: 0 as const }),
+            ...(reauth === undefined || sub === undefined || sub === "" ? {} : { reauth_sub: sub }),
+          };
     const url = oidc.buildAuthorizationUrl(this.#config, {
       redirect_uri: this.#options.redirectUri.href,
       response_type: "code",
@@ -113,6 +123,7 @@ export class OidcClient {
       code_challenge: await oidc.calculatePKCECodeChallenge(codeVerifier),
       code_challenge_method: "S256",
       ...(tx.max_age === 0 ? { max_age: "0" } : {}),
+      ...(tx.kc_action === undefined ? {} : { kc_action: tx.kc_action }),
     });
     return { url, tx };
   }

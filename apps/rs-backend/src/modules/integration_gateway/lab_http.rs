@@ -361,7 +361,7 @@ async fn lab_result_file_slot(
         (status = 422, description = "1001: isian tidak valid (nomor pesanan tidak dikenal untuk rekanan ini, slot tidak dikenal/sudah dipakai/kedaluwarsa/belum diunggah, alasan koreksi wajib atau dilarang).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 429, description = "1006: batas laju klien terlampaui.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 500, description = "9001: galat tak terduga.", body = ErrorEnvelope, content_type = "application/json"),
-        (status = 503, description = "9003: layanan tidak tersedia; kirim ulang dengan kunci yang sama.", body = ErrorEnvelope, content_type = "application/json")
+        (status = 503, description = "9003: layanan tidak tersedia, atau slot sedang diproses pesan lain (misalnya kiriman bersamaan); kirim ulang dengan kunci dan slot yang sama. Slot tetap dapat dipakai selama belum kedaluwarsa.", body = ErrorEnvelope, content_type = "application/json")
     )
 )]
 async fn lab_result(

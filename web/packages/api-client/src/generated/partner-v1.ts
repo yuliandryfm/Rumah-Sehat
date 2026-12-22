@@ -937,7 +937,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description 9003: layanan tidak tersedia; kirim ulang dengan kunci yang sama. */
+            /** @description 9003: layanan tidak tersedia, atau slot sedang diproses pesan lain (misalnya kiriman bersamaan); kirim ulang dengan kunci dan slot yang sama. Slot tetap dapat dipakai selama belum kedaluwarsa. */
             503: {
                 headers: {
                     [name: string]: unknown;

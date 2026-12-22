@@ -146,9 +146,13 @@ test.afterAll(async () => {
 });
 
 test("AL-1: selain Auditor dan Super Admin tidak dapat membuka Audit log; API menolak 403 (US-1502 AC3)", async () => {
-  await pCs.goto(E2E.backoffice());
+  // CR-063 (TD-1043): menu per aplikasi; Audit log milik aplikasi Umum, Keluhan milik Aplikasi Pasien.
+  await pCs.goto(`${E2E.backoffice()}/aplikasi/pasien`);
   const menu = pCs.getByRole("navigation", { name: "Menu" });
   await expect(menu.getByRole("link", { name: /^Keluhan pasien/ })).toBeVisible();
+  // Menu aplikasi Umum (pemilik Audit log) juga tanpa Audit log bagi Layanan Pelanggan.
+  await pCs.goto(`${E2E.backoffice()}/aplikasi/umum`);
+  await expect(pCs.getByRole("heading", { level: 1 })).toBeVisible();
   await expect(menu.getByRole("link", { name: "Audit log" })).toHaveCount(0);
 
   await pCs.goto(`${E2E.backoffice()}/audit-log`);
@@ -196,7 +200,7 @@ test("Kelola admin: Super Admin memberi sub-peran Verifikator dengan NIK staf da
 test("AL-2: Auditor mencari dan memfilter; hasil urut terbaru dan sesuai database audit (US-1502 AC1)", async () => {
   test.setTimeout(240_000);
   const awal = tungguDaftar(pAuditor);
-  await pAuditor.goto(E2E.backoffice());
+  await pAuditor.goto(`${E2E.backoffice()}/aplikasi/umum`);
   await pAuditor.getByRole("navigation", { name: "Menu" }).getByRole("link", { name: "Audit log" }).click();
   await expect(pAuditor.getByRole("heading", { level: 1, name: "Audit log" })).toBeVisible();
   const pertama = await itemDari(await awal);
@@ -353,7 +357,7 @@ test("AL-5: Super Admin membuka Audit log tanpa tombol ekspor; API ekspor menola
   const hakLayar = pSuper.waitForResponse(
     (r) => r.request().method() === "GET" && new URL(r.url()).pathname === "/bff/backoffice/v1/audit-export/access",
   );
-  await pSuper.goto(E2E.backoffice());
+  await pSuper.goto(`${E2E.backoffice()}/aplikasi/umum`);
   await pSuper.getByRole("navigation", { name: "Menu" }).getByRole("link", { name: "Audit log" }).click();
   expect((await itemDari(await awal)).length).toBe(20);
   expect((await hakLayar).status(), "pemeriksaan hak ekspor layar").toBe(403);

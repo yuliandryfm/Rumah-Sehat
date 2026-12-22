@@ -54,9 +54,17 @@ export interface LoginTransaction {
    * ada bila tidak ada sesi aktif. Callback menolak subjek lain (KEPUTUSAN-1041).
    */
   readonly reauth_sub?: string;
+  /**
+   * Aksi akun atas permintaan aplikasi (`GET /auth/login?action=update-password`, US-103 AC6, KEPUTUSAN-630): selalu
+   * tepat `UPDATE_PASSWORD` bila ada, selalu bersama `reauth_sub` (subjek sesi BFF aktif) dan tanpa `max_age`.
+   * Autentikasi ulang dipaksa Keycloak lewat kebijakan `maxAuthAge(0)` realm, bukan lewat `max_age` OIDC, karena
+   * pengguna mengetik password baru setelah autentikasi sehingga `auth_time` dapat lebih tua dari toleransi 30 detik
+   * penukaran kode. Callback menolak subjek lain seperti login ulang (KEPUTUSAN-1041).
+   */
+  readonly kc_action?: "UPDATE_PASSWORD";
 }
 
-const LOGIN_TX_KEYS = new Set(["state", "nonce", "code_verifier", "return_to", "max_age", "reauth_sub"]);
+const LOGIN_TX_KEYS = new Set(["state", "nonce", "code_verifier", "return_to", "max_age", "reauth_sub", "kc_action"]);
 
 export interface Session {
   /** ID sesi mentah dari cookie. Hanya hash-nya yang disimpan di Valkey. */
@@ -130,15 +138,23 @@ function isLoginTransaction(v: unknown): v is LoginTransaction {
     return false;
   }
   // Review keamanan A32-T15 S-02 butir 2 (gagal-tertutup): kunci tak dikenal, `max_age` selain angka 0, `reauth_sub`
-  // selain string tidak kosong, atau `reauth_sub` tanpa `max_age` berarti transaksi ditolak.
+  // selain string tidak kosong, atau `reauth_sub` tanpa `max_age` berarti transaksi ditolak. Aksi akun (US-103 AC6):
+  // `kc_action` selain `UPDATE_PASSWORD`, tanpa `reauth_sub`, atau bersama `max_age` juga ditolak; `reauth_sub` sah
+  // hanya bersama `max_age: 0` atau `kc_action`.
   if (Object.keys(t).some((k) => !LOGIN_TX_KEYS.has(k))) {
     return false;
   }
   if (Object.hasOwn(t, "max_age") && t["max_age"] !== 0) {
     return false;
   }
+  const denganAksi = Object.hasOwn(t, "kc_action");
+  if (denganAksi) {
+    if (t["kc_action"] !== "UPDATE_PASSWORD" || !Object.hasOwn(t, "reauth_sub") || Object.hasOwn(t, "max_age")) {
+      return false;
+    }
+  }
   if (Object.hasOwn(t, "reauth_sub")) {
-    if (typeof t["reauth_sub"] !== "string" || t["reauth_sub"] === "" || t["max_age"] !== 0) {
+    if (typeof t["reauth_sub"] !== "string" || t["reauth_sub"] === "" || (t["max_age"] !== 0 && !denganAksi)) {
       return false;
     }
   }

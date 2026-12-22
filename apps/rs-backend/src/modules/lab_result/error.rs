@@ -8,6 +8,8 @@ use std::fmt;
 /// Galat use case hasil lab sisi pasien.
 #[derive(Debug)]
 pub enum LabResultError {
+    /// Parameter daftar tidak valid (`cursor`, `limit`; 422 `1001`).
+    Validation(Vec<FieldError>),
     /// Hasil tidak ada atau bukan milik akun pemanggil (404 `3001`, KU-03: tidak dibedakan).
     NotFound,
     /// Layanan hasil lab belum dipasang di proses ini, database, atau object storage tidak tersedia (503 `9003`).
@@ -19,6 +21,7 @@ pub enum LabResultError {
 impl fmt::Display for LabResultError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Validation(_) => f.write_str("parameter tidak valid"),
             Self::NotFound => f.write_str("hasil lab tidak ditemukan"),
             Self::Unavailable => f.write_str("layanan tidak tersedia"),
             Self::Internal(what) => write!(f, "galat internal: {what}"),
@@ -31,6 +34,7 @@ impl std::error::Error for LabResultError {}
 impl ApiError for LabResultError {
     fn response_code(&self) -> ResponseCode {
         match self {
+            Self::Validation(_) => codes::INVALID,
             Self::NotFound => codes::NOT_FOUND,
             Self::Unavailable => codes::UNAVAILABLE,
             Self::Internal(_) => codes::INTERNAL,
@@ -38,7 +42,10 @@ impl ApiError for LabResultError {
     }
 
     fn field_errors(&self) -> &[FieldError] {
-        &[]
+        match self {
+            Self::Validation(errors) => errors,
+            _ => &[],
+        }
     }
 }
 
@@ -71,6 +78,7 @@ mod tests {
     #[test]
     fn patient_errors_map_to_registered_codes() {
         let cases = [
+            (LabResultError::Validation(Vec::new()), "1001", 422),
             (LabResultError::NotFound, "3001", 404),
             (LabResultError::Unavailable, "9003", 503),
             (LabResultError::Internal("x"), "9001", 500),

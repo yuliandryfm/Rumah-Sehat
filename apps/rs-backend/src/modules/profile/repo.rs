@@ -145,6 +145,28 @@ pub(super) async fn recipient_names_of_patient(
     .await
 }
 
+/// Nama penerima layanan `ids` yang **masih aktif** dan milik pasien akun `account_id` (penerima layanan dan pasiennya
+/// belum dihapus, ADR-003): satu query untuk banyak penerima (TD-1101), syarat sama dengan [`care_recipient_owner`]
+/// ditambah akun pemilik.
+pub(super) async fn active_recipient_names_of_account(
+    pool: &PgPool,
+    account_id: Uuid,
+    ids: &[Uuid],
+) -> Result<Vec<RecipientNameRow>, sqlx::Error> {
+    sqlx::query_as!(
+        RecipientNameRow,
+        "SELECT cr.id AS care_recipient_id, cr.full_name \
+         FROM app.care_recipient cr \
+         JOIN app.patient p ON p.id = cr.patient_id \
+         WHERE p.account_id = $1 AND cr.id = ANY($2::uuid[]) \
+           AND cr.deleted_at IS NULL AND p.deleted_at IS NULL",
+        account_id,
+        ids,
+    )
+    .fetch_all(pool)
+    .await
+}
+
 /// Pemilik satu penerima layanan.
 pub(super) struct OwnerRow {
     pub(super) account_id: Uuid,

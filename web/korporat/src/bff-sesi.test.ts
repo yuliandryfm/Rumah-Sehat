@@ -152,6 +152,10 @@ describe("BFF korporat (ADR-027, ADR-011 butir 7)", () => {
     expect(OPSI_ROUTES.keepSessionOnPendingActivation).toBe(true);
   });
 
+  test("NEGATIF US-103 AC6: BFF korporat tidak menyalakan ubah password lewat kc_action (hanya backoffice)", () => {
+    expect("allowPasswordChange" in OPSI_ROUTES).toBe(false);
+  });
+
   test("opsi runtime: 401 2008 mempertahankan sesi; reauth=1 meminta max_age=0 dan kembali ke halaman rekan (TD-247)", async () => {
     expect(OPSI_ROUTES.keepSessionOnReauthRequired).toBe(true);
     const csrf = await login();

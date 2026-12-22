@@ -39,7 +39,7 @@ describe("ID acak dan perbandingan", () => {
   });
 });
 
-describe("bentuk transaksi login (trace: TD-247, review keamanan A32-T15 S-02 butir 2)", () => {
+describe("bentuk transaksi login (trace: TD-247, US-103 AC6, review keamanan A32-T15 S-02 butir 2)", () => {
   const sm = (): SessionManager =>
     new SessionManager({
       appName: "ujitx",
@@ -53,6 +53,7 @@ describe("bentuk transaksi login (trace: TD-247, review keamanan A32-T15 S-02 bu
     ["login biasa", dasar],
     ["login ulang dengan subjek", { ...dasar, max_age: 0, reauth_sub: SUBJEK }],
     ["login ulang tanpa sesi aktif", { ...dasar, max_age: 0 }],
+    ["ubah password (US-103 AC6)", { ...dasar, kc_action: "UPDATE_PASSWORD", reauth_sub: SUBJEK }],
   ])("diterima: %s", async (_n, tx) => {
     const m = sm();
     expect(await m.takeLogin(await m.saveLogin(tx as LoginTransaction))).toEqual(tx);
@@ -70,6 +71,12 @@ describe("bentuk transaksi login (trace: TD-247, review keamanan A32-T15 S-02 bu
     ["reauth_sub null", { max_age: 0, reauth_sub: null }],
     ["reauth_sub tanpa max_age", { reauth_sub: SUBJEK }],
     ["kunci tambahan", { prompt: "none" }],
+    ["kc_action tanpa reauth_sub", { kc_action: "UPDATE_PASSWORD" }],
+    ["kc_action reauth_sub kosong", { kc_action: "UPDATE_PASSWORD", reauth_sub: "" }],
+    ["kc_action bersama max_age", { kc_action: "UPDATE_PASSWORD", reauth_sub: SUBJEK, max_age: 0 }],
+    ["kc_action lain", { kc_action: "delete_account", reauth_sub: SUBJEK }],
+    ["kc_action huruf kecil", { kc_action: "update_password", reauth_sub: SUBJEK }],
+    ["kc_action null", { kc_action: null, reauth_sub: SUBJEK }],
   ])("NEGATIF ditolak (gagal-tertutup): %s", async (_n, ubah) => {
     const m = sm();
     expect(await m.takeLogin(await m.saveLogin({ ...dasar, ...ubah } as unknown as LoginTransaction))).toBeNull();

@@ -136,7 +136,9 @@ test.afterAll(async () => {
 });
 
 test("AP-1: Verifikator tidak punya menu Akun pasien dan API menolaknya 403", async () => {
-  await verifikator.goto(E2E.backoffice());
+  // CR-063 (TD-1043): menu Akun pasien milik Aplikasi Pasien.
+  await verifikator.goto(`${E2E.backoffice()}/aplikasi/pasien`);
+  await expect(verifikator.getByRole("heading", { level: 1 })).toBeVisible();
   await expect(verifikator.getByRole("navigation").getByRole("link", { name: "Akun pasien" })).toHaveCount(0);
   const r = await bff(verifikator, "POST", "/backoffice/v1/patient-account-searches", { email: pasien.akun.email });
   expect(r.status).toBe(403);
@@ -148,7 +150,7 @@ test("AP-1: Verifikator tidak punya menu Akun pasien dan API menolaknya 403", as
 
 test("AP-2: Layanan Pelanggan menonaktifkan akun pasien; token terbuka langsung ditolak, login dan refresh ditutup worker", async () => {
   test.setTimeout(180_000);
-  await layanan.goto(E2E.backoffice());
+  await layanan.goto(`${E2E.backoffice()}/aplikasi/pasien`);
   await layanan.getByRole("navigation").getByRole("link", { name: "Akun pasien" }).click();
   await expect(layanan.getByRole("heading", { level: 1, name: "Akun pasien" })).toBeVisible();
   await foto(layanan, "30-akun-pasien-awal");

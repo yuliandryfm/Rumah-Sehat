@@ -682,7 +682,7 @@ pub mod codes {
     pub const ORDER_PAYMENT_NOT_READY: ResponseCode = ResponseCode::new(
         "3213",
         StatusCode::CONFLICT,
-        "Pembayaran pesanan ini belum dapat dibuat. Coba lagi nanti atau hubungi Layanan Pelanggan",
+        "Layanan ini belum dapat dipesan atau dibayar saat ini. Coba lagi nanti atau hubungi Layanan Pelanggan",
     );
     /// Bukti pembayaran pesanan pasien diminta sebelum pesanan dibayar (belum ada tangkapan dana, US-804 AC1); tanpa
     /// efek.

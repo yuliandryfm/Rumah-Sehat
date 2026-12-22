@@ -2,8 +2,8 @@
 //! `module:hasil_lab`). Modul kritis T1 (berkas klinis ADR-018, enkripsi ADR-013, gateway rekanan ADR-014).
 //!
 //! US-901 slice 1: penerimaan hasil lab berupa PDF dari sistem lab rekanan lewat Partner Integration API (pesan
-//! `POST /partner/v1/lab-results` milik gateway integrasi memanggil [`api::prepare_partner_result`] dan
-//! [`api::record_partner_result_in_tx`]); koreksi = versi baru beralasan (ADR-004). US-902: pasien melihat daftar hasil
+//! `POST /partner/v1/lab-results` milik gateway integrasi memanggil [`api::plan_partner_result`],
+//! [`api::seal_partner_result`], dan [`api::record_partner_result_in_tx`]); koreksi = versi baru beralasan (ADR-004). US-902: pasien melihat daftar hasil
 //! (dirinya dan anggota keluarganya) dan meminta URL unduh PDF per versi (`/patient/v1`).
 //!
 //! Belum di sini (task lain): nilai terstruktur (`payload_enc`, ADR-020 butir 5), tampilan hasil di Back Office dan

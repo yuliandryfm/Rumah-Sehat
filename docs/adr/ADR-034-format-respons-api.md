@@ -71,7 +71,7 @@ User menetapkan satu format respons untuk semua API (`docs/API-STANDARD.md`). Fo
 | `3290`–`3291` baru | Kehadiran peserta pesanan korporat (US-1912, US-1917 AC4, KEPUTUSAN-1788): pesanan belum Terjadwal atau Selesai, pencatatan sebelum hari layanan; urutan sama | `4090290`–`4090291` |
 | `3201`–`3206` baru | Verifikasi identitas, urutan sama | `4090201`–`4090206` |
 | `3207`–`3209` baru | Pemesanan pendaftaran klinik/lab (US-402): identitas penerima layanan belum disetujui (gerbang US-107, TD-720), jadwal tidak lagi tersedia (KU-09), harga berubah (AB-15); urutan sama | `4090207`–`4090209` |
-| `3210`–`3213` baru | Pembayaran pesanan pasien (US-802 slice 2, US-801 AC1/AC5): pesanan tidak dapat dibayar, metode tidak tersedia, total berubah, pembayaran belum dapat dibuat; urutan sama | `4090210`–`4090213` |
+| `3210`–`3213` baru | Pembayaran pesanan pasien (US-802 slice 2, US-801 AC1/AC5): pesanan tidak dapat dibayar, metode tidak tersedia, total berubah, layanan belum dapat dipesan atau dibayar (pesan netral untuk tahap pesan dan bayar, TD-1080 butir 4); urutan sama | `4090210`–`4090213` |
 | `3214` baru | Bukti pembayaran pesanan pasien (US-804 AC1): pesanan belum dibayar | `4090214` |
 | `3216`–`3218` baru | Anggota keluarga (US-108, US-109): NIK sudah tercatat di akun yang sama, perubahan tanggal lahir memindahkan kelompok usia, batas jumlah anggota keluarga; urutan sama | `4090216`–`4090218` |
 | `3219` baru | Hapus anggota keluarga (US-109 AC2, TD-734(a)): masih punya pesanan terjadwal yang sudah dibayar dan belum selesai | `4090219` |

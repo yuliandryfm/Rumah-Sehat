@@ -12,7 +12,8 @@
 //! - [`confirm_paid_in_tx`]: pesanan "Terkonfirmasi" oleh sistem setelah tangkapan dana (US-402 AC2, US-802 AC2), event
 //!   E-09, dan pesan "pesanan terbayar" ke rekanan di outbox integrasi di transaksi yang sama (ADR-014 butir 2).
 //!   Rekanan tanpa integrasi aktif = tanpa baris outbox, peringatan log, dan tindak lanjut manual tim RS.
-//! - [`expire_unpaid_in_tx`]: pesanan "Kedaluwarsa" oleh sistem saat nominal dana berbeda (US-802 AC3).
+//! - [`expire_unpaid_in_tx`]: pesanan "Kedaluwarsa" oleh sistem saat nominal dana berbeda (US-802 AC3) dan
+//!   penahanan slotnya dilepas.
 //! - [`elapsed_hold_orders`], [`expire_elapsed_hold_in_tx`]: job kedaluwarsa PB-07 (US-402 AC1, US-802 AC4): pesanan
 //!   "Menunggu pembayaran" yang penahanan slotnya habis menjadi "Kedaluwarsa" oleh sistem dan penahanannya dilepas.
 //! - [`receipt_pricing`]: rincian harga terkunci dan nama rekanan untuk bukti pembayaran (US-804 AC1).
@@ -178,7 +179,8 @@ pub struct CancellationTerms {
 /// US-801 AC3: aturan pembatalan untuk ringkasan pesanan yang masih "Menunggu pembayaran", memakai PB-01 yang berlaku
 /// `now` untuk lingkup jenis pesanan. Nilai yang mengikat pesanan dikunci saat pembayaran dibuat (AB-17, US-812 AC2) dan
 /// belum disalin ke pesanan (TD-659), sehingga pesanan yang tidak lagi menunggu pembayaran = `None` (bukan nilai
-/// sekarang yang mungkin berbeda). PB-01 belum berlaku = `None` dengan log galat (tanpa angka bawaan). Tidak menulis.
+/// sekarang yang mungkin berbeda). PB-01 belum berlaku atau nilainya rusak = `None` dengan log galat (tanpa angka
+/// bawaan; TD-1041, KEPUTUSAN-2321). Tidak menulis.
 pub async fn cancellation_terms(
     pool: &PgPool,
     reg: &PayableRegistration,
@@ -197,20 +199,26 @@ pub async fn cancellation_terms(
         tracing::error!("pb_01_missing");
         return Ok(None);
     };
-    terms_from(value.value, value.unit, reg.scheduled_start_at, now).map(Some)
+    let terms = terms_from(value.value, value.unit, reg.scheduled_start_at, now);
+    if terms.is_none() {
+        // TD-1041: nilai PB-01 rusak tidak menggagalkan seluruh pilihan pembayaran; aturan pembatalan tidak tampil
+        // (tanpa angka bawaan). Tidak ada nominal atau harga yang dihitung dari nilai ini.
+        tracing::error!(unit = value.unit.as_str(), "pb_01_invalid");
+    }
+    Ok(terms)
 }
 
+/// Batas pembatalan dari PB-01 `value` `unit`. `None` bila nilainya tidak sah (nol, negatif, satuan bukan durasi, atau
+/// di luar rentang waktu).
 fn terms_from(
     value: i64,
     unit: platform::ParameterUnit,
     scheduled_start_at: OffsetDateTime,
     now: OffsetDateTime,
-) -> Result<CancellationTerms, OrderingError> {
-    let window = parameter_duration(value, unit).ok_or(OrderingError::Internal("pb_01"))?;
-    let cutoff = scheduled_start_at
-        .checked_sub(window)
-        .ok_or(OrderingError::Internal("pb_01"))?;
-    Ok(CancellationTerms {
+) -> Option<CancellationTerms> {
+    let window = parameter_duration(value, unit)?;
+    let cutoff = scheduled_start_at.checked_sub(window)?;
+    Some(CancellationTerms {
         refund_window_hours: window.whole_hours(),
         refund_cutoff_at: cutoff,
         refund_cutoff_passed: now > cutoff,
@@ -509,7 +517,11 @@ pub async fn confirm_paid_in_tx(
 }
 
 /// Menjadikan pesanan `order_id` "Kedaluwarsa" oleh sistem dengan alasan `reason_code` (US-802 AC3: nominal dana
-/// berbeda). Pesanan yang tidak lagi "Menunggu pembayaran" = [`SystemTransitionError::NotAllowed`] tanpa efek.
+/// berbeda) dan melepas penahanan slotnya (DD A8.9) di transaksi `conn` yang sama, seperti
+/// [`expire_elapsed_hold_in_tx`]: setiap jalan "Menunggu pembayaran" → "Kedaluwarsa" tidak meninggalkan penahanan
+/// (KEPUTUSAN-2320). Pesanan yang tidak lagi "Menunggu pembayaran" = [`SystemTransitionError::NotAllowed`] tanpa efek.
+/// Penahanan yang sudah tidak ada dicatat di log galat tanpa membatalkan transaksi: transaksi pemanggil mencatat dana
+/// yang masuk (antrean Keuangan RF-14), yang tidak boleh hilang karena data penahanan.
 pub async fn expire_unpaid_in_tx(
     conn: &mut PgConnection,
     order_id: Uuid,
@@ -517,8 +529,8 @@ pub async fn expire_unpaid_in_tx(
     correlation_id: CorrelationId,
     context: &AuditContext,
 ) -> Result<AuditEvent, SystemTransitionError> {
-    system_transition(
-        conn,
+    let (event, _) = system_transition(
+        &mut *conn,
         order_id,
         &SystemExpires,
         OrderStatus::Expired,
@@ -527,8 +539,18 @@ pub async fn expire_unpaid_in_tx(
         "patient_order_expired",
         context,
     )
-    .await
-    .map(|(e, _)| e)
+    .await?;
+    let released = prepo::delete_hold(&mut *conn, order_id)
+        .await
+        .map_err(|_| SystemTransitionError::Unavailable)?;
+    if released != 1 {
+        tracing::error!(
+            patient_order_id = %order_id,
+            released,
+            "patient_order_expired_hold_missing"
+        );
+    }
+    Ok(event)
 }
 
 /// Pesanan pendaftaran "Menunggu pembayaran" yang penahanan slotnya (PB-07) sudah habis pada `now`, paling banyak
@@ -704,16 +726,17 @@ mod tests {
         )
         .unwrap();
         assert!(late.refund_cutoff_passed);
-        // Nilai tidak sah atau satuan yang bukan durasi gagal-tertutup, bukan memakai angka bawaan.
+        // Nilai tidak sah, satuan yang bukan durasi, atau di luar rentang waktu: tanpa aturan pembatalan (bukan angka
+        // bawaan) dan tanpa galat yang menggagalkan pilihan pembayaran (TD-1041).
         for (v, u) in [
             (0, ParameterUnit::Hour),
             (-1, ParameterUnit::Hour),
             (24, ParameterUnit::Count),
+            (24, ParameterUnit::Workday),
+            (i64::MAX, ParameterUnit::Day),
+            (100_000_000, ParameterUnit::Day),
         ] {
-            assert!(matches!(
-                terms_from(v, u, start, start),
-                Err(OrderingError::Internal("pb_01"))
-            ));
+            assert_eq!(terms_from(v, u, start, start), None, "{v} {}", u.as_str());
         }
     }
 }

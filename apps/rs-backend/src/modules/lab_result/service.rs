@@ -2,9 +2,11 @@
 //! data ADR-012).
 //!
 //! - Daftar: hasil semua pendaftaran lab milik pasien akun pemanggil untuk penerima layanan yang masih aktif, termasuk
-//!   anggota keluarganya (US-902 "hasil lab saya dan anggota keluarga"), beserta semua versinya (versi lama ditandai sudah dikoreksi, US-901 AC3). Hanya
-//!   metadata (nomor pesanan, penerima layanan, waktu terima, versi), tanpa isi hasil, sehingga tanpa event audit
-//!   (pola riwayat pesanan US-406).
+//!   anggota keluarganya (US-902 "hasil lab saya dan anggota keluarga"), beserta semua versinya (versi lama ditandai
+//!   sudah dikoreksi, US-901 AC3). Hanya metadata (nomor pesanan, penerima layanan, waktu terima, versi), tanpa isi
+//!   hasil, sehingga tanpa event audit (pola riwayat pesanan US-406). Paginasi keyset per hasil (TD-1101): cursor =
+//!   posisi penuh `(created_at, id)` hasil terakhir, `limit` 1-100 (bawaan 20); kepemilikan penerima layanan diperiksa
+//!   satu query untuk semua penerima.
 //! - URL unduh PDF satu versi: kepemilikan lewat pesanan (pasien pemanggil) dan penerima layanan (`authz`); versi yang
 //!   tidak ada dan milik pasien lain dijawab `404` yang sama, dan percobaan atas hasil yang ada dicatat E-05 hasil gagal
 //!   (KU-03, US-902 AC2). Sebelum URL terbit, E-12 (unduh hasil lab) dan, bila penerima layanan anggota keluarga, E-05
@@ -13,7 +15,7 @@
 
 use super::domain::LAB_RESULT_POLICY;
 use super::error::LabResultError;
-use super::repo::{self, RepoError, VersionRow};
+use super::repo::{self, RepoError, ResultPosition, VersionRow};
 use crate::modules::ordering::api::{self as ordering, LabLinkError};
 use crate::modules::platform::api::{
     self as platform, DownloadRequest, FileAccess, FileError, FileStorage, UploadPurpose,
@@ -27,6 +29,7 @@ use authz::{
     AccountType, Principal, SensitiveTarget, Sensitivity, care_recipient_access,
     visible_sensitive_object,
 };
+use envelope::{FieldError, Meta};
 use foundation::{Clock, Uuid};
 use sqlx::PgPool;
 use std::collections::HashMap;
@@ -57,6 +60,8 @@ pub(super) struct VersionView {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct ResultView {
     pub(super) id: Uuid,
+    /// Waktu hasil pertama kali diterima (urutan dan cursor daftar).
+    pub(super) created_at: OffsetDateTime,
     pub(super) patient_order_id: Uuid,
     pub(super) order_number: String,
     pub(super) care_recipient_id: Uuid,
@@ -141,6 +146,7 @@ fn group(
                     .ok_or(LabResultError::Internal("lab_result_order"))?;
                 out.push(ResultView {
                     id: r.lab_result_id,
+                    created_at: r.result_created_at,
                     patient_order_id: r.patient_order_id,
                     order_number,
                     care_recipient_id,
@@ -153,53 +159,125 @@ fn group(
     Ok(out)
 }
 
-/// US-902 AC1: daftar hasil lab pasien akun pemanggil dan anggota keluarganya.
+/// Jumlah hasil per halaman bila `limit` tidak dikirim (pola daftar pasien lain).
+const DEFAULT_PAGE_SIZE: i64 = 20;
+/// Batas `limit`.
+const MAX_PAGE_SIZE: i64 = 100;
+
+fn invalid(field: &str, code: &str, message: &str) -> LabResultError {
+    LabResultError::Validation(vec![FieldError::new(field, code, message)])
+}
+
+/// `limit` 1-100, bawaan 20.
+pub(super) fn page_size(limit: Option<i64>) -> Result<i64, LabResultError> {
+    match limit {
+        None => Ok(DEFAULT_PAGE_SIZE),
+        Some(n) if (1..=MAX_PAGE_SIZE).contains(&n) => Ok(n),
+        Some(_) => Err(invalid(
+            "limit",
+            "out_of_range",
+            "Jumlah item harus 1 sampai 100",
+        )),
+    }
+}
+
+/// Cursor daftar: `<mikrodetik unix>.<UUID>` = `(created_at, id)` hasil terakhir halaman (posisi penuh, bukan ID yang
+/// dibaca ulang; pola KEPUTUSAN-569).
+fn encode_cursor(at: OffsetDateTime, id: Uuid) -> String {
+    format!("{}.{}", at.unix_timestamp_nanos() / 1000, id.hyphenated())
+}
+
+/// Kebalikan [`encode_cursor`]; bentuk lain = 422 `cursor`.
+pub(super) fn parse_cursor(raw: &str) -> Result<ResultPosition, LabResultError> {
+    let bad = || invalid("cursor", "invalid_format", "Cursor tidak valid");
+    let (micros, id) = raw.split_once('.').ok_or_else(bad)?;
+    if micros.is_empty() || !micros.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(bad());
+    }
+    let micros: i128 = micros.parse().map_err(|_| bad())?;
+    let nanos = micros.checked_mul(1000).ok_or_else(bad)?;
+    let at = OffsetDateTime::from_unix_timestamp_nanos(nanos).map_err(|_| bad())?;
+    let id = Uuid::parse_str(id).map_err(|_| bad())?;
+    Ok((at, id))
+}
+
+/// Satu halaman daftar.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct ResultPage {
+    pub(super) items: Vec<ResultView>,
+    pub(super) meta: Meta,
+}
+
+fn empty_page() -> ResultPage {
+    ResultPage {
+        items: Vec::new(),
+        meta: Meta {
+            next_cursor: None,
+            has_more: false,
+        },
+    }
+}
+
+/// US-902 AC1: satu halaman hasil lab pasien akun pemanggil dan anggota keluarganya (hasil terbaru lebih dulu; satu
+/// hasil selalu utuh bersama semua versinya). `after` dari [`parse_cursor`], `limit` dari [`page_size`].
 pub(super) async fn list(
     ctx: &Ctx<'_>,
     principal: &Principal,
-) -> Result<Vec<ResultView>, LabResultError> {
+    after: Option<ResultPosition>,
+    limit: i64,
+) -> Result<ResultPage, LabResultError> {
     let Some(patient_id) = patient_of(ctx, principal).await? else {
-        return Ok(Vec::new());
+        return Ok(empty_page());
     };
     let regs = ordering::lab_registrations_of_patient(ctx.pool, patient_id)
         .await
         .map_err(link_error)?;
-    // Hanya penerima layanan yang masih aktif milik akun ini (sama dengan syarat unduh): hasil anggota keluarga yang
-    // sudah dihapus tidak ditampilkan (usulan; pertanyaan owner di laporan task).
-    let mut active: HashMap<Uuid, bool> = HashMap::new();
-    for r in &regs {
-        if active.contains_key(&r.care_recipient_id) {
-            continue;
-        }
-        let owner = profile::care_recipient_owner(ctx.pool, r.care_recipient_id)
-            .await
-            .map_err(profile_error)?;
-        let ok = owner.is_some_and(|o| o.account_id() == principal.account_id());
-        active.insert(r.care_recipient_id, ok);
-    }
-    let regs: Vec<_> = regs
-        .into_iter()
-        .filter(|r| active.get(&r.care_recipient_id).copied().unwrap_or(false))
-        .collect();
     if regs.is_empty() {
-        return Ok(Vec::new());
+        return Ok(empty_page());
     }
-    let ids: Vec<Uuid> = regs.iter().map(|r| r.order_id).collect();
-    let recipients: Vec<Uuid> = regs.iter().map(|r| r.care_recipient_id).collect();
+    // Hanya penerima layanan yang masih aktif milik akun ini (sama dengan syarat unduh, KEPUTUSAN-2185): hasil anggota
+    // keluarga yang sudah dihapus tidak ditampilkan. Satu query untuk semua penerima (TD-1101), sekaligus namanya.
+    let mut recipients: Vec<Uuid> = regs.iter().map(|r| r.care_recipient_id).collect();
+    recipients.sort_unstable();
+    recipients.dedup();
+    let names = profile::active_care_recipient_names_of_account(
+        ctx.pool,
+        principal.account_id(),
+        &recipients,
+    )
+    .await
+    .map_err(profile_error)?;
     let orders: HashMap<Uuid, (String, Uuid)> = regs
         .into_iter()
+        .filter(|r| names.contains_key(&r.care_recipient_id))
         .map(|r| (r.order_id, (r.order_number, r.care_recipient_id)))
         .collect();
-    let rows = repo::versions_of_orders(ctx.pool, &ids)
+    if orders.is_empty() {
+        return Ok(empty_page());
+    }
+    let ids: Vec<Uuid> = orders.keys().copied().collect();
+    let fetch = limit
+        .checked_add(1)
+        .ok_or(LabResultError::Internal("limit"))?;
+    let rows = repo::versions_page_of_orders(ctx.pool, &ids, after, fetch)
         .await
         .map_err(repo_error)?;
-    if rows.is_empty() {
-        return Ok(Vec::new());
-    }
-    let names = profile::care_recipient_names(ctx.pool, patient_id, &recipients)
-        .await
-        .map_err(profile_error)?;
-    group(rows, &orders, &names)
+    let mut items = group(rows, &orders, &names)?;
+    let keep = usize::try_from(limit).map_err(|_| LabResultError::Internal("limit"))?;
+    let has_more = items.len() > keep;
+    items.truncate(keep);
+    let next_cursor = if has_more {
+        items.last().map(|r| encode_cursor(r.created_at, r.id))
+    } else {
+        None
+    };
+    Ok(ResultPage {
+        items,
+        meta: Meta {
+            next_cursor,
+            has_more,
+        },
+    })
 }
 
 fn code(v: &str) -> Result<Code, LabResultError> {
@@ -323,6 +401,7 @@ mod tests {
         VersionRow {
             lab_result_id: Uuid::from_u128(result),
             patient_order_id: Uuid::from_u128(order),
+            result_created_at: datetime!(2027-03-01 02:00 UTC),
             version_id: Uuid::from_u128(result * 100 + version as u128),
             version,
             received_at: datetime!(2027-03-01 02:00 UTC),
@@ -362,6 +441,43 @@ mod tests {
             .map(|v| (v.version, v.corrected))
             .collect();
         assert_eq!(flags, vec![(3, false), (2, true), (1, true)]);
+    }
+
+    // trace: TD-1101 (cursor = posisi penuh hasil terakhir, bulat-balik tanpa kehilangan mikrodetik; bentuk lain 422)
+    #[test]
+    fn cursor_round_trips_and_rejects_other_shapes() {
+        let at = datetime!(2027-03-01 02:00:00.123456 UTC);
+        let id = Uuid::from_u128(42);
+        assert_eq!(parse_cursor(&encode_cursor(at, id)).unwrap(), (at, id));
+        for bad in [
+            "",
+            "123",
+            ".00000000-0000-0000-0000-00000000002a",
+            "-5.00000000-0000-0000-0000-00000000002a",
+            "+5.00000000-0000-0000-0000-00000000002a",
+            "12.bukan-uuid",
+            "99999999999999999999999999.00000000-0000-0000-0000-00000000002a",
+            "00000000-0000-0000-0000-00000000002a",
+        ] {
+            assert!(
+                matches!(parse_cursor(bad), Err(LabResultError::Validation(_))),
+                "{bad}"
+            );
+        }
+    }
+
+    // trace: TD-1101 (limit 1-100, bawaan 20)
+    #[test]
+    fn page_size_bounds() {
+        assert_eq!(page_size(None).unwrap(), 20);
+        assert_eq!(page_size(Some(1)).unwrap(), 1);
+        assert_eq!(page_size(Some(100)).unwrap(), 100);
+        for bad in [0, -1, 101, i64::MAX] {
+            assert!(matches!(
+                page_size(Some(bad)),
+                Err(LabResultError::Validation(_))
+            ));
+        }
     }
 
     #[test]

@@ -70,7 +70,14 @@ export function KerangkaBackoffice({ profil, csrfToken, daftarMenu, klienAntrean
               <Icon name="search" size={16} />
             </span>
             {profil === null ? null : (
-              <span className="bo-pengguna" title={`${profil.email}, ${profil.subPeran.join(", ")}`}>
+              // US-103 AC6 (F1-T79): avatar + email membuka Keamanan akun (ubah password) untuk setiap admin.
+              <Link
+                href="/keamanan-akun"
+                prefetch={false}
+                className="bo-pengguna"
+                aria-label={`Keamanan akun: ${profil.email}, ${profil.subPeran.join(", ")}`}
+                title={`Keamanan akun: ${profil.email}, ${profil.subPeran.join(", ")}`}
+              >
                 <span className="bo-avatar" aria-hidden="true">
                   {inisialEmail(profil.email)}
                 </span>
@@ -78,7 +85,7 @@ export function KerangkaBackoffice({ profil, csrfToken, daftarMenu, klienAntrean
                   <b>{profil.email}</b>
                   <span>{profil.subPeran.join(", ")}</span>
                 </span>
-              </span>
+              </Link>
             )}
             <form method="post" action="/auth/logout" className="bo-keluar-form">
               <input type="hidden" name="csrf_token" value={csrfToken} />

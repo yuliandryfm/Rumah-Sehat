@@ -29,7 +29,10 @@ mod valkey_support;
 use authz::DenialSink;
 use common::{PASIEN_AUD, PASIEN_ISS, Resp, TestKeys, request_json, request_with_body, token};
 use corporate_documents_support::{StubInspector, pdf};
-use crypto::{Keyring, KeyringConfig, System};
+use crypto::{
+    Container, CryptoError, DataKey, DataKeyFuture, DataKeyRecord, DataKeyring, Keyring,
+    KeyringConfig, NewDataKey, System,
+};
 use files::{SeaweedFs, png};
 use foundation::{Clock, SystemClock, Uuid, new_id};
 use identity_support::TestKek;
@@ -43,6 +46,7 @@ use sqlx::PgPool;
 use std::net::SocketAddr;
 use std::process::Command;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use time::format_description::well_known::Rfc3339;
 use time::macros::datetime;
 use time::{Duration, OffsetDateTime};
@@ -117,6 +121,42 @@ struct World {
     keys: TestKeys,
     app: PgPool,
     relay: PgPool,
+    kms: Arc<FlakyKeyring>,
+}
+
+/// Keyring test yang dapat dibuat gagal sementara (`KmsUnavailable`) untuk `fail_next` panggilan berikutnya, seperti
+/// OpenBao yang tidak dapat dihubungi (TD-1108).
+struct FlakyKeyring {
+    inner: Keyring<TestKek>,
+    fail_next: AtomicUsize,
+}
+
+impl FlakyKeyring {
+    fn fails(&self) -> bool {
+        self.fail_next
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+            .is_ok()
+    }
+}
+
+impl DataKeyring for FlakyKeyring {
+    fn create_data_key(&self, container: Container) -> DataKeyFuture<'_, (NewDataKey, DataKey)> {
+        if self.fails() {
+            return Box::pin(async { Err(CryptoError::KmsUnavailable) });
+        }
+        DataKeyring::create_data_key(&self.inner, container)
+    }
+
+    fn open_data_key<'a>(
+        &'a self,
+        record: &'a DataKeyRecord,
+        expected: Container,
+    ) -> DataKeyFuture<'a, DataKey> {
+        if self.fails() {
+            return Box::pin(async { Err(CryptoError::KmsUnavailable) });
+        }
+        DataKeyring::open_data_key(&self.inner, record, expected)
+    }
 }
 
 async fn world() -> World {
@@ -141,6 +181,10 @@ async fn world() -> World {
         Arc::clone(&clock),
     )
     .unwrap();
+    let kms = Arc::new(FlakyKeyring {
+        inner: keyring,
+        fail_next: AtomicUsize::new(0),
+    });
     let state = AppState::new(
         common::TYPE_BASE,
         Vec::new(),
@@ -159,7 +203,7 @@ async fn world() -> World {
         per_source: 10_000,
         global: 10_000,
     }))
-    .with_lab_results(Arc::new(keyring));
+    .with_lab_results(Arc::clone(&kms) as Arc<dyn DataKeyring>);
     let auth = common::auth_state(&keys, Arc::new(SystemClock));
     let directory = common::account_directory(app.clone());
     let denials = DenialSink::start(
@@ -186,6 +230,7 @@ async fn world() -> World {
         keys,
         app,
         relay,
+        kms,
     }
 }
 
@@ -545,13 +590,34 @@ impl World {
     }
 
     async fn list(&self, p: &Patient) -> Resp {
+        self.list_query(p, "").await
+    }
+
+    /// Daftar hasil dengan query `q` (tanpa `?`, kosong = tanpa query).
+    async fn list_query(&self, p: &Patient, q: &str) -> Resp {
+        let path = if q.is_empty() {
+            LIST.to_string()
+        } else {
+            format!("{LIST}?{q}")
+        };
         common::request(
             self.addr,
             "GET",
-            LIST,
+            &path,
             &[&format!("Authorization: Bearer {}", self.patient_token(p))],
         )
         .await
+    }
+
+    /// `(sanitized_object_key, consumed_at terisi)` slot unggah `slot`.
+    async fn slot_state(&self, slot: &str) -> (Option<String>, bool) {
+        sqlx::query_as(
+            "SELECT sanitized_object_key, consumed_at IS NOT NULL FROM app.upload_slot WHERE id = $1::uuid",
+        )
+        .bind(slot)
+        .fetch_one(&self.app)
+        .await
+        .unwrap()
     }
 
     async fn download(&self, p: &Patient, version_id: &str) -> Resp {
@@ -1080,4 +1146,282 @@ async fn patient_cannot_see_or_download_results_of_another_account() {
     let s: Value = denied[0].clone();
     assert!(s.to_string().contains(&a_child.to_string()), "{s}");
     assert_eq!(s["outcome"], "failure", "{s}");
+}
+
+// trace: TD-1108 (US-901; ADR-014 butir 4 "kirim ulang dengan kunci yang sama"; ADR-018 butir 2): gagal sementara
+// (layanan kunci tidak tersedia) sesudah slot divalidasi tidak menghabiskan slot; kiriman ulang dengan kunci dan slot
+// yang sama berhasil dan isi PDF tetap utuh. Layanan kunci tidak dipanggil untuk slot yang tidak dapat dipakai.
+#[tokio::test]
+async fn a_transient_failure_does_not_burn_the_upload_slot() {
+    let w = world().await;
+    let lab = w.partner("lab").await;
+    let other_lab = w.partner("lab").await;
+    let p = w.patient().await;
+    let own = w
+        .order(
+            &lab,
+            &p,
+            p.owner_recipient,
+            "lab_registration",
+            Fate::CheckedIn,
+        )
+        .await;
+
+    // Slot milik rekanan lain: 422 tanpa memanggil layanan kunci (kegagalan yang disiapkan tidak terpakai).
+    w.kms.fail_next.store(1, Ordering::SeqCst);
+    let foreign = w.uploaded(&other_lab, &pdf("slot-lain")).await;
+    let r = w
+        .send(&lab, &key(), &result_body(&own, "HSL-T", &foreign, None))
+        .await;
+    assert_eq!((r.status, rc(&r).as_str()), (422, "1001"), "{}", r.body);
+    assert_eq!(w.kms.fail_next.load(Ordering::SeqCst), 1);
+
+    // Hasil baru: layanan kunci gagal sesudah slot divalidasi = 503; klaim dilepas, slot belum dipakai.
+    let v1 = pdf("hasil-sementara-v1");
+    let slot = w.uploaded(&lab, &v1).await;
+    let k1 = key();
+    let body1 = result_body(&own, "HSL-T", &slot, None);
+    let r = w.send(&lab, &k1, &body1).await;
+    assert_eq!((r.status, rc(&r).as_str()), (503, "9003"), "{}", r.body);
+    assert_eq!(w.kms.fail_next.load(Ordering::SeqCst), 0);
+    assert!(w.results_of(own.id).await.is_empty());
+    assert_eq!(w.slot_state(&slot).await, (None, false));
+
+    // Kirim ulang kunci dan slot sama: berhasil sekali, lalu kiriman ulang berikutnya = jawaban tersimpan.
+    let r = w.send(&lab, &k1, &body1).await;
+    assert_eq!((r.status, rc(&r).as_str()), (200, "0000"), "{}", r.body);
+    assert_eq!(r.json()["data"]["version"], 1);
+    let again = w.send(&lab, &k1, &body1).await;
+    assert_eq!(again.json()["data"], r.json()["data"], "{}", again.body);
+    let (result_id, _) = w.results_of(own.id).await[0];
+    let (_, consumed) = w.slot_state(&slot).await;
+    assert!(consumed);
+
+    // Koreksi: membuka DEK wadah gagal = 503; kirim ulang kunci dan slot sama = versi 2.
+    let v2 = pdf("hasil-sementara-v2");
+    let slot2 = w.uploaded(&lab, &v2).await;
+    let k2 = key();
+    let body2 = result_body(&own, "HSL-T", &slot2, Some("Koreksi nilai rujukan"));
+    w.kms.fail_next.store(1, Ordering::SeqCst);
+    let r = w.send(&lab, &k2, &body2).await;
+    assert_eq!((r.status, rc(&r).as_str()), (503, "9003"), "{}", r.body);
+    assert_eq!(w.results_of(own.id).await, vec![(result_id, 1)]);
+    let r = w.send(&lab, &k2, &body2).await;
+    assert_eq!((r.status, rc(&r).as_str()), (200, "0000"), "{}", r.body);
+    assert_eq!(r.json()["data"]["version"], 2);
+    assert_eq!(w.results_of(own.id).await, vec![(result_id, 2)]);
+
+    // Isi berkas yang dicatat sesudah dilepas dan divalidasi ulang = PDF yang diunggah, apa adanya.
+    let items = w.list(&p).await.json()["data"]["items"].clone();
+    let versions = items[0]["versions"].as_array().unwrap().clone();
+    assert_eq!(versions.len(), 2);
+    for (v, expected) in versions.iter().zip([&v2, &v1]) {
+        let r = w.download(&p, v["id"].as_str().unwrap()).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        assert_eq!(&fetch(r.json()["data"]["url"].as_str().unwrap()), expected);
+    }
+}
+
+// trace: TD-1108 (pesan identik bersamaan: yang kalah mendapat jawaban tersimpan atau 503 "kirim ulang", bukan 422
+// "minta slot baru"); ADR-014 butir 4
+#[tokio::test]
+async fn a_slot_in_use_by_another_request_is_retryable_not_unknown() {
+    let w = world().await;
+    let lab = w.partner("lab").await;
+    let p = w.patient().await;
+    let own = w
+        .order(
+            &lab,
+            &p,
+            p.owner_recipient,
+            "lab_registration",
+            Fate::CheckedIn,
+        )
+        .await;
+
+    // Slot sedang divalidasi permintaan lain (klaim dipegang): 503 tanpa hasil; setelah klaim lepas, kunci sama berhasil.
+    let slot = w.uploaded(&lab, &pdf("sedang-diproses")).await;
+    sqlx::query(
+        "UPDATE app.upload_slot SET sanitized_object_key = 'files/' || gen_random_uuid() WHERE id = $1::uuid",
+    )
+    .bind(&slot)
+    .execute(&w.app)
+    .await
+    .unwrap();
+    let k = key();
+    let body = result_body(&own, "HSL-C1", &slot, None);
+    let r = w.send(&lab, &k, &body).await;
+    assert_eq!((r.status, rc(&r).as_str()), (503, "9003"), "{}", r.body);
+    assert!(w.results_of(own.id).await.is_empty());
+    sqlx::query("UPDATE app.upload_slot SET sanitized_object_key = NULL WHERE id = $1::uuid")
+        .bind(&slot)
+        .execute(&w.app)
+        .await
+        .unwrap();
+    let r = w.send(&lab, &k, &body).await;
+    assert_eq!((r.status, rc(&r).as_str()), (200, "0000"), "{}", r.body);
+
+    // Slot yang sudah dipakai pesan lain (kunci berbeda): tetap 422 upload_slot_id.
+    let r = w
+        .send(&lab, &key(), &result_body(&own, "HSL-C9", &slot, None))
+        .await;
+    assert_eq!((r.status, rc(&r).as_str()), (422, "1001"), "{}", r.body);
+    assert_eq!(r.json()["metadata"]["errors"][0]["field"], "upload_slot_id");
+
+    // Dua kiriman identik bersamaan: satu versi saja; masing-masing 200 (sama) atau 503 yang lalu berhasil dikirim ulang.
+    let slot = w.uploaded(&lab, &pdf("bersamaan")).await;
+    let k = key();
+    let body = result_body(&own, "HSL-C2", &slot, None);
+    let (a, b) = tokio::join!(w.send(&lab, &k, &body), w.send(&lab, &k, &body));
+    let mut data = Vec::new();
+    for r in [&a, &b] {
+        match r.status {
+            200 => data.push(r.json()["data"].clone()),
+            503 => {
+                let again = w.send(&lab, &k, &body).await;
+                assert_eq!(again.status, 200, "{}", again.body);
+                data.push(again.json()["data"].clone());
+            }
+            _ => panic!("kiriman bersamaan: {} {}", r.status, r.body),
+        }
+    }
+    assert_eq!(data[0], data[1]);
+    assert_eq!(data[0]["version"], 1);
+    let versions: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM app.lab_result_version v JOIN app.lab_result r ON r.id = v.lab_result_id \
+          WHERE r.patient_order_id = $1 AND r.external_result_id = 'HSL-C2'",
+    )
+    .bind(own.id)
+    .fetch_one(&w.app)
+    .await
+    .unwrap();
+    assert_eq!(versions, 1);
+}
+
+// trace: TD-1101 (US-902 AC1, AC2): paginasi kursor per hasil, anggota keluarga ikut, akun lain dan anggota keluarga
+// yang dihapus tidak; parameter tidak sah 422
+#[tokio::test]
+async fn patient_lab_results_are_paged_with_a_cursor() {
+    let w = world().await;
+    let lab = w.partner("lab").await;
+    let a = w.patient().await;
+    let child = w.family(&a).await;
+    let gone = w.family(&a).await;
+    let b = w.patient().await;
+    let mut expected = Vec::new();
+    for (recipient, ext) in [
+        (a.owner_recipient, "HSL-P1"),
+        (child, "HSL-P2"),
+        (a.owner_recipient, "HSL-P3"),
+    ] {
+        let o = w
+            .order(&lab, &a, recipient, "lab_registration", Fate::CheckedIn)
+            .await;
+        let slot = w.uploaded(&lab, &pdf(ext)).await;
+        let r = w
+            .send(&lab, &key(), &result_body(&o, ext, &slot, None))
+            .await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        expected.push(w.results_of(o.id).await[0].0.to_string());
+    }
+    let gone_order = w
+        .order(&lab, &a, gone, "lab_registration", Fate::CheckedIn)
+        .await;
+    let slot = w.uploaded(&lab, &pdf("dihapus")).await;
+    let r = w
+        .send(
+            &lab,
+            &key(),
+            &result_body(&gone_order, "HSL-P4", &slot, None),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let b_order = w
+        .order(
+            &lab,
+            &b,
+            b.owner_recipient,
+            "lab_registration",
+            Fate::CheckedIn,
+        )
+        .await;
+    let slot = w.uploaded(&lab, &pdf("milik-b")).await;
+    let r = w
+        .send(&lab, &key(), &result_body(&b_order, "HSL-B1", &slot, None))
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    sqlx::query(
+        "UPDATE app.care_recipient SET deleted_at = now(), delete_reason = 'uji' WHERE id = $1",
+    )
+    .bind(gone)
+    .execute(&w.app)
+    .await
+    .unwrap();
+    expected.reverse();
+
+    // Halaman 1 (2 hasil) lalu halaman 2 (1 hasil): terbaru lebih dulu, tanpa ganda, tanpa hasil anggota yang dihapus.
+    let r = w.list_query(&a, "limit=2").await;
+    assert_eq!((r.status, rc(&r).as_str()), (200, "0000"), "{}", r.body);
+    let d = r.json()["data"].clone();
+    assert_eq!(d["has_more"], true, "{d}");
+    let cursor = d["next_cursor"].as_str().unwrap().to_string();
+    let mut seen: Vec<String> = d["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["id"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(seen.len(), 2);
+    let r = w.list_query(&a, &format!("limit=2&cursor={cursor}")).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let d = r.json()["data"].clone();
+    assert_eq!(d["has_more"], false, "{d}");
+    assert_eq!(d["next_cursor"], Value::Null, "{d}");
+    seen.extend(
+        d["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|i| i["id"].as_str().unwrap().to_string()),
+    );
+    assert_eq!(seen, expected);
+    let all = w.list(&a).await.json()["data"]["items"].clone();
+    let kid = all
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["care_recipient_id"] == child.to_string())
+        .cloned()
+        .unwrap();
+    assert_eq!(kid["care_recipient_name"], "Anak Hasil Sintetis");
+
+    // Akun lain hanya melihat hasilnya sendiri, juga dengan cursor milik akun A.
+    let r = w.list(&b).await;
+    let items = r.json()["data"]["items"].as_array().unwrap().clone();
+    assert_eq!(items.len(), 1, "{items:?}");
+    assert_eq!(items[0]["order_number"], b_order.number.as_str());
+    let r = w.list_query(&b, &format!("cursor={cursor}")).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    for i in r.json()["data"]["items"].as_array().unwrap() {
+        assert_eq!(i["order_number"], b_order.number.as_str());
+    }
+
+    // Parameter tidak sah: 422 1001.
+    for (q, field) in [
+        ("limit=0", "limit"),
+        ("limit=101", "limit"),
+        ("cursor=bukan-cursor", "cursor"),
+        ("cursor=1.bukan-uuid", "cursor"),
+        ("limit=abc", "$query"),
+        ("halaman=2", "$query"),
+    ] {
+        let r = w.list_query(&a, q).await;
+        assert_eq!(
+            (r.status, rc(&r).as_str()),
+            (422, "1001"),
+            "{q}: {}",
+            r.body
+        );
+        assert_eq!(r.json()["metadata"]["errors"][0]["field"], field, "{q}");
+    }
 }

@@ -3,6 +3,6 @@
 pub use super::domain::{normalize_correction_reason, valid_external_result_id};
 pub use super::error::{LabResultError, ReceiveError};
 pub use super::receive::{
-    PartnerLabResult, PreparedLabResult, RecordedLabResult, prepare_partner_result,
-    record_partner_result_in_tx,
+    PartnerLabResult, PlannedLabResult, PreparedLabResult, RecordedLabResult, plan_partner_result,
+    record_partner_result_in_tx, seal_partner_result,
 };

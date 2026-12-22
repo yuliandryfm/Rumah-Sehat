@@ -4,6 +4,7 @@
 
 use super::dto::{
     LabResultDownloadDto, LabResultDownloadEnvelope, LabResultDto, LabResultListEnvelope,
+    PageParams,
 };
 use super::error::LabResultError;
 use super::policy;
@@ -13,11 +14,12 @@ use crate::http_support::{ApiFailure, ApiSuccess};
 use crate::openapi::ErrorEnvelope;
 use authz::{PolicyRouter, Principal};
 use axum::Extension;
-use axum::extract::{Path, State};
+use axum::extract::rejection::QueryRejection;
+use axum::extract::{Path, Query, State};
 use axum::http::HeaderValue;
 use axum::http::header::CACHE_CONTROL;
 use axum::response::{IntoResponse, Response};
-use envelope::Success;
+use envelope::{FieldError, Success};
 use foundation::{CorrelationId, Uuid};
 use utoipa_axum::routes;
 
@@ -60,17 +62,19 @@ macro_rules! tri {
 
 /// Hasil lab pendaftaran lab milik akun pemanggil dan anggota keluarganya (US-902 AC1), hasil terbaru lebih dulu,
 /// masing-masing dengan semua versinya (versi lama ditandai `corrected`, US-901 AC3). Tanpa nilai hasil; PDF diunduh
-/// lewat URL per versi.
+/// lewat URL per versi. Berpaginasi kursor per hasil: halaman berikutnya dengan `cursor` = `data.next_cursor`.
 #[utoipa::path(
     get,
     path = "/patient/v1/lab-results",
     tag = "lab-result",
     operation_id = "lab_result_list",
     security(("bearer" = [])),
+    params(PageParams),
     responses(
-        (status = 200, description = "Daftar hasil lab (kosong bila belum ada).", body = LabResultListEnvelope, content_type = "application/json"),
+        (status = 200, description = "Satu halaman hasil lab (kosong bila belum ada).", body = LabResultListEnvelope, content_type = "application/json"),
         (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 403, description = "Bukan akun pasien.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 422, description = "1001: parameter tidak valid (`cursor` rusak, `limit` di luar 1-100, parameter tidak dikenal).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 500, description = "Galat internal.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
     )
@@ -79,18 +83,38 @@ async fn lab_results(
     State(state): State<AppState>,
     Extension(cid): Extension<CorrelationId>,
     principal: Principal,
+    params: Result<Query<PageParams>, QueryRejection>,
 ) -> Response {
-    let views = tri!(&state, cid, svc::list(&ctx(&state), &principal).await);
+    let Query(p) = tri!(
+        &state,
+        cid,
+        params.map_err(|_| LabResultError::Validation(vec![FieldError::new(
+            "$query",
+            "invalid_format",
+            "Parameter tidak valid",
+        )]))
+    );
+    let limit = tri!(&state, cid, svc::page_size(p.limit));
+    let after = tri!(
+        &state,
+        cid,
+        p.cursor.as_deref().map(svc::parse_cursor).transpose()
+    );
+    let page = tri!(
+        &state,
+        cid,
+        svc::list(&ctx(&state), &principal, after, limit).await
+    );
     let items = tri!(
         &state,
         cid,
-        views
+        page.items
             .into_iter()
             .map(LabResultDto::from_view)
             .collect::<Result<Vec<_>, _>>()
             .map_err(|_| LabResultError::Internal("dto"))
     );
-    no_store(ApiSuccess(Success::list(items).with_correlation_id(cid)).into_response())
+    no_store(ApiSuccess(Success::page(items, page.meta).with_correlation_id(cid)).into_response())
 }
 
 /// URL unduh berumur pendek (5 menit) untuk PDF satu versi hasil lab milik akun pemanggil atau anggota keluarganya

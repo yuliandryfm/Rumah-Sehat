@@ -1233,6 +1233,40 @@ async fn funds_with_a_different_amount_expire_the_order_without_capture() {
         .unwrap_or_else(|| panic!("E-09 pesanan kedaluwarsa tidak ada: {events:?}"));
     audit_support::assert_event_complete(expired, "e_09");
     assert_eq!(w.outbox_rows(o.partner_id).await, 0);
+    // KEPUTUSAN-2320: penahanan slot dilepas di transaksi yang sama dengan "Kedaluwarsa" (sama dengan jalur PB-07),
+    // dan slot yang sama dapat dipesan lagi oleh pasien lain.
+    assert_eq!(w.holds(o.id).await, 0);
+    let (offer, slot): (Uuid, String) = sqlx::query_as(
+        "SELECT partner_service_offer_id, partner_slot_external_id FROM app.appointment WHERE patient_order_id = $1",
+    )
+    .bind(o.id)
+    .fetch_one(&w.app)
+    .await
+    .unwrap();
+    let q = w.patient().await;
+    let r = common::request_json(
+        w.addr,
+        "POST",
+        BOOK,
+        &[
+            &format!("Authorization: Bearer {}", q.token),
+            &format!("Idempotency-Key: {}", new_id()),
+        ],
+        &json!({
+            "care_recipient_id": q.owner.hyphenated().to_string(),
+            "service_offer_id": offer.hyphenated().to_string(),
+            "slot_id": slot,
+            "quoted_price_idr": PRICE,
+        }),
+    )
+    .await;
+    assert_eq!((r.status, rc(&r).as_str()), (201, "0000"), "{}", r.body);
+    let again: Uuid = r.json()["data"]["order_id"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert_eq!(w.holds(again).await, 1);
 }
 
 /// Penyedia tiruan yang mencatat pembatalan instruksi (job kedaluwarsa); panggilan lain tidak dipakai test ini.

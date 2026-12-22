@@ -117,6 +117,44 @@ pub(super) async fn release_claim(
     Ok(r.rows_affected() == 1)
 }
 
+/// `true` bila objek hasil validasi `sanitized_object_key` sudah tercatat di `stored_file` (transaksi pemanggil
+/// ternyata ter-commit, misalnya galat saat commit yang sebenarnya berhasil).
+pub(super) async fn sanitized_recorded(
+    pool: &PgPool,
+    sanitized_object_key: &str,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar!(
+        r#"SELECT EXISTS (SELECT 1 FROM app.stored_file WHERE object_key = $1) AS "recorded!""#,
+        sanitized_object_key,
+    )
+    .fetch_one(pool)
+    .await
+}
+
+/// `true` bila slot `id` milik `owner` masih terbuka: belum dipakai atau ditolak dan belum kedaluwarsa pada `now`
+/// (mungkin sedang diklaim validasi lain, atau klaimnya baru dilepas).
+pub(super) async fn slot_open(
+    pool: &PgPool,
+    id: Uuid,
+    owner: SlotOwner,
+    now: OffsetDateTime,
+) -> Result<bool, sqlx::Error> {
+    let (owner_account_id, owner_partner_id) = owner.columns();
+    sqlx::query_scalar!(
+        r#"SELECT EXISTS (
+             SELECT 1 FROM app.upload_slot
+              WHERE id = $1 AND owner_account_id IS NOT DISTINCT FROM $2
+                AND owner_partner_id IS NOT DISTINCT FROM $3 AND consumed_at IS NULL
+                AND expires_at > $4) AS "open!""#,
+        id,
+        owner_account_id,
+        owner_partner_id,
+        now,
+    )
+    .fetch_one(pool)
+    .await
+}
+
 /// Menutup slot yang berkasnya ditolak (tombstone): tidak dapat divalidasi atau dipakai lagi; baris tetap
 /// ada sampai pembersih menghapusnya.
 pub(super) async fn close_slot(

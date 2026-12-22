@@ -96,9 +96,21 @@ async function tiruIdentitas(p: Page): Promise<void> {
   await p.route(/\/bff\/backoffice\/v1\/identity-verifications\/[0-9a-f-]{36}$/, (r) => {
     const id = new URL(r.request().url()).pathname.split("/").pop() ?? "";
     const i = items.find((x) => x["identity_verification_request_id"] === id) ?? items[0];
+    // KEPUTUSAN-1960 (US-201 AC4): detail memuat `relationship` dan `account_owner` (null untuk pemilik akun); tiruan
+    // tanpa keduanya membuat layar detail galat (TD-1043, temuan sapuan spec Back Office).
+    const pemilik = i?.["is_account_owner"] === true;
     return r.fulfill({
       contentType: "application/json",
-      body: amplop({ ...i, nik: `990000000000${typeof i?.["nik_last4"] === "string" ? i["nik_last4"] : String(0).repeat(4)}`, status: "pending", can_decide: true, decided_at: null, rejection_reason: null }),
+      body: amplop({
+        ...i,
+        nik: `990000000000${typeof i?.["nik_last4"] === "string" ? i["nik_last4"] : String(0).repeat(4)}`,
+        status: "pending",
+        can_decide: true,
+        decided_at: null,
+        rejection_reason: null,
+        relationship: pemilik ? null : "child",
+        account_owner: pemilik ? null : { full_name: "Lestari Contoh Datauji", birth_date: "1985-04-12", identity_status: "approved" },
+      }),
     });
   });
 }

@@ -207,6 +207,23 @@ describe("KerangkaBackoffice (CR-055 arah 4 hijau: pita tab di atas, tanpa navig
     expect(k3.panggil).not.toContain("pemulihan");
   });
 
+  test("US-103 AC6: avatar + email = tautan Keamanan akun (/keamanan-akun); tanpa profil tanpa tautan", () => {
+    const { unmount } = render(
+      <KerangkaBackoffice profil={{ email: "a@contoh.id", subPeran: ["Auditor"], aplikasi: SEMUA }} csrfToken="t" daftarMenu={MENU} klienAntrean={klienUji()}>
+        <p>isi</p>
+      </KerangkaBackoffice>,
+    );
+    const tautan = screen.getByRole("link", { name: "Keamanan akun: a@contoh.id, Auditor" });
+    expect(tautan.getAttribute("href")).toBe("/keamanan-akun");
+    unmount();
+    render(
+      <KerangkaBackoffice profil={null} csrfToken="t" daftarMenu={MENU} klienAntrean={klienUji()}>
+        <p>isi</p>
+      </KerangkaBackoffice>,
+    );
+    expect(screen.queryByRole("link", { name: /Keamanan akun/ })).toBeNull();
+  });
+
   test("ikon cari hanya dekoratif (belum ada fitur cari): aria-hidden, bukan tombol", () => {
     const { container } = render(
       <KerangkaBackoffice profil={null} csrfToken="t" daftarMenu={MENU} klienAntrean={klienUji()}>

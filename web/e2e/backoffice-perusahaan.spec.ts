@@ -124,7 +124,8 @@ test.afterAll(async () => {
 const baris = (nama: string) => verifikator.getByRole("rowheader", { name: new RegExp(nama) });
 
 test("DP-1: menu Daftar perusahaan; cari label run ini: empat perusahaan hidup terbaru dulu, yang terhapus tidak tampil", async () => {
-  await verifikator.goto(E2E.backoffice());
+  // CR-063 (TD-1043): Daftar perusahaan dan Invoice korporat milik aplikasi Web Korporat.
+  await verifikator.goto(`${E2E.backoffice()}/aplikasi/korporat`);
   await verifikator.getByRole("navigation").getByRole("link", { name: "Daftar perusahaan" }).click();
   await expect(verifikator).toHaveURL(/\/perusahaan$/);
   await expect(verifikator.getByRole("heading", { level: 1, name: "Daftar perusahaan" })).toBeVisible();
@@ -205,7 +206,7 @@ test("DP-3: panel anggota HR: peran, status akun, email tersamar; E-05 tercatat 
 });
 
 test("DP-4: Keuangan tidak melihat menu, layar /perusahaan tanpa akses, API 403; HR perusahaan terhapus 404 bagi Verifikator", async () => {
-  await keuangan.goto(E2E.backoffice());
+  await keuangan.goto(`${E2E.backoffice()}/aplikasi/korporat`);
   await expect(keuangan.getByRole("navigation").getByRole("link", { name: "Invoice korporat" })).toBeVisible();
   await expect(keuangan.getByRole("navigation").getByRole("link", { name: "Daftar perusahaan" })).toHaveCount(0);
   await keuangan.goto(`${E2E.backoffice()}/perusahaan`);

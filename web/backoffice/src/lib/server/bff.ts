@@ -25,6 +25,8 @@ export const OPSI_ROUTES = {
   defaultReturnPath: "/",
   loginErrorPath: "/masuk-gagal",
   afterLogoutPath: "/",
+  // US-103 AC6 (F1-T79): menu Keamanan akun membuka `/auth/login?action=update-password`.
+  allowPasswordChange: true,
 } as const;
 
 export const routes = createBffRoutes(getCore, OPSI_ROUTES);

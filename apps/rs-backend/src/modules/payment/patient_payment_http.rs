@@ -227,7 +227,7 @@ pub(super) struct PatientPaymentOptionsDto {
     /// Percobaan terakhir, bila ada.
     attempt: Option<PatientPaymentAttemptDto>,
     /// Ringkasan aturan pembatalan (US-801 AC3). Hanya saat pesanan "Menunggu pembayaran"; `null` sesudahnya (nilai
-    /// yang mengikat pesanan dikunci saat pembayaran dibuat, AB-17) atau bila PB-01 belum berlaku.
+    /// yang mengikat pesanan dikunci saat pembayaran dibuat, AB-17) atau bila PB-01 belum berlaku atau nilainya tidak sah.
     #[schema(required)]
     cancellation_policy: Option<PatientCancellationPolicyDto>,
 }

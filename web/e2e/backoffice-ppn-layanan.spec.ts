@@ -94,7 +94,8 @@ test.afterAll(async () => {
 });
 
 test("LP-1: Keuangan membuka Master jenis layanan dari menu, tanpa formulir tulis master; jenis baru belum ditandai", async () => {
-  await keuangan.goto(E2E.backoffice());
+  // CR-063 (TD-1043): Master jenis layanan milik aplikasi Umum.
+  await keuangan.goto(`${E2E.backoffice()}/aplikasi/umum`);
   // Tab menu Keuangan banyak: tautan bisa berada di panel "Lainnya" (TD-658).
   const tautan = keuangan.getByRole("navigation").getByRole("link", { name: /Master jenis layanan/ });
   if ((await tautan.count()) === 0) await keuangan.getByRole("navigation").getByRole("button", { name: /^Lainnya/ }).click();
@@ -158,7 +159,8 @@ test("LP-3: Super Admin tanpa Keuangan tidak melihat Atur PPN dan API 403 tanpa 
   expect(rc(r.teks)).toBe(RC.tidakDiizinkan);
   expect(tanda()).toBe("exempt");
 
-  await verifikator.goto(E2E.backoffice());
+  await verifikator.goto(`${E2E.backoffice()}/aplikasi/umum`);
+  await expect(verifikator.getByRole("heading", { level: 1 })).toBeVisible();
   await expect(verifikator.getByRole("navigation").getByRole("link", { name: /Master jenis layanan/ })).toHaveCount(0);
   await verifikator.goto(`${E2E.backoffice()}/layanan-master`);
   await expect(baris(verifikator)).toHaveCount(1);

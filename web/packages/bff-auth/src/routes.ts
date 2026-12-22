@@ -104,6 +104,13 @@ export interface BffRoutesOptions {
    * `/auth/login?reauth=1`. Isi yang bukan envelope sah berkode `2008` untuk status 401 tetap mengakhiri sesi.
    */
   readonly keepSessionOnReauthRequired?: boolean;
+  /**
+   * Izinkan `GET /auth/login?action=update-password` (US-103 AC6, KEPUTUSAN-630): ubah password lewat required action
+   * Keycloak `UPDATE_PASSWORD` atas permintaan aplikasi, hanya untuk subjek sesi BFF aktif. Bawaan `false` (parameter
+   * diabaikan, login biasa). Hanya BFF backoffice yang menyalakannya: realm `admin` memaksa autentikasi ulang setiap
+   * kali (`maxAuthAge(0)`, diuji keycloak-check `cek_ubah_password_saat_login`).
+   */
+  readonly allowPasswordChange?: boolean;
   readonly logger?: BffLogger;
   /** Pengganti `fetch` untuk panggilan ke API Rust (test). */
   readonly fetch?: typeof fetch;
@@ -218,6 +225,17 @@ export function createBffRoutes(getCore: () => Promise<BffCore>, options: BffRou
   const withError = (path: string, reason: "failed" | "expired"): string =>
     `${path}${path.includes("?") ? "&" : "?"}auth_error=${reason}`;
 
+  /**
+   * Hasil aksi akun untuk halaman tujuan (`account_action=success|cancelled|error`), dari `kc_action_status` query
+   * callback Keycloak (SRC-1010). Hanya tiga nilai itu; nilai lain, kosong, atau berulang = `error`. Nilai ini hanya
+   * untuk pesan di layar: perubahan password sendiri terjadi di Keycloak dan tidak pernah diputuskan dari query.
+   */
+  const accountActionStatus = (search: URLSearchParams): "success" | "cancelled" | "error" => {
+    const values = search.getAll("kc_action_status");
+    const v = values.length === 1 ? values[0] : undefined;
+    return v === "success" || v === "cancelled" ? v : "error";
+  };
+
   /** Membungkus handler: galat infrastruktur tak terduga → 503 tanpa rincian (ADR-034). */
   const guard =
     (name: string, fn: (request: Request, core: BffCore, cid: string) => Promise<Response>): BffHandler =>
@@ -290,9 +308,26 @@ export function createBffRoutes(getCore: () => Promise<BffCore>, options: BffRou
   // Subjek pembanding (`reauth_sub`) dibaca dari token sesi BFF aktif di server, tidak pernah dari query. Tanpa sesi
   // aktif (tidak ada, kedaluwarsa, atau token tidak terbuka) login ulang tetap `max_age=0` tanpa `reauth_sub`, jadi
   // diperlakukan sebagai login biasa. Nilai lain (`2`, `true`, kosong, berulang) diabaikan: login biasa.
+  //
+  // `?action=update-password` (persis satu parameter, hanya bila `allowPasswordChange`; US-103 AC6, KEPUTUSAN-630):
+  // required action Keycloak `UPDATE_PASSWORD` untuk subjek sesi aktif (dibaca dari token sesi di server). Tanpa sesi
+  // aktif, opsi mati, atau nilai lain: parameter diabaikan (login biasa atau `reauth`). Bila sah, `reauth` diabaikan.
   const login = guard("login", async (request, core, cid) => {
     const params = new URL(request.url).searchParams;
     const returnTo = safeReturnPath(params.get("return_to"), defaultReturn);
+    const actionValues = params.getAll("action");
+    if (options.allowPasswordChange === true && actionValues.length === 1 && actionValues[0] === "update-password") {
+      const r = await core.sessions.load(readCookie(request, cookieNames(core.config.appName).session));
+      const tokens = r.status === "active" ? await core.sessions.tokens(r.session).catch(() => null) : null;
+      if (tokens !== null && tokens.sub !== "") {
+        logger?.security("bff_account_action_started", { action: "update_password", correlation_id: cid });
+        const oidc = await core.oidc();
+        const { url, tx } = await oidc.beginLogin(returnTo, undefined, { kind: "UPDATE_PASSWORD", sub: tokens.sub });
+        const loginId = await core.sessions.saveLogin(tx);
+        return redirect(url.href, cid, [setCookie(cookieNames(core.config.appName).login, loginId, LOGIN_TX_TTL_MS / 1000)]);
+      }
+      logger?.security("bff_account_action_without_session", { action: "update_password", correlation_id: cid });
+    }
     const reauthValues = params.getAll("reauth");
     let reauth: { sub?: string } | undefined;
     if (reauthValues.length === 1 && reauthValues[0] === "1") {
@@ -358,6 +393,12 @@ export function createBffRoutes(getCore: () => Promise<BffCore>, options: BffRou
       return redirect(withError(errorPath, "failed"), cid, [clearLogin, clearCookie(names.session)]);
     }
     const session = await core.sessions.create(tokens);
+    if (tx.kc_action !== undefined) {
+      const status = accountActionStatus(new URL(request.url).searchParams);
+      logger?.security("bff_account_action_returned", { action: "update_password", status, correlation_id: cid });
+      const tujuan = `${tx.return_to}${tx.return_to.includes("?") ? "&" : "?"}account_action=${status}`;
+      return redirect(tujuan, cid, [clearLogin, setCookie(names.session, session.id)]);
+    }
     return redirect(tx.return_to, cid, [clearLogin, setCookie(names.session, session.id)]);
   });
 

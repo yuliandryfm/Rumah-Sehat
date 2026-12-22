@@ -452,12 +452,30 @@ async fn active_accounts(
         .collect())
 }
 
-/// Klinik yang tampil dalam bentuk filter SQL: ID dan tarif tertinggi yang dapat diberi harga (indeks sejajar).
-fn clinic_filter(clinics: &[ConsultationClinic]) -> (Vec<Uuid>, Vec<i64>) {
-    clinics
-        .iter()
-        .map(|c| (c.id, max_priceable_fee_idr(c)))
-        .unzip()
+/// Klinik yang tampil dalam bentuk filter SQL (ID dan tarif tertinggi yang dapat diberi harga, indeks sejajar)
+/// beserta peta ID → klinik untuk harga kartu. ID ganda dibuang (yang pertama dipakai, sama untuk filter SQL dan peta):
+/// `unnest` filter di-JOIN ke tenaga kesehatan, sehingga ID ganda akan menggandakan kartu (TD-945 butir c).
+fn clinic_filter(clinics: &[ConsultationClinic]) -> ClinicIndex<'_> {
+    let mut index = ClinicIndex {
+        ids: Vec::with_capacity(clinics.len()),
+        max_fee_idr: Vec::with_capacity(clinics.len()),
+        by_id: HashMap::with_capacity(clinics.len()),
+    };
+    for c in clinics {
+        if let std::collections::hash_map::Entry::Vacant(slot) = index.by_id.entry(c.id) {
+            slot.insert(c);
+            index.ids.push(c.id);
+            index.max_fee_idr.push(max_priceable_fee_idr(c));
+        }
+    }
+    index
+}
+
+/// Hasil [`clinic_filter`]: ID unik.
+struct ClinicIndex<'a> {
+    ids: Vec<Uuid>,
+    max_fee_idr: Vec<i64>,
+    by_id: HashMap<Uuid, &'a ConsultationClinic>,
 }
 
 /// Cari tenaga kesehatan yang siap melayani berdasarkan jenis dan/atau bagian nama (US-303 AC1). Urut slot kosong
@@ -482,8 +500,7 @@ pub(super) async fn search(
             },
         ));
     }
-    let (clinic_ids, max_fee_idr) = clinic_filter(&clinics);
-    let by_id: HashMap<Uuid, &ConsultationClinic> = clinics.iter().map(|c| (c.id, c)).collect();
+    let index = clinic_filter(&clinics);
 
     let fetch = limit.saturating_add(1);
     // Kartu beserta posisi keyset barisnya.
@@ -494,8 +511,8 @@ pub(super) async fn search(
             pool,
             &CandidateSearch {
                 clinics: ClinicFilter {
-                    ids: &clinic_ids,
-                    max_fee_idr: &max_fee_idr,
+                    ids: &index.ids,
+                    max_fee_idr: &index.max_fee_idr,
                 },
                 profession: profession.map(Profession::as_str),
                 name_pattern: pattern.as_deref(),
@@ -510,7 +527,7 @@ pub(super) async fn search(
         for r in rows {
             let position = SearchCursor::of(&r);
             after = Some(position.clone());
-            if let Some(c) = card(r, &by_id, &active)? {
+            if let Some(c) = card(r, &index.by_id, &active)? {
                 out.push((c, position));
                 if out.len() > keep {
                     break;
@@ -550,14 +567,13 @@ pub(super) async fn detail(
     if clinics.is_empty() {
         return Err(PatientSearchError::NotFound);
     }
-    let (clinic_ids, max_fee_idr) = clinic_filter(&clinics);
-    let by_id: HashMap<Uuid, &ConsultationClinic> = clinics.iter().map(|c| (c.id, c)).collect();
+    let index = clinic_filter(&clinics);
     let rows = repo::candidates(
         pool,
         &CandidateSearch {
             clinics: ClinicFilter {
-                ids: &clinic_ids,
-                max_fee_idr: &max_fee_idr,
+                ids: &index.ids,
+                max_fee_idr: &index.max_fee_idr,
             },
             profession: None,
             name_pattern: None,
@@ -569,7 +585,7 @@ pub(super) async fn detail(
     .await?;
     let active = active_accounts(pool, &rows).await?;
     for r in rows {
-        if let Some(c) = card(r, &by_id, &active)? {
+        if let Some(c) = card(r, &index.by_id, &active)? {
             return Ok(c);
         }
     }
@@ -810,6 +826,30 @@ mod tests {
         let broken =
             crate::modules::catalog::api::consultation_clinic_for_test(Uuid::nil(), "K", 10_001);
         assert_eq!(max_priceable_fee_idr(&broken), 0);
+    }
+
+    // trace: US-303 AC1; TD-945 butir c (ID klinik ganda tidak menggandakan kartu tenaga kesehatan)
+    #[test]
+    fn clinic_filter_drops_duplicate_ids_and_keeps_the_first() {
+        use crate::modules::catalog::api::consultation_clinic_for_test as clinic;
+        let (a, b) = (Uuid::nil(), Uuid::max());
+        let clinics = [
+            clinic(a, "Klinik A", 1_000),
+            clinic(b, "Klinik B", 0),
+            clinic(a, "Klinik A ganda", 10_001),
+        ];
+        let index = clinic_filter(&clinics);
+        assert_eq!(index.ids, vec![a, b]);
+        assert_eq!(
+            index.max_fee_idr,
+            vec![
+                max_priceable_fee_idr(&clinics[0]),
+                max_priceable_fee_idr(&clinics[1])
+            ]
+        );
+        assert_eq!(index.by_id.len(), 2);
+        assert_eq!(index.by_id[&a].display_name, "Klinik A");
+        assert_eq!(clinic_filter(&[]).ids, Vec::<Uuid>::new());
     }
 
     // trace: US-303 AC1, AC2; US-301 AC2 (jenis tanpa tarif atau tanpa slot tidak dapat dipesan); AB-54 (akun aktif,

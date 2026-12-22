@@ -573,10 +573,57 @@ async fn peek_key(
     Ok(Some(stored.response_body.unwrap_or_else(|| json!({}))))
 }
 
+/// Melepas berkas tervalidasi yang tidak jadi dicatat (TD-1108): dikembalikan ke slot supaya pesan yang sama dapat
+/// dikirim ulang dengan slot yang sama. Gagal = berkas dibersihkan pembersih slot (TD-17).
+async fn release_upload(
+    pool: &PgPool,
+    clock: &dyn Clock,
+    storage: &FileStorage,
+    upload: Arc<platform::ValidatedUpload>,
+) {
+    match Arc::try_unwrap(upload) {
+        Ok(upload) => {
+            if platform::release_partner_upload(pool, clock, storage, upload)
+                .await
+                .is_err()
+            {
+                tracing::warn!("lab_result_upload_release_failed");
+            }
+        }
+        Err(_) => tracing::error!("lab_result_upload_still_shared"),
+    }
+}
+
+/// Slot tidak dapat divalidasi (`404` dari platform). Kunci diperiksa lagi lebih dulu (TD-1108: pesan identik
+/// bersamaan): pesan pertama sudah tersimpan = jawaban tersimpan. Bila belum dan slot milik rekanan ini masih terbuka
+/// (sedang divalidasi atau dicatat permintaan lain, atau klaimnya baru dilepas) = `503` (kirim ulang dengan kunci dan
+/// slot yang sama), bukan `422` yang menyuruh rekanan meminta slot baru. Slot dipakai, ditolak, kedaluwarsa, tidak ada,
+/// atau milik pihak lain = `422` seperti sebelumnya.
+async fn slot_unavailable(
+    pool: &PgPool,
+    clock: &dyn Clock,
+    client: &PartnerClient,
+    idem: &Idempotency<'_>,
+    upload_slot_id: Uuid,
+) -> Result<Value, GatewayError> {
+    if let Some(stored) = peek_key(pool, client, idem, clock.now()).await? {
+        return Ok(stored);
+    }
+    if platform::partner_upload_in_validation(pool, clock, client.partner_id(), upload_slot_id)
+        .await
+        .map_err(lab_file_error)?
+    {
+        return Err(GatewayError::Unavailable);
+    }
+    Err(unknown_upload_slot())
+}
+
 /// Hasil lab berupa PDF dari sistem lab rekanan (US-901 slice 1; ADR-014 butir 2-4, ADR-018). Urutan: kiriman ulang
-/// dikenali dulu (tanpa menyentuh berkas); pendaftaran dan versi disiapkan (`lab_result`, termasuk kunci wadah); PDF di
-/// slot milik rekanan pemanggil divalidasi (jenis dari isi, ukuran, konten aktif); lalu satu transaksi beraudit (E-06)
-/// dengan kunci idempotensi, baris rekanan dikunci lebih dulu. Berkas tervalidasi yang tidak jadi dicatat dibuang.
+/// dikenali dulu (tanpa menyentuh berkas); pendaftaran dan versi diperiksa (`lab_result`, hanya database); PDF di slot
+/// milik rekanan pemanggil divalidasi (jenis dari isi, ukuran, konten aktif); kunci wadah disiapkan (layanan kunci,
+/// sesudah slot terbukti dapat dipakai, TD-1108); lalu satu transaksi beraudit (E-06) dengan kunci idempotensi, baris
+/// rekanan dikunci lebih dulu. Berkas tervalidasi yang tidak jadi dicatat dilepas kembali ke slotnya, sehingga kiriman
+/// ulang dengan kunci dan slot yang sama setelah `503` dapat berhasil (TD-1108).
 pub(super) async fn record_lab_result(
     pool: &PgPool,
     clock: &dyn Clock,
@@ -589,9 +636,8 @@ pub(super) async fn record_lab_result(
     if let Some(stored) = peek_key(pool, client, &idem, now).await? {
         return Ok(stored);
     }
-    let prepared = lab::prepare_partner_result(
+    let planned = lab::plan_partner_result(
         pool,
-        deps.keyring,
         lab::PartnerLabResult {
             partner_id: client.partner_id(),
             order_number: &msg.order_number,
@@ -601,7 +647,7 @@ pub(super) async fn record_lab_result(
     )
     .await
     .map_err(lab_receive_error)?;
-    let upload = platform::validate_partner_upload(
+    let upload = match platform::validate_partner_upload(
         pool,
         clock,
         deps.storage,
@@ -610,11 +656,27 @@ pub(super) async fn record_lab_result(
         UploadPurpose::LabResultPdf,
     )
     .await
-    .map_err(lab_file_error)?;
-    let received_at = now
-        .format(&Rfc3339)
-        .map_err(|_| GatewayError::Internal("received_at_format"))?;
-    let upload = Arc::new(upload);
+    {
+        Ok(upload) => Arc::new(upload),
+        Err(FileError::NotFound) => {
+            return slot_unavailable(pool, clock, client, &idem, msg.upload_slot_id).await;
+        }
+        Err(e) => return Err(lab_file_error(e)),
+    };
+    let prepared = match lab::seal_partner_result(deps.keyring, planned).await {
+        Ok(p) => p,
+        Err(e) => {
+            release_upload(pool, clock, deps.storage, upload).await;
+            return Err(lab_receive_error(e));
+        }
+    };
+    let received_at = match now.format(&Rfc3339) {
+        Ok(v) => v,
+        Err(_) => {
+            release_upload(pool, clock, deps.storage, upload).await;
+            return Err(GatewayError::Internal("received_at_format"));
+        }
+    };
     let tx_upload = Arc::clone(&upload);
     let owned_key = idem.key.to_owned();
     let hash = idem.request_hash;
@@ -659,18 +721,7 @@ pub(super) async fn record_lab_result(
         Err(AuditedTxError::Audit(_)) => Err(GatewayError::Internal("lab_result_audit")),
         Err(AuditedTxError::Database { .. }) => Err(GatewayError::Unavailable),
     };
-    // Transaksi batal (atau kiriman ulang bersamaan): berkas tervalidasi tidak dicatat dan dibuang. Gagal membuang =
-    // objek dibersihkan pembersih slot (slot masih mengklaimnya, TD-17).
-    match Arc::try_unwrap(upload) {
-        Ok(upload) => {
-            if platform::discard_validated(clock, deps.storage, upload)
-                .await
-                .is_err()
-            {
-                tracing::warn!("lab_result_upload_discard_failed");
-            }
-        }
-        Err(_) => tracing::error!("lab_result_upload_still_shared"),
-    }
+    // Transaksi batal (atau kiriman ulang bersamaan): berkas tervalidasi tidak dicatat dan dilepas kembali ke slotnya.
+    release_upload(pool, clock, deps.storage, upload).await;
     outcome
 }

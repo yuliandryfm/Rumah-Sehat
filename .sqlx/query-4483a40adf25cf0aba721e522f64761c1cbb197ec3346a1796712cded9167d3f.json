@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT r.id AS lab_result_id, r.patient_order_id, v.id AS version_id, v.version,\n                  v.created_at AS received_at, (v.pdf_file_id IS NOT NULL) AS \"has_pdf!\"\n             FROM app.lab_result r\n             JOIN app.lab_result_version v ON v.lab_result_id = r.id\n            WHERE r.patient_order_id = ANY($1)\n            ORDER BY r.created_at DESC, r.id DESC, v.version DESC",
+  "query": "WITH page AS (\n             SELECT r.id, r.patient_order_id, r.created_at\n               FROM app.lab_result r\n              WHERE r.patient_order_id = ANY($1) AND (r.created_at, r.id) < ($2, $3)\n              ORDER BY r.created_at DESC, r.id DESC\n              LIMIT $4)\n           SELECT p.id AS lab_result_id, p.patient_order_id, p.created_at AS result_created_at,\n                  v.id AS version_id, v.version, v.created_at AS received_at,\n                  (v.pdf_file_id IS NOT NULL) AS \"has_pdf!\"\n             FROM page p\n             JOIN app.lab_result_version v ON v.lab_result_id = p.id\n            ORDER BY p.created_at DESC, p.id DESC, v.version DESC",
   "describe": {
     "columns": [
       {
@@ -27,6 +27,17 @@
       },
       {
         "ordinal": 2,
+        "name": "result_created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "lab_result",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
         "name": "version_id",
         "type_info": "Uuid",
         "origin": {
@@ -37,7 +48,7 @@
         }
       },
       {
-        "ordinal": 3,
+        "ordinal": 4,
         "name": "version",
         "type_info": "Int4",
         "origin": {
@@ -48,7 +59,7 @@
         }
       },
       {
-        "ordinal": 4,
+        "ordinal": 5,
         "name": "received_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -59,7 +70,7 @@
         }
       },
       {
-        "ordinal": 5,
+        "ordinal": 6,
         "name": "has_pdf!",
         "type_info": "Bool",
         "origin": "Expression"
@@ -67,7 +78,10 @@
     ],
     "parameters": {
       "Left": [
-        "UuidArray"
+        "UuidArray",
+        "Timestamptz",
+        "Uuid",
+        "Int8"
       ]
     },
     "nullable": [
@@ -76,8 +90,9 @@
       false,
       false,
       false,
+      false,
       null
     ]
   },
-  "hash": "b2ffcb4d6aa72b03a71e8ab79647b34c91fe85c081d8218071726745411fc550"
+  "hash": "4483a40adf25cf0aba721e522f64761c1cbb197ec3346a1796712cded9167d3f"
 }

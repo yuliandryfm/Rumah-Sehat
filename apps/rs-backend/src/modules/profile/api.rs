@@ -200,6 +200,27 @@ pub async fn care_recipient_names(
         .collect())
 }
 
+/// Nama penerima layanan di antara `care_recipient_ids` yang masih aktif dan milik akun `account_id` (pemilik akun dan
+/// anggota keluarga yang belum dihapus; pasien belum dihapus), per ID, dalam satu query. ID milik akun lain, tidak
+/// ada, atau sudah dihapus tidak masuk hasil, sehingga keanggotaan di hasil sama dengan
+/// [`care_recipient_owner`] = akun itu (daftar hasil lab US-902, TD-1101). Tidak menulis apa pun.
+pub async fn active_care_recipient_names_of_account(
+    pool: &PgPool,
+    account_id: Uuid,
+    care_recipient_ids: &[Uuid],
+) -> Result<std::collections::HashMap<Uuid, String>, ProfileError> {
+    if care_recipient_ids.is_empty() {
+        return Ok(std::collections::HashMap::new());
+    }
+    let rows = repo::active_recipient_names_of_account(pool, account_id, care_recipient_ids)
+        .await
+        .map_err(|_| ProfileError::Database)?;
+    Ok(rows
+        .into_iter()
+        .map(|r| (r.care_recipient_id, r.full_name))
+        .collect())
+}
+
 /// ID pasien milik akun `account_id`. `None` bila akun belum punya data pasien atau terhapus (ADR-003). Untuk
 /// modul yang menyimpan data per pasien (tiket keluhan, US-1103) tanpa membaca tabel `patient` langsung.
 pub async fn patient_id_of_account(

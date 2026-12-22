@@ -1419,6 +1419,7 @@ SET LOCAL statement_timeout = '15min';
 - **Migrasi data terpisah dari migrasi skema**: satu berkas hanya berisi DDL atau hanya DML. Migrasi data idempoten. Pengisian ulang tabel besar dikerjakan sebagai job bertahap (§9.1), bukan dalam satu migrasi.
 - Index pada tabel yang sudah besar dibuat dengan `CREATE INDEX CONCURRENTLY`, yang tidak dapat berjalan di dalam transaksi **(V8)**; dukungan sqlx untuk berkas tanpa transaksi **(V8)**. Sampai keduanya terverifikasi, index baru pada tabel besar dibuat di jendela pemeliharaan NFR-AVL-03 `[DOK: 03-prd.md]`. Saat go-live semua tabel masih kecil.
 - `NOT NULL` baru pada tabel besar: tambah sebagai CHECK `NOT VALID`, validasi terpisah, baru ubah ke `NOT NULL` **(V8)**.
+- **Tingkat kunci pola expand** (dokumentasi PostgreSQL 18 `ALTER TABLE`, usulan SRC baru TD-1109): `ADD COLUMN` dan `ADD CONSTRAINT ... CHECK ... NOT VALID` mengambil `ACCESS EXCLUSIVE` (sesaat, tanpa memindai tabel); `ADD FOREIGN KEY ... NOT VALID` mengambil `SHARE ROW EXCLUSIVE` pada tabel perujuk dan tabel rujukan; `VALIDATE CONSTRAINT` mengambil `SHARE UPDATE EXCLUSIVE` pada tabel yang diubah (ditambah `ROW SHARE` pada tabel rujukan untuk FK). Karena itu setiap berkas memasang `lock_timeout` (§11.2). Komentar header migrasi `20261223990000_lab_result.sql` yang hanya menyebut `SHARE UPDATE EXCLUSIVE` untuk langkah `upload_slot` kurang lengkap; berkas itu sudah di-commit dan tidak diubah (maju saja, ADR-019), koreksinya dicatat di sini dan di DD A19.5.
 
 ### 11.4 Tabel immutable dan migrasi
 
@@ -1584,3 +1585,15 @@ Status: **rancangan untuk review DBA**, tanpa berkas migrasi (CR-057 Paket 0, 20
 - Penyimpanan URL Checkout: terenkripsi per wadah atau tidak disimpan (diambil ulang lewat cek status).
 - Nama alias tabel ≤ 60 byte untuk nama constraint (KEPUTUSAN-90): usulan `b2b_pay_attempt`, `b2b_pay_attempt_ref`, `b2b_split_line`, `b2b_pay_receipt`, `b2b_pay_capture`, `b2b_inv_issuer`, `b2b_inv_tax_ref`, `b2b_manual_note`, `co_tax_lock`, `co_manual_closure`, `co_manual_closure_dec`.
 - Bentuk "satu pengajuan penutupan menunggu per pesanan": UQ parsial atas proyeksi status pengajuan atau penjaga di transaksi yang mengunci `corporate_order_state` `FOR UPDATE`.
+
+## 17. Hasil lab (US-901 slice 1, migrasi `20261223990000_lab_result.sql`)
+
+Rincian kolom dan constraint ada di DD A10.7, A10.8, A19.5, dan A19.6; bagian ini hanya mencatat pola fisik yang dipakai (TD-1109).
+
+- **FK komposit ke pendaftaran milik rekanan pengirim**: `lab_result (patient_order_id, order_kind, partner_id)` → `patient_order (id, order_kind, partner_id)` (`uq_patient_order_id_order_kind_partner_id`), dengan `order_kind` ber-CHECK `= 'lab_registration'`. Pola sama dengan `appointment`: aturan "hanya pendaftaran LAB milik rekanan pengirim" (US-901 AC2, ADR-014 butir 3) dijaga database, bukan hanya aplikasi. Jalur RME → A10 wajib memakai rekanan pemilik pendaftaran.
+- **Rantai versi lurus**: `lab_result_version.previous_version` kolom terhitung `STORED` (`version - 1` untuk versi > 1) ber-FK ke `UQ (lab_result_id, version)` tabel yang sama. Versi n hanya dapat ditulis bila versi n-1 ada; pesan bersamaan yang menulis versi sama ditolak `uq_lab_result_version_lab_result_id_version` dan dijawab sementara oleh aplikasi.
+- **Satu berkas satu versi**: `UQ (pdf_file_id)`, sekaligus pelayan FK ke `stored_file`.
+- **CHECK amplop** (§4.1 butir 5) pada `payload_enc` dan `correction_reason_enc`; `payload_schema_version >= 1` (versi PDF saja diisi 1, lihat DD A10.8).
+- **Wadah DEK** `lab_result` per hasil lewat FK komposit `(data_key_id, id)` → `data_key (id, container_id)` dan `UQ (data_key_id)`.
+- **Kelas T**: `rs_app` S, I; `rs_privacy_worker` S per kolom ID/FK/`created_at`/`pdf_file_id`; trigger penolak UPDATE/DELETE/TRUNCATE.
+- **`upload_slot.owner_partner_id`**: kolom `NULL` + FK dan `ck_upload_slot_owner` (`num_nonnulls(owner_account_id, owner_partner_id) <= 1`) dengan pola `NOT VALID` lalu `VALIDATE` (§11.3); tanpa index (§4.1 butir 3 dan 4; kuota per rekanan TD-1102 akan membutuhkannya).

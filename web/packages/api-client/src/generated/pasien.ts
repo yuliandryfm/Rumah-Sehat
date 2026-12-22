@@ -1022,7 +1022,7 @@ export interface paths {
         /**
          * Hasil lab pendaftaran lab milik akun pemanggil dan anggota keluarganya (US-902 AC1), hasil terbaru lebih dulu,
          *     masing-masing dengan semua versinya (versi lama ditandai `corrected`, US-901 AC3). Tanpa nilai hasil; PDF diunduh
-         *     lewat URL per versi.
+         *     lewat URL per versi. Berpaginasi kursor per hasil: halaman berikutnya dengan `cursor` = `data.next_cursor`.
          */
         get: operations["lab_result_list"];
         put?: never;
@@ -2645,9 +2645,13 @@ export interface components {
             /** @description Semua versi, terbaru lebih dulu. Versi pertama di daftar adalah hasil yang berlaku. */
             versions: components["schemas"]["LabResultVersionDto"][];
         };
-        /** @description `data` daftar tanpa paginasi, sama dengan `envelope::ItemList`. */
+        /** @description `data` daftar berpaginasi kursor, sama dengan `envelope::ItemPage`. */
         LabResultList: {
+            /** @description Apakah masih ada data setelah halaman ini. */
+            has_more: boolean;
             items: components["schemas"]["LabResultDto"][];
+            /** @description Cursor halaman berikutnya; `null` bila tidak ada. */
+            next_cursor: string | null;
         };
         /** @description Bentuk dokumentasi respons daftar hasil lab. */
         LabResultListEnvelope: {
@@ -8192,14 +8196,19 @@ export interface operations {
     };
     lab_result_list: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Cursor dari `data.next_cursor` halaman sebelumnya (posisi hasil terakhir; jangan disusun sendiri). */
+                cursor?: string;
+                /** @description Jumlah hasil per halaman (1-100, bawaan 20). Satu hasil selalu dikirim utuh dengan semua versinya. */
+                limit?: number;
+            };
             header?: never;
             path?: never;
             cookie?: never;
         };
         requestBody?: never;
         responses: {
-            /** @description Daftar hasil lab (kosong bila belum ada). */
+            /** @description Satu halaman hasil lab (kosong bila belum ada). */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -8219,6 +8228,15 @@ export interface operations {
             };
             /** @description Bukan akun pasien. */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 1001: parameter tidak valid (`cursor` rusak, `limit` di luar 1-100, parameter tidak dikenal). */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -1,11 +1,15 @@
 //! Penerimaan hasil lab dari sistem lab rekanan (US-901 slice 1: PDF; ADR-014, ADR-018, ADR-013). Modul kritis T1.
 //!
-//! Dua langkah, dipanggil gateway integrasi (`POST /partner/v1/lab-results`):
+//! Langkah-langkah, dipanggil gateway integrasi (`POST /partner/v1/lab-results`):
 //!
-//! 1. [`prepare_partner_result`] di luar transaksi (memanggil layanan kunci, KEPUTUSAN-125): pendaftaran LAB bernomor
-//!    `order_number` milik rekanan pengirim dan berstatus "Check-in"/"Selesai"; hasil `external_result_id` belum ada
-//!    (versi 1, DEK baru untuk wadah `lab_result`) atau sudah ada (koreksi = versi berikutnya, alasan dienkripsi DEK
-//!    wadah itu). Gagal di sini tidak menyentuh berkas.
+//! 1. [`plan_partner_result`] di luar transaksi, hanya database, **sebelum** berkas divalidasi: pendaftaran LAB
+//!    bernomor `order_number` milik rekanan pengirim dan berstatus "Check-in"/"Selesai"; hasil `external_result_id`
+//!    belum ada (versi 1) atau sudah ada (koreksi = versi berikutnya, alasan wajib, wadah belum dimusnahkan). Gagal di
+//!    sini tidak menyentuh berkas.
+//!
+//!    [`seal_partner_result`] di luar transaksi, **sesudah** berkas divalidasi (layanan kunci, KEPUTUSAN-125;
+//!    TD-1108): DEK baru untuk wadah `lab_result` versi 1, atau alasan koreksi dienkripsi DEK wadah yang ada. Gagal di
+//!    sini = pemanggil melepas berkas tervalidasi.
 //! 2. [`record_partner_result_in_tx`] di transaksi beraudit gateway (sesudah baris rekanan dikunci dan kunci
 //!    idempotensi diperiksa): status pendaftaran dikunci `FOR SHARE` dan diperiksa ulang, rantai versi diperiksa ulang
 //!    (pesan bersamaan = sementara, dikirim ulang), lalu DEK + `lab_result` (versi 1), `stored_file` PDF (pemilik = akun
@@ -27,8 +31,8 @@ use audit::{
     Value,
 };
 use crypto::{
-    Container, ContainerType, CryptoError, DataKeyring, EncryptionContext, NewDataKey,
-    insert_data_key, load_data_key,
+    Container, ContainerType, CryptoError, DataKeyRecord, DataKeyring, EncryptionContext,
+    NewDataKey, insert_data_key, load_data_key,
 };
 use foundation::{FixedClock, Uuid, new_id};
 use sqlx::{PgConnection, PgPool};
@@ -126,12 +130,43 @@ fn accepted(reg: Option<PartnerLabRegistration>) -> Result<PartnerLabRegistratio
     Ok(reg)
 }
 
-/// Langkah 1 (di luar transaksi). Lihat dokumentasi modul.
-pub async fn prepare_partner_result(
+/// Rencana hasil dari langkah 1a: pendaftaran sudah diperiksa, kunci belum disentuh.
+enum Plan {
+    /// Hasil baru (versi 1).
+    New,
+    /// Koreksi hasil `lab_result_id` (versi berikutnya) dengan wadah DEK `record`.
+    Correction {
+        lab_result_id: Uuid,
+        latest_version: i32,
+        record: DataKeyRecord,
+        reason: String,
+    },
+}
+
+/// Hasil langkah 1a ([`plan_partner_result`]): pemeriksaan database tanpa layanan kunci. Alasan koreksi tidak tercetak.
+pub struct PlannedLabResult {
+    partner_id: Uuid,
+    order_number: String,
+    external_result_id: String,
+    plan: Plan,
+}
+
+impl fmt::Debug for PlannedLabResult {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PlannedLabResult")
+            .field("partner_id", &self.partner_id)
+            .field("correction", &matches!(self.plan, Plan::Correction { .. }))
+            .finish_non_exhaustive()
+    }
+}
+
+/// Langkah 1a (di luar transaksi, hanya database). Lihat dokumentasi modul. Dipanggil **sebelum** berkas disentuh,
+/// sehingga pesan yang pasti ditolak (pesanan tidak dikenal, status, alasan koreksi, wadah dimusnahkan) tidak
+/// mengklaim slot unggah.
+pub async fn plan_partner_result(
     pool: &PgPool,
-    keyring: &dyn DataKeyring,
     input: PartnerLabResult<'_>,
-) -> Result<PreparedLabResult, ReceiveError> {
+) -> Result<PlannedLabResult, ReceiveError> {
     let reg = accepted(
         ordering::partner_lab_registration(pool, input.partner_id, input.order_number)
             .await
@@ -144,31 +179,12 @@ pub async fn prepare_partner_result(
     let existing = repo::existing_result(&mut conn, reg.order_id, input.external_result_id)
         .await
         .map_err(repo_error)?;
-    let version_id = new_id();
-    match existing {
+    let plan = match existing {
         None => {
             if input.correction_reason.is_some() {
                 return Err(ReceiveError::NotACorrection);
             }
-            drop(conn);
-            let lab_result_id = new_id();
-            let (row, key) = keyring
-                .create_data_key(Container::new(ContainerType::LabResult, lab_result_id))
-                .await
-                .map_err(crypto_error)?;
-            let data_key_id = key.id();
-            drop(key);
-            Ok(PreparedLabResult {
-                partner_id: input.partner_id,
-                order_number: reg.order_number,
-                external_result_id: input.external_result_id.to_owned(),
-                lab_result_id,
-                version_id,
-                version: 1,
-                data_key_id,
-                new_key: Some(row),
-                correction_reason_enc: None,
-            })
+            Plan::New
         }
         Some(found) => {
             let reason = input
@@ -178,13 +194,72 @@ pub async fn prepare_partner_result(
                 .await
                 .map_err(crypto_error)?
                 .ok_or(ReceiveError::Internal("data_key_missing"))?;
-            drop(conn);
             // Wadah yang sudah dimusnahkan (retensi atau permintaan hapus) tidak menerima koreksi.
             if record.shredded_at.is_some() || record.wrapped_dek.is_none() {
                 return Err(ReceiveError::NotAccepting);
             }
+            Plan::Correction {
+                lab_result_id: found.id,
+                latest_version: found.latest_version,
+                record,
+                reason: reason.to_owned(),
+            }
+        }
+    };
+    Ok(PlannedLabResult {
+        partner_id: input.partner_id,
+        order_number: reg.order_number,
+        external_result_id: input.external_result_id.to_owned(),
+        plan,
+    })
+}
+
+/// Langkah 1b (di luar transaksi, layanan kunci): DEK baru untuk wadah hasil baru, atau alasan koreksi dienkripsi DEK
+/// wadah yang ada. Dipanggil setelah berkas tervalidasi (TD-1108: layanan kunci tidak dipanggil untuk slot yang tidak
+/// dapat dipakai); galat di sini = pemanggil melepas berkas tervalidasi.
+pub async fn seal_partner_result(
+    keyring: &dyn DataKeyring,
+    planned: PlannedLabResult,
+) -> Result<PreparedLabResult, ReceiveError> {
+    let version_id = new_id();
+    let PlannedLabResult {
+        partner_id,
+        order_number,
+        external_result_id,
+        plan,
+    } = planned;
+    match plan {
+        Plan::New => {
+            let lab_result_id = new_id();
+            let (row, key) = keyring
+                .create_data_key(Container::new(ContainerType::LabResult, lab_result_id))
+                .await
+                .map_err(crypto_error)?;
+            let data_key_id = key.id();
+            drop(key);
+            Ok(PreparedLabResult {
+                partner_id,
+                order_number,
+                external_result_id,
+                lab_result_id,
+                version_id,
+                version: 1,
+                data_key_id,
+                new_key: Some(row),
+                correction_reason_enc: None,
+            })
+        }
+        Plan::Correction {
+            lab_result_id,
+            latest_version,
+            record,
+            reason,
+        } => {
             let key = keyring
-                .open_data_key(&record, Container::new(ContainerType::LabResult, found.id))
+                .open_data_key(
+                    &record,
+                    Container::new(ContainerType::LabResult, lab_result_id),
+                )
                 .await
                 .map_err(crypto_error)?;
             let enc = key
@@ -195,18 +270,17 @@ pub async fn prepare_partner_result(
                 )
                 .map_err(crypto_error)?;
             drop(key);
-            let version = found
-                .latest_version
+            let version = latest_version
                 .checked_add(1)
                 .ok_or(ReceiveError::Internal("version_overflow"))?;
             Ok(PreparedLabResult {
-                partner_id: input.partner_id,
-                order_number: reg.order_number,
-                external_result_id: input.external_result_id.to_owned(),
-                lab_result_id: found.id,
+                partner_id,
+                order_number,
+                external_result_id,
+                lab_result_id,
                 version_id,
                 version,
-                data_key_id: found.data_key_id,
+                data_key_id: record.id,
                 new_key: None,
                 correction_reason_enc: Some(enc),
             })

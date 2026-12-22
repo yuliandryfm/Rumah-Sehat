@@ -4,11 +4,26 @@
 
 use super::service::{DownloadView, ResultView, VersionView};
 use crate::openapi::envelope_schema;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::fmt;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
-use utoipa::ToSchema;
+use utoipa::{IntoParams, ToSchema};
+
+/// Halaman daftar hasil lab.
+#[derive(Debug, Deserialize, IntoParams)]
+#[serde(deny_unknown_fields)]
+#[into_params(parameter_in = Query)]
+pub(super) struct PageParams {
+    /// Cursor dari `data.next_cursor` halaman sebelumnya (posisi hasil terakhir; jangan disusun sendiri).
+    #[param(
+        pattern = "^[0-9]{1,20}\\.[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+    )]
+    pub(super) cursor: Option<String>,
+    /// Jumlah hasil per halaman (1-100, bawaan 20). Satu hasil selalu dikirim utuh dengan semua versinya.
+    #[param(minimum = 1, maximum = 100)]
+    pub(super) limit: Option<i64>,
+}
 
 /// Galat pemetaan DTO (selalu galat internal).
 #[derive(Debug)]
@@ -125,7 +140,7 @@ impl LabResultDownloadDto {
 envelope_schema!(
     /// Bentuk dokumentasi respons daftar hasil lab.
     LabResultListEnvelope {
-        items: LabResultDto,
+        page: LabResultDto,
         LabResultList
     }
 );

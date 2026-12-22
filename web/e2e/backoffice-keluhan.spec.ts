@@ -225,7 +225,9 @@ test("KL-3: penerusan ke rekanan belum diaktifkan; tidak ada penanda penerusan (
 });
 
 test("KL-4: tanpa sub-peran Layanan Pelanggan ditolak; staf membuka isi tiket tercatat E-05 tanpa teks pesan", async () => {
-  await pKonten.goto(E2E.backoffice());
+  // CR-063 (TD-1043): periksa menu di Aplikasi Pasien (pemilik menu Keluhan), bukan di pilihan aplikasi.
+  await pKonten.goto(`${E2E.backoffice()}/aplikasi/pasien`);
+  await expect(pKonten.getByRole("heading", { level: 1 })).toBeVisible();
   await expect(pKonten.getByRole("navigation", { name: "Menu" }).getByRole("link", { name: /^Keluhan pasien/ })).toHaveCount(0);
   await pKonten.goto(`${E2E.backoffice()}/keluhan`);
   await expect(pKonten.getByText("Akun Anda tidak memiliki sub-peran Layanan Pelanggan untuk mengelola keluhan pasien.")).toBeVisible();

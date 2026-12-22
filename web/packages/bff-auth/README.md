@@ -23,7 +23,7 @@ Hanya untuk kode server. Komponen klien tidak boleh mengimpor paket ini.
 | `src/http.ts` | Envelope ADR-034 + kode registry (`2005` di `docs/05-response-codes.md` §6), header `no-store`, ID korelasi, cookie `__Host-` `[SRC-408]` `[SRC-597]`, pengaman `return_to` |
 | `src/csrf.ts` | Token synchronizer per sesi lewat header `X-CSRF-Token` (formulir keluar: field `csrf_token`), perbandingan waktu-konstan, ditambah pemeriksaan `Sec-Fetch-Site`/`Origin` `[SRC-595]` (KEPUTUSAN-269) |
 | `src/refresh.ts` | Penyegaran token akses di server, satu penyegar per sesi (kunci Valkey) |
-| `src/routes.ts` | Route Handler: `GET /auth/login`, `GET /auth/callback`, `POST /auth/logout`, `GET /auth/session` (status, tidak dihitung aktivitas), `POST /auth/session/extend` ("Tetap masuk"), dan `/bff/<path>` (proxy ke API Rust dengan Bearer di server) `[SRC-596]` |
+| `src/routes.ts` | Route Handler: `GET /auth/login`, `GET /auth/callback`, `POST /auth/logout`, `GET /auth/session` (status, tidak dihitung aktivitas), `POST /auth/session/extend` ("Tetap masuk"), dan `/bff/<path>` (proxy ke API Rust dengan Bearer di server) `[SRC-596]`. Opsi `allowPasswordChange` (hanya backoffice): `GET /auth/login?action=update-password` membuka required action Keycloak `UPDATE_PASSWORD` untuk subjek sesi aktif (US-103 AC6, KEPUTUSAN-630), callback menolak subjek lain dan menambahkan `account_action=success|cancelled|error` ke tujuan |
 | `src/client/` | `@rs/bff-auth/client`: `SessionTimeoutWarning` (dialog 2 menit sebelum batas tidak aktif 30 menit dengan "Tetap masuk", peringatan batas mutlak 12 jam tanpa perpanjangan; KEPUTUSAN-170, wireframe C01) dan `@rs/bff-auth/session-dialog.css` |
 
 ### Memasang di aplikasi Next.js (dikerjakan di task kerangka aplikasi, misalnya F1-T43)

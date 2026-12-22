@@ -208,7 +208,8 @@ test("IR-4 (TC-US-1405-4, AC1 negatif): status basi 409 3005, Terganggu 422, Kon
   expect(sistem.status).toBe(422);
   expect(rc(sistem.teks)).toBe(RC.dataTidakValid);
   for (const p of [konten, pdp]) {
-    await p.goto(E2E.backoffice());
+    // CR-063 (TD-1043): menu Pemantauan integrasi milik Portal Rekanan.
+    await p.goto(`${E2E.backoffice()}/aplikasi/rekanan`);
     for (const r of [
       await bff(p, "GET", "/backoffice/v1/partner-integrations"),
       await bff(p, "GET", `/backoffice/v1/partner-integrations/${uji}`),

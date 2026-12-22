@@ -748,6 +748,100 @@ pub(super) async fn discard_validated(
         .map_err(storage_error)
 }
 
+pub(super) async fn release_partner_upload(
+    pool: &PgPool,
+    clock: &dyn Clock,
+    storage: &FileStorage,
+    upload: ValidatedUpload,
+) -> Result<(), FileError> {
+    upload.mark_settled();
+    let SlotOwner::Partner(_) = upload.owner else {
+        return Err(FileError::Internal("upload_owner"));
+    };
+    // Transaksi pemanggil ternyata ter-commit (galat saat commit): berkas sudah tercatat, jangan disentuh. Tidak dapat
+    // memeriksa = biarkan apa adanya (slot tetap mengklaim objeknya, pembersih yang memutuskan, TD-17).
+    if repo::sanitized_recorded(pool, &upload.object_key)
+        .await
+        .map_err(db_error)?
+    {
+        return Ok(());
+    }
+    let physical = storage.bucket_name(upload.purpose.bucket());
+    let store = &storage.store;
+    let slot = repo::find_slot(pool, upload.upload_slot_id)
+        .await
+        .map_err(db_error)?;
+    let restorable = slot.filter(|s| {
+        s.consumed_at.is_none() && s.sanitized_object_key.as_deref() == Some(&upload.object_key)
+    });
+    let Some(slot) = restorable else {
+        // Klaim sudah tidak dipegang unggahan ini: cukup buang hasil validasi.
+        return discard_validated(clock, storage, upload).await;
+    };
+    let max = usize::try_from(upload.size_bytes).map_err(|_| FileError::Internal("size_bytes"))?;
+    // Isi PDF tervalidasi = isi asli (tanpa kode ulang): dikembalikan ke kunci mentah slot supaya validasi dapat diulang.
+    let restored = match store
+        .get_object(&physical, &upload.object_key, max, clock.now())
+        .await
+    {
+        Ok(GetOutcome::Body(bytes)) => store
+            .put_object(
+                &physical,
+                &slot.object_key,
+                upload.format.mime(),
+                bytes,
+                clock.now(),
+            )
+            .await
+            .is_ok(),
+        _ => false,
+    };
+    if !restored {
+        // Tidak dapat dikembalikan: slot ditutup (tombstone) supaya kiriman ulang langsung mendapat "slot tidak dapat
+        // dipakai" alih-alih "coba lagi" sampai slot kedaluwarsa; objeknya dibersihkan pembersih bila hapus gagal.
+        tracing::warn!(upload_slot_id = %slot.id, "partner_upload_restore_failed");
+        close_after_failed_release(pool, clock, slot.id).await;
+        return discard_validated(clock, storage, upload).await;
+    }
+    if let Err(e) = store
+        .delete_all_versions(&physical, &upload.object_key, clock.now())
+        .await
+    {
+        close_after_failed_release(pool, clock, slot.id).await;
+        return Err(storage_error(e));
+    }
+    if !repo::release_claim(pool, slot.id, &upload.object_key)
+        .await
+        .map_err(db_error)?
+    {
+        tracing::warn!(upload_slot_id = %slot.id, "partner_upload_claim_not_released");
+    }
+    Ok(())
+}
+
+/// Menutup slot yang klaimnya tidak dapat dilepas dengan bersih (pelepasan unggahan rekanan gagal di tengah).
+async fn close_after_failed_release(pool: &PgPool, clock: &dyn Clock, slot_id: Uuid) {
+    if repo::close_slot(pool, slot_id, clock.now()).await.is_err() {
+        tracing::error!(upload_slot_id = %slot_id, "upload_slot_close_failed");
+    }
+}
+
+pub(super) async fn partner_upload_in_validation(
+    pool: &PgPool,
+    clock: &dyn Clock,
+    owner_partner_id: Uuid,
+    upload_slot_id: Uuid,
+) -> Result<bool, FileError> {
+    repo::slot_open(
+        pool,
+        upload_slot_id,
+        SlotOwner::Partner(owner_partner_id),
+        clock.now(),
+    )
+    .await
+    .map_err(db_error)
+}
+
 pub(super) async fn purge_expired_upload_slots(
     pool: &PgPool,
     clock: &dyn Clock,

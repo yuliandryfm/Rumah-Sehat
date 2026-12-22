@@ -134,30 +134,61 @@ pub(super) async fn insert_version(
 pub(super) struct VersionRow {
     pub(super) lab_result_id: Uuid,
     pub(super) patient_order_id: Uuid,
+    /// `lab_result.created_at` (posisi cursor).
+    pub(super) result_created_at: OffsetDateTime,
     pub(super) version_id: Uuid,
     pub(super) version: i32,
     pub(super) received_at: OffsetDateTime,
     pub(super) has_pdf: bool,
 }
 
-/// Semua versi hasil milik pesanan `order_ids`, hasil terbaru lebih dulu lalu versi menurun.
-pub(super) async fn versions_of_orders(
+/// Posisi cursor daftar hasil: `(created_at, id)` hasil terakhir halaman sebelumnya (nilai, bukan ID yang dibaca
+/// ulang).
+pub(super) type ResultPosition = (OffsetDateTime, Uuid);
+
+/// Satu halaman versi hasil milik pesanan `order_ids`: paling banyak `limit` hasil sesudah posisi `after` (urutan hasil
+/// terbaru lebih dulu, `created_at DESC, id DESC`), masing-masing dengan **semua** versinya menurun. Tanpa `after` =
+/// halaman pertama (posisi awal di atas semua baris, sehingga perbandingan baris tanpa `OR` pada parameter).
+pub(super) async fn versions_page_of_orders(
     pool: &PgPool,
     order_ids: &[Uuid],
+    after: Option<ResultPosition>,
+    limit: i64,
 ) -> Result<Vec<VersionRow>, RepoError> {
+    let (at, id) = match after {
+        Some(p) => p,
+        None => (page_start().ok_or(RepoError::Other)?, Uuid::max()),
+    };
     sqlx::query_as!(
         VersionRow,
-        r#"SELECT r.id AS lab_result_id, r.patient_order_id, v.id AS version_id, v.version,
-                  v.created_at AS received_at, (v.pdf_file_id IS NOT NULL) AS "has_pdf!"
-             FROM app.lab_result r
-             JOIN app.lab_result_version v ON v.lab_result_id = r.id
-            WHERE r.patient_order_id = ANY($1)
-            ORDER BY r.created_at DESC, r.id DESC, v.version DESC"#,
+        r#"WITH page AS (
+             SELECT r.id, r.patient_order_id, r.created_at
+               FROM app.lab_result r
+              WHERE r.patient_order_id = ANY($1) AND (r.created_at, r.id) < ($2, $3)
+              ORDER BY r.created_at DESC, r.id DESC
+              LIMIT $4)
+           SELECT p.id AS lab_result_id, p.patient_order_id, p.created_at AS result_created_at,
+                  v.id AS version_id, v.version, v.created_at AS received_at,
+                  (v.pdf_file_id IS NOT NULL) AS "has_pdf!"
+             FROM page p
+             JOIN app.lab_result_version v ON v.lab_result_id = p.id
+            ORDER BY p.created_at DESC, p.id DESC, v.version DESC"#,
         order_ids,
+        at,
+        id,
+        limit,
     )
     .fetch_all(pool)
     .await
     .map_err(map_db)
+}
+
+/// Posisi awal halaman pertama: lebih akhir dari `created_at` mana pun (jam server tidak mungkin mencapai tahun 9999;
+/// masih dalam rentang `timestamptz`).
+fn page_start() -> Option<OffsetDateTime> {
+    time::Date::from_calendar_date(9999, time::Month::December, 31)
+        .ok()
+        .map(|d| OffsetDateTime::new_utc(d, time::Time::MIDNIGHT))
 }
 
 /// Satu versi untuk unduhan.

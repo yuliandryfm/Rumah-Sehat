@@ -184,7 +184,7 @@ export const ERROR_CODES: Readonly<Record<string, { readonly http: number; reado
   "3210": { http: 409, message: "Pesanan ini tidak dapat dibayar lagi" },
   "3211": { http: 409, message: "Metode pembayaran ini tidak tersedia. Pilih metode lain" },
   "3212": { http: 409, message: "Total pembayaran berubah. Periksa total terbaru lalu setujui untuk membayar" },
-  "3213": { http: 409, message: "Pembayaran pesanan ini belum dapat dibuat. Coba lagi nanti atau hubungi Layanan Pelanggan" },
+  "3213": { http: 409, message: "Layanan ini belum dapat dipesan atau dibayar saat ini. Coba lagi nanti atau hubungi Layanan Pelanggan" },
   "3214": { http: 409, message: "Bukti pembayaran tersedia setelah pesanan dibayar" },
   "3216": { http: 409, message: "NIK ini sudah tercatat untuk Anda atau anggota keluarga lain di akun ini" },
   "3217": { http: 409, message: "Tanggal lahir baru mengubah dokumen verifikasi (KTP atau Kartu Keluarga). Hapus lalu tambahkan kembali anggota keluarga ini" },

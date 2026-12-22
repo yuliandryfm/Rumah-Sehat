@@ -1706,12 +1706,14 @@ Satu hasil lab untuk pendaftaran lab; satu pendaftaran dapat punya beberapa hasi
 
 | Kolom | Tipe | Null | Kunci | Sensitivitas | Keterangan |
 | --- | --- | --- | --- | --- | --- |
-| *STD-T* | | | | | |
-| patient_order_id | uuid | tidak | FK→patient_order | — | Jenis `lab_registration` milik rekanan pengirim (US-901 AC2) |
-| external_result_id | text | tidak | | — | Untuk RME = `rme_lab_result.id` (C4.4) |
+| *STD-T* | | | | | `created_by` NULL: hasil dicatat sistem rekanan (aktor E-06 = sistem rekanan) |
+| patient_order_id | uuid | tidak | FK→patient_order | — | Jenis `lab_registration` milik rekanan pengirim (US-901 AC2); bagian FK komposit di bawah |
+| order_kind | text | tidak | | — | CHECK `= 'lab_registration'`. Kolom tambahan migrasi (pola `appointment` A8.x), ada hanya untuk FK komposit |
+| partner_id | uuid | tidak | | — | Rekanan pengirim (dari kredensial Partner Integration API, ADR-014 butir 3). FK komposit `(patient_order_id, order_kind, partner_id)` → `patient_order (id, order_kind, partner_id)` (`uq_patient_order_id_order_kind_partner_id`): hasil hanya dapat menunjuk pendaftaran LAB milik rekanan pengirim, dijaga di lapis database |
+| external_result_id | text | tidak | | — | Untuk RME = `rme_lab_result.id` (C4.4). CHECK bentuk `^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$` (sama dengan ID eksternal Partner Integration API lain) |
 | data_key_id | uuid | tidak | FK→data_key, UQ | — | FK komposit `(data_key_id, id)` → `data_key (id, container_id)` |
 
-Index: `UQ (patient_order_id, external_result_id)`.
+Index: `UQ (patient_order_id, external_result_id)` (juga pelayan FK pesanan dan daftar hasil per pesanan), `UQ (data_key_id)`. Hak (migrasi `20261223990000_lab_result.sql`, §0.6 A kelas T): `rs_app` S, I; `privacy_worker` S hanya `id`, `created_at`, `patient_order_id`, `data_key_id`; trigger penolak UPDATE/DELETE/TRUNCATE. Pengiriman dari RME (C4.4 → A10.7) wajib memakai fasyankes = rekanan pemilik pendaftaran, karena FK komposit menolak `partner_id` lain (TD-1109).
 
 #### A10.8 `lab_result_version` (T)
 
@@ -1719,15 +1721,16 @@ Versi hasil lab; koreksi = versi baru, dan versi lama terlihat "sudah dikoreksi"
 
 | Kolom | Tipe | Null | Kunci | Sensitivitas | Keterangan |
 | --- | --- | --- | --- | --- | --- |
-| *STD-T* | | | | | |
+| *STD-T* | | | | | `created_by` NULL: versi dicatat sistem rekanan |
 | lab_result_id | uuid | tidak | FK→lab_result | — | |
 | version | integer | tidak | | — | CHECK `>= 1` |
-| payload_enc | bytea | ya | | Spesifik, Enc | `tests[]` berisi `{code_system, code, display, value, unit, reference_range}`; LOINC bila dikirim rekanan (ADR-020 butir 5) |
-| pdf_file_id | uuid | ya | FK→stored_file | Spesifik | Bucket `clinical` |
-| correction_reason_enc | bytea | ya | | Spesifik, Enc | CHECK `version = 1 OR correction_reason_enc IS NOT NULL` |
-| payload_schema_version | smallint | tidak | | — | |
+| previous_version | integer | ya | | — | Kolom terhitung `GENERATED ALWAYS AS (CASE WHEN version > 1 THEN version - 1 END) STORED`; FK `(lab_result_id, previous_version)` → `lab_result_version (lab_result_id, version)`: versi n > 1 hanya dapat ditulis bila versi n-1 hasil yang sama ada (rantai versi lurus tanpa lubang, pola `from_status_key` A8.2) |
+| payload_enc | bytea | ya | | Spesifik, Enc | `tests[]` berisi `{code_system, code, display, value, unit, reference_range}`; LOINC bila dikirim rekanan (ADR-020 butir 5). Belum diisi di US-901 slice 1 (hanya PDF, TD-1100). CHECK format amplop (`docs/05-physical-schema.md` §4.1 butir 5) |
+| pdf_file_id | uuid | ya | FK→stored_file, UQ | Spesifik | Bucket `clinical`, kategori `lab_result_pdf`. UQ: satu berkas paling banyak satu versi (juga pelayan FK) |
+| correction_reason_enc | bytea | ya | | Spesifik, Enc | CHECK `version = 1 OR correction_reason_enc IS NOT NULL`; dienkripsi DEK wadah `lab_result` (konteks `lab_result_version.correction_reason_enc`). CHECK format amplop (§4.1 butir 5 skema fisik) |
+| payload_schema_version | smallint | tidak | | — | CHECK `>= 1`. Versi skema isi `payload_enc`. Versi yang hanya berisi PDF (`payload_enc` NULL) tetap diisi `1` (konstanta aplikasi `PAYLOAD_SCHEMA_VERSION`), jadi pada versi PDF saja nilai ini tidak bermakna dan pembaca wajib memeriksa `payload_enc IS NULL` lebih dulu; skema nilai terstruktur pertama memakai nilai 1 yang sama (TD-1100) |
 
-CHECK: `payload_enc IS NOT NULL OR pdf_file_id IS NOT NULL` (US-901 AC1). Index: `UQ (lab_result_id, version)`.
+CHECK: `payload_enc IS NOT NULL OR pdf_file_id IS NOT NULL` (US-901 AC1). Index: `UQ (lab_result_id, version)` (juga pelayan FK `lab_result_id` dan FK `previous_version`), `UQ (pdf_file_id)`. Hak: `rs_app` S, I; `privacy_worker` S hanya `id`, `created_at`, `lab_result_id`, `pdf_file_id` (pemusnahan wadah dan PDF); trigger penolak UPDATE/DELETE/TRUNCATE.
 
 ### A11. Pesanan produk dan pengiriman
 
@@ -2543,16 +2546,18 @@ Slot unggah yang belum dikonfirmasi. Berkas yang gagal validasi atau tidak perna
 | --- | --- | --- | --- | --- | --- |
 | *STD-O* | | | | | |
 | owner_account_id | uuid | ya | FK→account | — | `NULL` untuk unggahan rekanan (PDF hasil lab) |
-| owner_partner_id | uuid | ya | FK→partner | — | Belum dibuat di migrasi F1-T17 karena tabel `partner` (A5) belum ada di Fase 1. Kolom dibuat bersama migrasi A5 (expand §11.3 skema fisik: kolom `NULL`, FK ditambah `NOT VALID` lalu `VALIDATE`) (review DBA F1-T17 butir 3) |
+| owner_partner_id | uuid | ya | FK→partner | — | Rekanan pemilik slot (PDF hasil lab yang diunggah sistem lab, ADR-014 butir 2, US-901). Ditunda di F1-T17 sampai tabel `partner` ada (review DBA F1-T17 butir 3); dibuat di migrasi `20261223990000_lab_result.sql` dengan pola expand §11.3 skema fisik (kolom `NULL`, FK `NOT VALID` lalu `VALIDATE`). CHECK `ck_upload_slot_owner`: `num_nonnulls(owner_account_id, owner_partner_id) <= 1` (paling banyak satu pemilik; `<= 1`, bukan `= 1`, supaya baris dan test A19.5 lama tetap sah; slot tanpa pemilik tidak pernah dapat divalidasi karena aplikasi mencocokkan pemilik). Tanpa index: tidak ada query per rekanan, dan baris `partner` tidak pernah dihapus keras (hanya hapus lunak) sehingga FK tidak membutuhkan index pelayan (skema fisik §4.1 butir 3 dan 4); index `(owner_partner_id, bucket, created_at)` baru dibutuhkan bila kuota slot per rekanan dibuat (TD-1102) |
 | bucket | text | tidak | | — | Sama dengan `stored_file.bucket` |
 | object_key | text | tidak | UQ | — | UUID buatan aplikasi; berprefiks `incoming/` sejak TD-17 |
 | allowed_mime_type | text | tidak | | — | |
 | max_size_bytes | integer | tidak | | — | 5 MB foto, 10 MB PDF (KEPUTUSAN-08) |
 | consumed_at | timestamptz | ya | | — | TD-17: slot sudah dipakai (`stored_file` dicatat) atau berkasnya ditolak. Baris tetap ada sebagai tombstone sampai pembersih menghapusnya setelah `expires_at` + jeda, karena URL unggah masih dapat dipakai sampai kedaluwarsa |
-| sanitized_object_key | text | ya | UQ | — | TD-17: kunci objek hasil kode ulang (prefiks `files/`) yang diklaim slot sebelum objeknya ditulis; CHECK `<> object_key`. F1-T102: untuk PDF klaim ini dibuat **sebelum** unduh dan pemeriksaan (klaim atomik "sedang divalidasi"), dan dilepas bila kegagalan bukan salah berkas |
+| sanitized_object_key | text | ya | UQ | — | TD-17: kunci objek hasil kode ulang (prefiks `files/`) yang diklaim slot sebelum objeknya ditulis; CHECK `<> object_key`. F1-T102: untuk PDF klaim ini dibuat **sebelum** unduh dan pemeriksaan (klaim atomik "sedang divalidasi"), dan dilepas bila kegagalan bukan salah berkas. TD-1108: untuk slot rekanan, klaim juga dilepas bila berkas sudah tervalidasi tetapi transaksi pencatatnya batal (berkas dikembalikan ke `object_key`), sehingga pesan yang sama dapat dikirim ulang dengan slot yang sama |
 
 Index tambahan F1-T102 (migrasi `20261126350000_platform_upload_slot_owner_index.sql`): `ix_upload_slot_owner_account_id_bucket_created_at (owner_account_id, bucket, created_at)` untuk kuota slot per akun per jam. Pembersih tidak menghapus baris (dan objek) sebelum `created_at` + 1 jam (`UPLOAD_SLOT_QUOTA_RETENTION`), supaya hitungan kuota benar; `created_at` diisi jam aplikasi.
 
+
+Catatan kunci migrasi `20261223990000_lab_result.sql` (TD-1109): komentar header berkas itu menyebut langkah `upload_slot` mengambil `SHARE UPDATE EXCLUSIVE`; itu hanya benar untuk `VALIDATE CONSTRAINT`. Menurut dokumentasi PostgreSQL 18 `ALTER TABLE`, `ADD COLUMN` dan `ADD CONSTRAINT ... CHECK ... NOT VALID` mengambil `ACCESS EXCLUSIVE` (sesaat, tanpa memindai tabel), `ADD FOREIGN KEY ... NOT VALID` mengambil `SHARE ROW EXCLUSIVE` pada `upload_slot` dan `partner`, dan `VALIDATE CONSTRAINT` mengambil `SHARE UPDATE EXCLUSIVE` pada `upload_slot` (ditambah `ROW SHARE` pada `partner` untuk FK). Berkas migrasi sudah di-commit dan tidak diubah (maju saja, ADR-019); `lock_timeout = '5s'` di berkas itu tetap membatasi tunggu kunci.
 
 Pembersihan (TD-17, migrasi `20261120131700_platform_upload_slot_tombstone.sql`): job pembersih menghapus semua versi objek `object_key` dan objek `sanitized_object_key` yang tidak tercatat di `stored_file`, lalu barisnya, setelah `expires_at` + jeda 15 menit (usulan teknis); rekonsiliasi berkala menghapus objek di prefiks `incoming/` dan `files/` yang tidak tercatat.
 
@@ -2565,8 +2570,8 @@ Metadata berkas yang sudah lolos validasi. URL objek tidak disimpan (ADR-018 but
 | *STD-M* | | | | | |
 | bucket | text | tidak | | — | CHECK (`identity_document`, `clinical`, `claim_evidence`, `license_document`, `export`, `public_content`, `public_catalog`). `public_catalog` belum tercantum di ADR-018 (temuan F-07) |
 | object_key | text | tidak | UQ | — | |
-| category | text | tidak | | — | Misalnya `ktp_photo`, `chat_photo`, `lab_pdf` |
-| owner_account_id | uuid | ya | FK→account | — | |
+| category | text | tidak | | — | Misalnya `ktp_photo`, `chat_photo`, `lab_result_pdf` (PDF hasil lab dari rekanan, US-901; nilai dari `UploadPurpose::category` aplikasi, tanpa CHECK database) |
+| owner_account_id | uuid | ya | FK→account | — | Akun subjek data yang boleh membuka berkas lewat akses pemilik. Untuk berkas unggahan sistem rekanan (PDF hasil lab) = akun pasien pemilik pesanan, `NULL` bila pasien itu tidak lagi punya akun; `created_by` berkas rekanan selalu `NULL` (dicatat sistem rekanan, bukan akun) |
 | container_type | text | ya | | — | Wadah retensi (ADR-018 butir 4) |
 | container_id | uuid | ya | | — | |
 | mime_type | text | tidak | | — | CHECK (`image/jpeg`, `image/png`, `application/pdf`, `text/csv`, `application/json`) |

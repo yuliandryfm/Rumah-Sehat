@@ -43,6 +43,10 @@ describe("rute BFF terpasang dari createBffRoutes", () => {
     expect(badan).not.toContain("valkey");
   });
 
+  test("US-103 AC6: BFF backoffice menyalakan ubah password lewat kc_action (allowPasswordChange)", () => {
+    expect(OPSI_ROUTES.allowPasswordChange).toBe(true);
+  });
+
   test("galat login mendarat di halaman publik /masuk-gagal (bukan halaman terautentikasi → tanpa putaran login)", async () => {
     expect(OPSI_ROUTES.loginErrorPath).toBe("/masuk-gagal");
     // Core tiruan: transaksi login tidak ditemukan/state tidak valid → callback menolak.

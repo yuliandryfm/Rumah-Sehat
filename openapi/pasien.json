@@ -5350,11 +5350,35 @@
         "tags": [
           "lab-result"
         ],
-        "summary": "Hasil lab pendaftaran lab milik akun pemanggil dan anggota keluarganya (US-902 AC1), hasil terbaru lebih dulu,\nmasing-masing dengan semua versinya (versi lama ditandai `corrected`, US-901 AC3). Tanpa nilai hasil; PDF diunduh\nlewat URL per versi.",
+        "summary": "Hasil lab pendaftaran lab milik akun pemanggil dan anggota keluarganya (US-902 AC1), hasil terbaru lebih dulu,\nmasing-masing dengan semua versinya (versi lama ditandai `corrected`, US-901 AC3). Tanpa nilai hasil; PDF diunduh\nlewat URL per versi. Berpaginasi kursor per hasil: halaman berikutnya dengan `cursor` = `data.next_cursor`.",
         "operationId": "lab_result_list",
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Cursor dari `data.next_cursor` halaman sebelumnya (posisi hasil terakhir; jangan disusun sendiri).",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9]{1,20}\\.[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Jumlah hasil per halaman (1-100, bawaan 20). Satu hasil selalu dikirim utuh dengan semua versinya.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "maximum": 100,
+              "minimum": 1
+            }
+          }
+        ],
         "responses": {
           "200": {
-            "description": "Daftar hasil lab (kosong bila belum ada).",
+            "description": "Satu halaman hasil lab (kosong bila belum ada).",
             "content": {
               "application/json": {
                 "schema": {
@@ -5375,6 +5399,16 @@
           },
           "403": {
             "description": "Bukan akun pasien.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "1001: parameter tidak valid (`cursor` rusak, `limit` di luar 1-100, parameter tidak dikenal).",
             "content": {
               "application/json": {
                 "schema": {
@@ -9690,16 +9724,29 @@
       },
       "LabResultList": {
         "type": "object",
-        "description": "`data` daftar tanpa paginasi, sama dengan `envelope::ItemList`.",
+        "description": "`data` daftar berpaginasi kursor, sama dengan `envelope::ItemPage`.",
         "required": [
-          "items"
+          "items",
+          "next_cursor",
+          "has_more"
         ],
         "properties": {
+          "has_more": {
+            "type": "boolean",
+            "description": "Apakah masih ada data setelah halaman ini."
+          },
           "items": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/LabResultDto"
             }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Cursor halaman berikutnya; `null` bila tidak ada."
           }
         }
       },
@@ -10536,7 +10583,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/PatientCancellationPolicyDto",
-                "description": "Ringkasan aturan pembatalan (US-801 AC3). Hanya saat pesanan \"Menunggu pembayaran\"; `null` sesudahnya (nilai\nyang mengikat pesanan dikunci saat pembayaran dibuat, AB-17) atau bila PB-01 belum berlaku."
+                "description": "Ringkasan aturan pembatalan (US-801 AC3). Hanya saat pesanan \"Menunggu pembayaran\"; `null` sesudahnya (nilai\nyang mengikat pesanan dikunci saat pembayaran dibuat, AB-17) atau bila PB-01 belum berlaku atau nilainya tidak sah."
               },
               {
                 "type": "null"

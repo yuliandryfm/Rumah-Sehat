@@ -654,6 +654,34 @@ pub async fn discard_validated(
     service::discard_validated(clock, storage, upload).await
 }
 
+/// Seperti [`discard_validated`] untuk unggahan sistem rekanan (dari [`validate_partner_upload`]) yang tidak jadi
+/// dicatat karena transaksi pemanggil batal (TD-1108): berkas tervalidasi dikembalikan ke kunci mentah slot, salinan
+/// tervalidasinya dihapus, lalu klaim dilepas, sehingga pesan yang sama dapat dikirim ulang dengan slot yang sama selama
+/// slot belum kedaluwarsa (isi diperiksa ulang). Berkas yang ternyata sudah tercatat di `stored_file` (galat saat commit)
+/// tidak disentuh. Bila pengembalian atau penghapusan salinan gagal, slot ditutup (tombstone, tidak dapat dipakai lagi)
+/// dan objek yang tersisa dibersihkan pembersih slot (TD-17). Unggahan milik akun = [`FileError::Internal`].
+pub async fn release_partner_upload(
+    pool: &PgPool,
+    clock: &dyn Clock,
+    storage: &FileStorage,
+    upload: ValidatedUpload,
+) -> Result<(), FileError> {
+    service::release_partner_upload(pool, clock, storage, upload).await
+}
+
+/// `true` bila slot `upload_slot_id` milik rekanan `owner_partner_id` masih terbuka (belum dipakai atau ditolak, belum
+/// kedaluwarsa): bila [`validate_partner_upload`] menjawab [`FileError::NotFound`] untuk slot seperti ini, slot sedang
+/// divalidasi atau dicatat permintaan lain (atau klaimnya baru dilepas), sehingga pesan dapat dikirim ulang; selain itu
+/// slot memang tidak dapat dipakai. Slot milik pihak lain = `false` (tidak membocorkan keberadaan).
+pub async fn partner_upload_in_validation(
+    pool: &PgPool,
+    clock: &dyn Clock,
+    owner_partner_id: Uuid,
+    upload_slot_id: Uuid,
+) -> Result<bool, FileError> {
+    service::partner_upload_in_validation(pool, clock, owner_partner_id, upload_slot_id).await
+}
+
 /// Umur URL unduh (ADR-018 butir 3: "nilai awal 5 menit").
 pub const DOWNLOAD_URL_TTL: Duration = Duration::from_secs(300);
 
