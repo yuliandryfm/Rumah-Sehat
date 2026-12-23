@@ -266,6 +266,57 @@ pub fn admin_sensitive_role_granted() -> Notification {
     )
 }
 
+/// Label tombol email tenaga kesehatan (US-1003, TD-1003); tujuannya `Branding::app_link` pekerja email tenaga
+/// kesehatan (`NOTICE_PRACTITIONER_APP_LINK`, aplikasi tenaga kesehatan), bukan aplikasi pasien.
+pub const PRACTITIONER_BUTTON_LABEL: &str = "Buka aplikasi tenaga kesehatan";
+
+/// Pengajuan verifikasi tenaga kesehatan diputuskan Verifikator (US-203 AC1 "akun menjadi aktif", AC3 "diberi tahu
+/// alasannya"; kejadian `practitioner_verification_approved`/`practitioner_verification_rejected`). Kalimat tidak memuat
+/// kode atau label alasan, nomor STR/SIP, atau nama klinik: alasan dibaca di layar status verifikasi aplikasi tenaga
+/// kesehatan (`GET /practitioner/v1/me/verification`) setelah login. Teks DRAF netral `[TIDAK DIKETAHUI]`; wajib diganti
+/// teks yang disetujui user sebelum production.
+pub fn practitioner_verification_decision(approved: bool) -> Notification {
+    if approved {
+        Notification::with_button(
+            "Pengajuan verifikasi tenaga kesehatan Anda disetujui",
+            "Verifikasi tenaga kesehatan disetujui",
+            "Dokumen izin dan afiliasi klinik Anda sudah diverifikasi Ruang Sehat. Buka aplikasi untuk melihat status akun Anda.",
+            PRACTITIONER_BUTTON_LABEL,
+        )
+    } else {
+        Notification::with_button(
+            "Pengajuan verifikasi tenaga kesehatan Anda belum dapat disetujui",
+            "Verifikasi tenaga kesehatan belum dapat disetujui",
+            "Pengajuan verifikasi Anda belum dapat disetujui. Buka aplikasi untuk membaca alasannya dan memperbaiki pengajuan.",
+            PRACTITIONER_BUTTON_LABEL,
+        )
+    }
+}
+
+/// Sesi konsultasi baru terkonfirmasi untuk tenaga kesehatan (US-304 AC2 "tenaga kesehatan diberi tahu", US-1003 AC1;
+/// ADR-038 butir 11; kejadian `practitioner_consultation_booked`/`practitioner_consultation_booked_started`). Varian
+/// `started` = konfirmasi pada atau sesudah jam mulai sesi ("sesi sudah dimulai, pasien menunggu", `[USER]`
+/// KEPUTUSAN-2026). Tanpa nama pasien, keluhan, jenis konsultasi, atau waktu sesi (API-05, M-10, AB-73): rincian dibaca
+/// di aplikasi setelah login. Teks DRAF netral `[TIDAK DIKETAHUI]`; wajib diganti teks yang disetujui user sebelum
+/// production.
+pub fn practitioner_consultation_booked(started: bool) -> Notification {
+    if started {
+        Notification::with_button(
+            "Sesi konsultasi Anda sudah dimulai dan pasien menunggu",
+            "Pasien menunggu di sesi konsultasi",
+            "Ada sesi konsultasi yang baru terkonfirmasi setelah jam mulainya, dan pasien sudah menunggu. Buka aplikasi sekarang untuk memulai sesi.",
+            PRACTITIONER_BUTTON_LABEL,
+        )
+    } else {
+        Notification::with_button(
+            "Ada sesi konsultasi baru untuk Anda",
+            "Sesi konsultasi baru terkonfirmasi",
+            "Pasien sudah memesan dan membayar sesi konsultasi dengan Anda. Buka aplikasi untuk melihat jadwalnya.",
+            PRACTITIONER_BUTTON_LABEL,
+        )
+    }
+}
+
 /// Seluruh templat katalog (untuk test lintas templat).
 pub fn all() -> Vec<Notification> {
     vec![
@@ -290,5 +341,9 @@ pub fn all() -> Vec<Notification> {
         lab_result_available(false),
         lab_result_available(true),
         admin_sensitive_role_granted(),
+        practitioner_verification_decision(true),
+        practitioner_verification_decision(false),
+        practitioner_consultation_booked(false),
+        practitioner_consultation_booked(true),
     ]
 }

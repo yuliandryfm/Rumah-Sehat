@@ -87,6 +87,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/practitioner/v1/notifications": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Kotak notifikasi tenaga kesehatan pemanggil, terbaru lebih dulu, dengan tanda dibaca (US-1003, TD-1003). */
+        get: operations["practitioner_notification_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/practitioner/v1/notifications/read-all": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Menandai semua notifikasi tenaga kesehatan pemanggil yang belum dibaca sudah dibaca. */
+        post: operations["practitioner_notification_mark_all_read"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/practitioner/v1/notifications/unread-count": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Jumlah notifikasi tenaga kesehatan pemanggil yang belum dibaca. */
+        get: operations["practitioner_notification_unread_count"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/practitioner/v1/notifications/{notification_id}/read": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Menandai satu notifikasi milik tenaga kesehatan pemanggil sudah dibaca. Idempoten. Milik akun lain dijawab 404. */
+        post: operations["practitioner_notification_mark_read"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/practitioner/v1/registrations": {
         parameters: {
             query?: never;
@@ -296,10 +364,102 @@ export interface components {
              */
             size_bytes: number;
         };
+        /** @description Hasil tandai semua dibaca. */
+        MarkedAllReadDto: {
+            /** @description Masih ada notifikasi belum dibaca (lebih dari 1000 per permintaan); kirim ulang permintaan. */
+            has_more: boolean;
+            /**
+             * Format: int64
+             * @description Jumlah notifikasi yang baru ditandai dibaca oleh permintaan ini.
+             * @example 2
+             */
+            marked_count: number;
+        };
+        /** @description Hasil tandai semua dibaca. */
+        MarkedAllReadEnvelope: {
+            data: components["schemas"]["MarkedAllReadDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /** @description Notifikasi yang ditandai dibaca. */
+        MarkedReadDto: {
+            /** @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b */
+            notification_id: string;
+            /**
+             * Format: date-time
+             * @description Waktu pertama ditandai dibaca (penandaan ulang mengembalikan waktu yang sama).
+             * @example 2027-03-01T03:05:00Z
+             */
+            read_at: string;
+        };
+        /** @description Notifikasi yang ditandai dibaca. */
+        MarkedReadEnvelope: {
+            data: components["schemas"]["MarkedReadDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
         /** @description Pasangan nama-nilai (field formulir POST atau header PUT); bagian dari tanda tangan URL unggah: tanpa `Debug`. */
         PractitionerNameValueDto: {
             name: string;
             value: string;
+        };
+        /**
+         * @description Satu notifikasi di kotak notifikasi tenaga kesehatan. Tanpa teks jadi: aplikasi tenaga kesehatan menampilkan judul
+         *     dan isi dari `template_code`. Isi tidak pernah memuat nama pasien, keluhan, data kesehatan, kode alasan, atau nomor
+         *     STR/SIP (AB-73, API-05).
+         */
+        PractitionerNotificationDto: {
+            /**
+             * Format: date-time
+             * @description Waktu kejadian (jam server).
+             * @example 2027-03-01T03:00:00Z
+             */
+            created_at: string;
+            /**
+             * @description Kejadian: `practitioner_verification_approved`, `practitioner_verification_rejected` (pengajuan verifikasi
+             *     diputuskan Verifikator; alasan penolakan dibaca di `GET /practitioner/v1/me/verification`),
+             *     `practitioner_consultation_booked` (sesi konsultasi baru terkonfirmasi), `practitioner_consultation_booked_started`
+             *     (sesi terkonfirmasi setelah jam mulai; pasien sudah menunggu) (daftar bertambah).
+             * @example practitioner_verification_rejected
+             */
+            event_type: string;
+            /** @description Sudah dibaca. */
+            is_read: boolean;
+            /** @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b */
+            notification_id: string;
+            /**
+             * Format: date-time
+             * @description Waktu pertama ditandai dibaca; `null` bila belum.
+             * @example null
+             */
+            read_at: string | null;
+            /**
+             * @description ID tujuan saat diketuk (keputusan verifikasi atau pesanan konsultasi); `null` bila tanpa tujuan.
+             * @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2c
+             */
+            target_id: string | null;
+            /**
+             * @description Jenis tujuan saat diketuk: `health_worker_verification_decision` (buka layar status verifikasi) atau
+             *     `consultation_booking` (pesanan konsultasi; ID = `patient_order.id`) (daftar bertambah); `null` bila tanpa tujuan.
+             * @example health_worker_verification_decision
+             */
+            target_type: string | null;
+            /**
+             * @description Kode templat teks yang ditampilkan aplikasi.
+             * @example practitioner_verification_rejected
+             */
+            template_code: string;
+        };
+        /** @description `data` daftar berpaginasi kursor, sama dengan `envelope::ItemPage`. */
+        PractitionerNotificationListData: {
+            /** @description Apakah masih ada data setelah halaman ini. */
+            has_more: boolean;
+            items: components["schemas"]["PractitionerNotificationDto"][];
+            /** @description Cursor halaman berikutnya; `null` bila tidak ada. */
+            next_cursor: string | null;
+        };
+        /** @description Halaman kotak notifikasi tenaga kesehatan (ADR-034 butir 3). */
+        PractitionerNotificationListEnvelope: {
+            data: components["schemas"]["PractitionerNotificationListData"];
+            metadata: components["schemas"]["SuccessMetadata"];
         };
         /**
          * @description Cara unggah langsung ke object storage.
@@ -346,6 +506,19 @@ export interface components {
              * @example 0000
              */
             rc: string;
+        };
+        /** @description Jumlah notifikasi belum dibaca. */
+        UnreadCountDto: {
+            /**
+             * Format: int64
+             * @example 2
+             */
+            unread_count: number;
+        };
+        /** @description Jumlah notifikasi belum dibaca. */
+        UnreadCountEnvelope: {
+            data: components["schemas"]["UnreadCountDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
         };
         /** @description Bentuk dokumentasi respons dokumen tercatat. */
         VerificationCreatedEnvelope: {
@@ -678,6 +851,220 @@ export interface operations {
             };
             /** @description Profil tenaga kesehatan akun ini tidak ditemukan. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    practitioner_notification_list: {
+        parameters: {
+            query?: {
+                /** @description Cursor dari `data.next_cursor` halaman sebelumnya (UUID). */
+                cursor?: string;
+                /** @description Jumlah item (1-100, bawaan 20). */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Halaman kotak notifikasi milik pemanggil. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PractitionerNotificationListEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah atau bukan realm nakes, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Parameter tidak valid. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Galat tak terduga. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    practitioner_notification_mark_all_read: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Notifikasi belum dibaca ditandai dibaca. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MarkedAllReadEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah atau bukan realm nakes, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Galat tak terduga. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    practitioner_notification_unread_count: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Jumlah belum dibaca. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnreadCountEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah atau bukan realm nakes, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Galat tak terduga. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    practitioner_notification_mark_read: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID notifikasi (UUID). */
+                notification_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Ditandai dibaca (atau sudah sebelumnya). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MarkedReadEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah atau bukan realm nakes, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Notifikasi tidak ada atau bukan milik akun ini (KU-03). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Galat tak terduga. */
+            500: {
                 headers: {
                     [name: string]: unknown;
                 };

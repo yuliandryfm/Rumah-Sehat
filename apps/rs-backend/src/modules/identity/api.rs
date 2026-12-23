@@ -287,6 +287,34 @@ pub async fn active_corporate_hr_accounts(
         .map_err(|_| RecipientLookupFailed)
 }
 
+/// Alamat email tenaga kesehatan `account_id` untuk email notifikasi tenaga kesehatan modul `notification` (US-1003,
+/// TD-1003); hanya baca, dibaca saat kirim. `None` bila akun tidak ada, bukan tenaga kesehatan realm `nakes`, terhapus,
+/// dianonimkan, belum/tidak aktif, atau alamatnya bukan bentuk [`normalize_patient_email`] (normalisasi yang sama
+/// dengan pendaftaran tenaga kesehatan; gagal-tertutup). Alamat hanya di [`Sensitive`]; tidak pernah ke log.
+pub async fn health_worker_notification_email(
+    pool: &sqlx::PgPool,
+    account_id: Uuid,
+) -> Result<Option<Sensitive<String>>, RecipientLookupFailed> {
+    let email = super::idp_repo::active_health_worker_email(pool, account_id)
+        .await
+        .map_err(|_| RecipientLookupFailed)?;
+    Ok(email
+        .filter(|e| normalize_patient_email(e).as_deref() == Some(e.as_str()))
+        .map(Sensitive::new))
+}
+
+/// `true` bila `account_id` adalah akun tenaga kesehatan (jenis `health_worker`, realm `nakes`) yang belum terhapus dan
+/// tidak dianonimkan, apa pun status aktivasinya; dibaca di transaksi pemanggil. Dipakai modul `notification` sebagai
+/// penjaga penerima kejadian tenaga kesehatan (TD-1003): kejadian tenaga kesehatan tidak pernah ditulis ke akun lain.
+pub async fn is_health_worker_account(
+    conn: &mut sqlx::PgConnection,
+    account_id: Uuid,
+) -> Result<bool, AccountLookupFailed> {
+    super::idp_repo::health_worker_account_exists(conn, account_id)
+        .await
+        .map_err(|_| AccountLookupFailed)
+}
+
 /// Dari `account_ids`, akun tenaga kesehatan yang aktif: realm `nakes`, jenis `health_worker`, status `active`,
 /// belum terhapus, dan tidak dianonimkan; urut ID. Dipakai pencarian tenaga kesehatan oleh pasien (US-303 AC1, AB-54
 /// "akunnya aktif"); hanya baca, tanpa data akun lain.

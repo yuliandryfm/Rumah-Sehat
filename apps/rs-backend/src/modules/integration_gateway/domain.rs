@@ -42,6 +42,24 @@ pub fn valid_external_id(raw: &str) -> bool {
         && bytes.all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b':' | b'-'))
 }
 
+/// Bentuk baku ID layanan dari rekanan (TD-1080 butir 2, KEPUTUSAN-2061): ID berbentuk UUID bertanda hubung
+/// (36 karakter, huruf besar atau kecil) disimpan dalam huruf kecil, sama dengan cara Ruang Sehat menuliskan ID pilihan
+/// layanan, sehingga slot rekanan yang mengirim UUID huruf besar tetap terpetakan ke pilihan layanannya. ID lain
+/// (milik sistem rekanan sendiri) tidak diubah. Hanya untuk ID yang sudah lolos [`valid_external_id`].
+pub fn canonical_service_external_id(raw: &str) -> String {
+    let b = raw.as_bytes();
+    let uuid_shaped = b.len() == 36
+        && b.iter().enumerate().all(|(i, c)| match i {
+            8 | 13 | 18 | 23 => *c == b'-',
+            _ => c.is_ascii_hexdigit(),
+        });
+    if uuid_shaped {
+        raw.to_ascii_lowercase()
+    } else {
+        raw.to_owned()
+    }
+}
+
 /// Hash permintaan untuk kunci idempotensi (KEPUTUSAN-126): SHA-256 atas metode, path persis, dan byte badan asli,
 /// sehingga kunci yang sama untuk path atau isi lain menjadi konflik `3006`.
 pub fn request_hash(method: &str, path: &str, body: &[u8]) -> [u8; 32] {
@@ -160,7 +178,7 @@ fn slot(
     }
     Some(SlotUpsert {
         external_id: raw.external_id.to_owned(),
-        service_external_id: raw.service_external_id.to_owned(),
+        service_external_id: canonical_service_external_id(raw.service_external_id),
         start_at: start?,
         end_at: end?,
         capacity,
@@ -288,6 +306,34 @@ mod tests {
         assert!(!valid_external_id("-awal"));
         assert!(!valid_external_id("a/b"));
         assert!(!valid_external_id(&"a".repeat(65)));
+    }
+
+    // trace: TD-1080 butir 2, KEPUTUSAN-2061 (UUID pilihan layanan huruf besar tetap terpetakan)
+    #[test]
+    fn uuid_shaped_service_ids_are_lowercased_and_other_ids_are_kept() {
+        let upper = "0193A1B2-C3D4-7E5F-8A9B-0C1D2E3F4A5B";
+        assert_eq!(
+            canonical_service_external_id(upper),
+            "0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b"
+        );
+        let lower = "0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b";
+        assert_eq!(canonical_service_external_id(lower), lower);
+        // Bukan bentuk UUID bertanda hubung: ID milik rekanan dibiarkan apa adanya (huruf tidak diubah).
+        for keep in [
+            "SVC-Umum",
+            "0193A1B2C3D47E5F8A9B0C1D2E3F4A5B",
+            "0193A1B2-C3D4-7E5F-8A9B-0C1D2E3F4A5",
+            "0193A1B2-C3D4-7E5F-8A9B-0C1D2E3F4A5BX",
+            "0193A1B2:C3D4-7E5F-8A9B-0C1D2E3F4A5B",
+            "0193A1B2-C3D4-7E5F-8A9B-0C1D2E3F4A5G",
+        ] {
+            assert_eq!(canonical_service_external_id(keep), keep);
+        }
+        let mut r = raw("s1", S, E);
+        r.service_external_id = upper;
+        let c = slot_changes(&[r.clone()], &[]).unwrap();
+        assert_eq!(c.upserts[0].service_external_id, lower);
+        assert_eq!(slot_snapshot(&[r]).unwrap()[0].service_external_id, lower);
     }
 
     #[test]

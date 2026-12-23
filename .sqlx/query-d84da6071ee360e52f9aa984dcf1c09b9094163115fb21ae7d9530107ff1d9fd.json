@@ -1,10 +1,21 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT partner_id, verification_status FROM app.health_worker WHERE id = $1 AND deleted_at IS NULL FOR UPDATE",
+  "query": "SELECT account_id, partner_id, verification_status FROM app.health_worker WHERE id = $1 AND deleted_at IS NULL FOR UPDATE",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
+        "name": "account_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "health_worker",
+            "name": "account_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
         "name": "partner_id",
         "type_info": "Uuid",
         "origin": {
@@ -15,7 +26,7 @@
         }
       },
       {
-        "ordinal": 1,
+        "ordinal": 2,
         "name": "verification_status",
         "type_info": "Text",
         "origin": {
@@ -33,8 +44,9 @@
     },
     "nullable": [
       false,
+      false,
       false
     ]
   },
-  "hash": "4f94ffb902af3e0e31ff7336f3aaacf2518fd7066eedac1e642076bd317a7600"
+  "hash": "d84da6071ee360e52f9aa984dcf1c09b9094163115fb21ae7d9530107ff1d9fd"
 }

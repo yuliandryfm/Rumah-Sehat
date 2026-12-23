@@ -34,6 +34,14 @@
 //! transaksi pemberian sub-peran sensitif, antrean `notification_admin_email` terpisah, dan `AdminNotificationJobs`
 //! memeriksa ulang penerima serta membaca rincian pemberian (pemberi, penerima, sub-peran, waktu WIB) saat kirim. Tautan
 //! email ke Back Office (`NOTICE_BACKOFFICE_APP_LINK`).
+//!
+//! US-1003 bagian tenaga kesehatan (TD-1003): `api::notify_practitioner` menulis email (antrean
+//! `notification_practitioner_email`, tautan `NOTICE_PRACTITIONER_APP_LINK`) dan notifikasi di dalam aplikasi di
+//! transaksi pemanggil, hanya untuk akun tenaga kesehatan (berkas `practitioner`). Endpoint
+//! `/practitioner/v1/notifications` (berkas `http`) memakai use case kotak notifikasi yang sama dengan pasien, dibatasi
+//! akun pemanggil. Kejadian
+//! terpasang: keputusan verifikasi tenaga kesehatan (US-203 AC1/AC3); sesi konsultasi baru (US-304 AC2) siap dipanggil
+//! modul `ordering`.
 
 mod admin;
 pub mod api;
@@ -44,6 +52,7 @@ mod inbox;
 mod jobs;
 mod mail;
 mod policy;
+mod practitioner;
 mod receipt;
 mod recipient;
 mod repo;
@@ -56,4 +65,10 @@ use authz::PolicyRouter;
 /// Rute API pasien modul ini (`openapi/pasien.json`), masing-masing dengan kebijakannya (KEPUTUSAN-127).
 pub(crate) fn patient_router() -> PolicyRouter<AppState> {
     http::router()
+}
+
+/// Rute API aplikasi tenaga kesehatan modul ini (`openapi/nakes.json`, `/practitioner/v1`): kotak notifikasi tenaga
+/// kesehatan (US-1003, TD-1003), hanya akun tenaga kesehatan.
+pub(crate) fn practitioner_router() -> PolicyRouter<AppState> {
+    http::practitioner_router()
 }

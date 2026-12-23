@@ -7,3 +7,9 @@ use authz::Policy;
 pub(super) fn own_inbox() -> Policy {
     Policy::patient()
 }
+
+/// Kotak notifikasi tenaga kesehatan sendiri (US-1003, TD-1003): hanya akun tenaga kesehatan realm `nakes`; penerima
+/// selalu akun pemanggil, sama dengan [`own_inbox`].
+pub(super) fn own_practitioner_inbox() -> Policy {
+    Policy::health_worker()
+}

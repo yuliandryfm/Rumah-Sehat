@@ -1261,6 +1261,11 @@ pub struct NoticeEmailConfig {
     /// `NOTICE_SUPPORT_CONTACT` yang sama. Tanpa nilai bawaan; `None` bila salah satunya tidak diisi, sehingga pekerja
     /// email admin mati dan job `notification_admin_email` tetap antre (gagal-tertutup, pola KEPUTUSAN-1292).
     pub admin_branding: Option<email_template::Branding>,
+    /// Email tenaga kesehatan (US-1003, TD-1003): `NOTICE_PRACTITIONER_APP_LINK` (aplikasi tenaga kesehatan) dan
+    /// `NOTICE_SUPPORT_CONTACT` yang sama. Tanpa nilai bawaan; `None` bila salah satunya tidak diisi, sehingga pekerja
+    /// email tenaga kesehatan mati dan job `notification_practitioner_email` tetap antre (gagal-tertutup, pola
+    /// KEPUTUSAN-1292).
+    pub practitioner_branding: Option<email_template::Branding>,
 }
 
 /// `SES_TIMEOUT_MS` (bawaan 8000): 1 ms sampai [`ses::MAX_TIMEOUT`] (9 detik), ditolak saat start bila di luar itu.
@@ -1290,6 +1295,14 @@ fn notice_corporate_branding(
 /// [`notice_branding`].
 fn notice_admin_branding(env: &EnvSource) -> Result<Option<email_template::Branding>, ConfigError> {
     branding_from(env, "NOTICE_BACKOFFICE_APP_LINK")
+}
+
+/// `NOTICE_PRACTITIONER_APP_LINK` dan `NOTICE_SUPPORT_CONTACT` (email tenaga kesehatan); aturan sama dengan
+/// [`notice_branding`].
+fn notice_practitioner_branding(
+    env: &EnvSource,
+) -> Result<Option<email_template::Branding>, ConfigError> {
+    branding_from(env, "NOTICE_PRACTITIONER_APP_LINK")
 }
 
 fn branding_from(
@@ -1542,6 +1555,7 @@ impl NoticeEmailConfig {
             branding: notice_branding(env)?,
             corporate_branding: notice_corporate_branding(env)?,
             admin_branding: notice_admin_branding(env)?,
+            practitioner_branding: notice_practitioner_branding(env)?,
         }))
     }
 
@@ -3057,6 +3071,42 @@ mod tests {
             ]))
             .unwrap_err();
             assert_eq!(e.name(), "NOTICE_BACKOFFICE_APP_LINK");
+            assert!(!format!("{e} {e:?}").contains("rahasia"));
+        }
+    }
+
+    // trace: US-1003 bagian tenaga kesehatan, TD-1003: tautan email tenaga kesehatan ke aplikasi tenaga kesehatan
+    // terpisah, tanpa nilai bawaan; nilai tidak sah ditolak saat start tanpa mencetak nilainya.
+    #[test]
+    fn practitioner_branding_has_its_own_link_and_no_default() {
+        let patient = ("NOTICE_APP_LINK", "https://pasien.example.test/buka");
+        let practitioner = (
+            "NOTICE_PRACTITIONER_APP_LINK",
+            "https://nakes.example.test/buka",
+        );
+        let contact = ("NOTICE_SUPPORT_CONTACT", "bantuan@example.test");
+        for (extra, patient_on, practitioner_on) in [
+            (vec![patient, contact], true, false),
+            (vec![practitioner], false, false),
+            (vec![practitioner, contact], false, true),
+            (vec![patient, practitioner, contact], true, true),
+        ] {
+            let c = NoticeEmailConfig::load(&notice_env(&extra))
+                .unwrap()
+                .unwrap();
+            assert_eq!(c.branding.is_some(), patient_on);
+            assert_eq!(c.practitioner_branding.is_some(), practitioner_on);
+        }
+        for bad in [
+            "http://nakes.example.test/rahasia",
+            "https://nakes.example.test/x?token=rahasia",
+        ] {
+            let e = NoticeEmailConfig::load(&notice_env(&[
+                ("NOTICE_PRACTITIONER_APP_LINK", bad),
+                contact,
+            ]))
+            .unwrap_err();
+            assert_eq!(e.name(), "NOTICE_PRACTITIONER_APP_LINK");
             assert!(!format!("{e} {e:?}").contains("rahasia"));
         }
     }

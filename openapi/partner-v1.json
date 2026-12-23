@@ -588,7 +588,7 @@
           {
             "name": "service_external_id",
             "in": "path",
-            "description": "ID layanan di sistem rekanan.",
+            "description": "ID pilihan layanan Ruang Sehat dari onboarding (KEPUTUSAN-2061; UUID huruf besar diperlakukan sama dengan huruf kecil).",
             "required": true,
             "schema": {
               "type": "string",
@@ -1677,7 +1677,8 @@
         "required": [
           "upserted_count",
           "removed_count",
-          "synced_at"
+          "synced_at",
+          "unmapped_service_external_ids"
         ],
         "properties": {
           "removed_count": {
@@ -1692,6 +1693,14 @@
             "format": "date-time",
             "description": "Waktu sinkron (jam server).",
             "example": "2027-03-01T02:00:00Z"
+          },
+          "unmapped_service_external_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "ID layanan di pesan ini (layanan dari slot yang disimpan) yang bukan ID pilihan layanan klinik/lab Ruang Sehat\nmilik rekanan ini: slotnya tersimpan, tetapi tidak tampil ke pasien dan tidak dapat dipesan sampai rekanan\nmengirim ulang slot itu dengan `service_external_id` = ID pilihan layanan yang diberikan saat onboarding\n(KEPUTUSAN-2061). Kosong bila semua terpetakan. Unik, urut naik.",
+            "example": []
           },
           "upserted_count": {
             "type": "integer",
@@ -1764,8 +1773,8 @@
           },
           "service_external_id": {
             "type": "string",
-            "description": "ID layanan di sistem rekanan.",
-            "example": "svc-umum",
+            "description": "ID pilihan layanan Ruang Sehat yang diberikan saat onboarding (KEPUTUSAN-2061; UUID, huruf besar disimpan\nsebagai huruf kecil). ID lain tetap disimpan, tetapi slotnya tidak tampil ke pasien (lihat\n`unmapped_service_external_ids` di respons).",
+            "example": "0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b",
             "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
           },
           "start_at": {

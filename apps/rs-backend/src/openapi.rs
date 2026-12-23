@@ -190,7 +190,8 @@ pub struct BackofficeApiDoc;
     ),
     tags(
         (name = "registration", description = "Pendaftaran tenaga kesehatan dan pilihan klinik penaung (US-202)"),
-        (name = "verification", description = "Status verifikasi dan unggah berkas STR/SIP oleh tenaga kesehatan sendiri (US-202 AC2)")
+        (name = "verification", description = "Status verifikasi dan unggah berkas STR/SIP oleh tenaga kesehatan sendiri (US-202 AC2)"),
+        (name = "notification", description = "Kotak notifikasi tenaga kesehatan di dalam aplikasi: daftar urut terbaru, belum dibaca, tandai dibaca (US-1003, TD-1003)")
     ),
     modifiers(&BearerAuth)
 )]

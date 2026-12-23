@@ -7,11 +7,13 @@
 //! - Format dapat dibaca mesin: dokumen JSON ([`build_document`]). Format dapat dibaca orang `[TIDAK DIKETAHUI]`
 //!   (bentuknya belum ditetapkan dokumen; PDF butuh dependensi baru, HTML butuh perluasan CHECK `mime_type`): belum
 //!   dibuat dan tidak ada di kontrak.
-//! - Isi: profil, identitas, dan anggota keluarga dari modul `profile`. Kategori lain di US-1604 AC1 (transaksi, isi
-//!   chat, catatan konsultasi, resep, hasil lab) belum ada di sistem sehingga tidak ada datanya. Data yang sudah ada
-//!   di modul lain tetapi belum disusun (tiket keluhan, riwayat persetujuan, berkas dokumen identitas, kepesertaan
-//!   program perusahaan) dan rekam jejak pemrosesan dari audit dinyatakan terang di `omitted_categories`
-//!   ([`OMITTED_CATEGORIES`], usulan TD US-1604-A).
+//! - Isi: profil, identitas, dan anggota keluarga dari modul `profile`. Kategori lain di US-1604 AC1 (isi chat,
+//!   catatan konsultasi, resep) belum ada di sistem sehingga tidak ada datanya. Data yang sudah ada di modul lain
+//!   tetapi belum disusun (tiket keluhan, riwayat persetujuan, berkas dokumen identitas, kepesertaan program
+//!   perusahaan, pendaftaran klinik/lab dan pesanan konsultasi beserta pembayarannya, hasil lab, kotak notifikasi) dan
+//!   rekam jejak pemrosesan dari audit dinyatakan terang di `omitted_categories` ([`OMITTED_CATEGORIES`], usulan TD
+//!   US-1604-A; KEPUTUSAN-1752). Setiap kategori baru yang mulai tersimpan di sistem wajib masuk salinan atau daftar
+//!   ini.
 
 use super::dsr_domain::DataSubjectRequestType;
 use serde_json::{Value, json};
@@ -48,6 +50,26 @@ pub(super) const OMITTED_CATEGORIES: &[(&str, &str, &str)] = &[
         "corporate_program_participation",
         "not_yet_included",
         "Data kepesertaan program perusahaan dan pesanan perusahaan yang memuat Anda belum disertakan di salinan ini.",
+    ),
+    (
+        "clinic_lab_registrations",
+        "not_yet_included",
+        "Riwayat pendaftaran klinik dan lab beserta pembayaran dan bukti bayarnya tersimpan di modul pemesanan dan pembayaran, belum disertakan di salinan ini.",
+    ),
+    (
+        "consultation_bookings",
+        "not_yet_included",
+        "Pesanan sesi konsultasi beserta keluhan awal dan pembayarannya tersimpan di modul pemesanan, konsultasi, dan pembayaran, belum disertakan di salinan ini.",
+    ),
+    (
+        "lab_results",
+        "not_yet_included",
+        "Hasil lab dan riwayat koreksinya tersimpan di modul hasil lab dan dapat dilihat serta diunduh di aplikasi, belum disertakan di salinan ini.",
+    ),
+    (
+        "in_app_notifications",
+        "not_yet_included",
+        "Isi kotak notifikasi di dalam aplikasi belum disertakan di salinan ini.",
     ),
     (
         "processing_history",
@@ -265,6 +287,7 @@ mod tests {
         assert!(!still_downloadable(ready, ready + Duration::days(8)));
     }
 
+    // trace: US-1604 AC1 (KEPUTUSAN-1752: kategori yang belum disusun dinyatakan terang)
     #[test]
     fn document_is_json_with_profile_identity_family_and_declared_omissions() {
         let id = foundation::new_id();
@@ -312,10 +335,15 @@ mod tests {
                 "consent_records",
                 "identity_document",
                 "corporate_program_participation",
+                "clinic_lab_registrations",
+                "consultation_bookings",
+                "lab_results",
+                "in_app_notifications",
                 "processing_history"
             ]
         );
-        assert_eq!(v["omitted_categories"][4]["reason"], "not_yet_available");
+        assert_eq!(v["omitted_categories"][8]["reason"], "not_yet_available");
+        assert_eq!(v["omitted_categories"][5]["reason"], "not_yet_included");
         assert_eq!(v["omitted_categories"][0]["reason"], "not_yet_included");
     }
 }

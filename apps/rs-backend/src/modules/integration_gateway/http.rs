@@ -80,8 +80,13 @@ pub(super) struct SlotUpsertDto {
         example = "slot-20270301-0900"
     )]
     external_id: String,
-    /// ID layanan di sistem rekanan.
-    #[schema(pattern = "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$", example = "svc-umum")]
+    /// ID pilihan layanan Ruang Sehat yang diberikan saat onboarding (KEPUTUSAN-2061; UUID, huruf besar disimpan
+    /// sebagai huruf kecil). ID lain tetap disimpan, tetapi slotnya tidak tampil ke pasien (lihat
+    /// `unmapped_service_external_ids` di respons).
+    #[schema(
+        pattern = "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$",
+        example = "0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b"
+    )]
     service_external_id: String,
     /// Waktu mulai, RFC 3339 dengan offset zona.
     #[schema(format = DateTime, example = "2027-03-01T09:00:00+07:00")]
@@ -173,6 +178,12 @@ pub(super) struct SlotSyncResultDto {
     /// Waktu sinkron (jam server).
     #[schema(format = DateTime, example = "2027-03-01T02:00:00Z")]
     synced_at: String,
+    /// ID layanan di pesan ini (layanan dari slot yang disimpan) yang bukan ID pilihan layanan klinik/lab Ruang Sehat
+    /// milik rekanan ini: slotnya tersimpan, tetapi tidak tampil ke pasien dan tidak dapat dipesan sampai rekanan
+    /// mengirim ulang slot itu dengan `service_external_id` = ID pilihan layanan yang diberikan saat onboarding
+    /// (KEPUTUSAN-2061). Kosong bila semua terpetakan. Unik, urut naik.
+    #[schema(example = json!([]))]
+    unmapped_service_external_ids: Vec<String>,
 }
 
 /// Slot aktif rekanan pemanggil.
@@ -507,7 +518,7 @@ async fn slot_changes(
     operation_id = "partner_slot_snapshot",
     security(("bearer" = [])),
     params(
-        ("service_external_id" = String, Path, pattern = "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$", description = "ID layanan di sistem rekanan."),
+        ("service_external_id" = String, Path, pattern = "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$", description = "ID pilihan layanan Ruang Sehat dari onboarding (KEPUTUSAN-2061; UUID huruf besar diperlakukan sama dengan huruf kecil)."),
         ("Idempotency-Key" = String, Header, description = "Kunci unik per pesan dari rekanan: 1-128 karakter ASCII terlihat.")
     ),
     request_body(content = SlotSnapshotRequest, content_type = "application/json", description = "Maks. 524.288 byte."),
@@ -592,7 +603,8 @@ async fn slot_snapshot(
                 request_hash: inbound.hash,
             },
             SyncMessage::Snapshot {
-                service_external_id,
+                // Bentuk sama dengan isian slot (UUID huruf kecil), agar cakupan hapus snapshot sama dengan yang disimpan.
+                service_external_id: domain::canonical_service_external_id(&service_external_id),
                 slots,
             },
         )

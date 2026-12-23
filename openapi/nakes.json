@@ -400,6 +400,285 @@
         ]
       }
     },
+    "/practitioner/v1/notifications": {
+      "get": {
+        "tags": [
+          "notification"
+        ],
+        "summary": "Kotak notifikasi tenaga kesehatan pemanggil, terbaru lebih dulu, dengan tanda dibaca (US-1003, TD-1003).",
+        "operationId": "practitioner_notification_list",
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Cursor dari `data.next_cursor` halaman sebelumnya (UUID).",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Jumlah item (1-100, bawaan 20).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "maximum": 100,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Halaman kotak notifikasi milik pemanggil.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PractitionerNotificationListEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah atau bukan realm nakes, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Parameter tidak valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Galat tak terduga.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/practitioner/v1/notifications/read-all": {
+      "post": {
+        "tags": [
+          "notification"
+        ],
+        "summary": "Menandai semua notifikasi tenaga kesehatan pemanggil yang belum dibaca sudah dibaca.",
+        "operationId": "practitioner_notification_mark_all_read",
+        "responses": {
+          "200": {
+            "description": "Notifikasi belum dibaca ditandai dibaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MarkedAllReadEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah atau bukan realm nakes, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Galat tak terduga.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/practitioner/v1/notifications/unread-count": {
+      "get": {
+        "tags": [
+          "notification"
+        ],
+        "summary": "Jumlah notifikasi tenaga kesehatan pemanggil yang belum dibaca.",
+        "operationId": "practitioner_notification_unread_count",
+        "responses": {
+          "200": {
+            "description": "Jumlah belum dibaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnreadCountEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah atau bukan realm nakes, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Galat tak terduga.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/practitioner/v1/notifications/{notification_id}/read": {
+      "post": {
+        "tags": [
+          "notification"
+        ],
+        "summary": "Menandai satu notifikasi milik tenaga kesehatan pemanggil sudah dibaca. Idempoten. Milik akun lain dijawab 404.",
+        "operationId": "practitioner_notification_mark_read",
+        "parameters": [
+          {
+            "name": "notification_id",
+            "in": "path",
+            "description": "ID notifikasi (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Ditandai dibaca (atau sudah sebelumnya).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MarkedReadEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah atau bukan realm nakes, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Notifikasi tidak ada atau bukan milik akun ini (KU-03).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Galat tak terduga.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/practitioner/v1/registrations": {
       "post": {
         "tags": [
@@ -860,6 +1139,79 @@
         },
         "additionalProperties": false
       },
+      "MarkedAllReadDto": {
+        "type": "object",
+        "description": "Hasil tandai semua dibaca.",
+        "required": [
+          "marked_count",
+          "has_more"
+        ],
+        "properties": {
+          "has_more": {
+            "type": "boolean",
+            "description": "Masih ada notifikasi belum dibaca (lebih dari 1000 per permintaan); kirim ulang permintaan."
+          },
+          "marked_count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Jumlah notifikasi yang baru ditandai dibaca oleh permintaan ini.",
+            "example": 2,
+            "minimum": 0
+          }
+        }
+      },
+      "MarkedAllReadEnvelope": {
+        "type": "object",
+        "description": "Hasil tandai semua dibaca.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/MarkedAllReadDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "MarkedReadDto": {
+        "type": "object",
+        "description": "Notifikasi yang ditandai dibaca.",
+        "required": [
+          "notification_id",
+          "read_at"
+        ],
+        "properties": {
+          "notification_id": {
+            "type": "string",
+            "example": "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b"
+          },
+          "read_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Waktu pertama ditandai dibaca (penandaan ulang mengembalikan waktu yang sama).",
+            "example": "2027-03-01T03:05:00Z"
+          }
+        }
+      },
+      "MarkedReadEnvelope": {
+        "type": "object",
+        "description": "Notifikasi yang ditandai dibaca.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/MarkedReadDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
       "PractitionerNameValueDto": {
         "type": "object",
         "description": "Pasangan nama-nilai (field formulir POST atau header PUT); bagian dari tanda tangan URL unggah: tanpa `Debug`.",
@@ -873,6 +1225,115 @@
           },
           "value": {
             "type": "string"
+          }
+        }
+      },
+      "PractitionerNotificationDto": {
+        "type": "object",
+        "description": "Satu notifikasi di kotak notifikasi tenaga kesehatan. Tanpa teks jadi: aplikasi tenaga kesehatan menampilkan judul\ndan isi dari `template_code`. Isi tidak pernah memuat nama pasien, keluhan, data kesehatan, kode alasan, atau nomor\nSTR/SIP (AB-73, API-05).",
+        "required": [
+          "notification_id",
+          "event_type",
+          "template_code",
+          "target_type",
+          "target_id",
+          "created_at",
+          "is_read",
+          "read_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Waktu kejadian (jam server).",
+            "example": "2027-03-01T03:00:00Z"
+          },
+          "event_type": {
+            "type": "string",
+            "description": "Kejadian: `practitioner_verification_approved`, `practitioner_verification_rejected` (pengajuan verifikasi\ndiputuskan Verifikator; alasan penolakan dibaca di `GET /practitioner/v1/me/verification`),\n`practitioner_consultation_booked` (sesi konsultasi baru terkonfirmasi), `practitioner_consultation_booked_started`\n(sesi terkonfirmasi setelah jam mulai; pasien sudah menunggu) (daftar bertambah).",
+            "example": "practitioner_verification_rejected"
+          },
+          "is_read": {
+            "type": "boolean",
+            "description": "Sudah dibaca."
+          },
+          "notification_id": {
+            "type": "string",
+            "example": "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b"
+          },
+          "read_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Waktu pertama ditandai dibaca; `null` bila belum.",
+            "example": null
+          },
+          "target_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "ID tujuan saat diketuk (keputusan verifikasi atau pesanan konsultasi); `null` bila tanpa tujuan.",
+            "example": "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2c"
+          },
+          "target_type": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Jenis tujuan saat diketuk: `health_worker_verification_decision` (buka layar status verifikasi) atau\n`consultation_booking` (pesanan konsultasi; ID = `patient_order.id`) (daftar bertambah); `null` bila tanpa tujuan.",
+            "example": "health_worker_verification_decision"
+          },
+          "template_code": {
+            "type": "string",
+            "description": "Kode templat teks yang ditampilkan aplikasi.",
+            "example": "practitioner_verification_rejected"
+          }
+        }
+      },
+      "PractitionerNotificationListData": {
+        "type": "object",
+        "description": "`data` daftar berpaginasi kursor, sama dengan `envelope::ItemPage`.",
+        "required": [
+          "items",
+          "next_cursor",
+          "has_more"
+        ],
+        "properties": {
+          "has_more": {
+            "type": "boolean",
+            "description": "Apakah masih ada data setelah halaman ini."
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PractitionerNotificationDto"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Cursor halaman berikutnya; `null` bila tidak ada."
+          }
+        }
+      },
+      "PractitionerNotificationListEnvelope": {
+        "type": "object",
+        "description": "Halaman kotak notifikasi tenaga kesehatan (ADR-034 butir 3).",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/PractitionerNotificationListData"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
           }
         }
       },
@@ -982,6 +1443,36 @@
           }
         }
       },
+      "UnreadCountDto": {
+        "type": "object",
+        "description": "Jumlah notifikasi belum dibaca.",
+        "required": [
+          "unread_count"
+        ],
+        "properties": {
+          "unread_count": {
+            "type": "integer",
+            "format": "int64",
+            "example": 2
+          }
+        }
+      },
+      "UnreadCountEnvelope": {
+        "type": "object",
+        "description": "Jumlah notifikasi belum dibaca.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/UnreadCountDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
       "VerificationCreatedEnvelope": {
         "type": "object",
         "description": "Bentuk dokumentasi respons dokumen tercatat.",
@@ -1075,6 +1566,10 @@
     {
       "name": "verification",
       "description": "Status verifikasi dan unggah berkas STR/SIP oleh tenaga kesehatan sendiri (US-202 AC2)"
+    },
+    {
+      "name": "notification",
+      "description": "Kotak notifikasi tenaga kesehatan di dalam aplikasi: daftar urut terbaru, belum dibaca, tandai dibaca (US-1003, TD-1003)"
     }
   ]
 }

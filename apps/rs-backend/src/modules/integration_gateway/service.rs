@@ -119,6 +119,33 @@ pub(super) async fn sync(
         .await
         .map_err(catalog_error)?,
     };
+    // TD-1080 butir 2: layanan yang slotnya disimpan tetapi tidak terpetakan ke pilihan layanan Ruang Sehat
+    // (KEPUTUSAN-2061) dikembalikan ke rekanan, tidak lagi tersembunyi diam-diam.
+    let mut saved_services: Vec<String> = match &message {
+        SyncMessage::Changes(c) => c
+            .upserts
+            .iter()
+            .map(|s| s.service_external_id.clone())
+            .collect(),
+        SyncMessage::Snapshot {
+            service_external_id,
+            slots,
+        } if !slots.is_empty() => vec![service_external_id.clone()],
+        SyncMessage::Snapshot { .. } => Vec::new(),
+    };
+    saved_services.sort_unstable();
+    saved_services.dedup();
+    let unmapped = catalog::unmapped_slot_services(&mut tx, client.scope(), &saved_services)
+        .await
+        .map_err(catalog_error)?;
+    if !unmapped.is_empty() {
+        // Tanpa nilai ID dari pesan rekanan di log; jumlah saja.
+        tracing::warn!(
+            partner_id = %client.partner_id(),
+            unmapped_services = unmapped.len(),
+            "partner_slot_unmapped_service"
+        );
+    }
     let expires_at = now
         .checked_add(IDEMPOTENCY_TTL)
         .ok_or(GatewayError::Internal("idempotency_expiry"))?;
@@ -129,6 +156,7 @@ pub(super) async fn sync(
         "upserted_count": counts.upserted,
         "removed_count": counts.removed,
         "synced_at": synced_at,
+        "unmapped_service_external_ids": unmapped,
     });
     repo::insert_key(
         &mut tx,

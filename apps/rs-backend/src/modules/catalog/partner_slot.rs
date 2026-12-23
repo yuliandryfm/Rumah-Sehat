@@ -218,6 +218,37 @@ pub(crate) async fn replace_service_slots(
     Ok(SlotSyncCounts { upserted, removed })
 }
 
+/// ID layanan di `service_external_ids` yang BUKAN ID pilihan layanan klinik/lab Ruang Sehat milik rekanan pemanggil
+/// (TD-1080 butir 2, KEPUTUSAN-2061): pilihan layanan dan jenis layanannya tidak terhapus dan jenis layanannya bukan
+/// paket korporat, syarat yang sama dengan jadwal pasien (`patient_booking::registration_offer`, tanpa status
+/// rekanan yang dapat berubah sesudah sinkron). Slot layanan seperti itu tersimpan tetapi tidak pernah tampil ke pasien
+/// dan tidak dapat dipesan; hasilnya dikembalikan ke rekanan agar kesalahan pemetaan saat onboarding terlihat. Unik,
+/// urut naik. Di transaksi pemanggil.
+pub(crate) async fn unmapped_service_ids(
+    conn: &mut PgConnection,
+    scope: &PartnerScope,
+    service_external_ids: &[String],
+) -> Result<Vec<String>, CatalogError> {
+    if service_external_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    sqlx::query_scalar!(
+        r#"SELECT DISTINCT u.sid AS "sid!"
+             FROM unnest($2::text[]) AS u(sid)
+            WHERE NOT EXISTS (
+                  SELECT 1 FROM app.partner_service_offer o
+                    JOIN app.service_type st
+                         ON st.id = o.service_type_id AND st.deleted_at IS NULL AND st.package_kind IS NULL
+                   WHERE o.partner_id = $1 AND o.deleted_at IS NULL AND o.id::text = u.sid)
+            ORDER BY 1"#,
+        scope.partner_id(),
+        service_external_ids,
+    )
+    .fetch_all(&mut *conn)
+    .await
+    .map_err(db)
+}
+
 /// Rekanan `partner_id` boleh memakai Partner Integration API (US-1401; usulan gagal-tertutup, menunggu konfirmasi
 /// owner): belum terhapus lunak, status siklus `pending_verification` (uji integrasi saat onboarding) atau `active`,
 /// dan status integrasi bukan `inactive` (dinonaktifkan admin, US-1405 AC1). Rekanan `inactive` atau `rejected` ditolak.

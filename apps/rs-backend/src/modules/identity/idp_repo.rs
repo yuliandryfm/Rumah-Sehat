@@ -501,6 +501,40 @@ pub(super) async fn active_patient_email(
     .map_err(map_db)
 }
 
+/// Email akun tenaga kesehatan yang boleh menerima notifikasi (US-1003, TD-1003): jenis `health_worker` realm `nakes`,
+/// `active`, belum dihapus lunak dan belum dianonimkan. Satu pernyataan, hanya SELECT; tidak pernah ditulis ke log.
+pub(super) async fn active_health_worker_email(
+    pool: &sqlx::PgPool,
+    account_id: Uuid,
+) -> Result<Option<String>, RepoError> {
+    sqlx::query_scalar!(
+        "SELECT email FROM app.account \
+          WHERE id = $1 AND idp_realm = 'nakes' AND account_type = 'health_worker' AND deleted_at IS NULL \
+            AND status = 'active' AND anonymized_at IS NULL",
+        account_id,
+    )
+    .fetch_optional(pool)
+    .await
+    .map_err(map_db)
+}
+
+/// Akun `account_id` adalah tenaga kesehatan realm `nakes` yang belum dihapus lunak dan belum dianonimkan (status
+/// aktivasi apa pun), dibaca di transaksi pemanggil; hanya SELECT.
+pub(super) async fn health_worker_account_exists(
+    conn: &mut sqlx::PgConnection,
+    account_id: Uuid,
+) -> Result<bool, RepoError> {
+    sqlx::query_scalar!(
+        r#"SELECT EXISTS (SELECT 1 FROM app.account
+                           WHERE id = $1 AND idp_realm = 'nakes' AND account_type = 'health_worker'
+                             AND deleted_at IS NULL AND anonymized_at IS NULL) AS "exists!""#,
+        account_id,
+    )
+    .fetch_one(conn)
+    .await
+    .map_err(map_db)
+}
+
 /// Email akun HR korporat yang boleh menerima email aplikasi korporat (CR-047 Paket 4, KEPUTUSAN-1290): jenis
 /// `corporate_admin` realm `korporat`, `active`, belum dihapus lunak dan belum dianonimkan. Satu pernyataan, hanya
 /// SELECT; tidak pernah ditulis ke log.

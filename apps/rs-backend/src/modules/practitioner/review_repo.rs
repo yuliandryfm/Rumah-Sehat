@@ -99,8 +99,10 @@ pub(super) async fn health_worker(
     .await
 }
 
-/// Status dan klinik profil hidup, dengan kunci baris `FOR UPDATE` (keputusan pertama menang, TC-US-203-5).
+/// Status, klinik, dan akun profil hidup, dengan kunci baris `FOR UPDATE` (keputusan pertama menang, TC-US-203-5).
+/// Akun = penerima pemberitahuan keputusan (US-203 AC3, TD-1003).
 pub(super) struct LockedHealthWorker {
+    pub(super) account_id: Uuid,
     pub(super) partner_id: Uuid,
     pub(super) verification_status: String,
 }
@@ -111,7 +113,7 @@ pub(super) async fn lock_health_worker(
 ) -> Result<Option<LockedHealthWorker>, sqlx::Error> {
     sqlx::query_as!(
         LockedHealthWorker,
-        "SELECT partner_id, verification_status FROM app.health_worker \
+        "SELECT account_id, partner_id, verification_status FROM app.health_worker \
           WHERE id = $1 AND deleted_at IS NULL FOR UPDATE",
         id,
     )

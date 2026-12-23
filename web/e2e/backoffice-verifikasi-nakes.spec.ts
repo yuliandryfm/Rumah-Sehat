@@ -2,7 +2,8 @@
 // langsung di database seperti hasil pendaftaran US-202 B1 (akun realm `nakes`, klinik penaung, STR dan SIP; satu
 // pengajuan tanpa berkas karena berkas menyusul di B2). Verifikator membuka antrean lewat menu, membuka detail,
 // mencatat konfirmasi afiliasi klinik (AC1), lalu menyetujui (AC1/AC2; tombol nonaktif sebelum syarat terpenuhi);
-// pengajuan lain ditolak dengan alasan dari daftar (AC3); peran lain tidak melihat menu dan ditolak. Data sintetis.
+// pengajuan lain ditolak dengan alasan dari daftar (AC3); setiap keputusan memberi tahu tenaga kesehatan lewat kotak
+// notifikasi dan antrean email tenaga kesehatan (TD-1003); peran lain tidak melihat menu dan ditolak. Data sintetis.
 //
 // Dijalankan hanya lewat `bash scripts/e2e-korporat.sh backoffice-verifikasi-nakes.spec.ts` (stack sekali pakai),
 // bukan oleh vitest atau scripts/verify.sh. Mode serial. Cuplikan desktop dan ponsel hanya bila `E2E_CUPLIKAN` diisi.
@@ -64,6 +65,25 @@ function pengajuan(nama: string, profesi: string, berkas: boolean): string {
     { l1: uuidv7(), l2: uuidv7(), h: nakes, f1: berkas ? berkasStr : "", f2: berkas ? berkasSip : "" },
   );
   return nakes;
+}
+
+/** Pemberitahuan tenaga kesehatan `nakes` (TD-1003): kode kejadian di kotak notifikasinya dan jumlah job emailnya. */
+function pemberitahuan(nakes: string): { kejadian: string; email: string } {
+  const db = E2E.dbSuperuser();
+  return {
+    kejadian: sql(
+      db,
+      `SELECT coalesce(string_agg(n.event_type, ',' ORDER BY n.created_at), '') FROM app.in_app_notification n
+         JOIN app.health_worker h ON h.account_id = n.recipient_account_id WHERE h.id = :'h'`,
+      { h: nakes },
+    ),
+    email: sql(
+      db,
+      `SELECT count(*) FROM app.job j JOIN app.health_worker h ON j.payload ->> 'account_id' = h.account_id::text
+        WHERE h.id = :'h' AND j.job_type = 'notification_practitioner_email'`,
+      { h: nakes },
+    ),
+  };
 }
 
 test.beforeAll(async ({ browser }) => {
@@ -141,6 +161,7 @@ test("NK-3: konfirmasi afiliasi dicatat lalu pengajuan disetujui", async () => {
   expect(
     sql(E2E.dbSuperuser(), "SELECT count(*) FROM app.health_worker_license WHERE health_worker_id = :'h' AND review_status = 'approved'", { h: lengkap }),
   ).toBe("2");
+  expect(pemberitahuan(lengkap)).toEqual({ kejadian: "practitioner_verification_approved", email: "1" });
   await cuplik(p, "06-detail-disetujui");
 });
 
@@ -151,6 +172,7 @@ test("NK-4: pengajuan ditolak dengan alasan dari daftar", async () => {
   const dialog = p.getByRole("alertdialog");
   await dialog.getByRole("button", { name: "Tolak pengajuan" }).click();
   await expect(dialog.getByText("Pilih alasan penolakan.")).toBeVisible();
+  expect(pemberitahuan(tanpaBerkas)).toEqual({ kejadian: "", email: "0" });
   await cuplik(p, "07-dialog-tolak");
   await dialog.getByLabel("Alasan penolakan").selectOption("sip_document_invalid");
   await dialog.getByRole("button", { name: "Tolak pengajuan" }).click();
@@ -160,6 +182,7 @@ test("NK-4: pengajuan ditolak dengan alasan dari daftar", async () => {
       h: tanpaBerkas,
     }),
   ).toBe("rejected:sip_document_invalid");
+  expect(pemberitahuan(tanpaBerkas)).toEqual({ kejadian: "practitioner_verification_rejected", email: "1" });
   await cuplik(p, "08-detail-ditolak");
 });
 

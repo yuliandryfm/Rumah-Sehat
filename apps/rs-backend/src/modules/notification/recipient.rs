@@ -2,7 +2,8 @@
 
 use crate::modules::corporate::api::CorporateDirectory;
 use crate::modules::identity::api::{
-    admin_notification_email, corporate_hr_notification_email, patient_notification_email,
+    admin_notification_email, corporate_hr_notification_email, health_worker_notification_email,
+    patient_notification_email,
 };
 use authz::CorporateClientStatus;
 use foundation::{Sensitive, Uuid};
@@ -119,6 +120,36 @@ impl AdminRecipientDirectory for AdminIdentityRecipientDirectory {
     fn email(&self, account_id: Uuid) -> RecipientFuture<'_> {
         Box::pin(async move {
             admin_notification_email(&self.pool, account_id)
+                .await
+                .map_err(|_| DirectoryError)
+        })
+    }
+}
+
+/// Sumber alamat email tenaga kesehatan (US-1003, TD-1003). Produksi: [`PractitionerIdentityRecipientDirectory`]; test
+/// dapat memakai tiruan.
+pub trait PractitionerRecipientDirectory: Send + Sync {
+    /// Alamat akun `account_id` bila akun itu saat ini tenaga kesehatan aktif realm `nakes`; `None` bila tidak (belum
+    /// aktivasi, dinonaktifkan, terhapus, dianonimkan, bukan tenaga kesehatan, alamat tidak sah).
+    fn email(&self, account_id: Uuid) -> RecipientFuture<'_>;
+}
+
+/// Alamat tenaga kesehatan dari api modul `identity` (dibaca segar saat kirim, tanpa cache).
+pub struct PractitionerIdentityRecipientDirectory {
+    pool: PgPool,
+}
+
+impl PractitionerIdentityRecipientDirectory {
+    /// Direktori atas pool database aplikasi.
+    pub fn new(pool: PgPool) -> Self {
+        Self { pool }
+    }
+}
+
+impl PractitionerRecipientDirectory for PractitionerIdentityRecipientDirectory {
+    fn email(&self, account_id: Uuid) -> RecipientFuture<'_> {
+        Box::pin(async move {
+            health_worker_notification_email(&self.pool, account_id)
                 .await
                 .map_err(|_| DirectoryError)
         })

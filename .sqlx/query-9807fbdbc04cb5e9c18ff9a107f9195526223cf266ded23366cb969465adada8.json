@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT email FROM app.account WHERE id = $1 AND idp_realm = 'nakes' AND account_type = 'health_worker' AND deleted_at IS NULL AND status = 'active' AND anonymized_at IS NULL",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "email",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "account",
+            "name": "email"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "9807fbdbc04cb5e9c18ff9a107f9195526223cf266ded23366cb969465adada8"
+}

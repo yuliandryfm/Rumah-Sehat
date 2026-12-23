@@ -865,3 +865,44 @@ fn admin_role_grant_values_are_escaped_validated_and_opaque() {
         "invalid_role_grant"
     );
 }
+
+// trace: US-1003 AC1 (tenaga kesehatan menerima email), US-203 AC3 (alasan dibaca di aplikasi), US-304 AC2, ADR-038
+// butir 11 (tanpa nama pasien, keluhan, atau waktu sesi), TD-1003 (tombol ke aplikasi tenaga kesehatan)
+#[test]
+fn practitioner_templates_point_to_practitioner_app_without_details() {
+    let all = [
+        catalog::practitioner_verification_decision(true),
+        catalog::practitioner_verification_decision(false),
+        catalog::practitioner_consultation_booked(false),
+        catalog::practitioner_consultation_booked(true),
+    ];
+    for (i, n) in all.iter().enumerate() {
+        assert!(catalog::all().contains(n));
+        assert_eq!(n.button_label(), catalog::PRACTITIONER_BUTTON_LABEL);
+        for other in all.iter().skip(i + 1) {
+            assert_ne!(n.subject(), other.subject());
+        }
+        let r = render(n, &Recipient::anonymous(), &branding());
+        assert!(
+            r.text
+                .contains("Buka aplikasi tenaga kesehatan: https://app.example.test/buka")
+        );
+        // Bukan email pasien: tombol aplikasi pasien tidak muncul.
+        assert!(!r.html.contains("Buka aplikasi Ruang Sehat"));
+        let hay = format!("{} {}", r.text, n.subject()).to_lowercase();
+        // Kode/label alasan, nomor izin, keluhan, dan jenis konsultasi hanya dibaca di aplikasi.
+        for banned in [
+            "str ",
+            "sip ",
+            "keluhan",
+            "chat",
+            "video",
+            "tidak valid",
+            "_invalid",
+            "wib",
+            "pukul",
+        ] {
+            assert!(!hay.contains(banned), "{banned}");
+        }
+    }
+}

@@ -821,3 +821,158 @@ async fn the_rate_limit_is_per_partner() {
     // Rekanan lain tidak terkena.
     assert_eq!(f.get("/partner/v1/slots/s-1", &tb).await.status, 404);
 }
+
+/// Pilihan layanan klinik/lab sintetis milik `partner_id`; `package_kind` = jenis paket korporat (bukan untuk jadwal
+/// pasien).
+async fn offer(pool: &PgPool, partner_id: Uuid, package_kind: Option<&str>) -> Uuid {
+    let type_id = new_id();
+    sqlx::query(
+        "INSERT INTO app.service_type (id, code, name, package_kind) VALUES ($1, $2, $3, $4)",
+    )
+    .bind(type_id)
+    .bind(format!("petakan_{}", &new_id().simple().to_string()[20..]))
+    .bind(format!("Layanan pemetaan {}", new_id().simple()))
+    .bind(package_kind)
+    .execute(pool)
+    .await
+    .unwrap();
+    let id = new_id();
+    sqlx::query(
+        "INSERT INTO app.partner_service_offer (id, partner_id, service_type_id) VALUES ($1, $2, $3)",
+    )
+    .bind(id)
+    .bind(partner_id)
+    .bind(type_id)
+    .execute(pool)
+    .await
+    .unwrap();
+    id
+}
+
+fn unmapped(r: &Resp) -> Vec<String> {
+    r.json()["data"]["unmapped_service_external_ids"]
+        .as_array()
+        .unwrap_or_else(|| panic!("tanpa unmapped_service_external_ids: {}", r.body))
+        .iter()
+        .map(|v| v.as_str().unwrap().to_owned())
+        .collect()
+}
+
+// trace: TD-1080 butir 2, KEPUTUSAN-2061 (slot dipetakan ke ID pilihan layanan; UUID huruf besar dinormalkan; ID
+// yang tidak terpetakan dikembalikan ke rekanan, tidak lagi tersembunyi diam-diam)
+#[tokio::test(flavor = "multi_thread")]
+async fn uppercase_offer_ids_are_mapped_and_unmapped_services_are_reported() {
+    let f = Fixture::new().await;
+    let c = new_client(&f.pool, "Asia/Jakarta").await;
+    let token = f.token(&c);
+    let mine = offer(&f.pool, c.partner_id, None).await;
+    let package = offer(&f.pool, c.partner_id, Some("mass_mcu")).await;
+    let deleted = offer(&f.pool, c.partner_id, None).await;
+    sqlx::query(
+        "UPDATE app.partner_service_offer SET deleted_at = now(), delete_reason = 'uji' WHERE id = $1",
+    )
+    .bind(deleted)
+    .execute(&f.pool)
+    .await
+    .unwrap();
+    // Pilihan layanan rekanan lain: bukan milik pemanggil, jadi tidak terpetakan.
+    let other_partner = partner(&f.pool, "Asia/Jakarta", "active").await;
+    let foreign = offer(&f.pool, other_partner, None).await;
+
+    let lower = mine.hyphenated().to_string();
+    let upper = lower.to_ascii_uppercase();
+    let k = key();
+    let body = json!({"upserts": [
+        slot("m-1", &upper),
+        slot("m-2", &lower),
+        slot("p-1", &package.hyphenated().to_string()),
+        slot("d-1", &deleted.hyphenated().to_string()),
+        slot("f-1", &foreign.hyphenated().to_string()),
+        slot("x-1", "svc-umum"),
+        slot("x-2", "svc-umum"),
+    ]});
+    let r = f.send("POST", CHANGES, &token, Some(&k), &body).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(r.json()["data"]["upserted_count"], 7);
+    let mut expected = vec![
+        package.hyphenated().to_string(),
+        deleted.hyphenated().to_string(),
+        foreign.hyphenated().to_string(),
+        "svc-umum".to_owned(),
+    ];
+    expected.sort();
+    assert_eq!(unmapped(&r), expected);
+    // UUID huruf besar disimpan dalam bentuk yang sama dengan ID pilihan layanan.
+    let stored: Vec<String> = active_slots(&f.pool, c.partner_id)
+        .await
+        .into_iter()
+        .filter(|s| s.0.starts_with("m-"))
+        .map(|s| s.1)
+        .collect();
+    assert_eq!(stored, vec![lower.clone(), lower.clone()]);
+    // Kiriman ulang: jawaban sama, termasuk daftar layanan tak terpetakan.
+    let again = f.send("POST", CHANGES, &token, Some(&k), &body).await;
+    assert_eq!(again.json()["data"], r.json()["data"]);
+
+    // Snapshot lewat path huruf besar menggantikan slot layanan yang sama (cakupan hapus memakai bentuk baku).
+    let snap = json!({"slots": [
+        {"external_id": "m-3", "start_at": "2027-03-02T10:00:00+07:00", "end_at": "2027-03-02T10:15:00+07:00"}
+    ]});
+    let r = f
+        .send(
+            "PUT",
+            &format!("/partner/v1/services/{upper}/slots"),
+            &token,
+            Some(&key()),
+            &snap,
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(r.json()["data"]["removed_count"], 2);
+    assert_eq!(unmapped(&r), Vec::<String>::new());
+    let mine_slots: Vec<(String, String)> = active_slots(&f.pool, c.partner_id)
+        .await
+        .into_iter()
+        .filter(|s| s.1 == lower)
+        .map(|s| (s.0, s.1))
+        .collect();
+    assert_eq!(mine_slots, vec![("m-3".to_owned(), lower.clone())]);
+
+    // Snapshot layanan tak terpetakan dilaporkan; snapshot kosong tidak menyimpan slot sehingga tidak dilaporkan.
+    let r = f
+        .send(
+            "PUT",
+            "/partner/v1/services/svc-umum/slots",
+            &token,
+            Some(&key()),
+            &json!({"slots": [
+                {"external_id": "u-1", "start_at": "2027-03-02T10:00:00+07:00", "end_at": "2027-03-02T10:15:00+07:00"}
+            ]}),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(unmapped(&r), vec!["svc-umum".to_owned()]);
+    let r = f
+        .send(
+            "PUT",
+            "/partner/v1/services/svc-umum/slots",
+            &token,
+            Some(&key()),
+            &json!({"slots": []}),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(unmapped(&r), Vec::<String>::new());
+    // Pesan yang hanya menghapus slot tidak menyimpan layanan apa pun.
+    let r = f
+        .send(
+            "POST",
+            CHANGES,
+            &token,
+            Some(&key()),
+            &json!({"removals": [{"external_id": "x-1"}]}),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(unmapped(&r), Vec::<String>::new());
+}

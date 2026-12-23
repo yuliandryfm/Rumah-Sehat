@@ -576,6 +576,14 @@ export interface components {
              */
             synced_at: string;
             /**
+             * @description ID layanan di pesan ini (layanan dari slot yang disimpan) yang bukan ID pilihan layanan klinik/lab Ruang Sehat
+             *     milik rekanan ini: slotnya tersimpan, tetapi tidak tampil ke pasien dan tidak dapat dipesan sampai rekanan
+             *     mengirim ulang slot itu dengan `service_external_id` = ID pilihan layanan yang diberikan saat onboarding
+             *     (KEPUTUSAN-2061). Kosong bila semua terpetakan. Unik, urut naik.
+             * @example []
+             */
+            unmapped_service_external_ids: string[];
+            /**
              * Format: int64
              * @description Slot baru atau diperbarui.
              * @example 1
@@ -613,8 +621,10 @@ export interface components {
              */
             external_id: string;
             /**
-             * @description ID layanan di sistem rekanan.
-             * @example svc-umum
+             * @description ID pilihan layanan Ruang Sehat yang diberikan saat onboarding (KEPUTUSAN-2061; UUID, huruf besar disimpan
+             *     sebagai huruf kecil). ID lain tetap disimpan, tetapi slotnya tidak tampil ke pasien (lihat
+             *     `unmapped_service_external_ids` di respons).
+             * @example 0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b
              */
             service_external_id: string;
             /**
@@ -1146,7 +1156,7 @@ export interface operations {
                 "Idempotency-Key": string;
             };
             path: {
-                /** @description ID layanan di sistem rekanan. */
+                /** @description ID pilihan layanan Ruang Sehat dari onboarding (KEPUTUSAN-2061; UUID huruf besar diperlakukan sama dengan huruf kecil). */
                 service_external_id: string;
             };
             cookie?: never;

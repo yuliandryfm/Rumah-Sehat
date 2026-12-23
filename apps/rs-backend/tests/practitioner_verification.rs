@@ -381,6 +381,42 @@ async fn subject_events(f: &Fixture, event_code: &str, action: &str, hw: Uuid) -
     .unwrap()
 }
 
+/// Pemberitahuan tenaga kesehatan `hw` (TD-1003): `(event_type, target_id)` kotak notifikasi akunnya, urut waktu, dan
+/// jumlah job email tenaga kesehatan untuk akun itu.
+async fn practitioner_notices(f: &Fixture, hw: Uuid) -> (Vec<(String, Uuid)>, i64) {
+    let rows: Vec<(String, Uuid)> = sqlx::query_as(
+        "SELECT n.event_type, n.target_id FROM app.in_app_notification n \
+           JOIN app.health_worker h ON h.account_id = n.recipient_account_id \
+          WHERE h.id = $1 ORDER BY n.created_at, n.id",
+    )
+    .bind(hw)
+    .fetch_all(&f.pool)
+    .await
+    .unwrap();
+    let jobs: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM app.job j JOIN app.health_worker h \
+             ON j.payload ->> 'account_id' = h.account_id::text \
+          WHERE h.id = $1 AND j.job_type = 'notification_practitioner_email'",
+    )
+    .bind(hw)
+    .fetch_one(&f.pool)
+    .await
+    .unwrap();
+    (rows, jobs)
+}
+
+/// ID keputusan terakhir tenaga kesehatan `hw`.
+async fn last_decision_id(f: &Fixture, hw: Uuid) -> Uuid {
+    sqlx::query_scalar(
+        "SELECT id FROM app.health_worker_verification_decision WHERE health_worker_id = $1 \
+          ORDER BY created_at DESC, id DESC LIMIT 1",
+    )
+    .bind(hw)
+    .fetch_one(&f.pool)
+    .await
+    .unwrap()
+}
+
 /// Jumlah baris outbox yang teks payload-nya memuat `needle`.
 async fn outbox_containing(f: &Fixture, needle: &str) -> i64 {
     sqlx::query_scalar!(
@@ -761,6 +797,8 @@ async fn approval_requires_affiliation_complete_files_and_valid_licenses() {
     assert_eq!(failed[0]["outcome"], "failure");
     assert_eq!(failed[0]["outcome_reason_code"], "affiliation_not_recorded");
     assert_event_complete(&failed[0], "e_10");
+    // TD-1003 negatif: keputusan yang ditolak aturan tidak memberi tahu tenaga kesehatan.
+    assert_eq!(practitioner_notices(&f, hw.id).await, (vec![], 0));
 
     // Berkas belum lengkap → 3172.
     let no_files = health_worker(
@@ -847,6 +885,17 @@ async fn approval_requires_affiliation_complete_files_and_valid_licenses() {
     assert_eq!(ok.len(), 1);
     assert_event_complete(&ok[0], "e_10");
     assert_eq!(ok[0]["tenant_id"], hw.partner.hyphenated().to_string());
+    // AC1 + TD-1003: tenaga kesehatan diberi tahu (di dalam aplikasi + email) di transaksi keputusan; tujuan = keputusan.
+    assert_eq!(
+        practitioner_notices(&f, hw.id).await,
+        (
+            vec![(
+                "practitioner_verification_approved".to_string(),
+                last_decision_id(&f, hw.id).await
+            )],
+            1
+        )
+    );
 
     // Setelah diputuskan, konfirmasi afiliasi tidak dapat dicatat lagi.
     let r = f.affiliation(&tok, hw.id).await;
@@ -883,6 +932,7 @@ async fn rejection_requires_a_listed_reason_and_old_affiliation_does_not_carry_o
         .await;
     assert_eq!(r.status, 422, "{}", r.body);
     assert!(decisions(&f, hw.id).await.is_empty());
+    assert_eq!(practitioner_notices(&f, hw.id).await, (vec![], 0));
 
     let r = f.reject(&tok, hw.id, "sip_document_invalid").await;
     assert_eq!(r.status, 200, "{}", r.body);
@@ -903,6 +953,25 @@ async fn rejection_requires_a_listed_reason_and_old_affiliation_does_not_carry_o
     let events = subject_events(&f, "e_10", "health_worker_verification_rejected", hw.id).await;
     assert_eq!(events.len(), 1);
     assert_event_complete(&events[0], "e_10");
+    // AC3 + TD-1003: tenaga kesehatan diberi tahu (di dalam aplikasi + email) tanpa kode alasan di pemberitahuan.
+    let rejected_decision = last_decision_id(&f, hw.id).await;
+    assert_eq!(
+        practitioner_notices(&f, hw.id).await,
+        (
+            vec![(
+                "practitioner_verification_rejected".to_string(),
+                rejected_decision
+            )],
+            1
+        )
+    );
+    let params: Value =
+        sqlx::query_scalar("SELECT params FROM app.in_app_notification WHERE target_id = $1")
+            .bind(rejected_decision)
+            .fetch_one(&f.pool)
+            .await
+            .unwrap();
+    assert_eq!(params, json!({}));
     let d = f.get(&format!("{BASE}/{}", hw.id), &tok).await.json();
     assert_eq!(
         d["data"]["last_decision"]["reason_code"],
@@ -926,6 +995,15 @@ async fn rejection_requires_a_listed_reason_and_old_affiliation_does_not_carry_o
     assert_eq!(f.affiliation(&tok, hw.id).await.status, 200);
     assert_eq!(f.approve(&tok, hw.id).await.status, 200);
     assert_eq!(decisions(&f, hw.id).await.len(), 2);
+    let (notices, jobs) = practitioner_notices(&f, hw.id).await;
+    assert_eq!(
+        notices.iter().map(|n| n.0.as_str()).collect::<Vec<_>>(),
+        [
+            "practitioner_verification_rejected",
+            "practitioner_verification_approved"
+        ]
+    );
+    assert_eq!(jobs, 2);
 }
 
 // trace: TC-US-203-5 (dua Verifikator bersamaan: keputusan pertama menang, yang kedua ditolak dan tercatat)
@@ -954,6 +1032,9 @@ async fn first_decision_wins_when_two_verifiers_decide_concurrently() {
         let loser = if ra.status == 409 { &ra } else { &rb };
         assert_eq!(code(loser), "3173");
         assert_eq!(decisions(&f, hw.id).await.len(), 1);
+        // Pihak kalah tidak memberi tahu: tepat satu pemberitahuan per keputusan (TD-1003).
+        let (notices, jobs) = practitioner_notices(&f, hw.id).await;
+        assert_eq!((notices.len(), jobs), (1, 1), "putaran {round}");
         let expected = if ra.status == 200 {
             "approved"
         } else {

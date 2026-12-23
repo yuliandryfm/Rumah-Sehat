@@ -445,6 +445,16 @@ async fn owner_downloads_own_copy_after_reauthentication_and_each_download_is_re
     assert!(omitted.contains(&"complaint_tickets"), "{omitted:?}");
     assert!(omitted.contains(&"consent_records"), "{omitted:?}");
     assert!(omitted.contains(&"processing_history"), "{omitted:?}");
+    // trace: US-1604 AC1 (KEPUTUSAN-1752): transaksi, konsultasi, dan hasil lab kini tersimpan di sistem, jadi
+    // dinyatakan terang selama belum disusun ke salinan.
+    for category in [
+        "clinic_lab_registrations",
+        "consultation_bookings",
+        "lab_results",
+        "in_app_notifications",
+    ] {
+        assert!(omitted.contains(&category), "{category}: {omitted:?}");
+    }
 
     let events = f.e12(package_id).await;
     assert_eq!(events.len(), 1);

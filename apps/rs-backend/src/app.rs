@@ -551,6 +551,7 @@ pub(crate) fn practitioner_router() -> PolicyRouter<AppState> {
         .merge(identity::practitioner_router())
         .merge(catalog::practitioner_router())
         .merge(practitioner::practitioner_router())
+        .merge(notification::practitioner_router())
 }
 
 /// Router API publik tanpa login (`openapi/public.json`, awalan `/v1/public/`: konten situs dan pendaftaran
@@ -1288,8 +1289,9 @@ mod tests {
     fn every_practitioner_route_is_listed_with_its_public_reason() {
         let router = practitioner_router();
         let entries: Vec<_> = router.registry().iter().collect();
-        // 1 pendaftaran tenaga kesehatan + 1 daftar klinik penaung (US-202 B1) + 3 layanan mandiri (US-202 B2)
-        assert_eq!(entries.len(), 5);
+        // 1 pendaftaran tenaga kesehatan + 1 daftar klinik penaung (US-202 B1) + 3 layanan mandiri (US-202 B2) + 4 kotak
+        // notifikasi tenaga kesehatan (US-1003, TD-1003)
+        assert_eq!(entries.len(), 9);
         for ((method, path), policy) in entries {
             assert!(path.starts_with("/practitioner/v1/"), "{path}");
             match (method.as_str(), path.as_str()) {
@@ -1305,7 +1307,11 @@ mod tests {
                 ),
                 ("GET", "/practitioner/v1/me/verification")
                 | ("POST", "/practitioner/v1/license-document-upload-slots")
-                | ("POST", "/practitioner/v1/license-documents") => {
+                | ("POST", "/practitioner/v1/license-documents")
+                | ("GET", "/practitioner/v1/notifications")
+                | ("GET", "/practitioner/v1/notifications/unread-count")
+                | ("POST", "/practitioner/v1/notifications/{notification_id}/read")
+                | ("POST", "/practitioner/v1/notifications/read-all") => {
                     assert_eq!(policy, &Policy::health_worker(), "{path}")
                 }
                 _ => panic!("rute tenaga kesehatan tidak dikenal: {method} {path}"),

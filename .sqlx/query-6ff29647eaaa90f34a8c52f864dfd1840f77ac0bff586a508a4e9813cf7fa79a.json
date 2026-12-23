@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT DISTINCT u.sid AS \"sid!\"\n             FROM unnest($2::text[]) AS u(sid)\n            WHERE NOT EXISTS (\n                  SELECT 1 FROM app.partner_service_offer o\n                    JOIN app.service_type st\n                         ON st.id = o.service_type_id AND st.deleted_at IS NULL AND st.package_kind IS NULL\n                   WHERE o.partner_id = $1 AND o.deleted_at IS NULL AND o.id::text = u.sid)\n            ORDER BY 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "sid!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "TextArray"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "6ff29647eaaa90f34a8c52f864dfd1840f77ac0bff586a508a4e9813cf7fa79a"
+}

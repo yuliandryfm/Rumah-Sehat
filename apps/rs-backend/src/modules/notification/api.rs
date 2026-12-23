@@ -9,6 +9,8 @@
 //!   [`JOB_CORPORATE_EMAIL`] dengan [`CorporateRecipientDirectory`].
 //! - [`enqueue_admin`] dan [`AdminNotificationJobs`]: email ke admin Ruang Sehat (US-1003 bagian admin, US-208 AC8),
 //!   antrean [`JOB_ADMIN_EMAIL`] dengan [`AdminRecipientDirectory`].
+//! - [`notify_practitioner`] dan [`PractitionerNotificationJobs`]: email dan notifikasi di dalam aplikasi untuk tenaga
+//!   kesehatan (US-1003, TD-1003), antrean [`JOB_PRACTITIONER_EMAIL`] dengan [`PractitionerRecipientDirectory`].
 
 pub use super::admin::{
     AdminEnqueueReport, AdminNotificationEvent, AdminNotificationJobs, JOB_ADMIN_EMAIL,
@@ -21,12 +23,17 @@ pub use super::jobs::{
     CorporateNotificationJobs, NotificationJobs, corporate_worker_config, worker_config,
 };
 pub use super::mail::{MailError, MailFuture, MailSender, ProviderMailSender};
+pub use super::practitioner::{
+    JOB_PRACTITIONER_EMAIL, PractitionerNotificationEvent, PractitionerNotificationJobs,
+    PractitionerNotifyError, notify_practitioner, practitioner_worker_config,
+};
 pub use super::receipt::{
     PaymentReceiptFacts, PaymentReceiptSource, ReceiptFuture, ReceiptLookupError,
 };
 pub use super::recipient::{
     AdminIdentityRecipientDirectory, AdminRecipientDirectory, CorporateHrRecipientDirectory,
-    CorporateRecipientDirectory, DirectoryError, IdentityRecipientDirectory, RecipientDirectory,
+    CorporateRecipientDirectory, DirectoryError, IdentityRecipientDirectory,
+    PractitionerIdentityRecipientDirectory, PractitionerRecipientDirectory, RecipientDirectory,
     RecipientFuture,
 };
 pub use super::service::{

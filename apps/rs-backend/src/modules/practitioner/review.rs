@@ -28,9 +28,10 @@
 //! - "Akun menjadi aktif" (AC1) = `verification_status` Disetujui: akun realm `nakes` sudah dibuat dan diaktifkan lewat
 //!   tautan aktivasi saat pendaftaran (US-202 B1), dan US-202 AC2 membatasi akun Menunggu/Ditolak lewat status
 //!   verifikasi, sehingga tidak ada niat IdP baru. "Siap melayani" setelah tarif diatur klinik (AB-54) di luar cakupan.
-//! - Pemberitahuan ke tenaga kesehatan (AC3 "diberi tahu alasannya"): kanal email/notifikasi tenaga kesehatan belum ada
-//!   (modul `notification` hanya pasien dan HR); keputusan terakhir beserta kode alasannya tersimpan di
-//!   `health_worker_verification_decision` untuk layar status aplikasi tenaga kesehatan (US-202 B2).
+//! - Pemberitahuan ke tenaga kesehatan (AC1, AC3 "diberi tahu alasannya"; TD-1003): transaksi keputusan memanggil
+//!   `notification::api::notify_practitioner` (email + kotak notifikasi tenaga kesehatan, entitas = baris keputusan).
+//!   Isi tanpa kode alasan; keputusan terakhir beserta kode alasannya tersimpan di `health_worker_verification_decision`
+//!   dan dibaca di layar status aplikasi tenaga kesehatan (US-202 B2). Gagal menulis pemberitahuan = keputusan batal.
 //!
 //! Event audit tanpa nama, nomor STR/SIP, atau nama petugas klinik (ADR-009 butir 7, PRD §7.3).
 
@@ -43,6 +44,7 @@ use super::review_repo::{
     NewDecision,
 };
 use crate::modules::catalog::api::{self as catalog, ClinicLabel};
+use crate::modules::notification::api::{PractitionerNotificationEvent, notify_practitioner};
 use crate::modules::platform::api::{
     self as files, DownloadRequest, DownloadTicket, FileAccess, FileError, FileStorage,
     UploadPurpose,
@@ -53,7 +55,7 @@ use audit::{
 };
 use authz::{AdminSubRole, Principal};
 use envelope::{ApiError, FieldError, Meta, ResponseCode, codes};
-use foundation::{Clock, Uuid, new_id};
+use foundation::{Clock, FixedClock, Uuid, new_id};
 use observability::security::{self, AccessDenial};
 use sqlx::PgPool;
 use std::convert::Infallible;
@@ -769,10 +771,11 @@ async fn decide(
                     return Err(invalid_reason());
                 }
             }
+            let decision_id = new_id();
             repo::insert_decision(
                 conn,
                 &NewDecision {
-                    id: new_id(),
+                    id: decision_id,
                     health_worker_id,
                     decision: to.as_str(),
                     affiliation_confirmation_id: current_confirmation,
@@ -789,6 +792,21 @@ async fn decide(
             if reason.is_none() {
                 repo::approve_open_licenses(conn, health_worker_id, me, now).await?;
             }
+            // AC1/AC3: tenaga kesehatan diberi tahu (email + di dalam aplikasi, TD-1003) di transaksi keputusan; alasan
+            // dibaca di layar status verifikasinya. Gagal menulis pemberitahuan = keputusan batal (gagal-tertutup).
+            let notice = match reason {
+                None => PractitionerNotificationEvent::VerificationApproved,
+                Some(_) => PractitionerNotificationEvent::VerificationRejected,
+            };
+            notify_practitioner(
+                conn,
+                notice,
+                locked.account_id,
+                decision_id,
+                &FixedClock::new(now),
+            )
+            .await
+            .map_err(|_| ReviewError::Internal("practitioner_notification"))?;
             let mut changes = vec![FieldChange::new(
                 "verification_status",
                 Some(code_value(from.as_str())?),

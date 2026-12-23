@@ -193,6 +193,16 @@ pub async fn replace_service_slots(
     .await
 }
 
+/// ID layanan di `service_external_ids` yang bukan ID pilihan layanan klinik/lab Ruang Sehat milik rekanan pemanggil
+/// (KEPUTUSAN-2061; slotnya tidak tampil ke pasien). Unik, urut naik. Di transaksi pemanggil.
+pub async fn unmapped_slot_services(
+    conn: &mut PgConnection,
+    scope: &authz::PartnerScope,
+    service_external_ids: &[String],
+) -> Result<Vec<String>, CatalogError> {
+    super::partner_slot::unmapped_service_ids(conn, scope, service_external_ids).await
+}
+
 /// Rekanan `partner_id` boleh memakai Partner Integration API (dibaca di setiap permintaan klien integrasi, tanpa cache).
 pub async fn partner_accepts_integration(
     pool: &PgPool,
