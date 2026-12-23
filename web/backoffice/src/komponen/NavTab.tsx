@@ -190,7 +190,10 @@ export function NavTab({ menu }: { menu: readonly ItemNav[] }) {
   const sisa = menu.slice(tampil);
   const adaLainnya = muat === null || sisa.length > 0;
   const lainnyaAktif = sisa.some((i) => aktif(i.href));
-  const nLainnya = jumlahGabungan(jumlah.slice(tampil));
+  // Fase ukur: tombol Lainnya diukur dengan angka gabungan SEMUA menu (batas atas angka yang mungkin tampil di tombol).
+  // Tanpa angka saat diukur, tombol yang kemudian berangka (mis. Persetujuan Keuangan pindah ke panel) lebih lebar dari
+  // ruang yang disisakan dan baris tab melebarkan halaman ponsel (TD-1500: Keuangan di Umum, 395 px pada layar 390 px).
+  const nLainnya = jumlahGabungan(muat === null ? jumlah : jumlah.slice(tampil));
 
   const tutupDenganEscape = (e: KeyboardEvent<HTMLDivElement>) => {
     if (e.key !== "Escape" || !buka) return;

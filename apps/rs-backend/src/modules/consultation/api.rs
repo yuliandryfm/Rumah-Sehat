@@ -9,7 +9,7 @@
 use super::repo::{self, NewSessionRow};
 use crypto::{
     Container, ContainerType, DataKey, DataKeyring, EncryptionContext, data_key_retention_state,
-    insert_retention_anchor, load_data_key,
+    insert_retention_anchor, load_data_key, unanchored_data_keys,
 };
 use foundation::Uuid;
 use sqlx::{PgConnection, PgPool};
@@ -263,6 +263,53 @@ pub async fn write_unpaid_retention_anchors_in_tx(
         .map_err(|_| ConsultationError::Database)?;
     }
     Ok(())
+}
+
+/// Menulis acuan `consultation_unpaid` hanya untuk DEK sesi yang **belum** beracuan (job acuan pesanan kedaluwarsa tanpa
+/// bayar, ADR-038 butir 5, TD-1301), di transaksi pemanggil yang sudah mengunci pesanannya. Mengembalikan jumlah acuan
+/// yang ditulis (0 = keduanya sudah beracuan, misalnya putaran job sebelumnya; tanpa galat). Tanpa pembuat (aktor sistem).
+pub async fn write_missing_unpaid_retention_anchors_in_tx(
+    conn: &mut PgConnection,
+    s: &Session,
+    anchor_at: OffsetDateTime,
+) -> Result<usize, ConsultationError> {
+    let missing = unanchored_data_keys(conn, &[s.chat_data_key_id, s.clinical_data_key_id])
+        .await
+        .map_err(|_| ConsultationError::Database)?;
+    for key in &missing {
+        insert_retention_anchor(conn, *key, RETENTION_CONSULTATION_UNPAID, anchor_at, None)
+            .await
+            .map_err(|_| ConsultationError::Database)?;
+    }
+    Ok(missing.len())
+}
+
+/// Dari pesanan konsultasi `order_ids`, yang sesinya sudah berakhir pada `now` (`scheduled_end_at <= now`) dan masih
+/// punya DEK sesi tanpa acuan retensi: calon job acuan `consultation_unpaid` (ADR-038 butir 5). Status pesanan dan
+/// tangkapan dana diperiksa pemanggil di bawah kunci. Urutan menurut ID pesanan.
+pub async fn unpaid_anchor_due(
+    conn: &mut PgConnection,
+    order_ids: &[Uuid],
+    now: OffsetDateTime,
+) -> Result<Vec<Uuid>, ConsultationError> {
+    if order_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let ended = repo::ended_session_keys(conn, order_ids, now)
+        .await
+        .map_err(db)?;
+    let keys: Vec<Uuid> = ended
+        .iter()
+        .flat_map(|e| [e.chat_data_key_id, e.clinical_data_key_id])
+        .collect();
+    let open = unanchored_data_keys(conn, &keys)
+        .await
+        .map_err(|_| ConsultationError::Database)?;
+    Ok(ended
+        .into_iter()
+        .filter(|e| open.contains(&e.chat_data_key_id) || open.contains(&e.clinical_data_key_id))
+        .map(|e| e.patient_order_id)
+        .collect())
 }
 
 /// DEK `consultation_chat` sesi masih dapat dipakai: belum punya acuan retensi dan belum dimusnahkan (syarat konfirmasi

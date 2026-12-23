@@ -4,8 +4,9 @@
 //! membayar (US-805) belum dibangun dan tetap ditolak `3005`.
 //!
 //! Satu transaksi `audit::in_audited_tx`:
-//! 1. proyeksi status pesanan konsultasi dikunci (`FOR UPDATE`, urutan ADR-038 butir 3.2: pesanan dulu); pesanan pasien
-//!    lain, jenis lain, atau tidak ada = `3001` (KU-03);
+//! 1. proyeksi status pesanan konsultasi milik pemanggil dikunci (`FOR UPDATE`, urutan ADR-038 butir 3.2: pesanan
+//!    dulu; pemilik dan jenis di kueri kunci, TD-1309); pesanan pasien lain, jenis lain, atau tidak ada = `3001` (KU-03)
+//!    tanpa mengunci pesanan itu;
 //! 2. sudah "Dibatalkan pasien" = kiriman ulang tanpa efek dan tanpa event (KU-05); status lain = `3005`;
 //! 3. instruksi pembayaran masih berlaku = `3227` tanpa efek; sudah lewat = ditutup `expired` (E-08);
 //! 4. "Dibatalkan pasien" lewat `status_flow` (E-09), penahanan slot dihapus (tepat satu; nol = galat internal karena
@@ -128,10 +129,10 @@ pub(super) async fn cancel_unpaid(
     let principal_c = principal.clone();
     let result = in_audited_tx(ctx.pool, ctx.clock, move |conn| {
         Box::pin(async move {
-            let locked = crepo::lock_consultation(&mut *conn, order_id)
+            // Kepemilikan di kueri kunci (TD-1309): pesanan akun lain tidak dikunci.
+            let locked = crepo::lock_own_consultation(&mut *conn, patient_id, order_id)
                 .await
                 .map_err(repo_err)?
-                .filter(|l| l.patient_id == patient_id)
                 .ok_or(OrderingError::NotFound)?;
             let status = OrderStatus::parse(&locked.status)
                 .ok_or(OrderingError::Internal("order_status"))?;

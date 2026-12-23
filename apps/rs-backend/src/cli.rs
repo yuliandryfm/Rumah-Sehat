@@ -874,6 +874,14 @@ fn run_worker(config: WorkerConfig) -> ExitCode {
             Arc::clone(&clock),
             crate::modules::ordering::api::AttendanceSweepSettings::DEFAULT,
         );
+        // Acuan retensi consultation_unpaid untuk pesanan konsultasi kedaluwarsa tanpa bayar sesudah jadwal sesi berakhir
+        // (ADR-038 butir 5, TD-1301): kunci proyeksi FOR UPDATE SKIP LOCKED dan pemeriksaan ulang di bawah kunci, acuan
+        // hanya untuk DEK yang belum beracuan, aman dijalankan semua instans worker. Tanpa pemusnahan (KEPUTUSAN-2027).
+        let unpaid_anchor_loop = crate::modules::ordering::api::run_consultation_unpaid_anchors(
+            shared.clone(),
+            Arc::clone(&clock),
+            crate::modules::ordering::api::UnpaidAnchorSettings::DEFAULT,
+        );
         // Kesehatan integrasi rekanan (US-1405 AC2): Aktif tanpa sinkron berhasil 30 menit menjadi Terganggu dan
         // pulih saat sinkron kembali berhasil. Mengunci baris rekanan dan memeriksa ulang di bawah kunci, aman dijalankan
         // semua instans worker.
@@ -990,6 +998,7 @@ fn run_worker(config: WorkerConfig) -> ExitCode {
             () = reminder_loop => {}
             () = unpaid_expiry_loop => {}
             () = attendance_loop => {}
+            () = unpaid_anchor_loop => {}
             () = integration_health_loop => {}
             () = recovery_loop => {}
             () = recovery_notice_loop => {}

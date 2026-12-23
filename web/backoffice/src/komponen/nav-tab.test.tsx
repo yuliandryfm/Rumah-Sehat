@@ -119,6 +119,25 @@ describe("NavTab Verifikator (TD-658): semua menu terjangkau tanpa terpotong", (
     expect(fokus).toEqual(["Beranda", "Verifikasi identitas", "Verifikasi perusahaan", "Daftar perusahaan", "Lainnya: 6 menu", "Perubahan data perusahaan", "Pemulihan akses HR", "Pendaftaran rekanan", "Verifikasi tenaga kesehatan", "Keuangan rekanan", "Pemantauan integrasi"]);
   });
 
+  test("negatif (TD-1500): angka di tombol Lainnya ikut diukur, baris tab tidak melebihi navigasi", () => {
+    // Tombol Lainnya berangka 30 px lebih lebar. Diukur tanpa angka (90 px) muat 4 tab, lalu tombol yang tampil berangka
+    // 3 (Pemulihan akses HR di panel) menjadi 120 px: 4 * 100 + 120 = 520 > 500 dan halaman ponsel melebar.
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(function (this: HTMLElement) {
+      return this.classList.contains("bo-tabs") ? 500 : 0;
+    });
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      const lebar = this.classList.contains("bo-tabs__item") ? 100 : this.classList.contains("bo-lainnya") ? (this.querySelector(".bo-n") === null ? 90 : 120) : 0;
+      return { width: lebar, height: 40, top: 0, left: 0, right: lebar, bottom: 40, x: 0, y: 0, toJSON: () => ({}) };
+    });
+    antrean.data = { dimuatPada: null, pemulihan: { items: [], hasMore: false, total: 3 } };
+    render(<NavTab menu={MENU_VERIFIKATOR} />);
+    const nav = screen.getByRole("navigation", { name: "Menu" });
+    const tombol = within(nav).getByRole("button", { name: "Lainnya: 7 menu, 3 menunggu" });
+    const tab = nav.querySelectorAll(":scope > .bo-tabs__item");
+    expect(tab).toHaveLength(3);
+    expect(tab.length * 100 + (tombol.closest(".bo-lainnya")?.getBoundingClientRect().width ?? Number.POSITIVE_INFINITY)).toBeLessThanOrEqual(500);
+  });
+
   test("Escape menutup panel dan mengembalikan fokus ke tombol; klik di luar menutup panel", () => {
     tataLetak(500);
     render(<NavTab menu={MENU_VERIFIKATOR} />);

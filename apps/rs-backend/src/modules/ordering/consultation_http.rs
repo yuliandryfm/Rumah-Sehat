@@ -41,6 +41,7 @@ fn ctx(state: &AppState) -> ConsultationCtx<'_> {
     ConsultationCtx {
         pool: state.pool(),
         clock: state.clock(),
+        shared_clock: state.shared_clock(),
         drafts: state.consent_draft_policy(),
         booking: state.consultation_booking(),
     }

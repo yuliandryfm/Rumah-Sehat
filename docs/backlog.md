@@ -1712,22 +1712,22 @@ Keputusan: **Diterima** `[USER]` Telegram 2026-12-07 (disetujui user, diteruskan
 | TD-1283 | Review paket p7: klaim slot unggah hasil lab yang ditinggalkan request batal kini dijawab 503 "kirim ulang" sampai slot kedaluwarsa (sebelumnya 422); sebutkan TTL slot di dokumentasi rekanan (terkait TD-1260) | Tahap 8 BE mobile | Terbuka |
 | TD-1284 | Review paket p7: `GET /auth/login?action=update-password` menyimpan transaksi login lewat GET; pengerasan opsional: POST + token CSRF seperti logout (dampak terbatas: maxAuthAge(0) + subjek terkunci ke sesi) | Tahap 8 Back Office / Tahap 10 | Terbuka |
 | TD-1300 | Beri tahu nakes atas sesi baru/terkonfirmasi (TD-1003) | Tahap 8 BE mobile | Terbuka |
-| TD-1301 | Job acuan consultation_unpaid untuk pesanan konsultasi kedaluwarsa sesudah scheduled_end_at + pemusnahan (ADR-038 butir 5, TD-1202) | Tahap 8 BE mobile | Terbuka |
+| TD-1301 | Job acuan consultation_unpaid untuk pesanan konsultasi kedaluwarsa sesudah scheduled_end_at + pemusnahan (ADR-038 butir 5, TD-1202) | Tahap 8 BE mobile | Selesai 2026-12-23 (US-304 paket 2, KEPUTUSAN-2460..2462) |
 | TD-1302 | Beri tahu pasien bila dana datang terlambat dan tidak dapat mengonfirmasi (late_unavailable) | Tahap 8 BE mobile | Terbuka |
 | TD-1303 | Job kehadiran/sesi saat konfirmasi konsultasi (KEPUTUSAN-2283) | Tahap 8 BE mobile | Terbuka |
 | TD-1304 | Saringan slot US-303 now < B − M (sama TD-1204) | Tahap 8 BE mobile | Terbuka |
 | TD-1305 | Kait nonaktif nakes/klinik untuk pesanan konsultasi (TD-1206) | Tahap 8 | Terbuka |
 | TD-1306 | Jalur baca US-310 (riwayat konsultasi pasien) | Tahap 8 BE mobile | Terbuka |
 | TD-1307 | Pencarian percobaan bayar menurut kunci lintas akun (global) ditinjau | Tahap 8 BE mobile | Terbuka |
-| TD-1308 | Sinkron DD/skema fisik untuk kolom dan trigger konsultasi (migrasi 20261224600000/20261224610000) | Tahap 8 BE mobile | Terbuka |
-| TD-1309 | Review keamanan US-304: batal konsultasi mengunci order_state hanya menurut order_id lalu menyaring pemilik di kode; tambahkan AND patient_id di kueri kunci batal (bentuk kueri KEPUTUSAN-2292) | Tahap 8 BE mobile | Terbuka |
+| TD-1308 | Sinkron DD/skema fisik untuk kolom dan trigger konsultasi (migrasi 20261224600000/20261224610000) | Tahap 8 BE mobile | Selesai 2026-12-23 (US-304 paket 2, KEPUTUSAN-2460..2462) |
+| TD-1309 | Review keamanan US-304: batal konsultasi mengunci order_state hanya menurut order_id lalu menyaring pemilik di kode; tambahkan AND patient_id di kueri kunci batal (bentuk kueri KEPUTUSAN-2292) | Tahap 8 BE mobile | Selesai 2026-12-23 (US-304 paket 2, KEPUTUSAN-2460..2462) |
 | TD-1310 | Review keamanan US-304: fallback batas laju per replika saat Valkey galat dicatat sebagai kejadian keamanan + alarm; rute payment-options/attempt konsultasi belum mengecek sakelar (putuskan saat sakelar production dinyalakan) | Tahap 8 | Terbuka |
-| TD-1311 | Review US-304 (DBA+keamanan): now pemesanan dibaca sebelum OpenBao/kunci; baca ulang clock sesudah kunci slot untuk hold_until dan pengambilalihan | Tahap 8 BE mobile | Terbuka |
-| TD-1312 | Review DBA US-304: order_parameter_snapshot tidak mengikat business_parameter_id ke param_code/scope/nilai/unit — UNIQUE komposit di business_parameter + FK komposit | Tahap 8 BE mobile | Terbuka |
+| TD-1311 | Review US-304 (DBA+keamanan): now pemesanan dibaca sebelum OpenBao/kunci; baca ulang clock sesudah kunci slot untuk hold_until dan pengambilalihan | Tahap 8 BE mobile | Selesai 2026-12-23 (US-304 paket 2, KEPUTUSAN-2460..2462) |
+| TD-1312 | Review DBA US-304: order_parameter_snapshot tidak mengikat business_parameter_id ke param_code/scope/nilai/unit — UNIQUE komposit di business_parameter + FK komposit | Tahap 8 BE mobile | Selesai 2026-12-23 (US-304 paket 2, KEPUTUSAN-2460..2462) |
 | TD-1313 | Review DBA US-304: invarian untuk penulis berikutnya (US-302, TD-1206): penulis penahanan wajib mengunci slot FOR UPDATE dulu; lepas pesanan dan hapus lunak slot harus dua pernyataan, galat dipetakan 409 | Tahap 8 BE mobile | Terbuka |
-| TD-1314 | Review DBA US-304: test db a9 menambah kasus positif X->NULL sesudah batal, penjaga sumber harga di order_price_lock, percobaan bayar konsultasi dengan penahanan | Tahap 8 BE mobile | Terbuka |
-| TD-1315 | Review keamanan US-304: saat TD-1301 menulis acuan pada kedaluwarsa, dana terlambat sebelum B menjadi late_unavailable — selaraskan dengan US-802 AC5 | Tahap 8 BE mobile | Terbuka |
-| TD-1360 | US-1908 HR: tab Peserta tanpa ringkasan jumlah per status undangan dan saringan "Perlu tindakan" | Web Korporat US-1908 | Terbuka |
+| TD-1314 | Review DBA US-304: test db a9 menambah kasus positif X->NULL sesudah batal, penjaga sumber harga di order_price_lock, percobaan bayar konsultasi dengan penahanan | Tahap 8 BE mobile | Selesai 2026-12-23 (US-304 paket 2, KEPUTUSAN-2460..2462) |
+| TD-1315 | Review keamanan US-304: saat TD-1301 menulis acuan pada kedaluwarsa, dana terlambat sebelum B menjadi late_unavailable — selaraskan dengan US-802 AC5 | Tahap 8 BE mobile | Selesai 2026-12-23 (US-304 paket 2, KEPUTUSAN-2460..2462) |
+| TD-1360 | US-1908 HR: tab Peserta tanpa ringkasan jumlah per status undangan dan saringan "Perlu tindakan" | Web Korporat US-1908 | Selesai 2026-12-23 (KEPUTUSAN-2520..2522; E2E UR-1..UR-3, `corporate_order_participant_status.rs`) |
 | TD-1361 | Teks "setelah pesanan lunas" ditulis tetap di PesertaPesanan.tsx dan lib/pesanan/undangan.ts; ikuti PT-63 | Web Korporat US-1908 | Terbuka |
 | TD-1320 | Rakit ComposerByEntity (corporate_order + patient_order) ke DeliveryWorker cli worker (bagian TD-732/TD-749(b)) | BE mobile | Terbuka |
 | TD-1321 | Kontrak keluar partner-v1: pindah dokumentasi webhook ke bagian webhooks formal; skema order korporat belum terbit (TD-732) | BE mobile | Terbuka |
@@ -1740,7 +1740,12 @@ Keputusan: **Diterima** `[USER]` Telegram 2026-12-07 (disetujui user, diteruskan
 | TD-1460 | Repo mobile: teks per template_code dan layar inbox tenaga kesehatan; nilai NOTICE_PRACTITIONER_APP_LINK demo/production [TIDAK DIKETAHUI] | Back Office TD-1003 | Terbuka |
 | TD-1461 | Empat teks email DRAF tenaga kesehatan menunggu persetujuan owner | Back Office TD-1003 | Terbuka |
 | TD-1462 | Event US-1003 AC1/AC2 lain (pembatalan, home visit, pengingat PB-08), pemantauan SIP US-204, dan panggilan US-304 di payment/patient_payment_sink.rs | Back Office TD-1003 | Terbuka |
-| TD-1220 | `.rs-page-header__aksi { flex: none }` di @rs/ui dapat melebarkan halaman ponsel di aplikasi lain (Back Office) bila tombol aksi banyak; evaluasi pindahkan perbaikan ke @rs/ui | Tahap 8 Web | Terbuka |
+| TD-1220 | `.rs-page-header__aksi { flex: none }` di @rs/ui dapat melebarkan halaman ponsel di aplikasi lain (Back Office) bila tombol aksi banyak; evaluasi pindahkan perbaikan ke @rs/ui | Tahap 8 Web | Selesai 2026-12-23 (KEPUTUSAN-2580; E2E korporat-grup/peserta/cuplikan 25 lulus) |
+| TD-1380 | Job acuan retensi konsultasi membaca semua pesanan konsultasi kedaluwarsa tiap putaran; perlu indeks atau penanda saat volume naik (uji beban) | BE mobile US-304 | Terbuka |
+| TD-1440 | CTE turunan status undangan ada dua kali di `participant_repo.rs` plus salinan logika di `hr_views` (paritas dijaga test); satukan, misalnya lewat view SQL | Web Korporat TD-1360 | Terbuka |
+| TD-1441 | Indeks/EXPLAIN untuk saringan per status undangan pada pesanan besar (sampai 100.000 peserta) | Web Korporat TD-1360 | Terbuka |
+| TD-1500 | Sapuan 390 px halaman Back Office untuk Super Admin dan Keuangan (`backoffice-ponsel-lebar.spec.ts`); baris tab Keuangan di Umum melebar ke 395 px karena tombol "Lainnya" | Tahap 8 Back Office | Selesai 2026-12-23 (KEPUTUSAN-2581; E2E PL-1, PL-2 lulus) |
+| TD-1501 | Tabel Back Office bergulir mendatar di dalam wadahnya pada 390 px (`/audit-log`, `/integrasi-rekanan`, `/kelola-admin`, `/invoice-korporat`, `/mutasi-bank`, `/rekanan-keuangan`); pindahkan pola KEPUTUSAN-2220 ke `@rs/ui` | Tahap 8 Back Office | Terbuka |
 
 _Belum ada._
 

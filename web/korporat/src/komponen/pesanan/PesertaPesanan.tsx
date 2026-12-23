@@ -1,18 +1,31 @@
 "use client";
 
-import { Alert, Badge, Button, DataTable, EmptyState, PageHeader, Skeleton } from "@rs/ui";
+import { Alert, BADGE_SYMBOL, Badge, Button, DataTable, EmptyState, PageHeader, Skeleton } from "@rs/ui";
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { GalatAkses, adalahGalatAkses } from "../hr/GalatAkses.tsx";
+import { angka } from "../../lib/impor/model.ts";
+import type { Hasil } from "../../lib/hr/klien.ts";
 import {
   buatKlienPesanan,
   type DetailPesanan,
   type Gagal,
+  type HalamanPesertaPesanan,
   type KlienPesanan,
   type PesertaPesanan as Peserta,
+  type RingkasanUndangan,
+  type SaringanUndangan,
 } from "../../lib/pesanan/klien.ts";
 import { labelStatusPesanan, teksJumlahPeserta } from "../../lib/pesanan/model.ts";
-import { keteranganUndangan, labelStatusUndangan, teksTombolUndangan } from "../../lib/pesanan/undangan.ts";
+import {
+  chipUndangan,
+  geserRingkasan,
+  jumlahSaringan,
+  keteranganUndangan,
+  labelSaringan,
+  labelStatusUndangan,
+  teksTombolUndangan,
+} from "../../lib/pesanan/undangan.ts";
 import { TabPesanan } from "./TabPesanan.tsx";
 
 export interface PesertaPesananProps {
@@ -32,12 +45,54 @@ export function teksPilihanPeserta(d: DetailPesanan): string | null {
   return `Grup: ${p.groups.map((g) => g.name).join(", ")}`;
 }
 
+interface SaringUndanganProps {
+  readonly ringkasan: RingkasanUndangan;
+  readonly aktif: SaringanUndangan | null;
+  readonly ganti: (s: SaringanUndangan | null) => void;
+}
+
+/**
+ * Ringkasan status undangan sekaligus saringan (TD-1360): chip ringkas bersimbol dan bertulisan (bukan warna saja),
+ * "Perlu tindakan" pertama. Jumlah dari server untuk seluruh pesanan, bukan halaman yang sedang tampil.
+ */
+function SaringUndangan({ ringkasan, aktif, ganti }: SaringUndanganProps) {
+  return (
+    <div className="kp-saring-undangan" role="group" aria-label="Saring peserta menurut status undangan">
+      {chipUndangan(ringkasan, aktif).map((c) => (
+        <button
+          key={c.kunci ?? "semua"}
+          type="button"
+          className={c.tone === null ? "kp-saring-undangan__chip" : `kp-saring-undangan__chip kp-saring-undangan__chip--${c.tone}`}
+          aria-pressed={aktif === c.kunci}
+          onClick={() => {
+            ganti(c.kunci);
+          }}
+        >
+          {c.tone === null ? null : (
+            <span aria-hidden="true" className="kp-saring-undangan__simbol">
+              {BADGE_SYMBOL[c.tone]}
+            </span>
+          )}
+          <span>{c.label}</span>{" "}
+          <span className="kp-saring-undangan__jumlah">
+            {angka(c.jumlah)}
+            {" "}
+            <span className="rs-sr-only">peserta</span>
+          </span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
 /**
  * Tab Peserta detail pesanan (KR-26, US-1906 AC2, CR-051 §6.3): daftar peserta yang dibekukan saat konfirmasi, urut nama,
  * kontak tersamar (KEPUTUSAN-1422), beserta pilihan grup saat konfirmasi. Perubahan data atau anggota grup sesudah
  * konfirmasi tidak mengubah daftar ini. Pesanan perusahaan lain tampil sama dengan yang tidak ada (KU-03). Pesanan
  * sebelum CR-051 tidak punya daftar peserta (KEPUTUSAN-1427): tampil kosong dengan penjelasan. US-1908: status undangan
  * per peserta (terkirim, diterima, ditolak, gagal kirim, kedaluwarsa) dan aksi kirim ulang; tanpa data akun pasien (AC8).
+ * TD-1360: ringkasan jumlah per status undangan seluruh pesanan sebagai chip saringan, "Perlu tindakan" (gagal kirim dan
+ * kedaluwarsa) pertama, sehingga HR tidak perlu memeriksa halaman demi halaman.
  */
 export function PesertaPesanan({ csrfToken, id, klien, arahkan }: PesertaPesananProps) {
   const api = useMemo(() => klien ?? buatKlienPesanan(csrfToken), [klien, csrfToken]);
@@ -51,6 +106,13 @@ export function PesertaPesanan({ csrfToken, id, klien, arahkan }: PesertaPesanan
   /** Pemberitahuan sesudah kirim berhasil: nama peserta dan apakah ada undangan sebelumnya yang kini tidak berlaku. */
   const [terkirim, setTerkirim] = useState<{ readonly nama: string; readonly ulang: boolean } | null>(null);
   const [galatUndangan, setGalatUndangan] = useState<Gagal | null>(null);
+  /** Ringkasan jumlah per status undangan seluruh pesanan (TD-1360); `null` = belum ada atau tidak dikirim server. */
+  const [ringkasan, setRingkasan] = useState<RingkasanUndangan | null>(null);
+  /** Saringan status undangan yang aktif; `null` = semua peserta. */
+  const [saringan, setSaringan] = useState<SaringanUndangan | null>(null);
+  const [menyaring, setMenyaring] = useState(false);
+  /** Nomor permintaan halaman pertama terbaru: jawaban saringan lama yang datang terlambat diabaikan. */
+  const permintaan = useRef(0);
 
   useEffect(() => {
     void (async () => {
@@ -66,6 +128,7 @@ export function PesertaPesanan({ csrfToken, id, klien, arahkan }: PesertaPesanan
       }
       setButir(p.data.items);
       setLanjut(p.data.hasMore ? p.data.nextCursor : null);
+      setRingkasan(p.data.ringkasan ?? null);
     })();
   }, [api, id]);
 
@@ -98,18 +161,52 @@ export function PesertaPesanan({ csrfToken, id, klien, arahkan }: PesertaPesanan
     );
   }
 
+  /** Panggilan daftar peserta; tanpa saringan memakai bentuk panggilan lama (`peserta(id)` / `peserta(id, cursor)`). */
+  const ambil = (s: SaringanUndangan | null, cursor?: string): Promise<Hasil<HalamanPesertaPesanan>> => {
+    if (s !== null) return api.peserta(id, cursor, s);
+    return cursor === undefined ? api.peserta(id) : api.peserta(id, cursor);
+  };
+
+  const pasangHalaman = (h: HalamanPesertaPesanan, tambah: boolean) => {
+    setButir((b) => (tambah ? [...(b ?? []), ...h.items] : h.items));
+    setLanjut(h.hasMore ? h.nextCursor : null);
+    if (h.ringkasan !== undefined) setRingkasan(h.ringkasan);
+  };
+
   const muatLagi = async () => {
-    if (lanjut === null || memuat) return;
+    if (lanjut === null || memuat || menyaring) return;
     setMemuat(true);
-    const h = await api.peserta(id, lanjut);
+    const nomor = permintaan.current;
+    const h = await ambil(saringan, lanjut);
     setMemuat(false);
+    if (nomor !== permintaan.current) return;
     if (!h.ok) {
       setGalat(h);
       return;
     }
     setGalat(null);
-    setButir((b) => [...(b ?? []), ...h.data.items]);
-    setLanjut(h.data.hasMore ? h.data.nextCursor : null);
+    pasangHalaman(h.data, true);
+  };
+
+  const gantiSaringan = async (s: SaringanUndangan | null) => {
+    if (s === saringan) return;
+    permintaan.current += 1;
+    const nomor = permintaan.current;
+    setSaringan(s);
+    setMenyaring(true);
+    setTerkirim(null);
+    setGalatUndangan(null);
+    const h = await ambil(s);
+    if (nomor !== permintaan.current) return;
+    setMenyaring(false);
+    if (!h.ok) {
+      setGalat(h);
+      setButir([]);
+      setLanjut(null);
+      return;
+    }
+    setGalat(null);
+    pasangHalaman(h.data, false);
   };
 
   const kirimUlang = async (p: Peserta) => {
@@ -130,6 +227,7 @@ export function PesertaPesanan({ csrfToken, id, klien, arahkan }: PesertaPesanan
     setButir((b) =>
       (b ?? []).map((x) => (x.corporate_participant_id === p.corporate_participant_id ? { ...x, invitation: h.data } : x)),
     );
+    setRingkasan((r) => (r === null ? r : geserRingkasan(r, p.invitation.status, h.data.status)));
     setTerkirim({ nama: p.full_name, ulang: p.invitation.status !== "not_sent" });
   };
 
@@ -167,7 +265,17 @@ export function PesertaPesanan({ csrfToken, id, klien, arahkan }: PesertaPesanan
             {terkirim.ulang ? " Tautan undangan sebelumnya tidak berlaku lagi." : null}
           </Alert>
         )}
-        {butir !== null && butir.length === 0 ? (
+        {ringkasan === null || ringkasan.total === 0 ? null : (
+          <SaringUndangan
+            ringkasan={ringkasan}
+            aktif={saringan}
+            ganti={(s) => {
+              void gantiSaringan(s);
+            }}
+          />
+        )}
+        {menyaring ? <Skeleton lines={4} /> : null}
+        {!menyaring && butir !== null && butir.length === 0 && saringan === null ? (
           <EmptyState
             title="Belum ada daftar peserta"
             headingLevel={3}
@@ -175,7 +283,29 @@ export function PesertaPesanan({ csrfToken, id, klien, arahkan }: PesertaPesanan
             description="Pesanan ini dibuat sebelum peserta dipilih lewat grup, sehingga tidak memiliki daftar peserta."
           />
         ) : null}
-        {butir !== null && butir.length > 0 ? (
+        {!menyaring && butir !== null && butir.length === 0 && saringan !== null && galat === null ? (
+          <EmptyState
+            title={saringan === "needs_action" ? "Tidak ada yang perlu ditindaklanjuti" : `Tidak ada peserta berstatus ${labelSaringan(saringan)}`}
+            headingLevel={3}
+            icon={saringan === "needs_action" ? "check" : "search"}
+            description={
+              saringan === "needs_action"
+                ? "Tidak ada undangan yang gagal kirim atau kedaluwarsa di pesanan ini."
+                : "Status undangan peserta dapat berubah. Lihat semua peserta untuk status terbaru."
+            }
+            action={
+              <Button
+                variant="secondary"
+                onClick={() => {
+                  void gantiSaringan(null);
+                }}
+              >
+                Tampilkan semua peserta
+              </Button>
+            }
+          />
+        ) : null}
+        {!menyaring && butir !== null && butir.length > 0 ? (
           <>
             {/* Ponsel (<600 px, KEPUTUSAN-1882): kolom Nama dan Undangan (beserta tombol kirim ulang); email, nomor HP, dan
                 nomor induk berlabel di bawah nama, tanpa gulir menyamping. */}
@@ -245,8 +375,10 @@ export function PesertaPesanan({ csrfToken, id, klien, arahkan }: PesertaPesanan
               </tbody>
             </DataTable>
             <div className="kp-wizard__kaki-tabel">
-              <span>
-                Menampilkan {butir.length} dari <strong>{detail.participant_count}</strong> peserta
+              <span aria-live="polite">
+                Menampilkan {angka(butir.length)} dari{" "}
+                <strong>{angka(ringkasan === null ? detail.participant_count : jumlahSaringan(ringkasan, saringan))}</strong> peserta
+                {saringan === null ? null : ` · ${labelSaringan(saringan)}`}
               </span>
               {lanjut === null ? null : (
                 <Button variant="text" loading={memuat} onClick={() => void muatLagi()}>

@@ -318,7 +318,9 @@ SELECT pg_temp.uji_nol('A6.3 business_parameter: komentar kelas, index persis, h
     UNION ALL
     SELECT pg_temp.uji_indeks('app.business_parameter', ARRAY[
       'CREATE UNIQUE INDEX pk_business_parameter ON app.business_parameter USING btree (id)',
-      'CREATE UNIQUE INDEX uqp_business_parameter_param_code_scope_key_effective_from ON app.business_parameter USING btree (param_code, scope_key, effective_from) WHERE (deleted_at IS NULL)'])
+      'CREATE UNIQUE INDEX uqp_business_parameter_param_code_scope_key_effective_from ON app.business_parameter USING btree (param_code, scope_key, effective_from) WHERE (deleted_at IS NULL)',
+      -- Sasaran FK komposit order_parameter_snapshot (TD-1312, migrasi 20261224820000).
+      'CREATE UNIQUE INDEX uq_business_parameter_id_definition_value ON app.business_parameter USING btree (id, param_code, scope_key, value_number, unit)'])
     UNION ALL
     SELECT format('hak: %s', coalesce(a.k, '<kosong>'))
       FROM (SELECT string_agg(CASE WHEN g.grantee = 0 THEN 'PUBLIC' ELSE pg_get_userbyid(g.grantee) END || ':' || g.privilege_type,

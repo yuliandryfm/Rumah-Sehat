@@ -74,6 +74,18 @@ pub async fn patient_order_paid_totals(
 ) -> Result<std::collections::HashMap<foundation::Uuid, i64>, PaymentError> {
     super::patient_payment_receipt::paid_totals(pool, order_ids).await
 }
+/// Pesanan pasien `order_id` sudah punya tangkapan dana (`payment_capture`), dibaca di transaksi pemanggil yang sudah
+/// mengunci pesanannya. Dipakai job acuan retensi `consultation_unpaid` untuk memastikan pesanan "Kedaluwarsa" tidak
+/// pernah dibayar (ADR-038 butir 5).
+pub async fn patient_order_has_capture_in_tx(
+    conn: &mut sqlx::PgConnection,
+    order_id: foundation::Uuid,
+) -> Result<bool, PaymentError> {
+    super::patient_payment_repo::order_captured(conn, order_id)
+        .await
+        .map_err(|_| PaymentError::Database)
+}
+
 /// Instruksi pembayaran pada pembatalan pesanan "Menunggu pembayaran" oleh pasien (KEPUTUSAN-2240).
 pub use super::patient_payment::InstructionOnCancel;
 

@@ -257,7 +257,7 @@ h1, h2, h3 { font-family: var(--f-heading); }
 .kp-hero .rs-page-header__teks { flex: none; }
 .kp-hero .rs-page-header__judul { font-size: 30px; line-height: 38px; letter-spacing: -0.02em; } /* B1 */
 .kp-hero .rs-page-header__deskripsi { margin-top: var(--s1); max-width: 560px; color: var(--c-kp-teks-hero); font-size: 15px; line-height: 23px; } /* B2 */
-.kp-hero .rs-page-header__aksi { margin-top: 0; }
+.kp-hero .rs-page-header__aksi { margin-top: 0; flex: none; } /* hero: tata letak kolom sendiri; aturan ponsel @rs/ui (TD-1220) tidak berlaku */
 .kp-ilustrasi { display: block; width: 240px; height: 120px; }
 .kp-ilustrasi--besar { width: 380px; height: 220px; }
 .kp-hero--beranda { padding: var(--s8) 36px; }
@@ -672,10 +672,6 @@ h1, h2, h3 { font-family: var(--f-heading); }
 /* TD-1140: daftar grup di ponsel: ikon kategori (hiasan, aria-hidden) disembunyikan seperti avatar daftar peserta, supaya
    nama dan ringkasan sejajar dan "Terakhir diubah" muat satu baris. */
 @media (max-width: 599px) { .kp-tabel-ringkas .kp-nama-ava > .kp-titik-grup { display: none; } }
-/* TD-1140: aksi kepala halaman (mis. detail grup: Ganti nama, Hapus grup, Tambah anggota) di ponsel mengambil satu baris
-   penuh dan tombolnya membungkus. Bawaan @rs/ui `flex: none` membuat lebar aksi = jumlah lebar tombol sehingga halaman
-   melebar ke ±483 px pada layar 390 px. Kepala bergaya hero punya tata letak sendiri dan tidak tersentuh. */
-@media (max-width: 599px) { .kp-halaman > .rs-page-header > .rs-page-header__aksi { flex: 1 1 100%; min-width: 0; } }
 .kp-ubin__satuan { font-family: var(--f-sans); font-size: 15px; line-height: 22px; font-weight: 500; letter-spacing: 0; color: var(--c-text-secondary); } /* K2 */
 .kp-ubin__detail { color: var(--c-text-secondary); font-size: var(--t-body-sm-size); line-height: var(--t-body-sm-line); } /* K2 */
 .kp-ubin__tautan { display: inline-flex; align-items: center; gap: 2px; min-height: 32px; margin-top: var(--s1); align-self: flex-start; font-weight: 700; text-decoration: none; } /* K6 */
@@ -890,6 +886,22 @@ h1, h2, h3 { font-family: var(--f-heading); }
 .kp-undangan__ket { color: var(--c-text-secondary); font-size: var(--t-caption-size); line-height: var(--t-caption-line); }
 /* Tombol teks sejajar kiri dengan badge (padding tombol dikompensasi), target sentuh tetap tinggi kontrol. */
 .kp-undangan__aksi { margin-inline-start: calc(-1 * var(--s4)); white-space: nowrap; }
+/* TD-1360: chip ringkasan status undangan sekaligus saringan di tab Peserta pesanan. Simbol + teks + jumlah (bukan warna
+   saja); chip membungkus ke baris berikutnya di ponsel, tanpa gulir menyamping. */
+.kp-saring-undangan { display: flex; flex-wrap: wrap; gap: var(--s2); }
+.kp-saring-undangan__chip { min-height: 40px; display: inline-flex; align-items: center; gap: var(--s2); padding: 0 var(--s3); border: 1px solid var(--c-border-control); border-radius: var(--r-full); background: var(--c-bg-surface); color: var(--c-text-primary); font: inherit; font-size: var(--t-body-sm-size); font-weight: 600; cursor: pointer; } /* K1, N1 */
+.kp-saring-undangan__chip:hover { background: var(--c-mint); } /* K1 */
+.kp-saring-undangan__chip:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.kp-saring-undangan__simbol { font-weight: 700; }
+.kp-saring-undangan__chip--warning .kp-saring-undangan__simbol { color: var(--c-warning); } /* K11 */
+.kp-saring-undangan__chip--danger .kp-saring-undangan__simbol { color: var(--c-danger); } /* K8 */
+.kp-saring-undangan__chip--success .kp-saring-undangan__simbol { color: var(--c-success); } /* K10 */
+.kp-saring-undangan__chip--info .kp-saring-undangan__simbol { color: var(--c-primary-strong); } /* K6 */
+.kp-saring-undangan__chip--neutral .kp-saring-undangan__simbol { color: var(--c-text-secondary); } /* K2 */
+.kp-saring-undangan__jumlah { min-width: 24px; padding: 0 var(--s1); border-radius: var(--r-full); background: var(--c-bg-neutral); color: var(--c-text-secondary); text-align: center; font-variant-numeric: tabular-nums; } /* K2 */
+.kp-saring-undangan__chip[aria-pressed="true"] { background: var(--c-primary-strong); border-color: var(--c-primary-strong); color: var(--c-on-primary); } /* K7 */
+.kp-saring-undangan__chip[aria-pressed="true"] .kp-saring-undangan__simbol { color: var(--c-on-primary); } /* K7 */
+.kp-saring-undangan__chip[aria-pressed="true"] .kp-saring-undangan__jumlah { background: transparent; color: var(--c-on-primary); } /* K7 */
 @media (max-width: 599px) { .kp-ubin-grid--3 { grid-template-columns: minmax(0, 1fr); } } /* US-1912: ubin kehadiran bertumpuk di ponsel */
 
 /* Halaman bayar tiruan SIMULASI per metode ([USER] 2026-12-18): panel metode di kiri, rincian di kanan (>= 1024 px). */

@@ -12,13 +12,13 @@ use super::cancel;
 use super::confirm::{self, ConfirmInput, ConfirmOutcome};
 use super::dto::{
     CorporateOrderConfirmRequest, CorporateOrderCreatedEnvelope, CorporateOrderDetailDto,
-    CorporateOrderEnvelope, CorporateOrderListEnvelope, CorporateOrderListParams,
-    CorporateOrderParticipantDto, CorporateOrderParticipantListEnvelope,
+    CorporateOrderEnvelope, CorporateOrderListEnvelope, CorporateOrderParticipantListEnvelope,
+    CorporateOrderParticipantListParams, CorporateOrderParticipantPageDto,
     CorporateOrderParticipantPreviewDto, CorporateOrderParticipantPreviewEnvelope,
     CorporateOrderParticipantPreviewRequest, CorporateOrderQuoteDto, CorporateOrderQuoteEnvelope,
     CorporateOrderQuoteRequest, CorporateOrderSearchParams, CorporateOrderSummaryDto,
 };
-use super::participants::{self, PreviewInput};
+use super::participants::{self, OrderParticipantQuery, PreviewInput};
 use super::quote::RawOrderRequest;
 use super::selection::RawSelection;
 use super::service;
@@ -351,7 +351,9 @@ async fn preview_participants(
 }
 
 /// Peserta beku satu pesanan perusahaan Anda (US-1906 AC2, tab Peserta detail pesanan), urut nama. Kontak tersamar.
-/// Setiap peserta membawa status undangannya (US-1908 AC6-AC8) tanpa data akun pasien.
+/// Setiap peserta membawa status undangannya (US-1908 AC6-AC8) tanpa data akun pasien. `invitation_counts` = jumlah
+/// peserta seluruh pesanan per status undangan, tidak dipengaruhi saringan dan halaman; `invitation_status` menyaring
+/// daftar menurut status undangan, `needs_action` = gagal kirim dan kedaluwarsa (TD-1360).
 /// Pesanan perusahaan lain dijawab sama dengan pesanan yang tidak ada (KU-03). Pesanan tanpa snapshot = daftar kosong.
 #[utoipa::path(
     get,
@@ -361,14 +363,14 @@ async fn preview_participants(
     security(("bearer" = [])),
     params(
         ("corporate_order_id" = String, Path, description = "ID pesanan (UUID)."),
-        CorporateOrderListParams
+        CorporateOrderParticipantListParams
     ),
     responses(
-        (status = 200, description = "Peserta pesanan.", body = CorporateOrderParticipantListEnvelope, content_type = "application/json"),
+        (status = 200, description = "Peserta pesanan dan ringkasan status undangan.", body = CorporateOrderParticipantListEnvelope, content_type = "application/json"),
         (status = 401, description = "Belum login, token tidak sah, sesi dicabut, akun atau perusahaan nonaktif (`2004`), aktivasi akun belum selesai (`2007`), atau keanggotaan dicabut.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 403, description = "Perusahaan belum Aktif (menunggu verifikasi atau ditolak).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 404, description = "Pesanan tidak ditemukan.", body = ErrorEnvelope, content_type = "application/json"),
-        (status = 422, description = "Parameter tidak valid (cursor atau limit).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 422, description = "Parameter tidak valid (cursor, limit, atau status undangan).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
     )
 )]
@@ -377,13 +379,17 @@ async fn list_order_participants(
     Extension(cid): Extension<CorrelationId>,
     scope: CorporateScope,
     Path(raw): Path<String>,
-    params: Result<Query<CorporateOrderListParams>, QueryRejection>,
+    params: Result<Query<CorporateOrderParticipantListParams>, QueryRejection>,
 ) -> Response {
     let r = async {
         let id = Uuid::parse_str(&raw).map_err(|_| CorporateError::NotFound)?;
         let page = params
             .as_ref()
-            .map(|Query(p)| (p.cursor.as_deref(), p.limit))
+            .map(|Query(p)| OrderParticipantQuery {
+                cursor: p.cursor.as_deref(),
+                limit: p.limit,
+                filter: p.invitation_status.map(Into::into),
+            })
             .map_err(|_| {
                 CorporateError::Validation(vec![FieldError::new(
                     "$query",
@@ -391,7 +397,7 @@ async fn list_order_participants(
                     "Parameter tidak valid",
                 )])
             });
-        let (items, meta) = participants::order_participants(
+        let page = participants::order_participants(
             state.pool(),
             state.clock(),
             state.corporate_invitations().settings(),
@@ -400,17 +406,11 @@ async fn list_order_participants(
             page,
         )
         .await?;
-        let items = items
-            .into_iter()
-            .map(CorporateOrderParticipantDto::from_item)
-            .collect::<Result<Vec<_>, _>>()?;
-        Ok::<_, CorporateError>((items, meta))
+        CorporateOrderParticipantPageDto::from_page(page)
     }
     .await;
     match r {
-        Ok((d, meta)) => {
-            no_store(ApiSuccess(Success::page(d, meta).with_correlation_id(cid)).into_response())
-        }
+        Ok(d) => no_store(ApiSuccess(Success::ok(d).with_correlation_id(cid)).into_response()),
         Err(e) => fail(&state, cid, e),
     }
 }

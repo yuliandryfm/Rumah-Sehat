@@ -59,6 +59,7 @@ pub use primitives::{
 };
 pub use store::{
     data_key_retention_state, insert_data_key, insert_retention_anchor, load_data_key,
+    unanchored_data_keys,
 };
 pub use tls::tls_crypto_provider;
 pub use transit::{GeneratedDek, KEK_REF_SCHEME, KeyEncryptionKey, TransitConfig, TransitKek};

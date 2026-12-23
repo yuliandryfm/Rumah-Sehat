@@ -77,3 +77,28 @@ pub(super) async fn session_of_order(
     .fetch_optional(conn)
     .await
 }
+
+/// Kunci DEK sesi yang sudah berakhir pada `now`.
+pub(super) struct EndedSessionKeys {
+    pub(super) patient_order_id: Uuid,
+    pub(super) chat_data_key_id: Uuid,
+    pub(super) clinical_data_key_id: Uuid,
+}
+
+/// Dari pesanan `order_ids`, sesi yang `scheduled_end_at <= now` (job acuan `consultation_unpaid`, ADR-038 butir 5).
+pub(super) async fn ended_session_keys(
+    conn: &mut PgConnection,
+    order_ids: &[Uuid],
+    now: OffsetDateTime,
+) -> Result<Vec<EndedSessionKeys>, sqlx::Error> {
+    sqlx::query_as!(
+        EndedSessionKeys,
+        "SELECT patient_order_id, chat_data_key_id, clinical_data_key_id FROM app.consultation_session \
+          WHERE patient_order_id = ANY($1) AND scheduled_end_at <= $2 \
+          ORDER BY patient_order_id",
+        order_ids,
+        now,
+    )
+    .fetch_all(conn)
+    .await
+}

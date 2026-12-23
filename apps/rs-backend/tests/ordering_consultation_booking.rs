@@ -9,6 +9,9 @@
 //! PB-07 mengedaluwarsakan pesanan konsultasi dan menghapus penahanannya; pengambilalihan penahanan habis; dana untuk
 //! pesanan yang slotnya sudah ditahan pasien lain = `late_unavailable` tanpa tangkapan; dana sesudah penahanan habis
 //! tetapi sebelum batas konfirmasi dari snapshot = tertangkap (Q2 = C); nominal berbeda = "Kedaluwarsa" dan slot bebas.
+//! Paket 2: pembatalan oleh akun lain tidak menunggu kunci pesanan pemiliknya (TD-1309); jam pemesanan dibaca ulang
+//! sesudah slot dikunci (TD-1311); job acuan retensi `consultation_unpaid` untuk pesanan kedaluwarsa sesudah sesi
+//! berakhir, termasuk dana terlambat sesudah acuan = `late_unavailable` (TD-1301, TD-1315).
 //! Tanpa variabel database, test GAGAL (tidak dilewati).
 #![allow(
     clippy::unwrap_used,
@@ -28,7 +31,9 @@ use crypto::{
 use foundation::{Clock, FixedClock, Idr, Sensitive, SystemClock, Uuid, new_id};
 use observability::EnvSource;
 use rs_backend::app::{AppServices, AppState};
-use rs_backend::modules::ordering::api::{ConsultationBooking, ConsultationBookingLimits};
+use rs_backend::modules::ordering::api::{
+    ConsultationBooking, ConsultationBookingLimits, sweep_consultation_unpaid_anchors,
+};
 use rs_backend::modules::payment::api::{
     DokuSimulation, GatewayOrderRef, NotificationProcessor, PatientPaymentSink, PatientPayments,
     PaymentGateway, ProcessOutcome, SimulatedOutcome, SinkOutcome, UnpaidExpiry,
@@ -39,7 +44,7 @@ use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 use std::net::SocketAddr;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
 use std::time::Duration;
 
 const BOOK: &str = "/patient/v1/consultation-bookings";
@@ -241,6 +246,24 @@ async fn world_with(limits: Option<ConsultationBookingLimits>, clock: Arc<dyn Cl
         relay,
         owner,
         created_keys,
+    }
+}
+
+/// Jam aplikasi = jam sistem + geseran yang dapat diubah test di tengah permintaan (TD-1311).
+#[derive(Default)]
+struct ShiftClock {
+    offset_secs: AtomicI64,
+}
+
+impl ShiftClock {
+    fn shift(&self, d: time::Duration) {
+        self.offset_secs.store(d.whole_seconds(), Ordering::SeqCst);
+    }
+}
+
+impl Clock for ShiftClock {
+    fn now(&self) -> time::OffsetDateTime {
+        SystemClock.now() + time::Duration::seconds(self.offset_secs.load(Ordering::SeqCst))
     }
 }
 
@@ -1374,4 +1397,264 @@ async fn patient_cancels_an_unpaid_booking_and_the_slot_is_free_again() {
         .post(&p, &format!("{BOOK}/{paid}/cancel"), None, &json!({}))
         .await;
     assert_eq!((r.status, rc(&r).as_str()), (409, "3005"));
+}
+
+/// Acuan retensi (kategori, waktu acuan) kedua DEK sesi pesanan `order`, urut kategori lalu waktu.
+async fn anchors_of(w: &World, order: Uuid) -> Vec<(String, time::OffsetDateTime)> {
+    sqlx::query_as(
+        "SELECT a.retention_category, a.retention_anchor_at FROM app.data_key_retention_anchor a \
+           JOIN app.consultation_session cs ON a.data_key_id IN (cs.chat_data_key_id, cs.clinical_data_key_id) \
+          WHERE cs.patient_order_id = $1 ORDER BY 1, 2",
+    )
+    .bind(order)
+    .fetch_all(&w.owner)
+    .await
+    .unwrap()
+}
+
+/// Kunci proyeksi status pesanan `order` dipegang transaksi pemilik skema sampai transaksi itu di-rollback.
+async fn hold_order_lock(w: &World, order: Uuid) -> sqlx::Transaction<'static, sqlx::Postgres> {
+    let mut tx = w.owner.begin().await.unwrap();
+    sqlx::query("SELECT 1 FROM app.order_state WHERE patient_order_id = $1 FOR UPDATE")
+        .bind(order)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    tx
+}
+
+// trace: TD-1309 (bentuk kueri kepemilikan ADR-038 butir 12 di kueri kunci batal): akun lain mendapat 404 seketika
+// walau pesanan pemiliknya sedang dikunci transaksi lain, dan pesanan itu tidak berubah
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn cancel_by_another_account_never_waits_on_the_owners_order_lock() {
+    let w = world(Some(LIMITS)).await;
+    let p = w.patient().await;
+    let q = w.patient().await;
+    let f = w.health_worker("doctor", 365).await;
+    let slot = w.slot(f.health_worker_id, 120).await;
+    let order = order_of(&w.book(&p, f.health_worker_id, slot).await);
+    let cancel = format!("{BOOK}/{order}/cancel");
+
+    let lock = hold_order_lock(&w, order).await;
+    let r = tokio::time::timeout(
+        Duration::from_secs(5),
+        w.post(&q, &cancel, None, &json!({})),
+    )
+    .await
+    .expect("pembatalan akun lain menunggu kunci pesanan pemiliknya (TD-1309)");
+    assert_eq!((r.status, rc(&r).as_str()), (404, "3001"), "{}", r.body);
+    lock.rollback().await.unwrap();
+    assert_eq!(w.status(order).await.0, "awaiting_payment");
+    assert_eq!(w.holds(order).await, 1);
+    // Pemilik tetap dapat membatalkan.
+    let r = w.post(&p, &cancel, None, &json!({})).await;
+    assert_eq!((r.status, rc(&r).as_str()), (200, "0000"), "{}", r.body);
+}
+
+// trace: TD-1311 (ADR-038 butir 3.1, 3.3): jam dibaca ulang SESUDAH slot dikunci. B menunggu kunci slot; selama menunggu,
+// penahanan A habis menurut jam aplikasi. Penilaian dengan jam lama = 3208; dengan jam sesudah kunci = A diambil alih
+// ("Kedaluwarsa" pb_07_elapsed) dan B memegang slot dengan batas bayar dari jam baru.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn booking_reads_the_clock_again_after_locking_the_slot() {
+    let clock = Arc::new(ShiftClock::default());
+    let w = world_with(Some(LIMITS), Arc::clone(&clock) as Arc<dyn Clock>).await;
+    let a = w.patient().await;
+    let b = w.patient().await;
+    let f = w.health_worker("doctor", 365).await;
+    let slot = w.slot(f.health_worker_id, 120).await;
+    let order_a = order_of(&w.book(&a, f.health_worker_id, slot).await);
+    assert_eq!(w.holds(order_a).await, 1);
+
+    // Slot dikunci transaksi lain; B mulai memesan dengan jam yang masih di dalam penahanan A.
+    let mut lock = w.owner.begin().await.unwrap();
+    let holder: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *lock)
+        .await
+        .unwrap();
+    sqlx::query("SELECT 1 FROM app.consultation_slot WHERE id = $1 FOR UPDATE")
+        .bind(slot)
+        .execute(&mut *lock)
+        .await
+        .unwrap();
+    let release = async {
+        // Tunggu sampai transaksi pemesanan B benar-benar terhalang kunci slot ini.
+        let mut blocked = false;
+        for _ in 0..200 {
+            let n: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM pg_stat_activity a WHERE $1 = ANY (pg_blocking_pids(a.pid))",
+            )
+            .bind(holder)
+            .fetch_one(&w.owner)
+            .await
+            .unwrap();
+            if n > 0 {
+                blocked = true;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert!(blocked, "pemesanan B tidak pernah menunggu kunci slot");
+        // Selama B menunggu: penahanan A (30 menit) habis menurut jam aplikasi.
+        clock.shift(time::Duration::minutes(31));
+        lock.rollback().await.unwrap();
+    };
+    let (r, ()) = tokio::join!(w.book(&b, f.health_worker_id, slot), release);
+    assert_eq!((r.status, rc(&r).as_str()), (201, "0000"), "{}", r.body);
+    let order_b = order_of(&r);
+    assert_eq!(
+        w.status(order_a).await,
+        ("expired".to_string(), Some("pb_07_elapsed".to_string()))
+    );
+    assert_eq!(w.holds(order_a).await, 0);
+    // Penahanan B dihitung dari jam sesudah kunci (+31 menit), bukan dari jam sebelum menunggu.
+    let (created_at, expires_at): (time::OffsetDateTime, time::OffsetDateTime) = sqlx::query_as(
+        "SELECT created_at, expires_at FROM app.inventory_hold WHERE patient_order_id = $1",
+    )
+    .bind(order_b)
+    .fetch_one(&w.app)
+    .await
+    .unwrap();
+    assert!(
+        created_at > SystemClock.now() + time::Duration::minutes(30),
+        "{created_at}"
+    );
+    assert_eq!(expires_at - created_at, time::Duration::minutes(30));
+}
+
+// trace: TD-1301, TD-1315, ADR-038 butir 5 (KEPUTUSAN-2286): acuan consultation_unpaid untuk pesanan "Kedaluwarsa" tanpa
+// bayar hanya sesudah scheduled_end_at; pesanan yang dikunci dilewati; ditulis sekali (putaran ulang tanpa efek), dengan
+// waktu event "Kedaluwarsa"; pesanan Terkonfirmasi tidak pernah diberi acuan; acuan pembatalan tidak disentuh; dana yang
+// masuk sesudah acuan = late_unavailable tanpa tangkapan (US-802 AC5 hanya sebelum batas konfirmasi B <= akhir sesi)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn expired_unpaid_sessions_are_anchored_only_after_they_end() {
+    let w = world(Some(LIMITS)).await;
+    // Slot sudah mulai 5 menit lalu (berakhir 25 menit lagi): batas bayar = mulai + PB-02 (10 menit lagi). Slot test lain
+    // berakhir paling cepat 150 menit lagi, sehingga jam job +40 menit hanya melewati akhir sesi di test ini.
+    let after_end = || FixedClock::new(SystemClock.now() + time::Duration::minutes(40));
+    let pa = w.patient().await;
+    let fa = w.health_worker("doctor", 365).await;
+    let order_a = order_of(
+        &w.book(
+            &pa,
+            fa.health_worker_id,
+            w.slot(fa.health_worker_id, -5).await,
+        )
+        .await,
+    );
+    let reference_a = w.pay_qris(&pa, order_a).await;
+    w.elapse_hold(order_a).await;
+    match expire_unpaid_registration(&w.app, &SystemClock, order_a)
+        .await
+        .unwrap()
+    {
+        UnpaidExpiry::Expired { .. } => {}
+        other => panic!("kedaluwarsa: {other:?}"),
+    }
+    let expired_at: time::OffsetDateTime = sqlx::query_scalar(
+        "SELECT e.created_at FROM app.order_status_event e WHERE e.patient_order_id = $1 AND e.to_status = 'expired'",
+    )
+    .bind(order_a)
+    .fetch_one(&w.app)
+    .await
+    .unwrap();
+
+    // Sesi belum berakhir: tanpa acuan (konfirmasi terlambat masih mungkin sampai B).
+    let r = sweep_consultation_unpaid_anchors(&w.app, &SystemClock, 50)
+        .await
+        .unwrap();
+    assert_eq!(r.failed, 0, "{r:?}");
+    assert!(anchors_of(&w, order_a).await.is_empty());
+
+    // Sesi berakhir, tetapi pesanan sedang dipegang transaksi lain (misalnya penerima dana): dilewati tanpa tulis.
+    let lock = hold_order_lock(&w, order_a).await;
+    let r = tokio::time::timeout(
+        Duration::from_secs(10),
+        sweep_consultation_unpaid_anchors(&w.app, &after_end(), 50),
+    )
+    .await
+    .expect("job menunggu kunci pesanan (harus SKIP LOCKED)")
+    .unwrap();
+    assert!(r.skipped >= 1, "{r:?}");
+    assert!(anchors_of(&w, order_a).await.is_empty());
+    lock.rollback().await.unwrap();
+
+    // Sesudah kunci lepas: kedua DEK beracuan consultation_unpaid pada waktu event "Kedaluwarsa"; halaman kecil (1)
+    // menguji pemindaian berhalaman.
+    let r = sweep_consultation_unpaid_anchors(&w.app, &after_end(), 1)
+        .await
+        .unwrap();
+    assert!(r.anchored >= 1 && r.failed == 0, "{r:?}");
+    let expected = vec![
+        ("consultation_unpaid".to_string(), expired_at),
+        ("consultation_unpaid".to_string(), expired_at),
+    ];
+    assert_eq!(anchors_of(&w, order_a).await, expected);
+    // Putaran ulang tanpa efek dan tanpa galat (acuan sekali-isi tidak ditulis dua kali).
+    let r = sweep_consultation_unpaid_anchors(&w.app, &after_end(), 50)
+        .await
+        .unwrap();
+    assert_eq!(r.failed, 0, "{r:?}");
+    assert_eq!(anchors_of(&w, order_a).await, expected);
+
+    // Dana yang tetap masuk sesudah acuan (TD-1315): late_unavailable (antrean Keuangan RF-13), tanpa tangkapan, status
+    // tetap "Kedaluwarsa", slot tidak dipesan.
+    match w.notify(&reference_a, PRICE).await {
+        ProcessOutcome::Delivered {
+            channel: "patient",
+            outcome: SinkOutcome::Applied,
+        } => {}
+        other => panic!("dana A: {other:?}"),
+    }
+    let outcome: String = sqlx::query_scalar(
+        "SELECT r.outcome FROM app.payment_receipt r JOIN app.payment_attempt t ON t.id = r.payment_attempt_id \
+          WHERE t.gateway_order_ref = $1",
+    )
+    .bind(&reference_a)
+    .fetch_one(&w.app)
+    .await
+    .unwrap();
+    assert_eq!(outcome, "late_unavailable");
+    assert_eq!(w.captures(order_a).await, 0);
+    assert_eq!(w.status(order_a).await.0, "expired");
+
+    // Pesanan Terkonfirmasi yang sesinya berakhir tidak pernah diberi acuan consultation_unpaid.
+    let pb = w.patient().await;
+    let fb = w.health_worker("doctor", 365).await;
+    let order_b = order_of(
+        &w.book(
+            &pb,
+            fb.health_worker_id,
+            w.slot(fb.health_worker_id, -5).await,
+        )
+        .await,
+    );
+    let reference_b = w.pay_qris(&pb, order_b).await;
+    w.notify(&reference_b, PRICE).await;
+    assert_eq!(w.status(order_b).await.0, "confirmed");
+
+    // Pesanan yang dibatalkan sebelum bayar sudah beracuan di transaksi pembatalan; job tidak menyentuhnya.
+    let pc = w.patient().await;
+    let fc = w.health_worker("doctor", 365).await;
+    let order_c = order_of(
+        &w.book(
+            &pc,
+            fc.health_worker_id,
+            w.slot(fc.health_worker_id, -5).await,
+        )
+        .await,
+    );
+    let r = w
+        .post(&pc, &format!("{BOOK}/{order_c}/cancel"), None, &json!({}))
+        .await;
+    assert_eq!((r.status, rc(&r).as_str()), (200, "0000"), "{}", r.body);
+    let cancelled = anchors_of(&w, order_c).await;
+    assert_eq!(cancelled.len(), 2);
+
+    let r = sweep_consultation_unpaid_anchors(&w.app, &after_end(), 50)
+        .await
+        .unwrap();
+    assert_eq!(r.failed, 0, "{r:?}");
+    assert!(anchors_of(&w, order_b).await.is_empty());
+    assert_eq!(anchors_of(&w, order_c).await, cancelled);
+    assert_eq!(anchors_of(&w, order_a).await, expected);
 }

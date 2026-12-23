@@ -852,6 +852,8 @@ Slot konsultasi sebagai instan UTC (ADR-017 butir 3). Satu slot paling banyak sa
 
 Index: `UQp (health_worker_id, start_at) WHERE deleted_at IS NULL`; `UQp (booked_order_id) WHERE booked_order_id IS NOT NULL`; `ix (health_worker_id, start_at) WHERE deleted_at IS NULL AND booked_order_id IS NULL` (slot terdekat, US-303 AC2). Pencegahan tumpang tindih rentang waktu di database (constraint exclusion) belum terverifikasi sumbernya dan dievaluasi di Tahap 5; sampai saat itu ditegakkan aplikasi.
 
+Tambahan US-304 (migrasi `20261224600000`, ADR-038 butir 3.6–3.7): `UQ (id, health_worker_id, consultation_mode)` (sasaran FK komposit dari A9.1, sehingga tenaga kesehatan dan jenis slot yang pernah punya sesi tidak dapat diubah lagi). Trigger `tg_consultation_slot_booking_guard` (BEFORE UPDATE, karena `rs_app` punya UPDATE penuh): `booked_order_id` NULL → X hanya bila X pesanan konsultasi berstatus `confirmed` yang sesinya merujuk slot ini dengan jam sama (`ck_consultation_slot_booking`); X → NULL hanya bila X `cancelled_by_patient` atau `cancelled_by_partner`; X → Y ditolak; `start_at`, `end_at`, `health_worker_id`, `consultation_mode`, dan pengisian `deleted_at` ditolak selama slot dipesan atau masih punya baris A8.9 (`ck_consultation_slot_held_frozen`). Hak tetap S, I, U.
+
 ### A5. Rekanan
 
 #### A5.1 `partner` (M)
@@ -1248,6 +1250,18 @@ Harga rekanan untuk satu pilihan layanan. Pola §0.8: setiap perubahan baris bar
 
 Index: `UQp (partner_service_offer_id, effective_from) WHERE deleted_at IS NULL` (juga melayani FK).
 
+#### A7.11 `consultation_tax_treatment` (M), tanda PPN tarif konsultasi per profesi
+
+Tanda kena/bebas PPN tarif konsultasi (A4.5) per profesi tenaga kesehatan, diisi Keuangan di Back Office (TD-1203) `[USER] KEPUTUSAN-2025` `[KEPUTUSAN-2287]`. Pola `service_type.tax_treatment` (A7.8, KEPUTUSAN-1140): hanya `exempt` yang dapat dipesan dan dibayar; `taxable` dan NULL ditolak `3213` (gagal-tertutup sampai kolom pajak pesanan pasien diputuskan, KEPUTUSAN-669). Migrasi `20261224600000` (ADR-038 butir 4). Modul pemilik: `catalog`.
+
+| Kolom | Tipe | Null | Kunci | Sensitivitas | Keterangan |
+| --- | --- | --- | --- | --- | --- |
+| *STD-M* | | | | | |
+| profession | text | tidak | | — | CHECK sama dengan `health_worker.profession` (`doctor`, `psychologist`, `physiotherapist`, `medical_staff`) |
+| tax_treatment | text | ya | | — | CHECK (`taxable`, `exempt`); NULL = belum ditandai, tidak dapat dipesan |
+
+Index: `UQp (profession) WHERE deleted_at IS NULL`. Hak `rs_app` S, I, U (tanpa DELETE); `rs_privacy_worker` S.
+
 Catatan migrasi `20261130100000`: `partner` (A5.1) dan `margin_rule` (A6.1) dibuat persis sesuai rancangan sebagai dependensi, tanpa endpoint tulis (US-205 dan US-809). `partner` menambah kolom `anonymized_at` untuk kolom "Anonimkan" `contact_phone` dan `contact_email` (pola `corporate_member`); A5.1 tidak mencantumkannya. Modul pemilik: `catalog` (`module-tables.toml`).
 
 
@@ -1348,6 +1362,8 @@ Harga terkunci saat pembayaran dibuat (AB-17). Dibuat satu per percobaan pembaya
 
 Semua kolom `_idr` CHECK `>= 0`. Index `ix (patient_order_id)`; `UQ (id, patient_order_id)` (sasaran FK komposit dari `payment_attempt`, review DBA S04).
 
+Tambahan US-304 (migrasi `20261224600000`, ADR-038 butir 4; berlaku juga untuk `order_price_quote`, salinan harga saat pesanan dibuat di luar DD, catatan US-402 di A8.1): `partner_service_price_id` menjadi NULL-able dan `consultation_rate_id` ditambah; CHECK `ck_order_price_lock_single_source` / `ck_order_price_quote_single_source` (`num_nonnulls(partner_service_price_id, consultation_rate_id) = 1`); di `order_price_quote` juga CHECK `(partner_service_offer_id IS NULL) = (partner_service_price_id IS NULL)`. Trigger `tg_order_price_lock_source_guard` / `tg_order_price_quote_source_guard` (fungsi `fn_order_price_source_guard`, BEFORE INSERT, `ck_order_price_source_kind`): `consultation_rate_id` hanya untuk pesanan `consultation` dan tarifnya milik tenaga kesehatan dan jenis sesi pesanan itu; `partner_service_price_id` hanya untuk `clinic_registration`/`lab_registration`. Harga = `fee_idr` tarif yang berlaku saat pembayaran dibuat + margin efektif klinik (AB-11a). Index `ix (consultation_rate_id) WHERE consultation_rate_id IS NOT NULL` di kedua tabel.
+
 #### A8.7 `order_price_lock_line` (T)
 
 Rincian per unit untuk perhitungan margin per unit (AB-11a). Baris harga terkunci adalah **satu-satunya sumber jumlah barang** pesanan produk; jumlah yang berlaku = baris dari harga terkunci percobaan yang tertangkap (review DBA S04). Tabel `product_order_item` dihapus karena menduplikasi jumlah. Sumber: AB-11, AB-11a, UP-51, US-801 AC2, US-703, US-706.
@@ -1384,6 +1400,8 @@ Nilai parameter bisnis yang berlaku untuk pesanan saat pembayaran dibuat (AB-17,
 
 Index: `UQ (order_price_lock_id, param_code, scope_key)`.
 
+Implementasi US-304 (migrasi `20261224600000`, ADR-038 butir 4, `[KEPUTUSAN-2284]`): dibuat bersama setiap harga terkunci konsultasi; CHECK `param_code IN ('pb_01','pb_02','pb_03')` (PB-07 tidak disimpan: batas bayar sudah instan di A8.9 dan A12.1), CHECK definisi (PB-01 `hour` dengan lingkup jenis layanan; PB-02/PB-03 `minute` lingkup kosong), CHECK `value_number > 0`; `ix (business_parameter_id)`. Hak `rs_app` S, I; trigger penolak UPDATE/DELETE/TRUNCATE (kelas T). Paket 2 (migrasi `20261224820000`, TD-1312): FK komposit `(business_parameter_id, param_code, scope_key, value_number, unit)` → `business_parameter` UQ baru `(id, param_code, scope_key, value_number, unit)` (A6.3), sehingga snapshot selalu salinan persis satu baris parameter yang berlaku. Aturan sesudah bayar (batas konfirmasi `B`, batas kehadiran, batas refund) membaca snapshot milik harga terkunci percobaan yang tertangkap.
+
 #### A8.9 `inventory_hold` (O)
 
 Penahanan slot atau stok selama PB-07 (US-304 AC1, US-402 AC1). Slot konsultasi dikendalikan Ruang Sehat sehingga dijaga constraint unik; slot dan stok rekanan dikendalikan sistem rekanan, dan Ruang Sehat menyimpan ID penahanan dari rekanan `[KEPUTUSAN-47]` `[KEPUTUSAN-62]`. Sumber: KU-09, AB-15, ADR-014 §2.
@@ -1400,6 +1418,8 @@ Penahanan slot atau stok selama PB-07 (US-304 AC1, US-402 AC1). Slot konsultasi 
 | partner_hold_ref | text | ya | | — | ID penahanan dari rekanan |
 
 CHECK: tepat satu target terisi sesuai `hold_kind`. Index: `UQp (consultation_slot_id) WHERE consultation_slot_id IS NOT NULL` (hanya satu pasien yang dapat menahan slot terakhir, KU-09); `ix (expires_at)`. Pelepasan slot karena kedaluwarsa tercatat sebagai transisi pesanan `expired` (ADR-008 butir 5).
+
+Implementasi US-304 (migrasi `20261224600000`, ADR-038 butir 3): `hold_kind` CHECK (`partner_slot`, `consultation_slot`) (`product_stock` belum); `consultation_slot_id` ditambah; `partner_id`, `partner_slot_external_id`, `partner_hold_ref` menjadi NULL-able; CHECK `ck_inventory_hold_target`: `partner_slot` → `consultation_slot_id` NULL dan tiga kolom rekanan terisi; `consultation_slot` → `consultation_slot_id` terisi, kolom rekanan NULL, `quantity = 1`. FK `consultation_slot_id` → A4.8 dan FK komposit `(patient_order_id, consultation_slot_id)` → A9.1 `UQ (patient_order_id, consultation_slot_id)` (penahanan selalu atas slot sesi pesanannya; baris `partner_slot` tidak diperiksa, MATCH SIMPLE). `expires_at` konsultasi = batas bayar `min(now + PB-07, B)` dengan `B = min(start_at + PB-02, end_at − PB-03)`, dihitung dengan jam yang dibaca sesudah slot dikunci (TD-1311). Invarian butir 3.5: pesanan konsultasi `awaiting_payment` ⇔ tepat satu baris; setiap jalan keluar menghapusnya di transaksi yang sama. Penjaga percobaan bayar `fn_payment_attempt_order_guard` menolak percobaan pesanan konsultasi tanpa penahanan (`ck_payment_attempt_within_hold`).
 
 #### A8.10 `order_partner_acknowledgement` (T)
 
@@ -1469,6 +1489,8 @@ Detail pesanan konsultasi, dibuat saat checkout. Satu sesi punya dua wadah data:
 | clinical_data_key_id | uuid | tidak | FK→data_key, UQ | — | Wadah `consultation_clinical` (catatan dan resep). FK komposit `(clinical_data_key_id, id)` → `data_key (id, container_id)` |
 
 Index: `ix (health_worker_id, scheduled_start_at)` (daftar sesi, US-311 AC1); `ix (scheduled_start_at)` (jaring pengaman harian batas ketidakhadiran PB-02/PB-03, review DBA S-N1).
+
+Implementasi US-304 (migrasi `20261224600000`, ADR-038 butir 3.6, 3.7, 10; `[KEPUTUSAN-2291]`): ditambah `order_kind text NOT NULL` CHECK `= 'consultation'` dengan FK komposit `(patient_order_id, order_kind)` → `patient_order (id, order_kind)`; FK komposit `(consultation_slot_id, health_worker_id, consultation_mode)` → A4.8 `UQ (id, health_worker_id, consultation_mode)`; `UQ (patient_order_id, consultation_slot_id)` (sasaran FK dari A8.9); `ix (consultation_slot_id)`; CHECK `chat_data_key_id <> clinical_data_key_id`; trigger penjaga wadah DEK (kunci chat = wadah `consultation_chat`, kunci klinis = `consultation_clinical`, `container_id = id`). Kedua DEK beracuan retensi (A19.10, kategori `consultation_unpaid`) saat pesanan dibatalkan sebelum bayar (transaksi pembatalan) atau, untuk pesanan "Kedaluwarsa" tanpa tangkapan dana, oleh job `run_consultation_unpaid_anchors` sesudah `scheduled_end_at` dengan waktu acuan = waktu event "Kedaluwarsa" (ADR-038 butir 5, TD-1301). Karena `B <= scheduled_end_at`, dana terlambat yang masih dapat dikonfirmasi (US-802 AC5) selalu masuk sebelum acuan ditulis; sesudah acuan, dana = `late_unavailable` (TD-1315). Belum ada pemusnahan: nilai retensi belum ditetapkan (`[KEPUTUSAN-2027]`).
 
 #### A9.2 `consultation_attendance_event` (T)
 

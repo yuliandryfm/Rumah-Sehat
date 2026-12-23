@@ -12,6 +12,10 @@ pub use super::consultation_payment::{
     confirm_consultation_paid_in_tx, expire_unpaid_consultation_in_tx,
     lock_consultation_receipt_in_tx,
 };
+pub use super::consultation_retention::{
+    UnpaidAnchorReport, UnpaidAnchorSettings, run_consultation_unpaid_anchors,
+    sweep_consultation_unpaid_anchors,
+};
 pub use super::error::OrderingError;
 pub use super::lab_link::{
     LabLinkError, LabRegistrationOwner, PartnerLabRegistration, PatientLabRegistration,

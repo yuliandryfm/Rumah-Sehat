@@ -456,6 +456,15 @@
   gap: var(--s2);
   flex: none;
 }
+/* TD-1220 (pola KEPUTUSAN-2300): di bawah 600 px aksi mengambil satu baris penuh di bawah judul dan tombolnya membungkus.
+   `flex: none` di atas membuat lebar aksi = jumlah lebar tombol, sehingga kepala dengan beberapa tombol melebarkan halaman
+   ponsel (detail grup Web Korporat: ±483 px pada layar 390 px). Desktop tidak berubah. */
+@media (max-width: 599px) {
+  .rs-page-header__aksi {
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+}
 
 /* ---------- Panel ---------- */
 .rs-panel {

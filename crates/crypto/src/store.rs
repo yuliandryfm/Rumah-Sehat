@@ -113,3 +113,25 @@ pub async fn data_key_retention_state(
     .map_err(|_| CryptoError::Store)?;
     Ok(row.map(|r| (r.anchored, r.shredded)))
 }
+
+/// Dari `data_key_ids`, DEK yang **belum** punya acuan retensi (baik kolom `data_key.retention_anchor_at` maupun baris
+/// `data_key_retention_anchor`; satu sumber, §4.12). Untuk pemindaian berhalaman oleh penulis acuan (misalnya job acuan
+/// `consultation_unpaid`, ADR-038 butir 5); ID yang tidak ada tidak dikembalikan. Urutan menurut ID.
+pub async fn unanchored_data_keys(
+    conn: &mut PgConnection,
+    data_key_ids: &[Uuid],
+) -> Result<Vec<Uuid>, CryptoError> {
+    if data_key_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    sqlx::query_scalar!(
+        "SELECT dk.id FROM app.data_key dk \
+          WHERE dk.id = ANY($1) AND dk.retention_anchor_at IS NULL \
+            AND NOT EXISTS (SELECT 1 FROM app.data_key_retention_anchor a WHERE a.data_key_id = dk.id) \
+          ORDER BY dk.id",
+        data_key_ids,
+    )
+    .fetch_all(conn)
+    .await
+    .map_err(|_| CryptoError::Store)
+}

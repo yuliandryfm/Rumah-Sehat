@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT dk.id FROM app.data_key dk WHERE dk.id = ANY($1) AND dk.retention_anchor_at IS NULL AND NOT EXISTS (SELECT 1 FROM app.data_key_retention_anchor a WHERE a.data_key_id = dk.id) ORDER BY dk.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "data_key",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "1ee4e33f4dd2f07d5333609583e3ff35572a381eade8d44c04c24fecf3b076c3"
+}

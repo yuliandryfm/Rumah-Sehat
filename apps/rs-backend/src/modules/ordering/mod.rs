@@ -11,6 +11,8 @@
 //! ditahan sampai batas bayar, sesi dan dua DEK wadahnya ditulis lewat `consultation::api`, harga dari tarif tenaga
 //! kesehatan + margin klinik; pembayaran lewat jalur pasien yang sama.
 //! Isi pesan "pesanan terbayar" ke rekanan (`PatientOrderComposer`, TD-749 butir a; tanpa data pribadi, KEPUTUSAN-2031).
+//! Acuan retensi `consultation_unpaid` untuk pesanan konsultasi kedaluwarsa tanpa bayar sesudah sesi berakhir lewat
+//! pekerja `run_consultation_unpaid_anchors` (ADR-038 butir 5, TD-1301).
 //! Modul kritis T1 (harga dan penahanan rekanan). Submodul privat (coding-standards §1.3); hanya `api` terlihat.
 
 pub mod api;
@@ -23,6 +25,7 @@ mod consultation_http;
 mod consultation_limits;
 mod consultation_payment;
 mod consultation_repo;
+mod consultation_retention;
 mod consultation_service;
 mod domain;
 mod dto;

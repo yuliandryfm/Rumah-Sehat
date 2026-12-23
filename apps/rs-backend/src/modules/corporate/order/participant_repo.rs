@@ -3,11 +3,14 @@
 //! snapshot saat konfirmasi (`corporate_order_participant` MS, `corporate_order_group_snapshot` T, migrasi
 //! `20261208100000`; hanya `INSERT`, ADR-004, KEPUTUSAN-69). Semua pembacaan dan penulisan memfilter
 //! `corporate_client_id` perusahaan sesi (ADR-028 butir 1); [`group_owners`] hanya untuk `authz::corporate_object`. Peserta
-//! terhapus lunak atau teranonimkan dan keanggotaan atau grup terhapus tidak pernah ikut (KU-04).
+//! terhapus lunak atau teranonimkan dan keanggotaan atau grup terhapus tidak pernah ikut (KU-04). TD-1360: saringan dan
+//! ringkasan jumlah status undangan HR membaca `corporate_invitation` dan `corporate_invitation_state` (dibaca saja,
+//! dengan filter perusahaan yang sama).
 
 use super::selection::Member;
 use foundation::Uuid;
 use sqlx::{PgConnection, PgPool};
+use time::OffsetDateTime;
 
 /// Pemilik grup `ids` yang ada (tanpa filter tenant; hanya untuk `authz::corporate_object`): `(id, perusahaan)`.
 pub(super) async fn group_owners(
@@ -314,4 +317,107 @@ pub(super) async fn snapshot_page(
     )
     .fetch_all(pool)
     .await
+}
+
+// ------------------------------------------------------------------ status undangan HR di SQL (TD-1360)
+//
+// Saringan dan ringkasan jumlah tab Peserta menurunkan status undangan HR di SQL supaya berlaku untuk seluruh pesanan,
+// bukan per halaman. Rumusnya WAJIB sama dengan `HrInvitationStatus::derive` (undangan terbaru per peserta menurut
+// `created_at DESC, id DESC`, sama dengan `invitation::repo::latest_for_participants`; tanpa undangan: `no_email` bila
+// snapshot tanpa email, selain itu `not_sent`; `queued`/`sent` dengan `expires_at <= now` = `expired`; selain itu status
+// tersimpan). Kesamaan diuji di `tests/corporate_order_participant_status.rs` (setiap status: saringan = status butir =
+// ringkasan). Kedua query di bawah memuat CTE yang sama persis; ubah keduanya bersamaan.
+
+/// Satu halaman snapshot peserta pesanan `order_id` milik `client_id` yang status undangan HR-nya (pada `now`) termasuk
+/// `statuses`, urut nama lalu ID peserta sesudah kursor.
+pub(super) async fn snapshot_page_by_invitation_status(
+    pool: &PgPool,
+    client_id: Uuid,
+    order_id: Uuid,
+    now: OffsetDateTime,
+    statuses: &[String],
+    after: Option<(String, Uuid)>,
+    limit: i64,
+) -> Result<Vec<SnapshotRow>, sqlx::Error> {
+    let (after_key, after_id) = match &after {
+        Some((k, i)) => (Some(k.as_str()), Some(*i)),
+        None => (None, None),
+    };
+    sqlx::query_as!(
+        SnapshotRow,
+        r#"WITH latest AS (
+               SELECT DISTINCT ON (i.corporate_participant_id)
+                      i.corporate_participant_id, s.status, i.expires_at
+               FROM app.corporate_invitation i
+               JOIN app.corporate_invitation_state s
+                 ON s.corporate_invitation_id = i.id AND s.corporate_client_id = i.corporate_client_id
+               WHERE i.corporate_order_id = $1 AND i.corporate_client_id = $2
+               ORDER BY i.corporate_participant_id, i.created_at DESC, i.id DESC
+           ), derived AS (
+               SELECT p.corporate_participant_id, p.full_name, p.email, p.phone, p.employee_number,
+                      CASE
+                        WHEN l.status IS NULL THEN CASE WHEN p.email IS NULL THEN 'no_email' ELSE 'not_sent' END
+                        WHEN l.status IN ('queued', 'sent') AND l.expires_at <= $3 THEN 'expired'
+                        ELSE l.status
+                      END AS hr_status
+               FROM app.corporate_order_participant p
+               LEFT JOIN latest l ON l.corporate_participant_id = p.corporate_participant_id
+               WHERE p.corporate_order_id = $1 AND p.corporate_client_id = $2
+           )
+           SELECT corporate_participant_id AS "corporate_participant_id!", full_name AS "full_name!",
+                  email, phone, employee_number
+           FROM derived
+           WHERE hr_status = ANY($4)
+             AND ($5::text IS NULL OR $6::uuid IS NULL OR (lower(full_name), corporate_participant_id) > ($5, $6))
+           ORDER BY lower(full_name), corporate_participant_id
+           LIMIT $7"#,
+        order_id,
+        client_id,
+        now,
+        statuses,
+        after_key,
+        after_id,
+        limit,
+    )
+    .fetch_all(pool)
+    .await
+}
+
+/// Jumlah snapshot peserta pesanan `order_id` milik `client_id` per status undangan HR pada `now`: `(kode status, n)`.
+/// Status tanpa peserta tidak muncul.
+pub(super) async fn invitation_status_counts(
+    pool: &PgPool,
+    client_id: Uuid,
+    order_id: Uuid,
+    now: OffsetDateTime,
+) -> Result<Vec<(String, i64)>, sqlx::Error> {
+    let rows = sqlx::query!(
+        r#"WITH latest AS (
+               SELECT DISTINCT ON (i.corporate_participant_id)
+                      i.corporate_participant_id, s.status, i.expires_at
+               FROM app.corporate_invitation i
+               JOIN app.corporate_invitation_state s
+                 ON s.corporate_invitation_id = i.id AND s.corporate_client_id = i.corporate_client_id
+               WHERE i.corporate_order_id = $1 AND i.corporate_client_id = $2
+               ORDER BY i.corporate_participant_id, i.created_at DESC, i.id DESC
+           ), derived AS (
+               SELECT CASE
+                        WHEN l.status IS NULL THEN CASE WHEN p.email IS NULL THEN 'no_email' ELSE 'not_sent' END
+                        WHEN l.status IN ('queued', 'sent') AND l.expires_at <= $3 THEN 'expired'
+                        ELSE l.status
+                      END AS hr_status
+               FROM app.corporate_order_participant p
+               LEFT JOIN latest l ON l.corporate_participant_id = p.corporate_participant_id
+               WHERE p.corporate_order_id = $1 AND p.corporate_client_id = $2
+           )
+           SELECT hr_status AS "hr_status!", count(*) AS "n!"
+           FROM derived
+           GROUP BY hr_status"#,
+        order_id,
+        client_id,
+        now,
+    )
+    .fetch_all(pool)
+    .await?;
+    Ok(rows.into_iter().map(|r| (r.hr_status, r.n)).collect())
 }

@@ -7,7 +7,8 @@
 //! - [`preview`]: pratinjau gabungan (nama, kontak tersamar, grup asal) berhalaman, total, penanda minimal/maksimal
 //!   paket, dan sidik himpunan (`participant_set_version`). Tidak menulis apa pun; tanpa E-05 karena kontak tersamar
 //!   (sama dengan daftar peserta, KEPUTUSAN-1422). Respons `no-store`.
-//! - [`order_participants`]: daftar snapshot peserta pesanan (tab Peserta detail pesanan), kontak tersamar.
+//! - [`order_participants`]: daftar snapshot peserta pesanan (tab Peserta detail pesanan), kontak tersamar, dengan
+//!   saringan status undangan dan ringkasan jumlah per status untuk seluruh pesanan (TD-1360).
 //!
 //! Ringkasan dan konfirmasi (`confirm.rs`) memakai [`resolve`] yang sama; konfirmasi menghitungnya di transaksi
 //! konfirmasi lalu menulis snapshot ([`write_snapshot`]).
@@ -18,7 +19,9 @@ use super::selection::{self, CountStatus, Member, Selection};
 use super::service::{db_error, require_active};
 use crate::modules::catalog::api as catalog;
 use crate::modules::corporate::error::CorporateError;
-use crate::modules::corporate::invitation::domain::InvitationSettings;
+use crate::modules::corporate::invitation::domain::{
+    HrInvitationFilter, HrInvitationStatus, InvitationSettings,
+};
 use crate::modules::corporate::invitation::service::{
     self as invitation_service, HrInvitationView,
 };
@@ -362,17 +365,85 @@ pub(super) struct OrderParticipantItem {
     pub(super) invitation: HrInvitationView,
 }
 
+/// Parameter daftar peserta pesanan yang sudah lolos bentuk query.
+pub(super) struct OrderParticipantQuery<'a> {
+    pub(super) cursor: Option<&'a str>,
+    pub(super) limit: Option<i64>,
+    /// Saringan status undangan HR (TD-1360); `None` = semua peserta.
+    pub(super) filter: Option<HrInvitationFilter>,
+}
+
+/// Jumlah peserta seluruh pesanan per status undangan HR (TD-1360), tidak dipengaruhi saringan dan halaman.
+pub(super) struct InvitationCounts {
+    /// Semua peserta beku pesanan.
+    pub(super) total: i64,
+    by_status: [(HrInvitationStatus, i64); 9],
+}
+
+impl InvitationCounts {
+    fn from_rows(rows: Vec<(String, i64)>) -> Result<Self, CorporateError> {
+        let mut parsed = Vec::with_capacity(rows.len());
+        for (code, n) in rows {
+            let s = HrInvitationStatus::parse(&code).ok_or_else(|| {
+                tracing::error!(
+                    error = "corrupt",
+                    "corporate_invitation_status_count_invalid"
+                );
+                CorporateError::Internal("corporate_invitation_status_count_invalid")
+            })?;
+            parsed.push((s, n));
+        }
+        let by_status = HrInvitationStatus::ALL.map(|s| {
+            (
+                s,
+                parsed
+                    .iter()
+                    .filter(|(p, _)| *p == s)
+                    .map(|(_, n)| *n)
+                    .sum::<i64>(),
+            )
+        });
+        let total = by_status.iter().map(|(_, n)| *n).sum();
+        Ok(Self { total, by_status })
+    }
+
+    /// Jumlah peserta berstatus `s`.
+    pub(super) fn get(&self, s: HrInvitationStatus) -> i64 {
+        self.by_status
+            .iter()
+            .find(|(p, _)| *p == s)
+            .map_or(0, |(_, n)| *n)
+    }
+
+    /// Jumlah peserta "Perlu tindakan" (gagal kirim dan kedaluwarsa).
+    pub(super) fn needs_action(&self) -> i64 {
+        self.by_status
+            .iter()
+            .filter(|(s, _)| s.needs_action())
+            .map(|(_, n)| *n)
+            .sum()
+    }
+}
+
+/// Satu halaman peserta pesanan beserta ringkasan jumlah status undangan seluruh pesanan.
+pub(super) struct OrderParticipantPage {
+    pub(super) items: Vec<OrderParticipantItem>,
+    pub(super) meta: Meta,
+    pub(super) counts: InvitationCounts,
+}
+
 /// Daftar peserta beku pesanan `order_id` milik perusahaan pemanggil (US-1906 AC2, tab Peserta). Pesanan perusahaan
-/// lain = `404` yang sama dengan tidak ada, percobaannya dicatat; `page` = parameter halaman (cursor, limit) atau galat
-/// query.
+/// lain = `404` yang sama dengan tidak ada, percobaannya dicatat; `page` = parameter halaman (cursor, limit, saringan
+/// status undangan) atau galat query. TD-1360: ringkasan jumlah per status undangan untuk seluruh pesanan dan saringan
+/// status dihitung server pada satu `now` yang sama dengan status per butir.
 pub(super) async fn order_participants(
     pool: &PgPool,
     clock: &dyn Clock,
     invitations: &InvitationSettings,
     scope: &CorporateScope,
     order_id: Uuid,
-    page: Result<(Option<&str>, Option<i64>), CorporateError>,
-) -> Result<(Vec<OrderParticipantItem>, Meta), CorporateError> {
+    page: Result<OrderParticipantQuery<'_>, CorporateError>,
+) -> Result<OrderParticipantPage, CorporateError> {
     require_active(scope)?;
     let owner = super::repo::order_owner(pool, order_id)
         .await
@@ -380,9 +451,10 @@ pub(super) async fn order_participants(
     let client_id = corporate_object(scope, ORDER_PARTICIPANTS_ROUTE, owner, |c| *c)
         .map_err(|_| CorporateError::NotFound)?;
     // Parameter halaman diperiksa sesudah kepemilikan: pesanan perusahaan lain selalu `404`, apa pun query-nya.
-    let (cursor, limit) = page?;
-    let limit = page_size(limit)?;
-    let cursor = parse_cursor(cursor)?;
+    let q = page?;
+    let limit = page_size(q.limit)?;
+    let cursor = parse_cursor(q.cursor)?;
+    let now = clock.now();
     let after = match cursor {
         None => None,
         Some(id) => {
@@ -393,9 +465,34 @@ pub(super) async fn order_participants(
             Some((key, id))
         }
     };
-    let mut rows = repo::snapshot_page(pool, client_id, order_id, after, limit.saturating_add(1))
-        .await
-        .map_err(db_error)?;
+    let counts = InvitationCounts::from_rows(
+        repo::invitation_status_counts(pool, client_id, order_id, now)
+            .await
+            .map_err(db_error)?,
+    )?;
+    let mut rows = match q.filter {
+        None => repo::snapshot_page(pool, client_id, order_id, after, limit.saturating_add(1))
+            .await
+            .map_err(db_error)?,
+        Some(f) => {
+            let statuses: Vec<String> = f
+                .statuses()
+                .into_iter()
+                .map(|s| s.as_str().to_owned())
+                .collect();
+            repo::snapshot_page_by_invitation_status(
+                pool,
+                client_id,
+                order_id,
+                now,
+                &statuses,
+                after,
+                limit.saturating_add(1),
+            )
+            .await
+            .map_err(db_error)?
+        }
+    };
     let has_more = i64::try_from(rows.len()).map_or(true, |n| n > limit);
     rows.truncate(usize::try_from(limit).map_err(|_| CorporateError::Internal("limit"))?);
     let next_cursor = if has_more {
@@ -409,8 +506,7 @@ pub(super) async fn order_participants(
         .map(|r| (r.corporate_participant_id, r.email.is_some()))
         .collect();
     let mut views =
-        invitation_service::hr_views(pool, clock.now(), invitations, client_id, order_id, &keys)
-            .await?;
+        invitation_service::hr_views(pool, now, invitations, client_id, order_id, &keys).await?;
     let items = rows
         .into_iter()
         .map(|r| {
@@ -427,13 +523,14 @@ pub(super) async fn order_participants(
             })
         })
         .collect::<Result<Vec<_>, CorporateError>>()?;
-    Ok((
+    Ok(OrderParticipantPage {
         items,
-        Meta {
+        meta: Meta {
             next_cursor,
             has_more,
         },
-    ))
+        counts,
+    })
 }
 
 /// Pilihan peserta pesanan yang tersimpan (detail pesanan, kiriman ulang KU-05).

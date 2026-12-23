@@ -7,7 +7,9 @@ use super::backoffice::{
 };
 use super::confirm::QuoteView;
 use super::domain::{CorporateOrderStatus, LocationKind};
-use super::participants::{OrderParticipantItem, PreviewItem, PreviewView};
+use super::participants::{
+    InvitationCounts, OrderParticipantItem, OrderParticipantPage, PreviewItem, PreviewView,
+};
 use super::patient_services::PatientServiceView;
 use super::schedule::ScheduleView;
 use super::schedule_change::{RescheduleReason, ScheduleChangeView};
@@ -16,6 +18,7 @@ use super::service::{HistoryView, LockedPriceView, OrderDetailView, OrderListIte
 use crate::modules::catalog::api::{PackageKind, PartyTax, TaxTreatment};
 use crate::modules::corporate::billing::dto::CorporateOrderInvoiceDto;
 use crate::modules::corporate::error::CorporateError;
+use crate::modules::corporate::invitation::domain::{HrInvitationFilter, HrInvitationStatus};
 use crate::modules::corporate::invitation::dto::CorporateInvitationDto;
 use crate::modules::integration_gateway::api::PartnerDeliveryIssue;
 use crate::openapi::envelope_schema;
@@ -107,6 +110,59 @@ pub(super) struct CorporateOrderListParams {
     /// Jumlah item (1-100, bawaan 20).
     #[param(minimum = 1, maximum = 100)]
     pub(super) limit: Option<i64>,
+}
+
+/// Parameter daftar peserta beku pesanan (TD-1360): halaman kursor ditambah saringan status undangan.
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+#[serde(deny_unknown_fields)]
+pub(super) struct CorporateOrderParticipantListParams {
+    /// Cursor dari `data.next_cursor` halaman sebelumnya (opaque). Pakai saringan `invitation_status` yang sama di
+    /// setiap halaman.
+    pub(super) cursor: Option<String>,
+    /// Jumlah item (1-100, bawaan 20).
+    #[param(minimum = 1, maximum = 100)]
+    pub(super) limit: Option<i64>,
+    /// Hanya peserta dengan status undangan ini; `needs_action` = Perlu tindakan (gagal kirim dan kedaluwarsa).
+    /// Kosong = semua peserta.
+    #[param(inline)]
+    pub(super) invitation_status: Option<CorporateInvitationStatusFilter>,
+}
+
+/// Saringan status undangan daftar peserta pesanan (TD-1360): satu status undangan HR, atau `needs_action`.
+#[derive(Debug, Clone, Copy, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum CorporateInvitationStatusFilter {
+    /// Perlu tindakan: gagal kirim atau kedaluwarsa tanpa jawaban.
+    NeedsAction,
+    NotSent,
+    NoEmail,
+    Queued,
+    Sent,
+    Expired,
+    SendFailed,
+    Accepted,
+    Declined,
+    Cancelled,
+}
+
+impl From<CorporateInvitationStatusFilter> for HrInvitationFilter {
+    fn from(f: CorporateInvitationStatusFilter) -> Self {
+        use CorporateInvitationStatusFilter as F;
+        use HrInvitationStatus as H;
+        match f {
+            F::NeedsAction => Self::NeedsAction,
+            F::NotSent => Self::Status(H::NotSent),
+            F::NoEmail => Self::Status(H::NoEmail),
+            F::Queued => Self::Status(H::Queued),
+            F::Sent => Self::Status(H::Sent),
+            F::Expired => Self::Status(H::Expired),
+            F::SendFailed => Self::Status(H::SendFailed),
+            F::Accepted => Self::Status(H::Accepted),
+            F::Declined => Self::Status(H::Declined),
+            F::Cancelled => Self::Status(H::Cancelled),
+        }
+    }
 }
 
 /// Parameter daftar pesanan HR (TD-910): halaman kursor ditambah pencarian nomor pesanan.
@@ -854,6 +910,84 @@ pub(super) struct CorporateOrderParticipantDto {
     invitation: CorporateInvitationDto,
 }
 
+/// Jumlah peserta seluruh pesanan per status undangan (TD-1360). Tidak dipengaruhi saringan maupun halaman; jumlah
+/// semua status = `total`.
+#[derive(Debug, Serialize, ToSchema)]
+pub(super) struct CorporateInvitationCountsDto {
+    /// Semua peserta beku pesanan.
+    #[schema(minimum = 0, example = 25)]
+    total: i64,
+    /// Perlu tindakan: `send_failed` + `expired`.
+    #[schema(minimum = 0, example = 3)]
+    needs_action: i64,
+    #[schema(minimum = 0, example = 0)]
+    not_sent: i64,
+    #[schema(minimum = 0, example = 1)]
+    no_email: i64,
+    #[schema(minimum = 0, example = 0)]
+    queued: i64,
+    #[schema(minimum = 0, example = 8)]
+    sent: i64,
+    #[schema(minimum = 0, example = 1)]
+    expired: i64,
+    #[schema(minimum = 0, example = 2)]
+    send_failed: i64,
+    #[schema(minimum = 0, example = 12)]
+    accepted: i64,
+    #[schema(minimum = 0, example = 1)]
+    declined: i64,
+    #[schema(minimum = 0, example = 0)]
+    cancelled: i64,
+}
+
+impl From<&InvitationCounts> for CorporateInvitationCountsDto {
+    fn from(c: &InvitationCounts) -> Self {
+        use HrInvitationStatus as H;
+        Self {
+            total: c.total,
+            needs_action: c.needs_action(),
+            not_sent: c.get(H::NotSent),
+            no_email: c.get(H::NoEmail),
+            queued: c.get(H::Queued),
+            sent: c.get(H::Sent),
+            expired: c.get(H::Expired),
+            send_failed: c.get(H::SendFailed),
+            accepted: c.get(H::Accepted),
+            declined: c.get(H::Declined),
+            cancelled: c.get(H::Cancelled),
+        }
+    }
+}
+
+/// Satu halaman peserta beku pesanan (urut nama, sesudah saringan) dan ringkasan jumlah status undangan seluruh
+/// pesanan.
+#[derive(Debug, Serialize, ToSchema)]
+pub(super) struct CorporateOrderParticipantPageDto {
+    items: Vec<CorporateOrderParticipantDto>,
+    /// Cursor halaman berikutnya; `null` bila tidak ada.
+    #[schema(required)]
+    next_cursor: Option<String>,
+    /// Apakah masih ada data setelah halaman ini.
+    has_more: bool,
+    invitation_counts: CorporateInvitationCountsDto,
+}
+
+impl CorporateOrderParticipantPageDto {
+    pub(super) fn from_page(p: OrderParticipantPage) -> Result<Self, CorporateError> {
+        let invitation_counts = CorporateInvitationCountsDto::from(&p.counts);
+        Ok(Self {
+            items: p
+                .items
+                .into_iter()
+                .map(CorporateOrderParticipantDto::from_item)
+                .collect::<Result<_, _>>()?,
+            next_cursor: p.meta.next_cursor,
+            has_more: p.meta.has_more,
+            invitation_counts,
+        })
+    }
+}
+
 /// Isian konfirmasi pesanan (US-1906 AC2-AC4): isian ringkasan yang sama ditambah rujukan dan versi ringkasan yang
 /// disetujui HR.
 #[derive(Debug, Deserialize, ToSchema)]
@@ -1008,10 +1142,9 @@ envelope_schema!(
 );
 
 envelope_schema!(
-    /// Bentuk dokumentasi respons daftar peserta beku pesanan korporat.
+    /// Bentuk dokumentasi respons daftar peserta beku pesanan korporat dengan ringkasan status undangan (TD-1360).
     CorporateOrderParticipantListEnvelope {
-        page: CorporateOrderParticipantDto,
-        CorporateOrderParticipantPageData
+        data: CorporateOrderParticipantPageDto
     }
 );
 
@@ -1213,7 +1346,7 @@ impl CorporateOrderParticipantPreviewDto {
 }
 
 impl CorporateOrderParticipantDto {
-    pub(super) fn from_item(i: OrderParticipantItem) -> Result<Self, CorporateError> {
+    fn from_item(i: OrderParticipantItem) -> Result<Self, CorporateError> {
         Ok(Self {
             corporate_participant_id: i.participant_id.hyphenated().to_string(),
             full_name: i.full_name,

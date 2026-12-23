@@ -1,0 +1,32 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH latest AS (\n               SELECT DISTINCT ON (i.corporate_participant_id)\n                      i.corporate_participant_id, s.status, i.expires_at\n               FROM app.corporate_invitation i\n               JOIN app.corporate_invitation_state s\n                 ON s.corporate_invitation_id = i.id AND s.corporate_client_id = i.corporate_client_id\n               WHERE i.corporate_order_id = $1 AND i.corporate_client_id = $2\n               ORDER BY i.corporate_participant_id, i.created_at DESC, i.id DESC\n           ), derived AS (\n               SELECT CASE\n                        WHEN l.status IS NULL THEN CASE WHEN p.email IS NULL THEN 'no_email' ELSE 'not_sent' END\n                        WHEN l.status IN ('queued', 'sent') AND l.expires_at <= $3 THEN 'expired'\n                        ELSE l.status\n                      END AS hr_status\n               FROM app.corporate_order_participant p\n               LEFT JOIN latest l ON l.corporate_participant_id = p.corporate_participant_id\n               WHERE p.corporate_order_id = $1 AND p.corporate_client_id = $2\n           )\n           SELECT hr_status AS \"hr_status!\", count(*) AS \"n!\"\n           FROM derived\n           GROUP BY hr_status",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "hr_status!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "n!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "b8cfeb6bff87b52a4a12c12dd16c260b432ff63fa65db25a182e49f8b9eef646"
+}

@@ -292,6 +292,31 @@ pub(super) async fn lock_consultation(
     .map_err(map_db)
 }
 
+/// Mengunci proyeksi status pesanan konsultasi `order_id` **milik pasien `patient_id`** (`FOR UPDATE`, urutan 3.2
+/// langkah 3) untuk pembatalan oleh pasien. Kepemilikan dan jenis ada di kueri kunci (bentuk kueri ADR-038 butir 12,
+/// KEPUTUSAN-2292; TD-1309): pesanan akun lain tidak pernah dikunci oleh pemanggil. `None` = tidak ada, milik akun lain,
+/// atau jenis lain (sama-sama `3001`).
+pub(super) async fn lock_own_consultation(
+    conn: &mut PgConnection,
+    patient_id: Uuid,
+    order_id: Uuid,
+) -> Result<Option<LockedConsultationRow>, RepoError> {
+    sqlx::query_as!(
+        LockedConsultationRow,
+        r#"SELECT o.patient_id, o.partner_id, o.care_recipient_id, s.status, h.expires_at AS "hold_expires_at?"
+             FROM app.order_state s
+             JOIN app.patient_order o ON o.id = s.patient_order_id
+             LEFT JOIN app.inventory_hold h ON h.patient_order_id = o.id
+            WHERE s.patient_order_id = $1 AND o.patient_id = $2 AND o.order_kind = 'consultation'
+              FOR UPDATE OF s"#,
+        order_id,
+        patient_id,
+    )
+    .fetch_optional(conn)
+    .await
+    .map_err(map_db)
+}
+
 /// Satu nilai parameter yang disalin ke harga terkunci (DD A8.8).
 pub(super) struct NewSnapshot<'a> {
     pub(super) id: Uuid,
@@ -345,6 +370,61 @@ pub(super) async fn snapshot_of_lock(
         lock_id,
     )
     .fetch_all(conn)
+    .await
+    .map_err(map_db)
+}
+
+/// Satu pesanan konsultasi "Kedaluwarsa" untuk pemindaian job acuan `consultation_unpaid` (kunci halaman).
+pub(super) struct ExpiredConsultationRow {
+    pub(super) order_id: Uuid,
+    pub(super) updated_at: OffsetDateTime,
+}
+
+/// Pesanan konsultasi berstatus "Kedaluwarsa" sesudah kunci halaman `after` (`(order_state.updated_at,
+/// patient_order_id)`), paling banyak `limit`, urut kunci halaman (`ix_order_state_status_updated_at`).
+pub(super) async fn expired_consultation_orders(
+    pool: &PgPool,
+    after: Option<(OffsetDateTime, Uuid)>,
+    limit: i64,
+) -> Result<Vec<ExpiredConsultationRow>, RepoError> {
+    let (after_at, after_id) = after.unzip();
+    sqlx::query_as!(
+        ExpiredConsultationRow,
+        r#"SELECT s.patient_order_id AS order_id, s.updated_at
+             FROM app.order_state s
+             JOIN app.patient_order o ON o.id = s.patient_order_id
+            WHERE s.status = 'expired' AND o.order_kind = 'consultation'
+              AND ($1::timestamptz IS NULL OR (s.updated_at, s.patient_order_id) > ($1::timestamptz, $2::uuid))
+            ORDER BY s.updated_at, s.patient_order_id
+            LIMIT $3"#,
+        after_at,
+        after_id,
+        limit,
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(map_db)
+}
+
+/// Mengunci proyeksi status pesanan konsultasi `order_id` bila masih "Kedaluwarsa" (`FOR UPDATE SKIP LOCKED`, urutan
+/// kunci ADR-038 butir 3.2: pesanan dulu, sama dengan penerima pembayaran). Mengembalikan waktu event "Kedaluwarsa"
+/// (event versi proyeksi = status akhir itu; acuan retensi butir 5). `None` = bukan lagi "Kedaluwarsa", bukan
+/// konsultasi, atau sedang dipegang transaksi lain.
+pub(super) async fn lock_expired_consultation_skip_locked(
+    conn: &mut PgConnection,
+    order_id: Uuid,
+) -> Result<Option<OffsetDateTime>, RepoError> {
+    sqlx::query_scalar!(
+        r#"SELECT e.created_at
+             FROM app.order_state s
+             JOIN app.patient_order o ON o.id = s.patient_order_id
+             JOIN app.order_status_event e ON e.patient_order_id = s.patient_order_id AND e.version = s.version
+            WHERE s.patient_order_id = $1 AND s.status = 'expired' AND e.to_status = 'expired'
+              AND o.order_kind = 'consultation'
+              FOR UPDATE OF s SKIP LOCKED"#,
+        order_id,
+    )
+    .fetch_optional(conn)
     .await
     .map_err(map_db)
 }

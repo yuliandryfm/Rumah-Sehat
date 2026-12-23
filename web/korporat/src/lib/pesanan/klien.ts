@@ -29,6 +29,18 @@ export type PesertaPesanan = S["CorporateOrderParticipantDto"];
 export type PilihanPesertaPesanan = S["CorporateOrderParticipantSelectionDto"];
 export type UndanganPeserta = S["CorporateInvitationDto"];
 export type StatusUndangan = S["CorporateInvitationStatusDto"];
+/** Jumlah peserta seluruh pesanan per status undangan (TD-1360), tidak dipengaruhi saringan dan halaman. */
+export type RingkasanUndangan = S["CorporateInvitationCountsDto"];
+/** Saringan daftar peserta pesanan: satu status undangan, atau `needs_action` = Perlu tindakan (TD-1360). */
+export type SaringanUndangan = StatusUndangan | "needs_action";
+
+/**
+ * Satu halaman peserta pesanan. `ringkasan` = jumlah per status undangan seluruh pesanan dari server; tidak ada bila
+ * server tidak mengirimnya (bentuk respons lama), sehingga layar tidak menampilkan ringkasan.
+ */
+export interface HalamanPesertaPesanan extends HalamanApi<PesertaPesanan> {
+  readonly ringkasan?: RingkasanUndangan;
+}
 export type RekapKehadiran = S["CorporateAttendanceRecapDto"];
 export type PesertaKehadiran = S["CorporateAttendanceItemDto"];
 export type StatusKehadiran = S["CorporateAttendanceStatusDto"];
@@ -146,8 +158,12 @@ export interface KlienPesanan {
    * minimal/maksimal paket, sidik himpunan, satu halaman peserta dengan kontak tersamar. Tidak menyimpan apa pun.
    */
   pratinjau(isian: IsianPratinjau): Promise<HasilPesanan<PratinjauPeserta>>;
-  /** Peserta beku satu pesanan (snapshot saat konfirmasi), urut nama; `cursor` = `nextCursor` halaman sebelumnya. */
-  peserta(id: string, cursor?: string): Promise<Hasil<HalamanApi<PesertaPesanan>>>;
+  /**
+   * Peserta beku satu pesanan (snapshot saat konfirmasi), urut nama; `cursor` = `nextCursor` halaman sebelumnya dengan
+   * `saringan` yang sama; `saringan` = hanya peserta berstatus undangan itu (TD-1360). Selalu membawa ringkasan jumlah per
+   * status undangan seluruh pesanan.
+   */
+  peserta(id: string, cursor?: string, saringan?: SaringanUndangan): Promise<Hasil<HalamanPesertaPesanan>>;
   /**
    * Batalkan pesanan yang masih Menunggu pembayaran beserta invoicenya (US-1920 AC1). Kiriman ulang atas pesanan yang
    * sudah dibatalkan dijawab pesanan yang sama (KU-05). Mengembalikan detail pesanan terbaru.
@@ -165,6 +181,36 @@ export interface KlienPesanan {
   kehadiran(id: string, cursor?: string): Promise<Hasil<RekapKehadiran>>;
   /** CSV rekap kehadiran seluruh peserta (US-1912 AC3); server mencatat unduhan (E-12) sebelum isi dikirim. */
   unduhKehadiran(id: string): Promise<Hasil<BerkasKehadiran>>;
+}
+
+const KUNCI_RINGKASAN_UNDANGAN = [
+  "total",
+  "needs_action",
+  "not_sent",
+  "no_email",
+  "queued",
+  "sent",
+  "expired",
+  "send_failed",
+  "accepted",
+  "declined",
+  "cancelled",
+] as const satisfies readonly (keyof RingkasanUndangan)[];
+
+/** `data.invitation_counts` bila lengkap dan setiap nilainya bilangan bulat ≥ 0; selain itu `null` (ringkasan disembunyikan). */
+export function bacaRingkasanUndangan(badan: unknown): RingkasanUndangan | null {
+  const data = bacaData(badan);
+  if (typeof data !== "object" || data === null) return null;
+  const mentah: unknown = (data as Record<string, unknown>)["invitation_counts"];
+  if (typeof mentah !== "object" || mentah === null) return null;
+  const isi = mentah as Record<string, unknown>;
+  const hasil: Partial<Record<(typeof KUNCI_RINGKASAN_UNDANGAN)[number], number>> = {};
+  for (const k of KUNCI_RINGKASAN_UNDANGAN) {
+    const v = isi[k];
+    if (typeof v !== "number" || !Number.isSafeInteger(v) || v < 0) return null;
+    hasil[k] = v;
+  }
+  return hasil as RingkasanUndangan;
 }
 
 /** Klien dari browser lewat BFF; token CSRF sesi di `X-CSRF-Token` (token OIDC tidak ada di browser). */
@@ -268,15 +314,23 @@ export function buatKlienPesanan(csrfToken: string, opsi: OpsiKlien = {}): Klien
         c.POST("/v1/corporate/order-participant-previews", { body: isian }),
         (r) => bacaData(r.data) as PratinjauPeserta,
       ),
-    peserta: (id, cursor) =>
+    peserta: (id, cursor, saringan) =>
       kerjakan(
         c.GET("/v1/corporate/orders/{corporate_order_id}/participants", {
           params: {
             path: { corporate_order_id: id },
-            query: { limit: UKURAN_HALAMAN_PESERTA, ...(cursor === undefined ? {} : { cursor }) },
+            query: {
+              limit: UKURAN_HALAMAN_PESERTA,
+              ...(cursor === undefined ? {} : { cursor }),
+              ...(saringan === undefined ? {} : { invitation_status: saringan }),
+            },
           },
         }),
-        (r) => bacaHalaman<PesertaPesanan>(r.data),
+        (r): HalamanPesertaPesanan => {
+          const halaman = bacaHalaman<PesertaPesanan>(r.data);
+          const ringkasan = bacaRingkasanUndangan(r.data);
+          return ringkasan === null ? halaman : { ...halaman, ringkasan };
+        },
       ),
     daftar: (cursor, q) =>
       kerjakan(

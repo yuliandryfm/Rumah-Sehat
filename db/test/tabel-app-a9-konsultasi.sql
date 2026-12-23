@@ -194,9 +194,9 @@ SELECT pg_temp.uji_tolak('A9 NEG DD A8.8: PB-07 tidak disimpan', 'rs_api',
   'INSERT INTO app.order_parameter_snapshot (id, order_price_lock_id, business_parameter_id, param_code, scope_key, value_number, unit) SELECT gen_random_uuid(), ''00000000-0000-7000-8000-0000000a9092'', b.id, ''pb_07'', '''', 30, ''minute'' FROM app.business_parameter b LIMIT 1',
   '23514', 'ck_order_parameter_snapshot_(param_code|definition)');
 SELECT pg_temp.uji_boleh('A9 DD A8.8: snapshot PB-02', 'rs_api',
-  'INSERT INTO app.order_parameter_snapshot (id, order_price_lock_id, business_parameter_id, param_code, scope_key, value_number, unit) SELECT gen_random_uuid(), ''00000000-0000-7000-8000-0000000a9092'', b.id, ''pb_02'', '''', 15, ''minute'' FROM app.business_parameter b LIMIT 1', 1);
+  'INSERT INTO app.order_parameter_snapshot (id, order_price_lock_id, business_parameter_id, param_code, scope_key, value_number, unit) SELECT gen_random_uuid(), ''00000000-0000-7000-8000-0000000a9092'', b.id, b.param_code, b.scope_key, b.value_number, b.unit FROM app.business_parameter b WHERE b.param_code = ''pb_02'' AND b.deleted_at IS NULL ORDER BY b.effective_from DESC LIMIT 1', 1);
 SELECT pg_temp.uji_tolak('A9 NEG DD A8.8: parameter sama dua kali', 'rs_api',
-  'INSERT INTO app.order_parameter_snapshot (id, order_price_lock_id, business_parameter_id, param_code, scope_key, value_number, unit) SELECT gen_random_uuid(), ''00000000-0000-7000-8000-0000000a9092'', b.id, ''pb_02'', '''', 15, ''minute'' FROM app.business_parameter b LIMIT 1',
+  'INSERT INTO app.order_parameter_snapshot (id, order_price_lock_id, business_parameter_id, param_code, scope_key, value_number, unit) SELECT gen_random_uuid(), ''00000000-0000-7000-8000-0000000a9092'', b.id, b.param_code, b.scope_key, b.value_number, b.unit FROM app.business_parameter b WHERE b.param_code = ''pb_02'' AND b.deleted_at IS NULL ORDER BY b.effective_from DESC LIMIT 1',
   '23505', 'uq_order_parameter_snapshot_lock_param_scope');
 
 -- PPN per profesi (KEPUTUSAN-2025).

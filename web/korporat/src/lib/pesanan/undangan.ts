@@ -1,6 +1,6 @@
 import type { BadgeTone } from "@rs/ui";
 import { formatWib } from "../verifikasi/model.ts";
-import type { StatusUndangan, UndanganPeserta } from "./klien.ts";
+import type { RingkasanUndangan, SaringanUndangan, StatusUndangan, UndanganPeserta } from "./klien.ts";
 
 /**
  * Nama status undangan peserta (US-1908 AC6-AC8: terkirim, diterima, ditolak, gagal kirim, kedaluwarsa) ditambah status
@@ -59,4 +59,68 @@ export function keteranganUndangan(u: UndanganPeserta, statusPesanan: string): s
 /** Teks tombol: "Kirim undangan" bila belum pernah dikirim, selain itu "Kirim ulang". */
 export function teksTombolUndangan(u: UndanganPeserta): string {
   return u.status === "not_sent" ? "Kirim undangan" : "Kirim ulang";
+}
+
+/** Status yang termasuk "Perlu tindakan" (TD-1360): gagal kirim dan kedaluwarsa, keduanya dapat dikirim ulang. */
+export const STATUS_PERLU_TINDAKAN: readonly StatusUndangan[] = ["send_failed", "expired"];
+
+/**
+ * Urutan chip status di ringkasan tab Peserta (TD-1360) `[USULAN-DESAIN]`: yang perlu ditindaklanjuti dulu, lalu yang
+ * sedang berjalan, lalu yang selesai.
+ */
+const URUTAN_CHIP_STATUS: readonly StatusUndangan[] = [
+  "send_failed",
+  "expired",
+  "queued",
+  "sent",
+  "accepted",
+  "declined",
+  "not_sent",
+  "no_email",
+  "cancelled",
+];
+
+/** Satu chip ringkasan sekaligus saringan. `kunci` `null` = Semua peserta; `tone` `null` = tanpa simbol status. */
+export interface ChipUndangan {
+  readonly kunci: SaringanUndangan | null;
+  readonly label: string;
+  readonly jumlah: number;
+  readonly tone: BadgeTone | null;
+}
+
+/**
+ * Chip ringkasan status undangan (TD-1360): "Perlu tindakan" selalu pertama (simbol peringatan bila ada, centang bila
+ * nol), lalu "Semua", lalu status yang punya peserta (status bernilai nol disembunyikan kecuali sedang dipilih).
+ */
+export function chipUndangan(r: RingkasanUndangan, aktif: SaringanUndangan | null): readonly ChipUndangan[] {
+  const chip: ChipUndangan[] = [
+    { kunci: "needs_action", label: "Perlu tindakan", jumlah: r.needs_action, tone: r.needs_action > 0 ? "warning" : "success" },
+    { kunci: null, label: "Semua", jumlah: r.total, tone: null },
+  ];
+  for (const s of URUTAN_CHIP_STATUS) {
+    const jumlah = r[s];
+    if (jumlah > 0 || aktif === s) chip.push({ kunci: s, label: LABEL_STATUS_UNDANGAN[s].label, jumlah, tone: LABEL_STATUS_UNDANGAN[s].tone });
+  }
+  return chip;
+}
+
+/** Jumlah peserta yang cocok dengan saringan menurut ringkasan; `null` = semua peserta. */
+export function jumlahSaringan(r: RingkasanUndangan, saringan: SaringanUndangan | null): number {
+  if (saringan === null) return r.total;
+  return r[saringan];
+}
+
+/** Nama saringan untuk teks layar ("Perlu tindakan", "Gagal kirim", ...). */
+export function labelSaringan(saringan: SaringanUndangan): string {
+  return saringan === "needs_action" ? "Perlu tindakan" : labelStatusUndangan(saringan).label;
+}
+
+/**
+ * Ringkasan sesudah status undangan satu peserta berubah dari `dari` ke `ke` di layar (kirim ulang), tanpa memuat ulang.
+ * Server tetap sumber kebenaran pada pemuatan berikutnya.
+ */
+export function geserRingkasan(r: RingkasanUndangan, dari: StatusUndangan, ke: StatusUndangan): RingkasanUndangan {
+  if (dari === ke) return r;
+  const baru = { ...r, [dari]: Math.max(0, r[dari] - 1), [ke]: r[ke] + 1 };
+  return { ...baru, needs_action: STATUS_PERLU_TINDAKAN.reduce((n, s) => n + baru[s], 0) };
 }

@@ -12,7 +12,8 @@
 //!    jeda (`1006`) dan batas pesanan menunggu bayar (`3226`);
 //! 5. dua DEK (`consultation_chat`, `consultation_clinical`) dibuat lewat keyring;
 //! 6. satu transaksi beraudit dengan urutan kunci butir 3.2: advisory 1501 (gerbang persetujuan `_in_tx`) → US-107 →
-//!    batas (penentu) → `health_worker FOR SHARE` → slot `FOR UPDATE` → pengambilalihan penahanan → tulis.
+//!    batas (penentu) → `health_worker FOR SHARE` → slot `FOR UPDATE` → jam dibaca ulang (TD-1311) → batas bayar dan
+//!    sisa waktu `M` dihitung ulang → pengambilalihan penahanan → tulis.
 //!
 //! Keluhan awal tidak pernah ke log, audit, atau galat; respons hanya memuat `has_chief_complaint`.
 
@@ -50,12 +51,15 @@ use foundation::{Clock, Uuid, new_id};
 use observability::security;
 use sqlx::{PgConnection, PgPool};
 use status_flow::TransitionError;
+use std::sync::Arc;
 use time::{Duration, OffsetDateTime};
 
 /// Dependensi use case konsultasi.
 pub(super) struct ConsultationCtx<'a> {
     pub(super) pool: &'a PgPool,
     pub(super) clock: &'a dyn Clock,
+    /// Jam yang sama dengan `clock`, dapat dipindah ke transaksi beraudit (dibaca ulang sesudah kunci slot, TD-1311).
+    pub(super) shared_clock: Arc<dyn Clock>,
     pub(super) drafts: DraftPolicy,
     pub(super) booking: &'a ConsultationBooking,
 }
@@ -85,6 +89,12 @@ pub(super) struct ConsultationView {
 
 fn db<E>(_: E) -> OrderingError {
     OrderingError::Database
+}
+
+/// Instan dipotong ke mikrodetik (presisi `timestamptz`), supaya nilai yang ditulis sama dengan yang dibaca kembali.
+fn micros(t: OffsetDateTime) -> Result<OffsetDateTime, OrderingError> {
+    t.replace_nanosecond(t.nanosecond() / 1_000 * 1_000)
+        .map_err(|_| OrderingError::Internal("clock"))
 }
 
 /// Langkah 1: sakelar lalu batas laju per akun (ADR-038 butir 9 dan 13), sebelum validasi badan dan I/O lain.
@@ -402,7 +412,10 @@ struct Booking {
     partner_id: Uuid,
     priced: Priced,
     windows: BookingWindows,
+    /// Jam saat pemeriksaan sebelum transaksi (gerbang, batas, nomor pesanan).
     now: OffsetDateTime,
+    /// Jam aplikasi; dibaca ulang sesudah slot dikunci untuk batas bayar, sisa waktu `M`, dan pengambilalihan (TD-1311).
+    clock: Arc<dyn Clock>,
     drafts: DraftPolicy,
     session_id: Uuid,
     chat: (NewDataKey, DataKey),
@@ -560,10 +573,13 @@ async fn write_booking(
         .map_err(db)?
         .filter(|s| slot_matches(s, &b.req))
         .ok_or(OrderingError::SlotUnavailable)?;
-    let hold_until = hold_until(b.now, &slot, &b.windows)?;
+    // Jam dibaca ulang SESUDAH kunci slot didapat (TD-1311): `b.now` dibaca sebelum OpenBao dan sebelum menunggu kunci,
+    // sehingga batas bayar, sisa waktu `M`, dan penilaian penahanan lama memakai jam saat slot benar-benar dipegang.
+    let locked_now = micros(b.clock.now())?;
+    let hold_until = hold_until(locked_now, &slot, &b.windows)?;
     let duration =
         cdomain::slot_minutes(slot.start_at, slot.end_at).ok_or(OrderingError::SlotUnavailable)?;
-    let mut events = take_over_hold(conn, slot.id, b.now, principal, context).await?;
+    let mut events = take_over_hold(conn, slot.id, locked_now, principal, context).await?;
     // (5) Tulisan.
     let order_id = new_id();
     let mut inserted = false;
@@ -637,7 +653,7 @@ async fn write_booking(
     crepo::insert_quote(conn, &quote(b, account_id, order_id))
         .await
         .map_err(tx_repo)?;
-    crepo::insert_hold(conn, new_id(), order_id, slot.id, b.now, hold_until)
+    crepo::insert_hold(conn, new_id(), order_id, slot.id, locked_now, hold_until)
         .await
         .map_err(tx_repo)?;
     events.push(created_event(
@@ -676,10 +692,7 @@ pub(super) async fn create(
     if !eligibility.can_book {
         return Err(OrderingError::IdentityNotApproved);
     }
-    let now = ctx.clock.now();
-    let now = now
-        .replace_nanosecond(now.nanosecond() / 1_000 * 1_000)
-        .map_err(|_| OrderingError::Internal("clock"))?;
+    let now = micros(ctx.clock.now())?;
     let limits = ctx
         .booking
         .limits
@@ -724,6 +737,7 @@ pub(super) async fn create(
         priced,
         windows,
         now,
+        clock: Arc::clone(&ctx.shared_clock),
         drafts: ctx.drafts,
         session_id,
         chat,

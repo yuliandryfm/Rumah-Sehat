@@ -663,7 +663,9 @@ export interface paths {
         };
         /**
          * Peserta beku satu pesanan perusahaan Anda (US-1906 AC2, tab Peserta detail pesanan), urut nama. Kontak tersamar.
-         *     Setiap peserta membawa status undangannya (US-1908 AC6-AC8) tanpa data akun pasien.
+         *     Setiap peserta membawa status undangannya (US-1908 AC6-AC8) tanpa data akun pasien. `invitation_counts` = jumlah
+         *     peserta seluruh pesanan per status undangan, tidak dipengaruhi saringan dan halaman; `invitation_status` menyaring
+         *     daftar menurut status undangan, `needs_action` = gagal kirim dan kedaluwarsa (TD-1360).
          *     Pesanan perusahaan lain dijawab sama dengan pesanan yang tidak ada (KU-03). Pesanan tanpa snapshot = daftar kosong.
          */
         get: operations["corporate_order_participant_list"];
@@ -1459,6 +1461,69 @@ export interface components {
             /** @description Paling banyak 3, mulai paling awal dulu. */
             items: components["schemas"]["CorporateHomeScheduleDto"][];
         };
+        /**
+         * @description Jumlah peserta seluruh pesanan per status undangan (TD-1360). Tidak dipengaruhi saringan maupun halaman; jumlah
+         *     semua status = `total`.
+         */
+        CorporateInvitationCountsDto: {
+            /**
+             * Format: int64
+             * @example 12
+             */
+            accepted: number;
+            /**
+             * Format: int64
+             * @example 0
+             */
+            cancelled: number;
+            /**
+             * Format: int64
+             * @example 1
+             */
+            declined: number;
+            /**
+             * Format: int64
+             * @example 1
+             */
+            expired: number;
+            /**
+             * Format: int64
+             * @description Perlu tindakan: `send_failed` + `expired`.
+             * @example 3
+             */
+            needs_action: number;
+            /**
+             * Format: int64
+             * @example 1
+             */
+            no_email: number;
+            /**
+             * Format: int64
+             * @example 0
+             */
+            not_sent: number;
+            /**
+             * Format: int64
+             * @example 0
+             */
+            queued: number;
+            /**
+             * Format: int64
+             * @example 2
+             */
+            send_failed: number;
+            /**
+             * Format: int64
+             * @example 8
+             */
+            sent: number;
+            /**
+             * Format: int64
+             * @description Semua peserta beku pesanan.
+             * @example 25
+             */
+            total: number;
+        };
         /** @description Undangan satu peserta pesanan untuk HR. Tanpa akun pasien, email akun, atau penerima layanan (AC8). */
         CorporateInvitationDto: {
             /**
@@ -2091,15 +2156,19 @@ export interface components {
             /** @example ****7788 */
             phone_masked?: string | null;
         };
-        /** @description Bentuk dokumentasi respons daftar peserta beku pesanan korporat. */
+        /** @description Bentuk dokumentasi respons daftar peserta beku pesanan korporat dengan ringkasan status undangan (TD-1360). */
         CorporateOrderParticipantListEnvelope: {
-            data: components["schemas"]["CorporateOrderParticipantPageData"];
+            data: components["schemas"]["CorporateOrderParticipantPageDto"];
             metadata: components["schemas"]["SuccessMetadata"];
         };
-        /** @description `data` daftar berpaginasi kursor, sama dengan `envelope::ItemPage`. */
-        CorporateOrderParticipantPageData: {
+        /**
+         * @description Satu halaman peserta beku pesanan (urut nama, sesudah saringan) dan ringkasan jumlah status undangan seluruh
+         *     pesanan.
+         */
+        CorporateOrderParticipantPageDto: {
             /** @description Apakah masih ada data setelah halaman ini. */
             has_more: boolean;
+            invitation_counts: components["schemas"]["CorporateInvitationCountsDto"];
             items: components["schemas"]["CorporateOrderParticipantDto"][];
             /** @description Cursor halaman berikutnya; `null` bila tidak ada. */
             next_cursor: string | null;
@@ -6052,10 +6121,18 @@ export interface operations {
     corporate_order_participant_list: {
         parameters: {
             query?: {
-                /** @description Cursor dari `data.next_cursor` halaman sebelumnya (opaque). */
+                /**
+                 * @description Cursor dari `data.next_cursor` halaman sebelumnya (opaque). Pakai saringan `invitation_status` yang sama di
+                 *     setiap halaman.
+                 */
                 cursor?: string;
                 /** @description Jumlah item (1-100, bawaan 20). */
                 limit?: number;
+                /**
+                 * @description Hanya peserta dengan status undangan ini; `needs_action` = Perlu tindakan (gagal kirim dan kedaluwarsa).
+                 *     Kosong = semua peserta.
+                 */
+                invitation_status?: "needs_action" | "not_sent" | "no_email" | "queued" | "sent" | "expired" | "send_failed" | "accepted" | "declined" | "cancelled";
             };
             header?: never;
             path: {
@@ -6066,7 +6143,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Peserta pesanan. */
+            /** @description Peserta pesanan dan ringkasan status undangan. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -6102,7 +6179,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Parameter tidak valid (cursor atau limit). */
+            /** @description Parameter tidak valid (cursor, limit, atau status undangan). */
             422: {
                 headers: {
                     [name: string]: unknown;

@@ -163,6 +163,66 @@ impl HrInvitationStatus {
                 | Self::Cancelled
         )
     }
+
+    /// Semua status HR, urutan tetap (ringkasan jumlah tab Peserta, TD-1360).
+    pub(in crate::modules::corporate) const ALL: [Self; 9] = [
+        Self::NotSent,
+        Self::NoEmail,
+        Self::Queued,
+        Self::Sent,
+        Self::Expired,
+        Self::SendFailed,
+        Self::Accepted,
+        Self::Declined,
+        Self::Cancelled,
+    ];
+
+    /// Kode status HR, sama dengan nilai JSON `CorporateInvitationStatusDto` dan keluaran SQL penurunan status di
+    /// `order/participant_repo.rs` (TD-1360).
+    pub(in crate::modules::corporate) const fn as_str(self) -> &'static str {
+        match self {
+            Self::NotSent => "not_sent",
+            Self::NoEmail => "no_email",
+            Self::Queued => "queued",
+            Self::Sent => "sent",
+            Self::Expired => "expired",
+            Self::SendFailed => "send_failed",
+            Self::Accepted => "accepted",
+            Self::Declined => "declined",
+            Self::Cancelled => "cancelled",
+        }
+    }
+
+    pub(in crate::modules::corporate) fn parse(s: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|v| v.as_str() == s)
+    }
+
+    /// "Perlu tindakan" HR (TD-1360): undangan gagal kirim atau kedaluwarsa tanpa jawaban, keduanya dapat dikirim ulang.
+    pub(in crate::modules::corporate) const fn needs_action(self) -> bool {
+        matches!(self, Self::SendFailed | Self::Expired)
+    }
+}
+
+/// Saringan daftar peserta pesanan menurut status undangan HR (TD-1360).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::modules::corporate) enum HrInvitationFilter {
+    /// Satu status HR.
+    Status(HrInvitationStatus),
+    /// Semua status yang [`HrInvitationStatus::needs_action`].
+    NeedsAction,
+}
+
+impl HrInvitationFilter {
+    /// Status HR yang lolos saringan.
+    pub(in crate::modules::corporate) fn statuses(self) -> Vec<HrInvitationStatus> {
+        match self {
+            Self::Status(s) => vec![s],
+            Self::NeedsAction => HrInvitationStatus::ALL
+                .into_iter()
+                .filter(|s| s.needs_action())
+                .collect(),
+        }
+    }
 }
 
 /// Kapan undangan dikirim (PT-63 belum dijawab pemilik). Bawaan gagal-tertutup = sesudah lunas (usulan keamanan PRD
@@ -581,6 +641,34 @@ mod tests {
             H::Cancelled,
         ] {
             assert!(s.resendable(), "{s:?}");
+        }
+    }
+
+    #[test]
+    fn hr_status_strings_round_trip_and_are_unique() {
+        let mut seen = std::collections::BTreeSet::new();
+        for s in HrInvitationStatus::ALL {
+            assert_eq!(HrInvitationStatus::parse(s.as_str()), Some(s));
+            assert!(seen.insert(s.as_str()), "{s:?}");
+        }
+        assert_eq!(HrInvitationStatus::parse("needs_action"), None);
+        assert_eq!(HrInvitationStatus::parse(""), None);
+    }
+
+    // trace: TD-1360 ("Perlu tindakan" = gagal kirim dan kedaluwarsa)
+    #[test]
+    fn needs_action_filter_is_send_failed_and_expired_only() {
+        use HrInvitationStatus as H;
+        assert_eq!(
+            HrInvitationFilter::NeedsAction.statuses(),
+            vec![H::Expired, H::SendFailed]
+        );
+        for s in H::ALL {
+            assert_eq!(HrInvitationFilter::Status(s).statuses(), vec![s]);
+            // Setiap status "perlu tindakan" dapat ditindaklanjuti dengan kirim ulang.
+            if s.needs_action() {
+                assert!(s.resendable(), "{s:?}");
+            }
         }
     }
 
