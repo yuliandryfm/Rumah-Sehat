@@ -73,7 +73,7 @@ function SelKontak({ nilai }: { nilai: string | null | undefined }) {
 }
 
 /** Kolom Grup: dua nama pertama sebagai butir, sisanya "+N" (CR-051 P3). */
-function SelGrup({ groups }: { readonly groups: readonly RujukanGrup[] }) {
+function SelGrup({ groups, label }: { readonly groups: readonly RujukanGrup[]; readonly label?: string }) {
   if (groups.length === 0) {
     return (
       <span className="kp-tanpa-nilai">
@@ -84,7 +84,7 @@ function SelGrup({ groups }: { readonly groups: readonly RujukanGrup[] }) {
   }
   const { nama, sisa } = ringkasGrup(groups);
   return (
-    <ul className="kp-butir-daftar kp-butir-daftar--rapat" aria-label="Grup peserta">
+    <ul className="kp-butir-daftar kp-butir-daftar--rapat" {...(label === undefined ? {} : { "aria-label": label })}>
       {nama.map((n, i) => (
         <li key={`${String(i)}-${n}`} className={`kp-chip ${kelasKategoriGrup(n)}`}>
           {n}
@@ -393,13 +393,19 @@ export function DaftarPeserta({ csrfToken, dihapus = false, jedaCari = JEDA_CARI
           />
         ) : null}
         {butir !== null && butir.length > 0 ? (
-          <DataTable framed={false} caption={cari === "" ? "Peserta perusahaan Anda, urut nama" : "Hasil pencarian peserta, urut nama"}>
+          <DataTable framed={false} className="kp-tabel-ringkas" caption={cari === "" ? "Peserta perusahaan Anda, urut nama" : "Hasil pencarian peserta, urut nama"}>
             <thead>
               <tr>
                 <th scope="col">Nama</th>
-                <th scope="col">Email</th>
-                <th scope="col">Nomor HP</th>
-                <th scope="col">Grup</th>
+                <th scope="col" className="kp-kol-lebar">
+                  Email
+                </th>
+                <th scope="col" className="kp-kol-lebar">
+                  Nomor HP
+                </th>
+                <th scope="col" className="kp-kol-lebar">
+                  Grup
+                </th>
                 <ChevronHeader />
               </tr>
             </thead>
@@ -428,17 +434,38 @@ export function DaftarPeserta({ csrfToken, dihapus = false, jedaCari = JEDA_CARI
                             )
                           }
                         />
+                        {/* Ponsel (TD-1140, KEPUTUSAN-2220): kolom sekunder tampil berlabel di bawah nama; CSS menampilkan salah satunya. */}
+                        <dl className="kp-ringkas-ponsel">
+                          <div className="kp-ringkas-ponsel__penuh">
+                            <dt>Email</dt>
+                            <dd>
+                              <SelKontak nilai={p.email_masked} />
+                            </dd>
+                          </div>
+                          <div className="kp-ringkas-ponsel__penuh">
+                            <dt>Nomor HP</dt>
+                            <dd className="kp-angka">
+                              <SelKontak nilai={ada(p.phone_masked) ? tampilNomorTersamar(p.phone_masked) : null} />
+                            </dd>
+                          </div>
+                          <div className="kp-ringkas-ponsel__penuh">
+                            <dt>Grup</dt>
+                            <dd>
+                              <SelGrup groups={p.groups} />
+                            </dd>
+                          </div>
+                        </dl>
                       </span>
                     </div>
                   </td>
-                  <td>
+                  <td className="kp-kol-lebar">
                     <SelKontak nilai={p.email_masked} />
                   </td>
-                  <td className="kp-angka">
+                  <td className="kp-angka kp-kol-lebar">
                     <SelKontak nilai={ada(p.phone_masked) ? tampilNomorTersamar(p.phone_masked) : null} />
                   </td>
-                  <td>
-                    <SelGrup groups={p.groups} />
+                  <td className="kp-kol-lebar">
+                    <SelGrup groups={p.groups} label="Grup peserta" />
                   </td>
                   <ChevronCell />
                 </ClickableRow>

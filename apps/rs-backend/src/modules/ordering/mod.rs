@@ -7,12 +7,22 @@
 //! Kedatangan (US-404, US-1404): status check-in/selesai dari sistem rekanan lewat gateway integrasi, dan pekerja
 //! `run_registration_attendance` (Selesai di akhir hari kalender rekanan, Pasien tidak hadir).
 //! Pembatalan oleh pasien sebelum membayar (PRD §3.6, KEPUTUSAN-2240): `POST .../{order_id}/cancel`.
+//! US-304: pasien memesan sesi konsultasi (`POST /patient/v1/consultation-bookings`, ADR-038): slot milik Ruang Sehat
+//! ditahan sampai batas bayar, sesi dan dua DEK wadahnya ditulis lewat `consultation::api`, harga dari tarif tenaga
+//! kesehatan + margin klinik; pembayaran lewat jalur pasien yang sama.
 //! Modul kritis T1 (harga dan penahanan rekanan). Submodul privat (coding-standards §1.3); hanya `api` terlihat.
 
 pub mod api;
 mod attendance;
 mod attendance_repo;
 mod cancel;
+mod consultation_cancel;
+mod consultation_domain;
+mod consultation_http;
+mod consultation_limits;
+mod consultation_payment;
+mod consultation_repo;
+mod consultation_service;
 mod domain;
 mod dto;
 mod error;
@@ -33,4 +43,9 @@ use authz::PolicyRouter;
 /// Rute aplikasi pasien modul ini (`/patient/v1`, `openapi/pasien.json`).
 pub(crate) fn patient_router() -> PolicyRouter<AppState> {
     http::patient_router()
+}
+
+/// Rute pemesanan sesi konsultasi aplikasi pasien (`/patient/v1/consultation-bookings`, US-304, ADR-038).
+pub(crate) fn consultation_patient_router() -> PolicyRouter<AppState> {
+    consultation_http::patient_router()
 }

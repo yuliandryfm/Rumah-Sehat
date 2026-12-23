@@ -44,6 +44,16 @@ async function pelanggaranA11y(wadah: HTMLElement): Promise<string[]> {
 /** Komponen halaman dirender di dalam `<main>` kerangka (KerangkaKorporat). */
 const dalamMain = { wrapper: ({ children }: { children: React.ReactNode }) => <main>{children}</main> };
 
+/** Teks sel tanpa ringkasan ponsel (KEPUTUSAN-2220: CSS menampilkan sel lebar ATAU ringkasan, tidak keduanya). */
+const teksLebar = (el: Element): string => {
+  const salin = el.cloneNode(true) as Element;
+  for (const r of salin.querySelectorAll(".kp-ringkas-ponsel")) r.remove();
+  return salin.textContent;
+};
+/** Pasangan label=isi ringkasan ponsel di satu baris (TD-1140). */
+const ringkasPonsel = (baris: Element): string[] =>
+  [...baris.querySelectorAll(".kp-ringkas-ponsel > div")].map((d) => `${d.querySelector("dt")?.textContent ?? ""}=${d.querySelector("dd")?.textContent ?? ""}`);
+
 const ID = "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b";
 const ID_BARU = "0193a1b2-c3d4-7e5f-8a6b-000000000001";
 
@@ -149,12 +159,19 @@ describe("DaftarPeserta (US-1918 AC1-AC2)", () => {
     const tabel = await screen.findByRole("table", { name: "Peserta perusahaan Anda, urut nama" });
     expect(within(tabel).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["Nama", "Email", "Nomor HP", "Grup", "Buka detail"]);
     const baris = within(tabel).getAllByRole("row").slice(1);
-    expect(baris.map((b) => within(b).getAllByRole("cell").map((c) => c.textContent))).toEqual([
+    expect(baris.map((b) => within(b).getAllByRole("cell").map(teksLebar))).toEqual([
       ["Budi SantosoNo. induk KRY-001", "b***@contoh.co.id", "•••• 7788", "—Tidak ada grup", ""],
       // Baris kedua selalu ada supaya tinggi baris rata.
       ["Dewi LestariNo. induk —Tidak ada", "—Tidak ada", "•••• 2051", "—Tidak ada grup", ""],
     ]);
     for (const b of baris) expect(b.className).toContain("rs-dt__baris-klik");
+    // Ponsel (TD-1140): Email, Nomor HP, dan Grup disembunyikan (kp-kol-lebar), tampil berlabel di bawah nama.
+    expect(tabel.classList.contains("kp-tabel-ringkas")).toBe(true);
+    expect(within(tabel).getAllByRole("columnheader").filter((h) => !h.classList.contains("kp-kol-lebar")).map((h) => h.textContent)).toEqual(["Nama", "Buka detail"]);
+    expect(baris.map(ringkasPonsel)).toEqual([
+      ["Email=b***@contoh.co.id", "Nomor HP=•••• 7788", "Grup=—Tidak ada grup"],
+      ["Email=—Tidak ada", "Nomor HP=•••• 2051", "Grup=—Tidak ada grup"],
+    ]);
     const tautan = within(tabel).getByRole("link", { name: "Budi Santoso" });
     expect(tautan.getAttribute("href")).toBe(`/peserta/${ID}`);
     expect(tautan.hasAttribute("data-row-link")).toBe(true);

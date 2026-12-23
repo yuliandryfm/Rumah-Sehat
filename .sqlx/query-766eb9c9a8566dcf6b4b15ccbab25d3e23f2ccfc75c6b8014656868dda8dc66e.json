@@ -1,0 +1,53 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT o.id AS order_id, o.care_recipient_id, q.unit_price_idr FROM app.patient_order o JOIN app.order_price_quote q ON q.patient_order_id = o.id WHERE o.patient_id = $1 AND o.client_request_id = $2 AND o.order_kind = 'consultation'",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "order_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "patient_order",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "care_recipient_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "patient_order",
+            "name": "care_recipient_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "unit_price_idr",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "order_price_quote",
+            "name": "unit_price_idr"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      false
+    ]
+  },
+  "hash": "766eb9c9a8566dcf6b4b15ccbab25d3e23f2ccfc75c6b8014656868dda8dc66e"
+}

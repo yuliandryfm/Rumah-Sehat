@@ -150,12 +150,16 @@ export function DaftarGrup({ csrfToken, dihapus = false, klien, arahkan, buatId 
           />
         ) : null}
         {butir !== null && butir.length > 0 ? (
-          <DataTable framed={false} caption="Grup peserta perusahaan Anda, urut nama">
+          <DataTable framed={false} className="kp-tabel-ringkas" caption="Grup peserta perusahaan Anda, urut nama">
             <thead>
               <tr>
                 <th scope="col">Nama grup</th>
-                <th scope="col">Anggota</th>
-                <th scope="col">Terakhir diubah</th>
+                <th scope="col" className="kp-kol-lebar">
+                  Anggota
+                </th>
+                <th scope="col" className="kp-kol-lebar">
+                  Terakhir diubah
+                </th>
                 <ChevronHeader />
               </tr>
             </thead>
@@ -171,9 +175,20 @@ export function DaftarGrup({ csrfToken, dihapus = false, klien, arahkan, buatId 
                         {g.name}
                       </Link>
                     </span>
+                    {/* Ponsel (TD-1140, KEPUTUSAN-2220): anggota dan waktu ubah berlabel di bawah nama grup. */}
+                    <dl className="kp-ringkas-ponsel">
+                      <div>
+                        <dt>Anggota</dt>
+                        <dd className="kp-angka">{g.member_count} peserta</dd>
+                      </div>
+                      <div className="kp-ringkas-ponsel__penuh">
+                        <dt>Terakhir diubah</dt>
+                        <dd className="kp-angka">{formatWib(g.updated_at)}</dd>
+                      </div>
+                    </dl>
                   </td>
-                  <td className="kp-angka">{g.member_count} peserta</td>
-                  <td className="kp-angka">{formatWib(g.updated_at)}</td>
+                  <td className="kp-angka kp-kol-lebar">{g.member_count} peserta</td>
+                  <td className="kp-angka kp-kol-lebar">{formatWib(g.updated_at)}</td>
                   <ChevronCell />
                 </ClickableRow>
               ))}

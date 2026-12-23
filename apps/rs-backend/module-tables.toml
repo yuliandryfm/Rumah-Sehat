@@ -212,6 +212,8 @@ tables = [
   # US-1402 (ADR-014 butir 2 dan 6): slot dan kuota dari sistem rekanan (DD A7.4), ditulis lewat Partner Integration API
   # oleh modul integration_gateway melalui catalog::api dalam transaksi gateway.
   "partner_slot",
+  # US-304 (ADR-038 butir 4, KEPUTUSAN-2025): perlakuan PPN tarif konsultasi per profesi (diisi Keuangan, TD-1203).
+  "consultation_tax_treatment",
 ]
 
 # A18 gateway integrasi rekanan (US-1401, US-1402; ADR-014): pemetaan klien realm `integrasi` ke rekanan (A18.1), kunci
@@ -249,7 +251,14 @@ tables = [
   "order_price_quote", "inventory_hold", "order_reminder",
   # US-802 slice 2: harga terkunci per percobaan pembayaran pasien (DD A8.6).
   "order_price_lock",
+  # US-304 (ADR-038 butir 4): nilai PB-01/PB-02/PB-03 per harga terkunci (DD A8.8).
+  "order_parameter_snapshot",
 ]
+
+# Konsultasi (kode modul 07; US-304, ADR-038): detail sesi konsultasi per pesanan (DD A9.1). Pesanan, status, dan
+# penahanan tetap milik `ordering`; slot dan tarif milik `practitioner`; DEK lewat crate crypto.
+[modules.consultation]
+tables = ["consultation_session"]
 
 # Hasil lab (kode modul 09; US-901 slice 1, US-902): hasil lab per pendaftaran lab dan versinya (DD A10.7, A10.8).
 # Pendaftaran dibaca lewat ordering::api, berkas PDF lewat platform::api, DEK lewat crate crypto.

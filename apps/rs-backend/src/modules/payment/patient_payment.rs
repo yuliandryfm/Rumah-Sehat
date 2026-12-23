@@ -49,8 +49,8 @@ use super::patient_payment_repo::{
 };
 use super::reference::GatewayOrderRef;
 use crate::modules::ordering::api::{
-    self as ordering, CancellationTerms, LockedFee, OrderingError, PayableRegistration,
-    RegistrationPrice,
+    self as ordering, CancellationTerms, LockedFee, OrderingError, PayableKind,
+    PayableRegistration, RegistrationPrice,
 };
 use crate::modules::privacy::api::{self as privacy, BookingConsent, DraftPolicy, PrivacyError};
 use audit::{
@@ -176,7 +176,11 @@ fn corrupt(what: &'static str) -> E {
 fn ordering_err(e: OrderingError) -> E {
     match e {
         OrderingError::NotFound => E::NotFound,
-        OrderingError::Database => E::Database,
+        OrderingError::Database | OrderingError::Unavailable => E::Database,
+        // Pemeriksaan ulang pesanan konsultasi di transaksi percobaan (ADR-038 butir 3.6, 4): tenaga kesehatan tidak
+        // siap melayani = `3210`; PPN profesi bukan "Bebas PPN" = `3213`.
+        OrderingError::SlotUnavailable => E::OrderNotPayable,
+        OrderingError::NotBookable => E::NotReady,
         _ => E::Internal("ordering"),
     }
 }
@@ -286,13 +290,15 @@ async fn charges(pool: &PgPool, service_total: i64) -> Result<Vec<PatientMethodC
 
 fn payable_minutes(
     reg: &PayableRegistration,
+    kind: PayableKind,
     now: OffsetDateTime,
     max_minutes: u32,
 ) -> Result<u32, E> {
     if !reg.awaiting_payment {
         return Err(E::OrderNotPayable);
     }
-    instruction_minutes(now, reg.hold_expires_at, max_minutes).ok_or(E::OrderNotPayable)
+    instruction_minutes(now, kind.payment_deadline(reg.hold_expires_at), max_minutes)
+        .ok_or(E::OrderNotPayable)
 }
 
 /// Ringkasan pembayaran pesanan milik pemanggil (US-801 AC1).
@@ -303,8 +309,9 @@ pub(super) async fn options(
     drafts: DraftPolicy,
     principal: &Principal,
     order_id: Uuid,
+    kind: PayableKind,
 ) -> Result<PaymentOptions, E> {
-    let reg = ordering::payable_registration(pool, principal.account_id(), order_id)
+    let reg = ordering::payable_order(pool, principal.account_id(), order_id, kind)
         .await
         .map_err(ordering_err)?;
     let now = clock.now();
@@ -317,7 +324,7 @@ pub(super) async fn options(
             .transpose()?
     };
     let max = payments.map_or(1, PatientPayments::max_instruction_minutes);
-    let mut payable = payable_minutes(&reg, now, max).is_ok();
+    let mut payable = payable_minutes(&reg, kind, now, max).is_ok();
     // TD-739: akun yang ditolak gerbang persetujuan tidak ditawari metode (alasannya di `GET /patient/v1/consent-status`).
     if payable {
         payable = privacy::booking_consent_gate(pool, clock, drafts, reg.patient_id)
@@ -476,6 +483,7 @@ struct Started {
 }
 
 /// Membuat (atau mengirim ulang) percobaan pembayaran pesanan milik pemanggil. Lihat dokumentasi modul.
+#[allow(clippy::too_many_arguments)] // satu titik masuk untuk dua jenis pesanan; semua argumen wajib
 pub(super) async fn start(
     pool: &PgPool,
     clock: &dyn Clock,
@@ -483,10 +491,11 @@ pub(super) async fn start(
     drafts: DraftPolicy,
     principal: &Principal,
     order_id: Uuid,
+    kind: PayableKind,
     input: Result<StartInput, E>,
 ) -> Result<StartedPayment, E> {
-    // Kepemilikan diperiksa sebelum isian dinilai: pesanan pasien lain selalu `404` (KU-03).
-    let reg = ordering::payable_registration(pool, principal.account_id(), order_id)
+    // Kepemilikan diperiksa sebelum isian dinilai: pesanan pasien lain (atau jenis lain di rute ini) selalu `404`.
+    let reg = ordering::payable_order(pool, principal.account_id(), order_id, kind)
         .await
         .map_err(ordering_err)?;
     let input = input?;
@@ -514,7 +523,7 @@ pub(super) async fn start(
     }
     let now = clock.now();
     let max = payments.max_instruction_minutes();
-    payable_minutes(&reg, now, max)?;
+    payable_minutes(&reg, kind, now, max)?;
     // TD-739: sebelum harga dikutip dan sebelum apa pun ditulis atau penyedia dihubungi.
     let patient_id = reg.patient_id;
     consent_gate(
@@ -548,7 +557,7 @@ pub(super) async fn start(
                 .await
                 .map_err(privacy_err)?;
             consent_gate(gate)?;
-            let locked = ordering::lock_registration_in_tx(&mut *conn, order_id)
+            let locked = ordering::lock_payable_in_tx(&mut *conn, order_id, kind)
                 .await
                 .map_err(ordering_err)?
                 .ok_or(E::NotFound)?;
@@ -564,7 +573,8 @@ pub(super) async fn start(
                 return Err(E::OrderNotPayable.into());
             }
             let minutes =
-                instruction_minutes(now, locked.hold_expires_at, max).ok_or(E::OrderNotPayable)?;
+                instruction_minutes(now, kind.payment_deadline(locked.hold_expires_at), max)
+                    .ok_or(E::OrderNotPayable)?;
             let mut events = Vec::new();
             let mut superseded = None;
             if let Some(open) = repo::pending_attempt(&mut *conn, order_id)
@@ -623,6 +633,7 @@ pub(super) async fn start(
                     expected_mdr_idr: charge.expected_mdr.map(Idr::get),
                     total_idr: charge.total.get(),
                 },
+                now,
             )
             .await
             .map_err(ordering_err)?;
@@ -1128,7 +1139,7 @@ async fn owned_simulation(
     // Percobaan DOKU sungguhan tidak pernah dapat "dibayar" lewat halaman tiruan.
     .filter(|a| a.gateway_provider == SIMULATION_PROVIDER)
     .ok_or(E::NotFound)?;
-    let reg = ordering::payable_registration(pool, principal.account_id(), row.patient_order_id)
+    let reg = ordering::payable_order_any(pool, principal.account_id(), row.patient_order_id)
         .await
         .map_err(ordering_err)?;
     Ok((reference, row, reg))

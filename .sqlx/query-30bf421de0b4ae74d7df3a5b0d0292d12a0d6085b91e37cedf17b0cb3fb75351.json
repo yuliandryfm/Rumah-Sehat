@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM app.inventory_hold WHERE patient_order_id = $1 AND consultation_slot_id = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "30bf421de0b4ae74d7df3a5b0d0292d12a0d6085b91e37cedf17b0cb3fb75351"
+}

@@ -31,7 +31,7 @@ pub(super) async fn payable_row(
         PayableRow,
         r#"SELECT o.id AS order_id, o.order_number, o.order_kind, o.partner_id, s.status,
                   a.partner_service_offer_id AS offer_id, a.scheduled_start_at,
-                  q.partner_service_price_id, q.unit_partner_price_idr, q.unit_price_idr,
+                  q.partner_service_price_id AS "partner_service_price_id!", q.unit_partner_price_idr, q.unit_price_idr,
                   h.expires_at AS "hold_expires_at?"
              FROM app.patient_order o
              JOIN app.order_state s ON s.patient_order_id = o.id
@@ -88,7 +88,8 @@ pub(super) struct NewPriceLock<'a> {
     pub(super) id: Uuid,
     pub(super) created_by: Uuid,
     pub(super) order_id: Uuid,
-    pub(super) partner_service_price_id: Uuid,
+    pub(super) partner_service_price_id: Option<Uuid>,
+    pub(super) consultation_rate_id: Option<Uuid>,
     pub(super) margin_rule_id: Option<Uuid>,
     pub(super) default_margin_id: Option<Uuid>,
     pub(super) margin_type: &'static str,
@@ -111,15 +112,16 @@ pub(super) async fn insert_price_lock(
 ) -> Result<(), RepoError> {
     sqlx::query!(
         "INSERT INTO app.order_price_lock \
-             (id, created_by, patient_order_id, partner_service_price_id, margin_rule_id, default_margin_id, margin_type, \
-              margin_percent_bp, margin_fixed_idr, service_partner_total_idr, service_margin_total_idr, \
-              service_price_total_idr, shipping_fee_idr, payment_method_fee_id, payment_method_code, \
-              transaction_fee_idr, expected_mdr_idr, expected_partner_share_idr, total_idr) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, 0, $13, $14, $15, $16, $17, $18)",
+             (id, created_by, patient_order_id, partner_service_price_id, consultation_rate_id, margin_rule_id, \
+              default_margin_id, margin_type, margin_percent_bp, margin_fixed_idr, service_partner_total_idr, \
+              service_margin_total_idr, service_price_total_idr, shipping_fee_idr, payment_method_fee_id, \
+              payment_method_code, transaction_fee_idr, expected_mdr_idr, expected_partner_share_idr, total_idr) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, 0, $14, $15, $16, $17, $18, $19)",
         l.id,
         l.created_by,
         l.order_id,
         l.partner_service_price_id,
+        l.consultation_rate_id,
         l.margin_rule_id,
         l.default_margin_id,
         l.margin_type,
@@ -169,7 +171,7 @@ pub(super) async fn elapsed_hold_orders(
              JOIN app.patient_order o ON o.id = s.patient_order_id
              JOIN app.inventory_hold h ON h.patient_order_id = s.patient_order_id
             WHERE s.status = 'awaiting_payment' AND h.expires_at <= $1
-              AND o.order_kind IN ('clinic_registration', 'lab_registration')
+              AND o.order_kind IN ('clinic_registration', 'lab_registration', 'consultation')
             ORDER BY h.expires_at, s.patient_order_id
             LIMIT $2"#,
         now,
@@ -182,26 +184,26 @@ pub(super) async fn elapsed_hold_orders(
 
 /// Mengunci proyeksi status pesanan `order_id` bila masih "Menunggu pembayaran" dan penahanan slotnya sudah habis pada
 /// `now` (`FOR UPDATE SKIP LOCKED`: pesanan yang sedang dipegang transaksi lain, misalnya penerima notifikasi pembayaran,
-/// dilewati dan diambil putaran berikutnya). `false` = tidak memenuhi syarat atau sedang dikunci.
+/// dilewati dan diambil putaran berikutnya). `None` = tidak memenuhi syarat atau sedang dikunci; selain itu jenis
+/// pesanannya (pendaftaran klinik/lab atau konsultasi, ADR-038 butir 3.5).
 pub(super) async fn lock_elapsed_hold(
     conn: &mut PgConnection,
     order_id: Uuid,
     now: OffsetDateTime,
-) -> Result<bool, RepoError> {
+) -> Result<Option<String>, RepoError> {
     sqlx::query_scalar!(
-        r#"SELECT s.patient_order_id
+        r#"SELECT o.order_kind
              FROM app.order_state s
              JOIN app.patient_order o ON o.id = s.patient_order_id
              JOIN app.inventory_hold h ON h.patient_order_id = s.patient_order_id
             WHERE s.patient_order_id = $1 AND s.status = 'awaiting_payment' AND h.expires_at <= $2
-              AND o.order_kind IN ('clinic_registration', 'lab_registration')
+              AND o.order_kind IN ('clinic_registration', 'lab_registration', 'consultation')
               FOR UPDATE OF s SKIP LOCKED"#,
         order_id,
         now,
     )
     .fetch_optional(&mut *conn)
     .await
-    .map(|r| r.is_some())
     .map_err(map_db)
 }
 

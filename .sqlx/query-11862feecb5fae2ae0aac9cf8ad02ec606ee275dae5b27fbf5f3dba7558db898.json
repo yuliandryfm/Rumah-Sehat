@@ -1,0 +1,65 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT e.from_status, e.to_status, e.reason_code, e.created_at FROM app.patient_order o JOIN app.order_status_event e ON e.patient_order_id = o.id WHERE o.patient_id = $1 AND o.order_kind = 'consultation' AND e.to_status IN ('confirmed', 'expired', 'cancelled_by_patient') ORDER BY e.created_at DESC, e.id DESC LIMIT $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "from_status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "order_status_event",
+            "name": "from_status"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "to_status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "order_status_event",
+            "name": "to_status"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "reason_code",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "order_status_event",
+            "name": "reason_code"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "order_status_event",
+            "name": "created_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      true,
+      false,
+      true,
+      false
+    ]
+  },
+  "hash": "11862feecb5fae2ae0aac9cf8ad02ec606ee275dae5b27fbf5f3dba7558db898"
+}

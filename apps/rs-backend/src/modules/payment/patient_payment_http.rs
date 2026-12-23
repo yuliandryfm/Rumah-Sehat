@@ -17,7 +17,7 @@ use super::patient_payment_receipt::{self as receipt_svc, PaymentReceiptView};
 use super::policy;
 use crate::app::AppState;
 use crate::http_support::{ApiFailure, ApiSuccess};
-use crate::modules::ordering::api::CancellationTerms;
+use crate::modules::ordering::api::{CancellationTerms, PayableKind};
 use crate::openapi::{ErrorEnvelope, envelope_schema};
 use authz::{PolicyRouter, Principal};
 use axum::extract::rejection::JsonRejection;
@@ -43,6 +43,9 @@ pub(super) fn router() -> PolicyRouter<AppState> {
         .routes(policy::patient(), routes!(simulation_view))
         .routes(policy::patient(), routes!(simulation_outcome))
         .routes(policy::patient(), routes!(payment_receipt))
+        .routes(policy::patient(), routes!(consultation_payment_options))
+        .routes(policy::patient(), routes!(consultation_payment_start))
+        .routes(policy::patient(), routes!(consultation_payment_receipt))
 }
 
 fn no_store(mut r: Response) -> Response {
@@ -474,14 +477,25 @@ async fn payment_options(
     principal: Principal,
     Path(raw): Path<String>,
 ) -> Response {
+    options_response(&state, cid, &principal, &raw, PayableKind::Registration).await
+}
+
+async fn options_response(
+    state: &AppState,
+    cid: CorrelationId,
+    principal: &Principal,
+    raw: &str,
+    kind: PayableKind,
+) -> Response {
     let r = async {
         let v = svc::options(
             state.pool(),
             state.clock(),
             state.patient_payments(),
             state.consent_draft_policy(),
-            &principal,
-            order_id(&raw)?,
+            principal,
+            order_id(raw)?,
+            kind,
         )
         .await?;
         PatientPaymentOptionsDto::from_view(v)
@@ -489,7 +503,7 @@ async fn payment_options(
     .await;
     match r {
         Ok(d) => no_store(ApiSuccess(Success::ok(d).with_correlation_id(cid)).into_response()),
-        Err(e) => fail(&state, cid, e),
+        Err(e) => fail(state, cid, e),
     }
 }
 
@@ -532,10 +546,31 @@ async fn start_payment(
     headers: HeaderMap,
     body: Result<Json<PatientPaymentAttemptRequest>, JsonRejection>,
 ) -> Response {
+    start_response(
+        &state,
+        cid,
+        &principal,
+        &raw,
+        &headers,
+        body,
+        PayableKind::Registration,
+    )
+    .await
+}
+
+async fn start_response(
+    state: &AppState,
+    cid: CorrelationId,
+    principal: &Principal,
+    raw: &str,
+    headers: &HeaderMap,
+    body: Result<Json<PatientPaymentAttemptRequest>, JsonRejection>,
+    kind: PayableKind,
+) -> Response {
     let r = async {
-        let id = order_id(&raw)?;
+        let id = order_id(raw)?;
         // Isian dinilai SETELAH kepemilikan (di `svc::start`): pesanan pasien lain selalu `404`.
-        let input = idempotency_key(&headers).and_then(|key| {
+        let input = idempotency_key(headers).and_then(|key| {
             body.map_err(|e| body_error(&e))
                 .and_then(|Json(req)| req.into_input(key))
         });
@@ -544,8 +579,9 @@ async fn start_payment(
             state.clock(),
             state.patient_payments(),
             state.consent_draft_policy(),
-            &principal,
+            principal,
             id,
+            kind,
             input,
         )
         .await?;
@@ -554,7 +590,7 @@ async fn start_payment(
     .await;
     match r {
         Ok(d) => no_store(ApiSuccess(Success::ok(d).with_correlation_id(cid)).into_response()),
-        Err(e) => fail(&state, cid, e),
+        Err(e) => fail(state, cid, e),
     }
 }
 
@@ -682,13 +718,127 @@ async fn payment_receipt(
     principal: Principal,
     Path(raw): Path<String>,
 ) -> Response {
+    receipt_response(&state, cid, &principal, &raw, PayableKind::Registration).await
+}
+
+async fn receipt_response(
+    state: &AppState,
+    cid: CorrelationId,
+    principal: &Principal,
+    raw: &str,
+    kind: PayableKind,
+) -> Response {
     let r = async {
-        let v = receipt_svc::receipt(state.pool(), &principal, order_id(&raw)?).await?;
+        let v = receipt_svc::receipt(state.pool(), principal, order_id(raw)?, kind).await?;
         PatientPaymentReceiptDto::from_view(v)
     }
     .await;
     match r {
         Ok(d) => no_store(ApiSuccess(Success::ok(d).with_correlation_id(cid)).into_response()),
-        Err(e) => fail(&state, cid, e),
+        Err(e) => fail(state, cid, e),
     }
+}
+
+/// Ringkasan pembayaran sesi konsultasi Anda (US-304 AC2, US-801 AC1/AC3; ADR-038 butir 4): sama dengan ringkasan
+/// pendaftaran klinik/lab. Harga = tarif tenaga kesehatan yang berlaku sekarang + margin klinik; batas bayar = penahanan
+/// slot. Tidak dapat dibayar (tanpa metode) bila tenaga kesehatan tidak lagi siap melayani atau PPN profesinya belum
+/// "Bebas PPN".
+#[utoipa::path(
+    get,
+    path = "/patient/v1/consultation-bookings/{order_id}/payment-options",
+    tag = "payment",
+    operation_id = "consultation_booking_payment_options",
+    security(("bearer" = [])),
+    params(("order_id" = String, Path, description = "ID pesanan konsultasi (UUID).")),
+    responses(
+        (status = 200, description = "Ringkasan pembayaran.", body = PatientPaymentOptionsEnvelope, content_type = "application/json"),
+        (status = 401, description = R401, body = ErrorEnvelope, content_type = "application/json"),
+        (status = 403, description = R403, body = ErrorEnvelope, content_type = "application/json"),
+        (status = 404, description = "3001: pesanan konsultasi tidak ditemukan.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "9003: layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
+    )
+)]
+async fn consultation_payment_options(
+    State(state): State<AppState>,
+    Extension(cid): Extension<CorrelationId>,
+    principal: Principal,
+    Path(raw): Path<String>,
+) -> Response {
+    options_response(&state, cid, &principal, &raw, PayableKind::Consultation).await
+}
+
+/// Bayar sesi konsultasi Anda dengan metode terpilih (US-304 AC2, US-802 AC1/AC4; ADR-038 butir 3.1, 3.6, 4): sama
+/// dengan pendaftaran klinik/lab. Instruksi berakhir paling lambat 1 menit sebelum batas bayar. Di transaksi pembuatan,
+/// tenaga kesehatan dan PPN profesi diperiksa ulang; harga terkunci menyalin PB-01/PB-02/PB-03 yang berlaku.
+#[utoipa::path(
+    post,
+    path = "/patient/v1/consultation-bookings/{order_id}/payment-attempts",
+    tag = "payment",
+    operation_id = "consultation_booking_payment_start",
+    security(("bearer" = [])),
+    params(
+        ("order_id" = String, Path, description = "ID pesanan konsultasi (UUID)."),
+        ("Idempotency-Key" = String, Header, description = "UUID per tindakan Bayar; dipakai ulang hanya untuk mengirim ulang isian yang sama (KU-05).")
+    ),
+    request_body(content = PatientPaymentAttemptRequest, content_type = "application/json"),
+    responses(
+        (status = 200, description = "Instruksi pembayaran (baru atau kiriman ulang dengan kunci yang sama).", body = PatientPaymentInstructionEnvelope, content_type = "application/json"),
+        (status = 400, description = "1003: Idempotency-Key tidak ada/bukan UUID, atau badan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 401, description = R401, body = ErrorEnvelope, content_type = "application/json"),
+        (status = 403, description = R403, body = ErrorEnvelope, content_type = "application/json"),
+        (status = 404, description = "3001: pesanan konsultasi tidak ditemukan.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 409, description = "3210: pesanan tidak dapat dibayar (bukan Menunggu pembayaran, sisa batas bayar kurang dari satu menit sesudah jarak 1 menit, atau tenaga kesehatan tidak lagi siap melayani). 3211: metode tidak tersedia. 3212: total berubah; tampilkan total terbaru dan minta persetujuan. 3213: pembayaran belum dapat dibuat (termasuk PPN profesi belum Bebas PPN). 3220/3221/3222: gerbang persetujuan. 3006: kunci idempotensi dipakai dengan isian berbeda. 3005: status berubah bersamaan; coba lagi.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 413, description = "1005: badan permintaan terlalu besar.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 415, description = "1004: badan bukan application/json.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 422, description = "1001: isian tidak valid atau field tidak dikenal.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 502, description = "4002: payment gateway menolak atau tidak menjawab dengan benar.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "9003: layanan atau parameter tidak tersedia.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 504, description = "4001: payment gateway melewati batas waktu; kirim ulang dengan kunci yang sama.", body = ErrorEnvelope, content_type = "application/json")
+    )
+)]
+async fn consultation_payment_start(
+    State(state): State<AppState>,
+    Extension(cid): Extension<CorrelationId>,
+    principal: Principal,
+    Path(raw): Path<String>,
+    headers: HeaderMap,
+    body: Result<Json<PatientPaymentAttemptRequest>, JsonRejection>,
+) -> Response {
+    start_response(
+        &state,
+        cid,
+        &principal,
+        &raw,
+        &headers,
+        body,
+        PayableKind::Consultation,
+    )
+    .await
+}
+
+/// Bukti pembayaran sesi konsultasi Anda (US-804 AC1): sama dengan pendaftaran klinik/lab; nama rekanan = klinik
+/// penaung tenaga kesehatan.
+#[utoipa::path(
+    get,
+    path = "/patient/v1/consultation-bookings/{order_id}/payment-receipt",
+    tag = "payment",
+    operation_id = "consultation_booking_payment_receipt",
+    security(("bearer" = [])),
+    params(("order_id" = String, Path, description = "ID pesanan konsultasi (UUID).")),
+    responses(
+        (status = 200, description = "Bukti pembayaran.", body = PatientPaymentReceiptEnvelope, content_type = "application/json"),
+        (status = 401, description = R401, body = ErrorEnvelope, content_type = "application/json"),
+        (status = 403, description = R403, body = ErrorEnvelope, content_type = "application/json"),
+        (status = 404, description = "3001: pesanan konsultasi tidak ditemukan.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 409, description = "3214: pesanan belum dibayar sehingga bukti pembayaran belum ada.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "9003: layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
+    )
+)]
+async fn consultation_payment_receipt(
+    State(state): State<AppState>,
+    Extension(cid): Extension<CorrelationId>,
+    principal: Principal,
+    Path(raw): Path<String>,
+) -> Response {
+    receipt_response(&state, cid, &principal, &raw, PayableKind::Consultation).await
 }

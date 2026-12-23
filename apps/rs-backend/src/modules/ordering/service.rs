@@ -132,7 +132,7 @@ pub(super) fn profile_err(e: ProfileError) -> OrderingError {
     }
 }
 
-fn privacy_err(e: PrivacyError) -> OrderingError {
+pub(super) fn privacy_err(e: PrivacyError) -> OrderingError {
     match e {
         PrivacyError::Unavailable | PrivacyError::RateLimited => OrderingError::Database,
         PrivacyError::Internal(what) => OrderingError::Internal(what),
@@ -140,7 +140,7 @@ fn privacy_err(e: PrivacyError) -> OrderingError {
 }
 
 /// Keputusan gerbang persetujuan → galat pemesanan tanpa efek (US-104 AC5, US-1601 AC2, US-1603 AC6).
-fn consent_gate(gate: BookingConsent) -> Result<(), OrderingError> {
+pub(super) fn consent_gate(gate: BookingConsent) -> Result<(), OrderingError> {
     match gate {
         BookingConsent::Allowed => Ok(()),
         BookingConsent::ConsentWithdrawn => Err(OrderingError::ConsentWithdrawn),
@@ -165,7 +165,7 @@ pub(super) fn repo_err(e: RepoError) -> OrderingError {
     }
 }
 
-fn client_ip(principal: &Principal) -> Result<IpAddr, OrderingError> {
+pub(super) fn client_ip(principal: &Principal) -> Result<IpAddr, OrderingError> {
     principal.client_ip().ok_or_else(|| {
         tracing::error!(route = ROUTE_CREATE, "client_ip_missing");
         OrderingError::Internal("client_ip_missing")
@@ -231,7 +231,7 @@ pub(super) async fn patient_id(
         .ok_or(OrderingError::NotFound)
 }
 
-async fn owned_recipient(
+pub(super) async fn owned_recipient(
     ctx: &Ctx<'_>,
     principal: &Principal,
     route: &str,
@@ -352,7 +352,7 @@ async fn check_partner(
     Ok(Held { hold, price })
 }
 
-fn random<const N: usize>() -> Result<[u8; N], OrderingError> {
+pub(super) fn random<const N: usize>() -> Result<[u8; N], OrderingError> {
     let mut b = [0u8; N];
     crypto::fill_random(&mut b).map_err(|_| OrderingError::Internal("random"))?;
     Ok(b)

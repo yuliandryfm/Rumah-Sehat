@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT (hw.verification_status = 'approved'\n                   AND EXISTS (\n                         SELECT 1 FROM app.health_worker_license l\n                          WHERE l.health_worker_id = hw.id AND l.deleted_at IS NULL\n                            AND l.document_type_code = 'str' AND l.review_status = 'approved')\n                   AND EXISTS (\n                         SELECT 1 FROM app.health_worker_license l\n                          WHERE l.health_worker_id = hw.id AND l.deleted_at IS NULL\n                            AND l.document_type_code = 'sip' AND l.review_status = 'approved'\n                            AND l.expires_on >= (now() AT TIME ZONE 'Asia/Jakarta')::date)) AS \"ready!\"\n             FROM app.health_worker hw WHERE hw.id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "ready!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "e844273513dbe67a629afe21bb39be0746d9e487e03a9da17f37380da3343b5c"
+}

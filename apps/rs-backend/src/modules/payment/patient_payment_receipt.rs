@@ -18,7 +18,7 @@ use super::patient_payment_repo as repo;
 use crate::modules::notification::api::{
     PaymentReceiptFacts, PaymentReceiptSource, ReceiptFuture, ReceiptLookupError,
 };
-use crate::modules::ordering::api::{self as ordering, OrderingError};
+use crate::modules::ordering::api::{self as ordering, OrderingError, PayableKind};
 use authz::Principal;
 use foundation::Uuid;
 use sqlx::PgPool;
@@ -56,7 +56,12 @@ pub(super) async fn receipt(
     pool: &PgPool,
     principal: &Principal,
     order_id: Uuid,
+    kind: PayableKind,
 ) -> Result<PaymentReceiptView, E> {
+    // Rute per jenis: pesanan jenis lain di rute ini = `3001` (ADR-038 butir 12).
+    ordering::payable_order(pool, principal.account_id(), order_id, kind)
+        .await
+        .map_err(ordering_err)?;
     receipt_of_account(pool, principal.account_id(), order_id).await
 }
 
@@ -66,7 +71,7 @@ async fn receipt_of_account(
     account_id: Uuid,
     order_id: Uuid,
 ) -> Result<PaymentReceiptView, E> {
-    let reg = ordering::payable_registration(pool, account_id, order_id)
+    let reg = ordering::payable_order_any(pool, account_id, order_id)
         .await
         .map_err(ordering_err)?;
     let capture = {

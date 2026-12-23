@@ -40,6 +40,10 @@ pub enum OrderingError {
     PaymentInProgress,
     /// Harga bayar atau parameter PB-07 belum tersedia (503 `9003`, KU-08 / gagal-tertutup).
     Unavailable,
+    /// Batas laju atau masa jeda pemesanan konsultasi (429 `1006`, ADR-038 butir 13).
+    RateLimited,
+    /// Batas pesanan konsultasi menunggu pembayaran dengan penahanan aktif (409 `3226`, ADR-038 butir 13).
+    ConsultationUnpaidLimit,
     /// Pemeriksaan sinkron ke rekanan gagal (KU-08: `9003`, `4001`, `4002`, atau `9001`).
     Partner(OutboundError),
     /// PostgreSQL tidak tersedia (503 `9003`).
@@ -69,6 +73,8 @@ impl fmt::Display for OrderingError {
             Self::StatusConflict => f.write_str("konflik status"),
             Self::PaymentInProgress => f.write_str("instruksi pembayaran masih berlaku"),
             Self::Unavailable => f.write_str("harga atau parameter belum tersedia"),
+            Self::RateLimited => f.write_str("batas laju"),
+            Self::ConsultationUnpaidLimit => f.write_str("batas pesanan konsultasi menunggu bayar"),
             Self::Partner(e) => write!(f, "rekanan: {e}"),
             Self::Database => f.write_str("database tidak tersedia"),
             Self::Internal(what) => write!(f, "galat internal: {what}"),
@@ -96,6 +102,8 @@ impl ApiError for OrderingError {
             Self::NotBookable => codes::ORDER_PAYMENT_NOT_READY,
             Self::StatusConflict => codes::STATUS_CONFLICT,
             Self::PaymentInProgress => codes::ORDER_PAYMENT_IN_PROGRESS,
+            Self::RateLimited => codes::RATE_LIMITED,
+            Self::ConsultationUnpaidLimit => codes::CONSULTATION_UNPAID_LIMIT,
             Self::Unavailable | Self::Database => codes::UNAVAILABLE,
             Self::Partner(e) => e.response_code(),
             Self::Internal(_) => codes::INTERNAL,
@@ -130,6 +138,9 @@ mod tests {
             (OrderingError::NotBookable, "3213", 409),
             (OrderingError::StatusConflict, "3005", 409),
             (OrderingError::PaymentInProgress, "3227", 409),
+            // ADR-038 butir 13 (batas laju/jeda 1006, batas pesanan menunggu bayar 3226)
+            (OrderingError::RateLimited, "1006", 429),
+            (OrderingError::ConsultationUnpaidLimit, "3226", 409),
             (OrderingError::NotFound, "3001", 404),
             (OrderingError::Unavailable, "9003", 503),
             (

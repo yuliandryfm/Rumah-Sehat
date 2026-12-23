@@ -10,6 +10,7 @@ use crate::modules::corporate::api::{
 use crate::modules::identity::api::{
     ExpirySettings, IdpWorkerConfig, KeycloakEventConfig, RateLimitSettings,
 };
+use crate::modules::ordering::api::ConsultationBookingLimits;
 use crate::modules::platform::api::{
     DEFAULT_PDF_INSPECT_TIMEOUT_SECONDS, FileStorageConfig, QpdfConfig,
 };
@@ -85,6 +86,11 @@ pub struct ApiConfig {
     /// `COMPLAINT_PARTNER_FORWARDING_ENABLED` (bawaan `false`, KEPUTUSAN-567, TD-94): endpoint penerusan tiket ke
     /// rekanan. Di `DEPLOY_ENV=production` nilai `true` menggagalkan start sampai tabel partner dan FK ada.
     pub complaint_partner_forwarding: bool,
+    /// Pemesanan sesi konsultasi (US-304, ADR-038 butir 9 dan 13, KEPUTUSAN-2293): `None` = sakelar
+    /// `CONSULTATION_BOOKING_ENABLED` mati (bawaan; pemesanan `3213`). Menyala = keenam nilai batas
+    /// `CONSULTATION_BOOKING_*` wajib tanpa nilai bawaan (Q6 `[TIDAK DIKETAHUI]`). Di `DEPLOY_ENV=production` sakelar
+    /// menyala menggagalkan start sampai mesin refund ada dan nilai Q6 dikonfirmasi pemilik.
+    pub consultation_booking: Option<ConsultationBookingLimits>,
     /// `CORPORATE_RECOVERY_ENABLED` (bawaan `false`, KEPUTUSAN-914): pengajuan pemulihan akses HR baru dan eksekusinya.
     /// Di `DEPLOY_ENV=production` nilai `true` menggagalkan start sampai penyusun email pemberitahuan dan pelaksana reset
     /// (A32-T14) ada (TD-242).
@@ -467,6 +473,11 @@ impl ApiConfig {
             complaint_limits: load_complaint_limits(env)?,
             complaint_partner_forwarding: env
                 .optional_or("COMPLAINT_PARTNER_FORWARDING_ENABLED", false)?,
+            consultation_booking: if env.optional_or("CONSULTATION_BOOKING_ENABLED", false)? {
+                Some(ConsultationBookingLimits::load(env)?)
+            } else {
+                None
+            },
             corporate_recovery_enabled: env.optional_or("CORPORATE_RECOVERY_ENABLED", false)?,
             corporate_recovery_timings: load_recovery_timings(env)?,
             corporate_billing: load_corporate_billing(env, deploy_env)?,
@@ -484,6 +495,10 @@ impl ApiConfig {
         // dapat dibersihkan; di production endpoint wajib mati.
         if config.deploy_env == DeployEnv::Production && config.complaint_partner_forwarding {
             return Err(ConfigError::invalid("COMPLAINT_PARTNER_FORWARDING_ENABLED"));
+        }
+        // KEPUTUSAN-2293: mesin refund (KEPUTUSAN-2029) dan nilai batas Q6 belum ada; di production sakelar wajib mati.
+        if config.deploy_env == DeployEnv::Production && config.consultation_booking.is_some() {
+            return Err(ConfigError::invalid("CONSULTATION_BOOKING_ENABLED"));
         }
         // TD-242: pemberitahuan dan reset faktor (A32-T14) belum ada; di production flag pemulihan wajib mati.
         if config.deploy_env == DeployEnv::Production && config.corporate_recovery_enabled {
@@ -2615,6 +2630,58 @@ mod tests {
         assert_eq!(
             (e.kind(), e.name()),
             (ConfigErrorKind::Invalid, "PATIENT_PAYMENT_GATEWAY")
+        );
+    }
+
+    // trace: ADR-038 butir 9 dan 13 (KEPUTUSAN-2293: sakelar konsultasi mati bawaan, terlarang di production, nilai batas
+    // wajib tanpa bawaan bila menyala)
+    #[test]
+    fn consultation_booking_is_off_by_default_requires_limits_and_is_forbidden_in_production() {
+        let staging = [
+            ("DEPLOY_ENV", "staging"),
+            (
+                "OBJECT_STORAGE_ENDPOINT",
+                "https://objek.ruang-sehat.invalid",
+            ),
+        ];
+        assert!(
+            ApiConfig::load(&api_env(&staging))
+                .unwrap()
+                .consultation_booking
+                .is_none()
+        );
+        let mut on = staging.to_vec();
+        on.push(("CONSULTATION_BOOKING_ENABLED", "true"));
+        let e = ApiConfig::load(&api_env(&on)).unwrap_err();
+        assert_eq!(e.kind(), ConfigErrorKind::Missing);
+        let limits = [
+            ("CONSULTATION_BOOKING_UNPAID_PER_ACCOUNT", "2"),
+            ("CONSULTATION_BOOKING_UNPAID_PER_HEALTH_WORKER", "1"),
+            ("CONSULTATION_BOOKING_ATTEMPTS_PER_WINDOW", "20"),
+            ("CONSULTATION_BOOKING_ATTEMPT_WINDOW_SECONDS", "3600"),
+            ("CONSULTATION_BOOKING_COOLDOWN_AFTER", "3"),
+            ("CONSULTATION_BOOKING_COOLDOWN_SECONDS", "7200"),
+        ];
+        on.extend(limits);
+        let c = ApiConfig::load(&api_env(&on)).unwrap();
+        assert_eq!(
+            c.consultation_booking.map(|l| l.unpaid_per_account),
+            Some(2)
+        );
+        let mut prod_on = vec![
+            ("DEPLOY_ENV", "production"),
+            (
+                "OBJECT_STORAGE_ENDPOINT",
+                "https://objek.ruang-sehat.invalid",
+            ),
+            ("TRUSTED_PROXY_CIDRS", "172.30.0.10/32"),
+            ("CONSULTATION_BOOKING_ENABLED", "true"),
+        ];
+        prod_on.extend(limits);
+        let e = ApiConfig::load(&api_env(&prod_on)).unwrap_err();
+        assert_eq!(
+            (e.kind(), e.name()),
+            (ConfigErrorKind::Invalid, "CONSULTATION_BOOKING_ENABLED")
         );
     }
 

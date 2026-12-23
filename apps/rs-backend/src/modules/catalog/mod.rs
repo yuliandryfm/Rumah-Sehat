@@ -24,6 +24,7 @@ mod clinic_directory;
 mod clinic_directory_http;
 mod clinic_directory_repo;
 mod consultation_clinic;
+mod consultation_price;
 mod domain;
 mod dto;
 mod error;

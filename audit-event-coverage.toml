@@ -746,6 +746,24 @@ tests = [
   "apps/rs-backend/tests/ordering_clinic_lab_registration.rs::patient_books_a_clinic_slot_held_awaiting_payment_with_audit",
 ]
 
+# US-304 / ADR-038 butir 7: E-09 pemesanan sesi konsultasi "Menunggu pembayaran" (subjek = penerima layanan, tenant =
+# klinik penaung). Hanya status dan jenis pesanan; tanpa keluhan, tarif, ID slot, atau ID penahanan. Kiriman ulang
+# idempoten dan penolakan tidak memancarkan event. Kedaluwarsa/konfirmasi pesanan konsultasi lewat payment_link.rs.
+[[emitter]]
+file = "apps/rs-backend/src/modules/ordering/consultation_service.rs"
+codes = ["E09"]
+tests = [
+  "apps/rs-backend/tests/ordering_consultation_booking.rs::patient_books_pays_and_the_session_is_confirmed_once",
+]
+
+# ADR-038 butir 3.5: E-09 pasien membatalkan pesanan konsultasi sebelum membayar (pola cancel.rs, KEPUTUSAN-2240).
+[[emitter]]
+file = "apps/rs-backend/src/modules/ordering/consultation_cancel.rs"
+codes = ["E09"]
+tests = [
+  "apps/rs-backend/tests/ordering_consultation_booking.rs::patient_cancels_an_unpaid_booking_and_the_slot_is_free_again",
+]
+
 # CR-057 Paket 3 (US-1921, US-1922): E-08 percobaan pembayaran gateway (dibuat, instruksi terbit, gagal, kedaluwarsa,
 # tertangkap) dan penerimaan dana untuk antrean Keuangan; E-08 invoice Lunas dan E-09 pesanan Lunas oleh pelaku sistem.
 # Bertenant perusahaan, tanpa ID settlement, referensi DOKU, URL halaman pembayaran, dan rekening. DOKU tiruan untuk demo
@@ -798,6 +816,8 @@ codes = ["E09"]
 tests = [
   "apps/rs-backend/tests/payment_patient_registration.rs::patient_pays_with_qris_via_simulation_and_the_order_is_confirmed_once",
   "apps/rs-backend/tests/payment_patient_registration.rs::funds_with_a_different_amount_expire_the_order_without_capture",
+  "apps/rs-backend/tests/ordering_consultation_booking.rs::unpaid_limits_count_active_holds_and_repeated_expiries_start_a_cooldown",
+  "apps/rs-backend/tests/ordering_consultation_booking.rs::late_funds_are_captured_only_while_the_session_can_still_be_served",
 ]
 
 # US-404, US-1404 AC1-AC2 (KEPUTUSAN-1825/1826): E-09 check-in dan selesai pendaftaran klinik/lab oleh sistem rekanan

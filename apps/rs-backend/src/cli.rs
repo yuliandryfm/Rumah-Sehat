@@ -1449,6 +1449,8 @@ async fn serve(config: ApiConfig) -> std::io::Result<()> {
     let rate_valkey = valkey.clone();
     // Penghitung batas tiket keluhan (US-1103, KEPUTUSAN-568), gagal-tertutup.
     let complaint_valkey = valkey.clone();
+    // Batas laju pemesanan konsultasi per akun (ADR-038 butir 13).
+    let valkey_for_consultation = valkey.clone();
     let (identity, dek_keyring) = identity_services(
         &config,
         pool.clone(),
@@ -1540,6 +1542,24 @@ async fn serve(config: ApiConfig) -> std::io::Result<()> {
     let state = state.with_data_subject_requests(Arc::clone(&dek_keyring));
     // US-901: hasil lab dari rekanan memakai keyring DEK yang sama (wadah `lab_result`).
     let state = state.with_lab_results(Arc::clone(&dek_keyring));
+    // US-304 (ADR-038 butir 9, 13; KEPUTUSAN-2293): sakelar pemesanan konsultasi bawaan mati; menyala = DEK sesi lewat
+    // keyring yang sama (wadah `consultation_chat`, `consultation_clinical`) dan batas laju per akun di Valkey.
+    let state = match config.consultation_booking {
+        None => {
+            tracing::info!(enabled = false, "consultation_booking_loaded");
+            state
+        }
+        Some(limits) => {
+            tracing::info!(enabled = true, "consultation_booking_loaded");
+            state.with_consultation_booking(
+                crate::modules::ordering::api::ConsultationBooking::enabled(
+                    Arc::clone(&dek_keyring),
+                    Some(valkey_for_consultation),
+                    limits,
+                ),
+            )
+        }
+    };
     let state = state.with_complaints(ComplaintServices::new(
         dek_keyring,
         complaint_valkey,

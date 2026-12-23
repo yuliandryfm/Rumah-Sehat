@@ -43,11 +43,20 @@ use time::OffsetDateTime;
 /// Jenis entitas rujukan baris outbox pesanan pasien.
 pub const PATIENT_ORDER_ENTITY: &str = "patient_order";
 
+/// Sumber harga satu pesanan (satu sumber per harga terkunci, `ck_order_price_lock_single_source`, ADR-038 butir 4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PriceSource {
+    /// Harga rekanan salinan pemesanan pendaftaran klinik/lab (`order_price_quote.partner_service_price_id`).
+    PartnerServicePrice(Uuid),
+    /// Tarif konsultasi tenaga kesehatan yang berlaku saat pembayaran dibuat (`consultation_rate.id`).
+    ConsultationRate(Uuid),
+}
+
 /// Harga layanan satu pesanan saat ini (internal; harga rekanan dan margin tidak pernah ke respons pasien, AB-13).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ServicePrice {
-    /// Harga rekanan salinan pemesanan (`order_price_quote.partner_service_price_id`).
-    pub partner_service_price_id: Uuid,
+    /// Sumber harga.
+    pub source: PriceSource,
     /// Sumber margin berlaku sekarang.
     pub margin_source: MarginSource,
     /// Nilai margin berlaku sekarang.
@@ -98,7 +107,7 @@ pub struct PayableRegistration {
 
 fn price_of(partner_service_price_id: Uuid, unit: &catalog::OfferUnitPrice) -> RegistrationPrice {
     RegistrationPrice::Ready(ServicePrice {
-        partner_service_price_id,
+        source: PriceSource::PartnerServicePrice(partner_service_price_id),
         margin_source: unit.margin_source,
         margin: unit.margin,
         partner_total_idr: unit.unit_partner_price_idr,
@@ -163,6 +172,85 @@ pub async fn payable_registration(
         hold_expires_at: row.hold_expires_at,
         price,
     })
+}
+
+/// Jenis pesanan yang dibayar lewat satu rute pembayaran pasien (ADR-038 butir 4: rute konsultasi dicerminkan dari rute
+/// klinik/lab). Pesanan jenis lain di rute itu = tidak ada (`3001`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PayableKind {
+    /// Pendaftaran klinik/lab (`/patient/v1/clinic-lab-registrations/...`).
+    Registration,
+    /// Sesi konsultasi (`/patient/v1/consultation-bookings/...`).
+    Consultation,
+}
+
+impl PayableKind {
+    /// Batas akhir instruksi bayar dari batas penahanan `hold`: pesanan konsultasi berakhir `G` = 1 menit lebih awal
+    /// supaya notifikasi yang sedikit terlambat masih jatuh di dalam penahanan (ADR-038 butir 3.1); klinik/lab = `hold`.
+    pub fn payment_deadline(self, hold: Option<OffsetDateTime>) -> Option<OffsetDateTime> {
+        match self {
+            Self::Registration => hold,
+            Self::Consultation => {
+                hold.map(|h| h - super::consultation_domain::CONSULTATION_PAYMENT_NOTIFY_SLACK)
+            }
+        }
+    }
+
+    /// Jenis dari kode `patient_order.order_kind`.
+    pub fn of_order_kind(order_kind: &str) -> Self {
+        if order_kind == super::consultation_domain::CONSULTATION_KIND {
+            Self::Consultation
+        } else {
+            Self::Registration
+        }
+    }
+}
+
+/// Pesanan `order_id` milik akun pasien `account_id` jenis apa pun yang dapat dibayar pasien (halaman bayar simulasi dan
+/// bukti pembayaran lewat notifikasi, yang hanya tahu ID pesanan). Tidak ada di kedua jenis = `3001`.
+pub async fn payable_order_any(
+    pool: &PgPool,
+    account_id: Uuid,
+    order_id: Uuid,
+) -> Result<PayableRegistration, OrderingError> {
+    match payable_registration(pool, account_id, order_id).await {
+        Err(OrderingError::NotFound) => {
+            super::consultation_payment::payable_consultation(pool, account_id, order_id).await
+        }
+        other => other,
+    }
+}
+
+/// Pesanan `order_id` jenis `kind` milik akun pasien `account_id` beserta harga saat ini (lihat
+/// [`payable_registration`] dan `payable_consultation`). Tidak menulis.
+pub async fn payable_order(
+    pool: &PgPool,
+    account_id: Uuid,
+    order_id: Uuid,
+    kind: PayableKind,
+) -> Result<PayableRegistration, OrderingError> {
+    match kind {
+        PayableKind::Registration => payable_registration(pool, account_id, order_id).await,
+        PayableKind::Consultation => {
+            super::consultation_payment::payable_consultation(pool, account_id, order_id).await
+        }
+    }
+}
+
+/// Mengunci proyeksi status pesanan `order_id` jenis `kind` di transaksi pembuatan percobaan pembayaran. Pesanan
+/// konsultasi juga diperiksa ulang (tenaga kesehatan dan PPN profesi, ADR-038 butir 3.6 dan 4). `None` = bukan pesanan
+/// jenis itu.
+pub async fn lock_payable_in_tx(
+    conn: &mut PgConnection,
+    order_id: Uuid,
+    kind: PayableKind,
+) -> Result<Option<LockedRegistration>, OrderingError> {
+    match kind {
+        PayableKind::Registration => lock_registration_in_tx(conn, order_id).await,
+        PayableKind::Consultation => {
+            super::consultation_payment::lock_consultation_payment_in_tx(conn, order_id).await
+        }
+    }
 }
 
 /// Ringkasan aturan pembatalan pesanan terjadwal yang tampil sebelum membayar (US-801 AC3; RF-01, RF-02, PB-01).
@@ -271,13 +359,16 @@ pub struct LockedFee<'a> {
 }
 
 /// Menulis harga terkunci (DD A8.6) untuk pesanan `order_id`; mengembalikan ID-nya. Pemanggil sudah mengunci pesanan
-/// dengan [`lock_registration_in_tx`].
+/// dengan [`lock_payable_in_tx`]. Harga dari tarif konsultasi juga menyalin nilai PB-01 (lingkup `consultation`), PB-02,
+/// dan PB-03 yang berlaku `now` ke `order_parameter_snapshot` (DD A8.8, ADR-038 butir 4); parameter tidak ada =
+/// [`OrderingError::Unavailable`] (gagal-tertutup).
 pub async fn insert_price_lock_in_tx(
     conn: &mut PgConnection,
     account_id: Uuid,
     order_id: Uuid,
     price: &ServicePrice,
     fee: &LockedFee<'_>,
+    now: OffsetDateTime,
 ) -> Result<Uuid, OrderingError> {
     let (margin_rule_id, default_margin_id) = match price.margin_source {
         MarginSource::Rule(id) => (Some(id), None),
@@ -292,14 +383,19 @@ pub async fn insert_price_lock_in_tx(
         .checked_sub(fee.expected_mdr_idr.unwrap_or(0))
         .filter(|v| *v >= 0)
         .ok_or(OrderingError::Internal("partner_share"))?;
+    let (partner_service_price_id, consultation_rate_id) = match price.source {
+        PriceSource::PartnerServicePrice(id) => (Some(id), None),
+        PriceSource::ConsultationRate(id) => (None, Some(id)),
+    };
     let id = new_id();
     prepo::insert_price_lock(
-        conn,
+        &mut *conn,
         &NewPriceLock {
             id,
             created_by: account_id,
             order_id,
-            partner_service_price_id: price.partner_service_price_id,
+            partner_service_price_id,
+            consultation_rate_id,
             margin_rule_id,
             default_margin_id,
             margin_type,
@@ -318,6 +414,10 @@ pub async fn insert_price_lock_in_tx(
     )
     .await
     .map_err(repo_err)?;
+    if consultation_rate_id.is_some() {
+        super::consultation_payment::insert_parameter_snapshot_in_tx(conn, account_id, id, now)
+            .await?;
+    }
     Ok(id)
 }
 
@@ -328,7 +428,7 @@ pub async fn price_lock_fee(pool: &PgPool, lock_id: Uuid) -> Result<Option<Uuid>
 
 /// Sistem mengonfirmasi pesanan yang dibayar: dari "Menunggu pembayaran", atau dari "Kedaluwarsa" bila dana terlambat
 /// masih dapat dilayani (US-802 AC5).
-struct SystemConfirms;
+pub(super) struct SystemConfirms;
 
 impl TransitionRules<OrderStatus> for SystemConfirms {
     fn allows(&self, from: Option<OrderStatus>, to: OrderStatus) -> bool {
@@ -343,7 +443,7 @@ impl TransitionRules<OrderStatus> for SystemConfirms {
 }
 
 /// Sistem menjadikan pesanan yang belum dibayar "Kedaluwarsa" (US-802 AC3).
-struct SystemExpires;
+pub(super) struct SystemExpires;
 
 impl TransitionRules<OrderStatus> for SystemExpires {
     fn allows(&self, from: Option<OrderStatus>, to: OrderStatus) -> bool {
@@ -365,7 +465,9 @@ pub enum SystemTransitionError {
     Corrupt,
 }
 
-fn transition_error(e: TransitionError<OrderStatus, RepoError>) -> SystemTransitionError {
+pub(super) fn transition_error(
+    e: TransitionError<OrderStatus, RepoError>,
+) -> SystemTransitionError {
     match e {
         TransitionError::NotAllowed { .. } => SystemTransitionError::NotAllowed,
         TransitionError::Contended | TransitionError::Store(RepoError::Unavailable) => {
@@ -376,7 +478,7 @@ fn transition_error(e: TransitionError<OrderStatus, RepoError>) -> SystemTransit
 }
 
 #[allow(clippy::too_many_arguments)] // satu titik pembuatan event; semua argumen wajib
-fn status_event(
+pub(super) fn status_event(
     action: &'static str,
     context: &AuditContext,
     order_id: Uuid,
@@ -588,14 +690,26 @@ pub async fn expire_elapsed_hold_in_tx(
     correlation_id: CorrelationId,
     context: &AuditContext,
 ) -> Result<Option<ElapsedHoldExpiry>, SystemTransitionError> {
-    let eligible = prepo::lock_elapsed_hold(&mut *conn, order_id, now)
+    let Some(kind) = prepo::lock_elapsed_hold(&mut *conn, order_id, now)
         .await
         .map_err(|e| match e {
             RepoError::Corrupt => SystemTransitionError::Corrupt,
             _ => SystemTransitionError::Unavailable,
-        })?;
-    if !eligible {
+        })?
+    else {
         return Ok(None);
+    };
+    // Pesanan konsultasi (ADR-038 butir 3.5): fungsi yang sama dengan pengambilalihan penahanan.
+    if kind == super::consultation_domain::CONSULTATION_KIND {
+        return super::consultation_payment::expire_unpaid_consultation_in_tx(
+            conn,
+            order_id,
+            "pb_07_elapsed",
+            correlation_id,
+            context,
+        )
+        .await
+        .map(|(event, partner_id)| Some(ElapsedHoldExpiry { event, partner_id }));
     }
     let (event, locked) = system_transition(
         &mut *conn,

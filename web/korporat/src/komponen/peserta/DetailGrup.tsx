@@ -420,7 +420,7 @@ export function DetailGrup({ csrfToken, id, klien, klienPeserta, arahkan, jedaCa
             />
           ) : null}
           {anggota !== null && anggota.length > 0 ? (
-            <DataTable framed={false} caption={`Anggota grup ${grup.name}, urut nama`}>
+            <DataTable framed={false} className="kp-tabel-ringkas" caption={`Anggota grup ${grup.name}, urut nama`}>
               <thead>
                 <tr>
                   <th scope="col" className="kp-kol-centang">
@@ -439,9 +439,15 @@ export function DetailGrup({ csrfToken, id, klien, klienPeserta, arahkan, jedaCa
                     />
                   </th>
                   <th scope="col">Nama</th>
-                  <th scope="col">Email</th>
-                  <th scope="col">Nomor HP</th>
-                  <th scope="col">Juga di grup</th>
+                  <th scope="col" className="kp-kol-lebar">
+                    Email
+                  </th>
+                  <th scope="col" className="kp-kol-lebar">
+                    Nomor HP
+                  </th>
+                  <th scope="col" className="kp-kol-lebar">
+                    Juga di grup
+                  </th>
                 </tr>
               </thead>
               <tbody>
@@ -449,6 +455,20 @@ export function DetailGrup({ csrfToken, id, klien, klienPeserta, arahkan, jedaCa
                   const pid = p.corporate_participant_id;
                   const centang = terpilih.includes(pid);
                   const lain = grupLain(p.groups, gid);
+                  const email = p.email_masked === null || p.email_masked === undefined || p.email_masked === "" ? <TanpaNilai /> : p.email_masked;
+                  const hp = p.phone_masked === null || p.phone_masked === undefined || p.phone_masked === "" ? <TanpaNilai /> : tampilNomorTersamar(p.phone_masked);
+                  const grupLainnya = (label?: string) =>
+                    lain.length === 0 ? (
+                      <TanpaNilai />
+                    ) : (
+                      <ul className="kp-butir-daftar kp-butir-daftar--rapat" {...(label === undefined ? {} : { "aria-label": label })}>
+                        {lain.map((g) => (
+                          <li key={g.corporate_participant_group_id} className={`kp-chip ${kelasKategoriGrup(g.name)}`}>
+                            {g.name}
+                          </li>
+                        ))}
+                      </ul>
+                    );
                   return (
                     <tr key={pid} {...(centang ? { "data-terpilih": "" } : {})}>
                       <td className="kp-kol-centang">
@@ -479,28 +499,25 @@ export function DetailGrup({ csrfToken, id, klien, klienPeserta, arahkan, jedaCa
                             )
                           }
                         />
+                        {/* Ponsel (TD-1140, KEPUTUSAN-2220): kolom sekunder tampil berlabel di bawah nama; CSS menampilkan salah satunya. */}
+                        <dl className="kp-ringkas-ponsel">
+                          <div className="kp-ringkas-ponsel__penuh">
+                            <dt>Email</dt>
+                            <dd>{email}</dd>
+                          </div>
+                          <div className="kp-ringkas-ponsel__penuh">
+                            <dt>Nomor HP</dt>
+                            <dd className="kp-angka">{hp}</dd>
+                          </div>
+                          <div className="kp-ringkas-ponsel__penuh">
+                            <dt>Juga di grup</dt>
+                            <dd>{grupLainnya()}</dd>
+                          </div>
+                        </dl>
                       </td>
-                      <td>{p.email_masked === null || p.email_masked === undefined || p.email_masked === "" ? <TanpaNilai /> : p.email_masked}</td>
-                      <td className="kp-angka">
-                        {p.phone_masked === null || p.phone_masked === undefined || p.phone_masked === "" ? (
-                          <TanpaNilai />
-                        ) : (
-                          tampilNomorTersamar(p.phone_masked)
-                        )}
-                      </td>
-                      <td>
-                        {lain.length === 0 ? (
-                          <TanpaNilai />
-                        ) : (
-                          <ul className="kp-butir-daftar kp-butir-daftar--rapat" aria-label="Grup lain">
-                            {lain.map((g) => (
-                              <li key={g.corporate_participant_group_id} className={`kp-chip ${kelasKategoriGrup(g.name)}`}>
-                                {g.name}
-                              </li>
-                            ))}
-                          </ul>
-                        )}
-                      </td>
+                      <td className="kp-kol-lebar">{email}</td>
+                      <td className="kp-angka kp-kol-lebar">{hp}</td>
+                      <td className="kp-kol-lebar">{grupLainnya("Grup lain")}</td>
                     </tr>
                   );
                 })}

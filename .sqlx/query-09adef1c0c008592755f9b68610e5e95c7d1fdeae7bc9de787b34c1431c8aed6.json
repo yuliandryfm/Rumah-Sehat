@@ -1,0 +1,52 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT param_code, value_number, unit FROM app.order_parameter_snapshot WHERE order_price_lock_id = $1 ORDER BY param_code",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "param_code",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "order_parameter_snapshot",
+            "name": "param_code"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "value_number",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "order_parameter_snapshot",
+            "name": "value_number"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "unit",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "order_parameter_snapshot",
+            "name": "unit"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "09adef1c0c008592755f9b68610e5e95c7d1fdeae7bc9de787b34c1431c8aed6"
+}

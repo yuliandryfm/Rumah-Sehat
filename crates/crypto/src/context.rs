@@ -224,6 +224,13 @@ impl EncryptionContext {
         container_type: ContainerType::LabResult,
     };
 
+    /// `consultation_session.chief_complaint_enc`: keluhan awal yang ditulis pasien saat memesan konsultasi (data
+    /// kesehatan), wadah `consultation_chat` sesi itu (DD A9.1; US-304 AC1; ADR-038 butir 5).
+    pub const CONSULTATION_SESSION_CHIEF_COMPLAINT: Self = Self {
+        id: "consultation_session.chief_complaint_enc",
+        container_type: ContainerType::ConsultationChat,
+    };
+
     /// Seluruh registri. Kolom `_enc` baru wajib ditambahkan di sini pada task yang membuat kolomnya.
     pub const ALL: &'static [Self] = &[
         Self::IDENTITY_DOCUMENT_NIK,
@@ -242,6 +249,7 @@ impl EncryptionContext {
         Self::ORDER_MANUAL_CLOSURE_REASON,
         Self::LAB_RESULT_VERSION_CORRECTION_REASON,
         Self::LAB_RESULT_VERSION_PAYLOAD,
+        Self::CONSULTATION_SESSION_CHIEF_COMPLAINT,
     ];
 
     /// Pengenal logis kolom.

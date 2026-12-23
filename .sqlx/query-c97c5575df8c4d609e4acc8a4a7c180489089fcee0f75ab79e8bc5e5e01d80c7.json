@@ -1,0 +1,95 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id, health_worker_id, consultation_mode, start_at, end_at,\n                  (deleted_at IS NOT NULL) AS \"deleted!\", booked_order_id\n             FROM app.consultation_slot WHERE id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "consultation_slot",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "health_worker_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "consultation_slot",
+            "name": "health_worker_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "consultation_mode",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "consultation_slot",
+            "name": "consultation_mode"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "start_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "consultation_slot",
+            "name": "start_at"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "end_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "consultation_slot",
+            "name": "end_at"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "deleted!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 6,
+        "name": "booked_order_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "consultation_slot",
+            "name": "booked_order_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      null,
+      true
+    ]
+  },
+  "hash": "c97c5575df8c4d609e4acc8a4a7c180489089fcee0f75ab79e8bc5e5e01d80c7"
+}

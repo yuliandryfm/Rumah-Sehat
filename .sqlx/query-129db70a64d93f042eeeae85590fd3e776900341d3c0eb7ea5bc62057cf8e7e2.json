@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.order_parameter_snapshot (id, created_by, order_price_lock_id, business_parameter_id, param_code, scope_key, value_number, unit) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text",
+        "Int8",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "129db70a64d93f042eeeae85590fd3e776900341d3c0eb7ea5bc62057cf8e7e2"
+}

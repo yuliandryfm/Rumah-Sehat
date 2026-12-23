@@ -8,11 +8,13 @@
 //! DOKU, US-802 slice 1), `notification` (kode modul 10; email notifikasi pasien US-1001), `practitioner` (kode modul 03;
 //! profil dan nomor izin tenaga kesehatan, US-202 bagian B1), dan `integration_gateway` (kode modul 13; Partner
 //! Integration API v1, US-1401 dan US-1402), `ordering` (kode modul 06 Pemesanan; pendaftaran klinik/lab US-402), dan
-//! `lab_result` (kode modul 09 Hasil lab; PDF hasil lab dari rekanan dan unduhan pasien, US-901 slice 1 dan US-902).
+//! `lab_result` (kode modul 09 Hasil lab; PDF hasil lab dari rekanan dan unduhan pasien, US-901 slice 1 dan US-902), dan
+//! `consultation` (kode modul 07 Konsultasi; sesi konsultasi per pesanan, US-304 paket 1, ADR-038).
 //! Modul bisnis lain menyusul di task masing-masing.
 
 pub mod audit_log;
 pub mod catalog;
+pub mod consultation;
 pub mod content_support;
 pub mod corporate;
 pub mod identity;

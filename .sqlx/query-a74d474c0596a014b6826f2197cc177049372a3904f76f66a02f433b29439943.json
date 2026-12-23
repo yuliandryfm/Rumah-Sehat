@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT s.patient_order_id\n             FROM app.order_state s\n             JOIN app.patient_order o ON o.id = s.patient_order_id\n             JOIN app.inventory_hold h ON h.patient_order_id = s.patient_order_id\n            WHERE s.status = 'awaiting_payment' AND h.expires_at <= $1\n              AND o.order_kind IN ('clinic_registration', 'lab_registration', 'consultation')\n            ORDER BY h.expires_at, s.patient_order_id\n            LIMIT $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "patient_order_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "order_state",
+            "name": "patient_order_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Timestamptz",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "a74d474c0596a014b6826f2197cc177049372a3904f76f66a02f433b29439943"
+}

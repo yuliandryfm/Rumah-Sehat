@@ -164,6 +164,10 @@ SELECT pg_temp.uji_nol('A19 trigger non-util di skema app hanya yang terdaftar d
                                              ('payment_attempt_state', 'tg_payment_attempt_state_forward_only'),  -- US-802 slice 2, proyeksi percobaan pasien maju saja
                                              ('payment_capture', 'tg_payment_capture_guard'),  -- US-802 slice 2, capture hanya dari penerimaan captured bernominal percobaan
                                              ('order_state', 'tg_order_state_paid_guard'),  -- US-802 slice 2, Terkonfirmasi dari Menunggu pembayaran hanya dengan capture (AC2)
+                                             ('consultation_slot', 'tg_consultation_slot_booking_guard'),  -- US-304 (ADR-038 butir 3.7), slot dipesan hanya oleh pesanan Terkonfirmasi berjam sama, beku selama dipesan/ditahan
+                                             ('consultation_session', 'tg_consultation_session_container_guard'),  -- US-304 (KEPUTUSAN-2291), jenis wadah kedua DEK sesi
+                                             ('order_price_quote', 'tg_order_price_quote_source_guard'),  -- US-304 (ADR-038 butir 4), sumber harga sesuai jenis pesanan
+                                             ('order_price_lock', 'tg_order_price_lock_source_guard'),  -- US-304 (ADR-038 butir 4), sumber harga sesuai jenis pesanan
                                              ('tax_rate', 'tg_tax_rate_update_cancel_only'))));  -- US-812 AC4, tarif PPN mendatang hanya dibatalkan satu arah beraktor (TD-123 K-2)
 
 -- 2. Negatif atas pemeriksa struktur, lalu perilaku. Semua di-ROLLBACK.

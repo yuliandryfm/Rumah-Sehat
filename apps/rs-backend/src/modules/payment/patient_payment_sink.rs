@@ -23,6 +23,15 @@
 //!
 //! Refund RF-12/RF-13/RF-14 dan jurnal belum dibangun (TD-749). Pendaftaran klinik/lab tidak melibatkan tenaga
 //! kesehatan Ruang Sehat, sehingga tidak ada notifikasi tenaga kesehatan di jalur ini.
+//!
+//! Cabang konsultasi (ADR-038 butir 3.4, dipilih menurut `order_kind` pesanan yang dikunci): pesanan dibatalkan pasien
+//! → `late_unavailable` tanpa kunci slot; pesanan "Menunggu pembayaran" atau "Kedaluwarsa" → slot sesi dikunci, **lalu**
+//! jam dibaca ulang, lalu "dapat dilayani" dinilai (`ordering::api::assess_consultation_receipt_in_tx`); penerimaan
+//! baru ditulis sesudah keputusan itu. `captured` → pesanan "Terkonfirmasi", slot dipesan (tepat satu baris, selain itu
+//! ditolak permanen `order_corrupt`), penahanan dihapus. `amount_mismatch` atau `late_unavailable` saat masih menunggu
+//! → "Kedaluwarsa" (`amount_mismatch`, `slot_unavailable`, `health_worker_unavailable`) dan penahanan dihapus (3.5).
+//! Notifikasi tenaga kesehatan dan pemberitahuan pasien atas kedaluwarsa karena tidak dapat dilayani belum ada
+//! (TD-1003; usulan TD baru).
 
 use super::domain::ReceiptOutcome;
 use super::domain::{AttemptRules, AttemptStatus, Lateness, ReceiptFacts, assess_receipt};
@@ -35,7 +44,10 @@ use super::patient_payment_repo::{
     RECEIPT_NOTIFICATION_UNIQUE,
 };
 use crate::modules::notification::api::{NotificationEvent, notify_patient};
-use crate::modules::ordering::api::{self as ordering, SystemTransitionError};
+use crate::modules::ordering::api::{
+    self as ordering, ConsultationServiceability, LockedConsultation, LockedRegistration,
+    SystemTransitionError,
+};
 use audit::{
     Actor, AuditContext, AuditEvent, AuditedTxError, Code, EventCode, FieldChange, ObjectRef,
     Outcome, Source, SourceComponent, in_audited_tx,
@@ -92,6 +104,21 @@ impl fmt::Debug for PatientPaymentSink {
     }
 }
 
+/// Pesanan yang dikunci penerima, menurut jenisnya.
+enum LockedOrder {
+    Registration(LockedRegistration),
+    Consultation(LockedConsultation),
+}
+
+impl LockedOrder {
+    fn awaiting_payment(&self) -> bool {
+        match self {
+            Self::Registration(l) => l.awaiting_payment,
+            Self::Consultation(l) => l.awaiting_payment,
+        }
+    }
+}
+
 /// Hasil satu penerapan untuk log.
 struct Applied {
     order_id: Uuid,
@@ -111,6 +138,7 @@ impl PatientPaymentSink {
         let received = payment.amount();
         let transaction_ref = payment.transaction_ref().map(str::to_owned);
         let now = self.clock.now();
+        let clock = Arc::clone(&self.clock);
         let correlation_id = CorrelationId::new();
         let context = AuditContext::new(correlation_id, Source::component(SourceComponent::Worker));
         let result = in_audited_tx(&self.pool, self.clock.as_ref(), move |conn| {
@@ -120,10 +148,18 @@ impl PatientPaymentSink {
                     .map_err(dbe)?
                     .ok_or(Fail::Refused("attempt_unknown"))?;
                 let order_id = first.patient_order_id;
-                let locked = ordering::lock_registration_in_tx(&mut *conn, order_id)
+                let locked = match ordering::lock_registration_in_tx(&mut *conn, order_id)
                     .await
                     .map_err(|_| Fail::Unavailable)?
-                    .ok_or(Fail::Refused("order_missing"))?;
+                {
+                    Some(l) => LockedOrder::Registration(l),
+                    None => LockedOrder::Consultation(
+                        ordering::lock_consultation_receipt_in_tx(&mut *conn, order_id)
+                            .await
+                            .map_err(order_error)?
+                            .ok_or(Fail::Refused("order_missing"))?,
+                    ),
+                };
                 // Dibaca ulang sesudah kunci pesanan: status percobaan terkini.
                 let attempt = repo::attempt_by_ref(&mut *conn, &reference)
                     .await
@@ -139,8 +175,39 @@ impl PatientPaymentSink {
                 let captured = repo::order_captured(&mut *conn, order_id)
                     .await
                     .map_err(dbe)?;
-                let on_time =
-                    locked.awaiting_payment && locked.hold_expires_at.is_some_and(|h| now < h);
+                let mut now = now;
+                let mut unavailable: Option<&'static str> = None;
+                let on_time = match &locked {
+                    LockedOrder::Registration(l) => {
+                        l.awaiting_payment && l.hold_expires_at.is_some_and(|h| now < h)
+                    }
+                    // ADR-038 butir 3.4 langkah 2-5: "dapat dilayani" hanya dinilai bila dana belum tertangkap, nominal
+                    // sama, dan pesanan menunggu atau sudah kedaluwarsa (dibatalkan pasien = late_unavailable tanpa
+                    // kunci slot). Jam dibaca ulang sesudah kunci pesanan dan slot.
+                    LockedOrder::Consultation(l) => {
+                        now = clock.now();
+                        if captured
+                            || attempt.amount_idr != received.get()
+                            || l.cancelled_by_patient
+                            || !(l.awaiting_payment || l.status == "expired")
+                        {
+                            false
+                        } else {
+                            let (verdict, at) = ordering::assess_consultation_receipt_in_tx(
+                                &mut *conn,
+                                order_id,
+                                l.partner_id,
+                                attempt.order_price_lock_id,
+                                clock.as_ref(),
+                            )
+                            .await
+                            .map_err(order_error)?;
+                            now = at;
+                            unavailable = verdict.expiry_reason();
+                            verdict == ConsultationServiceability::Serviceable
+                        }
+                    }
+                };
                 let outcome = assess_receipt(ReceiptFacts {
                     expected: Idr::new(attempt.amount_idr),
                     received,
@@ -187,19 +254,44 @@ impl PatientPaymentSink {
                         )),
                     );
                     // US-802 AC3: nominal berbeda tidak pernah mengonfirmasi; pesanan yang masih menunggu menjadi
-                    // "Kedaluwarsa" (antrean Keuangan RF-14).
-                    if outcome == ReceiptOutcome::AmountMismatch && locked.awaiting_payment {
-                        events.push(
-                            ordering::expire_unpaid_in_tx(
-                                &mut *conn,
-                                order_id,
-                                "amount_mismatch",
-                                correlation_id,
-                                &context,
-                            )
-                            .await
-                            .map_err(order_error)?,
-                        );
+                    // "Kedaluwarsa" (antrean Keuangan RF-14). Konsultasi yang tidak dapat dilayani dan masih menunggu
+                    // juga "Kedaluwarsa" supaya tidak dibayar dua kali (ADR-038 butir 3.4 langkah 7, antrean RF-13).
+                    let reason = match outcome {
+                        ReceiptOutcome::AmountMismatch => Some("amount_mismatch"),
+                        ReceiptOutcome::LateUnavailable => unavailable,
+                        _ => None,
+                    };
+                    if let Some(reason) = reason
+                        && locked.awaiting_payment()
+                    {
+                        match &locked {
+                            LockedOrder::Registration(_) if reason == "amount_mismatch" => {
+                                events.push(
+                                    ordering::expire_unpaid_in_tx(
+                                        &mut *conn,
+                                        order_id,
+                                        reason,
+                                        correlation_id,
+                                        &context,
+                                    )
+                                    .await
+                                    .map_err(order_error)?,
+                                );
+                            }
+                            LockedOrder::Registration(_) => {}
+                            LockedOrder::Consultation(_) => {
+                                let (event, _) = ordering::expire_unpaid_consultation_in_tx(
+                                    &mut *conn,
+                                    order_id,
+                                    reason,
+                                    correlation_id,
+                                    &context,
+                                )
+                                .await
+                                .map_err(order_error)?;
+                                events.push(event);
+                            }
+                        }
                     }
                     return Ok((Applied { order_id, outcome }, events));
                 }
@@ -273,15 +365,25 @@ impl PatientPaymentSink {
                         .map_err(audit_fail)?,
                     );
                 }
-                let paid = ordering::confirm_paid_in_tx(
-                    &mut *conn,
-                    order_id,
-                    correlation_id,
-                    &context,
-                    now,
-                )
-                .await
-                .map_err(order_error)?;
+                let paid = match &locked {
+                    LockedOrder::Registration(_) => ordering::confirm_paid_in_tx(
+                        &mut *conn,
+                        order_id,
+                        correlation_id,
+                        &context,
+                        now,
+                    )
+                    .await
+                    .map_err(order_error)?,
+                    LockedOrder::Consultation(_) => ordering::confirm_consultation_paid_in_tx(
+                        &mut *conn,
+                        order_id,
+                        correlation_id,
+                        &context,
+                    )
+                    .await
+                    .map_err(order_error)?,
+                };
                 events.push(paid.event);
                 // Pemilik pesanan tanpa akun (dihapus/dianonimkan): tidak ada penerima, pesanan tetap terkonfirmasi.
                 if let Some(account_id) = paid.patient_account_id {

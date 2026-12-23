@@ -760,6 +760,14 @@ pub mod codes {
         StatusCode::CONFLICT,
         "Pendaftaran ini belum atau tidak lagi menerima hasil lab",
     );
+    /// Pasien memesan sesi konsultasi saat pesanan konsultasinya yang menunggu pembayaran dengan penahanan slot aktif
+    /// sudah mencapai batas per akun atau per akun + tenaga kesehatan (ADR-038 butir 13, KEPUTUSAN-2294; nilai batas
+    /// dari konfigurasi, Q6). Bergantung data, jadi 409; tanpa efek.
+    pub const CONSULTATION_UNPAID_LIMIT: ResponseCode = ResponseCode::new(
+        "3226",
+        StatusCode::CONFLICT,
+        "Selesaikan pembayaran atau batalkan pesanan konsultasi yang masih menunggu sebelum memesan lagi",
+    );
     /// Pasien membatalkan pendaftaran klinik/lab "Menunggu pembayaran" saat instruksi pembayarannya masih berlaku
     /// (KEPUTUSAN-2240, pola US-1920 AC10): dana masih dapat masuk dan instruksi tidak dapat dibatalkan di penyedia.
     /// Bergantung data, jadi 409; tanpa efek.
@@ -862,7 +870,7 @@ pub mod codes {
     ];
 
     /// Semua kode modul; test registry mencocokkannya dengan §4 dokumen (dua arah).
-    pub const MODULE: [ResponseCode; 103] = [
+    pub const MODULE: [ResponseCode; 104] = [
         CSRF_REJECTED,
         REAUTHENTICATION_REQUIRED,
         PAYMENT_NOTIFICATION_REJECTED,
@@ -954,6 +962,7 @@ pub mod codes {
         REGISTRATION_CHECK_IN_NOT_SERVICE_DAY,
         REGISTRATION_STATUS_NOT_ALLOWED,
         LAB_RESULT_NOT_ACCEPTED,
+        CONSULTATION_UNPAID_LIMIT,
         ORDER_PAYMENT_IN_PROGRESS,
         PROFILE_CHANGE_CONSENT_WITHDRAWN,
         PROFILE_CHANGE_PROCESSING_RESTRICTED,

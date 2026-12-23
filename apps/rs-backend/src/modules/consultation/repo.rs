@@ -1,0 +1,79 @@
+//! SQL modul `consultation` atas tabel miliknya saja (`consultation_session`, kelas T: hanya `INSERT`, ADR-004).
+
+use foundation::Uuid;
+use sqlx::PgConnection;
+use time::OffsetDateTime;
+
+/// Baris baru `consultation_session` (DD A9.1).
+pub(super) struct NewSessionRow<'a> {
+    pub(super) id: Uuid,
+    pub(super) created_by: Uuid,
+    pub(super) patient_order_id: Uuid,
+    pub(super) health_worker_id: Uuid,
+    pub(super) consultation_slot_id: Uuid,
+    pub(super) consultation_mode: &'a str,
+    pub(super) scheduled_start_at: OffsetDateTime,
+    pub(super) scheduled_end_at: OffsetDateTime,
+    pub(super) duration_minutes: i32,
+    pub(super) chief_complaint_enc: Option<&'a [u8]>,
+    pub(super) chat_data_key_id: Uuid,
+    pub(super) clinical_data_key_id: Uuid,
+}
+
+pub(super) async fn insert_session(
+    conn: &mut PgConnection,
+    s: &NewSessionRow<'_>,
+) -> Result<(), sqlx::Error> {
+    sqlx::query!(
+        "INSERT INTO app.consultation_session \
+             (id, created_by, patient_order_id, order_kind, health_worker_id, consultation_slot_id, consultation_mode, \
+              scheduled_start_at, scheduled_end_at, duration_minutes, chief_complaint_enc, chat_data_key_id, \
+              clinical_data_key_id) \
+         VALUES ($1, $2, $3, 'consultation', $4, $5, $6, $7, $8, $9, $10, $11, $12)",
+        s.id,
+        s.created_by,
+        s.patient_order_id,
+        s.health_worker_id,
+        s.consultation_slot_id,
+        s.consultation_mode,
+        s.scheduled_start_at,
+        s.scheduled_end_at,
+        s.duration_minutes,
+        s.chief_complaint_enc,
+        s.chat_data_key_id,
+        s.clinical_data_key_id,
+    )
+    .execute(conn)
+    .await
+    .map(|_| ())
+}
+
+/// Sesi satu pesanan.
+pub(super) struct SessionRow {
+    pub(super) id: Uuid,
+    pub(super) patient_order_id: Uuid,
+    pub(super) health_worker_id: Uuid,
+    pub(super) consultation_slot_id: Uuid,
+    pub(super) consultation_mode: String,
+    pub(super) scheduled_start_at: OffsetDateTime,
+    pub(super) scheduled_end_at: OffsetDateTime,
+    pub(super) duration_minutes: i32,
+    pub(super) chief_complaint_enc: Option<Vec<u8>>,
+    pub(super) chat_data_key_id: Uuid,
+    pub(super) clinical_data_key_id: Uuid,
+}
+
+pub(super) async fn session_of_order(
+    conn: &mut PgConnection,
+    order_id: Uuid,
+) -> Result<Option<SessionRow>, sqlx::Error> {
+    sqlx::query_as!(
+        SessionRow,
+        "SELECT id, patient_order_id, health_worker_id, consultation_slot_id, consultation_mode, scheduled_start_at, \
+                scheduled_end_at, duration_minutes, chief_complaint_enc, chat_data_key_id, clinical_data_key_id \
+           FROM app.consultation_session WHERE patient_order_id = $1",
+        order_id,
+    )
+    .fetch_optional(conn)
+    .await
+}

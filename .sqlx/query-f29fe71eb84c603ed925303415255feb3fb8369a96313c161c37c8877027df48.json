@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.inventory_hold (id, created_at, expires_at, hold_kind, patient_order_id, consultation_slot_id, quantity) VALUES ($1, $2, $3, 'consultation_slot', $4, $5, 1)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz",
+        "Timestamptz",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "f29fe71eb84c603ed925303415255feb3fb8369a96313c161c37c8877027df48"
+}

@@ -872,36 +872,63 @@ function LangkahPeserta({
                 {data.groups.length === 0 ? "Semua peserta aktif" : `Dari ${String(data.groups.length)} grup`}
               </span>
             </div>
-            <DataTable caption="Pratinjau peserta pesanan" className="kp-tabel-pratinjau">
+            <DataTable caption="Pratinjau peserta pesanan" className="kp-tabel-pratinjau kp-tabel-ringkas">
               <thead>
                 <tr>
                   <th scope="col">Nama</th>
-                  <th scope="col">Email</th>
-                  <th scope="col">Nomor HP</th>
-                  <th scope="col">Grup</th>
+                  <th scope="col" className="kp-kol-lebar">
+                    Email
+                  </th>
+                  <th scope="col" className="kp-kol-lebar">
+                    Nomor HP
+                  </th>
+                  <th scope="col" className="kp-kol-lebar">
+                    Grup
+                  </th>
                 </tr>
               </thead>
               <tbody>
-                {pratinjau.butir.map((p) => (
-                  <tr key={p.corporate_participant_id}>
-                    <th scope="row">{p.full_name}</th>
-                    <td>{p.email_masked ?? <span className="kp-tanpa-nilai">-</span>}</td>
-                    <td>{p.phone_masked ?? <span className="kp-tanpa-nilai">-</span>}</td>
-                    <td>
-                      {p.group_names.length === 0 ? (
-                        <span className="kp-tanpa-nilai">-</span>
-                      ) : (
-                        <span className="kp-chip-grup-daftar">
-                          {p.group_names.map((n) => (
-                            <span key={n} className="kp-chip-grup">
-                              {n}
-                            </span>
-                          ))}
-                        </span>
-                      )}
-                    </td>
-                  </tr>
-                ))}
+                {pratinjau.butir.map((p) => {
+                  const email = p.email_masked ?? <span className="kp-tanpa-nilai">-</span>;
+                  const hp = p.phone_masked ?? <span className="kp-tanpa-nilai">-</span>;
+                  const grupP =
+                    p.group_names.length === 0 ? (
+                      <span className="kp-tanpa-nilai">-</span>
+                    ) : (
+                      <span className="kp-chip-grup-daftar">
+                        {p.group_names.map((n) => (
+                          <span key={n} className="kp-chip-grup">
+                            {n}
+                          </span>
+                        ))}
+                      </span>
+                    );
+                  return (
+                    <tr key={p.corporate_participant_id}>
+                      <th scope="row">
+                        {p.full_name}
+                        {/* Ponsel (TD-1140, KEPUTUSAN-2220): kolom sekunder berlabel di bawah nama; CSS menampilkan salah satunya. */}
+                        <dl className="kp-ringkas-ponsel">
+                          <div className="kp-ringkas-ponsel__penuh">
+                            <dt>Email</dt>
+                            <dd>{email}</dd>
+                          </div>
+                          <div className="kp-ringkas-ponsel__penuh">
+                            <dt>Nomor HP</dt>
+                            <dd>{hp}</dd>
+                          </div>
+                          <div className="kp-ringkas-ponsel__penuh">
+                            <dt>Grup</dt>
+                            <dd>{grupP}</dd>
+                          </div>
+                        </dl>
+                      </th>
+                      <td className="kp-kol-lebar">{email}</td>
+                      <td className="kp-kol-lebar">{hp}</td>
+                      <td className="kp-kol-lebar">{grupP}</td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </DataTable>
             <div className="kp-wizard__kaki-tabel">

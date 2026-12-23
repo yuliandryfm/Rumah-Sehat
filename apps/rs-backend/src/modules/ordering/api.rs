@@ -6,6 +6,12 @@ pub use super::attendance::{
     PartnerStatusResult, apply_partner_status_in_tx, normalize_check_in_code,
     run_registration_attendance, sweep_registration_attendance,
 };
+pub use super::consultation_limits::{ConsultationBooking, ConsultationBookingLimits};
+pub use super::consultation_payment::{
+    ConsultationServiceability, LockedConsultation, assess_consultation_receipt_in_tx,
+    confirm_consultation_paid_in_tx, expire_unpaid_consultation_in_tx,
+    lock_consultation_receipt_in_tx,
+};
 pub use super::error::OrderingError;
 pub use super::lab_link::{
     LabLinkError, LabRegistrationOwner, PartnerLabRegistration, PatientLabRegistration,
@@ -15,10 +21,11 @@ pub use super::lab_link::{
 pub use super::order_ref::{PatientOrderRef, patient_order_ref};
 pub use super::payment_link::{
     CancellationTerms, ElapsedHoldExpiry, LockedFee, LockedRegistration, PATIENT_ORDER_ENTITY,
-    PaidConfirmation, PayableRegistration, ReceiptPricing, RegistrationPrice, ServicePrice,
-    SystemTransitionError, cancellation_terms, confirm_paid_in_tx, elapsed_hold_orders,
-    expire_elapsed_hold_in_tx, expire_unpaid_in_tx, insert_price_lock_in_tx,
-    lock_registration_in_tx, payable_registration, price_lock_fee, receipt_pricing,
+    PaidConfirmation, PayableKind, PayableRegistration, PriceSource, ReceiptPricing,
+    RegistrationPrice, ServicePrice, SystemTransitionError, cancellation_terms, confirm_paid_in_tx,
+    elapsed_hold_orders, expire_elapsed_hold_in_tx, expire_unpaid_in_tx, insert_price_lock_in_tx,
+    lock_payable_in_tx, lock_registration_in_tx, payable_order, payable_order_any,
+    payable_registration, price_lock_fee, receipt_pricing,
 };
 pub use super::reminder::{
     ReminderReport, ReminderSettings, run_appointment_reminders, sweep_appointment_reminders,

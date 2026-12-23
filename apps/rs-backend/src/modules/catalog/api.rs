@@ -88,6 +88,27 @@ pub async fn selectable_clinic(
 }
 
 pub use super::consultation_clinic::ConsultationClinic;
+pub use super::consultation_price::ConsultationPrice;
+
+/// Tanda PPN tarif konsultasi profesi `profession` (kode `health_worker.profession`) di koneksi atau transaksi pemanggil
+/// (US-304, KEPUTUSAN-2025). `Ok(None)` = belum ditandai Keuangan; hanya `Exempt` yang dapat dipesan dan dibayar.
+pub async fn consultation_tax_treatment(
+    conn: &mut PgConnection,
+    profession: &str,
+) -> Result<Option<TaxTreatment>, CatalogError> {
+    super::consultation_price::consultation_tax_treatment(conn, profession).await
+}
+
+/// Harga bayar konsultasi untuk tarif `fee_idr` di klinik penaung `clinic_id` (tarif + margin efektif klinik, AB-11a;
+/// ADR-038 butir 4). `Ok(None)` bila klinik tidak lagi tampil untuk pasien atau tanpa margin berlaku (tidak dapat
+/// dipesan atau dibayar). Hanya baca.
+pub async fn consultation_price(
+    conn: &mut PgConnection,
+    clinic_id: Uuid,
+    fee_idr: i64,
+) -> Result<Option<ConsultationPrice>, CatalogError> {
+    super::consultation_price::consultation_price(conn, clinic_id, fee_idr).await
+}
 
 /// Klinik penaung yang dapat tampil di pencarian tenaga kesehatan oleh pasien (US-303 AC1-AC2): klinik aktif dan
 /// terintegrasi dengan margin berlaku (US-205 AC2, AB-54), urut ID. Harga bayar konsultasi dihitung lewat

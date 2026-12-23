@@ -1,0 +1,1377 @@
+//! Pemesanan dan pembayaran sesi konsultasi (US-304 AC1–AC3, ADR-038) lewat HTTP sungguhan (`build_router` lengkap,
+//! role runtime `rs_api`, PostgreSQL efemeral), DOKU tiruan (KEPUTUSAN-1797), dan keyring DEK dengan KEK uji.
+//!
+//! Skenario: pesan → bayar QRIS → "Terkonfirmasi" satu kali (slot dipesan, penahanan dihapus, snapshot PB-01/02/03,
+//! E-09 tanpa isi keluhan), kiriman ulang idempoten per akun (`3006` untuk isian atau keluhan berbeda), rute jenis lain
+//! `404`; penolakan tanpa efek dan tanpa DEK (sakelar mati `3213`, jenis/slot lain/tenaga kesehatan tidak siap `3208`,
+//! PPN profesi `3213`, harga `3209`, sisa waktu bayar < 5 menit `3208`, slot sedang ditahan `3208`); batas pesanan
+//! menunggu bayar `3226` (hanya penahanan aktif), batas laju `1006`, jeda sesudah tiga kedaluwarsa PB-07 `1006`; job
+//! PB-07 mengedaluwarsakan pesanan konsultasi dan menghapus penahanannya; pengambilalihan penahanan habis; dana untuk
+//! pesanan yang slotnya sudah ditahan pasien lain = `late_unavailable` tanpa tangkapan; dana sesudah penahanan habis
+//! tetapi sebelum batas konfirmasi dari snapshot = tertangkap (Q2 = C); nominal berbeda = "Kedaluwarsa" dan slot bebas.
+//! Tanpa variabel database, test GAGAL (tidak dilewati).
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing
+)] // berkas test
+
+mod audit_support;
+mod common;
+
+use common::{PASIEN_AUD, PASIEN_ISS, Resp, TestKeys, token};
+use crypto::{
+    Container, CryptoError, DataKey, DataKeyFuture, DataKeyRecord, DataKeyring, GeneratedDek,
+    KeyEncryptionKey, Keyring, KeyringConfig, NewDataKey, SecretBytes, System, secret_bytes,
+};
+use foundation::{Clock, FixedClock, Idr, Sensitive, SystemClock, Uuid, new_id};
+use observability::EnvSource;
+use rs_backend::app::{AppServices, AppState};
+use rs_backend::modules::ordering::api::{ConsultationBooking, ConsultationBookingLimits};
+use rs_backend::modules::payment::api::{
+    DokuSimulation, GatewayOrderRef, NotificationProcessor, PatientPaymentSink, PatientPayments,
+    PaymentGateway, ProcessOutcome, SimulatedOutcome, SinkOutcome, UnpaidExpiry,
+    expire_unpaid_registration,
+};
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use sqlx::postgres::PgPoolOptions;
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
+
+const BOOK: &str = "/patient/v1/consultation-bookings";
+/// Tarif tenaga kesehatan sintetis; margin klinik 10% → harga 110.000.
+const FEE: i64 = 100_000;
+const PRICE: i64 = 110_000;
+const QRIS_FROM: &str = "2020-01-01T00:00:00Z";
+const SIM_PAGE: &str = "http://localhost:3000/bayar/simulasi";
+/// Keluhan sintetis yang tidak boleh muncul di respons atau audit.
+const COMPLAINT: &str = "Keluhan sintetis rahasia batuk tiga hari";
+
+const LIMITS: ConsultationBookingLimits = ConsultationBookingLimits {
+    unpaid_per_account: 2,
+    unpaid_per_health_worker: 1,
+    attempts_per_window: 1_000,
+    window: Duration::from_secs(3_600),
+    cooldown_after: 3,
+    cooldown: Duration::from_secs(7_200),
+};
+
+async fn pool(var: &str) -> PgPool {
+    let url = EnvSource::from_process()
+        .required_secret(var)
+        .unwrap_or_else(|_| {
+            panic!(
+                "{var} tidak diset: jalankan lewat `bash scripts/db-ephemeral.sh cargo test ...`"
+            )
+        });
+    PgPoolOptions::new()
+        .max_connections(8)
+        .connect(url.expose())
+        .await
+        .unwrap()
+}
+
+fn random_hex(n: usize) -> String {
+    let mut b = vec![0u8; n];
+    crypto::fill_random(&mut b).unwrap();
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+/// KEK uji (bentuk produksi = OpenBao Transit, diuji di `crates/crypto/tests`).
+struct TestKek;
+
+impl KeyEncryptionKey for TestKek {
+    async fn generate_dek(&self) -> Result<GeneratedDek, CryptoError> {
+        let mut dek = vec![0u8; crypto::DEK_LEN];
+        crypto::fill_random(&mut dek)?;
+        let hex: String = dek.iter().map(|b| format!("{b:02x}")).collect();
+        Ok(GeneratedDek {
+            plaintext: secret_bytes(dek),
+            wrapped: Sensitive::new(format!("uji:{hex}")),
+            kek_ref: "uji-kek:v1".to_string(),
+        })
+    }
+
+    async fn unwrap_dek(&self, wrapped: &str, kek_ref: &str) -> Result<SecretBytes, CryptoError> {
+        if kek_ref != "uji-kek:v1" {
+            return Err(CryptoError::KekMismatch);
+        }
+        let hex = wrapped
+            .strip_prefix("uji:")
+            .ok_or(CryptoError::MalformedWrappedKey)?;
+        let bytes = (0..hex.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&hex[i..i + 2], 16))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|_| CryptoError::MalformedWrappedKey)?;
+        Ok(secret_bytes(bytes))
+    }
+}
+
+/// Keyring asli yang menghitung pembuatan DEK: penolakan sebelum transaksi tidak boleh memanggil OpenBao (ADR-038
+/// butir 3.3).
+struct CountingKeyring {
+    inner: Keyring<TestKek>,
+    created: Arc<AtomicUsize>,
+}
+
+impl DataKeyring for CountingKeyring {
+    fn create_data_key(&self, container: Container) -> DataKeyFuture<'_, (NewDataKey, DataKey)> {
+        self.created.fetch_add(1, Ordering::SeqCst);
+        DataKeyring::create_data_key(&self.inner, container)
+    }
+
+    fn open_data_key<'a>(
+        &'a self,
+        record: &'a DataKeyRecord,
+        expected: Container,
+    ) -> DataKeyFuture<'a, DataKey> {
+        DataKeyring::open_data_key(&self.inner, record, expected)
+    }
+}
+
+struct World {
+    addr: SocketAddr,
+    keys: TestKeys,
+    app: PgPool,
+    relay: PgPool,
+    owner: PgPool,
+    created_keys: Arc<AtomicUsize>,
+}
+
+struct Patient {
+    account_id: Uuid,
+    token: String,
+    owner: Uuid,
+}
+
+/// Tenaga kesehatan siap melayani di klinik baru.
+struct Fixture {
+    health_worker_id: Uuid,
+}
+
+async fn world(limits: Option<ConsultationBookingLimits>) -> World {
+    world_with(limits, Arc::new(SystemClock)).await
+}
+
+/// Aplikasi dengan jam aplikasi `clock`; token tetap divalidasi dengan jam sistem.
+async fn world_with(limits: Option<ConsultationBookingLimits>, clock: Arc<dyn Clock>) -> World {
+    let app = pool("RS_TEST_DB_APP_URL").await;
+    let relay = pool("RS_TEST_DB_RELAY_URL").await;
+    let owner = pool("RS_TEST_DB_OWNER_URL").await;
+    sqlx::query(
+        "INSERT INTO app.payment_method_fee (id, segment, method_code, display_name, fee_type, percent_bp, \
+             charged_to, effective_from) \
+         VALUES ($1, 'patient', 'QRIS', 'QRIS', 'percent', 70, 'partner_share', $2::timestamptz) \
+         ON CONFLICT (segment, method_code, effective_from) WHERE deleted_at IS NULL DO NOTHING",
+    )
+    .bind(new_id())
+    .bind(QRIS_FROM)
+    .execute(&owner)
+    .await
+    .unwrap();
+    // PPN per profesi (KEPUTUSAN-2287): dokter "Bebas PPN", psikolog `taxable` (ditolak sampai kolom pajak diputuskan).
+    for (profession, tax) in [("doctor", "exempt"), ("psychologist", "taxable")] {
+        sqlx::query(
+            "INSERT INTO app.consultation_tax_treatment (id, profession, tax_treatment) VALUES ($1, $2, $3) \
+             ON CONFLICT (profession) WHERE deleted_at IS NULL DO NOTHING",
+        )
+        .bind(new_id())
+        .bind(profession)
+        .bind(tax)
+        .execute(&owner)
+        .await
+        .unwrap();
+    }
+    let keys = TestKeys::generate();
+    let files = Arc::new(common::unused_file_storage());
+    let created_keys = Arc::new(AtomicUsize::new(0));
+    let keyring = CountingKeyring {
+        inner: Keyring::new(
+            TestKek,
+            KeyringConfig {
+                system: System::RuangSehat,
+                cache_ttl: time::Duration::minutes(5),
+                cache_capacity: 64,
+            },
+            Arc::clone(&clock),
+        )
+        .unwrap(),
+        created: Arc::clone(&created_keys),
+    };
+    let booking = match limits {
+        None => ConsultationBooking::disabled(),
+        Some(l) => ConsultationBooking::enabled(Arc::new(keyring), None, l),
+    };
+    let state = AppState::new(
+        common::TYPE_BASE,
+        Vec::new(),
+        AppServices {
+            pool: app.clone(),
+            clock: Arc::clone(&clock),
+            identity: common::unused_identity_services(app.clone(), Arc::clone(&files)),
+            files,
+            public_content_limit: common::roomy_limiter(),
+            public_image_limit: common::roomy_limiter(),
+            consent_text_limit: common::roomy_limiter(),
+            corporate_hr: common::corporate_hr(app.clone()),
+        },
+    )
+    .with_consultation_booking(booking)
+    .with_patient_payments(
+        PatientPayments::simulated(
+            app.clone(),
+            Arc::clone(&clock),
+            Arc::new(DokuSimulation::new(app.clone(), SIM_PAGE).unwrap()),
+            60,
+        )
+        .unwrap(),
+    );
+    let auth = common::auth_state(&keys, Arc::new(SystemClock));
+    let directory = common::account_directory(app.clone());
+    let addr = common::spawn_app(state, auth, directory.clone(), directory).await;
+    World {
+        addr,
+        keys,
+        app,
+        relay,
+        owner,
+        created_keys,
+    }
+}
+
+fn rc(r: &Resp) -> String {
+    r.json()["metadata"]["rc"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string()
+}
+
+fn order_of(r: &Resp) -> Uuid {
+    r.json()["data"]["order_id"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap()
+}
+
+impl World {
+    /// Pasien dengan identitas disetujui dan persetujuan versi berlaku (syarat pemesanan, US-107, US-104 AC5).
+    async fn patient(&self) -> Patient {
+        let (account_id, patient, owner) = (new_id(), new_id(), new_id());
+        let sub = format!("pasien-konsul-{}", random_hex(8));
+        sqlx::query(
+            "INSERT INTO app.account (id, account_type, idp_realm, idp_subject, email, status, status_changed_at) \
+             VALUES ($1, 'patient', 'pasien', $2, $3, 'active', now())",
+        )
+        .bind(account_id)
+        .bind(&sub)
+        .bind(format!("{sub}@example.com"))
+        .execute(&self.app)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO app.patient (id, account_id, processing_status, profile_confirmed_at) \
+             VALUES ($1, $2, 'normal', now())",
+        )
+        .bind(patient)
+        .bind(account_id)
+        .execute(&self.app)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO app.care_recipient (id, patient_id, is_account_owner, full_name, birth_date, sex) \
+             VALUES ($1, $2, true, 'Pasien Konsultasi Sintetis', DATE '1990-01-01', 'female')",
+        )
+        .bind(owner)
+        .bind(patient)
+        .execute(&self.app)
+        .await
+        .unwrap();
+        self.approved_identity(account_id, owner).await;
+        self.seed_consent(patient).await;
+        Patient {
+            account_id,
+            token: token(&self.keys.pasien, PASIEN_ISS, PASIEN_AUD, &sub),
+            owner,
+        }
+    }
+
+    /// Pasien `p` yang sama dengan token dari kunci realm aplikasi ini.
+    async fn same_patient(&self, p: &Patient) -> Patient {
+        let sub: String = sqlx::query_scalar("SELECT idp_subject FROM app.account WHERE id = $1")
+            .bind(p.account_id)
+            .fetch_one(&self.app)
+            .await
+            .unwrap();
+        Patient {
+            account_id: p.account_id,
+            token: token(&self.keys.pasien, PASIEN_ISS, PASIEN_AUD, &sub),
+            owner: p.owner,
+        }
+    }
+
+    async fn seed_consent(&self, patient: Uuid) {
+        let items: Vec<(Uuid, Uuid)> = sqlx::query_as(
+            "SELECT i.consent_text_version_id, i.id FROM app.consent_item i \
+              WHERE i.deleted_at IS NULL AND i.is_required AND i.consent_text_version_id = \
+                    (SELECT v.id FROM app.consent_text_version v \
+                      WHERE v.consent_type = 'patient_data_processing' AND v.deleted_at IS NULL \
+                        AND v.published_at IS NOT NULL AND v.effective_from <= now() \
+                      ORDER BY v.effective_from DESC, v.id DESC LIMIT 1)",
+        )
+        .fetch_all(&self.app)
+        .await
+        .unwrap();
+        assert!(!items.is_empty(), "versi teks berlaku tanpa butir wajib");
+        for (version, item) in items {
+            sqlx::query(
+                "INSERT INTO app.consent_record \
+                   (id, patient_id, consent_text_version_id, consent_item_id, action, channel, correlation_id) \
+                 VALUES ($1, $2, $3, $4, 'granted', 'patient_app', $5)",
+            )
+            .bind(new_id())
+            .bind(patient)
+            .bind(version)
+            .bind(item)
+            .bind(new_id())
+            .execute(&self.app)
+            .await
+            .unwrap();
+        }
+    }
+
+    /// Pengajuan identitas sintetis disetujui (jalur tulis sungguhan diuji di `profile_identity_*`).
+    async fn approved_identity(&self, account_id: Uuid, recipient: Uuid) {
+        let (key, doc, request, file) = (new_id(), new_id(), new_id(), new_id());
+        sqlx::query(
+            "INSERT INTO app.data_key (id, container_type, container_id, wrapped_dek, kek_ref) \
+             VALUES ($1, 'identity_document', $2, '\\x01', 'uji')",
+        )
+        .bind(key)
+        .bind(doc)
+        .execute(&self.app)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO app.stored_file (id, bucket, object_key, category, mime_type, size_bytes, sha256, validated_at) \
+             VALUES ($1, 'license_document', $2, 'corporate_document', 'image/jpeg', 1024, '\\x00', now())",
+        )
+        .bind(file)
+        .bind(format!("uji/{}", random_hex(12)))
+        .execute(&self.app)
+        .await
+        .unwrap();
+        let mut bidx = [0u8; 32];
+        crypto::fill_random(&mut bidx).unwrap();
+        let mut nik_enc = vec![1u8];
+        nik_enc.extend(std::iter::repeat_n(7u8, 40));
+        sqlx::query(
+            "INSERT INTO app.identity_document (id, care_recipient_id, document_type, nik_enc, nik_bidx, \
+                                                nik_bidx_key_version, nik_last4, data_key_id, file_id) \
+             VALUES ($1, $2, 'ktp', $3, $4, 1, '1234', $5, $6)",
+        )
+        .bind(doc)
+        .bind(recipient)
+        .bind(nik_enc)
+        .bind(bidx.to_vec())
+        .bind(key)
+        .bind(file)
+        .execute(&self.app)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO app.identity_verification_request (id, care_recipient_id, identity_document_id, trigger_type) \
+             VALUES ($1, $2, $3, 'document_submitted')",
+        )
+        .bind(request)
+        .bind(recipient)
+        .bind(doc)
+        .execute(&self.app)
+        .await
+        .unwrap();
+        for (version, from, to, actor, actor_account) in [
+            (1, None, "pending", "patient", Some(account_id)),
+            (2, Some("pending"), "approved", "rs_admin", None),
+        ] {
+            sqlx::query(
+                "INSERT INTO app.identity_verification_request_status_event \
+                   (id, identity_verification_request_id, version, from_status, to_status, actor_type, \
+                    actor_account_id, correlation_id) \
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+            )
+            .bind(new_id())
+            .bind(request)
+            .bind(version)
+            .bind(from)
+            .bind(to)
+            .bind(actor)
+            .bind(actor_account)
+            .bind(new_id())
+            .execute(&self.app)
+            .await
+            .unwrap();
+        }
+        sqlx::query(
+            "INSERT INTO app.identity_verification_request_state (identity_verification_request_id, status, version) \
+             VALUES ($1, 'approved', 2)",
+        )
+        .bind(request)
+        .execute(&self.app)
+        .await
+        .unwrap();
+        sqlx::query(
+            "UPDATE app.care_recipient SET latest_verification_request_id = $1 WHERE id = $2",
+        )
+        .bind(request)
+        .bind(recipient)
+        .execute(&self.app)
+        .await
+        .unwrap();
+    }
+
+    async fn stored_file(&self) -> Uuid {
+        let id = new_id();
+        sqlx::query(
+            "INSERT INTO app.stored_file \
+               (id, bucket, object_key, category, mime_type, size_bytes, sha256, validated_at) \
+             VALUES ($1, 'license_document', $2, 'health_worker_license_document', 'image/jpeg', 1024, '\\x00', now())",
+        )
+        .bind(id)
+        .bind(format!("uji/{}", random_hex(12)))
+        .execute(&self.app)
+        .await
+        .unwrap();
+        id
+    }
+
+    /// Klinik aktif dengan margin 10%.
+    async fn clinic(&self) -> Uuid {
+        let id = new_id();
+        sqlx::query(
+            "INSERT INTO app.partner (id, legal_name, display_name, partner_type, address_line, province_name, \
+                                      city_name, time_zone, system_source, lifecycle_status, integration_status, \
+                                      integration_status_changed_at) \
+             VALUES ($1, $2, $2, 'clinic', 'Jl. Contoh No. 7', 'DKI Jakarta', 'Jakarta Selatan', 'Asia/Jakarta', \
+                     'own_system', 'active', 'active', now())",
+        )
+        .bind(id)
+        .bind(format!("Klinik Konsultasi {}", random_hex(4)))
+        .execute(&self.app)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO app.margin_rule (id, partner_id, margin_type, percent_bp, effective_from) \
+             VALUES ($1, $2, 'percent', 1000, clock_timestamp())",
+        )
+        .bind(new_id())
+        .bind(id)
+        .execute(&self.app)
+        .await
+        .unwrap();
+        id
+    }
+
+    /// Tenaga kesehatan berprofesi `profession` di klinik baru: terverifikasi, STR disetujui, SIP berlaku `sip_days`
+    /// hari lagi (negatif = sudah berakhir), tarif chat [`FEE`] 30 menit.
+    async fn health_worker(&self, profession: &str, sip_days: i32) -> Fixture {
+        let partner_id = self.clinic().await;
+        let account = new_id();
+        sqlx::query(
+            "INSERT INTO app.account (id, account_type, idp_realm, idp_subject, email, status, status_changed_at, \
+                                      full_name) \
+             VALUES ($1, 'health_worker', 'nakes', $2, $3, 'active', now(), 'Nakes Sintetis')",
+        )
+        .bind(account)
+        .bind(format!("sub-nakes-{}", account.simple()))
+        .bind(format!("nakes-{}@contoh.invalid", account.simple()))
+        .execute(&self.app)
+        .await
+        .unwrap();
+        let id = new_id();
+        sqlx::query(
+            "INSERT INTO app.health_worker (id, account_id, partner_id, full_name, profession, verification_status, \
+                                            approved_at) \
+             VALUES ($1, $2, $3, 'Nakes Sintetis', $4, 'approved', now())",
+        )
+        .bind(id)
+        .bind(account)
+        .bind(partner_id)
+        .bind(profession)
+        .execute(&self.app)
+        .await
+        .unwrap();
+        for (kind, days) in [("str", None), ("sip", Some(sip_days))] {
+            sqlx::query(
+                "INSERT INTO app.health_worker_license (id, health_worker_id, document_type_code, document_number, \
+                                                        expires_on, file_id, review_status, reviewed_at, reviewed_by) \
+                 VALUES ($1, $2, $3, 'NOMOR-SINTETIS', (now() AT TIME ZONE 'Asia/Jakarta')::date + $4::int, $5, \
+                         'approved', now(), $6)",
+            )
+            .bind(new_id())
+            .bind(id)
+            .bind(kind)
+            .bind(days)
+            .bind(self.stored_file().await)
+            .bind(account)
+            .execute(&self.app)
+            .await
+            .unwrap();
+        }
+        sqlx::query(
+            "INSERT INTO app.consultation_rate (id, health_worker_id, consultation_mode, fee_idr, duration_minutes, \
+                                                effective_from) \
+             VALUES ($1, $2, 'chat', $3, 30, clock_timestamp())",
+        )
+        .bind(new_id())
+        .bind(id)
+        .bind(FEE)
+        .execute(&self.app)
+        .await
+        .unwrap();
+        Fixture {
+            health_worker_id: id,
+        }
+    }
+
+    /// Slot chat 30 menit yang mulai `start_minutes` menit dari sekarang (negatif = sudah mulai).
+    async fn slot(&self, hw: Uuid, start_minutes: i32) -> Uuid {
+        let id = new_id();
+        sqlx::query(
+            "INSERT INTO app.consultation_slot (id, health_worker_id, consultation_mode, start_at, end_at) \
+             VALUES ($1, $2, 'chat', date_trunc('minute', now()) + make_interval(mins => $3), \
+                     date_trunc('minute', now()) + make_interval(mins => $3 + 30))",
+        )
+        .bind(id)
+        .bind(hw)
+        .bind(start_minutes)
+        .execute(&self.app)
+        .await
+        .unwrap();
+        id
+    }
+
+    async fn book_with(&self, p: &Patient, key: Uuid, body: &Value) -> Resp {
+        let r = common::request_json(
+            self.addr,
+            "POST",
+            BOOK,
+            &[
+                &format!("Authorization: Bearer {}", p.token),
+                &format!("Idempotency-Key: {key}"),
+            ],
+            body,
+        )
+        .await;
+        common::assert_envelope("POST", BOOK, &r);
+        assert_eq!(r.header("cache-control"), Some("no-store"));
+        r
+    }
+
+    async fn book(&self, p: &Patient, hw: Uuid, slot: Uuid) -> Resp {
+        self.book_with(p, new_id(), &body(p, hw, slot, None, PRICE))
+            .await
+    }
+
+    async fn get(&self, p: &Patient, path: &str) -> Resp {
+        let r = common::request(
+            self.addr,
+            "GET",
+            path,
+            &[&format!("Authorization: Bearer {}", p.token)],
+        )
+        .await;
+        common::assert_envelope("GET", path, &r);
+        r
+    }
+
+    async fn post(&self, p: &Patient, path: &str, key: Option<Uuid>, body: &Value) -> Resp {
+        let auth = format!("Authorization: Bearer {}", p.token);
+        let idem = key.map(|k| format!("Idempotency-Key: {k}"));
+        let mut headers = vec![auth.as_str()];
+        if let Some(h) = idem.as_deref() {
+            headers.push(h);
+        }
+        let r = common::request_json(self.addr, "POST", path, &headers, body).await;
+        common::assert_envelope("POST", path, &r);
+        r
+    }
+
+    /// Bayar QRIS lewat rute konsultasi; mengembalikan referensi `PP-`.
+    async fn pay_qris(&self, p: &Patient, order: Uuid) -> String {
+        let r = self
+            .get(p, &format!("{BOOK}/{order}/payment-options"))
+            .await;
+        assert_eq!((r.status, rc(&r).as_str()), (200, "0000"), "{}", r.body);
+        let opts = r.json()["data"].clone();
+        assert_eq!(opts["payable"], true, "{opts}");
+        assert_eq!(opts["service_price_idr"], PRICE);
+        let qris = opts["methods"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|m| m["method_code"] == "QRIS")
+            .unwrap()
+            .clone();
+        let r = self
+            .post(
+                p,
+                &format!("{BOOK}/{order}/payment-attempts"),
+                Some(new_id()),
+                &json!({
+                    "method_code": "QRIS",
+                    "payment_method_fee_id": qris["payment_method_fee_id"],
+                    "total_idr": qris["total_idr"],
+                }),
+            )
+            .await;
+        assert_eq!((r.status, rc(&r).as_str()), (200, "0000"), "{}", r.body);
+        let attempt: Uuid = r.json()["data"]["attempt"]["payment_attempt_id"]
+            .as_str()
+            .unwrap()
+            .parse()
+            .unwrap();
+        sqlx::query_scalar("SELECT gateway_order_ref FROM app.payment_attempt WHERE id = $1")
+            .bind(attempt)
+            .fetch_one(&self.app)
+            .await
+            .unwrap()
+    }
+
+    /// Notifikasi DOKU tiruan langsung (nominal bebas), lalu diproses penerima kanal pasien.
+    async fn notify(&self, reference: &str, amount: i64) -> ProcessOutcome {
+        let sim = Arc::new(DokuSimulation::new(self.app.clone(), SIM_PAGE).unwrap());
+        let ingested = sim
+            .notify(
+                &SystemClock,
+                &GatewayOrderRef::parse(reference).unwrap(),
+                Idr::new(amount),
+                SimulatedOutcome::Paid,
+            )
+            .await
+            .unwrap();
+        NotificationProcessor::new(
+            self.app.clone(),
+            Arc::clone(&sim) as Arc<dyn PaymentGateway>,
+        )
+        .with_patient_sink(Arc::new(PatientPaymentSink::new(
+            self.app.clone(),
+            Arc::new(SystemClock),
+        )))
+        .process(ingested.notification_id)
+        .await
+    }
+
+    /// (status, alasan event terakhir).
+    async fn status(&self, order: Uuid) -> (String, Option<String>) {
+        sqlx::query_as(
+            "SELECT s.status, e.reason_code FROM app.order_state s \
+               JOIN app.order_status_event e ON e.patient_order_id = s.patient_order_id AND e.version = s.version \
+              WHERE s.patient_order_id = $1",
+        )
+        .bind(order)
+        .fetch_one(&self.app)
+        .await
+        .unwrap()
+    }
+
+    async fn holds(&self, order: Uuid) -> i64 {
+        sqlx::query_scalar("SELECT count(*) FROM app.inventory_hold WHERE patient_order_id = $1")
+            .bind(order)
+            .fetch_one(&self.app)
+            .await
+            .unwrap()
+    }
+
+    async fn booked_by(&self, slot: Uuid) -> Option<Uuid> {
+        sqlx::query_scalar("SELECT booked_order_id FROM app.consultation_slot WHERE id = $1")
+            .bind(slot)
+            .fetch_one(&self.app)
+            .await
+            .unwrap()
+    }
+
+    async fn orders_of(&self, p: &Patient) -> i64 {
+        sqlx::query_scalar(
+            "SELECT count(*) FROM app.patient_order o JOIN app.patient pt ON pt.id = o.patient_id \
+              WHERE pt.account_id = $1",
+        )
+        .bind(p.account_id)
+        .fetch_one(&self.app)
+        .await
+        .unwrap()
+    }
+
+    async fn captures(&self, order: Uuid) -> i64 {
+        sqlx::query_scalar("SELECT count(*) FROM app.payment_capture WHERE patient_order_id = $1")
+            .bind(order)
+            .fetch_one(&self.app)
+            .await
+            .unwrap()
+    }
+
+    /// Penahanan pesanan dibuat habis (pemilik skema; kelas O).
+    async fn elapse_hold(&self, order: Uuid) {
+        sqlx::query(
+            "UPDATE app.inventory_hold SET created_at = now() - interval '2 hours', \
+                    expires_at = now() - interval '1 second' WHERE patient_order_id = $1",
+        )
+        .bind(order)
+        .execute(&self.owner)
+        .await
+        .unwrap();
+    }
+
+    async fn events_of(&self, id: Uuid) -> Vec<Value> {
+        sqlx::query_scalar(
+            "SELECT payload FROM app.audit_outbox WHERE payload ->> 'object_id' = $1 ORDER BY occurred_at, id",
+        )
+        .bind(id.hyphenated().to_string())
+        .fetch_all(&self.relay)
+        .await
+        .unwrap()
+    }
+
+    fn keys_created(&self) -> usize {
+        self.created_keys.load(Ordering::SeqCst)
+    }
+}
+
+fn body(p: &Patient, hw: Uuid, slot: Uuid, complaint: Option<&str>, price: i64) -> Value {
+    json!({
+        "health_worker_id": hw.hyphenated().to_string(),
+        "consultation_slot_id": slot.hyphenated().to_string(),
+        "consultation_mode": "chat",
+        "care_recipient_id": p.owner.hyphenated().to_string(),
+        "chief_complaint": complaint,
+        "quoted_price_idr": price,
+    })
+}
+
+fn actions(events: &[Value]) -> Vec<String> {
+    events
+        .iter()
+        .map(|e| e["action_name"].as_str().unwrap_or_default().to_string())
+        .collect()
+}
+
+// trace: US-304 AC1 (pesan dengan keluhan, menunggu bayar, slot ditahan), AC2 (bayar → Terkonfirmasi), AC3 (penanda
+// tanpa refund), ADR-038 butir 3.3, 3.4, 4 (snapshot), 5 (dua DEK, keluhan tersegel, tidak dikembalikan), 7 (E-09), 12
+// (replay per akun, rute per jenis)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn patient_books_pays_and_the_session_is_confirmed_once() {
+    let w = world(Some(LIMITS)).await;
+    let p = w.patient().await;
+    let f = w.health_worker("doctor", 365).await;
+    let slot = w.slot(f.health_worker_id, 120).await;
+    let key = new_id();
+    let req = body(&p, f.health_worker_id, slot, Some(COMPLAINT), PRICE);
+    let r = w.book_with(&p, key, &req).await;
+    assert_eq!((r.status, rc(&r).as_str()), (201, "0000"), "{}", r.body);
+    assert!(
+        !r.body.contains(COMPLAINT),
+        "keluhan tidak boleh dikembalikan"
+    );
+    let d = r.json()["data"].clone();
+    assert_eq!(d["status"], "awaiting_payment");
+    assert_eq!(d["has_chief_complaint"], true);
+    assert_eq!(d["unit_price_idr"], PRICE);
+    assert_eq!(d["duration_minutes"], 30);
+    // Slot 2 jam lagi < PB-01 24 jam: pembatalan sesudah bayar tanpa refund (US-304 AC3).
+    assert_eq!(d["non_refundable_cancellation"], true);
+    assert!(d["payment_due_at"].is_string());
+    let order = order_of(&r);
+    assert_eq!(w.keys_created(), 2);
+
+    // Dua DEK wadah sesi, keluhan tersegel, penahanan atas slot, ringkasan harga dari tarif.
+    let (session, chat_type, clinical_type, sealed): (Uuid, String, String, Option<Vec<u8>>) =
+        sqlx::query_as(
+            "SELECT cs.id, kc.container_type, kk.container_type, cs.chief_complaint_enc \
+               FROM app.consultation_session cs \
+               JOIN app.data_key kc ON kc.id = cs.chat_data_key_id AND kc.container_id = cs.id \
+               JOIN app.data_key kk ON kk.id = cs.clinical_data_key_id AND kk.container_id = cs.id \
+              WHERE cs.patient_order_id = $1",
+        )
+        .bind(order)
+        .fetch_one(&w.owner)
+        .await
+        .unwrap();
+    assert_eq!(
+        (chat_type.as_str(), clinical_type.as_str()),
+        ("consultation_chat", "consultation_clinical")
+    );
+    let sealed = sealed.expect("keluhan tersimpan");
+    assert!(!String::from_utf8_lossy(&sealed).contains("batuk"));
+    let (hold_slot, rate_source): (Option<Uuid>, Option<Uuid>) = sqlx::query_as(
+        "SELECT h.consultation_slot_id, q.consultation_rate_id FROM app.inventory_hold h \
+           JOIN app.order_price_quote q ON q.patient_order_id = h.patient_order_id WHERE h.patient_order_id = $1",
+    )
+    .bind(order)
+    .fetch_one(&w.app)
+    .await
+    .unwrap();
+    assert_eq!(hold_slot, Some(slot));
+    assert!(rate_source.is_some());
+    assert_ne!(session, order);
+
+    // E-09 dibuat: lengkap, tanpa keluhan.
+    let created = w.events_of(order).await;
+    assert_eq!(actions(&created), ["patient_order_created"]);
+    audit_support::assert_events_complete(&created, &["e_09"]);
+    assert!(!created[0].to_string().contains("batuk"));
+
+    // Kiriman ulang: isian sama = pesanan yang sama tanpa DEK atau event baru; keluhan atau slot berbeda = 3006.
+    let again = w.book_with(&p, key, &req).await;
+    assert_eq!((again.status, rc(&again).as_str()), (200, "0000"));
+    assert_eq!(order_of(&again), order);
+    let other = w
+        .book_with(
+            &p,
+            key,
+            &body(&p, f.health_worker_id, slot, Some("Lain"), PRICE),
+        )
+        .await;
+    assert_eq!((other.status, rc(&other).as_str()), (409, "3006"));
+    let other = w
+        .book_with(&p, key, &body(&p, f.health_worker_id, slot, None, PRICE))
+        .await;
+    assert_eq!((other.status, rc(&other).as_str()), (409, "3006"));
+    assert_eq!(w.keys_created(), 2);
+    assert_eq!(w.events_of(order).await.len(), 1);
+    // Kunci yang sama milik akun lain = permintaan baru akun itu (bukan pesanan akun pertama).
+    let q = w.patient().await;
+    let theirs = w
+        .book_with(&q, key, &body(&q, f.health_worker_id, slot, None, PRICE))
+        .await;
+    assert_eq!((theirs.status, rc(&theirs).as_str()), (409, "3208"));
+
+    // Detail lewat rute konsultasi; rute klinik/lab dan pembayaran klinik/lab = 404 (bentuk kueri per jenis).
+    let detail = w.get(&p, &format!("{BOOK}/{order}")).await;
+    assert_eq!((detail.status, rc(&detail).as_str()), (200, "0000"));
+    assert!(!detail.body.contains(COMPLAINT));
+    for path in [
+        format!("/patient/v1/clinic-lab-registrations/{order}"),
+        format!("/patient/v1/clinic-lab-registrations/{order}/payment-options"),
+    ] {
+        let r = w.get(&p, &path).await;
+        assert_eq!((r.status, rc(&r).as_str()), (404, "3001"), "{path}");
+    }
+    let foreign = w.get(&q, &format!("{BOOK}/{order}")).await;
+    assert_eq!((foreign.status, rc(&foreign).as_str()), (404, "3001"));
+
+    // Bayar: harga terkunci menyalin PB-01/02/03; konfirmasi satu kali; slot dipesan; penahanan dihapus.
+    let reference = w.pay_qris(&p, order).await;
+    let snapshot: Vec<String> = sqlx::query_scalar(
+        "SELECT s.param_code FROM app.order_parameter_snapshot s \
+           JOIN app.payment_attempt a ON a.order_price_lock_id = s.order_price_lock_id \
+          WHERE a.gateway_order_ref = $1 ORDER BY s.param_code",
+    )
+    .bind(&reference)
+    .fetch_all(&w.app)
+    .await
+    .unwrap();
+    assert_eq!(snapshot, ["pb_01", "pb_02", "pb_03"]);
+    let paid = w
+        .post(
+            &p,
+            &format!("/patient/v1/payment-simulations/{reference}/outcomes"),
+            None,
+            &json!({ "outcome": "paid" }),
+        )
+        .await;
+    assert_eq!(
+        (paid.status, rc(&paid).as_str()),
+        (200, "0000"),
+        "{}",
+        paid.body
+    );
+    assert_eq!(
+        w.status(order).await,
+        (
+            "confirmed".to_string(),
+            Some("payment_captured".to_string())
+        )
+    );
+    assert_eq!(w.booked_by(slot).await, Some(order));
+    assert_eq!(w.holds(order).await, 0);
+    assert_eq!(w.captures(order).await, 1);
+    match w.notify(&reference, PRICE).await {
+        ProcessOutcome::Delivered {
+            channel: "patient",
+            outcome: SinkOutcome::AlreadyApplied,
+        } => {}
+        other => panic!("notifikasi ganda: {other:?}"),
+    }
+    assert_eq!(w.captures(order).await, 1);
+    let events = w.events_of(order).await;
+    assert_eq!(
+        actions(&events),
+        ["patient_order_created", "patient_order_paid"]
+    );
+    audit_support::assert_events_complete(&events, &["e_09"]);
+    // Bukti pembayaran lewat rute konsultasi; rute klinik/lab = 404.
+    let receipt = w.get(&p, &format!("{BOOK}/{order}/payment-receipt")).await;
+    assert_eq!((receipt.status, rc(&receipt).as_str()), (200, "0000"));
+    let wrong = w
+        .get(
+            &p,
+            &format!("/patient/v1/clinic-lab-registrations/{order}/payment-receipt"),
+        )
+        .await;
+    assert_eq!((wrong.status, rc(&wrong).as_str()), (404, "3001"));
+    let detail = w.get(&p, &format!("{BOOK}/{order}")).await;
+    assert_eq!(detail.json()["data"]["status"], "confirmed");
+    assert_eq!(detail.json()["data"]["payment_due_at"], Value::Null);
+    // Penanda bukti jalur sukses (endpoint_envelope_coverage); envelope tiap respons diperiksa di `World::get/post`.
+    common::assert_sukses("POST", "/patient/v1/consultation-bookings");
+    common::assert_sukses("GET", "/patient/v1/consultation-bookings/{order_id}");
+    common::assert_sukses(
+        "GET",
+        "/patient/v1/consultation-bookings/{order_id}/payment-options",
+    );
+    common::assert_sukses(
+        "POST",
+        "/patient/v1/consultation-bookings/{order_id}/payment-attempts",
+    );
+    common::assert_sukses(
+        "GET",
+        "/patient/v1/consultation-bookings/{order_id}/payment-receipt",
+    );
+}
+
+// trace: ADR-038 butir 3.3, 4, 6, 9 (sakelar), KEPUTUSAN-2287 (PPN profesi), US-304 AC1 (validasi tanpa gema): penolakan
+// tanpa efek dan tanpa DEK
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn rejected_bookings_write_nothing_and_create_no_keys() {
+    let off = world(None).await;
+    let p = off.patient().await;
+    let f = off.health_worker("doctor", 365).await;
+    let slot = off.slot(f.health_worker_id, 120).await;
+    let r = off.book(&p, f.health_worker_id, slot).await;
+    assert_eq!((r.status, rc(&r).as_str()), (409, "3213"), "sakelar mati");
+    // Sakelar diperiksa sebelum badan dinilai.
+    let r = off.book_with(&p, new_id(), &json!({"x": 1})).await;
+    assert_eq!((r.status, rc(&r).as_str()), (409, "3213"));
+    assert_eq!(off.orders_of(&p).await, 0);
+
+    let w = world(Some(LIMITS)).await;
+    let p = w.patient().await;
+    let f = w.health_worker("doctor", 365).await;
+    let other = w.health_worker("doctor", 365).await;
+    let taxable = w.health_worker("psychologist", 365).await;
+    let expired_sip = w.health_worker("doctor", -1).await;
+    let slot = w.slot(f.health_worker_id, 120).await;
+    let cases = [
+        // Slot milik tenaga kesehatan lain.
+        (
+            body(&p, other.health_worker_id, slot, None, PRICE),
+            409,
+            "3208",
+        ),
+        // Jenis berbeda dari slot.
+        (
+            {
+                let mut b = body(&p, f.health_worker_id, slot, None, PRICE);
+                b["consultation_mode"] = json!("video");
+                b
+            },
+            409,
+            "3208",
+        ),
+        // SIP berakhir: tidak siap melayani.
+        (
+            body(
+                &p,
+                expired_sip.health_worker_id,
+                w.slot(expired_sip.health_worker_id, 120).await,
+                None,
+                PRICE,
+            ),
+            409,
+            "3208",
+        ),
+        // PPN profesi `taxable`.
+        (
+            body(
+                &p,
+                taxable.health_worker_id,
+                w.slot(taxable.health_worker_id, 120).await,
+                None,
+                PRICE,
+            ),
+            409,
+            "3213",
+        ),
+        // Harga berbeda.
+        (
+            body(&p, f.health_worker_id, slot, None, PRICE - 1),
+            409,
+            "3209",
+        ),
+        // Sesi mulai 20 menit lalu: B = mulai + 15 menit sudah lewat.
+        (
+            body(
+                &p,
+                f.health_worker_id,
+                w.slot(f.health_worker_id, -20).await,
+                None,
+                PRICE,
+            ),
+            409,
+            "3208",
+        ),
+        // Sesi mulai 12 menit lalu: B − sekarang < 5 menit.
+        (
+            body(
+                &p,
+                f.health_worker_id,
+                w.slot(f.health_worker_id, -12).await,
+                None,
+                PRICE,
+            ),
+            409,
+            "3208",
+        ),
+        // Slot tidak ada.
+        (
+            body(&p, f.health_worker_id, new_id(), None, PRICE),
+            409,
+            "3208",
+        ),
+        // Keluhan terlalu panjang: 1001 tanpa menggemakan nilai.
+        (
+            body(
+                &p,
+                f.health_worker_id,
+                slot,
+                Some(&"rahasia".repeat(80)),
+                PRICE,
+            ),
+            422,
+            "1001",
+        ),
+    ];
+    for (b, status, code) in cases {
+        let r = w.book_with(&p, new_id(), &b).await;
+        assert_eq!(
+            (r.status, rc(&r).as_str()),
+            (status, code),
+            "{b} → {}",
+            r.body
+        );
+        assert!(!r.body.contains("rahasiarahasia"));
+    }
+    // Penerima layanan akun lain = 3001.
+    let q = w.patient().await;
+    let mut foreign = body(&p, f.health_worker_id, slot, None, PRICE);
+    foreign["care_recipient_id"] = json!(q.owner.hyphenated().to_string());
+    let r = w.book_with(&p, new_id(), &foreign).await;
+    assert_eq!((r.status, rc(&r).as_str()), (404, "3001"));
+    assert_eq!(w.orders_of(&p).await, 0);
+    assert_eq!(w.keys_created(), 0, "penolakan tidak memanggil OpenBao");
+
+    // Slot yang sedang ditahan pasien lain = 3208 tanpa efek.
+    let held = w.book(&q, f.health_worker_id, slot).await;
+    assert_eq!((held.status, rc(&held).as_str()), (201, "0000"));
+    let r = w.book(&p, f.health_worker_id, slot).await;
+    assert_eq!((r.status, rc(&r).as_str()), (409, "3208"));
+    assert_eq!(w.orders_of(&p).await, 0);
+}
+
+// trace: ADR-038 butir 13 (3226 hanya menghitung penahanan aktif; per akun dan per akun + tenaga kesehatan), butir 3.5
+// (job PB-07 menghapus penahanan), jeda 1006 sesudah tiga kedaluwarsa PB-07 berturut-turut
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn unpaid_limits_count_active_holds_and_repeated_expiries_start_a_cooldown() {
+    let w = world(Some(LIMITS)).await;
+    let p = w.patient().await;
+    let a = w.health_worker("doctor", 365).await;
+    let b = w.health_worker("doctor", 365).await;
+    let c = w.health_worker("doctor", 365).await;
+    let first = w
+        .book(
+            &p,
+            a.health_worker_id,
+            w.slot(a.health_worker_id, 120).await,
+        )
+        .await;
+    assert_eq!((first.status, rc(&first).as_str()), (201, "0000"));
+    let first = order_of(&first);
+    // Per akun + tenaga kesehatan = 1.
+    let r = w
+        .book(
+            &p,
+            a.health_worker_id,
+            w.slot(a.health_worker_id, 180).await,
+        )
+        .await;
+    assert_eq!((r.status, rc(&r).as_str()), (409, "3226"));
+    let second = w
+        .book(
+            &p,
+            b.health_worker_id,
+            w.slot(b.health_worker_id, 120).await,
+        )
+        .await;
+    assert_eq!((second.status, rc(&second).as_str()), (201, "0000"));
+    // Per akun = 2.
+    let c_slot = w.slot(c.health_worker_id, 120).await;
+    let r = w.book(&p, c.health_worker_id, c_slot).await;
+    assert_eq!((r.status, rc(&r).as_str()), (409, "3226"));
+    let keys_before = w.keys_created();
+
+    // Penahanan yang habis tidak dihitung walau job belum berjalan.
+    w.elapse_hold(first).await;
+    let third = w.book(&p, c.health_worker_id, c_slot).await;
+    assert_eq!((third.status, rc(&third).as_str()), (201, "0000"));
+    assert_eq!(w.keys_created(), keys_before + 2);
+
+    // Job PB-07: "Kedaluwarsa" (pb_07_elapsed), penahanan dihapus; idempoten.
+    match expire_unpaid_registration(&w.app, &SystemClock, first)
+        .await
+        .unwrap()
+    {
+        UnpaidExpiry::Expired { .. } => {}
+        other => panic!("kedaluwarsa: {other:?}"),
+    }
+    assert_eq!(
+        w.status(first).await,
+        ("expired".to_string(), Some("pb_07_elapsed".to_string()))
+    );
+    assert_eq!(w.holds(first).await, 0);
+    match expire_unpaid_registration(&w.app, &SystemClock, first)
+        .await
+        .unwrap()
+    {
+        UnpaidExpiry::Skipped => {}
+        other => panic!("ulang: {other:?}"),
+    }
+    let expired = w.events_of(first).await;
+    assert_eq!(
+        actions(&expired),
+        ["patient_order_created", "patient_order_expired"]
+    );
+    audit_support::assert_events_complete(&expired, &["e_09"]);
+
+    // Dua pesanan lain kedaluwarsa juga → tiga berturut-turut → jeda 1006 tanpa efek.
+    for order in [order_of(&second), order_of(&third)] {
+        w.elapse_hold(order).await;
+        expire_unpaid_registration(&w.app, &SystemClock, order)
+            .await
+            .unwrap();
+    }
+    let d = w.health_worker("doctor", 365).await;
+    let r = w
+        .book(
+            &p,
+            d.health_worker_id,
+            w.slot(d.health_worker_id, 120).await,
+        )
+        .await;
+    assert_eq!((r.status, rc(&r).as_str()), (429, "1006"), "{}", r.body);
+    assert_eq!(w.orders_of(&p).await, 3);
+}
+
+// trace: ADR-038 butir 13 (batas laju per akun sebelum validasi badan, 1006)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn booking_attempts_are_rate_limited_per_account() {
+    let w = world(Some(ConsultationBookingLimits {
+        attempts_per_window: 2,
+        ..LIMITS
+    }))
+    .await;
+    let p = w.patient().await;
+    for _ in 0..2 {
+        let r = w.book_with(&p, new_id(), &json!({"x": 1})).await;
+        assert_eq!((r.status, rc(&r).as_str()), (422, "1001"));
+    }
+    let r = w.book_with(&p, new_id(), &json!({"x": 1})).await;
+    assert_eq!((r.status, rc(&r).as_str()), (429, "1006"));
+    // Akun lain tidak terpengaruh.
+    let q = w.patient().await;
+    let r = w.book_with(&q, new_id(), &json!({"x": 1})).await;
+    assert_eq!((r.status, rc(&r).as_str()), (422, "1001"));
+}
+
+// trace: ADR-038 butir 3.3 (pengambilalihan penahanan habis: pemilik lama "Kedaluwarsa" pb_07_elapsed), 3.4 langkah 5
+// dan 7 (dana untuk slot yang ditahan pesanan lain = late_unavailable tanpa tangkapan), butir 3.4 (dana sesudah
+// penahanan habis tetapi sebelum batas konfirmasi snapshot = tertangkap, Q2 = C), nominal berbeda = Kedaluwarsa
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn late_funds_are_captured_only_while_the_session_can_still_be_served() {
+    let w = world(Some(LIMITS)).await;
+    let a = w.patient().await;
+    let b = w.patient().await;
+    let f = w.health_worker("doctor", 365).await;
+
+    // Pengambilalihan: penahanan A habis, B memesan slot yang sama; dana A kemudian = late_unavailable.
+    let slot = w.slot(f.health_worker_id, 120).await;
+    let order_a = order_of(&w.book(&a, f.health_worker_id, slot).await);
+    let reference_a = w.pay_qris(&a, order_a).await;
+    w.elapse_hold(order_a).await;
+    let r = w.book(&b, f.health_worker_id, slot).await;
+    assert_eq!((r.status, rc(&r).as_str()), (201, "0000"), "{}", r.body);
+    let order_b = order_of(&r);
+    assert_eq!(
+        w.status(order_a).await,
+        ("expired".to_string(), Some("pb_07_elapsed".to_string()))
+    );
+    assert_eq!(w.holds(order_a).await, 0);
+    match w.notify(&reference_a, PRICE).await {
+        ProcessOutcome::Delivered {
+            channel: "patient",
+            outcome: SinkOutcome::Applied,
+        } => {}
+        other => panic!("dana A: {other:?}"),
+    }
+    let outcome: String = sqlx::query_scalar(
+        "SELECT r.outcome FROM app.payment_receipt r JOIN app.payment_attempt t ON t.id = r.payment_attempt_id \
+          WHERE t.gateway_order_ref = $1",
+    )
+    .bind(&reference_a)
+    .fetch_one(&w.app)
+    .await
+    .unwrap();
+    assert_eq!(outcome, "late_unavailable");
+    assert_eq!(w.captures(order_a).await, 0);
+    assert_eq!(w.status(order_a).await.0, "expired");
+    assert_eq!(w.booked_by(slot).await, None);
+    assert_eq!(w.holds(order_b).await, 1);
+
+    // Q2 = C: penahanan B habis tetapi belum diambil siapa pun dan sebelum batas konfirmasi → dana B tertangkap.
+    let reference_b = w.pay_qris(&b, order_b).await;
+    w.elapse_hold(order_b).await;
+    match w.notify(&reference_b, PRICE).await {
+        ProcessOutcome::Delivered {
+            channel: "patient",
+            outcome: SinkOutcome::Applied,
+        } => {}
+        other => panic!("dana B: {other:?}"),
+    }
+    assert_eq!(w.status(order_b).await.0, "confirmed");
+    assert_eq!(w.booked_by(slot).await, Some(order_b));
+    assert_eq!(w.holds(order_b).await, 0);
+
+    // Nominal berbeda: "Kedaluwarsa" (amount_mismatch), penahanan dihapus, slot bebas lagi untuk pasien lain.
+    let slot2 = w.slot(f.health_worker_id, 240).await;
+    let order_c = order_of(&w.book(&a, f.health_worker_id, slot2).await);
+    let reference_c = w.pay_qris(&a, order_c).await;
+    w.notify(&reference_c, PRICE - 1).await;
+    assert_eq!(
+        w.status(order_c).await,
+        ("expired".to_string(), Some("amount_mismatch".to_string()))
+    );
+    assert_eq!(w.holds(order_c).await, 0);
+    assert_eq!(w.captures(order_c).await, 0);
+    let c = w.patient().await;
+    let r = w.book(&c, f.health_worker_id, slot2).await;
+    assert_eq!((r.status, rc(&r).as_str()), (201, "0000"), "{}", r.body);
+    let events = w.events_of(order_c).await;
+    audit_support::assert_events_complete(&events, &["e_09"]);
+}
+
+// trace: ADR-038 butir 3.5 (batal sebelum bayar: penahanan dihapus, slot bebas), butir 5 (acuan retensi
+// consultation_unpaid untuk kedua DEK), PRD §3.6, KU-05 (kiriman ulang tanpa efek), KU-03 (akun lain 404), 3227
+// (instruksi masih berlaku), 3005 (sudah dibayar)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn patient_cancels_an_unpaid_booking_and_the_slot_is_free_again() {
+    let w = world(Some(LIMITS)).await;
+    let p = w.patient().await;
+    let q = w.patient().await;
+    let f = w.health_worker("doctor", 365).await;
+    let slot = w.slot(f.health_worker_id, 120).await;
+    let order = order_of(&w.book(&p, f.health_worker_id, slot).await);
+    let cancel = format!("{BOOK}/{order}/cancel");
+
+    // Akun lain = 404 tanpa efek; rute klinik/lab untuk pesanan konsultasi = 404.
+    let r = w.post(&q, &cancel, None, &json!({})).await;
+    assert_eq!((r.status, rc(&r).as_str()), (404, "3001"));
+    let r = w
+        .post(
+            &p,
+            &format!("/patient/v1/clinic-lab-registrations/{order}/cancel"),
+            None,
+            &json!({}),
+        )
+        .await;
+    assert_eq!((r.status, rc(&r).as_str()), (404, "3001"));
+
+    // Instruksi pembayaran masih berlaku = 3227 tanpa efek.
+    w.pay_qris(&p, order).await;
+    let r = w.post(&p, &cancel, None, &json!({})).await;
+    assert_eq!((r.status, rc(&r).as_str()), (409, "3227"), "{}", r.body);
+    assert_eq!(w.status(order).await.0, "awaiting_payment");
+    assert_eq!(w.holds(order).await, 1);
+    // 45 menit kemudian menurut jam aplikasi (instruksi berakhir bersama penahanan PB-07 30 menit, job belum berjalan):
+    // pembatalan menutup instruksi yang lewat masa berlaku lalu membatalkan pesanan.
+    let later = world_with(
+        Some(LIMITS),
+        Arc::new(FixedClock::new(
+            SystemClock.now() + time::Duration::minutes(45),
+        )),
+    )
+    .await;
+    let lp = later.same_patient(&p).await;
+    let r = later.post(&lp, &cancel, None, &json!({})).await;
+    assert_eq!((r.status, rc(&r).as_str()), (200, "0000"), "{}", r.body);
+    assert_eq!(r.json()["data"]["status"], "cancelled_by_patient");
+    common::assert_sukses(
+        "POST",
+        "/patient/v1/consultation-bookings/{order_id}/cancel",
+    );
+    assert_eq!(r.json()["data"]["payment_due_at"], Value::Null);
+    assert_eq!(w.holds(order).await, 0);
+    let attempt: (String, Option<String>) = sqlx::query_as(
+        "SELECT s.status, e.reason_code FROM app.payment_attempt a \
+           JOIN app.payment_attempt_state s ON s.payment_attempt_id = a.id \
+           JOIN app.payment_attempt_status_event e \
+             ON e.payment_attempt_id = s.payment_attempt_id AND e.version = s.version \
+          WHERE a.patient_order_id = $1",
+    )
+    .bind(order)
+    .fetch_one(&w.app)
+    .await
+    .unwrap();
+    assert_eq!(
+        attempt,
+        (
+            "expired".to_string(),
+            Some("instruction_expired".to_string())
+        )
+    );
+    let anchors: Vec<String> = sqlx::query_scalar(
+        "SELECT a.retention_category FROM app.data_key_retention_anchor a \
+           JOIN app.consultation_session cs ON a.data_key_id IN (cs.chat_data_key_id, cs.clinical_data_key_id) \
+          WHERE cs.patient_order_id = $1 ORDER BY 1",
+    )
+    .bind(order)
+    .fetch_all(&w.owner)
+    .await
+    .unwrap();
+    assert_eq!(anchors, ["consultation_unpaid", "consultation_unpaid"]);
+    // Kiriman ulang = 200 tanpa event baru.
+    let again = later.post(&lp, &cancel, None, &json!({})).await;
+    assert_eq!((again.status, rc(&again).as_str()), (200, "0000"));
+    let events = w.events_of(order).await;
+    assert_eq!(
+        actions(&events),
+        ["patient_order_created", "patient_order_cancelled"]
+    );
+    audit_support::assert_events_complete(&events, &["e_09"]);
+    // Slot bebas untuk pasien lain.
+    let r = w.book(&q, f.health_worker_id, slot).await;
+    assert_eq!((r.status, rc(&r).as_str()), (201, "0000"), "{}", r.body);
+
+    // Sudah dibayar = 3005.
+    let slot2 = w.slot(f.health_worker_id, 240).await;
+    let paid = order_of(&w.book(&p, f.health_worker_id, slot2).await);
+    let reference = w.pay_qris(&p, paid).await;
+    w.notify(&reference, PRICE).await;
+    assert_eq!(w.status(paid).await.0, "confirmed");
+    let r = w
+        .post(&p, &format!("{BOOK}/{paid}/cancel"), None, &json!({}))
+        .await;
+    assert_eq!((r.status, rc(&r).as_str()), (409, "3005"));
+}

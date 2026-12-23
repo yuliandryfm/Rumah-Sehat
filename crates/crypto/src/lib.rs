@@ -57,7 +57,9 @@ pub use openbao::OpenBaoConfig;
 pub use primitives::{
     HMAC_MIN_KEY_LEN, HmacSha256Key, SHA256_LEN, constant_time_eq, fill_random, sha256,
 };
-pub use store::{insert_data_key, load_data_key};
+pub use store::{
+    data_key_retention_state, insert_data_key, insert_retention_anchor, load_data_key,
+};
 pub use tls::tls_crypto_provider;
 pub use transit::{GeneratedDek, KEK_REF_SCHEME, KeyEncryptionKey, TransitConfig, TransitKek};
 pub use transit_cipher::{MAX_CONTEXT_LEN, MAX_PLAINTEXT_LEN, TransitCipher, TransitCiphertext};

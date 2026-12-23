@@ -12,11 +12,14 @@
 //! afiliasi `health_worker_affiliation_confirmation` A4.3, keputusan `health_worker_verification_decision` A4.4).
 //! US-303 (aplikasi pasien): `patient_search*` membaca tarif `consultation_rate` (A4.5) dan slot `consultation_slot`
 //! (A4.8) untuk mencari tenaga kesehatan yang siap melayani; penulis tarif (US-301) dan jadwal (US-302) belum ada.
+//! US-304 (ADR-038): `consultation_booking` membaca slot, tarif berlaku, dan syarat siap melayani di transaksi pemesanan
+//! dan pembayaran milik modul `ordering`, serta memesan slot saat pesanan dikonfirmasi.
 
 use crate::app::AppState;
 use authz::PolicyRouter;
 
 pub mod api;
+mod consultation_booking;
 mod domain;
 mod repo;
 mod self_service;

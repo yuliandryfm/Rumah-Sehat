@@ -10,6 +10,10 @@ use sqlx::PgConnection;
 use std::fmt;
 use time::{Date, OffsetDateTime, UtcOffset};
 
+pub use super::consultation_booking::{
+    BookingSlot, CurrentRate, ReadyHealthWorker, SlotLookupFailed, book_slot_in_tx, booking_slot,
+    current_rate, lock_booking_slot_in_tx, ready_health_worker,
+};
 pub use super::domain::Profession;
 
 /// Galat modul tanpa rincian database (pesan database tidak diteruskan).

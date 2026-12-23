@@ -669,6 +669,13 @@ h1, h2, h3 { font-family: var(--f-heading); }
   .kp-ringkas-ponsel dt { flex: none; color: var(--c-text-secondary); } /* K2 */
   .kp-ringkas-ponsel dd { margin: 0; min-width: 0; color: var(--c-text-primary); overflow-wrap: anywhere; } /* K1 */
 }
+/* TD-1140: daftar grup di ponsel: ikon kategori (hiasan, aria-hidden) disembunyikan seperti avatar daftar peserta, supaya
+   nama dan ringkasan sejajar dan "Terakhir diubah" muat satu baris. */
+@media (max-width: 599px) { .kp-tabel-ringkas .kp-nama-ava > .kp-titik-grup { display: none; } }
+/* TD-1140: aksi kepala halaman (mis. detail grup: Ganti nama, Hapus grup, Tambah anggota) di ponsel mengambil satu baris
+   penuh dan tombolnya membungkus. Bawaan @rs/ui `flex: none` membuat lebar aksi = jumlah lebar tombol sehingga halaman
+   melebar ke ±483 px pada layar 390 px. Kepala bergaya hero punya tata letak sendiri dan tidak tersentuh. */
+@media (max-width: 599px) { .kp-halaman > .rs-page-header > .rs-page-header__aksi { flex: 1 1 100%; min-width: 0; } }
 .kp-ubin__satuan { font-family: var(--f-sans); font-size: 15px; line-height: 22px; font-weight: 500; letter-spacing: 0; color: var(--c-text-secondary); } /* K2 */
 .kp-ubin__detail { color: var(--c-text-secondary); font-size: var(--t-body-sm-size); line-height: var(--t-body-sm-line); } /* K2 */
 .kp-ubin__tautan { display: inline-flex; align-items: center; gap: 2px; min-height: 32px; margin-top: var(--s1); align-self: flex-start; font-weight: 700; text-decoration: none; } /* K6 */

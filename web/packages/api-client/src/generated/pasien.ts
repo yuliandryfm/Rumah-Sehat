@@ -491,6 +491,130 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/patient/v1/consultation-bookings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Memesan sesi konsultasi online (US-304 AC1, AC3). Slot ditahan sampai batas bayar (PB-07, tidak melewati batas
+         *     konfirmasi sesi), lalu pesanan berstatus "Menunggu pembayaran". Pembayaran dibuat terpisah lewat
+         *     `.../payment-attempts`. Kiriman ulang dengan `Idempotency-Key` dan isian yang sama mengembalikan pesanan yang sama
+         *     (`200`).
+         */
+        post: operations["consultation_booking_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/patient/v1/consultation-bookings/{order_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Detail pesanan sesi konsultasi milik pemanggil. Keluhan awal tidak dikembalikan. */
+        get: operations["consultation_booking_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/patient/v1/consultation-bookings/{order_id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Membatalkan pesanan sesi konsultasi milik pemanggil yang masih "Menunggu pembayaran" (PRD §3.6, tanpa refund;
+         *     ADR-038 butir 3.5). Penahanan slot dilepas dan slot dapat dipesan pasien lain. Kiriman ulang atas pesanan yang sudah
+         *     dibatalkan pasien dijawab pesanan yang sama tanpa efek (`200`, KU-05). Pembatalan setelah membayar (US-805) belum
+         *     tersedia. Tanpa badan permintaan.
+         */
+        post: operations["consultation_booking_cancel"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/patient/v1/consultation-bookings/{order_id}/payment-attempts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Bayar sesi konsultasi Anda dengan metode terpilih (US-304 AC2, US-802 AC1/AC4; ADR-038 butir 3.1, 3.6, 4): sama
+         *     dengan pendaftaran klinik/lab. Instruksi berakhir paling lambat 1 menit sebelum batas bayar. Di transaksi pembuatan,
+         *     tenaga kesehatan dan PPN profesi diperiksa ulang; harga terkunci menyalin PB-01/PB-02/PB-03 yang berlaku.
+         */
+        post: operations["consultation_booking_payment_start"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/patient/v1/consultation-bookings/{order_id}/payment-options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Ringkasan pembayaran sesi konsultasi Anda (US-304 AC2, US-801 AC1/AC3; ADR-038 butir 4): sama dengan ringkasan
+         *     pendaftaran klinik/lab. Harga = tarif tenaga kesehatan yang berlaku sekarang + margin klinik; batas bayar = penahanan
+         *     slot. Tidak dapat dibayar (tanpa metode) bila tenaga kesehatan tidak lagi siap melayani atau PPN profesinya belum
+         *     "Bebas PPN".
+         */
+        get: operations["consultation_booking_payment_options"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/patient/v1/consultation-bookings/{order_id}/payment-receipt": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Bukti pembayaran sesi konsultasi Anda (US-804 AC1): sama dengan pendaftaran klinik/lab; nama rekanan = klinik
+         *     penaung tenaga kesehatan.
+         */
+        get: operations["consultation_booking_payment_receipt"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/patient/v1/contents": {
         parameters: {
             query?: never;
@@ -1908,6 +2032,58 @@ export interface components {
              */
             consent_item_ids: components["schemas"]["WithdrawItemRef"][];
         };
+        /** @description Bentuk dokumentasi respons pesanan sesi konsultasi baru. */
+        ConsultationBookingCreatedEnvelope: {
+            data: components["schemas"]["ConsultationBookingDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /** @description Pesanan sesi konsultasi. */
+        ConsultationBookingDto: {
+            /** @description Penerima layanan (UUID). */
+            care_recipient_id?: string | null;
+            /** @description `chat` | `video`. */
+            consultation_mode: string;
+            /** @description Slot jadwal (UUID). */
+            consultation_slot_id: string;
+            /** @description Waktu pesanan dibuat (ISO 8601). */
+            created_at: string;
+            /**
+             * Format: int32
+             * @description Durasi sesi (menit).
+             */
+            duration_minutes: number;
+            /** @description Pasien menulis keluhan awal (isinya tidak dikembalikan, ADR-038 butir 5). */
+            has_chief_complaint: boolean;
+            /** @description Tenaga kesehatan (UUID). */
+            health_worker_id: string;
+            /**
+             * @description US-304 AC3: `true` bila pembatalan sesudah bayar tidak mendapat refund karena sesi mulai kurang dari PB-01 lagi.
+             *     Hanya selama "Menunggu pembayaran".
+             */
+            non_refundable_cancellation?: boolean | null;
+            /** @description ID pesanan (UUID). */
+            order_id: string;
+            /** @description Nomor pesanan. */
+            order_number: string;
+            /** @description Batas bayar selama "Menunggu pembayaran"; slot ditahan sampai saat ini. */
+            payment_due_at?: string | null;
+            /** @description Akhir sesi (ISO 8601). */
+            scheduled_end_at: string;
+            /** @description Mulai sesi (ISO 8601). */
+            scheduled_start_at: string;
+            /** @description Status pesanan. */
+            status: components["schemas"]["OrderStatusDto"];
+            /**
+             * Format: int64
+             * @description Harga bayar satu sesi (Rupiah, tanpa PPN).
+             */
+            unit_price_idr: number;
+        };
+        /** @description Bentuk dokumentasi respons pesanan sesi konsultasi. */
+        ConsultationBookingEnvelope: {
+            data: components["schemas"]["ConsultationBookingDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
         /**
          * @description Jenis konsultasi.
          * @enum {string}
@@ -2048,6 +2224,41 @@ export interface components {
              *     diunggah (paling banyak 3, tanpa duplikat).
              */
             photo_upload_slot_ids?: string[];
+        };
+        /** @description Isian pemesanan sesi konsultasi. `Debug` tanpa keluhan. */
+        CreateConsultationBookingRequest: {
+            /**
+             * @description Penerima layanan milik akun pemanggil yang identitasnya sudah "Disetujui" (US-107).
+             * @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2d
+             */
+            care_recipient_id: string;
+            /**
+             * @description Keluhan awal (opsional, paling banyak 500 karakter, US-304 AC1). Hanya dapat dibaca tenaga kesehatan sesi dan
+             *     pasien sesudah pesanan dibayar; tidak pernah dikembalikan endpoint ini.
+             * @example Batuk dan demam sejak dua hari
+             */
+            chief_complaint?: string | null;
+            /**
+             * @description `chat` atau `video`; harus sama dengan jenis slot.
+             * @example chat
+             */
+            consultation_mode: string;
+            /**
+             * @description Slot jadwal tenaga kesehatan itu (UUID).
+             * @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2c
+             */
+            consultation_slot_id: string;
+            /**
+             * @description Tenaga kesehatan (UUID dari pencarian US-303).
+             * @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b
+             */
+            health_worker_id: string;
+            /**
+             * Format: int64
+             * @description Harga bayar yang ditampilkan ke pasien (Rupiah, tanpa PPN). Berbeda dari harga saat ini = `3209`.
+             * @example 110000
+             */
+            quoted_price_idr: number;
         };
         /** @description Isian pemesanan pendaftaran. */
         CreateRegistrationRequest: {
@@ -6049,6 +6260,488 @@ export interface operations {
                 };
             };
             /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    consultation_booking_create: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description UUID per maksud memesan; dipakai ulang hanya untuk mengirim ulang isian yang sama (KU-05). */
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateConsultationBookingRequest"];
+            };
+        };
+        responses: {
+            /** @description Kiriman ulang dengan Idempotency-Key dan isian yang sama: pesanan yang sudah ada. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsultationBookingEnvelope"];
+                };
+            };
+            /** @description Pesanan dibuat; status awaiting_payment, slot ditahan sampai payment_due_at. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsultationBookingCreatedEnvelope"];
+                };
+            };
+            /** @description 1003: Idempotency-Key tidak ada atau bukan UUID, atau badan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3001: penerima layanan bukan milik akun ini atau tidak ada (KU-03). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3006: Idempotency-Key sudah dipakai dengan isian berbeda. 3207: identitas penerima layanan belum disetujui (US-107). 3220/3221/3222: gerbang persetujuan. 3208: jadwal tidak tersedia (slot tidak ada, sudah dipesan atau ditahan, jenis berbeda, tenaga kesehatan tidak siap melayani, atau sisa waktu bayar kurang dari 5 menit). 3209: harga berubah. 3213: pemesanan konsultasi belum dibuka atau layanan belum dapat dipesan (harga tidak tersedia atau PPN profesi belum Bebas PPN). 3226: pesanan konsultasi yang menunggu pembayaran sudah mencapai batas. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan permintaan terlalu besar. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan bukan JSON. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 1001: isian tidak valid (nilai keluhan tidak digemakan). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 1006: terlalu banyak percobaan memesan, atau masa jeda sesudah beberapa pesanan tidak dibayar. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 9003: parameter waktu belum tersedia atau layanan tidak tersedia. Tidak ada pesanan. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    consultation_booking_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID pesanan konsultasi (UUID). */
+                order_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Detail pesanan konsultasi. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsultationBookingEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3001: pesanan tidak ada, bukan milik akun ini, atau bukan pesanan konsultasi (KU-03). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    consultation_booking_cancel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID pesanan konsultasi (UUID). */
+                order_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Pesanan berstatus cancelled_by_patient (baru dibatalkan, atau sudah dibatalkan pasien sebelumnya); payment_due_at kosong. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsultationBookingEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3001: pesanan tidak ada, bukan milik akun ini, atau bukan pesanan konsultasi (KU-03). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3005: pesanan tidak lagi Menunggu pembayaran (sudah dibayar, kedaluwarsa) atau status berubah bersamaan. 3227: instruksi pembayaran pesanan ini masih berlaku; selesaikan pembayaran atau tunggu sampai batas waktunya berakhir. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    consultation_booking_payment_start: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description UUID per tindakan Bayar; dipakai ulang hanya untuk mengirim ulang isian yang sama (KU-05). */
+                "Idempotency-Key": string;
+            };
+            path: {
+                /** @description ID pesanan konsultasi (UUID). */
+                order_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PatientPaymentAttemptRequest"];
+            };
+        };
+        responses: {
+            /** @description Instruksi pembayaran (baru atau kiriman ulang dengan kunci yang sama). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PatientPaymentInstructionEnvelope"];
+                };
+            };
+            /** @description 1003: Idempotency-Key tidak ada/bukan UUID, atau badan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan akun pasien. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3001: pesanan konsultasi tidak ditemukan. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3210: pesanan tidak dapat dibayar (bukan Menunggu pembayaran, sisa batas bayar kurang dari satu menit sesudah jarak 1 menit, atau tenaga kesehatan tidak lagi siap melayani). 3211: metode tidak tersedia. 3212: total berubah; tampilkan total terbaru dan minta persetujuan. 3213: pembayaran belum dapat dibuat (termasuk PPN profesi belum Bebas PPN). 3220/3221/3222: gerbang persetujuan. 3006: kunci idempotensi dipakai dengan isian berbeda. 3005: status berubah bersamaan; coba lagi. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 1005: badan permintaan terlalu besar. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 1004: badan bukan application/json. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 1001: isian tidak valid atau field tidak dikenal. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 4002: payment gateway menolak atau tidak menjawab dengan benar. */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 9003: layanan atau parameter tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 4001: payment gateway melewati batas waktu; kirim ulang dengan kunci yang sama. */
+            504: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    consultation_booking_payment_options: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID pesanan konsultasi (UUID). */
+                order_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Ringkasan pembayaran. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PatientPaymentOptionsEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan akun pasien. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3001: pesanan konsultasi tidak ditemukan. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 9003: layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    consultation_booking_payment_receipt: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID pesanan konsultasi (UUID). */
+                order_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Bukti pembayaran. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PatientPaymentReceiptEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan akun pasien. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3001: pesanan konsultasi tidak ditemukan. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3214: pesanan belum dibayar sehingga bukti pembayaran belum ada. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 9003: layanan tidak tersedia. */
             503: {
                 headers: {
                     [name: string]: unknown;

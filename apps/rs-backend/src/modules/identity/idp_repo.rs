@@ -553,6 +553,23 @@ pub(super) async fn active_health_worker_ids(
     .map_err(map_db)
 }
 
+/// Akun `account_id` adalah akun tenaga kesehatan aktif (syarat sama dengan [`active_health_worker_ids`]), di koneksi
+/// atau transaksi pemanggil.
+pub(super) async fn health_worker_account_active(
+    conn: &mut PgConnection,
+    account_id: Uuid,
+) -> Result<bool, RepoError> {
+    sqlx::query_scalar!(
+        r#"SELECT EXISTS (SELECT 1 FROM app.account
+                  WHERE id = $1 AND idp_realm = 'nakes' AND account_type = 'health_worker'
+                    AND deleted_at IS NULL AND status = 'active' AND anonymized_at IS NULL) AS "active!""#,
+        account_id,
+    )
+    .fetch_one(conn)
+    .await
+    .map_err(map_db)
+}
+
 /// Akun HR korporat aktif dengan email `email` (bentuk ternormalisasi `normalize_hr_email`); hanya baca.
 pub(super) async fn active_corporate_hr_by_email(
     pool: &sqlx::PgPool,

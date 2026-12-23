@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT o.id AS order_id, o.order_number, o.order_kind, o.partner_id, s.status,\n                  a.partner_service_offer_id AS offer_id, a.scheduled_start_at,\n                  q.partner_service_price_id, q.unit_partner_price_idr, q.unit_price_idr,\n                  h.expires_at AS \"hold_expires_at?\"\n             FROM app.patient_order o\n             JOIN app.order_state s ON s.patient_order_id = o.id\n             JOIN app.appointment a ON a.patient_order_id = o.id\n             JOIN app.order_price_quote q ON q.patient_order_id = o.id\n             LEFT JOIN app.inventory_hold h ON h.patient_order_id = o.id\n            WHERE o.id = $1 AND o.patient_id = $2\n              AND o.order_kind IN ('clinic_registration', 'lab_registration')",
+  "query": "SELECT o.id AS order_id, o.order_number, o.order_kind, o.partner_id, s.status,\n                  a.partner_service_offer_id AS offer_id, a.scheduled_start_at,\n                  q.partner_service_price_id AS \"partner_service_price_id!\", q.unit_partner_price_idr, q.unit_price_idr,\n                  h.expires_at AS \"hold_expires_at?\"\n             FROM app.patient_order o\n             JOIN app.order_state s ON s.patient_order_id = o.id\n             JOIN app.appointment a ON a.patient_order_id = o.id\n             JOIN app.order_price_quote q ON q.patient_order_id = o.id\n             LEFT JOIN app.inventory_hold h ON h.patient_order_id = o.id\n            WHERE o.id = $1 AND o.patient_id = $2\n              AND o.order_kind IN ('clinic_registration', 'lab_registration')",
   "describe": {
     "columns": [
       {
@@ -82,7 +82,7 @@
       },
       {
         "ordinal": 7,
-        "name": "partner_service_price_id",
+        "name": "partner_service_price_id!",
         "type_info": "Uuid",
         "origin": {
           "Table": {
@@ -139,11 +139,11 @@
       false,
       false,
       false,
-      false,
+      true,
       false,
       false,
       true
     ]
   },
-  "hash": "4aa52b3c4c53be46e825b23882754dd82a238bcbe1b21720a6919e9dd909c1c9"
+  "hash": "ad5346e8f1b39d7db14dbc1e2625a63902c9202b20a640710a77f79e70dae09b"
 }

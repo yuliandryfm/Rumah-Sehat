@@ -299,6 +299,18 @@ pub async fn active_health_worker_accounts(
         .map_err(|_| AccountLookupFailed)
 }
 
+/// Akun `account_id` adalah akun tenaga kesehatan aktif (syarat sama dengan [`active_health_worker_accounts`]), dibaca
+/// di koneksi atau transaksi pemanggil: syarat "akun aktif" tenaga kesehatan siap melayani saat memesan, membayar, dan
+/// mengonfirmasi sesi konsultasi (US-304, ADR-038 butir 3.3, 3.4, 3.6). Hanya baca.
+pub async fn health_worker_account_active(
+    conn: &mut sqlx::PgConnection,
+    account_id: Uuid,
+) -> Result<bool, AccountLookupFailed> {
+    super::idp_repo::health_worker_account_active(conn, account_id)
+        .await
+        .map_err(|_| AccountLookupFailed)
+}
+
 /// Nama tampilan HR `account_id` untuk kerangka member area HR (`GET /v1/corporate/me`, TD-500); hanya baca, tanpa
 /// email atau data lain. `Ok(None)` bila akun bukan HR realm `korporat`, terhapus, dianonimkan, atau namanya kosong (HR
 /// undangan yang belum mengisi nama). Keanggotaan dan status perusahaan sudah ditegakkan middleware pemanggil.

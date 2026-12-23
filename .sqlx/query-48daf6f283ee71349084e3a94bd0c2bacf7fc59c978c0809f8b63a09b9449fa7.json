@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT EXISTS (SELECT 1 FROM app.account\n                  WHERE id = $1 AND idp_realm = 'nakes' AND account_type = 'health_worker'\n                    AND deleted_at IS NULL AND status = 'active' AND anonymized_at IS NULL) AS \"active!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "active!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "48daf6f283ee71349084e3a94bd0c2bacf7fc59c978c0809f8b63a09b9449fa7"
+}

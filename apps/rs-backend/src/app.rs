@@ -20,7 +20,7 @@ use crate::modules::integration_gateway::api::{IntegrationClientDirectory, Partn
 use crate::modules::lab_result;
 use crate::modules::notification;
 use crate::modules::ordering;
-use crate::modules::ordering::api::RegistrationOutbound;
+use crate::modules::ordering::api::{ConsultationBooking, RegistrationOutbound};
 use crate::modules::payment;
 use crate::modules::payment::api::{PatientPayments, PaymentNotificationServices};
 use crate::modules::platform;
@@ -130,6 +130,7 @@ pub struct AppState {
     patient_payments: Option<Arc<PatientPayments>>,
     partner_api: Option<Arc<PartnerApiServices>>,
     registration_outbound: Option<Arc<RegistrationOutbound>>,
+    consultation_booking: Arc<ConsultationBooking>,
     session_revocations: Option<Arc<AccountDirectory>>,
     session_limits: Arc<SessionLimits>,
 }
@@ -186,6 +187,7 @@ impl AppState {
             patient_payments: None,
             partner_api: None,
             registration_outbound: None,
+            consultation_booking: Arc::new(ConsultationBooking::disabled()),
             session_revocations: None,
             session_limits: Arc::new(SessionLimits::default()),
         }
@@ -255,6 +257,18 @@ impl AppState {
 
     pub(crate) fn registration_outbound(&self) -> Option<&RegistrationOutbound> {
         self.registration_outbound.as_deref()
+    }
+
+    /// Memasang pemesanan sesi konsultasi (US-304, ADR-038): sakelar, keyring DEK sesi, batas, dan pembatas laju. Tanpa
+    /// pemasangan sakelar mati (pemesanan `3213` tanpa efek, KEPUTUSAN-2293).
+    #[must_use]
+    pub fn with_consultation_booking(mut self, booking: ConsultationBooking) -> Self {
+        self.consultation_booking = Arc::new(booking);
+        self
+    }
+
+    pub(crate) fn consultation_booking(&self) -> &ConsultationBooking {
+        &self.consultation_booking
     }
 
     /// Memasang pemulihan akses HR (A32-T13); tanpa pemasangan endpointnya menjawab `503`.
@@ -523,6 +537,7 @@ pub(crate) fn patient_router() -> PolicyRouter<AppState> {
         .merge(notification::patient_router())
         .merge(catalog::patient_router())
         .merge(ordering::patient_router())
+        .merge(ordering::consultation_patient_router())
         .merge(payment::patient_router())
         .merge(practitioner::patient_router())
         .merge(lab_result::patient_router())
@@ -1212,7 +1227,9 @@ mod tests {
         // + 1 jadwal tersedia satu layanan klinik/lab (US-401 AC1, US-402 AC1; KEPUTUSAN-2061)
         // + 2 hasil lab (US-902: daftar, URL unduh PDF per versi)
         // + 1 batalkan pendaftaran klinik/lab sebelum bayar (PRD §3.6, KEPUTUSAN-2240)
-        assert_eq!(entries.len(), 77);
+        // + 5 pemesanan sesi konsultasi (US-304, ADR-038: pesan, detail, ringkasan bayar, bayar, bukti pembayaran)
+        // + 1 batalkan pesanan konsultasi sebelum bayar (ADR-038 butir 3.5)
+        assert_eq!(entries.len(), 83);
         for ((method, path), policy) in entries {
             assert!(path.starts_with("/patient/v1/"), "{path}");
             match (method.as_str(), path.as_str()) {

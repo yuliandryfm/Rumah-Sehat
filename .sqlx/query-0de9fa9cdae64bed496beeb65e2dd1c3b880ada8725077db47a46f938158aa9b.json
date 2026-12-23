@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT (dk.retention_anchor_at IS NOT NULL OR a.data_key_id IS NOT NULL) AS \"anchored!\",\n                  (dk.shredded_at IS NOT NULL) AS \"shredded!\"\n             FROM app.data_key dk\n             LEFT JOIN app.data_key_retention_anchor a ON a.data_key_id = dk.id\n            WHERE dk.id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "anchored!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "shredded!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "0de9fa9cdae64bed496beeb65e2dd1c3b880ada8725077db47a46f938158aa9b"
+}

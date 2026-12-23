@@ -54,13 +54,15 @@ SELECT pg_temp.uji_nol('A8/A10.1 trigger persis (T/R penolak ubah+truncate; rant
             -- US-802 slice 2: Terkonfirmasi dari Menunggu pembayaran/Kedaluwarsa hanya dengan capture (migrasi 20261217900000).
             'app.order_state.tg_order_state_paid_guard',
             'app.appointment.tg_appointment_reject_ud', 'app.appointment.tg_appointment_reject_truncate',
-            'app.order_price_quote.tg_order_price_quote_reject_ud', 'app.order_price_quote.tg_order_price_quote_reject_truncate'])) d
+            'app.order_price_quote.tg_order_price_quote_reject_ud', 'app.order_price_quote.tg_order_price_quote_reject_truncate',
+            -- US-304 (ADR-038 butir 4, migrasi 20261224600000): sumber harga sesuai jenis pesanan.
+            'app.order_price_quote.tg_order_price_quote_source_guard'])) d
         UNION ALL
         SELECT format('jumlah trigger %s', count(*)) FROM pg_trigger
          WHERE tgrelid IN ('app.patient_order'::regclass, 'app.order_status_event'::regclass, 'app.order_state'::regclass,
                            'app.appointment'::regclass, 'app.order_price_quote'::regclass)
            AND NOT tgisinternal
-        HAVING count(*) <> 11));
+        HAVING count(*) <> 12));
 SELECT pg_temp.uji_nol('A8.13 transisi pendaftaran klinik dan lab sesuai PRD §3.6 (11 per jenis, awal hanya ke awaiting_payment)',
   ARRAY(SELECT format('%s: %s transisi', order_kind, count(*)) FROM app.order_status_transition
          WHERE order_kind IN ('clinic_registration', 'lab_registration') AND deleted_at IS NULL

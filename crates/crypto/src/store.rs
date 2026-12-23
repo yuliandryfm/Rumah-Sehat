@@ -5,6 +5,10 @@
 //! Role aplikasi hanya punya `SELECT`, `INSERT` (tanpa `UPDATE`/`DELETE`; pemusnahan oleh pekerja privasi,
 //! ADR-013 butir 5). Galat database dipetakan ke [`CryptoError::Store`] tanpa pesan atau DETAIL, karena
 //! DETAIL pelanggaran constraint dapat memuat `wrapped_dek` (TD-03).
+//!
+//! Acuan retensi sekali-isi (`data_key_retention_anchor`, DD A19.10, KEPUTUSAN-155) juga hanya lewat sini: modul bisnis
+//! menulis kategori dan acuan waktu saat nasib wadah diketahui (mis. pesanan konsultasi yang tidak pernah dibayar,
+//! ADR-038 butir 5); trigger `single_source` menolak acuan kedua.
 
 use crate::error::CryptoError;
 use crate::keyring::{DataKeyRecord, NewDataKey};
@@ -64,4 +68,48 @@ pub async fn load_data_key(
         kek_ref: r.kek_ref,
         shredded_at: r.shredded_at,
     }))
+}
+
+/// Menulis acuan retensi sekali-isi untuk DEK `data_key_id` (DD A19.10) di transaksi pemanggil. Acuan kedua, atau
+/// kategori yang berbeda dari `data_key.retention_category` yang sudah terisi, ditolak trigger database
+/// (`tg_data_key_retention_anchor_single_source`) dan dipetakan ke [`CryptoError::Store`].
+pub async fn insert_retention_anchor(
+    conn: &mut PgConnection,
+    data_key_id: Uuid,
+    retention_category: &str,
+    retention_anchor_at: time::OffsetDateTime,
+    created_by: Option<Uuid>,
+) -> Result<(), CryptoError> {
+    sqlx::query!(
+        "INSERT INTO app.data_key_retention_anchor (data_key_id, retention_category, retention_anchor_at, created_by) \
+         VALUES ($1, $2, $3, $4)",
+        data_key_id,
+        retention_category,
+        retention_anchor_at,
+        created_by,
+    )
+    .execute(conn)
+    .await
+    .map_err(|_| CryptoError::Store)?;
+    Ok(())
+}
+
+/// Keadaan retensi DEK `data_key_id`: `(punya acuan retensi, sudah dimusnahkan)`. `None` bila baris tidak ada. Acuan
+/// dihitung dari kolom `data_key.retention_anchor_at` maupun baris `data_key_retention_anchor` (satu sumber, §4.12).
+pub async fn data_key_retention_state(
+    conn: &mut PgConnection,
+    data_key_id: Uuid,
+) -> Result<Option<(bool, bool)>, CryptoError> {
+    let row = sqlx::query!(
+        r#"SELECT (dk.retention_anchor_at IS NOT NULL OR a.data_key_id IS NOT NULL) AS "anchored!",
+                  (dk.shredded_at IS NOT NULL) AS "shredded!"
+             FROM app.data_key dk
+             LEFT JOIN app.data_key_retention_anchor a ON a.data_key_id = dk.id
+            WHERE dk.id = $1"#,
+        data_key_id,
+    )
+    .fetch_optional(conn)
+    .await
+    .map_err(|_| CryptoError::Store)?;
+    Ok(row.map(|r| (r.anchored, r.shredded)))
 }

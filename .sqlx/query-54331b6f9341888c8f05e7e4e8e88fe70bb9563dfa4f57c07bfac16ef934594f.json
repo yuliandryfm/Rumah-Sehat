@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.data_key_retention_anchor (data_key_id, retention_category, retention_anchor_at, created_by) VALUES ($1, $2, $3, $4)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Timestamptz",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "54331b6f9341888c8f05e7e4e8e88fe70bb9563dfa4f57c07bfac16ef934594f"
+}
