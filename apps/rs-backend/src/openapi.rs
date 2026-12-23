@@ -171,6 +171,7 @@ pub struct OpsApiDoc;
         (name = "session", description = "Profil sesi admin untuk menu sesuai sub-peran (TD-89)"),
         (name = "staff-home", description = "Beranda staf: angka antrean kerja dan keputusan Anda 7 hari per sub-peran (CR-055)"),
         (name = "payment-fee", description = "Tarif biaya layanan pembayaran per metode untuk segmen korporat dan pasien, diatur Keuangan (US-1927, ADR-036 butir 5; TD-749(g), AB-12)"),
+        (name = "payment-refund", description = "Antrean Keuangan dana pasien yang perlu dikembalikan secara manual (RF-12, RF-13, RF-14) sampai mesin refund ada (TD-1205, KEPUTUSAN-2029)"),
         (name = "business-parameter", description = "Parameter bisnis PB-01-PB-10 dan PB-15-PB-20 berlaku-mulai, diatur Super Admin (US-812)"),
         (name = "partner-integrations", description = "Pemantauan dan status integrasi per rekanan oleh Super Admin dan Verifikator (US-1405)")
     ),
@@ -262,9 +263,13 @@ pub struct WebhookApiDoc;
 #[openapi(
     info(
         title = "Ruang Sehat: Partner Integration API v1",
-        description = "Kontrak integrasi sistem rekanan (klinik, lab, home visit, outlet) dengan Ruang Sehat (ADR-014). Autentikasi: token akses OAuth 2.0 client credentials dari realm Keycloak `integrasi` di header `Authorization: Bearer`; satu klien per rekanan, dan rekanan selalu ditentukan dari klien, tidak pernah dari isi pesan. Pesan yang mengubah data bisnis wajib membawa header `Idempotency-Key` (disimpan 7 hari; pengecualian: permintaan slot unggah berkas, yang jawabannya memuat URL bertanda tangan dan tidak disimpan, sehingga kiriman ulang menghasilkan slot baru): kiriman ulang dengan kunci dan isi yang sama mendapat jawaban yang sama tanpa efek kedua, kunci yang sama dengan isi berbeda dijawab 409 `3006`. Setiap pesan divalidasi utuh dan diterapkan dalam satu transaksi: satu isian salah menolak seluruh pesan (422 `1001`, `errors` per isian). Batas: badan 524.288 byte, batas laju per klien (429 `1006`). Waktu RFC 3339 dengan offset zona. Format respons: ADR-034.",
+        description = "Kontrak integrasi sistem rekanan (klinik, lab, home visit, outlet) dengan Ruang Sehat (ADR-014). Autentikasi: token akses OAuth 2.0 client credentials dari realm Keycloak `integrasi` di header `Authorization: Bearer`; satu klien per rekanan, dan rekanan selalu ditentukan dari klien, tidak pernah dari isi pesan. Pesan yang mengubah data bisnis wajib membawa header `Idempotency-Key` (disimpan 7 hari; pengecualian: permintaan slot unggah berkas, yang jawabannya memuat URL bertanda tangan dan tidak disimpan, sehingga kiriman ulang menghasilkan slot baru): kiriman ulang dengan kunci dan isi yang sama mendapat jawaban yang sama tanpa efek kedua, kunci yang sama dengan isi berbeda dijawab 409 `3006`. Setiap pesan divalidasi utuh dan diterapkan dalam satu transaksi: satu isian salah menolak seluruh pesan (422 `1001`, `errors` per isian). Batas: badan 524.288 byte, batas laju per klien (429 `1006`). Waktu RFC 3339 dengan offset zona. Format respons: ADR-034. Pesan keluar (webhook dari Ruang Sehat ke endpoint terdaftar rekanan): badan `{event_id, message_type, occurred_at, data}` dengan header `idempotency-key` (= `event_id`), `x-rs-timestamp` (detik Unix), dan `x-rs-signature` (`v1=` + HMAC-SHA256 heksadesimal atas `<x-rs-timestamp>.<badan>` dengan rahasia per rekanan; tolak pesan lebih tua dari 5 menit dan `event_id` yang sudah diterima); dicoba ulang dengan jeda membesar sampai jawaban 2xx atau jadwal mulai. Isi `data` per jenis pesan didokumentasikan sebagai skema komponen: `order_paid` pendaftaran klinik/lab pasien = `PatientRegistrationPaidData`.",
         version = env!("CARGO_PKG_VERSION")
     ),
+    components(schemas(
+        crate::modules::ordering::api::PatientRegistrationPaidData,
+        crate::modules::ordering::api::PatientRegistrationSchedule
+    )),
     tags(
         (name = "partner-slots", description = "Slot dan kuota dari sistem rekanan: perubahan, snapshot per layanan, dan baca slot (US-1402)"),
         (name = "partner-corporate-orders", description = "Kehadiran peserta pesanan korporat dari klinik pelaksana (US-1917 AC4, US-1912)"),

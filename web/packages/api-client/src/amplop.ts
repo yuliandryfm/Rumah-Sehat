@@ -45,6 +45,8 @@ export const RC = {
   pesananSudahDibayar: "3133",
   superAdminHrTerakhir: "3134",
   pengajuanDataLegalTerbuka: "3135",
+  undanganTidakBerlaku: "3136",
+  undanganEmailBerbeda: "3137",
   batasKirimUlangUndangan: "3138",
   undanganTidakDapatDikirimUlang: "3139",
   mutasiSudahTercatat: "3140",

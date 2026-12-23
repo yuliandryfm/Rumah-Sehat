@@ -699,3 +699,52 @@ pub async fn set_staff_nik(env: &Env, account_id: Uuid, nik: &str, key_version: 
     .await
     .unwrap();
 }
+
+/// Tarik persetujuan/pembatasan yang sedang berjalan (TD-1160, TD-1161): transaksi terbuka yang mengunci baris
+/// `patient` akun `account_id` `FOR UPDATE` dan menulis `status` tanpa commit, seperti `profile::processing`
+/// (`lock_status` lalu `write_status`). Mengembalikan transaksi dan ID transaksinya (untuk [`wait_for_row_lock_waiter`]).
+pub async fn pending_processing_change(
+    pool: &PgPool,
+    account_id: Uuid,
+    status: &str,
+) -> (sqlx::Transaction<'static, sqlx::Postgres>, String) {
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query("SELECT 1 FROM app.patient WHERE account_id = $1 FOR UPDATE")
+        .bind(account_id)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    sqlx::query(
+        "UPDATE app.patient SET processing_status = $2, processing_status_changed_at = now() WHERE account_id = $1",
+    )
+    .bind(account_id)
+    .bind(status)
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    let xid: String = sqlx::query_scalar("SELECT pg_current_xact_id()::text")
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+    (tx, xid)
+}
+
+/// Menunggu (maks. 15 detik) sampai transaksi lain menunggu kunci baris milik transaksi `xid` (`pg_locks`, jenis
+/// `transactionid` belum diberikan). Gagal bila tidak ada yang menunggu: alur yang diuji tidak mengunci baris itu.
+pub async fn wait_for_row_lock_waiter(pool: &PgPool, xid: &str) {
+    for _ in 0..300 {
+        let n: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM pg_locks WHERE locktype = 'transactionid' AND NOT granted \
+               AND transactionid::text = $1",
+        )
+        .bind(xid)
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        if n > 0 {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    panic!("tidak ada transaksi yang menunggu kunci baris patient");
+}

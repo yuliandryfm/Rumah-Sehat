@@ -3,7 +3,8 @@
 
 use super::error::OrderingError;
 use super::order_ref_repo as repo;
-use super::service::repo_err;
+use super::service::{catalog_err, repo_err};
+use crate::modules::catalog::api as catalog;
 use foundation::Uuid;
 use sqlx::PgPool;
 
@@ -34,4 +35,55 @@ pub async fn patient_order_ref(
         order_number: r.order_number,
         order_kind: r.order_kind,
     }))
+}
+
+/// Pesanan yang dananya masuk antrean Keuangan (TD-1205, RF-12/RF-13/RF-14): identitas yang dibaca manusia, nama
+/// rekanan, dan status kini. Tanpa data pasien, penerima layanan, jadwal, atau harga.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FinanceOrderRef {
+    /// `patient_order.id`.
+    pub order_id: Uuid,
+    /// Nomor pesanan (`RS-YYMMDD-XXXXXX`).
+    pub order_number: String,
+    /// Jenis pesanan (`consultation`, `clinic_registration`, `lab_registration`, `home_visit`, `product`).
+    pub order_kind: String,
+    /// Kode status pesanan kini (PRD §3.6).
+    pub status: String,
+    /// Nama tampilan rekanan pelaksana (termasuk rekanan terhapus lunak atau tidak aktif).
+    pub partner_name: String,
+}
+
+/// Rujukan pesanan `order_ids` untuk Back Office Keuangan; ID yang tidak ada tidak dikembalikan. Pemanggil wajib sudah
+/// memeriksa sub-peran Keuangan. Tidak menulis.
+pub async fn finance_order_refs(
+    pool: &PgPool,
+    order_ids: &[Uuid],
+) -> Result<Vec<FinanceOrderRef>, OrderingError> {
+    if order_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let rows = repo::finance_order_refs(pool, order_ids)
+        .await
+        .map_err(repo_err)?;
+    let mut partner_ids: Vec<Uuid> = rows.iter().map(|r| r.partner_id).collect();
+    partner_ids.sort_unstable();
+    partner_ids.dedup();
+    let partners = catalog::partner_cards(pool, &partner_ids)
+        .await
+        .map_err(catalog_err)?;
+    rows.into_iter()
+        .map(|r| {
+            let partner = partners
+                .iter()
+                .find(|p| p.id == r.partner_id)
+                .ok_or(OrderingError::Internal("partner_missing"))?;
+            Ok(FinanceOrderRef {
+                order_id: r.id,
+                order_number: r.order_number,
+                order_kind: r.order_kind,
+                status: r.status,
+                partner_name: partner.display_name.clone(),
+            })
+        })
+        .collect()
 }

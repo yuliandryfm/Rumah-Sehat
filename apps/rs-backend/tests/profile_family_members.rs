@@ -1066,3 +1066,34 @@ async fn withdrawn_or_restricted_account_cannot_add_or_change_family_members() {
         assert_eq!(r.status, 201, "{}", r.body);
     }
 }
+
+// trace: TD-1160, US-1601 AC2, KEPUTUSAN-2260: tarik persetujuan yang sedang berjalan (baris patient terkunci, belum
+// commit) saat anggota keluarga diubah: ubah menunggu kunci di transaksinya, melihat status sesudah commit, dan ditolak
+// 3228 tanpa efek (tanpa perubahan data atau event E-15). Pemeriksaan awal tanpa kunci saja akan meloloskannya.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn withdrawal_in_progress_wins_over_a_concurrent_family_member_change() {
+    let _g = SERIAL.lock().await;
+    let f = Fixture::new().await;
+    let p = new_patient(f.pool()).await;
+    let t = f.token(&p);
+    let member = f.add_ok(&p, ADULT_BIRTH, &synthetic_nik()).await;
+    let events_before = audit_events("e_15", member).await.len();
+    let renamed = json!({
+        "full_name": "Anggota Sintetis Bersamaan",
+        "relationship": "spouse",
+        "birth_date": ADULT_BIRTH,
+        "sex": "female",
+    });
+    let (tx, xid) =
+        identity_support::pending_processing_change(f.pool(), p.account_id, "consent_withdrawn")
+            .await;
+    let path = member_path(member);
+    let (r, ()) = tokio::join!(f.send("PUT", &path, &t, Some(&renamed)), async {
+        identity_support::wait_for_row_lock_waiter(f.pool(), &xid).await;
+        tx.commit().await.unwrap();
+    });
+    assert_eq!((r.status, code(&r).as_str()), (409, "3228"), "{}", r.body);
+    let r = f.send("GET", &member_path(member), &t, None).await;
+    assert_eq!(r.json()["data"]["full_name"], "Anggota Sintetis");
+    assert_eq!(audit_events("e_15", member).await.len(), events_before);
+}

@@ -32,6 +32,22 @@ pub(super) async fn lock_status(
     .await
 }
 
+/// Status pemrosesan pasien akun `account_id` dengan kunci baris bersama (`FOR SHARE`) di transaksi pemanggil
+/// (TD-1160, TD-1161). Bentrok dengan `FOR UPDATE` [`lock_status`] (tarik persetujuan, persetujuan kembali,
+/// pembatasan), tetapi tidak dengan kunci kunci-asing (`FOR KEY SHARE`) pemesanan yang menulis baris anak pasien.
+/// `None` bila akun tanpa pasien atau pasiennya terhapus.
+pub(super) async fn share_lock_status_of_account(
+    conn: &mut PgConnection,
+    account_id: Uuid,
+) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar!(
+        "SELECT processing_status FROM app.patient WHERE account_id = $1 AND deleted_at IS NULL FOR SHARE",
+        account_id,
+    )
+    .fetch_optional(conn)
+    .await
+}
+
 /// Menulis status pemrosesan beserta waktu perubahannya (jam aplikasi pemanggil) dan pelakunya.
 pub(super) async fn write_status(
     conn: &mut PgConnection,

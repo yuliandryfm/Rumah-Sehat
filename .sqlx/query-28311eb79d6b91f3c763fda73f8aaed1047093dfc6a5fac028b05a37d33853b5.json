@@ -1,0 +1,151 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT r.id, r.created_at, r.patient_order_id, r.gateway_transaction_ref, r.amount_received_idr, r.received_at, r.outcome, a.gateway_provider, a.gateway_order_ref, a.payment_method_code, a.amount_idr AS attempt_amount_idr FROM app.payment_receipt r JOIN app.payment_attempt a ON a.id = r.payment_attempt_id WHERE r.outcome <> 'captured' AND ($1::text IS NULL OR r.outcome = $1) AND ($2::timestamptz IS NULL OR (r.created_at, r.id) < ($2, $3::uuid)) ORDER BY r.created_at DESC, r.id DESC LIMIT $4",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "payment_receipt",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "payment_receipt",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "patient_order_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "payment_receipt",
+            "name": "patient_order_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "gateway_transaction_ref",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "payment_receipt",
+            "name": "gateway_transaction_ref"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "amount_received_idr",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "payment_receipt",
+            "name": "amount_received_idr"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "received_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "payment_receipt",
+            "name": "received_at"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "outcome",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "payment_receipt",
+            "name": "outcome"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "gateway_provider",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "payment_attempt",
+            "name": "gateway_provider"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "gateway_order_ref",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "payment_attempt",
+            "name": "gateway_order_ref"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "payment_method_code",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "payment_attempt",
+            "name": "payment_method_code"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "attempt_amount_idr",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "payment_attempt",
+            "name": "amount_idr"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Timestamptz",
+        "Uuid",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "28311eb79d6b91f3c763fda73f8aaed1047093dfc6a5fac028b05a37d33853b5"
+}

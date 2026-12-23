@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Ruang Sehat: Partner Integration API v1",
-    "description": "Kontrak integrasi sistem rekanan (klinik, lab, home visit, outlet) dengan Ruang Sehat (ADR-014). Autentikasi: token akses OAuth 2.0 client credentials dari realm Keycloak `integrasi` di header `Authorization: Bearer`; satu klien per rekanan, dan rekanan selalu ditentukan dari klien, tidak pernah dari isi pesan. Pesan yang mengubah data bisnis wajib membawa header `Idempotency-Key` (disimpan 7 hari; pengecualian: permintaan slot unggah berkas, yang jawabannya memuat URL bertanda tangan dan tidak disimpan, sehingga kiriman ulang menghasilkan slot baru): kiriman ulang dengan kunci dan isi yang sama mendapat jawaban yang sama tanpa efek kedua, kunci yang sama dengan isi berbeda dijawab 409 `3006`. Setiap pesan divalidasi utuh dan diterapkan dalam satu transaksi: satu isian salah menolak seluruh pesan (422 `1001`, `errors` per isian). Batas: badan 524.288 byte, batas laju per klien (429 `1006`). Waktu RFC 3339 dengan offset zona. Format respons: ADR-034.",
+    "description": "Kontrak integrasi sistem rekanan (klinik, lab, home visit, outlet) dengan Ruang Sehat (ADR-014). Autentikasi: token akses OAuth 2.0 client credentials dari realm Keycloak `integrasi` di header `Authorization: Bearer`; satu klien per rekanan, dan rekanan selalu ditentukan dari klien, tidak pernah dari isi pesan. Pesan yang mengubah data bisnis wajib membawa header `Idempotency-Key` (disimpan 7 hari; pengecualian: permintaan slot unggah berkas, yang jawabannya memuat URL bertanda tangan dan tidak disimpan, sehingga kiriman ulang menghasilkan slot baru): kiriman ulang dengan kunci dan isi yang sama mendapat jawaban yang sama tanpa efek kedua, kunci yang sama dengan isi berbeda dijawab 409 `3006`. Setiap pesan divalidasi utuh dan diterapkan dalam satu transaksi: satu isian salah menolak seluruh pesan (422 `1001`, `errors` per isian). Batas: badan 524.288 byte, batas laju per klien (429 `1006`). Waktu RFC 3339 dengan offset zona. Format respons: ADR-034. Pesan keluar (webhook dari Ruang Sehat ke endpoint terdaftar rekanan): badan `{event_id, message_type, occurred_at, data}` dengan header `idempotency-key` (= `event_id`), `x-rs-timestamp` (detik Unix), dan `x-rs-signature` (`v1=` + HMAC-SHA256 heksadesimal atas `<x-rs-timestamp>.<badan>` dengan rahasia per rekanan; tolak pesan lebih tua dari 5 menit dan `event_id` yang sudah diterima); dicoba ulang dengan jeda membesar sampai jawaban 2xx atau jadwal mulai. Isi `data` per jenis pesan didokumentasikan sebagai skema komponen: `order_paid` pendaftaran klinik/lab pasien = `PatientRegistrationPaidData`.",
     "version": "0.1.0"
   },
   "paths": {
@@ -1440,6 +1440,100 @@
           },
           "metadata": {
             "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "PatientRegistrationPaidData": {
+        "type": "object",
+        "description": "Objek `data` webhook `order_paid` untuk pendaftaran klinik/lab pasien (US-402 AC2; ADR-014 butir 2). Badan webhook:\n`{\"event_id\": UUID, \"message_type\": \"order_paid\", \"occurred_at\": RFC 3339, \"data\": <objek ini>}`, ditandatangani\nHMAC-SHA256 atas `<x-rs-timestamp>.<badan>` di header `x-rs-signature` (`v1=<hex>`); header `idempotency-key` =\n`event_id` (kiriman ulang membawa `event_id` yang sama; tolak duplikat). Pesan lebih tua dari 5 menit ditolak.\nTanpa data pribadi pasien (KEPUTUSAN-2031); data penerima minimal menunggu L-08.",
+        "required": [
+          "order_kind",
+          "order_number",
+          "service_external_id",
+          "service_name",
+          "slot_external_id",
+          "hold_id",
+          "schedule",
+          "payment_status",
+          "paid_at"
+        ],
+        "properties": {
+          "hold_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "ID penahanan dari jawaban pemeriksaan sebelum bayar; `null` bila tidak tersimpan lagi.",
+            "example": "H-1"
+          },
+          "order_kind": {
+            "type": "string",
+            "description": "Jenis pendaftaran.",
+            "example": "clinic_registration"
+          },
+          "order_number": {
+            "type": "string",
+            "description": "Nomor pesanan Ruang Sehat (dipakai juga di hasil lab dan jawaban status check-in).",
+            "example": "RS-270301-7KQ2MX",
+            "pattern": "^RS-[0-9]{6}-[0-9A-HJKMNP-TV-Z]{6}$"
+          },
+          "paid_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Waktu pesanan menjadi \"Terkonfirmasi\" (UTC).",
+            "example": "2027-02-27T03:00:00Z"
+          },
+          "payment_status": {
+            "type": "string",
+            "description": "Selalu `paid`.",
+            "example": "paid"
+          },
+          "schedule": {
+            "$ref": "#/components/schemas/PatientRegistrationSchedule",
+            "description": "Jadwal."
+          },
+          "service_external_id": {
+            "type": "string",
+            "description": "ID layanan di sistem rekanan.",
+            "example": "svc-umum"
+          },
+          "service_name": {
+            "type": "string",
+            "description": "Nama layanan saat dipesan.",
+            "example": "Pemeriksaan umum"
+          },
+          "slot_external_id": {
+            "type": "string",
+            "description": "ID slot di sistem rekanan.",
+            "example": "slot-20270301-0900"
+          }
+        }
+      },
+      "PatientRegistrationSchedule": {
+        "type": "object",
+        "description": "Jadwal pendaftaran di pesan `order_paid`.",
+        "required": [
+          "starts_at",
+          "ends_at",
+          "time_zone"
+        ],
+        "properties": {
+          "ends_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Akhir jadwal (UTC).",
+            "example": "2027-03-01T02:30:00Z"
+          },
+          "starts_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Mulai jadwal (UTC).",
+            "example": "2027-03-01T02:00:00Z"
+          },
+          "time_zone": {
+            "type": "string",
+            "description": "Zona waktu jadwal (IANA) dari rekanan.",
+            "example": "Asia/Jakarta"
           }
         }
       },

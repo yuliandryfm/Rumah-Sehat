@@ -14,7 +14,8 @@
 //! 4. Portal Rekanan: pendaftaran rekanan, layanan dan harga rekanan, keuangan rekanan.
 //! 5. Situs Ruang Sehat: konten.
 //! 6. Umum: mutasi bank, rekonsiliasi pembayaran, pengaturan pajak, biaya pembayaran, persetujuan Keuangan,
-//!    penutupan pesanan, penyelesaian kasus, master jenis layanan, parameter bisnis, audit log, kelola admin.
+//!    penutupan pesanan, penyelesaian kasus, refund pasien manual (TD-1205), master jenis layanan, parameter bisnis,
+//!    audit log, kelola admin.
 //!
 //! Pengecualian (dicatat di KEPUTUSAN-1850):
 //! - Tanpa syarat aplikasi (`Session`): profil sesi `GET /me` (menentukan aplikasi dan menu) dan dua ringkasan Beranda
@@ -69,6 +70,7 @@ const BY_PREFIX: &[(&str, AdminApp)] = &[
     ("corporate-fee-tax-treatments", AdminApp::General),
     ("corporate-payment-method-fees", AdminApp::General),
     ("patient-payment-method-fees", AdminApp::General),
+    ("patient-refund-queue", AdminApp::General),
     ("tax-settings", AdminApp::General),
     ("tax-rates", AdminApp::General),
     ("platform-tax-profiles", AdminApp::General),
@@ -124,6 +126,10 @@ mod tests {
         );
         assert_eq!(
             backoffice_app_scope("POST", "/backoffice/v1/corporate-order-manual-closures"),
+            Some(AdminAppScope::app(AdminApp::General))
+        );
+        assert_eq!(
+            backoffice_app_scope("GET", "/backoffice/v1/patient-refund-queue"),
             Some(AdminAppScope::app(AdminApp::General))
         );
         assert_eq!(

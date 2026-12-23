@@ -37,7 +37,9 @@ use super::domain::{
 use super::error::ProfileError;
 use super::family_repo;
 use super::family_rules;
-use super::processing::{ProcessingStatus, ProcessingStatusError, processing_status};
+use super::processing::{
+    ProcessingStatus, ProcessingStatusError, processing_status, share_locked_processing_status,
+};
 use super::repo::{self, EventDetails, IvrStatusStore, RecipientNik, RepoError};
 use crate::modules::platform::api::{
     self as files, FileContainer, UploadPurpose, UploadSlotRequest, UploadTicket, ValidatedUpload,
@@ -282,9 +284,11 @@ fn processing_gate(
 /// riwayat dan status, mengajukan hak subjek data, dan memberi persetujuan kembali; US-1603 AC6: "Pemrosesan dibatasi"
 /// berefek sama; TD-708). Pemeriksaan awal tanpa kunci untuk slot foto KTP, pengajuan identitas, dan tambah/ubah
 /// anggota keluarga: sesudah validasi dan kepemilikan, sebelum berkas, kunci data, atau kuota dipakai; ditolak tanpa
-/// efek. Ubah/konfirmasi data diri, tambah/ubah alamat, dan tambah anggota keluarga memeriksa di transaksi
-/// ([`require_processing_allowed_in_tx`]). Hapus alamat, hapus anggota keluarga, dan batalkan pengajuan identitas tidak
-/// digerbang karena mengurangi data yang diproses.
+/// efek. Ubah/konfirmasi data diri, tambah/ubah alamat, dan tambah anggota keluarga memeriksa ulang di transaksi
+/// ([`require_processing_allowed_in_tx`]); ubah anggota keluarga dan pengajuan identitas juga
+/// ([`lock_processing_allowed_in_tx`], TD-1160/TD-1161). Slot foto KTP hanya diperiksa di sini: slot tidak mengubah data
+/// pasien dan berkasnya baru dipakai oleh pengajuan identitas yang digerbang di transaksi (TD-1161). Hapus alamat, hapus
+/// anggota keluarga, dan batalkan pengajuan identitas tidak digerbang karena mengurangi data yang diproses.
 pub(super) async fn require_processing_allowed(
     pool: &PgPool,
     account_id: Uuid,
@@ -308,6 +312,20 @@ pub(super) async fn require_processing_allowed_in_tx(
     patient_id: Uuid,
 ) -> Result<(), ProfileError> {
     processing_gate(processing_status(conn, patient_id).await)
+}
+
+/// Gerbang [`require_processing_allowed`] di transaksi pemanggil untuk alur yang tidak mengunci baris `patient`
+/// `FOR UPDATE` (ubah anggota keluarga, pengajuan identitas; TD-1160, TD-1161): baris `patient` akun `account_id`
+/// dikunci `FOR SHARE` **sebelum** baris `care_recipient` (urutan kunci pasien → penerima layanan, sama dengan tambah
+/// anggota keluarga), sehingga tarik persetujuan/pembatasan yang sedang berjalan selesai lebih dulu dan terlihat di
+/// sini, atau menunggu sampai perubahan ini tersimpan. `FOR SHARE` tidak bentrok dengan kunci kunci-asing pemesanan,
+/// jadi tidak menambah tunggu atau deadlock dengan transaksi pemesanan yang mengunci `care_recipient` lebih dulu.
+/// Akun tanpa pasien lolos (jawaban alurnya tetap `NotFound`).
+pub(super) async fn lock_processing_allowed_in_tx(
+    conn: &mut PgConnection,
+    account_id: Uuid,
+) -> Result<(), ProfileError> {
+    processing_gate(share_locked_processing_status(conn, account_id).await)
 }
 
 // ----------------------------------------------------------------------------------------------------
@@ -564,6 +582,9 @@ pub(super) async fn submit(
 
     let result = in_audited_tx(&s.pool, s.clock.as_ref(), move |conn| {
         Box::pin(async move {
+            // TD-1161: gerbang diulang di transaksi (baris patient dikunci bersama sebelum baris penerima layanan);
+            // ditolak = berkas unggahan dibuang seperti galat lain di sini.
+            lock_processing_allowed_in_tx(conn, account_id).await?;
             let locked = repo::lock_care_recipient(conn, care_recipient_id)
                 .await?
                 .ok_or(ProfileError::NotFound)?;

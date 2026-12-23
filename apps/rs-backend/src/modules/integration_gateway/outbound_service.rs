@@ -770,6 +770,113 @@ async fn apply_attempt(conn: &mut PgConnection, r: &AttemptRecord) -> Result<Ste
     }
 }
 
+/// Penyusun isi yang meneruskan setiap pesan ke penyusun modul pemilik entitasnya menurut `entity_type`, sehingga satu
+/// [`DeliveryWorker`] melayani pesan semua modul (mis. `corporate_order` dan `patient_order`; pemasangan di proses
+/// worker TD-732). Jenis entitas tanpa penyusun = [`ComposeError::Gone`] (pesan dihentikan, tidak pernah dikirim).
+#[derive(Default)]
+pub struct ComposerByEntity {
+    routes: Vec<(&'static str, Arc<dyn OutboundComposer>)>,
+}
+
+impl ComposerByEntity {
+    /// Penyusun tanpa rute.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Menambah penyusun untuk `entity_type`. Rute pertama untuk jenis yang sama yang dipakai.
+    #[must_use]
+    pub fn for_entity(
+        mut self,
+        entity_type: &'static str,
+        composer: Arc<dyn OutboundComposer>,
+    ) -> Self {
+        self.routes.push((entity_type, composer));
+        self
+    }
+}
+
+impl OutboundComposer for ComposerByEntity {
+    fn compose<'a>(&'a self, pool: &'a PgPool, message: &'a QueuedMessage) -> ComposeFuture<'a> {
+        match self
+            .routes
+            .iter()
+            .find(|(entity, _)| *entity == message.entity_type)
+        {
+            Some((_, composer)) => composer.compose(pool, message),
+            None => Box::pin(async { Err(ComposeError::Gone) }),
+        }
+    }
+}
+
+#[cfg(test)]
+mod composer_by_entity_tests {
+    use super::*;
+
+    /// Penyusun uji yang menandai dirinya di `data`.
+    struct Marker(&'static str);
+
+    impl OutboundComposer for Marker {
+        fn compose<'a>(&'a self, _pool: &'a PgPool, _m: &'a QueuedMessage) -> ComposeFuture<'a> {
+            let tag = self.0;
+            Box::pin(async move {
+                Ok(ComposedMessage {
+                    data: Sensitive::new(serde_json::json!({ "by": tag })),
+                    disclosure: None,
+                })
+            })
+        }
+    }
+
+    fn message(entity_type: &str) -> QueuedMessage {
+        QueuedMessage {
+            event_id: foundation::new_id(),
+            partner_id: foundation::new_id(),
+            message_type: OutboundMessageType::OrderPaid,
+            entity_type: entity_type.into(),
+            entity_id: foundation::new_id(),
+        }
+    }
+
+    // trace: TD-749 butir a / TD-732 (satu pekerja outbox untuk pesan korporat dan pasien; entitas tak dikenal tidak
+    // pernah dikirim)
+    #[tokio::test]
+    async fn messages_go_to_the_composer_of_their_entity_and_unknown_entities_are_dropped() {
+        let pool = sqlx::postgres::PgPoolOptions::new()
+            .acquire_timeout(std::time::Duration::from_millis(50))
+            .connect_lazy("postgres://uji@127.0.0.1:1/uji")
+            .unwrap();
+        let composer = ComposerByEntity::new()
+            .for_entity("corporate_order", Arc::new(Marker("corporate")))
+            .for_entity("patient_order", Arc::new(Marker("patient")))
+            .for_entity("patient_order", Arc::new(Marker("shadowed")));
+        for (entity, tag) in [
+            ("corporate_order", "corporate"),
+            ("patient_order", "patient"),
+        ] {
+            let got = composer
+                .compose(&pool, &message(entity))
+                .await
+                .ok()
+                .unwrap();
+            assert_eq!(got.data.expose()["by"], tag);
+        }
+        for entity in ["home_visit", "", "PATIENT_ORDER"] {
+            assert_eq!(
+                composer.compose(&pool, &message(entity)).await.err(),
+                Some(ComposeError::Gone)
+            );
+        }
+        assert_eq!(
+            ComposerByEntity::new()
+                .compose(&pool, &message("patient_order"))
+                .await
+                .err(),
+            Some(ComposeError::Gone)
+        );
+    }
+}
+
 #[cfg(test)]
 #[path = "../../../../../crates/smtp-submit/tests/common/mod.rs"]
 mod smtp_pki;

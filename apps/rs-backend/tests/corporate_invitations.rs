@@ -878,6 +878,40 @@ async fn hr_resend_follows_status_rate_limit_and_tenant_rules() {
     );
 }
 
+// trace: US-1908 AC1b (batas kirim ulang per perusahaan per hari: ditolak tanpa efek walau batas per peserta belum
+// tercapai; perusahaan lain punya anggaran sendiri)
+#[tokio::test]
+async fn hr_resend_stops_at_company_daily_limit_without_effect() {
+    let w =
+        world_with(InvitationSettings::new(SendAfter::Paid, Some(72), Some(5), Some(2)).unwrap())
+            .await;
+    let c = w.company().await;
+    let other = w.company().await;
+    let (order, people, _) = w.order(&c, 3).await;
+    w.mark_paid(order).await;
+    // Undangan pertama oleh sistem (dispatcher) tidak memakai anggaran kirim ulang HR.
+    w.round().await;
+    for p in &people[..2] {
+        let r = w.resend(&c.hr, order, p.id).await;
+        assert_eq!(r.status, 201, "{}", r.body);
+    }
+    let third = &people[2];
+    let before = w.invitations_of(order, third.id).await;
+    let r = w.resend(&c.hr, order, third.id).await;
+    assert_eq!((r.status, rc(&r)), (429, "3138".to_string()));
+    assert_eq!(w.invitations_of(order, third.id).await, before);
+    assert_eq!(
+        w.hr_invitation(&c.hr, order, third.id).await["status"],
+        "sent"
+    );
+
+    let (other_order, other_people, _) = w.order(&other, 1).await;
+    w.mark_paid(other_order).await;
+    w.round().await;
+    let r = w.resend(&other.hr, other_order, other_people[0].id).await;
+    assert_eq!(r.status, 201, "{}", r.body);
+}
+
 // trace: US-1908 AC1b (pengaturan belum diputuskan = tidak aktif, gagal-tertutup)
 #[tokio::test]
 async fn resend_is_unavailable_without_complete_settings() {

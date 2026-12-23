@@ -773,6 +773,7 @@ mod tests {
             | "corporate-fee-tax-treatments"
             | "corporate-payment-method-fees"
             | "patient-payment-method-fees"
+            | "patient-refund-queue"
             | "tax-settings"
             | "tax-rates"
             | "platform-tax-profiles"
@@ -849,7 +850,8 @@ mod tests {
         //   Pasien)
         // + 2 data diri subjek permintaan perbaikan khusus Petugas PDP (US-1603 AC5: baca, perbaiki; aplikasi Pasien)
         // + 3 pemantauan integrasi rekanan Super Admin atau Verifikator (US-1405: daftar, detail, ubah status)
-        assert_eq!(entries.len(), 179);
+        // + 1 antrean dana pasien yang perlu dikembalikan manual khusus Keuangan (TD-1205, KEPUTUSAN-2029; aplikasi Umum)
+        assert_eq!(entries.len(), 180);
         for ((method, path), policy) in entries {
             assert!(path.starts_with("/backoffice/v1/"), "{path}");
             // CR-063: setiap endpoint menyatakan aplikasi Back Office-nya (diperiksa terpisah dari sub-peran di bawah).
@@ -971,7 +973,9 @@ mod tests {
                     // CR-057 Paket 1C (US-1927): tarif biaya layanan pembayaran korporat diatur Keuangan.
                     || path == "/backoffice/v1/corporate-payment-method-fees"
                     // TD-749(g) (AB-12, ADR-015 butir 8): tarif segmen pasien diatur Keuangan.
-                    || path == "/backoffice/v1/patient-payment-method-fees";
+                    || path == "/backoffice/v1/patient-payment-method-fees"
+                    // TD-1205 (KEPUTUSAN-2029): antrean refund manual dana pasien hanya Keuangan; Super Admin ditolak.
+                    || path == "/backoffice/v1/patient-refund-queue";
                 let expected = if read {
                     Some(Policy::rs_admin(&[Finance, Verifier]))
                 } else if decide {

@@ -122,6 +122,9 @@ pub(super) struct OrderView {
     pub(super) care_recipient_name: Option<String>,
     /// Total yang dibayar (US-406 AC1) dari modul `payment`; `None` bila belum ada tangkapan dana. Diisi [`decorate`].
     pub(super) total_paid_idr: Option<i64>,
+    /// Pasien dapat membatalkan sekarang (KEPUTUSAN-2030, TD-1162): aturan yang sama dengan `POST .../cancel`
+    /// ([`super::cancel::patient_may_cancel`]). Diisi [`decorate`].
+    pub(super) can_cancel: bool,
 }
 
 pub(super) fn profile_err(e: ProfileError) -> OrderingError {
@@ -710,6 +713,7 @@ fn view(r: repo::OrderRow, partner: Option<PartnerCard>) -> Result<OrderView, Or
             .flatten(),
         care_recipient_name: None,
         total_paid_idr: None,
+        can_cancel: false,
     })
 }
 
@@ -734,9 +738,20 @@ async fn decorate(
     let totals = payment::patient_order_paid_totals(ctx.pool, &order_ids)
         .await
         .map_err(|_| OrderingError::Database)?;
+    // KEPUTUSAN-2030: instruksi bayar hanya relevan bagi pesanan yang statusnya masih dapat dibatalkan.
+    let cancellable: Vec<Uuid> = views
+        .iter()
+        .filter(|v| super::cancel::patient_may_cancel(v.status, false))
+        .map(|v| v.order_id)
+        .collect();
+    let blocked =
+        payment::patient_orders_with_active_instruction(ctx.pool, &cancellable, ctx.clock.now())
+            .await
+            .map_err(|_| OrderingError::Database)?;
     for v in views.iter_mut() {
         v.care_recipient_name = v.care_recipient_id.and_then(|id| names.get(&id).cloned());
         v.total_paid_idr = totals.get(&v.order_id).copied();
+        v.can_cancel = super::cancel::patient_may_cancel(v.status, blocked.contains(&v.order_id));
     }
     Ok(())
 }

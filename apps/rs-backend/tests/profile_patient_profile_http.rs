@@ -1510,3 +1510,27 @@ async fn withdrawn_or_restricted_account_cannot_change_profile_addresses_or_iden
         assert_eq!(r.status, 201, "{}", r.body);
     }
 }
+
+// trace: TD-1161, US-1601 AC2, US-1603 AC6, KEPUTUSAN-2260: pembatasan yang sedang berjalan (baris patient terkunci,
+// belum commit) saat pengajuan identitas dikirim: pengajuan menunggu kunci di transaksinya, melihat status sesudah
+// commit, dan ditolak 3229 tanpa efek (tanpa permintaan verifikasi baru).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn restriction_in_progress_wins_over_a_concurrent_identity_submission() {
+    let _g = SERIAL.lock().await;
+    let f = Fixture::new().await;
+    let p = new_patient(f.pool()).await;
+    let t = f.token(&p);
+    let cr = p.owner_care_recipient_id;
+    let submit_path = format!("/patient/v1/care-recipients/{cr}/identity-submissions");
+    let slot = f.env.uploaded_slot(p.account_id).await;
+    let body = json!({ "nik": synthetic_nik(), "upload_slot_id": slot.hyphenated().to_string() });
+    let before = identity_support::request_count(f.pool(), cr).await;
+    let (tx, xid) =
+        identity_support::pending_processing_change(f.pool(), p.account_id, "restricted").await;
+    let (r, ()) = tokio::join!(f.send("POST", &submit_path, &t, Some(&body)), async {
+        identity_support::wait_for_row_lock_waiter(f.pool(), &xid).await;
+        tx.commit().await.unwrap();
+    });
+    assert_eq!((r.status, code(&r).as_str()), (409, "3229"), "{}", r.body);
+    assert_eq!(identity_support::request_count(f.pool(), cr).await, before);
+}

@@ -45,8 +45,9 @@ use super::profile_rules::{Errors, normalize_name, parse_sex, requires_reverific
 use super::repo::{self, EventDetails, IvrStatusStore, NewIdentityDocument, RecipientNik};
 use super::service::{
     RequestEvent, actor, audit_context, audited_error, client_ip, crypto_error, discard,
-    owned_recipient, request_event, require_processing_allowed, require_processing_allowed_in_tx,
-    require_profile_confirmed, status_change, today_wib, transition_error,
+    lock_processing_allowed_in_tx, owned_recipient, request_event, require_processing_allowed,
+    require_processing_allowed_in_tx, require_profile_confirmed, status_change, today_wib,
+    transition_error,
 };
 use crate::modules::ordering::api::{self as ordering, OrderingError};
 use crate::modules::platform::api::{self as files, FileContainer, UploadPurpose};
@@ -613,6 +614,9 @@ pub(super) async fn update(
 
     let result = in_audited_tx(&s.pool, s.clock.as_ref(), move |conn| {
         Box::pin(async move {
+            // TD-1160: gerbang diulang di transaksi (baris patient dikunci bersama sebelum baris anggota keluarga), jadi
+            // tarik persetujuan/pembatasan yang berjalan bersamaan tidak terlewat.
+            lock_processing_allowed_in_tx(conn, account_id).await?;
             let before = family_repo::lock_family_member(conn, care_recipient_id)
                 .await?
                 .ok_or(ProfileError::NotFound)?;

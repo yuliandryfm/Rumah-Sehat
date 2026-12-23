@@ -197,6 +197,10 @@ pub(super) struct RegistrationDto {
     /// Kode check-in 8 karakter (US-403); hanya saat `confirmed`.
     #[schema(required, example = "2HQ8WN4K")]
     pub(super) check_in_code: Option<String>,
+    /// `true` = pasien dapat membatalkan sekarang (`POST .../{order_id}/cancel`): status `awaiting_payment` dan tidak ada
+    /// instruksi pembayaran (VA/QRIS) yang masih berlaku. Selama instruksi masih berlaku `false`; tombol batal
+    /// disembunyikan (KEPUTUSAN-2030).
+    pub(super) can_cancel: bool,
     #[schema(format = DateTime)]
     pub(super) created_at: String,
 }
@@ -227,6 +231,7 @@ impl RegistrationDto {
             tax_pending: v.tax_pending,
             payment_due_at: v.payment_due_at.map(ts).transpose()?,
             check_in_code: v.check_in_code,
+            can_cancel: v.can_cancel,
             created_at: ts(v.created_at)?,
         })
     }

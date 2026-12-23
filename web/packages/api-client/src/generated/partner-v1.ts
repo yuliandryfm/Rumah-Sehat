@@ -424,6 +424,78 @@ export interface components {
             metadata: components["schemas"]["SuccessMetadata"];
         };
         /**
+         * @description Objek `data` webhook `order_paid` untuk pendaftaran klinik/lab pasien (US-402 AC2; ADR-014 butir 2). Badan webhook:
+         *     `{"event_id": UUID, "message_type": "order_paid", "occurred_at": RFC 3339, "data": <objek ini>}`, ditandatangani
+         *     HMAC-SHA256 atas `<x-rs-timestamp>.<badan>` di header `x-rs-signature` (`v1=<hex>`); header `idempotency-key` =
+         *     `event_id` (kiriman ulang membawa `event_id` yang sama; tolak duplikat). Pesan lebih tua dari 5 menit ditolak.
+         *     Tanpa data pribadi pasien (KEPUTUSAN-2031); data penerima minimal menunggu L-08.
+         */
+        PatientRegistrationPaidData: {
+            /**
+             * @description ID penahanan dari jawaban pemeriksaan sebelum bayar; `null` bila tidak tersimpan lagi.
+             * @example H-1
+             */
+            hold_id: string | null;
+            /**
+             * @description Jenis pendaftaran.
+             * @example clinic_registration
+             */
+            order_kind: string;
+            /**
+             * @description Nomor pesanan Ruang Sehat (dipakai juga di hasil lab dan jawaban status check-in).
+             * @example RS-270301-7KQ2MX
+             */
+            order_number: string;
+            /**
+             * Format: date-time
+             * @description Waktu pesanan menjadi "Terkonfirmasi" (UTC).
+             * @example 2027-02-27T03:00:00Z
+             */
+            paid_at: string;
+            /**
+             * @description Selalu `paid`.
+             * @example paid
+             */
+            payment_status: string;
+            /** @description Jadwal. */
+            schedule: components["schemas"]["PatientRegistrationSchedule"];
+            /**
+             * @description ID layanan di sistem rekanan.
+             * @example svc-umum
+             */
+            service_external_id: string;
+            /**
+             * @description Nama layanan saat dipesan.
+             * @example Pemeriksaan umum
+             */
+            service_name: string;
+            /**
+             * @description ID slot di sistem rekanan.
+             * @example slot-20270301-0900
+             */
+            slot_external_id: string;
+        };
+        /** @description Jadwal pendaftaran di pesan `order_paid`. */
+        PatientRegistrationSchedule: {
+            /**
+             * Format: date-time
+             * @description Akhir jadwal (UTC).
+             * @example 2027-03-01T02:30:00Z
+             */
+            ends_at: string;
+            /**
+             * Format: date-time
+             * @description Mulai jadwal (UTC).
+             * @example 2027-03-01T02:00:00Z
+             */
+            starts_at: string;
+            /**
+             * @description Zona waktu jadwal (IANA) dari rekanan.
+             * @example Asia/Jakarta
+             */
+            time_zone: string;
+        };
+        /**
          * @description Pesan perubahan slot: 1-500 butir gabungan `upserts` dan `removals`, ID slot tidak berulang. Tanpa `partner_id`:
          *     rekanan dari kredensial.
          */

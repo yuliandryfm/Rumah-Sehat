@@ -104,6 +104,21 @@ pub async fn patient_order_instruction_on_cancel_in_tx(
         PaymentError::Database
     })
 }
+/// Pesanan pasien di antara `order_ids` yang instruksi pembayarannya masih berlaku pada `now`, sehingga pasien belum
+/// dapat membatalkannya (KEPUTUSAN-2030/2240; aturan yang sama dengan pembatalan). Hanya baca; galat apa pun =
+/// [`PaymentError::Database`].
+pub async fn patient_orders_with_active_instruction(
+    pool: &sqlx::PgPool,
+    order_ids: &[foundation::Uuid],
+    now: time::OffsetDateTime,
+) -> Result<std::collections::HashSet<foundation::Uuid>, PaymentError> {
+    super::patient_payment::orders_with_active_instruction(pool, order_ids, now)
+        .await
+        .map_err(|e| {
+            tracing::warn!(error = %e, "patient_order_active_instruction_read_failed");
+            PaymentError::Database
+        })
+}
 pub use super::patient_payment_sink::PatientPaymentSink;
 pub use super::reference::{GatewayOrderRef, InvalidOrderRef, PaymentChannel, classify};
 pub use super::service::Ingested;

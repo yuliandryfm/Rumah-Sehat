@@ -18,7 +18,12 @@ pub use super::lab_link::{
     lab_registration_owner, lab_registrations_of_patient, lock_partner_lab_registration,
     partner_lab_registration,
 };
-pub use super::order_ref::{PatientOrderRef, patient_order_ref};
+pub use super::order_ref::{
+    FinanceOrderRef, PatientOrderRef, finance_order_refs, patient_order_ref,
+};
+pub use super::partner_message::{
+    PatientOrderComposer, PatientRegistrationPaidData, PatientRegistrationSchedule,
+};
 pub use super::payment_link::{
     CancellationTerms, ElapsedHoldExpiry, LockedFee, LockedRegistration, PATIENT_ORDER_ENTITY,
     PaidConfirmation, PayableKind, PayableRegistration, PriceSource, ReceiptPricing,

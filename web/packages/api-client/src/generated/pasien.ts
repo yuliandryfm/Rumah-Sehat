@@ -3675,6 +3675,12 @@ export interface components {
         /** @description Pendaftaran klinik/lab milik pemanggil. */
         RegistrationDto: {
             /**
+             * @description `true` = pasien dapat membatalkan sekarang (`POST .../{order_id}/cancel`): status `awaiting_payment` dan tidak ada
+             *     instruksi pembayaran (VA/QRIS) yang masih berlaku. Selama instruksi masih berlaku `false`; tombol batal
+             *     disembunyikan (KEPUTUSAN-2030).
+             */
+            can_cancel: boolean;
+            /**
              * @description Penerima layanan. Pendaftaran selalu punya penerima; ID tetap terisi walau anggota keluarga sudah dihapus dari
              *     akun (riwayat tetap dapat dilihat, US-109 AC3), tetapi ID itu tidak lagi dapat dipakai sebagai filter
              *     `care_recipient_id` riwayat (`3001`).

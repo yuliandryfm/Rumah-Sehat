@@ -2811,6 +2811,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/backoffice/v1/patient-refund-queue": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Dana pasien yang masuk tetapi tidak menjadi pembayaran pesanan (RF-12, RF-13, RF-14), terbaru dulu, berpaginasi
+         *     cursor (TD-1205). Sampai mesin refund ada, Keuangan mengembalikan dana ini secara manual lewat payment gateway
+         *     (KEPUTUSAN-2029); antrean tidak mencatat penyelesaian.
+         */
+        get: operations["patient_refund_queue_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/backoffice/v1/payment-allocations/{b2b_payment_allocation_id}/decision": {
         parameters: {
             query?: never;
@@ -7825,6 +7846,89 @@ export interface components {
          * @enum {string}
          */
         RecoveryStatusDto: "new" | "awaiting_verification" | "verified" | "approved" | "executed" | "rejected" | "cancelled" | "expired" | "closed_abuse";
+        /**
+         * @description Kasus refund (PRD §3.5): `rf_12` pembayaran ganda, `rf_13` dana sesudah pesanan kedaluwarsa tanpa slot/stok,
+         *     `rf_14` nominal berbeda dari total pesanan.
+         * @enum {string}
+         */
+        RefundCaseDto: "rf_12" | "rf_13" | "rf_14";
+        /** @description `data` daftar berpaginasi kursor, sama dengan `envelope::ItemPage`. */
+        RefundQueueData: {
+            /** @description Apakah masih ada data setelah halaman ini. */
+            has_more: boolean;
+            items: components["schemas"]["RefundQueueItemDto"][];
+            /** @description Cursor halaman berikutnya; `null` bila tidak ada. */
+            next_cursor: string | null;
+        };
+        /** @description Respons satu halaman antrean dana pasien yang perlu dikembalikan. */
+        RefundQueueEnvelope: {
+            data: components["schemas"]["RefundQueueData"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /** @description Satu dana pasien yang perlu dikembalikan. Nominal yang dikembalikan = seluruh `amount_received_idr` (PRD §3.5). */
+        RefundQueueItemDto: {
+            /**
+             * Format: int64
+             * @description Dana yang diterima (Rupiah) = nominal yang dikembalikan.
+             */
+            amount_received_idr: number;
+            /**
+             * Format: int64
+             * @description Total percobaan pembayaran yang dibayar (Rupiah); berbeda dari dana yang diterima pada `rf_14`.
+             */
+            expected_amount_idr: number;
+            /**
+             * @description Referensi pembayaran di dasbor payment gateway (`PP-YYMMDD-XXXXXX`, nomor invoice DOKU).
+             * @example PP-270301-4H8T2W
+             */
+            gateway_order_ref: string;
+            /**
+             * @description Penyedia: `doku` atau `doku_simulation` (bukan dana sungguhan).
+             * @example doku
+             */
+            gateway_provider: string;
+            /** @description ID transaksi penyedia bila ada. */
+            gateway_transaction_ref?: string | null;
+            order: components["schemas"]["RefundQueueOrderDto"];
+            /**
+             * @description Kode metode DOKU Checkout, misalnya `QRIS`.
+             * @example QRIS
+             */
+            payment_method_code: string;
+            payment_receipt_id: string;
+            /**
+             * Format: date-time
+             * @description Waktu dana dibenarkan cek status payment gateway.
+             */
+            received_at: string;
+            /**
+             * Format: date-time
+             * @description Waktu dana dicatat Ruang Sehat (urutan antrean).
+             */
+            recorded_at: string;
+            refund_case: components["schemas"]["RefundCaseDto"];
+        };
+        /** @description Pesanan asal dana (tanpa data pasien atau penerima layanan). */
+        RefundQueueOrderDto: {
+            order_id: string;
+            /**
+             * @description Jenis pesanan (`consultation`, `clinic_registration`, `lab_registration`, `home_visit`, `product`).
+             * @example clinic_registration
+             */
+            order_kind: string;
+            /**
+             * @description Nomor pesanan `RS-YYMMDD-XXXXXX`.
+             * @example RS-270301-7K2M9Q
+             */
+            order_number: string;
+            /** @description Nama tampilan rekanan pelaksana. */
+            partner_name: string;
+            /**
+             * @description Status pesanan kini (kode PRD §3.6).
+             * @example expired
+             */
+            status: string;
+        };
         /**
          * @description Alasan penolakan (daftar teknis sementara, KEPUTUSAN-957).
          * @enum {string}
@@ -21839,6 +21943,72 @@ export interface operations {
                 };
             };
             /** @description 1001: isian tidak valid (kode metode, komponen tarif, QRIS dibebankan ke pasien, metode lain dipotong dari bagian rekanan, tanggal lampau). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    patient_refund_queue_list: {
+        parameters: {
+            query?: {
+                /**
+                 * @description Hanya satu kasus: `rf_12`, `rf_13`, atau `rf_14`. Kosong = semua.
+                 * @example rf_14
+                 */
+                refund_case?: string;
+                /** @description Cursor dari `data.next_cursor` halaman sebelumnya (opaque). */
+                cursor?: string;
+                /** @description Jumlah item (1-100, bawaan 20). */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Satu halaman antrean. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RefundQueueEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan Keuangan. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 1001: parameter tidak valid (kasus, cursor, atau jumlah item). */
             422: {
                 headers: {
                     [name: string]: unknown;

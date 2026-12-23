@@ -19,6 +19,9 @@
 //! A12.1-A12.6): ringkasan pembayaran dengan biaya metode segmen pasien (AB-12), percobaan dengan harga terkunci
 //! (`ordering::api`, DD A8.6), penerima kanal pasien pemroses notifikasi, dan halaman bayar simulasi. Job kedaluwarsa
 //! PB-07 (`patient_payment_expiry`, TD-749 butir d) dan bukti pembayaran (`patient_payment_receipt`, US-804).
+//!
+//! TD-1205 (TD-749(c) bagian manual, KEPUTUSAN-2029): antrean Keuangan dana pasien yang perlu dikembalikan secara manual
+//! (`refund_queue*`, RF-12/RF-13/RF-14), hanya membaca, sampai mesin refund ada.
 
 use crate::app::AppState;
 use authz::PolicyRouter;
@@ -46,6 +49,9 @@ mod patient_payment_repo;
 mod patient_payment_sink;
 mod policy;
 mod reference;
+mod refund_queue;
+mod refund_queue_http;
+mod refund_queue_repo;
 mod repo;
 mod service;
 
@@ -54,9 +60,10 @@ pub(crate) fn webhook_router() -> PolicyRouter<AppState> {
     http::router()
 }
 
-/// Rute Back Office tarif biaya layanan pembayaran korporat (`openapi/backoffice.json`).
+/// Rute Back Office tarif biaya layanan pembayaran dan antrean dana pasien yang perlu dikembalikan
+/// (`openapi/backoffice.json`).
 pub(crate) fn backoffice_router() -> PolicyRouter<AppState> {
-    fee_http::router()
+    fee_http::router().merge(refund_queue_http::router())
 }
 
 /// Rute aplikasi pasien pembayaran pesanan (`openapi/pasien.json`, US-802 slice 2).

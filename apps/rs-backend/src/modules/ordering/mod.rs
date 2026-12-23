@@ -10,6 +10,7 @@
 //! US-304: pasien memesan sesi konsultasi (`POST /patient/v1/consultation-bookings`, ADR-038): slot milik Ruang Sehat
 //! ditahan sampai batas bayar, sesi dan dua DEK wadahnya ditulis lewat `consultation::api`, harga dari tarif tenaga
 //! kesehatan + margin klinik; pembayaran lewat jalur pasien yang sama.
+//! Isi pesan "pesanan terbayar" ke rekanan (`PatientOrderComposer`, TD-749 butir a; tanpa data pribadi, KEPUTUSAN-2031).
 //! Modul kritis T1 (harga dan penahanan rekanan). Submodul privat (coding-standards §1.3); hanya `api` terlihat.
 
 pub mod api;
@@ -30,6 +31,7 @@ mod http;
 mod lab_link;
 mod order_ref;
 mod order_ref_repo;
+mod partner_message;
 mod payment_link;
 mod payment_repo;
 mod policy;

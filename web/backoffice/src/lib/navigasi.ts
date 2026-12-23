@@ -91,6 +91,8 @@ export const ITEM_NAV: readonly ItemNav[] = [
   { href: "/penutupan-pesanan", label: "Penutupan pesanan", labelPendek: "Penutupan", untuk: ["Keuangan"], aplikasi: "general" },
   { href: "/persetujuan-keuangan", label: "Persetujuan Keuangan", labelPendek: "Persetujuan", untuk: ["Keuangan", "Super Admin"], aplikasi: "general" },
   { href: "/rekonsiliasi-pembayaran", label: "Rekonsiliasi pembayaran", labelPendek: "Rekonsiliasi", untuk: ["Keuangan"], aplikasi: "general" },
+  // TD-1205 (KEPUTUSAN-2029): dana pasien yang perlu dikembalikan manual sampai mesin refund ada.
+  { href: "/refund-pasien", label: "Refund pasien manual", labelPendek: "Refund", untuk: ["Keuangan"], aplikasi: "general" },
   { href: "/pendaftaran-rekanan", label: "Pendaftaran rekanan", labelPendek: "Pendaftaran", untuk: ["Verifikator"], aplikasi: "partner_portal" },
   { href: "/verifikasi-nakes", label: "Verifikasi tenaga kesehatan", labelPendek: "Tenaga kesehatan", untuk: ["Verifikator"], aplikasi: "practitioner_app" },
   { href: "/rekanan-keuangan", label: "Keuangan rekanan", labelPendek: "Rekanan", untuk: ["Keuangan", "Verifikator"], aplikasi: "partner_portal" },

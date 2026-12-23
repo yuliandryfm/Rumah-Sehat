@@ -794,6 +794,33 @@ pub enum InstructionOnCancel {
     LapsedClosed(Box<AuditEvent>),
 }
 
+/// Aturan tunggal KEPUTUSAN-2030/2240: instruksi `pending` yang masa berlakunya `expires_at` belum lewat pada `now`
+/// menahan pembatalan pasien. Dipakai pembatalan ([`instruction_on_cancel_in_tx`]) dan penanda `can_cancel` detail
+/// pendaftaran ([`orders_with_active_instruction`]), sehingga keduanya tidak pernah berbeda.
+pub(super) fn instruction_blocks_cancel(expires_at: OffsetDateTime, now: OffsetDateTime) -> bool {
+    expires_at > now
+}
+
+/// Pesanan di antara `order_ids` yang instruksi pembayarannya masih menahan pembatalan pasien pada `now`
+/// ([`instruction_blocks_cancel`]). Hanya baca, tanpa kunci: penanda tampilan; pembatalan tetap memeriksa ulang di
+/// transaksinya.
+pub(super) async fn orders_with_active_instruction(
+    pool: &sqlx::PgPool,
+    order_ids: &[Uuid],
+    now: OffsetDateTime,
+) -> Result<std::collections::HashSet<Uuid>, E> {
+    if order_ids.is_empty() {
+        return Ok(std::collections::HashSet::new());
+    }
+    Ok(repo::pending_expiries(pool, order_ids)
+        .await
+        .map_err(dbe)?
+        .into_iter()
+        .filter(|r| instruction_blocks_cancel(r.expires_at, now))
+        .map(|r| r.patient_order_id)
+        .collect())
+}
+
 /// Memeriksa (dan merapikan) instruksi pembayaran pesanan `order_id` di transaksi pembatalan pasien `conn`. Pemanggil
 /// sudah mengunci proyeksi pesanan (`FOR UPDATE`, urutan kunci sama dengan pembuatan percobaan dan penerima notifikasi),
 /// sehingga percobaan baru tidak dapat dibuat bersamaan. `now` dari `Clock` (pembanding sama dengan [`start`]).
@@ -811,7 +838,7 @@ pub(super) async fn instruction_on_cancel_in_tx(
     else {
         return Ok(InstructionOnCancel::Absent);
     };
-    if open.expires_at > now {
+    if instruction_blocks_cancel(open.expires_at, now) {
         return Ok(InstructionOnCancel::Active);
     }
     let reason = "instruction_expired";

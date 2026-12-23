@@ -17217,6 +17217,107 @@
         ]
       }
     },
+    "/backoffice/v1/patient-refund-queue": {
+      "get": {
+        "tags": [
+          "payment-refund"
+        ],
+        "summary": "Dana pasien yang masuk tetapi tidak menjadi pembayaran pesanan (RF-12, RF-13, RF-14), terbaru dulu, berpaginasi\ncursor (TD-1205). Sampai mesin refund ada, Keuangan mengembalikan dana ini secara manual lewat payment gateway\n(KEPUTUSAN-2029); antrean tidak mencatat penyelesaian.",
+        "operationId": "patient_refund_queue_list",
+        "parameters": [
+          {
+            "name": "refund_case",
+            "in": "query",
+            "description": "Hanya satu kasus: `rf_12`, `rf_13`, atau `rf_14`. Kosong = semua.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 8
+            },
+            "example": "rf_14"
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Cursor dari `data.next_cursor` halaman sebelumnya (opaque).",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 80
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Jumlah item (1-100, bawaan 20).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "maximum": 100,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Satu halaman antrean.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefundQueueEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan Keuangan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "1001: parameter tidak valid (kasus, cursor, atau jumlah item).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/backoffice/v1/payment-allocations/{b2b_payment_allocation_id}/decision": {
       "post": {
         "tags": [
@@ -29985,6 +30086,163 @@
           "closed_abuse"
         ]
       },
+      "RefundCaseDto": {
+        "type": "string",
+        "description": "Kasus refund (PRD §3.5): `rf_12` pembayaran ganda, `rf_13` dana sesudah pesanan kedaluwarsa tanpa slot/stok,\n`rf_14` nominal berbeda dari total pesanan.",
+        "enum": [
+          "rf_12",
+          "rf_13",
+          "rf_14"
+        ]
+      },
+      "RefundQueueData": {
+        "type": "object",
+        "description": "`data` daftar berpaginasi kursor, sama dengan `envelope::ItemPage`.",
+        "required": [
+          "items",
+          "next_cursor",
+          "has_more"
+        ],
+        "properties": {
+          "has_more": {
+            "type": "boolean",
+            "description": "Apakah masih ada data setelah halaman ini."
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RefundQueueItemDto"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Cursor halaman berikutnya; `null` bila tidak ada."
+          }
+        }
+      },
+      "RefundQueueEnvelope": {
+        "type": "object",
+        "description": "Respons satu halaman antrean dana pasien yang perlu dikembalikan.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/RefundQueueData"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "RefundQueueItemDto": {
+        "type": "object",
+        "description": "Satu dana pasien yang perlu dikembalikan. Nominal yang dikembalikan = seluruh `amount_received_idr` (PRD §3.5).",
+        "required": [
+          "payment_receipt_id",
+          "refund_case",
+          "recorded_at",
+          "received_at",
+          "amount_received_idr",
+          "expected_amount_idr",
+          "gateway_provider",
+          "gateway_order_ref",
+          "payment_method_code",
+          "order"
+        ],
+        "properties": {
+          "amount_received_idr": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Dana yang diterima (Rupiah) = nominal yang dikembalikan."
+          },
+          "expected_amount_idr": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Total percobaan pembayaran yang dibayar (Rupiah); berbeda dari dana yang diterima pada `rf_14`."
+          },
+          "gateway_order_ref": {
+            "type": "string",
+            "description": "Referensi pembayaran di dasbor payment gateway (`PP-YYMMDD-XXXXXX`, nomor invoice DOKU).",
+            "example": "PP-270301-4H8T2W"
+          },
+          "gateway_provider": {
+            "type": "string",
+            "description": "Penyedia: `doku` atau `doku_simulation` (bukan dana sungguhan).",
+            "example": "doku"
+          },
+          "gateway_transaction_ref": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "ID transaksi penyedia bila ada."
+          },
+          "order": {
+            "$ref": "#/components/schemas/RefundQueueOrderDto"
+          },
+          "payment_method_code": {
+            "type": "string",
+            "description": "Kode metode DOKU Checkout, misalnya `QRIS`.",
+            "example": "QRIS"
+          },
+          "payment_receipt_id": {
+            "type": "string"
+          },
+          "received_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Waktu dana dibenarkan cek status payment gateway."
+          },
+          "recorded_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Waktu dana dicatat Ruang Sehat (urutan antrean)."
+          },
+          "refund_case": {
+            "$ref": "#/components/schemas/RefundCaseDto"
+          }
+        }
+      },
+      "RefundQueueOrderDto": {
+        "type": "object",
+        "description": "Pesanan asal dana (tanpa data pasien atau penerima layanan).",
+        "required": [
+          "order_id",
+          "order_number",
+          "order_kind",
+          "status",
+          "partner_name"
+        ],
+        "properties": {
+          "order_id": {
+            "type": "string"
+          },
+          "order_kind": {
+            "type": "string",
+            "description": "Jenis pesanan (`consultation`, `clinic_registration`, `lab_registration`, `home_visit`, `product`).",
+            "example": "clinic_registration"
+          },
+          "order_number": {
+            "type": "string",
+            "description": "Nomor pesanan `RS-YYMMDD-XXXXXX`.",
+            "example": "RS-270301-7K2M9Q"
+          },
+          "partner_name": {
+            "type": "string",
+            "description": "Nama tampilan rekanan pelaksana."
+          },
+          "status": {
+            "type": "string",
+            "description": "Status pesanan kini (kode PRD §3.6).",
+            "example": "expired"
+          }
+        }
+      },
       "RejectReasonDto": {
         "type": "string",
         "description": "Alasan penolakan (daftar teknis sementara, KEPUTUSAN-957).",
@@ -32077,6 +32335,10 @@
     {
       "name": "payment-fee",
       "description": "Tarif biaya layanan pembayaran per metode untuk segmen korporat dan pasien, diatur Keuangan (US-1927, ADR-036 butir 5; TD-749(g), AB-12)"
+    },
+    {
+      "name": "payment-refund",
+      "description": "Antrean Keuangan dana pasien yang perlu dikembalikan secara manual (RF-12, RF-13, RF-14) sampai mesin refund ada (TD-1205, KEPUTUSAN-2029)"
     },
     {
       "name": "business-parameter",

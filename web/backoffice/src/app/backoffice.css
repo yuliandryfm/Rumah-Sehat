@@ -733,3 +733,18 @@ a.bo-app-kartu:focus-visible { box-shadow: var(--focus-ring); }
 /* US-1101 AC1: keterangan gambar terpasang di editor konten (ikon + teks, bukan warna saja). */
 .bo-gambar-terpasang { display: flex; gap: var(--s2); align-items: flex-start; margin: 0; padding: 10px 12px; border-radius: 8px; background: var(--c-mint); color: var(--c-text-primary); font-size: var(--t-body-sm-size); line-height: var(--t-body-sm-line); overflow-wrap: anywhere; }
 .bo-gambar-terpasang svg { flex: none; color: var(--c-primary-strong); margin-top: 1px; }
+/* TD-1205: antrean refund pasien manual. Desktop: kolom kasus dan pesanan boleh terlipat, referensi tetap satu baris;
+   ponsel: kartu (nominal di kanan atas, pesanan, referensi, waktu). */
+.bo-tabel--refund .bo-sel-kasus { min-width: 220px; }
+.bo-tabel--refund .bo-sel-kasus .bo-sub { margin-top: 4px; max-width: 32ch; }
+.bo-tabel--refund .bo-sel-pesanan { font-weight: 400; }
+@media (max-width: 767px) {
+  .bo-tabel--refund tbody tr { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "kasus jumlah" "pesanan pesanan" "bayar bayar" "terima terima"; }
+  .bo-tabel--refund .bo-sel-kasus { grid-area: kasus; min-width: 0; }
+  .bo-tabel--refund .bo-sel-kasus .bo-sub { max-width: none; }
+  .bo-tabel--refund .bo-sel-jumlah { grid-area: jumlah; text-align: right; align-self: start; }
+  .bo-tabel--refund .bo-sel-pesanan { grid-area: pesanan; }
+  .bo-tabel--refund .bo-sel-bayar { grid-area: bayar; }
+  .bo-tabel--refund .bo-sel-bayar .bo-sel-ref { white-space: normal; overflow-wrap: anywhere; }
+  .bo-tabel--refund .bo-sel-terima { grid-area: terima; color: var(--c-text-secondary); font-size: 13px; }
+}

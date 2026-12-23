@@ -9,6 +9,12 @@ pub(super) fn payment_method_fees() -> Policy {
     Policy::rs_admin(&[AdminSubRole::Finance])
 }
 
+/// Antrean dana pasien yang perlu dikembalikan secara manual (TD-1205, KEPUTUSAN-2029): hanya Keuangan (US-808
+/// "Sebagai Keuangan"; refund diproses Keuangan). Sub-peran lain `403` (tercatat middleware), realm lain `401`.
+pub(super) fn refund_queue() -> Policy {
+    Policy::rs_admin(&[AdminSubRole::Finance])
+}
+
 /// Pembayaran pesanan pasien (`/patient/v1/clinic-lab-registrations/{order_id}/payment-*`, `/patient/v1/payment-
 /// simulations`, US-802 slice 2): hanya akun berjenis pasien. Kepemilikan pesanan diperiksa per objek di service (KU-03:
 /// milik akun lain = 404).

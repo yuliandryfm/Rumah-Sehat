@@ -204,6 +204,23 @@ pub async fn processing_status(
     }
 }
 
+/// Status pemrosesan pasien akun `account_id` dengan baris `patient` dikunci `FOR SHARE` di transaksi pemanggil
+/// (gerbang perubahan data di transaksi, TD-1160/TD-1161). `None` bila akun tanpa pasien atau pasiennya terhapus.
+pub(super) async fn share_locked_processing_status(
+    conn: &mut PgConnection,
+    account_id: Uuid,
+) -> Result<Option<ProcessingStatus>, ProcessingStatusError> {
+    let s = processing_repo::share_lock_status_of_account(&mut *conn, account_id)
+        .await
+        .map_err(|_| ProcessingStatusError::Database)?;
+    match s {
+        None => Ok(None),
+        Some(s) => ProcessingStatus::parse(&s)
+            .map(Some)
+            .ok_or(ProcessingStatusError::Corrupt),
+    }
+}
+
 /// Butir persetujuan utama pasien `patient_id` ditarik oleh akun `actor_account_id` (US-1601 AC2): status
 /// `normal` menjadi `consent_withdrawn` di transaksi pemanggil; status lain tidak diubah.
 pub async fn mark_primary_consent_withdrawn(

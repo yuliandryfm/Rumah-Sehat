@@ -112,6 +112,28 @@ pub(super) async fn pending_attempt(
     .await
 }
 
+/// Masa berlaku instruksi `pending` per pesanan di antara `order_ids` (paling banyak satu per pesanan,
+/// `uqp_payment_attempt_state_pending`); pesanan tanpa instruksi `pending` tidak ada di hasil. Tanpa kunci.
+pub(super) struct PendingExpiryRow {
+    pub(super) patient_order_id: Uuid,
+    pub(super) expires_at: OffsetDateTime,
+}
+
+pub(super) async fn pending_expiries(
+    pool: &PgPool,
+    order_ids: &[Uuid],
+) -> Result<Vec<PendingExpiryRow>, sqlx::Error> {
+    sqlx::query_as!(
+        PendingExpiryRow,
+        "SELECT s.patient_order_id, a.expires_at \
+           FROM app.payment_attempt a JOIN app.payment_attempt_state s ON s.payment_attempt_id = a.id \
+          WHERE s.patient_order_id = ANY($1::uuid[]) AND s.status = 'pending'",
+        order_ids,
+    )
+    .fetch_all(pool)
+    .await
+}
+
 /// Jam database transaksi.
 pub(super) async fn db_now(conn: &mut PgConnection) -> Result<OffsetDateTime, sqlx::Error> {
     sqlx::query_scalar!(r#"SELECT now() AS "t!""#)

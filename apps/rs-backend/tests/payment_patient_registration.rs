@@ -2190,6 +2190,16 @@ async fn patient_cancels_an_unpaid_registration_and_other_states_or_owners_are_r
     assert_eq!(w.order_status(o.id).await.0, "awaiting_payment");
     assert_eq!(w.holds(o.id).await, 1);
     assert_eq!(w.events_of(&id).await.len(), before);
+    // TD-1162: "Menunggu pembayaran" tanpa instruksi bayar = dapat dibatalkan (detail dan riwayat).
+    let r = w.get(&p, &format!("{BOOK}/{}", o.id)).await;
+    assert_eq!(r.json()["data"]["can_cancel"], true, "{}", r.body);
+    let r = w.get(&p, BOOK).await;
+    let listed = r.json()["data"]["items"].as_array().unwrap().clone();
+    let mine = listed
+        .iter()
+        .find(|i| i["order_id"] == id.as_str())
+        .unwrap();
+    assert_eq!(mine["can_cancel"], true, "{mine}");
 
     // Pemilik membatalkan: Dibatalkan pasien oleh pasien, penahanan dilepas, E-09 lengkap.
     let r = w.cancel(&p, o.id).await;
@@ -2201,6 +2211,7 @@ async fn patient_cancels_an_unpaid_registration_and_other_states_or_owners_are_r
     assert!(d["check_in_code"].is_null(), "{d}");
     assert!(d["payment_due_at"].is_null(), "{d}");
     assert!(d["total_paid_idr"].is_null(), "{d}");
+    assert_eq!(d["can_cancel"], false, "{d}");
     assert_eq!(
         w.order_status(o.id).await,
         ("cancelled_by_patient".to_string(), "patient".to_string())
@@ -2292,9 +2303,12 @@ async fn patient_cancels_an_unpaid_registration_and_other_states_or_owners_are_r
         .unwrap_or_else(|| panic!("kode check-in tidak tampil: {}", r.body))
         .to_string();
     assert_eq!(code.len(), 8, "{code}");
+    // TD-1162: sudah dibayar, dibatalkan, atau kedaluwarsa = tidak dapat dibatalkan pasien.
+    assert_eq!(r.json()["data"]["can_cancel"], false, "{}", r.body);
     for gone in [o.id, fresh.id] {
         let r = w.get(&p, &format!("{BOOK}/{gone}")).await;
         assert!(r.json()["data"]["check_in_code"].is_null(), "{}", r.body);
+        assert_eq!(r.json()["data"]["can_cancel"], false, "{}", r.body);
     }
 
     // Pesanan anggota keluarga di akun yang sama dibatalkan pemilik akun; pasien lain tetap 404.
@@ -2358,6 +2372,18 @@ async fn cancel_waits_for_an_active_payment_instruction_and_late_funds_stay_unco
     let reference = w.attempt_ref(&attempt).await;
     let before = w.events_of(&id).await.len() + w.events_of(&attempt).await.len();
 
+    // TD-1162 (KEPUTUSAN-2030): selama instruksi masih berlaku tombol batal disembunyikan (detail dan riwayat).
+    let r = w.get(&p, &format!("{BOOK}/{}", o.id)).await;
+    assert_eq!(r.json()["data"]["status"], "awaiting_payment", "{}", r.body);
+    assert_eq!(r.json()["data"]["can_cancel"], false, "{}", r.body);
+    let r = w.get(&p, BOOK).await;
+    let listed = r.json()["data"]["items"].as_array().unwrap().clone();
+    let mine = listed
+        .iter()
+        .find(|i| i["order_id"] == id.as_str())
+        .unwrap();
+    assert_eq!(mine["can_cancel"], false, "{mine}");
+
     // Instruksi masih berlaku: 3227 tanpa efek.
     let r = w.cancel(&p, o.id).await;
     assert_eq!((r.status, rc(&r).as_str()), (409, "3227"), "{}", r.body);
@@ -2379,6 +2405,10 @@ async fn cancel_waits_for_an_active_payment_instruction_and_late_funds_stay_unco
     )
     .await;
     let lp = later.same_patient(&p).await;
+    // TD-1162: instruksi lewat masa berlakunya (belum ditutup) = dapat dibatalkan, aturan yang sama dengan pembatalan.
+    let r = later.get(&lp, &format!("{BOOK}/{}", o.id)).await;
+    assert_eq!(r.json()["data"]["can_cancel"], true, "{}", r.body);
+    assert_eq!(w.attempt_status(&attempt).await.0, "pending");
     let r = later.cancel(&lp, o.id).await;
     assert_eq!((r.status, rc(&r).as_str()), (200, "0000"), "{}", r.body);
     assert_eq!(r.json()["data"]["status"], "cancelled_by_patient");

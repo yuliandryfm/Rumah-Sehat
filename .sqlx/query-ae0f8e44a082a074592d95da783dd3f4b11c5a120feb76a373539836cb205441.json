@@ -1,0 +1,148 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT o.partner_id, o.order_number, o.order_kind,\n                  a.partner_service_external_id AS service_external_id, a.service_name_snapshot AS service_name,\n                  a.partner_slot_external_id AS slot_external_id, h.partner_hold_ref AS \"hold_id?\",\n                  a.scheduled_start_at AS starts_at, a.scheduled_end_at AS ends_at, a.time_zone,\n                  e.created_at AS paid_at\n           FROM app.patient_order o\n           JOIN app.order_state st ON st.patient_order_id = o.id AND st.status = 'confirmed'\n           JOIN app.order_status_event e\n             ON e.patient_order_id = o.id AND e.version = st.version AND e.to_status = 'confirmed'\n           JOIN app.appointment a ON a.patient_order_id = o.id\n           LEFT JOIN app.inventory_hold h ON h.patient_order_id = o.id\n           WHERE o.id = $1 AND o.order_kind IN ('clinic_registration', 'lab_registration')",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "partner_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "patient_order",
+            "name": "partner_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "order_number",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "patient_order",
+            "name": "order_number"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "order_kind",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "patient_order",
+            "name": "order_kind"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "service_external_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "appointment",
+            "name": "partner_service_external_id"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "service_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "appointment",
+            "name": "service_name_snapshot"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "slot_external_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "appointment",
+            "name": "partner_slot_external_id"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "hold_id?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "inventory_hold",
+            "name": "partner_hold_ref"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "starts_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "appointment",
+            "name": "scheduled_start_at"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "ends_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "appointment",
+            "name": "scheduled_end_at"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "time_zone",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "appointment",
+            "name": "time_zone"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "paid_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "order_status_event",
+            "name": "created_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "ae0f8e44a082a074592d95da783dd3f4b11c5a120feb76a373539836cb205441"
+}

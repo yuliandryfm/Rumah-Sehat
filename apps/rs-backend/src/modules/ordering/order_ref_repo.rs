@@ -28,3 +28,29 @@ pub(super) async fn owned_order_ref(
     .await
     .map_err(map_db)
 }
+
+/// Rujukan pesanan untuk antrean Keuangan (TD-1205): nomor, jenis, rekanan, dan status kini.
+pub(super) struct FinanceOrderRefRow {
+    pub(super) id: Uuid,
+    pub(super) order_number: String,
+    pub(super) order_kind: String,
+    pub(super) partner_id: Uuid,
+    pub(super) status: String,
+}
+
+/// Pesanan `ids` (semua jenis dan status) dengan status kini; ID yang tidak ada tidak dikembalikan.
+pub(super) async fn finance_order_refs(
+    pool: &PgPool,
+    ids: &[Uuid],
+) -> Result<Vec<FinanceOrderRefRow>, RepoError> {
+    sqlx::query_as!(
+        FinanceOrderRefRow,
+        "SELECT o.id, o.order_number, o.order_kind, o.partner_id, s.status \
+           FROM app.patient_order o JOIN app.order_state s ON s.patient_order_id = o.id \
+          WHERE o.id = ANY($1)",
+        ids,
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(map_db)
+}

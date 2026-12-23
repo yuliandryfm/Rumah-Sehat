@@ -53,6 +53,15 @@ impl TransitionRules<OrderStatus> for PatientCancelsUnpaid {
     }
 }
 
+/// Aturan tunggal pembatalan pasien (KEPUTUSAN-2030/2240): status mengizinkan "Dibatalkan pasien" lewat
+/// [`PatientCancelsUnpaid`] dan tidak ada instruksi pembayaran yang masih berlaku (`instruction_active`, aturan
+/// `payment::api`). Dipakai penanda `can_cancel` tampilan pesanan; [`cancel_unpaid`] menerapkan kedua bagian yang sama
+/// di transaksinya dengan kode galat per sebab.
+pub(super) fn patient_may_cancel(status: OrderStatus, instruction_active: bool) -> bool {
+    PatientCancelsUnpaid.allows(Some(status), OrderStatus::CancelledByPatient)
+        && !instruction_active
+}
+
 /// Galat di dalam transaksi.
 enum Fail {
     /// Sudah "Dibatalkan pasien": kiriman ulang, transaksi dibatalkan tanpa efek.
@@ -142,9 +151,11 @@ pub(super) async fn cancel_unpaid(
             let status = OrderStatus::parse(&locked.status)
                 .ok_or(OrderingError::Internal("order_status"))?;
             match status {
-                OrderStatus::AwaitingPayment => {}
                 OrderStatus::CancelledByPatient => return Err(Fail::AlreadyCancelled),
-                _ => return Err(OrderingError::StatusConflict.into()),
+                s if !patient_may_cancel(s, false) => {
+                    return Err(OrderingError::StatusConflict.into());
+                }
+                _ => {}
             }
             let mut events = Vec::with_capacity(2);
             match payment::patient_order_instruction_on_cancel_in_tx(
@@ -235,6 +246,20 @@ mod tests {
             );
         }
         assert!(!PatientCancelsUnpaid.allows(None, OrderStatus::CancelledByPatient));
+    }
+
+    // trace: KEPUTUSAN-2030/2240, TD-1162 (`can_cancel`: hanya "Menunggu pembayaran" tanpa instruksi bayar yang masih
+    // berlaku)
+    #[test]
+    fn can_cancel_only_awaiting_payment_without_an_active_instruction() {
+        for status in OrderStatus::ALL {
+            assert_eq!(
+                patient_may_cancel(status, false),
+                status == OrderStatus::AwaitingPayment,
+                "{status:?}"
+            );
+            assert!(!patient_may_cancel(status, true), "{status:?}");
+        }
         for to in OrderStatus::ALL {
             if to != OrderStatus::CancelledByPatient {
                 assert!(!PatientCancelsUnpaid.allows(Some(OrderStatus::AwaitingPayment), to));

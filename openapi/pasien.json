@@ -12303,9 +12303,14 @@
           "tax_pending",
           "payment_due_at",
           "check_in_code",
+          "can_cancel",
           "created_at"
         ],
         "properties": {
+          "can_cancel": {
+            "type": "boolean",
+            "description": "`true` = pasien dapat membatalkan sekarang (`POST .../{order_id}/cancel`): status `awaiting_payment` dan tidak ada\ninstruksi pembayaran (VA/QRIS) yang masih berlaku. Selama instruksi masih berlaku `false`; tombol batal\ndisembunyikan (KEPUTUSAN-2030)."
+          },
           "care_recipient_id": {
             "type": [
               "string",
