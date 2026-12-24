@@ -7,6 +7,7 @@ import * as halamanTiket from "../../app/(terautentikasi)/keluhan/[id]/page.tsx"
 import { buatKlienKeluhan, galat, type KlienKeluhan } from "../../lib/keluhan/klien.ts";
 import { formatWib, statusTujuan, uuidSah, type DetailKeluhan as Detail, type ItemKeluhan } from "../../lib/keluhan/model.ts";
 import { AntreanKeluhan } from "./AntreanKeluhan.tsx";
+import { periksaTabelRingkas } from "../tabel-ringkas-uji.ts";
 import { DetailKeluhan } from "./DetailKeluhan.tsx";
 
 const ID = "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b";
@@ -69,10 +70,23 @@ afterEach(() => {
 });
 
 describe("antrean", () => {
+  // trace: TD-1542 (antrean keluhan di ponsel 390 px, pola tabel ringkas KEPUTUSAN-2621)
+  test("ponsel: Nomor tiket, Status, dan Aksi tetap; kategori dan waktu berlabel di bawah nomor tiket", async () => {
+    render(<AntreanKeluhan csrfToken="csrf" klien={klienUji()} />);
+    await screen.findByText("TK-270301-2HQ8WN");
+    periksaTabelRingkas(screen.getByRole("table", { name: "Antrean keluhan pasien" }), {
+      tetap: ["Nomor tiket", "Status", "Aksi"],
+      sembunyi: ["Kategori", "Di status ini sejak (WIB)", "Dibuat (WIB)"],
+      label: ["Kategori", "Di status ini sejak", "Dibuat"],
+    });
+    expect(document.body.textContent).not.toContain("diabetes");
+  });
+
   test("menampilkan nomor tiket, kategori, status, dan waktu WIB; isi keluhan tidak ada di daftar", async () => {
     render(<AntreanKeluhan csrfToken="csrf" klien={klienUji()} />);
     expect(await screen.findByText("TK-270301-2HQ8WN")).toBeTruthy();
-    expect(screen.getByText("Pembayaran")).toBeTruthy();
+    // Kategori di kolom desktop dan di ringkasan ponsel (TD-1542); hanya satu yang terlihat per ukuran layar.
+    expect(screen.getAllByText("Pembayaran")).toHaveLength(2);
     expect(within(screen.getByRole("table")).getByText("Baru")).toBeTruthy();
     expect(screen.getAllByText(/1 Mar 2027, 08.01 WIB/).length).toBeGreaterThan(0);
     const tautan = screen.getByRole("link", { name: /Buka/ });

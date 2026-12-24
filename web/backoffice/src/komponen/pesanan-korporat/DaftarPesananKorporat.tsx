@@ -18,6 +18,7 @@ import {
 } from "../../lib/pesanan-korporat/model.ts";
 import { formatWib } from "../../lib/verifikasi/model.ts";
 import { Halaman } from "../Halaman.tsx";
+import { RingkasPonsel } from "../RingkasPonsel.tsx";
 
 export interface DaftarPesananKorporatProps {
   readonly csrfToken: string;
@@ -189,28 +190,34 @@ export function DaftarPesananKorporat({ csrfToken, jedaCari = JEDA_CARI_BAWAAN, 
         </Card>
       ) : item === null ? null : (
         <div className="bo-tabel-bungkus">
-          <table className="bo-tabel">
+          <table className="bo-tabel rs-tabel-ringkas">
             <caption className="bo-sr">Pesanan korporat semua perusahaan</caption>
             <thead>
               <tr>
                 <th scope="col">Perusahaan dan paket</th>
-                <th scope="col">Klinik pelaksana</th>
-                <th scope="col">Penerusan ke klinik</th>
-                <th scope="col" className="bo-kanan">
+                <th scope="col" className="rs-kol-lebar">
+                  Klinik pelaksana
+                </th>
+                <th scope="col" className="rs-kol-lebar">
+                  Penerusan ke klinik
+                </th>
+                <th scope="col" className="bo-kanan rs-kol-lebar">
                   Peserta
                 </th>
-                <th scope="col">Jadwal</th>
+                <th scope="col" className="rs-kol-lebar">
+                  Jadwal
+                </th>
                 <th scope="col">Status</th>
               </tr>
             </thead>
             <tbody>
               {item.map((i) => {
                 const s = labelStatusPesanan(i.status);
-                const p = penandaPenerusan(i.partner_integration.forwarded_automatically);
-                const t = penandaTindakLanjut(i.forwarding_issue);
+                const jadwal =
+                  i.schedule_starts_at === null || i.schedule_starts_at === undefined ? "-" : formatJadwal(i.schedule_starts_at, i.schedule_time_zone ?? "");
                 return (
                   <tr key={i.corporate_order_id}>
-                    <th scope="row">
+                    <th scope="row" className="rs-sel-utama">
                       <Link href={rutePesanan(i.corporate_order_id)} prefetch={false}>
                         {i.company_legal_name}
                       </Link>
@@ -218,28 +225,22 @@ export function DaftarPesananKorporat({ csrfToken, jedaCari = JEDA_CARI_BAWAAN, 
                       <span className="bo-sub">
                         {i.service_name} · dibuat {formatWib(i.created_at)}
                       </span>
+                      <RingkasPonsel
+                        butir={[
+                          { label: "Klinik", nilai: i.partner_name, penuh: true },
+                          { label: "Penerusan", nilai: <Penerusan pesanan={i} />, penuh: true },
+                          { label: "Peserta", nilai: <span className="bo-angka">{i.participant_count}</span> },
+                          { label: "Jadwal", nilai: jadwal },
+                        ]}
+                      />
                     </th>
-                    <td>{i.partner_name}</td>
-                    <td>
-                      {t === null ? (
-                        <>
-                          <Badge tone={p.tone}>{p.label}</Badge>
-                          <span className="bo-sub">{keteranganIntegrasi(i.partner_integration)}</span>
-                        </>
-                      ) : (
-                        <>
-                          <Badge tone="danger">{t.label}</Badge>
-                          <span className="bo-sub">{t.keterangan}</span>
-                        </>
-                      )}
+                    <td className="rs-kol-lebar">{i.partner_name}</td>
+                    <td className="rs-kol-lebar">
+                      <Penerusan pesanan={i} />
                     </td>
-                    <td className="bo-kanan bo-angka">{i.participant_count}</td>
-                    <td>
-                      {i.schedule_starts_at === null || i.schedule_starts_at === undefined
-                        ? "-"
-                        : formatJadwal(i.schedule_starts_at, i.schedule_time_zone ?? "")}
-                    </td>
-                    <td>
+                    <td className="bo-kanan bo-angka rs-kol-lebar">{i.participant_count}</td>
+                    <td className="rs-kol-lebar">{jadwal}</td>
+                    <td className="rs-sel-status">
                       <Badge tone={s.tone}>{s.label}</Badge>
                     </td>
                   </tr>
@@ -255,5 +256,28 @@ export function DaftarPesananKorporat({ csrfToken, jedaCari = JEDA_CARI_BAWAAN, 
         </div>
       )}
     </Halaman>
+  );
+}
+
+/**
+ * Penanda penerusan ke klinik satu pesanan: "Perlu tindak lanjut" (pesan tidak diterima klinik) mendahului penanda
+ * integrasi. Dipakai di kolom desktop dan di ringkasan ponsel (TD-1540); hanya satu yang terlihat per ukuran layar.
+ */
+function Penerusan({ pesanan: i }: { readonly pesanan: PesananKorporat }) {
+  const t = penandaTindakLanjut(i.forwarding_issue);
+  if (t !== null) {
+    return (
+      <>
+        <Badge tone="danger">{t.label}</Badge>
+        <span className="bo-sub">{t.keterangan}</span>
+      </>
+    );
+  }
+  const p = penandaPenerusan(i.partner_integration.forwarded_automatically);
+  return (
+    <>
+      <Badge tone={p.tone}>{p.label}</Badge>
+      <span className="bo-sub">{keteranganIntegrasi(i.partner_integration)}</span>
+    </>
   );
 }

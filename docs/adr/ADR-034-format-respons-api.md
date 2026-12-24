@@ -69,6 +69,7 @@ User menetapkan satu format respons untuk semua API (`docs/API-STANDARD.md`). Fo
 | `3175` baru | Penjadwalan pesanan korporat (US-1911 AC2, AB-83): pesanan belum lunas | `4090175` |
 | `3260` baru | Nomor faktur pajak klinik (US-1926 AC4, CR-057 Paket 4A): invoice sudah punya nomor faktur pajak berlaku | `4090260` |
 | `3290`–`3291` baru | Kehadiran peserta pesanan korporat (US-1912, US-1917 AC4, KEPUTUSAN-1788): pesanan belum Terjadwal atau Selesai, pencatatan sebelum hari layanan; urutan sama | `4090290`–`4090291` |
+| `3292`–`3293` baru | Ringkasan hasil peserta pesanan korporat (US-1914, KEPUTUSAN-1789): pesanan belum Terjadwal atau Selesai, pencatatan sebelum hari layanan; urutan sama | `4090292`–`4090293` |
 | `3201`–`3206` baru | Verifikasi identitas, urutan sama | `4090201`–`4090206` |
 | `3207`–`3209` baru | Pemesanan pendaftaran klinik/lab (US-402): identitas penerima layanan belum disetujui (gerbang US-107, TD-720), jadwal tidak lagi tersedia (KU-09), harga berubah (AB-15); urutan sama | `4090207`–`4090209` |
 | `3210`–`3213` baru | Pembayaran pesanan pasien (US-802 slice 2, US-801 AC1/AC5): pesanan tidak dapat dibayar, metode tidak tersedia, total berubah, layanan belum dapat dipesan atau dibayar (pesan netral untuk tahap pesan dan bayar, TD-1080 butir 4); urutan sama | `4090210`–`4090213` |

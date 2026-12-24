@@ -12,6 +12,7 @@ import {
 } from "../../lib/perusahaan/model.ts";
 import * as halaman from "../../app/(terautentikasi)/verifikasi-perusahaan/page.tsx";
 import { PanelPerusahaan } from "./PanelPerusahaan.tsx";
+import { periksaTabelRingkas } from "../tabel-ringkas-uji.ts";
 
 const NIB = "9120000000099";
 const NPWP = "012345678901234";
@@ -81,10 +82,17 @@ async function bukaPanel(k: KlienPerusahaan) {
 }
 
 describe("antrean", () => {
+  // trace: TD-1542 (antrean verifikasi perusahaan di ponsel 390 px: Badan usaha dan Buka tetap; NIB, sumber, waktu berlabel)
   test("NIB termasking, jam WIB, tanpa NIB/NPWP lengkap sebelum dibuka; tautan ke Daftar perusahaan (US-1916 K1)", async () => {
     render(<PanelPerusahaan csrfToken="csrf" klien={klienUji()} />);
-    expect(await screen.findByText("************0099")).toBeTruthy();
-    expect(screen.getByText(/1 Mar 2027, 08.01 WIB/)).toBeTruthy();
+    // NIB dan waktu di kolom desktop dan di ringkasan ponsel (TD-1542); hanya satu yang terlihat per ukuran layar.
+    expect(await screen.findAllByText("************0099")).toHaveLength(2);
+    expect(screen.getAllByText(/1 Mar 2027, 08.01 WIB/)).toHaveLength(2);
+    periksaTabelRingkas(screen.getByRole("table", { name: "Antrean verifikasi perusahaan" }), {
+      tetap: ["Badan usaha", "Aksi"],
+      sembunyi: ["Diajukan (WIB)", "NIB", "Sumber"],
+      label: ["NIB", "Sumber", "Diajukan"],
+    });
     expect(document.body.textContent).not.toContain(NIB);
     expect(document.body.textContent).not.toContain(NPWP);
     expect(screen.getByRole("link", { name: "Daftar perusahaan" }).getAttribute("href")).toBe("/perusahaan");
@@ -113,9 +121,10 @@ describe("antrean", () => {
       });
     render(<PanelPerusahaan csrfToken="csrf" klien={klienUji({ antrean })} />);
     await screen.findByText("CV Dua");
+    // Satu penanda di kolom NIB desktop dan satu di ringkasan ponsel (TD-1542), keduanya di baris CV Dua.
     const penanda = screen.getAllByText("NIB sudah dipakai perusahaan lain");
-    expect(penanda).toHaveLength(1);
-    expect(penanda[0]?.closest("tr")?.textContent).toContain("CV Dua");
+    expect(penanda).toHaveLength(2);
+    for (const p of penanda) expect(p.closest("tr")?.textContent).toContain("CV Dua");
   });
 
   test("pengajuan ulang berlabel pada kolom sumber", () => {

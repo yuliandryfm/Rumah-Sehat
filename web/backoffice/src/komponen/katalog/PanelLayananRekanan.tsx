@@ -17,6 +17,7 @@ import {
 } from "../../lib/katalog/model.ts";
 import { DialogAlasan } from "../cms/DialogAlasan.tsx";
 import { Halaman } from "../Halaman.tsx";
+import { RingkasPonsel } from "../RingkasPonsel.tsx";
 
 export interface PanelLayananRekananProps {
   readonly csrfToken: string;
@@ -304,33 +305,49 @@ export function PanelLayananRekanan({ csrfToken, klien }: PanelLayananRekananPro
             </Alert>
           ) : (
             <div className="bo-tabel-bungkus">
-              <table className="bo-tabel">
+              {/* Ponsel (TD-1542): varian aksi-bawah; harga, jenis paket, on-site, dan kapasitas berlabel di bawah nama. */}
+              <table className="bo-tabel rs-tabel-ringkas rs-tabel-ringkas--aksi-bawah">
                 <caption>Layanan {terpilih.display_name}</caption>
                 <thead>
                   <tr>
                     <th scope="col">Layanan</th>
-                    <th scope="col">Jenis paket korporat</th>
-                    <th scope="col">On-site</th>
-                    <th scope="col">Harga rekanan per peserta</th>
-                    <th scope="col">Peserta</th>
+                    <th scope="col" className="rs-kol-lebar">
+                      Jenis paket korporat
+                    </th>
+                    <th scope="col" className="rs-kol-lebar">
+                      On-site
+                    </th>
+                    <th scope="col" className="rs-kol-lebar">
+                      Harga rekanan per peserta
+                    </th>
+                    <th scope="col" className="rs-kol-lebar">
+                      Peserta
+                    </th>
                     <th scope="col">Aksi</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {layanan.map((l) => (
+                  {layanan.map((l) => {
+                    const harga =
+                      l.price_idr === null || l.price_idr === undefined ? <Badge tone="warning">Belum ada harga</Badge> : formatRupiah(l.price_idr);
+                    return (
                     <tr key={l.offer_id}>
-                      <td>{l.name}</td>
-                      <td>{labelJenisPaket(l.package_kind)}</td>
-                      <td>{l.onsite_available ? "Ya" : "Tidak"}</td>
-                      <td>
-                        {l.price_idr === null || l.price_idr === undefined ? (
-                          <Badge tone="warning">Belum ada harga</Badge>
-                        ) : (
-                          formatRupiah(l.price_idr)
-                        )}
+                      <td className="rs-sel-utama">
+                        {l.name}
+                        <RingkasPonsel
+                          butir={[
+                            { label: "Harga per peserta", nilai: harga, penuh: true },
+                            { label: "Jenis paket", nilai: labelJenisPaket(l.package_kind), penuh: true },
+                            { label: "On-site", nilai: l.onsite_available ? "Ya" : "Tidak" },
+                            { label: "Peserta", nilai: teksKapasitas(l.min_participants, l.max_participants) },
+                          ]}
+                        />
                       </td>
-                      <td>{teksKapasitas(l.min_participants, l.max_participants)}</td>
-                      <td>
+                      <td className="rs-kol-lebar">{labelJenisPaket(l.package_kind)}</td>
+                      <td className="rs-kol-lebar">{l.onsite_available ? "Ya" : "Tidak"}</td>
+                      <td className="rs-kol-lebar">{harga}</td>
+                      <td className="rs-kol-lebar">{teksKapasitas(l.min_participants, l.max_participants)}</td>
+                      <td className="rs-sel-aksi">
                         <div className="bo-aksi">
                           <Button
                             variant="secondary"
@@ -355,7 +372,8 @@ export function PanelLayananRekanan({ csrfToken, klien }: PanelLayananRekananPro
                         </div>
                       </td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
             </div>

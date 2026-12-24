@@ -6,6 +6,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vi
 import * as halaman from "../../app/(terautentikasi)/pemulihan-akses/page.tsx";
 import { menuUntuk } from "../../lib/navigasi.ts";
 import { AntreanPemulihan } from "./AntreanPemulihan.tsx";
+import { periksaTabelRingkas } from "../tabel-ringkas-uji.ts";
 import { ID, ID_2, NOMOR_KANTOR, SEKARANG, detail, gagal, isianTerlarang, item, klienUji, ok, pelanggaranA11y } from "./testing/data.ts";
 
 const LP = ["Layanan Pelanggan"] as const;
@@ -50,6 +51,7 @@ describe("menu (§3.4)", () => {
 });
 
 describe("antrean (P8a)", () => {
+  // trace: TD-1542 (antrean pemulihan akses di ponsel 390 px: Perusahaan, Status, dan Buka tetap; sisanya berlabel)
   test("kolom, badge bersimbol, kanal, waktu WIB; tab bawaan Layanan Pelanggan = Baru", async () => {
     const antrean = vi.fn(() => ok({ items: [item()], hasMore: false, nextCursor: null }));
     tampil({ antrean });
@@ -57,9 +59,15 @@ describe("antrean (P8a)", () => {
     const kepala = within(tabel).getAllByRole("columnheader").map((h) => h.textContent);
     expect(kepala.slice(0, 5)).toEqual(["Diperbarui (WIB)", "Perusahaan", "Akun", "Kanal", "Status"]);
     expect(within(tabel).getByText("PT Sintetis Pulih")).toBeTruthy();
-    expect(within(tabel).getByText("b***@contoh.co.id")).toBeTruthy();
-    expect(within(tabel).getByText("Formulir publik")).toBeTruthy();
-    expect(within(tabel).getByText(/1 Mar 2027, 10\.02 WIB/)).toBeTruthy();
+    // Akun, kanal, dan waktu di kolom desktop dan di ringkasan ponsel (TD-1542); hanya satu yang terlihat per ukuran layar.
+    expect(within(tabel).getAllByText("b***@contoh.co.id")).toHaveLength(2);
+    expect(within(tabel).getAllByText("Formulir publik")).toHaveLength(2);
+    expect(within(tabel).getAllByText(/1 Mar 2027, 10\.02 WIB/)).toHaveLength(2);
+    periksaTabelRingkas(tabel, {
+      tetap: ["Perusahaan", "Status", "Aksi"],
+      sembunyi: ["Diperbarui (WIB)", "Akun", "Kanal"],
+      label: ["Akun", "Kanal", "Diperbarui"],
+    });
     const badge = within(tabel).getByText("Baru").closest(".rs-badge");
     expect(badge?.textContent).toBe("●Baru");
     expect(antrean).toHaveBeenCalledTimes(1);

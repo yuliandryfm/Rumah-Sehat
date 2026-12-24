@@ -24,4 +24,7 @@
   .bo-tabel.rs-tabel-ringkas--aksi-bawah tbody tr > :is(th, td) { padding: 0; }
   .bo-tabel.rs-tabel-ringkas--aksi-bawah tbody tr > .rs-sel-aksi { text-align: left; }
   .bo-tabel.rs-tabel-ringkas--aksi-bawah tbody tr:hover > :first-child { box-shadow: none; }
+  /* Judul tabel yang terlihat (mis. "Layanan <rekanan>", TD-1542): tabel varian aksi-bawah menjadi blok, jadi caption
+     diberi kotak blok sendiri agar rata kiri dan tidak terpecah per kata. */
+  .bo-tabel.rs-tabel-ringkas--aksi-bawah > caption:not(.bo-sr) { display: block; padding: 12px 14px 4px; text-align: left; font-weight: 700; }
 }

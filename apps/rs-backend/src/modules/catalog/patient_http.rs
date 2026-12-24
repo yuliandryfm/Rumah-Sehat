@@ -237,8 +237,9 @@ async fn offer_detail(
 
 /// Jadwal tersedia satu layanan klinik/lab dari salinan jadwal rekanan (US-401 AC1 jadwal berlabel zona waktu rekanan,
 /// AB-40; dipilih saat memesan US-402 AC1), urut waktu mulai. Hanya jadwal yang belum lewat dan kuota salinannya belum
-/// habis; ketersediaan akhir diperiksa ke rekanan saat memesan (`3208`). Layanan yang tidak ada, tidak lagi
-/// disediakan, atau rekanannya tidak tampil dijawab 404 yang sama.
+/// habis; ketersediaan akhir diperiksa ke rekanan saat memesan (`3208`). Satu halaman bisa berisi kurang dari `limit`
+/// (bahkan kosong) dengan `has_more` = `true` bila banyak jadwal sedang ditahan pesanan lain; lanjutkan dengan
+/// `next_cursor`. Layanan yang tidak ada, tidak lagi disediakan, atau rekanannya tidak tampil dijawab 404 yang sama.
 #[utoipa::path(
     get,
     path = "/patient/v1/service-offers/{offer_id}/slots",

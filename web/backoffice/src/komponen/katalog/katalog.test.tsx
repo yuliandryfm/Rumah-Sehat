@@ -27,6 +27,7 @@ import {
   type RekananPilihan,
 } from "../../lib/katalog/model.ts";
 import { PanelLayananRekanan } from "./PanelLayananRekanan.tsx";
+import { periksaTabelRingkas } from "../tabel-ringkas-uji.ts";
 import { PanelMasterLayanan } from "./PanelMasterLayanan.tsx";
 
 afterEach(cleanup);
@@ -345,6 +346,19 @@ describe("PanelLayananRekanan", () => {
       expect(isi).toHaveBeenCalledWith(ID_P, ID_J, 275000, 5, 40, true);
     });
     expect(await screen.findByText("Layanan tersimpan dengan harga rekanan Rp275.000.")).toBeTruthy();
+  });
+  // trace: TD-1542 (layanan rekanan di ponsel 390 px: nama layanan, lalu harga dan rincian berlabel, aksi satu baris penuh)
+  test("ponsel: varian aksi-bawah; harga per peserta paling atas di ringkasan, lalu jenis paket, on-site, dan kapasitas", async () => {
+    render(<PanelLayananRekanan csrfToken="c" klien={klien({})} />);
+    fireEvent.change(await screen.findByLabelText("Rekanan"), { target: { value: ID_P } });
+    const tabel = await screen.findByRole("table", { name: "Layanan Lab Uji" });
+    periksaTabelRingkas(tabel, {
+      tetap: ["Layanan", "Aksi"],
+      sembunyi: ["Jenis paket korporat", "On-site", "Harga rekanan per peserta", "Peserta"],
+      label: ["Harga per peserta", "Jenis paket", "On-site", "Peserta"],
+      aksiBawah: true,
+    });
+    expect(within(tabel).getAllByRole("button", { name: "Cabut Paket MCU dasar" })).toHaveLength(1);
   });
   test("harga tidak sah dan jenis kosong ditolak di layar", async () => {
     const isi = vi.fn(() => ok(layanan()));

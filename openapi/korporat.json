@@ -3542,6 +3542,337 @@
         ]
       }
     },
+    "/v1/corporate/orders/{corporate_order_id}/result-summaries": {
+      "get": {
+        "tags": [
+          "corporate-orders"
+        ],
+        "summary": "Ringkasan hasil peserta perusahaan Anda yang memberi persetujuan berbagi (US-1914 AC1, AC2): satu halaman peserta\npesanan Terjadwal atau Selesai, urut nama. Kesimpulan hanya untuk peserta yang persetujuannya aktif saat permintaan;\nlainnya `conclusion` kosong (teks seragam \"Ringkasan tidak tersedia\"). Tanpa hasil lengkap, jumlah, atau statistik.\nPembukaan tercatat di audit. Pesanan perusahaan lain dijawab sama dengan pesanan yang tidak ada (KU-03).",
+        "operationId": "corporate_order_result_summaries",
+        "parameters": [
+          {
+            "name": "corporate_order_id",
+            "in": "path",
+            "description": "ID pesanan (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Cursor dari `data.next_cursor` halaman sebelumnya (opaque).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Jumlah item (1-100, bawaan 20).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "maximum": 100,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Daftar ringkasan (tanpa cache).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CorporateResultSummaryListEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, akun atau perusahaan nonaktif (`2004`), aktivasi akun belum selesai (`2007`), atau keanggotaan dicabut.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Perusahaan belum Aktif (menunggu verifikasi atau ditolak).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Pesanan tidak ditemukan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "3292: pesanan belum Terjadwal atau Selesai.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Parameter tidak valid (cursor atau limit).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Galat internal, termasuk pencatatan audit gagal (tanpa data).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/v1/corporate/orders/{corporate_order_id}/result-summaries/{corporate_participant_id}": {
+      "get": {
+        "tags": [
+          "corporate-orders"
+        ],
+        "summary": "Ringkasan hasil satu peserta perusahaan Anda (US-1914 AC1, AC2). Jawaban seragam bila peserta belum atau tidak lagi\nmenyetujui berbagi, atau ringkasan belum ada (`conclusion` kosong); percobaan yang tidak membuka ringkasan tercatat\ndi audit sebagai akses gagal. Peserta atau pesanan perusahaan lain dijawab sama dengan yang tidak ada.",
+        "operationId": "corporate_order_result_summary_detail",
+        "parameters": [
+          {
+            "name": "corporate_order_id",
+            "in": "path",
+            "description": "ID pesanan (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "corporate_participant_id",
+            "in": "path",
+            "description": "ID peserta perusahaan (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Ringkasan satu peserta (tanpa cache).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CorporateResultSummaryDetailEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, akun atau perusahaan nonaktif (`2004`), aktivasi akun belum selesai (`2007`), atau keanggotaan dicabut.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Perusahaan belum Aktif (menunggu verifikasi atau ditolak).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Pesanan atau peserta tidak ditemukan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "3292: pesanan belum Terjadwal atau Selesai.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Galat internal, termasuk pencatatan audit gagal (tanpa data).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/v1/corporate/orders/{corporate_order_id}/result-summary-export": {
+      "get": {
+        "tags": [
+          "corporate-orders"
+        ],
+        "summary": "Unduh ringkasan hasil satu pesanan perusahaan Anda sebagai CSV (US-1914 AC5): nama, nomor induk karyawan, dan\nringkasan seluruh peserta pesanan. Kesimpulan hanya untuk peserta yang persetujuannya aktif saat unduhan; lainnya\n\"Ringkasan tidak tersedia\". Sel yang dapat dibaca spreadsheet sebagai rumus diberi awalan `'`. Unduhan tercatat di\naudit sebelum isi dikirim; berkas tidak disimpan di server. Ringkasan yang sudah diunduh tidak ikut terhapus bila\npeserta menarik persetujuan kemudian.",
+        "operationId": "corporate_order_result_summary_export",
+        "parameters": [
+          {
+            "name": "corporate_order_id",
+            "in": "path",
+            "description": "ID pesanan (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Isi berkas CSV ringkasan (tanpa cache).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CorporateResultSummaryExportEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, akun atau perusahaan nonaktif (`2004`), aktivasi akun belum selesai (`2007`), atau keanggotaan dicabut.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Perusahaan belum Aktif (menunggu verifikasi atau ditolak).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Pesanan tidak ditemukan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "3292: pesanan belum Terjadwal atau Selesai.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Galat internal, termasuk pencatatan audit gagal (tidak ada berkas).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/v1/corporate/participant-groups": {
       "get": {
         "tags": [
@@ -10013,6 +10344,196 @@
           "charged",
           "not_charged"
         ]
+      },
+      "CorporateResultConclusionDto": {
+        "type": "string",
+        "description": "Kesimpulan kelaikan yang dibagikan peserta (KEPUTUSAN-1789). Daftar final menunggu konfirmasi konsultan medis\n(PT-65).",
+        "enum": [
+          "fit",
+          "fit_with_notes",
+          "temporarily_unfit"
+        ]
+      },
+      "CorporateResultSummaryDetailDto": {
+        "type": "object",
+        "description": "Ringkasan satu peserta.",
+        "required": [
+          "participant_id",
+          "full_name",
+          "employee_number",
+          "conclusion"
+        ],
+        "properties": {
+          "conclusion": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CorporateResultConclusionDto",
+                "description": "Kesimpulan kelaikan; `null` = \"Ringkasan tidak tersedia\" (jawaban seragam, lihat daftar)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "employee_number": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Nomor induk karyawan; `null` bila tidak diisi.",
+            "example": "EMP-0012"
+          },
+          "full_name": {
+            "type": "string",
+            "example": "Siti Rahma"
+          },
+          "participant_id": {
+            "type": "string",
+            "description": "ID peserta perusahaan.",
+            "example": "01890a5d-ac96-774b-bcce-b302099a8057"
+          }
+        }
+      },
+      "CorporateResultSummaryDetailEnvelope": {
+        "type": "object",
+        "description": "Ringkasan hasil satu peserta.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/CorporateResultSummaryDetailDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "CorporateResultSummaryExportDto": {
+        "type": "object",
+        "description": "Isi berkas CSV ringkasan di dalam amplop JSON (ADR-034; berkas dikirim sebagai teks dan disimpan browser sebagai\n`.csv`).",
+        "required": [
+          "file_name",
+          "content_type",
+          "content"
+        ],
+        "properties": {
+          "content": {
+            "type": "string",
+            "description": "Isi CSV (UTF-8 dengan BOM, baris CRLF, RFC 4180); sel yang dapat dibaca spreadsheet sebagai rumus diberi awalan `'`."
+          },
+          "content_type": {
+            "type": "string",
+            "description": "Jenis isi berkas.",
+            "example": "text/csv; charset=utf-8"
+          },
+          "file_name": {
+            "type": "string",
+            "description": "Nama berkas yang disarankan (huruf, angka, dan tanda hubung).",
+            "example": "ringkasan-1a2b3c4d.csv"
+          }
+        }
+      },
+      "CorporateResultSummaryExportEnvelope": {
+        "type": "object",
+        "description": "Berkas CSV ringkasan hasil peserta.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/CorporateResultSummaryExportDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "CorporateResultSummaryItemDto": {
+        "type": "object",
+        "description": "Satu peserta di daftar ringkasan HR. Tanpa kontak, data akun pasien, status kehadiran, atau data hasil lain.",
+        "required": [
+          "participant_id",
+          "full_name",
+          "employee_number",
+          "conclusion"
+        ],
+        "properties": {
+          "conclusion": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CorporateResultConclusionDto",
+                "description": "Kesimpulan kelaikan; `null` = \"Ringkasan tidak tersedia\". Satu jawaban yang sama untuk peserta yang belum atau\ntidak lagi menyetujui berbagi dan untuk ringkasan yang belum ada: HR tidak dapat membedakannya."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "employee_number": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Nomor induk karyawan; `null` bila tidak diisi.",
+            "example": "EMP-0012"
+          },
+          "full_name": {
+            "type": "string",
+            "example": "Siti Rahma"
+          },
+          "participant_id": {
+            "type": "string",
+            "description": "ID peserta perusahaan.",
+            "example": "01890a5d-ac96-774b-bcce-b302099a8057"
+          }
+        }
+      },
+      "CorporateResultSummaryListDto": {
+        "type": "object",
+        "description": "Daftar ringkasan satu halaman, urut nama. Tanpa jumlah, persentase, atau statistik (US-1914 AC7).",
+        "required": [
+          "items",
+          "next_cursor",
+          "has_more"
+        ],
+        "properties": {
+          "has_more": {
+            "type": "boolean",
+            "description": "Apakah masih ada peserta setelah halaman ini."
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CorporateResultSummaryItemDto"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Cursor halaman berikutnya; `null` bila tidak ada."
+          }
+        }
+      },
+      "CorporateResultSummaryListEnvelope": {
+        "type": "object",
+        "description": "Daftar ringkasan hasil peserta.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/CorporateResultSummaryListDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
       },
       "CorporateUploadMethodDto": {
         "type": "string",

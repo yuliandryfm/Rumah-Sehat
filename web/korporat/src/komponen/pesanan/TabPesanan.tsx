@@ -1,10 +1,10 @@
 import Link from "next/link";
-import { ruteKehadiranPesanan, rutePesanan, rutePesertaPesanan } from "../../lib/pesanan/model.ts";
+import { ruteKehadiranPesanan, rutePesanan, rutePesertaPesanan, ruteRingkasanHasilPesanan } from "../../lib/pesanan/model.ts";
 
-type Bagian = "ringkasan" | "peserta" | "kehadiran";
+type Bagian = "ringkasan" | "peserta" | "kehadiran" | "hasil";
 
 /**
- * Tab detail pesanan (KR-26, CR-051 §6.3): "Ringkasan", "Peserta", dan "Kehadiran" (US-1912). Tautan biasa dengan
+ * Tab detail pesanan (KR-26, CR-051 §6.3): "Ringkasan", "Peserta", "Kehadiran" (US-1912), dan "Ringkasan hasil" (US-1914). Tautan biasa dengan
  * `aria-current="page"` pada tab aktif, pola yang sama dengan tab menu Peserta.
  */
 export function TabPesanan({ id, aktif }: { readonly id: string; readonly aktif: Bagian }) {
@@ -18,6 +18,7 @@ export function TabPesanan({ id, aktif }: { readonly id: string; readonly aktif:
       {tab("ringkasan", "Ringkasan", rutePesanan(id))}
       {tab("peserta", "Peserta", rutePesertaPesanan(id))}
       {tab("kehadiran", "Kehadiran", ruteKehadiranPesanan(id))}
+      {tab("hasil", "Ringkasan hasil", ruteRingkasanHasilPesanan(id))}
     </nav>
   );
 }

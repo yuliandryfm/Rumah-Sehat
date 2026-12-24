@@ -56,11 +56,13 @@ pub enum ContainerType {
     ManualSettlementNote,
     /// Satu pengajuan penutupan manual pesanan korporat (US-1925 AC5; DD A22, §16.1 5B).
     OrderManualClosure,
+    /// Satu kesimpulan kelaikan peserta pesanan korporat (US-1914; ADR-028 butir 4, KEPUTUSAN-258).
+    CorporateResultSummary,
 }
 
 impl ContainerType {
     /// Semua nilai, urut sesuai CHECK di migrasi.
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 14] = [
         Self::ConsultationChat,
         Self::ConsultationClinical,
         Self::LabResult,
@@ -74,6 +76,7 @@ impl ContainerType {
         Self::CorporateAccessRecovery,
         Self::ManualSettlementNote,
         Self::OrderManualClosure,
+        Self::CorporateResultSummary,
     ];
 
     /// Nilai teks di kolom `data_key.container_type`.
@@ -92,6 +95,7 @@ impl ContainerType {
             Self::CorporateAccessRecovery => "corporate_access_recovery",
             Self::ManualSettlementNote => "manual_settlement_note",
             Self::OrderManualClosure => "order_manual_closure",
+            Self::CorporateResultSummary => "corporate_result_summary",
         }
     }
 
@@ -210,6 +214,13 @@ impl EncryptionContext {
         container_type: ContainerType::OrderManualClosure,
     };
 
+    /// `corporate_result_summary.summary_enc`: kode kesimpulan kelaikan peserta (data kesehatan) yang dibagikan ke HR
+    /// hanya dengan persetujuan peserta, wadah `corporate_result_summary` (DD A22; US-1914; ADR-028 butir 4).
+    pub const CORPORATE_RESULT_SUMMARY: Self = Self {
+        id: "corporate_result_summary.summary_enc",
+        container_type: ContainerType::CorporateResultSummary,
+    };
+
     /// `lab_result_version.correction_reason_enc`: alasan koreksi hasil lab dari lab rekanan (teks bebas, dapat memuat
     /// data kesehatan), wadah `lab_result` (DD §0.7, A10.8; US-901 AC3).
     pub const LAB_RESULT_VERSION_CORRECTION_REASON: Self = Self {
@@ -247,6 +258,7 @@ impl EncryptionContext {
         Self::INTEGRATION_CLIENT_WEBHOOK_SIGNING_SECRET,
         Self::MANUAL_SETTLEMENT_NOTE_SUMMARY,
         Self::ORDER_MANUAL_CLOSURE_REASON,
+        Self::CORPORATE_RESULT_SUMMARY,
         Self::LAB_RESULT_VERSION_CORRECTION_REASON,
         Self::LAB_RESULT_VERSION_PAYLOAD,
         Self::CONSULTATION_SESSION_CHIEF_COMPLAINT,

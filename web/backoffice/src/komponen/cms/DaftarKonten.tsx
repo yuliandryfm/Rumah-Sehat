@@ -26,6 +26,7 @@ import {
 import { DialogAlasan } from "./DialogAlasan.tsx";
 import { LayarTanpaAkses } from "./LayarTanpaAkses.tsx";
 import { Halaman } from "../Halaman.tsx";
+import { RingkasPonsel } from "../RingkasPonsel.tsx";
 
 export interface DaftarKontenProps {
   readonly csrfToken: string;
@@ -185,35 +186,58 @@ export function DaftarKonten({ csrfToken, klien }: DaftarKontenProps) {
         </Card>
       ) : item === null ? null : (
         <div className="bo-tabel-bungkus">
-          <table className="bo-tabel">
+          {/* Ponsel (TD-1542): daftar aktif memakai varian aksi-bawah (Ubah/Lihat dan Hapus satu baris penuh); daftar
+              Terhapus cukup varian dasar karena aksinya satu tombol. */}
+          <table className={terhapus ? "bo-tabel rs-tabel-ringkas" : "bo-tabel rs-tabel-ringkas rs-tabel-ringkas--aksi-bawah"}>
             <caption className="bo-sr">Daftar konten</caption>
             <thead>
               {terhapus ? (
                 <tr>
                   <th scope="col">Judul</th>
-                  <th scope="col">Dihapus</th>
-                  <th scope="col">Alasan</th>
+                  <th scope="col" className="rs-kol-lebar">
+                    Dihapus
+                  </th>
+                  <th scope="col" className="rs-kol-lebar">
+                    Alasan
+                  </th>
                   <th scope="col">Aksi</th>
                 </tr>
               ) : (
                 <tr>
                   <th scope="col">Judul</th>
-                  <th scope="col">Jenis</th>
-                  <th scope="col">Kanal</th>
-                  <th scope="col">Halaman situs</th>
+                  <th scope="col" className="rs-kol-lebar">
+                    Jenis
+                  </th>
+                  <th scope="col" className="rs-kol-lebar">
+                    Kanal
+                  </th>
+                  <th scope="col" className="rs-kol-lebar">
+                    Halaman situs
+                  </th>
                   <th scope="col">Status</th>
-                  <th scope="col">Tayang sejak</th>
+                  <th scope="col" className="rs-kol-lebar">
+                    Tayang sejak
+                  </th>
                   <th scope="col">Aksi</th>
                 </tr>
               )}
             </thead>
             <tbody>
-              {item.map((k) =>
-                terhapus ? (
+              {item.map((k) => {
+                const halamanSitus = k.site_page === null || k.site_page === undefined ? "-" : LABEL_HALAMAN[k.site_page];
+                return terhapus ? (
                   <tr key={k.content_id}>
-                    <th scope="row">{k.title}</th>
-                    <td>{formatWaktu(k.deleted_at)}</td>
-                    <td>{k.delete_reason ?? "-"}</td>
+                    <th scope="row" className="rs-sel-utama">
+                      {k.title}
+                      <RingkasPonsel
+                        butir={[
+                          { label: "Dihapus", nilai: formatWaktu(k.deleted_at), penuh: true },
+                          { label: "Alasan", nilai: k.delete_reason ?? "-", penuh: true },
+                        ]}
+                      />
+                    </th>
+                    <td className="rs-kol-lebar">{formatWaktu(k.deleted_at)}</td>
+                    <td className="rs-kol-lebar">{k.delete_reason ?? "-"}</td>
                     <td>
                       <Button variant="secondary" disabled={sibuk} onClick={() => void pulihkan(k.content_id)}>
                         Pulihkan
@@ -222,27 +246,44 @@ export function DaftarKonten({ csrfToken, klien }: DaftarKontenProps) {
                   </tr>
                 ) : (
                   <tr key={k.content_id}>
-                    <th scope="row">{k.title}</th>
-                    <td>{LABEL_JENIS[k.content_type]}</td>
-                    <td>{LABEL_KANAL[k.channel]}</td>
-                    <td>{k.site_page === null || k.site_page === undefined ? "-" : LABEL_HALAMAN[k.site_page]}</td>
-                    <td>
+                    <th scope="row" className="rs-sel-utama">
+                      {k.title}
+                      <RingkasPonsel
+                        butir={[
+                          { label: "Jenis", nilai: LABEL_JENIS[k.content_type] },
+                          { label: "Kanal", nilai: LABEL_KANAL[k.channel] },
+                          { label: "Halaman situs", nilai: halamanSitus, penuh: true },
+                          { label: "Tayang sejak", nilai: formatWaktu(k.publish_start_at), penuh: true },
+                        ]}
+                      />
+                    </th>
+                    <td className="rs-kol-lebar">{LABEL_JENIS[k.content_type]}</td>
+                    <td className="rs-kol-lebar">{LABEL_KANAL[k.channel]}</td>
+                    <td className="rs-kol-lebar">{halamanSitus}</td>
+                    <td className="rs-sel-status">
                       <Badge tone={NADA_STATUS[k.display_status]}>{LABEL_STATUS[k.display_status]}</Badge>
                     </td>
-                    <td>{formatWaktu(k.publish_start_at)}</td>
-                    <td className="bo-aksi">
-                      <Link href={`/konten/${k.content_id}`} className="rs-btn rs-btn--secondary">
-                        {bolehDiubah(k) ? "Ubah" : "Lihat"}
-                      </Link>
-                      {bolehDihapus(k) ? (
-                        <Button variant="text" onClick={() => { setHapusId(k.content_id); }}>
-                          Hapus
-                        </Button>
-                      ) : null}
+                    <td className="rs-kol-lebar">{formatWaktu(k.publish_start_at)}</td>
+                    <td className="rs-sel-aksi">
+                      <div className="bo-aksi">
+                        <Link href={`/konten/${k.content_id}`} className="rs-btn rs-btn--secondary">
+                          {bolehDiubah(k) ? "Ubah" : "Lihat"}
+                        </Link>
+                        {bolehDihapus(k) ? (
+                          <Button
+                            variant="text"
+                            onClick={() => {
+                              setHapusId(k.content_id);
+                            }}
+                          >
+                            Hapus
+                          </Button>
+                        ) : null}
+                      </div>
                     </td>
                   </tr>
-                ),
-              )}
+                );
+              })}
             </tbody>
           </table>
           {berikut === null ? null : (

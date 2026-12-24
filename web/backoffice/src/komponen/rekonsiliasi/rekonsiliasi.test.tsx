@@ -14,6 +14,7 @@ import {
 import { formatSelisih, labelPenyedia, labelTingkat, ringkasTingkat, temuan } from "../../lib/rekonsiliasi/model.ts";
 import { DaftarRekonsiliasi } from "./DaftarRekonsiliasi.tsx";
 import { DetailRekonsiliasi } from "./DetailRekonsiliasi.tsx";
+import { periksaTabelRingkas } from "../tabel-ringkas-uji.ts";
 
 vi.mock("next/navigation", () => ({ usePathname: () => "/rekonsiliasi-pembayaran", useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }) }));
 
@@ -138,14 +139,21 @@ describe("model dan klien rekonsiliasi pembayaran", () => {
 });
 
 describe("layar rekonsiliasi pembayaran", () => {
+  // trace: TD-1542 (daftar rekonsiliasi di ponsel 390 px: Tanggal bisnis dan Temuan tetap, sisanya berlabel)
   test("daftar menampilkan putaran, temuan, label SIMULASI, dan batas laporan; Jalankan sekarang membuka hasil", async () => {
     const buka = vi.fn();
     const jalankan = vi.fn(() => ok(detail({ run: putaran({ trigger_kind: "manual" }) })));
     const { container } = render(<DaftarRekonsiliasi csrfToken="c" buka={buka} klien={klien({ daftar: () => ok([putaran()]), jalankan })} />);
     const tabel = await screen.findByRole("table");
-    expect(within(tabel).getByText("Job harian")).toBeTruthy();
+    // Jenis dan label SIMULASI di kolom desktop dan di ringkasan ponsel (TD-1542); hanya satu yang terlihat per ukuran layar.
+    expect(within(tabel).getAllByText("Job harian")).toHaveLength(2);
     expect(within(tabel).getByText("1 tinggi")).toBeTruthy();
-    expect(within(tabel).getByText("SIMULASI")).toBeTruthy();
+    expect(within(tabel).getAllByText("SIMULASI")).toHaveLength(2);
+    periksaTabelRingkas(tabel, {
+      tetap: ["Tanggal bisnis", "Temuan"],
+      sembunyi: ["Jenis", "Percobaan dicek", "Pelunasan dibandingkan", "Selesai"],
+      label: ["Jenis", "Percobaan dicek", "Pelunasan dibandingkan", "Selesai"],
+    });
     expect(screen.getByText(/Pencocokan pelunasan dengan jurnal/)).toBeTruthy();
     expect(screen.getByText(/sumber laporan dari payment gateway belum ditetapkan/)).toBeTruthy();
     expect(await pelanggaranA11y(container)).toEqual([]);

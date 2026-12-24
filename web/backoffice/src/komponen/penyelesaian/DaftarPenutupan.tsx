@@ -10,6 +10,7 @@ import { labelStatusPesanan } from "../../lib/mutasi/model.ts";
 import { buatKlienPenyelesaian, type Gagal, type KlienPenyelesaian, type Penutupan } from "../../lib/penyelesaian/klien.ts";
 import { labelPersetujuan, periksaTeks } from "../../lib/penyelesaian/model.ts";
 import { Halaman } from "../Halaman.tsx";
+import { RingkasPonsel } from "../RingkasPonsel.tsx";
 import { IsianTeks } from "./bersama.tsx";
 
 export interface DaftarPenutupanProps {
@@ -142,13 +143,17 @@ export function DaftarPenutupan({ csrfToken, klien, onTerkirim }: DaftarPenutupa
           <p className="bo-bantu">Belum ada pengajuan penutupan.</p>
         ) : item === null ? null : (
           <div className="bo-tabel-bungkus">
-            <table className="bo-tabel">
+            <table className="bo-tabel rs-tabel-ringkas">
               <caption className="bo-sr">Pengajuan penutupan</caption>
               <thead>
                 <tr>
-                  <th scope="col">Diajukan</th>
+                  <th scope="col" className="rs-kol-lebar">
+                    Diajukan
+                  </th>
                   <th scope="col">Invoice</th>
-                  <th scope="col">Status pesanan</th>
+                  <th scope="col" className="rs-kol-lebar">
+                    Status pesanan
+                  </th>
                   <th scope="col">Pengajuan</th>
                   <th scope="col">
                     <span className="bo-sr">Aksi</span>
@@ -161,12 +166,18 @@ export function DaftarPenutupan({ csrfToken, klien, onTerkirim }: DaftarPenutupa
                   const o = labelStatusPesanan(p.order_status);
                   return (
                     <tr key={p.id}>
-                      <td className="bo-angka">{formatWib(p.created_at)}</td>
-                      <th scope="row" className="bo-sel-ref">
+                      <td className="bo-angka rs-kol-lebar">{formatWib(p.created_at)}</td>
+                      <th scope="row" className="bo-sel-ref rs-sel-utama">
                         {p.invoice_number ?? "-"}
                         {p.company_legal_name === null || p.company_legal_name === undefined ? null : <span className="bo-sub">{p.company_legal_name}</span>}
+                        <RingkasPonsel
+                          butir={[
+                            { label: "Status pesanan", nilai: <Badge tone={o.tone}>{o.label}</Badge>, penuh: true },
+                            { label: "Diajukan", nilai: formatWib(p.created_at), penuh: true },
+                          ]}
+                        />
                       </th>
-                      <td>
+                      <td className="rs-kol-lebar">
                         <Badge tone={o.tone}>{o.label}</Badge>
                       </td>
                       <td>

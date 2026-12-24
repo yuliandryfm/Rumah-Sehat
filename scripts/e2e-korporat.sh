@@ -521,6 +521,12 @@ proses_api() {
   # ada email undangan dan status undangan di E2E deterministik.
   export CORPORATE_INVITATION_SEND_AFTER=paid CORPORATE_INVITATION_VALIDITY_HOURS=72 \
     CORPORATE_INVITATION_RESEND_PER_PARTICIPANT_PER_DAY=3 CORPORATE_INVITATION_RESEND_PER_COMPANY_PER_DAY=50
+  # Pembayaran invoice korporat dengan DOKU SIMULASI (KEPUTUSAN-1773, US-1921/US-1922, korporat-bayar.spec.ts): halaman
+  # bayar tiruan di web korporat, tanpa panggilan ke DOKU. Config menolak mode ini di production. Hanya proses `api`
+  # (pelunasan simulasi diproses langsung di permintaan); `worker` tanpa pembayaran korporat, jadi job notifikasi yang
+  # tetap antre dan rekonsiliasi terjadwal tidak berjalan. Invoice klinik tanpa rekening settlement Aktif tetap tanpa
+  # metode (US-1921 AC8), sehingga spec lain yang tidak menyiapkan rekening tidak berubah perilakunya.
+  export CORPORATE_PAYMENT_GATEWAY=simulation DOKU_SIMULATION_PAGE_URL="$KORPORAT_ORIGIN/tagihan/simulasi-pembayaran"
   exec "$BIN" api
 }
 proses_worker() {

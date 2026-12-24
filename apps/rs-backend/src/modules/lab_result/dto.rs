@@ -1,8 +1,10 @@
 //! DTO hasil lab sisi pasien (`/patient/v1/lab-results`, US-902). Field JSON snake_case bahasa Inggris
 //! (coding-standards §2.5); waktu ISO 8601 dengan offset (ADR-017 butir 1). URL unduh rahasia berumur pendek: `Debug`
-//! tanpa URL (ADR-018 butir 3). Tanpa nilai hasil (slice ini hanya PDF).
+//! tanpa URL (ADR-018 butir 3). Daftar tanpa nilai hasil; nilai terstruktur hanya di detail satu versi (TD-1100) yang
+//! `Debug`-nya tanpa nilai.
 
-use super::service::{DownloadView, ResultView, VersionView};
+use super::domain::LabTest;
+use super::service::{DownloadView, ResultView, VersionDetailView, VersionView};
 use crate::openapi::envelope_schema;
 use serde::{Deserialize, Serialize};
 use std::fmt;
@@ -49,6 +51,8 @@ pub(super) struct LabResultVersionDto {
     corrected: bool,
     /// Versi ini punya dokumen PDF yang dapat diunduh.
     has_pdf: bool,
+    /// Versi ini punya nilai per pemeriksaan (dibuka lewat `GET /patient/v1/lab-result-versions/{version_id}`).
+    has_values: bool,
 }
 
 impl LabResultVersionDto {
@@ -59,6 +63,80 @@ impl LabResultVersionDto {
             received_at: ts(v.received_at)?,
             corrected: v.corrected,
             has_pdf: v.has_pdf,
+            has_values: v.has_values,
+        })
+    }
+}
+
+/// Satu pemeriksaan dalam hasil lab, apa adanya dari lab rekanan (Ruang Sehat tidak menafsirkan nilai).
+#[derive(Serialize, ToSchema)]
+pub(super) struct LabTestDto {
+    /// Sistem kode pemeriksaan (mis. `http://loinc.org`); `null` bila lab tidak mengirim kode.
+    #[schema(required, example = "http://loinc.org")]
+    code_system: Option<String>,
+    /// Kode pemeriksaan dalam `code_system`; `null` bila lab tidak mengirim kode.
+    #[schema(required, example = "718-7")]
+    code: Option<String>,
+    /// Nama pemeriksaan.
+    #[schema(example = "Hemoglobin")]
+    display: String,
+    /// Nilai hasil (teks persis dari lab, dapat berupa angka atau kata).
+    #[schema(example = "13,5")]
+    value: String,
+    /// Satuan; `null` bila tidak ada.
+    #[schema(required, example = "g/dL")]
+    unit: Option<String>,
+    /// Nilai rujukan dari lab; `null` bila tidak ada.
+    #[schema(required, example = "12-16")]
+    reference_range: Option<String>,
+}
+
+impl fmt::Debug for LabTestDto {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("LabTestDto").finish_non_exhaustive()
+    }
+}
+
+impl From<LabTest> for LabTestDto {
+    fn from(t: LabTest) -> Self {
+        Self {
+            code_system: t.code_system,
+            code: t.code,
+            display: t.display,
+            value: t.value,
+            unit: t.unit,
+            reference_range: t.reference_range,
+        }
+    }
+}
+
+/// Satu versi hasil lab beserta nilai per pemeriksaan.
+#[derive(Serialize, ToSchema)]
+pub(super) struct LabResultVersionDetailDto {
+    /// ID hasil.
+    #[schema(example = "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2c")]
+    lab_result_id: String,
+    #[serde(flatten)]
+    version: LabResultVersionDto,
+    /// Nilai per pemeriksaan sesuai urutan dari lab; kosong bila versi ini hanya PDF.
+    tests: Vec<LabTestDto>,
+}
+
+impl fmt::Debug for LabResultVersionDetailDto {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("LabResultVersionDetailDto")
+            .field("version", &self.version)
+            .field("tests", &self.tests.len())
+            .finish()
+    }
+}
+
+impl LabResultVersionDetailDto {
+    pub(super) fn from_view(v: VersionDetailView) -> Result<Self, DtoError> {
+        Ok(Self {
+            lab_result_id: v.lab_result_id.hyphenated().to_string(),
+            version: LabResultVersionDto::from_view(v.version)?,
+            tests: v.tests.into_iter().map(LabTestDto::from).collect(),
         })
     }
 }
@@ -142,6 +220,12 @@ envelope_schema!(
     LabResultListEnvelope {
         page: LabResultDto,
         LabResultList
+    }
+);
+envelope_schema!(
+    /// Bentuk dokumentasi respons satu versi hasil lab beserta nilainya.
+    LabResultVersionDetailEnvelope {
+        data: LabResultVersionDetailDto
     }
 );
 envelope_schema!(

@@ -1,0 +1,66 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT s.id, s.corporate_participant_id, s.summary_enc, s.data_key_id\n           FROM app.corporate_result_summary s\n           WHERE s.corporate_order_id = $1 AND s.corporate_client_id = $2\n             AND s.corporate_participant_id = ANY($3)\n             AND NOT EXISTS (SELECT 1 FROM app.corporate_result_summary n\n                              WHERE n.previous_id = s.id AND n.corporate_order_id = s.corporate_order_id\n                                AND n.corporate_participant_id = s.corporate_participant_id)\n             AND EXISTS (SELECT 1 FROM app.corporate_order_participant p\n                          WHERE p.corporate_order_id = s.corporate_order_id\n                            AND p.corporate_participant_id = s.corporate_participant_id\n                            AND p.corporate_client_id = s.corporate_client_id\n                            AND p.deleted_at IS NULL AND p.anonymized_at IS NULL)\n             AND COALESCE((\n                   SELECT c.action = 'granted'\n                   FROM app.corporate_invitation i\n                   JOIN app.corporate_invitation_response r\n                     ON r.corporate_invitation_id = i.id AND r.decision = 'accepted'\n                   JOIN app.corporate_share_consent_record c ON c.corporate_invitation_id = i.id\n                   WHERE i.corporate_order_id = s.corporate_order_id\n                     AND i.corporate_client_id = s.corporate_client_id\n                     AND i.corporate_participant_id = s.corporate_participant_id\n                   ORDER BY c.created_at DESC, c.id DESC\n                   LIMIT 1), false)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "corporate_result_summary",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "corporate_participant_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "corporate_result_summary",
+            "name": "corporate_participant_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "summary_enc",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "corporate_result_summary",
+            "name": "summary_enc"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "data_key_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "corporate_result_summary",
+            "name": "data_key_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "768c394945f617e12b58e5478c14d21e238d51053a4371c71906842d5b6f0903"
+}

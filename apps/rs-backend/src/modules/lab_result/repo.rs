@@ -102,7 +102,8 @@ pub(super) struct NewVersion<'a> {
     pub(super) created_at: OffsetDateTime,
     pub(super) lab_result_id: Uuid,
     pub(super) version: i32,
-    pub(super) pdf_file_id: Uuid,
+    pub(super) pdf_file_id: Option<Uuid>,
+    pub(super) payload_enc: Option<&'a [u8]>,
     pub(super) correction_reason_enc: Option<&'a [u8]>,
     pub(super) payload_schema_version: i16,
 }
@@ -112,14 +113,15 @@ pub(super) async fn insert_version(
     v: &NewVersion<'_>,
 ) -> Result<(), RepoError> {
     sqlx::query!(
-        "INSERT INTO app.lab_result_version (id, created_at, lab_result_id, version, pdf_file_id, \
+        "INSERT INTO app.lab_result_version (id, created_at, lab_result_id, version, pdf_file_id, payload_enc, \
                                              correction_reason_enc, payload_schema_version) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7)",
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
         v.id,
         v.created_at,
         v.lab_result_id,
         v.version,
         v.pdf_file_id,
+        v.payload_enc,
         v.correction_reason_enc,
         v.payload_schema_version,
     )
@@ -140,6 +142,8 @@ pub(super) struct VersionRow {
     pub(super) version: i32,
     pub(super) received_at: OffsetDateTime,
     pub(super) has_pdf: bool,
+    /// Versi ini membawa nilai terstruktur (`payload_enc`, TD-1100).
+    pub(super) has_values: bool,
 }
 
 /// Posisi cursor daftar hasil: `(created_at, id)` hasil terakhir halaman sebelumnya (nilai, bukan ID yang dibaca
@@ -169,7 +173,8 @@ pub(super) async fn versions_page_of_orders(
               LIMIT $4)
            SELECT p.id AS lab_result_id, p.patient_order_id, p.created_at AS result_created_at,
                   v.id AS version_id, v.version, v.created_at AS received_at,
-                  (v.pdf_file_id IS NOT NULL) AS "has_pdf!"
+                  (v.pdf_file_id IS NOT NULL) AS "has_pdf!",
+                  (v.payload_enc IS NOT NULL) AS "has_values!"
              FROM page p
              JOIN app.lab_result_version v ON v.lab_result_id = p.id
             ORDER BY p.created_at DESC, p.id DESC, v.version DESC"#,
@@ -208,6 +213,53 @@ pub(super) async fn version_for_download(
     sqlx::query_as!(
         DownloadRow,
         r#"SELECT r.id AS lab_result_id, r.patient_order_id, v.version, v.pdf_file_id
+             FROM app.lab_result_version v
+             JOIN app.lab_result r ON r.id = v.lab_result_id
+            WHERE v.id = $1"#,
+        version_id,
+    )
+    .fetch_optional(pool)
+    .await
+    .map_err(map_db)
+}
+
+/// Satu versi beserta nilai terstruktur terenkripsinya (TD-1100).
+#[derive(Clone, PartialEq, Eq)]
+pub(super) struct DetailRow {
+    pub(super) lab_result_id: Uuid,
+    pub(super) patient_order_id: Uuid,
+    pub(super) data_key_id: Uuid,
+    pub(super) version: i32,
+    pub(super) received_at: OffsetDateTime,
+    /// Ada versi lebih tinggi untuk hasil yang sama (US-901 AC3).
+    pub(super) corrected: bool,
+    pub(super) has_pdf: bool,
+    pub(super) payload_enc: Option<Vec<u8>>,
+    pub(super) payload_schema_version: i16,
+}
+
+impl std::fmt::Debug for DetailRow {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DetailRow")
+            .field("lab_result_id", &self.lab_result_id)
+            .field("version", &self.version)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Versi `version_id` untuk tampilan nilai (tanpa pemeriksaan kepemilikan; pemanggil memeriksa pesanan lewat modul
+/// pemesanan).
+pub(super) async fn version_detail(
+    pool: &PgPool,
+    version_id: Uuid,
+) -> Result<Option<DetailRow>, RepoError> {
+    sqlx::query_as!(
+        DetailRow,
+        r#"SELECT r.id AS lab_result_id, r.patient_order_id, r.data_key_id, v.version, v.created_at AS received_at,
+                  EXISTS (SELECT 1 FROM app.lab_result_version n
+                           WHERE n.lab_result_id = v.lab_result_id AND n.version > v.version) AS "corrected!",
+                  (v.pdf_file_id IS NOT NULL) AS "has_pdf!",
+                  v.payload_enc, v.payload_schema_version
              FROM app.lab_result_version v
              JOIN app.lab_result r ON r.id = v.lab_result_id
             WHERE v.id = $1"#,

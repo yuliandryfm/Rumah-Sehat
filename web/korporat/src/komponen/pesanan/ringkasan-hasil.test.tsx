@@ -1,0 +1,252 @@
+import { RC } from "@rs/api-client";
+import { amplop, amplopGalat } from "@rs/api-client/testing";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import axe from "axe-core";
+import type React from "react";
+import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
+import { galat } from "../../lib/hr/klien.ts";
+import {
+  buatKlienPesanan,
+  type BerkasKehadiran,
+  type DaftarRingkasanHasil,
+  type DetailPesanan,
+  type KlienPesanan,
+} from "../../lib/pesanan/klien.ts";
+import {
+  TEKS_RINGKASAN_TIDAK_TERSEDIA,
+  adaRingkasanHasil,
+  labelKesimpulanHasil,
+  ruteRingkasanHasilPesanan,
+} from "../../lib/pesanan/model.ts";
+import { RingkasanHasilPesanan } from "./RingkasanHasilPesanan.tsx";
+
+beforeAll(() => {
+  document.documentElement.lang = "id";
+});
+afterEach(cleanup);
+
+async function pelanggaranA11y(wadah: HTMLElement): Promise<string[]> {
+  const hasil = await axe.run(wadah, {
+    runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "best-practice"] },
+    rules: { "color-contrast": { enabled: false } },
+  });
+  return hasil.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`);
+}
+
+const dalamMain = { wrapper: ({ children }: { children: React.ReactNode }) => <main>{children}</main> };
+const ID = "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b";
+const P1 = "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1c01";
+const P2 = "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1c02";
+const P3 = "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1c03";
+
+const ok = <T,>(data: T) => Promise.resolve({ ok: true as const, data });
+const tidakDipakai = () => Promise.reject(new Error("tidak dipanggil"));
+const klien = (o: Partial<KlienPesanan>): KlienPesanan => ({
+  daftar: tidakDipakai,
+  detail: tidakDipakai,
+  ringkas: tidakDipakai,
+  konfirmasi: tidakDipakai,
+  pratinjau: tidakDipakai,
+  peserta: tidakDipakai,
+  batalkan: tidakDipakai,
+  kirimUlangUndangan: tidakDipakai,
+  kehadiran: tidakDipakai,
+  unduhKehadiran: tidakDipakai,
+  ringkasanHasil: tidakDipakai,
+  unduhRingkasanHasil: tidakDipakai,
+  ...o,
+});
+const json = (status: number, badan: unknown) =>
+  Promise.resolve(new Response(JSON.stringify(badan), { status, headers: { "content-type": "application/json" } }));
+
+const detail = (status: DetailPesanan["status"]): DetailPesanan => ({
+  corporate_order_id: ID,
+  created_at: "2026-12-01T03:00:00Z",
+  status,
+  service_name: "Paket MCU dasar",
+  package_kind: "mass_mcu",
+  partner_name: "Klinik Sehat Sentosa",
+  location_kind: "partner_site",
+  participant_count: 25,
+  catalog_item_id: "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2c",
+  onsite_address: null,
+  status_history: [{ status: "awaiting_payment", changed_at: "2026-12-01T03:00:00Z" }],
+  schedule_changes: [],
+});
+const terjadwal = detail("scheduled");
+
+const daftar = (o: Partial<DaftarRingkasanHasil> = {}): DaftarRingkasanHasil => ({
+  items: [
+    { participant_id: P1, full_name: "Andi Wijaya", employee_number: "KRY-001", conclusion: "fit_with_notes" },
+    { participant_id: P2, full_name: "Budi Santoso", employee_number: null, conclusion: null },
+    { participant_id: P3, full_name: "Citra Dewi", employee_number: "KRY-003", conclusion: null },
+  ],
+  next_cursor: null,
+  has_more: false,
+  ...o,
+});
+
+describe("RingkasanHasilPesanan (US-1914)", () => {
+  test("model: label kesimpulan KEPUTUSAN-1789; nilai kosong atau tak dikenal = teks seragam, tidak ditebak; rute ter-encode", () => {
+    expect(["fit", "fit_with_notes", "temporarily_unfit"].map(labelKesimpulanHasil)).toEqual(["Fit", "Fit dengan catatan", "Tidak fit sementara"]);
+    for (const asing of [null, "", "unfit", "toString", "diabetes"]) {
+      expect(labelKesimpulanHasil(asing)).toBe(TEKS_RINGKASAN_TIDAK_TERSEDIA);
+    }
+    expect(TEKS_RINGKASAN_TIDAK_TERSEDIA).toBe("Ringkasan tidak tersedia");
+    expect(ruteRingkasanHasilPesanan("../x")).toBe("/pesanan/..%2Fx/ringkasan-hasil");
+    expect(adaRingkasanHasil("scheduled") && adaRingkasanHasil("completed")).toBe(true);
+    expect(["awaiting_payment", "paid_awaiting_schedule", "cancelled"].some(adaRingkasanHasil)).toBe(false);
+  });
+
+  // trace: US-1914 AC1, AC2, AC3, AC7; brief KR-39 (teks netral, tanpa warna atau ikon penilaian, tanpa agregat)
+  test("kesimpulan hanya untuk yang menyetujui; lainnya teks seragam; tanpa hasil lengkap, jumlah, atau kontrol persetujuan", async () => {
+    const { container } = render(<RingkasanHasilPesanan csrfToken="c" id={ID} klien={klien({ detail: () => ok(terjadwal), ringkasanHasil: () => ok(daftar()) })} />, dalamMain);
+    const tabel = await screen.findByRole("table", { name: "Ringkasan hasil peserta" });
+    expect(within(tabel).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["Nama", "Nomor induk karyawan", "Ringkasan"]);
+    const andi = within(tabel).getByRole("row", { name: /Andi Wijaya/ });
+    expect(andi.textContent).toContain("Fit dengan catatan");
+    expect(andi.textContent).toContain("Dibagikan atas persetujuan peserta");
+    // Dua peserta tanpa kesimpulan tampil identik (HR tidak dapat membedakan sebabnya).
+    const sel = (nama: RegExp) => [...within(tabel).getByRole("row", { name: nama }).querySelectorAll("td")].at(-1)?.textContent;
+    expect(sel(/Budi Santoso/)).toBe("Ringkasan tidak tersedia");
+    expect(sel(/Citra Dewi/)).toBe("Ringkasan tidak tersedia");
+    expect(screen.getByRole("link", { name: "Ringkasan hasil" }).getAttribute("aria-current")).toBe("page");
+    // Netral: tanpa badge warna, ikon, atau kelas nada pada sel ringkasan.
+    expect(tabel.querySelector(".rs-badge, svg, [class*='success'], [class*='danger'], [class*='warning']")).toBeNull();
+    // AC3, AC7: tanpa hasil lengkap, unduh PDF, statistik, atau kontrol persetujuan.
+    expect(container.textContent).not.toMatch(/PDF|diagnosis|persen|%|nilai lab|tindak lanjut/i);
+    expect(screen.queryByRole("list", { name: /jumlah/i })).toBeNull();
+    expect(screen.queryByRole("checkbox")).toBeNull();
+    expect(screen.queryByRole("button", { name: /setuju|tarik|beri/i })).toBeNull();
+    expect(await pelanggaranA11y(container)).toEqual([]);
+  });
+
+  // trace: US-1914 AC5 (ekspor), brief KR-38/KR-39 (kalimat penarikan di dialog ekspor)
+  test("unduh CSV lewat dialog yang menyatakan unduhan lama tidak terhapus bila persetujuan ditarik", async () => {
+    const simpan = vi.fn<(b: BerkasKehadiran) => void>();
+    const unduhRingkasanHasil = vi.fn(() => ok({ isi: new Blob(["a"]), namaBerkas: "ringkasan-1a2b3c4d.csv" }));
+    render(
+      <RingkasanHasilPesanan csrfToken="c" id={ID} simpan={simpan} klien={klien({ detail: () => ok(terjadwal), ringkasanHasil: () => ok(daftar()), unduhRingkasanHasil })} />,
+      dalamMain,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Unduh CSV" }));
+    const dialog = await screen.findByRole("dialog", { name: "Unduh ringkasan hasil?" });
+    expect(within(dialog).getByText("Ringkasan yang sudah Anda unduh tidak ikut terhapus bila peserta menarik persetujuan.")).toBeTruthy();
+    expect(unduhRingkasanHasil).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Batal" }));
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+    expect(unduhRingkasanHasil).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Unduh CSV" }));
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Unduh CSV" }));
+    await waitFor(() => {
+      expect(simpan).toHaveBeenCalledTimes(1);
+    });
+    expect(simpan.mock.calls[0]?.[0]?.namaBerkas).toBe("ringkasan-1a2b3c4d.csv");
+    expect(unduhRingkasanHasil).toHaveBeenCalledWith(ID);
+  });
+
+  test("galat unduh tampil tanpa berkas dan dialog tertutup", async () => {
+    const simpan = vi.fn();
+    render(
+      <RingkasanHasilPesanan
+        csrfToken="c"
+        id={ID}
+        simpan={simpan}
+        klien={klien({ detail: () => ok(terjadwal), ringkasanHasil: () => ok(daftar()), unduhRingkasanHasil: () => Promise.resolve(galat(503, null)) })}
+      />,
+      dalamMain,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Unduh CSV" }));
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Unduh CSV" }));
+    expect(await screen.findByText("Berkas tidak dapat diunduh")).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(simpan).not.toHaveBeenCalled();
+  });
+
+  test("pesanan belum Terjadwal: penjelasan tanpa memanggil ringkasan; 409 3292 dari server diperlakukan sama", async () => {
+    const ringkasanHasil = vi.fn(() => ok(daftar()));
+    render(<RingkasanHasilPesanan csrfToken="c" id={ID} klien={klien({ detail: () => ok(detail("awaiting_payment")), ringkasanHasil })} />, dalamMain);
+    expect(await screen.findByText("Ringkasan hasil belum tersedia")).toBeTruthy();
+    expect(ringkasanHasil).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "Unduh CSV" })).toBeNull();
+    cleanup();
+    render(
+      <RingkasanHasilPesanan
+        csrfToken="c"
+        id={ID}
+        klien={klien({ detail: () => ok(terjadwal), ringkasanHasil: () => Promise.resolve(galat(409, amplopGalat(RC.ringkasanHasilBelumTersedia))) })}
+      />,
+      dalamMain,
+    );
+    expect(await screen.findByText("Ringkasan hasil belum tersedia")).toBeTruthy();
+  });
+
+  // trace: US-1914 AC8 (persetujuan ditarik: memuat ulang tidak menampilkan lagi)
+  test("setiap pemasangan bertanya ke server; kesimpulan yang sudah ditarik tidak muncul lagi", async () => {
+    const ringkasanHasil = vi
+      .fn<KlienPesanan["ringkasanHasil"]>()
+      .mockImplementationOnce(() => ok(daftar()))
+      .mockImplementationOnce(() => ok(daftar({ items: daftar().items.map((i) => ({ ...i, conclusion: null })) })));
+    const api = klien({ detail: () => ok(terjadwal), ringkasanHasil });
+    render(<RingkasanHasilPesanan csrfToken="c" id={ID} klien={api} />, dalamMain);
+    expect(await screen.findByText("Fit dengan catatan")).toBeTruthy();
+    cleanup();
+    render(<RingkasanHasilPesanan csrfToken="c" id={ID} klien={api} />, dalamMain);
+    await screen.findByRole("table", { name: "Ringkasan hasil peserta" });
+    expect(screen.queryByText("Fit dengan catatan")).toBeNull();
+    expect(screen.getAllByText("Ringkasan tidak tersedia")).toHaveLength(3);
+    expect(ringkasanHasil).toHaveBeenCalledTimes(2);
+  });
+
+  test("halaman berikutnya ditambahkan ke daftar; jumlah peserta yang dimuat bukan statistik hasil", async () => {
+    const ringkasanHasil = vi.fn((_: string, kursor?: string) =>
+      ok(
+        kursor === undefined
+          ? daftar({ items: daftar().items.slice(0, 2), next_cursor: "k1", has_more: true })
+          : daftar({ items: daftar().items.slice(2), next_cursor: null, has_more: false }),
+      ),
+    );
+    render(<RingkasanHasilPesanan csrfToken="c" id={ID} klien={klien({ detail: () => ok(terjadwal), ringkasanHasil })} />, dalamMain);
+    fireEvent.click(await screen.findByRole("button", { name: "Tampilkan lebih banyak" }));
+    expect(await screen.findByText("Citra Dewi")).toBeTruthy();
+    expect(ringkasanHasil).toHaveBeenLastCalledWith(ID, "k1");
+    expect(screen.queryByRole("button", { name: "Tampilkan lebih banyak" })).toBeNull();
+    expect(screen.getByText(/Menampilkan/).textContent).toBe("Menampilkan 3 peserta");
+  });
+
+  // trace: US-1914 (isolasi tenant: pesanan perusahaan lain = tidak ditemukan)
+  test("negatif: pesanan perusahaan lain tampil sebagai data tidak ditemukan", async () => {
+    render(
+      <RingkasanHasilPesanan csrfToken="c" id={ID} klien={klien({ detail: () => Promise.resolve(galat(404, amplopGalat(RC.tidakDitemukan))) })} />,
+      dalamMain,
+    );
+    expect(await screen.findByRole("heading", { name: "Data tidak ditemukan" })).toBeTruthy();
+  });
+
+  test("klien: daftar dan CSV lewat BFF dengan CSRF; jenis berkas selain CSV dan nama berkas tak aman ditolak", async () => {
+    const dipanggil: string[] = [];
+    let ekspor = { file_name: "ringkasan-1a2b3c4d.csv", content_type: "text/csv; charset=utf-8", content: "Nama\r\n" };
+    const f = vi.fn((r: Request) => {
+      const u = new URL(r.url);
+      dipanggil.push(`${r.method} ${u.pathname}${u.search} csrf=${r.headers.get("x-csrf-token") ?? ""}`);
+      return json(200, amplop(u.pathname.endsWith("result-summary-export") ? ekspor : daftar()));
+    });
+    const k = buatKlienPesanan("c", { fetch: f as unknown as typeof fetch, basis: "http://bff.invalid/bff" });
+    const r = await k.ringkasanHasil(ID, "k1");
+    expect(r.ok && r.data.items.length).toBe(3);
+    const b = await k.unduhRingkasanHasil(ID);
+    expect(b.ok && b.data.namaBerkas).toBe("ringkasan-1a2b3c4d.csv");
+    expect(b.ok && (await b.data.isi.text())).toBe("Nama\r\n");
+    expect(dipanggil).toEqual([
+      `GET /bff/v1/corporate/orders/${ID}/result-summaries?limit=50&cursor=k1 csrf=c`,
+      `GET /bff/v1/corporate/orders/${ID}/result-summary-export csrf=c`,
+    ]);
+    ekspor = { ...ekspor, file_name: "../x.csv" };
+    const n = await k.unduhRingkasanHasil(ID);
+    expect(n.ok && n.data.namaBerkas).toBe("ringkasan-hasil.csv");
+    ekspor = { ...ekspor, content_type: "text/html" };
+    expect(await k.unduhRingkasanHasil(ID)).toMatchObject({ ok: false, status: 502 });
+  });
+});

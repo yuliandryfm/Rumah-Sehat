@@ -6,6 +6,8 @@
 // tersembunyi dan isinya tampil berlabel di bawah sel utama; di desktop 1440 semua kolom tampil dan ringkasan tersembunyi.
 // TP-7: pesanan korporat menampilkan nomor pesanan dan dapat dicari menurut nomor penuh atau sebagian, huruf kecil
 // diterima, nomor yang tidak ada = keadaan kosong, teks yang pasti bukan nomor tidak dikirim.
+// TP-8 (TD-1540): pesanan korporat memakai pola yang sama. TP-9..TP-11 (TD-1542): antrean keluhan, antrean hak subjek
+// data, dan layanan rekanan (varian aksi-bawah) memakai pola yang sama; data dari API pasien dan fixture katalog.
 //
 // Dijalankan hanya lewat `bash scripts/e2e-korporat.sh backoffice-tabel-ponsel.spec.ts` (stack sekali pakai). Data sintetis
 // (fixture lib/mutasi.ts, lib/tagihan.ts, lib/katalog.ts). Cuplikan tinjauan visual hanya bila E2E_CUPLIKAN_BO15=<direktori
@@ -17,6 +19,7 @@ import { jeda, masuk, pngSintetis } from "./lib/alur.ts";
 import { buatAdmin, sql, uuidv7 } from "./lib/fixture.ts";
 import { buatPaket, pasangTarifPpn } from "./lib/katalog.ts";
 import { E2E } from "./lib/lingkungan.ts";
+import { apiPasien, pasienAktif } from "./lib/pasien.ts";
 import { perusahaanAktifSql, type PerusahaanUji } from "./lib/mutasi.ts";
 import { invoiceLewatJatuhTempo, type InvoiceLama } from "./lib/tagihan.ts";
 
@@ -30,6 +33,8 @@ let auditor: Page;
 let superAdmin: Page;
 let verifikator: Page;
 let layanan: Page;
+let pdp: Page;
+let namaRekananPaket = "";
 let a: PerusahaanUji;
 let b: PerusahaanUji;
 let invA: InvoiceLama;
@@ -83,12 +88,15 @@ interface Rencana {
   readonly kunci: readonly string[];
   /** Baris pertama memuat lencana status yang harus terlihat di dalam layar. */
   readonly lencana: boolean;
+  /** Langkah sesudah halaman dibuka (mis. memilih rekanan) sebelum tabel tampil. */
+  readonly siapkan?: (p: Page) => Promise<void>;
 }
 
 /** Sapuan satu tabel: tanpa gulir samping di 390, kolom kunci terlihat, ringkasan tampil; di 1440 semua kolom tampil. */
 async function periksa(p: Page, r: Rencana): Promise<void> {
   await p.setViewportSize({ width: 1440, height: 900 });
   await p.goto(`${E2E.backoffice()}${r.rute}`);
+  await r.siapkan?.(p);
   const tabel = p.getByRole("table", { name: r.tabel });
   await expect(tabel).toBeVisible();
   await expect(tabel.locator("tbody tr").first()).toBeVisible();
@@ -109,6 +117,7 @@ async function periksa(p: Page, r: Rencana): Promise<void> {
     test.info().annotations.push({ type: "sebelum", description: `${r.nama}: gulir samping bungkus tabel ${String(gulirLama)} px di 390 px` });
   }
   await p.reload(); // kembali ke tata letak sesudah (kelas pola dari server)
+  await r.siapkan?.(p);
   await expect(tabel).toBeVisible();
   await expect(tabel.locator("tbody tr").first()).toBeVisible();
 
@@ -144,6 +153,7 @@ test.beforeAll(async ({ browser }) => {
   test.setTimeout(900_000);
   pasangTarifPpn(1_100);
   const paket = buatPaket({ awalan: "TabelPonsel", hargaRekanan: 300_000, marginBp: 1_000, min: 1, maks: 500, onsite: true });
+  namaRekananPaket = paket.namaRekanan;
   a = perusahaanAktifSql("Sinar");
   b = perusahaanAktifSql("Arunika");
   invA = invoiceLewatJatuhTempo(a.nib, a.emailHr, paket.namaLayanan, 40, 30);
@@ -156,6 +166,20 @@ test.beforeAll(async ({ browser }) => {
   superAdmin = await sebagai(browser, "super-tabel", ["super_admin"]);
   verifikator = await sebagai(browser, "verifikator-tabel", ["verifier"]);
   layanan = await sebagai(browser, "layanan-tabel", ["customer_service"]);
+  pdp = await sebagai(browser, "pdp-tabel", ["privacy_officer"]);
+  // Satu tiket keluhan dan satu permintaan hak subjek dari pasien sintetis (API pasien, pola backoffice-keluhan dan
+  // backoffice-hak-subjek).
+  const pasien = await pasienAktif(await halamanBaru(browser), "pasien-tabel", "Rina Pasien Sintetis");
+  const tiket = await apiPasien("POST", "/patient/v1/complaints", pasien.token.access, { category: "payment", body: "Tagihan terpotong dua kali (uji tabel ponsel)." });
+  expect(tiket.status, tiket.teks).toBe(201);
+  const penerima = sql(
+    E2E.dbSuperuser(),
+    `SELECT cr.id::text FROM app.care_recipient cr JOIN app.patient p ON p.id = cr.patient_id
+      WHERE p.account_id = :'akun' AND cr.is_account_owner AND cr.deleted_at IS NULL`,
+    { akun: pasien.accountId },
+  );
+  const hsd = await apiPasien("POST", "/patient/v1/data-subject-requests", pasien.token.access, { request_type: "rectification", care_recipient_id: penerima });
+  expect(hsd.status, hsd.teks).toBe(201);
 });
 
 test.afterAll(async () => {
@@ -301,4 +325,51 @@ test("TP-7 (TD-850): pesanan korporat menampilkan nomor pesanan dan dapat dicari
   expect(await layanan.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
   await foto(layanan, "pesanan-korporat-nomor-ponsel");
   await layanan.setViewportSize({ width: 1440, height: 900 });
+});
+
+test("TP-8 (TD-1540): pesanan korporat: Perusahaan dan paket serta Status tetap; klinik, penerusan, peserta, dan jadwal berlabel", async () => {
+  await periksa(layanan, {
+    nama: "pesanan-korporat",
+    rute: "/pesanan-korporat",
+    tabel: "Pesanan korporat semua perusahaan",
+    sembunyi: ["Klinik pelaksana", "Penerusan ke klinik", "Peserta", "Jadwal"],
+    kunci: ["Perusahaan dan paket", "Status"],
+    lencana: true,
+  });
+});
+
+test("TP-9 (TD-1542): antrean keluhan: Nomor tiket, Status, dan Buka tetap; kategori dan waktu berlabel", async () => {
+  await periksa(layanan, {
+    nama: "keluhan",
+    rute: "/keluhan",
+    tabel: "Antrean keluhan pasien",
+    sembunyi: ["Kategori", "Di status ini sejak (WIB)", "Dibuat (WIB)"],
+    kunci: ["Nomor tiket", "Status", "Aksi"],
+    lencana: true,
+  });
+});
+
+test("TP-10 (TD-1542): antrean hak subjek data: Nomor, Status, dan Buka tetap; sisa waktu, jenis, batas, dan diajukan berlabel", async () => {
+  await periksa(pdp, {
+    nama: "hak-subjek",
+    rute: "/hak-subjek",
+    tabel: "Antrean permintaan hak subjek data",
+    sembunyi: ["Jenis", "Sisa waktu", "Batas waktu (WIB)", "Diajukan (WIB)"],
+    kunci: ["Nomor", "Status", "Aksi"],
+    lencana: true,
+  });
+});
+
+test("TP-11 (TD-1542): layanan rekanan: nama layanan, harga dan rincian berlabel, Ubah harga dan Cabut satu baris penuh", async () => {
+  await periksa(superAdmin, {
+    nama: "rekanan-layanan",
+    rute: "/rekanan-layanan",
+    tabel: `Layanan ${namaRekananPaket}`,
+    sembunyi: ["Jenis paket korporat", "On-site", "Harga rekanan per peserta", "Peserta"],
+    kunci: ["Layanan", "Aksi"],
+    lencana: false,
+    siapkan: async (p) => {
+      await p.getByLabel("Rekanan", { exact: true }).selectOption({ label: `${namaRekananPaket} (Jakarta Selatan)` });
+    },
+  });
 });

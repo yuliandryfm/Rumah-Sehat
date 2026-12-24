@@ -1,3 +1,4 @@
+// US-1914 (ringkasan hasil untuk HR dengan persetujuan, PL-8..PL-10) memakai pesanan dan peserta yang sama di akhir berkas.
 // US-1911 (penjadwalan setelah lunas) dan US-1912 (rekap kehadiran HR) ujung ke ujung di peramban sungguhan: invoice
 // pesanan perusahaan A dilunasi lewat jalur transfer Keuangan (US-1910, dua orang), Layanan Pelanggan menetapkan lalu
 // mengubah jadwal lewat Back Office (KEPUTUSAN-1778, KEPUTUSAN-1799), HR melihat jadwal di zona lokasi (AB-40) di detail
@@ -21,10 +22,11 @@ import { LABEL_DOKUMEN, aktivasiDariEmail, dataPerusahaan, daftarPerusahaan, jed
 import { sqlAudit, tungguRelayAudit } from "./lib/audit.ts";
 import { bff, rc } from "./lib/bff.ts";
 import { cuplik } from "./lib/cuplikan.ts";
-import { buatAdmin, passwordAcak, sql } from "./lib/fixture.ts";
+import { buatAdmin, passwordAcak, sql, uuidv7 } from "./lib/fixture.ts";
 import { buatPaket, pasangTarifPpn, type PaketUji } from "./lib/katalog.ts";
 import { E2E } from "./lib/lingkungan.ts";
 import { akunBaru } from "./lib/mfa.ts";
+import { apiPasien, pasienAktif, penerimaPemilik, type PasienAktif } from "./lib/pasien.ts";
 import { lunasiLewatTransfer } from "./lib/mutasi.ts";
 import { buatGrupPeserta, type GrupUji } from "./lib/peserta-pesanan.ts";
 import { invoiceLewatJatuhTempo, type InvoiceLama } from "./lib/tagihan.ts";
@@ -355,4 +357,197 @@ test("PL-7: HR mencari pesanan dengan sebagian nomor; nomor yang tidak ada menam
   const salah = await bff(halamanA, "GET", "/v1/corporate/orders?q=PK%25");
   expect(salah.status).toBe(422);
   expect(rc(salah.teks)).toBe(RC.dataTidakValid);
+});
+
+/** Pasien aplikasi mobile yang menautkan peserta `i` (tertaut = jawaban undangan `accepted`, seperti penautan US-1908). */
+const pasien = new Map<number, PasienAktif>();
+
+/**
+ * Penautan peserta `i` ke akun pasien `p` lewat fixture SQL superuser: undangan Menunggu dikirim lalu diterima dengan
+ * jawaban bertaut ke penerima layanan, persis baris yang ditulis alur terima undangan (`corporate/invitation`). Alur
+ * terima undangan lewat email diuji di korporat-undangan.spec.ts; di sini yang diuji hanya pembacaan ringkasan.
+ */
+function tautkan(i: number, p: PasienAktif, penerima: string): void {
+  sql(
+    E2E.dbSuperuser(),
+    `BEGIN;
+     INSERT INTO app.corporate_invitation (id, corporate_client_id, corporate_order_id, corporate_participant_id, expires_at)
+       SELECT :'inv'::uuid, corporate_client_id, corporate_order_id, corporate_participant_id, now() + interval '3 days'
+         FROM app.corporate_order_participant WHERE corporate_order_id = :'pesanan'::uuid AND corporate_participant_id = :'peserta'::uuid;
+     INSERT INTO app.corporate_invitation_status_event (id, corporate_invitation_id, version, to_status, actor_type, correlation_id)
+       VALUES (:'ev1'::uuid, :'inv'::uuid, 1, 'queued', 'system', :'kor1'::uuid);
+     INSERT INTO app.corporate_invitation_state (corporate_invitation_id, status, version, corporate_client_id, corporate_order_id, corporate_participant_id)
+       SELECT id, 'queued', 1, corporate_client_id, corporate_order_id, corporate_participant_id FROM app.corporate_invitation WHERE id = :'inv'::uuid;
+     INSERT INTO app.corporate_invitation_status_event (id, corporate_invitation_id, version, from_status, to_status, actor_type, actor_account_id, correlation_id)
+       VALUES (:'ev2'::uuid, :'inv'::uuid, 2, 'queued', 'accepted', 'patient', :'akun'::uuid, :'kor2'::uuid);
+     UPDATE app.corporate_invitation_state SET status = 'accepted', version = 2, updated_at = now() WHERE corporate_invitation_id = :'inv'::uuid;
+     INSERT INTO app.corporate_invitation_response (id, corporate_invitation_id, corporate_client_id, decision, account_id, care_recipient_id)
+       SELECT :'resp'::uuid, id, corporate_client_id, 'accepted', :'akun'::uuid, :'penerima'::uuid FROM app.corporate_invitation WHERE id = :'inv'::uuid;
+     COMMIT;`,
+    {
+      inv: uuidv7(),
+      ev1: uuidv7(),
+      ev2: uuidv7(),
+      kor1: uuidv7(),
+      kor2: uuidv7(),
+      resp: uuidv7(),
+      pesanan: idPesanan,
+      peserta: grup.peserta[i] ?? "",
+      akun: p.accountId,
+      penerima,
+    },
+  );
+}
+
+/** Peserta memberi atau menarik persetujuan berbagi di "aplikasi pasien" (API pasien, US-1913). */
+async function putuskan(i: number, keputusan: "granted" | "withdrawn"): Promise<void> {
+  const akses = pasien.get(i)?.token.access ?? "";
+  const jalur = `/patient/v1/corporate-services/${idPesanan}/result-sharing-consent`;
+  const teks = JSON.parse((await apiPasien("GET", jalur, akses)).teks) as { data: { text: { consent_text_version_id: string } } };
+  const r = await apiPasien("PUT", jalur, akses, { consent_text_version_id: teks.data.text.consent_text_version_id, decision: keputusan });
+  expect(r.status, r.teks).toBe(200);
+}
+
+/** Baris tabel "Ringkasan hasil peserta" HR perusahaan A untuk peserta `i`. */
+function barisHasil(i: number) {
+  return halamanA.getByRole("table", { name: "Ringkasan hasil peserta" }).getByRole("row").filter({ hasText: NAMA[i] ?? "" });
+}
+
+test("PL-8: Layanan Pelanggan mencatat kesimpulan; HR hanya melihat kesimpulan peserta yang menyetujui, yang lain seragam 'Ringkasan tidak tersedia' (US-1914 AC1, AC2, AC4, AC7)", async ({ browser }) => {
+  test.setTimeout(900_000);
+  // Ani menyetujui berbagi; Bayu tertaut tetapi tidak pernah memberi persetujuan; Citra tidak punya akun aplikasi.
+  for (const [i, awalan] of [[0, "hasil-ani"], [1, "hasil-bayu"]] as const) {
+    const p = await pasienAktif(await konteksBaru(browser), awalan, NAMA[i]);
+    pasien.set(i, p);
+    tautkan(i, p, await penerimaPemilik(p.token.access, NAMA[i]));
+  }
+  await putuskan(0, "granted");
+
+  // Layanan Pelanggan mencatat kesimpulan dokter pemeriksa dari laporan klinik untuk ketiganya (hari layanan sudah tiba).
+  const catat = await bff(cs, "POST", `/backoffice/v1/corporate-orders/${idPesanan}/result-summaries`, {
+    records: [
+      { participant_ref: rujukan[0], conclusion: "fit_with_notes" },
+      { participant_ref: rujukan[1], conclusion: "temporarily_unfit" },
+      { participant_ref: rujukan[2], conclusion: "fit" },
+    ],
+  });
+  expect(catat.status, catat.teks).toBe(200);
+  expect(JSON.parse(catat.teks)).toMatchObject({ data: { recorded_count: 3 } });
+  // AC4: Back Office hanya menulis; respons tanpa nilai dan tidak ada jalur baca.
+  expect(catat.teks).not.toMatch(/fit|unfit/);
+  const baca = await bff(cs, "GET", `/backoffice/v1/corporate-orders/${idPesanan}/result-summaries`);
+  expect([404, 405]).toContain(baca.status);
+  expect(baca.teks).not.toMatch(/fit|unfit/);
+
+  await halamanA.goto(`${E2E.korporat()}/pesanan/${idPesanan}`);
+  await halamanA.getByRole("navigation", { name: "Bagian pesanan" }).getByRole("link", { name: "Ringkasan hasil" }).click();
+  await expect(halamanA).toHaveURL(new RegExp(`/pesanan/${idPesanan}/ringkasan-hasil$`));
+  await expect(halamanA.getByRole("table", { name: "Ringkasan hasil peserta" })).toBeVisible();
+  await expect(barisHasil(0)).toContainText("Fit dengan catatan");
+  await expect(barisHasil(0)).toContainText("Dibagikan atas persetujuan peserta");
+  // AC2: Bayu (kesimpulan ada, tanpa persetujuan) dan Citra (tanpa akun) tampil persis sama.
+  for (const i of [1, 2]) {
+    await expect(barisHasil(i)).toContainText("Ringkasan tidak tersedia");
+    await expect(barisHasil(i)).not.toContainText(/Fit|Tidak fit/);
+  }
+  await expect(halamanA.getByText("Tidak fit sementara")).toHaveCount(0);
+  // AC3, AC7: tanpa hasil lengkap, jumlah, persentase, grafik, atau kontrol persetujuan di layar HR.
+  await expect(halamanA.getByRole("main")).not.toContainText(/PDF|persen|%|diagnosis/i);
+  await expect(halamanA.getByRole("button", { name: /setuju|tarik persetujuan/i })).toHaveCount(0);
+  await cuplik(halamanA, "rh-01-ringkasan-hasil");
+
+  // ADR-028 butir 3: respons BFF no-store, tanpa kunci selain kolom yang diizinkan, tanpa agregat.
+  const api = await halamanA.evaluate(async (jalur) => {
+    const sesi = (await (await fetch("/auth/session", { credentials: "same-origin" })).json()) as { data?: { csrf_token?: string } };
+    const res = await fetch(jalur, { credentials: "same-origin", headers: { "x-csrf-token": sesi.data?.csrf_token ?? "" } });
+    return { status: res.status, cache: res.headers.get("cache-control"), teks: await res.text() };
+  }, `/bff/v1/corporate/orders/${idPesanan}/result-summaries`);
+  expect(api.status).toBe(200);
+  expect(api.cache ?? "").toContain("no-store");
+  const data = (JSON.parse(api.teks) as { data: { items: Record<string, unknown>[] } }).data;
+  expect(Object.keys(data).sort()).toEqual(["has_more", "items", "next_cursor"]);
+  expect(data.items).toHaveLength(NAMA.length);
+  for (const b of data.items) expect(Object.keys(b).sort()).toEqual(["conclusion", "employee_number", "full_name", "participant_id"]);
+  expect(data.items.filter((b) => b["conclusion"] !== null)).toHaveLength(1);
+});
+
+test("PL-9: unduh CSV lewat dialog; hanya peserta yang menyetujui berisi kesimpulan; E-05 dan E-12 bertenant A tanpa nilai kesimpulan (US-1914 AC5, ADR-009)", async () => {
+  await halamanA.goto(`${E2E.korporat()}/pesanan/${idPesanan}/ringkasan-hasil`);
+  await halamanA.getByRole("button", { name: "Unduh CSV" }).click();
+  const dialog = halamanA.getByRole("dialog", { name: "Unduh ringkasan hasil?" });
+  await expect(dialog).toContainText("Ringkasan yang sudah Anda unduh tidak ikut terhapus bila peserta menarik persetujuan.");
+  await cuplik(halamanA, "rh-02-dialog-unduh");
+  const unduhan = halamanA.waitForEvent("download");
+  await dialog.getByRole("button", { name: "Unduh CSV" }).click();
+  const berkas = await unduhan;
+  expect(berkas.suggestedFilename()).toMatch(/^ringkasan-.*\.csv$/);
+  const potongan: Buffer[] = [];
+  for await (const c of await berkas.createReadStream()) potongan.push(Buffer.from(c as Uint8Array));
+  const isi = Buffer.concat(potongan).toString("utf8");
+  expect(isi.startsWith("\u{FEFF}")).toBe(true);
+  expect(isi).toContain('"Nama","Nomor induk karyawan","Ringkasan"');
+  expect(isi).toContain(`"${NAMA[0]}","PLK-001","Fit dengan catatan"`);
+  expect(isi).toContain(`"${NAMA[1]}","'-PLK002","Ringkasan tidak tersedia"`);
+  expect(isi).toContain(`"${NAMA[2]}","","Ringkasan tidak tersedia"`);
+  expect(isi).not.toMatch(/Tidak fit|"Fit"/);
+  expect(isi.trim().split(/\r?\n/)).toHaveLength(1 + NAMA.length);
+
+  await tungguRelayAudit();
+  const idA = sql(E2E.dbSuperuser(), "SELECT id::text FROM app.corporate_client WHERE nib = :'nib' AND deleted_at IS NULL", { nib: perusahaanA.nib });
+  const hitung = (kode: string, aksi: string): number =>
+    Number(
+      sqlAudit(
+        `SELECT count(*) FROM audit.audit_event WHERE event_code = :'kode' AND action_name = :'aksi' AND outcome = 'success'
+           AND object_id = :'objek' AND tenant_id = :'tenant'`,
+        { kode, aksi, objek: idPesanan, tenant: idA },
+      ),
+    );
+  expect(hitung("e_09", "corporate_result_summary_recorded")).toBe(1);
+  expect(hitung("e_05", "corporate_result_summary_viewed")).toBeGreaterThanOrEqual(1);
+  expect(hitung("e_12", "corporate_result_summary_exported")).toBe(1);
+  // Audit tanpa nama, nomor induk, dan nilai kesimpulan.
+  const isiAudit = sqlAudit(
+    "SELECT coalesce(string_agg(to_jsonb(e)::text, E'\\n'), '') FROM audit.audit_event e WHERE object_id = :'objek'",
+    { objek: idPesanan },
+  );
+  for (const sembarang of [...NAMA, "PLK-001", "-PLK002", "fit_with_notes", "temporarily_unfit", "Fit dengan catatan"])
+    expect(isiAudit.includes(sembarang), `${sembarang} muncul di audit`).toBe(false);
+});
+
+test("PL-10: peserta menarik persetujuan; muat ulang dan endpoint langsung tidak membuka apa pun; detail yang ditolak tercatat gagal; HR perusahaan lain 404 (US-1914 AC2, AC8)", async () => {
+  await putuskan(0, "withdrawn");
+  await halamanA.reload();
+  await expect(halamanA.getByRole("table", { name: "Ringkasan hasil peserta" })).toBeVisible();
+  await expect(halamanA.getByText("Fit dengan catatan")).toHaveCount(0);
+  for (const i of [0, 1, 2]) await expect(barisHasil(i)).toContainText("Ringkasan tidak tersedia");
+  await cuplik(halamanA, "rh-03-persetujuan-ditarik");
+
+  // Endpoint langsung: jawaban seragam tanpa kesimpulan, percobaannya tercatat E-05 gagal (tanpa nilai).
+  const idPeserta = grup.peserta[0] ?? "";
+  const r = await bff(halamanA, "GET", `/v1/corporate/orders/${idPesanan}/result-summaries/${idPeserta}`);
+  expect(r.status, r.teks).toBe(200);
+  expect(JSON.parse(r.teks)).toMatchObject({ data: { conclusion: null } });
+  await tungguRelayAudit();
+  const gagal = Number(
+    sqlAudit(
+      `SELECT count(*) FROM audit.audit_event WHERE event_code = 'e_05' AND action_name = 'corporate_result_summary_viewed'
+         AND outcome = 'failure' AND object_id = :'objek'`,
+      { objek: idPesanan },
+    ),
+  );
+  expect(gagal).toBeGreaterThanOrEqual(1);
+
+  // HR perusahaan lain: 404 untuk semua kanal, halaman "Data tidak ditemukan", tanpa nama peserta A.
+  for (const jalur of [
+    `/v1/corporate/orders/${idPesanan}/result-summaries`,
+    `/v1/corporate/orders/${idPesanan}/result-summaries/${idPeserta}`,
+    `/v1/corporate/orders/${idPesanan}/result-summary-export`,
+  ]) {
+    const b = await bff(halamanB, "GET", jalur);
+    expect(b.status, jalur).toBe(404);
+    expect(b.teks).not.toContain(NAMA[0]);
+  }
+  await halamanB.goto(`${E2E.korporat()}/pesanan/${idPesanan}/ringkasan-hasil`);
+  await expect(halamanB.getByRole("heading", { level: 1, name: "Data tidak ditemukan" })).toBeVisible();
+  await expect(halamanB.getByText(NAMA[0])).toHaveCount(0);
 });

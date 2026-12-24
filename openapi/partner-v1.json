@@ -286,7 +286,7 @@
         "tags": [
           "partner-lab-results"
         ],
-        "summary": "Hasil lab berupa PDF untuk satu pendaftaran lab milik rekanan pemanggil (US-901 AC1-AC3). Hasil hanya diterima untuk\npendaftaran \"Check-in\" atau \"Selesai\"; nomor pesanan yang tidak dikenal, milik rekanan lain, atau bukan pendaftaran\nlab dijawab sama (ADR-014 butir 3). `external_result_id` yang sudah pernah dikirim = koreksi (versi baru, alasan\nwajib); versi lama tetap tersimpan dan ditandai sudah dikoreksi. Pasien diberi tahu tanpa nilai hasil (AB-73). Wajib\n`Idempotency-Key`: kiriman ulang dengan kunci dan isi sama mengembalikan hasil sama tanpa versi kedua.",
+        "summary": "Hasil lab berupa PDF dan/atau nilai per pemeriksaan untuk satu pendaftaran lab milik rekanan pemanggil (US-901\nAC1-AC3, TD-1100). Hasil hanya diterima untuk\npendaftaran yang sudah dibayar dan belum batal (\"Terkonfirmasi\", \"Check-in\", atau \"Selesai\"); nomor pesanan yang\ntidak dikenal, milik rekanan lain, atau bukan pendaftaran lab dijawab sama (ADR-014 butir 3). `external_result_id`\nyang sudah pernah dikirim = koreksi (versi baru, alasan wajib); versi lama tetap tersimpan dan ditandai sudah\ndikoreksi. Pasien diberi tahu tanpa nilai hasil (AB-73). Wajib `Idempotency-Key`: kiriman ulang dengan kunci dan isi\nsama mengembalikan hasil sama tanpa versi kedua.",
         "operationId": "partner_lab_result_create",
         "parameters": [
           {
@@ -352,7 +352,7 @@
             }
           },
           "409": {
-            "description": "3006: Idempotency-Key sudah dipakai dengan isi berbeda. 3225: pendaftaran belum atau tidak lagi menerima hasil (belum check-in, belum dibayar, kedaluwarsa, dibatalkan, pasien tidak hadir).",
+            "description": "3006: Idempotency-Key sudah dipakai dengan isi berbeda. 3225: pendaftaran belum atau tidak lagi menerima hasil (belum dibayar, kedaluwarsa, dibatalkan, pasien tidak hadir).",
             "content": {
               "application/json": {
                 "schema": {
@@ -382,7 +382,7 @@
             }
           },
           "422": {
-            "description": "1001: isian tidak valid (nomor pesanan tidak dikenal untuk rekanan ini, slot tidak dikenal/sudah dipakai/kedaluwarsa/belum diunggah, alasan koreksi wajib atau dilarang).",
+            "description": "1001: isian tidak valid (nomor pesanan tidak dikenal untuk rekanan ini, slot tidak dikenal/sudah dipakai/kedaluwarsa/belum diunggah, PDF dan nilai pemeriksaan sama-sama tidak dikirim, nilai pemeriksaan tidak valid dengan field `tests[i].<isian>`, alasan koreksi wajib atau dilarang).",
             "content": {
               "application/json": {
                 "schema": {
@@ -1123,11 +1123,10 @@
       },
       "LabResultRequest": {
         "type": "object",
-        "description": "Hasil lab satu pendaftaran lab. Tanpa `partner_id`: rekanan dari kredensial.",
+        "description": "Hasil lab satu pendaftaran lab: PDF (`upload_slot_id`) dan/atau nilai per pemeriksaan (`tests`), minimal salah\nsatu. Setiap pesan berisi hasil lengkap versinya (koreksi tidak digabung dengan versi sebelumnya). Tanpa\n`partner_id`: rekanan dari kredensial.",
         "required": [
           "order_number",
-          "external_result_id",
-          "upload_slot_id"
+          "external_result_id"
         ],
         "properties": {
           "correction_reason": {
@@ -1151,10 +1150,83 @@
             "example": "RS-270301-7KQ2MX",
             "pattern": "^RS-[0-9]{6}-[0-9A-HJKMNP-TV-Z]{6}$"
           },
+          "tests": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/LabTestRequest"
+            },
+            "description": "Nilai per pemeriksaan, 1-200 butir sesuai urutan tampil. Opsional bila `upload_slot_id` dikirim. Disimpan\nterenkripsi.",
+            "maxItems": 200
+          },
           "upload_slot_id": {
-            "type": "string",
-            "description": "Slot dari `POST /partner/v1/lab-result-files` yang berkas PDF-nya sudah diunggah.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Slot dari `POST /partner/v1/lab-result-files` yang berkas PDF-nya sudah diunggah. Opsional bila `tests` dikirim.",
             "example": "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b"
+          }
+        },
+        "additionalProperties": false
+      },
+      "LabTestRequest": {
+        "type": "object",
+        "description": "Satu pemeriksaan (DD A10.8 `tests[]`). Nilai dan nilai rujukan dikirim sebagai teks persis dari sistem lab.",
+        "required": [
+          "display",
+          "value"
+        ],
+        "properties": {
+          "code": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Kode pemeriksaan dalam `code_system`; wajib bersama `code_system`. 1-64 karakter tanpa spasi.",
+            "example": "718-7",
+            "maxLength": 64
+          },
+          "code_system": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Sistem kode pemeriksaan, disarankan LOINC `http://loinc.org` (ADR-020 butir 5); wajib bersama `code`. 1-255\nkarakter tanpa spasi.",
+            "example": "http://loinc.org",
+            "maxLength": 255
+          },
+          "display": {
+            "type": "string",
+            "description": "Nama pemeriksaan yang ditampilkan ke pasien, 1-200 karakter.",
+            "example": "Hemoglobin",
+            "maxLength": 200
+          },
+          "reference_range": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Nilai rujukan, 1-200 karakter.",
+            "example": "12-16",
+            "maxLength": 200
+          },
+          "unit": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Satuan, 1-50 karakter.",
+            "example": "g/dL",
+            "maxLength": 50
+          },
+          "value": {
+            "type": "string",
+            "description": "Nilai hasil, 1-500 karakter (angka atau teks, mis. `13,5`, `<0,5`, `Negatif`).",
+            "example": "13,5",
+            "maxLength": 500
           }
         },
         "additionalProperties": false

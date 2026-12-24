@@ -55,8 +55,8 @@ pub enum ReceiveError {
     /// Nomor pesanan tidak ada, milik rekanan lain, atau bukan pendaftaran lab (US-901 AC2; jawaban sama, ADR-014
     /// butir 3).
     UnknownOrder,
-    /// Pendaftaran belum atau tidak lagi menerima hasil: belum check-in, belum dibayar, kedaluwarsa, dibatalkan, atau
-    /// pasien tidak hadir; atau wadah hasil sudah dimusnahkan.
+    /// Pendaftaran belum atau tidak lagi menerima hasil: belum dibayar, kedaluwarsa, dibatalkan, atau pasien tidak
+    /// hadir (KEPUTUSAN-2800); atau wadah hasil sudah dimusnahkan.
     NotAccepting,
     /// Hasil dengan ID ini sudah ada: pesan baru adalah koreksi dan wajib membawa alasan (US-901 AC3, DD A10.8).
     CorrectionReasonRequired,

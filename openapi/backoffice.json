@@ -9008,6 +9008,153 @@
         ]
       }
     },
+    "/backoffice/v1/corporate-orders/{corporate_order_id}/result-summaries": {
+      "post": {
+        "tags": [
+          "corporate-order-schedule"
+        ],
+        "summary": "Catat ringkasan hasil peserta dari laporan klinik pelaksana: kesimpulan kelaikan yang ditetapkan dokter pemeriksa\n(Fit, Fit dengan catatan, Tidak fit sementara), tanpa diagnosis dan tanpa nilai lab (KEPUTUSAN-1789). Mulai hari\npelaksanaan; koreksi dicatat sebagai catatan baru yang menggantikan yang berlaku. Endpoint hanya menulis: tidak ada\ncara membaca ringkasan lewat Back Office, dan respons tidak memuat kesimpulan. Satu catatan salah menolak seluruh\npermintaan. Tercatat di audit tanpa nilai kesimpulan.",
+        "operationId": "corporate_order_result_summary_record",
+        "parameters": [
+          {
+            "name": "corporate_order_id",
+            "in": "path",
+            "description": "ID pesanan korporat (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BackofficeResultSummaryRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Ringkasan tersimpan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResultSummaryRecordedEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan Layanan Pelanggan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Pesanan tidak ditemukan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "3292: pesanan belum Terjadwal atau Selesai. 3293: hari pelaksanaan belum tiba. 3005: ringkasan sedang dicatat bersamaan; coba lagi.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Badan bukan application/json.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Isian tidak valid: jumlah catatan, rujukan peserta tidak valid, berulang, atau bukan peserta pesanan ini, kesimpulan tidak dikenal, atau field tidak dikenal.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Galat internal.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/backoffice/v1/corporate-orders/{corporate_order_id}/schedule": {
       "put": {
         "tags": [
@@ -20916,6 +21063,43 @@
           }
         }
       },
+      "BackofficeResultSummaryRecordDto": {
+        "type": "object",
+        "description": "Satu catatan ringkasan.",
+        "required": [
+          "participant_ref",
+          "conclusion"
+        ],
+        "properties": {
+          "conclusion": {
+            "$ref": "#/components/schemas/CorporateResultConclusionDto"
+          },
+          "participant_ref": {
+            "type": "string",
+            "description": "`participant_ref` dari daftar kehadiran pesanan ini.",
+            "example": "01890a5d-ac96-774b-bcce-b302099a8057"
+          }
+        },
+        "additionalProperties": false
+      },
+      "BackofficeResultSummaryRequest": {
+        "type": "object",
+        "description": "Catatan ringkasan dari laporan klinik: 1-50 peserta, masing-masing sekali.",
+        "required": [
+          "records"
+        ],
+        "properties": {
+          "records": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BackofficeResultSummaryRecordDto"
+            },
+            "maxItems": 50,
+            "minItems": 1
+          }
+        },
+        "additionalProperties": false
+      },
       "BankStatementEntryCreateRequest": {
         "type": "object",
         "description": "Permintaan mencatat mutasi.",
@@ -22942,6 +23126,15 @@
           }
         },
         "additionalProperties": false
+      },
+      "CorporateResultConclusionDto": {
+        "type": "string",
+        "description": "Kesimpulan kelaikan yang dibagikan peserta (KEPUTUSAN-1789). Daftar final menunggu konfirmasi konsultan medis\n(PT-65).",
+        "enum": [
+          "fit",
+          "fit_with_notes",
+          "temporarily_unfit"
+        ]
       },
       "CorporateStatusChangeDto": {
         "type": "object",
@@ -30849,6 +31042,38 @@
           "patient_request",
           "objection_decided"
         ]
+      },
+      "ResultSummaryRecordedDto": {
+        "type": "object",
+        "description": "Hasil pencatatan. Tanpa nilai kesimpulan: Back Office tidak membaca ringkasan.",
+        "required": [
+          "recorded_count"
+        ],
+        "properties": {
+          "recorded_count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Ringkasan yang baru dicatat (atau menggantikan yang berlaku).",
+            "example": 3,
+            "minimum": 0
+          }
+        }
+      },
+      "ResultSummaryRecordedEnvelope": {
+        "type": "object",
+        "description": "Hasil pencatatan ringkasan hasil.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/ResultSummaryRecordedDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
       },
       "ReviewStatusDto": {
         "type": "string",

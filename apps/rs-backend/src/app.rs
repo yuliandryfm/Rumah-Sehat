@@ -125,6 +125,7 @@ pub struct AppState {
     manual_settlement_keyring: Option<Arc<dyn crypto::DataKeyring>>,
     data_subject_request_keyring: Option<Arc<dyn crypto::DataKeyring>>,
     lab_result_keyring: Option<Arc<dyn crypto::DataKeyring>>,
+    corporate_result_summary_keyring: Option<Arc<dyn crypto::DataKeyring>>,
     payment_notifications: Option<Arc<PaymentNotificationServices>>,
     corporate_payments: Option<Arc<CorporatePayments>>,
     patient_payments: Option<Arc<PatientPayments>>,
@@ -182,6 +183,7 @@ impl AppState {
             manual_settlement_keyring: None,
             data_subject_request_keyring: None,
             lab_result_keyring: None,
+            corporate_result_summary_keyring: None,
             payment_notifications: None,
             corporate_payments: None,
             patient_payments: None,
@@ -319,6 +321,15 @@ impl AppState {
         self
     }
 
+    /// Memasang keyring DEK ringkasan hasil peserta korporat (US-1914, wadah `corporate_result_summary`). Tanpa
+    /// pemasangan, pencatatan ringkasan dan pembacaan ringkasan yang disetujui dijawab `503`; pembacaan tanpa ringkasan
+    /// yang boleh dibuka tetap berjalan.
+    #[must_use]
+    pub fn with_corporate_result_summary(mut self, keyring: Arc<dyn crypto::DataKeyring>) -> Self {
+        self.corporate_result_summary_keyring = Some(keyring);
+        self
+    }
+
     /// Memasang keyring DEK hasil lab (US-901, wadah `lab_result`). Tanpa pemasangan, pesan hasil lab dari rekanan
     /// dijawab `503`, bukan menyimpan alasan koreksi tanpa enkripsi.
     #[must_use]
@@ -452,6 +463,10 @@ impl AppState {
 
     pub(crate) fn data_subject_request_keyring(&self) -> Option<&dyn crypto::DataKeyring> {
         self.data_subject_request_keyring.as_deref()
+    }
+
+    pub(crate) fn corporate_result_summary_keyring(&self) -> Option<Arc<dyn crypto::DataKeyring>> {
+        self.corporate_result_summary_keyring.clone()
     }
 
     pub(crate) fn lab_result_keyring(&self) -> Option<&dyn crypto::DataKeyring> {
@@ -855,7 +870,8 @@ mod tests {
         // + 1 antrean dana pasien yang perlu dikembalikan manual khusus Keuangan (TD-1205, KEPUTUSAN-2029; aplikasi Umum)
         // + 3 laporan transaksi pasien (US-811 AC1, AC3: daftar, ringkasan Keuangan dan Super Admin; ekspor khusus
         //   Keuangan; aplikasi Umum)
-        assert_eq!(entries.len(), 183);
+        // + 1 catat ringkasan hasil peserta korporat khusus Layanan Pelanggan (US-1914, KEPUTUSAN-1789)
+        assert_eq!(entries.len(), 184);
         for ((method, path), policy) in entries {
             assert!(path.starts_with("/backoffice/v1/"), "{path}");
             // CR-063: setiap endpoint menyatakan aplikasi Back Office-nya (diperiksa terpisah dari sub-peran di bawah).
@@ -1246,13 +1262,13 @@ mod tests {
         // + 1 bukti pembayaran pendaftaran klinik/lab (US-804 AC1)
         // + 3 cari dan pilih tenaga kesehatan (US-303: daftar, kartu, slot kosong)
         // + 1 jadwal tersedia satu layanan klinik/lab (US-401 AC1, US-402 AC1; KEPUTUSAN-2061)
-        // + 2 hasil lab (US-902: daftar, URL unduh PDF per versi)
+        // + 3 hasil lab (US-902: daftar, URL unduh PDF per versi; TD-1100: nilai terstruktur per versi)
         // + 1 batalkan pendaftaran klinik/lab sebelum bayar (PRD §3.6, KEPUTUSAN-2240)
         // + 5 pemesanan sesi konsultasi (US-304, ADR-038: pesan, detail, ringkasan bayar, bayar, bukti pembayaran)
         // + 1 batalkan pesanan konsultasi sebelum bayar (ADR-038 butir 3.5)
         // + 2 batalkan pendaftaran klinik/lab sesudah bayar (US-805: syarat pembatalan, batalkan dengan konfirmasi nominal)
         // + 1 riwayat konsultasi pasien (US-310 AC1, AC3)
-        assert_eq!(entries.len(), 86);
+        assert_eq!(entries.len(), 87);
         for ((method, path), policy) in entries {
             assert!(path.starts_with("/patient/v1/"), "{path}");
             match (method.as_str(), path.as_str()) {
@@ -1473,8 +1489,9 @@ mod tests {
         // ubah kontak kantor (CR-054 paket 2, Super Admin HR), + slot dan pengajuan perubahan data legal (CR-054 P2
         // Bagian B, Super Admin HR), + kirim ulang undangan peserta pesanan (US-1908), + 3 pembayaran invoice lewat
         // payment gateway (CR-057 Paket 3, US-1921: pilihan, buat, lanjutkan) dan 2 halaman bayar tiruan (KEPUTUSAN-1773;
-        // 404 di luar mode simulasi), + rekap dan ekspor CSV kehadiran peserta pesanan (US-1912)
-        assert_eq!(entries.len(), 53);
+        // 404 di luar mode simulasi), + rekap dan ekspor CSV kehadiran peserta pesanan (US-1912), + 3 ringkasan hasil peserta:
+        // daftar, detail, ekspor CSV (US-1914)
+        assert_eq!(entries.len(), 56);
         for ((_method, path), policy) in entries {
             assert!(is_corporate_path(path), "{path}");
             assert!(
@@ -1482,7 +1499,7 @@ mod tests {
                 "{path}"
             );
         }
-        assert_eq!(corporate_endpoints().len(), 53);
+        assert_eq!(corporate_endpoints().len(), 56);
     }
 
     #[test]

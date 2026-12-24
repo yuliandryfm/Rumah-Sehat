@@ -22,6 +22,7 @@ import { AksiPemulihan } from "./AksiPemulihan.tsx";
 import { DetailPemulihan } from "./DetailPemulihan.tsx";
 import { FormCatatPermintaan } from "./FormCatatPermintaan.tsx";
 import { Halaman } from "../Halaman.tsx";
+import { RingkasPonsel } from "../RingkasPonsel.tsx";
 
 const JAM_SISTEM = (): number => Date.now();
 
@@ -182,14 +183,20 @@ export function AntreanPemulihan({ csrfToken, subPeran, klien, jam }: AntreanPem
             </Card>
           ) : item === null ? null : (
             <div className="bo-tabel-bungkus">
-              <table className="bo-tabel">
+              <table className="bo-tabel rs-tabel-ringkas">
                 <caption className="bo-sr">Permintaan pemulihan akses HR</caption>
                 <thead>
                   <tr>
-                    <th scope="col">Diperbarui (WIB)</th>
+                    <th scope="col" className="rs-kol-lebar">
+                      Diperbarui (WIB)
+                    </th>
                     <th scope="col">Perusahaan</th>
-                    <th scope="col">Akun</th>
-                    <th scope="col">Kanal</th>
+                    <th scope="col" className="rs-kol-lebar">
+                      Akun
+                    </th>
+                    <th scope="col" className="rs-kol-lebar">
+                      Kanal
+                    </th>
                     <th scope="col">Status</th>
                     <th scope="col">Aksi</th>
                   </tr>
@@ -197,10 +204,19 @@ export function AntreanPemulihan({ csrfToken, subPeran, klien, jam }: AntreanPem
                 <tbody>
                   {item.map((r) => (
                     <tr key={r.request_id} aria-selected={r.request_id === bukaId}>
-                      <td>{formatWib(r.updated_at)}</td>
-                      <th scope="row">{r.corporate_legal_name}</th>
-                      <td>{r.requester_email_masked}</td>
-                      <td>{labelKanal(r.channel)}</td>
+                      <td className="rs-kol-lebar">{formatWib(r.updated_at)}</td>
+                      <th scope="row" className="rs-sel-utama">
+                        <span>{r.corporate_legal_name}</span>
+                        <RingkasPonsel
+                          butir={[
+                            { label: "Akun", nilai: r.requester_email_masked, penuh: true },
+                            { label: "Kanal", nilai: labelKanal(r.channel) },
+                            { label: "Diperbarui", nilai: formatWib(r.updated_at), penuh: true },
+                          ]}
+                        />
+                      </th>
+                      <td className="rs-kol-lebar">{r.requester_email_masked}</td>
+                      <td className="rs-kol-lebar">{labelKanal(r.channel)}</td>
                       <td>
                         <span className="bo-aksi">
                           <Badge tone={NADA_STATUS[r.status]}>{LABEL_STATUS[r.status]}</Badge>

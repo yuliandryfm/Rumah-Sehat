@@ -150,6 +150,7 @@ SELECT pg_temp.uji_nol('A19 trigger non-util di skema app hanya yang terdaftar d
                                              ('corporate_order_manual_closure', 'tg_co_manual_closure_guard'),  -- US-1925 AC5, AC8, pengajuan dari status terkini, satu menunggu per pesanan
                                              ('corporate_order_status_event', 'tg_co_status_event_closed_manually'),  -- US-1925 AC8, Ditutup manual hanya lewat keputusan cocok, terminal (KEPUTUSAN-1639)
                                              ('corporate_order_attendance', 'tg_co_attendance_guard'),  -- US-1912/US-1917 AC4, kehadiran hanya untuk pesanan Terjadwal/Selesai sejak hari layanan, catatan rekanan hanya oleh rekanan pelaksana (KEPUTUSAN-1788)
+                                             ('corporate_result_summary', 'tg_co_result_summary_guard'),  -- US-1914, ringkasan hanya untuk pesanan Terjadwal/Selesai sejak hari layanan (KEPUTUSAN-1789)
                                              ('corporate_invitation_status_event', 'tg_corp_inv_status_event_version_chain'),  -- US-1908, rantai versi riwayat undangan peserta
                                              ('corporate_invitation_state', 'tg_corp_inv_state_forward_only'),  -- US-1908, proyeksi undangan maju saja
                                              ('corporate_share_consent_record', 'tg_corporate_share_consent_record_server_time'),  -- US-1913, jam server bukti persetujuan berbagi (urutan keputusan)

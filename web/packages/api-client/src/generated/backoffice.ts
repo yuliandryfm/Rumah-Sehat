@@ -1404,6 +1404,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/backoffice/v1/corporate-orders/{corporate_order_id}/result-summaries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Catat ringkasan hasil peserta dari laporan klinik pelaksana: kesimpulan kelaikan yang ditetapkan dokter pemeriksa
+         *     (Fit, Fit dengan catatan, Tidak fit sementara), tanpa diagnosis dan tanpa nilai lab (KEPUTUSAN-1789). Mulai hari
+         *     pelaksanaan; koreksi dicatat sebagai catatan baru yang menggantikan yang berlaku. Endpoint hanya menulis: tidak ada
+         *     cara membaca ringkasan lewat Back Office, dan respons tidak memuat kesimpulan. Satu catatan salah menolak seluruh
+         *     permintaan. Tercatat di audit tanpa nilai kesimpulan.
+         */
+        post: operations["corporate_order_result_summary_record"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/backoffice/v1/corporate-orders/{corporate_order_id}/schedule": {
         parameters: {
             query?: never;
@@ -3789,6 +3812,19 @@ export interface components {
              */
             total_idr: number;
         };
+        /** @description Satu catatan ringkasan. */
+        BackofficeResultSummaryRecordDto: {
+            conclusion: components["schemas"]["CorporateResultConclusionDto"];
+            /**
+             * @description `participant_ref` dari daftar kehadiran pesanan ini.
+             * @example 01890a5d-ac96-774b-bcce-b302099a8057
+             */
+            participant_ref: string;
+        };
+        /** @description Catatan ringkasan dari laporan klinik: 1-50 peserta, masing-masing sekali. */
+        BackofficeResultSummaryRequest: {
+            records: components["schemas"]["BackofficeResultSummaryRecordDto"][];
+        };
         /** @description Permintaan mencatat mutasi. */
         BankStatementEntryCreateRequest: {
             /**
@@ -4703,6 +4739,12 @@ export interface components {
              */
             percent_bp?: number | null;
         };
+        /**
+         * @description Kesimpulan kelaikan yang dibagikan peserta (KEPUTUSAN-1789). Daftar final menunggu konfirmasi konsultan medis
+         *     (PT-65).
+         * @enum {string}
+         */
+        CorporateResultConclusionDto: "fit" | "fit_with_notes" | "temporarily_unfit";
         /** @description Hasil perubahan status perusahaan. */
         CorporateStatusChangeDto: {
             /** Format: date-time */
@@ -8066,6 +8108,20 @@ export interface components {
          * @enum {string}
          */
         RestrictionLiftReason: "patient_request" | "objection_decided";
+        /** @description Hasil pencatatan. Tanpa nilai kesimpulan: Back Office tidak membaca ringkasan. */
+        ResultSummaryRecordedDto: {
+            /**
+             * Format: int64
+             * @description Ringkasan yang baru dicatat (atau menggantikan yang berlaku).
+             * @example 3
+             */
+            recorded_count: number;
+        };
+        /** @description Hasil pencatatan ringkasan hasil. */
+        ResultSummaryRecordedEnvelope: {
+            data: components["schemas"]["ResultSummaryRecordedDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
         /**
          * @description Status pemeriksaan dokumen izin (DD A5.3).
          * @enum {string}
@@ -15769,6 +15825,123 @@ export interface operations {
                 };
             };
             /** @description Isian tidak valid: jumlah catatan, rujukan peserta tidak valid, berulang, atau bukan peserta pesanan ini, status tidak dikenal, atau field tidak dikenal. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Galat internal. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    corporate_order_result_summary_record: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID pesanan korporat (UUID). */
+                corporate_order_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BackofficeResultSummaryRequest"];
+            };
+        };
+        responses: {
+            /** @description Ringkasan tersimpan. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResultSummaryRecordedEnvelope"];
+                };
+            };
+            /** @description Badan permintaan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan Layanan Pelanggan. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Pesanan tidak ditemukan. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3292: pesanan belum Terjadwal atau Selesai. 3293: hari pelaksanaan belum tiba. 3005: ringkasan sedang dicatat bersamaan; coba lagi. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789). */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan bukan application/json. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Isian tidak valid: jumlah catatan, rujukan peserta tidak valid, berulang, atau bukan peserta pesanan ini, kesimpulan tidak dikenal, atau field tidak dikenal. */
             422: {
                 headers: {
                     [name: string]: unknown;

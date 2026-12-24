@@ -181,7 +181,7 @@ pub async fn care_recipient_owner(
 
 /// Pemilik penerima layanan `care_recipient_id` untuk membuka riwayat layanan (US-310 AC3, US-109 AC3): seperti
 /// [`care_recipient_owner`], tetapi anggota keluarga yang sudah dihapus lunak tetap dikembalikan supaya pemilik akun
-/// tetap dapat membuka riwayatnya. `None` bila penerima layanan tidak ada atau pasiennya terhapus. Hanya untuk jalur
+/// tetap dapat membuka riwayatnya (KEPUTUSAN-2801). `None` bila penerima layanan tidak ada atau pasiennya terhapus. Hanya untuk jalur
 /// baca riwayat; pemesanan dan perubahan data tetap memakai [`care_recipient_owner`].
 pub async fn care_recipient_owner_for_history(
     pool: &PgPool,
@@ -206,27 +206,6 @@ pub async fn care_recipient_names(
         return Ok(std::collections::HashMap::new());
     }
     let rows = repo::recipient_names_of_patient(pool, patient_id, care_recipient_ids)
-        .await
-        .map_err(|_| ProfileError::Database)?;
-    Ok(rows
-        .into_iter()
-        .map(|r| (r.care_recipient_id, r.full_name))
-        .collect())
-}
-
-/// Nama penerima layanan di antara `care_recipient_ids` yang masih aktif dan milik akun `account_id` (pemilik akun dan
-/// anggota keluarga yang belum dihapus; pasien belum dihapus), per ID, dalam satu query. ID milik akun lain, tidak
-/// ada, atau sudah dihapus tidak masuk hasil, sehingga keanggotaan di hasil sama dengan
-/// [`care_recipient_owner`] = akun itu (daftar hasil lab US-902, TD-1101). Tidak menulis apa pun.
-pub async fn active_care_recipient_names_of_account(
-    pool: &PgPool,
-    account_id: Uuid,
-    care_recipient_ids: &[Uuid],
-) -> Result<std::collections::HashMap<Uuid, String>, ProfileError> {
-    if care_recipient_ids.is_empty() {
-        return Ok(std::collections::HashMap::new());
-    }
-    let rows = repo::active_recipient_names_of_account(pool, account_id, care_recipient_ids)
         .await
         .map_err(|_| ProfileError::Database)?;
     Ok(rows

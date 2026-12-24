@@ -16,6 +16,11 @@
 //!   dikurangkan (paling buruk slot yang sebenarnya masih ada tersembunyi sampai penahanan habis atau dibayar, bukan
 //!   pasien memilih slot lalu mendapat `3208`). Kuota `NULL` tidak dapat dikurangi dan tetap tampil `null`. Penahanan
 //!   pesanan yang sudah terbayar, kedaluwarsa, atau dibatalkan tidak dikurangkan.
+//! - Batas pindai (TD-1482): satu permintaan membaca paling banyak [`MAX_SCAN_BATCHES`] kelompok salinan, masing-masing
+//!   paling sedikit [`MIN_SCAN_BATCH`] slot (atau `limit` + 1 bila lebih besar), sehingga layanan yang hampir semua
+//!   slotnya ditahan tidak membuat satu permintaan memindai seluruh jadwal. Batas tercapai sebelum halaman penuh =
+//!   halaman boleh lebih pendek dari `limit` (bahkan kosong) dengan `has_more` = `true` dan cursor = posisi slot
+//!   terakhir yang **dipindai**, sehingga halaman berikutnya melanjutkan dari sana (KEPUTUSAN-2740).
 //! - Urutan waktu mulai lalu ID; cursor membawa posisi utuh `(start_at, id)` (bentuk sama dengan riwayat keuangan,
 //!   opaque bagi klien), sehingga slot yang dihapus atau diubah rekanan di antara dua halaman tidak menggeser halaman.
 //! - Penanda `bookable` tidak menyaring jadwal: layanan yang belum dapat dipesan tetap menampilkan jadwalnya, dan
@@ -48,6 +53,13 @@ pub(super) struct PatientSlot {
     pub(super) available_count: Option<i32>,
 }
 
+/// Ukuran minimum satu kelompok slot yang dipindai (TD-1482): halaman kecil tidak memecah pindaian menjadi banyak
+/// query kecil.
+const MIN_SCAN_BATCH: i64 = 50;
+
+/// Kelompok pindaian maksimum per permintaan (TD-1482): paling banyak 4 x 101 slot dan 8 query per halaman.
+const MAX_SCAN_BATCHES: usize = 4;
+
 /// Masukan daftar slot dari query string (belum divalidasi).
 pub(super) struct SlotListInput<'a> {
     pub(super) cursor: Option<&'a str>,
@@ -74,8 +86,9 @@ fn remaining(available: Option<i32>, held: i64) -> Option<Option<i32>> {
 /// [`CatalogError::NotFound`]; daftar kosong bukan galat.
 ///
 /// Slot yang habis karena penahanan disaring sesudah SQL (tabel penahanan milik modul `ordering`), sehingga halaman
-/// diisi dengan membaca kelompok berikutnya sampai `limit` slot tampil atau slot habis; cursor = posisi slot terakhir
-/// yang dikembalikan (slot tersembunyi di belakangnya dinilai ulang di halaman berikutnya).
+/// diisi dengan membaca kelompok berikutnya sampai `limit` slot tampil, slot habis, atau batas pindai tercapai. Halaman
+/// penuh: cursor = posisi slot terakhir yang dikembalikan (slot di belakangnya dinilai ulang di halaman berikutnya).
+/// Batas pindai tercapai: cursor = posisi slot terakhir yang dipindai (TD-1482, KEPUTUSAN-2740).
 pub(super) async fn offer_slots(
     pool: &PgPool,
     offer_id: Uuid,
@@ -84,7 +97,7 @@ pub(super) async fn offer_slots(
     let limit = patient_catalog::page_size(input.limit)?;
     let mut after = input.cursor.map(parse_history_cursor).transpose()?;
     let keep = usize::try_from(limit).map_err(|_| CatalogError::Internal("limit"))?;
-    let fetch = limit.saturating_add(1);
+    let fetch = limit.saturating_add(1).max(MIN_SCAN_BATCH);
     let batch = usize::try_from(fetch).map_err(|_| CatalogError::Internal("limit"))?;
     let offer = patient_booking::registration_offer(pool, offer_id)
         .await?
@@ -92,6 +105,9 @@ pub(super) async fn offer_slots(
     let service_external_id = offer.offer_id.hyphenated().to_string();
     let mut items: Vec<(PatientSlot, Uuid)> = Vec::with_capacity(keep);
     let mut has_more = false;
+    // Posisi slot terakhir yang dipindai bila batas pindai tercapai sebelum halaman penuh.
+    let mut scan_stop: Option<(OffsetDateTime, Uuid)> = None;
+    let mut scanned_batches = 0usize;
     'pages: loop {
         let rows = patient_repo::open_partner_slots(
             pool,
@@ -136,11 +152,17 @@ pub(super) async fn offer_slots(
         if exhausted {
             break;
         }
+        scanned_batches += 1;
+        if scanned_batches == MAX_SCAN_BATCHES {
+            has_more = true;
+            scan_stop = after;
+            break;
+        }
     }
-    let next_cursor = if has_more {
-        items.last().map(|(s, id)| history_cursor(s.start_at, *id))
-    } else {
-        None
+    let next_cursor = match (has_more, scan_stop) {
+        (false, _) => None,
+        (true, Some((start_at, id))) => Some(history_cursor(start_at, id)),
+        (true, None) => items.last().map(|(s, id)| history_cursor(s.start_at, *id)),
     };
     Ok((
         items.into_iter().map(|(s, _)| s).collect(),

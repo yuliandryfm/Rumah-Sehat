@@ -403,6 +403,10 @@ h1, h2, h3 { font-family: var(--f-heading); }
 /* Tab "Semua peserta" / "Grup" sebagai kontrol segmen pil (arah B); tab aktif berisi primary-strong (K7) + aria-current. */
 .kp-tab-bar { display: inline-flex; align-self: flex-start; gap: var(--s1); padding: var(--s1); border: 1px solid var(--c-kp-garis); border-radius: var(--r-full); background: var(--c-bg-surface); box-shadow: var(--e-kp-segmen); }
 .kp-tab { display: inline-flex; align-items: center; min-height: 40px; padding: var(--s2) 18px; border-radius: var(--r-full); color: var(--c-text-secondary); font-weight: 700; text-decoration: none; } /* K2 */
+/* Empat tab (US-1914) tidak muat di ponsel 390 px: bilah dapat digulir, label tidak terpotong. */
+.kp-tab-bar { max-width: 100%; overflow-x: auto; }
+.kp-tab { white-space: nowrap; }
+@media (max-width: 599px) { .kp-tab { padding-inline: var(--s3); } }
 .kp-tab:hover { color: var(--c-text-primary); background: var(--c-bg-neutral); }
 .kp-tab:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 .kp-tab[aria-current="page"] { background: var(--c-primary-strong); color: var(--c-on-primary); } /* K7 */
@@ -656,6 +660,10 @@ h1, h2, h3 { font-family: var(--f-heading); }
 /* TD-1020 (kehadiran), TD-1120 (hasil impor), TD-1140: tabel ringkas di ponsel (KEPUTUSAN-2220). Pola umumnya dipindah ke
    @rs/ui (tabel-ringkas.css: .rs-tabel-ringkas, .rs-kol-lebar, .rs-ringkas-ponsel; TD-1501) dan dipakai juga Back Office.
    Tabel korporat membawa .rs-tabel-ringkas dan .kp-tabel-ringkas; di sini hanya aturan khusus korporat. */
+/* US-1914 (ringkasan hasil, KR-39): kesimpulan sebagai teks netral tanpa warna atau ikon penilaian kesehatan; keterangan
+   persetujuan di bawahnya memakai .kp-catatan (K2). */
+.kp-kesimpulan { display: block; font-weight: 700; }
+.kp-kesimpulan__ket { display: block; margin-top: var(--s1); }
 @media (max-width: 599px) {
   .kp-tabel-ringkas .kp-undangan { min-width: 0; } /* Peserta pesanan: kolom Undangan berbagi lebar dengan Nama */
 }

@@ -826,6 +826,19 @@ pub mod codes {
         StatusCode::CONFLICT,
         "Kehadiran baru dapat dicatat mulai hari pelaksanaan",
     );
+    /// Ringkasan hasil peserta untuk pesanan korporat yang belum Terjadwal atau Selesai (US-1914, KEPUTUSAN-1789):
+    /// HR membuka atau Layanan Pelanggan mencatat. Bergantung status pesanan, jadi 409; tanpa efek.
+    pub const CORPORATE_RESULT_SUMMARY_UNAVAILABLE: ResponseCode = ResponseCode::new(
+        "3292",
+        StatusCode::CONFLICT,
+        "Ringkasan hasil tersedia setelah pesanan terjadwal",
+    );
+    /// Ringkasan hasil peserta dicatat sebelum hari layanan (tanggal jadwal di zona waktu klinik pelaksana). Tanpa efek.
+    pub const CORPORATE_RESULT_SUMMARY_BEFORE_SERVICE_DAY: ResponseCode = ResponseCode::new(
+        "3293",
+        StatusCode::CONFLICT,
+        "Ringkasan hasil baru dapat dicatat mulai hari pelaksanaan",
+    );
     pub const SERVICE_CODE_TAKEN: ResponseCode = ResponseCode::new(
         "3501",
         StatusCode::CONFLICT,
@@ -885,7 +898,7 @@ pub mod codes {
     ];
 
     /// Semua kode modul; test registry mencocokkannya dengan §4 dokumen (dua arah).
-    pub const MODULE: [ResponseCode; 106] = [
+    pub const MODULE: [ResponseCode; 108] = [
         CSRF_REJECTED,
         REAUTHENTICATION_REQUIRED,
         PAYMENT_NOTIFICATION_REJECTED,
@@ -986,6 +999,8 @@ pub mod codes {
         CORPORATE_TAX_INVOICE_REF_ACTIVE,
         CORPORATE_ATTENDANCE_UNAVAILABLE,
         CORPORATE_ATTENDANCE_BEFORE_SERVICE_DAY,
+        CORPORATE_RESULT_SUMMARY_UNAVAILABLE,
+        CORPORATE_RESULT_SUMMARY_BEFORE_SERVICE_DAY,
         SERVICE_CODE_TAKEN,
         PRICE_CHANGED_CONCURRENTLY,
         SERVICE_TYPE_IN_USE,

@@ -45,8 +45,12 @@ export type RekapKehadiran = S["CorporateAttendanceRecapDto"];
 export type PesertaKehadiran = S["CorporateAttendanceItemDto"];
 export type StatusKehadiran = S["CorporateAttendanceStatusDto"];
 type IsiEksporKehadiran = S["CorporateAttendanceExportDto"];
+export type DaftarRingkasanHasil = S["CorporateResultSummaryListDto"];
+export type PesertaRingkasanHasil = S["CorporateResultSummaryItemDto"];
+export type KesimpulanHasil = S["CorporateResultConclusionDto"];
+type IsiEksporRingkasanHasil = S["CorporateResultSummaryExportDto"];
 
-/** Berkas CSV rekap kehadiran: isi dan nama berkas dari server (`Content-Disposition`). */
+/** Berkas CSV (rekap kehadiran, ringkasan hasil): isi dan nama berkas dari server. */
 export interface BerkasKehadiran {
   readonly isi: Blob;
   readonly namaBerkas: string;
@@ -114,6 +118,8 @@ const PESAN_STATUS_UNDANGAN: Record<number, string> = {
 
 /** Rekap kehadiran (US-1912): pesanan belum Terjadwal atau Selesai dijawab `409` `3290`. */
 export const KODE_KEHADIRAN_BELUM_TERSEDIA = RC.kehadiranBelumTersedia;
+/** Ringkasan hasil (US-1914): pesanan belum Terjadwal atau Selesai dijawab `409` `3292`. */
+export const KODE_RINGKASAN_HASIL_BELUM_TERSEDIA = RC.ringkasanHasilBelumTersedia;
 
 const PESAN_STATUS_PESANAN: Record<number, string> = {
   404: "Layanan atau grup peserta ini tidak tersedia lagi. Pilih ulang layanan atau grup.",
@@ -181,6 +187,14 @@ export interface KlienPesanan {
   kehadiran(id: string, cursor?: string): Promise<Hasil<RekapKehadiran>>;
   /** CSV rekap kehadiran seluruh peserta (US-1912 AC3); server mencatat unduhan (E-12) sebelum isi dikirim. */
   unduhKehadiran(id: string): Promise<Hasil<BerkasKehadiran>>;
+  /**
+   * Ringkasan hasil peserta satu pesanan (US-1914 AC1, AC2): satu halaman peserta urut nama. Kesimpulan hanya untuk
+   * peserta yang persetujuannya aktif saat ini; selain itu `conclusion` kosong (teks seragam). Tanpa jumlah atau agregat
+   * (AC7). Server mencatat pembukaan (E-05). `409` `3292` = pesanan belum Terjadwal atau Selesai.
+   */
+  ringkasanHasil(id: string, cursor?: string): Promise<Hasil<DaftarRingkasanHasil>>;
+  /** CSV ringkasan hasil seluruh peserta (US-1914 AC5); server mencatat unduhan (E-12) sebelum isi dikirim. */
+  unduhRingkasanHasil(id: string): Promise<Hasil<BerkasKehadiran>>;
 }
 
 const KUNCI_RINGKASAN_UNDANGAN = [
@@ -290,6 +304,26 @@ export function buatKlienPesanan(csrfToken: string, opsi: OpsiKlien = {}): Klien
       // Isi CSV dikirim di amplop JSON (ADR-034); hanya jenis CSV dan nama berkas aman yang diterima.
       if (!h.data.content_type.startsWith("text/csv")) return galat(502, null);
       const nama = /^[A-Za-z0-9._-]{1,100}$/.test(h.data.file_name) ? h.data.file_name : "kehadiran.csv";
+      return { ok: true, data: { isi: new Blob([h.data.content], { type: "text/csv;charset=utf-8" }), namaBerkas: nama } };
+    },
+    ringkasanHasil: (id, cursor) =>
+      kerjakan(
+        c.GET("/v1/corporate/orders/{corporate_order_id}/result-summaries", {
+          params: {
+            path: { corporate_order_id: id },
+            query: { limit: UKURAN_HALAMAN_PESERTA, ...(cursor === undefined ? {} : { cursor }) },
+          },
+        }),
+        (r) => bacaData(r.data) as DaftarRingkasanHasil,
+      ),
+    unduhRingkasanHasil: async (id) => {
+      const h = await kerjakan(
+        c.GET("/v1/corporate/orders/{corporate_order_id}/result-summary-export", { params: { path: { corporate_order_id: id } } }),
+        (r) => bacaData(r.data) as IsiEksporRingkasanHasil,
+      );
+      if (!h.ok) return h;
+      if (!h.data.content_type.startsWith("text/csv")) return galat(502, null);
+      const nama = /^[A-Za-z0-9._-]{1,100}$/.test(h.data.file_name) ? h.data.file_name : "ringkasan-hasil.csv";
       return { ok: true, data: { isi: new Blob([h.data.content], { type: "text/csv;charset=utf-8" }), namaBerkas: nama } };
     },
     kirimUlangUndangan: (id, pesertaId) =>

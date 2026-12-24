@@ -1,12 +1,13 @@
-//! Handler pesan hasil lab Partner Integration API v1 (US-901 slice 1: PDF; ADR-014 butir 2 "hasil lab ... PDF lewat URL
-//! unggah bertanda tangan", ADR-018). Modul kritis T1. Rekanan dari kredensial ([`PartnerClient`]), tidak dari isi.
+//! Handler pesan hasil lab Partner Integration API v1 (US-901: PDF dan/atau nilai terstruktur, TD-1100; ADR-014 butir 2
+//! "hasil lab ... PDF lewat URL unggah bertanda tangan", ADR-018). Modul kritis T1. Rekanan dari kredensial
+//! ([`PartnerClient`]), tidak dari isi.
 //!
 //! 1. `POST /partner/v1/lab-result-files`: slot unggah PDF milik rekanan pemanggil (URL bertanda tangan berumur pendek,
 //!    dibatasi jenis dan ukuran ≤ 10 MiB, NFR-SEC-08). Tanpa `Idempotency-Key`: slot bukan data bisnis, dan menyimpan
 //!    jawabannya berarti menyimpan URL bertanda tangan (rahasia) di tabel kunci; kiriman ulang menghasilkan slot baru yang
 //!    tidak terpakai dan dibersihkan otomatis (TD-17).
 //! 2. `POST /partner/v1/lab-results`: hasil untuk satu pendaftaran lab milik rekanan pemanggil, merujuk slot yang sudah
-//!    diunggah. Urutan pesan masuk sama dengan pesan lain (batas laju, `Idempotency-Key`, JSON ≤ 512 KiB, validasi
+//!    diunggah dan/atau membawa nilai per pemeriksaan (`tests[]`, DD A10.8). Urutan pesan masuk sama dengan pesan lain (batas laju, `Idempotency-Key`, JSON ≤ 512 KiB, validasi
 //!    seluruh isian), lalu `integration_gateway::service::record_lab_result`.
 //!
 //! Penolakan pesan rekanan terautentikasi dicatat di `integration_error_log` tanpa nilai pesan (US-1402 AC2).
@@ -143,7 +144,45 @@ envelope_schema!(
     }
 );
 
-/// Hasil lab satu pendaftaran lab. Tanpa `partner_id`: rekanan dari kredensial.
+/// Satu pemeriksaan (DD A10.8 `tests[]`). Nilai dan nilai rujukan dikirim sebagai teks persis dari sistem lab.
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct LabTestRequest {
+    /// Sistem kode pemeriksaan, disarankan LOINC `http://loinc.org` (ADR-020 butir 5); wajib bersama `code`. 1-255
+    /// karakter tanpa spasi.
+    #[serde(default)]
+    #[schema(max_length = 255, example = "http://loinc.org")]
+    code_system: Option<String>,
+    /// Kode pemeriksaan dalam `code_system`; wajib bersama `code_system`. 1-64 karakter tanpa spasi.
+    #[serde(default)]
+    #[schema(max_length = 64, example = "718-7")]
+    code: Option<String>,
+    /// Nama pemeriksaan yang ditampilkan ke pasien, 1-200 karakter.
+    #[schema(max_length = 200, example = "Hemoglobin")]
+    display: String,
+    /// Nilai hasil, 1-500 karakter (angka atau teks, mis. `13,5`, `<0,5`, `Negatif`).
+    #[schema(max_length = 500, example = "13,5")]
+    value: String,
+    /// Satuan, 1-50 karakter.
+    #[serde(default)]
+    #[schema(max_length = 50, example = "g/dL")]
+    unit: Option<String>,
+    /// Nilai rujukan, 1-200 karakter.
+    #[serde(default)]
+    #[schema(max_length = 200, example = "12-16")]
+    reference_range: Option<String>,
+}
+
+/// Nilai hasil adalah data kesehatan: `Debug` tanpa isi.
+impl fmt::Debug for LabTestRequest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("LabTestRequest").finish_non_exhaustive()
+    }
+}
+
+/// Hasil lab satu pendaftaran lab: PDF (`upload_slot_id`) dan/atau nilai per pemeriksaan (`tests`), minimal salah
+/// satu. Setiap pesan berisi hasil lengkap versinya (koreksi tidak digabung dengan versi sebelumnya). Tanpa
+/// `partner_id`: rekanan dari kredensial.
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub(super) struct LabResultRequest {
@@ -156,9 +195,15 @@ pub(super) struct LabResultRequest {
     /// ID hasil di sistem lab (unik per pendaftaran). Mengirim ID yang sama lagi = koreksi hasil itu.
     #[schema(pattern = "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$", example = "HSL-0001")]
     external_result_id: String,
-    /// Slot dari `POST /partner/v1/lab-result-files` yang berkas PDF-nya sudah diunggah.
+    /// Slot dari `POST /partner/v1/lab-result-files` yang berkas PDF-nya sudah diunggah. Opsional bila `tests` dikirim.
+    #[serde(default)]
     #[schema(example = "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b")]
-    upload_slot_id: String,
+    upload_slot_id: Option<String>,
+    /// Nilai per pemeriksaan, 1-200 butir sesuai urutan tampil. Opsional bila `upload_slot_id` dikirim. Disimpan
+    /// terenkripsi.
+    #[serde(default)]
+    #[schema(max_items = 200)]
+    tests: Option<Vec<LabTestRequest>>,
     /// Wajib untuk koreksi (hasil dengan `external_result_id` ini sudah pernah dikirim), dilarang untuk hasil baru;
     /// 1-500 karakter. Disimpan terenkripsi.
     #[serde(default)]
@@ -220,14 +265,48 @@ fn validate(req: LabResultRequest) -> Result<LabResultMessage, GatewayError> {
             "ID hasil 1-64 karakter huruf, angka, atau . _ : -",
         ));
     }
-    let slot = Uuid::parse_str(&req.upload_slot_id).ok();
-    if slot.is_none() {
+    let slot = match req.upload_slot_id.as_deref().map(Uuid::parse_str) {
+        None => Some(None),
+        Some(Ok(id)) => Some(Some(id)),
+        Some(Err(_)) => {
+            errors.push(FieldError::new(
+                "upload_slot_id",
+                "invalid_format",
+                "ID slot unggah harus UUID",
+            ));
+            None
+        }
+    };
+    if req.upload_slot_id.is_none() && req.tests.is_none() {
+        // US-901 AC1: PDF dan/atau nilai terstruktur, minimal salah satu.
         errors.push(FieldError::new(
-            "upload_slot_id",
-            "invalid_format",
-            "ID slot unggah harus UUID",
+            "tests",
+            "required",
+            "Kirim PDF (upload_slot_id) dan/atau nilai pemeriksaan (tests)",
         ));
     }
+    let tests = match req.tests.map(|tests| {
+        lab::normalize_tests(
+            tests
+                .into_iter()
+                .map(|t| lab::LabTest {
+                    code_system: t.code_system,
+                    code: t.code,
+                    display: t.display,
+                    value: t.value,
+                    unit: t.unit,
+                    reference_range: t.reference_range,
+                })
+                .collect(),
+        )
+    }) {
+        None => None,
+        Some(Ok(t)) => Some(t),
+        Some(Err(e)) => {
+            errors.extend(e);
+            None
+        }
+    };
     let reason = match req
         .correction_reason
         .as_deref()
@@ -246,6 +325,7 @@ fn validate(req: LabResultRequest) -> Result<LabResultMessage, GatewayError> {
             external_result_id: req.external_result_id,
             upload_slot_id,
             correction_reason: reason,
+            tests,
         }),
         _ => Err(GatewayError::Validation(errors)),
     }
@@ -335,11 +415,13 @@ async fn lab_result_file_slot(
     no_store(ApiSuccess(Success::created(dto).with_correlation_id(cid)).into_response())
 }
 
-/// Hasil lab berupa PDF untuk satu pendaftaran lab milik rekanan pemanggil (US-901 AC1-AC3). Hasil hanya diterima untuk
-/// pendaftaran "Check-in" atau "Selesai"; nomor pesanan yang tidak dikenal, milik rekanan lain, atau bukan pendaftaran
-/// lab dijawab sama (ADR-014 butir 3). `external_result_id` yang sudah pernah dikirim = koreksi (versi baru, alasan
-/// wajib); versi lama tetap tersimpan dan ditandai sudah dikoreksi. Pasien diberi tahu tanpa nilai hasil (AB-73). Wajib
-/// `Idempotency-Key`: kiriman ulang dengan kunci dan isi sama mengembalikan hasil sama tanpa versi kedua.
+/// Hasil lab berupa PDF dan/atau nilai per pemeriksaan untuk satu pendaftaran lab milik rekanan pemanggil (US-901
+/// AC1-AC3, TD-1100). Hasil hanya diterima untuk
+/// pendaftaran yang sudah dibayar dan belum batal ("Terkonfirmasi", "Check-in", atau "Selesai"); nomor pesanan yang
+/// tidak dikenal, milik rekanan lain, atau bukan pendaftaran lab dijawab sama (ADR-014 butir 3). `external_result_id`
+/// yang sudah pernah dikirim = koreksi (versi baru, alasan wajib); versi lama tetap tersimpan dan ditandai sudah
+/// dikoreksi. Pasien diberi tahu tanpa nilai hasil (AB-73). Wajib `Idempotency-Key`: kiriman ulang dengan kunci dan isi
+/// sama mengembalikan hasil sama tanpa versi kedua.
 #[utoipa::path(
     post,
     path = "/partner/v1/lab-results",
@@ -355,10 +437,10 @@ async fn lab_result_file_slot(
         (status = 400, description = "1003: JSON tidak sah, Idempotency-Key tidak ada atau tidak sah, atau badan tidak terbaca.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 401, description = "2001: token tidak sah, bukan realm integrasi, atau klien tidak aktif.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 404, description = "3001: Partner Integration API tidak diaktifkan di lingkungan ini.", body = ErrorEnvelope, content_type = "application/json"),
-        (status = 409, description = "3006: Idempotency-Key sudah dipakai dengan isi berbeda. 3225: pendaftaran belum atau tidak lagi menerima hasil (belum check-in, belum dibayar, kedaluwarsa, dibatalkan, pasien tidak hadir).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 409, description = "3006: Idempotency-Key sudah dipakai dengan isi berbeda. 3225: pendaftaran belum atau tidak lagi menerima hasil (belum dibayar, kedaluwarsa, dibatalkan, pasien tidak hadir).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 413, description = "1005: badan melebihi 524.288 byte, atau berkas di slot melebihi 10.485.760 byte (slot tidak dapat dipakai lagi).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 415, description = "1004: Content-Type bukan application/json, atau isi berkas bukan PDF yang aman (bukan PDF, terenkripsi, atau berkonten aktif; slot tidak dapat dipakai lagi).", body = ErrorEnvelope, content_type = "application/json"),
-        (status = 422, description = "1001: isian tidak valid (nomor pesanan tidak dikenal untuk rekanan ini, slot tidak dikenal/sudah dipakai/kedaluwarsa/belum diunggah, alasan koreksi wajib atau dilarang).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 422, description = "1001: isian tidak valid (nomor pesanan tidak dikenal untuk rekanan ini, slot tidak dikenal/sudah dipakai/kedaluwarsa/belum diunggah, PDF dan nilai pemeriksaan sama-sama tidak dikirim, nilai pemeriksaan tidak valid dengan field `tests[i].<isian>`, alasan koreksi wajib atau dilarang).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 429, description = "1006: batas laju klien terlampaui.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 500, description = "9001: galat tak terduga.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 503, description = "9003: layanan tidak tersedia, atau slot sedang diproses pesan lain (misalnya kiriman bersamaan); kirim ulang dengan kunci dan slot yang sama. Slot tetap dapat dipakai selama belum kedaluwarsa.", body = ErrorEnvelope, content_type = "application/json")
@@ -440,7 +522,15 @@ mod tests {
         let req = LabResultRequest {
             order_number: "x".into(),
             external_result_id: " ".into(),
-            upload_slot_id: "bukan-uuid".into(),
+            upload_slot_id: Some("bukan-uuid".into()),
+            tests: Some(vec![LabTestRequest {
+                code_system: None,
+                code: None,
+                display: "Hemoglobin".into(),
+                value: " ".into(),
+                unit: None,
+                reference_range: None,
+            }]),
             correction_reason: Some("  ".into()),
         };
         let Err(GatewayError::Validation(errors)) = validate(req) else {
@@ -453,8 +543,51 @@ mod tests {
                 "order_number",
                 "external_result_id",
                 "upload_slot_id",
+                "tests[0].value",
                 "correction_reason"
             ]
         );
+    }
+
+    fn minimal(slot: Option<&str>, tests: Option<Vec<LabTestRequest>>) -> LabResultRequest {
+        LabResultRequest {
+            order_number: "RS-270301-7KQ2MX".into(),
+            external_result_id: "HSL-1".into(),
+            upload_slot_id: slot.map(Into::into),
+            tests,
+            correction_reason: None,
+        }
+    }
+
+    fn hb() -> LabTestRequest {
+        LabTestRequest {
+            code_system: Some("http://loinc.org".into()),
+            code: Some("718-7".into()),
+            display: " Hemoglobin ".into(),
+            value: "13,5".into(),
+            unit: Some("g/dL".into()),
+            reference_range: None,
+        }
+    }
+
+    // trace: US-901 AC1 (PDF dan/atau nilai terstruktur, minimal salah satu), TD-1100
+    #[test]
+    fn pdf_or_values_or_both_but_not_neither() {
+        let slot = "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b";
+        let only_pdf = validate(minimal(Some(slot), None)).unwrap();
+        assert!(only_pdf.upload_slot_id.is_some() && only_pdf.tests.is_none());
+        let only_values = validate(minimal(None, Some(vec![hb()]))).unwrap();
+        assert!(only_values.upload_slot_id.is_none());
+        assert_eq!(only_values.tests.as_ref().unwrap()[0].display, "Hemoglobin");
+        assert!(validate(minimal(Some(slot), Some(vec![hb()]))).is_ok());
+        let Err(GatewayError::Validation(errors)) = validate(minimal(None, None)) else {
+            panic!("harus 422");
+        };
+        assert_eq!(errors[0].field, "tests");
+        let Err(GatewayError::Validation(errors)) = validate(minimal(None, Some(Vec::new())))
+        else {
+            panic!("harus 422");
+        };
+        assert_eq!(errors[0].field, "tests");
     }
 }

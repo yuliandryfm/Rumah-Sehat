@@ -1164,6 +1164,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/patient/v1/lab-result-versions/{version_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Satu versi hasil lab milik akun pemanggil atau anggota keluarganya beserta nilai per pemeriksaan (TD-1100, US-902
+         *     AC1). Membuka hasil anggota keluarga dicatat E-05 sebelum nilai dikirim. Versi yang tidak ada atau milik akun lain
+         *     dijawab `404` yang sama (US-902 AC2, KU-03); versi yang hanya PDF dijawab dengan `tests` kosong.
+         */
+        get: operations["lab_result_version_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/patient/v1/lab-result-versions/{version_id}/download-url": {
         parameters: {
             query?: never;
@@ -1174,8 +1195,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * URL unduh berumur pendek (5 menit) untuk PDF satu versi hasil lab milik akun pemanggil atau anggota keluarganya
-         *     (US-902 AC1). Setiap permintaan dicatat E-12 (dan E-05 bila hasil milik anggota keluarga) sebelum URL terbit.
+         * URL unduh berumur pendek (5 menit) untuk PDF satu versi hasil lab milik akun pemanggil atau anggota keluarganya,
+         *     juga anggota keluarga yang sudah dihapus (US-902 AC1, KEPUTUSAN-2801). Setiap permintaan dicatat E-12 (dan E-05 bila hasil milik anggota keluarga) sebelum URL terbit.
          *     Versi yang tidak ada, tanpa PDF, atau milik akun lain dijawab `404` yang sama (US-902 AC2, KU-03).
          */
         post: operations["lab_result_version_download_url_create"];
@@ -1193,8 +1214,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Hasil lab pendaftaran lab milik akun pemanggil dan anggota keluarganya (US-902 AC1), hasil terbaru lebih dulu,
-         *     masing-masing dengan semua versinya (versi lama ditandai `corrected`, US-901 AC3). Tanpa nilai hasil; PDF diunduh
+         * Hasil lab pendaftaran lab milik akun pemanggil dan anggota keluarganya (US-902 AC1), termasuk anggota keluarga yang
+         *     sudah dihapus (hanya baca, KEPUTUSAN-2801), hasil terbaru lebih dulu, masing-masing dengan semua versinya (versi lama ditandai `corrected`, US-901 AC3). Tanpa nilai hasil; PDF diunduh
          *     lewat URL per versi. Berpaginasi kursor per hasil: halaman berikutnya dengan `cursor` = `data.next_cursor`.
          */
         get: operations["lab_result_list"];
@@ -1476,8 +1497,9 @@ export interface paths {
         /**
          * Jadwal tersedia satu layanan klinik/lab dari salinan jadwal rekanan (US-401 AC1 jadwal berlabel zona waktu rekanan,
          *     AB-40; dipilih saat memesan US-402 AC1), urut waktu mulai. Hanya jadwal yang belum lewat dan kuota salinannya belum
-         *     habis; ketersediaan akhir diperiksa ke rekanan saat memesan (`3208`). Layanan yang tidak ada, tidak lagi
-         *     disediakan, atau rekanannya tidak tampil dijawab 404 yang sama.
+         *     habis; ketersediaan akhir diperiksa ke rekanan saat memesan (`3208`). Satu halaman bisa berisi kurang dari `limit`
+         *     (bahkan kosong) dengan `has_more` = `true` bila banyak jadwal sedang ditahan pesanan lain; lanjutkan dengan
+         *     `next_cursor`. Layanan yang tidak ada, tidak lagi disediakan, atau rekanannya tidak tampil dijawab 404 yang sama.
          */
         get: operations["patient_service_offer_slot_list"];
         put?: never;
@@ -3045,12 +3067,29 @@ export interface components {
             data: components["schemas"]["LabResultList"];
             metadata: components["schemas"]["SuccessMetadata"];
         };
+        /** @description Satu versi hasil lab beserta nilai per pemeriksaan. */
+        LabResultVersionDetailDto: components["schemas"]["LabResultVersionDto"] & {
+            /**
+             * @description ID hasil.
+             * @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2c
+             */
+            lab_result_id: string;
+            /** @description Nilai per pemeriksaan sesuai urutan dari lab; kosong bila versi ini hanya PDF. */
+            tests: components["schemas"]["LabTestDto"][];
+        };
+        /** @description Bentuk dokumentasi respons satu versi hasil lab beserta nilainya. */
+        LabResultVersionDetailEnvelope: {
+            data: components["schemas"]["LabResultVersionDetailDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
         /** @description Satu versi hasil lab. */
         LabResultVersionDto: {
             /** @description `true` bila sudah ada versi lebih baru (hasil ini sudah dikoreksi lab). */
             corrected: boolean;
             /** @description Versi ini punya dokumen PDF yang dapat diunduh. */
             has_pdf: boolean;
+            /** @description Versi ini punya nilai per pemeriksaan (dibuka lewat `GET /patient/v1/lab-result-versions/{version_id}`). */
+            has_values: boolean;
             /**
              * @description ID versi; dipakai untuk meminta URL unduh PDF.
              * @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b
@@ -3068,6 +3107,39 @@ export interface components {
              * @example 1
              */
             version: number;
+        };
+        /** @description Satu pemeriksaan dalam hasil lab, apa adanya dari lab rekanan (Ruang Sehat tidak menafsirkan nilai). */
+        LabTestDto: {
+            /**
+             * @description Kode pemeriksaan dalam `code_system`; `null` bila lab tidak mengirim kode.
+             * @example 718-7
+             */
+            code: string | null;
+            /**
+             * @description Sistem kode pemeriksaan (mis. `http://loinc.org`); `null` bila lab tidak mengirim kode.
+             * @example http://loinc.org
+             */
+            code_system: string | null;
+            /**
+             * @description Nama pemeriksaan.
+             * @example Hemoglobin
+             */
+            display: string;
+            /**
+             * @description Nilai rujukan dari lab; `null` bila tidak ada.
+             * @example 12-16
+             */
+            reference_range: string | null;
+            /**
+             * @description Satuan; `null` bila tidak ada.
+             * @example g/dL
+             */
+            unit: string | null;
+            /**
+             * @description Nilai hasil (teks persis dari lab, dapat berupa angka atau kata).
+             * @example 13,5
+             */
+            value: string;
         };
         /**
          * @description Tujuan tautan banner (`ck_cms_content_link_target_type`).
@@ -9255,6 +9327,74 @@ export interface operations {
             };
             /** @description Kuota slot unggah per akun terlampaui (1006). */
             429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    lab_result_version_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID versi hasil lab (UUID). */
+                version_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Versi hasil lab beserta nilainya. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LabResultVersionDetailEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan akun pasien. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3001: versi tidak ada, isinya sudah dimusnahkan, atau bukan milik akun ini (KU-03). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Galat internal, termasuk pencatatan audit gagal (tanpa nilai). */
+            500: {
                 headers: {
                     [name: string]: unknown;
                 };

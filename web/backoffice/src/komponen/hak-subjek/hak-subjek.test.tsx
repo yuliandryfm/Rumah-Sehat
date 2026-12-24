@@ -18,6 +18,7 @@ import {
 } from "../../lib/hak-subjek/model.ts";
 import { AntreanHakSubjek } from "./AntreanHakSubjek.tsx";
 import { DetailHakSubjek } from "./DetailHakSubjek.tsx";
+import { periksaTabelRingkas } from "../tabel-ringkas-uji.ts";
 
 const ID = "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b";
 const KETERANGAN = "Mohon perbaiki alamat domisili saya (data sintetis)";
@@ -76,14 +77,21 @@ afterEach(() => {
 });
 
 describe("antrean (US-1603 AC1, AC2)", () => {
+  // trace: TD-1542 (antrean hak subjek di ponsel 390 px: Nomor, Status, Buka tetap; sisa waktu paling atas di ringkasan)
   test("menampilkan nomor, jenis, status, sisa waktu, batas WIB, dan angka antrean; keterangan pemohon tidak ada di daftar", async () => {
     render(<AntreanHakSubjek csrfToken="csrf" klien={klienUji()} />);
     expect(await screen.findByText("DS-270301-B7R1KC")).toBeTruthy();
     const tabel = screen.getByRole("table");
-    expect(within(tabel).getByText("Perbaikan")).toBeTruthy();
+    // Jenis, sisa waktu, dan batas di kolom desktop dan di ringkasan ponsel (TD-1542); hanya satu yang terlihat per ukuran layar.
+    expect(within(tabel).getAllByText("Perbaikan")).toHaveLength(2);
     expect(within(tabel).getByText("Diterima")).toBeTruthy();
-    expect(within(tabel).getByText("Sisa 3 hari")).toBeTruthy();
-    expect(within(tabel).getByText("4 Mar 2027, 10.00 WIB")).toBeTruthy();
+    expect(within(tabel).getAllByText("Sisa 3 hari")).toHaveLength(2);
+    expect(within(tabel).getAllByText("4 Mar 2027, 10.00 WIB")).toHaveLength(2);
+    periksaTabelRingkas(tabel, {
+      tetap: ["Nomor", "Status", "Aksi"],
+      sembunyi: ["Jenis", "Sisa waktu", "Batas waktu (WIB)", "Diajukan (WIB)"],
+      label: ["Sisa waktu", "Jenis", "Batas waktu", "Diajukan"],
+    });
     expect(screen.getByRole("link", { name: /Buka/ }).getAttribute("href")).toBe(`/hak-subjek/${ID}`);
     expect(await screen.findByText("Mendesak")).toBeTruthy();
     expect(document.body.textContent).not.toContain("domisili");
@@ -103,10 +111,13 @@ describe("antrean (US-1603 AC1, AC2)", () => {
     });
     render(<AntreanHakSubjek csrfToken="csrf" klien={klien} />);
     const tabel = await screen.findByRole("table");
-    expect(within(tabel).getByText("Lewat 1 jam")).toBeTruthy();
-    expect(within(tabel).getByText("Lewat batas")).toBeTruthy();
-    expect(within(tabel).getByText("Sisa 10 jam")).toBeTruthy();
-    expect(within(tabel).getByText("Mendesak")).toBeTruthy();
+    expect(within(tabel).getAllByText("Lewat 1 jam")).toHaveLength(2);
+    expect(within(tabel).getAllByText("Lewat batas")).toHaveLength(2);
+    expect(within(tabel).getAllByText("Sisa 10 jam")).toHaveLength(2);
+    expect(within(tabel).getAllByText("Mendesak")).toHaveLength(2);
+    // Di ponsel tanda batas tampil di butir pertama ringkasan, di atas jenis dan tanggal (TD-1542).
+    const [lewat] = [...tabel.querySelectorAll("tbody tr")];
+    expect(lewat?.querySelector(".rs-ringkas-ponsel > div:first-child")?.textContent).toMatch(/^Sisa waktuLewat 1 jam.*Lewat batas$/);
   });
 
   test("ubin Mendesak menyaring antrean; tanda batas dimatikan untuk status Selesai; nomor divalidasi sebelum dicari", async () => {

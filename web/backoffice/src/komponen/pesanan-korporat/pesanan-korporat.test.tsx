@@ -26,6 +26,7 @@ import {
 } from "../../lib/pesanan-korporat/model.ts";
 import { DaftarPesananKorporat } from "./DaftarPesananKorporat.tsx";
 import { DetailPesananKorporat } from "./DetailPesananKorporat.tsx";
+import { periksaTabelRingkas } from "../tabel-ringkas-uji.ts";
 
 beforeAll(() => {
   document.documentElement.lang = "id";
@@ -72,6 +73,15 @@ const detail = (o: Partial<PesananKorporat> = {}, d: Partial<Detail> = {}): Deta
   schedule_changes: [],
   ...d,
 });
+
+/** Sel desktop baris `baris` di bawah judul kolom `judul` (di ponsel isinya diulang berlabel di ringkasan, TD-1540). */
+function sel(baris: HTMLElement, judul: string): HTMLElement {
+  const kepala = [...(baris.closest("table")?.querySelectorAll("thead th") ?? [])].map((k) => k.textContent.trim());
+  const i = kepala.indexOf(judul);
+  const s = baris.children[i];
+  if (i < 0 || !(s instanceof HTMLElement)) throw new Error(`kolom ${judul} tidak ada`);
+  return s;
+}
 
 const ok = <T,>(data: T) => Promise.resolve({ ok: true as const, data });
 const tidakDipakai = () => Promise.reject(new Error("tidak dipanggil"));
@@ -261,16 +271,16 @@ describe("DaftarPesananKorporat", () => {
     expect(daftar).toHaveBeenCalledWith("paid_awaiting_schedule", undefined, undefined);
     const baris = screen.getByText("PT Sentosa Abadi").closest("tr");
     if (baris === null) throw new Error("baris tidak ada");
-    expect(within(baris).getByText("Tidak diteruskan otomatis")).toBeTruthy();
-    expect(within(baris).getByText("Integrasi: Belum")).toBeTruthy();
-    expect(within(baris).getByText(/09\.00 WITA/)).toBeTruthy();
+    expect(within(sel(baris, "Penerusan ke klinik")).getByText("Tidak diteruskan otomatis")).toBeTruthy();
+    expect(within(sel(baris, "Penerusan ke klinik")).getByText("Integrasi: Belum")).toBeTruthy();
+    expect(within(sel(baris, "Jadwal")).getByText(/09\.00 WITA/)).toBeTruthy();
     const barisAktif = screen.getByText("PT Contoh Sejahtera").closest("tr");
     if (barisAktif === null) throw new Error("baris tidak ada");
-    expect(within(barisAktif).getByText("Diteruskan otomatis")).toBeTruthy();
+    expect(within(sel(barisAktif, "Penerusan ke klinik")).getByText("Diteruskan otomatis")).toBeTruthy();
     const barisTanpaKonfig = screen.getByText("PT Belum Terhubung").closest("tr");
     if (barisTanpaKonfig === null) throw new Error("baris tidak ada");
-    expect(within(barisTanpaKonfig).getByText("Tidak diteruskan otomatis")).toBeTruthy();
-    expect(within(barisTanpaKonfig).getByText("Integrasi belum dikonfigurasi")).toBeTruthy();
+    expect(within(sel(barisTanpaKonfig, "Penerusan ke klinik")).getByText("Tidak diteruskan otomatis")).toBeTruthy();
+    expect(within(sel(barisTanpaKonfig, "Penerusan ke klinik")).getByText("Integrasi belum dikonfigurasi")).toBeTruthy();
     expect(screen.getByText(/2 pesanan di daftar ini dilaksanakan klinik yang integrasinya tidak Aktif atau belum dikonfigurasi/)).toBeTruthy();
     expect(screen.getByRole("link", { name: "PT Contoh Sejahtera" }).getAttribute("href")).toBe(`/pesanan-korporat/${ID}`);
     expect(await pelanggaranA11y(container)).toEqual([]);
@@ -307,8 +317,8 @@ describe("DaftarPesananKorporat", () => {
     await screen.findByText("PT Lancar Jaya");
     const baris = screen.getByText("PT Contoh Sejahtera").closest("tr");
     if (baris === null) throw new Error("baris tidak ada");
-    expect(within(baris).getByText("Perlu tindak lanjut")).toBeTruthy();
-    expect(within(baris).getByText("Pesan ke klinik dihentikan tanpa diterima")).toBeTruthy();
+    expect(within(sel(baris, "Penerusan ke klinik")).getByText("Perlu tindak lanjut")).toBeTruthy();
+    expect(within(sel(baris, "Penerusan ke klinik")).getByText("Pesan ke klinik dihentikan tanpa diterima")).toBeTruthy();
     const lancar = screen.getByText("PT Lancar Jaya").closest("tr");
     if (lancar === null) throw new Error("baris tidak ada");
     expect(within(lancar).queryByText("Perlu tindak lanjut")).toBeNull();
@@ -408,6 +418,54 @@ describe("DaftarPesananKorporat", () => {
       "/bff/backoffice/v1/corporate-orders?limit=20",
       "/bff/backoffice/v1/corporate-orders?limit=20&status=scheduled&q=PK-261220&cursor=kur",
     ]);
+  });
+
+  // trace: TD-1540 (tabel pesanan korporat di ponsel 390 px, pola tabel ringkas KEPUTUSAN-2621)
+  test("ponsel: Perusahaan dan paket serta Status tetap; klinik, penerusan, peserta, dan jadwal berlabel di bawah sel utama", async () => {
+    const daftar = vi.fn(() =>
+      ok({
+        items: [
+          pesanan({
+            order_number: "PK-261220-7K3QXP",
+            status: "scheduled",
+            schedule_starts_at: "2027-01-20T01:00:00Z",
+            schedule_time_zone: "Asia/Makassar",
+            forwarding_issue: "delivery_abandoned",
+          }),
+          pesanan({
+            corporate_order_id: "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2e",
+            company_legal_name: "PT Sentosa Abadi",
+            partner_name: "Klinik Harapan",
+            partner_integration: { status: "not_started", outbound_configured: false, forwarded_automatically: false },
+          }),
+        ],
+        hasMore: false,
+        nextCursor: null,
+      }),
+    );
+    const { container } = render(<DaftarPesananKorporat csrfToken="c" klien={klien({ daftar })} />);
+    const tabel = await screen.findByRole("table", { name: "Pesanan korporat semua perusahaan" });
+    periksaTabelRingkas(tabel, {
+      tetap: ["Perusahaan dan paket", "Status"],
+      sembunyi: ["Klinik pelaksana", "Penerusan ke klinik", "Peserta", "Jadwal"],
+      label: ["Klinik", "Penerusan", "Peserta", "Jadwal"],
+    });
+    const [pertama, kedua] = [...tabel.querySelectorAll("tbody tr")];
+    const ringkas1 = pertama?.querySelector(".rs-ringkas-ponsel");
+    const ringkas2 = kedua?.querySelector(".rs-ringkas-ponsel");
+    // Penanda "Perlu tindak lanjut" tetap terbaca di ponsel (mendahului penanda integrasi), begitu juga jadwal zona klinik.
+    expect(ringkas1?.textContent).toContain("KlinikKlinik Sehat Sentosa");
+    expect(ringkas1?.textContent).toContain("Perlu tindak lanjut");
+    expect(ringkas1?.textContent).not.toContain("Diteruskan otomatis");
+    expect(ringkas1?.textContent).toMatch(/Peserta25/);
+    expect(ringkas1?.textContent).toMatch(/09\.00 WITA/);
+    expect(ringkas2?.textContent).toContain("Tidak diteruskan otomatis");
+    expect(ringkas2?.textContent).toContain("Integrasi: Belum");
+    expect(ringkas2?.textContent).toMatch(/Jadwal-$/);
+    // Nomor pesanan dan tautan detail tetap di sel utama; status di kolomnya sendiri.
+    expect(pertama?.querySelector("th.rs-sel-utama")?.textContent).toContain("PK-261220-7K3QXP");
+    expect(pertama?.querySelector("td.rs-sel-status")?.textContent).toMatch(/Terjadwal$/);
+    expect(await pelanggaranA11y(container)).toEqual([]);
   });
 
   test("negatif: galat daftar tampil sebagai pesan, bukan isi respons", async () => {

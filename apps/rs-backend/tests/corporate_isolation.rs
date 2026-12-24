@@ -326,6 +326,25 @@ const PRODUCTION_CASES: &[Case] = &[
         path: "/v1/corporate/orders/{corporate_order_id}/attendance-export",
         probe: Probe::Hr { body: None },
     },
+    // US-1914: daftar, detail, dan ekspor CSV ringkasan hasil dengan `{corporate_order_id}` (dan
+    // `{corporate_participant_id}`) milik kedua perusahaan fixture (perusahaan lain `404` `3001`, tanpa event audit dan
+    // tanpa data). Pesanan fixture Menunggu pembayaran, jadi pembanding positif dijawab `409` `3292` tanpa data.
+    // Persetujuan, enkripsi, audit, dan pencatatan di `corporate_result_summary.rs`.
+    Case {
+        method: "GET",
+        path: "/v1/corporate/orders/{corporate_order_id}/result-summaries",
+        probe: Probe::Hr { body: None },
+    },
+    Case {
+        method: "GET",
+        path: "/v1/corporate/orders/{corporate_order_id}/result-summaries/{corporate_participant_id}",
+        probe: Probe::Hr { body: None },
+    },
+    Case {
+        method: "GET",
+        path: "/v1/corporate/orders/{corporate_order_id}/result-summary-export",
+        probe: Probe::Hr { body: None },
+    },
     Case {
         method: "GET",
         path: "/v1/corporate/invoices",

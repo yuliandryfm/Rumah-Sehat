@@ -8,6 +8,7 @@ import type { Konten } from "../../lib/cms/model.ts";
 import { DaftarKonten } from "./DaftarKonten.tsx";
 import { EditorKonten } from "./EditorKonten.tsx";
 import { PratinjauAman } from "./PratinjauAman.tsx";
+import { periksaTabelRingkas } from "../tabel-ringkas-uji.ts";
 
 const router = vi.hoisted(() => ({ replace: vi.fn() }));
 vi.mock("next/navigation", () => ({ usePathname: () => "/konten", useRouter: () => router }));
@@ -110,9 +111,34 @@ describe("DaftarKonten", () => {
     const baris = await screen.findByRole("row", { name: /img/ });
     expect(within(baris).getByText(jahat)).toBeDefined();
     expect(baris.querySelector("img")).toBeNull();
-    expect(within(baris).getByText("Situs")).toBeDefined();
-    expect(within(baris).getByText("Tentang Kami")).toBeDefined();
+    // Kanal dan halaman situs di kolom desktop dan di ringkasan ponsel (TD-1542); hanya satu yang terlihat per ukuran layar.
+    expect(within(baris).getAllByText("Situs")).toHaveLength(2);
+    expect(within(baris).getAllByText("Tentang Kami")).toHaveLength(2);
     expect(within(baris).getByText("Tayang (terjadwal)")).toBeDefined();
+  });
+
+  // trace: TD-1542 (daftar konten di ponsel 390 px: Judul, Status, dan aksi tetap; aksi satu baris penuh di bawah)
+  test("ponsel: daftar aktif varian aksi-bawah dengan jenis, kanal, halaman, dan tayang sejak berlabel; Terhapus varian dasar", async () => {
+    const daftar = vi.fn((s: Parameters<KlienCms["daftar"]>[0]) =>
+      s.status === "deleted"
+        ? ok({ items: [konten({ display_status: "deleted", deleted_at: "2027-01-02T00:00:00Z", delete_reason: "konten usang" })], hasMore: false, nextCursor: null })
+        : ok({ items: [konten()], hasMore: false, nextCursor: null }),
+    );
+    render(<DaftarKonten csrfToken="c" klien={klienUji({ daftar })} />);
+    await screen.findByRole("button", { name: "Hapus" });
+    periksaTabelRingkas(screen.getByRole("table", { name: "Daftar konten" }), {
+      tetap: ["Judul", "Status", "Aksi"],
+      sembunyi: ["Jenis", "Kanal", "Halaman situs", "Tayang sejak"],
+      label: ["Jenis", "Kanal", "Halaman situs", "Tayang sejak"],
+      aksiBawah: true,
+    });
+    fireEvent.change(screen.getByLabelText("Status"), { target: { value: "deleted" } });
+    await screen.findByRole("button", { name: "Pulihkan" });
+    periksaTabelRingkas(screen.getByRole("table", { name: "Daftar konten" }), {
+      tetap: ["Judul", "Aksi"],
+      sembunyi: ["Dihapus", "Alasan"],
+      label: ["Dihapus", "Alasan"],
+    });
   });
 
   test("saringan diteruskan ke API", async () => {
@@ -147,7 +173,7 @@ describe("DaftarKonten", () => {
     );
     render(<DaftarKonten csrfToken="c" klien={klienUji({ daftar, pulihkan })} />);
     fireEvent.change(await screen.findByLabelText("Status"), { target: { value: "deleted" } });
-    expect(await screen.findByText("konten usang")).toBeDefined();
+    expect(await screen.findAllByText("konten usang")).toHaveLength(2);
     fireEvent.click(screen.getByRole("button", { name: "Pulihkan" }));
     await waitFor(() => { expect(pulihkan).toHaveBeenCalledWith(ID); });
     expect(await screen.findByText("Konten dipulihkan dengan status Draf.")).toBeDefined();

@@ -200,13 +200,13 @@ async fn current_rows(
 }
 
 /// Status pesanan dan apakah hari layanan sudah tiba menurut `now` (tanggal di zona jadwal; `None` = belum berjadwal).
-struct OrderGate {
-    status: String,
-    service_day_reached: Option<bool>,
+pub(super) struct OrderGate {
+    pub(super) status: String,
+    pub(super) service_day_reached: Option<bool>,
 }
 
 /// Gerbang pesanan tanpa kunci (baca HR dan Back Office).
-async fn order_gate(
+pub(super) async fn order_gate(
     conn: &mut PgConnection,
     client_id: Uuid,
     order_id: Uuid,
@@ -231,7 +231,7 @@ async fn order_gate(
 }
 
 /// Gerbang pesanan dengan kunci proyeksi status (`FOR UPDATE`) di transaksi penulisan.
-async fn lock_order_gate(
+pub(super) async fn lock_order_gate(
     conn: &mut PgConnection,
     client_id: Uuid,
     order_id: Uuid,
@@ -275,17 +275,17 @@ fn check_recordable(gate: &OrderGate) -> Result<(), CorporateError> {
 }
 
 /// Satu baris snapshot peserta pesanan untuk rekap dan Back Office.
-struct SnapshotRow {
-    id: Uuid,
-    corporate_participant_id: Uuid,
-    full_name: String,
-    email: Option<String>,
-    birth_date: time::Date,
-    employee_number: Option<String>,
+pub(super) struct SnapshotRow {
+    pub(super) id: Uuid,
+    pub(super) corporate_participant_id: Uuid,
+    pub(super) full_name: String,
+    pub(super) email: Option<String>,
+    pub(super) birth_date: time::Date,
+    pub(super) employee_number: Option<String>,
 }
 
 /// Satu halaman snapshot peserta pesanan, urut nama lalu ID peserta sesudah kursor (ID peserta perusahaan).
-async fn snapshot_page(
+pub(super) async fn snapshot_page(
     conn: &mut PgConnection,
     client_id: Uuid,
     order_id: Uuid,
@@ -316,7 +316,10 @@ async fn snapshot_page(
 }
 
 /// Pemilik pesanan `order_id` (tanpa filter tenant; untuk `authz::corporate_object` dan rute Back Office).
-async fn order_owner(pool: &PgPool, order_id: Uuid) -> Result<Option<Uuid>, CorporateError> {
+pub(super) async fn order_owner(
+    pool: &PgPool,
+    order_id: Uuid,
+) -> Result<Option<Uuid>, CorporateError> {
     order_repo::order_owner(pool, order_id)
         .await
         .map_err(db_error)
@@ -447,7 +450,7 @@ async fn write(
     Ok((counts, events))
 }
 
-fn code(v: &str) -> Result<Code, CorporateError> {
+pub(super) fn code(v: &str) -> Result<Code, CorporateError> {
     Code::new(v).map_err(|_| CorporateError::Internal("audit_code"))
 }
 
@@ -485,7 +488,9 @@ fn recorded_event(
     Ok(e)
 }
 
-fn audited<T>(r: Result<T, AuditedTxError<CorporateError>>) -> Result<T, CorporateError> {
+pub(super) fn audited<T>(
+    r: Result<T, AuditedTxError<CorporateError>>,
+) -> Result<T, CorporateError> {
     r.map_err(|e| match e {
         AuditedTxError::Work(w) => w,
         AuditedTxError::Audit(_) => CorporateError::Internal("audit"),
@@ -622,7 +627,10 @@ pub fn validate_partner_records(
     duplicate_refs(records.iter().map(|r| r.participant_ref), "participant_ref")
 }
 
-fn duplicate_refs(refs: impl Iterator<Item = Uuid>, field: &str) -> Result<(), Vec<FieldError>> {
+pub(super) fn duplicate_refs(
+    refs: impl Iterator<Item = Uuid>,
+    field: &str,
+) -> Result<(), Vec<FieldError>> {
     let mut seen = HashSet::new();
     let errors: Vec<FieldError> = refs
         .enumerate()
@@ -686,7 +694,7 @@ pub(super) struct RecapView {
     pub(super) meta: Meta,
 }
 
-fn cursor_error() -> CorporateError {
+pub(super) fn cursor_error() -> CorporateError {
     CorporateError::Validation(vec![FieldError::new(
         "cursor",
         "invalid_format",
@@ -694,7 +702,7 @@ fn cursor_error() -> CorporateError {
     )])
 }
 
-fn hr_actor(principal: &Principal) -> Result<Actor, CorporateError> {
+pub(super) fn hr_actor(principal: &Principal) -> Result<Actor, CorporateError> {
     let roles = principal
         .sub_roles()
         .iter()
@@ -707,7 +715,10 @@ fn hr_actor(principal: &Principal) -> Result<Actor, CorporateError> {
     ))
 }
 
-fn client_ip(principal: &Principal, route: &'static str) -> Result<IpAddr, CorporateError> {
+pub(super) fn client_ip(
+    principal: &Principal,
+    route: &'static str,
+) -> Result<IpAddr, CorporateError> {
     principal.client_ip().ok_or_else(|| {
         tracing::error!(route, "client_ip_missing");
         CorporateError::Internal("client_ip_missing")
@@ -715,7 +726,7 @@ fn client_ip(principal: &Principal, route: &'static str) -> Result<IpAddr, Corpo
 }
 
 /// Pesanan `order_id` milik perusahaan pemanggil (perusahaan lain = `404`, percobaannya tercatat).
-async fn owned_order(
+pub(super) async fn owned_order(
     pool: &PgPool,
     scope: &CorporateScope,
     route: &'static str,
@@ -747,7 +758,7 @@ fn parse_cursor(raw: Option<&str>) -> Result<Option<Uuid>, CorporateError> {
 pub(super) type PageParams<'a> = Result<(Option<&'a str>, Option<i64>), CorporateError>;
 
 /// Halaman snapshot berikutnya beserta penanda halaman.
-async fn page(
+pub(super) async fn page(
     pool: &PgPool,
     client_id: Uuid,
     order_id: Uuid,
@@ -885,7 +896,7 @@ fn hr_event(
     Ok(e)
 }
 
-async fn commit_event(
+pub(super) async fn commit_event(
     pool: &PgPool,
     clock: &dyn Clock,
     event: AuditEvent,
@@ -1043,7 +1054,7 @@ pub(super) struct BackofficeView {
     pub(super) meta: Meta,
 }
 
-fn require_recorder(principal: &Principal) -> Result<(), CorporateError> {
+pub(super) fn require_recorder(principal: &Principal) -> Result<(), CorporateError> {
     // Pertahanan berlapis: middleware kebijakan rute sudah menolak sub-peran lain.
     if policy::holds_any(principal, policy::ATTENDANCE_RECORDER_ROLES) {
         Ok(())
@@ -1057,7 +1068,7 @@ fn require_recorder(principal: &Principal) -> Result<(), CorporateError> {
     }
 }
 
-fn admin_context(principal: &Principal) -> Result<AuditContext, CorporateError> {
+pub(super) fn admin_context(principal: &Principal) -> Result<AuditContext, CorporateError> {
     let ip = client_ip(principal, BACKOFFICE_ROUTE)?;
     Ok(AuditContext::new(
         principal.correlation_id(),

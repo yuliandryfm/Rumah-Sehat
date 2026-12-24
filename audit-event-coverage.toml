@@ -921,6 +921,16 @@ tests = [
   "apps/rs-backend/tests/corporate_attendance.rs::clinic_and_customer_service_record_attendance_and_hr_sees_the_recap_and_csv",
 ]
 
+# US-1914 (KEPUTUSAN-1789): ringkasan hasil peserta pesanan korporat untuk HR dengan persetujuan. E-09 per pencatatan
+# Layanan Pelanggan (tanpa nilai kesimpulan), E-05 saat HR membuka daftar atau detail (hasil gagal untuk detail tanpa
+# persetujuan aktif atau tanpa ringkasan), E-12 saat HR mengunduh CSV. Subjek = peserta, tanpa nama.
+[[emitter]]
+file = "apps/rs-backend/src/modules/corporate/order/result_summary.rs"
+codes = ["E05", "E09", "E12"]
+tests = [
+  "apps/rs-backend/tests/corporate_result_summary.rs::hr_sees_conclusions_only_for_participants_with_active_consent",
+]
+
 # E-06 hasil lab baru dan koreksi dari sistem lab rekanan (US-901 slice 1; aktor sistem rekanan, objek klinis tanpa
 # nilai, subjek penerima layanan, tenant rekanan). E-17 tidak dicatat: penerimaan bukan pengiriman data ke pihak luar.
 [[emitter]]

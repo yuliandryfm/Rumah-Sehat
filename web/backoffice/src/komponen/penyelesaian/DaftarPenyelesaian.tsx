@@ -8,6 +8,7 @@ import { formatWib } from "../../lib/keluhan/model.ts";
 import { buatKlienPenyelesaian, type Catatan, type Gagal, type Kasus, type KlienPenyelesaian } from "../../lib/penyelesaian/klien.ts";
 import { labelJenisKasus, labelPenilaian, labelPersetujuan, labelPihak } from "../../lib/penyelesaian/model.ts";
 import { Halaman } from "../Halaman.tsx";
+import { RingkasPonsel } from "../RingkasPonsel.tsx";
 
 export interface DaftarPenyelesaianProps {
   readonly csrfToken: string;
@@ -68,14 +69,18 @@ export function DaftarPenyelesaian({ csrfToken, klien }: DaftarPenyelesaianProps
           <p className="bo-bantu">Tidak ada dana yang menunggu catatan penyelesaian.</p>
         ) : (
           <div className="bo-tabel-bungkus">
-            <table className="bo-tabel">
+            <table className="bo-tabel rs-tabel-ringkas">
               <caption className="bo-sr">Kasus belum dicatat</caption>
               <thead>
                 <tr>
-                  <th scope="col">Diterima</th>
+                  <th scope="col" className="rs-kol-lebar">
+                    Diterima
+                  </th>
                   <th scope="col">Invoice</th>
-                  <th scope="col">Sebab</th>
-                  <th scope="col" className="bo-kanan">
+                  <th scope="col" className="rs-kol-lebar">
+                    Sebab
+                  </th>
+                  <th scope="col" className="bo-kanan rs-kol-lebar">
                     Nominal
                   </th>
                   <th scope="col">
@@ -86,13 +91,20 @@ export function DaftarPenyelesaian({ csrfToken, klien }: DaftarPenyelesaianProps
               <tbody>
                 {terbuka.map((k) => (
                   <tr key={k.id}>
-                    <td className="bo-angka">{formatWib(k.received_at)}</td>
-                    <th scope="row" className="bo-sel-ref">
+                    <td className="bo-angka rs-kol-lebar">{formatWib(k.received_at)}</td>
+                    <th scope="row" className="bo-sel-ref rs-sel-utama">
                       {k.invoice_number}
                       <span className="bo-sub">{k.company_legal_name}</span>
+                      <RingkasPonsel
+                        butir={[
+                          { label: "Nominal", nilai: <strong className="bo-angka">{formatRupiah(k.amount_idr)}</strong> },
+                          { label: "Diterima", nilai: formatWib(k.received_at) },
+                          { label: "Sebab", nilai: labelPenilaian(k.assessment), penuh: true },
+                        ]}
+                      />
                     </th>
-                    <td>{labelPenilaian(k.assessment)}</td>
-                    <td className="bo-kanan bo-angka">
+                    <td className="rs-kol-lebar">{labelPenilaian(k.assessment)}</td>
+                    <td className="bo-kanan bo-angka rs-kol-lebar">
                       <strong>{formatRupiah(k.amount_idr)}</strong>
                     </td>
                     <td className="bo-kanan">
@@ -120,15 +132,21 @@ export function DaftarPenyelesaian({ csrfToken, klien }: DaftarPenyelesaianProps
           <p className="bo-bantu">Belum ada catatan penyelesaian.</p>
         ) : catatan === null ? null : (
           <div className="bo-tabel-bungkus">
-            <table className="bo-tabel">
+            <table className="bo-tabel rs-tabel-ringkas">
               <caption className="bo-sr">Catatan penyelesaian</caption>
               <thead>
                 <tr>
-                  <th scope="col">Dicatat</th>
+                  <th scope="col" className="rs-kol-lebar">
+                    Dicatat
+                  </th>
                   <th scope="col">Jenis kasus</th>
-                  <th scope="col">Invoice</th>
-                  <th scope="col">Pihak terkait</th>
-                  <th scope="col" className="bo-kanan">
+                  <th scope="col" className="rs-kol-lebar">
+                    Invoice
+                  </th>
+                  <th scope="col" className="rs-kol-lebar">
+                    Pihak terkait
+                  </th>
+                  <th scope="col" className="bo-kanan rs-kol-lebar">
                     Nominal
                   </th>
                   <th scope="col">Status</th>
@@ -142,16 +160,33 @@ export function DaftarPenyelesaian({ csrfToken, klien }: DaftarPenyelesaianProps
                   const s = labelPersetujuan(c.status);
                   return (
                     <tr key={c.id}>
-                      <td className="bo-angka">{formatWib(c.created_at)}</td>
-                      <th scope="row">
-                        {c.reverses_id === null || c.reverses_id === undefined ? labelJenisKasus(c.case_kind) : `Pembalik: ${labelJenisKasus(c.case_kind)}`}
+                      <td className="bo-angka rs-kol-lebar">{formatWib(c.created_at)}</td>
+                      <th scope="row" className="rs-sel-utama">
+                        <span>
+                          {c.reverses_id === null || c.reverses_id === undefined ? labelJenisKasus(c.case_kind) : `Pembalik: ${labelJenisKasus(c.case_kind)}`}
+                        </span>
+                        <RingkasPonsel
+                          butir={[
+                            {
+                              label: "Invoice",
+                              nilai:
+                                c.company_legal_name === null || c.company_legal_name === undefined
+                                  ? (c.invoice_number ?? "Tanpa invoice")
+                                  : `${c.invoice_number ?? "Tanpa invoice"} · ${c.company_legal_name}`,
+                              penuh: true,
+                            },
+                            { label: "Nominal", nilai: <span className="bo-angka">{formatRupiah(c.amount_idr)}</span> },
+                            { label: "Pihak", nilai: labelPihak(c.counterparty_kind) },
+                            { label: "Dicatat", nilai: formatWib(c.created_at), penuh: true },
+                          ]}
+                        />
                       </th>
-                      <td>
+                      <td className="rs-kol-lebar">
                         {c.invoice_number ?? "Tanpa invoice"}
                         {c.company_legal_name === null || c.company_legal_name === undefined ? null : <span className="bo-sub">{c.company_legal_name}</span>}
                       </td>
-                      <td>{labelPihak(c.counterparty_kind)}</td>
-                      <td className="bo-kanan bo-angka">{formatRupiah(c.amount_idr)}</td>
+                      <td className="rs-kol-lebar">{labelPihak(c.counterparty_kind)}</td>
+                      <td className="bo-kanan bo-angka rs-kol-lebar">{formatRupiah(c.amount_idr)}</td>
                       <td>
                         <div className="bo-penanda">
                           <Badge tone={s.tone}>{s.label}</Badge>

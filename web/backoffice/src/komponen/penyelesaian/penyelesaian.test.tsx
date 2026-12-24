@@ -19,6 +19,7 @@ import { DaftarPenyelesaian, tautanCatat } from "./DaftarPenyelesaian.tsx";
 import { DetailCatatanPenyelesaian } from "./DetailCatatanPenyelesaian.tsx";
 import { DetailPenutupan } from "./DetailPenutupan.tsx";
 import { FormCatatPenyelesaian } from "./FormCatatPenyelesaian.tsx";
+import { periksaTabelRingkas } from "../tabel-ringkas-uji.ts";
 
 const router = { push: vi.fn(), refresh: vi.fn() };
 vi.mock("next/navigation", () => ({ usePathname: () => "/penyelesaian-kasus", useRouter: () => router }));
@@ -142,7 +143,8 @@ describe("layar penyelesaian kasus", () => {
     const tautan = await screen.findByRole("link", { name: "Catat penyelesaian IV-261215-K7Q2PZ" });
     expect(tautan.getAttribute("href")).toBe(tautanCatat(kasus()));
     expect(screen.getAllByRole("link", { name: /^Catat penyelesaian IV-/ })).toHaveLength(1);
-    expect(await screen.findByText("Dana kedua untuk invoice Lunas")).toBeTruthy();
+    // Sebab di kolom desktop dan di ringkasan ponsel (TD-1542); hanya satu yang terlihat per ukuran layar.
+    expect(await screen.findAllByText("Dana kedua untuk invoice Lunas")).toHaveLength(2);
     expect(await pelanggaranA11y(container)).toEqual([]);
   });
 
@@ -221,6 +223,45 @@ describe("layar penutupan manual", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Setujui dan tutup pesanan" }));
     await waitFor(() => { expect(putuskanPenutupan).toHaveBeenCalledWith(TUTUP, true); });
     expect(await screen.findByText(/Pesanan ditutup manual/)).toBeTruthy();
+    expect(await pelanggaranA11y(container)).toEqual([]);
+  });
+});
+
+// trace: TD-1542 (tabel penyelesaian kasus dan penutupan manual di ponsel 390 px, pola tabel ringkas KEPUTUSAN-2621)
+describe("tabel penyelesaian dan penutupan di ponsel", () => {
+  test("kasus belum dicatat: Invoice dan Catat tetap; nominal, waktu diterima, dan sebab berlabel", async () => {
+    render(<DaftarPenyelesaian csrfToken="t" klien={klienUji()} />);
+    const tabel = await screen.findByRole("table", { name: "Kasus belum dicatat" });
+    periksaTabelRingkas(tabel, {
+      tetap: ["Invoice", "Aksi"],
+      sembunyi: ["Diterima", "Sebab", "Nominal"],
+      label: ["Nominal", "Diterima", "Sebab"],
+    });
+    expect(tabel.querySelector(".rs-ringkas-ponsel")?.textContent).toMatch(/NominalRp1\.100\.000/);
+  });
+
+  test("catatan penyelesaian: Jenis kasus, Status, dan Lihat tetap; invoice, nominal, pihak, dan waktu dicatat berlabel", async () => {
+    render(<DaftarPenyelesaian csrfToken="t" klien={klienUji({ daftarCatatan: vi.fn(() => ok<readonly Catatan[]>([catatan(), catatan({ id: "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1b0a", invoice_number: null, company_legal_name: null })])) })} />);
+    const tabel = await screen.findByRole("table", { name: "Catatan penyelesaian" });
+    periksaTabelRingkas(tabel, {
+      tetap: ["Jenis kasus", "Status", "Aksi"],
+      sembunyi: ["Dicatat", "Invoice", "Pihak terkait", "Nominal"],
+      label: ["Invoice", "Nominal", "Pihak", "Dicatat"],
+    });
+    const [pertama, kedua] = [...tabel.querySelectorAll("tbody tr")];
+    expect(pertama?.querySelector(".rs-ringkas-ponsel")?.textContent).toContain("InvoiceIV-261215-K7Q2PZ · PT Contoh Sintetis");
+    expect(kedua?.querySelector(".rs-ringkas-ponsel")?.textContent).toContain("InvoiceTanpa invoice");
+  });
+
+  test("pengajuan penutupan: Invoice, Pengajuan, dan Lihat tetap; status pesanan dan waktu diajukan berlabel", async () => {
+    const { container } = render(<DaftarPenutupan csrfToken="t" klien={klienUji()} />);
+    const tabel = await screen.findByRole("table", { name: "Pengajuan penutupan" });
+    periksaTabelRingkas(tabel, {
+      tetap: ["Invoice", "Pengajuan", "Aksi"],
+      sembunyi: ["Diajukan", "Status pesanan"],
+      label: ["Status pesanan", "Diajukan"],
+    });
+    expect(tabel.querySelector(".rs-ringkas-ponsel")?.textContent).toMatch(/Status pesanan.?Terjadwal/);
     expect(await pelanggaranA11y(container)).toEqual([]);
   });
 });

@@ -59,11 +59,13 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Hasil lab berupa PDF untuk satu pendaftaran lab milik rekanan pemanggil (US-901 AC1-AC3). Hasil hanya diterima untuk
-         *     pendaftaran "Check-in" atau "Selesai"; nomor pesanan yang tidak dikenal, milik rekanan lain, atau bukan pendaftaran
-         *     lab dijawab sama (ADR-014 butir 3). `external_result_id` yang sudah pernah dikirim = koreksi (versi baru, alasan
-         *     wajib); versi lama tetap tersimpan dan ditandai sudah dikoreksi. Pasien diberi tahu tanpa nilai hasil (AB-73). Wajib
-         *     `Idempotency-Key`: kiriman ulang dengan kunci dan isi sama mengembalikan hasil sama tanpa versi kedua.
+         * Hasil lab berupa PDF dan/atau nilai per pemeriksaan untuk satu pendaftaran lab milik rekanan pemanggil (US-901
+         *     AC1-AC3, TD-1100). Hasil hanya diterima untuk
+         *     pendaftaran yang sudah dibayar dan belum batal ("Terkonfirmasi", "Check-in", atau "Selesai"); nomor pesanan yang
+         *     tidak dikenal, milik rekanan lain, atau bukan pendaftaran lab dijawab sama (ADR-014 butir 3). `external_result_id`
+         *     yang sudah pernah dikirim = koreksi (versi baru, alasan wajib); versi lama tetap tersimpan dan ditandai sudah
+         *     dikoreksi. Pasien diberi tahu tanpa nilai hasil (AB-73). Wajib `Idempotency-Key`: kiriman ulang dengan kunci dan isi
+         *     sama mengembalikan hasil sama tanpa versi kedua.
          */
         post: operations["partner_lab_result_create"];
         delete?: never;
@@ -242,7 +244,11 @@ export interface components {
             data: components["schemas"]["LabResultReceivedDto"];
             metadata: components["schemas"]["SuccessMetadata"];
         };
-        /** @description Hasil lab satu pendaftaran lab. Tanpa `partner_id`: rekanan dari kredensial. */
+        /**
+         * @description Hasil lab satu pendaftaran lab: PDF (`upload_slot_id`) dan/atau nilai per pemeriksaan (`tests`), minimal salah
+         *     satu. Setiap pesan berisi hasil lengkap versinya (koreksi tidak digabung dengan versi sebelumnya). Tanpa
+         *     `partner_id`: rekanan dari kredensial.
+         */
         LabResultRequest: {
             /**
              * @description Wajib untuk koreksi (hasil dengan `external_result_id` ini sudah pernah dikirim), dilarang untuk hasil baru;
@@ -261,10 +267,49 @@ export interface components {
              */
             order_number: string;
             /**
-             * @description Slot dari `POST /partner/v1/lab-result-files` yang berkas PDF-nya sudah diunggah.
+             * @description Nilai per pemeriksaan, 1-200 butir sesuai urutan tampil. Opsional bila `upload_slot_id` dikirim. Disimpan
+             *     terenkripsi.
+             */
+            tests?: components["schemas"]["LabTestRequest"][] | null;
+            /**
+             * @description Slot dari `POST /partner/v1/lab-result-files` yang berkas PDF-nya sudah diunggah. Opsional bila `tests` dikirim.
              * @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b
              */
-            upload_slot_id: string;
+            upload_slot_id?: string | null;
+        };
+        /** @description Satu pemeriksaan (DD A10.8 `tests[]`). Nilai dan nilai rujukan dikirim sebagai teks persis dari sistem lab. */
+        LabTestRequest: {
+            /**
+             * @description Kode pemeriksaan dalam `code_system`; wajib bersama `code_system`. 1-64 karakter tanpa spasi.
+             * @example 718-7
+             */
+            code?: string | null;
+            /**
+             * @description Sistem kode pemeriksaan, disarankan LOINC `http://loinc.org` (ADR-020 butir 5); wajib bersama `code`. 1-255
+             *     karakter tanpa spasi.
+             * @example http://loinc.org
+             */
+            code_system?: string | null;
+            /**
+             * @description Nama pemeriksaan yang ditampilkan ke pasien, 1-200 karakter.
+             * @example Hemoglobin
+             */
+            display: string;
+            /**
+             * @description Nilai rujukan, 1-200 karakter.
+             * @example 12-16
+             */
+            reference_range?: string | null;
+            /**
+             * @description Satuan, 1-50 karakter.
+             * @example g/dL
+             */
+            unit?: string | null;
+            /**
+             * @description Nilai hasil, 1-500 karakter (angka atau teks, mis. `13,5`, `<0,5`, `Negatif`).
+             * @example 13,5
+             */
+            value: string;
         };
         /** @description Kehadiran satu peserta. */
         PartnerAttendanceRecordDto: {
@@ -965,7 +1010,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description 3006: Idempotency-Key sudah dipakai dengan isi berbeda. 3225: pendaftaran belum atau tidak lagi menerima hasil (belum check-in, belum dibayar, kedaluwarsa, dibatalkan, pasien tidak hadir). */
+            /** @description 3006: Idempotency-Key sudah dipakai dengan isi berbeda. 3225: pendaftaran belum atau tidak lagi menerima hasil (belum dibayar, kedaluwarsa, dibatalkan, pasien tidak hadir). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -992,7 +1037,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description 1001: isian tidak valid (nomor pesanan tidak dikenal untuk rekanan ini, slot tidak dikenal/sudah dipakai/kedaluwarsa/belum diunggah, alasan koreksi wajib atau dilarang). */
+            /** @description 1001: isian tidak valid (nomor pesanan tidak dikenal untuk rekanan ini, slot tidak dikenal/sudah dipakai/kedaluwarsa/belum diunggah, PDF dan nilai pemeriksaan sama-sama tidak dikirim, nilai pemeriksaan tidak valid dengan field `tests[i].<isian>`, alasan koreksi wajib atau dilarang). */
             422: {
                 headers: {
                     [name: string]: unknown;

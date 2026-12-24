@@ -51,13 +51,13 @@ pub(super) fn backoffice_router() -> PolicyRouter<AppState> {
     )
 }
 
-fn no_store(mut r: Response) -> Response {
+pub(super) fn no_store(mut r: Response) -> Response {
     r.headers_mut()
         .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
     r
 }
 
-fn fail(state: &AppState, cid: CorrelationId, e: CorporateError) -> Response {
+pub(super) fn fail(state: &AppState, cid: CorrelationId, e: CorporateError) -> Response {
     if let CorporateError::Internal(what) = &e {
         tracing::error!(error = *what, "corporate_attendance_request_failed");
     }
@@ -69,7 +69,9 @@ fn ts(t: OffsetDateTime) -> Result<String, CorporateError> {
         .map_err(|_| CorporateError::Internal("timestamp"))
 }
 
-fn page_params(params: &Result<Query<CorporateOrderListParams>, QueryRejection>) -> PageParams<'_> {
+pub(super) fn page_params(
+    params: &Result<Query<CorporateOrderListParams>, QueryRejection>,
+) -> PageParams<'_> {
     params
         .as_ref()
         .map(|Query(p)| (p.cursor.as_deref(), p.limit))
@@ -526,7 +528,7 @@ async fn backoffice_list(
     }
 }
 
-fn body_error(e: &JsonRejection) -> CorporateError {
+pub(super) fn body_error(e: &JsonRejection) -> CorporateError {
     match e {
         e if crate::http_support::json_body_too_large(e) => CorporateError::PayloadTooLarge,
         JsonRejection::MissingJsonContentType(_) => CorporateError::UnsupportedMediaType,

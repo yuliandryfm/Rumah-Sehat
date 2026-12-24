@@ -497,8 +497,11 @@ pub(super) async fn record_registration_status(
 pub(super) struct LabResultMessage {
     pub(super) order_number: String,
     pub(super) external_result_id: String,
-    pub(super) upload_slot_id: Uuid,
+    /// Slot PDF; `None` bila hasil hanya berisi nilai terstruktur.
+    pub(super) upload_slot_id: Option<Uuid>,
     pub(super) correction_reason: Option<String>,
+    /// Nilai terstruktur yang sudah dinormalkan (TD-1100); `None` bila hanya PDF.
+    pub(super) tests: Option<Vec<lab::LabTest>>,
 }
 
 impl std::fmt::Debug for LabResultMessage {
@@ -506,6 +509,7 @@ impl std::fmt::Debug for LabResultMessage {
         f.debug_struct("LabResultMessage")
             .field("upload_slot_id", &self.upload_slot_id)
             .field("correction", &self.correction_reason.is_some())
+            .field("tests", &self.tests.as_ref().map(Vec::len))
             .finish_non_exhaustive()
     }
 }
@@ -602,13 +606,17 @@ async fn peek_key(
 }
 
 /// Melepas berkas tervalidasi yang tidak jadi dicatat (TD-1108): dikembalikan ke slot supaya pesan yang sama dapat
-/// dikirim ulang dengan slot yang sama. Gagal = berkas dibersihkan pembersih slot (TD-17).
+/// dikirim ulang dengan slot yang sama. Gagal = berkas dibersihkan pembersih slot (TD-17). Tanpa berkas (hasil hanya
+/// nilai terstruktur) = tidak ada yang dilepas.
 async fn release_upload(
     pool: &PgPool,
     clock: &dyn Clock,
     storage: &FileStorage,
-    upload: Arc<platform::ValidatedUpload>,
+    upload: Option<Arc<platform::ValidatedUpload>>,
 ) {
+    let Some(upload) = upload else {
+        return;
+    };
     match Arc::try_unwrap(upload) {
         Ok(upload) => {
             if platform::release_partner_upload(pool, clock, storage, upload)
@@ -670,9 +678,10 @@ async fn plan_rejected(
     Err(lab_receive_error(e))
 }
 
-/// Hasil lab berupa PDF dari sistem lab rekanan (US-901 slice 1; ADR-014 butir 2-4, ADR-018). Urutan: kiriman ulang
-/// dikenali dulu (tanpa menyentuh berkas); pendaftaran dan versi diperiksa (`lab_result`, hanya database); PDF di slot
-/// milik rekanan pemanggil divalidasi (jenis dari isi, ukuran, konten aktif); kunci wadah disiapkan (layanan kunci,
+/// Hasil lab berupa PDF dan/atau nilai terstruktur dari sistem lab rekanan (US-901, TD-1100; ADR-014 butir 2-4,
+/// ADR-018). Urutan: kiriman ulang dikenali dulu (tanpa menyentuh berkas); pendaftaran dan versi diperiksa
+/// (`lab_result`, hanya database); PDF di slot milik rekanan pemanggil, bila dikirim, divalidasi (jenis dari isi,
+/// ukuran, konten aktif); kunci wadah disiapkan dan nilai terstruktur dienkripsi (layanan kunci,
 /// sesudah slot terbukti dapat dipakai, TD-1108); lalu satu transaksi beraudit (E-06) dengan kunci idempotensi, baris
 /// rekanan dikunci lebih dulu. Berkas tervalidasi yang tidak jadi dicatat dilepas kembali ke slotnya, sehingga kiriman
 /// ulang dengan kunci dan slot yang sama setelah `503` dapat berhasil (TD-1108).
@@ -695,6 +704,7 @@ pub(super) async fn record_lab_result(
             order_number: &msg.order_number,
             external_result_id: &msg.external_result_id,
             correction_reason: msg.correction_reason.as_deref(),
+            tests: msg.tests.as_deref(),
         },
     )
     .await
@@ -702,21 +712,24 @@ pub(super) async fn record_lab_result(
         Ok(planned) => planned,
         Err(e) => return plan_rejected(pool, clock, client, &idem, e).await,
     };
-    let upload = match platform::validate_partner_upload(
-        pool,
-        clock,
-        deps.storage,
-        client.partner_id(),
-        msg.upload_slot_id,
-        UploadPurpose::LabResultPdf,
-    )
-    .await
-    {
-        Ok(upload) => Arc::new(upload),
-        Err(FileError::NotFound) => {
-            return slot_unavailable(pool, clock, client, &idem, msg.upload_slot_id).await;
-        }
-        Err(e) => return Err(lab_file_error(e)),
+    let upload = match msg.upload_slot_id {
+        None => None,
+        Some(slot_id) => match platform::validate_partner_upload(
+            pool,
+            clock,
+            deps.storage,
+            client.partner_id(),
+            slot_id,
+            UploadPurpose::LabResultPdf,
+        )
+        .await
+        {
+            Ok(upload) => Some(Arc::new(upload)),
+            Err(FileError::NotFound) => {
+                return slot_unavailable(pool, clock, client, &idem, slot_id).await;
+            }
+            Err(e) => return Err(lab_file_error(e)),
+        },
     };
     let prepared = match lab::seal_partner_result(deps.keyring, planned).await {
         Ok(p) => p,
@@ -732,7 +745,7 @@ pub(super) async fn record_lab_result(
             return Err(GatewayError::Internal("received_at_format"));
         }
     };
-    let tx_upload = Arc::clone(&upload);
+    let tx_upload = upload.as_ref().map(Arc::clone);
     let owned_key = idem.key.to_owned();
     let hash = idem.request_hash;
     let tx_client = client.clone();
@@ -754,10 +767,15 @@ pub(super) async fn record_lab_result(
                     None => source,
                 },
             );
-            let (recorded, event) =
-                lab::record_partner_result_in_tx(&mut *conn, &prepared, &tx_upload, &context, now)
-                    .await
-                    .map_err(lab_receive_error)?;
+            let (recorded, event) = lab::record_partner_result_in_tx(
+                &mut *conn,
+                &prepared,
+                tx_upload.as_deref(),
+                &context,
+                now,
+            )
+            .await
+            .map_err(lab_receive_error)?;
             let data = json!({
                 "order_number": recorded.order_number,
                 "external_result_id": recorded.external_result_id,

@@ -29,7 +29,7 @@ export function bentukKetik(simpan: string): string {
 
 /** Panggilan API pasien seperti aplikasi (bearer token opsional, badan JSON opsional). */
 export async function apiPasien(
-  metode: "GET" | "POST",
+  metode: "GET" | "POST" | "PUT",
   jalur: string,
   akses?: string,
   body?: unknown,

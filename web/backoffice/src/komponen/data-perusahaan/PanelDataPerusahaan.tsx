@@ -20,6 +20,7 @@ import {
 import { LABEL_DOKUMEN_PERUSAHAAN, type AlasanTolakPerusahaan, type DokumenUrl, type JenisDokumen } from "../../lib/perusahaan/model.ts";
 import { formatWib } from "../../lib/verifikasi/model.ts";
 import { Halaman } from "../Halaman.tsx";
+import { RingkasPonsel } from "../RingkasPonsel.tsx";
 import { DokumenView } from "../perusahaan/PanelPerusahaan.tsx";
 import { FormTetapkanSuperAdmin } from "./FormTetapkanSuperAdmin.tsx";
 
@@ -233,22 +234,34 @@ export function PanelDataPerusahaan({ csrfToken, klien }: PanelDataPerusahaanPro
             </Card>
           ) : item === null ? null : (
             <div className="bo-tabel-bungkus">
-              <table className="bo-tabel">
+              <table className="bo-tabel rs-tabel-ringkas">
                 <caption className="bo-sr">Antrean perubahan data perusahaan</caption>
                 <thead>
                   <tr>
-                    <th scope="col">Diajukan (WIB)</th>
+                    <th scope="col" className="rs-kol-lebar">
+                      Diajukan (WIB)
+                    </th>
                     <th scope="col">Badan usaha</th>
-                    <th scope="col">Yang berubah</th>
+                    <th scope="col" className="rs-kol-lebar">
+                      Yang berubah
+                    </th>
                     <th scope="col">Aksi</th>
                   </tr>
                 </thead>
                 <tbody>
                   {item.map((k) => (
                     <tr key={k.legal_change_request_id} aria-selected={k.legal_change_request_id === bukaId}>
-                      <td>{formatWib(k.submitted_at)}</td>
-                      <th scope="row">{k.legal_name}</th>
-                      <td>{ringkasField(k.changed_fields)}</td>
+                      <td className="rs-kol-lebar">{formatWib(k.submitted_at)}</td>
+                      <th scope="row" className="rs-sel-utama">
+                        {k.legal_name}
+                        <RingkasPonsel
+                          butir={[
+                            { label: "Yang berubah", nilai: ringkasField(k.changed_fields), penuh: true },
+                            { label: "Diajukan", nilai: formatWib(k.submitted_at), penuh: true },
+                          ]}
+                        />
+                      </th>
+                      <td className="rs-kol-lebar">{ringkasField(k.changed_fields)}</td>
                       <td>
                         <Button variant="secondary" disabled={sibuk} onClick={() => void buka(k.legal_change_request_id)}>
                           Buka

@@ -69,7 +69,7 @@ SELECT pg_temp.uji_nol('A2/A6.7 tanpa hak untuk rs_audit_relay, rs_key_rotation,
                                          'app.identity_verification_request_state', 'app.account_owner_nik_registry',
                                          'app.reason_code']::regclass[]::oid[])
            AND (a.grantee = 0 OR pg_get_userbyid(a.grantee) <> 'rs_privacy_worker')));
-SELECT pg_temp.uji_nol('T-20 tidak hampa: 32 kolom terenkripsi/blind index skema app diperiksa persis (A2 + NIK staf A1.1, KEPUTUSAN-294; + tiket keluhan A16 US-1103; + pemulihan akses HR A32-T13; + catatan riwayat pesanan korporat CR-047 Paket 2; + NIK peserta perusahaan CR-051 P1, nonaktif KEPUTUSAN-1428; + NIK snapshot peserta pesanan CR-051 P4, nonaktif; + nomor rekening settlement klinik CR-057 P1A; + keterangan dan catatan riwayat permintaan hak subjek data A17 US-1602; + tanggapan Petugas PDP A17.4 US-1603; + rahasia webhook klien integrasi A18.1 US-1401; + catatan riwayat pesanan pasien A8.2 US-402; + ringkasan catatan penyelesaian dan alasan penutupan manual A22 US-1925; + nilai dan alasan koreksi hasil lab A10 US-901; + keluhan awal sesi konsultasi A9.1 US-304)',
+SELECT pg_temp.uji_nol('T-20 tidak hampa: 33 kolom terenkripsi/blind index skema app diperiksa persis (A2 + NIK staf A1.1, KEPUTUSAN-294; + tiket keluhan A16 US-1103; + pemulihan akses HR A32-T13; + catatan riwayat pesanan korporat CR-047 Paket 2; + NIK peserta perusahaan CR-051 P1, nonaktif KEPUTUSAN-1428; + NIK snapshot peserta pesanan CR-051 P4, nonaktif; + nomor rekening settlement klinik CR-057 P1A; + keterangan dan catatan riwayat permintaan hak subjek data A17 US-1602; + tanggapan Petugas PDP A17.4 US-1603; + rahasia webhook klien integrasi A18.1 US-1401; + catatan riwayat pesanan pasien A8.2 US-402; + ringkasan catatan penyelesaian dan alasan penutupan manual A22 US-1925; + nilai dan alasan koreksi hasil lab A10 US-901; + keluhan awal sesi konsultasi A9.1 US-304; + kesimpulan kelaikan peserta korporat A22 US-1914)',
   ARRAY(SELECT x FROM (
     SELECT coalesce(string_agg(relname || '.' || k, ',' ORDER BY relname, k), '<kosong>') AS x
       FROM pg_temp.uji_t20_kolom('{app}')) s
@@ -85,6 +85,7 @@ SELECT pg_temp.uji_nol('T-20 tidak hampa: 32 kolom terenkripsi/blind index skema
             || 'corporate_order_manual_closure.reason_enc,'
             || 'corporate_order_participant.nik_enc,corporate_order_status_event.note_enc,'
             || 'corporate_participant.nik_bidx,corporate_participant.nik_bidx_key_version,corporate_participant.nik_enc,'
+            || 'corporate_result_summary.summary_enc,'
             || 'data_subject_request.detail_enc,data_subject_request_response.response_enc,data_subject_request_status_event.note_enc,'
             || 'identity_document.nik_bidx,identity_document.nik_bidx_key_version,identity_document.nik_enc,'
             || 'identity_verification_request_status_event.note_enc,'

@@ -6180,12 +6180,99 @@
         ]
       }
     },
+    "/patient/v1/lab-result-versions/{version_id}": {
+      "get": {
+        "tags": [
+          "lab-result"
+        ],
+        "summary": "Satu versi hasil lab milik akun pemanggil atau anggota keluarganya beserta nilai per pemeriksaan (TD-1100, US-902\nAC1). Membuka hasil anggota keluarga dicatat E-05 sebelum nilai dikirim. Versi yang tidak ada atau milik akun lain\ndijawab `404` yang sama (US-902 AC2, KU-03); versi yang hanya PDF dijawab dengan `tests` kosong.",
+        "operationId": "lab_result_version_get",
+        "parameters": [
+          {
+            "name": "version_id",
+            "in": "path",
+            "description": "ID versi hasil lab (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Versi hasil lab beserta nilainya.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LabResultVersionDetailEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan akun pasien.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "3001: versi tidak ada, isinya sudah dimusnahkan, atau bukan milik akun ini (KU-03).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Galat internal, termasuk pencatatan audit gagal (tanpa nilai).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/patient/v1/lab-result-versions/{version_id}/download-url": {
       "post": {
         "tags": [
           "lab-result"
         ],
-        "summary": "URL unduh berumur pendek (5 menit) untuk PDF satu versi hasil lab milik akun pemanggil atau anggota keluarganya\n(US-902 AC1). Setiap permintaan dicatat E-12 (dan E-05 bila hasil milik anggota keluarga) sebelum URL terbit.\nVersi yang tidak ada, tanpa PDF, atau milik akun lain dijawab `404` yang sama (US-902 AC2, KU-03).",
+        "summary": "URL unduh berumur pendek (5 menit) untuk PDF satu versi hasil lab milik akun pemanggil atau anggota keluarganya,\njuga anggota keluarga yang sudah dihapus (US-902 AC1, KEPUTUSAN-2801). Setiap permintaan dicatat E-12 (dan E-05 bila hasil milik anggota keluarga) sebelum URL terbit.\nVersi yang tidak ada, tanpa PDF, atau milik akun lain dijawab `404` yang sama (US-902 AC2, KU-03).",
         "operationId": "lab_result_version_download_url_create",
         "parameters": [
           {
@@ -6272,7 +6359,7 @@
         "tags": [
           "lab-result"
         ],
-        "summary": "Hasil lab pendaftaran lab milik akun pemanggil dan anggota keluarganya (US-902 AC1), hasil terbaru lebih dulu,\nmasing-masing dengan semua versinya (versi lama ditandai `corrected`, US-901 AC3). Tanpa nilai hasil; PDF diunduh\nlewat URL per versi. Berpaginasi kursor per hasil: halaman berikutnya dengan `cursor` = `data.next_cursor`.",
+        "summary": "Hasil lab pendaftaran lab milik akun pemanggil dan anggota keluarganya (US-902 AC1), termasuk anggota keluarga yang\nsudah dihapus (hanya baca, KEPUTUSAN-2801), hasil terbaru lebih dulu, masing-masing dengan semua versinya (versi lama ditandai `corrected`, US-901 AC3). Tanpa nilai hasil; PDF diunduh\nlewat URL per versi. Berpaginasi kursor per hasil: halaman berikutnya dengan `cursor` = `data.next_cursor`.",
         "operationId": "lab_result_list",
         "parameters": [
           {
@@ -7649,7 +7736,7 @@
         "tags": [
           "partner-catalog"
         ],
-        "summary": "Jadwal tersedia satu layanan klinik/lab dari salinan jadwal rekanan (US-401 AC1 jadwal berlabel zona waktu rekanan,\nAB-40; dipilih saat memesan US-402 AC1), urut waktu mulai. Hanya jadwal yang belum lewat dan kuota salinannya belum\nhabis; ketersediaan akhir diperiksa ke rekanan saat memesan (`3208`). Layanan yang tidak ada, tidak lagi\ndisediakan, atau rekanannya tidak tampil dijawab 404 yang sama.",
+        "summary": "Jadwal tersedia satu layanan klinik/lab dari salinan jadwal rekanan (US-401 AC1 jadwal berlabel zona waktu rekanan,\nAB-40; dipilih saat memesan US-402 AC1), urut waktu mulai. Hanya jadwal yang belum lewat dan kuota salinannya belum\nhabis; ketersediaan akhir diperiksa ke rekanan saat memesan (`3208`). Satu halaman bisa berisi kurang dari `limit`\n(bahkan kosong) dengan `has_more` = `true` bila banyak jadwal sedang ditahan pesanan lain; lanjutkan dengan\n`next_cursor`. Layanan yang tidak ada, tidak lagi disediakan, atau rekanannya tidak tampil dijawab 404 yang sama.",
         "operationId": "patient_service_offer_slot_list",
         "parameters": [
           {
@@ -11135,6 +11222,51 @@
           }
         }
       },
+      "LabResultVersionDetailDto": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/LabResultVersionDto"
+          },
+          {
+            "type": "object",
+            "required": [
+              "lab_result_id",
+              "tests"
+            ],
+            "properties": {
+              "lab_result_id": {
+                "type": "string",
+                "description": "ID hasil.",
+                "example": "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2c"
+              },
+              "tests": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/LabTestDto"
+                },
+                "description": "Nilai per pemeriksaan sesuai urutan dari lab; kosong bila versi ini hanya PDF."
+              }
+            }
+          }
+        ],
+        "description": "Satu versi hasil lab beserta nilai per pemeriksaan."
+      },
+      "LabResultVersionDetailEnvelope": {
+        "type": "object",
+        "description": "Bentuk dokumentasi respons satu versi hasil lab beserta nilainya.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/LabResultVersionDetailDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
       "LabResultVersionDto": {
         "type": "object",
         "description": "Satu versi hasil lab.",
@@ -11143,7 +11275,8 @@
           "version",
           "received_at",
           "corrected",
-          "has_pdf"
+          "has_pdf",
+          "has_values"
         ],
         "properties": {
           "corrected": {
@@ -11153,6 +11286,10 @@
           "has_pdf": {
             "type": "boolean",
             "description": "Versi ini punya dokumen PDF yang dapat diunduh."
+          },
+          "has_values": {
+            "type": "boolean",
+            "description": "Versi ini punya nilai per pemeriksaan (dibuka lewat `GET /patient/v1/lab-result-versions/{version_id}`)."
           },
           "id": {
             "type": "string",
@@ -11171,6 +11308,62 @@
             "description": "Nomor versi (1 = hasil pertama, lebih besar = koreksi dari lab).",
             "example": 1,
             "minimum": 1
+          }
+        }
+      },
+      "LabTestDto": {
+        "type": "object",
+        "description": "Satu pemeriksaan dalam hasil lab, apa adanya dari lab rekanan (Ruang Sehat tidak menafsirkan nilai).",
+        "required": [
+          "code_system",
+          "code",
+          "display",
+          "value",
+          "unit",
+          "reference_range"
+        ],
+        "properties": {
+          "code": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Kode pemeriksaan dalam `code_system`; `null` bila lab tidak mengirim kode.",
+            "example": "718-7"
+          },
+          "code_system": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Sistem kode pemeriksaan (mis. `http://loinc.org`); `null` bila lab tidak mengirim kode.",
+            "example": "http://loinc.org"
+          },
+          "display": {
+            "type": "string",
+            "description": "Nama pemeriksaan.",
+            "example": "Hemoglobin"
+          },
+          "reference_range": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Nilai rujukan dari lab; `null` bila tidak ada.",
+            "example": "12-16"
+          },
+          "unit": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Satuan; `null` bila tidak ada.",
+            "example": "g/dL"
+          },
+          "value": {
+            "type": "string",
+            "description": "Nilai hasil (teks persis dari lab, dapat berupa angka atau kata).",
+            "example": "13,5"
           }
         }
       },

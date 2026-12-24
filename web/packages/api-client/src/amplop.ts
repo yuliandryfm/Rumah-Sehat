@@ -79,6 +79,8 @@ export const RC = {
   fakturPajakMasihBerlaku: "3260",
   kehadiranBelumTersedia: "3290",
   kehadiranSebelumHariLayanan: "3291",
+  ringkasanHasilBelumTersedia: "3292",
+  ringkasanHasilSebelumHariLayanan: "3293",
   kunciIdempotensiDipakai: "3006",
   nikTerpakai: "3203",
   sudahDiputuskan: "3204",

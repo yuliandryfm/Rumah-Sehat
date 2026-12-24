@@ -1,7 +1,8 @@
 //! US-901 slice 1 (PDF) dan US-902 (T1; ADR-014, ADR-018, ADR-013, ADR-004, ADR-009): lab rekanan mengirim hasil lab
 //! berupa PDF lewat Partner Integration API (slot unggah milik rekanan, validasi isi, kunci idempotensi), koreksi sebagai
 //! versi baru beralasan, notifikasi tanpa nilai hasil, dan pasien melihat serta mengunduh PDF hasilnya sendiri dan
-//! anggota keluarganya. Proses `api` lengkap (router produksi, Partner Integration API aktif, jam aplikasi tetap)
+//! anggota keluarganya. TD-1100: hasil berupa nilai terstruktur `tests[]` (dengan atau tanpa PDF), terenkripsi, dan
+//! dibuka pasien per versi (E-05 untuk anggota keluarga). Proses `api` lengkap (router produksi, Partner Integration API aktif, jam aplikasi tetap)
 //! terhadap PostgreSQL 18 sekali pakai (`scripts/db-ephemeral.sh`, role runtime `rs_api`) dan SeaweedFS efemeral
 //! (Docker). Pemeriksa PDF pengganti ber-penanda (`StubInspector`, pola `corporate_documents_http`).
 //!
@@ -92,6 +93,8 @@ fn download_path(version_id: &str) -> String {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Fate {
     AwaitingPayment,
+    /// Terbayar ("Terkonfirmasi"), check-in belum dicatat.
+    Confirmed,
     CheckedIn,
     Cancelled,
 }
@@ -516,7 +519,7 @@ impl World {
                 )
                 .await;
             }
-            Fate::AwaitingPayment => {}
+            Fate::AwaitingPayment | Fate::Confirmed => {}
         }
         Order {
             id,
@@ -972,7 +975,7 @@ async fn partner_lab_result_rejections_leave_no_result() {
         r.body
     );
 
-    // Belum dibayar dan dibatalkan: 409 3225.
+    // Belum dibayar dan dibatalkan (setelah dibayar): 409 3225 (KEPUTUSAN-2800, TD-1720).
     for o in [&unpaid, &cancelled] {
         let slot = w.uploaded(&lab, &pdf("belum")).await;
         let r = w
@@ -1148,6 +1151,67 @@ async fn patient_cannot_see_or_download_results_of_another_account() {
     assert_eq!(s["outcome"], "failure", "{s}");
 }
 
+// trace: TD-1721, KEPUTUSAN-2801 (keputusan owner 2026-12-24, menggantikan KEPUTUSAN-2185): hasil lab anggota keluarga
+// yang sudah dihapus tetap tampil (hanya baca) dan dapat diunduh pemilik akun, tetap dengan E-12 + E-05; akun lain
+// tetap 404 3001 dengan E-05 hasil gagal. US-902 AC1, AC2; US-109 AC3, AC4; KU-03
+#[tokio::test]
+async fn results_of_a_deleted_family_member_stay_readable_by_the_account_owner() {
+    let w = world().await;
+    let lab = w.partner("lab").await;
+    let a = w.patient().await;
+    let b = w.patient().await;
+    let gone = w.family(&a).await;
+    let o = w
+        .order(&lab, &a, gone, "lab_registration", Fate::CheckedIn)
+        .await;
+    let slot = w.uploaded(&lab, &pdf("anggota-dihapus")).await;
+    let r = w
+        .send(&lab, &key(), &result_body(&o, "HSL-G1", &slot, None))
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let (result_id, _) = w.results_of(o.id).await[0];
+    sqlx::query(
+        "UPDATE app.care_recipient SET deleted_at = now(), delete_reason = 'uji' WHERE id = $1",
+    )
+    .bind(gone)
+    .execute(&w.app)
+    .await
+    .unwrap();
+
+    // Daftar pemilik akun: hasil tetap tampil dengan nama anggota keluarga.
+    let r = w.list(&a).await;
+    assert_eq!((r.status, rc(&r).as_str()), (200, "0000"), "{}", r.body);
+    let items = r.json()["data"]["items"].as_array().unwrap().clone();
+    assert_eq!(items.len(), 1, "{items:?}");
+    assert_eq!(items[0]["id"], result_id.to_string());
+    assert_eq!(items[0]["care_recipient_id"], gone.to_string());
+    assert_eq!(items[0]["care_recipient_name"], "Anak Hasil Sintetis");
+    let version = items[0]["versions"][0]["id"].as_str().unwrap().to_string();
+
+    // Unduh: 200 dengan isi PDF apa adanya; E-12 dan E-05 (membuka data klinis anggota keluarga) tercatat.
+    let r = w.download(&a, &version).await;
+    assert_eq!((r.status, rc(&r).as_str()), (200, "0000"), "{}", r.body);
+    assert_eq!(
+        fetch(r.json()["data"]["url"].as_str().unwrap()),
+        pdf("anggota-dihapus")
+    );
+    let downloads = w.events(result_id, "lab_result_downloaded").await;
+    assert_eq!(downloads.len(), 1, "{downloads:?}");
+    audit_support::assert_event_complete(&downloads[0], "e_12");
+    assert!(downloads[0].to_string().contains(&gone.to_string()));
+    let opened = w.events(result_id, "access").await;
+    assert_eq!(opened.len(), 1, "{opened:?}");
+    audit_support::assert_event_complete(&opened[0], "e_05");
+    assert_eq!(opened[0]["outcome"], "success", "{}", opened[0]);
+
+    // Akun lain: daftar tanpa hasil ini dan unduh 404 3001 seragam, tanpa E-12 tambahan.
+    let r = w.list(&b).await;
+    assert_eq!(r.json()["data"]["items"], json!([]), "{}", r.body);
+    let r = w.download(&b, &version).await;
+    assert_eq!((r.status, rc(&r).as_str()), (404, "3001"), "{}", r.body);
+    assert_eq!(w.events(result_id, "lab_result_downloaded").await.len(), 1);
+}
+
 // trace: TD-1108 (US-901; ADR-014 butir 4 "kirim ulang dengan kunci yang sama"; ADR-018 butir 2): gagal sementara
 // (layanan kunci tidak tersedia) sesudah slot divalidasi tidak menghabiskan slot; kiriman ulang dengan kunci dan slot
 // yang sama berhasil dan isi PDF tetap utuh. Layanan kunci tidak dipanggil untuk slot yang tidak dapat dipakai.
@@ -1222,8 +1286,46 @@ async fn a_transient_failure_does_not_burn_the_upload_slot() {
     }
 }
 
-// trace: TD-1108 (pesan identik bersamaan: yang kalah mendapat jawaban tersimpan atau 503 "kirim ulang", bukan 422
-// "minta slot baru"); ADR-014 butir 4
+// trace: TD-1720, KEPUTUSAN-2800 (keputusan owner 2026-12-24, menggantikan batas KEPUTUSAN-2181): pendaftaran lab
+// yang sudah dibayar ("Terkonfirmasi") menerima hasil walau check-in belum dicatat; status pendaftaran tidak berubah;
+// pasien melihat hasilnya. US-901 AC1, US-902 AC1
+#[tokio::test]
+async fn a_paid_registration_without_check_in_accepts_a_result() {
+    let w = world().await;
+    let lab = w.partner("lab").await;
+    let p = w.patient().await;
+    let paid = w
+        .order(
+            &lab,
+            &p,
+            p.owner_recipient,
+            "lab_registration",
+            Fate::Confirmed,
+        )
+        .await;
+    let slot = w.uploaded(&lab, &pdf("terbayar-belum-check-in")).await;
+    let r = w
+        .send(&lab, &key(), &result_body(&paid, "HSL-K1", &slot, None))
+        .await;
+    assert_eq!((r.status, rc(&r).as_str()), (200, "0000"), "{}", r.body);
+    assert_eq!(r.json()["data"]["version"], 1, "{}", r.body);
+    assert_eq!(w.results_of(paid.id).await.len(), 1);
+    let status: String =
+        sqlx::query_scalar("SELECT status FROM app.order_state WHERE patient_order_id = $1")
+            .bind(paid.id)
+            .fetch_one(&w.app)
+            .await
+            .unwrap();
+    assert_eq!(
+        status, "confirmed",
+        "hasil lab tidak mengubah status pendaftaran"
+    );
+    let items = w.list(&p).await.json()["data"]["items"].clone();
+    assert_eq!(items.as_array().map(Vec::len), Some(1), "{items}");
+}
+
+// trace: TD-1108, TD-1483 (pesan identik bersamaan: yang kalah mendapat jawaban tersimpan atau 503 "kirim ulang", bukan
+// 422 "minta slot baru" maupun 422 `correction_reason`); ADR-014 butir 4
 #[tokio::test]
 async fn a_slot_in_use_by_another_request_is_retryable_not_unknown() {
     let w = world().await;
@@ -1268,38 +1370,49 @@ async fn a_slot_in_use_by_another_request_is_retryable_not_unknown() {
     assert_eq!((r.status, rc(&r).as_str()), (422, "1001"), "{}", r.body);
     assert_eq!(r.json()["metadata"]["errors"][0]["field"], "upload_slot_id");
 
-    // Dua kiriman identik bersamaan: satu versi saja; masing-masing 200 (sama) atau 503 yang lalu berhasil dikirim ulang.
-    let slot = w.uploaded(&lab, &pdf("bersamaan")).await;
-    let k = key();
-    let body = result_body(&own, "HSL-C2", &slot, None);
-    let (a, b) = tokio::join!(w.send(&lab, &k, &body), w.send(&lab, &k, &body));
-    let mut data = Vec::new();
-    for r in [&a, &b] {
-        match r.status {
-            200 => data.push(r.json()["data"].clone()),
-            503 => {
-                let again = w.send(&lab, &k, &body).await;
-                assert_eq!(again.status, 200, "{}", again.body);
-                data.push(again.json()["data"].clone());
+    // Kiriman identik bersamaan (TD-1483: termasuk yang kalah sesudah pemeriksaan kunci awal tetapi sebelum pemeriksaan
+    // versi): satu versi saja; masing-masing 200 (sama) atau 503 yang lalu berhasil dikirim ulang, tidak pernah 422.
+    // Beberapa putaran supaya urutan yang kalah ikut teruji.
+    for round in 0..6 {
+        let slot = w.uploaded(&lab, &pdf(&format!("bersamaan-{round}"))).await;
+        let k = key();
+        let ext = format!("HSL-C2-{round}");
+        let body = result_body(&own, &ext, &slot, None);
+        let (a, b, c, d) = tokio::join!(
+            w.send(&lab, &k, &body),
+            w.send(&lab, &k, &body),
+            w.send(&lab, &k, &body),
+            w.send(&lab, &k, &body)
+        );
+        let mut data = Vec::new();
+        for r in [&a, &b, &c, &d] {
+            match r.status {
+                200 => data.push(r.json()["data"].clone()),
+                503 => {
+                    let again = w.send(&lab, &k, &body).await;
+                    assert_eq!(again.status, 200, "{}", again.body);
+                    data.push(again.json()["data"].clone());
+                }
+                _ => panic!("kiriman bersamaan putaran {round}: {} {}", r.status, r.body),
             }
-            _ => panic!("kiriman bersamaan: {} {}", r.status, r.body),
         }
+        assert!(data.iter().all(|x| *x == data[0]), "{data:?}");
+        assert_eq!(data[0]["version"], 1);
+        let versions: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM app.lab_result_version v JOIN app.lab_result r ON r.id = v.lab_result_id \
+              WHERE r.patient_order_id = $1 AND r.external_result_id = $2",
+        )
+        .bind(own.id)
+        .bind(&ext)
+        .fetch_one(&w.app)
+        .await
+        .unwrap();
+        assert_eq!(versions, 1);
     }
-    assert_eq!(data[0], data[1]);
-    assert_eq!(data[0]["version"], 1);
-    let versions: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM app.lab_result_version v JOIN app.lab_result r ON r.id = v.lab_result_id \
-          WHERE r.patient_order_id = $1 AND r.external_result_id = 'HSL-C2'",
-    )
-    .bind(own.id)
-    .fetch_one(&w.app)
-    .await
-    .unwrap();
-    assert_eq!(versions, 1);
 }
 
-// trace: TD-1101 (US-902 AC1, AC2): paginasi kursor per hasil, anggota keluarga ikut, akun lain dan anggota keluarga
-// yang dihapus tidak; parameter tidak sah 422
+// trace: TD-1101 (US-902 AC1, AC2): paginasi kursor per hasil, anggota keluarga ikut (juga yang sudah dihapus,
+// KEPUTUSAN-2801/TD-1721), akun lain tidak; parameter tidak sah 422
 #[tokio::test]
 async fn patient_lab_results_are_paged_with_a_cursor() {
     let w = world().await;
@@ -1336,6 +1449,7 @@ async fn patient_lab_results_are_paged_with_a_cursor() {
         )
         .await;
     assert_eq!(r.status, 200, "{}", r.body);
+    expected.push(w.results_of(gone_order.id).await[0].0.to_string());
     let b_order = w
         .order(
             &lab,
@@ -1359,7 +1473,7 @@ async fn patient_lab_results_are_paged_with_a_cursor() {
     .unwrap();
     expected.reverse();
 
-    // Halaman 1 (2 hasil) lalu halaman 2 (1 hasil): terbaru lebih dulu, tanpa ganda, tanpa hasil anggota yang dihapus.
+    // Halaman 1 (2 hasil) lalu halaman 2 (2 hasil): terbaru lebih dulu, tanpa ganda, hasil anggota yang dihapus ikut.
     let r = w.list_query(&a, "limit=2").await;
     assert_eq!((r.status, rc(&r).as_str()), (200, "0000"), "{}", r.body);
     let d = r.json()["data"].clone();
@@ -1424,4 +1538,388 @@ async fn patient_lab_results_are_paged_with_a_cursor() {
         );
         assert_eq!(r.json()["metadata"]["errors"][0]["field"], field, "{q}");
     }
+}
+
+/// Path nilai satu versi hasil (TD-1100).
+fn detail_path(version_id: &str) -> String {
+    format!("/patient/v1/lab-result-versions/{version_id}")
+}
+
+impl World {
+    async fn detail(&self, p: &Patient, version_id: &str) -> Resp {
+        common::request(
+            self.addr,
+            "GET",
+            &detail_path(version_id),
+            &[&format!("Authorization: Bearer {}", self.patient_token(p))],
+        )
+        .await
+    }
+
+    /// `(id versi, pdf ada, payload_enc)` versi `version` hasil `result`.
+    async fn version_row(&self, result: Uuid, version: i32) -> (Uuid, bool, Option<Vec<u8>>) {
+        sqlx::query_as(
+            "SELECT id, pdf_file_id IS NOT NULL, payload_enc FROM app.lab_result_version \
+              WHERE lab_result_id = $1 AND version = $2",
+        )
+        .bind(result)
+        .bind(version)
+        .fetch_one(&self.app)
+        .await
+        .unwrap()
+    }
+}
+
+/// Dua pemeriksaan sintetis: satu berkode LOINC lengkap, satu teks tanpa kode/satuan.
+fn values_v1() -> Value {
+    json!([
+        {"code_system": "http://loinc.org", "code": "718-7", "display": "  Hemoglobin ", "value": "13,5",
+         "unit": "g/dL", "reference_range": "12-16"},
+        {"display": "Golongan darah", "value": "O"}
+    ])
+}
+
+fn values_body(order: &Order, external: &str, tests: Value) -> Value {
+    json!({"order_number": order.number, "external_result_id": external, "tests": tests})
+}
+
+// trace: TD-1100; US-901 AC1 (PDF dan/atau nilai terstruktur; notifikasi tanpa nilai, AB-73), AC3 (koreksi = versi
+// baru, versi lama tetap dan ditandai); US-902 AC1 (hasil tampil di aplikasi); DD A10.8 tests[]; ADR-013 (payload_enc
+// terenkripsi DEK wadah); PRD §7.1 E-06, E-05 (pemilik akun membuka hasil anggota keluarga; hasil sendiri tanpa E-05)
+#[tokio::test]
+async fn lab_partner_sends_structured_values_and_the_patient_reads_them() {
+    let w = world().await;
+    let lab = w.partner("lab").await;
+    let p = w.patient().await;
+    let child = w.family(&p).await;
+    let own = w
+        .order(
+            &lab,
+            &p,
+            p.owner_recipient,
+            "lab_registration",
+            Fate::CheckedIn,
+        )
+        .await;
+    let kid = w
+        .order(&lab, &p, child, "lab_registration", Fate::CheckedIn)
+        .await;
+
+    // Hasil baru hanya nilai (tanpa PDF): versi 1, payload terenkripsi, tanpa berkas.
+    let k1 = key();
+    let body1 = values_body(&own, "HSL-N1", values_v1());
+    let r = w.send(&lab, &k1, &body1).await;
+    assert_eq!((r.status, rc(&r).as_str()), (200, "0000"), "{}", r.body);
+    assert_eq!(r.json()["data"]["version"], 1);
+    let again = w.send(&lab, &k1, &body1).await;
+    assert_eq!(again.json()["data"], r.json()["data"], "{}", again.body);
+    let (result_id, latest) = w.results_of(own.id).await[0];
+    assert_eq!(latest, 1);
+    let (v1_id, v1_pdf, v1_enc) = w.version_row(result_id, 1).await;
+    assert!(!v1_pdf);
+    let v1_enc = v1_enc.expect("payload_enc terisi");
+    assert!(
+        !v1_enc.windows(10).any(|x| x == b"Hemoglobin")
+            && !v1_enc.windows(5).any(|x| x == b"loinc"),
+        "nilai tersimpan terenkripsi"
+    );
+
+    // E-06: nama field `values` saja, tanpa `pdf_file`, tanpa nilai.
+    let received = w.events(result_id, "lab_result_received").await;
+    assert_eq!(received.len(), 1, "{received:?}");
+    audit_support::assert_event_complete(&received[0], "e_06");
+    assert_eq!(
+        received[0]["changed_fields"],
+        json!(["values"]),
+        "{}",
+        received[0]
+    );
+    assert!(!received[0].to_string().contains("Hemoglobin"));
+    // Notifikasi tanpa nilai (AB-73) tetap terkirim untuk hasil tanpa PDF.
+    assert_eq!(
+        w.notices(result_id).await,
+        vec![(p.account, "lab_result_available".to_string())]
+    );
+
+    // Daftar: versi bernilai tanpa PDF.
+    let items = w.list(&p).await.json()["data"]["items"].clone();
+    let mine = items
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["id"] == result_id.to_string())
+        .unwrap()
+        .clone();
+    assert_eq!(mine["versions"][0]["has_values"], true);
+    assert_eq!(mine["versions"][0]["has_pdf"], false);
+
+    // Nilai hasil sendiri: urutan dan isi sesuai kiriman (spasi tepi dibuang), tanpa E-05.
+    let r = w.detail(&p, &v1_id.to_string()).await;
+    assert_eq!((r.status, rc(&r).as_str()), (200, "0000"), "{}", r.body);
+    common::assert_sukses("GET", "/patient/v1/lab-result-versions/{version_id}");
+    assert_eq!(r.header("cache-control"), Some("no-store"));
+    let d = r.json()["data"].clone();
+    assert_eq!(d["id"], v1_id.to_string());
+    assert_eq!(d["lab_result_id"], result_id.to_string());
+    assert_eq!(d["version"], 1);
+    assert_eq!(d["corrected"], false);
+    assert_eq!(d["has_pdf"], false);
+    assert_eq!(d["has_values"], true);
+    assert_eq!(
+        d["tests"],
+        json!([
+            {"code_system": "http://loinc.org", "code": "718-7", "display": "Hemoglobin", "value": "13,5",
+             "unit": "g/dL", "reference_range": "12-16"},
+            {"code_system": null, "code": null, "display": "Golongan darah", "value": "O", "unit": null,
+             "reference_range": null}
+        ])
+    );
+    assert!(w.events(result_id, "access").await.is_empty());
+    // Unduh versi tanpa PDF = 404 (tidak ada berkas).
+    let r = w.download(&p, &v1_id.to_string()).await;
+    assert_eq!((r.status, rc(&r).as_str()), (404, "3001"), "{}", r.body);
+
+    // Koreksi berisi PDF dan nilai baru: versi 2 berdiri sendiri; versi 1 ditandai dikoreksi dan nilainya tetap.
+    let slot = w.uploaded(&lab, &pdf("hasil-nilai-v2")).await;
+    let mut body2 = values_body(
+        &own,
+        "HSL-N1",
+        json!([{"display": "Hemoglobin", "value": "14,1", "unit": "g/dL"}]),
+    );
+    body2["upload_slot_id"] = json!(slot);
+    body2["correction_reason"] = json!("Koreksi nilai hemoglobin");
+    let r = w.send(&lab, &key(), &body2).await;
+    assert_eq!((r.status, rc(&r).as_str()), (200, "0000"), "{}", r.body);
+    assert_eq!(r.json()["data"]["version"], 2);
+    let (v2_id, v2_pdf, v2_enc) = w.version_row(result_id, 2).await;
+    assert!(v2_pdf && v2_enc.is_some());
+    let corrected = w.events(result_id, "lab_result_corrected").await;
+    assert_eq!(
+        corrected[0]["changed_fields"],
+        json!(["pdf_file", "values", "correction_reason"]),
+        "{}",
+        corrected[0]
+    );
+    let d = w.detail(&p, &v2_id.to_string()).await.json()["data"].clone();
+    assert_eq!(
+        (d["version"].clone(), d["has_pdf"].clone()),
+        (json!(2), json!(true))
+    );
+    assert_eq!(d["tests"][0]["value"], "14,1");
+    assert_eq!(d["tests"].as_array().unwrap().len(), 1);
+    let d = w.detail(&p, &v1_id.to_string()).await.json()["data"].clone();
+    assert_eq!(d["corrected"], true);
+    assert_eq!(d["tests"][0]["value"], "13,5");
+
+    // Versi hanya PDF: `tests` kosong.
+    let slot = w.uploaded(&lab, &pdf("hasil-pdf-saja")).await;
+    let r = w
+        .send(&lab, &key(), &result_body(&own, "HSL-N2", &slot, None))
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let pdf_only = w
+        .results_of(own.id)
+        .await
+        .into_iter()
+        .find(|(id, _)| *id != result_id)
+        .unwrap()
+        .0;
+    let (pdf_version, _, enc) = w.version_row(pdf_only, 1).await;
+    assert!(enc.is_none());
+    let d = w.detail(&p, &pdf_version.to_string()).await.json()["data"].clone();
+    assert_eq!(
+        (d["has_values"].clone(), d["tests"].clone()),
+        (json!(false), json!([]))
+    );
+
+    // Hasil anak: membuka nilainya dicatat E-05 (pemilik akun membuka data klinis anggota keluarga).
+    let r = w
+        .send(&lab, &key(), &values_body(&kid, "HSL-N3", values_v1()))
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let (kid_result, _) = w.results_of(kid.id).await[0];
+    let (kid_version, _, _) = w.version_row(kid_result, 1).await;
+    let r = w.detail(&p, &kid_version.to_string()).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(r.json()["data"]["tests"][1]["value"], "O");
+    let opened = w.events(kid_result, "access").await;
+    assert_eq!(opened.len(), 1, "{opened:?}");
+    audit_support::assert_event_complete(&opened[0], "e_05");
+    assert!(opened[0].to_string().contains(&child.to_string()));
+    assert!(!opened[0].to_string().contains("Golongan"));
+
+    // Layanan kunci tidak tersedia: 503 tanpa nilai dan tanpa E-05 tambahan.
+    w.kms.fail_next.store(1, Ordering::SeqCst);
+    let r = w.detail(&p, &kid_version.to_string()).await;
+    assert_eq!((r.status, rc(&r).as_str()), (503, "9003"), "{}", r.body);
+    assert!(!r.body.contains("Golongan"), "{}", r.body);
+    assert_eq!(w.events(kid_result, "access").await.len(), 1);
+}
+
+// trace: TD-1100 negatif (US-901 AC1 minimal salah satu PDF/nilai; ADR-014 butir 4 seluruh isian divalidasi; US-902
+// AC2 + KU-03: nilai hasil akun lain 404 seragam dengan E-05 hasil gagal)
+#[tokio::test]
+async fn structured_value_rejections_and_foreign_access() {
+    let w = world().await;
+    let lab = w.partner("lab").await;
+    let a = w.patient().await;
+    let b = w.patient().await;
+    let own = w
+        .order(
+            &lab,
+            &a,
+            a.owner_recipient,
+            "lab_registration",
+            Fate::CheckedIn,
+        )
+        .await;
+
+    // Isian tidak valid: 422 1001 dengan field per butir; tidak ada hasil tersimpan.
+    let too_many: Vec<Value> = (0..201)
+        .map(|i| json!({"display": format!("Uji {i}"), "value": "1"}))
+        .collect();
+    let cases = [
+        (
+            json!({"order_number": own.number, "external_result_id": "HSL-X"}),
+            "tests",
+        ),
+        (values_body(&own, "HSL-X", json!([])), "tests"),
+        (values_body(&own, "HSL-X", Value::Array(too_many)), "tests"),
+        (
+            values_body(
+                &own,
+                "HSL-X",
+                json!([{"display": "Hemoglobin", "value": "  "}]),
+            ),
+            "tests[0].value",
+        ),
+        (
+            values_body(
+                &own,
+                "HSL-X",
+                json!([{"display": "Hemoglobin", "value": "13", "code": "718-7"}]),
+            ),
+            "tests[0].code_system",
+        ),
+        (
+            values_body(
+                &own,
+                "HSL-X",
+                json!([{"display": "Hemoglobin\u{0007}", "value": "13"}]),
+            ),
+            "tests[0].display",
+        ),
+        // Isian tak dikenal di butir pemeriksaan ditolak, bukan dibuang diam-diam.
+        (
+            values_body(
+                &own,
+                "HSL-X",
+                json!([{"display": "Hemoglobin", "value": "13", "diagnosis": "x"}]),
+            ),
+            "$",
+        ),
+    ];
+    for (body, field) in cases {
+        let r = w.send(&lab, &key(), &body).await;
+        assert_eq!(
+            (r.status, rc(&r).as_str()),
+            (422, "1001"),
+            "{field}: {}",
+            r.body
+        );
+        assert_eq!(
+            r.json()["metadata"]["errors"][0]["field"],
+            field,
+            "{}",
+            r.body
+        );
+    }
+    assert!(w.results_of(own.id).await.is_empty());
+
+    // Hasil milik akun A; akun B membuka nilainya = 404 sama dengan versi tidak ada dan ID rusak.
+    let r = w
+        .send(&lab, &key(), &values_body(&own, "HSL-Y", values_v1()))
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let (result_id, _) = w.results_of(own.id).await[0];
+    let (version_id, _, _) = w.version_row(result_id, 1).await;
+    let foreign = w.detail(&b, &version_id.to_string()).await;
+    let unknown = w.detail(&b, &new_id().to_string()).await;
+    let malformed = w.detail(&b, "bukan-uuid").await;
+    for r in [&foreign, &unknown, &malformed] {
+        assert_eq!((r.status, rc(r).as_str()), (404, "3001"), "{}", r.body);
+        assert_eq!(r.json()["data"], json!({}), "{}", r.body);
+        assert!(!r.body.contains("Hemoglobin"));
+    }
+    assert_eq!(foreign.json()["metadata"], unknown.json()["metadata"]);
+    common::assert_gagal("GET", "/patient/v1/lab-result-versions/{version_id}");
+    let r = common::request(w.addr, "GET", &detail_path(&version_id.to_string()), &[]).await;
+    assert_eq!(r.status, 401, "{}", r.body);
+
+    // Percobaan atas hasil yang ada dicatat E-05 hasil gagal dengan subjek penerima layanan akun A.
+    let mut denied = Vec::new();
+    for _ in 0..50 {
+        denied = sqlx::query_scalar(
+            "SELECT payload FROM app.audit_outbox \
+              WHERE payload ->> 'object_id' = $1 AND payload ->> 'event_code' = 'e_05'",
+        )
+        .bind(result_id.to_string())
+        .fetch_all(&w.relay)
+        .await
+        .unwrap();
+        if !denied.is_empty() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    assert_eq!(denied.len(), 1, "{denied:?}");
+    audit_support::assert_event_complete(&denied[0], "e_05");
+    assert_eq!(denied[0]["outcome"], "failure", "{}", denied[0]);
+    assert!(
+        denied[0]
+            .to_string()
+            .contains(&a.owner_recipient.to_string())
+    );
+}
+
+// trace: TD-1483 (US-901; ADR-014 butir 4): kiriman identik bersamaan berisi nilai saja (tanpa slot yang menahan
+// pesan kedua) — yang kalah mendapat jawaban tersimpan (atau 503 lalu berhasil dikirim ulang), tidak pernah 422
+// "alasan koreksi wajib"; hanya satu versi tersimpan.
+#[tokio::test]
+async fn identical_concurrent_value_messages_get_the_stored_answer() {
+    let w = world().await;
+    let lab = w.partner("lab").await;
+    let p = w.patient().await;
+    let own = w
+        .order(
+            &lab,
+            &p,
+            p.owner_recipient,
+            "lab_registration",
+            Fate::CheckedIn,
+        )
+        .await;
+    for round in 0..5 {
+        let external = format!("HSL-R{round}");
+        let k = key();
+        let body = values_body(&own, &external, values_v1());
+        let (a, b) = tokio::join!(w.send(&lab, &k, &body), w.send(&lab, &k, &body));
+        let mut data = Vec::new();
+        for r in [&a, &b] {
+            match r.status {
+                200 => data.push(r.json()["data"].clone()),
+                503 => {
+                    let again = w.send(&lab, &k, &body).await;
+                    assert_eq!(again.status, 200, "{}", again.body);
+                    data.push(again.json()["data"].clone());
+                }
+                _ => panic!("kiriman bersamaan: {} {}", r.status, r.body),
+            }
+        }
+        assert_eq!(data[0], data[1]);
+        assert_eq!(data[0]["version"], 1);
+    }
+    let versions: Vec<(Uuid, i32)> = w.results_of(own.id).await;
+    assert_eq!(versions.len(), 5);
+    assert!(versions.iter().all(|(_, v)| *v == 1), "{versions:?}");
 }

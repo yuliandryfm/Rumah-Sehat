@@ -835,3 +835,46 @@ async fn pages_skip_held_slots_without_short_pages_or_lost_slots() {
     assert_eq!(slot_ids(&r), open, "{}", r.body);
     assert_eq!(r.json()["data"]["has_more"], false, "{}", r.body);
 }
+
+// trace: TD-1482, KEPUTUSAN-2740 (batas pindai per permintaan: layanan yang hampir semua slotnya ditahan tidak dipindai
+// seluruhnya dalam satu permintaan; halaman pendek/kosong dengan has_more dan cursor posisi pindaian terakhir, slot
+// tidak berulang maupun hilang), coding-standards §2.5 (halaman berkursor)
+#[tokio::test]
+async fn a_mostly_held_schedule_is_scanned_in_bounded_steps() {
+    let f = Fixture::new().await;
+    let p = partner(&f.pool, "lab", "active", "active").await;
+    let o = offer(
+        &f.pool,
+        p,
+        service_type(&f.pool, Some("exempt"), None).await,
+        Some(60_000),
+    )
+    .await;
+    let key = o.to_string();
+    // 205 slot penuh ditahan pesanan lain (melebihi 4 kelompok x 50 untuk limit=1), lalu satu slot terbuka.
+    for i in 0..205 {
+        let s = slot(&f.pool, p, &key, 60 + i, Some(1)).await;
+        held_order(&f.pool, p, &s, 30).await;
+    }
+    let open = slot(&f.pool, p, &key, 600, Some(1)).await;
+
+    // limit=1: batas pindai tercapai sebelum slot terbuka: halaman kosong, has_more, cursor melanjutkan.
+    let r = f.slots(o, "?limit=1").await;
+    assert_eq!((r.status, rc(&r).as_str()), (200, "0000"), "{}", r.body);
+    assert!(slot_ids(&r).is_empty(), "{}", r.body);
+    assert_eq!(r.json()["data"]["has_more"], true, "{}", r.body);
+    let cursor = r.json()["data"]["next_cursor"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let r = f.slots(o, &format!("?limit=1&cursor={cursor}")).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(slot_ids(&r), std::slice::from_ref(&open), "{}", r.body);
+    assert_eq!(r.json()["data"]["has_more"], false, "{}", r.body);
+    assert!(r.json()["data"]["next_cursor"].is_null(), "{}", r.body);
+
+    // Halaman besar: kelompok limit+1 cukup memindai semuanya dalam satu permintaan.
+    let r = f.slots(o, "?limit=100").await;
+    assert_eq!(slot_ids(&r), [open], "{}", r.body);
+    assert_eq!(r.json()["data"]["has_more"], false, "{}", r.body);
+}

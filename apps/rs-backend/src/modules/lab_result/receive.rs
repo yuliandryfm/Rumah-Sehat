@@ -1,25 +1,28 @@
-//! Penerimaan hasil lab dari sistem lab rekanan (US-901 slice 1: PDF; ADR-014, ADR-018, ADR-013). Modul kritis T1.
+//! Penerimaan hasil lab dari sistem lab rekanan (US-901: PDF dan/atau nilai terstruktur `tests[]`, TD-1100; ADR-014,
+//! ADR-018, ADR-013). Modul kritis T1.
 //!
 //! Langkah-langkah, dipanggil gateway integrasi (`POST /partner/v1/lab-results`):
 //!
 //! 1. [`plan_partner_result`] di luar transaksi, hanya database, **sebelum** berkas divalidasi: pendaftaran LAB
-//!    bernomor `order_number` milik rekanan pengirim dan berstatus "Check-in"/"Selesai"; hasil `external_result_id`
-//!    belum ada (versi 1) atau sudah ada (koreksi = versi berikutnya, alasan wajib, wadah belum dimusnahkan). Gagal di
-//!    sini tidak menyentuh berkas.
+//!    bernomor `order_number` milik rekanan pengirim dan berstatus "Terkonfirmasi"/"Check-in"/"Selesai"
+//!    (KEPUTUSAN-2800); hasil `external_result_id` belum ada (versi 1) atau sudah ada (koreksi = versi berikutnya,
+//!    alasan wajib, wadah belum dimusnahkan). Gagal di sini tidak menyentuh berkas.
 //!
-//!    [`seal_partner_result`] di luar transaksi, **sesudah** berkas divalidasi (layanan kunci, KEPUTUSAN-125;
-//!    TD-1108): DEK baru untuk wadah `lab_result` versi 1, atau alasan koreksi dienkripsi DEK wadah yang ada. Gagal di
-//!    sini = pemanggil melepas berkas tervalidasi.
+//!    [`seal_partner_result`] di luar transaksi, **sesudah** berkas (bila ada) divalidasi (layanan kunci,
+//!    KEPUTUSAN-125; TD-1108): DEK baru untuk wadah `lab_result` versi 1 atau DEK wadah yang ada untuk koreksi; nilai
+//!    terstruktur dan alasan koreksi dienkripsi DEK itu (AAD = ID versi). Gagal di sini = pemanggil melepas berkas
+//!    tervalidasi.
 //! 2. [`record_partner_result_in_tx`] di transaksi beraudit gateway (sesudah baris rekanan dikunci dan kunci
 //!    idempotensi diperiksa): status pendaftaran dikunci `FOR SHARE` dan diperiksa ulang, rantai versi diperiksa ulang
-//!    (pesan bersamaan = sementara, dikirim ulang), lalu DEK + `lab_result` (versi 1), `stored_file` PDF (pemilik = akun
-//!    pasien pemilik pesanan, wadah `lab_result`), `lab_result_version`, notifikasi "hasil lab tersedia/dikoreksi" ke
-//!    akun pemilik pesanan (tanpa nilai hasil, AB-73), dan event E-06 (aktor sistem rekanan, objek klinis tanpa nilai).
+//!    (pesan bersamaan = sementara, dikirim ulang), lalu DEK + `lab_result` (versi 1), `stored_file` PDF bila dikirim
+//!    (pemilik = akun pasien pemilik pesanan, wadah `lab_result`), `lab_result_version` (dengan `payload_enc` bila ada
+//!    nilai), notifikasi "hasil lab tersedia/dikoreksi" ke akun pemilik pesanan (tanpa nilai hasil, AB-73), dan event
+//!    E-06 (aktor sistem rekanan, objek klinis tanpa nilai).
 //!
 //! E-17 tidak dicatat: penerimaan bukan pengiriman data pribadi ke pihak luar (PRD §7.1 E-17); pengiriman ke SATUSEHAT
 //! milik RME (ADR-020).
 
-use super::domain::{LAB_RESULT_POLICY, PAYLOAD_SCHEMA_VERSION};
+use super::domain::{LAB_RESULT_POLICY, LabPayloadV1, LabTest, PAYLOAD_SCHEMA_VERSION};
 use super::error::ReceiveError;
 use super::repo::{self, NewResult, NewVersion, RepoError};
 use crate::modules::notification::api::{NotificationEvent, notify_patient};
@@ -31,7 +34,7 @@ use audit::{
     Value,
 };
 use crypto::{
-    Container, ContainerType, CryptoError, DataKeyRecord, DataKeyring, EncryptionContext,
+    Container, ContainerType, CryptoError, DataKey, DataKeyRecord, DataKeyring, EncryptionContext,
     NewDataKey, insert_data_key, load_data_key,
 };
 use foundation::{FixedClock, Uuid, new_id};
@@ -53,6 +56,8 @@ pub struct PartnerLabResult<'a> {
     pub external_result_id: &'a str,
     /// Alasan koreksi yang sudah dinormalkan ([`super::api::normalize_correction_reason`]); `None` untuk hasil baru.
     pub correction_reason: Option<&'a str>,
+    /// Nilai terstruktur yang sudah dinormalkan ([`super::api::normalize_tests`]); `None` bila hanya PDF.
+    pub tests: Option<&'a [LabTest]>,
 }
 
 impl fmt::Debug for PartnerLabResult<'_> {
@@ -60,6 +65,7 @@ impl fmt::Debug for PartnerLabResult<'_> {
         f.debug_struct("PartnerLabResult")
             .field("partner_id", &self.partner_id)
             .field("correction", &self.correction_reason.is_some())
+            .field("tests", &self.tests.map(<[LabTest]>::len))
             .finish_non_exhaustive()
     }
 }
@@ -76,6 +82,8 @@ pub struct PreparedLabResult {
     /// Baris DEK baru untuk versi 1; `None` untuk koreksi.
     new_key: Option<NewDataKey>,
     correction_reason_enc: Option<Vec<u8>>,
+    /// Nilai terstruktur terenkripsi (`payload_enc`); `None` bila hanya PDF.
+    payload_enc: Option<Vec<u8>>,
 }
 
 impl fmt::Debug for PreparedLabResult {
@@ -143,12 +151,15 @@ enum Plan {
     },
 }
 
-/// Hasil langkah 1a ([`plan_partner_result`]): pemeriksaan database tanpa layanan kunci. Alasan koreksi tidak tercetak.
+/// Hasil langkah 1a ([`plan_partner_result`]): pemeriksaan database tanpa layanan kunci. Alasan koreksi dan nilai
+/// hasil tidak tercetak.
 pub struct PlannedLabResult {
     partner_id: Uuid,
     order_number: String,
     external_result_id: String,
     plan: Plan,
+    /// JSON [`LabPayloadV1`] yang dienkripsi di langkah 1b; `None` bila hanya PDF.
+    payload: Option<Vec<u8>>,
 }
 
 impl fmt::Debug for PlannedLabResult {
@@ -156,6 +167,7 @@ impl fmt::Debug for PlannedLabResult {
         f.debug_struct("PlannedLabResult")
             .field("partner_id", &self.partner_id)
             .field("correction", &matches!(self.plan, Plan::Correction { .. }))
+            .field("values", &self.payload.is_some())
             .finish_non_exhaustive()
     }
 }
@@ -206,11 +218,21 @@ pub async fn plan_partner_result(
             }
         }
     };
+    let payload = input
+        .tests
+        .map(|tests| {
+            serde_json::to_vec(&LabPayloadV1 {
+                tests: tests.to_vec(),
+            })
+        })
+        .transpose()
+        .map_err(|_| ReceiveError::Internal("lab_result_payload"))?;
     Ok(PlannedLabResult {
         partner_id: input.partner_id,
         order_number: reg.order_number,
         external_result_id: input.external_result_id.to_owned(),
         plan,
+        payload,
     })
 }
 
@@ -227,6 +249,7 @@ pub async fn seal_partner_result(
         order_number,
         external_result_id,
         plan,
+        payload,
     } = planned;
     match plan {
         Plan::New => {
@@ -236,6 +259,7 @@ pub async fn seal_partner_result(
                 .await
                 .map_err(crypto_error)?;
             let data_key_id = key.id();
+            let payload_enc = seal_payload(&key, version_id, payload.as_deref())?;
             drop(key);
             Ok(PreparedLabResult {
                 partner_id,
@@ -247,6 +271,7 @@ pub async fn seal_partner_result(
                 data_key_id,
                 new_key: Some(row),
                 correction_reason_enc: None,
+                payload_enc,
             })
         }
         Plan::Correction {
@@ -269,6 +294,7 @@ pub async fn seal_partner_result(
                     reason.as_bytes(),
                 )
                 .map_err(crypto_error)?;
+            let payload_enc = seal_payload(&key, version_id, payload.as_deref())?;
             drop(key);
             let version = latest_version
                 .checked_add(1)
@@ -283,9 +309,28 @@ pub async fn seal_partner_result(
                 data_key_id: record.id,
                 new_key: None,
                 correction_reason_enc: Some(enc),
+                payload_enc,
             })
         }
     }
+}
+
+/// Nilai terstruktur dienkripsi DEK wadah dengan AAD = ID versi (`lab_result_version.payload_enc`, DD A10.8).
+fn seal_payload(
+    key: &DataKey,
+    version_id: Uuid,
+    payload: Option<&[u8]>,
+) -> Result<Option<Vec<u8>>, ReceiveError> {
+    payload
+        .map(|plain| {
+            key.seal(
+                EncryptionContext::LAB_RESULT_VERSION_PAYLOAD,
+                version_id,
+                plain,
+            )
+        })
+        .transpose()
+        .map_err(crypto_error)
 }
 
 fn code(v: &str) -> Result<Code, ReceiveError> {
@@ -294,6 +339,7 @@ fn code(v: &str) -> Result<Code, ReceiveError> {
 
 fn received_event(
     p: &PreparedLabResult,
+    has_pdf: bool,
     care_recipient_id: Uuid,
     context: &AuditContext,
 ) -> Result<AuditEvent, ReceiveError> {
@@ -312,9 +358,14 @@ fn received_event(
     .subject(Subject::care_recipient(care_recipient_id))
     .tenant(p.partner_id)
     .outcome(Outcome::success())
-    .context(context)
+    .context(context);
     // Objek klinis: hanya nama field yang tercatat (nilai dibuang kebijakan objek, PRD §7.3).
-    .change(FieldChange::new("pdf_file", None, Some(attached.clone())));
+    if has_pdf {
+        e = e.change(FieldChange::new("pdf_file", None, Some(attached.clone())));
+    }
+    if p.payload_enc.is_some() {
+        e = e.change(FieldChange::new("values", None, Some(attached.clone())));
+    }
     if p.correction_reason_enc.is_some() {
         e = e.change(FieldChange::new("correction_reason", None, Some(attached)));
     }
@@ -322,11 +373,12 @@ fn received_event(
 }
 
 /// Langkah 2 di transaksi pemanggil. Mengembalikan jawaban untuk rekanan dan event E-06 yang wajib ditulis pemanggil
-/// di transaksi yang sama. Galat apa pun = pemanggil membatalkan transaksi dan membuang `upload`.
+/// di transaksi yang sama. `upload` = PDF tervalidasi, `None` bila hasil hanya berisi nilai terstruktur. Galat apa pun
+/// = pemanggil membatalkan transaksi dan membuang `upload`.
 pub async fn record_partner_result_in_tx(
     conn: &mut PgConnection,
     prepared: &PreparedLabResult,
-    upload: &ValidatedUpload,
+    upload: Option<&ValidatedUpload>,
     context: &AuditContext,
     now: OffsetDateTime,
 ) -> Result<(RecordedLabResult, AuditEvent), ReceiveError> {
@@ -377,21 +429,30 @@ pub async fn record_partner_result_in_tx(
         .await
         .map_err(|_| ReceiveError::Unavailable)?;
     let clock = FixedClock::new(now);
-    let pdf_file_id = platform::record_partner_stored_file(
-        &mut *conn,
-        &clock,
-        upload,
-        owner_account_id,
-        Some(FileContainer {
-            container_type: ContainerType::LabResult,
-            container_id: prepared.lab_result_id,
-        }),
-    )
-    .await
-    .map_err(|e| match e {
-        FileError::NotFound => ReceiveError::UploadSlotGone,
-        _ => ReceiveError::Internal("stored_file"),
-    })?;
+    // US-901 AC1 "PDF dan/atau nilai terstruktur" (CHECK ck_lab_result_version_content; pemanggil menjamin salah satu).
+    if upload.is_none() && prepared.payload_enc.is_none() {
+        return Err(ReceiveError::Internal("lab_result_empty"));
+    }
+    let pdf_file_id = match upload {
+        None => None,
+        Some(upload) => Some(
+            platform::record_partner_stored_file(
+                &mut *conn,
+                &clock,
+                upload,
+                owner_account_id,
+                Some(FileContainer {
+                    container_type: ContainerType::LabResult,
+                    container_id: prepared.lab_result_id,
+                }),
+            )
+            .await
+            .map_err(|e| match e {
+                FileError::NotFound => ReceiveError::UploadSlotGone,
+                _ => ReceiveError::Internal("stored_file"),
+            })?,
+        ),
+    };
     repo::insert_version(
         &mut *conn,
         &NewVersion {
@@ -400,6 +461,7 @@ pub async fn record_partner_result_in_tx(
             lab_result_id: prepared.lab_result_id,
             version: prepared.version,
             pdf_file_id,
+            payload_enc: prepared.payload_enc.as_deref(),
             correction_reason_enc: prepared.correction_reason_enc.as_deref(),
             payload_schema_version: PAYLOAD_SCHEMA_VERSION,
         },
@@ -423,7 +485,12 @@ pub async fn record_partner_result_in_tx(
         .await
         .map_err(|_| ReceiveError::Unavailable)?;
     }
-    let event = received_event(prepared, reg.care_recipient_id, context)?;
+    let event = received_event(
+        prepared,
+        pdf_file_id.is_some(),
+        reg.care_recipient_id,
+        context,
+    )?;
     Ok((
         RecordedLabResult {
             order_number: prepared.order_number.clone(),

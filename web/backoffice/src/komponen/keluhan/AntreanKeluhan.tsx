@@ -15,6 +15,7 @@ import {
 } from "../../lib/keluhan/model.ts";
 import { LayarTanpaAksesKeluhan } from "./LayarTanpaAksesKeluhan.tsx";
 import { Halaman } from "../Halaman.tsx";
+import { RingkasPonsel } from "../RingkasPonsel.tsx";
 
 export interface AntreanKeluhanProps {
   readonly csrfToken: string;
@@ -101,28 +102,43 @@ export function AntreanKeluhan({ csrfToken, klien }: AntreanKeluhanProps) {
         </Card>
       ) : item === null ? null : (
         <div className="bo-tabel-bungkus">
-          <table className="bo-tabel">
+          <table className="bo-tabel rs-tabel-ringkas">
             <caption className="bo-sr">Antrean keluhan pasien</caption>
             <thead>
               <tr>
                 <th scope="col">Nomor tiket</th>
-                <th scope="col">Kategori</th>
+                <th scope="col" className="rs-kol-lebar">
+                  Kategori
+                </th>
                 <th scope="col">Status</th>
-                <th scope="col">Di status ini sejak (WIB)</th>
-                <th scope="col">Dibuat (WIB)</th>
+                <th scope="col" className="rs-kol-lebar">
+                  Di status ini sejak (WIB)
+                </th>
+                <th scope="col" className="rs-kol-lebar">
+                  Dibuat (WIB)
+                </th>
                 <th scope="col">Aksi</th>
               </tr>
             </thead>
             <tbody>
               {item.map((t) => (
                 <tr key={t.ticket_id}>
-                  <th scope="row">{t.ticket_number}</th>
-                  <td>{LABEL_KATEGORI[t.category] ?? t.category}</td>
+                  <th scope="row" className="rs-sel-utama">
+                    <span>{t.ticket_number}</span>
+                    <RingkasPonsel
+                      butir={[
+                        { label: "Kategori", nilai: LABEL_KATEGORI[t.category] ?? t.category, penuh: true },
+                        { label: "Di status ini sejak", nilai: formatWib(t.status_changed_at), penuh: true },
+                        { label: "Dibuat", nilai: formatWib(t.created_at), penuh: true },
+                      ]}
+                    />
+                  </th>
+                  <td className="rs-kol-lebar">{LABEL_KATEGORI[t.category] ?? t.category}</td>
                   <td>
                     <Badge tone={NADA_STATUS[t.status]}>{LABEL_STATUS[t.status]}</Badge>
                   </td>
-                  <td>{formatWib(t.status_changed_at)}</td>
-                  <td>{formatWib(t.created_at)}</td>
+                  <td className="rs-kol-lebar">{formatWib(t.status_changed_at)}</td>
+                  <td className="rs-kol-lebar">{formatWib(t.created_at)}</td>
                   <td>
                     <Link href={`/keluhan/${t.ticket_id}`} className="rs-btn rs-btn--secondary">
                       Buka

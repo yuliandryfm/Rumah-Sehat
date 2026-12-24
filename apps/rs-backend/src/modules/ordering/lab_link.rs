@@ -8,9 +8,10 @@
 //! - [`lab_registrations_of_patient`]: pendaftaran lab milik pasien (pemilik akun dan anggota keluarganya) untuk daftar
 //!   hasil pasien.
 //!
-//! Hasil hanya diterima untuk pendaftaran "Check-in" atau "Selesai" ([`PartnerLabRegistration::accepts_result`]):
-//! pemeriksaan lab dilakukan setelah pasien datang (PRD §3.6), sedangkan pendaftaran yang belum dibayar, kedaluwarsa,
-//! dibatalkan, atau pasien tidak hadir tidak punya sampel.
+//! Hasil hanya diterima untuk pendaftaran yang sudah dibayar dan belum batal: "Terkonfirmasi", "Check-in", atau
+//! "Selesai" ([`PartnerLabRegistration::accepts_result`]; KEPUTUSAN-2800 keputusan owner 2026-12-24, menggantikan
+//! batas "Check-in"/"Selesai" KEPUTUSAN-2181, TD-1720): rekanan lab dapat mengirim hasil walau check-in belum dicatat.
+//! Pendaftaran yang belum dibayar, kedaluwarsa, dibatalkan, atau pasien tidak hadir tetap ditolak.
 
 use super::domain::OrderStatus;
 use super::repo::{RepoError, map_db};
@@ -34,7 +35,7 @@ pub struct PartnerLabRegistration {
 }
 
 impl PartnerLabRegistration {
-    /// `true` bila status pendaftaran menerima hasil lab ("Check-in" atau "Selesai").
+    /// `true` bila status pendaftaran menerima hasil lab ("Terkonfirmasi", "Check-in", atau "Selesai"; KEPUTUSAN-2800).
     pub fn accepts_result(&self) -> bool {
         self.accepts_result
     }
@@ -75,6 +76,14 @@ struct Row {
     status: String,
 }
 
+/// Status pendaftaran lab yang menerima hasil (KEPUTUSAN-2800, TD-1720): sudah dibayar dan belum batal.
+fn accepts_result(status: OrderStatus) -> bool {
+    matches!(
+        status,
+        OrderStatus::Confirmed | OrderStatus::CheckedIn | OrderStatus::Completed
+    )
+}
+
 fn view(row: Row) -> Result<PartnerLabRegistration, LabLinkError> {
     let status = OrderStatus::parse(&row.status).ok_or(LabLinkError::Internal)?;
     // ck_patient_order_care_recipient: pendaftaran selalu punya penerima layanan.
@@ -85,7 +94,7 @@ fn view(row: Row) -> Result<PartnerLabRegistration, LabLinkError> {
         patient_id: row.patient_id,
         care_recipient_id,
         status: status.as_str(),
-        accepts_result: matches!(status, OrderStatus::CheckedIn | OrderStatus::Completed),
+        accepts_result: accepts_result(status),
     })
 }
 
@@ -192,4 +201,22 @@ pub async fn lab_registrations_of_patient(
             })
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{OrderStatus, accepts_result};
+
+    // trace: TD-1720, KEPUTUSAN-2800 (hasil lab diterima untuk pendaftaran terbayar walau belum check-in; belum
+    // dibayar, kedaluwarsa, batal, dan tidak hadir tetap ditolak 3225), US-901 AC1
+    #[test]
+    fn only_paid_and_not_cancelled_registrations_accept_results() {
+        for status in OrderStatus::ALL {
+            let expected = matches!(
+                status,
+                OrderStatus::Confirmed | OrderStatus::CheckedIn | OrderStatus::Completed
+            );
+            assert_eq!(accepts_result(status), expected, "{}", status.as_str());
+        }
+    }
 }

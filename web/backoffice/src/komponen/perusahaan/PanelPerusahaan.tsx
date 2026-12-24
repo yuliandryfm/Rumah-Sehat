@@ -25,6 +25,7 @@ import {
 import { FormBuatPerusahaan } from "./FormBuatPerusahaan.tsx";
 import { formatWib } from "../../lib/verifikasi/model.ts";
 import { Halaman } from "../Halaman.tsx";
+import { RingkasPonsel } from "../RingkasPonsel.tsx";
 import { useAntrean } from "../PenyediaAntrean.tsx";
 
 export interface PanelPerusahaanProps {
@@ -310,23 +311,27 @@ export function PanelPerusahaan({ csrfToken, klien }: PanelPerusahaanProps) {
             </Card>
           ) : item === null ? null : (
             <div className="bo-tabel-bungkus">
-              <table className="bo-tabel">
+              <table className="bo-tabel rs-tabel-ringkas">
                 <caption className="bo-sr">Antrean verifikasi perusahaan</caption>
                 <thead>
                   <tr>
-                    <th scope="col">Diajukan (WIB)</th>
+                    <th scope="col" className="rs-kol-lebar">
+                      Diajukan (WIB)
+                    </th>
                     <th scope="col">Badan usaha</th>
-                    <th scope="col">NIB</th>
-                    <th scope="col">Sumber</th>
+                    <th scope="col" className="rs-kol-lebar">
+                      NIB
+                    </th>
+                    <th scope="col" className="rs-kol-lebar">
+                      Sumber
+                    </th>
                     <th scope="col">Aksi</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {item.map((k) => (
-                    <tr key={k.corporate_client_id} aria-selected={k.corporate_client_id === bukaId}>
-                      <td>{formatWib(k.submitted_at)}</td>
-                      <th scope="row">{k.legal_name}</th>
-                      <td>
+                  {item.map((k) => {
+                    const nib = (
+                      <>
                         {nibTermasking(k.nib)}
                         {k.nib_used_by_other_company === true ? (
                           <>
@@ -334,8 +339,23 @@ export function PanelPerusahaan({ csrfToken, klien }: PanelPerusahaanProps) {
                             <Badge tone="warning">{TEKS_NIB_DIPAKAI}</Badge>
                           </>
                         ) : null}
-                      </td>
-                      <td>{sumber(k)}</td>
+                      </>
+                    );
+                    return (
+                    <tr key={k.corporate_client_id} aria-selected={k.corporate_client_id === bukaId}>
+                      <td className="rs-kol-lebar">{formatWib(k.submitted_at)}</td>
+                      <th scope="row" className="rs-sel-utama">
+                        {k.legal_name}
+                        <RingkasPonsel
+                          butir={[
+                            { label: "NIB", nilai: nib, penuh: true },
+                            { label: "Sumber", nilai: sumber(k), penuh: true },
+                            { label: "Diajukan", nilai: formatWib(k.submitted_at), penuh: true },
+                          ]}
+                        />
+                      </th>
+                      <td className="rs-kol-lebar">{nib}</td>
+                      <td className="rs-kol-lebar">{sumber(k)}</td>
                       <td>
                         <Button variant="secondary" disabled={sibuk} onClick={() => void buka(k.corporate_client_id)}>
                           Buka
@@ -343,7 +363,8 @@ export function PanelPerusahaan({ csrfToken, klien }: PanelPerusahaanProps) {
                         </Button>
                       </td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
               {berikut === null ? null : (

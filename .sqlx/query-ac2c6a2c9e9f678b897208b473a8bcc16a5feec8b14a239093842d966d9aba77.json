@@ -1,0 +1,41 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT s.id, s.corporate_participant_id\n           FROM app.corporate_result_summary s\n           WHERE s.corporate_order_id = $1 AND s.corporate_client_id = $2\n             AND NOT EXISTS (SELECT 1 FROM app.corporate_result_summary n\n                              WHERE n.previous_id = s.id AND n.corporate_order_id = s.corporate_order_id\n                                AND n.corporate_participant_id = s.corporate_participant_id)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "corporate_result_summary",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "corporate_participant_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "corporate_result_summary",
+            "name": "corporate_participant_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "ac2c6a2c9e9f678b897208b473a8bcc16a5feec8b14a239093842d966d9aba77"
+}

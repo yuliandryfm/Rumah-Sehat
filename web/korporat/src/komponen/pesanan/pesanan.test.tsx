@@ -100,6 +100,8 @@ const klien = (o: Partial<KlienPesanan>): KlienPesanan => ({
   kirimUlangUndangan: tidakDipakai,
   kehadiran: tidakDipakai,
   unduhKehadiran: tidakDipakai,
+  ringkasanHasil: tidakDipakai,
+  unduhRingkasanHasil: tidakDipakai,
   ...o,
 });
 
@@ -769,7 +771,9 @@ describe("KehadiranPesanan (US-1912)", () => {
     expect(within(tabel).getByRole("row", { name: /Andi Wijaya/ }).textContent).toContain("Hadir");
     expect(within(tabel).getByRole("row", { name: /Budi Santoso/ }).textContent).toContain("Belum dicatat");
     expect(screen.getByRole("link", { name: "Kehadiran" }).getAttribute("aria-current")).toBe("page");
-    expect(container.textContent).not.toMatch(/hasil pemeriksaan:|ringkasan hasil|PDF/i);
+    // Hanya isi panel (bilah tab memuat tautan "Ringkasan hasil" milik US-1914): rekap kehadiran tidak memuat data hasil.
+    const isiPanel = [...container.querySelectorAll(".kp-panel")].map((p) => p.textContent).join(" ");
+    expect(isiPanel).not.toMatch(/hasil pemeriksaan:|ringkasan hasil|PDF/i);
     expect(await pelanggaranA11y(container)).toEqual([]);
     fireEvent.click(screen.getByRole("button", { name: "Unduh CSV" }));
     await waitFor(() => {

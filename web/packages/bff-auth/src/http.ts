@@ -205,6 +205,8 @@ export const ERROR_CODES: Readonly<Record<string, { readonly http: number; reado
   "3260": { http: 409, message: "Invoice ini sudah punya nomor faktur pajak yang berlaku. Batalkan nomor itu dulu sebelum mencatat nomor baru" },
   "3290": { http: 409, message: "Kehadiran peserta tersedia setelah pesanan terjadwal" },
   "3291": { http: 409, message: "Kehadiran baru dapat dicatat mulai hari pelaksanaan" },
+  "3292": { http: 409, message: "Ringkasan hasil tersedia setelah pesanan terjadwal" },
+  "3293": { http: 409, message: "Ringkasan hasil baru dapat dicatat mulai hari pelaksanaan" },
   "3501": { http: 409, message: "Kode jenis layanan sudah dipakai" },
   "3502": { http: 409, message: "Harga rekanan untuk layanan ini baru saja berubah. Muat ulang lalu ulangi" },
   "3503": { http: 409, message: "Jenis layanan masih dipilih rekanan. Cabut pilihan layanan di rekanan lebih dulu" },

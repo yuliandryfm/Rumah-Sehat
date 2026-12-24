@@ -1,10 +1,10 @@
-//! Handler hasil lab sisi pasien (`/patient/v1`, US-902). Setiap rute berkebijakan (`policy.rs`); token, status akun,
-//! dan sesi ditegakkan middleware `authz` sebelum handler. Handler hanya mengurai path, memanggil satu fungsi service,
-//! dan memetakan hasil ke envelope ADR-034. Respons tidak boleh disimpan cache (data klinis, URL unduh rahasia).
+//! Handler hasil lab sisi pasien (`/patient/v1`, US-902; nilai terstruktur TD-1100). Setiap rute berkebijakan
+//! (`policy.rs`); token, status akun, dan sesi ditegakkan middleware `authz` sebelum handler. Handler hanya mengurai
+//! path, memanggil satu fungsi service, dan memetakan hasil ke envelope ADR-034. Respons tidak boleh disimpan cache (data klinis, URL unduh rahasia).
 
 use super::dto::{
     LabResultDownloadDto, LabResultDownloadEnvelope, LabResultDto, LabResultListEnvelope,
-    PageParams,
+    LabResultVersionDetailDto, LabResultVersionDetailEnvelope, PageParams,
 };
 use super::error::LabResultError;
 use super::policy;
@@ -26,6 +26,7 @@ use utoipa_axum::routes;
 pub(super) fn router() -> PolicyRouter<AppState> {
     PolicyRouter::new()
         .routes(policy::patient(), routes!(lab_results))
+        .routes(policy::patient(), routes!(lab_result_version))
         .routes(policy::patient(), routes!(lab_result_download_url))
 }
 
@@ -48,6 +49,7 @@ fn ctx(state: &AppState) -> Ctx<'_> {
         pool: state.pool(),
         clock: state.clock(),
         storage: state.files(),
+        keyring: state.lab_result_keyring(),
     }
 }
 
@@ -60,8 +62,8 @@ macro_rules! tri {
     };
 }
 
-/// Hasil lab pendaftaran lab milik akun pemanggil dan anggota keluarganya (US-902 AC1), hasil terbaru lebih dulu,
-/// masing-masing dengan semua versinya (versi lama ditandai `corrected`, US-901 AC3). Tanpa nilai hasil; PDF diunduh
+/// Hasil lab pendaftaran lab milik akun pemanggil dan anggota keluarganya (US-902 AC1), termasuk anggota keluarga yang
+/// sudah dihapus (hanya baca, KEPUTUSAN-2801), hasil terbaru lebih dulu, masing-masing dengan semua versinya (versi lama ditandai `corrected`, US-901 AC3). Tanpa nilai hasil; PDF diunduh
 /// lewat URL per versi. Berpaginasi kursor per hasil: halaman berikutnya dengan `cursor` = `data.next_cursor`.
 #[utoipa::path(
     get,
@@ -117,8 +119,52 @@ async fn lab_results(
     no_store(ApiSuccess(Success::page(items, page.meta).with_correlation_id(cid)).into_response())
 }
 
-/// URL unduh berumur pendek (5 menit) untuk PDF satu versi hasil lab milik akun pemanggil atau anggota keluarganya
-/// (US-902 AC1). Setiap permintaan dicatat E-12 (dan E-05 bila hasil milik anggota keluarga) sebelum URL terbit.
+/// Satu versi hasil lab milik akun pemanggil atau anggota keluarganya beserta nilai per pemeriksaan (TD-1100, US-902
+/// AC1). Membuka hasil anggota keluarga dicatat E-05 sebelum nilai dikirim. Versi yang tidak ada atau milik akun lain
+/// dijawab `404` yang sama (US-902 AC2, KU-03); versi yang hanya PDF dijawab dengan `tests` kosong.
+#[utoipa::path(
+    get,
+    path = "/patient/v1/lab-result-versions/{version_id}",
+    tag = "lab-result",
+    operation_id = "lab_result_version_get",
+    security(("bearer" = [])),
+    params(("version_id" = String, Path, description = "ID versi hasil lab (UUID).")),
+    responses(
+        (status = 200, description = "Versi hasil lab beserta nilainya.", body = LabResultVersionDetailEnvelope, content_type = "application/json"),
+        (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 403, description = "Bukan akun pasien.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 404, description = "3001: versi tidak ada, isinya sudah dimusnahkan, atau bukan milik akun ini (KU-03).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 500, description = "Galat internal, termasuk pencatatan audit gagal (tanpa nilai).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
+    )
+)]
+async fn lab_result_version(
+    State(state): State<AppState>,
+    Extension(cid): Extension<CorrelationId>,
+    principal: Principal,
+    Path(raw): Path<String>,
+) -> Response {
+    // ID yang bukan UUID = tidak ada (404, sama dengan milik orang lain, KU-03).
+    let id = tri!(
+        &state,
+        cid,
+        Uuid::parse_str(&raw).map_err(|_| LabResultError::NotFound)
+    );
+    let v = tri!(
+        &state,
+        cid,
+        svc::version_detail(&ctx(&state), &principal, id).await
+    );
+    let dto = tri!(
+        &state,
+        cid,
+        LabResultVersionDetailDto::from_view(v).map_err(|_| LabResultError::Internal("dto"))
+    );
+    no_store(ApiSuccess(Success::ok(dto).with_correlation_id(cid)).into_response())
+}
+
+/// URL unduh berumur pendek (5 menit) untuk PDF satu versi hasil lab milik akun pemanggil atau anggota keluarganya,
+/// juga anggota keluarga yang sudah dihapus (US-902 AC1, KEPUTUSAN-2801). Setiap permintaan dicatat E-12 (dan E-05 bila hasil milik anggota keluarga) sebelum URL terbit.
 /// Versi yang tidak ada, tanpa PDF, atau milik akun lain dijawab `404` yang sama (US-902 AC2, KU-03).
 #[utoipa::path(
     post,

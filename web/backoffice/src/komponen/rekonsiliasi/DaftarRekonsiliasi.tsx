@@ -8,6 +8,7 @@ import { buatKlienRekonsiliasi, type Gagal, type KlienRekonsiliasi, type Putaran
 import { labelPemicu, labelPenyedia, ringkasTingkat, ruteRekonsiliasi } from "../../lib/rekonsiliasi/model.ts";
 import { formatTanggal, formatWib } from "../../lib/verifikasi/model.ts";
 import { Halaman } from "../Halaman.tsx";
+import { RingkasPonsel } from "../RingkasPonsel.tsx";
 import { BatasRekonsiliasi } from "./BatasRekonsiliasi.tsx";
 
 export interface DaftarRekonsiliasiProps {
@@ -98,20 +99,24 @@ export function DaftarRekonsiliasi({ csrfToken, klien, buka }: DaftarRekonsilias
         </Card>
       ) : item === null ? null : (
         <div className="bo-tabel-bungkus">
-          <table className="bo-tabel">
+          <table className="bo-tabel rs-tabel-ringkas">
             <caption className="bo-sr">Putaran rekonsiliasi pembayaran korporat, terbaru di atas</caption>
             <thead>
               <tr>
                 <th scope="col">Tanggal bisnis</th>
-                <th scope="col">Jenis</th>
-                <th scope="col" className="bo-kanan">
+                <th scope="col" className="rs-kol-lebar">
+                  Jenis
+                </th>
+                <th scope="col" className="bo-kanan rs-kol-lebar">
                   Percobaan dicek
                 </th>
-                <th scope="col" className="bo-kanan">
+                <th scope="col" className="bo-kanan rs-kol-lebar">
                   Pelunasan dibandingkan
                 </th>
                 <th scope="col">Temuan</th>
-                <th scope="col">Selesai</th>
+                <th scope="col" className="rs-kol-lebar">
+                  Selesai
+                </th>
               </tr>
             </thead>
             <tbody>
@@ -120,13 +125,31 @@ export function DaftarRekonsiliasi({ csrfToken, klien, buka }: DaftarRekonsilias
                 const penyedia = labelPenyedia(p.gateway_provider);
                 return (
                   <tr key={p.reconciliation_run_id}>
-                    <th scope="row">
+                    <th scope="row" className="rs-sel-utama">
                       <Link href={ruteRekonsiliasi(p.reconciliation_run_id)} prefetch={false}>
                         {formatTanggal(p.business_date)}
                       </Link>
                       <span className="bo-sub">{penyedia.label}</span>
+                      <RingkasPonsel
+                        butir={[
+                          {
+                            label: "Jenis",
+                            nilai: penyedia.simulasi ? (
+                              <>
+                                {labelPemicu(p.trigger_kind)} <Badge tone="info">SIMULASI</Badge>
+                              </>
+                            ) : (
+                              labelPemicu(p.trigger_kind)
+                            ),
+                            penuh: true,
+                          },
+                          { label: "Percobaan dicek", nilai: <span className="bo-angka">{p.checked_attempt_count}</span> },
+                          { label: "Pelunasan dibandingkan", nilai: <span className="bo-angka">{p.checked_capture_count}</span> },
+                          { label: "Selesai", nilai: formatWib(p.finished_at), penuh: true },
+                        ]}
+                      />
                     </th>
-                    <td>
+                    <td className="rs-kol-lebar">
                       {labelPemicu(p.trigger_kind)}
                       {penyedia.simulasi ? (
                         <span className="bo-sub">
@@ -134,13 +157,13 @@ export function DaftarRekonsiliasi({ csrfToken, klien, buka }: DaftarRekonsilias
                         </span>
                       ) : null}
                     </td>
-                    <td className="bo-kanan bo-angka">{p.checked_attempt_count}</td>
-                    <td className="bo-kanan bo-angka">{p.checked_capture_count}</td>
+                    <td className="bo-kanan bo-angka rs-kol-lebar">{p.checked_attempt_count}</td>
+                    <td className="bo-kanan bo-angka rs-kol-lebar">{p.checked_capture_count}</td>
                     <td>
                       <Badge tone={t.tone}>{t.label}</Badge>
                       {p.truncated ? <span className="bo-sub">Sebagian; sisanya putaran berikutnya</span> : null}
                     </td>
-                    <td>{formatWib(p.finished_at)}</td>
+                    <td className="rs-kol-lebar">{formatWib(p.finished_at)}</td>
                   </tr>
                 );
               })}

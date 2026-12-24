@@ -23,6 +23,7 @@ import {
   type TandaBatas,
 } from "../../lib/hak-subjek/model.ts";
 import { Halaman } from "../Halaman.tsx";
+import { RingkasPonsel } from "../RingkasPonsel.tsx";
 import { LayarTanpaAksesHakSubjek } from "./LayarTanpaAksesHakSubjek.tsx";
 
 export interface AntreanHakSubjekProps {
@@ -308,47 +309,68 @@ export function AntreanHakSubjek({ csrfToken, klien }: AntreanHakSubjekProps) {
         </Card>
       ) : item === null ? null : (
         <div className="bo-tabel-bungkus">
-          <table className="bo-tabel">
+          <table className="bo-tabel rs-tabel-ringkas">
             <caption className="bo-sr">Antrean permintaan hak subjek data</caption>
             <thead>
               <tr>
                 <th scope="col">Nomor</th>
-                <th scope="col">Jenis</th>
+                <th scope="col" className="rs-kol-lebar">
+                  Jenis
+                </th>
                 <th scope="col">Status</th>
-                <th scope="col">Sisa waktu</th>
-                <th scope="col">Batas waktu (WIB)</th>
-                <th scope="col">Diajukan (WIB)</th>
+                <th scope="col" className="rs-kol-lebar">
+                  Sisa waktu
+                </th>
+                <th scope="col" className="rs-kol-lebar">
+                  Batas waktu (WIB)
+                </th>
+                <th scope="col" className="rs-kol-lebar">
+                  Diajukan (WIB)
+                </th>
                 <th scope="col">Aksi</th>
               </tr>
             </thead>
             <tbody>
-              {item.map((r) => (
-                <tr key={r.request_id}>
-                  <th scope="row">{r.request_number}</th>
-                  <td>{LABEL_JENIS[r.request_type]}</td>
-                  <td>
-                    <Badge tone={NADA_STATUS[r.status]}>{LABEL_STATUS[r.status]}</Badge>
-                  </td>
-                  <td>
-                    {r.urgency === "closed" ? (
-                      <span className="bo-kecil">Diputuskan {formatWib(r.status_changed_at)}</span>
-                    ) : (
-                      <span className="bo-aksi">
-                        <span>{formatSisa(r.seconds_remaining)}</span>
-                        {r.urgency === "on_track" ? null : <Badge tone={NADA_TANDA[r.urgency]}>{LABEL_TANDA[r.urgency]}</Badge>}
-                      </span>
-                    )}
-                  </td>
-                  <td>{formatWib(r.due_at)}</td>
-                  <td>{formatWib(r.created_at)}</td>
-                  <td>
-                    <Link href={`/hak-subjek/${r.request_id}`} prefetch={false} className="rs-btn rs-btn--secondary">
-                      Buka
-                      <span className="bo-sr"> permintaan {r.request_number}</span>
-                    </Link>
-                  </td>
-                </tr>
-              ))}
+              {item.map((r) => {
+                const sisa =
+                  r.urgency === "closed" ? (
+                    <span className="bo-kecil">Diputuskan {formatWib(r.status_changed_at)}</span>
+                  ) : (
+                    <span className="bo-aksi">
+                      <span>{formatSisa(r.seconds_remaining)}</span>
+                      {r.urgency === "on_track" ? null : <Badge tone={NADA_TANDA[r.urgency]}>{LABEL_TANDA[r.urgency]}</Badge>}
+                    </span>
+                  );
+                return (
+                  <tr key={r.request_id}>
+                    <th scope="row" className="rs-sel-utama">
+                      <span>{r.request_number}</span>
+                      <RingkasPonsel
+                        butir={[
+                          // Sisa waktu (dan tanda mendekati/lewat batas) paling atas: penentu urutan kerja DPO.
+                          { label: "Sisa waktu", nilai: sisa, penuh: true },
+                          { label: "Jenis", nilai: LABEL_JENIS[r.request_type], penuh: true },
+                          { label: "Batas waktu", nilai: formatWib(r.due_at), penuh: true },
+                          { label: "Diajukan", nilai: formatWib(r.created_at), penuh: true },
+                        ]}
+                      />
+                    </th>
+                    <td className="rs-kol-lebar">{LABEL_JENIS[r.request_type]}</td>
+                    <td>
+                      <Badge tone={NADA_STATUS[r.status]}>{LABEL_STATUS[r.status]}</Badge>
+                    </td>
+                    <td className="rs-kol-lebar">{sisa}</td>
+                    <td className="rs-kol-lebar">{formatWib(r.due_at)}</td>
+                    <td className="rs-kol-lebar">{formatWib(r.created_at)}</td>
+                    <td>
+                      <Link href={`/hak-subjek/${r.request_id}`} prefetch={false} className="rs-btn rs-btn--secondary">
+                        Buka
+                        <span className="bo-sr"> permintaan {r.request_number}</span>
+                      </Link>
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
           {berikut === null ? null : (

@@ -252,6 +252,35 @@ export const rutePesertaPesanan = (id: string): string => `${rutePesanan(id)}/pe
 /** Tab Kehadiran detail pesanan (US-1912). */
 export const ruteKehadiranPesanan = (id: string): string => `${rutePesanan(id)}/kehadiran`;
 
+/** Tab Ringkasan hasil detail pesanan (US-1914). */
+export const ruteRingkasanHasilPesanan = (id: string): string => `${rutePesanan(id)}/ringkasan-hasil`;
+
+/**
+ * Teks seragam bila ringkasan tidak dibuka (US-1914 AC2): peserta belum atau tidak lagi menyetujui berbagi, dan ringkasan
+ * yang belum ada, tampil sama; HR tidak dapat membedakannya.
+ */
+export const TEKS_RINGKASAN_TIDAK_TERSEDIA = "Ringkasan tidak tersedia";
+
+/** Kesimpulan kelaikan dari dokter pemeriksa (KEPUTUSAN-1789). Daftar final menunggu konfirmasi konsultan medis (PT-65). */
+export const LABEL_KESIMPULAN_HASIL: Readonly<Record<string, string>> = {
+  fit: "Fit",
+  fit_with_notes: "Fit dengan catatan",
+  temporarily_unfit: "Tidak fit sementara",
+};
+
+/**
+ * Label kesimpulan, tanpa warna atau ikon yang menyiratkan penilaian kesehatan (brief KR-39). Nilai kosong atau tak
+ * dikenal tampil sebagai "Ringkasan tidak tersedia", bukan ditebak.
+ */
+export function labelKesimpulanHasil(kesimpulan: string | null): string {
+  return kesimpulan !== null && Object.hasOwn(LABEL_KESIMPULAN_HASIL, kesimpulan)
+    ? (LABEL_KESIMPULAN_HASIL[kesimpulan] ?? TEKS_RINGKASAN_TIDAK_TERSEDIA)
+    : TEKS_RINGKASAN_TIDAK_TERSEDIA;
+}
+
+/** Ringkasan hasil dapat dibuka untuk pesanan Terjadwal atau Selesai (US-1914 AC1). */
+export const adaRingkasanHasil = (status: string): boolean => status === "scheduled" || status === "completed";
+
 /** Label status kehadiran (US-1912 AC1; definisi "Hadir" KEPUTUSAN-1788). Status tak dikenal = netral. */
 export const LABEL_STATUS_KEHADIRAN: Readonly<Record<string, { readonly label: string; readonly tone: BadgeTone }>> = {
   attended: { label: "Hadir", tone: "success" },

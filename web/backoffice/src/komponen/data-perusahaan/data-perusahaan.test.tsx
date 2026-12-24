@@ -7,6 +7,7 @@ import { buatKlienDataPerusahaan, galatDataPerusahaan, type KlienDataPerusahaan 
 import { bisaDitetapkan, nibSah, ringkasField, type DaftarHr, type DetailPerubahan, type ItemAntreanPerubahan } from "../../lib/data-perusahaan/model.ts";
 import { ITEM_NAV, menuUntuk } from "../../lib/navigasi.ts";
 import { PanelDataPerusahaan } from "./PanelDataPerusahaan.tsx";
+import { periksaTabelRingkas } from "../tabel-ringkas-uji.ts";
 
 const ID = "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b";
 const PT = "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2c";
@@ -106,7 +107,13 @@ describe("antrean dan keputusan", () => {
     const setujui = vi.fn(() => ok({ legal_change_request_id: ID, status: "approved" as const, decided_at: "2027-03-01T02:00:00Z" }));
     const antrean = vi.fn(() => ok({ items: [item()], hasMore: false, nextCursor: null }));
     render(<PanelDataPerusahaan csrfToken="csrf" klien={klienUji({ setujui, antrean })} />);
-    expect(await screen.findByText("Nama badan usaha, NPWP")).toBeTruthy();
+    // Ringkasan perubahan di kolom desktop dan di ringkasan ponsel (TD-1542); hanya satu yang terlihat per ukuran layar.
+    expect(await screen.findAllByText("Nama badan usaha, NPWP")).toHaveLength(2);
+    periksaTabelRingkas(screen.getByRole("table", { name: "Antrean perubahan data perusahaan" }), {
+      tetap: ["Badan usaha", "Aksi"],
+      sembunyi: ["Diajukan (WIB)", "Yang berubah"],
+      label: ["Yang berubah", "Diajukan"],
+    });
     expect(document.body.textContent).not.toContain(NPWP_LAMA);
     fireEvent.click(screen.getByRole("button", { name: /Buka\s*pengajuan/ }));
     const panel = await screen.findByRole("region", { name: "Detail pengajuan" });
