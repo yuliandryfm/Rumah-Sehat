@@ -157,6 +157,8 @@ struct Patient {
 /// Tenaga kesehatan siap melayani di klinik baru.
 struct Fixture {
     health_worker_id: Uuid,
+    /// Akun realm `nakes` (penerima notifikasi sesi baru, US-304 AC2).
+    account_id: Uuid,
 }
 
 async fn world(limits: Option<ConsultationBookingLimits>) -> World {
@@ -558,6 +560,7 @@ impl World {
         .unwrap();
         Fixture {
             health_worker_id: id,
+            account_id: account,
         }
     }
 
@@ -727,6 +730,62 @@ impl World {
         .fetch_one(&self.app)
         .await
         .unwrap()
+    }
+
+    /// Notifikasi di dalam aplikasi tenaga kesehatan untuk pesanan `order`: (akun penerima, kode kejadian).
+    async fn practitioner_inbox(&self, order: Uuid) -> Vec<(Uuid, String)> {
+        sqlx::query_as(
+            "SELECT recipient_account_id, event_type FROM app.in_app_notification \
+              WHERE target_id = $1 AND event_type LIKE 'practitioner_%' ORDER BY created_at",
+        )
+        .bind(order)
+        .fetch_all(&self.app)
+        .await
+        .unwrap()
+    }
+
+    /// Payload job email tenaga kesehatan untuk pesanan `order` (kunci deduplikasi memuat ID entitas).
+    async fn practitioner_email_jobs(&self, order: Uuid) -> Vec<Value> {
+        sqlx::query_scalar(
+            "SELECT payload FROM app.job WHERE job_type = 'notification_practitioner_email' AND dedupe_key LIKE $1",
+        )
+        .bind(format!("%:{}:%", order.hyphenated()))
+        .fetch_all(&self.app)
+        .await
+        .unwrap()
+    }
+
+    /// Tepat satu notifikasi di dalam aplikasi dan satu job email untuk tenaga kesehatan `f`, kode `event`; payload job
+    /// hanya kode kejadian dan ID akun tenaga kesehatan (tanpa data pasien, keluhan, atau ID pesanan).
+    async fn assert_practitioner_notified_once(&self, order: Uuid, f: &Fixture, event: &str) {
+        assert_eq!(
+            self.practitioner_inbox(order).await,
+            [(f.account_id, event.to_string())]
+        );
+        let jobs = self.practitioner_email_jobs(order).await;
+        assert_eq!(jobs.len(), 1, "{jobs:?}");
+        let payload = jobs[0].as_object().expect("payload objek");
+        let mut keys: Vec<&str> = payload.keys().map(String::as_str).collect();
+        keys.sort_unstable();
+        assert_eq!(keys.len(), 2, "{payload:?}");
+        let text = jobs[0].to_string();
+        assert!(text.contains(event), "{text}");
+        assert!(
+            text.contains(&f.account_id.hyphenated().to_string()),
+            "{text}"
+        );
+        for forbidden in [
+            COMPLAINT,
+            "batuk",
+            "Pasien",
+            "@contoh",
+            &order.hyphenated().to_string(),
+        ] {
+            assert!(
+                !text.contains(forbidden),
+                "payload memuat {forbidden}: {text}"
+            );
+        }
     }
 
     async fn captures(&self, order: Uuid) -> i64 {
@@ -930,6 +989,10 @@ async fn patient_books_pays_and_the_session_is_confirmed_once() {
         other => panic!("notifikasi ganda: {other:?}"),
     }
     assert_eq!(w.captures(order).await, 1);
+    // US-304 AC2: tenaga kesehatan diberi tahu tepat sekali (notifikasi ganda tidak memberi tahu lagi); sesi 2 jam lagi
+    // = templat "sesi baru".
+    w.assert_practitioner_notified_once(order, &f, "practitioner_consultation_booked")
+        .await;
     let events = w.events_of(order).await;
     assert_eq!(
         actions(&events),
@@ -1259,6 +1322,9 @@ async fn late_funds_are_captured_only_while_the_session_can_still_be_served() {
     .unwrap();
     assert_eq!(outcome, "late_unavailable");
     assert_eq!(w.captures(order_a).await, 0);
+    // US-304 AC2 negatif: dana yang tidak mengonfirmasi tidak memberi tahu tenaga kesehatan.
+    assert!(w.practitioner_inbox(order_a).await.is_empty());
+    assert!(w.practitioner_email_jobs(order_a).await.is_empty());
     assert_eq!(w.status(order_a).await.0, "expired");
     assert_eq!(w.booked_by(slot).await, None);
     assert_eq!(w.holds(order_b).await, 1);
@@ -1274,6 +1340,8 @@ async fn late_funds_are_captured_only_while_the_session_can_still_be_served() {
         other => panic!("dana B: {other:?}"),
     }
     assert_eq!(w.status(order_b).await.0, "confirmed");
+    w.assert_practitioner_notified_once(order_b, &f, "practitioner_consultation_booked")
+        .await;
     assert_eq!(w.booked_by(slot).await, Some(order_b));
     assert_eq!(w.holds(order_b).await, 0);
 
@@ -1288,11 +1356,38 @@ async fn late_funds_are_captured_only_while_the_session_can_still_be_served() {
     );
     assert_eq!(w.holds(order_c).await, 0);
     assert_eq!(w.captures(order_c).await, 0);
+    assert!(w.practitioner_inbox(order_c).await.is_empty());
+    assert!(w.practitioner_email_jobs(order_c).await.is_empty());
     let c = w.patient().await;
     let r = w.book(&c, f.health_worker_id, slot2).await;
     assert_eq!((r.status, rc(&r).as_str()), (201, "0000"), "{}", r.body);
     let events = w.events_of(order_c).await;
     audit_support::assert_events_complete(&events, &["e_09"]);
+}
+
+// trace: US-304 AC2 (tenaga kesehatan diberi tahu), ADR-038 butir 9 dan 11, `[USER]` KEPUTUSAN-2026 (pesanan yang
+// dikonfirmasi sesudah jam mulai: templat "sesi sudah dimulai, pasien menunggu", tepat satu kali)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn funds_after_the_start_notify_the_health_worker_that_the_patient_is_waiting() {
+    let w = world(Some(LIMITS)).await;
+    let p = w.patient().await;
+    let f = w.health_worker("doctor", 365).await;
+    // Mulai 5 menit lalu: batas konfirmasi = mulai + PB-02 (15 menit) masih 10 menit lagi (> M 5 menit).
+    let slot = w.slot(f.health_worker_id, -5).await;
+    let r = w.book(&p, f.health_worker_id, slot).await;
+    assert_eq!((r.status, rc(&r).as_str()), (201, "0000"), "{}", r.body);
+    let order = order_of(&r);
+    assert!(
+        w.practitioner_inbox(order).await.is_empty(),
+        "belum dibayar"
+    );
+    let reference = w.pay_qris(&p, order).await;
+    for _ in 0..2 {
+        w.notify(&reference, PRICE).await;
+    }
+    assert_eq!(w.status(order).await.0, "confirmed");
+    w.assert_practitioner_notified_once(order, &f, "practitioner_consultation_booked_started")
+        .await;
 }
 
 // trace: ADR-038 butir 3.5 (batal sebelum bayar: penahanan dihapus, slot bebas), butir 5 (acuan retensi

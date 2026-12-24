@@ -301,10 +301,12 @@ impl BackofficeOrderRow {
 }
 
 /// Pesanan semua perusahaan, terbaru dulu, sesudah kursor bila ada, dapat disaring menurut status terkini (`status`
-/// kode UP-80). Hanya untuk rute backoffice (tanpa filter tenant, kebijakan rute membatasi sub-peran).
+/// kode UP-80) dan nomor pesanan `number` (TD-850; `strpos`, bukan `LIKE`, jadi tanpa karakter pola; pesanan tanpa
+/// baris nomor tidak cocok). Hanya untuk rute backoffice (tanpa filter tenant, kebijakan rute membatasi sub-peran).
 pub(super) async fn list_all_orders(
     pool: &PgPool,
     status: Option<&str>,
+    number: Option<&str>,
     after_created_at: Option<OffsetDateTime>,
     after_id: Option<Uuid>,
     limit: i64,
@@ -332,12 +334,14 @@ pub(super) async fn list_all_orders(
               ORDER BY c.revision DESC LIMIT 1) ch ON true
            WHERE ($1::text IS NULL OR s.status = $1)
              AND ($2::timestamptz IS NULL OR $3::uuid IS NULL OR (o.created_at, o.id) < ($2, $3))
+             AND ($5::text IS NULL OR strpos(num.order_number, $5) > 0)
            ORDER BY o.created_at DESC, o.id DESC
            LIMIT $4"#,
         status,
         after_created_at,
         after_id,
         limit,
+        number,
     )
     .fetch_all(pool)
     .await

@@ -8,6 +8,7 @@ import { formatRupiah } from "../../lib/katalog/model.ts";
 import { buatKlienMutasi, type Gagal, type KlienMutasi, type Mutasi, type Ringkasan, type StatusCatatan } from "../../lib/mutasi/klien.ts";
 import { formatTanggal } from "../../lib/verifikasi/model.ts";
 import { DataDiperbarui, Halaman } from "../Halaman.tsx";
+import { RingkasPonsel } from "../RingkasPonsel.tsx";
 import { PenandaMutasi } from "./bersama.tsx";
 
 export interface DaftarMutasiProps {
@@ -179,17 +180,23 @@ export function DaftarMutasi({ csrfToken, klien }: DaftarMutasiProps) {
         </Card>
       ) : item === null ? null : (
         <div className="bo-tabel-bungkus">
-          <table className="bo-tabel">
+          <table className="bo-tabel rs-tabel-ringkas rs-tabel-ringkas--aksi-bawah">
             <caption className="bo-sr">Mutasi bank</caption>
             <thead>
               <tr>
-                <th scope="col">Tanggal valuta</th>
-                <th scope="col">Pengirim</th>
+                <th scope="col" className="rs-kol-lebar">
+                  Tanggal valuta
+                </th>
+                <th scope="col" className="rs-kol-lebar">
+                  Pengirim
+                </th>
                 <th scope="col">Referensi bank</th>
-                <th scope="col" className="bo-kanan">
+                <th scope="col" className="bo-kanan rs-kol-lebar">
                   Nominal
                 </th>
-                <th scope="col">Alokasi</th>
+                <th scope="col" className="rs-kol-lebar">
+                  Alokasi
+                </th>
                 <th scope="col">Status</th>
                 <th scope="col">
                   <span className="bo-sr">Aksi</span>
@@ -203,21 +210,39 @@ export function DaftarMutasi({ csrfToken, klien }: DaftarMutasiProps) {
                 const persen = m.amount_idr > 0 ? Math.min(100, Math.round((m.allocated_idr / m.amount_idr) * 100)) : 0;
                 return (
                   <tr key={m.bank_statement_entry_id}>
-                    <td className="bo-angka">{formatTanggal(m.value_date)}</td>
-                    <td>
+                    <td className="bo-angka rs-kol-lebar">{formatTanggal(m.value_date)}</td>
+                    <td className="rs-kol-lebar">
                       <strong>{m.payer_name}</strong>
                       <span className="bo-sub">Rek. •••• {m.payer_account_last4}</span>
                     </td>
-                    <th scope="row" className="bo-sel-ref">
+                    <th scope="row" className="bo-sel-ref rs-sel-utama">
                       {m.bank_reference}
                       <span className="bo-sub">
                         {m.destination_bank_name} •••• {m.destination_account_last4}
                       </span>
+                      <RingkasPonsel
+                        butir={[
+                          { label: "Nominal", nilai: <strong className="bo-angka">{formatRupiah(m.amount_idr)}</strong> },
+                          { label: "Valuta", nilai: <span className="bo-angka">{formatTanggal(m.value_date)}</span> },
+                          { label: "Pengirim", nilai: `${m.payer_name} (rek. •••• ${m.payer_account_last4})`, penuh: true },
+                          {
+                            label: "Alokasi",
+                            penuh: true,
+                            nilai: !berlaku
+                              ? m.status === "pending_approval"
+                                ? "Setelah disetujui"
+                                : "—"
+                              : m.unallocated_idr === 0
+                                ? "Habis dialokasikan"
+                                : `${String(persen)}% · sisa ${formatRupiah(m.unallocated_idr)}`,
+                          },
+                        ]}
+                      />
                     </th>
-                    <td className="bo-kanan bo-angka">
+                    <td className="bo-kanan bo-angka rs-kol-lebar">
                       <strong>{formatRupiah(m.amount_idr)}</strong>
                     </td>
-                    <td>
+                    <td className="rs-kol-lebar">
                       {berlaku ? (
                         <span className="bo-alokasi">
                           <svg className="bo-alokasi__jalur" viewBox="0 0 100 6" preserveAspectRatio="none" aria-hidden="true" focusable="false">
@@ -232,10 +257,10 @@ export function DaftarMutasi({ csrfToken, klien }: DaftarMutasiProps) {
                         <span className="bo-sub">{m.status === "pending_approval" ? "Setelah disetujui" : "—"}</span>
                       )}
                     </td>
-                    <td>
+                    <td className="rs-sel-status">
                       <PenandaMutasi m={m} />
                     </td>
-                    <td className="bo-kanan">
+                    <td className="bo-kanan rs-sel-aksi">
                       <Link
                         className={bisaAlokasi ? "rs-btn rs-btn--primary bo-btn-kecil" : "bo-tautan-baris"}
                         href={bisaAlokasi ? `/mutasi-bank/${m.bank_statement_entry_id}/alokasi` : `/mutasi-bank/${m.bank_statement_entry_id}`}

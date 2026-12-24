@@ -16,6 +16,7 @@ import {
 } from "../../lib/audit/model.ts";
 import { ITEM_NAV, menuUntuk } from "../../lib/navigasi.ts";
 import { PanelAuditLog } from "./PanelAuditLog.tsx";
+import { periksaTabelRingkas } from "../tabel-ringkas-uji.ts";
 
 const ID = "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b";
 const AKTOR = "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2c";
@@ -103,10 +104,11 @@ describe("daftar audit log", () => {
   test("tabel menampilkan waktu WIB berdetik, event, aktor, objek, hasil, dan IP; waktu sinkron tampil", async () => {
     render(<PanelAuditLog csrfToken="csrf" klien={klienUji()} />);
     expect(await screen.findByText("E-07 Verifikasi identitas")).toBeTruthy();
-    expect(screen.getByText(/1 Mar 2027, 08.01.05 WIB/)).toBeTruthy();
-    expect(screen.getByText("Akun (verifier)")).toBeTruthy();
-    expect(screen.getByText("identity_verification_request · obj-1")).toBeTruthy();
-    expect(screen.getByText("198.51.100.1")).toBeTruthy();
+    // Kolom sekunder tampil dua kali di DOM: kolomnya sendiri (desktop) dan ringkasan berlabel (ponsel, TD-1501).
+    expect(screen.getAllByText(/1 Mar 2027, 08.01.05 WIB/)).toHaveLength(2);
+    expect(screen.getAllByText("Akun (verifier)")).toHaveLength(2);
+    expect(screen.getAllByText("identity_verification_request · obj-1")).toHaveLength(2);
+    expect(screen.getAllByText("198.51.100.1")).toHaveLength(2);
     expect(screen.getAllByText("Sukses").length).toBeGreaterThan(0);
     expect(screen.getByText(/Event terakhir tersinkron/)).toBeTruthy();
   });
@@ -533,5 +535,18 @@ describe("klien dan model", () => {
     expect(formatWibDetik("2027-03-01T01:01:05Z")).toBe("1 Mar 2027, 08.01.05 WIB");
     expect(formatWibDetik(null)).toBe("-");
     expect(formatWibDetik("bukan-waktu")).toBe("-");
+  });
+});
+
+// trace: TD-1501 (tabel audit log di ponsel 390 px tanpa gulir samping, pola tabel ringkas KEPUTUSAN-2220)
+describe("tabel audit log di ponsel", () => {
+  test("Event, Hasil, dan Aksi tetap; waktu, aktor, objek, dan IP berlabel di bawah event", async () => {
+    render(<PanelAuditLog csrfToken="csrf" klien={klienUji()} />);
+    await screen.findByText("E-07 Verifikasi identitas");
+    periksaTabelRingkas(screen.getByRole("table", { name: "Audit log, terbaru lebih dulu" }), {
+      tetap: ["Event", "Hasil", "Aksi"],
+      sembunyi: ["Waktu (WIB)", "Aktor", "Objek", "Alamat IP"],
+      label: ["Waktu", "IP", "Aktor", "Objek"],
+    });
   });
 });

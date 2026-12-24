@@ -173,11 +173,13 @@ async fn views(
         .collect()
 }
 
-/// Pesanan semua perusahaan, terbaru dulu, berhalaman kursor; `status` menyaring status terkini.
+/// Pesanan semua perusahaan, terbaru dulu, berhalaman kursor; `status` menyaring status terkini dan `number` (hasil
+/// [`service::parse_order_number_query`]) pesanan yang nomornya memuat teks itu (TD-850).
 pub(super) async fn list(
     pool: &PgPool,
     now: OffsetDateTime,
     status: Option<CorporateOrderStatus>,
+    number: Option<&str>,
     cursor: Option<QueueCursor>,
     limit: Option<i64>,
 ) -> Result<(Vec<BackofficeOrderView>, Meta), CorporateError> {
@@ -185,6 +187,7 @@ pub(super) async fn list(
     let mut rows = repo::list_all_orders(
         pool,
         status.map(CorporateOrderStatus::as_str),
+        number,
         cursor.map(|c| c.submitted_at),
         cursor.map(|c| c.id),
         limit.saturating_add(1),

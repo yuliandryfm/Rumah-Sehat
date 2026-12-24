@@ -85,23 +85,23 @@ export function DaftarTagihan({ csrfToken, klien, arahkan }: DaftarTagihanProps)
       {butir !== null && butir.length > 0 ? (
         // Ponsel (<600 px, KEPUTUSAN-1882): hanya Nomor invoice dan panah; paket, jatuh tempo, total, dan status berlabel di
         // bawah nomor, tanpa gulir menyamping yang menyembunyikan Total dan Status.
-        <DataTable caption="Invoice perusahaan Anda, terbaru di atas" className="kp-tabel-ringkas">
+        <DataTable caption="Invoice perusahaan Anda, terbaru di atas" className="rs-tabel-ringkas kp-tabel-ringkas">
           <thead>
             <tr>
               <th scope="col">Nomor invoice</th>
-              <th scope="col" className="kp-kol-lebar">
+              <th scope="col" className="rs-kol-lebar">
                 Paket
               </th>
-              <th scope="col" className="kp-kol-lebar">
+              <th scope="col" className="rs-kol-lebar">
                 Tanggal terbit
               </th>
-              <th scope="col" className="kp-kol-lebar">
+              <th scope="col" className="rs-kol-lebar">
                 Jatuh tempo
               </th>
-              <th scope="col" className="rs-dt__num kp-kol-lebar">
+              <th scope="col" className="rs-dt__num rs-kol-lebar">
                 Total
               </th>
-              <th scope="col" className="kp-kol-status kp-kol-lebar">
+              <th scope="col" className="kp-kol-status rs-kol-lebar">
                 Status
               </th>
               <ChevronHeader />
@@ -125,12 +125,12 @@ export function DaftarTagihan({ csrfToken, klien, arahkan }: DaftarTagihanProps)
                           : `Pengganti ${i.replaces_invoice_number}`
                       }
                     />
-                    <dl className="kp-ringkas-ponsel">
-                      <div className="kp-ringkas-ponsel__penuh">
+                    <dl className="rs-ringkas-ponsel">
+                      <div className="rs-ringkas-ponsel__penuh">
                         <dt>Paket</dt>
                         <dd>{i.service_name}</dd>
                       </div>
-                      <div className="kp-ringkas-ponsel__penuh">
+                      <div className="rs-ringkas-ponsel__penuh">
                         <dt>Jatuh tempo</dt>
                         <dd>{formatTanggal(i.due_date)}</dd>
                       </div>
@@ -146,11 +146,11 @@ export function DaftarTagihan({ csrfToken, klien, arahkan }: DaftarTagihanProps)
                       </div>
                     </dl>
                   </td>
-                  <td className="kp-kol-lebar">{i.service_name}</td>
-                  <td className="kp-kol-lebar">{formatTanggal(i.issue_date)}</td>
-                  <td className="kp-kol-lebar">{formatTanggal(i.due_date)}</td>
-                  <td className="rs-dt__num kp-kol-lebar">{formatRupiah(i.total_idr)}</td>
-                  <td className="kp-kol-lebar">
+                  <td className="rs-kol-lebar">{i.service_name}</td>
+                  <td className="rs-kol-lebar">{formatTanggal(i.issue_date)}</td>
+                  <td className="rs-kol-lebar">{formatTanggal(i.due_date)}</td>
+                  <td className="rs-dt__num rs-kol-lebar">{formatRupiah(i.total_idr)}</td>
+                  <td className="rs-kol-lebar">
                     <StatusBadge tone={s.tone} label={s.label} />
                   </td>
                   <ChevronCell />

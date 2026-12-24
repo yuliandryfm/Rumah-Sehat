@@ -568,6 +568,7 @@ fn run_worker(config: WorkerConfig) -> ExitCode {
     let invitation_worker = config.corporate_invitation_worker.clone();
     let corporate_payments = config.corporate_payments.clone();
     let patient_payments = config.patient_payments.clone();
+    let partner_delivery = config.partner_delivery.clone();
     let expiry = config.registration_expiry;
     let recovery_settings = crate::modules::corporate::api::RecoveryWorkerSettings::new(
         config.corporate_recovery_enabled,
@@ -979,6 +980,38 @@ fn run_worker(config: WorkerConfig) -> ExitCode {
                 None => std::future::pending::<()>().await,
             }
         };
+        // Pekerja outbox integrasi keluar ke rekanan (TD-1320; US-402 AC2, US-1911): mati bila PARTNER_DELIVERY_ENABLED
+        // tidak hidup (bawaan, gagal-aman: pesan tetap antre, dicatat sekali). Gagal merakit (OpenBao, berkas CA) tidak
+        // menghentikan worker lain dan dicoba lagi tiap 60 detik. Pengambilan pesan memakai sewa
+        // (`claim_integration_messages`), aman dijalankan semua instans worker.
+        let delivery_pool = shared.clone();
+        let delivery_clock = Arc::clone(&clock);
+        let partner_delivery_loop = async move {
+            let Some(cfg) = partner_delivery else {
+                tracing::info!("partner_delivery_worker_disabled");
+                std::future::pending::<()>().await;
+                return;
+            };
+            loop {
+                match partner_delivery_worker(
+                    &cfg,
+                    delivery_pool.clone(),
+                    Arc::clone(&delivery_clock),
+                )
+                .await
+                {
+                    Ok(worker) => {
+                        tracing::info!("partner_delivery_worker_starting");
+                        worker.run(PARTNER_DELIVERY_POLL).await;
+                        return;
+                    }
+                    Err(stage) => {
+                        tracing::error!(stage, "partner_delivery_worker_start_failed_retrying");
+                        tokio::time::sleep(Duration::from_secs(60)).await;
+                    }
+                }
+            }
+        };
         let poll = idp_config.poll_interval();
         let idp_loop = async move {
             match idp {
@@ -1004,6 +1037,7 @@ fn run_worker(config: WorkerConfig) -> ExitCode {
             () = recovery_notice_loop => {}
             () = invitation_loop => {}
             () = reconciliation_loop => {}
+            () = partner_delivery_loop => {}
             () = shutdown_signal() => {}
         }
         true
@@ -1846,6 +1880,76 @@ async fn probe_transit<K: KeyEncryptionKey>(kek: &K) -> Result<(), ()> {
     } else {
         Err(())
     }
+}
+
+/// Jeda putaran pekerja outbox integrasi keluar saat antrean kosong (angka teknis; jeda percobaan ulang per pesan
+/// tetap ADR-014 butir 4 lewat `DeliverySettings::adr_014`).
+const PARTNER_DELIVERY_POLL: Duration = Duration::from_secs(5);
+
+/// Penyusun isi pesan outbox integrasi keluar proses `worker` (TD-1320, bagian TD-732/TD-749 butir b): satu pekerja
+/// untuk pesanan korporat (`corporate_order`, US-1911/US-1917) dan pendaftaran klinik/lab pasien (`patient_order`,
+/// US-402 AC2, KEPUTUSAN-2400). Jenis entitas lain dihentikan tanpa dikirim (`ComposeError::Gone`); setiap penyusun
+/// juga menghentikan pesan yang rekanan tujuannya bukan rekanan pelaksana pesanan.
+pub fn partner_delivery_composer() -> crate::modules::integration_gateway::api::ComposerByEntity {
+    use crate::modules::corporate::api::{CORPORATE_ORDER_ENTITY, CorporateOrderComposer};
+    use crate::modules::ordering::api::{PATIENT_ORDER_ENTITY, PatientOrderComposer};
+    crate::modules::integration_gateway::api::ComposerByEntity::new()
+        .for_entity(CORPORATE_ORDER_ENTITY, Arc::new(CorporateOrderComposer))
+        .for_entity(PATIENT_ORDER_ENTITY, Arc::new(PatientOrderComposer))
+}
+
+/// Merakit pekerja outbox integrasi keluar (TD-1320): keyring DEK lewat OpenBao Transit (hanya membuka DEK tersimpan
+/// wadah `integration_client`; tanpa probe `datakey` karena proses ini tidak membuat DEK), klien HTTPS keluar dengan CA
+/// `PARTNER_CA_FILE` dan pencegahan SSRF produksi, penyusun [`partner_delivery_composer`], dan jeda ADR-014 butir 4.
+/// Galat dikembalikan sebagai nama bagian saja.
+async fn partner_delivery_worker(
+    cfg: &crate::config::PartnerDeliveryConfig,
+    pool: sqlx::PgPool,
+    clock: Arc<dyn Clock>,
+) -> Result<crate::modules::integration_gateway::api::DeliveryWorker, &'static str> {
+    use crate::modules::integration_gateway::api::{
+        DeliverySettings, DeliveryWorker, HttpsPartnerOutbound, PartnerHttpClient,
+    };
+    let openbao = crypto::OpenBaoConfig {
+        address: cfg.openbao_addr.clone(),
+        token: cfg.openbao_token.clone(),
+        timeout: OPENBAO_TIMEOUT,
+    };
+    let kek = TransitKek::new(
+        &openbao,
+        TransitConfig {
+            mount: cfg.transit_mount.clone(),
+            key_name: cfg.transit_key.clone(),
+        },
+    )
+    .map_err(|_| "openbao_transit")?;
+    let keyring: Arc<dyn DataKeyring> = Arc::new(
+        Keyring::new(
+            kek,
+            KeyringConfig {
+                system: System::RuangSehat,
+                cache_ttl: time::Duration::seconds(i64::from(cfg.dek_cache_ttl.seconds())),
+                cache_capacity: cfg.dek_cache_capacity.get(),
+            },
+            Arc::clone(&clock),
+        )
+        .map_err(|_| "dek_keyring")?,
+    );
+    let http = PartnerHttpClient::new(&cfg.ca_file).map_err(|_| "partner_ca_file")?;
+    let port = HttpsPartnerOutbound::new(
+        pool.clone(),
+        Some(keyring),
+        Some(Arc::new(http)),
+        Arc::clone(&clock),
+    );
+    let settings = DeliverySettings::adr_014().map_err(|_| "partner_delivery_settings")?;
+    Ok(DeliveryWorker::new(
+        pool,
+        clock,
+        Arc::new(port),
+        Arc::new(partner_delivery_composer()),
+        settings,
+    ))
 }
 
 /// CR-048 B48-T5: enkripsi nomor WhatsApp pendaftaran pasien (OpenBao Transit, kunci turunan, context = ID niat).

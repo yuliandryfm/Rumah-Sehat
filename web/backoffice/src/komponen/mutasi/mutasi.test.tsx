@@ -19,6 +19,8 @@ import { AntreanPersetujuan } from "./AntreanPersetujuan.tsx";
 import { DetailMutasi } from "./DetailMutasi.tsx";
 import { FormAlokasi } from "./FormAlokasi.tsx";
 import { FormCatatMutasi } from "./FormCatatMutasi.tsx";
+import { periksaTabelRingkas } from "../tabel-ringkas-uji.ts";
+import { DaftarMutasi } from "./DaftarMutasi.tsx";
 
 const router = { push: vi.fn(), refresh: vi.fn() };
 vi.mock("next/navigation", () => ({ usePathname: () => "/mutasi-bank", useRouter: () => router }));
@@ -466,5 +468,26 @@ describe("AntreanPersetujuan", () => {
     await waitFor(() => {
       expect(putuskanAlokasi).toHaveBeenCalledWith(ALOK, { status: "reversal_pending", version: 3 }, true, null);
     });
+  });
+});
+
+// trace: TD-1501 (tabel mutasi bank di ponsel 390 px, varian aksi-bawah)
+describe("tabel mutasi bank di ponsel", () => {
+  test("Referensi bank, Status, dan Aksi tetap; nominal, valuta, pengirim, dan alokasi berlabel di bawah referensi", async () => {
+    const daftar = vi.fn(() =>
+      ok({ items: [mutasi({ allocated_idr: 1_000_000, unallocated_idr: 2_090_000 }), mutasi({ bank_statement_entry_id: ALOK, status: "pending_approval" })], hasMore: false, nextCursor: null }),
+    );
+    render(<DaftarMutasi csrfToken="c" klien={klien({ daftar, ringkasan: () => gagal(503, "x") })} />);
+    const tabel = await screen.findByRole("table", { name: "Mutasi bank" });
+    periksaTabelRingkas(tabel, {
+      tetap: ["Referensi bank", "Status", "Aksi"],
+      sembunyi: ["Tanggal valuta", "Pengirim", "Nominal", "Alokasi"],
+      label: ["Nominal", "Valuta", "Pengirim", "Alokasi"],
+      aksiBawah: true,
+    });
+    const [berlaku, menunggu] = [...tabel.querySelectorAll("tbody tr")];
+    expect(berlaku?.querySelector(".rs-ringkas-ponsel")?.textContent).toMatch(/Alokasi32% · sisa Rp2\.090\.000/);
+    expect(berlaku?.querySelector(".rs-ringkas-ponsel")?.textContent).toContain("CV CAHAYA MANDIRI (rek. •••• 0918)");
+    expect(menunggu?.querySelector(".rs-ringkas-ponsel")?.textContent).toContain("AlokasiSetelah disetujui");
   });
 });

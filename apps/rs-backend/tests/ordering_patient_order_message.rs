@@ -19,12 +19,13 @@
 
 mod common;
 
-use foundation::{Uuid, new_id};
+use foundation::{CorrelationId, SystemClock, Uuid, new_id};
 use observability::EnvSource;
 use rs_backend::modules::corporate::api::{CORPORATE_ORDER_ENTITY, CorporateOrderComposer};
 use rs_backend::modules::integration_gateway::api::{
-    ComposeError, ComposedMessage, ComposerByEntity, OutboundComposer, OutboundMessageType,
-    QueuedMessage,
+    AvailabilityOutcome, AvailabilityRequest, ComposeError, ComposedMessage, ComposerByEntity,
+    Delivery, DeliveryReceipt, DeliverySettings, DeliveryWorker, OutboundComposer, OutboundError,
+    OutboundFuture, OutboundMessageType, PartnerOutboundPort, QueuedMessage, partner_message_state,
 };
 use rs_backend::modules::ordering::api::{PATIENT_ORDER_ENTITY, PatientOrderComposer};
 use serde_json::Value;
@@ -539,5 +540,143 @@ async fn paid_registration_message_is_dropped_for_other_partners_states_entities
             OutboundMessageType::OrderPaid,
         );
         assert_eq!(compose(&app, &m).await.err(), Some(ComposeError::Gone));
+    }
+}
+
+// ------------------------------------------------------------------- pekerja outbox proses worker (TD-1320)
+
+/// Port keluar perekam (hanya test): menerima setiap pesan (HTTP 200) dan mencatatnya. Tanda tangan HMAC dibuat
+/// adaptor produksi `HttpsPartnerOutbound`, yang diuji terhadap penerima TLS tiruan di test unit modul
+/// `integration_gateway` (adaptor produksi menolak alamat loopback, jadi tidak dapat dipakai dari berkas ini).
+#[derive(Default)]
+struct RecordingPort {
+    sent: std::sync::Mutex<Vec<(Uuid, Uuid, OutboundMessageType, Value)>>,
+}
+
+impl RecordingPort {
+    fn sent_for(&self, event_id: Uuid) -> Vec<(Uuid, OutboundMessageType, Value)> {
+        self.sent
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|s| s.0 == event_id)
+            .map(|s| (s.1, s.2, s.3.clone()))
+            .collect()
+    }
+
+    fn receive(&self, d: &Delivery) -> OutboundFuture<'static, DeliveryReceipt> {
+        self.sent.lock().unwrap().push((
+            d.event_id,
+            d.partner_id,
+            d.message_type,
+            d.data.expose().clone(),
+        ));
+        Box::pin(async { Ok(DeliveryReceipt { http_status: 200 }) })
+    }
+}
+
+impl PartnerOutboundPort for RecordingPort {
+    fn check_availability<'a>(
+        &'a self,
+        _partner_id: Uuid,
+        _request: &'a AvailabilityRequest,
+        _correlation_id: CorrelationId,
+    ) -> OutboundFuture<'a, AvailabilityOutcome> {
+        Box::pin(async { Err(OutboundError::NotConfigured) })
+    }
+
+    fn send_order<'a>(&'a self, delivery: &'a Delivery) -> OutboundFuture<'a, DeliveryReceipt> {
+        self.receive(delivery)
+    }
+
+    fn send_cancellation<'a>(
+        &'a self,
+        delivery: &'a Delivery,
+    ) -> OutboundFuture<'a, DeliveryReceipt> {
+        self.receive(delivery)
+    }
+}
+
+/// Baris outbox "pesanan terbayar" untuk `entity_type`/`entity_id` ke rekanan `partner_id`, jatuh tempo sekarang.
+/// Ditulis langsung (penulis produksi `confirm_paid_in_tx` diuji di `payment_patient_registration`).
+async fn outbox_row(app: &PgPool, partner_id: Uuid, entity_type: &str, entity_id: Uuid) -> Uuid {
+    let event_id = new_id();
+    sqlx::query(
+        "INSERT INTO app.integration_outbox (id, event_id, partner_id, message_type, entity_type, entity_id, \
+                                             available_at, attempt_count, status, correlation_id) \
+         VALUES ($1, $2, $3, 'order_paid', $4, $5, now() - interval '1 second', 0, 'pending', $6)",
+    )
+    .bind(new_id())
+    .bind(event_id)
+    .bind(partner_id)
+    .bind(entity_type)
+    .bind(entity_id)
+    .bind(new_id())
+    .execute(app)
+    .await
+    .unwrap();
+    event_id
+}
+
+async fn state(app: &PgPool, event_id: Uuid) -> (String, i16) {
+    let s = partner_message_state(app, event_id).await.unwrap().unwrap();
+    (s.status, s.attempt_count)
+}
+
+// trace: TD-1320 (bagian TD-732/TD-749 butir b: penyusun proses worker melayani pesanan pasien dan korporat), US-402
+// AC2 (pesanan terbayar dikirim ke rekanan pelaksana lalu tercatat terkirim), ADR-014 butir 3 (rekanan tujuan selain
+// rekanan pelaksana = dihentikan tanpa dikirim), KEPUTUSAN-2400
+#[tokio::test]
+async fn the_worker_composer_delivers_patient_paid_messages_and_drops_foreign_or_unknown_rows() {
+    let app = pool("RS_TEST_DB_APP_URL").await;
+    let p = partner(&app).await;
+    let other = partner(&app).await;
+    let o = order(
+        &app,
+        &p,
+        "clinic_registration",
+        Fate::Confirmed,
+        Some("H-88"),
+    )
+    .await;
+    let own = outbox_row(&app, p.id, PATIENT_ORDER_ENTITY, o.id).await;
+    // Rekanan tujuan baris outbox bukan rekanan pelaksana pesanan.
+    let foreign = outbox_row(&app, other.id, PATIENT_ORDER_ENTITY, o.id).await;
+    // Jenis entitas tanpa penyusun.
+    let unknown = outbox_row(&app, p.id, "home_visit", o.id).await;
+
+    let port = Arc::new(RecordingPort::default());
+    let worker = DeliveryWorker::new(
+        app.clone(),
+        Arc::new(SystemClock),
+        Arc::clone(&port) as Arc<dyn PartnerOutboundPort>,
+        Arc::new(rs_backend::cli::partner_delivery_composer()),
+        DeliverySettings::adr_014().unwrap(),
+    );
+    // Pekerja mengambil semua pesan jatuh tempo di database (sisa test lain ikut terproses); putar sampai ketiga
+    // pesan uji selesai.
+    for _ in 0..50 {
+        worker.run_once().await.unwrap();
+        let mut done = true;
+        for e in [own, foreign, unknown] {
+            done &= state(&app, e).await.0 != "pending";
+        }
+        if done {
+            break;
+        }
+    }
+
+    assert_eq!(state(&app, own).await, ("delivered".to_string(), 1));
+    let sent = port.sent_for(own);
+    assert_eq!(sent.len(), 1, "tepat sekali");
+    let (to, kind, data) = &sent[0];
+    assert_eq!((*to, *kind), (p.id, OutboundMessageType::OrderPaid));
+    assert_eq!(data["order_number"], o.number.as_str());
+    assert_eq!(data["hold_id"], "H-88");
+    assert_eq!(data["slot_external_id"], o.slot.as_str());
+
+    for e in [foreign, unknown] {
+        assert_eq!(state(&app, e).await.0, "abandoned");
+        assert!(port.sent_for(e).is_empty(), "tidak pernah dikirim");
     }
 }

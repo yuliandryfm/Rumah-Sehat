@@ -9,6 +9,7 @@ import { formatRupiah } from "../../lib/katalog/model.ts";
 import { formatTanggal } from "../../lib/verifikasi/model.ts";
 import { KonfirmasiAksi } from "../pemulihan/KonfirmasiAksi.tsx";
 import { Halaman } from "../Halaman.tsx";
+import { RingkasPonsel } from "../RingkasPonsel.tsx";
 
 export interface DaftarInvoiceKorporatProps {
   readonly csrfToken: string;
@@ -175,19 +176,27 @@ export function DaftarInvoiceKorporat({ csrfToken, klien, status }: DaftarInvoic
         </Card>
       ) : item === null ? null : (
         <div className="bo-tabel-bungkus">
-          <table className="bo-tabel">
+          <table className="bo-tabel rs-tabel-ringkas rs-tabel-ringkas--aksi-bawah">
             <caption className="bo-sr">Invoice B2B semua perusahaan</caption>
             <thead>
               <tr>
                 <th scope="col">Nomor invoice</th>
-                <th scope="col">Perusahaan</th>
-                <th scope="col">Paket</th>
-                <th scope="col">Terbit</th>
-                <th scope="col">Jatuh tempo</th>
-                <th scope="col" className="bo-kanan">
+                <th scope="col" className="rs-kol-lebar">
+                  Perusahaan
+                </th>
+                <th scope="col" className="rs-kol-lebar">
+                  Paket
+                </th>
+                <th scope="col" className="rs-kol-lebar">
+                  Terbit
+                </th>
+                <th scope="col" className="rs-kol-lebar">
+                  Jatuh tempo
+                </th>
+                <th scope="col" className="bo-kanan rs-kol-lebar">
                   Total
                 </th>
-                <th scope="col" className="bo-kanan">
+                <th scope="col" className="bo-kanan rs-kol-lebar">
                   Dibayar
                 </th>
                 <th scope="col">Status</th>
@@ -199,30 +208,48 @@ export function DaftarInvoiceKorporat({ csrfToken, klien, status }: DaftarInvoic
                 const s = labelStatusInvoice(i.status);
                 return (
                   <tr key={i.b2b_invoice_id}>
-                    <th scope="row">
+                    <th scope="row" className="rs-sel-utama">
                       <Link href={`/invoice-korporat/${i.b2b_invoice_id}`} prefetch={false}>
                         {i.invoice_number}
                       </Link>
                       {i.replaces_invoice_number === null || i.replaces_invoice_number === undefined ? null : (
                         <span className="bo-kecil"> (pengganti {i.replaces_invoice_number})</span>
                       )}
+                      <RingkasPonsel
+                        butir={[
+                          { label: "Perusahaan", nilai: i.company_legal_name, penuh: true },
+                          { label: "Paket", nilai: i.service_name, penuh: true },
+                          { label: "Terbit", nilai: formatTanggal(i.issue_date) },
+                          { label: "Jatuh tempo", nilai: formatTanggal(i.due_date) },
+                          { label: "Total", nilai: <span className="bo-angka">{formatRupiah(i.total_idr)}</span> },
+                          {
+                            label: "Dibayar",
+                            nilai: (
+                              <span className="bo-angka">
+                                {formatRupiah(i.paid_idr)}
+                                {i.pending_idr > 0 ? ` (menunggu: ${formatRupiah(i.pending_idr)})` : ""}
+                              </span>
+                            ),
+                          },
+                        ]}
+                      />
                     </th>
-                    <td>{i.company_legal_name}</td>
-                    <td>{i.service_name}</td>
-                    <td>{formatTanggal(i.issue_date)}</td>
-                    <td>{formatTanggal(i.due_date)}</td>
-                    <td className="bo-kanan bo-angka">{formatRupiah(i.total_idr)}</td>
-                    <td className="bo-kanan bo-angka">
+                    <td className="rs-kol-lebar">{i.company_legal_name}</td>
+                    <td className="rs-kol-lebar">{i.service_name}</td>
+                    <td className="rs-kol-lebar">{formatTanggal(i.issue_date)}</td>
+                    <td className="rs-kol-lebar">{formatTanggal(i.due_date)}</td>
+                    <td className="bo-kanan bo-angka rs-kol-lebar">{formatRupiah(i.total_idr)}</td>
+                    <td className="bo-kanan bo-angka rs-kol-lebar">
                       {formatRupiah(i.paid_idr)}
                       {i.pending_idr > 0 ? <span className="bo-sub">menunggu: {formatRupiah(i.pending_idr)}</span> : null}
                     </td>
-                    <td>
+                    <td className="rs-sel-status">
                       <div className="bo-penanda">
                         <Badge tone={s.tone}>{s.label}</Badge>
                         {i.status !== "paid" && i.status !== "cancelled" && i.paid_idr > 0 ? <Badge tone="warning">Dibayar sebagian</Badge> : null}
                       </div>
                     </td>
-                    <td>
+                    <td className={dapatDiganti(i.status) && i.paid_idr === 0 && i.pending_idr === 0 ? "rs-sel-aksi" : "rs-sel-aksi rs-kol-lebar"}>
                       {dapatDiganti(i.status) && i.paid_idr === 0 && i.pending_idr === 0 ? (
                         <Button
                           variant="secondary"

@@ -16,6 +16,7 @@ import {
 import { badgeIntegrasi, galatAlasan, labelArah, labelPesan, lamaSejak, waktuWib } from "../../lib/integrasi-rekanan/model.ts";
 import { DaftarIntegrasiRekanan } from "./DaftarIntegrasiRekanan.tsx";
 import { DetailIntegrasiRekanan } from "./DetailIntegrasiRekanan.tsx";
+import { periksaTabelRingkas } from "../tabel-ringkas-uji.ts";
 
 vi.mock("next/navigation", () => ({ usePathname: () => "/integrasi-rekanan", useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }) }));
 
@@ -284,5 +285,20 @@ describe("DetailIntegrasiRekanan", () => {
     cleanup();
     render(<DetailIntegrasiRekanan csrfToken="t" partnerId={A} klien={klienPalsu({ detail: vi.fn(() => gagal(404, RC.tidakDitemukan)) })} />);
     expect((await screen.findByRole("alert")).textContent).toMatch(/Rekanan tidak ditemukan/);
+  });
+});
+
+// trace: TD-1501 (tabel pemantauan integrasi di ponsel 390 px, pola tabel ringkas KEPUTUSAN-2220)
+describe("tabel pemantauan integrasi di ponsel", () => {
+  test("Rekanan, Status integrasi, dan Aksi tetap; sinkron terakhir dan galat 24 jam berlabel di bawah nama rekanan", async () => {
+    render(<DaftarIntegrasiRekanan csrfToken="t" klien={klienPalsu({ daftar: vi.fn(() => ok(pantau([ringkas({ error_count_24h: 3 })]))) })} />);
+    const tabel = await screen.findByRole("table", { name: "Pemantauan integrasi rekanan" });
+    periksaTabelRingkas(tabel, {
+      tetap: ["Rekanan", "Status integrasi", "Aksi"],
+      sembunyi: ["Sinkron terakhir berhasil", "Galat 24 jam"],
+      label: ["Sinkron terakhir", "Galat 24 jam"],
+    });
+    const dl = tabel.querySelector(".rs-ringkas-ponsel");
+    expect(dl?.textContent).toContain("Galat 24 jam3");
   });
 });

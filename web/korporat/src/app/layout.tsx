@@ -1,5 +1,6 @@
 import "@rs/ui/tokens.css";
 import "@rs/ui/ui.css";
+import "@rs/ui/tabel-ringkas.css";
 import "./korporat.css";
 import { BrandWatermark } from "@rs/ui";
 import type { Metadata } from "next";

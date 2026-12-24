@@ -10,6 +10,11 @@
 //! berkursor yang membawa posisi utuh (slot cursor terhapus di antara halaman tidak menggeser halaman); 404 seragam
 //! untuk layanan yang tidak tampil (rekanan nonaktif/belum terintegrasi, layanan terhapus, paket korporat, ID asing,
 //! bukan UUID); cursor dan limit tidak valid 422; tanpa token dan token realm admin 401. Data sintetis unik per test.
+//!
+//! Penahanan Ruang Sehat (TD-1080 butir 1): unit yang ditahan pesanan "Menunggu pembayaran" pasien mana pun dengan
+//! penahanan belum habis dikurangkan dari kuota, slot habis tidak tampil (tidak pernah negatif), kuota `null` tetap
+//! tampil; penahanan yang habis, pesanan kedaluwarsa, pesanan terbayar, dan penahanan di rekanan lain tidak
+//! dikurangkan; halaman berkursor melewati slot tersembunyi tanpa halaman pendek atau slot hilang.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -559,4 +564,274 @@ async fn catalog_services_flag_whether_they_can_be_booked() {
         );
         assert_eq!(&r.json()["data"]["patient_price_idr"], price, "{}", r.body);
     }
+}
+
+// ------------------------------------------------------------------------------- penahanan Ruang Sehat (TD-1080)
+
+/// Pasien baru dengan pendaftaran klinik "Menunggu pembayaran" di rekanan `partner_id` yang menahan satu unit slot
+/// `slot_external_id` sampai `expires_min` menit dari sekarang (negatif = sudah habis). Ditulis langsung ke tabel modul
+/// pemesanan (pola `ordering_patient_order_message`); jalur pesan sungguhan diuji di `ordering_clinic_lab_registration`.
+async fn held_order(
+    pool: &PgPool,
+    partner_id: Uuid,
+    slot_external_id: &str,
+    expires_min: i64,
+) -> Uuid {
+    let (account, patient, recipient, order) = (new_id(), new_id(), new_id(), new_id());
+    let sub = format!("pasien-tahan-{}", new_id().simple());
+    sqlx::query(
+        "INSERT INTO app.account (id, account_type, idp_realm, idp_subject, email, status, status_changed_at) \
+         VALUES ($1, 'patient', 'pasien', $2, $3, 'active', now())",
+    )
+    .bind(account)
+    .bind(&sub)
+    .bind(format!("{sub}@example.com"))
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO app.patient (id, account_id, processing_status, profile_confirmed_at) \
+         VALUES ($1, $2, 'normal', now())",
+    )
+    .bind(patient)
+    .bind(account)
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO app.care_recipient (id, patient_id, is_account_owner, full_name, birth_date, sex) \
+         VALUES ($1, $2, true, 'Pasien Tahan Sintetis', DATE '1990-01-02', 'male')",
+    )
+    .bind(recipient)
+    .bind(patient)
+    .execute(pool)
+    .await
+    .unwrap();
+    let number = format!("RS-261223-{:06}", order.as_u128() % 1_000_000);
+    sqlx::query(
+        "INSERT INTO app.patient_order (id, created_by, order_number, order_kind, patient_id, care_recipient_id, \
+                                        partner_id, client_request_id) \
+         VALUES ($1, $2, $3, 'clinic_registration', $4, $5, $6, $7)",
+    )
+    .bind(order)
+    .bind(account)
+    .bind(&number)
+    .bind(patient)
+    .bind(recipient)
+    .bind(partner_id)
+    .bind(new_id())
+    .execute(pool)
+    .await
+    .unwrap();
+    status_event(pool, order, 1, None, "awaiting_payment", Some(account)).await;
+    sqlx::query(
+        "INSERT INTO app.order_state (patient_order_id, status, version) VALUES ($1, 'awaiting_payment', 1)",
+    )
+    .bind(order)
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO app.inventory_hold (id, created_at, expires_at, hold_kind, patient_order_id, partner_id, \
+                                         partner_slot_external_id, quantity, partner_hold_ref) \
+         VALUES ($1, now() - interval '1 hour', now() + ($2::bigint * interval '1 minute'), 'partner_slot', $3, $4, \
+                 $5, 1, $6)",
+    )
+    .bind(new_id())
+    .bind(expires_min)
+    .bind(order)
+    .bind(partner_id)
+    .bind(slot_external_id)
+    .bind(format!("hold-{}", &new_id().simple().to_string()[24..]))
+    .execute(pool)
+    .await
+    .unwrap();
+    order
+}
+
+async fn status_event(
+    pool: &PgPool,
+    order: Uuid,
+    version: i32,
+    from: Option<&str>,
+    to: &str,
+    account: Option<Uuid>,
+) {
+    sqlx::query(
+        "INSERT INTO app.order_status_event \
+           (id, patient_order_id, order_kind, version, from_status, to_status, actor_type, actor_account_id, \
+            correlation_id) \
+         VALUES ($1, $2, 'clinic_registration', $3, $4, $5, $6, $7, $8)",
+    )
+    .bind(new_id())
+    .bind(order)
+    .bind(version)
+    .bind(from)
+    .bind(to)
+    .bind(if account.is_some() { "patient" } else { "system" })
+    .bind(account)
+    .bind(new_id())
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+/// Pesanan "Menunggu pembayaran" `order` berpindah oleh sistem ke `to` (`confirmed` = terbayar, dengan tangkapan dana
+/// sintetis; `expired`). Baris penahanannya dibiarkan (penahanan pesanan terbayar memang tetap ada di produksi).
+async fn settle(pool: &PgPool, order: Uuid, to: &str) {
+    if to == "confirmed" {
+        common::patient_order_capture_fixture(order).await;
+    }
+    status_event(pool, order, 2, Some("awaiting_payment"), to, None).await;
+    sqlx::query(
+        "UPDATE app.order_state SET status = $2, version = 2, updated_at = now() \
+          WHERE patient_order_id = $1 AND version = 1",
+    )
+    .bind(order)
+    .bind(to)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+fn count_of(r: &Resp, slot_id: &str) -> Option<Value> {
+    items(r)
+        .into_iter()
+        .find(|i| i["slot_id"] == slot_id)
+        .map(|i| i["available_count"].clone())
+}
+
+// trace: TD-1080 butir 1 / TD-1002 (slot yang ditahan pesanan lain yang belum dibayar tidak ditawarkan; kuota
+// dikurangi penahanan berlaku, tidak pernah di bawah 0), US-402 AC1 (penahanan selama PB-07), KU-09
+#[tokio::test]
+async fn slots_held_for_unpaid_orders_reduce_the_quota_and_full_slots_are_hidden() {
+    let f = Fixture::new().await;
+    let p = partner(&f.pool, "clinic", "active", "active").await;
+    let o = offer(
+        &f.pool,
+        p,
+        service_type(&f.pool, Some("exempt"), None).await,
+        Some(80_000),
+    )
+    .await;
+    let key = o.to_string();
+
+    // Satu unit, ditahan pasien lain: tidak tampil.
+    let taken = slot(&f.pool, p, &key, 60, Some(1)).await;
+    let taken_order = held_order(&f.pool, p, &taken, 30).await;
+    // Dua unit, satu ditahan: tampil dengan sisa 1.
+    let partly = slot(&f.pool, p, &key, 70, Some(2)).await;
+    let partly_order = held_order(&f.pool, p, &partly, 30).await;
+    // Dua unit, dua penahanan (pasien berbeda): habis.
+    let full = slot(&f.pool, p, &key, 80, Some(2)).await;
+    held_order(&f.pool, p, &full, 30).await;
+    held_order(&f.pool, p, &full, 30).await;
+    // Satu unit, tiga penahanan (salinan rekanan tertinggal): tetap tidak tampil, bukan angka negatif.
+    let over = slot(&f.pool, p, &key, 85, Some(1)).await;
+    for _ in 0..3 {
+        held_order(&f.pool, p, &over, 30).await;
+    }
+    // Kuota tidak dikirim rekanan: tidak dapat dikurangi, tetap tampil null (keputusan akhir di pemeriksaan sinkron).
+    let unknown = slot(&f.pool, p, &key, 90, None).await;
+    held_order(&f.pool, p, &unknown, 30).await;
+    // Penahanan sudah habis (pembayaran belum datang, job kedaluwarsa belum berjalan): tidak dikurangkan.
+    let lapsed = slot(&f.pool, p, &key, 100, Some(1)).await;
+    held_order(&f.pool, p, &lapsed, -1).await;
+    // Pesanan sudah kedaluwarsa tetapi baris penahanannya masih ada: tidak dikurangkan.
+    let expired = slot(&f.pool, p, &key, 110, Some(1)).await;
+    let expired_order = held_order(&f.pool, p, &expired, 30).await;
+    settle(&f.pool, expired_order, "expired").await;
+    // Penahanan dengan ID slot yang sama di rekanan lain: tidak memengaruhi rekanan ini.
+    let q = partner(&f.pool, "clinic", "active", "active").await;
+    let shared = slot(&f.pool, p, &key, 120, Some(1)).await;
+    held_order(&f.pool, q, &shared, 30).await;
+
+    let r = f.slots(o, "").await;
+    assert_eq!((r.status, rc(&r).as_str()), (200, "0000"), "{}", r.body);
+    assert_eq!(
+        slot_ids(&r),
+        [
+            partly.clone(),
+            unknown.clone(),
+            lapsed.clone(),
+            expired.clone(),
+            shared.clone()
+        ],
+        "{}",
+        r.body
+    );
+    assert_eq!(count_of(&r, &partly), Some(Value::from(1)), "{}", r.body);
+    assert_eq!(count_of(&r, &unknown), Some(Value::Null), "{}", r.body);
+    for s in [&lapsed, &expired, &shared] {
+        assert_eq!(count_of(&r, s), Some(Value::from(1)), "{s}: {}", r.body);
+    }
+
+    // Penahanan habis di antara dua permintaan: slot tampil lagi dengan kuota penuh.
+    sqlx::query(
+        "UPDATE app.inventory_hold SET expires_at = now() - interval '1 second' WHERE patient_order_id = $1",
+    )
+    .bind(taken_order)
+    .execute(&f.pool)
+    .await
+    .unwrap();
+    // Penahanan menjadi pemesanan (pesanan terbayar): tidak lagi dikurangkan oleh Ruang Sehat.
+    settle(&f.pool, partly_order, "confirmed").await;
+    let r = f.slots(o, "").await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(count_of(&r, &taken), Some(Value::from(1)), "{}", r.body);
+    assert_eq!(count_of(&r, &partly), Some(Value::from(2)), "{}", r.body);
+    assert_eq!(count_of(&r, &full), None, "{}", r.body);
+    assert_eq!(count_of(&r, &over), None, "{}", r.body);
+}
+
+// trace: TD-1080 butir 1 (saringan penahanan sesudah SQL tidak memendekkan halaman maupun melompati slot),
+// coding-standards §2.5 (halaman berkursor)
+#[tokio::test]
+async fn pages_skip_held_slots_without_short_pages_or_lost_slots() {
+    let f = Fixture::new().await;
+    let p = partner(&f.pool, "lab", "active", "active").await;
+    let o = offer(
+        &f.pool,
+        p,
+        service_type(&f.pool, Some("exempt"), None).await,
+        Some(60_000),
+    )
+    .await;
+    let key = o.to_string();
+    let mut open = Vec::new();
+    for (minute, held) in [
+        (60, true),
+        (120, true),
+        (180, false),
+        (240, true),
+        (300, true),
+        (360, true),
+        (420, false),
+        (480, true),
+    ] {
+        let s = slot(&f.pool, p, &key, minute, Some(1)).await;
+        if held {
+            held_order(&f.pool, p, &s, 30).await;
+        } else {
+            open.push(s);
+        }
+    }
+
+    let r = f.slots(o, "?limit=1").await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(slot_ids(&r), open[..1], "{}", r.body);
+    assert_eq!(r.json()["data"]["has_more"], true, "{}", r.body);
+    let cursor = r.json()["data"]["next_cursor"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let r = f.slots(o, &format!("?limit=1&cursor={cursor}")).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(slot_ids(&r), open[1..], "{}", r.body);
+    assert_eq!(r.json()["data"]["has_more"], false, "{}", r.body);
+    assert!(r.json()["data"]["next_cursor"].is_null(), "{}", r.body);
+
+    let r = f.slots(o, "?limit=2").await;
+    assert_eq!(slot_ids(&r), open, "{}", r.body);
+    assert_eq!(r.json()["data"]["has_more"], false, "{}", r.body);
 }

@@ -13,6 +13,8 @@
 //! Isi pesan "pesanan terbayar" ke rekanan (`PatientOrderComposer`, TD-749 butir a; tanpa data pribadi, KEPUTUSAN-2031).
 //! Acuan retensi `consultation_unpaid` untuk pesanan konsultasi kedaluwarsa tanpa bayar sesudah sesi berakhir lewat
 //! pekerja `run_consultation_unpaid_anchors` (ADR-038 butir 5, TD-1301).
+//! Jumlah unit slot rekanan yang ditahan pesanan belum dibayar (`active_slot_holds`, TD-1080 butir 1), dibaca katalog
+//! untuk daftar jadwal pasien.
 //! Modul kritis T1 (harga dan penahanan rekanan). Submodul privat (coding-standards §1.3); hanya `api` terlihat.
 
 pub mod api;
@@ -41,6 +43,7 @@ mod policy;
 mod reminder;
 mod repo;
 mod service;
+mod slot_holds;
 
 use crate::app::AppState;
 use authz::PolicyRouter;

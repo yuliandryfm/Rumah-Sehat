@@ -30,8 +30,10 @@
 //! baru ditulis sesudah keputusan itu. `captured` → pesanan "Terkonfirmasi", slot dipesan (tepat satu baris, selain itu
 //! ditolak permanen `order_corrupt`), penahanan dihapus. `amount_mismatch` atau `late_unavailable` saat masih menunggu
 //! → "Kedaluwarsa" (`amount_mismatch`, `slot_unavailable`, `health_worker_unavailable`) dan penahanan dihapus (3.5).
-//! Notifikasi tenaga kesehatan dan pemberitahuan pasien atas kedaluwarsa karena tidak dapat dilayani belum ada
-//! (TD-1003; usulan TD baru).
+//! `captured` juga memberi tahu tenaga kesehatan sesi lewat `notification::api::notify_practitioner` di transaksi yang
+//! sama (US-304 AC2, ADR-038 butir 11): "sesi baru", atau "sesi sudah dimulai, pasien menunggu" bila dikonfirmasi pada
+//! atau sesudah jam mulai (`[USER]` KEPUTUSAN-2026). Pemberitahuan pasien atas kedaluwarsa karena tidak dapat dilayani
+//! belum ada (TD-1302).
 
 use super::domain::ReceiptOutcome;
 use super::domain::{AttemptRules, AttemptStatus, Lateness, ReceiptFacts, assess_receipt};
@@ -43,7 +45,10 @@ use super::patient_payment_repo::{
     self as repo, AttemptStatusStore, CAPTURE_ORDER_UNIQUE, NewReceipt, RECEIPT_ATTEMPT_UNIQUE,
     RECEIPT_NOTIFICATION_UNIQUE,
 };
-use crate::modules::notification::api::{NotificationEvent, notify_patient};
+use crate::modules::notification::api::{
+    NotificationEvent, PractitionerNotificationEvent, PractitionerNotifyError, notify_patient,
+    notify_practitioner,
+};
 use crate::modules::ordering::api::{
     self as ordering, ConsultationServiceability, LockedConsultation, LockedRegistration,
     SystemTransitionError,
@@ -380,6 +385,7 @@ impl PatientPaymentSink {
                         order_id,
                         correlation_id,
                         &context,
+                        now,
                     )
                     .await
                     .map_err(order_error)?,
@@ -396,6 +402,28 @@ impl PatientPaymentSink {
                     )
                     .await
                     .map_err(|_| Fail::Unavailable)?;
+                }
+                // US-304 AC2: tenaga kesehatan sesi konsultasi diberi tahu di transaksi yang sama (ADR-038 butir 11),
+                // sehingga notifikasi berulang untuk dana yang sama (AlreadyApplied) tidak memberi tahu dua kali.
+                if let Some(notice) = paid.practitioner {
+                    let event = if notice.session_started {
+                        PractitionerNotificationEvent::ConsultationBookedStarted
+                    } else {
+                        PractitionerNotificationEvent::ConsultationBooked
+                    };
+                    notify_practitioner(
+                        &mut *conn,
+                        event,
+                        notice.account_id,
+                        order_id,
+                        &FixedClock::new(now),
+                    )
+                    .await
+                    .map_err(|e| match e {
+                        // health_worker.account_id menunjuk akun bukan tenaga kesehatan = data rusak.
+                        PractitionerNotifyError::NotPractitioner => Fail::Refused("order_corrupt"),
+                        _ => Fail::Unavailable,
+                    })?;
                 }
                 Ok((Applied { order_id, outcome }, events))
             })

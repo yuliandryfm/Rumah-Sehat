@@ -16,9 +16,9 @@ use super::consultation_repo as crepo;
 use super::domain::OrderStatus;
 use super::error::OrderingError;
 use super::payment_link::{
-    LockedRegistration, PaidConfirmation, PayableRegistration, PriceSource, RegistrationPrice,
-    ServicePrice, SystemConfirms, SystemExpires, SystemTransitionError, status_event,
-    transition_error,
+    LockedRegistration, PaidConfirmation, PayableRegistration, PractitionerNotice, PriceSource,
+    RegistrationPrice, ServicePrice, SystemConfirms, SystemExpires, SystemTransitionError,
+    status_event, transition_error,
 };
 use super::payment_repo as prepo;
 use super::repo::{OrderStatusStore, RepoError};
@@ -438,12 +438,15 @@ pub async fn expire_unpaid_consultation_in_tx(
 
 /// Butir 3.4 langkah 6 sesudah tangkapan ditulis: pesanan "Terkonfirmasi" oleh sistem (alasan `payment_captured`), slot
 /// dipesan (`booked_order_id`, tepat satu baris; trigger 3.7 membaca status pesanan sehingga transisi lebih dulu),
-/// penahanan milik pesanan ini dihapus (0 atau 1 baris). Tanpa pesan ke sistem klinik (butir 11).
+/// penahanan milik pesanan ini dihapus (0 atau 1 baris). Tanpa pesan ke sistem klinik (butir 11). Mengembalikan akun
+/// tenaga kesehatan sesi yang wajib diberi tahu pemanggil di transaksi yang sama ([`PractitionerNotice`]; `now` = jam
+/// konfirmasi yang dibaca pemanggil sesudah kunci: pada atau sesudah jam mulai = templat "sudah dimulai").
 pub async fn confirm_consultation_paid_in_tx(
     conn: &mut PgConnection,
     order_id: Uuid,
     correlation_id: CorrelationId,
     context: &AuditContext,
+    now: OffsetDateTime,
 ) -> Result<PaidConfirmation, SystemTransitionError> {
     let (event, locked) = consultation_system_transition(
         &mut *conn,
@@ -476,10 +479,20 @@ pub async fn confirm_consultation_paid_in_tx(
     let patient_account_id = profile::account_id_of_patient(&mut *conn, locked.patient_id)
         .await
         .map_err(|_| SystemTransitionError::Unavailable)?;
+    // Tenaga kesehatan baru saja dinilai siap melayani di transaksi ini (butir 3.4 langkah 5); tidak ada = rusak.
+    let practitioner_account_id =
+        practitioner::account_of_health_worker(&mut *conn, session.health_worker_id)
+            .await
+            .map_err(|_| SystemTransitionError::Unavailable)?
+            .ok_or(SystemTransitionError::Corrupt)?;
     Ok(PaidConfirmation {
         event,
         partner_notified: false,
         patient_account_id,
+        practitioner: Some(PractitionerNotice {
+            account_id: practitioner_account_id,
+            session_started: now >= session.scheduled_start_at,
+        }),
     })
 }
 

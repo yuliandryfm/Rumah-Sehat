@@ -45,6 +45,7 @@ import { BiayaPembayaran } from "./BiayaPembayaran.tsx";
 import { DaftarKeuanganRekanan } from "./DaftarKeuanganRekanan.tsx";
 import { DetailKeuanganRekanan } from "./DetailKeuanganRekanan.tsx";
 import { PengaturanPajak } from "./PengaturanPajak.tsx";
+import { periksaTabelRingkas } from "../tabel-ringkas-uji.ts";
 
 vi.mock("next/navigation", () => ({ usePathname: () => "/rekanan-keuangan", useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }) }));
 
@@ -237,8 +238,9 @@ describe("DaftarKeuanganRekanan", () => {
     const tabel = await screen.findByRole("table", { name: "Keuangan rekanan" });
     expect(within(tabel).getByText("Bank Contoh •••• 4567")).toBeTruthy();
     expect(within(tabel).getByText("Menunggu persetujuan")).toBeTruthy();
-    expect(within(tabel).getByText("Profil pajak belum diisi")).toBeTruthy();
-    expect(within(tabel).getByText("Belum ada rekening Aktif")).toBeTruthy();
+    // Pajak dan rekening tampil dua kali di DOM: kolomnya (desktop) dan ringkasan berlabel (ponsel, TD-1501).
+    expect(within(tabel).getAllByText("Profil pajak belum diisi")).toHaveLength(2);
+    expect(within(tabel).getAllByText("Belum ada rekening Aktif")).toHaveLength(2);
     expect(await pelanggaranA11y(container)).toEqual([]);
     fireEvent.change(screen.getByLabelText("Cari nama rekanan atau kota"), { target: { value: "bandung" } });
     expect(within(tabel).queryByText("Klinik Sehat Sentosa")).toBeNull();
@@ -967,5 +969,34 @@ describe("BiayaPembayaran segmen pasien (TD-749(g), AB-12)", () => {
     expect(screen.getByRole("button", { name: "Korporat" }).getAttribute("aria-pressed")).toBe("true");
     expect(screen.queryByRole("radio", { name: /^Metode lain/ })).toBeNull();
     expect(screen.getByText("Perlakuan PPN biaya layanan pembayaran belum diisi")).toBeTruthy();
+  });
+});
+
+// trace: TD-1501 (tabel keuangan rekanan di ponsel 390 px, pola tabel ringkas KEPUTUSAN-2220)
+describe("tabel keuangan rekanan di ponsel", () => {
+  test("Rekanan, Perjanjian korporat, dan Aksi tetap; rekening dan pajak berlabel di bawah nama rekanan", async () => {
+    const item: RingkasanRekanan[] = [
+      {
+        partner_id: REKANAN,
+        display_name: "Klinik Sehat Sentosa",
+        legal_name: "PT Klinik Sehat Sentosa",
+        partner_type: "clinic",
+        city_name: "Makassar",
+        lifecycle_status: "active",
+        active_bank_name: "Bank Contoh",
+        active_account_last4: "4567",
+        has_pending_account: true,
+        agreement_in_effect: true,
+        is_pkp: true,
+      },
+    ];
+    render(<DaftarKeuanganRekanan csrfToken="c" klien={klien({ daftar: () => ok(item) })} />);
+    const tabel = await screen.findByRole("table", { name: "Keuangan rekanan" });
+    periksaTabelRingkas(tabel, {
+      tetap: ["Rekanan", "Perjanjian korporat", "Aksi"],
+      sembunyi: ["Rekening settlement", "Pajak"],
+      label: ["Rekening", "Pajak"],
+    });
+    expect(tabel.querySelector(".rs-ringkas-ponsel")?.textContent).toContain("Bank Contoh •••• 4567 (ada pengajuan menunggu persetujuan)");
   });
 });

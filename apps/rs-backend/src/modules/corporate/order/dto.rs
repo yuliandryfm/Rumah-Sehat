@@ -510,6 +510,11 @@ impl From<PartnerForwarding> for CorporateOrderPartnerIntegrationDto {
 pub(super) struct BackofficeCorporateOrderListParams {
     /// Saring menurut status terkini (mis. `paid_awaiting_schedule` untuk pesanan yang menunggu jadwal); kosong = semua.
     pub(super) status: Option<CorporateOrderStatusDto>,
+    /// Cari nomor pesanan, penuh atau sebagian (mis. `PK-261220-7K3QXP` atau `7K3QXP`), tanpa membedakan huruf besar
+    /// dan kecil; 1-16 karakter huruf, angka, atau tanda hubung setelah spasi di tepi dibuang. Kosong = semua pesanan.
+    /// Pesanan tanpa nomor tidak pernah cocok (TD-850, sama dengan TD-910 di sisi HR).
+    #[param(max_length = 16, example = "7K3QXP")]
+    pub(super) q: Option<String>,
     /// Cursor dari `data.next_cursor` halaman sebelumnya (opaque).
     pub(super) cursor: Option<String>,
     /// Jumlah item (1-100, bawaan 20).

@@ -872,17 +872,17 @@ function LangkahPeserta({
                 {data.groups.length === 0 ? "Semua peserta aktif" : `Dari ${String(data.groups.length)} grup`}
               </span>
             </div>
-            <DataTable caption="Pratinjau peserta pesanan" className="kp-tabel-pratinjau kp-tabel-ringkas">
+            <DataTable caption="Pratinjau peserta pesanan" className="kp-tabel-pratinjau rs-tabel-ringkas kp-tabel-ringkas">
               <thead>
                 <tr>
                   <th scope="col">Nama</th>
-                  <th scope="col" className="kp-kol-lebar">
+                  <th scope="col" className="rs-kol-lebar">
                     Email
                   </th>
-                  <th scope="col" className="kp-kol-lebar">
+                  <th scope="col" className="rs-kol-lebar">
                     Nomor HP
                   </th>
-                  <th scope="col" className="kp-kol-lebar">
+                  <th scope="col" className="rs-kol-lebar">
                     Grup
                   </th>
                 </tr>
@@ -908,24 +908,24 @@ function LangkahPeserta({
                       <th scope="row">
                         {p.full_name}
                         {/* Ponsel (TD-1140, KEPUTUSAN-2220): kolom sekunder berlabel di bawah nama; CSS menampilkan salah satunya. */}
-                        <dl className="kp-ringkas-ponsel">
-                          <div className="kp-ringkas-ponsel__penuh">
+                        <dl className="rs-ringkas-ponsel">
+                          <div className="rs-ringkas-ponsel__penuh">
                             <dt>Email</dt>
                             <dd>{email}</dd>
                           </div>
-                          <div className="kp-ringkas-ponsel__penuh">
+                          <div className="rs-ringkas-ponsel__penuh">
                             <dt>Nomor HP</dt>
                             <dd>{hp}</dd>
                           </div>
-                          <div className="kp-ringkas-ponsel__penuh">
+                          <div className="rs-ringkas-ponsel__penuh">
                             <dt>Grup</dt>
                             <dd>{grupP}</dd>
                           </div>
                         </dl>
                       </th>
-                      <td className="kp-kol-lebar">{email}</td>
-                      <td className="kp-kol-lebar">{hp}</td>
-                      <td className="kp-kol-lebar">{grupP}</td>
+                      <td className="rs-kol-lebar">{email}</td>
+                      <td className="rs-kol-lebar">{hp}</td>
+                      <td className="rs-kol-lebar">{grupP}</td>
                     </tr>
                   );
                 })}

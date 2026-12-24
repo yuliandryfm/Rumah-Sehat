@@ -150,14 +150,14 @@ export function DaftarGrup({ csrfToken, dihapus = false, klien, arahkan, buatId 
           />
         ) : null}
         {butir !== null && butir.length > 0 ? (
-          <DataTable framed={false} className="kp-tabel-ringkas" caption="Grup peserta perusahaan Anda, urut nama">
+          <DataTable framed={false} className="rs-tabel-ringkas kp-tabel-ringkas" caption="Grup peserta perusahaan Anda, urut nama">
             <thead>
               <tr>
                 <th scope="col">Nama grup</th>
-                <th scope="col" className="kp-kol-lebar">
+                <th scope="col" className="rs-kol-lebar">
                   Anggota
                 </th>
-                <th scope="col" className="kp-kol-lebar">
+                <th scope="col" className="rs-kol-lebar">
                   Terakhir diubah
                 </th>
                 <ChevronHeader />
@@ -176,19 +176,19 @@ export function DaftarGrup({ csrfToken, dihapus = false, klien, arahkan, buatId 
                       </Link>
                     </span>
                     {/* Ponsel (TD-1140, KEPUTUSAN-2220): anggota dan waktu ubah berlabel di bawah nama grup. */}
-                    <dl className="kp-ringkas-ponsel">
+                    <dl className="rs-ringkas-ponsel">
                       <div>
                         <dt>Anggota</dt>
                         <dd className="kp-angka">{g.member_count} peserta</dd>
                       </div>
-                      <div className="kp-ringkas-ponsel__penuh">
+                      <div className="rs-ringkas-ponsel__penuh">
                         <dt>Terakhir diubah</dt>
                         <dd className="kp-angka">{formatWib(g.updated_at)}</dd>
                       </div>
                     </dl>
                   </td>
-                  <td className="kp-angka kp-kol-lebar">{g.member_count} peserta</td>
-                  <td className="kp-angka kp-kol-lebar">{formatWib(g.updated_at)}</td>
+                  <td className="kp-angka rs-kol-lebar">{g.member_count} peserta</td>
+                  <td className="kp-angka rs-kol-lebar">{formatWib(g.updated_at)}</td>
                   <ChevronCell />
                 </ClickableRow>
               ))}

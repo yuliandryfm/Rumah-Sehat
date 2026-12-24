@@ -336,8 +336,9 @@ pub(super) struct PatientSlotDto {
     /// Zona waktu lokasi rekanan (nama IANA) untuk menampilkan jam dan labelnya, misalnya "WITA" (AB-40).
     #[schema(example = "Asia/Makassar")]
     time_zone: String,
-    /// Sisa kuota menurut salinan jadwal terakhir dari rekanan; `null` = rekanan tidak mengirim kuota. Ketersediaan
-    /// akhir diperiksa ke sistem rekanan saat memesan (KU-09).
+    /// Sisa kuota menurut salinan jadwal terakhir dari rekanan, dikurangi slot yang sedang ditahan pesanan lain yang
+    /// belum dibayar (slot yang habis tidak tampil); `null` = rekanan tidak mengirim kuota. Ketersediaan akhir
+    /// diperiksa ke sistem rekanan saat memesan (KU-09).
     #[schema(required, example = 3)]
     available_count: Option<i32>,
 }

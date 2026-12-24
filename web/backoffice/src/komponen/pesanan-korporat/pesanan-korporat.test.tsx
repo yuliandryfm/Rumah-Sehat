@@ -13,6 +13,7 @@ import {
   type PesananKorporat,
 } from "../../lib/pesanan-korporat/klien.ts";
 import {
+  cariNomorSah,
   formatJadwal,
   keteranganIntegrasi,
   labelSebabUbahJadwal,
@@ -222,6 +223,13 @@ describe("model dan klien pesanan korporat backoffice", () => {
   });
 });
 
+/** Menekan Enter di kotak cari: kirim formulir pencarian yang memuatnya. */
+function kirimFormulir(kotak: HTMLElement): void {
+  const form = kotak.closest("form");
+  if (form === null) throw new Error("kotak cari tidak berada di dalam formulir");
+  fireEvent.submit(form);
+}
+
 describe("DaftarPesananKorporat", () => {
   test("klinik tanpa integrasi aktif ditandai 'Tidak diteruskan otomatis' dengan status integrasinya; tanpa pelanggaran a11y", async () => {
     const daftar = vi.fn(() =>
@@ -250,7 +258,7 @@ describe("DaftarPesananKorporat", () => {
     );
     const { container } = render(<DaftarPesananKorporat csrfToken="c" status="paid_awaiting_schedule" klien={klien({ daftar })} />);
     await screen.findByText("PT Sentosa Abadi");
-    expect(daftar).toHaveBeenCalledWith("paid_awaiting_schedule", undefined);
+    expect(daftar).toHaveBeenCalledWith("paid_awaiting_schedule", undefined, undefined);
     const baris = screen.getByText("PT Sentosa Abadi").closest("tr");
     if (baris === null) throw new Error("baris tidak ada");
     expect(within(baris).getByText("Tidak diteruskan otomatis")).toBeTruthy();
@@ -275,7 +283,7 @@ describe("DaftarPesananKorporat", () => {
     expect(screen.queryByText("Ada pesanan yang tidak diteruskan otomatis")).toBeNull();
     fireEvent.change(screen.getByLabelText("Status"), { target: { value: "scheduled" } });
     await waitFor(() => {
-      expect(daftar).toHaveBeenLastCalledWith("scheduled", undefined);
+      expect(daftar).toHaveBeenLastCalledWith("scheduled", undefined, undefined);
     });
   });
 
@@ -306,6 +314,100 @@ describe("DaftarPesananKorporat", () => {
     expect(within(lancar).queryByText("Perlu tindak lanjut")).toBeNull();
     expect(screen.getByText(/^1 pesanan di daftar ini belum diterima sistem klinik/)).toBeTruthy();
     expect(await pelanggaranA11y(container)).toEqual([]);
+  });
+
+  // trace: TD-850 (nomor pesanan tampil dan dapat dicari di layar pesanan korporat Back Office; padanan TD-910 sisi HR)
+  test("nomor pesanan tampil di bawah nama perusahaan; pesanan lama tanpa nomor tidak menampilkan baris nomor", async () => {
+    const daftar = vi.fn(() =>
+      ok({
+        items: [
+          pesanan({ order_number: "PK-261220-7K3QXP" }),
+          pesanan({ corporate_order_id: "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2d", company_legal_name: "PT Lama Abadi", order_number: null }),
+        ],
+        hasMore: false,
+        nextCursor: null,
+      }),
+    );
+    render(<DaftarPesananKorporat csrfToken="c" klien={klien({ daftar })} />);
+    const baris = (await screen.findByText("PK-261220-7K3QXP")).closest("th");
+    expect(baris?.textContent).toContain("PT Contoh Sejahtera");
+    expect(baris?.textContent).toContain("Paket MCU dasar");
+    expect(within(screen.getByRole("rowheader", { name: /PT Lama Abadi/ })).queryByText(/^PK-/)).toBeNull();
+  });
+
+  test("cari nomor: huruf kecil dan spasi dikirim apa adanya ke server (server yang menaikkan huruf), digabung dengan saringan status", async () => {
+    const daftar = vi.fn(() => ok({ items: [pesanan({ order_number: "PK-261220-7K3QXP" })], hasMore: false, nextCursor: null }));
+    render(<DaftarPesananKorporat csrfToken="c" jedaCari={1} klien={klien({ daftar })} />);
+    await screen.findByText("PK-261220-7K3QXP");
+    expect(daftar).toHaveBeenLastCalledWith(undefined, undefined, undefined);
+    fireEvent.change(screen.getByLabelText("Status"), { target: { value: "scheduled" } });
+    await waitFor(() => {
+      expect(daftar).toHaveBeenLastCalledWith("scheduled", undefined, undefined);
+    });
+    fireEvent.change(screen.getByRole("searchbox", { name: "Nomor pesanan" }), { target: { value: " 7k3qxp " } });
+    await waitFor(() => {
+      expect(daftar).toHaveBeenLastCalledWith("scheduled", undefined, "7k3qxp");
+    });
+    // Mengosongkan kotak mengembalikan daftar tanpa pencarian.
+    fireEvent.change(screen.getByRole("searchbox", { name: "Nomor pesanan" }), { target: { value: "" } });
+    await waitFor(() => {
+      expect(daftar).toHaveBeenLastCalledWith("scheduled", undefined, undefined);
+    });
+  });
+
+  test("cari nomor: Enter mengirim seketika; hasil kosong = keadaan kosong khusus nomor; 'Muat lebih banyak' mempertahankan nomor", async () => {
+    const daftar = vi.fn((_s?: string, cursor?: string, nomor?: string) =>
+      ok(
+        nomor === "PK-000000-000000"
+          ? { items: [], hasMore: false, nextCursor: null }
+          : { items: [pesanan({ order_number: "PK-261220-7K3QXP" })], hasMore: cursor === undefined, nextCursor: cursor === undefined ? "k2" : null },
+      ),
+    );
+    render(<DaftarPesananKorporat csrfToken="c" jedaCari={60_000} klien={klien({ daftar })} />);
+    await screen.findByText("PK-261220-7K3QXP");
+    const kotak = screen.getByRole("searchbox", { name: "Nomor pesanan" });
+    fireEvent.change(kotak, { target: { value: "PK-261220" } });
+    kirimFormulir(kotak);
+    await waitFor(() => {
+      expect(daftar).toHaveBeenLastCalledWith(undefined, undefined, "PK-261220");
+    });
+    fireEvent.click(await screen.findByRole("button", { name: "Muat lebih banyak" }));
+    await waitFor(() => {
+      expect(daftar).toHaveBeenLastCalledWith(undefined, "k2", "PK-261220");
+    });
+    fireEvent.change(kotak, { target: { value: "PK-000000-000000" } });
+    kirimFormulir(kotak);
+    expect(await screen.findByRole("heading", { name: "Tidak ada pesanan dengan nomor itu" })).toBeTruthy();
+  });
+
+  test("negatif: teks yang pasti bukan nomor (karakter pola, spasi di tengah, lebih dari 16 karakter) tidak dikirim; petunjuk tampil", async () => {
+    expect(["", "  ", "7K3QXP", "PK-261220-7K3QXP", " pk-261220 "].map(cariNomorSah)).toEqual([true, true, true, true, true]);
+    expect(["PK%", "PK_1", "PK 26", "PK-261220-7K3QXPX", "Ä7K3", "<b>"].map(cariNomorSah)).toEqual([false, false, false, false, false, false]);
+    const daftar = vi.fn(() => ok({ items: [pesanan({ order_number: "PK-261220-7K3QXP" })], hasMore: false, nextCursor: null }));
+    render(<DaftarPesananKorporat csrfToken="c" jedaCari={1} klien={klien({ daftar })} />);
+    await screen.findByText("PK-261220-7K3QXP");
+    const kotak = screen.getByRole("searchbox", { name: "Nomor pesanan" });
+    fireEvent.change(kotak, { target: { value: "PK%" } });
+    kirimFormulir(kotak);
+    expect(await screen.findByText("Nomor pesanan hanya berisi huruf, angka, dan tanda hubung.")).toBeTruthy();
+    expect(kotak.getAttribute("aria-invalid")).toBe("true");
+    await new Promise((r) => setTimeout(r, 30));
+    expect(daftar).toHaveBeenCalledTimes(1);
+  });
+
+  test("negatif: klien membuang q kosong; q dikirim sebagai parameter ter-encode (bukan disisipkan ke jalur)", async () => {
+    const dipanggil: string[] = [];
+    const f = vi.fn((r: Request) => {
+      dipanggil.push(new URL(r.url).pathname + new URL(r.url).search);
+      return json(200, amplopDaftar([], { has_more: false }));
+    });
+    const k = buatKlienPesananKorporat("c", { fetch: f as unknown as typeof fetch, basis: "http://bff.invalid/bff" });
+    await k.daftar(undefined, undefined, "   ");
+    await k.daftar("scheduled", "kur", "PK-261220");
+    expect(dipanggil).toEqual([
+      "/bff/backoffice/v1/corporate-orders?limit=20",
+      "/bff/backoffice/v1/corporate-orders?limit=20&status=scheduled&q=PK-261220&cursor=kur",
+    ]);
   });
 
   test("negatif: galat daftar tampil sebagai pesan, bukan isi respons", async () => {

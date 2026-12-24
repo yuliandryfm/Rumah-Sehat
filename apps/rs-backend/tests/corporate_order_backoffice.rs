@@ -246,6 +246,30 @@ impl World {
         (order, partner_name, partner)
     }
 
+    /// Memberi pesanan `order` nomor `PK-<tanggal WIB hari ini>-<6 karakter acak>` (pola jalur konfirmasi,
+    /// KEPUTUSAN-1930; CHECK tanggal = tanggal WIB `created_at`). Mengembalikan nomornya.
+    async fn number(&self, order: Uuid, client: Uuid) -> String {
+        const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+        let mut b = [0u8; 6];
+        crypto::fill_random(&mut b).unwrap();
+        let suffix: String = b
+            .iter()
+            .map(|x| char::from(ALPHABET[usize::from(*x) % 32]))
+            .collect();
+        sqlx::query_scalar::<_, String>(
+            "INSERT INTO app.corporate_order_number (id, corporate_order_id, corporate_client_id, order_number) \
+             VALUES ($1, $2, $3, 'PK-' || to_char(now() AT TIME ZONE 'Asia/Jakarta', 'YYMMDD') || '-' || $4) \
+             RETURNING order_number",
+        )
+        .bind(new_id())
+        .bind(order)
+        .bind(client)
+        .bind(suffix)
+        .fetch_one(&self.app)
+        .await
+        .unwrap()
+    }
+
     /// Konfigurasi keluar klinik: klien integrasi aktif dan URL webhook aktif (rahasia tiruan; pola
     /// `corporate_order_schedule.rs`).
     async fn integrate(&self, partner: Uuid) {
@@ -379,6 +403,94 @@ async fn customer_service_sees_orders_with_the_clinic_integration_notice() {
             .await
             .is_empty()
     );
+}
+
+// trace: TD-850 (cari pesanan korporat di Back Office menurut nomor; padanan TD-910 sisi HR), US-1911 AC1
+#[tokio::test]
+async fn customer_service_finds_orders_across_companies_by_number() {
+    let w = world().await;
+    let cs = w.admin(&["customer_service"]).await;
+    let (a, b) = (w.company().await, w.company().await);
+    let (oa, _, _) = w.order(&a, "not_started", "Asia/Jakarta").await;
+    let (ob, _, _) = w.order(&b, "not_started", "Asia/Jakarta").await;
+    let (unnumbered, _, _) = w.order(&a, "not_started", "Asia/Jakarta").await;
+    let na = w.number(oa, a.client).await;
+    let nb = w.number(ob, b.client).await;
+
+    let ids = |r: &Resp| -> Vec<String> {
+        r.json()["data"]["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|i| i["corporate_order_id"].as_str().unwrap().to_string())
+            .collect()
+    };
+    // Nomor penuh menemukan tepat satu pesanan (perusahaan mana pun), dan nomornya ikut di responsnya.
+    for (n, order) in [(&na, oa), (&nb, ob)] {
+        let r = w.get("admin", &cs, &format!("{LIST}?q={n}")).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        assert_eq!(ids(&r), [order.hyphenated().to_string()], "{}", r.body);
+        assert_eq!(r.json()["data"]["items"][0]["order_number"], n.as_str());
+    }
+    // Akhiran huruf kecil dengan spasi di tepi, digabung dengan saringan status.
+    let tail = nb[10..].to_ascii_lowercase();
+    let r = w
+        .get(
+            "admin",
+            &cs,
+            &format!("{LIST}?q=%20{tail}%20&status=awaiting_payment"),
+        )
+        .await;
+    assert_eq!(ids(&r), [ob.hyphenated().to_string()], "{}", r.body);
+    // Saringan status lain: pesanan itu tidak ada (nomor tidak melonggarkan saringan).
+    let r = w
+        .get("admin", &cs, &format!("{LIST}?q={nb}&status=scheduled"))
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert!(ids(&r).is_empty());
+    // Awalan bersama (tanggal hari ini) dengan halaman 1 item: kursor mempertahankan saringan; pesanan tanpa nomor
+    // tidak pernah ikut.
+    let prefix = &na[..9];
+    let mut seen = Vec::new();
+    let mut cursor: Option<String> = None;
+    for _ in 0..500 {
+        let path = match &cursor {
+            None => format!("{LIST}?q={prefix}&limit=100"),
+            Some(c) => format!("{LIST}?q={prefix}&limit=100&cursor={c}"),
+        };
+        let r = w.get("admin", &cs, &path).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        seen.extend(ids(&r));
+        if r.json()["data"]["has_more"] != Value::Bool(true) {
+            break;
+        }
+        cursor = r.json()["data"]["next_cursor"].as_str().map(str::to_owned);
+    }
+    assert!(seen.contains(&oa.hyphenated().to_string()));
+    assert!(seen.contains(&ob.hyphenated().to_string()));
+    assert!(!seen.contains(&unnumbered.hyphenated().to_string()));
+    // Nomor yang tidak ada = 200 kosong.
+    let r = w
+        .get("admin", &cs, &format!("{LIST}?q=PK-000000-000000"))
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert!(ids(&r).is_empty());
+    // Kosong (hanya spasi) = tanpa saringan.
+    let r = w.get("admin", &cs, &format!("{LIST}?q=%20%20")).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    // Negatif isian: karakter pola, karakter di luar nomor, dan lebih dari 16 karakter = 422 1001 tanpa data.
+    for bad in ["PK%25", "PK_1", "PK%2026", "PK-261220-7K3QXPX", "%C3%847K3"] {
+        let r = w.get("admin", &cs, &format!("{LIST}?q={bad}")).await;
+        assert_eq!(r.status, 422, "{bad}: {}", r.body);
+        assert_eq!(rc(&r), "1001", "{bad}");
+        assert!(!r.body.contains(&na), "{bad}");
+    }
+    // Peran lain tetap ditolak walau membawa `q`.
+    let fin = w.admin(&["finance"]).await;
+    let r = w.get("admin", &fin, &format!("{LIST}?q={na}")).await;
+    assert_eq!(r.status, 403, "{}", r.body);
+    common::assert_sukses("GET", "/backoffice/v1/corporate-orders");
+    common::assert_gagal("GET", "/backoffice/v1/corporate-orders");
 }
 
 // trace: TD-740(f), US-1911 AC1 (detail dengan zona waktu klinik untuk isian jadwal, AB-40)

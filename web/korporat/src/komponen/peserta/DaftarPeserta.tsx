@@ -393,17 +393,17 @@ export function DaftarPeserta({ csrfToken, dihapus = false, jedaCari = JEDA_CARI
           />
         ) : null}
         {butir !== null && butir.length > 0 ? (
-          <DataTable framed={false} className="kp-tabel-ringkas" caption={cari === "" ? "Peserta perusahaan Anda, urut nama" : "Hasil pencarian peserta, urut nama"}>
+          <DataTable framed={false} className="rs-tabel-ringkas kp-tabel-ringkas" caption={cari === "" ? "Peserta perusahaan Anda, urut nama" : "Hasil pencarian peserta, urut nama"}>
             <thead>
               <tr>
                 <th scope="col">Nama</th>
-                <th scope="col" className="kp-kol-lebar">
+                <th scope="col" className="rs-kol-lebar">
                   Email
                 </th>
-                <th scope="col" className="kp-kol-lebar">
+                <th scope="col" className="rs-kol-lebar">
                   Nomor HP
                 </th>
-                <th scope="col" className="kp-kol-lebar">
+                <th scope="col" className="rs-kol-lebar">
                   Grup
                 </th>
                 <ChevronHeader />
@@ -435,20 +435,20 @@ export function DaftarPeserta({ csrfToken, dihapus = false, jedaCari = JEDA_CARI
                           }
                         />
                         {/* Ponsel (TD-1140, KEPUTUSAN-2220): kolom sekunder tampil berlabel di bawah nama; CSS menampilkan salah satunya. */}
-                        <dl className="kp-ringkas-ponsel">
-                          <div className="kp-ringkas-ponsel__penuh">
+                        <dl className="rs-ringkas-ponsel">
+                          <div className="rs-ringkas-ponsel__penuh">
                             <dt>Email</dt>
                             <dd>
                               <SelKontak nilai={p.email_masked} />
                             </dd>
                           </div>
-                          <div className="kp-ringkas-ponsel__penuh">
+                          <div className="rs-ringkas-ponsel__penuh">
                             <dt>Nomor HP</dt>
                             <dd className="kp-angka">
                               <SelKontak nilai={ada(p.phone_masked) ? tampilNomorTersamar(p.phone_masked) : null} />
                             </dd>
                           </div>
-                          <div className="kp-ringkas-ponsel__penuh">
+                          <div className="rs-ringkas-ponsel__penuh">
                             <dt>Grup</dt>
                             <dd>
                               <SelGrup groups={p.groups} />
@@ -458,13 +458,13 @@ export function DaftarPeserta({ csrfToken, dihapus = false, jedaCari = JEDA_CARI
                       </span>
                     </div>
                   </td>
-                  <td className="kp-kol-lebar">
+                  <td className="rs-kol-lebar">
                     <SelKontak nilai={p.email_masked} />
                   </td>
-                  <td className="kp-angka kp-kol-lebar">
+                  <td className="kp-angka rs-kol-lebar">
                     <SelKontak nilai={ada(p.phone_masked) ? tampilNomorTersamar(p.phone_masked) : null} />
                   </td>
-                  <td className="kp-kol-lebar">
+                  <td className="rs-kol-lebar">
                     <SelGrup groups={p.groups} label="Grup peserta" />
                   </td>
                   <ChevronCell />

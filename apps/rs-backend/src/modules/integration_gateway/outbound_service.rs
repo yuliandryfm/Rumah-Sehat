@@ -1255,6 +1255,63 @@ mod tests {
         }
     }
 
+    // trace: TD-1320 (pesan "pesanan terbayar" pasien dari pekerja outbox ke webhook rekanan bertanda tangan HMAC
+    // rahasia rekanan itu), US-402 AC2, ADR-014 butir 3, KEPUTUSAN-2400 (bentuk `data` pendaftaran klinik/lab)
+    #[tokio::test]
+    async fn patient_paid_order_webhook_is_signed_with_the_partner_secret() {
+        let pki = pki();
+        let srv = server(&pki, ok("")).await;
+        let key = secret();
+        let a = adapter(
+            &pki,
+            Arc::new(FixedDialer(srv.addr)),
+            &format!("https://{HOST}/rs/webhook"),
+            key,
+            Duration::from_secs(5),
+        );
+        let data = serde_json::json!({
+            "order_kind": "clinic_registration",
+            "order_number": "RS-261223-UJI001",
+            "service_external_id": "svc-uji",
+            "service_name": "Pemeriksaan umum",
+            "slot_external_id": "slot-uji",
+            "hold_id": "H-1",
+            "schedule": {
+                "starts_at": "2027-03-01T01:00:00Z",
+                "ends_at": "2027-03-01T01:30:00Z",
+                "time_zone": "Asia/Makassar"
+            },
+            "payment_status": "paid",
+            "paid_at": "2027-02-27T03:00:00Z"
+        });
+        let d = Delivery {
+            message_type: OutboundMessageType::OrderPaid,
+            data: Sensitive::new(data.clone()),
+            ..delivery(foundation::new_id())
+        };
+        assert_eq!(
+            a.send_order(&d).await,
+            Ok(DeliveryReceipt { http_status: 200 })
+        );
+        let seen = srv.seen.lock().unwrap().clone();
+        assert_eq!(seen.len(), 1);
+        let s = &seen[0];
+        assert_eq!(s.head[HEADER_IDEMPOTENCY_KEY], d.event_id.to_string());
+        let body: Value = serde_json::from_slice(&s.body).unwrap();
+        assert_eq!(body["event_id"], d.event_id.to_string());
+        assert_eq!(body["message_type"], "order_paid");
+        assert_eq!(body["data"], data);
+        let k = HmacSha256Key::new(&key).unwrap();
+        let (ts, sig) = (&s.head[HEADER_TIMESTAMP], &s.head[HEADER_SIGNATURE]);
+        assert_eq!(
+            verify_signature(&k, ts, sig, &s.body, SystemClock.now()),
+            Ok(())
+        );
+        // Rahasia rekanan lain tidak memverifikasi tanda tangan ini.
+        let other = HmacSha256Key::new(&secret()).unwrap();
+        assert!(verify_signature(&other, ts, sig, &s.body, SystemClock.now()).is_err());
+    }
+
     #[tokio::test]
     async fn webhook_resends_carry_the_same_event_id_with_a_fresh_signature() {
         let pki = pki();

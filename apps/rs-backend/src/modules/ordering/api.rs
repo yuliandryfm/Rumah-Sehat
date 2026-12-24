@@ -30,11 +30,11 @@ pub use super::partner_message::{
 };
 pub use super::payment_link::{
     CancellationTerms, ElapsedHoldExpiry, LockedFee, LockedRegistration, PATIENT_ORDER_ENTITY,
-    PaidConfirmation, PayableKind, PayableRegistration, PriceSource, ReceiptPricing,
-    RegistrationPrice, ServicePrice, SystemTransitionError, cancellation_terms, confirm_paid_in_tx,
-    elapsed_hold_orders, expire_elapsed_hold_in_tx, expire_unpaid_in_tx, insert_price_lock_in_tx,
-    lock_payable_in_tx, lock_registration_in_tx, payable_order, payable_order_any,
-    payable_registration, price_lock_fee, receipt_pricing,
+    PaidConfirmation, PayableKind, PayableRegistration, PractitionerNotice, PriceSource,
+    ReceiptPricing, RegistrationPrice, ServicePrice, SystemTransitionError, cancellation_terms,
+    confirm_paid_in_tx, elapsed_hold_orders, expire_elapsed_hold_in_tx, expire_unpaid_in_tx,
+    insert_price_lock_in_tx, lock_payable_in_tx, lock_registration_in_tx, payable_order,
+    payable_order_any, payable_registration, price_lock_fee, receipt_pricing,
 };
 pub use super::reminder::{
     ReminderReport, ReminderSettings, run_appointment_reminders, sweep_appointment_reminders,
@@ -43,3 +43,4 @@ pub use super::service::{
     RegistrationOutbound, ScheduledPaidOrder, care_recipient_has_paid_open_order_in_tx,
     scheduled_paid_orders,
 };
+pub use super::slot_holds::active_slot_holds;

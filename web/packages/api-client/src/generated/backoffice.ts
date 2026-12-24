@@ -15266,6 +15266,13 @@ export interface operations {
             query?: {
                 /** @description Saring menurut status terkini (mis. `paid_awaiting_schedule` untuk pesanan yang menunggu jadwal); kosong = semua. */
                 status?: components["schemas"]["CorporateOrderStatusDto"];
+                /**
+                 * @description Cari nomor pesanan, penuh atau sebagian (mis. `PK-261220-7K3QXP` atau `7K3QXP`), tanpa membedakan huruf besar
+                 *     dan kecil; 1-16 karakter huruf, angka, atau tanda hubung setelah spasi di tepi dibuang. Kosong = semua pesanan.
+                 *     Pesanan tanpa nomor tidak pernah cocok (TD-850, sama dengan TD-910 di sisi HR).
+                 * @example 7K3QXP
+                 */
+                q?: string;
                 /** @description Cursor dari `data.next_cursor` halaman sebelumnya (opaque). */
                 cursor?: string;
                 /** @description Jumlah item (1-100, bawaan 20). */
@@ -15304,7 +15311,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Parameter tidak valid (status, cursor, atau limit). */
+            /** @description Parameter tidak valid (status, `q` bukan nomor pesanan, cursor, atau limit). */
             422: {
                 headers: {
                     [name: string]: unknown;

@@ -582,23 +582,23 @@ function LangkahPeriksa({
           </div>
         )}
       </div>
-      <DataTable caption="Hasil pemeriksaan per baris berkas" className="kp-impor__tabel kp-tabel-ringkas">
+      <DataTable caption="Hasil pemeriksaan per baris berkas" className="kp-impor__tabel rs-tabel-ringkas kp-tabel-ringkas">
         <thead>
           <tr>
             <th scope="col" className="rs-dt__num">
               Baris
             </th>
-            <th scope="col" className="kp-kol-lebar">
+            <th scope="col" className="rs-kol-lebar">
               Status
             </th>
             <th scope="col">Nama</th>
-            <th scope="col" className="kp-kol-lebar">
+            <th scope="col" className="rs-kol-lebar">
               Email
             </th>
-            <th scope="col" className="kp-kol-lebar">
+            <th scope="col" className="rs-kol-lebar">
               Nomor HP
             </th>
-            <th scope="col" className="kp-kol-lebar">
+            <th scope="col" className="rs-kol-lebar">
               Keterangan
             </th>
           </tr>
@@ -643,18 +643,18 @@ function BarisPratinjau({ r, adaGrup }: { r: BarisImpor; adaGrup: boolean }) {
   return (
     <tr data-status={status}>
       <td className="rs-dt__num">{r.row_number}</td>
-      <td className="kp-kol-lebar">{lencana}</td>
+      <td className="rs-kol-lebar">{lencana}</td>
       <td className="kp-impor__nama">
         {r.full_name === null ? kosong : <span>{r.full_name}</span>}
         {/* TD-1120 ponsel (<600 px): status, keterangan, email, dan nomor HP berlabel di bawah nama (pola KEPUTUSAN-1882),
             tanpa gulir menyamping yang menyembunyikan alasan penolakan. */}
-        <dl className="kp-ringkas-ponsel">
+        <dl className="rs-ringkas-ponsel">
           <div>
             <dt>Status</dt>
             <dd>{lencana}</dd>
           </div>
           {ket.length === 0 ? null : (
-            <div className="kp-ringkas-ponsel__penuh kp-impor__ket">
+            <div className="rs-ringkas-ponsel__penuh kp-impor__ket">
               <dt>Keterangan</dt>
               <dd>
                 <ul>
@@ -665,19 +665,19 @@ function BarisPratinjau({ r, adaGrup }: { r: BarisImpor; adaGrup: boolean }) {
               </dd>
             </div>
           )}
-          <div className="kp-ringkas-ponsel__penuh">
+          <div className="rs-ringkas-ponsel__penuh">
             <dt>Email</dt>
             <dd>{r.email_masked ?? "-"}</dd>
           </div>
-          <div className="kp-ringkas-ponsel__penuh">
+          <div className="rs-ringkas-ponsel__penuh">
             <dt>Nomor HP</dt>
             <dd>{r.phone_masked ?? "-"}</dd>
           </div>
         </dl>
       </td>
-      <td className="kp-kol-lebar">{r.email_masked ?? kosong}</td>
-      <td className="kp-kol-lebar">{r.phone_masked ?? kosong}</td>
-      <td className="kp-impor__ket kp-kol-lebar">
+      <td className="rs-kol-lebar">{r.email_masked ?? kosong}</td>
+      <td className="rs-kol-lebar">{r.phone_masked ?? kosong}</td>
+      <td className="kp-impor__ket rs-kol-lebar">
         {ket.length === 0 ? (
           kosong
         ) : (

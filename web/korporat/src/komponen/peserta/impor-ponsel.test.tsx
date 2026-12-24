@@ -1,4 +1,4 @@
-// TD-1120: hasil per baris impor di ponsel (<600 px). Kolom sekunder berkelas `kp-kol-lebar` (disembunyikan CSS di
+// TD-1120: hasil per baris impor di ponsel (<600 px). Kolom sekunder berkelas `rs-kol-lebar` (disembunyikan CSS di
 // ponsel), sedangkan sel Nama memuat status, keterangan, email, dan nomor HP berlabel (dl) sehingga alasan penolakan
 // tetap terbaca tanpa gulir menyamping. jsdom tidak menerapkan media query: yang diuji struktur dan isinya.
 import type React from "react";
@@ -68,7 +68,7 @@ async function pelanggaranA11y(wadah: HTMLElement): Promise<string[]> {
 }
 
 describe("hasil per baris impor di ponsel (TD-1120)", () => {
-  test("kolom sekunder ditandai kp-kol-lebar; sel Nama memuat status, keterangan, email, dan nomor HP berlabel", async () => {
+  test("kolom sekunder ditandai rs-kol-lebar; sel Nama memuat status, keterangan, email, dan nomor HP berlabel", async () => {
     const klien: KlienImpor = { pratinjau: () => ok(pratinjau), konfirmasi: tidakDipakai };
     const { container } = render(<ImporPeserta csrfToken="c" klien={klien} klienGrup={klienGrup} buatId={() => "x"} />, dalamMain);
     fireEvent.change(screen.getByLabelText("Pilih berkas Excel atau CSV"), {
@@ -77,11 +77,11 @@ describe("hasil per baris impor di ponsel (TD-1120)", () => {
     fireEvent.click(screen.getByRole("button", { name: /Periksa berkas/ }));
     await screen.findByRole("heading", { name: "Periksa hasil" });
     const tabel = screen.getByRole("table", { name: "Hasil pemeriksaan per baris berkas" });
-    expect(tabel.classList.contains("kp-tabel-ringkas")).toBe(true);
+    expect(tabel.classList.contains("rs-tabel-ringkas")).toBe(true);
     // Hanya Baris dan Nama yang tetap tampil di ponsel; desktop tetap enam kolom dengan urutan yang sama.
     const kepala = within(tabel).getAllByRole("columnheader");
     expect(kepala.map((h) => h.textContent)).toEqual(["Baris", "Status", "Nama", "Email", "Nomor HP", "Keterangan"]);
-    expect(kepala.filter((h) => !h.classList.contains("kp-kol-lebar")).map((h) => h.textContent)).toEqual(["Baris", "Nama"]);
+    expect(kepala.filter((h) => !h.classList.contains("rs-kol-lebar")).map((h) => h.textContent)).toEqual(["Baris", "Nama"]);
 
     const [, baru, galat] = within(tabel).getAllByRole("row");
     if (baru === undefined || galat === undefined) throw new Error("baris hasil tidak lengkap");
@@ -91,13 +91,13 @@ describe("hasil per baris impor di ponsel (TD-1120)", () => {
       return sel;
     };
     const pasangan = (sel: HTMLElement) =>
-      [...sel.querySelectorAll(".kp-ringkas-ponsel > div")].map((d) => `${d.querySelector("dt")?.textContent ?? ""}=${d.querySelector("dd")?.textContent ?? ""}`);
+      [...sel.querySelectorAll(".rs-ringkas-ponsel > div")].map((d) => `${d.querySelector("dt")?.textContent ?? ""}=${d.querySelector("dd")?.textContent ?? ""}`);
     expect(pasangan(selNama(galat))).toEqual(["Status=✕Perlu diperbaiki", "Keterangan=Email formatnya tidak sesuai", "Email=-", "Nomor HP=-"]);
     // Baris tanpa keterangan tidak menampilkan label Keterangan kosong di ponsel.
     expect(pasangan(selNama(baru))).toEqual(["Status=✓Peserta baru", "Email=r***@contoh.co.id", "Nomor HP=****9001"]);
     // Sel yang disembunyikan di ponsel tetap berisi data untuk desktop.
     const selGalat = within(galat).getAllByRole("cell");
-    expect(selGalat.filter((s) => s.classList.contains("kp-kol-lebar")).map((s) => s.textContent)).toEqual([
+    expect(selGalat.filter((s) => s.classList.contains("rs-kol-lebar")).map((s) => s.textContent)).toEqual([
       "✕Perlu diperbaiki",
       "-",
       "-",

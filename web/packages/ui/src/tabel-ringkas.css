@@ -1,0 +1,45 @@
+/*
+ * Pola tabel ringkas ponsel (KEPUTUSAN-2220, dipindah dari web/korporat ke @rs/ui oleh TD-1501; dipakai web korporat
+ * dan Back Office). Di bawah 600 px struktur tabel dipertahankan, kolom sekunder (`.rs-kol-lebar`) disembunyikan dan
+ * isinya tampil berlabel (`dl.rs-ringkas-ponsel`) di bawah sel utama, tanpa gulir menyamping yang menyembunyikan kolom
+ * penting. Kolom kunci (mis. Status, Aksi) tidak diberi `.rs-kol-lebar` sehingga selalu terlihat. Desktop tidak
+ * berubah: `dl` tersembunyi di atas 599 px, dan di ponsel kolom yang disembunyikan tidak dibaca ganda oleh pembaca
+ * layar (display: none pada keduanya sesuai ukuran layar).
+ *
+ * Pakai:
+ *   <table class="rs-tabel-ringkas">                        (DataTable: className="rs-tabel-ringkas")
+ *     <th class="rs-kol-lebar"> dan <td class="rs-kol-lebar"> untuk kolom sekunder
+ *     di sel utama: <dl class="rs-ringkas-ponsel"><div><dt>Label</dt><dd>Nilai</dd></div> ...</dl>
+ *     <div class="rs-ringkas-ponsel__penuh"> untuk butir yang mengambil satu baris penuh
+ *
+ * Varian `.rs-tabel-ringkas--aksi-bawah`: baris menjadi kisi dua lapis (sel utama + status, lalu `.rs-sel-aksi` satu
+ * baris penuh di bawahnya) untuk tabel yang aksinya berupa beberapa tombol dan tidak muat di kolom sempit.
+ * Hanya memakai token dari tokens.css; pasangan warna sama dengan yang sudah tercakup K1 dan K2.
+ */
+.rs-ringkas-ponsel { display: none; }
+@media (max-width: 599px) {
+  .rs-tabel-ringkas.rs-dt { min-width: 0; }
+  .rs-tabel-ringkas .rs-kol-lebar { display: none; }
+  .rs-tabel-ringkas .rs-badge { white-space: nowrap; }
+  .rs-ringkas-ponsel { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1) var(--s4); margin: var(--s2) 0 0; font-size: var(--t-body-sm-size); line-height: var(--t-body-sm-line); font-weight: var(--t-body-weight); }
+  .rs-tabel-ringkas tbody :is(th, td) { vertical-align: top; } /* nomor baris, status, dan panah sejajar baris pertama */
+  .rs-ringkas-ponsel > div { display: flex; flex-wrap: wrap; align-items: center; gap: 2px var(--s2); min-width: 0; }
+  .rs-ringkas-ponsel > .rs-ringkas-ponsel__penuh { flex-basis: 100%; align-items: baseline; }
+  .rs-ringkas-ponsel dt { flex: none; color: var(--c-text-secondary); } /* K2 */
+  .rs-ringkas-ponsel dd { margin: 0; min-width: 0; color: var(--c-text-primary); overflow-wrap: anywhere; } /* K1 */
+
+  /* Varian aksi-bawah: tabel menjadi blok, header tabel tetap ada untuk pembaca layar, baris menjadi kisi. */
+  .rs-tabel-ringkas--aksi-bawah, .rs-tabel-ringkas--aksi-bawah tbody { display: block; width: 100%; }
+  .rs-tabel-ringkas--aksi-bawah thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .rs-tabel-ringkas--aksi-bawah tbody tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--s3); row-gap: var(--s2); align-items: start; padding: var(--s3) var(--s4); border-top: 1px solid var(--c-border-divider); }
+  .rs-tabel-ringkas--aksi-bawah tbody tr:first-child { border-top: 0; }
+  .rs-tabel-ringkas--aksi-bawah tbody tr > * { display: block; height: auto; min-width: 0; padding: 0; border: 0; background: transparent; white-space: normal; }
+  .rs-tabel-ringkas--aksi-bawah tbody tr > :first-child, .rs-tabel-ringkas--aksi-bawah tbody tr > :last-child { padding: 0; box-shadow: none; }
+  .rs-tabel-ringkas--aksi-bawah tbody tr > .rs-sel-aksi { grid-column: 1 / -1; }
+  /* Sel utama dibuka ke kisi baris: teks utama di kolom 1 baris 1, status di kolom 2 baris 1, sisanya (sub-teks,
+     ringkasan berlabel) satu baris penuh di bawahnya. */
+  .rs-tabel-ringkas--aksi-bawah tbody tr > .rs-sel-utama { display: contents; }
+  .rs-tabel-ringkas--aksi-bawah tbody tr > .rs-sel-utama > * { grid-column: 1 / -1; margin-top: 0; }
+  .rs-tabel-ringkas--aksi-bawah tbody tr > .rs-sel-utama > a:first-child { grid-column: 1; } /* tautan utama sebaris dengan status */
+  .rs-tabel-ringkas--aksi-bawah tbody tr > .rs-sel-status { grid-column: 2; grid-row: 1; justify-self: end; max-width: 11rem; }
+}

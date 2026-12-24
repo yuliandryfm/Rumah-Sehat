@@ -13,8 +13,9 @@
 //!   kejadian dan ID akun; alamat dibaca saat kirim dan penerima diperiksa ulang (akun tenaga kesehatan aktif).
 //!
 //! Kejadian terpasang: keputusan verifikasi tenaga kesehatan oleh Verifikator (US-203 AC1/AC3, dipanggil modul
-//! `practitioner`). Kejadian sesi konsultasi baru (US-304 AC2, ADR-038 butir 11, `[USER]` KEPUTUSAN-2026) sudah
-//! tersedia untuk dipanggil modul `ordering` di transaksi konfirmasi; entitas = `patient_order.id` pesanan konsultasi.
+//! `practitioner`). Kejadian sesi konsultasi baru (US-304 AC2, ADR-038 butir 11, `[USER]` KEPUTUSAN-2026) dipanggil
+//! penerima pembayaran pasien (modul `payment`) di transaksi konfirmasi; entitas = `patient_order.id` pesanan
+//! konsultasi.
 //!
 //! Isi tanpa data kesehatan, nama pasien, keluhan, kode alasan, atau nomor STR/SIP (AB-73, API-05, M-10): rincian
 //! dibaca di aplikasi setelah login. Tidak mencatat audit (PRD US-1003 "Audit: tidak ada aksi sensitif"); tidak pernah

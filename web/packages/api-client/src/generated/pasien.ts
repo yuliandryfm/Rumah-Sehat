@@ -3407,8 +3407,9 @@ export interface components {
         PatientSlotDto: {
             /**
              * Format: int32
-             * @description Sisa kuota menurut salinan jadwal terakhir dari rekanan; `null` = rekanan tidak mengirim kuota. Ketersediaan
-             *     akhir diperiksa ke sistem rekanan saat memesan (KU-09).
+             * @description Sisa kuota menurut salinan jadwal terakhir dari rekanan, dikurangi slot yang sedang ditahan pesanan lain yang
+             *     belum dibayar (slot yang habis tidak tampil); `null` = rekanan tidak mengirim kuota. Ketersediaan akhir
+             *     diperiksa ke sistem rekanan saat memesan (KU-09).
              * @example 3
              */
             available_count: number | null;

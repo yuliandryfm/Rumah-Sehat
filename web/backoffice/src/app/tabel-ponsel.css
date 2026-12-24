@@ -1,0 +1,27 @@
+/*
+ * Tabel Back Office di ponsel (TD-1501): melengkapi pola tabel ringkas `@rs/ui/tabel-ringkas.css` (KEPUTUSAN-2220)
+ * untuk tabel `.bo-tabel`: padding sel lebih rapat, teks panjang membungkus (tanpa memperlebar bungkus tabel), dan
+ * pemisah baris varian aksi-bawah memakai garis kartu Back Office. Desktop tidak berubah (semua aturan ponsel di bawah
+ * 600 px). Berkas terpisah dari backoffice.css supaya perubahan kerangka halaman tidak bertabrakan.
+ */
+.bo-nomor-pesanan { font-variant-numeric: tabular-nums; letter-spacing: 0.02em; }
+@media (max-width: 599px) {
+  .bo-tabel.rs-tabel-ringkas :is(th, td) { padding: 10px 8px; }
+  /* Teks panjang (nomor, referensi, ID) membungkus di sel utama; sel lencana dan tombol tidak boleh dipecah per huruf. */
+  .bo-tabel.rs-tabel-ringkas tbody :is(th[scope="row"], .rs-sel-utama) { overflow-wrap: anywhere; }
+  .bo-tabel.rs-tabel-ringkas td:not(.rs-sel-aksi) .rs-btn { white-space: nowrap; }
+  .bo-tabel.rs-tabel-ringkas .rs-sel-status .bo-penanda { justify-content: flex-end; }
+  .bo-tabel.rs-tabel-ringkas th:first-child, .bo-tabel.rs-tabel-ringkas td:first-child { padding-left: 12px; }
+  .bo-tabel.rs-tabel-ringkas th:last-child, .bo-tabel.rs-tabel-ringkas td:last-child { padding-right: 12px; }
+  .bo-tabel.rs-tabel-ringkas tbody :is(th, td) { height: auto; }
+  .bo-tabel.rs-tabel-ringkas .bo-sel-ref { white-space: normal; }
+  .bo-tabel.rs-tabel-ringkas .rs-ringkas-ponsel { font-weight: 400; }
+  .bo-tabel.rs-tabel-ringkas .rs-ringkas-ponsel .bo-angka { white-space: normal; }
+  .bo-tabel.rs-tabel-ringkas thead th { white-space: normal; }
+  /* Lencana berlabel panjang (mis. "Perjanjian korporat tidak berlaku") membungkus daripada melebarkan kolom. */
+  .bo-tabel.rs-tabel-ringkas .rs-badge { white-space: normal; text-align: left; border-radius: 12px; }
+  .bo-tabel.rs-tabel-ringkas--aksi-bawah tbody tr { padding: 12px 14px; border-top-color: var(--c-bo4h-garis); }
+  .bo-tabel.rs-tabel-ringkas--aksi-bawah tbody tr > :is(th, td) { padding: 0; }
+  .bo-tabel.rs-tabel-ringkas--aksi-bawah tbody tr > .rs-sel-aksi { text-align: left; }
+  .bo-tabel.rs-tabel-ringkas--aksi-bawah tbody tr:hover > :first-child { box-shadow: none; }
+}

@@ -11,6 +11,19 @@ export function saringanStatusDariUrl(nilai: string | string[] | undefined): Sta
   return typeof nilai === "string" && (STATUS_PESANAN as readonly string[]).includes(nilai) ? (nilai as StatusPesanan) : undefined;
 }
 
+/** Panjang pencarian nomor pesanan paling banyak: sepanjang nomor penuh `PK-YYMMDD-XXXXXX` (TD-850, sama dengan server). */
+export const PANJANG_CARI_NOMOR_MAKS = 16;
+
+/**
+ * Teks pencarian nomor pesanan yang diterima server (TD-850): kosong, atau huruf dan angka ASCII serta tanda hubung,
+ * paling banyak {@link PANJANG_CARI_NOMOR_MAKS} karakter setelah spasi di tepi dibuang. Di luar itu server menjawab
+ * 422, jadi teks yang pasti ditolak tidak dikirim.
+ */
+export const cariNomorSah = (teks: string): boolean => {
+  const t = teks.trim();
+  return t.length <= PANJANG_CARI_NOMOR_MAKS && /^[A-Za-z0-9-]*$/.test(t);
+};
+
 /** Status integrasi klinik persis DD A5.1 (US-1405): Belum, Uji, Aktif, Terganggu, Nonaktif. Tidak dikenal tampil apa adanya. */
 const STATUS_INTEGRASI: Readonly<Record<string, string>> = {
   not_started: "Belum",

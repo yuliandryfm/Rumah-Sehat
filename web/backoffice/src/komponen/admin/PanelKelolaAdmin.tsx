@@ -19,6 +19,7 @@ import {
   type KodeSubPeran,
 } from "../../lib/admin/model.ts";
 import { Halaman } from "../Halaman.tsx";
+import { RingkasPonsel } from "../RingkasPonsel.tsx";
 import { DialogBatalkanUndangan, DialogNonaktifkanAdmin, DialogTambahAdmin, DialogUbahAplikasi } from "./DialogAkunAdmin.tsx";
 
 export interface PanelKelolaAdminProps {
@@ -242,31 +243,53 @@ export function PanelKelolaAdmin({ csrfToken, klien }: PanelKelolaAdminProps) {
       {muat.s === "siap" ? (
         <Card>
           <div className="bo-tabel-bungkus">
-            <table className="bo-tabel">
+            <table className="bo-tabel rs-tabel-ringkas rs-tabel-ringkas--aksi-bawah">
               <caption className="bo-sr">Akun admin Ruang Sehat</caption>
               <thead>
                 <tr>
                   <th scope="col">Nama</th>
-                  <th scope="col">Email</th>
+                  <th scope="col" className="rs-kol-lebar">
+                    Email
+                  </th>
                   <th scope="col">Status</th>
-                  <th scope="col">Sub-peran</th>
-                  <th scope="col">Aplikasi</th>
+                  <th scope="col" className="rs-kol-lebar">
+                    Sub-peran
+                  </th>
+                  <th scope="col" className="rs-kol-lebar">
+                    Aplikasi
+                  </th>
                   <th scope="col">Aksi</th>
                 </tr>
               </thead>
               <tbody>
                 {muat.akun.map((a) => (
                   <tr key={a.account_id}>
-                    <td>
+                    <td className="rs-sel-utama">
                       {a.full_name}
                       {a.is_self ? " (Anda)" : ""}
+                      <RingkasPonsel
+                        butir={[
+                          { label: "Email", nilai: a.email, penuh: true },
+                          { label: "Sub-peran", nilai: a.sub_roles.length === 0 ? "-" : a.sub_roles.map(labelSubPeran).join(", "), penuh: true },
+                          {
+                            label: "Aplikasi",
+                            penuh: true,
+                            nilai:
+                              a.apps.length === 0
+                                ? "-"
+                                : APLIKASI_ADMIN.every((x) => a.apps.includes(x.kode))
+                                  ? "Semua aplikasi"
+                                  : a.apps.map(labelAplikasi).join(", "),
+                          },
+                        ]}
+                      />
                     </td>
-                    <td>{a.email}</td>
-                    <td>
+                    <td className="rs-kol-lebar">{a.email}</td>
+                    <td className="rs-sel-status">
                       <Badge tone={NADA_STATUS[a.status]}>{LABEL_STATUS_ADMIN[a.status]}</Badge>
                     </td>
-                    <td>{a.sub_roles.length === 0 ? "-" : a.sub_roles.map(labelSubPeran).join(", ")}</td>
-                    <td>
+                    <td className="rs-kol-lebar">{a.sub_roles.length === 0 ? "-" : a.sub_roles.map(labelSubPeran).join(", ")}</td>
+                    <td className="rs-kol-lebar">
                       {a.apps.length === 0 ? (
                         "-"
                       ) : (
@@ -280,7 +303,7 @@ export function PanelKelolaAdmin({ csrfToken, klien }: PanelKelolaAdminProps) {
                         </ul>
                       )}
                     </td>
-                    <td>
+                    <td className="rs-sel-aksi">
                       {tanpaAksi(a) !== null ? (
                         <span className="bo-kecil">{tanpaAksi(a)}</span>
                       ) : ubah === a.account_id ? (

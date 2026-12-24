@@ -6,6 +6,7 @@ import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 import { buatKlienInvoice, galatInvoice, type HasilPengganti, type InvoiceKorporat, type KlienInvoice } from "../../lib/invoice/klien.ts";
 import { ALASAN_BATAL, dapatDiganti, labelStatusInvoice, saringanStatusDariUrl } from "../../lib/invoice/model.ts";
 import { DaftarInvoiceKorporat } from "./DaftarInvoiceKorporat.tsx";
+import { periksaTabelRingkas } from "../tabel-ringkas-uji.ts";
 
 beforeAll(() => {
   document.documentElement.lang = "id";
@@ -203,5 +204,33 @@ describe("DaftarInvoiceKorporat", () => {
     render(<DaftarInvoiceKorporat csrfToken="c" klien={klien({ daftar: () => gagal(403, RC.tidakDiizinkan) })} />);
     expect(await screen.findByText("Menu ini hanya untuk sub-peran Keuangan.")).toBeTruthy();
     expect(screen.queryByRole("table")).toBeNull();
+  });
+});
+
+// trace: TD-1501 (tabel invoice korporat di ponsel 390 px, varian aksi-bawah)
+describe("tabel invoice korporat di ponsel", () => {
+  test("Nomor invoice, Status, dan Aksi tetap; perusahaan, paket, tanggal, total, dan dibayar berlabel; aksi hanya satu kali dan sel aksi kosong tersembunyi", async () => {
+    render(
+      <DaftarInvoiceKorporat
+        csrfToken="c"
+        klien={klien({
+          daftar: () =>
+            halaman([invoice({ status: "overdue" }), invoice({ b2b_invoice_id: ID_BARU, invoice_number: "IV-261201-BBBBBB", status: "cancelled", paid_idr: 1_000_000, pending_idr: 500_000 })]),
+        })}
+      />,
+    );
+    const tabel = await screen.findByRole("table", { name: "Invoice B2B semua perusahaan" });
+    periksaTabelRingkas(tabel, {
+      tetap: ["Nomor invoice", "Status", "Aksi"],
+      sembunyi: ["Perusahaan", "Paket", "Terbit", "Jatuh tempo", "Total", "Dibayar"],
+      label: ["Perusahaan", "Paket", "Terbit", "Jatuh tempo", "Total", "Dibayar"],
+      aksiBawah: true,
+    });
+    const [pertama, kedua] = [...tabel.querySelectorAll("tbody tr")];
+    expect(within(ada(pertama as HTMLElement)).getAllByRole("button", { name: `Batalkan dan ganti invoice ${NOMOR}` })).toHaveLength(1);
+    // Sel aksi tanpa tindakan ("-") ikut disembunyikan di ponsel; sel aksi dengan tombol tetap terlihat.
+    expect(pertama?.querySelector(".rs-sel-aksi")?.classList.contains("rs-kol-lebar")).toBe(false);
+    expect(kedua?.querySelector(".rs-sel-aksi")?.classList.contains("rs-kol-lebar")).toBe(true);
+    expect(kedua?.querySelector(".rs-ringkas-ponsel")?.textContent).toMatch(/DibayarRp1\.000\.000 \(menunggu: Rp500\.000\)/);
   });
 });

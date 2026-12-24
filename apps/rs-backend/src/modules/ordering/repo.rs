@@ -634,6 +634,35 @@ pub(super) async fn insert_reminder(
     Ok(n == 1)
 }
 
+/// Jumlah unit yang masih ditahan Ruang Sehat per ID slot rekanan `partner_id` di antara `slot_external_ids`
+/// (TD-1080 butir 1): penahanan jenis `partner_slot` yang belum habis (`expires_at > now()`, jam database yang sama
+/// dengan saringan slot katalog) milik pesanan yang masih "Menunggu pembayaran". Penahanan pesanan yang sudah
+/// terbayar, kedaluwarsa, atau dibatalkan tidak dihitung. Slot tanpa penahanan berlaku tidak muncul. Hanya baca.
+pub(super) async fn active_partner_slot_holds(
+    pool: &PgPool,
+    partner_id: Uuid,
+    slot_external_ids: &[String],
+) -> Result<Vec<(String, i64)>, RepoError> {
+    let rows = sqlx::query!(
+        r#"SELECT h.partner_slot_external_id AS "slot_external_id!", SUM(h.quantity)::bigint AS "held!"
+             FROM app.inventory_hold h
+             JOIN app.order_state s ON s.patient_order_id = h.patient_order_id
+            WHERE h.hold_kind = 'partner_slot' AND h.partner_id = $1
+              AND h.partner_slot_external_id = ANY($2::text[])
+              AND h.expires_at > now() AND s.status = 'awaiting_payment'
+            GROUP BY h.partner_slot_external_id"#,
+        partner_id,
+        slot_external_ids,
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(map_db)?;
+    Ok(rows
+        .into_iter()
+        .map(|r| (r.slot_external_id, r.held))
+        .collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

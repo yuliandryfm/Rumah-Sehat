@@ -563,6 +563,19 @@ pub struct PaidConfirmation {
     /// Akun pasien pemilik pesanan untuk notifikasi "Pembayaran berhasil dan bukti bayar" (US-804 AC1); `None` bila
     /// pemiliknya tidak lagi punya akun (dihapus/dianonimkan).
     pub patient_account_id: Option<Uuid>,
+    /// Tenaga kesehatan sesi konsultasi yang wajib diberi tahu di transaksi yang sama (US-304 AC2, ADR-038 butir 11);
+    /// `None` untuk pendaftaran klinik/lab (tanpa tenaga kesehatan Ruang Sehat).
+    pub practitioner: Option<PractitionerNotice>,
+}
+
+/// Penerima pemberitahuan sesi konsultasi baru di sisi tenaga kesehatan.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PractitionerNotice {
+    /// Akun realm `nakes` tenaga kesehatan sesi.
+    pub account_id: Uuid,
+    /// Dikonfirmasi pada atau sesudah jam mulai sesi: templat "sesi sudah dimulai, pasien menunggu"
+    /// (`[USER]` KEPUTUSAN-2026, ADR-038 butir 11).
+    pub session_started: bool,
 }
 
 /// Mengonfirmasi pesanan `order_id` yang sudah punya tangkapan dana (lapis DB `ck_order_state_confirmed_requires_capture`)
@@ -615,6 +628,7 @@ pub async fn confirm_paid_in_tx(
         event,
         partner_notified,
         patient_account_id,
+        practitioner: None,
     })
 }
 

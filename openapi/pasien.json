@@ -11666,7 +11666,7 @@
               "null"
             ],
             "format": "int32",
-            "description": "Sisa kuota menurut salinan jadwal terakhir dari rekanan; `null` = rekanan tidak mengirim kuota. Ketersediaan\nakhir diperiksa ke sistem rekanan saat memesan (KU-09).",
+            "description": "Sisa kuota menurut salinan jadwal terakhir dari rekanan, dikurangi slot yang sedang ditahan pesanan lain yang\nbelum dibayar (slot yang habis tidak tampil); `null` = rekanan tidak mengirim kuota. Ketersediaan akhir\ndiperiksa ke sistem rekanan saat memesan (KU-09).",
             "example": 3
           },
           "end_at": {

@@ -38,7 +38,7 @@ const dalamMain = { wrapper: ({ children }: { children: React.ReactNode }) => <m
 
 /** Pasangan label=isi ringkasan ponsel di satu baris (TD-1140). */
 const ringkasPonsel = (baris: Element): string[] =>
-  [...baris.querySelectorAll(".kp-ringkas-ponsel > div")].map((d) => `${d.querySelector("dt")?.textContent ?? ""}=${d.querySelector("dd")?.textContent ?? ""}`);
+  [...baris.querySelectorAll(".rs-ringkas-ponsel > div")].map((d) => `${d.querySelector("dt")?.textContent ?? ""}=${d.querySelector("dd")?.textContent ?? ""}`);
 
 const PAKET = "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b";
 const PESANAN = "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2c";
@@ -331,8 +331,8 @@ describe("WizardPesanan", () => {
     // Sel Email (desktop) dan ringkasan ponsel di bawah nama (TD-1140, KEPUTUSAN-2220); CSS menampilkan salah satunya.
     expect(screen.getAllByText("b***@contoh.co.id")).toHaveLength(2);
     const tabelPratinjau = screen.getByRole("table", { name: "Pratinjau peserta pesanan" });
-    expect(tabelPratinjau.classList.contains("kp-tabel-ringkas")).toBe(true);
-    expect(within(tabelPratinjau).getAllByRole("columnheader").filter((h) => !h.classList.contains("kp-kol-lebar")).map((h) => h.textContent)).toEqual(["Nama"]);
+    expect(tabelPratinjau.classList.contains("rs-tabel-ringkas")).toBe(true);
+    expect(within(tabelPratinjau).getAllByRole("columnheader").filter((h) => !h.classList.contains("rs-kol-lebar")).map((h) => h.textContent)).toEqual(["Nama"]);
     const barisBudi = within(tabelPratinjau).getAllByRole("row").find((r) => r.textContent.includes("Budi Santoso"));
     expect(ringkasPonsel(barisBudi ?? tabelPratinjau).map((r) => r.split("=")[0])).toEqual(["Email", "Nomor HP", "Grup"]);
     const kosong = screen.getByRole<HTMLInputElement>("checkbox", { name: /Magang/ });
@@ -513,7 +513,7 @@ describe("Detail pesanan: tab Ringkasan dan Peserta", () => {
     // Sel Email (desktop) dan ringkasan ponsel di bawah nama (KEPUTUSAN-2220); CSS menampilkan salah satunya.
     expect(screen.getAllByText("b***@contoh.co.id")).toHaveLength(2);
     const baris = screen.getByRole("row", { name: /Budi Santoso/ });
-    expect([...baris.querySelectorAll(".kp-ringkas-ponsel dt")].map((d) => d.textContent)).toEqual(["Email", "Nomor HP", "Nomor induk"]);
+    expect([...baris.querySelectorAll(".rs-ringkas-ponsel dt")].map((d) => d.textContent)).toEqual(["Email", "Nomor HP", "Nomor induk"]);
     expect(await pelanggaranA11y(container)).toEqual([]);
     fireEvent.click(screen.getByRole("button", { name: "Tampilkan lebih banyak" }));
     expect(await screen.findByText("Dewi Lestari")).toBeTruthy();

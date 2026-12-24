@@ -63,8 +63,8 @@ export function galatPesanan(status: number, badan: unknown, ubahJadwal = false)
 }
 
 export interface KlienPesananKorporat {
-  /** Pesanan semua perusahaan, terbaru dulu; `status` menyaring status terkini. */
-  daftar(status?: StatusPesanan, cursor?: string): Promise<Hasil<Halaman>>;
+  /** Pesanan semua perusahaan, terbaru dulu; `status` menyaring status terkini, `nomor` nomor pesanan penuh atau sebagian (TD-850). */
+  daftar(status?: StatusPesanan, cursor?: string, nomor?: string): Promise<Hasil<Halaman>>;
   detail(id: string): Promise<Hasil<DetailPesananKorporat>>;
   /** Menetapkan jadwal (US-1911 AC1); `mulai` RFC 3339 dengan offset zona klinik. */
   jadwalkan(id: string, mulai: string): Promise<Hasil<HasilJadwal>>;
@@ -107,10 +107,17 @@ export function buatKlienPesananKorporat(csrfToken: string, opsi: OpsiKlien = {}
     return { ok: true, data: ambil(r) };
   };
   return {
-    daftar: (status, cursor) =>
+    daftar: (status, cursor, nomor) =>
       kerjakan(
         c.GET("/backoffice/v1/corporate-orders", {
-          params: { query: { limit: 20, ...(status === undefined ? {} : { status }), ...(cursor === undefined ? {} : { cursor }) } },
+          params: {
+            query: {
+              limit: 20,
+              ...(status === undefined ? {} : { status }),
+              ...(nomor === undefined || nomor.trim() === "" ? {} : { q: nomor.trim() }),
+              ...(cursor === undefined ? {} : { cursor }),
+            },
+          },
         }),
         (r) => bacaHalaman<PesananKorporat>(r.data),
       ),

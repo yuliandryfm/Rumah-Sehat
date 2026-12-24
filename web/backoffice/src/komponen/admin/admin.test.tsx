@@ -7,6 +7,7 @@ import { buatKlienAdmin, galatAdmin, type KlienAdmin } from "../../lib/admin/kli
 import { bisaBatalkanUndangan, catatanPemberitahuan, periksaAkunBaru, periksaAplikasi, periksaPerubahan, perluNik, type AkunAdmin } from "../../lib/admin/model.ts";
 import { ITEM_NAV, menuUntuk } from "../../lib/navigasi.ts";
 import { PanelKelolaAdmin } from "./PanelKelolaAdmin.tsx";
+import { periksaTabelRingkas } from "../tabel-ringkas-uji.ts";
 
 const ID_SAYA = "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a01";
 const ID_STAF = "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a02";
@@ -74,12 +75,13 @@ describe("daftar admin", () => {
     render(<PanelKelolaAdmin csrfToken="csrf" klien={klienUji()} />);
     expect(await screen.findByText("Staf Sintetis")).toBeTruthy();
     const staf = baris("Staf Sintetis");
-    expect(within(staf).getByText("staf@ruangsehat.example")).toBeTruthy();
+    // Email, sub-peran, dan aplikasi tampil dua kali di DOM: kolomnya (desktop) dan ringkasan berlabel (ponsel, TD-1501).
+    expect(within(staf).getAllByText("staf@ruangsehat.example")).toHaveLength(2);
     expect(within(staf).getByText(/Aktif/)).toBeTruthy();
-    expect(within(staf).getByText("Konten")).toBeTruthy();
+    expect(within(staf).getAllByText("Konten")).toHaveLength(2);
     expect(within(staf).getByRole("button", { name: "Ubah sub-peran Staf Sintetis" })).toBeTruthy();
     const saya = baris("Super Sintetis");
-    expect(within(saya).getByText("Super Admin")).toBeTruthy();
+    expect(within(saya).getAllByText("Super Admin")).toHaveLength(2);
     expect(within(saya).getByText("Akun Anda")).toBeTruthy();
     expect(within(saya).queryByRole("button")).toBeNull();
     expect(within(baris("Lama Sintetis")).queryByRole("button")).toBeNull();
@@ -634,5 +636,24 @@ describe("klien, model, dan menu", () => {
     for (const peran of ["Verifikator", "Layanan Pelanggan", "Keuangan", "Konten", "Auditor", "Petugas PDP"]) {
       expect(href([peran])).not.toContain("/kelola-admin");
     }
+  });
+});
+
+// trace: TD-1501 (tabel kelola admin di ponsel 390 px, varian aksi-bawah: tombol aksi satu baris di bawah baris)
+describe("tabel kelola admin di ponsel", () => {
+  test("Nama, Status, dan Aksi tetap; email, sub-peran, dan aplikasi berlabel di bawah nama; aksi satu baris penuh", async () => {
+    render(<PanelKelolaAdmin csrfToken="csrf" klien={klienUji()} />);
+    await screen.findByText("Staf Sintetis");
+    const tabel = screen.getByRole("table", { name: "Akun admin Ruang Sehat" });
+    periksaTabelRingkas(tabel, {
+      tetap: ["Nama", "Status", "Aksi"],
+      sembunyi: ["Email", "Sub-peran", "Aplikasi"],
+      label: ["Email", "Sub-peran", "Aplikasi"],
+      aksiBawah: true,
+    });
+    // Tombol aksi hanya ada sekali (tidak digandakan di ringkasan), di sel aksi baris penuh.
+    const staf = baris("Staf Sintetis");
+    expect(within(staf).getAllByRole("button", { name: "Ubah sub-peran Staf Sintetis" })).toHaveLength(1);
+    expect(within(staf).getByRole("button", { name: "Ubah sub-peran Staf Sintetis" }).closest("td")?.classList.contains("rs-sel-aksi")).toBe(true);
   });
 });

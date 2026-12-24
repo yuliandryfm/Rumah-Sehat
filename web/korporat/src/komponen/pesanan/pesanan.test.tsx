@@ -780,14 +780,14 @@ describe("KehadiranPesanan (US-1912)", () => {
   });
 
   // TD-1020: di ponsel (<600 px, CSS) hanya kolom Nama dan Kehadiran; nomor induk dan undangan berlabel di bawah nama.
-  test("ponsel: kolom sekunder kp-kol-lebar, nomor induk dan undangan berlabel di sel nama", async () => {
+  test("ponsel: kolom sekunder rs-kol-lebar, nomor induk dan undangan berlabel di sel nama", async () => {
     const { container } = render(<KehadiranPesanan csrfToken="c" id={ID} klien={klien({ detail: () => ok(terjadwal), kehadiran: () => ok(rekap()) })} />, dalamMain);
     const tabel = await screen.findByRole("table", { name: "Kehadiran peserta" });
-    expect(tabel.classList.contains("kp-tabel-ringkas")).toBe(true);
+    expect(tabel.classList.contains("rs-tabel-ringkas")).toBe(true);
     const kepala = within(tabel).getAllByRole("columnheader");
-    expect(kepala.filter((h) => !h.classList.contains("kp-kol-lebar")).map((h) => h.textContent)).toEqual(["Nama", "Kehadiran"]);
+    expect(kepala.filter((h) => !h.classList.contains("rs-kol-lebar")).map((h) => h.textContent)).toEqual(["Nama", "Kehadiran"]);
     const ringkas = (nama: RegExp) =>
-      [...within(tabel).getByRole("rowheader", { name: nama }).querySelectorAll(".kp-ringkas-ponsel > div")].map(
+      [...within(tabel).getByRole("rowheader", { name: nama }).querySelectorAll(".rs-ringkas-ponsel > div")].map(
         (d) => `${d.querySelector("dt")?.textContent ?? ""}=${d.querySelector("dd")?.textContent ?? ""}`,
       );
     expect(ringkas(/Andi Wijaya/)).toEqual(["Nomor induk=KRY-001", "Undangan=✓Diterima"]);

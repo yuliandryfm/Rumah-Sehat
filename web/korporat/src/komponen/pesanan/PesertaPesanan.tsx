@@ -309,18 +309,18 @@ export function PesertaPesanan({ csrfToken, id, klien, arahkan }: PesertaPesanan
           <>
             {/* Ponsel (<600 px, KEPUTUSAN-1882): kolom Nama dan Undangan (beserta tombol kirim ulang); email, nomor HP, dan
                 nomor induk berlabel di bawah nama, tanpa gulir menyamping. */}
-            <DataTable caption="Peserta pesanan" className="kp-tabel-ringkas">
+            <DataTable caption="Peserta pesanan" className="rs-tabel-ringkas kp-tabel-ringkas">
               <thead>
                 <tr>
                   <th scope="col">Nama</th>
                   <th scope="col">Undangan</th>
-                  <th scope="col" className="kp-kol-lebar">
+                  <th scope="col" className="rs-kol-lebar">
                     Email
                   </th>
-                  <th scope="col" className="kp-kol-lebar">
+                  <th scope="col" className="rs-kol-lebar">
                     Nomor HP
                   </th>
-                  <th scope="col" className="kp-kol-lebar">
+                  <th scope="col" className="rs-kol-lebar">
                     Nomor induk karyawan
                   </th>
                 </tr>
@@ -333,16 +333,16 @@ export function PesertaPesanan({ csrfToken, id, klien, arahkan }: PesertaPesanan
                     <tr key={p.corporate_participant_id}>
                       <th scope="row">
                         <span>{p.full_name}</span>
-                        <dl className="kp-ringkas-ponsel">
-                          <div className="kp-ringkas-ponsel__penuh">
+                        <dl className="rs-ringkas-ponsel">
+                          <div className="rs-ringkas-ponsel__penuh">
                             <dt>Email</dt>
                             <dd>{p.email_masked ?? "-"}</dd>
                           </div>
-                          <div className="kp-ringkas-ponsel__penuh">
+                          <div className="rs-ringkas-ponsel__penuh">
                             <dt>Nomor HP</dt>
                             <dd>{p.phone_masked ?? "-"}</dd>
                           </div>
-                          <div className="kp-ringkas-ponsel__penuh">
+                          <div className="rs-ringkas-ponsel__penuh">
                             <dt>Nomor induk</dt>
                             <dd>{p.employee_number ?? "-"}</dd>
                           </div>
@@ -366,9 +366,9 @@ export function PesertaPesanan({ csrfToken, id, klien, arahkan }: PesertaPesanan
                           ) : null}
                         </div>
                       </td>
-                      <td className="kp-kol-lebar">{p.email_masked ?? <span className="kp-tanpa-nilai">-</span>}</td>
-                      <td className="kp-kol-lebar">{p.phone_masked ?? <span className="kp-tanpa-nilai">-</span>}</td>
-                      <td className="kp-kol-lebar">{p.employee_number ?? <span className="kp-tanpa-nilai">-</span>}</td>
+                      <td className="rs-kol-lebar">{p.email_masked ?? <span className="kp-tanpa-nilai">-</span>}</td>
+                      <td className="rs-kol-lebar">{p.phone_masked ?? <span className="kp-tanpa-nilai">-</span>}</td>
+                      <td className="rs-kol-lebar">{p.employee_number ?? <span className="kp-tanpa-nilai">-</span>}</td>
                     </tr>
                   );
                 })}

@@ -1614,6 +1614,70 @@ pub struct WorkerConfig {
     /// `None` = job tetap berjalan tanpa pembatalan di penyedia. Mode simulasi menuntut `DEPLOY_ENV` terisi dan bukan
     /// `production` (KEPUTUSAN-1797; gagal-tertutup).
     pub patient_payments: Option<PatientPaymentSettings>,
+    /// Pekerja outbox integrasi keluar ke rekanan (TD-1320, bagian TD-732/TD-749 butir b): `None` = mati (bawaan;
+    /// pesan tetap antre di outbox). Lihat [`load_partner_delivery`].
+    pub partner_delivery: Option<PartnerDeliveryConfig>,
+}
+
+/// Pekerja outbox integrasi keluar proses `worker` (TD-1320): keyring DEK untuk membuka rahasia penandatangan klien
+/// integrasi (wadah `integration_client`) dan CA tepercaya untuk HTTPS ke endpoint rekanan.
+#[derive(Clone)]
+pub struct PartnerDeliveryConfig {
+    /// `OPENBAO_ADDR` (sama dengan worker IdP).
+    pub openbao_addr: String,
+    /// `OPENBAO_TOKEN`: token identitas proses worker yang sudah ada (rahasia). Membuka DEK menuntut hak `decrypt` kunci
+    /// Transit `WORKER_DEK_TRANSIT_KEY` pada policy `rs-worker` (belum diberikan; keputusan keamanan TD-740 butir c).
+    pub openbao_token: Sensitive<String>,
+    /// `WORKER_DEK_TRANSIT_MOUNT` (bawaan `transit`).
+    pub transit_mount: String,
+    /// `WORKER_DEK_TRANSIT_KEY` (bawaan `rs-dek-kek`, KEK yang sama dengan proses `api`).
+    pub transit_key: String,
+    /// `WORKER_DEK_CACHE_TTL_SECONDS` (1..=3600, wajib eksplisit seperti `API_DEK_CACHE_TTL_SECONDS`).
+    pub dek_cache_ttl: DekCacheTtl,
+    /// `WORKER_DEK_CACHE_CAPACITY` (1..=100000, wajib eksplisit).
+    pub dek_cache_capacity: DekCacheCapacity,
+    /// `PARTNER_CA_FILE` (bawaan `/etc/ssl/certs/ca-certificates.crt`): CA tepercaya untuk HTTPS ke rekanan.
+    pub ca_file: PathBuf,
+}
+
+impl std::fmt::Debug for PartnerDeliveryConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PartnerDeliveryConfig")
+            .field("openbao_addr", &self.openbao_addr)
+            .field("transit_mount", &self.transit_mount)
+            .field("transit_key", &self.transit_key)
+            .field("dek_cache_ttl", &self.dek_cache_ttl)
+            .field("dek_cache_capacity", &self.dek_cache_capacity)
+            .field("ca_file", &self.ca_file)
+            .finish_non_exhaustive()
+    }
+}
+
+/// `PARTNER_DELIVERY_ENABLED` (bawaan `false`): pekerja outbox integrasi keluar (TD-1320). Mati = `None` tanpa membaca
+/// variabel lain (gagal-aman: pesan tetap antre, tidak ada yang terkirim). Hidup menuntut `DEPLOY_ENV` terisi dan
+/// bukan `production` (pola KEPUTUSAN-980): sebelum production, keputusan keamanan hak dekripsi DEK proses worker
+/// (TD-740 butir c) dan gerbang data peserta korporat nyata G-26 (TD-144) wajib selesai lebih dulu. `DEPLOY_ENV` yang
+/// diisi selalu diurai (nilai tidak dikenal menggagalkan start walau flag mati).
+fn load_partner_delivery(env: &EnvSource) -> Result<Option<PartnerDeliveryConfig>, ConfigError> {
+    let deploy_env = match env.required::<DeployEnv>("DEPLOY_ENV") {
+        Err(e) if e.kind() != ConfigErrorKind::Missing => return Err(e),
+        parsed => parsed,
+    };
+    if !env.optional_or("PARTNER_DELIVERY_ENABLED", false)? {
+        return Ok(None);
+    }
+    match deploy_env? {
+        DeployEnv::Production => Err(ConfigError::invalid("PARTNER_DELIVERY_ENABLED")),
+        DeployEnv::Local | DeployEnv::Staging => Ok(Some(PartnerDeliveryConfig {
+            openbao_addr: env.required("OPENBAO_ADDR")?,
+            openbao_token: env.required_secret("OPENBAO_TOKEN")?,
+            transit_mount: env.optional_or("WORKER_DEK_TRANSIT_MOUNT", "transit".to_string())?,
+            transit_key: env.optional_or("WORKER_DEK_TRANSIT_KEY", "rs-dek-kek".to_string())?,
+            dek_cache_ttl: env.required("WORKER_DEK_CACHE_TTL_SECONDS")?,
+            dek_cache_capacity: env.required("WORKER_DEK_CACHE_CAPACITY")?,
+            ca_file: env.optional_or("PARTNER_CA_FILE", PathBuf::from(DEFAULT_CA_FILE))?,
+        })),
+    }
 }
 
 impl WorkerConfig {
@@ -1636,6 +1700,7 @@ impl WorkerConfig {
             corporate_invitation_worker: load_invitation_worker(env)?,
             corporate_payments: load_worker_corporate_payments(env)?,
             patient_payments: load_worker_patient_payments(env)?,
+            partner_delivery: load_partner_delivery(env)?,
         })
     }
 }
@@ -3229,6 +3294,95 @@ mod tests {
         let local =
             email_change_notices(&EnvSource::from_pairs([("DEPLOY_ENV", "local")])).unwrap();
         assert!(local.support.is_none());
+    }
+
+    // trace: TD-1320 (pekerja outbox rekanan mati bawaan; hidup hanya di luar production sampai TD-740 butir c dan
+    // G-26; konfigurasi tidak lengkap menggagalkan start; Debug tanpa token)
+    #[test]
+    fn partner_delivery_is_off_by_default_and_never_on_in_production() {
+        let on = |deploy: Option<&'static str>, extra: &[(&'static str, &'static str)]| {
+            let mut v: Vec<(&str, &str)> = vec![("PARTNER_DELIVERY_ENABLED", "true")];
+            if let Some(d) = deploy {
+                v.push(("DEPLOY_ENV", d));
+            }
+            v.extend_from_slice(extra);
+            load_partner_delivery(&EnvSource::from_pairs(v))
+        };
+        let full: &[(&str, &str)] = &[
+            ("OPENBAO_ADDR", "http://127.0.0.1:18200"),
+            ("OPENBAO_TOKEN", "token-uji-sintetis-kirim"),
+            ("WORKER_DEK_CACHE_TTL_SECONDS", "300"),
+            ("WORKER_DEK_CACHE_CAPACITY", "64"),
+        ];
+        // Mati: tanpa flag, flag false, atau production tanpa flag; variabel lain tidak dibaca.
+        assert!(
+            load_partner_delivery(&EnvSource::from_pairs([]))
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            load_partner_delivery(&EnvSource::from_pairs([
+                ("PARTNER_DELIVERY_ENABLED", "false"),
+                ("DEPLOY_ENV", "production"),
+            ]))
+            .unwrap()
+            .is_none()
+        );
+        // Hidup di production atau tanpa DEPLOY_ENV = start gagal (gagal-tertutup).
+        assert_eq!(
+            on(Some("production"), full).unwrap_err().name(),
+            "PARTNER_DELIVERY_ENABLED"
+        );
+        assert_eq!(on(None, full).unwrap_err().name(), "DEPLOY_ENV");
+        assert_eq!(
+            load_partner_delivery(&EnvSource::from_pairs([("DEPLOY_ENV", "prod")]))
+                .unwrap_err()
+                .name(),
+            "DEPLOY_ENV"
+        );
+        assert_eq!(
+            load_partner_delivery(&EnvSource::from_pairs([("PARTNER_DELIVERY_ENABLED", "ya")]))
+                .unwrap_err()
+                .name(),
+            "PARTNER_DELIVERY_ENABLED"
+        );
+        // Hidup di staging/local: semua bagian wajib ada.
+        for (missing, name) in [
+            (0, "OPENBAO_ADDR"),
+            (1, "OPENBAO_TOKEN"),
+            (2, "WORKER_DEK_CACHE_TTL_SECONDS"),
+            (3, "WORKER_DEK_CACHE_CAPACITY"),
+        ] {
+            let partial: Vec<(&str, &str)> = full
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| *i != missing)
+                .map(|(_, p)| *p)
+                .collect();
+            assert_eq!(on(Some("staging"), &partial).unwrap_err().name(), name);
+        }
+        let zero_ttl: Vec<(&str, &str)> = full
+            .iter()
+            .map(|&(k, v)| {
+                if k == "WORKER_DEK_CACHE_TTL_SECONDS" {
+                    (k, "0")
+                } else {
+                    (k, v)
+                }
+            })
+            .collect();
+        assert_eq!(
+            on(Some("local"), &zero_ttl).unwrap_err().name(),
+            "WORKER_DEK_CACHE_TTL_SECONDS"
+        );
+        let c = on(Some("staging"), full).unwrap().unwrap();
+        assert_eq!(
+            (c.transit_mount.as_str(), c.transit_key.as_str()),
+            ("transit", "rs-dek-kek")
+        );
+        assert_eq!(c.ca_file, PathBuf::from(DEFAULT_CA_FILE));
+        let dbg = format!("{c:?}");
+        assert!(!dbg.contains("token-uji-sintetis-kirim"), "{dbg}");
     }
 
     #[test]

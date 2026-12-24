@@ -18,6 +18,7 @@ import {
 } from "../../lib/audit/model.ts";
 import { LayarTanpaAksesAudit } from "./LayarTanpaAksesAudit.tsx";
 import { Halaman } from "../Halaman.tsx";
+import { RingkasPonsel } from "../RingkasPonsel.tsx";
 
 export interface PanelAuditLogProps {
   readonly csrfToken: string;
@@ -120,6 +121,10 @@ function Pilih({
 }
 
 const ada = (v: string | null | undefined): string => (v === null || v === undefined || v === "" ? "-" : v);
+
+/** Aktor dan objek event sebagai satu teks (kolom Aktor dan Objek, juga ringkasan ponsel). */
+const aktorTeks = (e: ItemAudit): string => `${LABEL_AKTOR[e.actor_type] ?? e.actor_type}${e.actor_roles.length === 0 ? "" : ` (${e.actor_roles.join(", ")})`}`;
+const objekTeks = (e: ItemAudit): string => `${e.object_type}${e.object_id === null || e.object_id === undefined ? "" : ` · ${e.object_id}`}`;
 
 function Nilai({ nilai }: { nilai: unknown }) {
   if (nilai === null || nilai === undefined) return <>-</>;
@@ -439,36 +444,48 @@ export function PanelAuditLog({ csrfToken, klien, simpanBerkas = simpanKePeramba
             </Card>
           ) : item === null ? null : (
             <div className="bo-tabel-bungkus">
-              <table className="bo-tabel">
+              <table className="bo-tabel rs-tabel-ringkas">
                 <caption className="bo-sr">Audit log, terbaru lebih dulu</caption>
                 <thead>
                   <tr>
-                    <th scope="col">Waktu (WIB)</th>
+                    <th scope="col" className="rs-kol-lebar">
+                      Waktu (WIB)
+                    </th>
                     <th scope="col">Event</th>
-                    <th scope="col">Aktor</th>
-                    <th scope="col">Objek</th>
+                    <th scope="col" className="rs-kol-lebar">
+                      Aktor
+                    </th>
+                    <th scope="col" className="rs-kol-lebar">
+                      Objek
+                    </th>
                     <th scope="col">Hasil</th>
-                    <th scope="col">Alamat IP</th>
+                    <th scope="col" className="rs-kol-lebar">
+                      Alamat IP
+                    </th>
                     <th scope="col">Aksi</th>
                   </tr>
                 </thead>
                 <tbody>
                   {item.map((e) => (
                     <tr key={e.event_id} aria-selected={e.event_id === bukaId}>
-                      <td>{formatWibDetik(e.occurred_at)}</td>
-                      <th scope="row">{labelEvent(e.event_code)}</th>
-                      <td>
-                        {LABEL_AKTOR[e.actor_type] ?? e.actor_type}
-                        {e.actor_roles.length === 0 ? "" : ` (${e.actor_roles.join(", ")})`}
-                      </td>
-                      <td>
-                        {e.object_type}
-                        {e.object_id === null || e.object_id === undefined ? "" : ` · ${e.object_id}`}
-                      </td>
+                      <td className="rs-kol-lebar">{formatWibDetik(e.occurred_at)}</td>
+                      <th scope="row">
+                        {labelEvent(e.event_code)}
+                        <RingkasPonsel
+                          butir={[
+                            { label: "Waktu", nilai: formatWibDetik(e.occurred_at) },
+                            { label: "IP", nilai: ada(e.source_ip) },
+                            { label: "Aktor", nilai: aktorTeks(e), penuh: true },
+                            { label: "Objek", nilai: objekTeks(e), penuh: true },
+                          ]}
+                        />
+                      </th>
+                      <td className="rs-kol-lebar">{aktorTeks(e)}</td>
+                      <td className="rs-kol-lebar">{objekTeks(e)}</td>
                       <td>
                         <Badge tone={e.outcome === "success" ? "success" : "danger"}>{LABEL_HASIL[e.outcome] ?? e.outcome}</Badge>
                       </td>
-                      <td>{ada(e.source_ip)}</td>
+                      <td className="rs-kol-lebar">{ada(e.source_ip)}</td>
                       <td>
                         <Button variant="secondary" onClick={() => void buka(e.event_id)}>
                           Lihat

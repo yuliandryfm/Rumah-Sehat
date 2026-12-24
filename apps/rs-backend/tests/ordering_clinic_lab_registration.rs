@@ -1575,3 +1575,149 @@ async fn family_member_with_paid_scheduled_order_cannot_be_deleted_until_it_ends
     assert_eq!((r.status, rc(&r).as_str()), (200, "0000"), "{}", r.body);
     assert!(w.member_deleted(free).await);
 }
+
+// trace: US-406 AC1/AC2 (TC-US-406-1, TC-US-406-2: riwayat dengan beberapa status, filter hanya status itu, urutan
+// terbaru dulu, halaman berkursor tanpa duplikat), US-403 AC1/AC3 (TC-US-403-3: kode check-in 8 karakter hanya saat
+// "Terkonfirmasi"; Check-in, Selesai, Tidak hadir, dibatalkan, dan kedaluwarsa = tanpa kode, yaitu tidak berlaku), KU-03
+// (riwayat dan kursor pasien lain tidak tampil); parameter tidak valid = 422
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn history_filters_each_status_pages_without_duplicates_and_code_is_valid_only_when_confirmed()
+ {
+    let _g = SERIAL.lock().await;
+    let w = world(true).await;
+    let o = w.offer("active").await;
+    let p = w.patient(Some("approved")).await;
+    let other = w.patient(Some("approved")).await;
+
+    // Enam pesanan satu pasien, masing-masing berakhir di status berbeda; satu pesanan pasien lain.
+    let mut ids = Vec::new();
+    for _ in 0..6 {
+        ids.push(w.book_for(&p, &o, p.owner).await);
+    }
+    let theirs = w.book_for(&other, &o, other.owner).await;
+    w.confirm(ids[0]).await; // confirmed
+    w.confirm(ids[1]).await;
+    w.advance(ids[1], 3, "confirmed", "checked_in", "partner_system")
+        .await;
+    w.confirm(ids[2]).await;
+    w.advance(ids[2], 3, "confirmed", "checked_in", "partner_system")
+        .await;
+    w.advance(ids[2], 4, "checked_in", "completed", "partner_system")
+        .await;
+    w.confirm(ids[3]).await;
+    w.advance(ids[3], 3, "confirmed", "patient_no_show", "system")
+        .await;
+    w.confirm(ids[4]).await;
+    w.advance(
+        ids[4],
+        3,
+        "confirmed",
+        "cancelled_by_partner",
+        "partner_system",
+    )
+    .await;
+    // ids[5] tetap "Menunggu pembayaran"; satu pesanan lagi kedaluwarsa.
+    let expired = w.book_for(&p, &o, p.owner).await;
+    w.advance(expired, 2, "awaiting_payment", "expired", "system")
+        .await;
+    w.confirm(theirs).await;
+
+    let expected = [
+        (ids[0], "confirmed"),
+        (ids[1], "checked_in"),
+        (ids[2], "completed"),
+        (ids[3], "patient_no_show"),
+        (ids[4], "cancelled_by_partner"),
+        (ids[5], "awaiting_payment"),
+        (expired, "expired"),
+    ];
+    let sid = |u: Uuid| u.hyphenated().to_string();
+
+    // AC2: setiap filter status hanya menampilkan pesanan berstatus itu (milik pemanggil saja).
+    for (id, status) in expected {
+        let r = w.get(&p, &format!("{PATH}?status={status}")).await;
+        assert_eq!((r.status, rc(&r).as_str()), (200, "0000"), "{}", r.body);
+        let items = r.json()["data"]["items"].as_array().unwrap().clone();
+        assert_eq!(items.len(), 1, "{status}: {items:?}");
+        assert_eq!(items[0]["order_id"], sid(id).as_str());
+        assert_eq!(items[0]["status"], status);
+        // US-403 AC3: kode hanya saat Terkonfirmasi, di daftar maupun detail.
+        let d = w.get(&p, &format!("{PATH}/{}", sid(id))).await;
+        assert_eq!(d.json()["data"]["status"], status, "{}", d.body);
+        for code in [
+            &items[0]["check_in_code"],
+            &d.json()["data"]["check_in_code"],
+        ] {
+            if status == "confirmed" {
+                assert_eq!(code.as_str().map(str::len), Some(8), "{status}: {code}");
+            } else {
+                assert!(code.is_null(), "{status}: {code}");
+            }
+        }
+        // AC1: rekanan, layanan, jadwal, nama penerima, dan total pembayaran ada di setiap baris.
+        assert!(items[0]["partner"]["name"].is_string(), "{}", items[0]);
+        assert_eq!(items[0]["service_name"], "Konsultasi dokter umum");
+        assert!(items[0]["scheduled_start_at"].is_string());
+        assert!(items[0]["care_recipient_name"].is_string());
+        assert_eq!(
+            items[0]["total_paid_idr"].is_null(),
+            matches!(status, "awaiting_payment" | "expired"),
+            "{status}: {}",
+            items[0]
+        );
+    }
+    let r = w.get(&other, &format!("{PATH}?status=confirmed")).await;
+    let items = r.json()["data"]["items"].as_array().unwrap().clone();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0]["order_id"], sid(theirs).as_str());
+    let r = w
+        .get(&p, &format!("{PATH}?status=cancelled_by_patient"))
+        .await;
+    assert_eq!(r.json()["data"]["items"], json!([]));
+
+    // AC1: tanpa filter = semua milik pemanggil, terbaru dulu; halaman berkursor tanpa duplikat dan tanpa celah.
+    let mut want: Vec<String> = expected.iter().map(|(id, _)| sid(*id)).collect();
+    want.sort_by(|a, b| b.cmp(a)); // UUIDv7 naik menurut waktu buat
+    let mut seen = Vec::new();
+    let mut cursor: Option<String> = None;
+    for _ in 0..10 {
+        let q = cursor
+            .as_ref()
+            .map_or(String::new(), |c| format!("&cursor={c}"));
+        let r = w.get(&p, &format!("{PATH}?limit=3{q}")).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        let d = r.json()["data"].clone();
+        seen.extend(
+            d["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|i| i["order_id"].as_str().unwrap().to_string()),
+        );
+        match d["next_cursor"].as_str() {
+            Some(c) => cursor = Some(c.to_string()),
+            None => break,
+        }
+    }
+    assert_eq!(seen.len(), 7, "{seen:?}");
+    assert_eq!(seen, want);
+
+    // Negatif: kursor milik pasien lain tidak membocorkan apa pun (daftar kosong); parameter tidak valid = 422.
+    let r = w
+        .get(&other, &format!("{PATH}?cursor={}", sid(ids[0])))
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(r.json()["data"]["items"], json!([]));
+    for bad in [
+        "status=bogus",
+        "limit=0",
+        "limit=101",
+        "cursor=bukan-uuid",
+        "care_recipient_id=bukan-uuid",
+    ] {
+        let r = w.get(&p, &format!("{PATH}?{bad}")).await;
+        assert_eq!(r.status, 422, "{bad}: {}", r.body);
+    }
+    common::assert_sukses("GET", "/patient/v1/clinic-lab-registrations");
+    common::assert_sukses("GET", "/patient/v1/clinic-lab-registrations/{order_id}");
+}

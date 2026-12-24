@@ -47,12 +47,12 @@ const dalamMain = { wrapper: ({ children }: { children: React.ReactNode }) => <m
 /** Teks sel tanpa ringkasan ponsel (KEPUTUSAN-2220: CSS menampilkan sel lebar ATAU ringkasan, tidak keduanya). */
 const teksLebar = (el: Element): string => {
   const salin = el.cloneNode(true) as Element;
-  for (const r of salin.querySelectorAll(".kp-ringkas-ponsel")) r.remove();
+  for (const r of salin.querySelectorAll(".rs-ringkas-ponsel")) r.remove();
   return salin.textContent;
 };
 /** Pasangan label=isi ringkasan ponsel di satu baris (TD-1140). */
 const ringkasPonsel = (baris: Element): string[] =>
-  [...baris.querySelectorAll(".kp-ringkas-ponsel > div")].map((d) => `${d.querySelector("dt")?.textContent ?? ""}=${d.querySelector("dd")?.textContent ?? ""}`);
+  [...baris.querySelectorAll(".rs-ringkas-ponsel > div")].map((d) => `${d.querySelector("dt")?.textContent ?? ""}=${d.querySelector("dd")?.textContent ?? ""}`);
 
 const GID = "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b";
 const GID2 = "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a3c";
@@ -152,9 +152,9 @@ describe("DaftarGrup (US-1919 AC1-AC3)", () => {
       ["Manajemen", "3 peserta", "7 Des 2026, 11.00 WIB", ""],
       ["Gudang Cikarang", "0 peserta", "7 Des 2026, 11.00 WIB", ""],
     ]);
-    // Ponsel (TD-1140): Anggota dan Terakhir diubah disembunyikan (kp-kol-lebar), tampil berlabel di bawah nama grup.
-    expect(within(tabel).getAllByRole("columnheader").filter((h) => !h.classList.contains("kp-kol-lebar")).map((h) => h.textContent)).toEqual(["Nama grup", "Buka detail"]);
-    expect(tabel.classList.contains("kp-tabel-ringkas")).toBe(true);
+    // Ponsel (TD-1140): Anggota dan Terakhir diubah disembunyikan (rs-kol-lebar), tampil berlabel di bawah nama grup.
+    expect(within(tabel).getAllByRole("columnheader").filter((h) => !h.classList.contains("rs-kol-lebar")).map((h) => h.textContent)).toEqual(["Nama grup", "Buka detail"]);
+    expect(tabel.classList.contains("rs-tabel-ringkas")).toBe(true);
     expect(baris.map(ringkasPonsel)).toEqual([
       ["Anggota=3 peserta", "Terakhir diubah=7 Des 2026, 11.00 WIB"],
       ["Anggota=0 peserta", "Terakhir diubah=7 Des 2026, 11.00 WIB"],
@@ -248,10 +248,10 @@ describe("DetailGrup (US-1919 AC4-AC9)", () => {
     if (kedua === undefined) throw new Error("baris Dewi Lestari tidak ada");
     // Sel "Juga di grup" (desktop) dan ringkasan ponsel di bawah nama (TD-1140); CSS menampilkan salah satunya.
     expect(within(kedua).getAllByText("Keuangan dan Akuntansi")).toHaveLength(2);
-    expect(within(kedua).getByRole("list", { name: "Grup lain" }).closest("td")?.classList.contains("kp-kol-lebar")).toBe(true);
+    expect(within(kedua).getByRole("list", { name: "Grup lain" }).closest("td")?.classList.contains("rs-kol-lebar")).toBe(true);
     expect(ringkasPonsel(kedua).map((r) => r.split("=")[0])).toEqual(["Email", "Nomor HP", "Juga di grup"]);
     expect(ringkasPonsel(kedua)[2]).toBe("Juga di grup=Keuangan dan Akuntansi");
-    expect(within(tabel).getAllByRole("columnheader").filter((h) => !h.classList.contains("kp-kol-lebar")).map((h) => h.textContent)).toEqual(["", "Nama"]);
+    expect(within(tabel).getAllByRole("columnheader").filter((h) => !h.classList.contains("rs-kol-lebar")).map((h) => h.textContent)).toEqual(["", "Nama"]);
     expect(within(kedua).queryByText("Manajemen")).toBeNull();
     const jejak = screen.getByRole("navigation", { name: "Lokasi halaman" });
     expect(within(jejak).getByRole("link", { name: "Peserta" }).getAttribute("href")).toBe("/peserta");
@@ -511,7 +511,7 @@ describe("DaftarPeserta dengan grup (US-1919, CR-051 P3)", () => {
     const tabel = await screen.findByRole("table", { name: "Peserta perusahaan Anda, urut nama" });
     // Hanya sel Grup desktop yang berlabel daftar; ringkasan ponsel diberi label lewat dt "Grup" (TD-1140).
     const sel = within(tabel).getByRole("list", { name: "Grup peserta" });
-    expect(sel.closest("td")?.classList.contains("kp-kol-lebar")).toBe(true);
+    expect(sel.closest("td")?.classList.contains("rs-kol-lebar")).toBe(true);
     expect(ringkasPonsel(within(tabel).getAllByRole("row")[1] ?? tabel)[2]).toBe("Grup=ManajemenGudang Cikarang+1dan 1 grup lain");
     expect(within(sel).getAllByRole("listitem").map((l) => l.textContent)).toEqual(["Manajemen", "Gudang Cikarang", "+1dan 1 grup lain"]);
     await waitFor(() => {

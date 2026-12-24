@@ -260,12 +260,12 @@ describe("DaftarTagihan", () => {
     expect(screen.getByText("Invoice perusahaan dan status pembayarannya.")).toBeDefined();
     expect(baris[2]?.textContent).toContain("Terbit");
     // Ponsel (<600 px, CSS): hanya Nomor invoice dan panah; paket, jatuh tempo, total, dan status berlabel di bawah nomor.
-    expect(tabel.classList.contains("kp-tabel-ringkas")).toBe(true);
+    expect(tabel.classList.contains("rs-tabel-ringkas")).toBe(true);
     const kepala = within(tabel).getAllByRole("columnheader");
-    expect(kepala.filter((h) => !h.classList.contains("kp-kol-lebar")).map((h) => h.textContent)).toEqual(["Nomor invoice", "Buka detail"]);
-    const ringkas = [...(pertama?.querySelectorAll(".kp-ringkas-ponsel > div") ?? [])].map((d) => d.querySelector("dt")?.textContent);
+    expect(kepala.filter((h) => !h.classList.contains("rs-kol-lebar")).map((h) => h.textContent)).toEqual(["Nomor invoice", "Buka detail"]);
+    const ringkas = [...(pertama?.querySelectorAll(".rs-ringkas-ponsel > div") ?? [])].map((d) => d.querySelector("dt")?.textContent);
     expect(ringkas).toEqual(["Paket", "Jatuh tempo", "Total", "Status"]);
-    expect(pertama?.querySelector(".kp-ringkas-ponsel")?.textContent).toMatch(/20 Desember 2026.*Rp3\.052\.500.*Lewat jatuh tempo/);
+    expect(pertama?.querySelector(".rs-ringkas-ponsel")?.textContent).toMatch(/20 Desember 2026.*Rp3\.052\.500.*Lewat jatuh tempo/);
     expect(await pelanggaranA11y(container)).toEqual([]);
   });
 

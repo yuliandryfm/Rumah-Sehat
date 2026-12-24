@@ -9,6 +9,13 @@
 //!   `service_external_id` = ID pilihan layanan Ruang Sehat (KEPUTUSAN-2061; slot yang dipetakan ke ID lain tidak
 //!   pernah tampil), belum terhapus, mulai setelah sekarang, dan kuota salinan tidak habis (`available_count` NULL =
 //!   tidak dikirim rekanan; keputusan akhirnya di pemeriksaan sinkron saat memesan, KU-09 `3208`).
+//! - Penahanan Ruang Sehat sendiri (TD-1080 butir 1): unit yang sedang ditahan pesanan "Menunggu pembayaran" yang
+//!   penahanannya belum habis (`ordering::api::active_slot_holds`, pasien mana pun) dikurangkan dari kuota salinan;
+//!   sisa 0 atau kurang = slot tidak tampil. Apakah `available_count` kiriman rekanan sudah memotong penahanan kita
+//!   `[TIDAK DIKETAHUI]` (kontrak partner-v1 hanya menyebut "sisa kuota"), sehingga dipilih arah aman: selalu
+//!   dikurangkan (paling buruk slot yang sebenarnya masih ada tersembunyi sampai penahanan habis atau dibayar, bukan
+//!   pasien memilih slot lalu mendapat `3208`). Kuota `NULL` tidak dapat dikurangi dan tetap tampil `null`. Penahanan
+//!   pesanan yang sudah terbayar, kedaluwarsa, atau dibatalkan tidak dikurangkan.
 //! - Urutan waktu mulai lalu ID; cursor membawa posisi utuh `(start_at, id)` (bentuk sama dengan riwayat keuangan,
 //!   opaque bagi klien), sehingga slot yang dihapus atau diubah rekanan di antara dua halaman tidak menggeser halaman.
 //! - Penanda `bookable` tidak menyaring jadwal: layanan yang belum dapat dipesan tetap menampilkan jadwalnya, dan
@@ -22,6 +29,7 @@ use super::finance::{history_cursor, parse_history_cursor};
 use super::patient_booking;
 use super::patient_catalog;
 use super::patient_repo;
+use crate::modules::ordering::api::{self as ordering, OrderingError};
 use envelope::Meta;
 use foundation::Uuid;
 use sqlx::PgPool;
@@ -36,7 +44,7 @@ pub(super) struct PatientSlot {
     pub(super) end_at: OffsetDateTime,
     /// Zona waktu rekanan (IANA, AB-40).
     pub(super) time_zone: String,
-    /// Sisa kuota menurut salinan; `None` = tidak dikirim rekanan.
+    /// Sisa kuota menurut salinan dikurangi penahanan Ruang Sehat yang berlaku; `None` = tidak dikirim rekanan.
     pub(super) available_count: Option<i32>,
 }
 
@@ -46,49 +54,120 @@ pub(super) struct SlotListInput<'a> {
     pub(super) limit: Option<i64>,
 }
 
+/// Sisa kuota setelah dikurangi `held` unit yang ditahan Ruang Sehat. `None` = slot tidak ditampilkan (habis);
+/// `Some(None)` = kuota tidak dikirim rekanan (tidak dapat dikurangi, tetap tampil).
+fn remaining(available: Option<i32>, held: i64) -> Option<Option<i32>> {
+    match available {
+        None => Some(None),
+        Some(n) => {
+            let left = i64::from(n).saturating_sub(held.max(0));
+            if left <= 0 {
+                None
+            } else {
+                i32::try_from(left).ok().map(Some)
+            }
+        }
+    }
+}
+
 /// Slot tersedia pilihan layanan `offer_id`, urut waktu mulai. Pilihan layanan yang tidak tampil ke pasien =
 /// [`CatalogError::NotFound`]; daftar kosong bukan galat.
+///
+/// Slot yang habis karena penahanan disaring sesudah SQL (tabel penahanan milik modul `ordering`), sehingga halaman
+/// diisi dengan membaca kelompok berikutnya sampai `limit` slot tampil atau slot habis; cursor = posisi slot terakhir
+/// yang dikembalikan (slot tersembunyi di belakangnya dinilai ulang di halaman berikutnya).
 pub(super) async fn offer_slots(
     pool: &PgPool,
     offer_id: Uuid,
     input: &SlotListInput<'_>,
 ) -> Result<(Vec<PatientSlot>, Meta), CatalogError> {
     let limit = patient_catalog::page_size(input.limit)?;
-    let after = input.cursor.map(parse_history_cursor).transpose()?;
+    let mut after = input.cursor.map(parse_history_cursor).transpose()?;
     let keep = usize::try_from(limit).map_err(|_| CatalogError::Internal("limit"))?;
+    let fetch = limit.saturating_add(1);
+    let batch = usize::try_from(fetch).map_err(|_| CatalogError::Internal("limit"))?;
     let offer = patient_booking::registration_offer(pool, offer_id)
         .await?
         .ok_or(CatalogError::NotFound)?;
-    let mut rows = patient_repo::open_partner_slots(
-        pool,
-        offer.partner_id,
-        &offer.offer_id.hyphenated().to_string(),
-        after,
-        limit.saturating_add(1),
-    )
-    .await?;
-    let has_more = rows.len() > keep;
-    rows.truncate(keep);
+    let service_external_id = offer.offer_id.hyphenated().to_string();
+    let mut items: Vec<(PatientSlot, Uuid)> = Vec::with_capacity(keep);
+    let mut has_more = false;
+    'pages: loop {
+        let rows = patient_repo::open_partner_slots(
+            pool,
+            offer.partner_id,
+            &service_external_id,
+            after,
+            fetch,
+        )
+        .await?;
+        let exhausted = rows.len() < batch;
+        let Some(last) = rows.last() else {
+            break;
+        };
+        after = Some((last.start_at, last.id));
+        let ids: Vec<String> = rows.iter().map(|r| r.external_id.clone()).collect();
+        let held = ordering::active_slot_holds(pool, offer.partner_id, &ids)
+            .await
+            .map_err(|e| match e {
+                OrderingError::Database => CatalogError::Database,
+                _ => CatalogError::Internal("active_slot_holds"),
+            })?;
+        for r in rows {
+            let held_units = held.get(&r.external_id).copied().unwrap_or(0);
+            let Some(available_count) = remaining(r.available_count, held_units) else {
+                continue;
+            };
+            if items.len() == keep {
+                has_more = true;
+                break 'pages;
+            }
+            items.push((
+                PatientSlot {
+                    slot_id: r.external_id,
+                    start_at: r.start_at,
+                    end_at: r.end_at,
+                    time_zone: r.time_zone,
+                    available_count,
+                },
+                r.id,
+            ));
+        }
+        if exhausted {
+            break;
+        }
+    }
     let next_cursor = if has_more {
-        rows.last().map(|r| history_cursor(r.start_at, r.id))
+        items.last().map(|(s, id)| history_cursor(s.start_at, *id))
     } else {
         None
     };
-    let items = rows
-        .into_iter()
-        .map(|r| PatientSlot {
-            slot_id: r.external_id,
-            start_at: r.start_at,
-            end_at: r.end_at,
-            time_zone: r.time_zone,
-            available_count: r.available_count,
-        })
-        .collect();
     Ok((
-        items,
+        items.into_iter().map(|(s, _)| s).collect(),
         Meta {
             next_cursor,
             has_more,
         },
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::remaining;
+
+    // trace: TD-1080 butir 1 (penahanan Ruang Sehat dikurangkan dari kuota salinan; habis = tidak tampil)
+    #[test]
+    fn held_units_reduce_the_quota_and_a_used_up_slot_is_hidden() {
+        assert_eq!(remaining(Some(3), 0), Some(Some(3)));
+        assert_eq!(remaining(Some(3), 1), Some(Some(2)));
+        assert_eq!(remaining(Some(3), 3), None);
+        assert_eq!(remaining(Some(1), 5), None, "tidak pernah di bawah 0");
+        assert_eq!(remaining(Some(0), 0), None);
+        assert_eq!(remaining(Some(i32::MAX), 1), Some(Some(i32::MAX - 1)));
+        // Nilai negatif tidak pernah menambah kuota.
+        assert_eq!(remaining(Some(2), -4), Some(Some(2)));
+        // Kuota tidak dikirim rekanan: tidak dapat dikurangi, tetap tampil null.
+        assert_eq!(remaining(None, 0), Some(None));
+        assert_eq!(remaining(None, 7), Some(None));
+    }
 }

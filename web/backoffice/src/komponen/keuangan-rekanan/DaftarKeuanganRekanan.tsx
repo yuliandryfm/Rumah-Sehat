@@ -6,6 +6,7 @@ import { useEffect, useMemo, useState } from "react";
 import { buatKlienKeuanganRekanan, type Gagal, type KlienKeuanganRekanan, type RingkasanRekanan } from "../../lib/keuangan-rekanan/klien.ts";
 import { labelPerjanjian, labelPkp } from "../../lib/keuangan-rekanan/model.ts";
 import { Halaman, UbinKaca } from "../Halaman.tsx";
+import { RingkasPonsel } from "../RingkasPonsel.tsx";
 
 export interface DaftarKeuanganRekananProps {
   readonly csrfToken: string;
@@ -76,14 +77,18 @@ export function DaftarKeuanganRekanan({ csrfToken, klien }: DaftarKeuanganRekana
         </Card>
       ) : tampil === null ? null : (
         <div className="bo-tabel-bungkus">
-          <table className="bo-tabel">
+          <table className="bo-tabel rs-tabel-ringkas">
             <caption className="bo-sr">Keuangan rekanan</caption>
             <thead>
               <tr>
                 <th scope="col">Rekanan</th>
-                <th scope="col">Rekening settlement</th>
+                <th scope="col" className="rs-kol-lebar">
+                  Rekening settlement
+                </th>
                 <th scope="col">Perjanjian korporat</th>
-                <th scope="col">Pajak</th>
+                <th scope="col" className="rs-kol-lebar">
+                  Pajak
+                </th>
                 <th scope="col">
                   <span className="bo-sr">Aksi</span>
                 </th>
@@ -100,8 +105,21 @@ export function DaftarKeuanganRekanan({ csrfToken, klien }: DaftarKeuanganRekana
                       <span className="bo-sub">
                         {JENIS[r.partner_type] ?? r.partner_type} · {r.city_name}
                       </span>
+                      <RingkasPonsel
+                        butir={[
+                          {
+                            label: "Rekening",
+                            penuh: true,
+                            nilai:
+                              r.active_account_last4 === null || r.active_account_last4 === undefined
+                                ? "Belum ada rekening Aktif"
+                                : `${r.active_bank_name ?? ""} •••• ${r.active_account_last4}${r.has_pending_account ? " (ada pengajuan menunggu persetujuan)" : ""}`,
+                          },
+                          { label: "Pajak", nilai: <Badge tone={pkp.tone}>{pkp.label}</Badge> },
+                        ]}
+                      />
                     </th>
-                    <td>
+                    <td className="rs-kol-lebar">
                       {r.active_account_last4 === null || r.active_account_last4 === undefined ? (
                         <span className="bo-sub">Belum ada rekening Aktif</span>
                       ) : (
@@ -118,7 +136,7 @@ export function DaftarKeuanganRekanan({ csrfToken, klien }: DaftarKeuanganRekana
                     <td>
                       <Badge tone={pj.tone}>{pj.label}</Badge>
                     </td>
-                    <td>
+                    <td className="rs-kol-lebar">
                       <Badge tone={pkp.tone}>{pkp.label}</Badge>
                     </td>
                     <td className="bo-kanan">

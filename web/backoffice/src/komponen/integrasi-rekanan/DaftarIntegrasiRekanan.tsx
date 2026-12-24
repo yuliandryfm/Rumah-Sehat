@@ -7,6 +7,7 @@ import { buatKlienIntegrasi, type Gagal, type KlienIntegrasi, type Pemantauan } 
 import { badgeIntegrasi, lamaSejak, waktuWib, type StatusIntegrasi } from "../../lib/integrasi-rekanan/model.ts";
 import { labelJenis, labelSumber } from "../../lib/pendaftaran-rekanan/model.ts";
 import { Halaman, UbinKaca } from "../Halaman.tsx";
+import { RingkasPonsel } from "../RingkasPonsel.tsx";
 
 export interface DaftarIntegrasiRekananProps {
   readonly csrfToken: string;
@@ -114,14 +115,16 @@ export function DaftarIntegrasiRekanan({ csrfToken, klien }: DaftarIntegrasiReka
         </Card>
       ) : tampil === null || data === null ? null : (
         <div className="bo-tabel-bungkus">
-          <table className="bo-tabel">
+          <table className="bo-tabel rs-tabel-ringkas">
             <caption className="bo-sr">Pemantauan integrasi rekanan</caption>
             <thead>
               <tr>
                 <th scope="col">Rekanan</th>
                 <th scope="col">Status integrasi</th>
-                <th scope="col">Sinkron terakhir berhasil</th>
-                <th scope="col" className="bo-kanan">
+                <th scope="col" className="rs-kol-lebar">
+                  Sinkron terakhir berhasil
+                </th>
+                <th scope="col" className="bo-kanan rs-kol-lebar">
                   Galat 24 jam
                 </th>
                 <th scope="col">
@@ -140,15 +143,21 @@ export function DaftarIntegrasiRekanan({ csrfToken, klien }: DaftarIntegrasiReka
                       <span className="bo-sub">
                         {labelJenis(r.partner_type)} · {r.city_name} · {labelSumber(r.system_source)}
                       </span>
+                      <RingkasPonsel
+                        butir={[
+                          { label: "Sinkron terakhir", nilai: waktuWib(r.last_success_at) },
+                          { label: "Galat 24 jam", nilai: String(r.error_count_24h) },
+                        ]}
+                      />
                     </th>
                     <td>
                       <Badge tone={b.tone}>{b.label}</Badge>
                       {gagalSejak === null ? null : <span className="bo-sub">Gagal terus {gagalSejak}</span>}
                     </td>
-                    <td>
+                    <td className="rs-kol-lebar">
                       <span className={r.last_success_at === null ? "bo-sub" : "bo-angka"}>{waktuWib(r.last_success_at)}</span>
                     </td>
-                    <td className="bo-kanan">
+                    <td className="bo-kanan rs-kol-lebar">
                       <span className="bo-angka">{r.error_count_24h}</span>
                     </td>
                     <td className="bo-kanan">

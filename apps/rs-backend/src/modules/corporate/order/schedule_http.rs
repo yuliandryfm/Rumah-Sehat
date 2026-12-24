@@ -21,7 +21,7 @@ use super::dto::{
     PatientCorporateServiceListParams,
 };
 use super::schedule_change::{self, RescheduleInput};
-use super::{backoffice, patient_services, schedule};
+use super::{backoffice, patient_services, schedule, service};
 use crate::app::AppState;
 use crate::http_support::{ApiFailure, ApiSuccess};
 use crate::modules::corporate::domain::QueueCursor;
@@ -242,7 +242,7 @@ fn parse_cursor(raw: Option<&str>) -> Result<Option<QueueCursor>, CorporateError
         (status = 200, description = "Daftar pesanan korporat.", body = BackofficeCorporateOrderListEnvelope, content_type = "application/json"),
         (status = 401, description = "Belum login, token tidak sah, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 403, description = "Bukan Layanan Pelanggan.", body = ErrorEnvelope, content_type = "application/json"),
-        (status = 422, description = "Parameter tidak valid (status, cursor, atau limit).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 422, description = "Parameter tidak valid (status, `q` bukan nomor pesanan, cursor, atau limit).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
     )
 )]
@@ -254,10 +254,12 @@ async fn list_backoffice_orders(
     let r = async {
         let Query(p) = params.map_err(|_| query_error())?;
         let cursor = parse_cursor(p.cursor.as_deref())?;
+        let number = service::parse_order_number_query(p.q.as_deref())?;
         let (items, meta) = backoffice::list(
             state.pool(),
             state.clock().now(),
             p.status.map(Into::into),
+            number.as_deref(),
             cursor,
             p.limit,
         )

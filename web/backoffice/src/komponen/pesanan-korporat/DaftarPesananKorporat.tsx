@@ -5,7 +5,9 @@ import Link from "next/link";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { buatKlienPesananKorporat, type Gagal, type KlienPesananKorporat, type PesananKorporat } from "../../lib/pesanan-korporat/klien.ts";
 import {
+  PANJANG_CARI_NOMOR_MAKS,
   STATUS_PESANAN,
+  cariNomorSah,
   formatJadwal,
   keteranganIntegrasi,
   labelStatusPesanan,
@@ -19,32 +21,45 @@ import { Halaman } from "../Halaman.tsx";
 
 export interface DaftarPesananKorporatProps {
   readonly csrfToken: string;
+  /** Jeda sebelum pencarian nomor dikirim saat mengetik (ms). Enter mengirim seketika. */
+  readonly jedaCari?: number;
   /** Saringan awal dari `?status` (mis. `paid_awaiting_schedule` = antrean penjadwalan); kosong = semua status. */
   readonly status?: StatusPesanan;
   /** Hanya untuk test. */
   readonly klien?: KlienPesananKorporat;
 }
 
+/** Jeda bawaan pencarian nomor sambil mengetik (sama dengan daftar pesanan HR). */
+const JEDA_CARI_BAWAAN = 400;
+
 /**
  * Pesanan korporat semua perusahaan untuk Layanan Pelanggan (US-1911 AC1, layar penjadwalan TD-738), terbaru dulu.
+ * Nomor pesanan `PK-YYMMDD-XXXXXX` tampil di bawah nama perusahaan dan dapat dicari penuh atau sebagian di server
+ * (TD-850; aturan sama dengan pencarian HR, TD-910), digabung dengan saringan status.
  * Kolom "Penerusan ke klinik" menandai pesanan yang klinik pelaksananya tidak berintegrasi Aktif: pesanan itu tidak
  * diteruskan otomatis ke sistem klinik (TD-740(f)), dan pesanan yang pesannya tidak diterima klinik sebagai "Perlu tindak
  * lanjut" (US-1917 AC2, TD-740(a)). Tanpa harga, invoice, dan data peserta. Otorisasi di API Rust.
  */
-export function DaftarPesananKorporat({ csrfToken, status: awal, klien }: DaftarPesananKorporatProps) {
+export function DaftarPesananKorporat({ csrfToken, jedaCari = JEDA_CARI_BAWAAN, status: awal, klien }: DaftarPesananKorporatProps) {
   const api = useMemo(() => klien ?? buatKlienPesananKorporat(csrfToken), [klien, csrfToken]);
   const [status, setStatus] = useState<StatusPesanan | "">(awal ?? "");
   const [item, setItem] = useState<readonly PesananKorporat[] | null>(null);
   const [berikut, setBerikut] = useState<string | null>(null);
   const [galat, setGalat] = useState<Gagal | null>(null);
   const idStatus = useId();
+  const idCari = useId();
+  const idPetunjuk = useId();
+  const [teks, setTeks] = useState("");
+  /** Nomor yang sedang dicari (sudah dikirim); kosong = tanpa pencarian. */
+  const [cari, setCari] = useState("");
+  const teksSah = cariNomorSah(teks);
   /** Jawaban terlambat (saringan sudah berganti) dibuang, bukan menimpa daftar. */
   const urutan = useRef(0);
 
   const muat = useCallback(
-    async (filter: StatusPesanan | "", cursor?: string) => {
+    async (filter: StatusPesanan | "", nomorCari: string, cursor?: string) => {
       const nomor = cursor === undefined ? ++urutan.current : urutan.current;
-      const h = await api.daftar(filter === "" ? undefined : filter, cursor);
+      const h = await api.daftar(filter === "" ? undefined : filter, cursor, nomorCari === "" ? undefined : nomorCari);
       if (nomor !== urutan.current) return;
       if (!h.ok) {
         setGalat(h);
@@ -60,8 +75,20 @@ export function DaftarPesananKorporat({ csrfToken, status: awal, klien }: Daftar
 
   useEffect(() => {
     setItem(null);
-    void muat(status);
-  }, [muat, status]);
+    void muat(status, cari);
+  }, [muat, status, cari]);
+
+  useEffect(() => {
+    const t = teks.trim();
+    // Teks yang pasti bukan nomor pesanan tidak dikirim; petunjuk di bawah kotak menjelaskannya.
+    if (t === cari || !cariNomorSah(t)) return undefined;
+    const pewaktu = setTimeout(() => {
+      setCari(t);
+    }, jedaCari);
+    return () => {
+      clearTimeout(pewaktu);
+    };
+  }, [teks, cari, jedaCari]);
 
   const tanpaIntegrasi = item?.filter((i) => !i.partner_integration.forwarded_automatically).length ?? 0;
   const perluTindakLanjut = item?.filter((i) => penandaTindakLanjut(i.forwarding_issue) !== null).length ?? 0;
@@ -76,7 +103,41 @@ export function DaftarPesananKorporat({ csrfToken, status: awal, klien }: Daftar
         </>
       }
     >
-      <div className="bo-filter-baris">
+      <form
+        className="bo-filter-baris"
+        role="search"
+        aria-label="Cari dan saring pesanan"
+        onSubmit={(e) => {
+          e.preventDefault();
+          const t = teks.trim();
+          if (cariNomorSah(t)) setCari(t);
+        }}
+      >
+        <div className="rs-field bo-filter bo-filter--lebar">
+          <label className="rs-field__label" htmlFor={idCari}>
+            Nomor pesanan
+          </label>
+          <input
+            id={idCari}
+            type="search"
+            className="rs-field__input"
+            placeholder="Mis. PK-261220-7K3QXP atau 7K3QXP"
+            autoComplete="off"
+            spellCheck={false}
+            maxLength={PANJANG_CARI_NOMOR_MAKS}
+            value={teks}
+            aria-invalid={teksSah ? undefined : true}
+            aria-describedby={teksSah ? undefined : idPetunjuk}
+            onChange={(e) => {
+              setTeks(e.target.value);
+            }}
+          />
+          {teksSah ? null : (
+            <p id={idPetunjuk} className="bo-sub" role="status">
+              Nomor pesanan hanya berisi huruf, angka, dan tanda hubung.
+            </p>
+          )}
+        </div>
         <div className="rs-field bo-filter">
           <label className="rs-field__label" htmlFor={idStatus}>
             Status
@@ -97,7 +158,7 @@ export function DaftarPesananKorporat({ csrfToken, status: awal, klien }: Daftar
             ))}
           </select>
         </div>
-      </div>
+      </form>
       {galat === null ? null : (
         <Alert variant="danger" title="Daftar pesanan gagal dimuat">
           {galat.pesan}
@@ -117,8 +178,14 @@ export function DaftarPesananKorporat({ csrfToken, status: awal, klien }: Daftar
         <Card loading aria-label="Memuat pesanan" />
       ) : item !== null && item.length === 0 ? (
         <Card>
-          <h2>{status === "" ? "Belum ada pesanan" : "Tidak ada pesanan dengan status ini"}</h2>
-          <p>{status === "" ? "Pesanan muncul setelah HR perusahaan mengonfirmasi pesanan." : "Pilih status lain atau Semua status."}</p>
+          <h2>{cari !== "" ? "Tidak ada pesanan dengan nomor itu" : status === "" ? "Belum ada pesanan" : "Tidak ada pesanan dengan status ini"}</h2>
+          <p>
+            {cari !== ""
+              ? "Periksa nomornya atau ketik sebagian saja, misalnya 6 karakter terakhir. Pencarian berlaku bersama saringan status."
+              : status === ""
+                ? "Pesanan muncul setelah HR perusahaan mengonfirmasi pesanan."
+                : "Pilih status lain atau Semua status."}
+          </p>
         </Card>
       ) : item === null ? null : (
         <div className="bo-tabel-bungkus">
@@ -147,6 +214,7 @@ export function DaftarPesananKorporat({ csrfToken, status: awal, klien }: Daftar
                       <Link href={rutePesanan(i.corporate_order_id)} prefetch={false}>
                         {i.company_legal_name}
                       </Link>
+                      {i.order_number === null || i.order_number === undefined ? null : <span className="bo-sub bo-nomor-pesanan">{i.order_number}</span>}
                       <span className="bo-sub">
                         {i.service_name} · dibuat {formatWib(i.created_at)}
                       </span>
@@ -180,7 +248,7 @@ export function DaftarPesananKorporat({ csrfToken, status: awal, klien }: Daftar
             </tbody>
           </table>
           {berikut === null ? null : (
-            <Button variant="secondary" onClick={() => void muat(status, berikut)}>
+            <Button variant="secondary" onClick={() => void muat(status, cari, berikut)}>
               Muat lebih banyak
             </Button>
           )}

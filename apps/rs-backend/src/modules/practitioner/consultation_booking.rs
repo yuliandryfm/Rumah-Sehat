@@ -160,6 +160,22 @@ pub async fn ready_health_worker(
     Ok(ready.then_some(hw))
 }
 
+/// Akun realm `nakes` milik profil tenaga kesehatan `health_worker_id` yang belum dihapus lunak, untuk penerima
+/// notifikasi sesi baru (US-304 AC2, ADR-038 butir 11). `None` bila profil tidak ada atau sudah dihapus. Tanpa kunci.
+pub async fn account_of_health_worker(
+    conn: &mut PgConnection,
+    health_worker_id: Uuid,
+) -> Result<Option<Uuid>, SlotLookupFailed> {
+    sqlx::query_scalar!(
+        r#"SELECT hw.account_id FROM app.health_worker hw
+            WHERE hw.id = $1 AND hw.deleted_at IS NULL"#,
+        health_worker_id,
+    )
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(db)
+}
+
 /// Tarif berlaku satu jenis sesi.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CurrentRate {

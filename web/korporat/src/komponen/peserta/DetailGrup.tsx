@@ -420,7 +420,7 @@ export function DetailGrup({ csrfToken, id, klien, klienPeserta, arahkan, jedaCa
             />
           ) : null}
           {anggota !== null && anggota.length > 0 ? (
-            <DataTable framed={false} className="kp-tabel-ringkas" caption={`Anggota grup ${grup.name}, urut nama`}>
+            <DataTable framed={false} className="rs-tabel-ringkas kp-tabel-ringkas" caption={`Anggota grup ${grup.name}, urut nama`}>
               <thead>
                 <tr>
                   <th scope="col" className="kp-kol-centang">
@@ -439,13 +439,13 @@ export function DetailGrup({ csrfToken, id, klien, klienPeserta, arahkan, jedaCa
                     />
                   </th>
                   <th scope="col">Nama</th>
-                  <th scope="col" className="kp-kol-lebar">
+                  <th scope="col" className="rs-kol-lebar">
                     Email
                   </th>
-                  <th scope="col" className="kp-kol-lebar">
+                  <th scope="col" className="rs-kol-lebar">
                     Nomor HP
                   </th>
-                  <th scope="col" className="kp-kol-lebar">
+                  <th scope="col" className="rs-kol-lebar">
                     Juga di grup
                   </th>
                 </tr>
@@ -500,24 +500,24 @@ export function DetailGrup({ csrfToken, id, klien, klienPeserta, arahkan, jedaCa
                           }
                         />
                         {/* Ponsel (TD-1140, KEPUTUSAN-2220): kolom sekunder tampil berlabel di bawah nama; CSS menampilkan salah satunya. */}
-                        <dl className="kp-ringkas-ponsel">
-                          <div className="kp-ringkas-ponsel__penuh">
+                        <dl className="rs-ringkas-ponsel">
+                          <div className="rs-ringkas-ponsel__penuh">
                             <dt>Email</dt>
                             <dd>{email}</dd>
                           </div>
-                          <div className="kp-ringkas-ponsel__penuh">
+                          <div className="rs-ringkas-ponsel__penuh">
                             <dt>Nomor HP</dt>
                             <dd className="kp-angka">{hp}</dd>
                           </div>
-                          <div className="kp-ringkas-ponsel__penuh">
+                          <div className="rs-ringkas-ponsel__penuh">
                             <dt>Juga di grup</dt>
                             <dd>{grupLainnya()}</dd>
                           </div>
                         </dl>
                       </td>
-                      <td className="kp-kol-lebar">{email}</td>
-                      <td className="kp-angka kp-kol-lebar">{hp}</td>
-                      <td className="kp-kol-lebar">{grupLainnya("Grup lain")}</td>
+                      <td className="rs-kol-lebar">{email}</td>
+                      <td className="kp-angka rs-kol-lebar">{hp}</td>
+                      <td className="rs-kol-lebar">{grupLainnya("Grup lain")}</td>
                     </tr>
                   );
                 })}

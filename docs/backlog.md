@@ -71,7 +71,7 @@ Story yang terblokir pertanyaan terbuka: US-1605 dan US-1606 (PT-24, L-06). Stor
 | US-301 | Tarif dan durasi konsultasi (menu portal klinik) | BR-018, BR-064 | Must | 2 | Backlog |
 | US-302 | Jadwal praktik online | BR-017 | Must | 2 | Backlog |
 | US-303 | Cari dan pilih tenaga kesehatan | BR-010, BR-011, BR-012, BR-014 | Must | 2 | Urutan jadwal terdekat selesai 2026-12-21 (KEPUTUSAN-2023/2024). Sebelumnya: Sebagian 2026-12-21: backend pasien AC1–AC3 (cari, detail, slot; KEPUTUSAN-2020–2023); data tarif/jadwal menunggu US-301/US-302 (TD-940); urutan jadwal terdekat menyusul (KEPUTUSAN-2023). Sebelumnya: Backlog |
-| US-304 | Pesan sesi konsultasi | BR-010, BR-011, BR-012, BR-040 | Must | 2 | Sebagian 2026-12-22: backend paket 1 (ADR-038; KEPUTUSAN-2380–2384), sakelar production mati sampai mesin refund + Q6; paket 2 berjalan |
+| US-304 | Pesan sesi konsultasi | BR-010, BR-011, BR-012, BR-040 | Must | 2 | Sebagian 2026-12-22: backend paket 1 (ADR-038; KEPUTUSAN-2380–2384), sakelar production mati sampai mesin refund + Q6; paket 2 berjalan; 2026-12-24 AC2 pemberitahuan tenaga kesehatan (KEPUTUSAN-2590) |
 | US-305 | Sesi chat | BR-010, BR-016 | Must | 2 | Backlog |
 | US-306 | Sesi video | BR-010, BR-016 | Must | 2 | Backlog |
 | US-307 | Ketidakhadiran dan pembatalan oleh tenaga kesehatan | BR-045 | Must | 2 | Backlog |
@@ -86,10 +86,10 @@ Story yang terblokir pertanyaan terbuka: US-1605 dan US-1606 (PT-24, L-06). Stor
 | --- | --- | --- | --- | --- | --- |
 | US-401 | Cari klinik, lab, dan layanannya | BR-020, BR-021 | Must | 3 | Jadwal per layanan dan penanda bookable selesai 2026-12-22 (KEPUTUSAN-2160). Sebelumnya: Sebagian 2026-12-21: harga pasien per layanan (KEPUTUSAN-2060); jadwal slot per layanan dan cek slot↔layanan saat pesan sedang dikerjakan (KEPUTUSAN-2061/2062, TD-980). Sebelumnya: Berjalan (2026-12-13, KEPUTUSAN-1745): backend pencarian dan detail klinik/lab (`GET /patient/v1/partners`, `/{partner_id}`; TC-US-401-1/2 di `tests/catalog_patient_partners.rs`); harga dan jadwal tertunda TD-704 |
 | US-402 | Pesan pendaftaran klinik atau lab | BR-020, BR-021, BR-024, BR-040 | Must | 3 | Cek slot milik layanan terpilih (3208) dan penolakan layanan yang belum dapat dipesan (3213) selesai 2026-12-22 (KEPUTUSAN-2160, 2062, 2063). Sebelumnya: Sebagian 2026-12-17: AC1 (KEPUTUSAN-1772), AC2 konfirmasi/kedaluwarsa setelah bayar (KEPUTUSAN-1801); AC3 dan job kedaluwarsa PB-07 di TD-749 |
-| US-403 | Appointment dan kode check-in | BR-024 | Must | 3 | Sebagian 2026-12-15: appointment dan kode check-in disimpan, ditampilkan setelah terkonfirmasi (KEPUTUSAN-1772) |
+| US-403 | Appointment dan kode check-in | BR-024 | Must | 3 | Sebagian 2026-12-15: appointment dan kode check-in disimpan, ditampilkan setelah terkonfirmasi (KEPUTUSAN-1772); 2026-12-24 backend AC1 + AC3 terbukti (KEPUTUSAN-2640); AC2 offline sisi aplikasi |
 | US-404 | Check-in lewat sistem rekanan | BR-024, BR-070 | Must | 3 | Sebagian 2026-12-19: backend AC1, AC2, AC4 dan AC3 tanpa RF-18 (`POST /partner/v1/registration-status`, pekerja kehadiran; KEPUTUSAN-1825–1827); notifikasi di dalam aplikasi Check-in/Selesai/Pasien tidak hadir (KEPUTUSAN-1831, KEPUTUSAN-1833); layar di repo mobile; tindak lanjut TD-762, TD-763 |
 | US-405 | Antrean real-time | BR-027 | Should | 4 | Backlog |
-| US-406 | Riwayat pendaftaran | BR-026 | Must | 3 | Sebagian 2026-12-22: backend daftar dan detail pendaftaran milik pasien (KEPUTUSAN-1772) + batal sebelum bayar (KEPUTUSAN-2240); penanda boleh-batal untuk aplikasi (KEPUTUSAN-2030) = TD-1162 |
+| US-406 | Riwayat pendaftaran | BR-026 | Must | 3 | Sebagian 2026-12-22: backend daftar dan detail pendaftaran milik pasien (KEPUTUSAN-1772) + batal sebelum bayar (KEPUTUSAN-2240); penanda boleh-batal untuk aplikasi (KEPUTUSAN-2030) = TD-1162; 2026-12-24 backend AC1–AC2 klinik/lab terbukti (`history_filters_each_status_pages_without_duplicates_and_code_is_valid_only_when_confirmed`, KEPUTUSAN-2641); home visit = TD-1560; layar di repo mobile |
 
 ### [EP-05] Home visit
 
@@ -104,7 +104,7 @@ Story yang terblokir pertanyaan terbuka: US-1605 dan US-1606 (PT-24, L-06). Stor
 
 | Story | Judul | Induk BR | Prioritas | Fase | Status |
 | --- | --- | --- | --- | --- | --- |
-| US-601 | Cari dan bandingkan biaya MCU dan pemeriksaan lab | BR-023 | Must | 3 | Sebagian 2026-12-15: backend cari, bandingkan, detail, harga pasien (KEPUTUSAN-1766/1768); AC2 isi paket dan persiapan tanpa sumber data (TD-729) |
+| US-601 | Cari dan bandingkan biaya MCU dan pemeriksaan lab | BR-023 | Must | 3 | Sebagian 2026-12-15: backend cari, bandingkan, detail, harga pasien (KEPUTUSAN-1766/1768); AC2 isi paket dan persiapan tanpa sumber data (TD-729); 2026-12-24 AC1 + AC3 backend terbukti (`catalog_patient_price_info.rs`); AC2 menunggu owner (sumber isi paket dan persiapan) |
 | US-602 | Lanjut mendaftar dari informasi biaya | BR-023, BR-020, BR-021 | Should | 3 | Sebagian 2026-12-15: backend detail penawaran dibuka ulang setelah login + ID serah terima (KEPUTUSAN-1768); alur daftar = US-402 |
 
 ### [EP-07] Pembelian produk
@@ -1632,7 +1632,7 @@ Keputusan: **Diterima** `[USER]` Telegram 2026-12-07 (disetujui user, diteruskan
 | TD-840 | `FileInput` belum punya pratinjau gambar dan bilah progres unggah (DG §4 "Unggah berkas"); unggah kini satu PUT ke slot bertanda tangan | Tahap 8 Back Office | Terbuka; pratinjau gambar perlu keputusan `blob:` di CSP img-src (KEPUTUSAN-1941) |
 | TD-841 | e2e `backoffice-beranda` BERANDA-4 sekali berhenti di halaman kode pemulihan Keycloak setelah `selesaikanMfa` (`web/e2e/lib/alur.ts`); lulus saat diulang, kemungkinan masalah waktu di helper login | Tahap 8 Back Office | Terbuka |
 | TD-842 | Back Office: input tanggal bawaan tampil format peramban (mm/dd/yyyy pada peramban berbahasa Inggris); ganti dengan komponen tanggal bergaya design system berformat Indonesia | Tahap 8 Back Office | Terbuka |
-| TD-850 | Back Office: layar pesanan korporat belum menampilkan dan mencari nomor pesanan (API sudah mengembalikan `order_number`) | Tahap 8 Web Korporat | Terbuka |
+| TD-850 | Back Office: layar pesanan korporat belum menampilkan dan mencari nomor pesanan (API sudah mengembalikan `order_number`) | Tahap 8 Web Korporat | Selesai 2026-12-24 (KEPUTUSAN-2620; E2E TP-7) |
 | TD-851 | `payment_repo.rs` `open_invoices` dan `finance_invoice` masih inner join ke baris invoice; selaraskan dengan KEPUTUSAN-1931 | Tahap 8 Web Korporat | Terbuka |
 | TD-852 | Blok RekeningTujuan masih ada di detail invoice HR, bertentangan dengan ADR-036 butir 11 (lingkup CR-057) | Tahap 8 Web Korporat | Ditutup 2026-12-21: RekeningTujuan dihapus (US-1909, KEPUTUSAN-1952) |
 | TD-853 | Ponsel: daftar /pesanan menampilkan Status hanya setelah gulir menyamping; terapkan pola dua baris ponsel seperti Beranda | Tahap 8 Web Korporat | Ditutup 2026-12-21 (KEPUTUSAN-1991) |
@@ -1675,7 +1675,7 @@ Keputusan: **Diterima** `[USER]` Telegram 2026-12-07 (disetujui user, diteruskan
 | TD-1041 | Saat TD-659 (salin PB-01 ke pesanan) dikerjakan, isi `cancellation_policy` sesudah bayar dari nilai terkunci; review: PB-01 rusak kini membuat seluruh payment-options 500 — pertimbangkan null + log | Tahap 8 BE mobile | Sebagian 2026-12-22: PB-01 rusak = cancellation_policy null + log (KEPUTUSAN-2321); paruh pertama menunggu TD-659 |
 | TD-1042 | Review DBA US-1103: kepemilikan pesanan tiket hanya dijaga aplikasi — usul `UNIQUE (id, patient_id)` di `patient_order` + FK komposit; index parsial `patient_order_id` bila kelak ada kueri tiket per pesanan | Tahap 8 | Terbuka |
 | TD-1043 | E2E `backoffice-keluhan.spec.ts` KL-1 basi sejak Back Office dibuka lewat pilihan aplikasi (CR-063): menu Keluhan tidak ada di beranda; diperbaiki 2026-12-22 (buka `/aplikasi/pasien`). Sapu spec Back Office lain yang belum dijalankan sejak CR-063 | Tahap 8 Back Office | Selesai 2026-12-22: sapu e2e Back Office (audit-log, akun-pasien, integrasi-rekanan, keluhan, perusahaan, ppn-layanan, cuplikan BO-1) |
-| TD-1080 | US-401/US-402: (1) slot yang sedang ditahan pesanan lain tidak disaring dari daftar jadwal (pasien mendapat 3208; sama dengan TD-1002); (2) onboarding rekanan wajib menyebut `service_external_id` = `service_offer_id` UUID huruf kecil (KEPUTUSAN-2061) — slot lama berisi id rekanan tersembunyi diam-diam, termasuk seed demo; normalisasi huruf di gateway bila perlu; (3) repo mobile membaca `bookable` dan endpoint jadwal baru (CR-019); (4) teks pesan 3213 ("Pembayaran pesanan ini belum dapat dibuat") janggal saat penolakan di tahap pesan — netralkan | Tahap 8 BE mobile | Sebagian 2026-12-23: (2) normalisasi UUID + laporan ID tak terpetakan (KEPUTUSAN-2500/2501); (1) TD-1421 berjalan; demo tanpa penawaran pasien (TD-1422) |
+| TD-1080 | US-401/US-402: (1) slot yang sedang ditahan pesanan lain tidak disaring dari daftar jadwal (pasien mendapat 3208; sama dengan TD-1002); (2) onboarding rekanan wajib menyebut `service_external_id` = `service_offer_id` UUID huruf kecil (KEPUTUSAN-2061) — slot lama berisi id rekanan tersembunyi diam-diam, termasuk seed demo; normalisasi huruf di gateway bila perlu; (3) repo mobile membaca `bookable` dan endpoint jadwal baru (CR-019); (4) teks pesan 3213 ("Pembayaran pesanan ini belum dapat dibuat") janggal saat penolakan di tahap pesan — netralkan | Tahap 8 BE mobile | Selesai 2026-12-24: (1) daftar slot dikurangi penahanan sendiri (KEPUTUSAN-2560, `catalog_patient_offer_slots.rs`); (2) normalisasi UUID + laporan ID tak terpetakan (KEPUTUSAN-2500/2501); demo tanpa penawaran pasien = TD-1422 |
 | TD-1100 | US-901: nilai hasil lab terstruktur (`payload_enc`, skema v1): API dan tampilan; DD menjelaskan `payload_schema_version` = 1 pada versi PDF saja | Tahap 8 BE mobile | Terbuka |
 | TD-1101 | US-902: paginasi daftar hasil lab; N+1 `care_recipient_owner` per penerima | Tahap 8 BE mobile | Selesai 2026-12-22 (KEPUTUSAN-2341; bentuk respons berubah untuk repo mobile) |
 | TD-1102 | US-901: kuota slot unggah per rekanan (saat ini hanya pembatas laju per klien) + index `(owner_partner_id, bucket, created_at)` | Tahap 8 | Terbuka |
@@ -1711,7 +1711,7 @@ Keputusan: **Diterima** `[USER]` Telegram 2026-12-07 (disetujui user, diteruskan
 | TD-1282 | e2e backoffice-perusahaan DP-5 gagal sekali di DB test bersama, lulus sendiri; selidiki ketergantungan data | Tahap 8 Back Office | Terbuka |
 | TD-1283 | Review paket p7: klaim slot unggah hasil lab yang ditinggalkan request batal kini dijawab 503 "kirim ulang" sampai slot kedaluwarsa (sebelumnya 422); sebutkan TTL slot di dokumentasi rekanan (terkait TD-1260) | Tahap 8 BE mobile | Terbuka |
 | TD-1284 | Review paket p7: `GET /auth/login?action=update-password` menyimpan transaksi login lewat GET; pengerasan opsional: POST + token CSRF seperti logout (dampak terbatas: maxAuthAge(0) + subjek terkunci ke sesi) | Tahap 8 Back Office / Tahap 10 | Terbuka |
-| TD-1300 | Beri tahu nakes atas sesi baru/terkonfirmasi (TD-1003) | Tahap 8 BE mobile | Terbuka |
+| TD-1300 | Beri tahu nakes atas sesi baru/terkonfirmasi (TD-1003) | Tahap 8 BE mobile | Selesai 2026-12-24 (KEPUTUSAN-2590; `ordering_consultation_booking.rs`) |
 | TD-1301 | Job acuan consultation_unpaid untuk pesanan konsultasi kedaluwarsa sesudah scheduled_end_at + pemusnahan (ADR-038 butir 5, TD-1202) | Tahap 8 BE mobile | Selesai 2026-12-23 (US-304 paket 2, KEPUTUSAN-2460..2462) |
 | TD-1302 | Beri tahu pasien bila dana datang terlambat dan tidak dapat mengonfirmasi (late_unavailable) | Tahap 8 BE mobile | Terbuka |
 | TD-1303 | Job kehadiran/sesi saat konfirmasi konsultasi (KEPUTUSAN-2283) | Tahap 8 BE mobile | Terbuka |
@@ -1729,7 +1729,7 @@ Keputusan: **Diterima** `[USER]` Telegram 2026-12-07 (disetujui user, diteruskan
 | TD-1315 | Review keamanan US-304: saat TD-1301 menulis acuan pada kedaluwarsa, dana terlambat sebelum B menjadi late_unavailable — selaraskan dengan US-802 AC5 | Tahap 8 BE mobile | Selesai 2026-12-23 (US-304 paket 2, KEPUTUSAN-2460..2462) |
 | TD-1360 | US-1908 HR: tab Peserta tanpa ringkasan jumlah per status undangan dan saringan "Perlu tindakan" | Web Korporat US-1908 | Selesai 2026-12-23 (KEPUTUSAN-2520..2522; E2E UR-1..UR-3, `corporate_order_participant_status.rs`) |
 | TD-1361 | Teks "setelah pesanan lunas" ditulis tetap di PesertaPesanan.tsx dan lib/pesanan/undangan.ts; ikuti PT-63 | Web Korporat US-1908 | Terbuka |
-| TD-1320 | Rakit ComposerByEntity (corporate_order + patient_order) ke DeliveryWorker cli worker (bagian TD-732/TD-749(b)) | BE mobile | Terbuka |
+| TD-1320 | Rakit ComposerByEntity (corporate_order + patient_order) ke DeliveryWorker cli worker (bagian TD-732/TD-749(b)) | BE mobile | Selesai 2026-12-24 (KEPUTUSAN-2561; mati di production sampai TD-1480) |
 | TD-1321 | Kontrak keluar partner-v1: pindah dokumentasi webhook ke bagian webhooks formal; skema order korporat belum terbit (TD-732) | BE mobile | Terbuka |
 | TD-1400 | Pencatatan penyelesaian refund manual (penanda + rujukan bukti, E-08), menunggu owner Q1 | Back Office TD-1205 | Terbuka |
 | TD-1401 | Batas PB-16 untuk RF-14 belum ditampilkan (butuh workday_calendar TD-660) | Back Office TD-1205 | Terbuka |
@@ -1745,7 +1745,18 @@ Keputusan: **Diterima** `[USER]` Telegram 2026-12-07 (disetujui user, diteruskan
 | TD-1440 | CTE turunan status undangan ada dua kali di `participant_repo.rs` plus salinan logika di `hr_views` (paritas dijaga test); satukan, misalnya lewat view SQL | Web Korporat TD-1360 | Terbuka |
 | TD-1441 | Indeks/EXPLAIN untuk saringan per status undangan pada pesanan besar (sampai 100.000 peserta) | Web Korporat TD-1360 | Terbuka |
 | TD-1500 | Sapuan 390 px halaman Back Office untuk Super Admin dan Keuangan (`backoffice-ponsel-lebar.spec.ts`); baris tab Keuangan di Umum melebar ke 395 px karena tombol "Lainnya" | Tahap 8 Back Office | Selesai 2026-12-23 (KEPUTUSAN-2581; E2E PL-1, PL-2 lulus) |
-| TD-1501 | Tabel Back Office bergulir mendatar di dalam wadahnya pada 390 px (`/audit-log`, `/integrasi-rekanan`, `/kelola-admin`, `/invoice-korporat`, `/mutasi-bank`, `/rekanan-keuangan`); pindahkan pola KEPUTUSAN-2220 ke `@rs/ui` | Tahap 8 Back Office | Terbuka |
+| TD-1501 | Tabel Back Office bergulir mendatar di dalam wadahnya pada 390 px (`/audit-log`, `/integrasi-rekanan`, `/kelola-admin`, `/invoice-korporat`, `/mutasi-bank`, `/rekanan-keuangan`); pindahkan pola KEPUTUSAN-2220 ke `@rs/ui` | Tahap 8 Back Office | Selesai 2026-12-24 (KEPUTUSAN-2621; E2E `backoffice-tabel-ponsel.spec.ts` TP-0..TP-6) |
+| TD-1480 | Aktivasi production pekerja kirim rekanan: (a) keputusan TD-740(c) tempat proses pembuka kunci; (b) bila opsi worker: `transit/decrypt/rs-dek-kek` di `rs-worker.hcl` + test policy; (c) gerbang G-26/TD-144 (composer korporat mengirim nama dan tanggal lahir); (d) dokumentasi env di stack/deploy/compose; (e) hapus penolakan production di `load_partner_delivery` | BE mobile TD-1320 | Terbuka |
+| TD-1481 | Pertanyaan kontrak rekanan: apakah `available_count` di sinkron slot sudah memasukkan penahanan Ruang Sehat lewat `availability_check`; bila ya KEPUTUSAN-2560 mengurangi dua kali | BE mobile TD-1080 | Terbuka |
+| TD-1530 | Penjaga di penulis US-302 dan nonaktivasi US-207 agar setiap `health_worker.account_id` menunjuk akun health_worker, sehingga jalur `order_corrupt` KEPUTUSAN-2590 tidak mungkin | BE mobile US-304 | Terbuka |
+| TD-1540 | Back Office `/pesanan-korporat` masih bergulir menyamping di 390 px; terapkan pola KEPUTUSAN-2621 | Tahap 8 Back Office | Terbuka |
+| TD-1541 | Komponen React ringkasan `dl` (`RingkasPonsel`) dinaikkan ke `@rs/ui`; korporat masih markup mentah | Tahap 8 Web | Terbuka |
+| TD-1542 | Tabel Back Office lain (verifikasi, keluhan, penyelesaian kasus, rekonsiliasi, dll.) belum diperiksa di 390 px | Tahap 8 Back Office | Terbuka |
+| TD-1543 | Hapus hook `kp-tabel-ringkas` korporat; aturan avatar diganti ke `.rs-tabel-ringkas` | Tahap 8 Web Korporat | Terbuka |
+| TD-1560 | Riwayat US-406 menambah home visit saat US-501 dibangun (Fase 4, bersyarat re-plan) | BE mobile US-406 | Terbuka |
+| TD-1561 | Kontrak data antrean rekanan (US-405) belum ada di `partner-v1` maupun DD; perlu ADR dan keputusan owner sebelum dibangun | BE mobile US-405 | Terbuka |
+| TD-1482 | `offer_slots` (penawaran slot pasien) dapat memindai batch penahanan tanpa batas; beri batas ukuran batch dan uji beban | BE mobile TD-1080 (review p12) | Terbuka |
+| TD-1483 | Balapan pengiriman hasil lab identik bersamaan (kunci idempotensi sama): yang kalah kadang mendapat 422 `correction_reason` alih-alih jawaban tersimpan atau 503; test `lab_result_http::a_slot_in_use_by_another_request_is_retryable_not_unknown` gagal sekali di verify p12 (kode tidak diubah p12). Serialkan klaim kunci sebelum cek hasil yang sudah ada | BE mobile TD-1108 (verify p12) | Terbuka |
 
 _Belum ada._
 
