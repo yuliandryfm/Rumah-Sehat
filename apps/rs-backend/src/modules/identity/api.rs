@@ -315,6 +315,19 @@ pub async fn is_health_worker_account(
         .map_err(|_| AccountLookupFailed)
 }
 
+/// TD-1584: mengunci akun pasien `account_id` bersama (`FOR KEY SHARE`) di transaksi pemanggil. Dipanggil konfirmasi
+/// pembayaran pesanan sebelum pesanan menjadi Terkonfirmasi, supaya penonaktifan akun pasien (US-207 AC3, yang mengunci
+/// akun `FOR UPDATE` lalu membaca pesanan terbayar) tidak melewatkan pesanan yang baru terbayar. `false` bila akun
+/// tidak ada (pesanan tetap dikonfirmasi: dana sudah diterima).
+pub async fn lock_patient_account_shared(
+    conn: &mut sqlx::PgConnection,
+    account_id: Uuid,
+) -> Result<bool, AccountLookupFailed> {
+    super::patient_account_repo::lock_account_shared(conn, account_id)
+        .await
+        .map_err(|_| AccountLookupFailed)
+}
+
 /// Dari `account_ids`, akun tenaga kesehatan yang aktif: realm `nakes`, jenis `health_worker`, status `active`,
 /// belum terhapus, dan tidak dianonimkan; urut ID. Dipakai pencarian tenaga kesehatan oleh pasien (US-303 AC1, AB-54
 /// "akunnya aktif"); hanya baca, tanpa data akun lain.

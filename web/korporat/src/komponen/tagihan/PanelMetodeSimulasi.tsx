@@ -3,7 +3,7 @@
 import { Button } from "@rs/ui";
 import { useState } from "react";
 import { formatRupiah } from "../../lib/katalog/model.ts";
-import { kelompokDigit, namaBankVa, nomorVaSimulasi } from "../../lib/tagihan/simulasi.ts";
+import { kelompokDigit, nomorVaSimulasi } from "../../lib/tagihan/simulasi.ts";
 import { formatWib } from "../../lib/verifikasi/model.ts";
 import { JALUR_QR_SIMULASI, MODUL_QR_SIMULASI } from "./qr-simulasi.ts";
 
@@ -66,10 +66,12 @@ export function QrisSimulasi({ jumlahIdr, batas }: Nominal) {
 
 type StatusSalin = "awal" | "disalin" | "gagal";
 
-/** Virtual account SIMULASI: nomor VA tiruan yang tetap per referensi, nama bank dari kode metode, dan langkah umum. */
-export function VaSimulasi({ jumlahIdr, batas, kodeMetode, referensi }: Nominal & { readonly kodeMetode: string; readonly referensi: string }) {
+/**
+ * Virtual account SIMULASI: nomor VA tiruan yang tetap per referensi dan langkah umum. Judul memakai nama metode yang
+ * dipilih HR di daftar metode (`method_display_name`, TD-1741), bukan nama turunan kode metode DOKU.
+ */
+export function VaSimulasi({ jumlahIdr, batas, namaMetode, referensi }: Nominal & { readonly namaMetode: string; readonly referensi: string }) {
   const [salin, setSalin] = useState<StatusSalin>("awal");
-  const bank = namaBankVa(kodeMetode);
   const nomor = nomorVaSimulasi(referensi);
   const salinNomor = async (): Promise<void> => {
     try {
@@ -81,11 +83,11 @@ export function VaSimulasi({ jumlahIdr, batas, kodeMetode, referensi }: Nominal 
   };
   return (
     <section aria-labelledby="judul-metode-simulasi" className="kp-panel kp-sim-metode">
-      <h2 id="judul-metode-simulasi">Bayar dengan Virtual Account {bank}</h2>
+      <h2 id="judul-metode-simulasi">Bayar dengan {namaMetode}</h2>
       <RingkasNominal jumlahIdr={jumlahIdr} batas={batas} />
       <div className="kp-sim-va">
         <p className="kp-sim-va__label" id="label-nomor-va">
-          Nomor Virtual Account {bank} (SIMULASI)
+          Nomor Virtual Account (SIMULASI)
         </p>
         <p className="kp-sim-va__nomor" aria-labelledby="label-nomor-va">
           {kelompokDigit(nomor)}
@@ -102,7 +104,7 @@ export function VaSimulasi({ jumlahIdr, batas, kodeMetode, referensi }: Nominal 
       </div>
       <h3 className="kp-sim-subjudul">Cara bayar</h3>
       <ol className="kp-sim-langkah">
-        <li>Buka m-banking, internet banking, atau ATM {bank}.</li>
+        <li>Buka m-banking, internet banking, atau ATM bank sesuai metode yang dipilih.</li>
         <li>Pilih menu transfer ke Virtual Account (nama menu dapat berbeda di setiap bank).</li>
         <li>Masukkan nomor Virtual Account di atas.</li>
         <li>Pastikan nominal {formatRupiah(jumlahIdr)}, lalu konfirmasi sebelum batas waktu.</li>

@@ -302,3 +302,20 @@ describe("tabel pemantauan integrasi di ponsel", () => {
     expect(dl?.textContent).toContain("Galat 24 jam3");
   });
 });
+
+// trace: TD-1700 (tabel galat integrasi di ponsel 390 px)
+describe("tabel galat integrasi di ponsel", () => {
+  test("Waktu dan Kode galat tetap; arah, HTTP, dan jenis pesan berlabel di bawah kode galat", async () => {
+    const galat = [
+      { occurred_at: "2027-03-01T02:30:00Z", direction: "inbound", message_type: "slot_changes", error_code: "1001", http_status: 422 },
+      { occurred_at: "2027-03-01T02:00:00Z", direction: "inbound", message_type: "slot_snapshot", error_code: "1002", http_status: null },
+    ];
+    render(<DetailIntegrasiRekanan csrfToken="t" partnerId={A} klien={klienPalsu({ detail: vi.fn(() => ok(detail({ recent_errors: galat }))) })} />);
+    const tabel = await screen.findByRole("table", { name: "Galat integrasi terbaru" });
+    periksaTabelRingkas(tabel, { tetap: ["Waktu", "Kode galat"], sembunyi: ["Arah", "Jenis pesan", "HTTP"], label: ["Arah", "HTTP", "Jenis pesan"] });
+    const [pertama, kedua] = [...tabel.querySelectorAll("tbody tr")];
+    expect(pertama?.querySelector(".rs-sel-utama")?.textContent).toBe("1001ArahMasuk dari rekananHTTP422Jenis pesanPerubahan slot");
+    // Negatif: galat tanpa status HTTP ditandai strip, bukan sel kosong.
+    expect(kedua?.querySelector(".rs-ringkas-ponsel")?.textContent).toContain("HTTP-");
+  });
+});

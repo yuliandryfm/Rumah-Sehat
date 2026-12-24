@@ -445,6 +445,9 @@ pub(super) struct CorporatePaymentSimulationDto {
     b2b_invoice_id: String,
     #[schema(example = "IV-270301-ABCDEF")]
     invoice_number: String,
+    /// Nama metode seperti di daftar metode yang dipilih HR (nama tampilan tarif terkunci percobaan ini).
+    #[schema(example = "Virtual Account Bank Contoh")]
+    method_display_name: String,
     attempt: CorporatePaymentAttemptDto,
 }
 
@@ -454,6 +457,7 @@ impl CorporatePaymentSimulationDto {
             gateway_order_ref: v.gateway_order_ref,
             b2b_invoice_id: v.invoice_id.hyphenated().to_string(),
             invoice_number: v.invoice_number,
+            method_display_name: v.method_display_name,
             attempt: CorporatePaymentAttemptDto::from_view(v.attempt)?,
         })
     }

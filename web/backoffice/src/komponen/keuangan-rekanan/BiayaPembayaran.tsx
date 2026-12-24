@@ -24,6 +24,7 @@ import {
 import { formatRupiah, uraiHarga } from "../../lib/katalog/model.ts";
 import { formatWib } from "../../lib/verifikasi/model.ts";
 import { Halaman } from "../Halaman.tsx";
+import { RingkasPonsel } from "../RingkasPonsel.tsx";
 
 export interface BiayaPembayaranProps {
   readonly csrfToken: string;
@@ -171,27 +172,46 @@ function PanelSegmen({ segmen, api }: { readonly segmen: Segmen; readonly api: K
               <p className="bo-sub">Belum ada tarif yang diisi.</p>
             ) : (
               <div className="bo-tabel-bungkus">
-                <table className="bo-tabel">
+                <table className="bo-tabel rs-tabel-ringkas">
                   <caption className="bo-sr">Tarif biaya layanan pembayaran {k.label.toLowerCase()} per metode</caption>
                   <thead>
                     <tr>
                       <th scope="col">Metode</th>
-                      <th scope="col">Ditanggung</th>
+                      <th scope="col" className="rs-kol-lebar">
+                        Ditanggung
+                      </th>
                       <th scope="col">Berlaku sekarang</th>
-                      <th scope="col">Mendatang</th>
+                      <th scope="col" className="rs-kol-lebar">
+                        Mendatang
+                      </th>
                     </tr>
                   </thead>
                   <tbody>
                     {baris.map((b) => {
                       const acuan = b.sekarang ?? b.nanti[0] ?? null;
                       const label = acuan === null ? null : labelPembebanan(segmen, acuan.charged_to);
+                      const ditanggung = label === null ? "-" : <Badge tone={label.tone}>{label.label}</Badge>;
+                      const mendatang =
+                        b.nanti.length === 0
+                          ? "-"
+                          : b.nanti.map((t) => (
+                              <span key={t.payment_method_fee_id} className="bo-sub">
+                                <span className="bo-angka">{ringkasTarif(t)}</span> mulai {formatWib(t.effective_from)}
+                              </span>
+                            ));
                       return (
                         <tr key={b.kode}>
-                          <th scope="row">
+                          <th scope="row" className="rs-sel-utama">
                             {acuan?.display_name ?? b.kode}
                             <span className="bo-sub">{b.kode}</span>
+                            <RingkasPonsel
+                              butir={[
+                                { label: "Ditanggung", nilai: ditanggung, penuh: true },
+                                { label: "Mendatang", nilai: mendatang, penuh: true },
+                              ]}
+                            />
                           </th>
-                          <td>{label === null ? "-" : <Badge tone={label.tone}>{label.label}</Badge>}</td>
+                          <td className="rs-kol-lebar">{ditanggung}</td>
                           <td>
                             {b.sekarang === null ? (
                               <Badge tone="warning">Belum berlaku</Badge>
@@ -202,15 +222,7 @@ function PanelSegmen({ segmen, api }: { readonly segmen: Segmen; readonly api: K
                               </>
                             )}
                           </td>
-                          <td>
-                            {b.nanti.length === 0
-                              ? "-"
-                              : b.nanti.map((t) => (
-                                  <span key={t.payment_method_fee_id} className="bo-sub">
-                                    <span className="bo-angka">{ringkasTarif(t)}</span> mulai {formatWib(t.effective_from)}
-                                  </span>
-                                ))}
-                          </td>
+                          <td className="rs-kol-lebar">{mendatang}</td>
                         </tr>
                       );
                     })}

@@ -11,6 +11,7 @@ import type {
 } from "../../lib/pesanan-korporat/klien.ts";
 import { labelPencatatKehadiran, labelStatusKehadiran } from "../../lib/pesanan-korporat/model.ts";
 import { formatWib } from "../../lib/verifikasi/model.ts";
+import { RingkasPonsel } from "../RingkasPonsel.tsx";
 
 /** Batas catatan per permintaan (server: 1-100). */
 const MAKS_PER_KIRIM = 100;
@@ -150,11 +151,13 @@ export function KehadiranPesananKorporat({ klien, pesananId }: KehadiranPesananK
           {butir.length === 0 ? (
             <p className="bo-sub">Pesanan ini tidak memiliki daftar peserta.</p>
           ) : (
-            <DataTable caption="Kehadiran peserta">
+            <DataTable caption="Kehadiran peserta" className="rs-tabel-ringkas rs-tabel-ringkas--aksi-bawah bo-tabel-isian">
               <thead>
                 <tr>
                   <th scope="col">Peserta</th>
-                  <th scope="col">Nomor induk karyawan</th>
+                  <th scope="col" className="rs-kol-lebar">
+                    Nomor induk karyawan
+                  </th>
                   <th scope="col">Tercatat</th>
                   <th scope="col">Catat kehadiran</th>
                 </tr>
@@ -163,14 +166,16 @@ export function KehadiranPesananKorporat({ klien, pesananId }: KehadiranPesananK
                 {butir.map((p) => {
                   const k = labelStatusKehadiran(p.attendance_status);
                   const nilai = draf[p.participant_ref] ?? (p.attendance_status === "not_recorded" ? "" : p.attendance_status);
+                  const idPilih = `kehadiran-${p.participant_ref}`;
                   return (
                     <tr key={p.participant_ref}>
-                      <th scope="row">
+                      <th scope="row" className="rs-sel-utama">
                         {p.full_name}
                         <span className="bo-sub">Lahir {tanggalLahir(p.birth_date)}</span>
+                        <RingkasPonsel butir={[{ label: "Nomor induk karyawan", nilai: p.employee_number ?? "-", penuh: true }]} />
                       </th>
-                      <td>{p.employee_number ?? "-"}</td>
-                      <td>
+                      <td className="rs-kol-lebar">{p.employee_number ?? "-"}</td>
+                      <td className="rs-sel-status">
                         <Badge tone={k.tone}>{k.label}</Badge>
                         {p.recorded_at === null ? null : (
                           <span className="bo-sub">
@@ -178,8 +183,13 @@ export function KehadiranPesananKorporat({ klien, pesananId }: KehadiranPesananK
                           </span>
                         )}
                       </td>
-                      <td>
+                      <td className="rs-sel-aksi">
+                        {/* Judul kolom tersembunyi di ponsel: label tampak untuk isian (nama aksesibel tetap aria-label). */}
+                        <label className="bo-label-ponsel" htmlFor={idPilih}>
+                          Kehadiran
+                        </label>
                         <Select
+                          id={idPilih}
                           aria-label={`Kehadiran ${p.full_name}`}
                           options={PILIHAN.filter((o) => o.value !== "" || p.attendance_status === "not_recorded")}
                           value={nilai}

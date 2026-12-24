@@ -219,7 +219,7 @@ test("BY-3: Bayar membuka halaman bayar SIMULASI hanya untuk metode terpilih ses
   const referensi = RUTE_SIMULASI.exec(new URL(halamanA.url()).pathname)?.[1] ?? "";
   await expect(halamanA.getByRole("heading", { level: 1, name: "Simulasi pembayaran" })).toBeVisible();
   await expect(halamanA.getByText("SIMULASI: bukan halaman pembayaran sungguhan")).toBeVisible();
-  await expect(halamanA.getByRole("heading", { level: 2, name: `Bayar dengan Virtual Account ${metode.bankVa}` })).toBeVisible();
+  await expect(halamanA.getByRole("heading", { level: 2, name: `Bayar dengan ${metode.namaVa}` })).toBeVisible();
   await expect(halamanA.getByRole("heading", { level: 2, name: "Bayar dengan QRIS" })).toHaveCount(0);
   const rincian = halamanA.getByRole("region", { name: "Rincian pembayaran" });
   await expect(nilai(rincian, "Invoice")).toHaveText(nomorInvoice);
@@ -349,7 +349,7 @@ test("BY-6: Lanjutkan pembayaran membuka instruksi QRIS yang sama; Ganti metode 
   await halamanA.waitForURL(RUTE_SIMULASI);
   const baru = RUTE_SIMULASI.exec(new URL(halamanA.url()).pathname)?.[1] ?? "";
   expect(baru).not.toBe(referensiAktif);
-  await expect(halamanA.getByRole("heading", { level: 2, name: `Bayar dengan Virtual Account ${metode.bankVa}` })).toBeVisible();
+  await expect(halamanA.getByRole("heading", { level: 2, name: `Bayar dengan ${metode.namaVa}` })).toBeVisible();
   expect(percobaanInvoice(idInvoice)).toBe("cancelled=1,failed=1,instruction_issued=1");
   // Instruksi QRIS lama tidak dapat lagi "dibayar" lewat halaman simulasi.
   const lama = await bff(halamanA, "POST", `/v1/corporate/payment-simulations/${referensiAktif}/outcomes`, { outcome: "paid" });

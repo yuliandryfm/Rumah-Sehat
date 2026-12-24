@@ -37,6 +37,7 @@ use super::service::{
 use crate::modules::catalog::api::{self as catalog, MarginSource, MarginTerms, TaxTreatment};
 use crate::modules::consultation::api::{self as consultation, ComplaintComparison, NewSession};
 use crate::modules::identity::api as identity;
+use crate::modules::payment::api as payment;
 use crate::modules::platform::api::{self as platform, ParameterKey};
 use crate::modules::practitioner::api::{self as practitioner, BookingSlot, ReadyHealthWorker};
 use crate::modules::privacy::api::{self as privacy, DraftPolicy};
@@ -45,7 +46,9 @@ use audit::{
     AuditContext, AuditEvent, AuditedTxError, Code, EventCode, FieldChange, ObjectRef, Outcome,
     Source, SourceComponent, Subject, in_audited_tx,
 };
-use authz::{OwnedCareRecipient, Principal};
+use authz::{
+    OwnedCareRecipient, Principal, SensitiveTarget, visible_object, visible_sensitive_object,
+};
 use crypto::{Container, ContainerType, DataKey, NewDataKey, insert_data_key};
 use foundation::{Clock, Uuid, new_id};
 use observability::security;
@@ -85,6 +88,11 @@ pub(super) struct ConsultationView {
     /// US-304 AC3: pembatalan sesudah bayar tidak mendapat refund (mulai sesi kurang dari PB-01 lagi). Hanya selama
     /// "Menunggu pembayaran" dan PB-01 berlaku.
     pub(super) non_refundable_cancellation: Option<bool>,
+    /// Pasien dapat membatalkan pesanan yang sudah dibayar sekarang (US-805, TD-1604): aturan
+    /// [`super::cancel_paid::patient_may_cancel_paid`].
+    pub(super) can_cancel_paid: bool,
+    /// Refund terbaru pesanan ini (US-806, US-808); `None` bila belum ada.
+    pub(super) refund: Option<payment::PatientRefundSummary>,
 }
 
 fn db<E>(_: E) -> OrderingError {
@@ -806,6 +814,10 @@ pub(super) async fn detail_of(
     let status = OrderStatus::parse(&row.status).ok_or(OrderingError::Internal("order_status"))?;
     let awaiting = status == OrderStatus::AwaitingPayment;
     let now = ctx.clock.now();
+    let refund = payment::patient_order_refunds(ctx.pool, &[order_id])
+        .await
+        .map_err(|_| OrderingError::Database)?
+        .remove(&order_id);
     let non_refundable_cancellation = if awaiting {
         pb_01_at(&mut conn, now).await?.map(|pb_01| {
             cdomain::non_refundable_cancellation(now, session.scheduled_start_at, pb_01)
@@ -829,15 +841,71 @@ pub(super) async fn detail_of(
         unit_price_idr: row.unit_price_idr,
         payment_due_at: if awaiting { row.hold_expires_at } else { None },
         non_refundable_cancellation,
+        can_cancel_paid: super::cancel_paid::patient_may_cancel_paid(
+            status,
+            now,
+            session.scheduled_start_at,
+        ),
+        refund,
     })
 }
 
-/// Detail pesanan konsultasi milik pemanggil.
+/// Pola rute detail (catatan penolakan; bukan URL berisi ID).
+const ROUTE_DETAIL: &str = "/patient/v1/consultation-bookings/{order_id}";
+
+/// Detail pesanan konsultasi milik pemanggil. Pesanan akun lain dijawab `3001` yang sama dengan "tidak ada" dan
+/// percobaannya dicatat E-05 hasil gagal dengan subjek penerima layanan pesanan itu (TD-1642, KU-03; pesanan
+/// konsultasi termasuk data kesehatan, AB-70). Pemilik dibaca hanya di jalur "tidak ditemukan", sehingga jalur berhasil
+/// tidak bertambah kueri.
 pub(super) async fn detail(
     ctx: &ConsultationCtx<'_>,
     principal: &Principal,
     order_id: Uuid,
 ) -> Result<ConsultationView, OrderingError> {
     let patient_id = patient_of(ctx, principal).await?;
-    detail_of(ctx, patient_id, order_id).await
+    match detail_of(ctx, patient_id, order_id).await {
+        Err(OrderingError::NotFound) => {
+            report_foreign_order(ctx, principal, patient_id, order_id).await?;
+            Err(OrderingError::NotFound)
+        }
+        other => other,
+    }
+}
+
+/// Mencatat penolakan bila pesanan konsultasi `order_id` ada tetapi milik pasien lain; tidak ada = tanpa catatan.
+async fn report_foreign_order(
+    ctx: &ConsultationCtx<'_>,
+    principal: &Principal,
+    patient_id: Uuid,
+    order_id: Uuid,
+) -> Result<(), OrderingError> {
+    let mut conn = ctx.pool.acquire().await.map_err(db)?;
+    let owner = crepo::consultation_owner(&mut conn, order_id)
+        .await
+        .map_err(repo_err)?;
+    drop(conn);
+    // Hasil keputusan selalu "tidak ditemukan" bagi pemanggil; yang dipakai hanya efek pencatatannya.
+    let Some(o) = owner.filter(|o| o.patient_id != patient_id) else {
+        return Ok(());
+    };
+    match o.care_recipient_id {
+        Some(subject) => {
+            let _ = visible_sensitive_object(
+                principal,
+                ROUTE_DETAIL,
+                Some(o),
+                |_| false,
+                |_| SensitiveTarget {
+                    object_type: "patient_order",
+                    object_id: order_id,
+                    subject_care_recipient_id: subject,
+                },
+            );
+        }
+        // Penerima layanan sudah tidak tercatat (dianonimkan): tanpa subjek, hanya security log.
+        None => {
+            let _ = visible_object(principal, ROUTE_DETAIL, Some(o), |_| false);
+        }
+    }
+    Ok(())
 }

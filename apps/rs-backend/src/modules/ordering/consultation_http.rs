@@ -2,13 +2,19 @@
 //! Token, status akun, dan sesi ditegakkan middleware `authz`; handler memeriksa sakelar dan batas laju lebih dulu
 //! ([`svc::admit`]), lalu mengurai DTO dan memanggil satu fungsi service. Respons tidak disimpan cache. Keluhan awal
 //! tidak pernah dikembalikan (hanya `has_chief_complaint`) dan tidak digemakan di galat `1001`.
-//! Riwayat konsultasi pasien (`GET`, US-310 AC1/AC3) memakai [`history`].
+//! Riwayat konsultasi pasien (`GET`, US-310 AC1/AC3) memakai [`history`]. Pembatalan sesudah bayar (TD-1604, US-805)
+//! memakai [`cancel_paid_svc`] dengan isian dan bentuk syarat yang sama dengan pendaftaran klinik/lab.
 
 use super::consultation_cancel as cancel_svc;
+use super::consultation_cancel_paid as cancel_paid_svc;
 use super::consultation_domain::{self as cdomain, ConsultationRequest};
 use super::consultation_history::{self as history, HistoryItem, HistoryQuery};
 use super::consultation_service::{self as svc, ConsultationCtx, ConsultationView};
-use super::dto::OrderStatusDto;
+use super::domain;
+use super::dto::{
+    CancelPaidRequest, CancellationTermsDto, CancellationTermsEnvelope, OrderStatusDto,
+    RegistrationRefundDto,
+};
 use super::error::OrderingError;
 use super::policy;
 use crate::app::AppState;
@@ -38,6 +44,8 @@ pub(super) fn patient_router() -> PolicyRouter<AppState> {
         .routes(policy::patient(), routes!(create_booking, list_bookings))
         .routes(policy::patient(), routes!(booking_detail))
         .routes(policy::patient(), routes!(booking_cancel))
+        .routes(policy::patient(), routes!(booking_cancellation_terms))
+        .routes(policy::patient(), routes!(booking_cancel_paid))
 }
 
 fn ctx(state: &AppState) -> ConsultationCtx<'_> {
@@ -216,6 +224,12 @@ pub(super) struct ConsultationBookingDto {
     /// US-304 AC3: `true` bila pembatalan sesudah bayar tidak mendapat refund karena sesi mulai kurang dari PB-01 lagi.
     /// Hanya selama "Menunggu pembayaran".
     non_refundable_cancellation: Option<bool>,
+    /// `true` = pasien dapat membatalkan pesanan yang sudah dibayar sekarang: status `confirmed` dan sesi belum mulai
+    /// (US-805, TD-1604). Pembatalan lewat `GET .../cancellation-terms` (nominal refund) lalu `POST .../cancel-paid`.
+    can_cancel_paid: bool,
+    /// Refund terbaru pesanan ini (US-806, US-808); `null` bila tidak ada refund.
+    #[schema(required)]
+    refund: Option<RegistrationRefundDto>,
 }
 
 fn ts(t: OffsetDateTime) -> Result<String, OrderingError> {
@@ -241,6 +255,18 @@ impl ConsultationBookingDto {
             unit_price_idr: v.unit_price_idr,
             payment_due_at: v.payment_due_at.map(ts).transpose()?,
             non_refundable_cancellation: v.non_refundable_cancellation,
+            can_cancel_paid: v.can_cancel_paid,
+            refund: v
+                .refund
+                .map(|r| {
+                    Ok::<_, OrderingError>(RegistrationRefundDto {
+                        status: r.status.into(),
+                        amount_idr: r.amount_idr,
+                        created_at: ts(r.created_at)?,
+                        updated_at: ts(r.updated_at)?,
+                    })
+                })
+                .transpose()?,
         })
     }
 }
@@ -525,7 +551,8 @@ async fn list_bookings(
     no_store(ApiSuccess(Success::page(data, meta).with_correlation_id(cid)).into_response())
 }
 
-/// Detail pesanan sesi konsultasi milik pemanggil. Keluhan awal tidak dikembalikan.
+/// Detail pesanan sesi konsultasi milik pemanggil. Keluhan awal tidak dikembalikan. Pesanan akun lain dijawab `3001`
+/// yang sama dengan "tidak ada" dan percobaannya dicatat E-05 hasil gagal (KU-03, TD-1642).
 #[utoipa::path(
     get,
     path = "/patient/v1/consultation-bookings/{order_id}",
@@ -558,8 +585,8 @@ async fn booking_detail(
 
 /// Membatalkan pesanan sesi konsultasi milik pemanggil yang masih "Menunggu pembayaran" (PRD §3.6, tanpa refund;
 /// ADR-038 butir 3.5). Penahanan slot dilepas dan slot dapat dipesan pasien lain. Kiriman ulang atas pesanan yang sudah
-/// dibatalkan pasien dijawab pesanan yang sama tanpa efek (`200`, KU-05). Pembatalan setelah membayar (US-805) belum
-/// tersedia. Tanpa badan permintaan.
+/// dibatalkan pasien dijawab pesanan yang sama tanpa efek (`200`, KU-05). Pembatalan setelah membayar lewat
+/// `.../cancellation-terms` dan `.../cancel-paid` (US-805). Tanpa badan permintaan.
 #[utoipa::path(
     post,
     path = "/patient/v1/consultation-bookings/{order_id}/cancel",
@@ -590,6 +617,108 @@ async fn booking_cancel(
         &state,
         cid,
         cancel_svc::cancel_unpaid(&ctx(&state), &principal, id).await
+    );
+    let dto = tri!(&state, cid, ConsultationBookingDto::from_view(view));
+    no_store(ApiSuccess(Success::ok(dto).with_correlation_id(cid)).into_response())
+}
+
+/// Syarat pembatalan pesanan sesi konsultasi yang sudah dibayar (US-805 AC1, AC3, AC4; TD-1604): apakah pesanan dapat
+/// dibatalkan sekarang dan nominal refund yang akan diterima (RF-01: harga layanan tanpa biaya transaksi non-QRIS bila
+/// sisa waktu sebelum sesi minimal PB-01; RF-02: tanpa refund). PB-01 yang dipakai = nilai yang disalin saat harga
+/// dikunci (AB-17). Hanya membaca.
+#[utoipa::path(
+    get,
+    path = "/patient/v1/consultation-bookings/{order_id}/cancellation-terms",
+    tag = "consultation-booking",
+    operation_id = "consultation_booking_cancellation_terms",
+    security(("bearer" = [])),
+    params(("order_id" = String, Path, description = "ID pesanan konsultasi (UUID).")),
+    responses(
+        (status = 200, description = "Syarat pembatalan; `can_cancel` false bila pesanan tidak dapat dibatalkan sesudah bayar (bukan `confirmed`, misalnya berlangsung atau status akhir, atau sesi sudah mulai).", body = CancellationTermsEnvelope, content_type = "application/json"),
+        (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 404, description = "3001: pesanan tidak ada, bukan milik akun ini, atau bukan pesanan konsultasi (KU-03).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "9003: layanan tidak tersedia, atau PB-01 yang disalin saat pembayaran dibuat tidak tersedia (gagal-tertutup).", body = ErrorEnvelope, content_type = "application/json")
+    )
+)]
+async fn booking_cancellation_terms(
+    State(state): State<AppState>,
+    Extension(cid): Extension<CorrelationId>,
+    principal: Principal,
+    Path(raw): Path<String>,
+) -> Response {
+    let id = tri!(
+        &state,
+        cid,
+        Uuid::parse_str(&raw).map_err(|_| OrderingError::NotFound)
+    );
+    let terms = tri!(
+        &state,
+        cid,
+        cancel_paid_svc::terms(&ctx(&state), &principal, id).await
+    );
+    let dto = tri!(
+        &state,
+        cid,
+        CancellationTermsDto::from_terms(id, terms)
+            .map_err(|_| OrderingError::Internal("timestamp_format"))
+    );
+    no_store(ApiSuccess(Success::ok(dto).with_correlation_id(cid)).into_response())
+}
+
+/// Membatalkan pesanan sesi konsultasi yang sudah dibayar (US-805 AC2, AC3; PRD §3.6 konsultasi "Terkonfirmasi →
+/// Dibatalkan pasien"; TD-1604). Pasien mengirim nominal refund yang ia lihat dan konfirmasi di `cancellation-terms`.
+/// Status menjadi `cancelled_by_patient`, slot sesi dilepas sehingga dapat dipesan pasien lain, dan bila nominal > 0
+/// refund RF-01 dibuat otomatis (status refund tampil di `refund`). Kiriman ulang atas pesanan yang sudah dibatalkan
+/// pasien dijawab pesanan yang sama tanpa efek (`200`, KU-05). Klinik penaung dan tenaga kesehatan belum diberi tahu
+/// otomatis (ditangani tim Ruang Sehat).
+#[utoipa::path(
+    post,
+    path = "/patient/v1/consultation-bookings/{order_id}/cancel-paid",
+    tag = "consultation-booking",
+    operation_id = "consultation_booking_cancel_paid",
+    security(("bearer" = [])),
+    params(("order_id" = String, Path, description = "ID pesanan konsultasi (UUID).")),
+    request_body(content = CancelPaidRequest, content_type = "application/json"),
+    responses(
+        (status = 200, description = "Pesanan berstatus cancelled_by_patient (baru dibatalkan, atau sudah dibatalkan pasien sebelumnya); `refund` terisi bila ada refund.", body = ConsultationBookingEnvelope, content_type = "application/json"),
+        (status = 400, description = "1003: badan tidak dapat dibaca.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 404, description = "3001: pesanan tidak ada, bukan milik akun ini, atau bukan pesanan konsultasi (KU-03).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 409, description = "3005: pesanan bukan Terkonfirmasi (belum dibayar, kedaluwarsa, berlangsung, selesai, dibatalkan pihak lain) atau status berubah bersamaan. 3230: nominal refund yang dikonfirmasi berbeda dari perhitungan server; muat ulang syarat pembatalan. 3231: sesi sudah dimulai.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 413, description = "Badan permintaan terlalu besar.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 415, description = "Badan bukan JSON.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 422, description = "1001: isian tidak valid (nominal negatif atau melebihi batas).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "9003: layanan tidak tersedia, atau PB-01 yang disalin saat pembayaran dibuat tidak tersedia (gagal-tertutup).", body = ErrorEnvelope, content_type = "application/json")
+    )
+)]
+async fn booking_cancel_paid(
+    State(state): State<AppState>,
+    Extension(cid): Extension<CorrelationId>,
+    principal: Principal,
+    Path(raw): Path<String>,
+    body: Result<Json<CancelPaidRequest>, JsonRejection>,
+) -> Response {
+    let id = tri!(
+        &state,
+        cid,
+        Uuid::parse_str(&raw).map_err(|_| OrderingError::NotFound)
+    );
+    let Json(req) = tri!(&state, cid, body.map_err(|e| body_error(&e)));
+    if !(0..=domain::PRICE_MAX_IDR).contains(&req.accepted_refund_idr) {
+        return fail(
+            &state,
+            cid,
+            OrderingError::Validation(vec![FieldError::new(
+                "accepted_refund_idr",
+                "out_of_range",
+                "Nominal refund tidak valid",
+            )]),
+        );
+    }
+    let (view, _changed) = tri!(
+        &state,
+        cid,
+        cancel_paid_svc::cancel_paid(&ctx(&state), &principal, id, req.accepted_refund_idr).await
     );
     let dto = tri!(&state, cid, ConsultationBookingDto::from_view(view));
     no_store(ApiSuccess(Success::ok(dto).with_correlation_id(cid)).into_response())

@@ -448,6 +448,22 @@ pub async fn confirm_consultation_paid_in_tx(
     context: &AuditContext,
     now: OffsetDateTime,
 ) -> Result<PaidConfirmation, SystemTransitionError> {
+    // TD-1584: akun pasien pemilik dikunci bersama (`FOR KEY SHARE`) sebelum pesanan menjadi Terkonfirmasi. Penonaktifan
+    // akun (US-207 AC3) mengunci akun `FOR UPDATE` lalu membaca pesanan terbayar: bila konfirmasi lebih dulu, penonaktifan
+    // menunggu dan melihat pesanan terbayar (ditolak); bila penonaktifan lebih dulu, konfirmasi menunggu dan pesanan
+    // dikonfirmasi sesudahnya (sama dengan dana yang tiba sesudah akun nonaktif, dana sudah diterima).
+    let owner = crepo::lock_consultation(&mut *conn, order_id)
+        .await
+        .map_err(|_| SystemTransitionError::Unavailable)?
+        .ok_or(SystemTransitionError::Corrupt)?;
+    let owner_account = profile::account_id_of_patient(&mut *conn, owner.patient_id)
+        .await
+        .map_err(|_| SystemTransitionError::Unavailable)?;
+    if let Some(account_id) = owner_account {
+        identity::lock_patient_account_shared(&mut *conn, account_id)
+            .await
+            .map_err(|_| SystemTransitionError::Unavailable)?;
+    }
     let (event, locked) = consultation_system_transition(
         &mut *conn,
         order_id,

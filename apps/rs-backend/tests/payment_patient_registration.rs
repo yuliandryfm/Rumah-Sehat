@@ -2457,3 +2457,99 @@ async fn cancel_waits_for_an_active_payment_instruction_and_late_funds_stay_unco
     assert_eq!(w.payment_notices(p.account_id, o.id).await, (0, 0));
     assert_eq!(w.outbox_rows(o.partner_id).await, 0);
 }
+
+// trace: TD-1584 (US-207 AC3, jendela balapan): penonaktifan akun pasien mengunci akun `FOR UPDATE` lalu membaca
+// pesanan terbayar. Konfirmasi pembayaran mengunci akun pemilik `FOR KEY SHARE` sebelum pesanan menjadi
+// Terkonfirmasi, sehingga keduanya berurutan: konfirmasi menunggu selama penonaktifan memegang kunci akun dan tidak
+// dapat lagi "menyelip" di antara pemeriksaan dan penonaktifan; sesudahnya pesanan tetap terkonfirmasi (dana diterima)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn payment_confirmation_waits_for_an_account_deactivation_holding_the_account_lock() {
+    let w = world(Payments::Simulation).await;
+    let p = w.patient().await;
+    let o = w.order(&p, Some("exempt")).await;
+    let r = w
+        .pay(
+            &p,
+            o.id,
+            new_id(),
+            &pay_body(method(&w.options(&p, o.id).await, "QRIS")),
+        )
+        .await;
+    assert_eq!((r.status, rc(&r).as_str()), (200, "0000"), "{}", r.body);
+    let reference = w
+        .attempt_ref(
+            r.json()["data"]["attempt"]["payment_attempt_id"]
+                .as_str()
+                .unwrap(),
+        )
+        .await;
+
+    // Penonaktifan (belum di-commit) memegang kunci akun seperti `lock_patient`.
+    let mut tx = w.app.begin().await.unwrap();
+    sqlx::query("SELECT id FROM app.account WHERE id = $1 FOR UPDATE")
+        .bind(p.account_id)
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+    let holder: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+
+    let app = w.app.clone();
+    let pending = tokio::spawn(async move {
+        let sim = Arc::new(DokuSimulation::new(app.clone(), SIM_PAGE).unwrap());
+        let ingested = sim
+            .notify(
+                &SystemClock,
+                &GatewayOrderRef::parse(&reference).unwrap(),
+                Idr::new(PRICE),
+                SimulatedOutcome::Paid,
+            )
+            .await
+            .unwrap();
+        NotificationProcessor::new(app.clone(), Arc::clone(&sim) as Arc<dyn PaymentGateway>)
+            .with_patient_sink(Arc::new(PatientPaymentSink::new(
+                app,
+                Arc::new(SystemClock),
+            )))
+            .process(ingested.notification_id)
+            .await
+    });
+    let mut waited = false;
+    for _ in 0..200 {
+        let blocked: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))",
+        )
+        .bind(holder)
+        .fetch_one(&w.owner)
+        .await
+        .unwrap();
+        if blocked > 0 {
+            waited = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(waited, "konfirmasi pembayaran tidak menunggu kunci akun");
+    assert_eq!(w.order_status(o.id).await.0, "awaiting_payment");
+
+    // Penonaktifan selesai lebih dulu; konfirmasi berlanjut sesudahnya.
+    sqlx::query(
+        "UPDATE app.account SET status = 'inactive', status_reason = 'uji', status_changed_at = now() WHERE id = $1",
+    )
+    .bind(p.account_id)
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    match pending.await.unwrap() {
+        ProcessOutcome::Delivered {
+            channel: "patient",
+            outcome: SinkOutcome::Applied,
+        } => {}
+        other => panic!("konfirmasi sesudah penonaktifan: {other:?}"),
+    }
+    assert_eq!(w.order_status(o.id).await.0, "confirmed");
+    assert_eq!(w.counts(o.id).await, (1, 1, 1));
+}

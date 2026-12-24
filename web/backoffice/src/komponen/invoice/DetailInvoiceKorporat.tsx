@@ -11,6 +11,7 @@ import { labelProgresBayar, labelStatusCatatan, labelStatusPesanan } from "../..
 import { formatTanggal } from "../../lib/verifikasi/model.ts";
 import { Penanda } from "../mutasi/bersama.tsx";
 import { Halaman } from "../Halaman.tsx";
+import { RingkasPonsel } from "../RingkasPonsel.tsx";
 import { FakturPajakInvoice } from "./FakturPajakInvoice.tsx";
 
 export interface DetailInvoiceKorporatProps {
@@ -109,12 +110,12 @@ export function DetailInvoiceKorporat({ csrfToken, invoiceId, klien, klienFaktur
             <p className="bo-sub">Belum ada pembayaran yang dialokasikan ke invoice ini.</p>
           ) : (
             <div className="bo-tabel-bungkus">
-              <table className="bo-tabel">
+              <table className="bo-tabel rs-tabel-ringkas">
                 <caption className="bo-sr">Pembayaran invoice</caption>
                 <thead>
                   <tr>
                     <th scope="col">Mutasi</th>
-                    <th scope="col" className="bo-kanan">
+                    <th scope="col" className="bo-kanan rs-kol-lebar">
                       Nominal
                     </th>
                     <th scope="col">Status</th>
@@ -123,16 +124,17 @@ export function DetailInvoiceKorporat({ csrfToken, invoiceId, klien, klienFaktur
                 <tbody>
                   {d.allocations.map((a) => (
                     <tr key={a.b2b_payment_allocation_id}>
-                      <th scope="row">
+                      <th scope="row" className="rs-sel-utama">
                         <Link href={`/mutasi-bank/${a.bank_statement_entry_id}`} prefetch={false}>
                           {a.bank_reference}
                         </Link>
                         <span className="bo-sub">
                           {a.payer_name} · valuta {formatTanggal(a.value_date)}
                         </span>
+                        <RingkasPonsel butir={[{ label: "Nominal", nilai: <span className="bo-angka">{formatRupiah(a.amount_idr)}</span> }]} />
                       </th>
-                      <td className="bo-kanan bo-angka">{formatRupiah(a.amount_idr)}</td>
-                      <td>
+                      <td className="bo-kanan bo-angka rs-kol-lebar">{formatRupiah(a.amount_idr)}</td>
+                      <td className="rs-sel-status">
                         <Penanda label={[labelStatusCatatan(a.status)]} />
                       </td>
                     </tr>

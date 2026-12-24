@@ -13,6 +13,7 @@ import {
 import { formatRupiah, formatSelisih, labelPemicu, labelPenyedia, labelStatus, labelTingkat, temuan } from "../../lib/rekonsiliasi/model.ts";
 import { formatTanggal, formatWib } from "../../lib/verifikasi/model.ts";
 import { Halaman, UbinKaca } from "../Halaman.tsx";
+import { RingkasPonsel } from "../RingkasPonsel.tsx";
 import { BatasRekonsiliasi } from "./BatasRekonsiliasi.tsx";
 
 export interface DetailRekonsiliasiProps {
@@ -27,29 +28,36 @@ function TabelTemuan({ judul, item, biaya }: { readonly judul: string; readonly 
     <section aria-label={judul}>
       <h2>{judul}</h2>
       <div className="bo-tabel-bungkus">
-        <table className="bo-tabel">
+        <table className="bo-tabel rs-tabel-ringkas bo-tabel-temuan">
+          <caption className="bo-sr">{judul}</caption>
           <thead>
             <tr>
               <th scope="col">Tingkat</th>
               <th scope="col">Invoice dan perusahaan</th>
-              <th scope="col">Temuan</th>
+              <th scope="col" className="rs-kol-lebar">
+                Temuan
+              </th>
               {biaya ? (
                 <>
-                  <th scope="col" className="bo-kanan">
+                  <th scope="col" className="bo-kanan rs-kol-lebar">
                     Tarif terkunci
                   </th>
-                  <th scope="col" className="bo-kanan">
+                  <th scope="col" className="bo-kanan rs-kol-lebar">
                     Biaya aktual
                   </th>
-                  <th scope="col" className="bo-kanan">
+                  <th scope="col" className="bo-kanan rs-kol-lebar">
                     Selisih
                   </th>
                 </>
               ) : (
                 <>
-                  <th scope="col">Status di aplikasi</th>
-                  <th scope="col">Status payment gateway</th>
-                  <th scope="col" className="bo-kanan">
+                  <th scope="col" className="rs-kol-lebar">
+                    Status di aplikasi
+                  </th>
+                  <th scope="col" className="rs-kol-lebar">
+                    Status payment gateway
+                  </th>
+                  <th scope="col" className="bo-kanan rs-kol-lebar">
                     Nominal
                   </th>
                 </>
@@ -60,41 +68,72 @@ function TabelTemuan({ judul, item, biaya }: { readonly judul: string; readonly 
             {item.map((i) => {
               const t = labelTingkat(i.severity);
               const f = temuan(i.finding);
+              const tarif = i.locked_fee_idr === null || i.locked_fee_idr === undefined ? "-" : formatRupiah(i.locked_fee_idr);
+              const aktual = i.actual_fee_idr === null || i.actual_fee_idr === undefined ? "Belum tersedia" : formatRupiah(i.actual_fee_idr);
+              const selisih = i.fee_difference_idr === null || i.fee_difference_idr === undefined ? "-" : formatSelisih(i.fee_difference_idr);
+              const dibayarLain = i.gateway_amount_idr === null || i.gateway_amount_idr === undefined || i.gateway_amount_idr === i.amount_idr ? null : i.gateway_amount_idr;
               return (
                 <tr key={`${i.b2b_payment_attempt_id}-${i.check_kind}`}>
-                  <td>
+                  <td className="rs-sel-tingkat">
                     <Badge tone={t.tone}>{t.label}</Badge>
                   </td>
-                  <th scope="row">
+                  <th scope="row" className="rs-sel-utama">
                     {i.invoice_number}
                     <span className="bo-sub">{i.company_legal_name}</span>
                     <span className="bo-sub">
                       {i.method_code} · {i.gateway_order_ref}
                     </span>
+                    <RingkasPonsel
+                      butir={[
+                        {
+                          label: "Temuan",
+                          nilai: (
+                            <>
+                              <b>{f.judul}</b>. {f.arti}
+                            </>
+                          ),
+                          penuh: true,
+                        },
+                        ...(biaya
+                          ? [
+                              { label: "Tarif terkunci", nilai: <span className="bo-angka">{tarif}</span> },
+                              { label: "Biaya aktual", nilai: <span className="bo-angka">{aktual}</span> },
+                              { label: "Selisih", nilai: <span className="bo-angka">{selisih}</span> },
+                            ]
+                          : [
+                              { label: "Status di aplikasi", nilai: labelStatus(i.attempt_status), penuh: true },
+                              { label: "Status payment gateway", nilai: labelStatus(i.gateway_status), penuh: true },
+                              {
+                                label: "Nominal",
+                                nilai: (
+                                  <span className="bo-angka">
+                                    {formatRupiah(i.amount_idr)}
+                                    {dibayarLain === null ? "" : ` (dibayar ${formatRupiah(dibayarLain)})`}
+                                  </span>
+                                ),
+                                penuh: true,
+                              },
+                            ]),
+                      ]}
+                    />
                   </th>
-                  <td>
+                  <td className="rs-kol-lebar">
                     <b>{f.judul}</b>
                     <span className="bo-sub">{f.arti}</span>
                   </td>
                   {biaya ? (
                     <>
-                      <td className="bo-kanan bo-angka">{i.locked_fee_idr === null || i.locked_fee_idr === undefined ? "-" : formatRupiah(i.locked_fee_idr)}</td>
-                      <td className="bo-kanan bo-angka">
-                        {i.actual_fee_idr === null || i.actual_fee_idr === undefined ? "Belum tersedia" : formatRupiah(i.actual_fee_idr)}
-                      </td>
-                      <td className="bo-kanan bo-angka">
-                        {i.fee_difference_idr === null || i.fee_difference_idr === undefined ? "-" : formatSelisih(i.fee_difference_idr)}
-                      </td>
+                      <td className="bo-kanan bo-angka rs-kol-lebar">{tarif}</td>
+                      <td className="bo-kanan bo-angka rs-kol-lebar">{aktual}</td>
+                      <td className="bo-kanan bo-angka rs-kol-lebar">{selisih}</td>
                     </>
                   ) : (
                     <>
-                      <td>{labelStatus(i.attempt_status)}</td>
-                      <td>{labelStatus(i.gateway_status)}</td>
-                      <td className="bo-kanan bo-angka">
+                      <td className="rs-kol-lebar">{labelStatus(i.attempt_status)}</td>
+                      <td className="rs-kol-lebar">{labelStatus(i.gateway_status)}</td>
+                      <td className="bo-kanan bo-angka rs-kol-lebar">
                         {formatRupiah(i.amount_idr)}
-                        {i.gateway_amount_idr === null || i.gateway_amount_idr === undefined || i.gateway_amount_idr === i.amount_idr ? null : (
-                          <span className="bo-sub">Dibayar {formatRupiah(i.gateway_amount_idr)}</span>
-                        )}
+                        {dibayarLain === null ? null : <span className="bo-sub">Dibayar {formatRupiah(dibayarLain)}</span>}
                       </td>
                     </>
                   )}

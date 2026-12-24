@@ -1,0 +1,49 @@
+/*
+ * Tabel detail dan tabel isian Back Office di ponsel (TD-1700): melengkapi pola tabel ringkas `@rs/ui/tabel-ringkas.css`
+ * (KEPUTUSAN-2220, KEPUTUSAN-2621) dan `tabel-ponsel.css` (TD-1501). Desktop tidak berubah: semua aturan tampilan di
+ * bawah 600 px; label isian ponsel tersembunyi di atasnya. Berkas terpisah supaya tidak bertabrakan dengan perubahan
+ * `backoffice.css` dan `tabel-ponsel.css`.
+ *
+ * Varian tabel isian (`.bo-tabel-isian`, dipasang bersama `rs-tabel-ringkas--aksi-bawah`): baris menjadi kartu; sel
+ * utama tetap satu blok (nama, sub-teks, ringkasan berlabel), status di kanan atas, dan sel isian (`.rs-sel-aksi`)
+ * satu baris penuh di bawahnya dengan label tampak (`.bo-label-ponsel`), karena judul kolom tersembunyi di ponsel.
+ * Varian `--pilih`: kotak centang di kolom kiri (tinggi dua lapis), sel utama dan isian sejajar di kanannya.
+ * Tabel pilihan radio (`.bo-tabel-isian-radio`, pola dasar): kolom radio 44 px, nama sebagai label radio.
+ * Tabel temuan (`.bo-tabel-temuan`, pola dasar): kolom Tingkat sempit, lencana boleh membungkus.
+ */
+.bo-label-ponsel { display: none; }
+@media (max-width: 599px) {
+  .bo-label-ponsel { display: block; margin: 0 0 var(--s1); color: var(--c-text-secondary); font-size: 12px; line-height: 16px; font-weight: 700; } /* K2 */
+
+  /* Tabel isian: sel utama tidak dibuka ke kisi (teks nama tidak dipecah menjadi butir kisi). */
+  .rs-tabel-ringkas--aksi-bawah.bo-tabel-isian tbody tr > .rs-sel-utama { display: block; grid-column: 1; grid-row: 1; }
+  .rs-tabel-ringkas--aksi-bawah.bo-tabel-isian tbody tr > .rs-sel-utama > .bo-sub { margin-top: 2px; }
+  .rs-tabel-ringkas--aksi-bawah.bo-tabel-isian tbody tr > .rs-sel-aksi { grid-column: 1 / -1; text-align: left; }
+  .rs-tabel-ringkas--aksi-bawah.bo-tabel-isian tbody tr > .rs-sel-status .bo-sub { text-align: right; }
+  /* Isian uang dan pilihan mengisi lebar kartu (desktop: maks 200 px), hasil validasi tidak dibatasi lebar desktop. */
+  .bo-tabel-isian .rs-sel-aksi .bo-isian-uang { max-width: none; }
+  .bo-tabel-isian .rs-sel-aksi .bo-isian-uang input { align-self: stretch; } /* input setinggi kotak isian (target sentuh) */
+  .bo-tabel-isian .rs-sel-aksi .bo-hasil { max-width: none; }
+  .bo-tabel-isian .rs-sel-aksi .rs-select { width: 100%; }
+
+  /* Varian pilih: [centang | sel utama] lalu [ | isian]. */
+  .rs-tabel-ringkas--aksi-bawah.bo-tabel-isian--pilih tbody tr { grid-template-columns: 32px minmax(0, 1fr); column-gap: var(--s2); }
+  .rs-tabel-ringkas--aksi-bawah.bo-tabel-isian--pilih tbody tr > .rs-sel-pilih { grid-column: 1; grid-row: 1 / span 2; padding-top: 2px; }
+  .rs-tabel-ringkas--aksi-bawah.bo-tabel-isian--pilih tbody tr > .rs-sel-utama { grid-column: 2; grid-row: 1; }
+  .rs-tabel-ringkas--aksi-bawah.bo-tabel-isian--pilih tbody tr > .rs-sel-aksi { grid-column: 2; grid-row: 2; }
+  .bo-tabel-isian--pilih tbody tr.bo-baris-pilih { background: var(--c-bo4h-pilih); box-shadow: inset 3px 0 0 var(--c-bo4h-zamrud); }
+  .bo-tabel-isian--pilih tbody tr.bo-baris-pilih > * { background: transparent; }
+  .bo-tabel.bo-tabel-isian--pilih tbody tr.bo-baris-pilih > :first-child { box-shadow: none; }
+
+  /* Tabel isian di DataTable (`rs-dt`, mis. kehadiran peserta): sorot hover baris desktop tidak berlaku di kartu. */
+  .rs-dt.bo-tabel-isian tbody tr:hover > * { background: transparent; }
+
+  /* Pilihan radio: kolom 44 px; nama di sel utama adalah label radio (ketuk nama memilih baris). */
+  .bo-tabel-isian-radio .rs-sel-pilih { width: 44px; text-align: center; }
+  .bo-tabel-isian-radio .rs-sel-pilih input { width: 20px; height: 20px; margin: 2px 0 0; }
+  .bo-tabel-isian-radio th[scope="row"] label { display: block; }
+
+  /* Temuan rekonsiliasi: kolom Tingkat sempit, lencana membungkus bila perlu. */
+  .bo-tabel-temuan .rs-sel-tingkat { width: 1%; }
+  .bo-tabel-temuan .rs-sel-tingkat .rs-badge { white-space: normal; }
+}

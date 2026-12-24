@@ -62,6 +62,21 @@ pub(super) async fn effective_at(
     .await
 }
 
+/// Nama tampilan tarif `id`, termasuk tarif terhapus lunak: rujukan historis tarif yang terkunci pada percobaan
+/// pembayaran (TD-1741). Tarif hanya disisipkan, tidak pernah diubah (`fee_service::set_fee`), jadi nama ini sama dengan
+/// yang dilihat pembayar saat memilih metode.
+pub(super) async fn display_name_of(
+    conn: &mut PgConnection,
+    id: Uuid,
+) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar!(
+        "SELECT display_name FROM app.payment_method_fee WHERE id = $1",
+        id
+    )
+    .fetch_optional(conn)
+    .await
+}
+
 /// Tarif yang berlaku sekarang untuk satu metode (nilai sebelum di audit E-14).
 pub(super) async fn current_for_method(
     conn: &mut PgConnection,

@@ -2,7 +2,21 @@
 
 use super::repo::{RepoError, map_db};
 use foundation::Uuid;
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
+
+/// Pasien pemilik pesanan `order_id`; `None` bila pesanan tidak ada.
+pub(super) async fn order_patient(
+    conn: &mut PgConnection,
+    order_id: Uuid,
+) -> Result<Option<Uuid>, RepoError> {
+    sqlx::query_scalar!(
+        "SELECT patient_id FROM app.patient_order WHERE id = $1",
+        order_id,
+    )
+    .fetch_optional(conn)
+    .await
+    .map_err(map_db)
+}
 
 /// Rujukan pesanan pasien (tanpa harga, jadwal, atau data penerima layanan).
 pub(super) struct OrderRefRow {

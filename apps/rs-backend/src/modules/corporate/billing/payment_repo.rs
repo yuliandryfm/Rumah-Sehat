@@ -877,7 +877,10 @@ pub(super) async fn invoice_payments(
     .await
 }
 
-/// Invoice Terbit yang masih dapat menerima alokasi, dicari dari nomor atau nama perusahaan.
+/// Invoice Terbit yang masih dapat menerima alokasi, dicari dari nomor atau nama perusahaan. Invoice tanpa baris tetap
+/// tercantum dengan nama layanan dari harga terkunci pesanannya (TD-851, pola KEPUTUSAN-1931 / `repo::list_all`): harga
+/// terkunci selalu ada (FK `fk_b2b_invoice_corporate_order_id_price_lock`), jadi JOIN biasa ke sana tidak membuang
+/// invoice apa pun.
 pub(super) struct OpenInvoiceRow {
     pub(super) id: Uuid,
     pub(super) invoice_number: String,
@@ -897,8 +900,8 @@ pub(super) async fn open_invoices(
 ) -> Result<Vec<OpenInvoiceRow>, sqlx::Error> {
     sqlx::query_as!(
         OpenInvoiceRow,
-        r#"SELECT i.id, i.invoice_number, i.corporate_client_id, i.company_legal_name, l.description AS service_name,
-                  i.due_date, i.total_idr,
+        r#"SELECT i.id, i.invoice_number, i.corporate_client_id, i.company_legal_name,
+                  COALESCE(l.description, pl.service_name) AS "service_name!", i.due_date, i.total_idr,
                   COALESCE((SELECT sum(a.amount_idr) FROM app.b2b_payment_allocation_state a
                              WHERE a.b2b_invoice_id = i.id AND a.status IN ('effective','reversal_pending')), 0)::bigint
                     AS "effective_idr!",
@@ -906,7 +909,8 @@ pub(super) async fn open_invoices(
                              WHERE a.b2b_invoice_id = i.id AND a.status = 'pending_approval'), 0)::bigint AS "pending_idr!"
            FROM app.b2b_invoice i
            JOIN app.b2b_invoice_state s ON s.b2b_invoice_id = i.id AND s.corporate_client_id = i.corporate_client_id
-           JOIN app.b2b_invoice_line l ON l.b2b_invoice_id = i.id AND l.line_no = 1
+           JOIN app.corporate_order_price_lock pl ON pl.corporate_order_id = i.corporate_order_id
+           LEFT JOIN app.b2b_invoice_line l ON l.b2b_invoice_id = i.id AND l.line_no = 1
            WHERE s.status = 'issued'
              AND ($1::text IS NULL OR i.invoice_number LIKE '%' || upper($1) || '%'
                   OR upper(i.company_legal_name) LIKE '%' || upper($1) || '%')
@@ -919,7 +923,8 @@ pub(super) async fn open_invoices(
     .await
 }
 
-/// Header invoice untuk detail Keuangan (tanpa NPWP dan alamat perusahaan maupun klinik penerbit).
+/// Header invoice untuk detail Keuangan (tanpa NPWP dan alamat perusahaan maupun klinik penerbit). Invoice tanpa baris
+/// tetap dapat dibuka; nama layanan dari harga terkunci pesanannya (TD-851, pola KEPUTUSAN-1931).
 pub(super) struct FinanceInvoiceRow {
     pub(super) id: Uuid,
     pub(super) invoice_number: String,
@@ -946,11 +951,13 @@ pub(super) async fn finance_invoice(
     sqlx::query_as!(
         FinanceInvoiceRow,
         r#"SELECT i.id, i.invoice_number, i.corporate_client_id, i.company_legal_name, i.corporate_order_id,
-                  l.description AS service_name, i.issue_date, i.due_date, i.total_idr, i.bank_name, i.bank_account_number,
+                  COALESCE(l.description, pl.service_name) AS "service_name!", i.issue_date, i.due_date, i.total_idr,
+                  i.bank_name, i.bank_account_number,
                   iss.issuer_legal_name AS "issuer_legal_name?", s.status, os.status AS "order_status?"
            FROM app.b2b_invoice i
            JOIN app.b2b_invoice_state s ON s.b2b_invoice_id = i.id AND s.corporate_client_id = i.corporate_client_id
-           JOIN app.b2b_invoice_line l ON l.b2b_invoice_id = i.id AND l.line_no = 1
+           JOIN app.corporate_order_price_lock pl ON pl.corporate_order_id = i.corporate_order_id
+           LEFT JOIN app.b2b_invoice_line l ON l.b2b_invoice_id = i.id AND l.line_no = 1
            LEFT JOIN app.corporate_order_state os ON os.corporate_order_id = i.corporate_order_id
            LEFT JOIN app.b2b_invoice_issuer iss
              ON iss.b2b_invoice_id = i.id AND iss.corporate_client_id = i.corporate_client_id

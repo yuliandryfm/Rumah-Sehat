@@ -6,6 +6,7 @@ import { buatKlienKeuanganRekanan, type Gagal, type KlienKeuanganRekanan, type P
 import { LABEL_JENIS_BIAYA, LABEL_PERLAKUAN, berlakuMulaiKeIso, type JenisBiaya, type PerlakuanPajak } from "../../lib/keuangan-rekanan/model.ts";
 import { formatWib } from "../../lib/verifikasi/model.ts";
 import { Halaman } from "../Halaman.tsx";
+import { RingkasPonsel } from "../RingkasPonsel.tsx";
 import { FormProfilPajak } from "./DetailKeuanganRekanan.tsx";
 import { TarifPpn } from "./TarifPpn.tsx";
 
@@ -121,13 +122,15 @@ export function PengaturanPajak({ csrfToken, klien }: PengaturanPajakProps) {
           <section className="bo-bagian" aria-labelledby="judul-biaya">
             <h2 id="judul-biaya">Perlakuan PPN jenis biaya</h2>
             <div className="bo-tabel-bungkus">
-              <table className="bo-tabel">
+              <table className="bo-tabel rs-tabel-ringkas">
                 <caption className="bo-sr">Perlakuan PPN jenis biaya</caption>
                 <thead>
                   <tr>
                     <th scope="col">Jenis biaya</th>
                     <th scope="col">Berlaku sekarang</th>
-                    <th scope="col">Mendatang</th>
+                    <th scope="col" className="rs-kol-lebar">
+                      Mendatang
+                    </th>
                   </tr>
                 </thead>
                 <tbody>
@@ -135,9 +138,20 @@ export function PengaturanPajak({ csrfToken, klien }: PengaturanPajakProps) {
                     const baris = d.fee_treatments.filter((f) => f.fee_kind === j);
                     const sekarang = baris.find((f) => Date.parse(f.effective_from) <= kini) ?? null;
                     const nanti = baris.filter((f) => Date.parse(f.effective_from) > kini);
+                    const mendatang =
+                      nanti.length === 0
+                        ? "-"
+                        : nanti.map((f) => (
+                            <span key={f.fee_treatment_id} className="bo-sub">
+                              {LABEL_PERLAKUAN[f.tax_treatment]} mulai {formatWib(f.effective_from)}
+                            </span>
+                          ));
                     return (
                       <tr key={j}>
-                        <th scope="row">{LABEL_JENIS_BIAYA[j]}</th>
+                        <th scope="row" className="rs-sel-utama">
+                          {LABEL_JENIS_BIAYA[j]}
+                          <RingkasPonsel butir={[{ label: "Mendatang", nilai: mendatang, penuh: true }]} />
+                        </th>
                         <td>
                           {sekarang === null ? (
                             <Badge tone="warning">Belum diisi</Badge>
@@ -148,15 +162,7 @@ export function PengaturanPajak({ csrfToken, klien }: PengaturanPajakProps) {
                             </>
                           )}
                         </td>
-                        <td>
-                          {nanti.length === 0
-                            ? "-"
-                            : nanti.map((f) => (
-                                <span key={f.fee_treatment_id} className="bo-sub">
-                                  {LABEL_PERLAKUAN[f.tax_treatment]} mulai {formatWib(f.effective_from)}
-                                </span>
-                              ))}
-                        </td>
+                        <td className="rs-kol-lebar">{mendatang}</td>
                       </tr>
                     );
                   })}

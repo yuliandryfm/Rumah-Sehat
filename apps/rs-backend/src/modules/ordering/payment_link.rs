@@ -26,6 +26,7 @@ use super::service::{
     PATIENT_ORDER_POLICY, catalog_err, parameter_duration, profile_err, repo_err,
 };
 use crate::modules::catalog::api::{self as catalog, MarginSource, MarginTerms, TaxTreatment};
+use crate::modules::identity::api as identity;
 use crate::modules::integration_gateway::api::{
     OutboundError, OutboundMessage, OutboundMessageType, enqueue_partner_message,
 };
@@ -588,6 +589,19 @@ pub async fn confirm_paid_in_tx(
     context: &AuditContext,
     now: OffsetDateTime,
 ) -> Result<PaidConfirmation, SystemTransitionError> {
+    // TD-1584: akun pemilik dikunci bersama sebelum pesanan menjadi Terkonfirmasi (lihat `consultation_payment`).
+    let owner = prepo::lock_for_payment(&mut *conn, order_id)
+        .await
+        .map_err(|_| SystemTransitionError::Unavailable)?
+        .ok_or(SystemTransitionError::Corrupt)?;
+    let owner_account = profile::account_id_of_patient(&mut *conn, owner.patient_id)
+        .await
+        .map_err(|_| SystemTransitionError::Unavailable)?;
+    if let Some(account_id) = owner_account {
+        identity::lock_patient_account_shared(&mut *conn, account_id)
+            .await
+            .map_err(|_| SystemTransitionError::Unavailable)?;
+    }
     let (event, locked) = system_transition(
         &mut *conn,
         order_id,

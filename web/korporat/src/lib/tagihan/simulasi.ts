@@ -17,25 +17,6 @@ export function jenisMetode(kode: string): JenisMetode {
   return "lain";
 }
 
-/** Nama bank dari kode metode VA apa adanya (`VIRTUAL_ACCOUNT_BANK_MANDIRI` -> `BANK MANDIRI`), tanpa daftar karangan. */
-export function namaBankVa(kode: string): string {
-  return kode.slice(AWALAN_VA.length).replaceAll("_", " ");
-}
-
-/** Label metode untuk HR. */
-export function labelMetode(kode: string): string {
-  switch (jenisMetode(kode)) {
-    case "qris":
-      return "QRIS";
-    case "kartu":
-      return "Kartu kredit";
-    case "va":
-      return `Virtual Account ${namaBankVa(kode)}`;
-    case "lain":
-      return kode;
-  }
-}
-
 /** Alfabet referensi `KP-YYMMDD-XXXXXX` (sama dengan `referensiBayarSah`). */
 const ALFABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 

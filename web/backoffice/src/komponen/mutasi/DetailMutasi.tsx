@@ -11,6 +11,7 @@ import { formatTanggal, formatWib } from "../../lib/verifikasi/model.ts";
 import { KonfirmasiAksi } from "../pemulihan/KonfirmasiAksi.tsx";
 import { Penanda, PenandaMutasi, PilihAlasan } from "./bersama.tsx";
 import { Halaman } from "../Halaman.tsx";
+import { RingkasPonsel } from "../RingkasPonsel.tsx";
 
 export interface DetailMutasiProps {
   readonly csrfToken: string;
@@ -243,12 +244,12 @@ export function DetailMutasi({ csrfToken, entryId, baru = false, klien, bukaUrl 
             <p className="bo-sub">Belum ada alokasi.</p>
           ) : (
             <div className="bo-tabel-bungkus">
-              <table className="bo-tabel">
+              <table className="bo-tabel rs-tabel-ringkas rs-tabel-ringkas--aksi-bawah">
                 <caption className="bo-sr">Alokasi mutasi</caption>
                 <thead>
                   <tr>
                     <th scope="col">Invoice</th>
-                    <th scope="col" className="bo-kanan">
+                    <th scope="col" className="bo-kanan rs-kol-lebar">
                       Nominal
                     </th>
                     <th scope="col">Status</th>
@@ -258,19 +259,20 @@ export function DetailMutasi({ csrfToken, entryId, baru = false, klien, bukaUrl 
                 <tbody>
                   {d.allocations.map((a) => (
                     <tr key={a.b2b_payment_allocation_id}>
-                      <th scope="row">
+                      <th scope="row" className="rs-sel-utama">
                         <Link href={`/invoice-korporat/${a.b2b_invoice_id}`} prefetch={false}>
                           {a.invoice_number}
                         </Link>
                         <span className="bo-sub">{a.company_legal_name}</span>
+                        <RingkasPonsel butir={[{ label: "Nominal", nilai: <span className="bo-angka">{formatRupiah(a.amount_idr)}</span> }]} />
                       </th>
-                      <td className="bo-kanan bo-angka">{formatRupiah(a.amount_idr)}</td>
-                      <td>
+                      <td className="bo-kanan bo-angka rs-kol-lebar">{formatRupiah(a.amount_idr)}</td>
+                      <td className="rs-sel-status">
                         <Penanda label={[labelStatusCatatan(a.status)]} />
                         <span className="bo-sub">Invoice {labelStatusInvoice(a.invoice_status).label}</span>
                         {a.cross_company_acknowledged ? <span className="bo-sub">Lintas perusahaan, dikonfirmasi</span> : null}
                       </td>
-                      <td>
+                      <td className={a.status === "effective" ? "rs-sel-aksi" : "rs-sel-aksi rs-kol-lebar"}>
                         {a.status === "effective" ? (
                           <Button variant="secondary" aria-label={`Balik alokasi ke ${a.invoice_number}`} onClick={(e) => { buka({ jenis: "alokasi", a }, e.currentTarget); }}>
                             Balik alokasi

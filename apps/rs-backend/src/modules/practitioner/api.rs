@@ -4,6 +4,7 @@
 
 use super::domain::{self, LicenseType};
 use super::repo;
+use crate::modules::identity::api as identity;
 use envelope::FieldError;
 use foundation::{Uuid, new_id};
 use sqlx::PgConnection;
@@ -13,7 +14,7 @@ use time::{Date, OffsetDateTime, UtcOffset};
 pub use super::consultation_booking::{
     BookingSlot, CurrentRate, HealthWorkerLabel, ReadyHealthWorker, SlotLookupFailed,
     account_of_health_worker, book_slot_in_tx, booking_slot, current_rate, health_worker_labels,
-    lock_booking_slot_in_tx, ready_health_worker,
+    lock_booking_slot_in_tx, ready_health_worker, release_slot_in_tx,
 };
 pub use super::domain::Profession;
 
@@ -22,11 +23,17 @@ pub use super::domain::Profession;
 pub enum PractitionerError {
     /// Galat database.
     Database,
+    /// `account_id` bukan akun tenaga kesehatan (jenis `health_worker`, realm `nakes`, belum terhapus dan belum
+    /// dianonimkan): profil tidak ditulis (TD-1530, KEPUTUSAN-2590).
+    NotHealthWorkerAccount,
 }
 
 impl fmt::Display for PractitionerError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("database tenaga kesehatan")
+        match self {
+            Self::Database => f.write_str("database tenaga kesehatan"),
+            Self::NotHealthWorkerAccount => f.write_str("akun bukan tenaga kesehatan"),
+        }
     }
 }
 
@@ -119,10 +126,21 @@ impl fmt::Debug for NewHealthWorker<'_> {
 
 /// Membuat `health_worker` berstatus `pending` beserta baris izin STR dan SIP tanpa berkas (KEPUTUSAN-1742) di
 /// transaksi pemanggil. Mengembalikan `health_worker.id`.
+///
+/// Penjaga TD-1530: `account_id` wajib akun tenaga kesehatan (`identity::api::is_health_worker_account`), selain itu
+/// [`PractitionerError::NotHealthWorkerAccount`] tanpa menulis apa pun. Dengan penjaga ini setiap
+/// `health_worker.account_id` menunjuk akun `health_worker`, sehingga jalur data rusak `order_corrupt` pada
+/// konfirmasi pembayaran konsultasi (KEPUTUSAN-2590) tidak dapat terjadi lewat penulis ini.
 pub async fn create_pending_health_worker(
     conn: &mut PgConnection,
     n: &NewHealthWorker<'_>,
 ) -> Result<Uuid, PractitionerError> {
+    let is_account = identity::is_health_worker_account(&mut *conn, n.account_id)
+        .await
+        .map_err(|_| PractitionerError::Database)?;
+    if !is_account {
+        return Err(PractitionerError::NotHealthWorkerAccount);
+    }
     let id = new_id();
     repo::insert_health_worker(
         conn,

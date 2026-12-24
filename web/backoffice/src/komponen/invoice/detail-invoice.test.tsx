@@ -3,6 +3,7 @@ import axe from "axe-core";
 import { afterEach, beforeAll, describe, expect, test } from "vitest";
 import type { KlienFaktur } from "../../lib/invoice/faktur.ts";
 import type { DetailInvoice, KlienMutasi } from "../../lib/mutasi/klien.ts";
+import { periksaTabelRingkas } from "../tabel-ringkas-uji.ts";
 import { DetailInvoiceKorporat } from "./DetailInvoiceKorporat.tsx";
 
 beforeAll(() => {
@@ -97,5 +98,39 @@ describe("DetailInvoiceKorporat (TD-870)", () => {
     expect(teks).toContain("Rekening tujuan (invoice lama)");
     expect(teks).toContain("Bank Contoh •••• 2345");
     expect(teks).toContain(`Berita transfer${NOMOR}`);
+  });
+});
+
+// trace: TD-1700 (tabel detail Back Office di ponsel 390 px)
+describe("pembayaran invoice di ponsel", () => {
+  test("Mutasi dan Status tetap; nominal berlabel di bawah referensi bank", async () => {
+    const alokasi = {
+      b2b_payment_allocation_id: "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a3e",
+      b2b_invoice_id: ID,
+      bank_statement_entry_id: "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a3f",
+      bank_reference: "MLN0712-91388",
+      value_date: "2026-12-22",
+      payer_name: "PT MAJU BERSAMA",
+      invoice_number: NOMOR,
+      corporate_client_id: "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2c",
+      company_legal_name: "PT Maju Bersama",
+      amount_idr: 3_052_500,
+      status: "effective" as const,
+      version: 2,
+      cross_company_acknowledged: false,
+      recorded_by_me: false,
+      last_step_by_me: false,
+      last_reason_code: null,
+      invoice_status: "paid" as const,
+      recorded_at: "2026-12-22T03:30:00Z",
+    };
+    const { container } = render(
+      <DetailInvoiceKorporat csrfToken="c" invoiceId={ID} klien={klien(detail({ status: "paid", paid_idr: 3_052_500, outstanding_idr: 0, payment_progress: "settled", allocations: [alokasi] }))} klienFaktur={klienFaktur} />,
+    );
+    const tabel = await screen.findByRole("table", { name: "Pembayaran invoice" });
+    periksaTabelRingkas(tabel, { tetap: ["Mutasi", "Status"], sembunyi: ["Nominal"], label: ["Nominal"] });
+    expect(tabel.querySelector(".rs-ringkas-ponsel")?.textContent).toBe("NominalRp3.052.500");
+    expect(tabel.querySelector("tbody tr > :last-child")?.classList.contains("rs-sel-status")).toBe(true);
+    expect(await pelanggaranA11y(container)).toEqual([]);
   });
 });

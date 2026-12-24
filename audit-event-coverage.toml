@@ -19,7 +19,7 @@
 # assert_email_change_events_complete: apps/rs-backend/tests/identity_email_change.rs (US-105 AC4 / F1-T57)
 checkers = ["assert_event_complete", "assert_events_complete", "audit_events", "audit_events_for_object", "e05_events", "assert_corporate_events_clean", "assert_email_change_events_complete"]
 
-# E-05 hasil gagal atas penerima layanan milik pasien lain (F1-T38, KU-03).
+# E-05 hasil gagal atas penerima layanan milik pasien lain (F1-T38, KU-03); juga pesanan konsultasi akun lain (TD-1642).
 [[emitter]]
 file = "apps/rs-backend/src/access_audit.rs"
 codes = ["E05"]
@@ -27,6 +27,7 @@ tests = [
   "apps/rs-backend/tests/authz_care_recipient.rs::patient_reaches_own_recipients_only_and_foreign_attempts_are_audited_as_failed_e05",
   "apps/rs-backend/tests/privacy_data_subject_requests.rs::foreign_care_recipients_and_requests_are_not_found_and_denials_are_recorded",
   "apps/rs-backend/tests/lab_result_http.rs::patient_cannot_see_or_download_results_of_another_account",
+  "apps/rs-backend/tests/ordering_consultation_booking.rs::opening_another_accounts_consultation_is_not_found_and_recorded_as_failed_e05",
 ]
 
 # E-01–E-04 dari event Keycloak: pemetaan (domain.rs) dan penyusunan event + aktivasi admin (jobs.rs). Sejak F1-T109
@@ -860,6 +861,8 @@ codes = ["E09"]
 tests = [
   "apps/rs-backend/tests/payment_refund_cancellation.rs::patient_cancels_a_paid_registration_and_gets_a_refund_that_is_executed",
   "apps/rs-backend/tests/payment_refund_cancellation.rs::cancelling_inside_pb_01_needs_a_confirmation_of_zero_and_creates_no_refund",
+  "apps/rs-backend/tests/ordering_consultation_booking.rs::patient_cancels_a_paid_consultation_the_slot_is_released_and_rf_01_is_created",
+  "apps/rs-backend/tests/ordering_consultation_booking.rs::paid_consultation_cancellation_follows_pb_01_and_is_refused_outside_its_rules",
 ]
 
 [[emitter]]

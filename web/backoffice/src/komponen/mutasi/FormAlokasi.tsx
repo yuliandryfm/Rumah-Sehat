@@ -10,6 +10,7 @@ import { buatKlienMutasi, type DetailMutasi, type Gagal, type InvoiceTerbuka, ty
 import { nilaiBaris, pengirimCocok, uraiRupiah, type HasilBaris } from "../../lib/mutasi/model.ts";
 import { formatTanggal } from "../../lib/verifikasi/model.ts";
 import { Halaman } from "../Halaman.tsx";
+import { RingkasPonsel } from "../RingkasPonsel.tsx";
 
 export interface FormAlokasiProps {
   readonly csrfToken: string;
@@ -225,7 +226,7 @@ export function FormAlokasi({ csrfToken, entryId, klien, onTersimpan, kunci }: F
         <Card loading aria-label="Memuat invoice" />
       ) : (
         <div className="bo-tabel-bungkus">
-          <table className="bo-tabel">
+          <table className="bo-tabel rs-tabel-ringkas rs-tabel-ringkas--aksi-bawah bo-tabel-isian bo-tabel-isian--pilih">
             <caption className="bo-sr">Invoice yang dapat dialokasikan</caption>
             <thead>
               <tr>
@@ -233,13 +234,13 @@ export function FormAlokasi({ csrfToken, entryId, klien, onTersimpan, kunci }: F
                   <span className="bo-sr">Pilih</span>
                 </th>
                 <th scope="col">Invoice</th>
-                <th scope="col" className="bo-kanan">
+                <th scope="col" className="bo-kanan rs-kol-lebar">
                   Total
                 </th>
-                <th scope="col" className="bo-kanan">
+                <th scope="col" className="bo-kanan rs-kol-lebar">
                   Sudah dibayar
                 </th>
-                <th scope="col" className="bo-kanan">
+                <th scope="col" className="bo-kanan rs-kol-lebar">
                   Sisa tagihan
                 </th>
                 <th scope="col">Nominal dialokasikan</th>
@@ -250,7 +251,7 @@ export function FormAlokasi({ csrfToken, entryId, klien, onTersimpan, kunci }: F
                 const b = baris.find((x) => x.p.invoice.b2b_invoice_id === i.b2b_invoice_id);
                 return (
                   <tr key={i.b2b_invoice_id} className={b === undefined ? undefined : "bo-baris-pilih"}>
-                    <td>
+                    <td className="rs-sel-pilih">
                       <input
                         className="bo-centang"
                         type="checkbox"
@@ -260,28 +261,52 @@ export function FormAlokasi({ csrfToken, entryId, klien, onTersimpan, kunci }: F
                         onChange={(e) => { pilih(i, e.target.checked); }}
                       />
                     </td>
-                    <th scope="row">
+                    <th scope="row" className="rs-sel-utama">
                       {i.invoice_number}
                       <span className="bo-sub">
                         {i.company_legal_name} · {i.service_name} · jatuh tempo {formatTanggal(i.due_date)}
                       </span>
+                      <RingkasPonsel
+                        butir={[
+                          { label: "Total", nilai: <span className="bo-angka">{formatRupiah(i.total_idr)}</span> },
+                          {
+                            label: "Sudah dibayar",
+                            nilai: (
+                              <span className="bo-angka">
+                                {formatRupiah(i.paid_idr)} (menunggu: {formatRupiah(i.pending_idr)})
+                              </span>
+                            ),
+                          },
+                          {
+                            label: "Sisa tagihan",
+                            nilai: (
+                              <strong className="bo-angka">{formatRupiah(i.remaining_idr)}</strong>
+                            ),
+                          },
+                        ]}
+                      />
                     </th>
-                    <td className="bo-kanan bo-angka">{formatRupiah(i.total_idr)}</td>
-                    <td className="bo-kanan bo-angka">
+                    <td className="bo-kanan bo-angka rs-kol-lebar">{formatRupiah(i.total_idr)}</td>
+                    <td className="bo-kanan bo-angka rs-kol-lebar">
                       {formatRupiah(i.paid_idr)}
                       <span className="bo-sub">menunggu: {formatRupiah(i.pending_idr)}</span>
                     </td>
-                    <td className="bo-kanan bo-angka">
+                    <td className="bo-kanan bo-angka rs-kol-lebar">
                       <strong>{formatRupiah(i.remaining_idr)}</strong>
                     </td>
-                    <td>
+                    <td className="rs-sel-aksi">
                       {b === undefined ? (
                         <span className="bo-sub">Centang untuk mengisi</span>
                       ) : (
                         <>
+                          {/* Judul kolom tersembunyi di ponsel: label tampak untuk isian (nama aksesibel tetap aria-label). */}
+                          <label className="bo-label-ponsel" htmlFor={`nominal-${i.b2b_invoice_id}`}>
+                            Nominal
+                          </label>
                           <div className="bo-isian-uang" aria-invalid={b.hasil.jenis === "lebih" || b.hasil.jenis === "tidak-valid" ? true : undefined}>
                             <span>Rp</span>
                             <input
+                              id={`nominal-${i.b2b_invoice_id}`}
                               inputMode="numeric"
                               value={b.p.teks}
                               aria-label={`Nominal untuk ${i.invoice_number}`}

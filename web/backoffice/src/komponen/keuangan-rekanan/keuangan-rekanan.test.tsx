@@ -795,11 +795,11 @@ describe("BiayaPembayaran (CR-057 Paket 1C, US-1927)", () => {
     const tabel = await screen.findByRole("table", { name: "Tarif biaya layanan pembayaran korporat per metode" });
     const va = within(tabel).getByRole("row", { name: /Virtual account BCA/ });
     expect(within(va).getByText("Rp4.000")).toBeTruthy();
-    expect(within(va).getByText("Rp1.000 + 0,25%")).toBeTruthy();
-    expect(within(va).getByText("Ditambahkan ke tagihan HR")).toBeTruthy();
+    expect(within(va).getAllByText("Rp1.000 + 0,25%")).toBeTruthy();
+    expect(within(va).getAllByText("Ditambahkan ke tagihan HR")).toBeTruthy();
     const qris = within(tabel).getByRole("row", { name: /QRIS/ });
     expect(within(qris).getByText("0,7%")).toBeTruthy();
-    expect(within(qris).getByText("Dipotong dari bagian klinik")).toBeTruthy();
+    expect(within(qris).getAllByText("Dipotong dari bagian klinik")).toBeTruthy();
     expect(screen.queryByText("Belum ada tarif berlaku")).toBeNull();
     expect(screen.queryByText("Perlakuan PPN biaya layanan pembayaran belum diisi")).toBeNull();
   });
@@ -889,10 +889,10 @@ describe("BiayaPembayaran segmen pasien (TD-749(g), AB-12)", () => {
     const tabel = await screen.findByRole("table", { name: "Tarif biaya layanan pembayaran pasien per metode" });
     const va = within(tabel).getByRole("row", { name: /Virtual account BCA/ });
     expect(within(va).getByText("Rp2.500")).toBeTruthy();
-    expect(within(va).getByText("Rp1.000 + 0,5%")).toBeTruthy();
-    expect(within(va).getByText("Ditambahkan ke total pasien")).toBeTruthy();
+    expect(within(va).getAllByText("Rp1.000 + 0,5%")).toBeTruthy();
+    expect(within(va).getAllByText("Ditambahkan ke total pasien")).toBeTruthy();
     const qris = within(tabel).getByRole("row", { name: /QRIS/ });
-    expect(within(qris).getByText("Dipotong dari bagian rekanan")).toBeTruthy();
+    expect(within(qris).getAllByText("Dipotong dari bagian rekanan")).toBeTruthy();
     expect(screen.queryByText("Belum ada tarif berlaku")).toBeNull();
   });
 
@@ -965,7 +965,7 @@ describe("BiayaPembayaran segmen pasien (TD-749(g), AB-12)", () => {
     await screen.findByText("Belum ada tarif berlaku");
     fireEvent.click(screen.getByRole("button", { name: "Korporat" }));
     const tabel = await screen.findByRole("table", { name: "Tarif biaya layanan pembayaran korporat per metode" });
-    expect(within(tabel).getByText("Ditambahkan ke tagihan HR")).toBeTruthy();
+    expect(within(tabel).getAllByText("Ditambahkan ke tagihan HR")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Korporat" }).getAttribute("aria-pressed")).toBe("true");
     expect(screen.queryByRole("radio", { name: /^Metode lain/ })).toBeNull();
     expect(screen.getByText("Perlakuan PPN biaya layanan pembayaran belum diisi")).toBeTruthy();
@@ -998,5 +998,58 @@ describe("tabel keuangan rekanan di ponsel", () => {
       label: ["Rekening", "Pajak"],
     });
     expect(tabel.querySelector(".rs-ringkas-ponsel")?.textContent).toContain("Bank Contoh •••• 4567 (ada pengajuan menunggu persetujuan)");
+  });
+});
+
+// trace: TD-1700 (tabel detail Back Office di ponsel 390 px)
+describe("tabel detail keuangan rekanan, biaya pembayaran, dan pajak di ponsel", () => {
+  test("rekening settlement: Rekening dan Status tetap; ID settlement, dimasukkan, dan keputusan berlabel", async () => {
+    const d = detail({
+      settlement_accounts: [
+        rekening(),
+        rekening({ settlement_account_id: REKANAN, status: "rejected", decided_at: LAMPAU, reason_code: "data_mismatch", holder_mismatch_reason: "Nama singkatan", entered_by_me: true }),
+      ],
+    });
+    render(<DetailKeuanganRekanan csrfToken="c" partnerId={REKANAN} subPeran={["Keuangan"]} klien={klien({ detail: () => ok(d) })} />);
+    const tabel = await screen.findByRole("table", { name: "Rekening settlement" });
+    periksaTabelRingkas(tabel, { tetap: ["Rekening", "Status"], sembunyi: ["ID settlement", "Dimasukkan", "Keputusan"], label: ["ID settlement", "Dimasukkan", "Keputusan"] });
+    const [menunggu, ditolak] = [...tabel.querySelectorAll("tbody tr")].map((b) => b.querySelector(".rs-ringkas-ponsel")?.textContent ?? "");
+    expect(menunggu).toContain("ID settlementSETTLE-0001");
+    expect(menunggu).toContain("KeputusanBelum diputuskan");
+    expect(ditolak).toContain("oleh Anda");
+    expect(ditolak).toMatch(/Keputusan.+ · Alasan: .+ · Nama berbeda: Nama singkatan$/);
+  });
+
+  test("biaya pembayaran: Metode dan Berlaku sekarang tetap; penanggung dan tarif mendatang berlabel", async () => {
+    const t = (o: Partial<TarifPembayaran>): TarifPembayaran => ({
+      payment_method_fee_id: REK,
+      method_code: "VIRTUAL_ACCOUNT_BCA",
+      display_name: "Virtual account BCA",
+      fee_type: "fixed",
+      fixed_idr: 4_000,
+      percent_bp: null,
+      charged_to: "payer",
+      effective_from: LAMPAU,
+      ...o,
+    });
+    const data = [t({}), t({ payment_method_fee_id: "a", effective_from: "2099-01-01T00:00:00Z", fixed_idr: 5_000 })];
+    render(<BiayaPembayaran csrfToken="c" segmenAwal="korporat" klien={klien({ tarifPembayaran: () => ok(data), pengaturanPajak: () => ok({ platform_tax_profiles: [], fee_treatments: [], tax_rate: null }) })} />);
+    const tabel = await screen.findByRole("table", { name: "Tarif biaya layanan pembayaran korporat per metode" });
+    periksaTabelRingkas(tabel, { tetap: ["Metode", "Berlaku sekarang"], sembunyi: ["Ditanggung", "Mendatang"], label: ["Ditanggung", "Mendatang"] });
+    const ringkas = tabel.querySelector(".rs-ringkas-ponsel")?.textContent ?? "";
+    expect(ringkas).toMatch(/^Ditanggung.*Ditambahkan ke tagihan HR/);
+    expect(ringkas).toContain("MendatangRp5.000 mulai");
+  });
+
+  test("perlakuan PPN: Jenis biaya dan Berlaku sekarang tetap; jadwal mendatang berlabel (tanpa jadwal = tanda strip)", async () => {
+    const data: DataPajak = {
+      platform_tax_profiles: [],
+      fee_treatments: [{ fee_treatment_id: REKANAN, fee_kind: "platform_fee", tax_treatment: "taxable", effective_from: LAMPAU }],
+      tax_rate: null,
+    };
+    render(<PengaturanPajak csrfToken="c" klien={klien({ pengaturanPajak: () => ok(data) })} />);
+    const tabel = await screen.findByRole("table", { name: "Perlakuan PPN jenis biaya" });
+    periksaTabelRingkas(tabel, { tetap: ["Jenis biaya", "Berlaku sekarang"], sembunyi: ["Mendatang"], label: ["Mendatang"] });
+    expect(tabel.querySelector(".rs-ringkas-ponsel")?.textContent).toBe("Mendatang-");
   });
 });

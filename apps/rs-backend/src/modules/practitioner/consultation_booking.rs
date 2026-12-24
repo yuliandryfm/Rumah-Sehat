@@ -92,6 +92,28 @@ pub async fn book_slot_in_tx(
     .map_err(db)
 }
 
+/// Melepas slot `slot_id` yang dipesan pesanan `order_id` karena pesanan itu dibatalkan (US-805 AC2 "slot dilepas",
+/// ADR-038 butir 3.7, TD-1604). Pemanggil sudah mengunci proyeksi status pesanan dan memindahkannya ke status batal di
+/// transaksi yang sama (urutan kunci butir 3.2: pesanan dulu, slot sesudahnya); trigger
+/// `tg_consultation_slot_booking_guard` menolak pelepasan untuk pesanan yang belum batal. Mengembalikan jumlah baris
+/// yang berubah: 1 = dilepas; 0 = slot tidak dipesan pesanan itu (invarian rusak di bawah kunci).
+pub async fn release_slot_in_tx(
+    conn: &mut PgConnection,
+    slot_id: Uuid,
+    order_id: Uuid,
+) -> Result<u64, SlotLookupFailed> {
+    sqlx::query!(
+        "UPDATE app.consultation_slot SET booked_order_id = NULL, updated_at = now() \
+          WHERE id = $1 AND booked_order_id = $2",
+        slot_id,
+        order_id,
+    )
+    .execute(conn)
+    .await
+    .map(|r| r.rows_affected())
+    .map_err(db)
+}
+
 /// Tenaga kesehatan yang lolos syarat siap melayani bagian modul ini.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReadyHealthWorker {

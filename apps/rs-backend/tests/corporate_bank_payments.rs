@@ -228,6 +228,11 @@ impl World {
 
     /// Pesanan Menunggu pembayaran dengan invoice Terbit Rp1.221.000; mengembalikan (pesanan, invoice).
     async fn invoice(&self, c: &Company) -> (Uuid, Uuid) {
+        self.invoice_with(c, true).await
+    }
+
+    /// Seperti [`Self::invoice`]; `with_line = false` = invoice tanpa baris (data anomali, TD-800/TD-851).
+    async fn invoice_with(&self, c: &Company, with_line: bool) -> (Uuid, Uuid) {
         let (partner, st, offer, order) = (new_id(), new_id(), new_id(), new_id());
         sqlx::query!(
             "INSERT INTO app.partner (id, legal_name, display_name, partner_type, address_line, province_name, \
@@ -366,17 +371,19 @@ impl World {
         .execute(&self.app)
         .await
         .unwrap();
-        sqlx::query!(
-            "INSERT INTO app.b2b_invoice_line (id, created_by, b2b_invoice_id, line_no, description, quantity, \
-                                               unit_price_idr, amount_idr) \
-             VALUES ($1, $2, $3, 1, 'Paket Lab Bayar', 10, 110000, 1100000)",
-            new_id(),
-            c.hr_account,
-            invoice,
-        )
-        .execute(&self.app)
-        .await
-        .unwrap();
+        if with_line {
+            sqlx::query!(
+                "INSERT INTO app.b2b_invoice_line (id, created_by, b2b_invoice_id, line_no, description, quantity, \
+                                                   unit_price_idr, amount_idr) \
+                 VALUES ($1, $2, $3, 1, 'Baris Paket Lab Bayar', 10, 110000, 1100000)",
+                new_id(),
+                c.hr_account,
+                invoice,
+            )
+            .execute(&self.app)
+            .await
+            .unwrap();
+        }
         sqlx::query!(
             "INSERT INTO app.b2b_invoice_status_event \
                  (id, b2b_invoice_id, version, to_status, actor_type, actor_account_id, correlation_id) \
@@ -925,6 +932,54 @@ async fn finance_records_approves_allocates_and_settles_an_invoice_with_audit() 
     common::assert_sukses("GET", "/backoffice/v1/finance-approvals");
     common::assert_sukses("GET", "/backoffice/v1/allocatable-invoices");
     common::assert_sukses("GET", "/backoffice/v1/corporate-invoices/{b2b_invoice_id}");
+}
+
+// trace: TD-851 (pola KEPUTUSAN-1931): invoice Terbit tanpa baris tetap muncul di pencarian invoice untuk alokasi dan
+// detailnya dapat dibuka Keuangan, dengan nama layanan dari harga terkunci pesanan; invoice berbaris tetap memakai
+// deskripsi baris ke-1
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn finance_finds_and_opens_an_invoice_without_lines() {
+    let w = world().await;
+    let c = w.company().await;
+    let (_, bare) = w.invoice_with(&c, false).await;
+    let (_, lined) = w.invoice(&c).await;
+    let a = w.admin(&["finance"]).await;
+
+    let r = w
+        .get(
+            &a,
+            &format!(
+                "/backoffice/v1/allocatable-invoices?q={}",
+                c.legal_name.replace(' ', "%20")
+            ),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let items = r.json()["data"]["items"].as_array().unwrap().clone();
+    let find = |id: Uuid| {
+        items
+            .iter()
+            .find(|i| i["b2b_invoice_id"] == json!(id.to_string()))
+            .cloned()
+            .unwrap_or_else(|| panic!("invoice {id} tidak tercantum: {}", r.body))
+    };
+    let open = find(bare);
+    assert_eq!(open["service_name"], json!("Paket Lab Bayar"), "{open}");
+    assert_eq!(open["remaining_idr"], json!(INVOICE_TOTAL), "{open}");
+    assert_eq!(find(lined)["service_name"], json!("Baris Paket Lab Bayar"));
+
+    let r = w.get(&a, &format!("{INVOICES}/{bare}")).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(r.json()["data"]["service_name"], json!("Paket Lab Bayar"));
+    let r = w.get(&a, &format!("{INVOICES}/{lined}")).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(
+        r.json()["data"]["service_name"],
+        json!("Baris Paket Lab Bayar")
+    );
+    // Negatif: invoice yang tidak ada tetap 404.
+    let r = w.get(&a, &format!("{INVOICES}/{}", new_id())).await;
+    assert_eq!((r.status, rc(&r)), (404, "3001".into()), "{}", r.body);
 }
 
 // trace: US-1910 AC1a, AC2; Q2 = b; KEPUTUSAN-1547 (negatif: melebihi mutasi, referensi tidak dikenal, Dibatalkan)

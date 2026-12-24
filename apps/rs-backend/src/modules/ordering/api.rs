@@ -27,7 +27,8 @@ pub use super::lab_link::{
     partner_lab_registration,
 };
 pub use super::order_ref::{
-    FinanceOrderRef, PatientOrderRef, finance_order_refs, patient_order_ref,
+    FinanceOrderRef, PatientOrderRef, finance_order_refs, order_owner_account_in_tx,
+    patient_order_ref,
 };
 pub use super::partner_message::{
     PatientOrderComposer, PatientRegistrationPaidData, PatientRegistrationSchedule,

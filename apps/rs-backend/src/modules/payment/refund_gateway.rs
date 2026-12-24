@@ -46,6 +46,10 @@ pub enum RefundAnswer {
         /// Kode galat teknis (snake_case, tanpa data pribadi).
         error_code: &'static str,
     },
+    /// Penyedia tidak mengenal kunci idempotensi ini (hanya dari [`RefundGateway::refund_status`]). Belum tentu Gagal:
+    /// panggilan `refund` yang baru dikirim mungkin belum tercatat di penyedia, sehingga pemanggil memberi masa tenggang
+    /// sebelum menganggapnya Gagal (TD-1614).
+    NotFound,
 }
 
 /// Adaptor refund penyedia. Setiap panggilan berbatas waktu eksplisit dan tidak boleh dipanggil saat transaksi database
@@ -179,10 +183,8 @@ impl RefundGateway for SimulatedRefundGateway {
         Box::pin(async move {
             let mut s = self.lock();
             match s.answers.get_mut(&idempotency_key) {
-                // Penyedia tidak mengenal kunci ini: refund tidak pernah sampai.
-                None => Ok(RefundAnswer::Failed {
-                    error_code: "refund_unknown",
-                }),
+                // Penyedia tidak mengenal kunci ini: refund belum (atau tidak pernah) sampai.
+                None => Ok(RefundAnswer::NotFound),
                 Some((SimulatedRefund::Succeed, _)) => Ok(RefundAnswer::Succeeded {
                     gateway_refund_ref: Self::reference(idempotency_key),
                 }),
@@ -291,11 +293,11 @@ mod tests {
                 RefundAnswer::Accepted { .. }
             ));
         }
-        // Kunci yang tidak pernah sampai ke penyedia.
-        assert!(matches!(
+        // Kunci yang tidak pernah sampai ke penyedia: tidak dikenal, bukan Gagal (TD-1614).
+        assert_eq!(
             g.refund_status(new_id()).await.unwrap(),
-            RefundAnswer::Failed { .. }
-        ));
+            RefundAnswer::NotFound
+        );
     }
 
     #[tokio::test]

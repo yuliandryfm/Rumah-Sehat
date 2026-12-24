@@ -471,6 +471,27 @@ async fn rejections_are_registered_and_change_nothing() {
         )
         .await;
     assert_eq!(r.status, 404, "{}", r.body);
+    // TD-1530: akun tenaga kesehatan bukan sasaran penonaktifan/pengaktifan pasien (`health_worker.account_id` tetap
+    // menunjuk akun aktif bertipe health_worker): 404 tanpa efek.
+    let worker = new_id();
+    sqlx::query(
+        "INSERT INTO app.account (id, account_type, idp_realm, idp_subject, email, status, status_changed_at, \
+         full_name) VALUES ($1, 'health_worker', 'nakes', $2, $3, 'active', now(), 'Nakes Sintetis')",
+    )
+    .bind(worker)
+    .bind(format!("uji-nakes-{}", worker.simple()))
+    .bind(format!("nakes.{}@contoh.invalid", worker.simple()))
+    .execute(&f.pool)
+    .await
+    .unwrap();
+    for template in [DEACTIVATE, REACTIVATE] {
+        let r = f
+            .change(template, &worker.hyphenated().to_string(), &token, "Alasan")
+            .await;
+        assert_eq!(r.status, 404, "{}", r.body);
+    }
+    assert_eq!(f.status(worker).await, ("active".to_string(), None));
+    assert!(f.intents(worker).await.is_empty());
     assert_eq!(f.status(p.id).await, ("active".to_string(), None));
     assert!(f.intents(p.id).await.is_empty());
     assert!(f.events(p.id).await.is_empty());

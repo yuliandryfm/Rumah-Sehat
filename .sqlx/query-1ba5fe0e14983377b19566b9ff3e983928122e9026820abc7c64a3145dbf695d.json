@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE app.consultation_slot SET booked_order_id = NULL, updated_at = now() WHERE id = $1 AND booked_order_id = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "1ba5fe0e14983377b19566b9ff3e983928122e9026820abc7c64a3145dbf695d"
+}

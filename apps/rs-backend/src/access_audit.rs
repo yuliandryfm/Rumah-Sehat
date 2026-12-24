@@ -33,12 +33,17 @@ static DATA_SUBJECT_REQUEST_ACCESS: ObjectPolicy =
 /// Objek hasil lab (US-902 AC2, DD A10.7): konten klinis, hanya akses yang dicatat (PRD §7.3).
 static LAB_RESULT_ACCESS: ObjectPolicy = ObjectPolicy::clinical_or_document("lab_result", &[]);
 
+/// Objek pesanan pasien (TD-1642: detail pesanan konsultasi akun lain; pesanan konsultasi termasuk data kesehatan, AB-70).
+/// Hanya akses yang dicatat, tanpa nilai field.
+static PATIENT_ORDER_ACCESS: ObjectPolicy = ObjectPolicy::non_clinical("patient_order", &[]);
+
 /// Kebijakan objek audit untuk jenis objek sensitif yang dikenal; jenis lain ditolak (permanen).
 fn object_policy(object_type: &str) -> Option<&'static ObjectPolicy> {
     match object_type {
         "care_recipient" => Some(&CARE_RECIPIENT_ACCESS),
         "data_subject_request" => Some(&DATA_SUBJECT_REQUEST_ACCESS),
         "lab_result" => Some(&LAB_RESULT_ACCESS),
+        "patient_order" => Some(&PATIENT_ORDER_ACCESS),
         _ => None,
     }
 }

@@ -1,0 +1,20 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.refund_execution_attempt (id, refund_id, attempt_no, round_version, phase, outcome, gateway_refund_ref, error_code) SELECT $1, $2, coalesce(max(a.attempt_no), 0) + 1, $3, $4, $5, $6, $7 FROM app.refund_execution_attempt a WHERE a.refund_id = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Int4",
+        "Text",
+        "Text",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "b0a7e257a4a6e374c9ff79d0f30fc83562e094bfb11d8c17e741d2d686ebb449"
+}

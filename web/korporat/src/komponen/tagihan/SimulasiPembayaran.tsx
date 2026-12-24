@@ -8,7 +8,7 @@ import { GalatAkses, adalahGalatAkses } from "../hr/GalatAkses.tsx";
 import { formatRupiah } from "../../lib/katalog/model.ts";
 import { buatKlienTagihan, type Gagal, type HasilSimulasi, type KlienTagihan, type SimulasiBayar } from "../../lib/tagihan/klien.ts";
 import { ruteInvoice } from "../../lib/tagihan/model.ts";
-import { jenisMetode, labelMetode } from "../../lib/tagihan/simulasi.ts";
+import { jenisMetode } from "../../lib/tagihan/simulasi.ts";
 import { formatWib } from "../../lib/verifikasi/model.ts";
 import { KartuSimulasi } from "./KartuSimulasi.tsx";
 import { QrisSimulasi, VaSimulasi } from "./PanelMetodeSimulasi.tsx";
@@ -131,7 +131,7 @@ export function SimulasiPembayaran({ csrfToken, referensi, klien, arahkan }: Sim
   const panelMetode = !menunggu ? null : jenis === "qris" ? (
     <QrisSimulasi {...nominal} />
   ) : jenis === "va" ? (
-    <VaSimulasi {...nominal} kodeMetode={p.method_code} referensi={data.gateway_order_ref} />
+    <VaSimulasi {...nominal} namaMetode={data.method_display_name} referensi={data.gateway_order_ref} />
   ) : jenis === "kartu" && !kartuDiterima ? (
     <KartuSimulasi
       {...nominal}
@@ -189,11 +189,19 @@ export function SimulasiPembayaran({ csrfToken, referensi, klien, arahkan }: Sim
               </div>
             </section>
           ) : menunggu ? null : (
-            <Alert variant={p.status === "captured" ? "success" : "info"} title={labelStatusBayar(p)}>
-              {p.status === "captured"
-                ? "Pembayaran simulasi diterima dan invoice berstatus Lunas."
-                : "Pembayaran ini tidak lagi menunggu. Pilih metode lagi di halaman invoice untuk membuat pembayaran baru."}
-            </Alert>
+            <>
+              <Alert variant={p.status === "captured" ? "success" : "info"} title={labelStatusBayar(p)}>
+                {p.status === "captured"
+                  ? "Pembayaran simulasi diterima dan invoice berstatus Lunas."
+                  : "Pembayaran ini tidak lagi menunggu. Pilih metode lagi di halaman invoice untuk membuat pembayaran baru."}
+              </Alert>
+              {/* Langkah berikutnya satu-satunya setelah hasil final (TD-1742): tombol utama, bukan tautan teks. */}
+              <div className="kp-baris-aksi kp-sim-hasil">
+                <Link className="rs-btn rs-btn--primary" href={ruteInvoice(data.b2b_invoice_id)} prefetch={false}>
+                  Kembali ke invoice {data.invoice_number}
+                </Link>
+              </div>
+            </>
           )}
         </div>
         <section aria-labelledby="judul-rincian-simulasi" className="kp-panel kp-sim-tata__rincian">
@@ -206,7 +214,7 @@ export function SimulasiPembayaran({ csrfToken, referensi, klien, arahkan }: Sim
             <dt>Referensi pembayaran</dt>
             <dd>{data.gateway_order_ref}</dd>
             <dt>Metode</dt>
-            <dd>{labelMetode(p.method_code)}</dd>
+            <dd>{data.method_display_name}</dd>
             <dt>Total invoice</dt>
             <dd>{formatRupiah(p.invoice_amount_idr)}</dd>
             <dt>Biaya layanan pembayaran</dt>
@@ -222,11 +230,13 @@ export function SimulasiPembayaran({ csrfToken, referensi, klien, arahkan }: Sim
           </dl>
         </section>
       </div>
-      <p className="kp-tautan-kembali">
-        <Link href={ruteInvoice(data.b2b_invoice_id)} prefetch={false}>
-          Kembali ke invoice {data.invoice_number}
-        </Link>
-      </p>
+      {menunggu ? (
+        <p className="kp-tautan-kembali">
+          <Link href={ruteInvoice(data.b2b_invoice_id)} prefetch={false}>
+            Kembali ke invoice {data.invoice_number}
+          </Link>
+        </p>
+      ) : null}
     </section>
   );
 }

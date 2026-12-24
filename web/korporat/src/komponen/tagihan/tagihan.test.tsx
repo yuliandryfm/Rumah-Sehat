@@ -692,6 +692,7 @@ const simulasi = (status: SimulasiBayar["attempt"]["status"]): SimulasiBayar => 
   gateway_order_ref: REF,
   b2b_invoice_id: ID,
   invoice_number: NOMOR,
+  method_display_name: "QRIS",
   attempt: {
     b2b_payment_attempt_id: ID_LAMA,
     method_code: "QRIS",

@@ -268,13 +268,15 @@ pub(super) async fn refunds_of_orders(
     .await
 }
 
-/// Refund yang menunggu panggilan pertama ke penyedia pada putaran `processing` ini (paling lama dulu).
+/// Refund yang menunggu panggilan pertama ke penyedia pada putaran `processing` ini (paling lama dulu). Putaran =
+/// versi proyeksi saat ini (`round_version`, TD-1610), bukan perbandingan jam.
 pub(super) async fn pending_dispatch(pool: &PgPool, limit: i64) -> Result<Vec<Uuid>, sqlx::Error> {
     sqlx::query_scalar!(
         "SELECT s.refund_id FROM app.refund_state s \
           WHERE s.status = 'processing' \
             AND NOT EXISTS (SELECT 1 FROM app.refund_execution_attempt a \
-                             WHERE a.refund_id = s.refund_id AND a.created_at >= s.updated_at) \
+                             WHERE a.refund_id = s.refund_id AND a.round_version = s.version \
+                               AND a.phase = 'dispatch') \
           ORDER BY s.updated_at, s.refund_id LIMIT $1",
         limit,
     )
@@ -282,10 +284,13 @@ pub(super) async fn pending_dispatch(pool: &PgPool, limit: i64) -> Result<Vec<Uu
     .await
 }
 
-/// Refund yang statusnya perlu ditanyakan ke penyedia (AB-35): sudah dikirim ke penyedia pada putaran `processing` ini,
-/// atau "Perlu dicek". Paling lama dulu.
+/// Refund yang statusnya perlu ditanyakan ke penyedia (AB-35): "Perlu dicek", atau `processing` yang putarannya sudah
+/// punya hasil panggilan (`result`), atau yang `dispatch`-nya lebih tua dari `grace_secs` tanpa hasil (instans
+/// pengirim berhenti di tengah panggilan). Refund yang baru dikirim instans lain dan panggilannya masih berjalan tidak
+/// ditanyakan (TD-1614). Umur dibandingkan dengan jam database, sama dengan `created_at`. Paling lama dulu.
 pub(super) async fn awaiting_confirmation(
     pool: &PgPool,
+    grace_secs: f64,
     limit: i64,
 ) -> Result<Vec<Uuid>, sqlx::Error> {
     sqlx::query_scalar!(
@@ -293,11 +298,35 @@ pub(super) async fn awaiting_confirmation(
           WHERE s.status = 'needs_review' \
              OR (s.status = 'processing' \
                  AND EXISTS (SELECT 1 FROM app.refund_execution_attempt a \
-                              WHERE a.refund_id = s.refund_id AND a.created_at >= s.updated_at)) \
-          ORDER BY s.updated_at, s.refund_id LIMIT $1",
+                              WHERE a.refund_id = s.refund_id AND a.round_version = s.version \
+                                AND (a.phase = 'result' \
+                                     OR a.created_at <= now() - make_interval(secs => $1)))) \
+          ORDER BY s.updated_at, s.refund_id LIMIT $2",
+        grace_secs,
         limit,
     )
     .fetch_all(pool)
+    .await
+}
+
+/// Mengunci proyeksi refund `refund_id` (`FOR UPDATE`) dan menjawab apakah ada `dispatch` yang lebih muda dari
+/// `grace_secs` menurut jam database (TD-1614: "kunci tidak dikenal penyedia" belum boleh dianggap Gagal karena
+/// panggilannya mungkin belum sampai). `None` bila refund tidak punya proyeksi.
+pub(super) async fn lock_with_recent_dispatch(
+    conn: &mut PgConnection,
+    refund_id: Uuid,
+    grace_secs: f64,
+) -> Result<Option<bool>, sqlx::Error> {
+    sqlx::query_scalar!(
+        r#"SELECT EXISTS (SELECT 1 FROM app.refund_execution_attempt a
+                           WHERE a.refund_id = s.refund_id AND a.phase = 'dispatch'
+                             AND a.created_at > now() - make_interval(secs => $2)) AS "recent!"
+             FROM app.refund_state s WHERE s.refund_id = $1
+              FOR UPDATE OF s"#,
+        refund_id,
+        grace_secs,
+    )
+    .fetch_optional(conn)
     .await
 }
 
@@ -322,6 +351,8 @@ pub(super) async fn stale_processing(
 pub(super) struct DispatchRow {
     pub(super) amount_idr: i64,
     pub(super) gateway_order_ref: String,
+    /// Versi proyeksi = putaran `processing` yang diklaim (`round_version`).
+    pub(super) round_version: i32,
 }
 
 /// Mengunci proyeksi refund `refund_id` bila `processing` dan belum dikirim ke penyedia pada putarannya
@@ -332,13 +363,14 @@ pub(super) async fn lock_dispatchable(
 ) -> Result<Option<DispatchRow>, sqlx::Error> {
     sqlx::query_as!(
         DispatchRow,
-        "SELECT r.amount_idr, a.gateway_order_ref \
+        "SELECT r.amount_idr, a.gateway_order_ref, s.version AS round_version \
            FROM app.refund_state s \
            JOIN app.refund r ON r.id = s.refund_id \
            JOIN app.payment_attempt a ON a.id = r.payment_attempt_id \
           WHERE s.refund_id = $1 AND s.status = 'processing' \
             AND NOT EXISTS (SELECT 1 FROM app.refund_execution_attempt x \
-                             WHERE x.refund_id = s.refund_id AND x.created_at >= s.updated_at) \
+                             WHERE x.refund_id = s.refund_id AND x.round_version = s.version \
+                               AND x.phase = 'dispatch') \
             FOR UPDATE OF s SKIP LOCKED",
         refund_id,
     )
@@ -346,10 +378,12 @@ pub(super) async fn lock_dispatchable(
     .await
 }
 
-/// Catatan eksekusi baru (nomor berikutnya per refund; urutan ditegakkan trigger).
+/// Catatan eksekusi baru untuk putaran `round_version` (nomor berikutnya per refund; urutan dan putaran ditegakkan
+/// trigger).
 pub(super) async fn insert_attempt(
     conn: &mut PgConnection,
     refund_id: Uuid,
+    round_version: i32,
     phase: &str,
     outcome: &str,
     gateway_refund_ref: Option<&str>,
@@ -357,11 +391,12 @@ pub(super) async fn insert_attempt(
 ) -> Result<(), sqlx::Error> {
     sqlx::query!(
         "INSERT INTO app.refund_execution_attempt \
-             (id, refund_id, attempt_no, phase, outcome, gateway_refund_ref, error_code) \
-         SELECT $1, $2, coalesce(max(a.attempt_no), 0) + 1, $3, $4, $5, $6 \
+             (id, refund_id, attempt_no, round_version, phase, outcome, gateway_refund_ref, error_code) \
+         SELECT $1, $2, coalesce(max(a.attempt_no), 0) + 1, $3, $4, $5, $6, $7 \
            FROM app.refund_execution_attempt a WHERE a.refund_id = $2",
         foundation::new_id(),
         refund_id,
+        round_version,
         phase,
         outcome,
         gateway_refund_ref,
@@ -374,6 +409,7 @@ pub(super) async fn insert_attempt(
 
 /// Fakta refund untuk eksekusi dan event.
 pub(super) struct RefundFacts {
+    pub(super) patient_order_id: Uuid,
     pub(super) amount_idr: i64,
     pub(super) gateway_order_ref: String,
     pub(super) partner_id: Option<Uuid>,
@@ -386,8 +422,9 @@ pub(super) async fn refund_facts(
 ) -> Result<Option<RefundFacts>, sqlx::Error> {
     sqlx::query_as!(
         RefundFacts,
-        r#"SELECT r.amount_idr, a.gateway_order_ref,
-                  (SELECT o.partner_id FROM app.partner_obligation o WHERE o.refund_id = r.id) AS "partner_id?"
+        r#"SELECT r.patient_order_id, r.amount_idr, a.gateway_order_ref,
+                  (SELECT o.partner_id FROM app.partner_obligation o
+                    WHERE o.refund_id = r.id AND o.reverses_partner_obligation_id IS NULL) AS "partner_id?"
              FROM app.refund r JOIN app.payment_attempt a ON a.id = r.payment_attempt_id
             WHERE r.id = $1"#,
         refund_id,

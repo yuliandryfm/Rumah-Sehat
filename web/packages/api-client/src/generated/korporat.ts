@@ -3140,6 +3140,11 @@ export interface components {
             gateway_order_ref: string;
             /** @example IV-270301-ABCDEF */
             invoice_number: string;
+            /**
+             * @description Nama metode seperti di daftar metode yang dipilih HR (nama tampilan tarif terkunci percobaan ini).
+             * @example Virtual Account Bank Contoh
+             */
+            method_display_name: string;
         };
         /** @description Bentuk dokumentasi respons halaman bayar tiruan. */
         CorporatePaymentSimulationEnvelope: {

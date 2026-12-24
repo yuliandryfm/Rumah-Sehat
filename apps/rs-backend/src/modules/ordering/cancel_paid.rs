@@ -18,9 +18,10 @@
 //!
 //! Sistem rekanan belum diberi tahu otomatis: kontrak Partner Integration API belum punya tipe pesan pembatalan
 //! (TD-750(c), ADR-014); rekanan yang belum terintegrasi ditangani manual tim Ruang Sehat (peringatan log).
-//! Pembatalan konsultasi sesudah bayar menunggu pelepasan slot sesi (modul `practitioner`) dan pemberitahuan tenaga
-//! kesehatan, serta home visit menunggu fasenya.
+//! Pembatalan konsultasi sesudah bayar (TD-1604) ada di `consultation_cancel_paid.rs` dan memakai aturan, dasar refund
+//! ([`basis`] dengan [`Pb01Source::LockSnapshot`]), dan event yang sama dari berkas ini. Home visit menunggu fasenya.
 
+use super::consultation_repo as crepo;
 use super::domain::OrderStatus;
 use super::error::OrderingError;
 use super::payment_repo as prepo;
@@ -46,8 +47,9 @@ use time::OffsetDateTime;
 /// Pola rute (log; bukan URL berisi ID).
 const ROUTE_CANCEL_PAID: &str = "/patient/v1/clinic-lab-registrations/{order_id}/cancel-paid";
 
-/// Pelaku pasien membatalkan pesanan yang sudah dibayar (PRD §3.6: "Terkonfirmasi → Dibatalkan pasien").
-struct PatientCancelsPaid;
+/// Pelaku pasien membatalkan pesanan yang sudah dibayar (PRD §3.6: "Terkonfirmasi → Dibatalkan pasien"). Sama untuk
+/// pendaftaran klinik/lab dan sesi konsultasi (tabel transisi seed konsultasi `confirmed → cancelled_by_patient`).
+pub(super) struct PatientCancelsPaid;
 
 impl TransitionRules<OrderStatus> for PatientCancelsPaid {
     fn allows(&self, from: Option<OrderStatus>, to: OrderStatus) -> bool {
@@ -74,9 +76,9 @@ pub(super) fn patient_may_cancel_paid(
 }
 
 /// Dasar nominal refund pesanan yang sudah dibayar.
-struct Basis {
-    funds: payment::CapturedFunds,
-    plan: Option<payment::RefundPlan>,
+pub(super) struct Basis {
+    pub(super) funds: payment::CapturedFunds,
+    pub(super) plan: Option<payment::RefundPlan>,
     eligible: bool,
     window_hours: i64,
     cutoff_at: OffsetDateTime,
@@ -84,7 +86,7 @@ struct Basis {
 
 impl Basis {
     /// Nominal yang dikembalikan ke pasien bila membatalkan sekarang (RF-01), selain itu 0 (RF-02).
-    fn refund_amount_idr(&self) -> i64 {
+    pub(super) fn refund_amount_idr(&self) -> i64 {
         match (&self.plan, self.eligible) {
             (Some(p), true) => p.amount_idr,
             _ => 0,
@@ -103,7 +105,7 @@ fn plan_error(e: payment::PlanError) -> OrderingError {
     OrderingError::Internal("refund_plan")
 }
 
-fn refund_error(e: RefundError) -> OrderingError {
+pub(super) fn refund_error(e: RefundError) -> OrderingError {
     match e {
         // Pesanan atau penerimaan dana ini sudah punya refund (dibuat pihak lain): bukan pembatalan yang sah (AB-36).
         RefundError::AlreadyRefunded => OrderingError::StatusConflict,
@@ -113,11 +115,44 @@ fn refund_error(e: RefundError) -> OrderingError {
     }
 }
 
+/// Sumber nilai PB-01 yang berlaku saat harga dikunci (AB-17). Keduanya gagal-tertutup tanpa angka bawaan.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum Pb01Source {
+    /// Riwayat parameter `pb_01` lingkup `scope` pada waktu harga dikunci (pendaftaran klinik/lab).
+    ParameterAtLock(&'static str),
+    /// Salinan `pb_01` yang ditulis bersama harga terkunci (`order_parameter_snapshot`, DD A8.8; ADR-038 butir 4):
+    /// sesi konsultasi (KEPUTUSAN-2860).
+    LockSnapshot,
+}
+
+/// PB-01 dari snapshot harga terkunci `lock_id`. Tidak ada atau rusak = `9003` tanpa efek.
+async fn pb_01_from_snapshot(
+    conn: &mut PgConnection,
+    lock_id: Uuid,
+) -> Result<time::Duration, OrderingError> {
+    let rows = crepo::snapshot_of_lock(conn, lock_id)
+        .await
+        .map_err(repo_err)?;
+    let row = rows
+        .iter()
+        .find(|r| r.param_code == "pb_01")
+        .ok_or_else(|| {
+            tracing::error!("pb_01_missing_in_lock_snapshot");
+            OrderingError::Unavailable
+        })?;
+    platform::ParameterUnit::parse(&row.unit)
+        .and_then(|u| parameter_duration(row.value_number, u))
+        .ok_or_else(|| {
+            tracing::error!(unit = row.unit.as_str(), "pb_01_snapshot_invalid");
+            OrderingError::Unavailable
+        })
+}
+
 /// Menghitung dasar refund pesanan `order_id` ("Terkonfirmasi") pada `now` di koneksi pemanggil.
-async fn basis(
+pub(super) async fn basis(
     conn: &mut PgConnection,
     order_id: Uuid,
-    order_kind: &'static str,
+    pb_01: Pb01Source,
     scheduled_start_at: OffsetDateTime,
     now: OffsetDateTime,
 ) -> Result<Basis, OrderingError> {
@@ -139,18 +174,24 @@ async fn basis(
     })
     .map_err(plan_error)?;
     // PB-01 yang berlaku saat harga dikunci (AB-17). Tanpa nilai atau nilai rusak: gagal-tertutup, tanpa angka bawaan.
-    let key = ParameterKey::new("pb_01", order_kind).ok_or(OrderingError::Internal("pb_01_key"))?;
-    let value = platform::business_parameter_at(conn, key, lock.created_at)
-        .await
-        .map_err(|_| OrderingError::Database)?
-        .ok_or_else(|| {
-            tracing::error!("pb_01_missing_at_lock_time");
-            OrderingError::Unavailable
-        })?;
-    let window = parameter_duration(value.value, value.unit).ok_or_else(|| {
-        tracing::error!(unit = value.unit.as_str(), "pb_01_invalid");
-        OrderingError::Unavailable
-    })?;
+    let window = match pb_01 {
+        Pb01Source::ParameterAtLock(scope) => {
+            let key =
+                ParameterKey::new("pb_01", scope).ok_or(OrderingError::Internal("pb_01_key"))?;
+            let value = platform::business_parameter_at(&mut *conn, key, lock.created_at)
+                .await
+                .map_err(|_| OrderingError::Database)?
+                .ok_or_else(|| {
+                    tracing::error!("pb_01_missing_at_lock_time");
+                    OrderingError::Unavailable
+                })?;
+            parameter_duration(value.value, value.unit).ok_or_else(|| {
+                tracing::error!(unit = value.unit.as_str(), "pb_01_invalid");
+                OrderingError::Unavailable
+            })?
+        }
+        Pb01Source::LockSnapshot => pb_01_from_snapshot(conn, funds.order_price_lock_id).await?,
+    };
     let cutoff_at = scheduled_start_at
         .checked_sub(window)
         .ok_or(OrderingError::Unavailable)?;
@@ -211,21 +252,28 @@ pub(super) async fn terms(
     let b = basis(
         &mut conn,
         order_id,
-        view.kind.as_str(),
+        Pb01Source::ParameterAtLock(view.kind.as_str()),
         view.scheduled_start_at,
         now,
     )
     .await?;
-    Ok(PaidTerms {
-        can_cancel: true,
-        schedule_start_at: view.scheduled_start_at,
-        refund: Some(RefundTerms {
-            eligible: b.eligible && b.refund_amount_idr() > 0,
-            amount_idr: b.refund_amount_idr(),
-            window_hours: b.window_hours,
-            cutoff_at: b.cutoff_at,
-        }),
-    })
+    Ok(b.terms(view.scheduled_start_at))
+}
+
+impl Basis {
+    /// Syarat pembatalan untuk tampilan pasien dari dasar refund pesanan yang dapat dibatalkan sekarang.
+    pub(super) fn terms(&self, schedule_start_at: OffsetDateTime) -> PaidTerms {
+        PaidTerms {
+            can_cancel: true,
+            schedule_start_at,
+            refund: Some(RefundTerms {
+                eligible: self.eligible && self.refund_amount_idr() > 0,
+                amount_idr: self.refund_amount_idr(),
+                window_hours: self.window_hours,
+                cutoff_at: self.cutoff_at,
+            }),
+        }
+    }
 }
 
 /// Galat di dalam transaksi.
@@ -241,7 +289,7 @@ impl From<OrderingError> for Fail {
     }
 }
 
-fn transition_error(e: TransitionError<OrderStatus, RepoError>) -> OrderingError {
+pub(super) fn transition_error(e: TransitionError<OrderStatus, RepoError>) -> OrderingError {
     match e {
         TransitionError::NotAllowed { .. } | TransitionError::Contended => {
             OrderingError::StatusConflict
@@ -256,7 +304,7 @@ fn transition_error(e: TransitionError<OrderStatus, RepoError>) -> OrderingError
 }
 
 /// Event E-09 pembatalan pesanan yang sudah dibayar oleh pasien.
-fn cancelled_event(
+pub(super) fn cancelled_event(
     principal: &Principal,
     context: &AuditContext,
     order_id: Uuid,
@@ -331,7 +379,7 @@ pub(super) async fn cancel_paid(
             let b = basis(
                 &mut *conn,
                 order_id,
-                kind.as_str(),
+                Pb01Source::ParameterAtLock(kind.as_str()),
                 locked.scheduled_start_at,
                 now,
             )

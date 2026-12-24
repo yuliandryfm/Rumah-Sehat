@@ -3065,7 +3065,7 @@
         "tags": [
           "consultation-booking"
         ],
-        "summary": "Detail pesanan sesi konsultasi milik pemanggil. Keluhan awal tidak dikembalikan.",
+        "summary": "Detail pesanan sesi konsultasi milik pemanggil. Keluhan awal tidak dikembalikan. Pesanan akun lain dijawab `3001`\nyang sama dengan \"tidak ada\" dan percobaannya dicatat E-05 hasil gagal (KU-03, TD-1642).",
         "operationId": "consultation_booking_get",
         "parameters": [
           {
@@ -3132,7 +3132,7 @@
         "tags": [
           "consultation-booking"
         ],
-        "summary": "Membatalkan pesanan sesi konsultasi milik pemanggil yang masih \"Menunggu pembayaran\" (PRD §3.6, tanpa refund;\nADR-038 butir 3.5). Penahanan slot dilepas dan slot dapat dipesan pasien lain. Kiriman ulang atas pesanan yang sudah\ndibatalkan pasien dijawab pesanan yang sama tanpa efek (`200`, KU-05). Pembatalan setelah membayar (US-805) belum\ntersedia. Tanpa badan permintaan.",
+        "summary": "Membatalkan pesanan sesi konsultasi milik pemanggil yang masih \"Menunggu pembayaran\" (PRD §3.6, tanpa refund;\nADR-038 butir 3.5). Penahanan slot dilepas dan slot dapat dipesan pasien lain. Kiriman ulang atas pesanan yang sudah\ndibatalkan pasien dijawab pesanan yang sama tanpa efek (`200`, KU-05). Pembatalan setelah membayar lewat\n`.../cancellation-terms` dan `.../cancel-paid` (US-805). Tanpa badan permintaan.",
         "operationId": "consultation_booking_cancel",
         "parameters": [
           {
@@ -3188,6 +3188,200 @@
           },
           "503": {
             "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/patient/v1/consultation-bookings/{order_id}/cancel-paid": {
+      "post": {
+        "tags": [
+          "consultation-booking"
+        ],
+        "summary": "Membatalkan pesanan sesi konsultasi yang sudah dibayar (US-805 AC2, AC3; PRD §3.6 konsultasi \"Terkonfirmasi →\nDibatalkan pasien\"; TD-1604). Pasien mengirim nominal refund yang ia lihat dan konfirmasi di `cancellation-terms`.\nStatus menjadi `cancelled_by_patient`, slot sesi dilepas sehingga dapat dipesan pasien lain, dan bila nominal > 0\nrefund RF-01 dibuat otomatis (status refund tampil di `refund`). Kiriman ulang atas pesanan yang sudah dibatalkan\npasien dijawab pesanan yang sama tanpa efek (`200`, KU-05). Klinik penaung dan tenaga kesehatan belum diberi tahu\notomatis (ditangani tim Ruang Sehat).",
+        "operationId": "consultation_booking_cancel_paid",
+        "parameters": [
+          {
+            "name": "order_id",
+            "in": "path",
+            "description": "ID pesanan konsultasi (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CancelPaidRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Pesanan berstatus cancelled_by_patient (baru dibatalkan, atau sudah dibatalkan pasien sebelumnya); `refund` terisi bila ada refund.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsultationBookingEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "1003: badan tidak dapat dibaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "3001: pesanan tidak ada, bukan milik akun ini, atau bukan pesanan konsultasi (KU-03).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "3005: pesanan bukan Terkonfirmasi (belum dibayar, kedaluwarsa, berlangsung, selesai, dibatalkan pihak lain) atau status berubah bersamaan. 3230: nominal refund yang dikonfirmasi berbeda dari perhitungan server; muat ulang syarat pembatalan. 3231: sesi sudah dimulai.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Badan permintaan terlalu besar.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Badan bukan JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "1001: isian tidak valid (nominal negatif atau melebihi batas).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "9003: layanan tidak tersedia, atau PB-01 yang disalin saat pembayaran dibuat tidak tersedia (gagal-tertutup).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/patient/v1/consultation-bookings/{order_id}/cancellation-terms": {
+      "get": {
+        "tags": [
+          "consultation-booking"
+        ],
+        "summary": "Syarat pembatalan pesanan sesi konsultasi yang sudah dibayar (US-805 AC1, AC3, AC4; TD-1604): apakah pesanan dapat\ndibatalkan sekarang dan nominal refund yang akan diterima (RF-01: harga layanan tanpa biaya transaksi non-QRIS bila\nsisa waktu sebelum sesi minimal PB-01; RF-02: tanpa refund). PB-01 yang dipakai = nilai yang disalin saat harga\ndikunci (AB-17). Hanya membaca.",
+        "operationId": "consultation_booking_cancellation_terms",
+        "parameters": [
+          {
+            "name": "order_id",
+            "in": "path",
+            "description": "ID pesanan konsultasi (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Syarat pembatalan; `can_cancel` false bila pesanan tidak dapat dibatalkan sesudah bayar (bukan `confirmed`, misalnya berlangsung atau status akhir, atau sesi sudah mulai).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CancellationTermsEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "3001: pesanan tidak ada, bukan milik akun ini, atau bukan pesanan konsultasi (KU-03).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "9003: layanan tidak tersedia, atau PB-01 yang disalin saat pembayaran dibuat tidak tersedia (gagal-tertutup).",
             "content": {
               "application/json": {
                 "schema": {
@@ -9246,9 +9440,15 @@
           "scheduled_end_at",
           "duration_minutes",
           "has_chief_complaint",
-          "unit_price_idr"
+          "unit_price_idr",
+          "can_cancel_paid",
+          "refund"
         ],
         "properties": {
+          "can_cancel_paid": {
+            "type": "boolean",
+            "description": "`true` = pasien dapat membatalkan pesanan yang sudah dibayar sekarang: status `confirmed` dan sesi belum mulai\n(US-805, TD-1604). Pembatalan lewat `GET .../cancellation-terms` (nominal refund) lalu `POST .../cancel-paid`."
+          },
           "care_recipient_id": {
             "type": [
               "string",
@@ -9302,6 +9502,17 @@
               "null"
             ],
             "description": "Batas bayar selama \"Menunggu pembayaran\"; slot ditahan sampai saat ini."
+          },
+          "refund": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RegistrationRefundDto",
+                "description": "Refund terbaru pesanan ini (US-806, US-808); `null` bila tidak ada refund."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "scheduled_end_at": {
             "type": "string",
@@ -11488,7 +11699,7 @@
           },
           "event_type": {
             "type": "string",
-            "description": "Kejadian matriks EP-10: `identity_approved`, `identity_rejected`, `complaint_replied`,\n`data_subject_request_completed`, `data_subject_request_rejected`, `appointment_reminder`,\n`corporate_service_rescheduled`, `payment_succeeded` (pembayaran pesanan berhasil; tujuan `patient_order`, bukti\npembayaran dibuka dari detail pesanan), `corporate_service_scheduled` (jadwal pertama layanan korporat\nditetapkan; tujuan `corporate_service`), `registration_checked_in`, `registration_completed`,\n`registration_no_show` (pendaftaran klinik/lab menjadi Check-in, Selesai, atau Pasien tidak hadir; tujuan\n`patient_order`; untuk tidak hadir aplikasi menyampaikan pesanan ditutup tanpa refund), `lab_result_available`,\n`lab_result_corrected` (hasil lab tersedia atau dikoreksi lab; tujuan `lab_result`, dibuka lewat daftar hasil lab)\n(daftar bertambah).",
+            "description": "Kejadian matriks EP-10: `identity_approved`, `identity_rejected`, `complaint_replied`,\n`data_subject_request_completed`, `data_subject_request_rejected`, `appointment_reminder`,\n`corporate_service_rescheduled`, `payment_succeeded` (pembayaran pesanan berhasil; tujuan `patient_order`, bukti\npembayaran dibuka dari detail pesanan), `corporate_service_scheduled` (jadwal pertama layanan korporat\nditetapkan; tujuan `corporate_service`), `registration_checked_in`, `registration_completed`,\n`registration_no_show` (pendaftaran klinik/lab menjadi Check-in, Selesai, atau Pasien tidak hadir; tujuan\n`patient_order`; untuk tidak hadir aplikasi menyampaikan pesanan ditutup tanpa refund), `lab_result_available`,\n`lab_result_corrected` (hasil lab tersedia atau dikoreksi lab; tujuan `lab_result`, dibuka lewat daftar hasil lab),\n`refund_succeeded`, `refund_failed` (refund berhasil, atau gagal dan sedang ditangani Ruang Sehat; tujuan\n`patient_order`, status refund dibaca di detail pesanan) (daftar bertambah).",
             "example": "identity_approved"
           },
           "is_read": {

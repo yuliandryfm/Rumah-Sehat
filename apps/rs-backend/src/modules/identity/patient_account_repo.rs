@@ -150,6 +150,22 @@ pub async fn lock_patient(
     }))
 }
 
+/// Mengunci akun pasien `account_id` bersama (`FOR KEY SHARE`) sampai akhir transaksi pemanggil (TD-1584). Bentrok
+/// dengan `FOR UPDATE` [`lock_patient`] sehingga konfirmasi pembayaran dan penonaktifan berurutan per akun, tetapi
+/// tidak dengan penguncian lain (email, faktor). `false` bila akun tidak ada.
+pub async fn lock_account_shared(
+    conn: &mut PgConnection,
+    account_id: Uuid,
+) -> Result<bool, sqlx::Error> {
+    let row = sqlx::query_scalar!(
+        "SELECT id FROM app.account WHERE id = $1 AND account_type = 'patient' FOR KEY SHARE",
+        account_id,
+    )
+    .fetch_optional(conn)
+    .await?;
+    Ok(row.is_some())
+}
+
 /// Mengubah status akun pasien yang terkunci dari `from` ke `to` beserta alasan. `false` bila status sudah berubah.
 pub async fn set_status(
     conn: &mut PgConnection,

@@ -20,6 +20,13 @@ use time::OffsetDateTime;
 /// singkat"; lama retensinya `[TIDAK DIKETAHUI]`, sehingga belum ada pemusnahan otomatis).
 pub const RETENTION_CONSULTATION_UNPAID: &str = "consultation_unpaid";
 
+/// Kategori retensi DEK chat sesi yang pernah dikonfirmasi (ADR-038 butir 5; lama retensinya `[TIDAK DIKETAHUI]`,
+/// L-05/L-06/PT-24).
+pub const RETENTION_CONSULTATION_CHAT: &str = "consultation_chat";
+
+/// Kategori retensi DEK klinis sesi yang pernah dikonfirmasi (ADR-038 butir 5; lama retensinya `[TIDAK DIKETAHUI]`).
+pub const RETENTION_CONSULTATION_CLINICAL: &str = "consultation_clinical";
+
 /// Galat modul tanpa rincian database atau isi keluhan.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ConsultationError {
@@ -278,6 +285,26 @@ pub async fn write_unpaid_retention_anchors_in_tx(
         )
         .await
         .map_err(|_| ConsultationError::Database)?;
+    }
+    Ok(())
+}
+
+/// Menulis acuan retensi sesi yang **pernah dikonfirmasi** saat pesanannya berpindah ke status akhir (ADR-038 butir 5:
+/// DEK chat berkategori `consultation_chat`, DEK klinis `consultation_clinical`), di transaksi transisi pemanggil.
+/// Acuan yang sudah ada ditolak database (sekali-isi, KEPUTUSAN-155).
+pub async fn write_session_retention_anchors_in_tx(
+    conn: &mut PgConnection,
+    s: &Session,
+    anchor_at: OffsetDateTime,
+    created_by: Option<Uuid>,
+) -> Result<(), ConsultationError> {
+    for (key, category) in [
+        (s.chat_data_key_id, RETENTION_CONSULTATION_CHAT),
+        (s.clinical_data_key_id, RETENTION_CONSULTATION_CLINICAL),
+    ] {
+        insert_retention_anchor(conn, key, category, anchor_at, created_by)
+            .await
+            .map_err(|_| ConsultationError::Database)?;
     }
     Ok(())
 }

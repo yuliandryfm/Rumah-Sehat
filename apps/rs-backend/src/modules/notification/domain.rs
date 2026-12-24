@@ -67,11 +67,18 @@ pub enum NotificationEvent {
     /// Lab rekanan mengoreksi hasil lab (versi baru; US-901 AC3; baris matriks yang sama). Entitas = hasil lab; isi tanpa
     /// alasan koreksi.
     LabResultCorrected,
+    /// Refund pasien dikonfirmasi berhasil oleh penyedia (US-808, TD-1603; matriks EP-10 "Klaim diputuskan, refund
+    /// berhasil atau gagal": email dan di dalam aplikasi). Entitas = pesanan; isi tanpa nominal, nama layanan, atau
+    /// rekanan (dibaca di detail pesanan).
+    RefundSucceeded,
+    /// Refund pasien gagal dieksekusi dan masuk antrean Keuangan (US-808 AC2, AB-32, TD-1603; baris matriks yang sama).
+    /// Pasien diberi tahu bahwa refund sedang ditangani Ruang Sehat, tanpa kode galat penyedia. Entitas = pesanan.
+    RefundFailed,
 }
 
 impl NotificationEvent {
     /// Semua kejadian.
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 16] = [
         Self::IdentityApproved,
         Self::IdentityRejected,
         Self::ComplaintReplied,
@@ -86,6 +93,8 @@ impl NotificationEvent {
         Self::RegistrationNoShow,
         Self::LabResultAvailable,
         Self::LabResultCorrected,
+        Self::RefundSucceeded,
+        Self::RefundFailed,
     ];
 
     /// Kode tetap di payload, kunci deduplikasi, dan kolom `event_type`/`template_code` kotak notifikasi.
@@ -105,6 +114,8 @@ impl NotificationEvent {
             Self::RegistrationNoShow => "registration_no_show",
             Self::LabResultAvailable => "lab_result_available",
             Self::LabResultCorrected => "lab_result_corrected",
+            Self::RefundSucceeded => "refund_succeeded",
+            Self::RefundFailed => "refund_failed",
         }
     }
 
@@ -125,7 +136,9 @@ impl NotificationEvent {
             | Self::PaymentSucceeded
             | Self::CorporateServiceScheduled
             | Self::LabResultAvailable
-            | Self::LabResultCorrected => true,
+            | Self::LabResultCorrected
+            | Self::RefundSucceeded
+            | Self::RefundFailed => true,
             Self::ComplaintReplied
             | Self::RegistrationCheckedIn
             | Self::RegistrationCompleted
@@ -149,7 +162,9 @@ impl NotificationEvent {
             | Self::RegistrationCompleted
             | Self::RegistrationNoShow
             | Self::LabResultAvailable
-            | Self::LabResultCorrected => true,
+            | Self::LabResultCorrected
+            | Self::RefundSucceeded
+            | Self::RefundFailed => true,
         }
     }
 
@@ -174,7 +189,9 @@ impl NotificationEvent {
             | Self::PaymentSucceeded
             | Self::RegistrationCheckedIn
             | Self::RegistrationCompleted
-            | Self::RegistrationNoShow => "patient_order",
+            | Self::RegistrationNoShow
+            | Self::RefundSucceeded
+            | Self::RefundFailed => "patient_order",
             Self::CorporateServiceRescheduled | Self::CorporateServiceScheduled => {
                 "corporate_service"
             }
@@ -199,6 +216,8 @@ impl NotificationEvent {
             Self::CorporateServiceScheduled => Some(catalog::corporate_service_scheduled()),
             Self::LabResultAvailable => Some(catalog::lab_result_available(false)),
             Self::LabResultCorrected => Some(catalog::lab_result_available(true)),
+            Self::RefundSucceeded => Some(catalog::refund_outcome(true)),
+            Self::RefundFailed => Some(catalog::refund_outcome(false)),
         }
     }
 }

@@ -38,6 +38,7 @@ import {
 } from "../../lib/keuangan-rekanan/model.ts";
 import { formatWib } from "../../lib/verifikasi/model.ts";
 import { Halaman } from "../Halaman.tsx";
+import { RingkasPonsel } from "../RingkasPonsel.tsx";
 import { PilihAlasan } from "../mutasi/bersama.tsx";
 import { RiwayatJadwal, type BarisJadwal } from "./RiwayatJadwal.tsx";
 import { useAntrean } from "../PenyediaAntrean.tsx";
@@ -215,14 +216,20 @@ export function DetailKeuanganRekanan({ csrfToken, partnerId, subPeran, klien }:
           </Card>
         ) : (
           <div className="bo-tabel-bungkus">
-            <table className="bo-tabel">
+            <table className="bo-tabel rs-tabel-ringkas">
               <caption className="bo-sr">Rekening settlement</caption>
               <thead>
                 <tr>
                   <th scope="col">Rekening</th>
-                  <th scope="col">ID settlement</th>
-                  <th scope="col">Dimasukkan</th>
-                  <th scope="col">Keputusan</th>
+                  <th scope="col" className="rs-kol-lebar">
+                    ID settlement
+                  </th>
+                  <th scope="col" className="rs-kol-lebar">
+                    Dimasukkan
+                  </th>
+                  <th scope="col" className="rs-kol-lebar">
+                    Keputusan
+                  </th>
                   <th scope="col">Status</th>
                 </tr>
               </thead>
@@ -342,33 +349,45 @@ export function DetailKeuanganRekanan({ csrfToken, partnerId, subPeran, klien }:
 function BarisRekening({ a }: { readonly a: Rekening }) {
   const s = LABEL_STATUS_REKENING[a.status];
   const alasan = labelAlasanTolak(a.reason_code);
+  const beda = a.holder_mismatch_reason ?? null;
+  const keputusan =
+    a.decided_at === null || a.decided_at === undefined
+      ? "Belum diputuskan"
+      : [formatWib(a.decided_at), alasan === null ? null : `Alasan: ${alasan}`, beda === null ? null : `Nama berbeda: ${beda}`]
+          .filter((x) => x !== null)
+          .join(" · ");
   return (
     <tr>
-      <th scope="row">
+      <th scope="row" className="rs-sel-utama">
         <strong>
           {a.bank_name} •••• {a.account_last4}
         </strong>
         <span className="bo-sub">a.n. {a.account_holder_name}</span>
+        <RingkasPonsel
+          butir={[
+            { label: "ID settlement", nilai: <span className="bo-angka">{a.settlement_id ?? "-"}</span>, penuh: true },
+            { label: "Dimasukkan", nilai: `${formatWib(a.entered_at)}${a.entered_by_me ? " oleh Anda" : ""}`, penuh: true },
+            { label: "Keputusan", nilai: keputusan, penuh: true },
+          ]}
+        />
       </th>
-      <td className="bo-angka">{a.settlement_id ?? "-"}</td>
-      <td>
+      <td className="bo-angka rs-kol-lebar">{a.settlement_id ?? "-"}</td>
+      <td className="rs-kol-lebar">
         {formatWib(a.entered_at)}
         {a.entered_by_me ? <span className="bo-sub">oleh Anda</span> : null}
       </td>
-      <td>
+      <td className="rs-kol-lebar">
         {a.decided_at === null || a.decided_at === undefined ? (
           <span className="bo-sub">Belum diputuskan</span>
         ) : (
           <>
             {formatWib(a.decided_at)}
             {alasan === null ? null : <span className="bo-sub">Alasan: {alasan}</span>}
-            {a.holder_mismatch_reason === null || a.holder_mismatch_reason === undefined ? null : (
-              <span className="bo-sub">Nama berbeda: {a.holder_mismatch_reason}</span>
-            )}
+            {beda === null ? null : <span className="bo-sub">Nama berbeda: {beda}</span>}
           </>
         )}
       </td>
-      <td>
+      <td className="rs-sel-status">
         <Badge tone={s.tone}>{s.label}</Badge>
       </td>
     </tr>

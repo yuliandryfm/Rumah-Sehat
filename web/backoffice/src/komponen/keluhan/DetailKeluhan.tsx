@@ -19,6 +19,7 @@ import {
 } from "../../lib/keluhan/model.ts";
 import { LayarTanpaAksesKeluhan } from "./LayarTanpaAksesKeluhan.tsx";
 import { Halaman } from "../Halaman.tsx";
+import { RingkasPonsel } from "../RingkasPonsel.tsx";
 
 export interface DetailKeluhanProps {
   readonly csrfToken: string;
@@ -337,23 +338,35 @@ export function DetailKeluhan({ csrfToken, ticketId, klien }: DetailKeluhanProps
       <section aria-label="Riwayat status">
         <h2>Riwayat status</h2>
         <div className="bo-tabel-bungkus">
-          <table className="bo-tabel">
+          <table className="bo-tabel rs-tabel-ringkas">
             <caption className="bo-sr">Riwayat status tiket</caption>
             <thead>
               <tr>
                 <th scope="col">Waktu (WIB)</th>
-                <th scope="col">Dari</th>
+                <th scope="col" className="rs-kol-lebar">
+                  Dari
+                </th>
                 <th scope="col">Ke</th>
-                <th scope="col">Oleh</th>
+                <th scope="col" className="rs-kol-lebar">
+                  Oleh
+                </th>
               </tr>
             </thead>
             <tbody>
               {detail.status_history.map((h) => (
                 <tr key={h.version}>
                   <td>{formatWib(h.created_at)}</td>
-                  <td>{h.from_status === null || h.from_status === undefined ? "-" : LABEL_STATUS[h.from_status]}</td>
-                  <td>{LABEL_STATUS[h.to_status]}</td>
-                  <td>{LABEL_PELAKU[h.actor_type] ?? h.actor_type}</td>
+                  <td className="rs-kol-lebar">{h.from_status === null || h.from_status === undefined ? "-" : LABEL_STATUS[h.from_status]}</td>
+                  <td className="rs-sel-utama">
+                    {LABEL_STATUS[h.to_status]}
+                    <RingkasPonsel
+                      butir={[
+                        { label: "Dari", nilai: h.from_status === null || h.from_status === undefined ? "-" : LABEL_STATUS[h.from_status] },
+                        { label: "Oleh", nilai: LABEL_PELAKU[h.actor_type] ?? h.actor_type },
+                      ]}
+                    />
+                  </td>
+                  <td className="rs-kol-lebar">{LABEL_PELAKU[h.actor_type] ?? h.actor_type}</td>
                 </tr>
               ))}
             </tbody>

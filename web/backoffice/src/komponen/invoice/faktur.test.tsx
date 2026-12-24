@@ -4,6 +4,8 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import axe from "axe-core";
 import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 import { buatKlienFaktur, galatFaktur, POLA_NOMOR_FAKTUR, type FakturPajak, type KlienFaktur } from "../../lib/invoice/faktur.ts";
+import { formatTanggal } from "../../lib/verifikasi/model.ts";
+import { periksaTabelRingkas } from "../tabel-ringkas-uji.ts";
 import { FakturPajakInvoice } from "./FakturPajakInvoice.tsx";
 
 beforeAll(() => {
@@ -166,5 +168,20 @@ describe("FakturPajakInvoice", () => {
     render(<FakturPajakInvoice csrfToken="c" invoiceId={INVOICE} statusInvoice="issued" faktur={[faktur()]} onBerubah={vi.fn()} klien={klien({})} />);
     expect(screen.getByRole("button", { name: "Batalkan nomor ini" })).toBeTruthy();
     expect(screen.queryByText("Nomor faktur pajak dapat dicatat setelah invoice Lunas.")).toBeNull();
+  });
+});
+
+// trace: TD-1700 (tabel detail Back Office di ponsel 390 px)
+describe("riwayat faktur pajak di ponsel", () => {
+  test("Nomor dibatalkan tetap; tanggal faktur dan waktu pembatalan berlabel di bawah nomor", () => {
+    const lama = faktur({ tax_invoice_ref_id: "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a3d", tax_invoice_number: "010.000-26.00000001", status: "reversed", reversed_at: "2026-12-16T02:00:00Z", reversed_by_me: false });
+    render(<FakturPajakInvoice csrfToken="c" invoiceId={INVOICE} statusInvoice="paid" faktur={[faktur(), lama]} onBerubah={vi.fn()} klien={klien({})} />);
+    const riwayat = screen.getByRole("table", { name: "Riwayat nomor faktur pajak yang dibatalkan" });
+    periksaTabelRingkas(riwayat, { tetap: ["Nomor dibatalkan"], sembunyi: ["Tanggal faktur", "Dibatalkan"], label: ["Tanggal faktur", "Dibatalkan"] });
+    const ringkas = riwayat.querySelector(".rs-ringkas-ponsel")?.textContent ?? "";
+    expect(ringkas).toContain(`Tanggal faktur${formatTanggal("2026-12-15")}`);
+    expect(ringkas).toMatch(/Dibatalkan.+oleh Keuangan lain$/);
+    // Negatif: nomor yang masih berlaku tidak masuk riwayat.
+    expect(within(riwayat).queryByText(NOMOR)).toBeNull();
   });
 });

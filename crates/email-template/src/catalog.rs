@@ -248,6 +248,28 @@ pub fn lab_result_available(corrected: bool) -> Notification {
     }
 }
 
+/// Refund pasien berhasil atau gagal (US-808 AC1-AC2, matriks EP-10 baris "Klaim diputuskan, refund berhasil atau
+/// gagal"; kejadian `refund_succeeded` dan `refund_failed`). Refund gagal masuk antrean Keuangan dan pasien diberi tahu
+/// bahwa refund sedang ditangani (AB-32), tanpa kode galat penyedia. Tanpa nominal, nama layanan, rekanan, atau penerima
+/// layanan (AB-73); status dan nominal dibaca di detail pesanan. Waktu dana sampai di rekening pasien tidak disebut
+/// (bergantung metode pembayaran, `[TIDAK DIKETAHUI]`). Teks DRAF netral `[TIDAK DIKETAHUI]` (TD-135); wajib diganti teks
+/// yang disetujui user sebelum production.
+pub fn refund_outcome(succeeded: bool) -> Notification {
+    if succeeded {
+        Notification::from_catalog(
+            "Refund Anda berhasil diproses",
+            "Refund berhasil",
+            "Refund untuk pesanan Anda sudah berhasil diproses oleh penyedia pembayaran. Buka aplikasi untuk melihat rinciannya di detail pesanan.",
+        )
+    } else {
+        Notification::from_catalog(
+            "Refund Anda sedang ditangani",
+            "Refund sedang ditangani",
+            "Refund untuk pesanan Anda belum berhasil diproses otomatis dan sekarang ditangani tim Ruang Sehat. Buka aplikasi untuk melihat statusnya di detail pesanan.",
+        )
+    }
+}
+
 /// Label tombol email admin Ruang Sehat (tujuan: `Branding::app_link` pekerja email admin = Back Office).
 pub const ADMIN_BUTTON_LABEL: &str = "Buka Back Office";
 

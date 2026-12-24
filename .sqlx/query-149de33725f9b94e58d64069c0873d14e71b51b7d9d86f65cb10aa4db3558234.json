@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT EXISTS (SELECT 1 FROM app.refund_execution_attempt a\n                           WHERE a.refund_id = s.refund_id AND a.phase = 'dispatch'\n                             AND a.created_at > now() - make_interval(secs => $2)) AS \"recent!\"\n             FROM app.refund_state s WHERE s.refund_id = $1\n              FOR UPDATE OF s",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "recent!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Float8"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "149de33725f9b94e58d64069c0873d14e71b51b7d9d86f65cb10aa4db3558234"
+}

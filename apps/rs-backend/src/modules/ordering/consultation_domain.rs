@@ -196,7 +196,7 @@ pub(super) fn slot_minutes(start_at: OffsetDateTime, end_at: OffsetDateTime) -> 
 }
 
 /// Pelaku pasien pada pesanan konsultasi (tabel transisi ADR-038 butir 2): membuat (versi 1 "Menunggu pembayaran") dan
-/// membatalkan sebelum bayar. Pembatalan sesudah bayar (US-805) belum dibangun.
+/// membatalkan sebelum bayar. Pembatalan sesudah bayar (US-805, TD-1604) memakai `cancel_paid::PatientCancelsPaid`.
 pub(super) struct PatientConsultation;
 
 impl TransitionRules<OrderStatus> for PatientConsultation {

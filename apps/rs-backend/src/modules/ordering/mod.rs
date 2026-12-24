@@ -18,6 +18,8 @@
 //! Jumlah unit slot rekanan yang ditahan pesanan belum dibayar (`active_slot_holds`, TD-1080 butir 1), dibaca katalog
 //! untuk daftar jadwal pasien.
 //! US-310 AC1/AC3: riwayat konsultasi pasien (`GET /patient/v1/consultation-bookings`, TD-1306).
+//! TD-1604: pembatalan sesi konsultasi sesudah bayar (`GET .../consultation-bookings/{order_id}/cancellation-terms`,
+//! `POST .../cancel-paid`; `consultation_cancel_paid`): slot sesi dilepas, refund RF-01/RF-02 seperti klinik/lab.
 //! Modul kritis T1 (harga dan penahanan rekanan). Submodul privat (coding-standards §1.3); hanya `api` terlihat.
 
 pub mod api;
@@ -26,6 +28,7 @@ mod attendance_repo;
 mod cancel;
 mod cancel_paid;
 mod consultation_cancel;
+mod consultation_cancel_paid;
 mod consultation_domain;
 mod consultation_history;
 mod consultation_http;

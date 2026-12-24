@@ -8,6 +8,7 @@ import { buatKlienIntegrasi, type DetailIntegrasi, type Gagal, type KlienIntegra
 import { BATAS_ALASAN, KET_STATUS, badgeIntegrasi, galatAlasan, labelArah, labelPesan, lamaSejak, waktuWib } from "../../lib/integrasi-rekanan/model.ts";
 import { labelIntegrasi, labelJenis, labelSumber, statusRekanan } from "../../lib/pendaftaran-rekanan/model.ts";
 import { Halaman } from "../Halaman.tsx";
+import { RingkasPonsel } from "../RingkasPonsel.tsx";
 
 export interface DetailIntegrasiRekananProps {
   readonly csrfToken: string;
@@ -157,15 +158,19 @@ export function DetailIntegrasiRekanan({ csrfToken, partnerId, klien }: DetailIn
           </Card>
         ) : (
           <div className="bo-tabel-bungkus">
-            <table className="bo-tabel">
+            <table className="bo-tabel rs-tabel-ringkas">
               <caption className="bo-sr">Galat integrasi terbaru</caption>
               <thead>
                 <tr>
                   <th scope="col">Waktu</th>
-                  <th scope="col">Arah</th>
-                  <th scope="col">Jenis pesan</th>
+                  <th scope="col" className="rs-kol-lebar">
+                    Arah
+                  </th>
+                  <th scope="col" className="rs-kol-lebar">
+                    Jenis pesan
+                  </th>
                   <th scope="col">Kode galat</th>
-                  <th scope="col" className="bo-kanan">
+                  <th scope="col" className="bo-kanan rs-kol-lebar">
                     HTTP
                   </th>
                 </tr>
@@ -174,10 +179,19 @@ export function DetailIntegrasiRekanan({ csrfToken, partnerId, klien }: DetailIn
                 {d.recent_errors.map((e, i) => (
                   <tr key={`${e.occurred_at}-${String(i)}`}>
                     <td className="bo-angka">{waktuWib(e.occurred_at)}</td>
-                    <td>{labelArah(e.direction)}</td>
-                    <td>{labelPesan(e.message_type)}</td>
-                    <td className="bo-angka">{e.error_code}</td>
-                    <td className="bo-kanan bo-angka">{e.http_status ?? "-"}</td>
+                    <td className="rs-kol-lebar">{labelArah(e.direction)}</td>
+                    <td className="rs-kol-lebar">{labelPesan(e.message_type)}</td>
+                    <td className="bo-angka rs-sel-utama">
+                      {e.error_code}
+                      <RingkasPonsel
+                        butir={[
+                          { label: "Arah", nilai: labelArah(e.direction) },
+                          { label: "HTTP", nilai: <span className="bo-angka">{e.http_status ?? "-"}</span> },
+                          { label: "Jenis pesan", nilai: labelPesan(e.message_type), penuh: true },
+                        ]}
+                      />
+                    </td>
+                    <td className="bo-kanan bo-angka rs-kol-lebar">{e.http_status ?? "-"}</td>
                   </tr>
                 ))}
               </tbody>

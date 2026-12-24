@@ -87,6 +87,30 @@ pub(super) async fn own_order(
     .map_err(map_db)
 }
 
+/// Pemilik pesanan konsultasi untuk catatan penolakan akses (TD-1642).
+pub(super) struct ConsultationOwnerRow {
+    pub(super) patient_id: Uuid,
+    pub(super) care_recipient_id: Option<Uuid>,
+}
+
+/// Pemilik pesanan konsultasi `order_id` tanpa syarat akun (`None` = tidak ada atau jenis lain). Hanya untuk
+/// memutuskan apakah penolakan dicatat E-05 hasil gagal sesudah [`own_order`] tidak menemukan pesanan; isinya tidak
+/// pernah dikembalikan ke pemanggil HTTP.
+pub(super) async fn consultation_owner(
+    conn: &mut PgConnection,
+    order_id: Uuid,
+) -> Result<Option<ConsultationOwnerRow>, RepoError> {
+    sqlx::query_as!(
+        ConsultationOwnerRow,
+        "SELECT patient_id, care_recipient_id FROM app.patient_order \
+          WHERE id = $1 AND order_kind = 'consultation'",
+        order_id,
+    )
+    .fetch_optional(conn)
+    .await
+    .map_err(map_db)
+}
+
 /// Filter riwayat konsultasi pasien (US-310 AC1).
 pub(super) struct ConsultationListFilter<'a> {
     pub(super) patient_id: Uuid,

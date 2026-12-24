@@ -617,3 +617,68 @@ async fn health_worker_purpose_is_refused_outside_the_nakes_realm() {
     assert_eq!(r.err(), Some(IntentError::InvalidIntent));
     tx.rollback().await.unwrap();
 }
+
+// trace: TD-1530 (KEPUTUSAN-2590); NEG: profil tenaga kesehatan tidak pernah ditulis untuk akun bukan tenaga kesehatan
+// (pasien, akun tenaga kesehatan yang sudah dihapus lunak, akun yang tidak ada), sehingga `health_worker.account_id`
+// selalu menunjuk akun `health_worker` dan jalur `order_corrupt` konfirmasi pembayaran konsultasi tidak dapat terjadi
+#[tokio::test]
+async fn health_worker_profile_is_refused_for_an_account_that_is_not_a_health_worker() {
+    let _g = SERIAL.lock().await;
+    let env = start().await;
+    let patient = new_id();
+    sqlx::query(
+        "INSERT INTO app.account (id, account_type, idp_realm, idp_subject, email, status, status_changed_at, \
+         full_name) VALUES ($1, 'patient', 'pasien', $2, $3, 'active', now(), 'Pasien Sintetis')",
+    )
+    .bind(patient)
+    .bind(format!("uji-penjaga-{}", patient.simple()))
+    .bind(format!("penjaga.{}@contoh.invalid", patient.simple()))
+    .execute(&env.pool)
+    .await
+    .unwrap();
+    // Akun tenaga kesehatan yang sudah dihapus lunak juga bukan sasaran yang sah.
+    let (deleted, _) = env.register_health_worker(&email("penjaga-terhapus")).await;
+    sqlx::query("UPDATE app.account SET deleted_at = now(), delete_reason = 'uji' WHERE id = $1")
+        .bind(deleted.account_id)
+        .execute(&env.pool)
+        .await
+        .unwrap();
+    let before: i64 = sqlx::query_scalar("SELECT count(*) FROM app.health_worker")
+        .fetch_one(&env.pool)
+        .await
+        .unwrap();
+    let licenses = validate_licenses(
+        &LicenseInput {
+            str_number: "STR-PENJAGA",
+            sip_number: "SIP-PENJAGA",
+            sip_expires_on: "2099-01-01",
+        },
+        SystemClock.now(),
+    )
+    .unwrap();
+    for target in [patient, deleted.account_id, new_id()] {
+        let mut tx = env.pool.begin().await.unwrap();
+        let r = create_pending_health_worker(
+            &mut tx,
+            &NewHealthWorker {
+                account_id: target,
+                partner_id: new_id(),
+                full_name: "Nakes Sintetis",
+                profession: Profession::Physiotherapist,
+                licenses: &licenses,
+                now: SystemClock.now(),
+            },
+        )
+        .await;
+        assert_eq!(
+            r.err(),
+            Some(rs_backend::modules::practitioner::api::PractitionerError::NotHealthWorkerAccount)
+        );
+        tx.rollback().await.unwrap();
+    }
+    let after: i64 = sqlx::query_scalar("SELECT count(*) FROM app.health_worker")
+        .fetch_one(&env.pool)
+        .await
+        .unwrap();
+    assert_eq!(before, after);
+}

@@ -5,8 +5,9 @@ use super::error::OrderingError;
 use super::order_ref_repo as repo;
 use super::service::{catalog_err, repo_err};
 use crate::modules::catalog::api as catalog;
+use crate::modules::profile::api as profile;
 use foundation::Uuid;
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
 
 /// Pesanan yang dirujuk modul lain: hanya identitas yang dibaca manusia (tanpa harga, jadwal, atau penerima layanan).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -86,4 +87,21 @@ pub async fn finance_order_refs(
             })
         })
         .collect()
+}
+
+/// Akun pasien pemilik pesanan `order_id` di transaksi pemanggil, untuk penerima notifikasi (TD-1603: refund berhasil
+/// atau gagal). `None` bila pesanan tidak ada atau pemiliknya tanpa akun (dihapus/dianonimkan). Tidak menulis.
+pub async fn order_owner_account_in_tx(
+    conn: &mut PgConnection,
+    order_id: Uuid,
+) -> Result<Option<Uuid>, OrderingError> {
+    let Some(patient_id) = repo::order_patient(&mut *conn, order_id)
+        .await
+        .map_err(repo_err)?
+    else {
+        return Ok(None);
+    };
+    profile::account_id_of_patient(conn, patient_id)
+        .await
+        .map_err(|_| OrderingError::Database)
 }

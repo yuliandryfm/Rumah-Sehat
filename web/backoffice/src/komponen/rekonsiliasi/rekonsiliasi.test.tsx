@@ -189,12 +189,12 @@ describe("layar rekonsiliasi pembayaran", () => {
     expect(await screen.findByRole("heading", { level: 1, name: /Rekonsiliasi/ })).toBeTruthy();
     expect(screen.getByText("Ada temuan tingkat tinggi")).toBeTruthy();
     const cek = screen.getByRole("region", { name: "Cek status percobaan pembayaran" });
-    expect(within(cek).getByText("Dana tanpa notifikasi, invoice dilunasi")).toBeTruthy();
+    expect(within(cek).getAllByText("Dana tanpa notifikasi, invoice dilunasi")).toBeTruthy();
     expect(within(cek).getByText("Tinggi")).toBeTruthy();
     const biaya = screen.getByRole("region", { name: "Biaya payment gateway per pelunasan" });
-    expect(within(biaya).getByText("+Rp440")).toBeTruthy();
-    expect(within(biaya).getByText("Rp8.547")).toBeTruthy();
-    expect(within(biaya).getByText("Rp8.987")).toBeTruthy();
+    expect(within(biaya).getAllByText("+Rp440")).toBeTruthy();
+    expect(within(biaya).getAllByText("Rp8.547")).toBeTruthy();
+    expect(within(biaya).getAllByText("Rp8.987")).toBeTruthy();
     expect(await pelanggaranA11y(container)).toEqual([]);
   });
 

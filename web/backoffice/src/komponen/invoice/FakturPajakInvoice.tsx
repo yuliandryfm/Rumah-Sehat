@@ -7,6 +7,7 @@ import { buatKlienFaktur, POLA_NOMOR_FAKTUR, type FakturPajak, type GagalFaktur,
 import { hariIniWib } from "../../lib/mutasi/model.ts";
 import { formatTanggal, formatWib } from "../../lib/verifikasi/model.ts";
 import { KonfirmasiAksi } from "../pemulihan/KonfirmasiAksi.tsx";
+import { RingkasPonsel } from "../RingkasPonsel.tsx";
 
 export interface FakturPajakInvoiceProps {
   readonly csrfToken: string;
@@ -202,23 +203,33 @@ export function FakturPajakInvoice({ csrfToken, invoiceId, statusInvoice, faktur
       ) : null}
       {riwayat.length === 0 ? null : (
         <div className="bo-tabel-bungkus">
-          <table className="bo-tabel">
+          <table className="bo-tabel rs-tabel-ringkas">
             <caption className="bo-sr">Riwayat nomor faktur pajak yang dibatalkan</caption>
             <thead>
               <tr>
                 <th scope="col">Nomor dibatalkan</th>
-                <th scope="col">Tanggal faktur</th>
-                <th scope="col">Dibatalkan</th>
+                <th scope="col" className="rs-kol-lebar">
+                  Tanggal faktur
+                </th>
+                <th scope="col" className="rs-kol-lebar">
+                  Dibatalkan
+                </th>
               </tr>
             </thead>
             <tbody>
               {riwayat.map((f) => (
                 <tr key={f.tax_invoice_ref_id}>
-                  <th scope="row" className="bo-angka">
+                  <th scope="row" className="bo-angka rs-sel-utama">
                     {f.tax_invoice_number} <Badge tone="neutral">Dibatalkan</Badge>
+                    <RingkasPonsel
+                      butir={[
+                        { label: "Tanggal faktur", nilai: formatTanggal(f.tax_invoice_date), penuh: true },
+                        { label: "Dibatalkan", nilai: `${formatWib(f.reversed_at)} ${oleh(f.reversed_by_me)}`, penuh: true },
+                      ]}
+                    />
                   </th>
-                  <td>{formatTanggal(f.tax_invoice_date)}</td>
-                  <td>
+                  <td className="rs-kol-lebar">{formatTanggal(f.tax_invoice_date)}</td>
+                  <td className="rs-kol-lebar">
                     {formatWib(f.reversed_at)} {oleh(f.reversed_by_me)}
                   </td>
                 </tr>

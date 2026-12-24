@@ -3,6 +3,7 @@ import "@rs/ui/ui.css";
 import "@rs/ui/tabel-ringkas.css";
 import "./backoffice.css";
 import "./tabel-ponsel.css";
+import "./tabel-detail-ponsel.css";
 import { BrandWatermark } from "@rs/ui";
 import type { Metadata } from "next";
 import { connection } from "next/server";

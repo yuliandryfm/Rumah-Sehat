@@ -17,7 +17,11 @@
 //! 400/415/422; PB-01 saat harga dikunci tidak ada = 503 tanpa efek; dua pembatalan bersamaan = satu refund; refund
 //! ganda, refund RF-01 untuk pesanan yang tidak dibatalkan, nominal melebihi harga layanan, ubah/hapus refund, status
 //! dan catatan eksekusi di luar tabel transisi, dan kewajiban melebihi refund ditolak database; "Gagal" yang belum
-//! diproses ulang dan refund "Perlu dicek" tidak pernah dikirim ulang ke penyedia (AB-35).
+//! diproses ulang dan refund "Perlu dicek" tidak pernah dikirim ulang ke penyedia (AB-35). Pengerasan (migrasi
+//! 20261225400000): putaran eksekusi menurut `round_version` (dispatch putaran lain, hasil tanpa dispatch ditolak;
+//! TD-1610), kewajiban melebihi harga rekanan terkunci dan rujukan bukti teks bebas ditolak (TD-1612, TD-1613), refund
+//! yang baru dikirim instans lain tidak ditanyakan dan "kunci tidak dikenal penyedia" baru Gagal sesudah masa tenggang
+//! (TD-1614), notifikasi pasien refund gagal/berhasil (TD-1603).
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -33,8 +37,8 @@ use foundation::{Clock, FixedClock, SystemClock, Uuid, new_id};
 use observability::EnvSource;
 use rs_backend::app::{AppServices, AppState};
 use rs_backend::modules::payment::api::{
-    GatewayError, GatewayFuture, RefundAnswer, RefundGateway, RefundRequest, RefundStep,
-    SimulatedRefund, SimulatedRefundGateway, confirm_with_provider, execute_refund,
+    GatewayError, GatewayFuture, RefundAnswer, RefundGateway, RefundRequest, RefundSettings,
+    RefundStep, SimulatedRefund, SimulatedRefundGateway, confirm_with_provider, execute_refund,
     flag_stale_refunds, requeue_failed_refund, sweep_refunds,
 };
 use serde_json::{Value, json};
@@ -49,6 +53,8 @@ const SERVICE_IDR: i64 = 110_000;
 const PARTNER_IDR: i64 = 100_000;
 const MARGIN_IDR: i64 = 10_000;
 const FEE_IDR: i64 = 4_000;
+/// Masa tenggang "kunci tidak dikenal penyedia" bawaan pekerja (TD-1614).
+const GRACE: std::time::Duration = RefundSettings::DEFAULT.unknown_grace;
 
 /// Satu baris riwayat status refund: (versi, dari, ke, jenis pelaku, alasan).
 type HistoryRow = (i32, Option<String>, String, String, Option<String>);
@@ -625,6 +631,54 @@ impl World {
         .unwrap()
     }
 
+    /// Notifikasi pasien atas pesanan `order`: (penerima, kejadian, tujuan) di kotak notifikasi dan kunci deduplikasi job
+    /// email, urut waktu (TD-1603).
+    async fn notices(&self, order: Uuid) -> (Vec<(Uuid, String, String)>, Vec<String>) {
+        let inbox = sqlx::query_as(
+            "SELECT recipient_account_id, event_type, target_type FROM app.in_app_notification \
+              WHERE target_id = $1 AND event_type LIKE 'refund_%' ORDER BY created_at, id",
+        )
+        .bind(order)
+        .fetch_all(&self.owner)
+        .await
+        .unwrap();
+        let mail = sqlx::query_scalar(
+            "SELECT dedupe_key FROM app.job WHERE job_type = 'notification_email' \
+                AND dedupe_key LIKE 'notification_email:refund_%' AND dedupe_key LIKE $1 ORDER BY created_at, id",
+        )
+        .bind(format!("%:{}:%", order.hyphenated()))
+        .fetch_all(&self.owner)
+        .await
+        .unwrap();
+        (inbox, mail)
+    }
+
+    /// Versi putaran (`round_version`) setiap catatan eksekusi, urut nomor (TD-1610).
+    async fn rounds(&self, refund: Uuid) -> Vec<i32> {
+        sqlx::query_scalar(
+            "SELECT round_version FROM app.refund_execution_attempt \
+              WHERE refund_id = $1 ORDER BY attempt_no",
+        )
+        .bind(refund)
+        .fetch_all(&self.app)
+        .await
+        .unwrap()
+    }
+
+    /// Instans lain baru menulis `dispatch` untuk putaran saat ini dan panggilan penyedianya masih berjalan (TD-1614).
+    async fn dispatch_in_flight(&self, refund: Uuid) {
+        sqlx::query(
+            "INSERT INTO app.refund_execution_attempt (id, refund_id, attempt_no, round_version, phase, outcome) \
+             SELECT $1, s.refund_id, 1, s.version, 'dispatch', 'unknown' FROM app.refund_state s \
+              WHERE s.refund_id = $2",
+        )
+        .bind(new_id())
+        .bind(refund)
+        .execute(&self.app)
+        .await
+        .unwrap();
+    }
+
     /// Kewajiban rekanan: (id, rekanan, kelompok, nominal, status).
     async fn obligations(&self, refund: Uuid) -> Vec<(Uuid, Uuid, String, i64, String)> {
         sqlx::query_as(
@@ -1169,6 +1223,24 @@ async fn a_failed_refund_waits_for_finance_and_is_requeued_with_the_same_idempot
             ),
         ]
     );
+    // TD-1603: pasien diberi tahu lewat email dan kotak notifikasi (refund sedang ditangani), tujuan = pesanan.
+    let (inbox, mail) = w.notices(o.id).await;
+    assert_eq!(
+        inbox,
+        vec![(
+            o.account,
+            "refund_failed".to_string(),
+            "patient_order".to_string()
+        )]
+    );
+    assert_eq!(
+        mail,
+        vec![format!(
+            "notification_email:refund_failed:{}:{}",
+            o.id.hyphenated(),
+            o.account.hyphenated()
+        )]
+    );
     // Pasien: "sedang ditangani" (bukan "Gagal"); tanpa kode galat penyedia.
     let d = w.detail(&o).await;
     assert_eq!(d["refund"]["status"], "handling", "{d}");
@@ -1181,9 +1253,14 @@ async fn a_failed_refund_waits_for_finance_and_is_requeued_with_the_same_idempot
         RefundStep::Skipped
     );
     assert_eq!(gateway.calls_for(refund), 1);
-    let report = sweep_refunds(&w.app, &SystemClock, Some(&gateway), 100)
-        .await
-        .unwrap();
+    let report = sweep_refunds(
+        &w.app,
+        &SystemClock,
+        Some(&gateway),
+        RefundSettings::DEFAULT,
+    )
+    .await
+    .unwrap();
     assert_eq!(w.refund_state(refund).await.0, "failed", "{report:?}");
     assert_eq!(gateway.calls_for(refund), 1);
 
@@ -1245,6 +1322,13 @@ async fn a_failed_refund_waits_for_finance_and_is_requeued_with_the_same_idempot
     // Kunci idempotensi sama: satu refund di penyedia walau dua panggilan.
     assert_eq!(gateway.calls_for(refund), 2);
     assert_eq!(w.attempts(refund).await.len(), 4);
+    // Putaran = versi riwayat saat Diproses dimulai (TD-1610): putaran pertama v1, setelah Keuangan v3.
+    assert_eq!(w.rounds(refund).await, vec![1, 1, 3, 3]);
+    // TD-1603: berhasil juga diberitahukan; memproses ulang oleh Keuangan tidak memberi tahu.
+    let (inbox, mail) = w.notices(o.id).await;
+    let kinds: Vec<&str> = inbox.iter().map(|n| n.1.as_str()).collect();
+    assert_eq!(kinds, ["refund_failed", "refund_succeeded"]);
+    assert_eq!(mail.len(), 2, "{mail:?}");
     // Memproses ulang refund yang sudah berhasil atau tidak ada: tanpa efek.
     for target in [refund, new_id()] {
         assert!(
@@ -1302,7 +1386,7 @@ async fn unconfirmed_refunds_become_needs_review_after_pb_19_and_are_never_sent_
     );
     assert_eq!(timeout.calls(), 1);
     assert_eq!(
-        confirm_with_provider(&w.app, &SystemClock, &timeout, r1)
+        confirm_with_provider(&w.app, &SystemClock, &timeout, r1, GRACE)
             .await
             .unwrap(),
         RefundStep::Unknown
@@ -1392,21 +1476,21 @@ async fn unconfirmed_refunds_become_needs_review_after_pb_19_and_are_never_sent_
 
     // Status penyedia ditanyakan: hasil tidak diketahui tetap Perlu dicek; "diterima" menunggu; lalu berhasil.
     assert_eq!(
-        confirm_with_provider(&w.app, &SystemClock, &timeout, r1)
+        confirm_with_provider(&w.app, &SystemClock, &timeout, r1, GRACE)
             .await
             .unwrap(),
         RefundStep::Unknown
     );
     assert_eq!(w.refund_state(r1).await.0, "needs_review");
     assert_eq!(
-        confirm_with_provider(&w.app, &SystemClock, &accept, r2)
+        confirm_with_provider(&w.app, &SystemClock, &accept, r2, GRACE)
             .await
             .unwrap(),
         RefundStep::Accepted
     );
     assert_eq!(w.refund_state(r2).await.0, "needs_review");
     assert_eq!(
-        confirm_with_provider(&w.app, &SystemClock, &accept, r2)
+        confirm_with_provider(&w.app, &SystemClock, &accept, r2, GRACE)
             .await
             .unwrap(),
         RefundStep::Succeeded
@@ -1418,13 +1502,15 @@ async fn unconfirmed_refunds_become_needs_review_after_pb_19_and_are_never_sent_
     );
     // Sudah final: jawaban penyedia berikutnya tanpa efek.
     assert_eq!(
-        confirm_with_provider(&w.app, &SystemClock, &accept, r2)
+        confirm_with_provider(&w.app, &SystemClock, &accept, r2, GRACE)
             .await
             .unwrap(),
         RefundStep::Skipped
     );
     // Tanpa penyedia terpasang sapuan hanya menandai PB-19 (Keuangan menangani manual, KEPUTUSAN-2029).
-    let report = sweep_refunds(&w.app, &late, None, 100).await.unwrap();
+    let report = sweep_refunds(&w.app, &late, None, RefundSettings::DEFAULT)
+        .await
+        .unwrap();
     assert_eq!((report.dispatched, report.settled), (0, 0));
     assert_eq!(w.refund_state(r1).await.0, "needs_review");
 }
@@ -1445,6 +1531,117 @@ impl RefundGateway for ErrGateway {
 }
 
 // trace: US-808 AC1-AC2 (galat penyedia yang pasti = Gagal; galat transport = hasil tidak diketahui)
+/// Penyedia yang tidak mengenal kunci apa pun dan menghitung pertanyaan status (TD-1614).
+#[derive(Default)]
+struct UnknownKeyGateway {
+    asked: std::sync::Mutex<Vec<Uuid>>,
+}
+
+impl UnknownKeyGateway {
+    /// Pertanyaan status untuk kunci `key` (database bersama: refund test lain juga dapat ditanyakan).
+    fn asked_for(&self, key: Uuid) -> usize {
+        self.asked
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|k| **k == key)
+            .count()
+    }
+}
+
+impl RefundGateway for UnknownKeyGateway {
+    fn provider(&self) -> &'static str {
+        "unknown_key"
+    }
+    fn refund<'a>(&'a self, _: &'a RefundRequest) -> GatewayFuture<'a, RefundAnswer> {
+        Box::pin(async move { Err(GatewayError::Unavailable) })
+    }
+    fn refund_status(&self, key: Uuid) -> GatewayFuture<'_, RefundAnswer> {
+        self.asked.lock().unwrap().push(key);
+        Box::pin(async move { Ok(RefundAnswer::NotFound) })
+    }
+}
+
+// trace: TD-1614 (konfirmasi tidak menanyakan refund yang baru dikirim instans lain; masa tenggang sebelum "kunci tidak
+// dikenal penyedia" dianggap Gagal), AB-35, US-808 AC2
+#[tokio::test]
+async fn an_unknown_key_at_the_provider_fails_only_after_the_grace_period_and_in_flight_dispatches_are_left_alone()
+ {
+    let _serial = SERIAL.lock().await;
+    let w = world().await;
+
+    // 1. Instans lain baru menulis dispatch dan masih memanggil penyedia: sapuan tidak mengirim ulang dan tidak
+    //    menanyakan statusnya selama masa tenggang.
+    let (_o, in_flight) = w.cancelled_with_refund().await;
+    w.dispatch_in_flight(in_flight).await;
+    let gateway = UnknownKeyGateway::default();
+    let report = sweep_refunds(
+        &w.app,
+        &SystemClock,
+        Some(&gateway),
+        RefundSettings::DEFAULT,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        w.refund_state(in_flight).await,
+        ("processing".to_string(), 1)
+    );
+    assert_eq!(w.attempts(in_flight).await.len(), 1, "{report:?}");
+    assert_eq!(
+        gateway.asked_for(in_flight),
+        0,
+        "dispatch muda tanpa hasil tidak ditanyakan"
+    );
+
+    // 2. Hasil panggilan tidak diketahui (galat transport) lalu penyedia menjawab "tidak dikenal": dalam masa tenggang
+    //    tetap Diproses, tanpa event status baru.
+    let (o, unknown) = w.cancelled_with_refund().await;
+    assert_eq!(
+        execute_refund(&w.app, &SystemClock, &gateway, unknown)
+            .await
+            .unwrap(),
+        RefundStep::Unknown
+    );
+    assert_eq!(
+        confirm_with_provider(&w.app, &SystemClock, &gateway, unknown, GRACE)
+            .await
+            .unwrap(),
+        RefundStep::Unknown
+    );
+    assert_eq!(w.refund_state(unknown).await, ("processing".to_string(), 1));
+    assert_eq!(w.refund_history(unknown).await.len(), 1);
+    assert_eq!(w.detail(&o).await["refund"]["status"], "processing");
+
+    // 3. Sesudah masa tenggang (tenggang 0 = dispatch sudah lebih tua): "tidak dikenal" = Gagal (antrean Keuangan) dengan
+    //    alasan refund_not_found; dispatch tanpa hasil yang melewati tenggang juga ditanyakan.
+    let no_grace = RefundSettings {
+        unknown_grace: std::time::Duration::ZERO,
+        ..RefundSettings::DEFAULT
+    };
+    let report = sweep_refunds(&w.app, &SystemClock, Some(&gateway), no_grace)
+        .await
+        .unwrap();
+    assert_eq!(report.dispatched, 0, "{report:?}");
+    for r in [in_flight, unknown] {
+        assert_eq!(w.refund_state(r).await, ("failed".to_string(), 2), "{r}");
+        let h = w.refund_history(r).await;
+        assert_eq!(
+            (h[1].3.as_str(), h[1].4.as_deref()),
+            ("system", Some("refund_not_found"))
+        );
+        let events = w.events_of(r).await;
+        audit_support::assert_event_complete(action_of(&events, "refund_failed"), "e_08");
+    }
+    assert_eq!(
+        (gateway.asked_for(in_flight), gateway.asked_for(unknown)),
+        (1, 2)
+    );
+    // Tidak pernah dikirim ulang oleh sapuan: catatan tetap seperti semula.
+    assert_eq!(w.attempts(in_flight).await.len(), 1);
+    assert_eq!(w.attempts(unknown).await.len(), 2);
+}
+
 #[tokio::test]
 async fn provider_errors_map_to_failed_or_unknown_and_the_sweep_runs_the_whole_cycle() {
     let _serial = SERIAL.lock().await;
@@ -1479,9 +1676,14 @@ async fn provider_errors_map_to_failed_or_unknown_and_the_sweep_runs_the_whole_c
         SimulatedRefund::Succeed,
     ]);
     // Urutan antrean: yang lebih lama dikirim lebih dulu.
-    let report = sweep_refunds(&w.app, &SystemClock, Some(&gateway), 100)
-        .await
-        .unwrap();
+    let report = sweep_refunds(
+        &w.app,
+        &SystemClock,
+        Some(&gateway),
+        RefundSettings::DEFAULT,
+    )
+    .await
+    .unwrap();
     assert!(report.dispatched >= 2, "{report:?}");
     assert_eq!(report.failed, 0, "{report:?}");
     // Refund yang galat transport di atas tidak dikirim ulang oleh sapuan (hanya ditanyakan statusnya, AB-35): tetap
@@ -1490,9 +1692,14 @@ async fn provider_errors_map_to_failed_or_unknown_and_the_sweep_runs_the_whole_c
         assert_eq!(w.attempts(*r).await.len(), 2, "{r}");
     }
     // Yang "Diterima" menjadi berhasil pada pertanyaan status berikutnya; lainnya sudah berhasil.
-    let report2 = sweep_refunds(&w.app, &SystemClock, Some(&gateway), 100)
-        .await
-        .unwrap();
+    let report2 = sweep_refunds(
+        &w.app,
+        &SystemClock,
+        Some(&gateway),
+        RefundSettings::DEFAULT,
+    )
+    .await
+    .unwrap();
     assert_eq!(report2.dispatched, 0, "{report2:?}");
     assert_eq!(w.refund_state(fresh).await.0, "succeeded");
     assert_eq!(w.refund_state(accepted).await.0, "succeeded");
@@ -1656,32 +1863,43 @@ async fn the_database_refuses_refunds_the_rules_do_not_allow() {
         .await,
         &["ck_refund_state_forward_only"],
     );
-    // Catatan eksekusi: satu dispatch per putaran, bernomor berurutan.
-    let attempt = |no: i16, phase: &'static str, outcome: &'static str| {
+    // Catatan eksekusi: satu dispatch per putaran (round_version = versi proyeksi, TD-1610), bernomor berurutan.
+    let attempt = |no: i16, phase: &'static str, outcome: &'static str, round: i32| {
         let app = w.app.clone();
         async move {
             sqlx::query(
-                "INSERT INTO app.refund_execution_attempt (id, refund_id, attempt_no, phase, outcome) \
-                 VALUES ($1, $2, $3, $4, $5)",
+                "INSERT INTO app.refund_execution_attempt (id, refund_id, attempt_no, phase, outcome, round_version) \
+                 VALUES ($1, $2, $3, $4, $5, $6)",
             )
             .bind(new_id())
             .bind(refund)
             .bind(no)
             .bind(phase)
             .bind(outcome)
+            .bind(round)
             .execute(&app)
             .await
         }
     };
     refuse(
         "nomor melompat",
-        attempt(2, "dispatch", "unknown").await,
+        attempt(2, "dispatch", "unknown", 1).await,
         &["ck_refund_execution_attempt_sequence"],
     );
-    attempt(1, "dispatch", "unknown").await.unwrap();
+    refuse(
+        "hasil sebelum putaran dikirim",
+        attempt(1, "result", "unknown", 1).await,
+        &["ck_refund_execution_attempt_result_round"],
+    );
+    refuse(
+        "dispatch untuk putaran selain versi proyeksi",
+        attempt(1, "dispatch", "unknown", 2).await,
+        &["ck_refund_execution_attempt_dispatch"],
+    );
+    attempt(1, "dispatch", "unknown", 1).await.unwrap();
     refuse(
         "dispatch kedua pada putaran yang sama",
-        attempt(2, "dispatch", "unknown").await,
+        attempt(2, "dispatch", "unknown", 1).await,
         &["ck_refund_execution_attempt_dispatch"],
     );
     // Kewajiban rekanan: rekanan pesanan dan tidak melebihi refund; selesai wajib rujukan bukti.
@@ -1719,6 +1937,20 @@ async fn the_database_refuses_refunds_the_rules_do_not_allow() {
         .await,
         &["ck_partner_obligation_matches_refund"],
     );
+    refuse(
+        "kewajiban melebihi harga rekanan terkunci (TD-1612)",
+        sqlx::query(
+            "INSERT INTO app.partner_obligation (id, refund_id, partner_id, liability_group, amount_idr) \
+             VALUES ($1, $2, $3, 'patient_cancellation', $4)",
+        )
+        .bind(new_id())
+        .bind(refund)
+        .bind(cancelled.partner)
+        .bind(PARTNER_IDR + 1)
+        .execute(&w.app)
+        .await,
+        &["ck_partner_obligation_partner_price"],
+    );
     let settle = |evidence: Option<&'static str>,
                   from: Option<&'static str>,
                   to: &'static str,
@@ -1752,6 +1984,17 @@ async fn the_database_refuses_refunds_the_rules_do_not_allow() {
         "selesai tanpa rujukan bukti",
         settle(None, Some("open"), "settled", 2).await,
         &["ck_partner_obligation_status_event_evidence"],
+    );
+    refuse(
+        "rujukan bukti berupa teks bebas (TD-1613)",
+        settle(
+            Some("bukti transfer ke rekanan"),
+            Some("open"),
+            "settled",
+            2,
+        )
+        .await,
+        &["ck_partner_obligation_status_event_evidence_reference"],
     );
     settle(Some("BUKTI-TRF-001"), Some("open"), "settled", 2)
         .await

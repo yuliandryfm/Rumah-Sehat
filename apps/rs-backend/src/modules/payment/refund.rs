@@ -7,14 +7,19 @@
 //! kelak perlu, baris pembalik di jurnal. Jurnal refund belum diposting: gerbang keras TD-131.
 //!
 //! Eksekusi (US-808 AC1, AC2, AC4), sama sekali di luar transaksi pembuatan:
-//! 1. [`execute_refund`]: transaksi klaim menulis catatan `dispatch` (satu per putaran `processing`, DB menolak yang
-//!    kedua), lalu penyedia dipanggil **di luar transaksi** dengan kunci idempotensi = ID refund (KEPUTUSAN-125, ADR-015
+//! 1. [`execute_refund`]: transaksi klaim menulis catatan `dispatch` (satu per putaran `processing` = versi proyeksi
+//!    `round_version`, DB menolak yang kedua; TD-1610), lalu penyedia dipanggil **di luar transaksi** dengan kunci idempotensi = ID refund (KEPUTUSAN-125, ADR-015
 //!    butir 6), lalu transaksi hasil menulis catatan `result` dan memajukan status: berhasil → "Berhasil"; ditolak pasti
 //!    → "Gagal" (antrean Keuangan, AB-32); diterima tetapi belum final atau galat transport → tetap "Diproses".
-//! 2. [`confirm_with_provider`]: refund yang sudah dikirim atau "Perlu dicek" ditanyakan ke penyedia (AB-35); jawaban
-//!    pasti memajukan status. Refund tidak pernah dikirim ulang oleh job ini.
+//! 2. [`confirm_with_provider`]: refund yang putarannya sudah punya hasil panggilan (atau `dispatch`-nya melewati masa
+//!    tenggang tanpa hasil) atau "Perlu dicek" ditanyakan ke penyedia (AB-35); jawaban pasti memajukan status. Refund
+//!    yang baru dikirim instans lain tidak ditanyakan, dan "kunci tidak dikenal penyedia" baru dianggap Gagal sesudah
+//!    masa tenggang sejak `dispatch` terakhir (TD-1614). Refund tidak pernah dikirim ulang oleh job ini.
 //! 3. [`flag_stale_refunds`]: "Diproses" lebih lama dari PB-19 tanpa konfirmasi → "Perlu dicek" (AB-35, US-808 AC4);
 //!    sejak itu eksekusi baru ditolak DB sampai status penyedia diketahui.
+//!
+//! Pasien diberi tahu (email dan kotak notifikasi, tanpa nominal atau data kesehatan; TD-1603) saat refund menjadi
+//! "Berhasil" atau "Gagal" (ditampilkan "sedang ditangani", AB-32), di transaksi transisinya.
 //!
 //! Penyedia refund sungguhan belum ada (`[TIDAK DIKETAHUI]`, lihat `refund_gateway`); tanpa penyedia terpasang job
 //! hanya menandai "Perlu dicek" dan Keuangan menangani manual (KEPUTUSAN-2029).
@@ -27,12 +32,14 @@ use super::refund_repo::{
     self as repo, NewObligation, NewRefund, REFUND_ORDER_UNIQUE, REFUND_RECEIPT_UNIQUE,
     RefundRepoError, RefundStatusStore, StatusActor,
 };
+use crate::modules::notification::api::{NotificationEvent, notify_patient};
+use crate::modules::ordering::api as ordering;
 use crate::modules::platform::api::{self as platform, ParameterKey, ParameterUnit};
 use audit::{
     Actor, AuditContext, AuditEvent, AuditedTxError, Code, EventCode, FieldChange, FieldRule,
     ObjectPolicy, ObjectRef, Outcome, Source, SourceComponent, Value, in_audited_tx,
 };
-use foundation::{Clock, CorrelationId, Idr, Uuid, new_id};
+use foundation::{Clock, CorrelationId, FixedClock, Idr, Uuid, new_id};
 use sqlx::{PgConnection, PgPool};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -67,6 +74,8 @@ static OBLIGATION_POLICY: ObjectPolicy = ObjectPolicy::non_clinical(
 const PB_19_ELAPSED: &str = "pb_19_elapsed";
 const PROVIDER_CONFIRMED: &str = "provider_confirmed";
 const FINANCE_REQUEUE: &str = "finance_requeue";
+/// Penyedia tidak mengenal kunci idempotensi sesudah masa tenggang (TD-1614).
+const PROVIDER_NOT_FOUND: &str = "refund_not_found";
 
 /// Galat pembuatan refund.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -432,13 +441,18 @@ pub struct RefundSettings {
     pub interval: Duration,
     /// Refund paling banyak per langkah per putaran.
     pub batch: i64,
+    /// Masa tenggang sejak `dispatch` (TD-1614): sebelum lewat, refund tanpa hasil panggilan tidak ditanyakan dan
+    /// "kunci tidak dikenal penyedia" tidak dianggap Gagal. Angka teknis (latensi pencatatan penyedia), bukan parameter
+    /// bisnis; lebih pendek dari PB-19.
+    pub unknown_grace: Duration,
 }
 
 impl RefundSettings {
-    /// Satu putaran per 30 detik, 100 refund per langkah.
+    /// Satu putaran per 30 detik, 100 refund per langkah, masa tenggang 15 menit.
     pub const DEFAULT: Self = Self {
         interval: Duration::from_secs(30),
         batch: 100,
+        unknown_grace: Duration::from_secs(15 * 60),
     };
 }
 
@@ -472,6 +486,8 @@ pub struct RefundSweepReport {
 
 enum Fail {
     Skip,
+    /// Jawaban penyedia belum boleh dipakai (masa tenggang TD-1614); tanpa efek.
+    Pending,
     Refund(RefundError),
 }
 
@@ -488,7 +504,7 @@ fn worker_context(correlation_id: CorrelationId) -> AuditContext {
 fn finish<T>(r: Result<T, AuditedTxError<Fail>>) -> Result<Option<T>, RefundError> {
     match r {
         Ok(v) => Ok(Some(v)),
-        Err(AuditedTxError::Work(Fail::Skip)) => Ok(None),
+        Err(AuditedTxError::Work(Fail::Skip | Fail::Pending)) => Ok(None),
         Err(AuditedTxError::Work(Fail::Refund(e))) => Err(e),
         Err(AuditedTxError::Audit(_)) => Err(RefundError::Internal("audit")),
         Err(AuditedTxError::Database { .. }) => Err(RefundError::Database),
@@ -522,6 +538,31 @@ async fn advance(
     }
 }
 
+/// Memberi tahu pasien pemilik pesanan bahwa refund berhasil atau gagal (sedang ditangani), di transaksi yang sama
+/// dengan transisinya (TD-1603, matriks EP-10; ADR-007 butir 3). Status lain tanpa notifikasi. Pemilik tanpa akun
+/// (dihapus/dianonimkan) = tanpa penerima; transisi tetap berlaku.
+async fn notify_outcome(
+    conn: &mut PgConnection,
+    order_id: Uuid,
+    to: RefundStatus,
+    now: OffsetDateTime,
+) -> Result<(), Fail> {
+    let event = match to {
+        RefundStatus::Succeeded => NotificationEvent::RefundSucceeded,
+        RefundStatus::Failed => NotificationEvent::RefundFailed,
+        RefundStatus::Processing | RefundStatus::NeedsReview => return Ok(()),
+    };
+    let Some(account_id) = ordering::order_owner_account_in_tx(&mut *conn, order_id)
+        .await
+        .map_err(|_| Fail::from(RefundError::Database))?
+    else {
+        return Ok(());
+    };
+    notify_patient(conn, event, account_id, order_id, &FixedClock::new(now))
+        .await
+        .map_err(|_| Fail::from(RefundError::Database))
+}
+
 /// Mengirim refund `refund_id` ke `gateway` bila siap (lihat dokumentasi modul, langkah 1). Idempoten: refund yang sudah
 /// dikirim pada putaran `processing` ini, atau yang dipegang pekerja lain, dilewati.
 pub async fn execute_refund(
@@ -549,9 +590,17 @@ pub async fn execute_refund(
             {
                 return Err(RefundError::Internal("refund_facts_mismatch").into());
             }
-            repo::insert_attempt(&mut *conn, refund_id, "dispatch", "unknown", None, None)
-                .await
-                .map_err(|e| Fail::from(db_error(&e)))?;
+            repo::insert_attempt(
+                &mut *conn,
+                refund_id,
+                row.round_version,
+                "dispatch",
+                "unknown",
+                None,
+                None,
+            )
+            .await
+            .map_err(|e| Fail::from(db_error(&e)))?;
             let event = refund_event(
                 Actor::system(),
                 &ctx,
@@ -562,11 +611,14 @@ pub async fn execute_refund(
                 outcome_change("dispatched")?,
                 None,
             )?;
-            Ok(((row.amount_idr, row.gateway_order_ref), vec![event]))
+            Ok((
+                (row.amount_idr, row.gateway_order_ref, row.round_version),
+                vec![event],
+            ))
         })
     })
     .await;
-    let Some((amount_idr, order_ref)) = finish(claimed)? else {
+    let Some((amount_idr, order_ref, round_version)) = finish(claimed)? else {
         return Ok(RefundStep::Skipped);
     };
     let payment_ref = GatewayOrderRef::parse(&order_ref)
@@ -579,13 +631,24 @@ pub async fn execute_refund(
             amount_idr,
         })
         .await;
-    record_answer(pool, clock, refund_id, answer, context, correlation_id).await
+    record_answer(
+        pool,
+        clock,
+        refund_id,
+        round_version,
+        answer,
+        context,
+        correlation_id,
+    )
+    .await
 }
 
+#[allow(clippy::too_many_arguments)] // satu hasil panggilan: putaran, jawaban, konteks audit
 async fn record_answer(
     pool: &PgPool,
     clock: &dyn Clock,
     refund_id: Uuid,
+    round_version: i32,
     answer: Result<RefundAnswer, GatewayError>,
     context: AuditContext,
     correlation_id: CorrelationId,
@@ -619,6 +682,14 @@ async fn record_answer(
             None,
             RefundStep::Accepted,
         ),
+        // Bukan jawaban sah atas permintaan refund: diperlakukan sebagai hasil tidak diketahui (AB-35).
+        Ok(RefundAnswer::NotFound) => (
+            "unknown",
+            None,
+            None,
+            Some(PROVIDER_NOT_FOUND),
+            RefundStep::Unknown,
+        ),
         // Penyedia menolak atau tidak mendukung: pasti tidak ada refund di sana.
         Err(
             e @ (GatewayError::Rejected
@@ -634,6 +705,7 @@ async fn record_answer(
         // Waktu habis, tidak terjangkau, atau jawaban tidak terbaca: hasil tidak diketahui (AB-35).
         Err(e) => ("unknown", None, None, Some(e.as_str()), RefundStep::Unknown),
     };
+    let now = clock.now();
     let result = in_audited_tx(pool, clock, move |conn| {
         Box::pin(async move {
             let facts = repo::refund_facts(&mut *conn, refund_id)
@@ -643,6 +715,7 @@ async fn record_answer(
             let mut events = Vec::with_capacity(2);
             if let Some(to) = to {
                 let step = advance(&mut *conn, refund_id, to, error_code, correlation_id).await?;
+                notify_outcome(&mut *conn, facts.patient_order_id, to, now).await?;
                 events.push(refund_event(
                     Actor::system(),
                     &context,
@@ -674,6 +747,7 @@ async fn record_answer(
             repo::insert_attempt(
                 &mut *conn,
                 refund_id,
+                round_version,
                 "result",
                 outcome,
                 reference.as_deref(),
@@ -692,13 +766,17 @@ async fn record_answer(
 }
 
 /// Menanyakan status refund `refund_id` ke penyedia (AB-35) dan memajukan status bila jawabannya pasti. Tidak pernah
-/// mengirim refund ulang.
+/// mengirim refund ulang. "Kunci tidak dikenal penyedia" ([`RefundAnswer::NotFound`]) baru dianggap Gagal bila tidak
+/// ada `dispatch` yang lebih muda dari `unknown_grace` (jam database); sebelum itu hasilnya [`RefundStep::Unknown`]
+/// tanpa efek (TD-1614).
 pub async fn confirm_with_provider(
     pool: &PgPool,
     clock: &dyn Clock,
     gateway: &dyn RefundGateway,
     refund_id: Uuid,
+    unknown_grace: Duration,
 ) -> Result<RefundStep, RefundError> {
+    let mut not_found = false;
     let (to, reason, step_result) = match gateway.refund_status(refund_id).await {
         Ok(RefundAnswer::Succeeded { .. }) => (
             RefundStatus::Succeeded,
@@ -708,21 +786,38 @@ pub async fn confirm_with_provider(
         Ok(RefundAnswer::Failed { error_code }) => {
             (RefundStatus::Failed, error_code, RefundStep::Failed)
         }
+        Ok(RefundAnswer::NotFound) => {
+            not_found = true;
+            (RefundStatus::Failed, PROVIDER_NOT_FOUND, RefundStep::Failed)
+        }
         Ok(RefundAnswer::Accepted { .. }) => return Ok(RefundStep::Accepted),
         Err(e) => {
             tracing::warn!(refund_id = %refund_id, error = %e, "refund_status_question_failed");
             return Ok(RefundStep::Unknown);
         }
     };
+    let grace_secs = unknown_grace.as_secs_f64();
+    let now = clock.now();
     let correlation_id = CorrelationId::new();
     let context = worker_context(correlation_id);
     let result = in_audited_tx(pool, clock, move |conn| {
         Box::pin(async move {
+            if not_found {
+                // Proyeksi dikunci dulu: dispatch putaran baru menunggu sampai keputusan ini selesai.
+                let recent = repo::lock_with_recent_dispatch(&mut *conn, refund_id, grace_secs)
+                    .await
+                    .map_err(|e| Fail::from(db_error(&e)))?
+                    .ok_or(Fail::Skip)?;
+                if recent {
+                    return Err(Fail::Pending);
+                }
+            }
             let facts = repo::refund_facts(&mut *conn, refund_id)
                 .await
                 .map_err(|e| Fail::from(db_error(&e)))?
                 .ok_or(Fail::Skip)?;
             let step = advance(&mut *conn, refund_id, to, Some(reason), correlation_id).await?;
+            notify_outcome(&mut *conn, facts.patient_order_id, to, now).await?;
             let event = refund_event(
                 Actor::system(),
                 &context,
@@ -741,6 +836,9 @@ pub async fn confirm_with_provider(
         })
     })
     .await;
+    if matches!(result, Err(AuditedTxError::Work(Fail::Pending))) {
+        return Ok(RefundStep::Unknown);
+    }
     Ok(match finish(result)? {
         Some(()) => step_result,
         None => RefundStep::Skipped,
@@ -900,8 +998,9 @@ pub async fn sweep_refunds(
     pool: &PgPool,
     clock: &dyn Clock,
     gateway: Option<&dyn RefundGateway>,
-    batch: i64,
+    settings: RefundSettings,
 ) -> Result<RefundSweepReport, RefundError> {
+    let batch = settings.batch;
     let mut report = RefundSweepReport {
         flagged: flag_stale_refunds(pool, clock, batch).await?,
         ..RefundSweepReport::default()
@@ -926,11 +1025,11 @@ pub async fn sweep_refunds(
             }
         }
     }
-    for refund_id in repo::awaiting_confirmation(pool, batch)
+    for refund_id in repo::awaiting_confirmation(pool, settings.unknown_grace.as_secs_f64(), batch)
         .await
         .map_err(|e| db_error(&e))?
     {
-        match confirm_with_provider(pool, clock, gateway, refund_id).await {
+        match confirm_with_provider(pool, clock, gateway, refund_id, settings.unknown_grace).await {
             Ok(RefundStep::Succeeded | RefundStep::Failed) => report.settled += 1,
             Ok(_) => {}
             Err(e) => {
@@ -950,7 +1049,7 @@ pub async fn run_refund_executor(
     settings: RefundSettings,
 ) {
     loop {
-        match sweep_refunds(&pool, clock.as_ref(), gateway.as_deref(), settings.batch).await {
+        match sweep_refunds(&pool, clock.as_ref(), gateway.as_deref(), settings).await {
             Ok(r) if r.flagged > 0 || r.dispatched > 0 || r.settled > 0 || r.failed > 0 => {
                 tracing::info!(
                     flagged = r.flagged,

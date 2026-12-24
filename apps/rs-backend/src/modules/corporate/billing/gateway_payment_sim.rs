@@ -21,6 +21,7 @@ use super::gateway_payment_domain::AttemptStatus;
 use super::gateway_payment_repo::{self as repo, AttemptWithInvoice};
 use super::read::require_active;
 use crate::modules::corporate::error::CorporateError;
+use crate::modules::payment::api as payment_api;
 use crate::modules::payment::api::{
     DokuSimulation, GatewayOrderRef, ProcessOutcome, SIMULATION_PROVIDER, SimulatedOutcome,
     SinkOutcome,
@@ -41,6 +42,8 @@ pub(super) struct SimulationView {
     pub(super) gateway_order_ref: String,
     pub(super) invoice_id: Uuid,
     pub(super) invoice_number: String,
+    /// Nama metode yang dilihat HR di daftar metode (tarif terkunci), bukan turunan kode metode (TD-1741).
+    pub(super) method_display_name: String,
     pub(super) attempt: AttemptView,
 }
 
@@ -69,11 +72,23 @@ async fn owned(
     Ok((reference, attempt))
 }
 
-fn to_view(a: &AttemptWithInvoice, clock: &dyn Clock) -> Result<SimulationView, CorporateError> {
+async fn to_view(
+    pool: &PgPool,
+    a: &AttemptWithInvoice,
+    clock: &dyn Clock,
+) -> Result<SimulationView, CorporateError> {
+    // Nama metode dari tarif terkunci lewat api modul pembayaran (pemilik `payment_method_fee`); FK menjamin ada.
+    let mut conn = pool.acquire().await.map_err(svc::db)?;
+    let method_display_name =
+        payment_api::locked_method_display_name(&mut conn, a.row.payment_method_fee_id)
+            .await
+            .map_err(svc::db)?
+            .ok_or(CorporateError::Internal("locked_fee_missing"))?;
     Ok(SimulationView {
         gateway_order_ref: a.row.gateway_order_ref.clone(),
         invoice_id: a.row.b2b_invoice_id,
         invoice_number: a.invoice_number.clone(),
+        method_display_name,
         attempt: svc::view(&a.row, clock.now())?,
     })
 }
@@ -88,7 +103,7 @@ pub(super) async fn view(
 ) -> Result<SimulationView, CorporateError> {
     simulation(payments)?;
     let (_, attempt) = owned(pool, scope, raw_ref, SIMULATION_ROUTE).await?;
-    to_view(&attempt, clock)
+    to_view(pool, &attempt, clock).await
 }
 
 /// Menjalankan hasil pembayaran pilihan pengguna demo lewat jalur notifikasi dan cek status yang sama dengan DOKU asli.
@@ -152,5 +167,5 @@ pub(super) async fn simulate(
         }
     }
     let (_, after) = owned(pool, scope, raw_ref, OUTCOME_ROUTE).await?;
-    to_view(&after, clock)
+    to_view(pool, &after, clock).await
 }

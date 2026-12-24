@@ -13,6 +13,7 @@ import {
   type PerusahaanRingkas,
 } from "../../lib/data-perusahaan/model.ts";
 import { LABEL_STATUS_PERUSAHAAN } from "../../lib/perusahaan/model.ts";
+import { RingkasPonsel } from "../RingkasPonsel.tsx";
 
 /** Salinan objek tanpa satu kunci (untuk membersihkan galat per isian). */
 function tanpa<T extends object>(o: T, k: keyof T): T {
@@ -189,24 +190,32 @@ export function FormTetapkanSuperAdmin({
           <fieldset className="bo-fieldset bo-pilih-hr" aria-describedby={galatAnggota === undefined ? undefined : `${uid}-anggota-galat`}>
             <legend className="rs-field__label">HR yang ditetapkan</legend>
             <div className="bo-tabel-bungkus">
-              <table className="bo-tabel">
+              <table className="bo-tabel rs-tabel-ringkas bo-tabel-isian-radio">
                 <caption className="bo-sr">HR perusahaan</caption>
                 <thead>
                   <tr>
                     <th scope="col">Pilih</th>
                     <th scope="col">Nama</th>
-                    <th scope="col">Email</th>
-                    <th scope="col">Peran</th>
-                    <th scope="col">Akun</th>
+                    <th scope="col" className="rs-kol-lebar">
+                      Email
+                    </th>
+                    <th scope="col" className="rs-kol-lebar">
+                      Peran
+                    </th>
+                    <th scope="col" className="rs-kol-lebar">
+                      Akun
+                    </th>
                   </tr>
                 </thead>
                 <tbody>
                   {daftar.members.map((m) => {
                     const boleh = bisaDitetapkan(m);
                     const id = `${uid}-hr-${m.corporate_member_id}`;
+                    const peran = m.role === "super_admin" ? "Super Admin HR" : "HR";
+                    const akun = m.account_active ? "Aktif" : "Belum aktif atau nonaktif";
                     return (
                       <tr key={m.corporate_member_id}>
-                        <td>
+                        <td className="rs-sel-pilih">
                           <input
                             id={id}
                             type="radio"
@@ -220,12 +229,19 @@ export function FormTetapkanSuperAdmin({
                             }}
                           />
                         </td>
-                        <th scope="row">
+                        <th scope="row" className="rs-sel-utama">
                           <label htmlFor={id}>{m.display_name}</label>
+                          <RingkasPonsel
+                            butir={[
+                              { label: "Email", nilai: m.email_masked, penuh: true },
+                              { label: "Peran", nilai: peran },
+                              { label: "Akun", nilai: akun },
+                            ]}
+                          />
                         </th>
-                        <td>{m.email_masked}</td>
-                        <td>{m.role === "super_admin" ? "Super Admin HR" : "HR"}</td>
-                        <td>{m.account_active ? "Aktif" : "Belum aktif atau nonaktif"}</td>
+                        <td className="rs-kol-lebar">{m.email_masked}</td>
+                        <td className="rs-kol-lebar">{peran}</td>
+                        <td className="rs-kol-lebar">{akun}</td>
                       </tr>
                     );
                   })}

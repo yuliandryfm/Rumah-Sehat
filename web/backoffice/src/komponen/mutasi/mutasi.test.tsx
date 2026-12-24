@@ -491,3 +491,56 @@ describe("tabel mutasi bank di ponsel", () => {
     expect(menunggu?.querySelector(".rs-ringkas-ponsel")?.textContent).toContain("AlokasiSetelah disetujui");
   });
 });
+
+// trace: TD-1700 (tabel detail dan isian Back Office di ponsel 390 px)
+describe("tabel detail mutasi dan isian alokasi di ponsel", () => {
+  test("isian alokasi: Pilih, Invoice, dan Nominal tetap; total, dibayar, sisa berlabel; isian berlabel tampak", async () => {
+    render(
+      <FormAlokasi
+        csrfToken="c"
+        entryId={MUTASI}
+        klien={klien({ detail: () => ok(detail()), invoiceTerbuka: () => ok([invoice(), invoice({ b2b_invoice_id: INV_B, invoice_number: "IV-261120-Q2ZP5V" })]) })}
+      />,
+    );
+    fireEvent.click(await screen.findByLabelText("Pilih IV-261203-H8NX2D"));
+    const tabel = screen.getByRole("table", { name: "Invoice yang dapat dialokasikan" });
+    expect(tabel.classList.contains("bo-tabel-isian--pilih")).toBe(true);
+    periksaTabelRingkas(tabel, {
+      tetap: ["Pilih", "Invoice", "Nominal dialokasikan"],
+      sembunyi: ["Total", "Sudah dibayar", "Sisa tagihan"],
+      label: ["Total", "Sudah dibayar", "Sisa tagihan"],
+      aksiBawah: true,
+    });
+    const [dipilih, belum] = [...tabel.querySelectorAll("tbody tr")];
+    expect(dipilih?.querySelector(".rs-ringkas-ponsel")?.textContent).toContain("Sisa tagihanRp2.590.000");
+    // Label tampak ponsel terhubung ke isian dan termuat di awal nama aksesibelnya (WCAG 2.5.3).
+    const isian = screen.getByLabelText<HTMLInputElement>("Nominal untuk IV-261203-H8NX2D");
+    const label = dipilih?.querySelector<HTMLLabelElement>("label.bo-label-ponsel");
+    expect(label?.htmlFor).toBe(isian.id);
+    expect(isian.getAttribute("aria-label")?.startsWith(label?.textContent.trim() ?? "-")).toBe(true);
+    // Negatif: baris belum dicentang tidak punya isian maupun label isian.
+    expect(belum?.querySelector("input[inputmode]")).toBeNull();
+    expect(belum?.querySelector("label.bo-label-ponsel")).toBeNull();
+    expect(belum?.querySelector(".rs-sel-aksi")?.textContent).toBe("Centang untuk mengisi");
+    expect(await pelanggaranA11y(document.body)).toEqual([]);
+  });
+
+  test("alokasi di detail mutasi (panel sempit): varian aksi-bawah; Invoice dan Status sebaris, nominal berlabel, tombol satu baris penuh", async () => {
+    render(
+      <DetailMutasi
+        csrfToken="c"
+        entryId={MUTASI}
+        klien={klien({ detail: () => ok(detail(mutasi(), [alokasi(), alokasi({ b2b_payment_allocation_id: INV_B, status: "pending_approval" })])) })}
+      />,
+    );
+    const tabel = await screen.findByRole("table", { name: "Alokasi mutasi" });
+    periksaTabelRingkas(tabel, { tetap: ["Invoice", "Status", "Aksi"], sembunyi: ["Nominal"], label: ["Nominal"], aksiBawah: true });
+    const [berlaku, menunggu] = [...tabel.querySelectorAll("tbody tr")];
+    expect(berlaku?.querySelector(".rs-ringkas-ponsel")?.textContent).toBe("NominalRp2.590.000");
+    const tombol = within(berlaku as HTMLElement).getByRole("button", { name: "Balik alokasi ke IV-261203-H8NX2D" });
+    expect(tombol.closest("td")?.classList.contains("rs-sel-aksi")).toBe(true);
+    // Negatif: alokasi yang belum berlaku tidak menawarkan tombol; sel aksinya ("-") disembunyikan di ponsel.
+    expect(within(menunggu as HTMLElement).queryByRole("button")).toBeNull();
+    expect(menunggu?.querySelector(".rs-sel-aksi")?.classList.contains("rs-kol-lebar")).toBe(true);
+  });
+});

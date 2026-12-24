@@ -83,8 +83,9 @@ pub(super) struct NotificationDto {
     /// ditetapkan; tujuan `corporate_service`), `registration_checked_in`, `registration_completed`,
     /// `registration_no_show` (pendaftaran klinik/lab menjadi Check-in, Selesai, atau Pasien tidak hadir; tujuan
     /// `patient_order`; untuk tidak hadir aplikasi menyampaikan pesanan ditutup tanpa refund), `lab_result_available`,
-    /// `lab_result_corrected` (hasil lab tersedia atau dikoreksi lab; tujuan `lab_result`, dibuka lewat daftar hasil lab)
-    /// (daftar bertambah).
+    /// `lab_result_corrected` (hasil lab tersedia atau dikoreksi lab; tujuan `lab_result`, dibuka lewat daftar hasil lab),
+    /// `refund_succeeded`, `refund_failed` (refund berhasil, atau gagal dan sedang ditangani Ruang Sehat; tujuan
+    /// `patient_order`, status refund dibaca di detail pesanan) (daftar bertambah).
     #[schema(example = "identity_approved")]
     event_type: String,
     /// Kode templat teks yang ditampilkan aplikasi.

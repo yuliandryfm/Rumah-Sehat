@@ -1268,7 +1268,8 @@ mod tests {
         // + 1 batalkan pesanan konsultasi sebelum bayar (ADR-038 butir 3.5)
         // + 2 batalkan pendaftaran klinik/lab sesudah bayar (US-805: syarat pembatalan, batalkan dengan konfirmasi nominal)
         // + 1 riwayat konsultasi pasien (US-310 AC1, AC3)
-        assert_eq!(entries.len(), 87);
+        // + 2 batalkan pesanan konsultasi sesudah bayar (TD-1604: syarat pembatalan, batalkan dengan konfirmasi nominal)
+        assert_eq!(entries.len(), 89);
         for ((method, path), policy) in entries {
             assert!(path.starts_with("/patient/v1/"), "{path}");
             match (method.as_str(), path.as_str()) {

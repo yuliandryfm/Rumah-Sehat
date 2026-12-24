@@ -1997,6 +1997,7 @@ async fn simulated_doku_settles_the_invoice_through_the_signed_notification_path
     );
     assert_eq!(d["attempt"]["amount_idr"], json!(INVOICE_TOTAL));
     assert_eq!(d["attempt"]["status"], json!("instruction_issued"));
+    assert_eq!(d["method_display_name"], json!("QRIS"));
     for path in [
         sim_path(&reference),
         sim_path("KP-270101-ZZZZZZ"),
@@ -2121,6 +2122,52 @@ async fn simulated_failure_or_expiry_closes_the_attempt_without_settling() {
     let o = w.options(&c, b.invoice).await;
     assert_eq!(o["data"]["payable"], json!(true));
     assert_eq!(o["data"]["attempt"]["status"], json!("expired"));
+}
+
+// trace: TD-1741 (judul panel VA halaman bayar tiruan memakai nama metode yang dilihat HR, bukan nama turunan kode);
+// ADR-015 butir 5 (tarif terkunci pada percobaan: nama tampilan baru dari Keuangan tidak mengubah percobaan yang ada)
+#[tokio::test]
+async fn the_simulation_page_shows_the_method_name_the_hr_chose() {
+    let w = world_sim().await;
+    let c = w.company().await;
+    let b = w.invoice(&c, true).await;
+    let o = w.options(&c, b.invoice).await;
+    let va = method(&o, &w.fees.va_code).clone();
+    assert_eq!(va["display_name"], json!("Virtual Account Uji"));
+    let r = w
+        .hr_post(&c, &attempts_path(b.invoice), &pay_body(&va, new_id()))
+        .await;
+    assert_eq!((r.status, rc(&r)), (200, "0000".into()), "{}", r.body);
+    let attempt = r.json()["data"]["attempt"]["b2b_payment_attempt_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let reference = w.attempt_ref(&attempt).await;
+
+    // Keuangan menetapkan tarif VA baru dengan nama lain sesudah HR memilih metode.
+    sqlx::query(
+        "INSERT INTO app.payment_method_fee (id, segment, method_code, display_name, fee_type, fixed_idr, \
+             charged_to, effective_from) \
+         VALUES ($1, 'corporate', $2, 'Virtual Account Uji Baru', 'fixed', $3, 'payer', now() - interval '1 second')",
+    )
+    .bind(new_id())
+    .bind(&w.fees.va_code)
+    .bind(VA_FEE)
+    .execute(&w.fees.owner)
+    .await
+    .unwrap();
+
+    let r = w.hr_get(&c, &sim_path(&reference)).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let d = r.json()["data"].clone();
+    assert_eq!(d["method_display_name"], json!("Virtual Account Uji"));
+    assert_eq!(d["attempt"]["method_code"], json!(w.fees.va_code));
+    let r = w.simulate(&c, &reference, "paid").await;
+    assert_eq!((r.status, rc(&r)), (200, "0000".into()), "{}", r.body);
+    assert_eq!(
+        r.json()["data"]["method_display_name"],
+        json!("Virtual Account Uji")
+    );
 }
 
 // trace: KEPUTUSAN-1773 (tanpa mode simulasi, halaman bayar tiruan tidak ada: 404 seperti rute tidak dikenal; percobaan

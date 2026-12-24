@@ -1,15 +1,13 @@
 import { amplop } from "@rs/api-client/testing";
 import type React from "react";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import axe from "axe-core";
 import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 import { buatKlienTagihan, type KlienTagihan, type SimulasiBayar } from "../../lib/tagihan/klien.ts";
 import {
   jenisMetode,
   kelompokDigit,
-  labelMetode,
   luhnSah,
-  namaBankVa,
   nomorVaSimulasi,
   periksaKartu,
   rapikanMasaBerlaku,
@@ -49,10 +47,19 @@ const ID = "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b";
 const REF = "KP-261210-7K3QXP";
 const NOMOR = "IV-261206-7K3QXP";
 
+/** Nama metode seperti di daftar metode HR (nama tampilan tarif), sengaja berbeda dari turunan kode metode. */
+const NAMA_METODE: Readonly<Record<string, string>> = {
+  QRIS: "QRIS",
+  CREDIT_CARD: "Kartu Kredit",
+  VIRTUAL_ACCOUNT_BCA: "Virtual Account Bank Contoh",
+  VIRTUAL_ACCOUNT_BRI: "Virtual Account Bank Uji",
+};
+
 const simulasi = (method_code: string, status: SimulasiBayar["attempt"]["status"] = "instruction_issued"): SimulasiBayar => ({
   gateway_order_ref: REF,
   b2b_invoice_id: ID,
   invoice_number: NOMOR,
+  method_display_name: NAMA_METODE[method_code] ?? method_code,
   attempt: {
     b2b_payment_attempt_id: "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a20",
     method_code,
@@ -87,16 +94,12 @@ const isi = (label: string, nilai: string): void => {
 };
 
 describe("bantuan simulasi per metode", () => {
-  test("jenis dan label metode dari kode penyedia; bank VA dari kode apa adanya", () => {
+  test("jenis metode dari kode penyedia", () => {
     expect(jenisMetode("QRIS")).toBe("qris");
     expect(jenisMetode("CREDIT_CARD")).toBe("kartu");
     expect(jenisMetode("VIRTUAL_ACCOUNT_BCA")).toBe("va");
     expect(jenisMetode("VIRTUAL_ACCOUNT_")).toBe("lain");
     expect(jenisMetode("PAYLATER")).toBe("lain");
-    expect(namaBankVa("VIRTUAL_ACCOUNT_BANK_MANDIRI")).toBe("BANK MANDIRI");
-    expect(labelMetode("VIRTUAL_ACCOUNT_BCA")).toBe("Virtual Account BCA");
-    expect(labelMetode("CREDIT_CARD")).toBe("Kartu kredit");
-    expect(labelMetode("LAINNYA")).toBe("LAINNYA");
   });
 
   test("nomor VA simulasi 16 digit, tetap per referensi, berbeda antar-referensi; referensi tak sah = kosong", () => {
@@ -158,14 +161,18 @@ describe("halaman bayar tiruan per metode (SIMULASI)", () => {
     expect(await pelanggaranA11y(container)).toEqual([]);
   });
 
-  test("VA: nomor VA, nama bank, tombol salin, langkah umum; salin menyalin digit tanpa spasi", async () => {
+  test("VA: judul dan rincian memakai nama metode pilihan HR (TD-1741), nomor VA, tombol salin, langkah umum", async () => {
     const tulis = vi.fn<(t: string) => Promise<void>>(() => Promise.resolve());
     pasangNavigator("clipboard", { writeText: tulis });
     const { container } = render(
       <SimulasiPembayaran csrfToken="c" referensi={REF} klien={klien({ simulasi: () => ok(simulasi("VIRTUAL_ACCOUNT_BCA")) })} />,
       dalamMain,
     );
-    expect(await screen.findByRole("heading", { name: "Bayar dengan Virtual Account BCA" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Bayar dengan Virtual Account Bank Contoh" })).toBeTruthy();
+    // Negatif: nama turunan kode metode (huruf besar dari kode DOKU) tidak pernah tampil.
+    expect(container.textContent).not.toContain("BCA");
+    const rincian = screen.getByRole("region", { name: "Rincian pembayaran" });
+    expect(within(rincian).getByText("Virtual Account Bank Contoh")).toBeTruthy();
     const nomor = nomorVaSimulasi(REF);
     expect(screen.getByText(kelompokDigit(nomor))).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Cara bayar" })).toBeTruthy();
@@ -261,6 +268,28 @@ describe("halaman bayar tiruan per metode (SIMULASI)", () => {
     }
   });
 
+  test("setelah pembayaran diterima, Kembali ke invoice menjadi tombol utama satu-satunya (TD-1742)", async () => {
+    const { container } = render(
+      <SimulasiPembayaran
+        csrfToken="c"
+        referensi={REF}
+        klien={klien({ simulasi: () => ok(simulasi("VIRTUAL_ACCOUNT_BCA")), hasilSimulasi: () => ok(simulasi("VIRTUAL_ACCOUNT_BCA", "captured")) })}
+      />,
+      dalamMain,
+    );
+    // Selama menunggu: tombol utama adalah hasil simulasi; kembali ke invoice hanya tautan teks.
+    const tautanAwal = await screen.findByRole("link", { name: `Kembali ke invoice ${NOMOR}` });
+    expect(tautanAwal.className).not.toContain("rs-btn");
+    fireEvent.click(screen.getByRole("button", { name: "Simulasikan pembayaran berhasil" }));
+    expect(await screen.findByText("Pembayaran simulasi diterima dan invoice berstatus Lunas.")).toBeTruthy();
+    const kembali = screen.getAllByRole("link", { name: `Kembali ke invoice ${NOMOR}` });
+    expect(kembali).toHaveLength(1);
+    expect(kembali[0]?.className).toContain("rs-btn--primary");
+    expect(kembali[0]?.getAttribute("href")).toBe(`/tagihan/${ID}`);
+    expect(container.querySelectorAll(".rs-btn--primary")).toHaveLength(1);
+    expect(await pelanggaranA11y(container)).toEqual([]);
+  });
+
   test("di luar status menunggu panel metode tidak tampil (QR/VA/kartu tidak dapat dipakai lagi)", async () => {
     for (const kode of ["QRIS", "VIRTUAL_ACCOUNT_BCA", "CREDIT_CARD"]) {
       render(<SimulasiPembayaran csrfToken="c" referensi={REF} klien={klien({ simulasi: () => ok(simulasi(kode, "expired")) })} />, dalamMain);
@@ -269,6 +298,7 @@ describe("halaman bayar tiruan per metode (SIMULASI)", () => {
       expect(screen.queryByRole("img", { name: /Kode QR/ })).toBeNull();
       expect(screen.queryByLabelText("Nomor kartu")).toBeNull();
       expect(screen.queryByRole("button", { name: /Simulasikan/ })).toBeNull();
+      expect(screen.getByRole("link", { name: `Kembali ke invoice ${NOMOR}` }).className).toContain("rs-btn--primary");
       cleanup();
     }
   });

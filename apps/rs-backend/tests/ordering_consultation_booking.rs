@@ -14,6 +14,11 @@
 //! berakhir, termasuk dana terlambat sesudah acuan = `late_unavailable` (TD-1301, TD-1315).
 //! US-310 AC1/AC3 (TD-1306): riwayat konsultasi pasien untuk diri dan anggota keluarga (termasuk yang sudah dihapus),
 //! filter, halaman, dan penolakan penerima layanan akun lain (`3001` + E-05 hasil gagal).
+//! TD-1604 (US-805/US-806 untuk konsultasi): syarat pembatalan dan batal sesudah bayar dengan konfirmasi nominal (RF-01
+//! dari PB-01 snapshot, RF-02 dengan konfirmasi 0), slot sesi dilepas, acuan retensi sesi, refund dan kewajiban klinik,
+//! `3230`/`3231`/`3005` (termasuk "Berlangsung") tanpa efek. TD-1581: `3207` pemesanan konsultasi untuk penerima layanan
+//! yang belum disetujui, `3219` hapus anggota keluarga dengan sesi Terkonfirmasi/Berlangsung. TD-1642: detail pesanan
+//! akun lain `3001` identik dengan "tidak ada" + E-05 hasil gagal.
 //! Tanpa variabel database, test GAGAL (tidak dilewati).
 #![allow(
     clippy::unwrap_used,
@@ -1002,7 +1007,14 @@ async fn patient_books_pays_and_the_session_is_confirmed_once() {
     // = templat "sesi baru".
     w.assert_practitioner_notified_once(order, &f, "practitioner_consultation_booked")
         .await;
-    let events = w.events_of(order).await;
+    // Detail oleh akun lain di atas tercatat E-05 hasil gagal atas objek pesanan ini (TD-1642, ditulis di latar
+    // belakang); diperiksa di test khususnya, di sini hanya event pesanan.
+    let events: Vec<Value> = w
+        .events_of(order)
+        .await
+        .into_iter()
+        .filter(|e| e["event_code"] != "e_05")
+        .collect();
     assert_eq!(
         actions(&events),
         ["patient_order_created", "patient_order_paid"]
@@ -1984,4 +1996,555 @@ async fn patient_sees_consultation_history_for_self_and_family_but_never_for_ano
     // Anggota keluarga yang dihapus tetap milik akun lain bagi q: 3001.
     let r = w.history(&q, &format!("care_recipient_id={child}")).await;
     assert_eq!((r.status, rc(&r).as_str()), (404, "3001"));
+}
+
+// --- TD-1604 (pembatalan sesudah bayar), TD-1581 (3207, 3219), TD-1642 (E-05 detail akun lain) ---
+
+const FAMILY_MEMBER: &str = "/patient/v1/family-members/{care_recipient_id}";
+
+impl World {
+    /// Pesanan untuk penerima layanan `recipient` milik `p` pada slot baru `start_minutes` menit lagi, dibayar QRIS dan
+    /// "Terkonfirmasi". Mengembalikan (pesanan, slot).
+    async fn confirmed_for(
+        &self,
+        p: &Patient,
+        f: &Fixture,
+        recipient: Uuid,
+        start_minutes: i32,
+    ) -> (Uuid, Uuid) {
+        let slot = self.slot(f.health_worker_id, start_minutes).await;
+        let mut b = body(p, f.health_worker_id, slot, None, PRICE);
+        b["care_recipient_id"] = json!(recipient.hyphenated().to_string());
+        let r = self.book_with(p, new_id(), &b).await;
+        assert_eq!((r.status, rc(&r).as_str()), (201, "0000"), "{}", r.body);
+        let order = order_of(&r);
+        let reference = self.pay_qris(p, order).await;
+        self.notify(&reference, PRICE).await;
+        assert_eq!(self.status(order).await.0, "confirmed");
+        assert_eq!(self.booked_by(slot).await, Some(order));
+        (order, slot)
+    }
+
+    async fn confirmed(&self, p: &Patient, f: &Fixture, start_minutes: i32) -> (Uuid, Uuid) {
+        self.confirmed_for(p, f, p.owner, start_minutes).await
+    }
+
+    async fn cancel_paid(&self, p: &Patient, order: Uuid, accepted: Value) -> Resp {
+        self.post(
+            p,
+            &format!("{BOOK}/{order}/cancel-paid"),
+            None,
+            &json!({ "accepted_refund_idr": accepted }),
+        )
+        .await
+    }
+
+    /// Transisi status pesanan `from` → `to` sebagai versi `version` oleh sistem (sesi berjalan, US-305 belum ada).
+    async fn advance(&self, order: Uuid, version: i32, from: &str, to: &str) {
+        sqlx::query(
+            "INSERT INTO app.order_status_event \
+               (id, patient_order_id, order_kind, version, from_status, to_status, actor_type, correlation_id) \
+             SELECT $1, o.id, o.order_kind, $3, $4, $5, 'system', $6 FROM app.patient_order o WHERE o.id = $2",
+        )
+        .bind(new_id())
+        .bind(order)
+        .bind(version)
+        .bind(from)
+        .bind(to)
+        .bind(new_id())
+        .execute(&self.app)
+        .await
+        .unwrap();
+        let n = sqlx::query(
+            "UPDATE app.order_state SET status = $3, version = $2, updated_at = now() \
+              WHERE patient_order_id = $1 AND version = $2 - 1",
+        )
+        .bind(order)
+        .bind(version)
+        .bind(to)
+        .execute(&self.app)
+        .await
+        .unwrap()
+        .rows_affected();
+        assert_eq!(n, 1, "proyeksi status tidak berpindah");
+    }
+
+    async fn version_of(&self, order: Uuid) -> i32 {
+        sqlx::query_scalar("SELECT version FROM app.order_state WHERE patient_order_id = $1")
+            .bind(order)
+            .fetch_one(&self.app)
+            .await
+            .unwrap()
+    }
+
+    /// Refund pesanan: (id, kasus, kelompok penanggung, nominal).
+    async fn refunds(&self, order: Uuid) -> Vec<(Uuid, String, String, i64)> {
+        sqlx::query_as(
+            "SELECT id, refund_case, liability_group, amount_idr FROM app.refund WHERE patient_order_id = $1",
+        )
+        .bind(order)
+        .fetch_all(&self.app)
+        .await
+        .unwrap()
+    }
+
+    /// Kewajiban rekanan refund: (klinik, kelompok, nominal, status).
+    async fn obligations(&self, refund: Uuid) -> Vec<(Uuid, String, i64, String)> {
+        sqlx::query_as(
+            "SELECT o.partner_id, o.liability_group, o.amount_idr, s.status \
+               FROM app.partner_obligation o JOIN app.partner_obligation_state s ON s.partner_obligation_id = o.id \
+              WHERE o.refund_id = $1",
+        )
+        .bind(refund)
+        .fetch_all(&self.app)
+        .await
+        .unwrap()
+    }
+
+    async fn clinic_of(&self, f: &Fixture) -> Uuid {
+        sqlx::query_scalar("SELECT partner_id FROM app.health_worker WHERE id = $1")
+            .bind(f.health_worker_id)
+            .fetch_one(&self.app)
+            .await
+            .unwrap()
+    }
+
+    /// Anggota keluarga `p` tanpa pengajuan identitas (belum disetujui, US-107).
+    async fn unverified_member(&self, p: &Patient) -> Uuid {
+        let id = new_id();
+        sqlx::query(
+            "INSERT INTO app.care_recipient (id, patient_id, is_account_owner, relationship, full_name, birth_date, sex) \
+             SELECT $1, pt.id, false, 'spouse', 'Pasangan Belum Terverifikasi', DATE '1991-02-02', 'male' \
+               FROM app.patient pt WHERE pt.account_id = $2",
+        )
+        .bind(id)
+        .bind(p.account_id)
+        .execute(&self.app)
+        .await
+        .unwrap();
+        id
+    }
+
+    async fn delete_member(&self, p: &Patient, member: Uuid) -> Resp {
+        let path = format!("/patient/v1/family-members/{member}");
+        let r = common::request(
+            self.addr,
+            "DELETE",
+            &path,
+            &[&format!("Authorization: Bearer {}", p.token)],
+        )
+        .await;
+        common::assert_envelope("DELETE", FAMILY_MEMBER, &r);
+        r
+    }
+
+    async fn member_deleted(&self, member: Uuid) -> bool {
+        sqlx::query_scalar("SELECT deleted_at IS NOT NULL FROM app.care_recipient WHERE id = $1")
+            .bind(member)
+            .fetch_one(&self.app)
+            .await
+            .unwrap()
+    }
+
+    /// Event E-05 di `audit_outbox` untuk objek `object`.
+    async fn e05_of_object(&self, object: Uuid) -> Vec<Value> {
+        sqlx::query_scalar(
+            "SELECT payload FROM app.audit_outbox \
+              WHERE payload ->> 'event_code' = 'e_05' AND payload ->> 'object_id' = $1",
+        )
+        .bind(object.hyphenated().to_string())
+        .fetch_all(&self.relay)
+        .await
+        .unwrap()
+    }
+}
+
+fn action_of<'a>(events: &'a [Value], action: &str) -> &'a Value {
+    events
+        .iter()
+        .find(|e| e["action_name"] == action)
+        .unwrap_or_else(|| panic!("event {action} tidak ada: {events:?}"))
+}
+
+// trace: TD-1604; US-805 AC1 (nominal refund tampil dan wajib dikonfirmasi; nominal lain 3230 tanpa efek), AC2
+// ("Dibatalkan pasien", slot sesi dilepas, RF-01 otomatis, E-08 dan E-09), US-806 AC1 (refund tanpa persetujuan manual,
+// kewajiban klinik penaung = tarif tenaga kesehatan penuh, AB-34), AC2 (refund kedua tidak dibuat), AB-17 (PB-01 dari
+// snapshot harga terkunci, KEPUTUSAN-2860), ADR-038 butir 3.7 (slot dilepas hanya untuk pesanan batal) dan butir 5
+// (acuan consultation_chat/consultation_clinical), KU-05 (kiriman ulang tanpa efek), KU-03 (akun lain 404 tanpa efek)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn patient_cancels_a_paid_consultation_the_slot_is_released_and_rf_01_is_created() {
+    let w = world(Some(LIMITS)).await;
+    let p = w.patient().await;
+    let q = w.patient().await;
+    let f = w.health_worker("doctor", 365).await;
+    // Sesi 3 hari lagi: di luar PB-01 (24 jam) = RF-01.
+    let (order, slot) = w.confirmed(&p, &f, 3 * 24 * 60).await;
+    let terms_path = format!("{BOOK}/{order}/cancellation-terms");
+
+    // Detail: dapat dibatalkan sesudah bayar, belum ada refund.
+    let r = w.get(&p, &format!("{BOOK}/{order}")).await;
+    assert_eq!((r.status, rc(&r).as_str()), (200, "0000"), "{}", r.body);
+    assert_eq!(r.json()["data"]["can_cancel_paid"], true, "{}", r.body);
+    assert!(r.json()["data"]["refund"].is_null(), "{}", r.body);
+
+    // Akun lain dan ID bukan UUID = 404 tanpa efek.
+    for (who, path) in [
+        (&q, terms_path.clone()),
+        (&p, format!("{BOOK}/bukan-uuid/cancellation-terms")),
+    ] {
+        let r = w.get(who, &path).await;
+        assert_eq!((r.status, rc(&r).as_str()), (404, "3001"), "{}", r.body);
+    }
+    let r = w.cancel_paid(&q, order, json!(PRICE)).await;
+    assert_eq!((r.status, rc(&r).as_str()), (404, "3001"), "{}", r.body);
+    // Rute klinik/lab untuk pesanan konsultasi = 404 (rute per jenis, ADR-038 butir 12).
+    let r = w
+        .get(
+            &p,
+            &format!("/patient/v1/clinic-lab-registrations/{order}/cancellation-terms"),
+        )
+        .await;
+    assert_eq!((r.status, rc(&r).as_str()), (404, "3001"), "{}", r.body);
+
+    // Syarat: RF-01 = harga layanan tanpa biaya transaksi; batas = mulai sesi - PB-01 snapshot.
+    let r = w.get(&p, &terms_path).await;
+    assert_eq!((r.status, rc(&r).as_str()), (200, "0000"), "{}", r.body);
+    assert_eq!(r.header("cache-control"), Some("no-store"));
+    common::assert_sukses(
+        "GET",
+        "/patient/v1/consultation-bookings/{order_id}/cancellation-terms",
+    );
+    let t = r.json()["data"].clone();
+    assert_eq!(t["order_id"], order.hyphenated().to_string());
+    assert_eq!(t["can_cancel"], true, "{t}");
+    assert_eq!(t["refund"]["eligible"], true, "{t}");
+    assert_eq!(t["refund"]["amount_idr"], PRICE, "{t}");
+    assert_eq!(t["refund"]["window_hours"], 24, "{t}");
+    let start = time::OffsetDateTime::parse(
+        t["scheduled_start_at"].as_str().unwrap(),
+        &time::format_description::well_known::Rfc3339,
+    )
+    .unwrap();
+    let cutoff = time::OffsetDateTime::parse(
+        t["refund"]["cutoff_at"].as_str().unwrap(),
+        &time::format_description::well_known::Rfc3339,
+    )
+    .unwrap();
+    assert_eq!(cutoff, start - time::Duration::hours(24));
+
+    // Badan salah: nominal negatif 422, bukan angka 422, tanpa efek.
+    let r = w.cancel_paid(&p, order, json!(-1)).await;
+    assert_eq!((r.status, rc(&r).as_str()), (422, "1001"), "{}", r.body);
+    let r = w.cancel_paid(&p, order, json!("110000")).await;
+    assert_eq!((r.status, rc(&r).as_str()), (422, "1001"), "{}", r.body);
+    // Nominal yang tidak sama dengan perhitungan server (layar basi, atau 0 padahal RF-01) = 3230 tanpa efek.
+    let before = w.events_of(order).await.len();
+    for wrong in [PRICE + 1, 0, FEE] {
+        let r = w.cancel_paid(&p, order, json!(wrong)).await;
+        assert_eq!((r.status, rc(&r).as_str()), (409, "3230"), "{}", r.body);
+    }
+    common::assert_gagal(
+        "POST",
+        "/patient/v1/consultation-bookings/{order_id}/cancel-paid",
+    );
+    assert_eq!(w.status(order).await.0, "confirmed");
+    assert_eq!(w.booked_by(slot).await, Some(order));
+    assert!(w.refunds(order).await.is_empty());
+    assert_eq!(w.events_of(order).await.len(), before);
+    assert!(anchors_of(&w, order).await.is_empty());
+
+    // Konfirmasi nominal yang benar.
+    let r = w.cancel_paid(&p, order, json!(PRICE)).await;
+    assert_eq!((r.status, rc(&r).as_str()), (200, "0000"), "{}", r.body);
+    common::assert_sukses(
+        "POST",
+        "/patient/v1/consultation-bookings/{order_id}/cancel-paid",
+    );
+    assert_eq!(r.header("cache-control"), Some("no-store"));
+    let d = r.json()["data"].clone();
+    assert_eq!(d["status"], "cancelled_by_patient", "{d}");
+    assert_eq!(d["can_cancel_paid"], false, "{d}");
+    assert_eq!(d["refund"]["status"], "processing", "{d}");
+    assert_eq!(d["refund"]["amount_idr"], PRICE, "{d}");
+    assert!(!r.body.contains(COMPLAINT));
+    assert_eq!(
+        w.status(order).await,
+        ("cancelled_by_patient".to_string(), None)
+    );
+    assert_eq!(w.booked_by(slot).await, None, "slot sesi dilepas");
+    assert_eq!(w.holds(order).await, 0);
+    let anchors: Vec<String> = anchors_of(&w, order)
+        .await
+        .into_iter()
+        .map(|a| a.0)
+        .collect();
+    assert_eq!(anchors, ["consultation_chat", "consultation_clinical"]);
+
+    // RF-01 Diproses; kewajiban klinik penaung = tarif tenaga kesehatan penuh (AB-34), Terbuka.
+    let refunds = w.refunds(order).await;
+    assert_eq!(refunds.len(), 1, "{refunds:?}");
+    let (refund, case, group, amount) = refunds[0].clone();
+    assert_eq!(
+        (case.as_str(), group.as_str(), amount),
+        ("rf_01", "patient_cancellation", PRICE)
+    );
+    let clinic = w.clinic_of(&f).await;
+    assert_eq!(
+        w.obligations(refund).await,
+        [(
+            clinic,
+            "patient_cancellation".to_string(),
+            FEE,
+            "open".to_string()
+        )]
+    );
+
+    // Audit: E-09 pesanan (jenis konsultasi, tenant klinik), E-08 refund; tanpa keluhan dan referensi penyedia.
+    let events = w.events_of(order).await;
+    let cancelled = action_of(&events, "patient_order_cancelled_paid");
+    audit_support::assert_event_complete(cancelled, "e_09");
+    assert_eq!(
+        cancelled["actor_account_id"],
+        p.account_id.hyphenated().to_string()
+    );
+    assert_eq!(cancelled["tenant_id"], clinic.hyphenated().to_string());
+    assert!(
+        cancelled.to_string().contains("consultation"),
+        "{cancelled}"
+    );
+    assert!(!cancelled.to_string().contains(COMPLAINT));
+    let refund_events = w.events_of(refund).await;
+    let created = action_of(&refund_events, "refund_created");
+    audit_support::assert_event_complete(created, "e_08");
+    assert!(!created.to_string().contains("PP-"), "{created}");
+
+    // Kiriman ulang: pesanan yang sama tanpa refund atau event kedua.
+    let counts = (
+        w.events_of(order).await.len(),
+        w.events_of(refund).await.len(),
+    );
+    let again = w.cancel_paid(&p, order, json!(PRICE)).await;
+    assert_eq!(
+        (again.status, rc(&again).as_str()),
+        (200, "0000"),
+        "{}",
+        again.body
+    );
+    assert_eq!(again.json()["data"]["status"], "cancelled_by_patient");
+    assert_eq!(w.refunds(order).await.len(), 1);
+    assert_eq!(
+        (
+            w.events_of(order).await.len(),
+            w.events_of(refund).await.len()
+        ),
+        counts
+    );
+    // Sesudah batal: syarat tidak lagi dapat dibatalkan; detail memuat refund.
+    let r = w.get(&p, &terms_path).await;
+    assert_eq!(r.json()["data"]["can_cancel"], false, "{}", r.body);
+    assert!(r.json()["data"]["refund"].is_null(), "{}", r.body);
+    let r = w.get(&p, &format!("{BOOK}/{order}")).await;
+    assert_eq!(
+        r.json()["data"]["refund"]["amount_idr"],
+        PRICE,
+        "{}",
+        r.body
+    );
+
+    // Slot yang dilepas dapat dipesan pasien lain.
+    let r = w.book(&q, f.health_worker_id, slot).await;
+    assert_eq!((r.status, rc(&r).as_str()), (201, "0000"), "{}", r.body);
+}
+
+// trace: TD-1604; US-805 AC3 (RF-02: di dalam PB-01 tanpa refund, konfirmasi 0, tetap "Dibatalkan pasien" dan slot
+// dilepas), AC4 (konsultasi "Berlangsung", belum dibayar, dan status akhir tidak dapat dibatalkan: 3005), 3231 (sesi
+// sudah mulai), semuanya tanpa efek
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn paid_consultation_cancellation_follows_pb_01_and_is_refused_outside_its_rules() {
+    let w = world(Some(LIMITS)).await;
+    let p = w.patient().await;
+    let f = w.health_worker("doctor", 365).await;
+
+    // RF-02: sesi 2 jam lagi.
+    let (order, slot) = w.confirmed(&p, &f, 120).await;
+    let r = w
+        .get(&p, &format!("{BOOK}/{order}/cancellation-terms"))
+        .await;
+    assert_eq!((r.status, rc(&r).as_str()), (200, "0000"), "{}", r.body);
+    let t = r.json()["data"].clone();
+    assert_eq!(t["can_cancel"], true, "{t}");
+    assert_eq!(t["refund"]["eligible"], false, "{t}");
+    assert_eq!(t["refund"]["amount_idr"], 0, "{t}");
+    let r = w.cancel_paid(&p, order, json!(PRICE)).await;
+    assert_eq!((r.status, rc(&r).as_str()), (409, "3230"), "{}", r.body);
+    assert_eq!(w.booked_by(slot).await, Some(order));
+    let r = w.cancel_paid(&p, order, json!(0)).await;
+    assert_eq!((r.status, rc(&r).as_str()), (200, "0000"), "{}", r.body);
+    assert_eq!(r.json()["data"]["status"], "cancelled_by_patient");
+    assert!(r.json()["data"]["refund"].is_null(), "{}", r.body);
+    assert_eq!(w.booked_by(slot).await, None);
+    assert!(w.refunds(order).await.is_empty());
+    audit_support::assert_event_complete(
+        action_of(&w.events_of(order).await, "patient_order_cancelled_paid"),
+        "e_09",
+    );
+    assert_eq!(anchors_of(&w, order).await.len(), 2);
+
+    // 3231: sesi sudah mulai menurut jam aplikasi; syarat menyatakan tidak dapat dibatalkan.
+    let (started, started_slot) = w.confirmed(&p, &f, 240).await;
+    let later = world_with(
+        Some(LIMITS),
+        Arc::new(FixedClock::new(
+            SystemClock.now() + time::Duration::minutes(245),
+        )),
+    )
+    .await;
+    let lp = later.same_patient(&p).await;
+    let r = later
+        .get(&lp, &format!("{BOOK}/{started}/cancellation-terms"))
+        .await;
+    assert_eq!((r.status, rc(&r).as_str()), (200, "0000"), "{}", r.body);
+    assert_eq!(r.json()["data"]["can_cancel"], false, "{}", r.body);
+    assert!(r.json()["data"]["refund"].is_null(), "{}", r.body);
+    let r = later.cancel_paid(&lp, started, json!(0)).await;
+    assert_eq!((r.status, rc(&r).as_str()), (409, "3231"), "{}", r.body);
+    assert_eq!(w.status(started).await.0, "confirmed");
+    assert_eq!(w.booked_by(started_slot).await, Some(started));
+
+    // 3005: "Berlangsung" (tidak ada di status klinik/lab) dan status akhir.
+    let (running, running_slot) = w.confirmed(&p, &f, 300).await;
+    let v = w.version_of(running).await;
+    w.advance(running, v + 1, "confirmed", "in_progress").await;
+    let r = w
+        .get(&p, &format!("{BOOK}/{running}/cancellation-terms"))
+        .await;
+    assert_eq!((r.status, rc(&r).as_str()), (200, "0000"), "{}", r.body);
+    assert_eq!(r.json()["data"]["can_cancel"], false, "{}", r.body);
+    let r = w.cancel_paid(&p, running, json!(0)).await;
+    assert_eq!((r.status, rc(&r).as_str()), (409, "3005"), "{}", r.body);
+    assert_eq!(w.booked_by(running_slot).await, Some(running));
+    w.advance(running, v + 2, "in_progress", "completed").await;
+    let r = w.cancel_paid(&p, running, json!(0)).await;
+    assert_eq!((r.status, rc(&r).as_str()), (409, "3005"), "{}", r.body);
+
+    // 3005: belum dibayar (jalur batal sebelum bayar tetap /cancel).
+    let unpaid_slot = w.slot(f.health_worker_id, 360).await;
+    let unpaid = order_of(&w.book(&p, f.health_worker_id, unpaid_slot).await);
+    let r = w
+        .get(&p, &format!("{BOOK}/{unpaid}/cancellation-terms"))
+        .await;
+    assert_eq!(r.json()["data"]["can_cancel"], false, "{}", r.body);
+    let r = w.cancel_paid(&p, unpaid, json!(0)).await;
+    assert_eq!((r.status, rc(&r).as_str()), (409, "3005"), "{}", r.body);
+    assert_eq!(w.status(unpaid).await.0, "awaiting_payment");
+    assert_eq!(w.holds(unpaid).await, 1);
+}
+
+// trace: TD-1581; US-107 AC1 (penerima layanan yang identitasnya belum disetujui tidak dapat memesan konsultasi: 3207
+// tanpa pesanan, tanpa DEK, tanpa penahanan), US-109 AC2 (anggota keluarga dengan sesi konsultasi Terkonfirmasi atau
+// Berlangsung tidak dapat dihapus: 3219 tanpa efek; Selesai melepas, KEPUTUSAN-2660)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn unverified_recipients_cannot_book_and_members_with_open_sessions_cannot_be_deleted() {
+    let w = world(Some(LIMITS)).await;
+    let p = w.patient().await;
+    let f = w.health_worker("doctor", 365).await;
+
+    // 3207: penerima layanan milik akun ini tetapi identitasnya belum disetujui.
+    let unverified = w.unverified_member(&p).await;
+    let slot = w.slot(f.health_worker_id, 120).await;
+    let mut b = body(&p, f.health_worker_id, slot, Some(COMPLAINT), PRICE);
+    b["care_recipient_id"] = json!(unverified.hyphenated().to_string());
+    let keys_before = w.keys_created();
+    let r = w.book_with(&p, new_id(), &b).await;
+    assert_eq!((r.status, rc(&r).as_str()), (409, "3207"), "{}", r.body);
+    assert!(!r.body.contains(COMPLAINT));
+    assert_eq!(w.orders_of(&p).await, 0);
+    assert_eq!(w.keys_created(), keys_before, "DEK tidak dibuat");
+    let held: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM app.inventory_hold WHERE consultation_slot_id = $1",
+    )
+    .bind(slot)
+    .fetch_one(&w.app)
+    .await
+    .unwrap();
+    assert_eq!(held, 0);
+    // Slot tetap dapat dipesan untuk pemilik akun yang sudah disetujui.
+    let r = w.book(&p, f.health_worker_id, slot).await;
+    assert_eq!((r.status, rc(&r).as_str()), (201, "0000"), "{}", r.body);
+
+    // 3219: anggota keluarga dengan sesi konsultasi Terkonfirmasi (tenaga kesehatan lain: pesanan menunggu bayar di
+    // atas sudah memenuhi batas per tenaga kesehatan).
+    let member = w.family_member(&p).await;
+    let f2 = w.health_worker("doctor", 365).await;
+    let (order, _) = w.confirmed_for(&p, &f2, member, 240).await;
+    let r = w.delete_member(&p, member).await;
+    assert_eq!((r.status, rc(&r).as_str()), (409, "3219"), "{}", r.body);
+    assert!(!w.member_deleted(member).await);
+    common::assert_gagal("DELETE", FAMILY_MEMBER);
+    // Berlangsung tetap menahan; Selesai melepas.
+    let v = w.version_of(order).await;
+    w.advance(order, v + 1, "confirmed", "in_progress").await;
+    let r = w.delete_member(&p, member).await;
+    assert_eq!((r.status, rc(&r).as_str()), (409, "3219"), "{}", r.body);
+    assert!(!w.member_deleted(member).await);
+    w.advance(order, v + 2, "in_progress", "completed").await;
+    let r = w.delete_member(&p, member).await;
+    assert_eq!((r.status, rc(&r).as_str()), (200, "0000"), "{}", r.body);
+    assert!(w.member_deleted(member).await);
+}
+
+// trace: TD-1642; KU-03 (pesanan akun lain dijawab 404 3001 identik dengan "tidak ada") dan E-05 hasil gagal atas data
+// kesehatan (AB-70) dengan subjek penerima layanan pesanan itu; pemilik tidak mencatat E-05 gagal; ID yang tidak ada
+// tidak mencatat apa pun
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn opening_another_accounts_consultation_is_not_found_and_recorded_as_failed_e05() {
+    let w = world(Some(LIMITS)).await;
+    let p = w.patient().await;
+    let q = w.patient().await;
+    let f = w.health_worker("doctor", 365).await;
+    let slot = w.slot(f.health_worker_id, 120).await;
+    let order = order_of(&w.book(&p, f.health_worker_id, slot).await);
+
+    let r = w.get(&p, &format!("{BOOK}/{order}")).await;
+    assert_eq!((r.status, rc(&r).as_str()), (200, "0000"), "{}", r.body);
+
+    let foreign = w.get(&q, &format!("{BOOK}/{order}")).await;
+    let missing_id = new_id();
+    let missing = w.get(&q, &format!("{BOOK}/{missing_id}")).await;
+    assert_eq!((foreign.status, rc(&foreign).as_str()), (404, "3001"));
+    assert_eq!((missing.status, rc(&missing).as_str()), (404, "3001"));
+    // Respons identik selain ID korelasi.
+    let strip = |r: &Resp| {
+        let mut v = r.json();
+        v["metadata"]["correlation_id"] = Value::Null;
+        v
+    };
+    assert_eq!(strip(&foreign), strip(&missing));
+
+    // E-05 hasil gagal atas pesanan itu, pelaku q, subjek penerima layanan p; ditulis di latar belakang.
+    let mut events = Vec::new();
+    for _ in 0..100 {
+        events = w.e05_of_object(order).await;
+        if !events.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(events.len(), 1, "{events:?}");
+    audit_support::assert_event_complete(&events[0], "e_05");
+    assert_eq!(events[0]["outcome"], "failure");
+    assert_eq!(events[0]["outcome_reason_code"], "access_denied");
+    assert_eq!(events[0]["object_type"], "patient_order");
+    assert_eq!(
+        events[0]["actor_account_id"],
+        q.account_id.hyphenated().to_string()
+    );
+    assert_eq!(
+        events[0]["subjects"][0]["subject_id"],
+        p.owner.hyphenated().to_string()
+    );
+    // ID yang tidak ada dan pembacaan oleh pemilik tidak mencatat E-05 gagal.
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(w.e05_of_object(missing_id).await.is_empty());
+    assert_eq!(w.e05_of_object(order).await.len(), 1);
 }

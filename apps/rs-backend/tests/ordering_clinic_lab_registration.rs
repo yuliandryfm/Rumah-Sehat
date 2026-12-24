@@ -1721,3 +1721,49 @@ async fn history_filters_each_status_pages_without_duplicates_and_code_is_valid_
     common::assert_sukses("GET", "/patient/v1/clinic-lab-registrations");
     common::assert_sukses("GET", "/patient/v1/clinic-lab-registrations/{order_id}");
 }
+
+// trace: TC-US-107-5 (US-107 AC1, TD-1582; identitas turun ke "Menunggu verifikasi" setelah ubah nama, US-105 AC3, saat
+// ada pesanan terbayar); NEG: pesanan baru diblokir 3207 tanpa efek dan tanpa panggilan rekanan, sedangkan pesanan yang
+// sudah terbayar tetap Terkonfirmasi, tetap tampil dengan kode check-in, dan tetap dapat berjalan sampai Selesai
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn paid_order_stays_valid_when_identity_drops_while_new_bookings_are_blocked() {
+    let _g = SERIAL.lock().await;
+    let w = world(true).await;
+    let o = w.offer("active").await;
+    let p = w.patient(Some("approved")).await;
+    let paid = w.book_for(&p, &o, p.owner).await;
+    w.confirm(paid).await;
+    let sid = paid.hyphenated().to_string();
+    let calls = w.fake.calls();
+
+    // Identitas penerima layanan turun ke Menunggu verifikasi (permintaan efektif baru berstatus pending).
+    w.identity(p.account_id, p.owner, "pending").await;
+
+    // Pesanan baru diblokir 3207 tanpa menulis apa pun dan tanpa memanggil rekanan.
+    let writes = w.writes(p.account_id).await;
+    let r = w.book(&p, &key(), &body(p.owner, &o, PRICE)).await;
+    assert_eq!((r.status, rc(&r).as_str()), (409, "3207"), "{}", r.body);
+    assert_eq!(w.writes(p.account_id).await, writes);
+    assert_eq!(w.fake.calls(), calls);
+
+    // Pesanan terbayar tetap berlaku: Terkonfirmasi, kode check-in tetap tampil.
+    let d = w.get(&p, &format!("{PATH}/{sid}")).await;
+    assert_eq!((d.status, rc(&d).as_str()), (200, "0000"), "{}", d.body);
+    assert_eq!(d.json()["data"]["status"], "confirmed", "{}", d.body);
+    assert_eq!(
+        d.json()["data"]["check_in_code"].as_str().map(str::len),
+        Some(8),
+        "{}",
+        d.body
+    );
+    let list = w.get(&p, &format!("{PATH}?status=confirmed")).await;
+    assert_eq!(list.json()["data"]["items"].as_array().unwrap().len(), 1);
+
+    // Layanan berjalan sampai Selesai tanpa terpengaruh status identitas.
+    w.advance(paid, 3, "confirmed", "checked_in", "partner_system")
+        .await;
+    w.advance(paid, 4, "checked_in", "completed", "partner_system")
+        .await;
+    let d = w.get(&p, &format!("{PATH}/{sid}")).await;
+    assert_eq!(d.json()["data"]["status"], "completed", "{}", d.body);
+}

@@ -10253,6 +10253,7 @@
           "gateway_order_ref",
           "b2b_invoice_id",
           "invoice_number",
+          "method_display_name",
           "attempt"
         ],
         "properties": {
@@ -10271,6 +10272,11 @@
           "invoice_number": {
             "type": "string",
             "example": "IV-270301-ABCDEF"
+          },
+          "method_display_name": {
+            "type": "string",
+            "description": "Nama metode seperti di daftar metode yang dipilih HR (nama tampilan tarif terkunci percobaan ini).",
+            "example": "Virtual Account Bank Contoh"
           }
         }
       },

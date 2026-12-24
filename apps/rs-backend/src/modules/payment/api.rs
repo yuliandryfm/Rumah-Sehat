@@ -183,3 +183,13 @@ pub async fn corporate_method_fees_at(
 ) -> Result<Vec<MethodFee>, FeeSettingError> {
     super::fee_service::corporate_fees_at(conn, at).await
 }
+
+/// Nama tampilan tarif `fee_id` yang terkunci pada percobaan pembayaran (nama metode yang dilihat pembayar saat memilih;
+/// TD-1741). Tarif terhapus lunak tetap dibaca karena ini rujukan historis; `None` bila ID tidak dikenal. Tidak menulis
+/// apa pun.
+pub async fn locked_method_display_name(
+    conn: &mut sqlx::PgConnection,
+    fee_id: foundation::Uuid,
+) -> Result<Option<String>, sqlx::Error> {
+    super::fee_repo::display_name_of(conn, fee_id).await
+}
