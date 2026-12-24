@@ -1,0 +1,40 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT s.status AS \"status?\", s.version AS \"version?\"\n               FROM app.refund r\n               LEFT JOIN app.refund_state s ON s.refund_id = r.id\n               WHERE r.id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "status?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "refund_state",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "version?",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "refund_state",
+            "name": "version"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      true,
+      true
+    ]
+  },
+  "hash": "d5692494c810610200744e5f7eb93f8d63c803f3ddf6a202fbfaabd9c94a6125"
+}

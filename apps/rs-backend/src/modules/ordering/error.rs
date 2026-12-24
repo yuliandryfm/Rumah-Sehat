@@ -38,6 +38,10 @@ pub enum OrderingError {
     StatusConflict,
     /// Pembatalan pasien saat instruksi pembayaran pesanan masih berlaku (409 `3227`, KEPUTUSAN-2240).
     PaymentInProgress,
+    /// Nominal refund yang dikonfirmasi pasien berbeda dari perhitungan server (409 `3230`, US-805 AC1/AC3).
+    RefundAmountChanged,
+    /// Pembatalan pesanan yang sudah dibayar setelah jadwal dimulai (409 `3231`, US-805).
+    ScheduleStarted,
     /// Harga bayar atau parameter PB-07 belum tersedia (503 `9003`, KU-08 / gagal-tertutup).
     Unavailable,
     /// Batas laju atau masa jeda pemesanan konsultasi (429 `1006`, ADR-038 butir 13).
@@ -72,6 +76,8 @@ impl fmt::Display for OrderingError {
             Self::NotBookable => f.write_str("layanan belum dapat dipesan"),
             Self::StatusConflict => f.write_str("konflik status"),
             Self::PaymentInProgress => f.write_str("instruksi pembayaran masih berlaku"),
+            Self::RefundAmountChanged => f.write_str("nominal refund berubah"),
+            Self::ScheduleStarted => f.write_str("jadwal sudah dimulai"),
             Self::Unavailable => f.write_str("harga atau parameter belum tersedia"),
             Self::RateLimited => f.write_str("batas laju"),
             Self::ConsultationUnpaidLimit => f.write_str("batas pesanan konsultasi menunggu bayar"),
@@ -102,6 +108,8 @@ impl ApiError for OrderingError {
             Self::NotBookable => codes::ORDER_PAYMENT_NOT_READY,
             Self::StatusConflict => codes::STATUS_CONFLICT,
             Self::PaymentInProgress => codes::ORDER_PAYMENT_IN_PROGRESS,
+            Self::RefundAmountChanged => codes::ORDER_REFUND_AMOUNT_CHANGED,
+            Self::ScheduleStarted => codes::ORDER_SCHEDULE_STARTED,
             Self::RateLimited => codes::RATE_LIMITED,
             Self::ConsultationUnpaidLimit => codes::CONSULTATION_UNPAID_LIMIT,
             Self::Unavailable | Self::Database => codes::UNAVAILABLE,
@@ -138,6 +146,9 @@ mod tests {
             (OrderingError::NotBookable, "3213", 409),
             (OrderingError::StatusConflict, "3005", 409),
             (OrderingError::PaymentInProgress, "3227", 409),
+            // US-805: pembatalan sesudah bayar
+            (OrderingError::RefundAmountChanged, "3230", 409),
+            (OrderingError::ScheduleStarted, "3231", 409),
             // ADR-038 butir 13 (batas laju/jeda 1006, batas pesanan menunggu bayar 3226)
             (OrderingError::RateLimited, "1006", 429),
             (OrderingError::ConsultationUnpaidLimit, "3226", 409),

@@ -15,6 +15,18 @@ pub(super) fn refund_queue() -> Policy {
     Policy::rs_admin(&[AdminSubRole::Finance])
 }
 
+/// Laporan transaksi pasien dan ringkasannya (US-811 AC1; test-plan TC-US-811-2): Keuangan dan Super Admin membaca.
+/// Sub-peran lain `403` (tercatat middleware), realm lain `401`. Layanan Pelanggan (hanya pesanan terkait klaim atau
+/// tiket miliknya) menunggu modul klaim (US-807), jadi belum diberi akses.
+pub(super) fn transaction_report() -> Policy {
+    Policy::rs_admin(&[AdminSubRole::Finance, AdminSubRole::SuperAdmin])
+}
+
+/// Ekspor CSV laporan transaksi pasien (US-811 AC3 "Keuangan mengekspor", E-12): hanya Keuangan; Super Admin ditolak.
+pub(super) fn transaction_export() -> Policy {
+    Policy::rs_admin(&[AdminSubRole::Finance])
+}
+
 /// Pembayaran pesanan pasien (`/patient/v1/clinic-lab-registrations/{order_id}/payment-*`, `/patient/v1/payment-
 /// simulations`, US-802 slice 2): hanya akun berjenis pasien. Kepemilikan pesanan diperiksa per objek di service (KU-03:
 /// milik akun lain = 404).

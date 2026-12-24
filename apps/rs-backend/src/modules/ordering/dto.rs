@@ -4,6 +4,7 @@
 
 use super::domain::{OrderStatus, RegistrationKind};
 use super::service::OrderView;
+use crate::modules::payment::api as payment;
 use crate::openapi::envelope_schema;
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
@@ -201,8 +202,117 @@ pub(super) struct RegistrationDto {
     /// instruksi pembayaran (VA/QRIS) yang masih berlaku. Selama instruksi masih berlaku `false`; tombol batal
     /// disembunyikan (KEPUTUSAN-2030).
     pub(super) can_cancel: bool,
+    /// `true` = pasien dapat membatalkan pesanan yang sudah dibayar sekarang: status `confirmed` dan jadwal belum mulai
+    /// (US-805). Pembatalan lewat `GET .../cancellation-terms` (nominal refund) lalu `POST .../cancel-paid`.
+    pub(super) can_cancel_paid: bool,
+    /// Refund terbaru pesanan ini (US-806, US-808); `null` bila tidak ada refund.
+    #[schema(required)]
+    pub(super) refund: Option<RegistrationRefundDto>,
     #[schema(format = DateTime)]
     pub(super) created_at: String,
+}
+
+/// Status refund bagi pasien. `handling` = sedang ditangani Ruang Sehat (refund gagal dieksekusi atau perlu dicek; pasien
+/// diberi tahu bahwa refund sedang ditangani, AB-32).
+#[derive(Debug, Clone, Copy, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum RefundStatusDto {
+    /// Diproses.
+    Processing,
+    /// Berhasil.
+    Succeeded,
+    /// Sedang ditangani Ruang Sehat.
+    Handling,
+}
+
+impl From<payment::PatientRefundStatus> for RefundStatusDto {
+    fn from(s: payment::PatientRefundStatus) -> Self {
+        match s {
+            payment::PatientRefundStatus::Processing => Self::Processing,
+            payment::PatientRefundStatus::Succeeded => Self::Succeeded,
+            payment::PatientRefundStatus::Handling => Self::Handling,
+        }
+    }
+}
+
+/// Refund satu pesanan untuk pasien. Tanpa rincian kewajiban rekanan dan referensi penyedia.
+#[derive(Debug, Serialize, ToSchema)]
+pub(super) struct RegistrationRefundDto {
+    pub(super) status: RefundStatusDto,
+    /// Nominal yang dikembalikan (Rupiah).
+    #[schema(minimum = 1, example = 105000)]
+    pub(super) amount_idr: i64,
+    /// Refund dibuat.
+    #[schema(format = DateTime)]
+    pub(super) created_at: String,
+    /// Status terakhir berubah.
+    #[schema(format = DateTime)]
+    pub(super) updated_at: String,
+}
+
+/// Isian pembatalan pesanan yang sudah dibayar (US-805 AC1, AC3).
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct CancelPaidRequest {
+    /// Nominal refund yang dilihat dan dikonfirmasi pasien (`refund.amount_idr` dari `GET .../cancellation-terms`);
+    /// 0 = pasien menyetujui pembatalan tanpa refund (RF-02). Berbeda dari perhitungan server = `3230`.
+    #[schema(minimum = 0, maximum = 999_999_999_999_i64, example = 105000)]
+    pub(super) accepted_refund_idr: i64,
+}
+
+/// Rincian refund bila pasien membatalkan sekarang.
+#[derive(Debug, Serialize, ToSchema)]
+pub(super) struct RefundTermsDto {
+    /// `true` = RF-01 (refund); `false` = RF-02 (sisa waktu kurang dari PB-01 atau harga layanan Rp0, tanpa refund).
+    pub(super) eligible: bool,
+    /// Nominal yang dikembalikan (harga layanan; biaya transaksi non-QRIS tidak kembali); 0 bila tidak ada refund.
+    #[schema(minimum = 0, example = 105000)]
+    pub(super) amount_idr: i64,
+    /// Batas pembatalan berbayar-kembali dalam jam sebelum jadwal (PB-01 yang berlaku saat harga dikunci, AB-17).
+    #[schema(minimum = 1, example = 24)]
+    pub(super) window_hours: i64,
+    /// Batas pembatalan dengan refund = mulai jadwal dikurangi PB-01. Pembatalan sesudahnya tanpa refund.
+    #[schema(format = DateTime)]
+    pub(super) cutoff_at: String,
+}
+
+/// Syarat pembatalan pesanan yang sudah dibayar (US-805 AC1, AC3, AC4).
+#[derive(Debug, Serialize, ToSchema)]
+pub(super) struct CancellationTermsDto {
+    #[schema(example = "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2d")]
+    pub(super) order_id: String,
+    /// `true` = pesanan dapat dibatalkan sekarang (`confirmed`, jadwal belum mulai); `false` = tombol batal tidak tersedia.
+    pub(super) can_cancel: bool,
+    /// Mulai jadwal.
+    #[schema(format = DateTime)]
+    pub(super) scheduled_start_at: String,
+    /// Rincian refund; `null` bila `can_cancel` false.
+    #[schema(required)]
+    pub(super) refund: Option<RefundTermsDto>,
+}
+
+impl CancellationTermsDto {
+    pub(super) fn from_terms(
+        order_id: foundation::Uuid,
+        t: super::cancel_paid::PaidTerms,
+    ) -> Result<Self, DtoError> {
+        Ok(Self {
+            order_id: order_id.hyphenated().to_string(),
+            can_cancel: t.can_cancel,
+            scheduled_start_at: ts(t.schedule_start_at)?,
+            refund: t
+                .refund
+                .map(|r| {
+                    Ok::<_, DtoError>(RefundTermsDto {
+                        eligible: r.eligible,
+                        amount_idr: r.amount_idr,
+                        window_hours: r.window_hours,
+                        cutoff_at: ts(r.cutoff_at)?,
+                    })
+                })
+                .transpose()?,
+        })
+    }
 }
 
 impl RegistrationDto {
@@ -232,6 +342,18 @@ impl RegistrationDto {
             payment_due_at: v.payment_due_at.map(ts).transpose()?,
             check_in_code: v.check_in_code,
             can_cancel: v.can_cancel,
+            can_cancel_paid: v.can_cancel_paid,
+            refund: v
+                .refund
+                .map(|r| {
+                    Ok::<_, DtoError>(RegistrationRefundDto {
+                        status: r.status.into(),
+                        amount_idr: r.amount_idr,
+                        created_at: ts(r.created_at)?,
+                        updated_at: ts(r.updated_at)?,
+                    })
+                })
+                .transpose()?,
             created_at: ts(v.created_at)?,
         })
     }
@@ -241,6 +363,12 @@ envelope_schema!(
     /// Bentuk dokumentasi respons pendaftaran (dibuat atau kiriman ulang).
     RegistrationEnvelope {
         data: RegistrationDto
+    }
+);
+envelope_schema!(
+    /// Bentuk dokumentasi respons syarat pembatalan pesanan yang sudah dibayar.
+    CancellationTermsEnvelope {
+        data: CancellationTermsDto
     }
 );
 envelope_schema!(

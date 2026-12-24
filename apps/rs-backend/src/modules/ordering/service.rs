@@ -125,6 +125,11 @@ pub(super) struct OrderView {
     /// Pasien dapat membatalkan sekarang (KEPUTUSAN-2030, TD-1162): aturan yang sama dengan `POST .../cancel`
     /// ([`super::cancel::patient_may_cancel`]). Diisi [`decorate`].
     pub(super) can_cancel: bool,
+    /// Pasien dapat membatalkan pesanan yang sudah dibayar sekarang (US-805, `POST .../{order_id}/cancel-paid`):
+    /// aturan yang sama dengan [`super::cancel_paid::patient_may_cancel_paid`]. Diisi [`decorate`].
+    pub(super) can_cancel_paid: bool,
+    /// Refund terbaru pesanan ini (US-806, US-808) dari modul `payment`; `None` bila belum ada. Diisi [`decorate`].
+    pub(super) refund: Option<payment::PatientRefundSummary>,
 }
 
 pub(super) fn profile_err(e: ProfileError) -> OrderingError {
@@ -714,6 +719,8 @@ fn view(r: repo::OrderRow, partner: Option<PartnerCard>) -> Result<OrderView, Or
         care_recipient_name: None,
         total_paid_idr: None,
         can_cancel: false,
+        can_cancel_paid: false,
+        refund: None,
     })
 }
 
@@ -748,10 +755,17 @@ async fn decorate(
         payment::patient_orders_with_active_instruction(ctx.pool, &cancellable, ctx.clock.now())
             .await
             .map_err(|_| OrderingError::Database)?;
+    let refunds = payment::patient_order_refunds(ctx.pool, &order_ids)
+        .await
+        .map_err(|_| OrderingError::Database)?;
+    let now = ctx.clock.now();
     for v in views.iter_mut() {
         v.care_recipient_name = v.care_recipient_id.and_then(|id| names.get(&id).cloned());
         v.total_paid_idr = totals.get(&v.order_id).copied();
         v.can_cancel = super::cancel::patient_may_cancel(v.status, blocked.contains(&v.order_id));
+        v.can_cancel_paid =
+            super::cancel_paid::patient_may_cancel_paid(v.status, now, v.scheduled_start_at);
+        v.refund = refunds.get(&v.order_id).copied();
     }
     Ok(())
 }
@@ -911,6 +925,18 @@ pub async fn care_recipient_has_paid_open_order_in_tx(
     care_recipient_id: Uuid,
 ) -> Result<bool, OrderingError> {
     repo::care_recipient_has_order_in(conn, care_recipient_id, &OrderStatus::paid_and_open_codes())
+        .await
+        .map_err(repo_err)
+}
+
+/// US-207 AC3: pasien `patient_id` masih punya pesanan yang sudah dibayar dan belum selesai (status yang sama dengan
+/// [`care_recipient_has_paid_open_order_in_tx`], semua penerima layanan pasien itu). Dipanggil modul `identity` di
+/// transaksi penonaktifan sesudah baris akun dikunci; penonaktifan ditolak selama hasilnya `true`.
+pub async fn patient_has_paid_open_order_in_tx(
+    conn: &mut sqlx::PgConnection,
+    patient_id: Uuid,
+) -> Result<bool, OrderingError> {
+    repo::patient_has_order_in(conn, patient_id, &OrderStatus::paid_and_open_codes())
         .await
         .map_err(repo_err)
 }

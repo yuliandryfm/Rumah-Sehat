@@ -64,6 +64,10 @@ pub(super) enum OrderStatus {
     Completed,
 }
 
+/// Status "Berlangsung" pesanan konsultasi (seed `order_status_transition`, migrasi 20261224610000); bukan bagian
+/// dari [`OrderStatus`] karena hanya jenis konsultasi yang memilikinya.
+pub(super) const CONSULTATION_IN_PROGRESS: &str = "in_progress";
+
 impl OrderStatus {
     pub(super) const ALL: [Self; 9] = [
         Self::AwaitingPayment,
@@ -106,12 +110,16 @@ impl OrderStatus {
         matches!(self, Self::Confirmed | Self::CheckedIn)
     }
 
-    /// Kode status [`Self::is_paid_and_open`] untuk filter SQL.
+    /// Kode status [`Self::is_paid_and_open`] untuk filter SQL, ditambah "Berlangsung" milik pesanan konsultasi
+    /// (`in_progress`, KEPUTUSAN-2660): sesi konsultasi yang sudah dibayar dan sedang berjalan belum selesai, sehingga
+    /// ikut menahan penghapusan anggota keluarga (US-109 AC2). Pesanan konsultasi "Terkonfirmasi" sudah tercakup
+    /// karena kueri tidak membedakan jenis pesanan.
     pub(super) fn paid_and_open_codes() -> Vec<String> {
         Self::ALL
             .into_iter()
             .filter(|s| s.is_paid_and_open())
             .map(|s| s.as_str().to_string())
+            .chain(std::iter::once(CONSULTATION_IN_PROGRESS.to_string()))
             .collect()
     }
 }
@@ -311,7 +319,11 @@ mod tests {
     fn only_confirmed_and_checked_in_are_paid_and_open() {
         assert_eq!(
             OrderStatus::paid_and_open_codes(),
-            vec!["confirmed".to_string(), "checked_in".to_string()]
+            vec![
+                "confirmed".to_string(),
+                "checked_in".to_string(),
+                "in_progress".to_string()
+            ]
         );
         for s in [
             OrderStatus::AwaitingPayment,

@@ -185,6 +185,23 @@ pub async fn session_of_order(
         .map(session))
 }
 
+/// Sesi pesanan-pesanan `order_ids` (riwayat konsultasi pasien, US-310 AC1), tanpa isi keluhan. Pesanan tanpa sesi tidak
+/// ikut hasil. Kepemilikan pesanan diperiksa pemanggil.
+pub async fn sessions_of_orders(
+    conn: &mut PgConnection,
+    order_ids: &[Uuid],
+) -> Result<Vec<Session>, ConsultationError> {
+    if order_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    Ok(repo::sessions_of_orders(conn, order_ids)
+        .await
+        .map_err(db)?
+        .into_iter()
+        .map(session)
+        .collect())
+}
+
 /// Hasil pembanding keluhan kiriman ulang.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ComplaintComparison {

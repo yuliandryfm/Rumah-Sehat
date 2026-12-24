@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.partner_obligation_state (partner_obligation_id, status, version) VALUES ($1, 'open', 1)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "3a049dadd11ee15c26ac77d850f893ec96cd44a50b14201ceb4b52a9f6c3bd4d"
+}

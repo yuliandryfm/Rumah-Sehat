@@ -74,6 +74,8 @@ export const RC = {
   nakesSudahDiputuskan: "3173",
   nakesPengajuanBerubah: "3174",
   pesananBelumLunas: "3175",
+  nominalRefundBerubah: "3230",
+  jadwalSudahDimulai: "3231",
   fakturPajakMasihBerlaku: "3260",
   kehadiranBelumTersedia: "3290",
   kehadiranSebelumHariLayanan: "3291",

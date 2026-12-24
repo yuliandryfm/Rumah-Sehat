@@ -200,6 +200,8 @@ export const ERROR_CODES: Readonly<Record<string, { readonly http: number; reado
   "3227": { http: 409, message: "Pembayaran pesanan ini masih berjalan. Selesaikan pembayaran atau tunggu sampai batas waktunya berakhir sebelum membatalkan" },
   "3228": { http: 409, message: "Persetujuan pemrosesan data Anda sudah ditarik. Berikan persetujuan kembali untuk mengubah data" },
   "3229": { http: 409, message: "Pemrosesan data Anda sedang dibatasi sehingga data belum dapat diubah" },
+  "3230": { http: 409, message: "Nominal pengembalian dana berubah. Periksa nominal terbaru lalu konfirmasi pembatalan" },
+  "3231": { http: 409, message: "Jadwal layanan sudah dimulai sehingga pesanan tidak dapat dibatalkan" },
   "3260": { http: 409, message: "Invoice ini sudah punya nomor faktur pajak yang berlaku. Batalkan nomor itu dulu sebelum mencatat nomor baru" },
   "3290": { http: 409, message: "Kehadiran peserta tersedia setelah pesanan terjadwal" },
   "3291": { http: 409, message: "Kehadiran baru dapat dicatat mulai hari pelaksanaan" },

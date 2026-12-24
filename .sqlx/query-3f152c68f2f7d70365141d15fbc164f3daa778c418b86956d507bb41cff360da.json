@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT s.refund_id FROM app.refund_state s WHERE s.status = 'processing' AND NOT EXISTS (SELECT 1 FROM app.refund_execution_attempt a WHERE a.refund_id = s.refund_id AND a.created_at >= s.updated_at) ORDER BY s.updated_at, s.refund_id LIMIT $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "refund_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "refund_state",
+            "name": "refund_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "3f152c68f2f7d70365141d15fbc164f3daa778c418b86956d507bb41cff360da"
+}

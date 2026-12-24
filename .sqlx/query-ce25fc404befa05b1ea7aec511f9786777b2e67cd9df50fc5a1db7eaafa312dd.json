@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT refund_id FROM app.refund_state WHERE status = 'processing' AND updated_at <= $1 ORDER BY updated_at, refund_id LIMIT $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "refund_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "refund_state",
+            "name": "refund_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Timestamptz",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "ce25fc404befa05b1ea7aec511f9786777b2e67cd9df50fc5a1db7eaafa312dd"
+}

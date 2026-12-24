@@ -509,6 +509,15 @@ tests = [
   "apps/rs-backend/tests/audit_log_http.rs::auditor_exports_the_filtered_rows_as_masked_csv_with_neutralised_formulas",
 ]
 
+# E-12 ekspor CSV laporan transaksi pasien oleh Keuangan (US-811 AC3): filter dan jumlah baris, tanpa isi baris; ditulis
+# sebelum berkas dikirim.
+[[emitter]]
+file = "apps/rs-backend/src/modules/payment/transaction_report.rs"
+codes = ["E12"]
+tests = [
+  "apps/rs-backend/tests/payment_transaction_report.rs::finance_exports_the_filtered_transactions_as_safe_csv_and_the_export_is_recorded",
+]
+
 # E-05 tiket keluhan (US-1103/US-1104, KEPUTUSAN-580): staf membuka isi tiket (berhasil, di-commit sebelum isi
 # didekripsi, tanpa teks pesan) dan pasien mencoba membuka atau membalas tiket pasien lain (hasil gagal, KU-03).
 [[emitter]]
@@ -843,6 +852,23 @@ codes = ["E09"]
 tests = [
   "apps/rs-backend/tests/payment_patient_registration.rs::patient_cancels_an_unpaid_registration_and_other_states_or_owners_are_refused",
   "apps/rs-backend/tests/payment_patient_registration.rs::cancel_waits_for_an_active_payment_instruction_and_late_funds_stay_unconfirmed",
+]
+
+[[emitter]]
+file = "apps/rs-backend/src/modules/ordering/cancel_paid.rs"
+codes = ["E09"]
+tests = [
+  "apps/rs-backend/tests/payment_refund_cancellation.rs::patient_cancels_a_paid_registration_and_gets_a_refund_that_is_executed",
+  "apps/rs-backend/tests/payment_refund_cancellation.rs::cancelling_inside_pb_01_needs_a_confirmation_of_zero_and_creates_no_refund",
+]
+
+[[emitter]]
+file = "apps/rs-backend/src/modules/payment/refund.rs"
+codes = ["E08"]
+tests = [
+  "apps/rs-backend/tests/payment_refund_cancellation.rs::patient_cancels_a_paid_registration_and_gets_a_refund_that_is_executed",
+  "apps/rs-backend/tests/payment_refund_cancellation.rs::a_failed_refund_waits_for_finance_and_is_requeued_with_the_same_idempotency_key",
+  "apps/rs-backend/tests/payment_refund_cancellation.rs::unconfirmed_refunds_become_needs_review_after_pb_19_and_are_never_sent_again",
 ]
 
 [[emitter]]

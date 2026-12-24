@@ -12,6 +12,8 @@
 //! Paket 2: pembatalan oleh akun lain tidak menunggu kunci pesanan pemiliknya (TD-1309); jam pemesanan dibaca ulang
 //! sesudah slot dikunci (TD-1311); job acuan retensi `consultation_unpaid` untuk pesanan kedaluwarsa sesudah sesi
 //! berakhir, termasuk dana terlambat sesudah acuan = `late_unavailable` (TD-1301, TD-1315).
+//! US-310 AC1/AC3 (TD-1306): riwayat konsultasi pasien untuk diri dan anggota keluarga (termasuk yang sudah dihapus),
+//! filter, halaman, dan penolakan penerima layanan akun lain (`3001` + E-05 hasil gagal).
 //! Tanpa variabel database, test GAGAL (tidak dilewati).
 #![allow(
     clippy::unwrap_used,
@@ -23,6 +25,7 @@
 mod audit_support;
 mod common;
 
+use authz::{DenialAuditor, DenialSink};
 use common::{PASIEN_AUD, PASIEN_ISS, Resp, TestKeys, token};
 use crypto::{
     Container, CryptoError, DataKey, DataKeyFuture, DataKeyRecord, DataKeyring, GeneratedDek,
@@ -30,6 +33,7 @@ use crypto::{
 };
 use foundation::{Clock, FixedClock, Idr, Sensitive, SystemClock, Uuid, new_id};
 use observability::EnvSource;
+use rs_backend::access_audit::AuditDenialRecorder;
 use rs_backend::app::{AppServices, AppState};
 use rs_backend::modules::ordering::api::{
     ConsultationBooking, ConsultationBookingLimits, sweep_consultation_unpaid_anchors,
@@ -240,7 +244,12 @@ async fn world_with(limits: Option<ConsultationBookingLimits>, clock: Arc<dyn Cl
     );
     let auth = common::auth_state(&keys, Arc::new(SystemClock));
     let directory = common::account_directory(app.clone());
-    let addr = common::spawn_app(state, auth, directory.clone(), directory).await;
+    // Penolakan atas data sensitif ditulis E-05 hasil gagal oleh perekam sungguhan (US-310, KU-03).
+    let recorder: Arc<dyn DenialAuditor> =
+        Arc::new(AuditDenialRecorder::new(app.clone(), Arc::new(SystemClock)));
+    let denials = DenialSink::start(64, 1, Some(recorder)).unwrap();
+    let addr =
+        common::spawn_app_with_denials(state, auth, directory.clone(), directory, denials).await;
     World {
         addr,
         keys,
@@ -1752,4 +1761,227 @@ async fn expired_unpaid_sessions_are_anchored_only_after_they_end() {
     assert!(anchors_of(&w, order_b).await.is_empty());
     assert_eq!(anchors_of(&w, order_c).await, cancelled);
     assert_eq!(anchors_of(&w, order_a).await, expected);
+}
+
+impl World {
+    /// Anggota keluarga (anak) pasien `p` dengan identitas disetujui (syarat memesan, US-107).
+    async fn family_member(&self, p: &Patient) -> Uuid {
+        let id = new_id();
+        sqlx::query(
+            "INSERT INTO app.care_recipient (id, patient_id, is_account_owner, relationship, full_name, birth_date, sex) \
+             SELECT $1, pt.id, false, 'child', 'Anak Konsultasi Sintetis', DATE '2015-01-01', 'male' \
+               FROM app.patient pt WHERE pt.account_id = $2",
+        )
+        .bind(id)
+        .bind(p.account_id)
+        .execute(&self.app)
+        .await
+        .unwrap();
+        self.approved_identity(p.account_id, id).await;
+        id
+    }
+
+    /// Riwayat konsultasi pasien `p` dengan query `query` (tanpa `?`).
+    async fn history(&self, p: &Patient, query: &str) -> Resp {
+        let path = if query.is_empty() {
+            BOOK.to_string()
+        } else {
+            format!("{BOOK}?{query}")
+        };
+        let r = self.get(p, &path).await;
+        assert_eq!(r.header("cache-control"), Some("no-store"));
+        r
+    }
+
+    /// Event E-05 di `audit_outbox` untuk subjek `subject`.
+    async fn e05_of_subject(&self, subject: Uuid) -> Vec<Value> {
+        sqlx::query_scalar(
+            "SELECT payload FROM app.audit_outbox \
+              WHERE payload ->> 'event_code' = 'e_05' AND payload -> 'subjects' -> 0 ->> 'subject_id' = $1",
+        )
+        .bind(subject.hyphenated().to_string())
+        .fetch_all(&self.relay)
+        .await
+        .unwrap()
+    }
+}
+
+fn history_orders(r: &Resp) -> Vec<String> {
+    r.json()["data"]["items"]
+        .as_array()
+        .unwrap_or_else(|| panic!("bukan halaman: {}", r.body))
+        .iter()
+        .map(|i| i["order_id"].as_str().unwrap().to_string())
+        .collect()
+}
+
+// trace: US-310 AC1 (daftar sesi diri atau anggota keluarga dengan tanggal, tenaga kesehatan, jenis, status;
+// TC-US-310-1), AC3 (anggota keluarga yang sudah dihapus tetap dapat dilihat; TC-US-310-5), KU-03 (penerima layanan
+// akun lain = 3001 + E-05 hasil gagal; TC-US-310-4), KEPUTUSAN-07 (daftar ringkas tanpa E-05 berhasil)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn patient_sees_consultation_history_for_self_and_family_but_never_for_another_account() {
+    let w = world(Some(LIMITS)).await;
+    let p = w.patient().await;
+    let q = w.patient().await;
+    let f = w.health_worker("doctor", 365).await;
+    let child = w.family_member(&p).await;
+
+    // Belum ada sesi: halaman kosong.
+    let r = w.history(&p, "").await;
+    assert_eq!((r.status, rc(&r).as_str()), (200, "0000"), "{}", r.body);
+    assert!(history_orders(&r).is_empty());
+    assert_eq!(r.json()["data"]["has_more"], false);
+
+    // Sesi diri sendiri dibayar (Terkonfirmasi); sesi anak dengan keluhan menunggu bayar; sesi pasien lain.
+    let slot_self = w.slot(f.health_worker_id, 120).await;
+    let own = order_of(&w.book(&p, f.health_worker_id, slot_self).await);
+    let reference = w.pay_qris(&p, own).await;
+    w.notify(&reference, PRICE).await;
+    assert_eq!(w.status(own).await.0, "confirmed");
+    let slot_child = w.slot(f.health_worker_id, 240).await;
+    let mut req = body(&p, f.health_worker_id, slot_child, Some(COMPLAINT), PRICE);
+    req["care_recipient_id"] = json!(child.hyphenated().to_string());
+    let r = w.book_with(&p, new_id(), &req).await;
+    assert_eq!((r.status, rc(&r).as_str()), (201, "0000"), "{}", r.body);
+    let for_child = order_of(&r);
+    let slot_other = w.slot(f.health_worker_id, 360).await;
+    let foreign = order_of(&w.book(&q, f.health_worker_id, slot_other).await);
+
+    // AC1: semua sesi milik akun, terbaru dulu, dengan tanggal, tenaga kesehatan, jenis, dan status.
+    let r = w.history(&p, "").await;
+    assert_eq!((r.status, rc(&r).as_str()), (200, "0000"), "{}", r.body);
+    common::assert_sukses("GET", "/patient/v1/consultation-bookings");
+    assert_eq!(history_orders(&r), [for_child.to_string(), own.to_string()]);
+    assert!(
+        !r.body.contains(COMPLAINT),
+        "keluhan tidak boleh ke riwayat"
+    );
+    assert!(!r.body.contains(&foreign.to_string()));
+    let items = r.json()["data"]["items"].clone();
+    let (c, o) = (&items[0], &items[1]);
+    assert_eq!(c["status"], "awaiting_payment");
+    assert_eq!(o["status"], "confirmed");
+    assert_eq!(c["care_recipient_id"], child.hyphenated().to_string());
+    assert_eq!(c["care_recipient_name"], "Anak Konsultasi Sintetis");
+    assert_eq!(o["care_recipient_name"], "Pasien Konsultasi Sintetis");
+    for item in [c, o] {
+        assert_eq!(item["consultation_mode"], "chat");
+        assert_eq!(item["duration_minutes"], 30);
+        assert_eq!(item["price_idr"], PRICE);
+        assert_eq!(
+            item["health_worker"]["id"],
+            f.health_worker_id.hyphenated().to_string()
+        );
+        assert_eq!(item["health_worker"]["full_name"], "Nakes Sintetis");
+        assert_eq!(item["health_worker"]["profession"], "doctor");
+        assert!(
+            item["clinic"]["display_name"]
+                .as_str()
+                .unwrap()
+                .starts_with("Klinik Konsultasi")
+        );
+        assert!(item["scheduled_start_at"].as_str().is_some());
+        assert!(item.get("chief_complaint").is_none());
+    }
+
+    // Memilih diri sendiri atau anggota keluarga; filter status.
+    let r = w
+        .history(&p, &format!("care_recipient_id={}", p.owner))
+        .await;
+    assert_eq!(history_orders(&r), [own.to_string()]);
+    let r = w.history(&p, &format!("care_recipient_id={child}")).await;
+    assert_eq!(history_orders(&r), [for_child.to_string()]);
+    let r = w.history(&p, "status=confirmed").await;
+    assert_eq!(history_orders(&r), [own.to_string()]);
+
+    // Halaman keyset: limit 1 → cursor → halaman kedua terakhir; cursor pesanan akun lain = halaman kosong.
+    let r = w.history(&p, "limit=1").await;
+    assert_eq!(history_orders(&r), [for_child.to_string()]);
+    assert_eq!(r.json()["data"]["has_more"], true);
+    let cursor = r.json()["data"]["next_cursor"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let r = w.history(&p, &format!("limit=1&cursor={cursor}")).await;
+    assert_eq!(history_orders(&r), [own.to_string()]);
+    assert_eq!(r.json()["data"]["has_more"], false);
+    let r = w.history(&p, &format!("cursor={foreign}")).await;
+    assert_eq!((r.status, rc(&r).as_str()), (200, "0000"));
+    assert!(history_orders(&r).is_empty());
+
+    // Parameter tidak valid = 1001.
+    for bad in [
+        "limit=0",
+        "limit=101",
+        "care_recipient_id=bukan-uuid",
+        "cursor=bukan-uuid",
+        "status=dibayar",
+        "tidak_dikenal=1",
+    ] {
+        let r = w.history(&p, bad).await;
+        assert_eq!(
+            (r.status, rc(&r).as_str()),
+            (422, "1001"),
+            "{bad}: {}",
+            r.body
+        );
+    }
+
+    // KU-03: pasien lain tidak melihat sesi p, dan penerima layanan p sebagai filter = 3001 yang sama dengan ID acak.
+    let r = w.history(&q, "").await;
+    assert_eq!(history_orders(&r), [foreign.to_string()]);
+    let denied = w.history(&q, &format!("care_recipient_id={child}")).await;
+    let missing = w
+        .history(&q, &format!("care_recipient_id={}", new_id()))
+        .await;
+    assert_eq!((denied.status, rc(&denied).as_str()), (404, "3001"));
+    assert_eq!((missing.status, rc(&missing).as_str()), (404, "3001"));
+    assert!(!denied.body.contains(&child.to_string()));
+    // E-05 hasil gagal atas subjek anak p, pelaku q, ditulis di latar belakang.
+    let mut events = Vec::new();
+    for _ in 0..100 {
+        events = w.e05_of_subject(child).await;
+        if !events.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(events.len(), 1, "{events:?}");
+    audit_support::assert_event_complete(&events[0], "e_05");
+    assert_eq!(events[0]["outcome"], "failure");
+    assert_eq!(events[0]["outcome_reason_code"], "access_denied");
+    assert_eq!(
+        events[0]["actor_account_id"],
+        q.account_id.hyphenated().to_string()
+    );
+    // Daftar ringkas milik sendiri tidak mencatat E-05 berhasil (KEPUTUSAN-07).
+    assert!(w.e05_of_subject(p.owner).await.is_empty());
+
+    // AC3: anggota keluarga dihapus (dan profil tenaga kesehatan dinonaktifkan): riwayatnya tetap dapat dilihat, juga
+    // lewat filter, dengan nama penerima layanan dan tenaga kesehatan.
+    sqlx::query(
+        "UPDATE app.care_recipient SET deleted_at = now(), delete_reason = 'uji riwayat' WHERE id = $1",
+    )
+    .bind(child)
+    .execute(&w.owner)
+    .await
+    .unwrap();
+    sqlx::query(
+        "UPDATE app.health_worker SET deleted_at = now(), delete_reason = 'uji riwayat' WHERE id = $1",
+    )
+    .bind(f.health_worker_id)
+    .execute(&w.owner)
+    .await
+    .unwrap();
+    let r = w.history(&p, "").await;
+    assert_eq!(history_orders(&r), [for_child.to_string(), own.to_string()]);
+    let r = w.history(&p, &format!("care_recipient_id={child}")).await;
+    assert_eq!((r.status, rc(&r).as_str()), (200, "0000"), "{}", r.body);
+    assert_eq!(history_orders(&r), [for_child.to_string()]);
+    let item = &r.json()["data"]["items"][0];
+    assert_eq!(item["care_recipient_name"], "Anak Konsultasi Sintetis");
+    assert_eq!(item["health_worker"]["full_name"], "Nakes Sintetis");
+    // Anggota keluarga yang dihapus tetap milik akun lain bagi q: 3001.
+    let r = w.history(&q, &format!("care_recipient_id={child}")).await;
+    assert_eq!((r.status, rc(&r).as_str()), (404, "3001"));
 }

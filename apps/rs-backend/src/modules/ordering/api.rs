@@ -17,6 +17,10 @@ pub use super::consultation_retention::{
     sweep_consultation_unpaid_anchors,
 };
 pub use super::error::OrderingError;
+pub use super::finance_report::{
+    LockAmounts, ORDER_KINDS, PAID_ORDER_STATUSES, PaidOrder, PaidOrderFilter, PaidOrderPosition,
+    paid_orders_page, price_lock_amounts,
+};
 pub use super::lab_link::{
     LabLinkError, LabRegistrationOwner, PartnerLabRegistration, PatientLabRegistration,
     lab_registration_owner, lab_registrations_of_patient, lock_partner_lab_registration,
@@ -41,6 +45,6 @@ pub use super::reminder::{
 };
 pub use super::service::{
     RegistrationOutbound, ScheduledPaidOrder, care_recipient_has_paid_open_order_in_tx,
-    scheduled_paid_orders,
+    patient_has_paid_open_order_in_tx, scheduled_paid_orders,
 };
 pub use super::slot_holds::active_slot_holds;

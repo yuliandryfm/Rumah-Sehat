@@ -148,6 +148,57 @@ impl From<sqlx::Error> for RefundQueueError {
     }
 }
 
+/// Galat laporan transaksi pasien Keuangan (US-811). Tidak ada kode baru: validasi dan hasil terlalu besar `1001`.
+#[derive(Debug)]
+pub enum TransactionReportError {
+    /// Sub-peran tidak berhak walau lolos middleware (403 `2003`; pertahanan berlapis).
+    Forbidden,
+    /// Parameter kueri tidak valid, atau hasil melebihi batas ringkasan/ekspor (422 `1001`).
+    Validation(Vec<FieldError>),
+    /// PostgreSQL tidak tersedia (503 `9003`).
+    Database,
+    /// Galat tak terduga, termasuk data tidak konsisten dan event E-12 gagal ditulis (500 `9001`).
+    Internal(&'static str),
+}
+
+impl fmt::Display for TransactionReportError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Forbidden => f.write_str("tidak diizinkan"),
+            Self::Validation(_) => f.write_str("data tidak valid"),
+            Self::Database => f.write_str("database tidak tersedia"),
+            Self::Internal(what) => write!(f, "galat internal: {what}"),
+        }
+    }
+}
+
+impl std::error::Error for TransactionReportError {}
+
+impl ApiError for TransactionReportError {
+    fn response_code(&self) -> ResponseCode {
+        match self {
+            Self::Forbidden => codes::FORBIDDEN,
+            Self::Validation(_) => codes::INVALID,
+            Self::Database => codes::UNAVAILABLE,
+            Self::Internal(_) => codes::INTERNAL,
+        }
+    }
+
+    fn field_errors(&self) -> &[FieldError] {
+        match self {
+            Self::Validation(e) => e,
+            _ => &[],
+        }
+    }
+}
+
+impl From<sqlx::Error> for TransactionReportError {
+    fn from(_: sqlx::Error) -> Self {
+        // Teks galat sqlx dapat memuat nilai parameter; tidak diteruskan.
+        Self::Database
+    }
+}
+
 /// Galat pembayaran pesanan pasien (US-802 slice 2). Tidak pernah memuat nominal, referensi DOKU, atau URL.
 #[derive(Debug)]
 pub enum PatientPaymentError {

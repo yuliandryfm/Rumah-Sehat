@@ -93,6 +93,8 @@ export const ITEM_NAV: readonly ItemNav[] = [
   { href: "/rekonsiliasi-pembayaran", label: "Rekonsiliasi pembayaran", labelPendek: "Rekonsiliasi", untuk: ["Keuangan"], aplikasi: "general" },
   // TD-1205 (KEPUTUSAN-2029): dana pasien yang perlu dikembalikan manual sampai mesin refund ada.
   { href: "/refund-pasien", label: "Refund pasien manual", labelPendek: "Refund", untuk: ["Keuangan"], aplikasi: "general" },
+  // US-811 AC1, AC3 (bagian pasien): laporan transaksi pasien; Super Admin membaca, hanya Keuangan mengekspor.
+  { href: "/laporan-transaksi", label: "Laporan transaksi pasien", labelPendek: "Transaksi", untuk: ["Keuangan", "Super Admin"], aplikasi: "general" },
   { href: "/pendaftaran-rekanan", label: "Pendaftaran rekanan", labelPendek: "Pendaftaran", untuk: ["Verifikator"], aplikasi: "partner_portal" },
   { href: "/verifikasi-nakes", label: "Verifikasi tenaga kesehatan", labelPendek: "Tenaga kesehatan", untuk: ["Verifikator"], aplikasi: "practitioner_app" },
   { href: "/rekanan-keuangan", label: "Keuangan rekanan", labelPendek: "Rekanan", untuk: ["Keuangan", "Verifikator"], aplikasi: "partner_portal" },

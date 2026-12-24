@@ -775,6 +775,7 @@ mod tests {
             | "corporate-payment-method-fees"
             | "patient-payment-method-fees"
             | "patient-refund-queue"
+            | "patient-transactions"
             | "tax-settings"
             | "tax-rates"
             | "platform-tax-profiles"
@@ -852,7 +853,9 @@ mod tests {
         // + 2 data diri subjek permintaan perbaikan khusus Petugas PDP (US-1603 AC5: baca, perbaiki; aplikasi Pasien)
         // + 3 pemantauan integrasi rekanan Super Admin atau Verifikator (US-1405: daftar, detail, ubah status)
         // + 1 antrean dana pasien yang perlu dikembalikan manual khusus Keuangan (TD-1205, KEPUTUSAN-2029; aplikasi Umum)
-        assert_eq!(entries.len(), 180);
+        // + 3 laporan transaksi pasien (US-811 AC1, AC3: daftar, ringkasan Keuangan dan Super Admin; ekspor khusus
+        //   Keuangan; aplikasi Umum)
+        assert_eq!(entries.len(), 183);
         for ((method, path), policy) in entries {
             assert!(path.starts_with("/backoffice/v1/"), "{path}");
             // CR-063: setiap endpoint menyatakan aplikasi Back Office-nya (diperiksa terpisah dari sub-peran di bawah).
@@ -902,6 +905,19 @@ mod tests {
                     &Policy::rs_admin(&[authz::AdminSubRole::Auditor]),
                     "{path}"
                 );
+                continue;
+            }
+            // trace: US-811 AC1 (laporan dan ringkasan: Keuangan dan Super Admin), AC3 (ekspor CSV hanya Keuangan,
+            // Super Admin ditolak), TC-US-811-2 (Konten dan Auditor ditolak)
+            if path.starts_with("/backoffice/v1/patient-transactions") {
+                use authz::AdminSubRole::{Finance, SuperAdmin};
+                assert_eq!(method, "GET", "{path}");
+                let expected = if path.ends_with("/export") {
+                    Policy::rs_admin(&[Finance])
+                } else {
+                    Policy::rs_admin(&[Finance, SuperAdmin])
+                };
+                assert_eq!(policy, &expected, "{path}");
                 continue;
             }
             if path.starts_with("/backoffice/v1/audit-") {
@@ -1234,7 +1250,9 @@ mod tests {
         // + 1 batalkan pendaftaran klinik/lab sebelum bayar (PRD §3.6, KEPUTUSAN-2240)
         // + 5 pemesanan sesi konsultasi (US-304, ADR-038: pesan, detail, ringkasan bayar, bayar, bukti pembayaran)
         // + 1 batalkan pesanan konsultasi sebelum bayar (ADR-038 butir 3.5)
-        assert_eq!(entries.len(), 83);
+        // + 2 batalkan pendaftaran klinik/lab sesudah bayar (US-805: syarat pembatalan, batalkan dengan konfirmasi nominal)
+        // + 1 riwayat konsultasi pasien (US-310 AC1, AC3)
+        assert_eq!(entries.len(), 86);
         for ((method, path), policy) in entries {
             assert!(path.starts_with("/patient/v1/"), "{path}");
             match (method.as_str(), path.as_str()) {

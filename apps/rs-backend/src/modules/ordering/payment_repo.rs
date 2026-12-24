@@ -246,3 +246,34 @@ pub(super) async fn lock_breakdown(
     .await
     .map_err(map_db)
 }
+
+/// Fakta harga terkunci untuk rencana refund (US-805, US-806 AC3) dan waktu penguncian (nilai PB-01 yang berlaku saat
+/// pembayaran dibuat, AB-17).
+pub(super) struct LockRefundFactsRow {
+    pub(super) created_at: OffsetDateTime,
+    pub(super) service_partner_total_idr: i64,
+    pub(super) service_margin_total_idr: i64,
+    pub(super) service_price_total_idr: i64,
+    pub(super) shipping_fee_idr: i64,
+    pub(super) transaction_fee_idr: i64,
+    pub(super) total_idr: i64,
+}
+
+/// Harga terkunci `lock_id` milik pesanan `order_id` (`None` bila bukan milik pesanan itu).
+pub(super) async fn lock_refund_facts(
+    conn: &mut PgConnection,
+    order_id: Uuid,
+    lock_id: Uuid,
+) -> Result<Option<LockRefundFactsRow>, RepoError> {
+    sqlx::query_as!(
+        LockRefundFactsRow,
+        "SELECT created_at, service_partner_total_idr, service_margin_total_idr, service_price_total_idr, \
+                shipping_fee_idr, transaction_fee_idr, total_idr \
+           FROM app.order_price_lock WHERE id = $1 AND patient_order_id = $2",
+        lock_id,
+        order_id,
+    )
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(map_db)
+}

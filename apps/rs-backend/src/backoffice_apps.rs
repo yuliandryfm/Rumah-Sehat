@@ -71,6 +71,7 @@ const BY_PREFIX: &[(&str, AdminApp)] = &[
     ("corporate-payment-method-fees", AdminApp::General),
     ("patient-payment-method-fees", AdminApp::General),
     ("patient-refund-queue", AdminApp::General),
+    ("patient-transactions", AdminApp::General),
     ("tax-settings", AdminApp::General),
     ("tax-rates", AdminApp::General),
     ("platform-tax-profiles", AdminApp::General),
@@ -130,6 +131,10 @@ mod tests {
         );
         assert_eq!(
             backoffice_app_scope("GET", "/backoffice/v1/patient-refund-queue"),
+            Some(AdminAppScope::app(AdminApp::General))
+        );
+        assert_eq!(
+            backoffice_app_scope("GET", "/backoffice/v1/patient-transactions/summary"),
             Some(AdminAppScope::app(AdminApp::General))
         );
         assert_eq!(

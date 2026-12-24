@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE app.refund_state SET status = $2, version = $3, updated_at = now() WHERE refund_id = $1 AND version = $3 - 1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "285a1287ca6b90e8a40d6094f4d1286cc908b5b2561b0cf3724b37db7229826a"
+}

@@ -442,9 +442,27 @@ pub async fn spawn_app(
     resolver: Arc<dyn PrincipalResolver>,
     sessions: Arc<dyn SessionGuard>,
 ) -> SocketAddr {
+    spawn_app_with_denials(
+        state,
+        auth,
+        resolver,
+        sessions,
+        DenialSink::start(64, 1, None).unwrap(),
+    )
+    .await
+}
+
+/// Seperti [`spawn_app`], dengan antrean penolakan `denials` milik test (misalnya dengan `AuditDenialRecorder`
+/// supaya E-05 hasil gagal tertulis di `audit_outbox`).
+pub async fn spawn_app_with_denials(
+    state: AppState,
+    auth: AuthState,
+    resolver: Arc<dyn PrincipalResolver>,
+    sessions: Arc<dyn SessionGuard>,
+    denials: DenialSink,
+) -> SocketAddr {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
-    let denials = DenialSink::start(64, 1, None).unwrap();
     let app = build_router(state, auth, resolver, sessions, denials).unwrap();
     tokio::spawn(async move {
         app.serve_with_peer_addr(listener, std::future::pending())

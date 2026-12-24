@@ -511,6 +511,29 @@ pub(super) async fn care_recipient_has_order_in(
     .map_err(map_db)
 }
 
+/// Ada pesanan milik pasien `patient_id` (semua penerima layanannya, termasuk pesanan tanpa penerima) yang statusnya
+/// salah satu dari `statuses` (US-207 AC3). Dibaca di transaksi pemanggil sesudah baris akun pasien dikunci.
+pub(super) async fn patient_has_order_in(
+    conn: &mut PgConnection,
+    patient_id: Uuid,
+    statuses: &[String],
+) -> Result<bool, RepoError> {
+    sqlx::query_scalar!(
+        r#"SELECT EXISTS (
+             SELECT 1
+               FROM app.patient_order o
+               JOIN app.order_state s ON s.patient_order_id = o.id
+              WHERE o.patient_id = $1
+                AND s.status = ANY($2)
+           ) AS "exists!""#,
+        patient_id,
+        statuses,
+    )
+    .fetch_one(conn)
+    .await
+    .map_err(map_db)
+}
+
 /// Pesanan "Terkonfirmasi" yang jadwalnya dalam `(now, horizon]` dan punya lingkup pengingat PB-08 (`keys`, jarak
 /// `lead_secs` detik, berpasangan) yang waktunya sudah tiba, tidak lebih awal dari saat terkonfirmasi, dan belum
 /// diputuskan (US-1002). Jadwal terdekat dulu, paling banyak `fetch` ID. Aturan akhirnya tetap di

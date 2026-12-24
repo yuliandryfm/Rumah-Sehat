@@ -1,0 +1,101 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT created_at, service_partner_total_idr, service_margin_total_idr, service_price_total_idr, shipping_fee_idr, transaction_fee_idr, total_idr FROM app.order_price_lock WHERE id = $1 AND patient_order_id = $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "order_price_lock",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "service_partner_total_idr",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "order_price_lock",
+            "name": "service_partner_total_idr"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "service_margin_total_idr",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "order_price_lock",
+            "name": "service_margin_total_idr"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "service_price_total_idr",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "order_price_lock",
+            "name": "service_price_total_idr"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "shipping_fee_idr",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "order_price_lock",
+            "name": "shipping_fee_idr"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "transaction_fee_idr",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "order_price_lock",
+            "name": "transaction_fee_idr"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "total_idr",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "order_price_lock",
+            "name": "total_idr"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "8bdb1a14f757c0d16d5951374f10d11a380c4acd828193dc1b0715a2396b390f"
+}

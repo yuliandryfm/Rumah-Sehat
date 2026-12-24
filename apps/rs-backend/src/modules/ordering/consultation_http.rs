@@ -2,20 +2,23 @@
 //! Token, status akun, dan sesi ditegakkan middleware `authz`; handler memeriksa sakelar dan batas laju lebih dulu
 //! ([`svc::admit`]), lalu mengurai DTO dan memanggil satu fungsi service. Respons tidak disimpan cache. Keluhan awal
 //! tidak pernah dikembalikan (hanya `has_chief_complaint`) dan tidak digemakan di galat `1001`.
+//! Riwayat konsultasi pasien (`GET`, US-310 AC1/AC3) memakai [`history`].
 
 use super::consultation_cancel as cancel_svc;
 use super::consultation_domain::{self as cdomain, ConsultationRequest};
+use super::consultation_history::{self as history, HistoryItem, HistoryQuery};
 use super::consultation_service::{self as svc, ConsultationCtx, ConsultationView};
 use super::dto::OrderStatusDto;
 use super::error::OrderingError;
 use super::policy;
 use crate::app::AppState;
 use crate::http_support::{ApiFailure, ApiSuccess};
+use crate::modules::practitioner::api::Profession;
 use crate::openapi::{ErrorEnvelope, envelope_schema};
 use authz::{PolicyRouter, Principal};
 use axum::Extension;
-use axum::extract::rejection::JsonRejection;
-use axum::extract::{Json, Path, State};
+use axum::extract::rejection::{JsonRejection, QueryRejection};
+use axum::extract::{Json, Path, Query, State};
 use axum::http::header::CACHE_CONTROL;
 use axum::http::{HeaderMap, HeaderValue};
 use axum::response::{IntoResponse, Response};
@@ -24,7 +27,7 @@ use foundation::{CorrelationId, Uuid};
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
-use utoipa::ToSchema;
+use utoipa::{IntoParams, ToSchema};
 use utoipa_axum::routes;
 
 /// Header kunci idempotensi dari aplikasi (KU-05).
@@ -32,7 +35,7 @@ const IDEMPOTENCY_KEY_HEADER: &str = "idempotency-key";
 
 pub(super) fn patient_router() -> PolicyRouter<AppState> {
     PolicyRouter::new()
-        .routes(policy::patient(), routes!(create_booking))
+        .routes(policy::patient(), routes!(create_booking, list_bookings))
         .routes(policy::patient(), routes!(booking_detail))
         .routes(policy::patient(), routes!(booking_cancel))
 }
@@ -305,6 +308,221 @@ async fn create_booking(
         Success::ok(dto)
     };
     no_store(ApiSuccess(success.with_correlation_id(cid)).into_response())
+}
+
+/// Filter dan halaman riwayat konsultasi (US-310 AC1). Semua opsional; tanpa filter = semua sesi milik akun pemanggil,
+/// termasuk untuk anggota keluarga yang sudah dihapus (AC3).
+#[derive(Debug, Deserialize, IntoParams)]
+#[serde(deny_unknown_fields)]
+#[into_params(parameter_in = Query)]
+pub(super) struct ConsultationHistoryParams {
+    /// Hanya sesi untuk penerima layanan ini: pemilik akun atau anggota keluarganya, termasuk anggota keluarga yang
+    /// sudah dihapus (US-310 AC3). Penerima layanan akun lain atau yang tidak ada = `3001`.
+    #[param(
+        pattern = "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+    )]
+    care_recipient_id: Option<String>,
+    /// Hanya pesanan berstatus ini.
+    status: Option<OrderStatusDto>,
+    /// Cursor dari `data.next_cursor` halaman sebelumnya (UUID).
+    #[param(
+        pattern = "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+    )]
+    cursor: Option<String>,
+    /// Jumlah item (1-100, bawaan 20).
+    #[param(minimum = 1, maximum = 100)]
+    limit: Option<i64>,
+}
+
+/// Jenis tenaga kesehatan di riwayat konsultasi (US-202 AC1).
+#[derive(Debug, Clone, Copy, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum ConsultationHistoryProfessionDto {
+    /// Dokter.
+    Doctor,
+    /// Psikolog.
+    Psychologist,
+    /// Fisioterapis.
+    Physiotherapist,
+    /// Tenaga medis.
+    MedicalStaff,
+}
+
+impl From<Profession> for ConsultationHistoryProfessionDto {
+    fn from(p: Profession) -> Self {
+        match p {
+            Profession::Doctor => Self::Doctor,
+            Profession::Psychologist => Self::Psychologist,
+            Profession::Physiotherapist => Self::Physiotherapist,
+            Profession::MedicalStaff => Self::MedicalStaff,
+        }
+    }
+}
+
+/// Tenaga kesehatan sesi.
+#[derive(Debug, Serialize, ToSchema)]
+pub(super) struct ConsultationHistoryHealthWorkerDto {
+    /// Tenaga kesehatan (UUID).
+    #[schema(example = "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b")]
+    id: String,
+    /// Nama tenaga kesehatan, juga bila profilnya sudah tidak aktif; `null` bila data tidak lagi tersedia.
+    #[schema(required, example = "dr. Contoh Sintetis")]
+    full_name: Option<String>,
+    /// Jenis tenaga kesehatan; `null` bila tidak dikenal.
+    #[schema(required)]
+    profession: Option<ConsultationHistoryProfessionDto>,
+}
+
+/// Klinik penaung tenaga kesehatan sesi (BR-014).
+#[derive(Debug, Serialize, ToSchema)]
+pub(super) struct ConsultationHistoryClinicDto {
+    #[schema(example = "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2e")]
+    id: String,
+    /// Nama tampilan klinik.
+    #[schema(example = "Klinik Rekanan Sehat")]
+    display_name: String,
+}
+
+/// Satu sesi di riwayat konsultasi pasien (US-310 AC1). Tanpa keluhan, catatan, resep, atau chat (detail sesi selesai
+/// menyusul bersama US-305, US-308, US-309).
+#[derive(Debug, Serialize, ToSchema)]
+pub(super) struct ConsultationHistoryItemDto {
+    /// ID pesanan konsultasi (UUID); detail lewat `GET /patient/v1/consultation-bookings/{order_id}`.
+    order_id: String,
+    /// Nomor pesanan.
+    #[schema(example = "RS-270301-2HQ8WN")]
+    order_number: String,
+    /// Status pesanan.
+    status: OrderStatusDto,
+    /// Penerima layanan (UUID); tetap terisi walau anggota keluarga sudah dihapus dari akun (US-310 AC3).
+    #[schema(required)]
+    care_recipient_id: Option<String>,
+    /// Nama penerima layanan, termasuk anggota keluarga yang sudah dihapus (US-310 AC3); `null` bila tidak lagi
+    /// tersedia.
+    #[schema(required, example = "Sari Contoh")]
+    care_recipient_name: Option<String>,
+    /// `chat` | `video`.
+    #[schema(example = "chat")]
+    consultation_mode: String,
+    /// Mulai sesi (ISO 8601); tanggal riwayat.
+    #[schema(format = DateTime)]
+    scheduled_start_at: String,
+    /// Akhir sesi (ISO 8601).
+    #[schema(format = DateTime)]
+    scheduled_end_at: String,
+    /// Durasi sesi (menit).
+    #[schema(example = 30)]
+    duration_minutes: i32,
+    health_worker: ConsultationHistoryHealthWorkerDto,
+    /// Klinik penaung; `null` bila data klinik tidak lagi tersedia.
+    #[schema(required)]
+    clinic: Option<ConsultationHistoryClinicDto>,
+    /// Harga bayar satu sesi (Rupiah, tanpa PPN).
+    #[schema(example = 110000)]
+    price_idr: i64,
+    /// Waktu pesanan dibuat (ISO 8601).
+    #[schema(format = DateTime)]
+    created_at: String,
+}
+
+impl ConsultationHistoryItemDto {
+    fn from_item(v: HistoryItem) -> Result<Self, OrderingError> {
+        Ok(Self {
+            order_id: v.order_id.hyphenated().to_string(),
+            order_number: v.order_number,
+            status: v.status.into(),
+            care_recipient_id: v.care_recipient_id.map(|c| c.hyphenated().to_string()),
+            care_recipient_name: v.care_recipient_name,
+            consultation_mode: v.consultation_mode,
+            scheduled_start_at: ts(v.scheduled_start_at)?,
+            scheduled_end_at: ts(v.scheduled_end_at)?,
+            duration_minutes: v.duration_minutes,
+            health_worker: ConsultationHistoryHealthWorkerDto {
+                id: v.health_worker.id.hyphenated().to_string(),
+                full_name: v.health_worker.full_name,
+                profession: v.health_worker.profession.map(Into::into),
+            },
+            clinic: v.clinic.map(|c| ConsultationHistoryClinicDto {
+                id: c.id.hyphenated().to_string(),
+                display_name: c.display_name,
+            }),
+            price_idr: v.unit_price_idr,
+            created_at: ts(v.created_at)?,
+        })
+    }
+}
+
+envelope_schema!(
+    /// Bentuk dokumentasi respons riwayat konsultasi.
+    ConsultationHistoryEnvelope {
+        page: ConsultationHistoryItemDto,
+        ConsultationHistoryData
+    }
+);
+
+/// Riwayat konsultasi milik pemanggil, pesanan terbaru dulu (US-310 AC1, AC3): tanggal, tenaga kesehatan, jenis, dan
+/// status per sesi, untuk pemilik akun dan anggota keluarganya (termasuk yang sudah dihapus). Daftar ringkas tanpa isi
+/// klinis. Penerima layanan akun lain = `3001` dan percobaannya dicatat E-05 hasil gagal (KU-03).
+#[utoipa::path(
+    get,
+    path = "/patient/v1/consultation-bookings",
+    tag = "consultation-booking",
+    operation_id = "consultation_booking_list",
+    security(("bearer" = [])),
+    params(ConsultationHistoryParams),
+    responses(
+        (status = 200, description = "Riwayat konsultasi milik pemanggil (kosong bila belum ada).", body = ConsultationHistoryEnvelope, content_type = "application/json"),
+        (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 404, description = "3001: penerima layanan tidak ada atau bukan milik akun ini (KU-03).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 422, description = "1001: parameter tidak valid.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
+    )
+)]
+async fn list_bookings(
+    State(state): State<AppState>,
+    Extension(cid): Extension<CorrelationId>,
+    principal: Principal,
+    params: Result<Query<ConsultationHistoryParams>, QueryRejection>,
+) -> Response {
+    let invalid = |field: &str| {
+        OrderingError::Validation(vec![FieldError::new(
+            field,
+            "invalid_format",
+            "Parameter tidak valid",
+        )])
+    };
+    let Query(p) = tri!(&state, cid, params.map_err(|_| invalid("$query")));
+    let uuid = |raw: Option<&str>, field: &str| {
+        raw.map(Uuid::parse_str)
+            .transpose()
+            .map_err(|_| invalid(field))
+    };
+    let care_recipient_id = tri!(
+        &state,
+        cid,
+        uuid(p.care_recipient_id.as_deref(), "care_recipient_id")
+    );
+    let after = tri!(&state, cid, uuid(p.cursor.as_deref(), "cursor"));
+    let q = HistoryQuery {
+        care_recipient_id,
+        status: p.status.map(Into::into),
+        after,
+        limit: p.limit,
+    };
+    let (items, meta) = tri!(
+        &state,
+        cid,
+        history::list(&ctx(&state), &principal, q).await
+    );
+    let data = tri!(
+        &state,
+        cid,
+        items
+            .into_iter()
+            .map(ConsultationHistoryItemDto::from_item)
+            .collect::<Result<Vec<_>, _>>()
+    );
+    no_store(ApiSuccess(Success::page(data, meta).with_correlation_id(cid)).into_response())
 }
 
 /// Detail pesanan sesi konsultasi milik pemanggil. Keluhan awal tidak dikembalikan.

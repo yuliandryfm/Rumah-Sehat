@@ -389,7 +389,7 @@ async fn change_status(
         (status = 401, description = "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 403, description = "2003: bukan Super Admin atau Layanan Pelanggan.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 404, description = "Akun pasien tidak ada.", body = ErrorEnvelope, content_type = "application/json"),
-        (status = 409, description = "3005: akun tidak dapat dinonaktifkan (pendaftaran belum selesai, sudah nonaktif dengan penonaktifan tuntas, atau penonaktifan sebelumnya masih diproses).", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 409, description = "3005: akun tidak dapat dinonaktifkan (pendaftaran belum selesai, sudah nonaktif dengan penonaktifan tuntas, penonaktifan sebelumnya masih diproses, atau pasien masih punya pesanan terbayar yang belum selesai, US-207 AC3).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 413, description = "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 415, description = "Badan bukan application/json.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 422, description = "Alasan kosong atau lebih dari 500 karakter.", body = ErrorEnvelope, content_type = "application/json"),

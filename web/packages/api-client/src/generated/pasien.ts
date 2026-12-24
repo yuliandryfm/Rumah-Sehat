@@ -191,6 +191,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/patient/v1/clinic-lab-registrations/{order_id}/cancel-paid": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Membatalkan pendaftaran yang sudah dibayar (US-805 AC2, AC3; PRD §3.6 "Terkonfirmasi → Dibatalkan pasien"). Pasien
+         *     mengirim nominal refund yang ia lihat dan konfirmasi di `cancellation-terms`. Status menjadi `cancelled_by_patient`,
+         *     penahanan slot dilepas, dan bila nominal > 0 refund RF-01 dibuat otomatis (status refund tampil di `refund`).
+         *     Kiriman ulang atas pesanan yang sudah dibatalkan pasien dijawab pesanan yang sama tanpa efek (`200`, KU-05).
+         *     Rekanan diberi tahu manual oleh tim Ruang Sehat (TD-750(c)).
+         */
+        post: operations["clinic_lab_registration_cancel_paid"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/patient/v1/clinic-lab-registrations/{order_id}/cancellation-terms": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Syarat pembatalan pesanan yang sudah dibayar (US-805 AC1, AC3, AC4): apakah pesanan dapat dibatalkan sekarang dan
+         *     nominal refund yang akan diterima (RF-01: harga layanan tanpa biaya transaksi non-QRIS bila sisa waktu minimal PB-01;
+         *     RF-02: tanpa refund). PB-01 yang dipakai = nilai saat harga dikunci (AB-17). Hanya membaca.
+         */
+        get: operations["clinic_lab_registration_cancellation_terms"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/patient/v1/clinic-lab-registrations/{order_id}/payment-attempts": {
         parameters: {
             query?: never;
@@ -498,7 +542,12 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * Riwayat konsultasi milik pemanggil, pesanan terbaru dulu (US-310 AC1, AC3): tanggal, tenaga kesehatan, jenis, dan
+         *     status per sesi, untuk pemilik akun dan anggota keluarganya (termasuk yang sudah dihapus). Daftar ringkas tanpa isi
+         *     klinis. Penerima layanan akun lain = `3001` dan percobaannya dicatat E-05 hasil gagal (KU-03).
+         */
+        get: operations["consultation_booking_list"];
         put?: never;
         /**
          * Memesan sesi konsultasi online (US-304 AC1, AC3). Slot ditahan sampai batas bayar (PB-07, tidak melewati batas
@@ -1685,6 +1734,34 @@ export interface components {
              */
             time_zone: string;
         };
+        /** @description Isian pembatalan pesanan yang sudah dibayar (US-805 AC1, AC3). */
+        CancelPaidRequest: {
+            /**
+             * Format: int64
+             * @description Nominal refund yang dilihat dan dikonfirmasi pasien (`refund.amount_idr` dari `GET .../cancellation-terms`);
+             *     0 = pasien menyetujui pembatalan tanpa refund (RF-02). Berbeda dari perhitungan server = `3230`.
+             * @example 105000
+             */
+            accepted_refund_idr: number;
+        };
+        /** @description Syarat pembatalan pesanan yang sudah dibayar (US-805 AC1, AC3, AC4). */
+        CancellationTermsDto: {
+            /** @description `true` = pesanan dapat dibatalkan sekarang (`confirmed`, jadwal belum mulai); `false` = tombol batal tidak tersedia. */
+            can_cancel: boolean;
+            /** @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2d */
+            order_id: string;
+            refund: components["schemas"]["RefundTermsDto"] | null;
+            /**
+             * Format: date-time
+             * @description Mulai jadwal.
+             */
+            scheduled_start_at: string;
+        };
+        /** @description Bentuk dokumentasi respons syarat pembatalan pesanan yang sudah dibayar. */
+        CancellationTermsEnvelope: {
+            data: components["schemas"]["CancellationTermsDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
         /**
          * @description Kategori keluhan (US-1103 AC1; CHECK `ck_complaint_ticket_category`).
          * @enum {string}
@@ -2084,6 +2161,105 @@ export interface components {
             data: components["schemas"]["ConsultationBookingDto"];
             metadata: components["schemas"]["SuccessMetadata"];
         };
+        /** @description Klinik penaung tenaga kesehatan sesi (BR-014). */
+        ConsultationHistoryClinicDto: {
+            /**
+             * @description Nama tampilan klinik.
+             * @example Klinik Rekanan Sehat
+             */
+            display_name: string;
+            /** @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2e */
+            id: string;
+        };
+        /** @description `data` daftar berpaginasi kursor, sama dengan `envelope::ItemPage`. */
+        ConsultationHistoryData: {
+            /** @description Apakah masih ada data setelah halaman ini. */
+            has_more: boolean;
+            items: components["schemas"]["ConsultationHistoryItemDto"][];
+            /** @description Cursor halaman berikutnya; `null` bila tidak ada. */
+            next_cursor: string | null;
+        };
+        /** @description Bentuk dokumentasi respons riwayat konsultasi. */
+        ConsultationHistoryEnvelope: {
+            data: components["schemas"]["ConsultationHistoryData"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /** @description Tenaga kesehatan sesi. */
+        ConsultationHistoryHealthWorkerDto: {
+            /**
+             * @description Nama tenaga kesehatan, juga bila profilnya sudah tidak aktif; `null` bila data tidak lagi tersedia.
+             * @example dr. Contoh Sintetis
+             */
+            full_name: string | null;
+            /**
+             * @description Tenaga kesehatan (UUID).
+             * @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b
+             */
+            id: string;
+            profession: components["schemas"]["ConsultationHistoryProfessionDto"] | null;
+        };
+        /**
+         * @description Satu sesi di riwayat konsultasi pasien (US-310 AC1). Tanpa keluhan, catatan, resep, atau chat (detail sesi selesai
+         *     menyusul bersama US-305, US-308, US-309).
+         */
+        ConsultationHistoryItemDto: {
+            /** @description Penerima layanan (UUID); tetap terisi walau anggota keluarga sudah dihapus dari akun (US-310 AC3). */
+            care_recipient_id: string | null;
+            /**
+             * @description Nama penerima layanan, termasuk anggota keluarga yang sudah dihapus (US-310 AC3); `null` bila tidak lagi
+             *     tersedia.
+             * @example Sari Contoh
+             */
+            care_recipient_name: string | null;
+            clinic: components["schemas"]["ConsultationHistoryClinicDto"] | null;
+            /**
+             * @description `chat` | `video`.
+             * @example chat
+             */
+            consultation_mode: string;
+            /**
+             * Format: date-time
+             * @description Waktu pesanan dibuat (ISO 8601).
+             */
+            created_at: string;
+            /**
+             * Format: int32
+             * @description Durasi sesi (menit).
+             * @example 30
+             */
+            duration_minutes: number;
+            health_worker: components["schemas"]["ConsultationHistoryHealthWorkerDto"];
+            /** @description ID pesanan konsultasi (UUID); detail lewat `GET /patient/v1/consultation-bookings/{order_id}`. */
+            order_id: string;
+            /**
+             * @description Nomor pesanan.
+             * @example RS-270301-2HQ8WN
+             */
+            order_number: string;
+            /**
+             * Format: int64
+             * @description Harga bayar satu sesi (Rupiah, tanpa PPN).
+             * @example 110000
+             */
+            price_idr: number;
+            /**
+             * Format: date-time
+             * @description Akhir sesi (ISO 8601).
+             */
+            scheduled_end_at: string;
+            /**
+             * Format: date-time
+             * @description Mulai sesi (ISO 8601); tanggal riwayat.
+             */
+            scheduled_start_at: string;
+            /** @description Status pesanan. */
+            status: components["schemas"]["OrderStatusDto"];
+        };
+        /**
+         * @description Jenis tenaga kesehatan di riwayat konsultasi (US-202 AC1).
+         * @enum {string}
+         */
+        ConsultationHistoryProfessionDto: "doctor" | "psychologist" | "physiotherapist" | "medical_staff";
         /**
          * @description Jenis konsultasi.
          * @enum {string}
@@ -3655,6 +3831,34 @@ export interface components {
              */
             url: string;
         };
+        /**
+         * @description Status refund bagi pasien. `handling` = sedang ditangani Ruang Sehat (refund gagal dieksekusi atau perlu dicek; pasien
+         *     diberi tahu bahwa refund sedang ditangani, AB-32).
+         * @enum {string}
+         */
+        RefundStatusDto: "processing" | "succeeded" | "handling";
+        /** @description Rincian refund bila pasien membatalkan sekarang. */
+        RefundTermsDto: {
+            /**
+             * Format: int64
+             * @description Nominal yang dikembalikan (harga layanan; biaya transaksi non-QRIS tidak kembali); 0 bila tidak ada refund.
+             * @example 105000
+             */
+            amount_idr: number;
+            /**
+             * Format: date-time
+             * @description Batas pembatalan dengan refund = mulai jadwal dikurangi PB-01. Pembatalan sesudahnya tanpa refund.
+             */
+            cutoff_at: string;
+            /** @description `true` = RF-01 (refund); `false` = RF-02 (sisa waktu kurang dari PB-01 atau harga layanan Rp0, tanpa refund). */
+            eligible: boolean;
+            /**
+             * Format: int64
+             * @description Batas pembatalan berbayar-kembali dalam jam sebelum jadwal (PB-01 yang berlaku saat harga dikunci, AB-17).
+             * @example 24
+             */
+            window_hours: number;
+        };
         /** @description Hasil pendaftaran: sama untuk email baru dan email terdaftar (US-101 AC3). */
         RegistrationAcceptedDto: {
             /**
@@ -3681,6 +3885,11 @@ export interface components {
              *     disembunyikan (KEPUTUSAN-2030).
              */
             can_cancel: boolean;
+            /**
+             * @description `true` = pasien dapat membatalkan pesanan yang sudah dibayar sekarang: status `confirmed` dan jadwal belum mulai
+             *     (US-805). Pembatalan lewat `GET .../cancellation-terms` (nominal refund) lalu `POST .../cancel-paid`.
+             */
+            can_cancel_paid: boolean;
             /**
              * @description Penerima layanan. Pendaftaran selalu punya penerima; ID tetap terisi walau anggota keluarga sudah dihapus dari
              *     akun (riwayat tetap dapat dilihat, US-109 AC3), tetapi ID itu tidak lagi dapat dipakai sebagai filter
@@ -3721,6 +3930,7 @@ export interface components {
              * @example 105000
              */
             price_idr: number;
+            refund: components["schemas"]["RegistrationRefundDto"] | null;
             /**
              * Format: date-time
              * @description Akhir jadwal.
@@ -3775,6 +3985,26 @@ export interface components {
         RegistrationListEnvelope: {
             data: components["schemas"]["RegistrationListData"];
             metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /** @description Refund satu pesanan untuk pasien. Tanpa rincian kewajiban rekanan dan referensi penyedia. */
+        RegistrationRefundDto: {
+            /**
+             * Format: int64
+             * @description Nominal yang dikembalikan (Rupiah).
+             * @example 105000
+             */
+            amount_idr: number;
+            /**
+             * Format: date-time
+             * @description Refund dibuat.
+             */
+            created_at: string;
+            status: components["schemas"]["RefundStatusDto"];
+            /**
+             * Format: date-time
+             * @description Status terakhir berubah.
+             */
+            updated_at: string;
         };
         /**
          * @description Isian pendaftaran (US-101 AC1, US-104 AC2). Tanpa password: password dibuat lewat tautan aktivasi email
@@ -5095,6 +5325,155 @@ export interface operations {
             };
         };
     };
+    clinic_lab_registration_cancel_paid: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID pesanan (UUID). */
+                order_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CancelPaidRequest"];
+            };
+        };
+        responses: {
+            /** @description Pendaftaran berstatus cancelled_by_patient (baru dibatalkan, atau sudah dibatalkan pasien sebelumnya); `refund` terisi bila ada refund. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RegistrationEnvelope"];
+                };
+            };
+            /** @description 1003: badan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3001: pendaftaran tidak ada atau bukan milik akun ini (KU-03). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3005: pendaftaran bukan Terkonfirmasi (belum dibayar, kedaluwarsa, check-in, selesai, dibatalkan pihak lain) atau status berubah bersamaan. 3230: nominal refund yang dikonfirmasi berbeda dari perhitungan server; muat ulang syarat pembatalan. 3231: jadwal sudah dimulai. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan permintaan terlalu besar. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Badan bukan JSON. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Isian tidak valid (nominal negatif atau melebihi batas). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 9003: layanan tidak tersedia, atau parameter PB-01 yang berlaku saat pembayaran dibuat tidak tersedia (gagal-tertutup). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    clinic_lab_registration_cancellation_terms: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID pesanan (UUID). */
+                order_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Syarat pembatalan; `can_cancel` false bila pesanan tidak dapat dibatalkan sesudah bayar (bukan `confirmed`, atau jadwal sudah mulai). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CancellationTermsEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3001: pendaftaran tidak ada atau bukan milik akun ini (KU-03). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 9003: layanan tidak tersedia, atau parameter PB-01 yang berlaku saat pembayaran dibuat tidak tersedia (gagal-tertutup). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     clinic_lab_registration_payment_start: {
         parameters: {
             query?: never;
@@ -6259,6 +6638,74 @@ export interface operations {
             };
             /** @description Galat tak terduga. */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    consultation_booking_list: {
+        parameters: {
+            query?: {
+                /**
+                 * @description Hanya sesi untuk penerima layanan ini: pemilik akun atau anggota keluarganya, termasuk anggota keluarga yang
+                 *     sudah dihapus (US-310 AC3). Penerima layanan akun lain atau yang tidak ada = `3001`.
+                 */
+                care_recipient_id?: string;
+                /** @description Hanya pesanan berstatus ini. */
+                status?: components["schemas"]["OrderStatusDto"];
+                /** @description Cursor dari `data.next_cursor` halaman sebelumnya (UUID). */
+                cursor?: string;
+                /** @description Jumlah item (1-100, bawaan 20). */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Riwayat konsultasi milik pemanggil (kosong bila belum ada). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsultationHistoryEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 3001: penerima layanan tidak ada atau bukan milik akun ini (KU-03). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 1001: parameter tidak valid. */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

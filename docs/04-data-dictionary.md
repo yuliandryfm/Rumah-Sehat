@@ -1991,10 +1991,11 @@ Index dan constraint:
 - `ix (patient_order_id)` penuh (bukan partial), untuk semua refund termasuk RF-12–RF-14 di laporan dan halaman pesanan (review DBA S-N1).
 - `UQp (claim_id) WHERE claim_id IS NOT NULL`.
 - Klaim sebagian barang `[TIDAK DIKETAHUI]` (PT-33): bila refund sebanding diputuskan, `amount_idr` sudah menampungnya tanpa ubah struktur.
+- **Realisasi (migrasi `20261225100000_refund_engine.sql`, US-805/US-806/US-808, KEPUTUSAN-2680)**: tabel dibangun untuk RF-01. Penyimpangan (USULAN, menunggu review DBA): kolom `payment_attempt_id` ditambahkan dengan FK komposit `(payment_receipt_id, payment_attempt_id, patient_order_id)` → `payment_receipt` (penerimaan dana pasti milik pesanan yang sama); `created_by` NULL untuk refund otomatis; tanpa `claim_id` (ditambah NULL oleh migrasi klaim, US-807); trigger `fn_refund_guard` menegakkan nominal ≤ dana diterima, kasus ↔ hasil penerimaan (RF-12 duplicate, RF-13 late_unavailable, RF-14 amount_mismatch, lainnya captured), dan untuk RF-01 pesanan "Dibatalkan pasien" dengan nominal ≤ harga layanan terkunci tanpa biaya transaksi.
 
 #### A14.2 `refund_status_event` (R)
 
-*STD-R* dengan `refund_id`. `to_status` CHECK (`processing`, `succeeded`, `failed`, `needs_review`). Transisi §3.6 (termasuk `failed → processing` oleh Keuangan, AB-32) ditegakkan pustaka transisi.
+*STD-R* dengan `refund_id`. `to_status` CHECK (`processing`, `succeeded`, `failed`, `needs_review`). Transisi §3.6 (termasuk `failed → processing` oleh Keuangan, AB-32) ditegakkan pustaka transisi. **Realisasi (KEPUTUSAN-2680)**: tanpa `note_enc`/`note_data_key_id`/`actor_partner_id` (hasil hanya kode alasan; pola KEPUTUSAN-305), `actor_type` CHECK (`patient`, `rs_admin`, `system`); tabel transisi juga ditegakkan trigger rantai versi `fn_refund_status_chain`: `processing → succeeded | failed | needs_review`, `failed → processing`, `needs_review → succeeded | failed` (tidak langsung ke `processing`, AB-35).
 
 #### A14.3 `refund_state` (P)
 
@@ -2014,6 +2015,8 @@ Setiap pemanggilan refund ke penyedia; kunci idempotensi = `refund.id` (ADR-015 
 | error_code | text | ya | | — | |
 
 Index: `UQ (refund_id, attempt_no)`.
+
+**Realisasi (KEPUTUSAN-2680)**: kelas **T** (bukan L): catatan eksekusi adalah bukti transaksi uang yang tidak boleh dipurge pekerja privasi (retensi keuangan). Kolom `phase` (`dispatch` ditulis sebelum penyedia dipanggil dengan `outcome = unknown` dan menjadi klaim eksekusi satu putaran; `result` sesudah panggilan) dan `attempt_no` = nomor catatan per refund. Trigger `fn_refund_execution_attempt_guard`: nomor berurutan, `dispatch` hanya saat `refund_state` `processing` dan belum ada catatan sejak refund memasuki `processing` (tidak pernah saat `needs_review`, AB-35).
 
 #### A14.5 `refund_cause_determination` (T)
 
@@ -2087,6 +2090,8 @@ Kewajiban pengembalian rekanan sesuai AB-34, dihitung dari harga terkunci. Dicat
 | journal_entry_id | uuid | tidak | FK→journal_entry | — | |
 
 Index: `UQ (refund_id, partner_id)`; `ix (partner_id, created_at)`.
+
+**Realisasi (KEPUTUSAN-2680)**: `journal_entry_id` NULL (jurnal refund belum diposting: gerbang keras TD-131) dan tanpa `refund_cause_determination_id` (tabelnya belum ada, RF-18); FK komposit `(refund_id, liability_group)` → `refund`; trigger `fn_partner_obligation_guard`: rekanan = rekanan pesanan dan nominal ≤ nominal refund. Kewajiban Ruang Sehat (margin) belum punya tabel: nilainya = nominal refund dikurangi kewajiban rekanan, dicatat di jurnal saat TD-131 selesai.
 
 #### A14.12 `partner_obligation_status_event` (R)
 

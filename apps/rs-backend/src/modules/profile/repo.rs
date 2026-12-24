@@ -189,6 +189,25 @@ pub(super) async fn care_recipient_owner(
     .await
 }
 
+/// Pemilik satu penerima layanan untuk membuka **riwayat** (US-310 AC3): sama dengan [`care_recipient_owner`], tetapi
+/// penerima layanan yang sudah dihapus lunak tetap ikut (riwayat anggota keluarga yang dihapus tetap dapat dilihat
+/// selama datanya disimpan). Pasien pemiliknya tetap wajib belum terhapus.
+pub(super) async fn care_recipient_owner_for_history(
+    pool: &PgPool,
+    care_recipient_id: Uuid,
+) -> Result<Option<OwnerRow>, sqlx::Error> {
+    sqlx::query_as!(
+        OwnerRow,
+        "SELECT p.account_id, cr.is_account_owner \
+         FROM app.care_recipient cr \
+         JOIN app.patient p ON p.id = cr.patient_id \
+         WHERE cr.id = $1 AND p.deleted_at IS NULL",
+        care_recipient_id,
+    )
+    .fetch_optional(pool)
+    .await
+}
+
 /// ID pasien milik akun (`patient.account_id`); `None` bila belum ada atau terhapus (ADR-003). Dipakai modul
 /// lain lewat `api::patient_id_of_account` (tiket keluhan, US-1103).
 pub(super) async fn patient_id_of_account(

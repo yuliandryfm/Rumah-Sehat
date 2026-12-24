@@ -179,6 +179,20 @@ pub async fn care_recipient_owner(
     Ok(row.map(|r| CareRecipientOwner::new(care_recipient_id, r.account_id, r.is_account_owner)))
 }
 
+/// Pemilik penerima layanan `care_recipient_id` untuk membuka riwayat layanan (US-310 AC3, US-109 AC3): seperti
+/// [`care_recipient_owner`], tetapi anggota keluarga yang sudah dihapus lunak tetap dikembalikan supaya pemilik akun
+/// tetap dapat membuka riwayatnya. `None` bila penerima layanan tidak ada atau pasiennya terhapus. Hanya untuk jalur
+/// baca riwayat; pemesanan dan perubahan data tetap memakai [`care_recipient_owner`].
+pub async fn care_recipient_owner_for_history(
+    pool: &PgPool,
+    care_recipient_id: Uuid,
+) -> Result<Option<CareRecipientOwner>, ProfileError> {
+    let row = repo::care_recipient_owner_for_history(pool, care_recipient_id)
+        .await
+        .map_err(|_| ProfileError::Database)?;
+    Ok(row.map(|r| CareRecipientOwner::new(care_recipient_id, r.account_id, r.is_account_owner)))
+}
+
 /// Nama penerima layanan untuk tampilan riwayat pesanan pasien `patient_id` (US-403 AC1, US-406 AC1), per ID. Hanya
 /// penerima milik pasien itu yang ikut (ID milik pasien lain atau tidak ada tidak masuk hasil); penerima yang sudah
 /// dihapus lunak tetap ikut karena riwayatnya tetap dapat dilihat (US-109 AC3, AC4). Pemanggil wajib sudah

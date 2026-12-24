@@ -20,9 +20,11 @@
 //!   `active`.
 //!
 //! Alasan wajib (1–500 karakter) untuk kedua aksi dan disimpan di `account.status_reason`; audit hanya mencatat nama
-//! field-nya (alasan dapat memuat data pribadi). US-207 AC3 (pasien dengan pesanan terbayar yang belum selesai
-//! ditolak) belum dapat diperiksa karena belum ada pesanan pasien di sistem (konsultasi US-304 dan seterusnya); syarat
-//! itu wajib ditambahkan di [`PatientAccounts::deactivate`] bersama task pesanan pertama (usulan TD).
+//! field-nya (alasan dapat memuat data pribadi). US-207 AC3: penonaktifan akun `active` ditolak (`409` `3005`, alasan
+//! `has_paid_open_order`) selama pasien punya pesanan terbayar yang belum selesai di penerima layanan mana pun
+//! (klinik/lab "Terkonfirmasi" atau "Check-in", konsultasi "Terkonfirmasi" atau "Berlangsung"), dibaca lewat
+//! `ordering::api` di transaksi yang sama sesudah baris akun dikunci (KEPUTUSAN-2661). Pesanan Menunggu pembayaran
+//! tidak menghalangi. "Nonaktifkan lagi" (akun sudah nonaktif) tidak diperiksa: statusnya tidak berubah.
 
 use super::admin_domain::normalize_reason;
 use super::admin_service::AdminActor;
@@ -32,6 +34,8 @@ use super::idp_domain::{IdpJobKind, IntentPurpose};
 use super::idp_service::{IntentActor, IntentRequest, record_intent};
 use super::patient_account_repo::{self as repo, PatientAccountRow};
 use super::service::AccountDirectory;
+use crate::modules::ordering::api as ordering;
+use crate::modules::profile::api as profile;
 use audit::{
     Actor, AuditContext, AuditEvent, AuditedTxError, Code, EventCode, FieldChange, FieldRule,
     ObjectPolicy, ObjectRef, Outcome, Value, in_audited_tx,
@@ -85,6 +89,8 @@ pub enum PatientStatusRule {
     DeactivationIncomplete,
     /// Aktifkan kembali: data pribadi akun sudah dianonimkan.
     Anonymized,
+    /// Nonaktifkan: pasien masih punya pesanan terbayar yang belum selesai (US-207 AC3, UP-41).
+    HasPaidOpenOrder,
 }
 
 impl PatientStatusRule {
@@ -97,6 +103,7 @@ impl PatientStatusRule {
             Self::DeactivationPending => "deactivation_pending",
             Self::DeactivationIncomplete => "deactivation_incomplete",
             Self::Anonymized => "anonymized",
+            Self::HasPaidOpenOrder => "has_paid_open_order",
         }
     }
 }
@@ -395,6 +402,14 @@ impl<'a> PatientAccounts<'a> {
         let ctx: AuditContext = actor.context.clone();
         let now = self.clock.now();
         let clock = Arc::clone(&self.clock);
+        // US-207 AC3: ID pasien dibaca lewat `profile::api` (modul pemilik tabel `patient`) sebelum transaksi; hubungan
+        // akun-pasien tidak berubah, jadi aman. Hanya penonaktifan yang memerlukannya.
+        let patient_id = match direction {
+            Direction::Deactivate => profile::patient_id_of_account(self.pool, target)
+                .await
+                .map_err(|_| PatientAccountError::Unavailable)?,
+            Direction::Reactivate => None,
+        };
         let result = in_audited_tx(self.pool, self.clock.as_ref(), move |conn| {
             Box::pin(async move {
                 // Hak pelaku dibaca ulang di transaksi (M-13); sub-peran yang baru dicabut tidak lolos lewat cache.
@@ -409,13 +424,28 @@ impl<'a> PatientAccounts<'a> {
                 let (from, to, kind, purpose, action) = match direction {
                     Direction::Deactivate => {
                         match check_deactivation(&locked.row).map_err(Work::Rule)? {
-                            DeactivationKind::Fresh => (
-                                "active",
-                                "inactive",
-                                IdpJobKind::DisableUser,
-                                IntentPurpose::AccountDeactivation,
-                                DEACTIVATED_ACTION,
-                            ),
+                            DeactivationKind::Fresh => {
+                                // US-207 AC3: ditolak selama ada pesanan terbayar yang belum selesai (klinik/lab
+                                // "Terkonfirmasi" atau "Check-in", konsultasi "Terkonfirmasi" atau "Berlangsung").
+                                // Baris akun sudah terkunci; pesanan Menunggu pembayaran tidak menghalangi.
+                                if let Some(patient_id) = patient_id
+                                    && ordering::patient_has_paid_open_order_in_tx(conn, patient_id)
+                                        .await
+                                        .map_err(|e| {
+                                            tracing::error!(error = %e, "patient_account_order_check_failed");
+                                            Work::Db
+                                        })?
+                                {
+                                    return Err(Work::Rule(PatientStatusRule::HasPaidOpenOrder));
+                                }
+                                (
+                                    "active",
+                                    "inactive",
+                                    IdpJobKind::DisableUser,
+                                    IntentPurpose::AccountDeactivation,
+                                    DEACTIVATED_ACTION,
+                                )
+                            }
                             DeactivationKind::Retry => {
                                 retry = true;
                                 (
@@ -652,6 +682,7 @@ mod tests {
             PatientStatusRule::DeactivationPending,
             PatientStatusRule::DeactivationIncomplete,
             PatientStatusRule::Anonymized,
+            PatientStatusRule::HasPaidOpenOrder,
         ] {
             assert_eq!(
                 PatientAccountError::Rule(r).response_code().as_str(),

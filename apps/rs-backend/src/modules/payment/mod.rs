@@ -20,8 +20,15 @@
 //! (`ordering::api`, DD A8.6), penerima kanal pasien pemroses notifikasi, dan halaman bayar simulasi. Job kedaluwarsa
 //! PB-07 (`patient_payment_expiry`, TD-749 butir d) dan bukti pembayaran (`patient_payment_receipt`, US-804).
 //!
+//! US-805/US-806/US-808 (KEPUTUSAN-2681 dst.): mesin refund pasien RF-01 (`refund*`, DD A14): refund dibuat di transaksi
+//! pembatalan pasien sesudah bayar, kewajiban rekanan "Terbuka", eksekusi lewat port `RefundGateway` (penyedia tiruan;
+//! DOKU asli belum tersedia), status Diproses/Berhasil/Gagal/Perlu dicek (PB-19).
+//!
 //! TD-1205 (TD-749(c) bagian manual, KEPUTUSAN-2029): antrean Keuangan dana pasien yang perlu dikembalikan secara manual
 //! (`refund_queue*`, RF-12/RF-13/RF-14), hanya membaca, sampai mesin refund ada.
+//!
+//! US-811 AC1 dan AC3 (bagian pasien): laporan transaksi pasien Keuangan, ringkasan, dan ekspor CSV beraudit E-12
+//! (`transaction_report*`); hanya membaca, memakai `ordering::api` untuk pesanan dan harga terkunci.
 
 use crate::app::AppState;
 use authz::PolicyRouter;
@@ -49,11 +56,18 @@ mod patient_payment_repo;
 mod patient_payment_sink;
 mod policy;
 mod reference;
+mod refund;
+mod refund_domain;
+mod refund_gateway;
 mod refund_queue;
 mod refund_queue_http;
 mod refund_queue_repo;
+mod refund_repo;
 mod repo;
 mod service;
+mod transaction_report;
+mod transaction_report_http;
+mod transaction_report_repo;
 
 /// Rute notifikasi payment gateway (`openapi/webhook.json`, namespace `/webhook/<penyedia>`, KEPUTUSAN-120).
 pub(crate) fn webhook_router() -> PolicyRouter<AppState> {
@@ -63,7 +77,9 @@ pub(crate) fn webhook_router() -> PolicyRouter<AppState> {
 /// Rute Back Office tarif biaya layanan pembayaran dan antrean dana pasien yang perlu dikembalikan
 /// (`openapi/backoffice.json`).
 pub(crate) fn backoffice_router() -> PolicyRouter<AppState> {
-    fee_http::router().merge(refund_queue_http::router())
+    fee_http::router()
+        .merge(refund_queue_http::router())
+        .merge(transaction_report_http::router())
 }
 
 /// Rute aplikasi pasien pembayaran pesanan (`openapi/pasien.json`, US-802 slice 2).

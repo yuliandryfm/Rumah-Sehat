@@ -2832,6 +2832,63 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/backoffice/v1/patient-transactions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Transaksi pasien (pesanan yang dikonfirmasi pembayaran), terbaru dulu, berpaginasi cursor (US-811 AC1). Nominal dari
+         *     harga terkunci; pajak, refund, dan status pembagian payment gateway belum tersedia.
+         */
+        get: operations["patient_transactions_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backoffice/v1/patient-transactions/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Ekspor CSV hasil filter, khusus Keuangan (US-811 AC3). Event E-12 dicatat sebelum isi dikirim; hasil lebih dari
+         *     5.000 transaksi = `422`. Isi CSV ada di `data.csv` (amplop JSON, tanpa endpoint berkas baru).
+         */
+        get: operations["patient_transactions_export"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backoffice/v1/patient-transactions/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Jumlah seluruh transaksi hasil filter (US-811 AC1). Hasil lebih dari 5.000 transaksi = `422` (persempit filter). */
+        get: operations["patient_transactions_summary"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/backoffice/v1/payment-allocations/{b2b_payment_allocation_id}/decision": {
         parameters: {
             query?: never;
@@ -8613,6 +8670,148 @@ export interface components {
             ticket_id: string;
             /** @example TK-270301-2HQ8WN */
             ticket_number: string;
+        };
+        /** @description Satu transaksi pasien. Semua nominal Rupiah dari harga terkunci saat pembayaran (bukan laporan payment gateway). */
+        TransactionDto: {
+            /**
+             * @description Penyedia: `doku` atau `doku_simulation` (bukan dana sungguhan).
+             * @example doku
+             */
+            gateway_provider: string;
+            /**
+             * Format: int64
+             * @description Margin Ruang Sehat.
+             */
+            margin_idr: number;
+            /**
+             * Format: int64
+             * @description MDR QRIS terkunci yang dipotong dari bagian rekanan; `null` untuk metode lain.
+             */
+            mdr_idr: number | null;
+            order: components["schemas"]["TransactionOrderDto"];
+            /**
+             * Format: date-time
+             * @description Waktu pembayaran mengonfirmasi pesanan (urutan daftar).
+             */
+            paid_at: string;
+            /**
+             * Format: int64
+             * @description Harga rekanan sebelum margin.
+             */
+            partner_price_idr: number;
+            /**
+             * Format: int64
+             * @description Bagian rekanan = harga rekanan dikurangi MDR.
+             */
+            partner_share_idr: number;
+            /**
+             * @description Kode metode DOKU Checkout, misalnya `QRIS`.
+             * @example QRIS
+             */
+            payment_method_code: string;
+            /**
+             * Format: int64
+             * @description Ongkos kirim (Rp0 untuk pendaftaran dan konsultasi).
+             */
+            shipping_fee_idr: number;
+            /**
+             * Format: int64
+             * @description Total yang dibayar pasien.
+             */
+            total_idr: number;
+            /**
+             * Format: int64
+             * @description Biaya transaksi metode yang dibebankan ke pasien (Rp0 untuk QRIS).
+             */
+            transaction_fee_idr: number;
+        };
+        /**
+         * @description Hasil ekspor: isi berkas CSV dibungkus amplop JSON (ADR-034 butir 5: daftar endpoint berkas tidak bertambah tanpa
+         *     persetujuan pemilik); klien membentuk unduhan dari `csv` dengan nama `filename`.
+         */
+        TransactionExportDto: {
+            /** @description Isi CSV UTF-8 dengan BOM: satu baris judul lalu satu baris per transaksi; sel diawali karakter rumus dinetralkan. */
+            csv: string;
+            /**
+             * @description Nama berkas yang disarankan (`transaksi-pasien-YYYYMMDDTHHMMSSZ.csv`, waktu server UTC).
+             * @example transaksi-pasien-20270301T030000Z.csv
+             */
+            filename: string;
+            /**
+             * Format: int64
+             * @description Banyak transaksi di berkas.
+             */
+            row_count: number;
+        };
+        /** @description Respons ekspor CSV transaksi pasien. */
+        TransactionExportEnvelope: {
+            data: components["schemas"]["TransactionExportDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /** @description Pesanan asal transaksi (tanpa data pasien atau penerima layanan). */
+        TransactionOrderDto: {
+            order_id: string;
+            /**
+             * @description Jenis pesanan.
+             * @example clinic_registration
+             */
+            order_kind: string;
+            /**
+             * @description Nomor pesanan `RS-YYMMDD-XXXXXX`.
+             * @example RS-270301-7K2M9Q
+             */
+            order_number: string;
+            partner_id: string;
+            /** @description Nama tampilan rekanan pelaksana. */
+            partner_name: string;
+            /**
+             * @description Status pesanan kini (kode PRD §3.6).
+             * @example confirmed
+             */
+            status: string;
+        };
+        /** @description `data` daftar berpaginasi kursor, sama dengan `envelope::ItemPage`. */
+        TransactionReportData: {
+            /** @description Apakah masih ada data setelah halaman ini. */
+            has_more: boolean;
+            items: components["schemas"]["TransactionDto"][];
+            /** @description Cursor halaman berikutnya; `null` bila tidak ada. */
+            next_cursor: string | null;
+        };
+        /** @description Respons satu halaman transaksi pasien. */
+        TransactionReportEnvelope: {
+            data: components["schemas"]["TransactionReportData"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /** @description Jumlah seluruh transaksi hasil filter (bukan hanya satu halaman). */
+        TransactionSummaryDto: {
+            /** Format: int64 */
+            margin_idr: number;
+            /**
+             * Format: int64
+             * @description Jumlah MDR QRIS terkunci.
+             */
+            mdr_idr: number;
+            /** Format: int64 */
+            partner_price_idr: number;
+            /** Format: int64 */
+            partner_share_idr: number;
+            /** Format: int64 */
+            shipping_fee_idr: number;
+            /** Format: int64 */
+            total_idr: number;
+            /**
+             * Format: int64
+             * @description Banyak transaksi.
+             */
+            transaction_count: number;
+            /** Format: int64 */
+            transaction_fee_idr: number;
+        };
+        /** @description Respons ringkasan transaksi pasien. */
+        TransactionSummaryEnvelope: {
+            data: components["schemas"]["TransactionSummaryDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
         };
         /** @description Isian pemohon apa adanya; BELUM DIVERIFIKASI, bukan identitas (rancangan R2.5). */
         UnverifiedRequesterInputDto: {
@@ -21527,7 +21726,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description 3005: akun tidak dapat dinonaktifkan (pendaftaran belum selesai, sudah nonaktif dengan penonaktifan tuntas, atau penonaktifan sebelumnya masih diproses). */
+            /** @description 3005: akun tidak dapat dinonaktifkan (pendaftaran belum selesai, sudah nonaktif dengan penonaktifan tuntas, penonaktifan sebelumnya masih diproses, atau pasien masih punya pesanan terbayar yang belum selesai, US-207 AC3). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -22017,6 +22216,274 @@ export interface operations {
             };
             /** @description 1001: parameter tidak valid (kasus, cursor, atau jumlah item). */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    patient_transactions_list: {
+        parameters: {
+            query?: {
+                /**
+                 * @description Tanggal awal (WIB, termasuk), `YYYY-MM-DD`.
+                 * @example 2027-03-01
+                 */
+                from?: string;
+                /**
+                 * @description Tanggal akhir (WIB, termasuk), `YYYY-MM-DD`; rentang paling panjang 366 hari.
+                 * @example 2027-03-31
+                 */
+                to?: string;
+                /** @description Rekanan pelaksana. */
+                partner_id?: string;
+                /**
+                 * @description Jenis pesanan: `consultation`, `clinic_registration`, `lab_registration`, `home_visit`, atau `product`.
+                 * @example clinic_registration
+                 */
+                order_kind?: string;
+                /**
+                 * @description Status pesanan kini (kode PRD §3.6) yang dapat dicapai sesudah pembayaran, misalnya `confirmed` atau `completed`.
+                 * @example completed
+                 */
+                status?: string;
+                /** @description Cursor dari `data.next_cursor` halaman sebelumnya (opaque). */
+                cursor?: string;
+                /** @description Jumlah item (1-100, bawaan 20). */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Satu halaman transaksi. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TransactionReportEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan Keuangan atau Super Admin. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 1001: parameter tidak valid (tanggal, rentang, rekanan, jenis, status, cursor, atau jumlah item). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Galat internal, termasuk data transaksi tidak konsisten. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    patient_transactions_export: {
+        parameters: {
+            query?: {
+                /**
+                 * @description Tanggal awal (WIB, termasuk), `YYYY-MM-DD`.
+                 * @example 2027-03-01
+                 */
+                from?: string;
+                /**
+                 * @description Tanggal akhir (WIB, termasuk), `YYYY-MM-DD`; rentang paling panjang 366 hari.
+                 * @example 2027-03-31
+                 */
+                to?: string;
+                /** @description Rekanan pelaksana. */
+                partner_id?: string;
+                /**
+                 * @description Jenis pesanan: `consultation`, `clinic_registration`, `lab_registration`, `home_visit`, atau `product`.
+                 * @example clinic_registration
+                 */
+                order_kind?: string;
+                /**
+                 * @description Status pesanan kini (kode PRD §3.6) yang dapat dicapai sesudah pembayaran, misalnya `confirmed` atau `completed`.
+                 * @example completed
+                 */
+                status?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Isi CSV hasil filter dalam amplop JSON (tanpa cache). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TransactionExportEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan Keuangan (termasuk Super Admin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 1001: parameter tidak valid, atau hasil melebihi 5.000 transaksi. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Galat internal, termasuk event E-12 gagal dicatat (tidak ada isi). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    patient_transactions_summary: {
+        parameters: {
+            query?: {
+                /**
+                 * @description Tanggal awal (WIB, termasuk), `YYYY-MM-DD`.
+                 * @example 2027-03-01
+                 */
+                from?: string;
+                /**
+                 * @description Tanggal akhir (WIB, termasuk), `YYYY-MM-DD`; rentang paling panjang 366 hari.
+                 * @example 2027-03-31
+                 */
+                to?: string;
+                /** @description Rekanan pelaksana. */
+                partner_id?: string;
+                /**
+                 * @description Jenis pesanan: `consultation`, `clinic_registration`, `lab_registration`, `home_visit`, atau `product`.
+                 * @example clinic_registration
+                 */
+                order_kind?: string;
+                /**
+                 * @description Status pesanan kini (kode PRD §3.6) yang dapat dicapai sesudah pembayaran, misalnya `confirmed` atau `completed`.
+                 * @example completed
+                 */
+                status?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Ringkasan. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TransactionSummaryEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan Keuangan atau Super Admin. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 1001: parameter tidak valid, atau hasil melebihi 5.000 transaksi. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Galat internal, termasuk data transaksi tidak konsisten. */
+            500: {
                 headers: {
                     [name: string]: unknown;
                 };

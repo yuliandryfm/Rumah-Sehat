@@ -1,0 +1,124 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id, patient_order_id, service_partner_total_idr, service_margin_total_idr, shipping_fee_idr, transaction_fee_idr, expected_mdr_idr, expected_partner_share_idr, total_idr FROM app.order_price_lock WHERE id = ANY($1)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "order_price_lock",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "patient_order_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "order_price_lock",
+            "name": "patient_order_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "service_partner_total_idr",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "order_price_lock",
+            "name": "service_partner_total_idr"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "service_margin_total_idr",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "order_price_lock",
+            "name": "service_margin_total_idr"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "shipping_fee_idr",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "order_price_lock",
+            "name": "shipping_fee_idr"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "transaction_fee_idr",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "order_price_lock",
+            "name": "transaction_fee_idr"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "expected_mdr_idr",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "order_price_lock",
+            "name": "expected_mdr_idr"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "expected_partner_share_idr",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "order_price_lock",
+            "name": "expected_partner_share_idr"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "total_idr",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "order_price_lock",
+            "name": "total_idr"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "efed802c137a0d32ec64e92af0f4c06cf7d3ad9f1719e3f3e69c27ba320c3cc3"
+}

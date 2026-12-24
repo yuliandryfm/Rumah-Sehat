@@ -241,6 +241,9 @@ tables = [
   # US-802 slice 2 (US-402 AC2): percobaan pembayaran pasien, penerimaan, dan tangkapan (DD A12.1-A12.6).
   "payment_attempt", "payment_attempt_gateway_ref", "payment_attempt_status_event", "payment_attempt_state",
   "payment_receipt", "payment_capture",
+  # US-805/US-806/US-808: refund pasien dan kewajiban rekanan (DD A14.1-A14.4, A14.11-A14.13).
+  "refund", "refund_status_event", "refund_state", "refund_execution_attempt",
+  "partner_obligation", "partner_obligation_status_event", "partner_obligation_state",
 ]
 
 # Pemesanan (kode modul 06; US-402): pesanan pendaftaran klinik/lab, riwayat status, appointment, salinan harga

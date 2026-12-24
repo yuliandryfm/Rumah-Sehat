@@ -6,7 +6,9 @@
 //! Pengingat jadwal PB-08 untuk pesanan "Terkonfirmasi" (US-1002) lewat pekerja `run_appointment_reminders`.
 //! Kedatangan (US-404, US-1404): status check-in/selesai dari sistem rekanan lewat gateway integrasi, dan pekerja
 //! `run_registration_attendance` (Selesai di akhir hari kalender rekanan, Pasien tidak hadir).
-//! Pembatalan oleh pasien sebelum membayar (PRD §3.6, KEPUTUSAN-2240): `POST .../{order_id}/cancel`.
+//! Pembatalan oleh pasien sebelum membayar (PRD §3.6, KEPUTUSAN-2240): `POST .../{order_id}/cancel`. Pembatalan sesudah
+//! membayar dengan refund RF-01/RF-02 (US-805, US-806): `GET .../{order_id}/cancellation-terms` dan `POST
+//! .../{order_id}/cancel-paid` (`cancel_paid`).
 //! US-304: pasien memesan sesi konsultasi (`POST /patient/v1/consultation-bookings`, ADR-038): slot milik Ruang Sehat
 //! ditahan sampai batas bayar, sesi dan dua DEK wadahnya ditulis lewat `consultation::api`, harga dari tarif tenaga
 //! kesehatan + margin klinik; pembayaran lewat jalur pasien yang sama.
@@ -15,14 +17,17 @@
 //! pekerja `run_consultation_unpaid_anchors` (ADR-038 butir 5, TD-1301).
 //! Jumlah unit slot rekanan yang ditahan pesanan belum dibayar (`active_slot_holds`, TD-1080 butir 1), dibaca katalog
 //! untuk daftar jadwal pasien.
+//! US-310 AC1/AC3: riwayat konsultasi pasien (`GET /patient/v1/consultation-bookings`, TD-1306).
 //! Modul kritis T1 (harga dan penahanan rekanan). Submodul privat (coding-standards §1.3); hanya `api` terlihat.
 
 pub mod api;
 mod attendance;
 mod attendance_repo;
 mod cancel;
+mod cancel_paid;
 mod consultation_cancel;
 mod consultation_domain;
+mod consultation_history;
 mod consultation_http;
 mod consultation_limits;
 mod consultation_payment;
@@ -32,6 +37,8 @@ mod consultation_service;
 mod domain;
 mod dto;
 mod error;
+mod finance_report;
+mod finance_report_repo;
 mod http;
 mod lab_link;
 mod order_ref;

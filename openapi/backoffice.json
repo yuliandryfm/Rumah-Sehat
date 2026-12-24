@@ -16687,7 +16687,7 @@
             }
           },
           "409": {
-            "description": "3005: akun tidak dapat dinonaktifkan (pendaftaran belum selesai, sudah nonaktif dengan penonaktifan tuntas, atau penonaktifan sebelumnya masih diproses).",
+            "description": "3005: akun tidak dapat dinonaktifkan (pendaftaran belum selesai, sudah nonaktif dengan penonaktifan tuntas, penonaktifan sebelumnya masih diproses, atau pasien masih punya pesanan terbayar yang belum selesai, US-207 AC3).",
             "content": {
               "application/json": {
                 "schema": {
@@ -17303,6 +17303,424 @@
           },
           "422": {
             "description": "1001: parameter tidak valid (kasus, cursor, atau jumlah item).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/backoffice/v1/patient-transactions": {
+      "get": {
+        "tags": [
+          "payment-report"
+        ],
+        "summary": "Transaksi pasien (pesanan yang dikonfirmasi pembayaran), terbaru dulu, berpaginasi cursor (US-811 AC1). Nominal dari\nharga terkunci; pajak, refund, dan status pembagian payment gateway belum tersedia.",
+        "operationId": "patient_transactions_list",
+        "parameters": [
+          {
+            "name": "from",
+            "in": "query",
+            "description": "Tanggal awal (WIB, termasuk), `YYYY-MM-DD`.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 10
+            },
+            "example": "2027-03-01"
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "description": "Tanggal akhir (WIB, termasuk), `YYYY-MM-DD`; rentang paling panjang 366 hari.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 10
+            },
+            "example": "2027-03-31"
+          },
+          {
+            "name": "partner_id",
+            "in": "query",
+            "description": "Rekanan pelaksana.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 36
+            }
+          },
+          {
+            "name": "order_kind",
+            "in": "query",
+            "description": "Jenis pesanan: `consultation`, `clinic_registration`, `lab_registration`, `home_visit`, atau `product`.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 32
+            },
+            "example": "clinic_registration"
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "description": "Status pesanan kini (kode PRD §3.6) yang dapat dicapai sesudah pembayaran, misalnya `confirmed` atau `completed`.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 32
+            },
+            "example": "completed"
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Cursor dari `data.next_cursor` halaman sebelumnya (opaque).",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 80
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Jumlah item (1-100, bawaan 20).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "maximum": 100,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Satu halaman transaksi.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TransactionReportEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan Keuangan atau Super Admin.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "1001: parameter tidak valid (tanggal, rentang, rekanan, jenis, status, cursor, atau jumlah item).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Galat internal, termasuk data transaksi tidak konsisten.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/backoffice/v1/patient-transactions/export": {
+      "get": {
+        "tags": [
+          "payment-report"
+        ],
+        "summary": "Ekspor CSV hasil filter, khusus Keuangan (US-811 AC3). Event E-12 dicatat sebelum isi dikirim; hasil lebih dari\n5.000 transaksi = `422`. Isi CSV ada di `data.csv` (amplop JSON, tanpa endpoint berkas baru).",
+        "operationId": "patient_transactions_export",
+        "parameters": [
+          {
+            "name": "from",
+            "in": "query",
+            "description": "Tanggal awal (WIB, termasuk), `YYYY-MM-DD`.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 10
+            },
+            "example": "2027-03-01"
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "description": "Tanggal akhir (WIB, termasuk), `YYYY-MM-DD`; rentang paling panjang 366 hari.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 10
+            },
+            "example": "2027-03-31"
+          },
+          {
+            "name": "partner_id",
+            "in": "query",
+            "description": "Rekanan pelaksana.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 36
+            }
+          },
+          {
+            "name": "order_kind",
+            "in": "query",
+            "description": "Jenis pesanan: `consultation`, `clinic_registration`, `lab_registration`, `home_visit`, atau `product`.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 32
+            },
+            "example": "clinic_registration"
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "description": "Status pesanan kini (kode PRD §3.6) yang dapat dicapai sesudah pembayaran, misalnya `confirmed` atau `completed`.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 32
+            },
+            "example": "completed"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Isi CSV hasil filter dalam amplop JSON (tanpa cache).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TransactionExportEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan Keuangan (termasuk Super Admin).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "1001: parameter tidak valid, atau hasil melebihi 5.000 transaksi.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Galat internal, termasuk event E-12 gagal dicatat (tidak ada isi).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/backoffice/v1/patient-transactions/summary": {
+      "get": {
+        "tags": [
+          "payment-report"
+        ],
+        "summary": "Jumlah seluruh transaksi hasil filter (US-811 AC1). Hasil lebih dari 5.000 transaksi = `422` (persempit filter).",
+        "operationId": "patient_transactions_summary",
+        "parameters": [
+          {
+            "name": "from",
+            "in": "query",
+            "description": "Tanggal awal (WIB, termasuk), `YYYY-MM-DD`.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 10
+            },
+            "example": "2027-03-01"
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "description": "Tanggal akhir (WIB, termasuk), `YYYY-MM-DD`; rentang paling panjang 366 hari.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 10
+            },
+            "example": "2027-03-31"
+          },
+          {
+            "name": "partner_id",
+            "in": "query",
+            "description": "Rekanan pelaksana.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 36
+            }
+          },
+          {
+            "name": "order_kind",
+            "in": "query",
+            "description": "Jenis pesanan: `consultation`, `clinic_registration`, `lab_registration`, `home_visit`, atau `product`.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 32
+            },
+            "example": "clinic_registration"
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "description": "Status pesanan kini (kode PRD §3.6) yang dapat dicapai sesudah pembayaran, misalnya `confirmed` atau `completed`.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 32
+            },
+            "example": "completed"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Ringkasan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TransactionSummaryEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan Keuangan atau Super Admin.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "1001: parameter tidak valid, atau hasil melebihi 5.000 transaksi.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Galat internal, termasuk data transaksi tidak konsisten.",
             "content": {
               "application/json": {
                 "schema": {
@@ -31967,6 +32385,271 @@
           }
         }
       },
+      "TransactionDto": {
+        "type": "object",
+        "description": "Satu transaksi pasien. Semua nominal Rupiah dari harga terkunci saat pembayaran (bukan laporan payment gateway).",
+        "required": [
+          "paid_at",
+          "payment_method_code",
+          "gateway_provider",
+          "partner_price_idr",
+          "margin_idr",
+          "shipping_fee_idr",
+          "transaction_fee_idr",
+          "mdr_idr",
+          "partner_share_idr",
+          "total_idr",
+          "order"
+        ],
+        "properties": {
+          "gateway_provider": {
+            "type": "string",
+            "description": "Penyedia: `doku` atau `doku_simulation` (bukan dana sungguhan).",
+            "example": "doku"
+          },
+          "margin_idr": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Margin Ruang Sehat."
+          },
+          "mdr_idr": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "MDR QRIS terkunci yang dipotong dari bagian rekanan; `null` untuk metode lain."
+          },
+          "order": {
+            "$ref": "#/components/schemas/TransactionOrderDto"
+          },
+          "paid_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Waktu pembayaran mengonfirmasi pesanan (urutan daftar)."
+          },
+          "partner_price_idr": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Harga rekanan sebelum margin."
+          },
+          "partner_share_idr": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Bagian rekanan = harga rekanan dikurangi MDR."
+          },
+          "payment_method_code": {
+            "type": "string",
+            "description": "Kode metode DOKU Checkout, misalnya `QRIS`.",
+            "example": "QRIS"
+          },
+          "shipping_fee_idr": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Ongkos kirim (Rp0 untuk pendaftaran dan konsultasi)."
+          },
+          "total_idr": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Total yang dibayar pasien."
+          },
+          "transaction_fee_idr": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Biaya transaksi metode yang dibebankan ke pasien (Rp0 untuk QRIS)."
+          }
+        }
+      },
+      "TransactionExportDto": {
+        "type": "object",
+        "description": "Hasil ekspor: isi berkas CSV dibungkus amplop JSON (ADR-034 butir 5: daftar endpoint berkas tidak bertambah tanpa\npersetujuan pemilik); klien membentuk unduhan dari `csv` dengan nama `filename`.",
+        "required": [
+          "filename",
+          "csv",
+          "row_count"
+        ],
+        "properties": {
+          "csv": {
+            "type": "string",
+            "description": "Isi CSV UTF-8 dengan BOM: satu baris judul lalu satu baris per transaksi; sel diawali karakter rumus dinetralkan."
+          },
+          "filename": {
+            "type": "string",
+            "description": "Nama berkas yang disarankan (`transaksi-pasien-YYYYMMDDTHHMMSSZ.csv`, waktu server UTC).",
+            "example": "transaksi-pasien-20270301T030000Z.csv"
+          },
+          "row_count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Banyak transaksi di berkas."
+          }
+        }
+      },
+      "TransactionExportEnvelope": {
+        "type": "object",
+        "description": "Respons ekspor CSV transaksi pasien.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/TransactionExportDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "TransactionOrderDto": {
+        "type": "object",
+        "description": "Pesanan asal transaksi (tanpa data pasien atau penerima layanan).",
+        "required": [
+          "order_id",
+          "order_number",
+          "order_kind",
+          "status",
+          "partner_id",
+          "partner_name"
+        ],
+        "properties": {
+          "order_id": {
+            "type": "string"
+          },
+          "order_kind": {
+            "type": "string",
+            "description": "Jenis pesanan.",
+            "example": "clinic_registration"
+          },
+          "order_number": {
+            "type": "string",
+            "description": "Nomor pesanan `RS-YYMMDD-XXXXXX`.",
+            "example": "RS-270301-7K2M9Q"
+          },
+          "partner_id": {
+            "type": "string"
+          },
+          "partner_name": {
+            "type": "string",
+            "description": "Nama tampilan rekanan pelaksana."
+          },
+          "status": {
+            "type": "string",
+            "description": "Status pesanan kini (kode PRD §3.6).",
+            "example": "confirmed"
+          }
+        }
+      },
+      "TransactionReportData": {
+        "type": "object",
+        "description": "`data` daftar berpaginasi kursor, sama dengan `envelope::ItemPage`.",
+        "required": [
+          "items",
+          "next_cursor",
+          "has_more"
+        ],
+        "properties": {
+          "has_more": {
+            "type": "boolean",
+            "description": "Apakah masih ada data setelah halaman ini."
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TransactionDto"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Cursor halaman berikutnya; `null` bila tidak ada."
+          }
+        }
+      },
+      "TransactionReportEnvelope": {
+        "type": "object",
+        "description": "Respons satu halaman transaksi pasien.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/TransactionReportData"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "TransactionSummaryDto": {
+        "type": "object",
+        "description": "Jumlah seluruh transaksi hasil filter (bukan hanya satu halaman).",
+        "required": [
+          "transaction_count",
+          "total_idr",
+          "partner_price_idr",
+          "margin_idr",
+          "shipping_fee_idr",
+          "transaction_fee_idr",
+          "mdr_idr",
+          "partner_share_idr"
+        ],
+        "properties": {
+          "margin_idr": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "mdr_idr": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Jumlah MDR QRIS terkunci."
+          },
+          "partner_price_idr": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "partner_share_idr": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "shipping_fee_idr": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "total_idr": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "transaction_count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Banyak transaksi."
+          },
+          "transaction_fee_idr": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "TransactionSummaryEnvelope": {
+        "type": "object",
+        "description": "Respons ringkasan transaksi pasien.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/TransactionSummaryDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
       "UnverifiedRequesterInputDto": {
         "type": "object",
         "description": "Isian pemohon apa adanya; BELUM DIVERIFIKASI, bukan identitas (rancangan R2.5).",
@@ -32350,6 +33033,10 @@
     {
       "name": "payment-refund",
       "description": "Antrean Keuangan dana pasien yang perlu dikembalikan secara manual (RF-12, RF-13, RF-14) sampai mesin refund ada (TD-1205, KEPUTUSAN-2029)"
+    },
+    {
+      "name": "payment-report",
+      "description": "Laporan transaksi pasien untuk Keuangan: daftar, ringkasan, dan ekspor CSV beraudit E-12 (US-811 AC1, AC3)"
     },
     {
       "name": "business-parameter",

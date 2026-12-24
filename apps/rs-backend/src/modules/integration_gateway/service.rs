@@ -646,6 +646,30 @@ async fn slot_unavailable(
     Err(unknown_upload_slot())
 }
 
+/// Pemeriksaan pendaftaran dan versi menolak pesan. Kunci diperiksa lagi lebih dulu (TD-1483: pesan identik
+/// bersamaan): pesan pertama bisa tersimpan di antara pemeriksaan kunci awal dan pemeriksaan versi, sehingga yang kalah
+/// melihat hasilnya sendiri sebagai "sudah ada" (`422` `correction_reason`). Hasil dan kunci idempotensi ditulis di
+/// transaksi yang sama dan pemeriksaan kunci ini berjalan sesudah pemeriksaan versi, jadi bila penolakan disebabkan
+/// pesan yang sama, kuncinya pasti sudah terlihat di sini = jawaban tersimpan. Kunci tidak ada = penolakan asli. Galat
+/// sementara dan internal tidak diperiksa ulang.
+async fn plan_rejected(
+    pool: &PgPool,
+    clock: &dyn Clock,
+    client: &PartnerClient,
+    idem: &Idempotency<'_>,
+    e: lab::ReceiveError,
+) -> Result<Value, GatewayError> {
+    use lab::ReceiveError as E;
+    if matches!(
+        e,
+        E::UnknownOrder | E::NotAccepting | E::CorrectionReasonRequired | E::NotACorrection
+    ) && let Some(stored) = peek_key(pool, client, idem, clock.now()).await?
+    {
+        return Ok(stored);
+    }
+    Err(lab_receive_error(e))
+}
+
 /// Hasil lab berupa PDF dari sistem lab rekanan (US-901 slice 1; ADR-014 butir 2-4, ADR-018). Urutan: kiriman ulang
 /// dikenali dulu (tanpa menyentuh berkas); pendaftaran dan versi diperiksa (`lab_result`, hanya database); PDF di slot
 /// milik rekanan pemanggil divalidasi (jenis dari isi, ukuran, konten aktif); kunci wadah disiapkan (layanan kunci,
@@ -664,7 +688,7 @@ pub(super) async fn record_lab_result(
     if let Some(stored) = peek_key(pool, client, &idem, now).await? {
         return Ok(stored);
     }
-    let planned = lab::plan_partner_result(
+    let planned = match lab::plan_partner_result(
         pool,
         lab::PartnerLabResult {
             partner_id: client.partner_id(),
@@ -674,7 +698,10 @@ pub(super) async fn record_lab_result(
         },
     )
     .await
-    .map_err(lab_receive_error)?;
+    {
+        Ok(planned) => planned,
+        Err(e) => return plan_rejected(pool, clock, client, &idem, e).await,
+    };
     let upload = match platform::validate_partner_upload(
         pool,
         clock,

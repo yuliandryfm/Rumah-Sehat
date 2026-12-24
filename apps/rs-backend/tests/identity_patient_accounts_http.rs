@@ -1,4 +1,4 @@
-//! US-207 AC1, AC4 (T1; BR-060, KU-10, ADR-030): kelola akun pasien backoffice lewat HTTP sungguhan (router lengkap
+//! US-207 AC1, AC3, AC4 (T1; BR-060, KU-10, ADR-030): kelola akun pasien backoffice lewat HTTP sungguhan (router lengkap
 //! proses `api`: penegak kebijakan, validator token realm `admin`/`pasien`, resolver akun di atas PostgreSQL + Valkey).
 //!
 //! Skenario: cari akun pasien dengan email persis; Layanan Pelanggan menonaktifkan akun pasien (status, alasan, niat
@@ -8,7 +8,8 @@
 //! realm pasien `401`; alasan kosong atau isian tak dikenal `422`; akun tidak ada, bukan UUID, atau akun admin `404`;
 //! akun yang sudah nonaktif atau pendaftaran belum selesai `409` `3005`; aktifkan kembali akun aktif, akun yang
 //! penonaktifannya masih diproses worker IdP, akun yang penonaktifannya gagal atau ditolak worker IdP (review keamanan
-//! US-207 BLOKIR-2: nonaktifkan lagi dulu), atau akun yang sudah dianonimkan `409` `3005`. Tanpa variabel database,
+//! US-207 BLOKIR-2: nonaktifkan lagi dulu), atau akun yang sudah dianonimkan `409` `3005`. AC3: pasien dengan pesanan
+//! klinik/lab Terkonfirmasi atau Check-in ditolak `409` `3005` sampai pesanan Selesai. Tanpa variabel database,
 //! test GAGAL.
 #![allow(
     clippy::unwrap_used,
@@ -595,4 +596,232 @@ async fn reactivation_is_refused_after_a_failed_or_rejected_deactivation_until_d
         assert_eq!(r.status, 200, "{outcome}: {}", r.body);
         assert_eq!(f.status(p.id).await.0, "active");
     }
+}
+
+/// Satu baris riwayat status pesanan sintetis (versi 1 juga membuat proyeksi). `actor` = (jenis, akun, rekanan).
+async fn order_event(
+    f: &Fixture,
+    order: Uuid,
+    version: i32,
+    from: Option<&str>,
+    to: &str,
+    actor: (&str, Option<Uuid>, Option<Uuid>),
+) {
+    sqlx::query(
+        "INSERT INTO app.order_status_event \
+           (id, patient_order_id, order_kind, version, from_status, to_status, actor_type, actor_account_id, \
+            actor_partner_id, correlation_id) \
+         VALUES ($1, $2, 'clinic_registration', $3, $4, $5, $6, $7, $8, $9)",
+    )
+    .bind(new_id())
+    .bind(order)
+    .bind(version)
+    .bind(from)
+    .bind(to)
+    .bind(actor.0)
+    .bind(actor.1)
+    .bind(actor.2)
+    .bind(new_id())
+    .execute(&f.pool)
+    .await
+    .unwrap();
+    if version == 1 {
+        sqlx::query(
+            "INSERT INTO app.order_state (patient_order_id, status, version) VALUES ($1, $2, 1)",
+        )
+        .bind(order)
+        .bind(to)
+        .execute(&f.pool)
+        .await
+        .unwrap();
+    } else {
+        // Terkonfirmasi dari Menunggu pembayaran wajib punya tangkapan dana (US-802).
+        if to == "confirmed" && from == Some("awaiting_payment") {
+            common::patient_order_capture_fixture(order).await;
+        }
+        sqlx::query(
+            "UPDATE app.order_state SET status = $2, version = $3, updated_at = now() \
+              WHERE patient_order_id = $1 AND version = $3 - 1",
+        )
+        .bind(order)
+        .bind(to)
+        .bind(version)
+        .execute(&f.pool)
+        .await
+        .unwrap();
+    }
+}
+
+/// Pesanan pendaftaran klinik sintetis milik `p` (penerima layanan = pemilik akun) berstatus Menunggu pembayaran; hasilnya
+/// (ID pesanan, ID rekanan) untuk melanjutkan status lewat [`order_event`].
+async fn seed_awaiting_order(f: &Fixture, p: &Patient) -> (Uuid, Uuid) {
+    let (patient_id, recipient, partner, service, offer, order) =
+        (new_id(), new_id(), new_id(), new_id(), new_id(), new_id());
+    sqlx::query(
+        "INSERT INTO app.patient (id, account_id, processing_status, profile_confirmed_at) \
+         VALUES ($1, $2, 'normal', now())",
+    )
+    .bind(patient_id)
+    .bind(p.id)
+    .execute(&f.pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO app.care_recipient (id, patient_id, is_account_owner, full_name, birth_date, sex) \
+         VALUES ($1, $2, true, 'Pasien Akun Sintetis', DATE '1990-01-01', 'female')",
+    )
+    .bind(recipient)
+    .bind(patient_id)
+    .execute(&f.pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO app.partner (id, legal_name, display_name, partner_type, address_line, province_name, city_name, \
+                                  time_zone, system_source, lifecycle_status, integration_status, \
+                                  integration_status_changed_at) \
+         VALUES ($1, $2, $2, 'clinic', 'Jl. Contoh No. 9', 'DKI Jakarta', 'Jakarta Selatan', 'Asia/Jakarta', \
+                 'own_system', 'active', 'active', now())",
+    )
+    .bind(partner)
+    .bind(format!("Klinik Akun {}", partner.simple()))
+    .execute(&f.pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO app.service_type (id, code, name) VALUES ($1, $2, 'Pemeriksaan umum')",
+    )
+    .bind(service)
+    .bind(format!("akun_{}", service.simple()))
+    .execute(&f.pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO app.partner_service_offer (id, partner_id, service_type_id, onsite_available) \
+         VALUES ($1, $2, $3, true)",
+    )
+    .bind(offer)
+    .bind(partner)
+    .bind(service)
+    .execute(&f.pool)
+    .await
+    .unwrap();
+    let number = order.simple().to_string()[26..].to_uppercase();
+    sqlx::query(
+        "INSERT INTO app.patient_order (id, created_by, order_number, order_kind, patient_id, care_recipient_id, \
+                                        partner_id, client_request_id) \
+         VALUES ($1, $2, $3, 'clinic_registration', $4, $5, $6, $7)",
+    )
+    .bind(order)
+    .bind(p.id)
+    .bind(format!("RS-270110-{number}"))
+    .bind(patient_id)
+    .bind(recipient)
+    .bind(partner)
+    .bind(new_id())
+    .execute(&f.pool)
+    .await
+    .unwrap();
+    order_event(
+        f,
+        order,
+        1,
+        None,
+        "awaiting_payment",
+        ("patient", Some(p.id), None),
+    )
+    .await;
+    (order, partner)
+}
+
+// trace: US-207 AC3 (penonaktifan pasien dengan pesanan terbayar yang belum selesai ditolak sampai pesanan selesai
+// atau dibatalkan, UP-41), KEPUTUSAN-2661; NEG: Terkonfirmasi dan Check-in menahan 3005 tanpa efek (status, niat IdP,
+// E-10), pesanan akun lain tidak menahan, Menunggu pembayaran dan Selesai tidak menahan
+#[tokio::test]
+async fn deactivation_is_refused_while_a_paid_order_is_open_and_allowed_when_it_ends() {
+    let f = Fixture::new().await;
+    let (_cs, token) = f.admin(&[AdminSubRole::CustomerService]).await;
+
+    // Pesanan Menunggu pembayaran tidak menahan.
+    let unpaid = f.patient("active").await;
+    seed_awaiting_order(&f, &unpaid).await;
+    let r = f
+        .change(
+            DEACTIVATE,
+            &unpaid.id.hyphenated().to_string(),
+            &token,
+            "Alasan",
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+
+    // Terkonfirmasi (dibayar): ditolak tanpa efek; pesanan akun lain tidak ikut menahan.
+    let p = f.patient("active").await;
+    let bystander = f.patient("active").await;
+    let target = p.id.hyphenated().to_string();
+    let (order, partner) = seed_awaiting_order(&f, &p).await;
+    order_event(
+        &f,
+        order,
+        2,
+        Some("awaiting_payment"),
+        "confirmed",
+        ("system", None, None),
+    )
+    .await;
+    let r = f.change(DEACTIVATE, &target, &token, "Alasan").await;
+    assert_eq!((r.status, rc(&r)), (409, "3005".to_string()), "{}", r.body);
+    common::assert_gagal(
+        "POST",
+        "/backoffice/v1/patient-accounts/{account_id}/deactivate",
+    );
+    assert_eq!(f.status(p.id).await, ("active".to_string(), None));
+    assert!(f.intents(p.id).await.is_empty());
+    assert!(f.events(p.id).await.is_empty());
+    assert_eq!(
+        f.patient_request(&p).await.status,
+        404,
+        "token tetap diterima"
+    );
+    let r = f
+        .change(
+            DEACTIVATE,
+            &bystander.id.hyphenated().to_string(),
+            &token,
+            "Alasan",
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+
+    // Check-in (belum selesai) tetap menahan.
+    order_event(
+        &f,
+        order,
+        3,
+        Some("confirmed"),
+        "checked_in",
+        ("partner_system", None, Some(partner)),
+    )
+    .await;
+    let r = f.change(DEACTIVATE, &target, &token, "Alasan").await;
+    assert_eq!((r.status, rc(&r)), (409, "3005".to_string()), "{}", r.body);
+    assert_eq!(f.status(p.id).await.0, "active");
+
+    // Selesai melepas: penonaktifan berhasil dengan niat IdP.
+    order_event(
+        &f,
+        order,
+        4,
+        Some("checked_in"),
+        "completed",
+        ("partner_system", None, Some(partner)),
+    )
+    .await;
+    let r = f.change(DEACTIVATE, &target, &token, "Alasan").await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    common::assert_sukses(
+        "POST",
+        "/backoffice/v1/patient-accounts/{account_id}/deactivate",
+    );
+    assert_eq!(f.status(p.id).await.0, "inactive");
+    assert_eq!(f.intents(p.id).await.len(), 1);
 }

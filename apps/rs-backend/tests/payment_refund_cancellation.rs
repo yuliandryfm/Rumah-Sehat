@@ -1,0 +1,1764 @@
+//! US-805 (pasien membatalkan pendaftaran klinik/lab yang sudah dibayar), US-806 (refund otomatis RF-01), US-808
+//! (eksekusi dan status refund, PB-19) dan kewajiban rekanan AB-34; T1 pembayaran (ADR-015, ADR-004) lewat router
+//! produksi terhadap PostgreSQL 18 sekali pakai (`scripts/db-ephemeral.sh`, role runtime `rs_api`). Tanpa variabel
+//! `RS_TEST_DB_*` test GAGAL. Pesanan "Terkonfirmasi" ditulis langsung lewat tabel (pola `ordering_registration_
+//! attendance`) dengan harga terkunci sungguhan (harga rekanan 100.000, margin 10%, biaya VA 4.000); jalur pembayaran
+//! sungguhan diuji di `payment_patient_registration`. Penyedia refund memakai `SimulatedRefundGateway` (KEPUTUSAN-1777:
+//! DOKU asli belum tersedia). Semua test berjalan serial (`SERIAL`): sapuan PB-19 dan pekerja refund bekerja atas semua
+//! refund di database bersama.
+//!
+//! Positif: syarat pembatalan (RF-01: 110.000 = harga layanan tanpa biaya transaksi), pembatalan dengan konfirmasi
+//! nominal, refund "Diproses" dengan kewajiban rekanan 100.000 "Terbuka", E-08/E-09 lengkap tanpa referensi penyedia,
+//! penahanan slot dilepas, kiriman ulang tanpa efek, eksekusi "Berhasil" dengan kunci idempotensi, RF-02 (di dalam
+//! PB-01, konfirmasi 0), gagal lalu diproses ulang Keuangan, "Diterima" lalu dikonfirmasi, "Perlu dicek" (PB-19) lalu
+//! dikonfirmasi penyedia.
+//! Negatif: token tidak ada 401, pasien lain dan ID bukan UUID 404 `3001`; belum bayar, Check-in, dibatalkan sistem
+//! `3005`; jadwal sudah mulai `3231`; nominal salah (termasuk menyertakan biaya transaksi) `3230`; badan salah
+//! 400/415/422; PB-01 saat harga dikunci tidak ada = 503 tanpa efek; dua pembatalan bersamaan = satu refund; refund
+//! ganda, refund RF-01 untuk pesanan yang tidak dibatalkan, nominal melebihi harga layanan, ubah/hapus refund, status
+//! dan catatan eksekusi di luar tabel transisi, dan kewajiban melebihi refund ditolak database; "Gagal" yang belum
+//! diproses ulang dan refund "Perlu dicek" tidak pernah dikirim ulang ke penyedia (AB-35).
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing
+)] // berkas test
+
+mod audit_support;
+mod common;
+
+use common::{PASIEN_AUD, PASIEN_ISS, Resp, TestKeys, token};
+use foundation::{Clock, FixedClock, SystemClock, Uuid, new_id};
+use observability::EnvSource;
+use rs_backend::app::{AppServices, AppState};
+use rs_backend::modules::payment::api::{
+    GatewayError, GatewayFuture, RefundAnswer, RefundGateway, RefundRequest, RefundStep,
+    SimulatedRefund, SimulatedRefundGateway, confirm_with_provider, execute_refund,
+    flag_stale_refunds, requeue_failed_refund, sweep_refunds,
+};
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use sqlx::postgres::PgPoolOptions;
+use std::net::SocketAddr;
+use std::sync::Arc;
+use time::{Duration, OffsetDateTime};
+
+const BOOK: &str = "/patient/v1/clinic-lab-registrations";
+const SERVICE_IDR: i64 = 110_000;
+const PARTNER_IDR: i64 = 100_000;
+const MARGIN_IDR: i64 = 10_000;
+const FEE_IDR: i64 = 4_000;
+
+/// Satu baris riwayat status refund: (versi, dari, ke, jenis pelaku, alasan).
+type HistoryRow = (i32, Option<String>, String, String, Option<String>);
+
+/// Semua test berjalan satu per satu (lihat dokumentasi berkas).
+static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+async fn pool(var: &str) -> PgPool {
+    let url = EnvSource::from_process()
+        .required_secret(var)
+        .unwrap_or_else(|_| panic!("{var} tidak diset: jalankan lewat scripts/db-ephemeral.sh"));
+    PgPoolOptions::new()
+        .max_connections(8)
+        .connect(url.expose())
+        .await
+        .unwrap()
+}
+
+fn random_hex(n: usize) -> String {
+    let mut b = vec![0u8; n];
+    crypto::fill_random(&mut b).unwrap();
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+/// Karakter alfabet nomor pesanan dan kode (tanpa I, L, O, U).
+fn random_code(n: usize) -> String {
+    const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+    let mut b = vec![0u8; n];
+    crypto::fill_random(&mut b).unwrap();
+    b.iter()
+        .map(|x| char::from(ALPHABET[usize::from(x & 31)]))
+        .collect()
+}
+
+fn rc(r: &Resp) -> String {
+    r.json()["metadata"]["rc"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string()
+}
+
+fn now() -> OffsetDateTime {
+    SystemClock.now()
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Fate {
+    AwaitingPayment,
+    Confirmed,
+    CheckedIn,
+    CancelledBySystem,
+}
+
+struct Order {
+    id: Uuid,
+    account: Uuid,
+    partner: Uuid,
+    token: String,
+    start: OffsetDateTime,
+}
+
+struct World {
+    addr: SocketAddr,
+    keys: TestKeys,
+    app: PgPool,
+    owner: PgPool,
+    relay: PgPool,
+}
+
+async fn world() -> World {
+    let app = pool("RS_TEST_DB_APP_URL").await;
+    let owner = pool("RS_TEST_DB_OWNER_URL").await;
+    let relay = pool("RS_TEST_DB_RELAY_URL").await;
+    let files = Arc::new(common::unused_file_storage());
+    let keys = TestKeys::generate();
+    let state = AppState::new(
+        common::TYPE_BASE,
+        Vec::new(),
+        AppServices {
+            pool: app.clone(),
+            clock: Arc::new(SystemClock),
+            identity: common::unused_identity_services(app.clone(), Arc::clone(&files)),
+            files,
+            public_content_limit: common::roomy_limiter(),
+            public_image_limit: common::roomy_limiter(),
+            consent_text_limit: common::roomy_limiter(),
+            corporate_hr: common::corporate_hr(app.clone()),
+        },
+    );
+    let auth = common::auth_state(&keys, Arc::new(SystemClock));
+    let directory = common::account_directory(app.clone());
+    let addr = common::spawn_app(state, auth, directory.clone(), directory).await;
+    World {
+        addr,
+        keys,
+        app,
+        owner,
+        relay,
+    }
+}
+
+impl World {
+    #[allow(clippy::too_many_arguments)] // satu baris riwayat status lengkap
+    async fn event(
+        &self,
+        order: Uuid,
+        version: i32,
+        from: Option<&str>,
+        to: &str,
+        actor: &str,
+        account: Option<Uuid>,
+        partner: Option<Uuid>,
+    ) {
+        sqlx::query(
+            "INSERT INTO app.order_status_event \
+               (id, patient_order_id, order_kind, version, from_status, to_status, actor_type, actor_account_id, \
+                actor_partner_id, correlation_id) \
+             VALUES ($1, $2, 'clinic_registration', $3, $4, $5, $6, $7, $8, $9)",
+        )
+        .bind(new_id())
+        .bind(order)
+        .bind(version)
+        .bind(from)
+        .bind(to)
+        .bind(actor)
+        .bind(account)
+        .bind(partner)
+        .bind(new_id())
+        .execute(&self.app)
+        .await
+        .unwrap();
+        if version == 1 {
+            sqlx::query(
+                "INSERT INTO app.order_state (patient_order_id, status, version) VALUES ($1, $2, 1)",
+            )
+            .bind(order)
+            .bind(to)
+            .execute(&self.app)
+            .await
+            .unwrap();
+        } else {
+            sqlx::query(
+                "UPDATE app.order_state SET status = $2, version = $3, updated_at = now() \
+                  WHERE patient_order_id = $1 AND version = $3 - 1",
+            )
+            .bind(order)
+            .bind(to)
+            .bind(version)
+            .execute(&self.app)
+            .await
+            .unwrap();
+        }
+    }
+
+    /// Pasien baru dengan satu pendaftaran klinik berjadwal `start` dan status `fate`. Pesanan yang pernah dibayar
+    /// punya harga terkunci (harga rekanan 100.000 + margin 10% + biaya VA 4.000), percobaan, penerimaan, dan
+    /// tangkapan dana yang sungguhan; `lock_at` = waktu penguncian harga (bawaan sekarang).
+    async fn order(&self, start: OffsetDateTime, fate: Fate) -> Order {
+        self.order_locked_at(start, fate, None).await
+    }
+
+    async fn order_locked_at(
+        &self,
+        start: OffsetDateTime,
+        fate: Fate,
+        lock_at: Option<OffsetDateTime>,
+    ) -> Order {
+        // PostgreSQL menyimpan mikrodetik: jadwal dipotong supaya perbandingan dengan jawaban API tepat.
+        let start = start
+            .replace_nanosecond(start.nanosecond() / 1_000 * 1_000)
+            .unwrap();
+        let (account, patient, recipient, partner, service_type, offer, id) = (
+            new_id(),
+            new_id(),
+            new_id(),
+            new_id(),
+            new_id(),
+            new_id(),
+            new_id(),
+        );
+        let sub = format!("pasien-batal-{}", random_hex(8));
+        sqlx::query(
+            "INSERT INTO app.account (id, account_type, idp_realm, idp_subject, email, status, status_changed_at) \
+             VALUES ($1, 'patient', 'pasien', $2, $3, 'active', now())",
+        )
+        .bind(account)
+        .bind(&sub)
+        .bind(format!("{sub}@example.com"))
+        .execute(&self.app)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO app.patient (id, account_id, processing_status, profile_confirmed_at) \
+             VALUES ($1, $2, 'normal', now())",
+        )
+        .bind(patient)
+        .bind(account)
+        .execute(&self.app)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO app.care_recipient (id, patient_id, is_account_owner, full_name, birth_date, sex) \
+             VALUES ($1, $2, true, 'Pasien Batal Sintetis', DATE '1990-01-01', 'female')",
+        )
+        .bind(recipient)
+        .bind(patient)
+        .execute(&self.app)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO app.partner (id, legal_name, display_name, partner_type, address_line, province_name, \
+                                      city_name, time_zone, system_source, lifecycle_status, integration_status, \
+                                      integration_status_changed_at) \
+             VALUES ($1, $2, $2, 'clinic', 'Jl. Contoh No. 8', 'DKI Jakarta', 'Jakarta Selatan', 'Asia/Jakarta', \
+                     'own_system', 'active', 'active', now())",
+        )
+        .bind(partner)
+        .bind(format!("Klinik Batal {}", random_hex(4)))
+        .execute(&self.app)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO app.service_type (id, code, name) VALUES ($1, $2, 'Pemeriksaan umum')",
+        )
+        .bind(service_type)
+        .bind(format!("batal_{}", random_hex(6)))
+        .execute(&self.app)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO app.partner_service_offer (id, partner_id, service_type_id, onsite_available) \
+             VALUES ($1, $2, $3, true)",
+        )
+        .bind(offer)
+        .bind(partner)
+        .bind(service_type)
+        .execute(&self.app)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO app.patient_order (id, created_by, order_number, order_kind, patient_id, care_recipient_id, \
+                                            partner_id, client_request_id) \
+             VALUES ($1, $2, $3, 'clinic_registration', $4, $5, $6, $7)",
+        )
+        .bind(id)
+        .bind(account)
+        .bind(format!("RS-050101-{}", random_code(6)))
+        .bind(patient)
+        .bind(recipient)
+        .bind(partner)
+        .bind(new_id())
+        .execute(&self.app)
+        .await
+        .unwrap();
+        self.event(
+            id,
+            1,
+            None,
+            "awaiting_payment",
+            "patient",
+            Some(account),
+            None,
+        )
+        .await;
+        sqlx::query(
+            "INSERT INTO app.appointment (id, patient_order_id, order_kind, partner_id, partner_service_offer_id, \
+                                          partner_service_external_id, partner_slot_external_id, service_name_snapshot, \
+                                          scheduled_start_at, scheduled_end_at, time_zone, check_in_code) \
+             VALUES ($1, $2, 'clinic_registration', $3, $4, 'svc-umum', $5, 'Pemeriksaan umum', $6, $7, \
+                     'Asia/Jakarta', $8)",
+        )
+        .bind(new_id())
+        .bind(id)
+        .bind(partner)
+        .bind(offer)
+        .bind(format!("slot-{}", random_hex(4)))
+        .bind(start)
+        .bind(start + Duration::minutes(30))
+        .bind(random_code(8))
+        .execute(&self.app)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO app.inventory_hold (id, expires_at, hold_kind, patient_order_id, partner_id, \
+                                             partner_slot_external_id, quantity, partner_hold_ref) \
+             VALUES ($1, now() + interval '2 hours', 'partner_slot', $2, $3, $4, 1, $5)",
+        )
+        .bind(new_id())
+        .bind(id)
+        .bind(partner)
+        .bind(format!("slot-{}", random_hex(4)))
+        .bind(format!("hold-{}", random_hex(4)))
+        .execute(&self.app)
+        .await
+        .unwrap();
+
+        // Harga, margin, dan tarif (kelas berlaku-mulai: hanya role migrasi), lalu salinan harga pemesanan.
+        let (price, rule, fee) = (new_id(), new_id(), new_id());
+        let code = format!("VIRTUAL_ACCOUNT_BATAL{}", random_code(6));
+        sqlx::query(
+            "INSERT INTO app.partner_service_price (id, partner_service_offer_id, price_idr, min_participants, \
+                                                    max_participants, effective_from) \
+             VALUES ($1, $2, $3, 1, 1, TIMESTAMPTZ '2000-01-01 00:00:00+00')",
+        )
+        .bind(price)
+        .bind(offer)
+        .bind(PARTNER_IDR)
+        .execute(&self.owner)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO app.margin_rule (id, partner_id, margin_type, percent_bp, effective_from) \
+             VALUES ($1, $2, 'percent', 1000, TIMESTAMPTZ '2000-01-01 00:00:00+00')",
+        )
+        .bind(rule)
+        .bind(partner)
+        .execute(&self.owner)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO app.payment_method_fee (id, segment, method_code, display_name, fee_type, charged_to, \
+                 effective_from) \
+             VALUES ($1, 'patient', $2, 'Fixture', 'none', 'patient', TIMESTAMPTZ '2999-01-01 00:00:00+00')",
+        )
+        .bind(fee)
+        .bind(&code)
+        .execute(&self.owner)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO app.order_price_quote (id, patient_order_id, partner_service_offer_id, \
+                 partner_service_price_id, margin_rule_id, margin_type, margin_percent_bp, unit_partner_price_idr, \
+                 unit_margin_idr, unit_price_idr, tax_pending) \
+             VALUES ($1, $2, $3, $4, $5, 'percent', 1000, $6, $7, $8, true)",
+        )
+        .bind(new_id())
+        .bind(id)
+        .bind(offer)
+        .bind(price)
+        .bind(rule)
+        .bind(PARTNER_IDR)
+        .bind(MARGIN_IDR)
+        .bind(SERVICE_IDR)
+        .execute(&self.owner)
+        .await
+        .unwrap();
+
+        if fate != Fate::AwaitingPayment {
+            let (lock, attempt, receipt) = (new_id(), new_id(), new_id());
+            let total = SERVICE_IDR + FEE_IDR;
+            sqlx::query(
+                "INSERT INTO app.order_price_lock (id, created_at, created_by, patient_order_id, \
+                     partner_service_price_id, margin_rule_id, margin_type, margin_percent_bp, \
+                     service_partner_total_idr, service_margin_total_idr, service_price_total_idr, shipping_fee_idr, \
+                     payment_method_fee_id, payment_method_code, transaction_fee_idr, expected_partner_share_idr, \
+                     total_idr) \
+                 VALUES ($1, COALESCE($2, now()), $3, $4, $5, $6, 'percent', 1000, $7, $8, $9, 0, $10, $11, $12, $7, \
+                         $13)",
+            )
+            .bind(lock)
+            .bind(lock_at)
+            .bind(account)
+            .bind(id)
+            .bind(price)
+            .bind(rule)
+            .bind(PARTNER_IDR)
+            .bind(MARGIN_IDR)
+            .bind(SERVICE_IDR)
+            .bind(fee)
+            .bind(&code)
+            .bind(FEE_IDR)
+            .bind(total)
+            .execute(&self.owner)
+            .await
+            .unwrap();
+            sqlx::query(
+                "INSERT INTO app.payment_attempt (id, created_by, patient_order_id, order_price_lock_id, \
+                     idempotency_key, gateway_provider, gateway_order_ref, payment_method_code, amount_idr, \
+                     due_minutes, expires_at) \
+                 VALUES ($1, $2, $3, $4, $5, 'doku_simulation', \
+                         'PP-' || to_char(now() AT TIME ZONE 'Asia/Jakarta', 'YYMMDD') || '-' || $6, $7, $8, 1, \
+                         now() + interval '1 second')",
+            )
+            .bind(attempt)
+            .bind(account)
+            .bind(id)
+            .bind(lock)
+            .bind(new_id())
+            .bind(random_code(6))
+            .bind(&code)
+            .bind(total)
+            .execute(&self.owner)
+            .await
+            .unwrap();
+            sqlx::query(
+                "INSERT INTO app.payment_receipt (id, payment_attempt_id, patient_order_id, amount_received_idr, \
+                     received_at, outcome) VALUES ($1, $2, $3, $4, now(), 'captured')",
+            )
+            .bind(receipt)
+            .bind(attempt)
+            .bind(id)
+            .bind(total)
+            .execute(&self.owner)
+            .await
+            .unwrap();
+            sqlx::query(
+                "INSERT INTO app.payment_capture (id, patient_order_id, payment_receipt_id, payment_attempt_id, \
+                     amount_idr) VALUES ($1, $2, $3, $4, $5)",
+            )
+            .bind(new_id())
+            .bind(id)
+            .bind(receipt)
+            .bind(attempt)
+            .bind(total)
+            .execute(&self.owner)
+            .await
+            .unwrap();
+            self.event(
+                id,
+                2,
+                Some("awaiting_payment"),
+                "confirmed",
+                "system",
+                None,
+                None,
+            )
+            .await;
+            match fate {
+                Fate::CheckedIn => {
+                    self.event(
+                        id,
+                        3,
+                        Some("confirmed"),
+                        "checked_in",
+                        "partner_system",
+                        None,
+                        Some(partner),
+                    )
+                    .await;
+                }
+                Fate::CancelledBySystem => {
+                    self.event(
+                        id,
+                        3,
+                        Some("confirmed"),
+                        "cancelled_by_system",
+                        "system",
+                        None,
+                        None,
+                    )
+                    .await;
+                }
+                Fate::AwaitingPayment | Fate::Confirmed => {}
+            }
+        }
+        Order {
+            id,
+            account,
+            partner,
+            token: token(&self.keys.pasien, PASIEN_ISS, PASIEN_AUD, &sub),
+            start,
+        }
+    }
+
+    fn bearer(o: &Order) -> String {
+        format!("Authorization: Bearer {}", o.token)
+    }
+
+    async fn get(&self, token: Option<&str>, path: &str) -> Resp {
+        let auth = token.map(|t| format!("Authorization: Bearer {t}"));
+        let headers: Vec<&str> = auth.as_deref().into_iter().collect();
+        common::request(self.addr, "GET", path, &headers).await
+    }
+
+    async fn terms(&self, o: &Order) -> Resp {
+        self.get(
+            Some(&o.token),
+            &format!("{BOOK}/{}/cancellation-terms", o.id),
+        )
+        .await
+    }
+
+    async fn detail(&self, o: &Order) -> Value {
+        let r = self.get(Some(&o.token), &format!("{BOOK}/{}", o.id)).await;
+        assert_eq!((r.status, rc(&r).as_str()), (200, "0000"), "{}", r.body);
+        r.json()["data"].clone()
+    }
+
+    async fn cancel_paid(&self, o: &Order, accepted: i64) -> Resp {
+        self.cancel_paid_as(&o.token, o.id, &json!({ "accepted_refund_idr": accepted }))
+            .await
+    }
+
+    async fn cancel_paid_as(&self, token: &str, order: Uuid, body: &Value) -> Resp {
+        common::request_json(
+            self.addr,
+            "POST",
+            &format!("{BOOK}/{order}/cancel-paid"),
+            &[&format!("Authorization: Bearer {token}")],
+            body,
+        )
+        .await
+    }
+
+    async fn status(&self, order: Uuid) -> (String, String) {
+        sqlx::query_as(
+            "SELECT s.status, e.actor_type FROM app.order_state s \
+               JOIN app.order_status_event e ON e.patient_order_id = s.patient_order_id AND e.version = s.version \
+              WHERE s.patient_order_id = $1",
+        )
+        .bind(order)
+        .fetch_one(&self.app)
+        .await
+        .unwrap()
+    }
+
+    async fn holds(&self, order: Uuid) -> i64 {
+        sqlx::query_scalar("SELECT count(*) FROM app.inventory_hold WHERE patient_order_id = $1")
+            .bind(order)
+            .fetch_one(&self.app)
+            .await
+            .unwrap()
+    }
+
+    async fn refund_count(&self, order: Uuid) -> i64 {
+        sqlx::query_scalar("SELECT count(*) FROM app.refund WHERE patient_order_id = $1")
+            .bind(order)
+            .fetch_one(&self.app)
+            .await
+            .unwrap()
+    }
+
+    /// Refund pesanan: (id, kasus, kelompok, nominal, created_by).
+    async fn refund(&self, order: Uuid) -> (Uuid, String, String, i64, Option<Uuid>) {
+        sqlx::query_as(
+            "SELECT id, refund_case, liability_group, amount_idr, created_by FROM app.refund \
+              WHERE patient_order_id = $1",
+        )
+        .bind(order)
+        .fetch_one(&self.app)
+        .await
+        .unwrap()
+    }
+
+    async fn refund_state(&self, refund: Uuid) -> (String, i32) {
+        sqlx::query_as("SELECT status, version FROM app.refund_state WHERE refund_id = $1")
+            .bind(refund)
+            .fetch_one(&self.app)
+            .await
+            .unwrap()
+    }
+
+    /// Riwayat status refund: (versi, dari, ke, jenis pelaku, alasan).
+    async fn refund_history(&self, refund: Uuid) -> Vec<HistoryRow> {
+        sqlx::query_as(
+            "SELECT version, from_status, to_status, actor_type, reason_code FROM app.refund_status_event \
+              WHERE refund_id = $1 ORDER BY version",
+        )
+        .bind(refund)
+        .fetch_all(&self.app)
+        .await
+        .unwrap()
+    }
+
+    /// Catatan eksekusi: (nomor, fase, hasil, kode galat).
+    async fn attempts(&self, refund: Uuid) -> Vec<(i16, String, String, Option<String>)> {
+        sqlx::query_as(
+            "SELECT attempt_no, phase, outcome, error_code FROM app.refund_execution_attempt \
+              WHERE refund_id = $1 ORDER BY attempt_no",
+        )
+        .bind(refund)
+        .fetch_all(&self.app)
+        .await
+        .unwrap()
+    }
+
+    /// Kewajiban rekanan: (id, rekanan, kelompok, nominal, status).
+    async fn obligations(&self, refund: Uuid) -> Vec<(Uuid, Uuid, String, i64, String)> {
+        sqlx::query_as(
+            "SELECT o.id, o.partner_id, o.liability_group, o.amount_idr, s.status \
+               FROM app.partner_obligation o JOIN app.partner_obligation_state s ON s.partner_obligation_id = o.id \
+              WHERE o.refund_id = $1 ORDER BY o.id",
+        )
+        .bind(refund)
+        .fetch_all(&self.app)
+        .await
+        .unwrap()
+    }
+
+    async fn events_of(&self, id: Uuid) -> Vec<Value> {
+        sqlx::query_scalar(
+            "SELECT payload FROM app.audit_outbox WHERE payload ->> 'object_id' = $1 ORDER BY occurred_at, id",
+        )
+        .bind(id.hyphenated().to_string())
+        .fetch_all(&self.relay)
+        .await
+        .unwrap()
+    }
+
+    /// Pasien membatalkan pesanan yang sudah dibayar (nominal sesuai syarat) dan mengembalikan refund-nya.
+    async fn cancelled_with_refund(&self) -> (Order, Uuid) {
+        let o = self
+            .order(now() + Duration::hours(72), Fate::Confirmed)
+            .await;
+        let r = self.cancel_paid(&o, SERVICE_IDR).await;
+        assert_eq!((r.status, rc(&r).as_str()), (200, "0000"), "{}", r.body);
+        let (refund, ..) = self.refund(o.id).await;
+        (o, refund)
+    }
+
+    /// Akun Keuangan sintetis (pelaku memproses ulang refund).
+    async fn finance_account(&self) -> Uuid {
+        let id = new_id();
+        let sub = format!("uji-keuangan-{}", id.simple());
+        sqlx::query(
+            "INSERT INTO app.account (id, account_type, idp_realm, idp_subject, email, status, status_changed_at, \
+                                      full_name) \
+             VALUES ($1, 'rs_admin', 'admin', $2, $3, 'active', now(), 'Keuangan Sintetis')",
+        )
+        .bind(id)
+        .bind(&sub)
+        .bind(format!("{sub}@example.com"))
+        .execute(&self.app)
+        .await
+        .unwrap();
+        id
+    }
+}
+
+/// Pernyataan: `result` ditolak database dengan salah satu constraint `constraints` (nama constraint atau potongan pesan).
+fn refuse(
+    label: &str,
+    result: Result<sqlx::postgres::PgQueryResult, sqlx::Error>,
+    constraints: &[&str],
+) {
+    let e = result.expect_err(label);
+    let db = e
+        .as_database_error()
+        .unwrap_or_else(|| panic!("{label}: {e}"));
+    assert!(
+        constraints
+            .iter()
+            .any(|c| db.constraint() == Some(*c) || db.message().contains(c)),
+        "{label}: {db:?}"
+    );
+}
+
+fn action_of<'a>(events: &'a [Value], action: &str) -> &'a Value {
+    events
+        .iter()
+        .find(|e| e["action_name"] == action)
+        .unwrap_or_else(|| panic!("event {action} tidak ada: {events:?}"))
+}
+
+fn action_count(events: &[Value], action: &str) -> usize {
+    events.iter().filter(|e| e["action_name"] == action).count()
+}
+
+// trace: US-805 AC1 (nominal refund tampil dan harus dikonfirmasi), AC2 (status "Dibatalkan pasien", slot dilepas,
+// refund RF-01 otomatis, E-08 dan E-09), US-806 AC1 (refund dibuat tanpa persetujuan manual, kewajiban per pihak
+// tercatat), AC2 (refund kedua tidak dibuat), AC3 (harga layanan tanpa biaya transaksi non-QRIS; kewajiban rekanan =
+// harga rekanan penuh), US-808 AC1 (Diproses lalu Berhasil lewat penyedia, kunci idempotensi = ID refund), AB-17 (PB-01
+// saat harga dikunci), AB-31/ADR-004 (refund tidak diubah, hanya status baru), KU-05 (kiriman ulang tanpa efek)
+#[tokio::test]
+async fn patient_cancels_a_paid_registration_and_gets_a_refund_that_is_executed() {
+    let _serial = SERIAL.lock().await;
+    let w = world().await;
+    let o = w.order(now() + Duration::hours(72), Fate::Confirmed).await;
+    let id = o.id.hyphenated().to_string();
+
+    // Syarat pembatalan: RF-01, harga layanan tanpa biaya transaksi, batas = jadwal - PB-01 (24 jam).
+    let r = w.terms(&o).await;
+    assert_eq!((r.status, rc(&r).as_str()), (200, "0000"), "{}", r.body);
+    assert_eq!(r.header("cache-control"), Some("no-store"));
+    common::assert_sukses(
+        "GET",
+        "/patient/v1/clinic-lab-registrations/{order_id}/cancellation-terms",
+    );
+    let t = r.json()["data"].clone();
+    assert_eq!(t["order_id"], id.as_str());
+    assert_eq!(t["can_cancel"], true, "{t}");
+    assert_eq!(t["refund"]["eligible"], true, "{t}");
+    assert_eq!(t["refund"]["amount_idr"], SERVICE_IDR, "{t}");
+    assert_eq!(t["refund"]["window_hours"], 24, "{t}");
+    let cutoff = OffsetDateTime::parse(
+        t["refund"]["cutoff_at"].as_str().unwrap(),
+        &time::format_description::well_known::Rfc3339,
+    )
+    .unwrap();
+    assert_eq!(cutoff, o.start - Duration::hours(24));
+    let allowed = ["eligible", "amount_idr", "window_hours", "cutoff_at"];
+    assert!(
+        t["refund"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .all(|k| allowed.contains(&k.as_str())),
+        "rincian harga rekanan, margin, atau biaya bocor: {t}"
+    );
+
+    // Detail: pesanan terbayar boleh dibatalkan sesudah bayar, bukan lewat /cancel; tanpa refund.
+    let d = w.detail(&o).await;
+    assert_eq!(d["status"], "confirmed");
+    assert_eq!(d["can_cancel"], false, "{d}");
+    assert_eq!(d["can_cancel_paid"], true, "{d}");
+    assert!(d["refund"].is_null(), "{d}");
+    assert_eq!(d["total_paid_idr"], SERVICE_IDR + FEE_IDR);
+    assert_eq!(w.holds(o.id).await, 1);
+
+    // Pembatalan dengan konfirmasi nominal.
+    let r = w.cancel_paid(&o, SERVICE_IDR).await;
+    assert_eq!((r.status, rc(&r).as_str()), (200, "0000"), "{}", r.body);
+    common::assert_sukses(
+        "POST",
+        "/patient/v1/clinic-lab-registrations/{order_id}/cancel-paid",
+    );
+    assert_eq!(r.header("cache-control"), Some("no-store"));
+    let d = r.json()["data"].clone();
+    assert_eq!(d["status"], "cancelled_by_patient");
+    assert_eq!(d["can_cancel"], false, "{d}");
+    assert_eq!(d["can_cancel_paid"], false, "{d}");
+    assert!(d["check_in_code"].is_null(), "{d}");
+    assert_eq!(d["refund"]["status"], "processing", "{d}");
+    assert_eq!(d["refund"]["amount_idr"], SERVICE_IDR, "{d}");
+    assert_eq!(d["total_paid_idr"], SERVICE_IDR + FEE_IDR, "{d}");
+    assert_eq!(
+        w.status(o.id).await,
+        ("cancelled_by_patient".to_string(), "patient".to_string())
+    );
+    assert_eq!(w.holds(o.id).await, 0, "penahanan slot dilepas");
+
+    // Refund RF-01 Diproses; kewajiban rekanan = harga rekanan penuh, Terbuka (AB-34).
+    let (refund, case, group, amount, created_by) = w.refund(o.id).await;
+    assert_eq!(
+        (case.as_str(), group.as_str(), amount, created_by),
+        ("rf_01", "patient_cancellation", SERVICE_IDR, None)
+    );
+    assert_eq!(w.refund_state(refund).await, ("processing".to_string(), 1));
+    assert_eq!(
+        w.refund_history(refund).await,
+        vec![(
+            1,
+            None,
+            "processing".to_string(),
+            "system".to_string(),
+            None
+        )]
+    );
+    let obligations = w.obligations(refund).await;
+    assert_eq!(obligations.len(), 1);
+    let (obligation, partner, group, amount, status) = obligations[0].clone();
+    assert_eq!(
+        (partner, group.as_str(), amount, status.as_str()),
+        (o.partner, "patient_cancellation", PARTNER_IDR, "open")
+    );
+
+    // Audit: E-09 pesanan, E-08 refund dan kewajiban; tanpa nominal harga rekanan dan referensi penyedia.
+    let events = w.events_of(o.id).await;
+    let cancelled = action_of(&events, "patient_order_cancelled_paid");
+    audit_support::assert_event_complete(cancelled, "e_09");
+    assert_eq!(
+        cancelled["actor_account_id"],
+        o.account.hyphenated().to_string()
+    );
+    assert_eq!(cancelled["tenant_id"], o.partner.hyphenated().to_string());
+    let refund_events = w.events_of(refund).await;
+    let created = action_of(&refund_events, "refund_created");
+    audit_support::assert_event_complete(created, "e_08");
+    assert_eq!(created["tenant_id"], o.partner.hyphenated().to_string());
+    assert!(!created.to_string().contains("PP-"), "{created}");
+    let recorded = &w.events_of(obligation).await;
+    audit_support::assert_event_complete(
+        action_of(recorded, "partner_obligation_recorded"),
+        "e_08",
+    );
+
+    // Kiriman ulang: pesanan yang sama tanpa efek, tanpa refund atau event kedua.
+    let before = (
+        w.events_of(o.id).await.len(),
+        w.events_of(refund).await.len(),
+    );
+    let again = w.cancel_paid(&o, SERVICE_IDR).await;
+    assert_eq!(
+        (again.status, rc(&again).as_str()),
+        (200, "0000"),
+        "{}",
+        again.body
+    );
+    assert_eq!(again.json()["data"]["status"], "cancelled_by_patient");
+    assert_eq!(w.refund_count(o.id).await, 1);
+    assert_eq!(
+        (
+            w.events_of(o.id).await.len(),
+            w.events_of(refund).await.len()
+        ),
+        before
+    );
+
+    // Eksekusi: satu panggilan penyedia dengan kunci idempotensi = ID refund; "Berhasil".
+    let gateway = SimulatedRefundGateway::new(vec![SimulatedRefund::Succeed]);
+    let step = execute_refund(&w.app, &SystemClock, &gateway, refund)
+        .await
+        .unwrap();
+    assert_eq!(step, RefundStep::Succeeded);
+    assert_eq!(w.refund_state(refund).await, ("succeeded".to_string(), 2));
+    let attempts = w.attempts(refund).await;
+    assert_eq!(
+        attempts
+            .iter()
+            .map(|a| (a.0, a.1.as_str(), a.2.as_str()))
+            .collect::<Vec<_>>(),
+        vec![(1, "dispatch", "unknown"), (2, "result", "succeeded")]
+    );
+    assert_eq!(
+        execute_refund(&w.app, &SystemClock, &gateway, refund)
+            .await
+            .unwrap(),
+        RefundStep::Skipped,
+        "refund yang sudah berhasil tidak dikirim lagi"
+    );
+    assert_eq!((gateway.calls(), gateway.distinct_refunds()), (1, 1));
+    let refund_events = w.events_of(refund).await;
+    audit_support::assert_event_complete(action_of(&refund_events, "refund_dispatched"), "e_08");
+    let succeeded = action_of(&refund_events, "refund_succeeded");
+    audit_support::assert_event_complete(succeeded, "e_08");
+    assert!(!succeeded.to_string().contains("SIMRF-"), "{succeeded}");
+    let d = w.detail(&o).await;
+    assert_eq!(d["refund"]["status"], "succeeded", "{d}");
+
+    // Riwayat pesanan memuat refund yang sama.
+    let r = w.get(Some(&o.token), BOOK).await;
+    let listed = r.json()["data"]["items"].as_array().unwrap().clone();
+    let mine = listed
+        .iter()
+        .find(|i| i["order_id"] == id.as_str())
+        .unwrap();
+    assert_eq!(mine["refund"]["status"], "succeeded", "{mine}");
+}
+
+// trace: US-805 AC3 (RF-02: kurang dari PB-01 tidak ada refund; tetap "Dibatalkan pasien" dan slot dilepas), AC1
+// (konfirmasi nominal: nominal lain ditolak 3230 tanpa efek), TC-US-805-3
+#[tokio::test]
+async fn cancelling_inside_pb_01_needs_a_confirmation_of_zero_and_creates_no_refund() {
+    let _serial = SERIAL.lock().await;
+    let w = world().await;
+    let o = w.order(now() + Duration::hours(2), Fate::Confirmed).await;
+
+    let r = w.terms(&o).await;
+    assert_eq!((r.status, rc(&r).as_str()), (200, "0000"), "{}", r.body);
+    let t = r.json()["data"].clone();
+    assert_eq!(t["can_cancel"], true, "{t}");
+    assert_eq!(t["refund"]["eligible"], false, "{t}");
+    assert_eq!(t["refund"]["amount_idr"], 0, "{t}");
+
+    // Mengonfirmasi nominal refund yang tidak berlaku (layar basi) atau menyertakan biaya transaksi: 3230 tanpa efek.
+    let events_before = w.events_of(o.id).await.len();
+    for wrong in [SERVICE_IDR, SERVICE_IDR + FEE_IDR, 1] {
+        let r = w.cancel_paid(&o, wrong).await;
+        assert_eq!((r.status, rc(&r).as_str()), (409, "3230"), "{}", r.body);
+        assert_eq!(w.status(o.id).await.0, "confirmed");
+    }
+    assert_eq!((w.holds(o.id).await, w.refund_count(o.id).await), (1, 0));
+    assert_eq!(w.events_of(o.id).await.len(), events_before);
+
+    // Konfirmasi tanpa refund: dibatalkan, slot dilepas, tanpa refund dan tanpa event refund.
+    let r = w.cancel_paid(&o, 0).await;
+    assert_eq!((r.status, rc(&r).as_str()), (200, "0000"), "{}", r.body);
+    let d = r.json()["data"].clone();
+    assert_eq!(d["status"], "cancelled_by_patient");
+    assert!(d["refund"].is_null(), "{d}");
+    assert_eq!(w.status(o.id).await.0, "cancelled_by_patient");
+    assert_eq!((w.holds(o.id).await, w.refund_count(o.id).await), (0, 0));
+    let events = w.events_of(o.id).await;
+    audit_support::assert_event_complete(
+        action_of(&events, "patient_order_cancelled_paid"),
+        "e_09",
+    );
+    let refund_events: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM app.audit_outbox WHERE payload ->> 'action_name' = 'refund_created' \
+            AND payload ->> 'tenant_id' = $1",
+    )
+    .bind(o.partner.hyphenated().to_string())
+    .fetch_one(&w.relay)
+    .await
+    .unwrap();
+    assert_eq!(refund_events, 0);
+
+    // Nominal tanpa refund tidak dapat diubah menjadi refund sesudahnya: pesanan sudah dibatalkan (kiriman ulang).
+    let again = w.cancel_paid(&o, SERVICE_IDR).await;
+    assert_eq!((again.status, rc(&again).as_str()), (200, "0000"));
+    assert_eq!(w.refund_count(o.id).await, 0);
+}
+
+// trace: US-805 AC4 (tombol batal tidak tersedia: Check-in, status akhir; belum dibayar), KU-03 (pesanan pasien lain =
+// 404), 3231 (jadwal sudah mulai), ADR-034 (badan salah), AB-17 (PB-01 tak ada saat harga dikunci = gagal-tertutup)
+#[tokio::test]
+async fn paid_cancellation_is_refused_outside_its_rules_without_any_effect() {
+    let _serial = SERIAL.lock().await;
+    let w = world().await;
+    let o = w.order(now() + Duration::hours(72), Fate::Confirmed).await;
+    let path = format!("{BOOK}/{}/cancel-paid", o.id);
+    let terms_path = format!("{BOOK}/{}/cancellation-terms", o.id);
+
+    // Tanpa token 401.
+    let r = common::request_json(
+        w.addr,
+        "POST",
+        &path,
+        &[],
+        &json!({"accepted_refund_idr": 0}),
+    )
+    .await;
+    assert_eq!(r.status, 401, "{}", r.body);
+    let r = w.get(None, &terms_path).await;
+    assert_eq!(r.status, 401, "{}", r.body);
+    // Pasien lain dan ID bukan UUID: 404 3001 dengan jawaban sama.
+    let stranger = w.order(now() + Duration::hours(72), Fate::Confirmed).await;
+    let theirs = w
+        .cancel_paid_as(
+            &stranger.token,
+            o.id,
+            &json!({"accepted_refund_idr": SERVICE_IDR}),
+        )
+        .await;
+    let none = w
+        .cancel_paid_as(
+            &stranger.token,
+            new_id(),
+            &json!({"accepted_refund_idr": SERVICE_IDR}),
+        )
+        .await;
+    assert_eq!(
+        (theirs.status, rc(&theirs).as_str()),
+        (404, "3001"),
+        "{}",
+        theirs.body
+    );
+    assert_eq!(
+        theirs.json()["metadata"]["message"],
+        none.json()["metadata"]["message"]
+    );
+    let r = w.get(Some(&stranger.token), &terms_path).await;
+    assert_eq!((r.status, rc(&r).as_str()), (404, "3001"), "{}", r.body);
+    let r = common::request_json(
+        w.addr,
+        "POST",
+        &format!("{BOOK}/bukan-uuid/cancel-paid"),
+        &[&World::bearer(&o)],
+        &json!({"accepted_refund_idr": 0}),
+    )
+    .await;
+    assert_eq!((r.status, rc(&r).as_str()), (404, "3001"), "{}", r.body);
+    // Badan salah: tanpa content-type 415, JSON rusak 400, field hilang/tak dikenal/di luar rentang 422.
+    let r = common::request_with_body(
+        w.addr,
+        "POST",
+        &path,
+        &[&World::bearer(&o)],
+        Some(br#"{"accepted_refund_idr": 0}"#),
+    )
+    .await;
+    assert_eq!(r.status, 415, "{}", r.body);
+    let r = common::request_with_body(
+        w.addr,
+        "POST",
+        &path,
+        &[&World::bearer(&o), "Content-Type: application/json"],
+        Some(b"{"),
+    )
+    .await;
+    assert_eq!(r.status, 400, "{}", r.body);
+    for body in [
+        json!({}),
+        json!({"accepted_refund_idr": -1}),
+        json!({"accepted_refund_idr": 1_000_000_000_000_i64}),
+        json!({"accepted_refund_idr": "110000"}),
+        json!({"accepted_refund_idr": SERVICE_IDR, "extra": 1}),
+    ] {
+        let r = w.cancel_paid_as(&o.token, o.id, &body).await;
+        assert_eq!(
+            (r.status, rc(&r).as_str()),
+            (422, "1001"),
+            "{body}: {}",
+            r.body
+        );
+    }
+    // Pesanan "Terkonfirmasi" tetap tidak dapat dibatalkan lewat /cancel (khusus sebelum bayar).
+    let r = common::request_json(
+        w.addr,
+        "POST",
+        &format!("{BOOK}/{}/cancel", o.id),
+        &[&World::bearer(&o)],
+        &json!({}),
+    )
+    .await;
+    assert_eq!((r.status, rc(&r).as_str()), (409, "3005"), "{}", r.body);
+    assert_eq!(w.status(o.id).await.0, "confirmed");
+    assert_eq!((w.holds(o.id).await, w.refund_count(o.id).await), (1, 0));
+
+    // Status yang tidak dapat dibatalkan sesudah bayar (AC4): belum dibayar, Check-in, dibatalkan sistem.
+    for fate in [
+        Fate::AwaitingPayment,
+        Fate::CheckedIn,
+        Fate::CancelledBySystem,
+    ] {
+        let x = w.order(now() + Duration::hours(72), fate).await;
+        let r = w.terms(&x).await;
+        assert_eq!((r.status, rc(&r).as_str()), (200, "0000"), "{}", r.body);
+        assert_eq!(r.json()["data"]["can_cancel"], false, "{}", r.body);
+        assert!(r.json()["data"]["refund"].is_null(), "{}", r.body);
+        let d = w.detail(&x).await;
+        assert_eq!(d["can_cancel_paid"], false, "{d}");
+        let status_before = w.status(x.id).await;
+        let r = w.cancel_paid(&x, 0).await;
+        assert_eq!((r.status, rc(&r).as_str()), (409, "3005"), "{}", r.body);
+        let r = w.cancel_paid(&x, SERVICE_IDR).await;
+        assert_eq!((r.status, rc(&r).as_str()), (409, "3005"), "{}", r.body);
+        assert_eq!(w.status(x.id).await, status_before);
+        assert_eq!(w.refund_count(x.id).await, 0);
+    }
+
+    // Jadwal sudah mulai: 3231; hak refund atas ketidakhadiran pihak lain (RF-04/05/18) tidak hilang.
+    let started = w.order(now() - Duration::hours(1), Fate::Confirmed).await;
+    let r = w.terms(&started).await;
+    assert_eq!(r.json()["data"]["can_cancel"], false, "{}", r.body);
+    assert_eq!(w.detail(&started).await["can_cancel_paid"], false);
+    for accepted in [0, SERVICE_IDR] {
+        let r = w.cancel_paid(&started, accepted).await;
+        assert_eq!((r.status, rc(&r).as_str()), (409, "3231"), "{}", r.body);
+    }
+    assert_eq!(w.status(started.id).await.0, "confirmed");
+    assert_eq!(
+        (w.holds(started.id).await, w.refund_count(started.id).await),
+        (1, 0)
+    );
+
+    // PB-01 yang berlaku saat harga dikunci tidak ada (harga dikunci sebelum parameter pertama): gagal-tertutup 503,
+    // bukan memakai nilai sekarang (AB-17); tanpa efek.
+    let old = w
+        .order_locked_at(
+            now() + Duration::hours(72),
+            Fate::Confirmed,
+            Some(now() - Duration::days(400)),
+        )
+        .await;
+    let r = w.terms(&old).await;
+    assert_eq!((r.status, rc(&r).as_str()), (503, "9003"), "{}", r.body);
+    let r = w.cancel_paid(&old, SERVICE_IDR).await;
+    assert_eq!((r.status, rc(&r).as_str()), (503, "9003"), "{}", r.body);
+    assert_eq!(w.status(old.id).await.0, "confirmed");
+    assert_eq!(
+        (w.holds(old.id).await, w.refund_count(old.id).await),
+        (1, 0)
+    );
+
+    // Semua penolakan tanpa efek pada pesanan pertama.
+    let events = w.events_of(o.id).await;
+    assert_eq!(action_count(&events, "patient_order_cancelled_paid"), 0);
+    common::assert_gagal(
+        "POST",
+        "/patient/v1/clinic-lab-registrations/{order_id}/cancel-paid",
+    );
+    common::assert_gagal(
+        "GET",
+        "/patient/v1/clinic-lab-registrations/{order_id}/cancellation-terms",
+    );
+}
+
+// trace: AB-36/US-806 AC2 (satu refund per pesanan), ADR-015 butir 5-6 (pesanan dikunci), KU-05
+#[tokio::test]
+async fn two_simultaneous_cancellations_create_exactly_one_refund() {
+    let _serial = SERIAL.lock().await;
+    let w = world().await;
+    let o = w.order(now() + Duration::hours(72), Fate::Confirmed).await;
+    let (a, b) = tokio::join!(
+        w.cancel_paid(&o, SERVICE_IDR),
+        w.cancel_paid(&o, SERVICE_IDR)
+    );
+    for r in [&a, &b] {
+        assert_eq!((r.status, rc(r).as_str()), (200, "0000"), "{}", r.body);
+        assert_eq!(r.json()["data"]["status"], "cancelled_by_patient");
+    }
+    assert_eq!(w.refund_count(o.id).await, 1);
+    let (refund, ..) = w.refund(o.id).await;
+    assert_eq!(w.obligations(refund).await.len(), 1);
+    let events = w.events_of(o.id).await;
+    assert_eq!(action_count(&events, "patient_order_cancelled_paid"), 1);
+    let history = w.refund_history(refund).await;
+    assert_eq!(history.len(), 1);
+}
+
+// trace: US-808 AC2 (gagal -> "Gagal", antrean Keuangan, pasien: sedang ditangani, Keuangan dapat memproses ulang),
+// AB-32, ADR-015 butir 6 (kunci idempotensi = ID refund; percobaan ulang tidak menggandakan refund)
+#[tokio::test]
+async fn a_failed_refund_waits_for_finance_and_is_requeued_with_the_same_idempotency_key() {
+    let _serial = SERIAL.lock().await;
+    let w = world().await;
+    let (o, refund) = w.cancelled_with_refund().await;
+    let gateway =
+        SimulatedRefundGateway::new(vec![SimulatedRefund::Fail, SimulatedRefund::Succeed]);
+
+    assert_eq!(
+        execute_refund(&w.app, &SystemClock, &gateway, refund)
+            .await
+            .unwrap(),
+        RefundStep::Failed
+    );
+    assert_eq!(w.refund_state(refund).await, ("failed".to_string(), 2));
+    assert_eq!(
+        w.attempts(refund).await,
+        vec![
+            (1, "dispatch".to_string(), "unknown".to_string(), None),
+            (
+                2,
+                "result".to_string(),
+                "failed".to_string(),
+                Some("refund_rejected".to_string())
+            ),
+        ]
+    );
+    // Pasien: "sedang ditangani" (bukan "Gagal"); tanpa kode galat penyedia.
+    let d = w.detail(&o).await;
+    assert_eq!(d["refund"]["status"], "handling", "{d}");
+    assert!(!d.to_string().contains("refund_rejected"), "{d}");
+    // Tidak dikirim ulang sebelum Keuangan memprosesnya: eksekusi dan sapuan melewatinya.
+    assert_eq!(
+        execute_refund(&w.app, &SystemClock, &gateway, refund)
+            .await
+            .unwrap(),
+        RefundStep::Skipped
+    );
+    assert_eq!(gateway.calls_for(refund), 1);
+    let report = sweep_refunds(&w.app, &SystemClock, Some(&gateway), 100)
+        .await
+        .unwrap();
+    assert_eq!(w.refund_state(refund).await.0, "failed", "{report:?}");
+    assert_eq!(gateway.calls_for(refund), 1);
+
+    // Keuangan memproses ulang: hanya refund "Gagal".
+    let finance = w.finance_account().await;
+    let correlation = foundation::CorrelationId::new();
+    let actor = |id: Uuid| {
+        audit::Actor::account(
+            id,
+            audit::Code::new("rs_admin").unwrap(),
+            vec![audit::Code::new("finance").unwrap()],
+        )
+    };
+    let context = || {
+        audit::AuditContext::new(
+            correlation,
+            audit::Source::component(audit::SourceComponent::Backoffice)
+                .ip("203.0.113.9".parse().unwrap()),
+        )
+    };
+    assert!(
+        requeue_failed_refund(
+            &w.app,
+            &SystemClock,
+            refund,
+            finance,
+            actor(finance),
+            context(),
+            correlation
+        )
+        .await
+        .unwrap()
+    );
+    assert_eq!(w.refund_state(refund).await, ("processing".to_string(), 3));
+    let history = w.refund_history(refund).await;
+    assert_eq!(
+        history[2],
+        (
+            3,
+            Some("failed".to_string()),
+            "processing".to_string(),
+            "rs_admin".to_string(),
+            Some("finance_requeue".to_string())
+        )
+    );
+    let events = w.events_of(refund).await;
+    audit_support::assert_event_complete(action_of(&events, "refund_requeued"), "e_08");
+    assert_eq!(
+        action_of(&events, "refund_requeued")["actor_account_id"],
+        finance.hyphenated().to_string()
+    );
+    assert_eq!(
+        execute_refund(&w.app, &SystemClock, &gateway, refund)
+            .await
+            .unwrap(),
+        RefundStep::Succeeded
+    );
+    assert_eq!(w.refund_state(refund).await, ("succeeded".to_string(), 4));
+    // Kunci idempotensi sama: satu refund di penyedia walau dua panggilan.
+    assert_eq!(gateway.calls_for(refund), 2);
+    assert_eq!(w.attempts(refund).await.len(), 4);
+    // Memproses ulang refund yang sudah berhasil atau tidak ada: tanpa efek.
+    for target in [refund, new_id()] {
+        assert!(
+            !requeue_failed_refund(
+                &w.app,
+                &SystemClock,
+                target,
+                finance,
+                actor(finance),
+                context(),
+                correlation
+            )
+            .await
+            .unwrap()
+        );
+    }
+    assert_eq!(w.refund_state(refund).await.0, "succeeded");
+}
+
+// trace: US-808 AC4 (Diproses lebih dari PB-19 tanpa konfirmasi -> "Perlu dicek", antrean Keuangan, tidak dieksekusi
+// ulang sebelum status penyedia diketahui), AB-35; hasil tidak diketahui dan "diterima" tidak dianggap berhasil
+#[tokio::test]
+async fn unconfirmed_refunds_become_needs_review_after_pb_19_and_are_never_sent_again() {
+    let _serial = SERIAL.lock().await;
+    let w = world().await;
+
+    // Penyedia tidak menjawab (hasil tidak diketahui): tetap Diproses, tidak dikirim ulang, lalu Perlu dicek.
+    let (o1, r1) = w.cancelled_with_refund().await;
+    let timeout = SimulatedRefundGateway::new(vec![SimulatedRefund::Timeout]);
+    assert_eq!(
+        execute_refund(&w.app, &SystemClock, &timeout, r1)
+            .await
+            .unwrap(),
+        RefundStep::Unknown
+    );
+    assert_eq!(w.refund_state(r1).await, ("processing".to_string(), 1));
+    assert_eq!(
+        w.attempts(r1).await,
+        vec![
+            (1, "dispatch".to_string(), "unknown".to_string(), None),
+            (
+                2,
+                "result".to_string(),
+                "unknown".to_string(),
+                Some("gateway_timeout".to_string())
+            ),
+        ]
+    );
+    assert_eq!(
+        execute_refund(&w.app, &SystemClock, &timeout, r1)
+            .await
+            .unwrap(),
+        RefundStep::Skipped,
+        "satu pengiriman per putaran Diproses"
+    );
+    assert_eq!(timeout.calls(), 1);
+    assert_eq!(
+        confirm_with_provider(&w.app, &SystemClock, &timeout, r1)
+            .await
+            .unwrap(),
+        RefundStep::Unknown
+    );
+    assert_eq!(w.detail(&o1).await["refund"]["status"], "processing");
+
+    // Penyedia menerima tetapi belum final.
+    let (_o2, r2) = w.cancelled_with_refund().await;
+    let accept = SimulatedRefundGateway::new(vec![SimulatedRefund::AcceptThenSucceed]);
+    assert_eq!(
+        execute_refund(&w.app, &SystemClock, &accept, r2)
+            .await
+            .unwrap(),
+        RefundStep::Accepted
+    );
+    assert_eq!(w.refund_state(r2).await.0, "processing");
+    assert_eq!(
+        w.attempts(r2).await[1],
+        (2, "result".to_string(), "accepted".to_string(), None)
+    );
+
+    // Belum melewati PB-19 (48 jam): tidak ditandai.
+    let soon = FixedClock::new(now() + Duration::hours(47));
+    assert_eq!(flag_stale_refunds(&w.app, &soon, 100).await.unwrap(), 0);
+    assert_eq!(w.refund_state(r1).await.0, "processing");
+    // Lewat PB-19: kedua refund "Perlu dicek" oleh sistem (E-08, alasan pb_19_elapsed).
+    let late = FixedClock::new(now() + Duration::hours(49));
+    let flagged = flag_stale_refunds(&w.app, &late, 100).await.unwrap();
+    assert!(flagged >= 2, "{flagged}");
+    for r in [r1, r2] {
+        assert_eq!(w.refund_state(r).await, ("needs_review".to_string(), 2));
+        let h = w.refund_history(r).await;
+        assert_eq!(
+            h[1],
+            (
+                2,
+                Some("processing".to_string()),
+                "needs_review".to_string(),
+                "system".to_string(),
+                Some("pb_19_elapsed".to_string())
+            )
+        );
+        let events = w.events_of(r).await;
+        audit_support::assert_event_complete(action_of(&events, "refund_needs_review"), "e_08");
+    }
+    assert_eq!(w.detail(&o1).await["refund"]["status"], "handling");
+    // Ditandai sekali saja.
+    assert_eq!(flag_stale_refunds(&w.app, &late, 100).await.unwrap(), 0);
+
+    // AB-35: tidak dieksekusi ulang dan tidak dapat diproses ulang Keuangan sebelum status penyedia diketahui.
+    assert_eq!(
+        execute_refund(&w.app, &SystemClock, &timeout, r1)
+            .await
+            .unwrap(),
+        RefundStep::Skipped
+    );
+    assert_eq!(
+        execute_refund(&w.app, &SystemClock, &accept, r2)
+            .await
+            .unwrap(),
+        RefundStep::Skipped
+    );
+    assert_eq!((timeout.calls(), accept.calls()), (1, 1));
+    let finance = w.finance_account().await;
+    let correlation = foundation::CorrelationId::new();
+    let requeued = requeue_failed_refund(
+        &w.app,
+        &SystemClock,
+        r2,
+        finance,
+        audit::Actor::account(
+            finance,
+            audit::Code::new("rs_admin").unwrap(),
+            vec![audit::Code::new("finance").unwrap()],
+        ),
+        audit::AuditContext::new(
+            correlation,
+            audit::Source::component(audit::SourceComponent::Backoffice)
+                .ip("203.0.113.9".parse().unwrap()),
+        ),
+        correlation,
+    )
+    .await
+    .unwrap();
+    assert!(!requeued);
+    assert_eq!(w.refund_state(r2).await.0, "needs_review");
+
+    // Status penyedia ditanyakan: hasil tidak diketahui tetap Perlu dicek; "diterima" menunggu; lalu berhasil.
+    assert_eq!(
+        confirm_with_provider(&w.app, &SystemClock, &timeout, r1)
+            .await
+            .unwrap(),
+        RefundStep::Unknown
+    );
+    assert_eq!(w.refund_state(r1).await.0, "needs_review");
+    assert_eq!(
+        confirm_with_provider(&w.app, &SystemClock, &accept, r2)
+            .await
+            .unwrap(),
+        RefundStep::Accepted
+    );
+    assert_eq!(w.refund_state(r2).await.0, "needs_review");
+    assert_eq!(
+        confirm_with_provider(&w.app, &SystemClock, &accept, r2)
+            .await
+            .unwrap(),
+        RefundStep::Succeeded
+    );
+    assert_eq!(w.refund_state(r2).await, ("succeeded".to_string(), 3));
+    assert_eq!(
+        w.refund_history(r2).await[2].4.as_deref(),
+        Some("provider_confirmed")
+    );
+    // Sudah final: jawaban penyedia berikutnya tanpa efek.
+    assert_eq!(
+        confirm_with_provider(&w.app, &SystemClock, &accept, r2)
+            .await
+            .unwrap(),
+        RefundStep::Skipped
+    );
+    // Tanpa penyedia terpasang sapuan hanya menandai PB-19 (Keuangan menangani manual, KEPUTUSAN-2029).
+    let report = sweep_refunds(&w.app, &late, None, 100).await.unwrap();
+    assert_eq!((report.dispatched, report.settled), (0, 0));
+    assert_eq!(w.refund_state(r1).await.0, "needs_review");
+}
+
+/// Penyedia yang selalu galat (menguji pemetaan galat penyedia ke status refund).
+struct ErrGateway(GatewayError);
+
+impl RefundGateway for ErrGateway {
+    fn provider(&self) -> &'static str {
+        "err"
+    }
+    fn refund<'a>(&'a self, _: &'a RefundRequest) -> GatewayFuture<'a, RefundAnswer> {
+        Box::pin(async move { Err(self.0) })
+    }
+    fn refund_status(&self, _: Uuid) -> GatewayFuture<'_, RefundAnswer> {
+        Box::pin(async move { Err(self.0) })
+    }
+}
+
+// trace: US-808 AC1-AC2 (galat penyedia yang pasti = Gagal; galat transport = hasil tidak diketahui)
+#[tokio::test]
+async fn provider_errors_map_to_failed_or_unknown_and_the_sweep_runs_the_whole_cycle() {
+    let _serial = SERIAL.lock().await;
+    let w = world().await;
+    let mut seen = Vec::new();
+    for (error, expected, state) in [
+        (GatewayError::Rejected, RefundStep::Failed, "failed"),
+        (GatewayError::Unsupported, RefundStep::Failed, "failed"),
+        (GatewayError::Unavailable, RefundStep::Unknown, "processing"),
+        (
+            GatewayError::InvalidResponse,
+            RefundStep::Unknown,
+            "processing",
+        ),
+    ] {
+        let (_o, refund) = w.cancelled_with_refund().await;
+        let step = execute_refund(&w.app, &SystemClock, &ErrGateway(error), refund)
+            .await
+            .unwrap();
+        assert_eq!(step, expected, "{error}");
+        assert_eq!(w.refund_state(refund).await.0, state, "{error}");
+        let attempts = w.attempts(refund).await;
+        assert_eq!(attempts[1].3.as_deref(), Some(error.as_str()));
+        seen.push(refund);
+    }
+
+    // Sapuan lengkap: refund baru dikirim dan berhasil; yang sudah dikirim ditanyakan (Diterima -> Berhasil).
+    let (_o, fresh) = w.cancelled_with_refund().await;
+    let (_o, accepted) = w.cancelled_with_refund().await;
+    let gateway = SimulatedRefundGateway::new(vec![
+        SimulatedRefund::AcceptThenSucceed,
+        SimulatedRefund::Succeed,
+    ]);
+    // Urutan antrean: yang lebih lama dikirim lebih dulu.
+    let report = sweep_refunds(&w.app, &SystemClock, Some(&gateway), 100)
+        .await
+        .unwrap();
+    assert!(report.dispatched >= 2, "{report:?}");
+    assert_eq!(report.failed, 0, "{report:?}");
+    // Refund yang galat transport di atas tidak dikirim ulang oleh sapuan (hanya ditanyakan statusnya, AB-35): tetap
+    // dua catatan eksekusi (dispatch dan result).
+    for r in &seen[2..] {
+        assert_eq!(w.attempts(*r).await.len(), 2, "{r}");
+    }
+    // Yang "Diterima" menjadi berhasil pada pertanyaan status berikutnya; lainnya sudah berhasil.
+    let report2 = sweep_refunds(&w.app, &SystemClock, Some(&gateway), 100)
+        .await
+        .unwrap();
+    assert_eq!(report2.dispatched, 0, "{report2:?}");
+    assert_eq!(w.refund_state(fresh).await.0, "succeeded");
+    assert_eq!(w.refund_state(accepted).await.0, "succeeded");
+    assert_eq!(gateway.distinct_refunds(), gateway.calls());
+}
+
+// trace: ADR-004 (transaksi immutable), ADR-008 (jalur tulis status), AB-35, AB-36, US-806 AC2/AC3, AB-34 (kewajiban
+// tidak melebihi refund), US-808 AC5 (penandaan Selesai wajib rujukan bukti): lapis database menolak pelanggaran
+// walau aplikasi keliru
+#[tokio::test]
+async fn the_database_refuses_refunds_the_rules_do_not_allow() {
+    let _serial = SERIAL.lock().await;
+    let w = world().await;
+    let (cancelled, refund) = w.cancelled_with_refund().await;
+    let live = w.order(now() + Duration::hours(72), Fate::Confirmed).await;
+    // Pesanan dibatalkan tanpa refund (RF-02) untuk uji nominal.
+    let no_refund = w.order(now() + Duration::hours(2), Fate::Confirmed).await;
+    let r = w.cancel_paid(&no_refund, 0).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+
+    let insert_refund = |order: Uuid, case: &'static str, group: &'static str, amount: i64| {
+        let app = w.app.clone();
+        async move {
+            sqlx::query(
+                "INSERT INTO app.refund (id, patient_order_id, payment_receipt_id, payment_attempt_id, refund_case, \
+                     liability_group, amount_idr) \
+                 SELECT $1, c.patient_order_id, c.payment_receipt_id, c.payment_attempt_id, $3, $4, $5 \
+                   FROM app.payment_capture c WHERE c.patient_order_id = $2",
+            )
+            .bind(new_id())
+            .bind(order)
+            .bind(case)
+            .bind(group)
+            .bind(amount)
+            .execute(&app)
+            .await
+        }
+    };
+    // RF-01 hanya untuk pesanan yang dibatalkan pasien.
+    refuse(
+        "rf_01 pesanan tidak dibatalkan",
+        insert_refund(live.id, "rf_01", "patient_cancellation", SERVICE_IDR).await,
+        &["ck_refund_rf_01_order_cancelled"],
+    );
+    // Satu refund per penerimaan dana dan per pesanan.
+    refuse(
+        "refund kedua",
+        insert_refund(cancelled.id, "rf_01", "patient_cancellation", SERVICE_IDR).await,
+        &[
+            "uq_refund_payment_receipt_id",
+            "uqp_refund_patient_order_id",
+        ],
+    );
+    // Nominal: paling banyak harga layanan (tanpa biaya transaksi) dan tidak melebihi dana diterima.
+    refuse(
+        "rf_01 menyertakan biaya transaksi",
+        insert_refund(
+            no_refund.id,
+            "rf_01",
+            "patient_cancellation",
+            SERVICE_IDR + FEE_IDR,
+        )
+        .await,
+        &["ck_refund_rf_01_service_price"],
+    );
+    refuse(
+        "rf_01 melebihi harga layanan",
+        insert_refund(
+            no_refund.id,
+            "rf_01",
+            "patient_cancellation",
+            SERVICE_IDR + 1,
+        )
+        .await,
+        &["ck_refund_rf_01_service_price"],
+    );
+    refuse(
+        "melebihi dana diterima",
+        insert_refund(
+            no_refund.id,
+            "rf_01",
+            "patient_cancellation",
+            SERVICE_IDR + FEE_IDR + 1,
+        )
+        .await,
+        &["ck_refund_within_received"],
+    );
+    refuse(
+        "nominal nol",
+        insert_refund(no_refund.id, "rf_01", "patient_cancellation", 0).await,
+        &["ck_refund_amount_idr"],
+    );
+    refuse(
+        "kasus dan kelompok tidak cocok",
+        insert_refund(no_refund.id, "rf_01", "platform_cause", SERVICE_IDR).await,
+        &["ck_refund_rf_01_patient_cancellation"],
+    );
+    refuse(
+        "rf_12 atas penerimaan captured",
+        insert_refund(no_refund.id, "rf_12", "platform_cause", SERVICE_IDR).await,
+        &["ck_refund_receipt_outcome"],
+    );
+    // Transaksi tidak diubah atau dihapus (ADR-004): role aplikasi tanpa hak UPDATE/DELETE, dan trigger penolak
+    // menolak walau pemilik skema mencoba (jalur migrasi pun tidak mengubah baris T).
+    for sql in [
+        "UPDATE app.refund SET amount_idr = 1 WHERE id = $1",
+        "DELETE FROM app.refund WHERE id = $1",
+        "UPDATE app.partner_obligation SET amount_idr = 1 WHERE refund_id = $1",
+    ] {
+        refuse(
+            sql,
+            sqlx::query(sql).bind(refund).execute(&w.app).await,
+            &["permission denied"],
+        );
+        refuse(
+            sql,
+            sqlx::query(sql).bind(refund).execute(&w.owner).await,
+            &["immutable_violation"],
+        );
+    }
+    // Riwayat status mengikuti tabel transisi dan rantai versi.
+    let event = |version: i32, from: &'static str, to: &'static str| {
+        let app = w.app.clone();
+        async move {
+            sqlx::query(
+                "INSERT INTO app.refund_status_event (id, refund_id, version, from_status, to_status, actor_type, \
+                     correlation_id) VALUES ($1, $2, $3, $4, $5, 'system', $6)",
+            )
+            .bind(new_id())
+            .bind(refund)
+            .bind(version)
+            .bind(from)
+            .bind(to)
+            .bind(new_id())
+            .execute(&app)
+            .await
+        }
+    };
+    refuse(
+        "processing ke processing",
+        event(2, "processing", "processing").await,
+        &["ck_refund_status_event_version_chain"],
+    );
+    refuse(
+        "versi melompat",
+        event(3, "processing", "succeeded").await,
+        &["ck_refund_status_event_version_chain"],
+    );
+    refuse(
+        "dari status yang bukan terkini",
+        event(2, "failed", "processing").await,
+        &["ck_refund_status_event_version_chain"],
+    );
+    refuse(
+        "proyeksi melompat tanpa riwayat",
+        sqlx::query(
+            "UPDATE app.refund_state SET status = 'succeeded', version = 3 WHERE refund_id = $1",
+        )
+        .bind(refund)
+        .execute(&w.app)
+        .await,
+        &["ck_refund_state_forward_only"],
+    );
+    // Catatan eksekusi: satu dispatch per putaran, bernomor berurutan.
+    let attempt = |no: i16, phase: &'static str, outcome: &'static str| {
+        let app = w.app.clone();
+        async move {
+            sqlx::query(
+                "INSERT INTO app.refund_execution_attempt (id, refund_id, attempt_no, phase, outcome) \
+                 VALUES ($1, $2, $3, $4, $5)",
+            )
+            .bind(new_id())
+            .bind(refund)
+            .bind(no)
+            .bind(phase)
+            .bind(outcome)
+            .execute(&app)
+            .await
+        }
+    };
+    refuse(
+        "nomor melompat",
+        attempt(2, "dispatch", "unknown").await,
+        &["ck_refund_execution_attempt_sequence"],
+    );
+    attempt(1, "dispatch", "unknown").await.unwrap();
+    refuse(
+        "dispatch kedua pada putaran yang sama",
+        attempt(2, "dispatch", "unknown").await,
+        &["ck_refund_execution_attempt_dispatch"],
+    );
+    // Kewajiban rekanan: rekanan pesanan dan tidak melebihi refund; selesai wajib rujukan bukti.
+    let (obligation, ..) = w.obligations(refund).await[0].clone();
+    let other_partner: Uuid =
+        sqlx::query_scalar("SELECT partner_id FROM app.patient_order WHERE id = $1")
+            .bind(live.id)
+            .fetch_one(&w.app)
+            .await
+            .unwrap();
+    refuse(
+        "kewajiban untuk rekanan lain",
+        sqlx::query(
+            "INSERT INTO app.partner_obligation (id, refund_id, partner_id, liability_group, amount_idr) \
+             VALUES ($1, $2, $3, 'patient_cancellation', 1)",
+        )
+        .bind(new_id())
+        .bind(refund)
+        .bind(other_partner)
+        .execute(&w.app)
+        .await,
+        &["ck_partner_obligation_matches_refund"],
+    );
+    refuse(
+        "kewajiban melebihi refund",
+        sqlx::query(
+            "INSERT INTO app.partner_obligation (id, refund_id, partner_id, liability_group, amount_idr) \
+             VALUES ($1, $2, $3, 'patient_cancellation', $4)",
+        )
+        .bind(new_id())
+        .bind(refund)
+        .bind(cancelled.partner)
+        .bind(SERVICE_IDR + 1)
+        .execute(&w.app)
+        .await,
+        &["ck_partner_obligation_matches_refund"],
+    );
+    let settle = |evidence: Option<&'static str>,
+                  from: Option<&'static str>,
+                  to: &'static str,
+                  version: i32| {
+        let app = w.app.clone();
+        async move {
+            sqlx::query(
+                "INSERT INTO app.partner_obligation_status_event (id, partner_obligation_id, version, from_status, \
+                     to_status, evidence_reference, actor_type, actor_account_id, correlation_id) \
+                 VALUES ($1, $2, $3, $4, $5, $6, 'rs_admin', $7, $8)",
+            )
+            .bind(new_id())
+            .bind(obligation)
+            .bind(version)
+            .bind(from)
+            .bind(to)
+            .bind(evidence)
+            .bind(
+                sqlx::query_scalar::<_, Uuid>("SELECT id FROM app.account WHERE account_type = 'rs_admin' LIMIT 1")
+                    .fetch_one(&app)
+                    .await
+                    .unwrap(),
+            )
+            .bind(new_id())
+            .execute(&app)
+            .await
+        }
+    };
+    w.finance_account().await;
+    refuse(
+        "selesai tanpa rujukan bukti",
+        settle(None, Some("open"), "settled", 2).await,
+        &["ck_partner_obligation_status_event_evidence"],
+    );
+    settle(Some("BUKTI-TRF-001"), Some("open"), "settled", 2)
+        .await
+        .unwrap();
+    refuse(
+        "kembali Terbuka",
+        settle(None, Some("settled"), "open", 3).await,
+        &["ck_partner_obligation_status_event_version_chain"],
+    );
+}

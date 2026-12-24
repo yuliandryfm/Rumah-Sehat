@@ -87,6 +87,49 @@ pub(super) async fn own_order(
     .map_err(map_db)
 }
 
+/// Filter riwayat konsultasi pasien (US-310 AC1).
+pub(super) struct ConsultationListFilter<'a> {
+    pub(super) patient_id: Uuid,
+    pub(super) care_recipient_id: Option<Uuid>,
+    pub(super) status: Option<&'a str>,
+    /// Pesanan terakhir halaman sebelumnya (milik pasien yang sama); urutan `(created_at, id)` menurun.
+    pub(super) after: Option<Uuid>,
+    pub(super) fetch: i64,
+}
+
+/// Riwayat pesanan konsultasi pasien, terbaru dulu (US-310 AC1), termasuk pesanan untuk anggota keluarga yang sudah
+/// dihapus (AC3: baris pesanan tidak ikut terhapus). Cursor yang bukan pesanan konsultasi pasien ini = halaman kosong.
+pub(super) async fn list_own(
+    pool: &PgPool,
+    f: &ConsultationListFilter<'_>,
+) -> Result<Vec<ConsultationOrderRow>, RepoError> {
+    sqlx::query_as!(
+        ConsultationOrderRow,
+        r#"SELECT o.id AS order_id, o.order_number, s.status, o.care_recipient_id, o.partner_id, o.created_at,
+                  q.unit_price_idr, h.expires_at AS "hold_expires_at?"
+             FROM app.patient_order o
+             JOIN app.order_state s ON s.patient_order_id = o.id
+             JOIN app.order_price_quote q ON q.patient_order_id = o.id
+             LEFT JOIN app.inventory_hold h ON h.patient_order_id = o.id
+            WHERE o.patient_id = $1 AND o.order_kind = 'consultation'
+              AND ($2::uuid IS NULL OR o.care_recipient_id = $2)
+              AND ($3::text IS NULL OR s.status = $3)
+              AND ($4::uuid IS NULL
+                   OR (o.created_at, o.id) < (SELECT c.created_at, c.id FROM app.patient_order c
+                                               WHERE c.id = $4 AND c.patient_id = $1 AND c.order_kind = 'consultation'))
+            ORDER BY o.created_at DESC, o.id DESC
+            LIMIT $5"#,
+        f.patient_id,
+        f.care_recipient_id,
+        f.status,
+        f.after,
+        f.fetch,
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(map_db)
+}
+
 /// Pesanan konsultasi pasien yang "Menunggu pembayaran" dengan penahanan masih aktif pada `now` (batas butir 13).
 pub(super) async fn active_unpaid_orders(
     conn: &mut PgConnection,

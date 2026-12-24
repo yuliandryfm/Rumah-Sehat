@@ -81,6 +81,7 @@ User menetapkan satu format respons untuk semua API (`docs/API-STANDARD.md`). Fo
 | `3226` baru | Pemesanan sesi konsultasi (US-304, ADR-038 butir 13, KEPUTUSAN-2294): pesanan konsultasi menunggu pembayaran dengan penahanan aktif sudah mencapai batas | `4090226` |
 | `3227` baru | Pembatalan pendaftaran klinik/lab oleh pasien sebelum bayar (PRD §3.6, KEPUTUSAN-2240): instruksi pembayaran masih berlaku | `4090227` |
 | `3228`–`3229` baru | Gerbang status pemrosesan untuk perubahan data pasien (US-1601 AC2, US-1603 AC6; TD-708): persetujuan ditarik, pemrosesan dibatasi; urutan sama | `4090228`–`4090229` |
+| `3230`–`3231` baru | Pembatalan pendaftaran klinik/lab oleh pasien sesudah bayar (US-805, KEPUTUSAN-2681): nominal refund yang dikonfirmasi berbeda dari perhitungan server, jadwal sudah dimulai; urutan sama | `4090230`–`4090231` |
 | `3501`–`3503` baru | Katalog layanan, urutan sama | `4090501`–`4090503` |
 | `3504` baru | Ubah data pendaftaran rekanan (TD-656): data rekanan sudah diubah sejak dibuka | `4090504` |
 | `3701` baru | Tiket tidak dapat dibuka kembali | `4091101` |

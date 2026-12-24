@@ -168,6 +168,13 @@ SELECT pg_temp.uji_nol('A19 trigger non-util di skema app hanya yang terdaftar d
                                              ('consultation_session', 'tg_consultation_session_container_guard'),  -- US-304 (KEPUTUSAN-2291), jenis wadah kedua DEK sesi
                                              ('order_price_quote', 'tg_order_price_quote_source_guard'),  -- US-304 (ADR-038 butir 4), sumber harga sesuai jenis pesanan
                                              ('order_price_lock', 'tg_order_price_lock_source_guard'),  -- US-304 (ADR-038 butir 4), sumber harga sesuai jenis pesanan
+                                             ('refund', 'tg_refund_guard'),  -- US-806, refund hanya atas dana yang sah dikembalikan (nominal, kasus, RF-01 atas pesanan dibatalkan pasien)
+                                             ('refund_status_event', 'tg_refund_status_event_chain'),  -- US-808, rantai versi dan tabel transisi riwayat refund (AB-32, AB-35)
+                                             ('refund_state', 'tg_refund_state_forward_only'),  -- US-808, proyeksi refund maju saja
+                                             ('refund_execution_attempt', 'tg_refund_execution_attempt_guard'),  -- US-808, catatan eksekusi berurutan, satu dispatch per putaran Diproses, tidak saat Perlu dicek (AB-35)
+                                             ('partner_obligation', 'tg_partner_obligation_guard'),  -- US-806 AC1, kewajiban rekanan pesanan dan tidak melebihi refund (AB-34)
+                                             ('partner_obligation_status_event', 'tg_partner_obligation_status_event_chain'),  -- US-808 AC5, rantai versi Terbuka -> Selesai
+                                             ('partner_obligation_state', 'tg_partner_obligation_state_forward_only'),  -- US-808, proyeksi kewajiban maju saja
                                              ('tax_rate', 'tg_tax_rate_update_cancel_only'))));  -- US-812 AC4, tarif PPN mendatang hanya dibatalkan satu arah beraktor (TD-123 K-2)
 
 -- 2. Negatif atas pemeriksa struktur, lalu perilaku. Semua di-ROLLBACK.

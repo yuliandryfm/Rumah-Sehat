@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT s.refund_id FROM app.refund_state s WHERE s.status = 'needs_review' OR (s.status = 'processing' AND EXISTS (SELECT 1 FROM app.refund_execution_attempt a WHERE a.refund_id = s.refund_id AND a.created_at >= s.updated_at)) ORDER BY s.updated_at, s.refund_id LIMIT $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "refund_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "refund_state",
+            "name": "refund_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "63cd81944d0dbc849e60c4f12ec9b935e2b45baec30b70e81645e478e0796cc5"
+}

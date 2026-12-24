@@ -748,3 +748,40 @@ a.bo-app-kartu:focus-visible { box-shadow: var(--focus-ring); }
   .bo-tabel--refund .bo-sel-bayar .bo-sel-ref { white-space: normal; overflow-wrap: anywhere; }
   .bo-tabel--refund .bo-sel-terima { grid-area: terima; color: var(--c-text-secondary); font-size: 13px; }
 }
+/* US-811 AC1: laporan transaksi pasien Keuangan. Desktop: delapan kolom, angka rata kanan; kolom pesanan boleh terlipat.
+   Ponsel: kartu (pesanan di atas, metode, empat angka berlabel dua kolom, total, waktu bayar). */
+.bo-ringkas-laporan { display: flex; flex-direction: column; gap: var(--s2); }
+.bo-rincian-ringkas { margin: 0; }
+.bo-filter-aksi { padding-bottom: 2px; }
+.bo-tabel--transaksi .bo-sel-pesanan { font-weight: 400; min-width: 220px; }
+.bo-tabel--transaksi .bo-sel-pesanan .bo-sel-ref { display: block; font-weight: 700; }
+.bo-tabel--transaksi .bo-sel-waktu { white-space: nowrap; }
+.bo-tabel--transaksi .bo-lbl { display: none; }
+.bo-tabel--transaksi td.bo-sel-biaya .bo-sub { white-space: normal; max-width: 18ch; margin-left: auto; }
+@media (max-width: 767px) {
+  .bo-ringkas-laporan .bo-ringkas--4 { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s3); }
+  .bo-ringkas-laporan .rs-stat { padding: var(--s3); }
+  .bo-ringkas-laporan .rs-stat__nilai { font-size: 20px; line-height: 28px; overflow-wrap: anywhere; }
+  .bo-filter-aksi { width: 100%; }
+  .bo-filter-aksi > * { flex: 1 1 0; }
+  .bo-tabel--transaksi tbody tr {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-areas: "pesanan pesanan" "metode metode" "harga margin" "biaya bagian" "total total" "waktu waktu";
+    gap: 8px 12px;
+    align-items: start;
+  }
+  .bo-tabel--transaksi .bo-sel-pesanan { grid-area: pesanan; min-width: 0; }
+  .bo-tabel--transaksi .bo-sel-metode { grid-area: metode; color: var(--c-text-secondary); font-size: 13px; }
+  .bo-tabel--transaksi .bo-sel-harga { grid-area: harga; }
+  .bo-tabel--transaksi .bo-sel-margin { grid-area: margin; }
+  .bo-tabel--transaksi .bo-sel-biaya { grid-area: biaya; }
+  .bo-tabel--transaksi .bo-sel-bagian { grid-area: bagian; }
+  .bo-tabel--transaksi .bo-sel-total { grid-area: total; display: flex; justify-content: space-between; align-items: baseline; padding-top: 8px; border-top: 1px dashed var(--c-bo4h-garis); }
+  .bo-tabel--transaksi .bo-sel-total::before { content: "Total dibayar"; font-size: 12px; color: var(--c-text-secondary); }
+  .bo-tabel--transaksi .bo-sel-waktu { grid-area: waktu; color: var(--c-text-secondary); font-size: 13px; }
+  .bo-tabel--transaksi .bo-sel-waktu .bo-sub { display: inline; margin-left: 6px; }
+  .bo-tabel--transaksi td.bo-kanan { text-align: left; }
+  .bo-tabel--transaksi td.bo-sel-total { text-align: right; }
+  .bo-tabel--transaksi .bo-lbl { display: block; font-size: 12px; line-height: 16px; color: var(--c-text-secondary); }
+  .bo-tabel--transaksi td.bo-sel-biaya .bo-sub { max-width: none; margin-left: 0; }
+}

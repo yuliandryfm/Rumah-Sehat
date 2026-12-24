@@ -776,6 +776,21 @@ pub mod codes {
         StatusCode::CONFLICT,
         "Pembayaran pesanan ini masih berjalan. Selesaikan pembayaran atau tunggu sampai batas waktunya berakhir sebelum membatalkan",
     );
+    /// Pasien membatalkan pesanan terjadwal yang sudah dibayar (US-805 AC1/AC3) dengan nominal refund yang dikonfirmasi
+    /// berbeda dari perhitungan server saat ini (batas PB-01 terlewati sejak layar tampil, atau harga terkunci
+    /// berbeda). Aplikasi memuat ulang syarat pembatalan dan meminta konfirmasi baru. Tanpa efek.
+    pub const ORDER_REFUND_AMOUNT_CHANGED: ResponseCode = ResponseCode::new(
+        "3230",
+        StatusCode::CONFLICT,
+        "Nominal pengembalian dana berubah. Periksa nominal terbaru lalu konfirmasi pembatalan",
+    );
+    /// Pasien membatalkan pesanan terjadwal yang sudah dibayar setelah jadwalnya dimulai (US-805; pasien tetap berhak
+    /// atas RF-04 bila tenaga kesehatan tidak hadir, sehingga pembatalan sendiri ditutup saat jadwal mulai). Tanpa efek.
+    pub const ORDER_SCHEDULE_STARTED: ResponseCode = ResponseCode::new(
+        "3231",
+        StatusCode::CONFLICT,
+        "Jadwal layanan sudah dimulai sehingga pesanan tidak dapat dibatalkan",
+    );
     /// Gerbang status pemrosesan perubahan data pasien (US-1601 AC2, TD-708): akun berstatus "Persetujuan ditarik"
     /// mengubah data diri, alamat, identitas, atau anggota keluarga; tanpa efek.
     pub const PROFILE_CHANGE_CONSENT_WITHDRAWN: ResponseCode = ResponseCode::new(
@@ -870,7 +885,7 @@ pub mod codes {
     ];
 
     /// Semua kode modul; test registry mencocokkannya dengan §4 dokumen (dua arah).
-    pub const MODULE: [ResponseCode; 104] = [
+    pub const MODULE: [ResponseCode; 106] = [
         CSRF_REJECTED,
         REAUTHENTICATION_REQUIRED,
         PAYMENT_NOTIFICATION_REJECTED,
@@ -964,6 +979,8 @@ pub mod codes {
         LAB_RESULT_NOT_ACCEPTED,
         CONSULTATION_UNPAID_LIMIT,
         ORDER_PAYMENT_IN_PROGRESS,
+        ORDER_REFUND_AMOUNT_CHANGED,
+        ORDER_SCHEDULE_STARTED,
         PROFILE_CHANGE_CONSENT_WITHDRAWN,
         PROFILE_CHANGE_PROCESSING_RESTRICTED,
         CORPORATE_TAX_INVOICE_REF_ACTIVE,

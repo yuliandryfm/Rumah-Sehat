@@ -647,6 +647,129 @@ async fn updating_approved_member_returns_to_pending() {
     );
 }
 
+// trace: TC-US-109-1 (US-109 AC1, satu skenario per field: tanggal lahir, NIK, dokumen; nama di test sebelumnya):
+// anggota Disetujui kembali Menunggu verifikasi dengan permintaan baru; negatif: pengajuan saat menunggu 3201,
+// NIK anggota lain di akun yang sama 3216, NIK 15 digit 422 tanpa efek, anggota akun lain 404
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn approved_member_changing_birth_date_nik_or_document_returns_to_pending() {
+    let _g = SERIAL.lock().await;
+    let f = Fixture::new().await;
+    let p = new_patient(f.pool()).await;
+    let other = new_patient(f.pool()).await;
+    let t = f.token(&p);
+    let nik = synthetic_nik();
+    let member = f.add_ok(&p, ADULT_BIRTH, &nik).await;
+    approve_member(f.pool(), member).await;
+    let submit = format!("/patient/v1/care-recipients/{member}/identity-submissions");
+    let status_of = |r: Resp| {
+        r.json()["data"]["identity_status"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+
+    // Tanggal lahir (kelompok umur sama): Menunggu verifikasi, permintaan baru.
+    let body = json!({
+        "full_name": "Anggota Sintetis",
+        "relationship": "spouse",
+        "birth_date": "1992-03-04",
+        "sex": "female",
+    });
+    let r = f.send("PUT", &member_path(member), &t, Some(&body)).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(status_of(r), "pending");
+    assert_eq!(identity_support::request_count(f.pool(), member).await, 2);
+
+    // Pengajuan dokumen saat menunggu ditolak (foto terkunci), tanpa efek.
+    let slot = f.env.uploaded_slot(p.account_id).await;
+    let locked = json!({ "nik": nik, "upload_slot_id": slot.hyphenated().to_string() });
+    let r = f.send("POST", &submit, &t, Some(&locked)).await;
+    assert_eq!((r.status, code(&r).as_str()), (409, "3201"), "{}", r.body);
+    assert_eq!(identity_support::request_count(f.pool(), member).await, 2);
+    approve_member(f.pool(), member).await;
+
+    // Dokumen saja (NIK sama, foto baru): kembali Menunggu verifikasi.
+    let slot = f.env.uploaded_slot(p.account_id).await;
+    let renewed = json!({ "nik": nik, "upload_slot_id": slot.hyphenated().to_string() });
+    let r = f.send("POST", &submit, &t, Some(&renewed)).await;
+    assert_eq!(r.status, 201, "{}", r.body);
+    assert_eq!(r.json()["data"]["status"], "pending");
+    assert_eq!(identity_support::request_count(f.pool(), member).await, 3);
+    let doc = effective_document(f.pool(), member).await;
+    assert_eq!(
+        (doc.0.as_str(), doc.2.as_str()),
+        ("ktp", "pending"),
+        "{doc:?}"
+    );
+    approve_member(f.pool(), member).await;
+
+    // NIK baru: Menunggu verifikasi dan empat digit terakhir mengikuti NIK baru.
+    let new_nik = synthetic_nik();
+    let slot = f.env.uploaded_slot(p.account_id).await;
+    let r = f
+        .send(
+            "POST",
+            &submit,
+            &t,
+            Some(&json!({ "nik": new_nik, "upload_slot_id": slot.hyphenated().to_string() })),
+        )
+        .await;
+    assert_eq!(r.status, 201, "{}", r.body);
+    let r = f.send("GET", &member_path(member), &t, None).await;
+    assert_eq!(r.json()["data"]["identity_status"], "pending");
+    assert_eq!(r.json()["data"]["nik_last4"], new_nik[12..]);
+    approve_member(f.pool(), member).await;
+
+    // Negatif: NIK anggota lain di akun yang sama = 3216; NIK 15 digit = 422; keduanya tanpa permintaan baru.
+    let sibling_nik = synthetic_nik();
+    f.add_ok(&p, ADULT_BIRTH, &sibling_nik).await;
+    let before = identity_support::request_count(f.pool(), member).await;
+    let slot = f.env.uploaded_slot(p.account_id).await;
+    let r = f
+        .send(
+            "POST",
+            &submit,
+            &t,
+            Some(&json!({ "nik": sibling_nik, "upload_slot_id": slot.hyphenated().to_string() })),
+        )
+        .await;
+    assert_eq!((r.status, code(&r).as_str()), (409, "3216"), "{}", r.body);
+    let slot = f.env.uploaded_slot(p.account_id).await;
+    let r = f
+        .send(
+            "POST",
+            &submit,
+            &t,
+            Some(&json!({ "nik": &new_nik[1..], "upload_slot_id": slot.hyphenated().to_string() })),
+        )
+        .await;
+    assert_eq!((r.status, code(&r).as_str()), (422, "1001"), "{}", r.body);
+    assert_eq!(
+        identity_support::request_count(f.pool(), member).await,
+        before
+    );
+    let r = f.send("GET", &member_path(member), &t, None).await;
+    assert_eq!(r.json()["data"]["identity_status"], "approved");
+
+    // Akun lain tidak dapat mengubah dokumen anggota ini: 404 identik.
+    let slot = f.env.uploaded_slot(other.account_id).await;
+    let r = f
+        .send(
+            "POST",
+            &submit,
+            &f.token(&other),
+            Some(
+                &json!({ "nik": synthetic_nik(), "upload_slot_id": slot.hyphenated().to_string() }),
+            ),
+        )
+        .await;
+    assert_eq!((r.status, code(&r).as_str()), (404, "3001"), "{}", r.body);
+    assert_eq!(
+        identity_support::request_count(f.pool(), member).await,
+        before
+    );
+}
+
 // trace: TC-US-109-3, TC-US-109-4 (US-109 AC3: hapus = soft delete, E-16; AC4: tambah ulang NIK yang sama =
 // entri baru)
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

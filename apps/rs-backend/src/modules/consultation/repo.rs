@@ -78,6 +78,22 @@ pub(super) async fn session_of_order(
     .await
 }
 
+/// Sesi pesanan `order_ids` (riwayat pasien US-310), urut ID pesanan.
+pub(super) async fn sessions_of_orders(
+    conn: &mut PgConnection,
+    order_ids: &[Uuid],
+) -> Result<Vec<SessionRow>, sqlx::Error> {
+    sqlx::query_as!(
+        SessionRow,
+        "SELECT id, patient_order_id, health_worker_id, consultation_slot_id, consultation_mode, scheduled_start_at, \
+                scheduled_end_at, duration_minutes, chief_complaint_enc, chat_data_key_id, clinical_data_key_id \
+           FROM app.consultation_session WHERE patient_order_id = ANY($1) ORDER BY patient_order_id",
+        order_ids,
+    )
+    .fetch_all(conn)
+    .await
+}
+
 /// Kunci DEK sesi yang sudah berakhir pada `now`.
 pub(super) struct EndedSessionKeys {
     pub(super) patient_order_id: Uuid,

@@ -27,6 +27,18 @@ impl Profession {
             Self::MedicalStaff => "medical_staff",
         }
     }
+
+    /// Kebalikan [`Self::as_str`]; nilai lain = `None`.
+    pub fn parse(v: &str) -> Option<Self> {
+        [
+            Self::Doctor,
+            Self::Psychologist,
+            Self::Physiotherapist,
+            Self::MedicalStaff,
+        ]
+        .into_iter()
+        .find(|p| p.as_str() == v)
+    }
 }
 
 /// Jenis dokumen izin awal (DD A4.2: `str`, `sip`, ditambah `assignment_letter` dari US-202 AC1). Daftar final dokumen

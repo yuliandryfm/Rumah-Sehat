@@ -6,6 +6,7 @@
 //! belum terhapus dan terverifikasi, STR disetujui, SIP disetujui dan berlaku sampai tanggal WIB hari ini atau
 //! sesudahnya. Akun aktif (modul `identity`) dan klinik penaung aktif (modul `catalog`) diperiksa pemanggil.
 
+use super::domain::Profession;
 use foundation::Uuid;
 use sqlx::PgConnection;
 use time::OffsetDateTime;
@@ -205,4 +206,49 @@ pub async fn current_rate(
     .fetch_optional(conn)
     .await
     .map_err(db)
+}
+
+/// Nama dan profesi tenaga kesehatan untuk riwayat konsultasi pasien (US-310 AC1).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HealthWorkerLabel {
+    /// `health_worker.id`.
+    pub id: Uuid,
+    /// Nama tenaga kesehatan.
+    pub full_name: String,
+    /// Profesi; `None` bila nilai kolom tidak dikenal.
+    pub profession: Option<Profession>,
+}
+
+struct LabelRow {
+    id: Uuid,
+    full_name: String,
+    profession: String,
+}
+
+/// Nama dan profesi tenaga kesehatan `ids` untuk riwayat sesi yang sudah terjadi (US-310 AC1). Profil yang sudah dihapus
+/// lunak tetap ikut: riwayat pasien tetap menyebut siapa yang melayaninya (pengecualian baca riwayat atas filter ADR-003,
+/// sama dengan nama penerima layanan yang sudah dihapus, US-109 AC3). Hanya ID yang ada yang masuk hasil.
+pub async fn health_worker_labels(
+    conn: &mut PgConnection,
+    ids: &[Uuid],
+) -> Result<Vec<HealthWorkerLabel>, SlotLookupFailed> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let rows = sqlx::query_as!(
+        LabelRow,
+        "SELECT id, full_name, profession FROM app.health_worker WHERE id = ANY($1) ORDER BY id",
+        ids,
+    )
+    .fetch_all(conn)
+    .await
+    .map_err(db)?;
+    Ok(rows
+        .into_iter()
+        .map(|r| HealthWorkerLabel {
+            id: r.id,
+            full_name: r.full_name,
+            profession: Profession::parse(&r.profession),
+        })
+        .collect())
 }

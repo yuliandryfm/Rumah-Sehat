@@ -883,6 +883,16 @@ fn run_worker(config: WorkerConfig) -> ExitCode {
             Arc::clone(&clock),
             crate::modules::ordering::api::UnpaidAnchorSettings::DEFAULT,
         );
+        // Pekerja refund (US-808, KEPUTUSAN-2682): tanpa penyedia refund (adaptor DOKU asli menunggu TD-1606, penyedia
+        // tiruan tidak pernah dipasang di sini), putaran hanya menandai refund "Diproses" yang melewati PB-19 menjadi
+        // "Perlu dicek" untuk ditangani Keuangan secara manual. Kunci baris dan pemeriksaan ulang di bawah kunci, aman
+        // dijalankan semua instans worker.
+        let refund_loop = crate::modules::payment::api::run_refund_executor(
+            shared.clone(),
+            Arc::clone(&clock),
+            None,
+            crate::modules::payment::api::RefundSettings::DEFAULT,
+        );
         // Kesehatan integrasi rekanan (US-1405 AC2): Aktif tanpa sinkron berhasil 30 menit menjadi Terganggu dan
         // pulih saat sinkron kembali berhasil. Mengunci baris rekanan dan memeriksa ulang di bawah kunci, aman dijalankan
         // semua instans worker.
@@ -1032,6 +1042,7 @@ fn run_worker(config: WorkerConfig) -> ExitCode {
             () = unpaid_expiry_loop => {}
             () = attendance_loop => {}
             () = unpaid_anchor_loop => {}
+            () = refund_loop => {}
             () = integration_health_loop => {}
             () = recovery_loop => {}
             () = recovery_notice_loop => {}
