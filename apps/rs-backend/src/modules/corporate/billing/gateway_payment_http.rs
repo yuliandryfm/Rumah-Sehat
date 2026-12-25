@@ -134,6 +134,9 @@ pub(super) struct CorporatePaymentAttemptDto {
     #[schema(example = "01890a5d-ac96-774b-bcce-b302099a8062")]
     b2b_payment_attempt_id: String,
     method_code: String,
+    /// Nama tampilan tarif terkunci percobaan ini; tetap ada walau metode tidak lagi ditawarkan.
+    #[schema(example = "Virtual Account Bank Contoh")]
+    method_display_name: String,
     invoice_amount_idr: i64,
     fee_idr: i64,
     amount_idr: i64,
@@ -151,6 +154,7 @@ impl CorporatePaymentAttemptDto {
         Ok(Self {
             b2b_payment_attempt_id: v.id.hyphenated().to_string(),
             method_code: v.method_code,
+            method_display_name: v.method_display_name,
             invoice_amount_idr: v.invoice_amount_idr,
             fee_idr: v.fee_idr,
             amount_idr: v.amount_idr,

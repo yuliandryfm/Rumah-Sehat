@@ -559,6 +559,7 @@ describe("pembayaran invoice lewat payment gateway (CR-057 Paket 3, US-1921)", (
         attempt: {
           b2b_payment_attempt_id: ID_LAMA,
           method_code: "VIRTUAL_ACCOUNT_CONTOH",
+          method_display_name: "Virtual Account Bank Contoh",
           invoice_amount_idr: 3_052_500,
           fee_idr: 4_000,
           amount_idr: 3_056_500,
@@ -631,6 +632,7 @@ describe("pembayaran invoice lewat payment gateway (CR-057 Paket 3, US-1921)", (
         attempt: {
           b2b_payment_attempt_id: ID_LAMA,
           method_code: "QRIS",
+          method_display_name: "QRIS",
           invoice_amount_idr: 3_052_500,
           fee_idr: 0,
           amount_idr: 3_052_500,
@@ -647,6 +649,7 @@ describe("pembayaran invoice lewat payment gateway (CR-057 Paket 3, US-1921)", (
       attempt: {
         b2b_payment_attempt_id: ID_LAMA,
         method_code: "QRIS",
+        method_display_name: "QRIS",
         invoice_amount_idr: 3_052_500,
         fee_idr: 0,
         amount_idr: 3_052_500,
@@ -697,6 +700,7 @@ const simulasi = (status: SimulasiBayar["attempt"]["status"]): SimulasiBayar => 
   attempt: {
     b2b_payment_attempt_id: ID_LAMA,
     method_code: "QRIS",
+    method_display_name: "QRIS",
     invoice_amount_idr: 3_052_500,
     fee_idr: 0,
     amount_idr: 3_052_500,

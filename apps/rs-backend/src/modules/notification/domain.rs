@@ -67,6 +67,10 @@ pub enum NotificationEvent {
     /// Lab rekanan mengoreksi hasil lab (versi baru; US-901 AC3; baris matriks yang sama). Entitas = hasil lab; isi tanpa
     /// alasan koreksi.
     LabResultCorrected,
+    /// Refund pasien dibuat otomatis, misalnya saat pasien membatalkan pesanan terbayar (US-806 AC1 "pasien diberi tahu",
+    /// TD-1801; matriks EP-10 "Pesanan dibatalkan rekanan, tenaga kesehatan tidak hadir, refund dibuat": email dan di
+    /// dalam aplikasi). Entitas = pesanan; isi tanpa nominal, nama layanan, atau rekanan (dibaca di detail pesanan).
+    RefundCreated,
     /// Refund pasien dikonfirmasi berhasil oleh penyedia (US-808, TD-1603; matriks EP-10 "Klaim diputuskan, refund
     /// berhasil atau gagal": email dan di dalam aplikasi). Entitas = pesanan; isi tanpa nominal, nama layanan, atau
     /// rekanan (dibaca di detail pesanan).
@@ -78,7 +82,7 @@ pub enum NotificationEvent {
 
 impl NotificationEvent {
     /// Semua kejadian.
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 17] = [
         Self::IdentityApproved,
         Self::IdentityRejected,
         Self::ComplaintReplied,
@@ -93,6 +97,7 @@ impl NotificationEvent {
         Self::RegistrationNoShow,
         Self::LabResultAvailable,
         Self::LabResultCorrected,
+        Self::RefundCreated,
         Self::RefundSucceeded,
         Self::RefundFailed,
     ];
@@ -114,6 +119,7 @@ impl NotificationEvent {
             Self::RegistrationNoShow => "registration_no_show",
             Self::LabResultAvailable => "lab_result_available",
             Self::LabResultCorrected => "lab_result_corrected",
+            Self::RefundCreated => "refund_created",
             Self::RefundSucceeded => "refund_succeeded",
             Self::RefundFailed => "refund_failed",
         }
@@ -137,6 +143,7 @@ impl NotificationEvent {
             | Self::CorporateServiceScheduled
             | Self::LabResultAvailable
             | Self::LabResultCorrected
+            | Self::RefundCreated
             | Self::RefundSucceeded
             | Self::RefundFailed => true,
             Self::ComplaintReplied
@@ -163,6 +170,7 @@ impl NotificationEvent {
             | Self::RegistrationNoShow
             | Self::LabResultAvailable
             | Self::LabResultCorrected
+            | Self::RefundCreated
             | Self::RefundSucceeded
             | Self::RefundFailed => true,
         }
@@ -190,6 +198,7 @@ impl NotificationEvent {
             | Self::RegistrationCheckedIn
             | Self::RegistrationCompleted
             | Self::RegistrationNoShow
+            | Self::RefundCreated
             | Self::RefundSucceeded
             | Self::RefundFailed => "patient_order",
             Self::CorporateServiceRescheduled | Self::CorporateServiceScheduled => {
@@ -216,6 +225,7 @@ impl NotificationEvent {
             Self::CorporateServiceScheduled => Some(catalog::corporate_service_scheduled()),
             Self::LabResultAvailable => Some(catalog::lab_result_available(false)),
             Self::LabResultCorrected => Some(catalog::lab_result_available(true)),
+            Self::RefundCreated => Some(catalog::refund_created()),
             Self::RefundSucceeded => Some(catalog::refund_outcome(true)),
             Self::RefundFailed => Some(catalog::refund_outcome(false)),
         }
@@ -382,6 +392,20 @@ mod tests {
         assert!(!NotificationEvent::ComplaintReplied.sends_email());
         assert!(NotificationEvent::DataSubjectRequestCompleted.sends_email());
         assert!(NotificationEvent::DataSubjectRequestRejected.sends_email());
+    }
+
+    // trace: TD-1801, US-806 AC1 ("pasien diberi tahu" saat refund dibuat), matriks EP-10 "refund dibuat" (email dan di
+    // dalam aplikasi), KEPUTUSAN-2884 (tujuan pesanan; templat sendiri, berbeda dari berhasil/gagal)
+    #[test]
+    fn refund_created_is_sent_by_email_and_in_app_and_opens_the_order() {
+        let e = NotificationEvent::RefundCreated;
+        assert!(e.sends_email() && e.shows_in_app());
+        assert_eq!(e.code(), "refund_created");
+        assert_eq!(e.target_type(), "patient_order");
+        assert!(!e.carries_subject());
+        assert_eq!(e.template(), Some(catalog::refund_created()));
+        assert_ne!(e.template(), NotificationEvent::RefundSucceeded.template());
+        assert_ne!(e.template(), NotificationEvent::RefundFailed.template());
     }
 
     // trace: US-1603 AC3 (tanggapan lewat email dan aplikasi), matriks EP-10 "Permintaan hak subjek data ditanggapi"

@@ -3060,6 +3060,11 @@ export interface components {
             /** Format: int64 */
             invoice_amount_idr: number;
             method_code: string;
+            /**
+             * @description Nama tampilan tarif terkunci percobaan ini; tetap ada walau metode tidak lagi ditawarkan.
+             * @example Virtual Account Bank Contoh
+             */
+            method_display_name: string;
             /** @description Status efektif: instruksi yang lewat masa berlaku tampil `expired`. */
             status: components["schemas"]["CorporatePaymentAttemptStatusDto"];
         };

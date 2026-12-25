@@ -21,7 +21,6 @@ use super::gateway_payment_domain::AttemptStatus;
 use super::gateway_payment_repo::{self as repo, AttemptWithInvoice};
 use super::read::require_active;
 use crate::modules::corporate::error::CorporateError;
-use crate::modules::payment::api as payment_api;
 use crate::modules::payment::api::{
     DokuSimulation, GatewayOrderRef, ProcessOutcome, SIMULATION_PROVIDER, SimulatedOutcome,
     SinkOutcome,
@@ -78,18 +77,13 @@ async fn to_view(
     clock: &dyn Clock,
 ) -> Result<SimulationView, CorporateError> {
     // Nama metode dari tarif terkunci lewat api modul pembayaran (pemilik `payment_method_fee`); FK menjamin ada.
-    let mut conn = pool.acquire().await.map_err(svc::db)?;
-    let method_display_name =
-        payment_api::locked_method_display_name(&mut conn, a.row.payment_method_fee_id)
-            .await
-            .map_err(svc::db)?
-            .ok_or(CorporateError::Internal("locked_fee_missing"))?;
+    let method_display_name = svc::locked_name(pool, &a.row).await?;
     Ok(SimulationView {
         gateway_order_ref: a.row.gateway_order_ref.clone(),
         invoice_id: a.row.b2b_invoice_id,
         invoice_number: a.invoice_number.clone(),
+        attempt: svc::view(&a.row, method_display_name.clone(), clock.now())?,
         method_display_name,
-        attempt: svc::view(&a.row, clock.now())?,
     })
 }
 

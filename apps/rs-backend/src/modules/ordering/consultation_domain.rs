@@ -195,6 +195,82 @@ pub(super) fn slot_minutes(start_at: OffsetDateTime, end_at: OffsetDateTime) -> 
         .flatten()
 }
 
+/// Status pesanan konsultasi online (PRD §3.6 "Transisi bersama" + "Konsultasi online"; seed `order_status_transition`
+/// jenis `consultation`, migrasi 20261224610000). Berbeda dari [`OrderStatus`] pendaftaran klinik/lab: konsultasi punya
+/// "Berlangsung" dan "Tenaga kesehatan tidak hadir", tetapi tidak punya "Check-in" dan "Dibatalkan sistem" (TD-1781).
+/// Status yang sama dengan klinik/lab dipetakan lewat [`Self::shared`] untuk aturan transisi bersama (`status_flow`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ConsultationStatus {
+    /// Menunggu pembayaran.
+    AwaitingPayment,
+    /// Terkonfirmasi.
+    Confirmed,
+    /// Kedaluwarsa.
+    Expired,
+    /// Dibatalkan pasien.
+    CancelledByPatient,
+    /// Dibatalkan rekanan (tenaga kesehatan, admin RS, atau sistem).
+    CancelledByPartner,
+    /// Berlangsung.
+    InProgress,
+    /// Tenaga kesehatan tidak hadir.
+    HealthWorkerNoShow,
+    /// Pasien tidak hadir.
+    PatientNoShow,
+    /// Selesai.
+    Completed,
+}
+
+impl ConsultationStatus {
+    pub(super) const ALL: [Self; 9] = [
+        Self::AwaitingPayment,
+        Self::Confirmed,
+        Self::Expired,
+        Self::CancelledByPatient,
+        Self::CancelledByPartner,
+        Self::InProgress,
+        Self::HealthWorkerNoShow,
+        Self::PatientNoShow,
+        Self::Completed,
+    ];
+
+    /// Kode DD §0.9 (kolom `patient_order_status.status`).
+    pub(super) const fn as_str(self) -> &'static str {
+        match self {
+            Self::AwaitingPayment => "awaiting_payment",
+            Self::Confirmed => "confirmed",
+            Self::Expired => "expired",
+            Self::CancelledByPatient => "cancelled_by_patient",
+            Self::CancelledByPartner => "cancelled_by_partner",
+            Self::InProgress => "in_progress",
+            Self::HealthWorkerNoShow => "health_worker_no_show",
+            Self::PatientNoShow => "patient_no_show",
+            Self::Completed => "completed",
+        }
+    }
+
+    /// Status untuk kode `v`; `None` bila bukan status pesanan konsultasi (data rusak).
+    pub(super) fn parse(v: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|s| s.as_str() == v)
+    }
+
+    /// Padanan [`OrderStatus`] bagi status yang juga dimiliki pendaftaran klinik/lab; `None` untuk "Berlangsung" dan
+    /// "Tenaga kesehatan tidak hadir". Dipakai aturan transisi pasien (sebelum dan sesudah bayar) yang ditulis atas
+    /// [`OrderStatus`]: status khusus konsultasi tidak pernah menjadi asal transisi pasien.
+    pub(super) const fn shared(self) -> Option<OrderStatus> {
+        match self {
+            Self::AwaitingPayment => Some(OrderStatus::AwaitingPayment),
+            Self::Confirmed => Some(OrderStatus::Confirmed),
+            Self::Expired => Some(OrderStatus::Expired),
+            Self::CancelledByPatient => Some(OrderStatus::CancelledByPatient),
+            Self::CancelledByPartner => Some(OrderStatus::CancelledByPartner),
+            Self::PatientNoShow => Some(OrderStatus::PatientNoShow),
+            Self::Completed => Some(OrderStatus::Completed),
+            Self::InProgress | Self::HealthWorkerNoShow => None,
+        }
+    }
+}
+
 /// Pelaku pasien pada pesanan konsultasi (tabel transisi ADR-038 butir 2): membuat (versi 1 "Menunggu pembayaran") dan
 /// membatalkan sebelum bayar. Pembatalan sesudah bayar (US-805, TD-1604) memakai `cancel_paid::PatientCancelsPaid`.
 pub(super) struct PatientConsultation;
@@ -270,6 +346,56 @@ pub(super) fn cooldown_until(
 mod tests {
     use super::*;
     use time::macros::datetime;
+
+    // trace: TD-1781 (status pesanan konsultasi = semua tujuan seed `order_status_transition` jenis `consultation`,
+    // migrasi 20261224610000; PRD §3.6), kode tidak dikenal ditolak
+    #[test]
+    fn consultation_statuses_are_exactly_the_seeded_ones() {
+        let seeded = [
+            "awaiting_payment",
+            "confirmed",
+            "expired",
+            "cancelled_by_patient",
+            "cancelled_by_partner",
+            "in_progress",
+            "health_worker_no_show",
+            "patient_no_show",
+            "completed",
+        ];
+        let codes: Vec<&str> = ConsultationStatus::ALL.iter().map(|s| s.as_str()).collect();
+        assert_eq!(codes, seeded);
+        for s in ConsultationStatus::ALL {
+            assert_eq!(ConsultationStatus::parse(s.as_str()), Some(s));
+        }
+        // Status klinik/lab yang tidak dimiliki konsultasi, kode lain, dan huruf besar ditolak.
+        for bad in [
+            "checked_in",
+            "cancelled_by_system",
+            "assigned",
+            "",
+            "CONFIRMED",
+        ] {
+            assert_eq!(ConsultationStatus::parse(bad), None, "{bad}");
+        }
+    }
+
+    // trace: TD-1781 (status bersama dipetakan ke OrderStatus dengan kode yang sama; Berlangsung dan Tenaga kesehatan
+    // tidak hadir tidak punya padanan)
+    #[test]
+    fn shared_statuses_keep_their_code_and_consultation_only_ones_have_none() {
+        for s in ConsultationStatus::ALL {
+            match s.shared() {
+                Some(o) => assert_eq!(o.as_str(), s.as_str(), "{s:?}"),
+                None => assert!(
+                    matches!(
+                        s,
+                        ConsultationStatus::InProgress | ConsultationStatus::HealthWorkerNoShow
+                    ),
+                    "{s:?}"
+                ),
+            }
+        }
+    }
 
     fn windows() -> BookingWindows {
         BookingWindows {

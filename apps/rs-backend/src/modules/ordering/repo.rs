@@ -403,6 +403,32 @@ pub(super) async fn own_order(
     .map_err(map_db)
 }
 
+/// Pemilik pesanan untuk catatan penolakan akses (TD-1642, TD-1782).
+pub(super) struct OrderOwnerRow {
+    pub(super) patient_id: Uuid,
+    pub(super) care_recipient_id: Option<Uuid>,
+}
+
+/// Pemilik pesanan `order_id` berjenis salah satu `kinds`, tanpa syarat akun (`None` = tidak ada atau jenis lain).
+/// Hanya untuk memutuskan apakah penolakan dicatat E-05 hasil gagal sesudah kueri milik pemanggil tidak menemukan
+/// pesanan; isinya tidak pernah dikembalikan ke pemanggil HTTP.
+pub(super) async fn order_owner(
+    pool: &PgPool,
+    order_id: Uuid,
+    kinds: &[String],
+) -> Result<Option<OrderOwnerRow>, RepoError> {
+    sqlx::query_as!(
+        OrderOwnerRow,
+        "SELECT patient_id, care_recipient_id FROM app.patient_order \
+          WHERE id = $1 AND order_kind = ANY($2)",
+        order_id,
+        kinds,
+    )
+    .fetch_optional(pool)
+    .await
+    .map_err(map_db)
+}
+
 /// Filter daftar riwayat pendaftaran (US-406).
 pub(super) struct ListFilter<'a> {
     pub(super) patient_id: Uuid,

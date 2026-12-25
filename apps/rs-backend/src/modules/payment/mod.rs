@@ -59,6 +59,7 @@ mod reference;
 mod refund;
 mod refund_domain;
 mod refund_gateway;
+mod refund_notification;
 mod refund_queue;
 mod refund_queue_http;
 mod refund_queue_repo;

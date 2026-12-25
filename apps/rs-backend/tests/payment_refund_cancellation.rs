@@ -21,7 +21,12 @@
 //! 20261225400000): putaran eksekusi menurut `round_version` (dispatch putaran lain, hasil tanpa dispatch ditolak;
 //! TD-1610), kewajiban melebihi harga rekanan terkunci dan rujukan bukti teks bebas ditolak (TD-1612, TD-1613), refund
 //! yang baru dikirim instans lain tidak ditanyakan dan "kunci tidak dikenal penyedia" baru Gagal sesudah masa tenggang
-//! (TD-1614), notifikasi pasien refund gagal/berhasil (TD-1603).
+//! (TD-1614), notifikasi pasien refund gagal/berhasil (TD-1603) dan "refund dibuat" di transaksi pembatalan (TD-1801).
+//! Notifikasi yang gagal ditulis (trigger penolak
+//! sempit) tidak me-rollback transisi: job pengiriman ulang lalu terkirim sekali, atau jejak `undelivered` di audit
+//! bila antrean juga gagal (TD-1905).
+//! TD-1782: syarat pembatalan dan pembatalan pesanan akun lain = 404 `3001` identik dengan ID yang tidak ada, dicatat
+//! E-05 hasil gagal (perekam penolakan sungguhan).
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -32,14 +37,17 @@
 mod audit_support;
 mod common;
 
+use authz::{DenialAuditor, DenialSink};
 use common::{PASIEN_AUD, PASIEN_ISS, Resp, TestKeys, token};
 use foundation::{Clock, FixedClock, SystemClock, Uuid, new_id};
 use observability::EnvSource;
+use rs_backend::access_audit::AuditDenialRecorder;
 use rs_backend::app::{AppServices, AppState};
 use rs_backend::modules::payment::api::{
-    GatewayError, GatewayFuture, RefundAnswer, RefundGateway, RefundRequest, RefundSettings,
-    RefundStep, SimulatedRefund, SimulatedRefundGateway, confirm_with_provider, execute_refund,
-    flag_stale_refunds, requeue_failed_refund, sweep_refunds,
+    GatewayError, GatewayFuture, REFUND_NOTIFICATION_JOB_TYPE, RefundAnswer, RefundGateway,
+    RefundRequest, RefundSettings, RefundStep, SimulatedRefund, SimulatedRefundGateway,
+    confirm_with_provider, execute_refund, flag_stale_refunds, requeue_failed_refund,
+    retry_refund_notifications, sweep_refunds,
 };
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -146,7 +154,12 @@ async fn world() -> World {
     );
     let auth = common::auth_state(&keys, Arc::new(SystemClock));
     let directory = common::account_directory(app.clone());
-    let addr = common::spawn_app(state, auth, directory.clone(), directory).await;
+    // Penolakan atas pesanan akun lain ditulis E-05 hasil gagal oleh perekam sungguhan (TD-1782, KU-03).
+    let recorder: Arc<dyn DenialAuditor> =
+        Arc::new(AuditDenialRecorder::new(app.clone(), Arc::new(SystemClock)));
+    let denials = DenialSink::start(64, 1, Some(recorder)).unwrap();
+    let addr =
+        common::spawn_app_with_denials(state, auth, directory.clone(), directory, denials).await;
     World {
         addr,
         keys,
@@ -548,6 +561,27 @@ impl World {
             .await
     }
 
+    /// Event E-05 di `audit_outbox` untuk objek `object`.
+    async fn e05_of_object(&self, object: Uuid) -> Vec<Value> {
+        sqlx::query_scalar(
+            "SELECT payload FROM app.audit_outbox \
+              WHERE payload ->> 'event_code' = 'e_05' AND payload ->> 'object_id' = $1 ORDER BY occurred_at, id",
+        )
+        .bind(object.hyphenated().to_string())
+        .fetch_all(&self.relay)
+        .await
+        .unwrap()
+    }
+
+    /// Penerima layanan pesanan `order`.
+    async fn recipient_of(&self, order: Uuid) -> Uuid {
+        sqlx::query_scalar("SELECT care_recipient_id FROM app.patient_order WHERE id = $1")
+            .bind(order)
+            .fetch_one(&self.app)
+            .await
+            .unwrap()
+    }
+
     async fn cancel_paid_as(&self, token: &str, order: Uuid, body: &Value) -> Resp {
         common::request_json(
             self.addr,
@@ -633,6 +667,21 @@ impl World {
 
     /// Notifikasi pasien atas pesanan `order`: (penerima, kejadian, tujuan) di kotak notifikasi dan kunci deduplikasi job
     /// email, urut waktu (TD-1603).
+    /// Pemberitahuan hasil refund saja: "refund dibuat" (TD-1801) sudah tertulis di transaksi pembatalan sebelum
+    /// transisi apa pun, jadi uji jalur notifikasi hasil (TD-1905) mengabaikannya.
+    async fn outcome_notices(&self, order: Uuid) -> (Vec<(Uuid, String, String)>, Vec<String>) {
+        let (inbox, mail) = self.notices(order).await;
+        (
+            inbox
+                .into_iter()
+                .filter(|n| n.1 != "refund_created")
+                .collect(),
+            mail.into_iter()
+                .filter(|m| !m.contains(":refund_created:"))
+                .collect(),
+        )
+    }
+
     async fn notices(&self, order: Uuid) -> (Vec<(Uuid, String, String)>, Vec<String>) {
         let inbox = sqlx::query_as(
             "SELECT recipient_account_id, event_type, target_type FROM app.in_app_notification \
@@ -878,6 +927,23 @@ async fn patient_cancels_a_paid_registration_and_gets_a_refund_that_is_executed(
         action_of(recorded, "partner_obligation_recorded"),
         "e_08",
     );
+    // TD-1801: pasien diberi tahu "refund dibuat" (email dan kotak notifikasi, tujuan = pesanan) di transaksi
+    // pembatalan; tanpa nominal di kotak notifikasi.
+    let created_notice = || {
+        (
+            vec![(
+                o.account,
+                "refund_created".to_string(),
+                "patient_order".to_string(),
+            )],
+            vec![format!(
+                "notification_email:refund_created:{}:{}",
+                o.id.hyphenated(),
+                o.account.hyphenated()
+            )],
+        )
+    };
+    assert_eq!(w.notices(o.id).await, created_notice());
 
     // Kiriman ulang: pesanan yang sama tanpa efek, tanpa refund atau event kedua.
     let before = (
@@ -899,6 +965,11 @@ async fn patient_cancels_a_paid_registration_and_gets_a_refund_that_is_executed(
             w.events_of(refund).await.len()
         ),
         before
+    );
+    assert_eq!(
+        w.notices(o.id).await,
+        created_notice(),
+        "kiriman ulang tidak memberi tahu lagi"
     );
 
     // Eksekusi: satu panggilan penyedia dengan kunci idempotensi = ID refund; "Berhasil".
@@ -989,6 +1060,8 @@ async fn cancelling_inside_pb_01_needs_a_confirmation_of_zero_and_creates_no_ref
     .await
     .unwrap();
     assert_eq!(refund_events, 0);
+    // TD-1801: tanpa refund tidak ada pemberitahuan "refund dibuat".
+    assert_eq!(w.notices(o.id).await, (vec![], vec![]));
 
     // Nominal tanpa refund tidak dapat diubah menjadi refund sesudahnya: pesanan sudah dibatalkan (kiriman ulang).
     let again = w.cancel_paid(&o, SERVICE_IDR).await;
@@ -1223,23 +1296,38 @@ async fn a_failed_refund_waits_for_finance_and_is_requeued_with_the_same_idempot
             ),
         ]
     );
-    // TD-1603: pasien diberi tahu lewat email dan kotak notifikasi (refund sedang ditangani), tujuan = pesanan.
+    // TD-1603: pasien diberi tahu lewat email dan kotak notifikasi (refund sedang ditangani), tujuan = pesanan; sesudah
+    // pemberitahuan "refund dibuat" dari transaksi pembatalan (TD-1801).
     let (inbox, mail) = w.notices(o.id).await;
     assert_eq!(
         inbox,
-        vec![(
-            o.account,
-            "refund_failed".to_string(),
-            "patient_order".to_string()
-        )]
+        vec![
+            (
+                o.account,
+                "refund_created".to_string(),
+                "patient_order".to_string()
+            ),
+            (
+                o.account,
+                "refund_failed".to_string(),
+                "patient_order".to_string()
+            )
+        ]
     );
     assert_eq!(
         mail,
-        vec![format!(
-            "notification_email:refund_failed:{}:{}",
-            o.id.hyphenated(),
-            o.account.hyphenated()
-        )]
+        vec![
+            format!(
+                "notification_email:refund_created:{}:{}",
+                o.id.hyphenated(),
+                o.account.hyphenated()
+            ),
+            format!(
+                "notification_email:refund_failed:{}:{}",
+                o.id.hyphenated(),
+                o.account.hyphenated()
+            )
+        ]
     );
     // Pasien: "sedang ditangani" (bukan "Gagal"); tanpa kode galat penyedia.
     let d = w.detail(&o).await;
@@ -1327,8 +1415,11 @@ async fn a_failed_refund_waits_for_finance_and_is_requeued_with_the_same_idempot
     // TD-1603: berhasil juga diberitahukan; memproses ulang oleh Keuangan tidak memberi tahu.
     let (inbox, mail) = w.notices(o.id).await;
     let kinds: Vec<&str> = inbox.iter().map(|n| n.1.as_str()).collect();
-    assert_eq!(kinds, ["refund_failed", "refund_succeeded"]);
-    assert_eq!(mail.len(), 2, "{mail:?}");
+    assert_eq!(
+        kinds,
+        ["refund_created", "refund_failed", "refund_succeeded"]
+    );
+    assert_eq!(mail.len(), 3, "{mail:?}");
     // Memproses ulang refund yang sudah berhasil atau tidak ada: tanpa efek.
     for target in [refund, new_id()] {
         assert!(
@@ -2004,4 +2095,266 @@ async fn the_database_refuses_refunds_the_rules_do_not_allow() {
         settle(None, Some("settled"), "open", 3).await,
         &["ck_partner_obligation_status_event_version_chain"],
     );
+}
+
+/// Penyuntikan galat paling sempit (pola `support_complaints`): trigger lewat role pemilik yang menolak INSERT ke
+/// `table` hanya bila `condition` (SQL atas `NEW`) benar; dilepas lewat [`release_fault`].
+async fn inject_fault(owner: &PgPool, table: &str, condition: &str) -> (String, String) {
+    let suffix = new_id().simple().to_string();
+    let func = format!("app.fn_uji_tolak_{suffix}");
+    let trig = format!("tg_uji_tolak_{suffix}");
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "CREATE FUNCTION {func}() RETURNS trigger LANGUAGE plpgsql AS $f$ BEGIN \
+           IF {condition} THEN RAISE EXCEPTION 'uji: penulisan ditolak'; END IF; RETURN NEW; END $f$"
+    )))
+    .execute(owner)
+    .await
+    .unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "CREATE TRIGGER {trig} BEFORE INSERT ON {table} FOR EACH ROW EXECUTE FUNCTION {func}()"
+    )))
+    .execute(owner)
+    .await
+    .unwrap();
+    (format!("{trig} ON {table}"), func)
+}
+
+async fn release_fault(owner: &PgPool, (trigger, func): (String, String)) {
+    sqlx::query(sqlx::AssertSqlSafe(format!("DROP TRIGGER {trigger}")))
+        .execute(owner)
+        .await
+        .unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(format!("DROP FUNCTION {func}()")))
+        .execute(owner)
+        .await
+        .unwrap();
+}
+
+/// Job notifikasi refund tertunda (TD-1905): (kunci deduplikasi, status, jumlah percobaan).
+async fn notification_jobs(owner: &PgPool, refund: Uuid) -> Vec<(String, String, i16)> {
+    sqlx::query_as(
+        "SELECT dedupe_key, status, attempt_count FROM app.job \
+          WHERE job_type = $1 AND payload ->> 'refund_id' = $2 ORDER BY created_at, id",
+    )
+    .bind(REFUND_NOTIFICATION_JOB_TYPE)
+    .bind(refund.hyphenated().to_string())
+    .fetch_all(owner)
+    .await
+    .unwrap()
+}
+
+// trace: TD-1905 (T1 negatif: notifikasi gagal ditulis tidak me-rollback transisi dan catatan hasil; job pengiriman
+// ulang tersimpan bersama transisi, dicoba ulang dengan backoff, lalu terkirim tepat sekali), TD-1603, US-808 AC1
+#[tokio::test]
+async fn a_failing_notification_never_rolls_back_the_refund_and_is_sent_later_exactly_once() {
+    let _serial = SERIAL.lock().await;
+    let w = world().await;
+    let (o, refund) = w.cancelled_with_refund().await;
+    let fault = inject_fault(
+        &w.owner,
+        "app.in_app_notification",
+        &format!(
+            "NEW.target_id = '{}'::uuid AND NEW.event_type LIKE 'refund_%'",
+            o.id
+        ),
+    )
+    .await;
+    let gateway = SimulatedRefundGateway::new(vec![SimulatedRefund::Succeed]);
+    let step = execute_refund(&w.app, &SystemClock, &gateway, refund).await;
+    // Masih gagal selama trigger terpasang: pekerja mencoba ulang tanpa mengirim notifikasi setengah.
+    let later = FixedClock::new(now() + Duration::hours(2));
+    let first_retry = retry_refund_notifications(&w.app, &later, 100).await;
+    let state = w.refund_state(refund).await;
+    let attempts = w.attempts(refund).await;
+    let notices_during = w.outcome_notices(o.id).await;
+    let jobs_during = notification_jobs(&w.owner, refund).await;
+    release_fault(&w.owner, fault).await;
+
+    // Transisi dan catatan hasil tetap tercatat walau notifikasi gagal.
+    assert_eq!(step.unwrap(), RefundStep::Succeeded);
+    assert_eq!(state, ("succeeded".to_string(), 2));
+    assert_eq!(
+        attempts.iter().map(|a| a.1.as_str()).collect::<Vec<_>>(),
+        ["dispatch", "result"]
+    );
+    // Email dan kotak notifikasi batal bersama (tanpa setengah terkirim); jejaknya = job pengiriman ulang.
+    assert_eq!(notices_during, (vec![], vec![]));
+    let key = format!("refund_outcome_notification:{}:2", refund.hyphenated());
+    assert_eq!(jobs_during, vec![(key.clone(), "queued".to_string(), 1)]);
+    assert!(first_retry.unwrap().requeued >= 1);
+    let events = w.events_of(refund).await;
+    let succeeded = action_of(&events, "refund_succeeded");
+    audit_support::assert_event_complete(succeeded, "e_08");
+    assert_eq!(
+        succeeded["after_values"]["notification"], "deferred",
+        "{succeeded}"
+    );
+
+    // Sesudah gangguan hilang: dikirim sekali (backoff dilewati dengan jam maju), lalu tidak pernah lagi.
+    let much_later = FixedClock::new(now() + Duration::days(1));
+    let report = retry_refund_notifications(&w.app, &much_later, 100)
+        .await
+        .unwrap();
+    assert!(report.succeeded >= 1, "{report:?}");
+    let (inbox, mail) = w.outcome_notices(o.id).await;
+    assert_eq!(
+        inbox,
+        vec![(
+            o.account,
+            "refund_succeeded".to_string(),
+            "patient_order".to_string()
+        )]
+    );
+    assert_eq!(mail.len(), 1, "{mail:?}");
+    assert_eq!(
+        notification_jobs(&w.owner, refund).await,
+        vec![(key, "succeeded".to_string(), 2)]
+    );
+    retry_refund_notifications(&w.app, &much_later, 100)
+        .await
+        .unwrap();
+    assert_eq!(w.outcome_notices(o.id).await.0.len(), 1);
+}
+
+// trace: TD-1905 (T1 negatif: notifikasi dan antrean pengiriman ulang sama-sama gagal = konfirmasi penyedia tetap
+// tercatat, jejak `undelivered` di event audit; job untuk versi status yang sudah lewat tidak memberi tahu), AB-35
+#[tokio::test]
+async fn an_undeliverable_notification_still_records_the_confirmation_and_leaves_an_audit_trace() {
+    let _serial = SERIAL.lock().await;
+    let w = world().await;
+    let (o, refund) = w.cancelled_with_refund().await;
+    let gateway = SimulatedRefundGateway::new(vec![SimulatedRefund::AcceptThenSucceed]);
+    assert_eq!(
+        execute_refund(&w.app, &SystemClock, &gateway, refund)
+            .await
+            .unwrap(),
+        RefundStep::Accepted
+    );
+    let no_grace = std::time::Duration::ZERO;
+    assert_eq!(
+        confirm_with_provider(&w.app, &SystemClock, &gateway, refund, no_grace)
+            .await
+            .unwrap(),
+        RefundStep::Accepted
+    );
+    let inbox_fault = inject_fault(
+        &w.owner,
+        "app.in_app_notification",
+        &format!("NEW.target_id = '{}'::uuid", o.id),
+    )
+    .await;
+    let job_fault = inject_fault(
+        &w.owner,
+        "app.job",
+        &format!(
+            "NEW.job_type = '{REFUND_NOTIFICATION_JOB_TYPE}' AND NEW.payload ->> 'refund_id' = '{refund}'"
+        ),
+    )
+    .await;
+    let step = confirm_with_provider(&w.app, &SystemClock, &gateway, refund, no_grace).await;
+    let state = w.refund_state(refund).await;
+    let notices = w.outcome_notices(o.id).await;
+    let jobs = notification_jobs(&w.owner, refund).await;
+    release_fault(&w.owner, job_fault).await;
+    release_fault(&w.owner, inbox_fault).await;
+
+    assert_eq!(step.unwrap(), RefundStep::Succeeded);
+    assert_eq!(state, ("succeeded".to_string(), 2));
+    assert_eq!(notices, (vec![], vec![]));
+    assert!(jobs.is_empty(), "{jobs:?}");
+    let events = w.events_of(refund).await;
+    let succeeded = action_of(&events, "refund_succeeded");
+    audit_support::assert_event_complete(succeeded, "e_08");
+    assert_eq!(
+        succeeded["after_values"]["notification"], "undelivered",
+        "{succeeded}"
+    );
+
+    // Job untuk versi status yang sudah lewat (mis. Gagal lalu diproses ulang Keuangan) selesai tanpa notifikasi.
+    let stale_key = format!("refund_outcome_notification:{}:1", refund.hyphenated());
+    sqlx::query(
+        "INSERT INTO app.job (id, job_type, payload, status, run_at, attempt_count, max_attempts, dedupe_key) \
+         VALUES ($1, $2, jsonb_build_object('refund_id', $3::text, 'status_version', 'v1'), 'queued', now(), 0, 6, $4)",
+    )
+    .bind(new_id())
+    .bind(REFUND_NOTIFICATION_JOB_TYPE)
+    .bind(refund.hyphenated().to_string())
+    .bind(&stale_key)
+    .execute(&w.owner)
+    .await
+    .unwrap();
+    retry_refund_notifications(&w.app, &FixedClock::new(now() + Duration::minutes(1)), 100)
+        .await
+        .unwrap();
+    assert_eq!(
+        notification_jobs(&w.owner, refund).await,
+        vec![(stale_key, "succeeded".to_string(), 1)]
+    );
+    assert_eq!(w.outcome_notices(o.id).await, (vec![], vec![]));
+}
+
+// trace: TD-1782; KU-03 (syarat pembatalan dan pembatalan sesudah bayar untuk pesanan akun lain dijawab 404 3001 identik
+// dengan ID yang tidak ada), E-05 hasil gagal atas pesanan itu (objek `patient_order`, subjek penerima layanannya,
+// pelaku akun pemanggil; pola KEPUTUSAN-2862) satu per percobaan; ID yang tidak ada dan pemilik tidak mencatat apa
+// pun; pesanan pemilik tidak berubah
+#[tokio::test]
+async fn another_accounts_cancellation_attempts_are_not_found_and_recorded_as_failed_e05() {
+    let _serial = SERIAL.lock().await;
+    let w = world().await;
+    let o = w.order(now() + Duration::hours(72), Fate::Confirmed).await;
+    let stranger = w.order(now() + Duration::hours(72), Fate::Confirmed).await;
+    let missing = new_id();
+    let strip = |r: &Resp| {
+        let mut v = r.json();
+        v["metadata"]["correlation_id"] = Value::Null;
+        v
+    };
+
+    // Pemilik membaca syaratnya sendiri: tanpa E-05 gagal.
+    let r = w.terms(&o).await;
+    assert_eq!((r.status, rc(&r).as_str()), (200, "0000"), "{}", r.body);
+
+    let terms_of = |id: Uuid| format!("{BOOK}/{id}/cancellation-terms");
+    let foreign = w.get(Some(&stranger.token), &terms_of(o.id)).await;
+    let none = w.get(Some(&stranger.token), &terms_of(missing)).await;
+    assert_eq!((foreign.status, rc(&foreign).as_str()), (404, "3001"));
+    assert_eq!(strip(&foreign), strip(&none));
+    let body = json!({"accepted_refund_idr": SERVICE_IDR});
+    let foreign = w.cancel_paid_as(&stranger.token, o.id, &body).await;
+    let none = w.cancel_paid_as(&stranger.token, missing, &body).await;
+    assert_eq!((foreign.status, rc(&foreign).as_str()), (404, "3001"));
+    assert_eq!(strip(&foreign), strip(&none));
+
+    // Dua percobaan = dua E-05 hasil gagal (ditulis antrean penolakan di latar belakang).
+    let mut events = Vec::new();
+    for _ in 0..100 {
+        events = w.e05_of_object(o.id).await;
+        if events.len() >= 2 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert_eq!(events.len(), 2, "{events:?}");
+    let subject = w.recipient_of(o.id).await;
+    for e in &events {
+        audit_support::assert_event_complete(e, "e_05");
+        assert_eq!(e["outcome"], "failure", "{e}");
+        assert_eq!(e["outcome_reason_code"], "access_denied", "{e}");
+        assert_eq!(e["object_type"], "patient_order", "{e}");
+        assert_eq!(
+            e["actor_account_id"],
+            stranger.account.hyphenated().to_string()
+        );
+        assert_eq!(
+            e["subjects"][0]["subject_id"],
+            subject.hyphenated().to_string()
+        );
+    }
+    // ID yang tidak ada tidak dicatat; pesanan pemilik tetap Terkonfirmasi tanpa refund, penahanan utuh.
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    assert!(w.e05_of_object(missing).await.is_empty());
+    assert_eq!(w.e05_of_object(o.id).await.len(), 2);
+    assert_eq!(w.status(o.id).await.0, "confirmed");
+    assert_eq!((w.holds(o.id).await, w.refund_count(o.id).await), (1, 0));
+    assert_eq!(w.notices(o.id).await, (vec![], vec![]));
 }

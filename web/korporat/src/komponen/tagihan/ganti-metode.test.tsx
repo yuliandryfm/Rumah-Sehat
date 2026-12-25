@@ -51,6 +51,7 @@ const VA: MetodeBayar = {
 const percobaan = (o: Partial<PercobaanBayar> = {}): PercobaanBayar => ({
   b2b_payment_attempt_id: PERCOBAAN_LAMA,
   method_code: "QRIS",
+  method_display_name: "QRIS",
   invoice_amount_idr: 3_052_500,
   fee_idr: 0,
   amount_idr: 3_052_500,
@@ -70,7 +71,7 @@ const aktif = (o: Partial<PilihanBayar> = {}): PilihanBayar => ({
 });
 
 const instruksiBaru: InstruksiBayar = {
-  attempt: percobaan({ b2b_payment_attempt_id: PERCOBAAN_BARU, method_code: VA.method_code, fee_idr: 4_000, amount_idr: 3_056_500 }),
+  attempt: percobaan({ b2b_payment_attempt_id: PERCOBAAN_BARU, method_code: VA.method_code, method_display_name: VA.display_name, fee_idr: 4_000, amount_idr: 3_056_500 }),
   redirect_url: "https://sandbox.doku.com/checkout-link-v2/baru",
 };
 
@@ -98,6 +99,15 @@ const tampilkan = (api: KlienTagihan, buka = vi.fn()) => {
 };
 
 describe("ganti metode pembayaran selama invoice belum dibayar", () => {
+  // TD-1821: nama metode datang dari percobaan, bukan dari daftar metode yang ditawarkan sekarang.
+  test("nama metode percobaan aktif tetap tampil walau metodenya tidak lagi ditawarkan atau berganti nama", async () => {
+    const lama = percobaan({ method_code: "VIRTUAL_ACCOUNT_LAMA", method_display_name: "Virtual Account Bank Lama" });
+    tampilkan(klien({ pilihanBayar: () => ok(aktif({ attempt: lama, methods: [{ ...QRIS, display_name: "QRIS Baru" }] })) }));
+    const ringkasan = await screen.findByLabelText("Pembayaran terakhir");
+    expect(ringkasan.textContent).toContain("Virtual Account Bank Lama");
+    expect(ringkasan.textContent).not.toContain("QRIS Baru");
+  });
+
   test("instruksi aktif: Lanjutkan dan Ganti metode; ganti memperingatkan, memilih metode lain, mengirim ID percobaan lama", async () => {
     const bayar = vi.fn<KlienTagihan["bayar"]>(() => ok(instruksiBaru));
     const buka = vi.fn();
@@ -156,7 +166,7 @@ describe("ganti metode pembayaran selama invoice belum dibayar", () => {
     const pilihanBayar = vi
       .fn<KlienTagihan["pilihanBayar"]>()
       .mockImplementationOnce(() => ok(aktif()))
-      .mockImplementation(() => ok(aktif({ attempt: percobaan({ b2b_payment_attempt_id: PERCOBAAN_BARU, method_code: VA.method_code }) })));
+      .mockImplementation(() => ok(aktif({ attempt: percobaan({ b2b_payment_attempt_id: PERCOBAAN_BARU, method_code: VA.method_code, method_display_name: VA.display_name }) })));
     const bayar = vi.fn<KlienTagihan["bayar"]>(() => Promise.resolve(galat(409, amplopGalat(RC.instruksiBayarAktif))));
     const buka = vi.fn();
     tampilkan(klien({ pilihanBayar, bayar }), buka);

@@ -129,12 +129,13 @@ export function SimulasiPembayaran({ csrfToken, referensi, klien, arahkan }: Sim
   const jenis = jenisMetode(p.method_code);
   const nominal = { jumlahIdr: p.amount_idr, batas: p.expires_at };
   const panelMetode = !menunggu ? null : jenis === "qris" ? (
-    <QrisSimulasi {...nominal} />
+    <QrisSimulasi {...nominal} namaMetode={data.method_display_name} />
   ) : jenis === "va" ? (
     <VaSimulasi {...nominal} namaMetode={data.method_display_name} referensi={data.gateway_order_ref} />
   ) : jenis === "kartu" && !kartuDiterima ? (
     <KartuSimulasi
       {...nominal}
+      namaMetode={data.method_display_name}
       onDiterima={() => {
         setKartuDiterima(true);
       }}

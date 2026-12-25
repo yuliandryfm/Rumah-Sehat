@@ -19,7 +19,8 @@
 //!    sejak itu eksekusi baru ditolak DB sampai status penyedia diketahui.
 //!
 //! Pasien diberi tahu (email dan kotak notifikasi, tanpa nominal atau data kesehatan; TD-1603) saat refund menjadi
-//! "Berhasil" atau "Gagal" (ditampilkan "sedang ditangani", AB-32), di transaksi transisinya.
+//! "Berhasil" atau "Gagal" (ditampilkan "sedang ditangani", AB-32), di transaksi transisinya. Notifikasi yang gagal
+//! ditulis tidak menggagalkan transisi: diantrekan ulang dan dijalankan pekerja ini (TD-1905, `refund_notification`).
 //!
 //! Penyedia refund sungguhan belum ada (`[TIDAK DIKETAHUI]`, lihat `refund_gateway`); tanpa penyedia terpasang job
 //! hanya menandai "Perlu dicek" dan Keuangan menangani manual (KEPUTUSAN-2029).
@@ -28,18 +29,17 @@ use super::gateway::GatewayError;
 use super::reference::GatewayOrderRef;
 use super::refund_domain::{RefundCase, RefundPlan, RefundRules, RefundStatus};
 use super::refund_gateway::{RefundAnswer, RefundGateway, RefundRequest};
+use super::refund_notification::{Delivery, notify_or_defer_in_tx, retry_refund_notifications};
 use super::refund_repo::{
     self as repo, NewObligation, NewRefund, REFUND_ORDER_UNIQUE, REFUND_RECEIPT_UNIQUE,
     RefundRepoError, RefundStatusStore, StatusActor,
 };
-use crate::modules::notification::api::{NotificationEvent, notify_patient};
-use crate::modules::ordering::api as ordering;
 use crate::modules::platform::api::{self as platform, ParameterKey, ParameterUnit};
 use audit::{
     Actor, AuditContext, AuditEvent, AuditedTxError, Code, EventCode, FieldChange, FieldRule,
     ObjectPolicy, ObjectRef, Outcome, Source, SourceComponent, Value, in_audited_tx,
 };
-use foundation::{Clock, CorrelationId, FixedClock, Idr, Uuid, new_id};
+use foundation::{Clock, CorrelationId, Idr, Uuid, new_id};
 use sqlx::{PgConnection, PgPool};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -56,6 +56,7 @@ static REFUND_POLICY: ObjectPolicy = ObjectPolicy::non_clinical(
         FieldRule::value("patient_order_id"),
         FieldRule::value("reason_code"),
         FieldRule::value("outcome"),
+        FieldRule::value("notification"),
     ],
 );
 
@@ -239,11 +240,15 @@ fn outcome_change(outcome: &str) -> Result<FieldChange, RefundError> {
 /// mengunci proyeksi pesanan dan memindahkannya ke "Dibatalkan pasien" (trigger DB menolak RF-01 untuk pesanan lain).
 /// Refund lahir "Diproses" tanpa persetujuan manual (US-806 AC1); kewajiban rekanan "Terbuka" tercatat (AB-34, US-808
 /// AC3). Penerimaan dana atau pesanan yang sudah punya refund = [`RefundError::AlreadyRefunded`] (AB-36, US-806 AC2).
+/// Pasien pemilik pesanan diberi tahu "refund dibuat" (email dan kotak notifikasi pada jam `now` milik transaksi
+/// pembatalan; US-806 AC1, matriks EP-10; TD-1801) di transaksi yang sama: gagal menulisnya = pembatalan dibatalkan
+/// utuh (belum ada efek di luar database, pasien dapat mengulang).
 pub async fn create_patient_cancellation_refund_in_tx(
     conn: &mut PgConnection,
     input: PatientCancellationRefund,
     correlation_id: CorrelationId,
     context: &AuditContext,
+    now: OffsetDateTime,
 ) -> Result<RefundCreated, RefundError> {
     let refund_id = new_id();
     let case = RefundCase::PatientCancellation;
@@ -351,6 +356,9 @@ pub async fn create_patient_cancellation_refund_in_tx(
             )),
         );
     }
+    super::refund_notification::notify_created(conn, input.order_id, now)
+        .await
+        .map_err(|()| RefundError::Database)?;
     Ok(RefundCreated {
         refund_id,
         amount_idr: input.plan.amount_idr,
@@ -482,6 +490,8 @@ pub struct RefundSweepReport {
     pub settled: usize,
     /// Refund yang gagal diproses (dicoba lagi putaran berikutnya).
     pub failed: usize,
+    /// Notifikasi refund tertunda yang berhasil dikirim ulang putaran ini (TD-1905).
+    pub notified: usize,
 }
 
 enum Fail {
@@ -538,29 +548,26 @@ async fn advance(
     }
 }
 
-/// Memberi tahu pasien pemilik pesanan bahwa refund berhasil atau gagal (sedang ditangani), di transaksi yang sama
-/// dengan transisinya (TD-1603, matriks EP-10; ADR-007 butir 3). Status lain tanpa notifikasi. Pemilik tanpa akun
-/// (dihapus/dianonimkan) = tanpa penerima; transisi tetap berlaku.
+/// Memberi tahu pasien hasil refund di transaksi transisi tanpa menggagalkannya (TD-1603, TD-1905; lihat
+/// `refund_notification`) dan mengembalikan field audit `notification` bila status itu diberitahukan.
 async fn notify_outcome(
     conn: &mut PgConnection,
+    refund_id: Uuid,
     order_id: Uuid,
-    to: RefundStatus,
+    step: &status_flow::Step<RefundStatus>,
     now: OffsetDateTime,
-) -> Result<(), Fail> {
-    let event = match to {
-        RefundStatus::Succeeded => NotificationEvent::RefundSucceeded,
-        RefundStatus::Failed => NotificationEvent::RefundFailed,
-        RefundStatus::Processing | RefundStatus::NeedsReview => return Ok(()),
-    };
-    let Some(account_id) = ordering::order_owner_account_in_tx(&mut *conn, order_id)
+) -> Result<Option<FieldChange>, Fail> {
+    let delivery = notify_or_defer_in_tx(conn, refund_id, order_id, step.to, step.version, now)
         .await
-        .map_err(|_| Fail::from(RefundError::Database))?
-    else {
-        return Ok(());
+        .map_err(|_| Fail::from(RefundError::Database))?;
+    let Some(d) = delivery else {
+        return Ok(None);
     };
-    notify_patient(conn, event, account_id, order_id, &FixedClock::new(now))
-        .await
-        .map_err(|_| Fail::from(RefundError::Database))
+    Ok(Some(FieldChange::new(
+        "notification",
+        None,
+        Some(audit_value(Delivery::as_str(d))?),
+    )))
 }
 
 /// Mengirim refund `refund_id` ke `gateway` bila siap (lihat dokumentasi modul, langkah 1). Idempoten: refund yang sudah
@@ -715,8 +722,10 @@ async fn record_answer(
             let mut events = Vec::with_capacity(2);
             if let Some(to) = to {
                 let step = advance(&mut *conn, refund_id, to, error_code, correlation_id).await?;
-                notify_outcome(&mut *conn, facts.patient_order_id, to, now).await?;
-                events.push(refund_event(
+                let notice =
+                    notify_outcome(&mut *conn, refund_id, facts.patient_order_id, &step, now)
+                        .await?;
+                let mut event = refund_event(
                     Actor::system(),
                     &context,
                     facts.partner_id,
@@ -728,7 +737,11 @@ async fn record_answer(
                     },
                     status_change(step.from, to)?,
                     error_code,
-                )?);
+                )?;
+                if let Some(n) = notice {
+                    event = event.change(n);
+                }
+                events.push(event);
             } else {
                 events.push(refund_event(
                     Actor::system(),
@@ -817,8 +830,9 @@ pub async fn confirm_with_provider(
                 .map_err(|e| Fail::from(db_error(&e)))?
                 .ok_or(Fail::Skip)?;
             let step = advance(&mut *conn, refund_id, to, Some(reason), correlation_id).await?;
-            notify_outcome(&mut *conn, facts.patient_order_id, to, now).await?;
-            let event = refund_event(
+            let notice =
+                notify_outcome(&mut *conn, refund_id, facts.patient_order_id, &step, now).await?;
+            let mut event = refund_event(
                 Actor::system(),
                 &context,
                 facts.partner_id,
@@ -832,6 +846,9 @@ pub async fn confirm_with_provider(
                 status_change(step.from, to)?,
                 Some(reason),
             )?;
+            if let Some(n) = notice {
+                event = event.change(n);
+            }
             Ok(((), vec![event]))
         })
     })
@@ -1005,6 +1022,17 @@ pub async fn sweep_refunds(
         flagged: flag_stale_refunds(pool, clock, batch).await?,
         ..RefundSweepReport::default()
     };
+    // Notifikasi tertunda (TD-1905) berjalan dengan atau tanpa penyedia; galatnya tidak menghentikan putaran.
+    match retry_refund_notifications(
+        pool,
+        clock,
+        u16::try_from(batch).unwrap_or(platform_jobs::MAX_BATCH_SIZE),
+    )
+    .await
+    {
+        Ok(r) => report.notified = r.succeeded,
+        Err(e) => tracing::warn!(error = %e, "refund_notification_round_failed"),
+    }
     let Some(gateway) = gateway else {
         return Ok(report);
     };
@@ -1050,12 +1078,19 @@ pub async fn run_refund_executor(
 ) {
     loop {
         match sweep_refunds(&pool, clock.as_ref(), gateway.as_deref(), settings).await {
-            Ok(r) if r.flagged > 0 || r.dispatched > 0 || r.settled > 0 || r.failed > 0 => {
+            Ok(r)
+                if r.flagged > 0
+                    || r.dispatched > 0
+                    || r.settled > 0
+                    || r.failed > 0
+                    || r.notified > 0 =>
+            {
                 tracing::info!(
                     flagged = r.flagged,
                     dispatched = r.dispatched,
                     settled = r.settled,
                     failed = r.failed,
+                    notified = r.notified,
                     "refund_round"
                 );
             }

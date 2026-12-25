@@ -148,6 +148,10 @@ pub use super::refund_domain::{
 pub use super::refund_gateway::{
     RefundAnswer, RefundGateway, RefundRequest, SimulatedRefund, SimulatedRefundGateway,
 };
+/// Notifikasi refund yang tertunda (TD-1905): dijalankan pekerja refund tiap putaran.
+pub use super::refund_notification::{
+    JOB_TYPE as REFUND_NOTIFICATION_JOB_TYPE, retry_refund_notifications,
+};
 pub use super::service::Ingested;
 
 /// Menerima satu notifikasi payment gateway: verifikasi keaslian (penolakan dicatat di security log, tidak

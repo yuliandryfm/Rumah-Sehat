@@ -11,7 +11,7 @@
 //! - [`assess_consultation_receipt_in_tx`], [`confirm_consultation_paid_in_tx`], [`expire_unpaid_consultation_in_tx`]:
 //!   cabang konsultasi penerima pembayaran (butir 3.4).
 
-use super::consultation_domain::{CONSULTATION_KIND, confirmation_deadline};
+use super::consultation_domain::{CONSULTATION_KIND, ConsultationStatus, confirmation_deadline};
 use super::consultation_repo as crepo;
 use super::domain::OrderStatus;
 use super::error::OrderingError;
@@ -83,7 +83,9 @@ pub async fn payable_consultation(
         .await
         .map_err(db_unavailable)?
         .ok_or(OrderingError::Internal("session_missing"))?;
-    let status = OrderStatus::parse(&row.status).ok_or(OrderingError::Internal("order_status"))?;
+    // Status konsultasi (TD-1781): "Berlangsung" dan "Tenaga kesehatan tidak hadir" sah, bukan galat.
+    let status =
+        ConsultationStatus::parse(&row.status).ok_or(OrderingError::Internal("order_status"))?;
     let price = current_price(&mut conn, &session, row.partner_id).await?;
     if let RegistrationPrice::Ready(p) = price
         && p.price_total_idr != row.unit_price_idr
@@ -97,7 +99,7 @@ pub async fn payable_consultation(
         order_kind: CONSULTATION_KIND,
         partner_id: row.partner_id,
         scheduled_start_at: session.scheduled_start_at,
-        awaiting_payment: status == OrderStatus::AwaitingPayment,
+        awaiting_payment: status == ConsultationStatus::AwaitingPayment,
         status: status.as_str(),
         hold_expires_at: row.hold_expires_at,
         price,
@@ -159,8 +161,9 @@ pub async fn lock_consultation_payment_in_tx(
     else {
         return Ok(None);
     };
-    let status = OrderStatus::parse(&r.status).ok_or(OrderingError::Internal("order_status"))?;
-    if status == OrderStatus::AwaitingPayment {
+    let status =
+        ConsultationStatus::parse(&r.status).ok_or(OrderingError::Internal("order_status"))?;
+    if status == ConsultationStatus::AwaitingPayment {
         let session = consultation::session_of_order(&mut *conn, order_id)
             .await
             .map_err(db_unavailable)?
@@ -177,8 +180,8 @@ pub async fn lock_consultation_payment_in_tx(
         }
     }
     Ok(Some(LockedRegistration {
-        awaiting_payment: status == OrderStatus::AwaitingPayment,
-        expired: status == OrderStatus::Expired,
+        awaiting_payment: status == ConsultationStatus::AwaitingPayment,
+        expired: status == ConsultationStatus::Expired,
         hold_expires_at: r.hold_expires_at,
     }))
 }
@@ -243,11 +246,12 @@ pub async fn lock_consultation_receipt_in_tx(
     else {
         return Ok(None);
     };
-    let status = OrderStatus::parse(&r.status).ok_or(SystemTransitionError::Corrupt)?;
+    // Dana yang tiba saat sesi "Berlangsung" atau sesudahnya tetap tercatat (TD-1781), tidak dianggap data rusak.
+    let status = ConsultationStatus::parse(&r.status).ok_or(SystemTransitionError::Corrupt)?;
     Ok(Some(LockedConsultation {
         status: status.as_str(),
-        awaiting_payment: status == OrderStatus::AwaitingPayment,
-        cancelled_by_patient: status == OrderStatus::CancelledByPatient,
+        awaiting_payment: status == ConsultationStatus::AwaitingPayment,
+        cancelled_by_patient: status == ConsultationStatus::CancelledByPatient,
         partner_id: r.partner_id,
     }))
 }

@@ -9,8 +9,9 @@
 //! akun yang sudah nonaktif atau pendaftaran belum selesai `409` `3005`; aktifkan kembali akun aktif, akun yang
 //! penonaktifannya masih diproses worker IdP, akun yang penonaktifannya gagal atau ditolak worker IdP (review keamanan
 //! US-207 BLOKIR-2: nonaktifkan lagi dulu), atau akun yang sudah dianonimkan `409` `3005`. AC3: pasien dengan pesanan
-//! klinik/lab Terkonfirmasi atau Check-in ditolak `409` `3005` sampai pesanan Selesai. Tanpa variabel database,
-//! test GAGAL.
+//! klinik/lab Terkonfirmasi atau Check-in ditolak `409` `3005` sampai pesanan Selesai; penonaktifan yang bertemu
+//! konfirmasi pembayaran yang sedang memegang kunci akun menunggu lalu ditolak `3005` (TD-1880). Tanpa variabel
+//! database, test GAGAL.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -845,4 +846,79 @@ async fn deactivation_is_refused_while_a_paid_order_is_open_and_allowed_when_it_
     );
     assert_eq!(f.status(p.id).await.0, "inactive");
     assert_eq!(f.intents(p.id).await.len(), 1);
+}
+
+// trace: TD-1880, TD-1584 (US-207 AC3, KEPUTUSAN-2960, arah "konfirmasi lebih dulu"): transaksi konfirmasi pembayaran
+// yang belum di-commit sudah memegang kunci akun bersama lewat `identity::api::lock_patient_account_shared` (fungsi
+// yang sama dengan `confirm_paid_in_tx`) dan memajukan pesanan ke Terkonfirmasi. Penonaktifan lewat endpoint dan
+// layanan sungguhan menunggu kunci itu, lalu melihat pesanan terbayar dan ditolak `409` `3005` tanpa efek
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn deactivation_waits_for_a_payment_confirmation_holding_the_account_and_then_sees_the_paid_order()
+ {
+    let f = Fixture::new().await;
+    let (_cs, token) = f.admin(&[AdminSubRole::CustomerService]).await;
+    let p = f.patient("active").await;
+    let target = p.id.hyphenated().to_string();
+    let (order, _partner) = seed_awaiting_order(&f, &p).await;
+    // Tangkapan dana sudah tercatat (syarat Terkonfirmasi dari Menunggu pembayaran, US-802).
+    common::patient_order_capture_fixture(order).await;
+
+    let mut tx = f.pool.begin().await.unwrap();
+    assert!(
+        rs_backend::modules::identity::api::lock_patient_account_shared(&mut tx, p.id)
+            .await
+            .unwrap()
+    );
+    sqlx::query(
+        "INSERT INTO app.order_status_event \
+           (id, patient_order_id, order_kind, version, from_status, to_status, actor_type, correlation_id) \
+         VALUES ($1, $2, 'clinic_registration', 2, 'awaiting_payment', 'confirmed', 'system', $3)",
+    )
+    .bind(new_id())
+    .bind(order)
+    .bind(new_id())
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    sqlx::query(
+        "UPDATE app.order_state SET status = 'confirmed', version = 2, updated_at = now() \
+          WHERE patient_order_id = $1 AND version = 1",
+    )
+    .bind(order)
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    let holder: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+
+    let deactivate = f.change(DEACTIVATE, &target, &token, "Alasan");
+    let confirm = async {
+        let mut waited = false;
+        for _ in 0..200 {
+            let blocked: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))",
+            )
+            .bind(holder)
+            .fetch_one(&f.pool)
+            .await
+            .unwrap();
+            if blocked > 0 {
+                waited = true;
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        let during = f.status(p.id).await.0;
+        tx.commit().await.unwrap();
+        (waited, during)
+    };
+    let (r, (waited, during)) = tokio::join!(deactivate, confirm);
+    assert!(waited, "penonaktifan tidak menunggu kunci akun konfirmasi");
+    assert_eq!(during, "active");
+    assert_eq!((r.status, rc(&r)), (409, "3005".to_string()), "{}", r.body);
+    assert_eq!(f.status(p.id).await, ("active".to_string(), None));
+    assert!(f.intents(p.id).await.is_empty());
+    assert!(f.events(p.id).await.is_empty());
 }

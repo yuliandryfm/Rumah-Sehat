@@ -7,13 +7,12 @@
 
 use super::consultation_cancel as cancel_svc;
 use super::consultation_cancel_paid as cancel_paid_svc;
-use super::consultation_domain::{self as cdomain, ConsultationRequest};
+use super::consultation_domain::{self as cdomain, ConsultationRequest, ConsultationStatus};
 use super::consultation_history::{self as history, HistoryItem, HistoryQuery};
 use super::consultation_service::{self as svc, ConsultationCtx, ConsultationView};
 use super::domain;
 use super::dto::{
-    CancelPaidRequest, CancellationTermsDto, CancellationTermsEnvelope, OrderStatusDto,
-    RegistrationRefundDto,
+    CancelPaidRequest, CancellationTermsDto, CancellationTermsEnvelope, RegistrationRefundDto,
 };
 use super::error::OrderingError;
 use super::policy;
@@ -190,6 +189,64 @@ fn parse_request(
     }
 }
 
+/// Status pesanan konsultasi online (DD §0.9; label PRD §3.6 "Transisi bersama" dan "Konsultasi online"). Berbeda dari
+/// status pendaftaran klinik/lab: ada `in_progress` dan `health_worker_no_show`, tanpa `checked_in` dan
+/// `cancelled_by_system` (TD-1781).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum ConsultationStatusDto {
+    /// Menunggu pembayaran.
+    AwaitingPayment,
+    /// Terkonfirmasi.
+    Confirmed,
+    /// Kedaluwarsa.
+    Expired,
+    /// Dibatalkan pasien.
+    CancelledByPatient,
+    /// Dibatalkan rekanan (tenaga kesehatan, admin Ruang Sehat, atau sistem).
+    CancelledByPartner,
+    /// Berlangsung.
+    InProgress,
+    /// Tenaga kesehatan tidak hadir.
+    HealthWorkerNoShow,
+    /// Pasien tidak hadir.
+    PatientNoShow,
+    /// Selesai.
+    Completed,
+}
+
+impl From<ConsultationStatus> for ConsultationStatusDto {
+    fn from(s: ConsultationStatus) -> Self {
+        match s {
+            ConsultationStatus::AwaitingPayment => Self::AwaitingPayment,
+            ConsultationStatus::Confirmed => Self::Confirmed,
+            ConsultationStatus::Expired => Self::Expired,
+            ConsultationStatus::CancelledByPatient => Self::CancelledByPatient,
+            ConsultationStatus::CancelledByPartner => Self::CancelledByPartner,
+            ConsultationStatus::InProgress => Self::InProgress,
+            ConsultationStatus::HealthWorkerNoShow => Self::HealthWorkerNoShow,
+            ConsultationStatus::PatientNoShow => Self::PatientNoShow,
+            ConsultationStatus::Completed => Self::Completed,
+        }
+    }
+}
+
+impl From<ConsultationStatusDto> for ConsultationStatus {
+    fn from(s: ConsultationStatusDto) -> Self {
+        match s {
+            ConsultationStatusDto::AwaitingPayment => Self::AwaitingPayment,
+            ConsultationStatusDto::Confirmed => Self::Confirmed,
+            ConsultationStatusDto::Expired => Self::Expired,
+            ConsultationStatusDto::CancelledByPatient => Self::CancelledByPatient,
+            ConsultationStatusDto::CancelledByPartner => Self::CancelledByPartner,
+            ConsultationStatusDto::InProgress => Self::InProgress,
+            ConsultationStatusDto::HealthWorkerNoShow => Self::HealthWorkerNoShow,
+            ConsultationStatusDto::PatientNoShow => Self::PatientNoShow,
+            ConsultationStatusDto::Completed => Self::Completed,
+        }
+    }
+}
+
 /// Pesanan sesi konsultasi.
 #[derive(Debug, Serialize, ToSchema)]
 pub(super) struct ConsultationBookingDto {
@@ -198,7 +255,7 @@ pub(super) struct ConsultationBookingDto {
     /// Nomor pesanan.
     order_number: String,
     /// Status pesanan.
-    status: OrderStatusDto,
+    status: ConsultationStatusDto,
     /// Penerima layanan (UUID).
     care_recipient_id: Option<String>,
     /// Waktu pesanan dibuat (ISO 8601).
@@ -349,7 +406,7 @@ pub(super) struct ConsultationHistoryParams {
     )]
     care_recipient_id: Option<String>,
     /// Hanya pesanan berstatus ini.
-    status: Option<OrderStatusDto>,
+    status: Option<ConsultationStatusDto>,
     /// Cursor dari `data.next_cursor` halaman sebelumnya (UUID).
     #[param(
         pattern = "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
@@ -419,7 +476,7 @@ pub(super) struct ConsultationHistoryItemDto {
     #[schema(example = "RS-270301-2HQ8WN")]
     order_number: String,
     /// Status pesanan.
-    status: OrderStatusDto,
+    status: ConsultationStatusDto,
     /// Penerima layanan (UUID); tetap terisi walau anggota keluarga sudah dihapus dari akun (US-310 AC3).
     #[schema(required)]
     care_recipient_id: Option<String>,
@@ -736,6 +793,30 @@ mod tests {
             care_recipient_id: Uuid::from_u128(3).to_string(),
             chief_complaint: complaint.map(str::to_string),
             quoted_price_idr: 110_000,
+        }
+    }
+
+    // trace: TD-1781 (setiap status konsultasi terserialisasi dengan kode DD §0.9 dan bolak-balik lewat filter riwayat)
+    #[test]
+    fn every_consultation_status_serializes_with_its_code_and_roundtrips() {
+        for s in ConsultationStatus::ALL {
+            let dto = ConsultationStatusDto::from(s);
+            assert_eq!(
+                serde_json::to_value(dto).unwrap(),
+                serde_json::Value::String(s.as_str().to_string())
+            );
+            let back: ConsultationStatusDto =
+                serde_json::from_value(serde_json::Value::String(s.as_str().to_string())).unwrap();
+            assert_eq!(ConsultationStatus::from(back), s);
+        }
+        for bad in ["checked_in", "cancelled_by_system", "InProgress"] {
+            assert!(
+                serde_json::from_value::<ConsultationStatusDto>(serde_json::Value::String(
+                    bad.into()
+                ))
+                .is_err(),
+                "{bad}"
+            );
         }
     }
 

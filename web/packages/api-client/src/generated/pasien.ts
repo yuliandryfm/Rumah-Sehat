@@ -2226,7 +2226,7 @@ export interface components {
             /** @description Mulai sesi (ISO 8601). */
             scheduled_start_at: string;
             /** @description Status pesanan. */
-            status: components["schemas"]["OrderStatusDto"];
+            status: components["schemas"]["ConsultationStatusDto"];
             /**
              * Format: int64
              * @description Harga bayar satu sesi (Rupiah, tanpa PPN).
@@ -2330,7 +2330,7 @@ export interface components {
              */
             scheduled_start_at: string;
             /** @description Status pesanan. */
-            status: components["schemas"]["OrderStatusDto"];
+            status: components["schemas"]["ConsultationStatusDto"];
         };
         /**
          * @description Jenis tenaga kesehatan di riwayat konsultasi (US-202 AC1).
@@ -2363,6 +2363,13 @@ export interface components {
              */
             price_idr: number;
         };
+        /**
+         * @description Status pesanan konsultasi online (DD §0.9; label PRD §3.6 "Transisi bersama" dan "Konsultasi online"). Berbeda dari
+         *     status pendaftaran klinik/lab: ada `in_progress` dan `health_worker_no_show`, tanpa `checked_in` dan
+         *     `cancelled_by_system` (TD-1781).
+         * @enum {string}
+         */
+        ConsultationStatusDto: "awaiting_payment" | "confirmed" | "expired" | "cancelled_by_patient" | "cancelled_by_partner" | "in_progress" | "health_worker_no_show" | "patient_no_show" | "completed";
         /**
          * @description Jenis konten (`ck_cms_content_content_type`).
          * @enum {string}
@@ -3261,8 +3268,9 @@ export interface components {
              *     `registration_no_show` (pendaftaran klinik/lab menjadi Check-in, Selesai, atau Pasien tidak hadir; tujuan
              *     `patient_order`; untuk tidak hadir aplikasi menyampaikan pesanan ditutup tanpa refund), `lab_result_available`,
              *     `lab_result_corrected` (hasil lab tersedia atau dikoreksi lab; tujuan `lab_result`, dibuka lewat daftar hasil lab),
-             *     `refund_succeeded`, `refund_failed` (refund berhasil, atau gagal dan sedang ditangani Ruang Sehat; tujuan
-             *     `patient_order`, status refund dibaca di detail pesanan) (daftar bertambah).
+             *     `refund_created` (refund dibuat, misalnya sesudah pasien membatalkan pesanan terbayar), `refund_succeeded`,
+             *     `refund_failed` (refund berhasil, atau gagal dan sedang ditangani Ruang Sehat; tujuan `patient_order`, status
+             *     refund dibaca di detail pesanan) (daftar bertambah).
              * @example identity_approved
              */
             event_type: string;
@@ -6793,7 +6801,7 @@ export interface operations {
                  */
                 care_recipient_id?: string;
                 /** @description Hanya pesanan berstatus ini. */
-                status?: components["schemas"]["OrderStatusDto"];
+                status?: components["schemas"]["ConsultationStatusDto"];
                 /** @description Cursor dari `data.next_cursor` halaman sebelumnya (UUID). */
                 cursor?: string;
                 /** @description Jumlah item (1-100, bawaan 20). */

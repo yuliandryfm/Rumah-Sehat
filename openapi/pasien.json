@@ -2830,7 +2830,7 @@
             "description": "Hanya pesanan berstatus ini.",
             "required": false,
             "schema": {
-              "$ref": "#/components/schemas/OrderStatusDto"
+              "$ref": "#/components/schemas/ConsultationStatusDto"
             }
           },
           {
@@ -9523,7 +9523,7 @@
             "description": "Mulai sesi (ISO 8601)."
           },
           "status": {
-            "$ref": "#/components/schemas/OrderStatusDto",
+            "$ref": "#/components/schemas/ConsultationStatusDto",
             "description": "Status pesanan."
           },
           "unit_price_idr": {
@@ -9737,7 +9737,7 @@
             "description": "Mulai sesi (ISO 8601); tanggal riwayat."
           },
           "status": {
-            "$ref": "#/components/schemas/OrderStatusDto",
+            "$ref": "#/components/schemas/ConsultationStatusDto",
             "description": "Status pesanan."
           }
         }
@@ -9791,6 +9791,21 @@
             "example": 82500
           }
         }
+      },
+      "ConsultationStatusDto": {
+        "type": "string",
+        "description": "Status pesanan konsultasi online (DD §0.9; label PRD §3.6 \"Transisi bersama\" dan \"Konsultasi online\"). Berbeda dari\nstatus pendaftaran klinik/lab: ada `in_progress` dan `health_worker_no_show`, tanpa `checked_in` dan\n`cancelled_by_system` (TD-1781).",
+        "enum": [
+          "awaiting_payment",
+          "confirmed",
+          "expired",
+          "cancelled_by_patient",
+          "cancelled_by_partner",
+          "in_progress",
+          "health_worker_no_show",
+          "patient_no_show",
+          "completed"
+        ]
       },
       "ContentType": {
         "type": "string",
@@ -11699,7 +11714,7 @@
           },
           "event_type": {
             "type": "string",
-            "description": "Kejadian matriks EP-10: `identity_approved`, `identity_rejected`, `complaint_replied`,\n`data_subject_request_completed`, `data_subject_request_rejected`, `appointment_reminder`,\n`corporate_service_rescheduled`, `payment_succeeded` (pembayaran pesanan berhasil; tujuan `patient_order`, bukti\npembayaran dibuka dari detail pesanan), `corporate_service_scheduled` (jadwal pertama layanan korporat\nditetapkan; tujuan `corporate_service`), `registration_checked_in`, `registration_completed`,\n`registration_no_show` (pendaftaran klinik/lab menjadi Check-in, Selesai, atau Pasien tidak hadir; tujuan\n`patient_order`; untuk tidak hadir aplikasi menyampaikan pesanan ditutup tanpa refund), `lab_result_available`,\n`lab_result_corrected` (hasil lab tersedia atau dikoreksi lab; tujuan `lab_result`, dibuka lewat daftar hasil lab),\n`refund_succeeded`, `refund_failed` (refund berhasil, atau gagal dan sedang ditangani Ruang Sehat; tujuan\n`patient_order`, status refund dibaca di detail pesanan) (daftar bertambah).",
+            "description": "Kejadian matriks EP-10: `identity_approved`, `identity_rejected`, `complaint_replied`,\n`data_subject_request_completed`, `data_subject_request_rejected`, `appointment_reminder`,\n`corporate_service_rescheduled`, `payment_succeeded` (pembayaran pesanan berhasil; tujuan `patient_order`, bukti\npembayaran dibuka dari detail pesanan), `corporate_service_scheduled` (jadwal pertama layanan korporat\nditetapkan; tujuan `corporate_service`), `registration_checked_in`, `registration_completed`,\n`registration_no_show` (pendaftaran klinik/lab menjadi Check-in, Selesai, atau Pasien tidak hadir; tujuan\n`patient_order`; untuk tidak hadir aplikasi menyampaikan pesanan ditutup tanpa refund), `lab_result_available`,\n`lab_result_corrected` (hasil lab tersedia atau dikoreksi lab; tujuan `lab_result`, dibuka lewat daftar hasil lab),\n`refund_created` (refund dibuat, misalnya sesudah pasien membatalkan pesanan terbayar), `refund_succeeded`,\n`refund_failed` (refund berhasil, atau gagal dan sedang ditangani Ruang Sehat; tujuan `patient_order`, status\nrefund dibaca di detail pesanan) (daftar bertambah).",
             "example": "identity_approved"
           },
           "is_read": {

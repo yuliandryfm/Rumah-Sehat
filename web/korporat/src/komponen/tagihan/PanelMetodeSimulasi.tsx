@@ -31,12 +31,15 @@ export function RingkasNominal({ jumlahIdr, batas }: Nominal) {
   );
 }
 
-/** QRIS SIMULASI: QR statis berisi teks demo (bukan payload QRIS), nama merchant DEMO, nominal, dan batas waktu. */
-export function QrisSimulasi({ jumlahIdr, batas }: Nominal) {
+/**
+ * QRIS SIMULASI: QR statis berisi teks demo (bukan payload QRIS), nama merchant DEMO, nominal, dan batas waktu. Judul
+ * memakai nama metode pilihan HR (`method_display_name`, TD-1820).
+ */
+export function QrisSimulasi({ jumlahIdr, batas, namaMetode }: Nominal & { readonly namaMetode: string }) {
   const sisi = MODUL_QR_SIMULASI + 8;
   return (
     <section aria-labelledby="judul-metode-simulasi" className="kp-panel kp-sim-metode">
-      <h2 id="judul-metode-simulasi">Bayar dengan QRIS</h2>
+      <h2 id="judul-metode-simulasi">Bayar dengan {namaMetode}</h2>
       <RingkasNominal jumlahIdr={jumlahIdr} batas={batas} />
       <figure className="kp-sim-qr">
         <svg

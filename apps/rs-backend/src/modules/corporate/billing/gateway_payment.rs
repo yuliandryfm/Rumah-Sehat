@@ -45,9 +45,9 @@ use crate::modules::catalog::api::{self as catalog, SettlementAccount};
 use crate::modules::corporate::error::CorporateError;
 use crate::modules::corporate::order::domain::CorporateOrderStatus;
 use crate::modules::payment::api::{
-    CorporateMethodCharge, CreatePayment, CreatedPayment, DueMinutes, GatewayError,
-    GatewayOrderRef, GatewayPaymentStatus, PaymentInstruction, PaymentMethodCode, QRIS_METHOD_CODE,
-    SettlementInstruction, corporate_charges, corporate_method_fees_at,
+    self as payment_api, CorporateMethodCharge, CreatePayment, CreatedPayment, DueMinutes,
+    GatewayError, GatewayOrderRef, GatewayPaymentStatus, PaymentInstruction, PaymentMethodCode,
+    QRIS_METHOD_CODE, SettlementInstruction, corporate_charges, corporate_method_fees_at,
 };
 use audit::{
     Actor, AuditContext, AuditEvent, AuditedTxError, Code, EventCode, FieldChange, FieldRule,
@@ -100,6 +100,8 @@ pub(super) struct MethodOption {
 pub(super) struct AttemptView {
     pub(super) id: Uuid,
     pub(super) method_code: String,
+    /// Nama tampilan tarif terkunci percobaan ini (TD-1821): tetap benar walau metode tidak lagi ditawarkan.
+    pub(super) method_display_name: String,
     pub(super) invoice_amount_idr: i64,
     pub(super) fee_idr: i64,
     pub(super) amount_idr: i64,
@@ -174,10 +176,25 @@ pub(super) fn effective(
     }
 }
 
-pub(super) fn view(r: &AttemptRow, now: OffsetDateTime) -> Result<AttemptView, CorporateError> {
+/// Nama metode dari tarif terkunci percobaan lewat api modul pembayaran (pemilik `payment_method_fee`); FK menjamin ada.
+/// Pemanggil sudah memastikan percobaan milik perusahaan pemanggil.
+pub(super) async fn locked_name(pool: &PgPool, r: &AttemptRow) -> Result<String, CorporateError> {
+    let mut conn = pool.acquire().await.map_err(db)?;
+    payment_api::locked_method_display_name(&mut conn, r.payment_method_fee_id)
+        .await
+        .map_err(db)?
+        .ok_or(CorporateError::Internal("locked_fee_missing"))
+}
+
+pub(super) fn view(
+    r: &AttemptRow,
+    method_display_name: String,
+    now: OffsetDateTime,
+) -> Result<AttemptView, CorporateError> {
     Ok(AttemptView {
         id: r.id,
         method_code: r.method_code.clone(),
+        method_display_name,
         invoice_amount_idr: r.invoice_amount_idr,
         fee_idr: r.fee_idr,
         amount_idr: r.amount_idr,
@@ -328,11 +345,13 @@ pub(super) async fn options(
         .map_err(db)?
         .ok_or(CorporateError::NotFound)?;
     let now = clock.now();
-    let attempt = repo::latest_attempt(pool, client_id, id)
+    let attempt = match repo::latest_attempt(pool, client_id, id)
         .await
         .map_err(db)?
-        .map(|r| view(&r, now))
-        .transpose()?;
+    {
+        Some(r) => Some(view(&r, locked_name(pool, &r).await?, now)?),
+        None => None,
+    };
     let max = payments.map_or(1, CorporatePayments::max_instruction_minutes);
     let payable = payable_minutes(&inv, now, max).is_ok();
     let methods = match payments {
@@ -938,7 +957,7 @@ async fn issue_instruction(
     }
     let created = outcome?;
     let PaymentInstruction::RedirectUrl(url) = created.instruction;
-    let mut attempt = view(&row, now)?;
+    let mut attempt = view(&row, locked_name(pool, &row).await?, now)?;
     attempt.status = AttemptStatus::InstructionIssued;
     Ok(StartedPayment {
         attempt,

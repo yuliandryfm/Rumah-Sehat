@@ -22,6 +22,8 @@ const ATRIBUT_ISIAN = {
 } as const;
 
 export interface KartuSimulasiProps {
+  /** Nama metode seperti di daftar metode HR (nama tampilan tarif terkunci, TD-1820). */
+  readonly namaMetode: string;
   readonly jumlahIdr: number;
   readonly batas: string;
   /** Dipanggil tanpa data kartu setelah format kartu sah; halaman lalu menampilkan pilihan hasil. */
@@ -36,7 +38,7 @@ export interface KartuSimulasiProps {
  * berlaku, CVV), tidak dikirim ke BFF/backend, tidak disimpan (tanpa localStorage/sessionStorage), dan tidak dicatat.
  * Setelah sah, state dikosongkan dan halaman lanjut ke pilihan hasil pembayaran yang sudah ada.
  */
-export function KartuSimulasi({ jumlahIdr, batas, onDiterima, sekarang = () => new Date() }: KartuSimulasiProps) {
+export function KartuSimulasi({ namaMetode, jumlahIdr, batas, onDiterima, sekarang = () => new Date() }: KartuSimulasiProps) {
   const [isian, setIsian] = useState<IsianKartu>(KOSONG);
   const [galat, setGalat] = useState<GalatKartu>({});
 
@@ -57,7 +59,7 @@ export function KartuSimulasi({ jumlahIdr, batas, onDiterima, sekarang = () => n
 
   return (
     <section aria-labelledby="judul-metode-simulasi" className="kp-panel kp-sim-metode">
-      <h2 id="judul-metode-simulasi">Bayar dengan kartu kredit</h2>
+      <h2 id="judul-metode-simulasi">Bayar dengan {namaMetode}</h2>
       <RingkasNominal jumlahIdr={jumlahIdr} batas={batas} />
       <Alert variant="danger" title="Simulasi: jangan masukkan kartu asli">
         Data kartu hanya diperiksa formatnya di peramban ini, tidak dikirim ke server, dan tidak disimpan. Pakai nomor contoh berformat sah 4111 1111 1111 1111,

@@ -10084,6 +10084,7 @@
         "required": [
           "b2b_payment_attempt_id",
           "method_code",
+          "method_display_name",
           "invoice_amount_idr",
           "fee_idr",
           "amount_idr",
@@ -10119,6 +10120,11 @@
           },
           "method_code": {
             "type": "string"
+          },
+          "method_display_name": {
+            "type": "string",
+            "description": "Nama tampilan tarif terkunci percobaan ini; tetap ada walau metode tidak lagi ditawarkan.",
+            "example": "Virtual Account Bank Contoh"
           },
           "status": {
             "$ref": "#/components/schemas/CorporatePaymentAttemptStatusDto",

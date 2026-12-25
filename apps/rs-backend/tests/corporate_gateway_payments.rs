@@ -1539,6 +1539,10 @@ async fn an_existing_attempt_keeps_its_locked_fee_after_the_rate_changes() {
         .hr_post(&c, &attempts_path(b.invoice), &pay_body(&va, key))
         .await;
     assert_eq!((r.status, rc(&r)), (200, "0000".into()), "{}", r.body);
+    assert_eq!(
+        r.json()["data"]["attempt"]["method_display_name"],
+        json!("Virtual Account Uji")
+    );
     let attempt = r.json()["data"]["attempt"]["b2b_payment_attempt_id"]
         .as_str()
         .unwrap()
@@ -2125,6 +2129,7 @@ async fn simulated_failure_or_expiry_closes_the_attempt_without_settling() {
 }
 
 // trace: TD-1741 (judul panel VA halaman bayar tiruan memakai nama metode yang dilihat HR, bukan nama turunan kode);
+// TD-1821 (percobaan membawa nama metode terkunci sendiri: tetap benar walau daftar metode sekarang berganti nama)
 // ADR-015 butir 5 (tarif terkunci pada percobaan: nama tampilan baru dari Keuangan tidak mengubah percobaan yang ada)
 #[tokio::test]
 async fn the_simulation_page_shows_the_method_name_the_hr_chose() {
@@ -2138,6 +2143,10 @@ async fn the_simulation_page_shows_the_method_name_the_hr_chose() {
         .hr_post(&c, &attempts_path(b.invoice), &pay_body(&va, new_id()))
         .await;
     assert_eq!((r.status, rc(&r)), (200, "0000".into()), "{}", r.body);
+    assert_eq!(
+        r.json()["data"]["attempt"]["method_display_name"],
+        json!("Virtual Account Uji")
+    );
     let attempt = r.json()["data"]["attempt"]["b2b_payment_attempt_id"]
         .as_str()
         .unwrap()
@@ -2157,10 +2166,25 @@ async fn the_simulation_page_shows_the_method_name_the_hr_chose() {
     .await
     .unwrap();
 
+    // Daftar metode sekarang memakai nama baru, tetapi percobaan lama tetap memakai nama yang dipilih HR (TD-1821).
+    let o = w.options(&c, b.invoice).await;
+    assert_eq!(
+        method(&o, &w.fees.va_code)["display_name"],
+        json!("Virtual Account Uji Baru")
+    );
+    assert_eq!(
+        o["data"]["attempt"]["method_display_name"],
+        json!("Virtual Account Uji")
+    );
+
     let r = w.hr_get(&c, &sim_path(&reference)).await;
     assert_eq!(r.status, 200, "{}", r.body);
     let d = r.json()["data"].clone();
     assert_eq!(d["method_display_name"], json!("Virtual Account Uji"));
+    assert_eq!(
+        d["attempt"]["method_display_name"],
+        json!("Virtual Account Uji")
+    );
     assert_eq!(d["attempt"]["method_code"], json!(w.fees.va_code));
     let r = w.simulate(&c, &reference, "paid").await;
     assert_eq!((r.status, rc(&r)), (200, "0000".into()), "{}", r.body);

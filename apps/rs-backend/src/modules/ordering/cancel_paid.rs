@@ -9,7 +9,8 @@
 //!    dibaca dari riwayat parameter (`business_parameter_at`), bukan nilai sekarang.
 //! 2. [`cancel_paid`] (`POST .../cancel-paid`): pasien mengirim nominal yang ia konfirmasi (`accepted_refund_idr`; 0 =
 //!    menyetujui pembatalan tanpa refund, AC3). Satu transaksi `audit::in_audited_tx`:
-//!    - proyeksi status pesanan dikunci (`FOR UPDATE`, pesanan dulu); pesanan pasien lain atau tidak ada = `3001`;
+//!    - proyeksi status pesanan dikunci (`FOR UPDATE`, pesanan dulu); pesanan pasien lain atau tidak ada = `3001`
+//!      (percobaan atas pesanan akun lain dicatat E-05 hasil gagal sesudah transaksi, TD-1782 `foreign_order`);
 //!    - sudah "Dibatalkan pasien" = kiriman ulang tanpa efek dan tanpa event (KU-05); status selain "Terkonfirmasi"
 //!      (Check-in, selesai, dibatalkan pihak lain, belum bayar) = `3005` (AC4); jadwal sudah mulai = `3231`;
 //!    - nominal dihitung ulang di bawah kunci; berbeda dari yang dikonfirmasi = `3230` tanpa efek;
@@ -24,6 +25,7 @@
 use super::consultation_repo as crepo;
 use super::domain::OrderStatus;
 use super::error::OrderingError;
+use super::foreign_order::{OrderFamily, reported_if_foreign};
 use super::payment_repo as prepo;
 use super::repo::{OrderStatusStore, RepoError};
 use super::service::{
@@ -44,8 +46,9 @@ use sqlx::PgConnection;
 use status_flow::{TransitionError, TransitionRules};
 use time::OffsetDateTime;
 
-/// Pola rute (log; bukan URL berisi ID).
+/// Pola rute (log dan catatan penolakan; bukan URL berisi ID).
 const ROUTE_CANCEL_PAID: &str = "/patient/v1/clinic-lab-registrations/{order_id}/cancel-paid";
+const ROUTE_TERMS: &str = "/patient/v1/clinic-lab-registrations/{order_id}/cancellation-terms";
 
 /// Pelaku pasien membatalkan pesanan yang sudah dibayar (PRD §3.6: "Terkonfirmasi → Dibatalkan pasien"). Sama untuk
 /// pendaftaran klinik/lab dan sesi konsultasi (tabel transisi seed konsultasi `confirmed → cancelled_by_patient`).
@@ -235,7 +238,17 @@ pub(super) async fn terms(
     order_id: Uuid,
 ) -> Result<PaidTerms, OrderingError> {
     let patient_id = patient_id(ctx, principal).await?;
-    let view = own_order(ctx, patient_id, order_id).await?;
+    // Pesanan akun lain: `3001` identik dengan "tidak ada", percobaannya dicatat E-05 hasil gagal (TD-1782).
+    let view = reported_if_foreign(
+        own_order(ctx, patient_id, order_id).await,
+        ctx.pool,
+        principal,
+        ROUTE_TERMS,
+        patient_id,
+        order_id,
+        OrderFamily::Registration,
+    )
+    .await?;
     let now = ctx.clock.now();
     if !patient_may_cancel_paid(view.status, now, view.scheduled_start_at) {
         return Ok(PaidTerms {
@@ -428,6 +441,7 @@ pub(super) async fn cancel_paid(
                     },
                     correlation_id,
                     &context,
+                    now,
                 )
                 .await
                 .map_err(refund_error)?;
@@ -448,7 +462,19 @@ pub(super) async fn cancel_paid(
             true
         }
         Err(AuditedTxError::Work(Fail::AlreadyCancelled)) => false,
-        Err(AuditedTxError::Work(Fail::Order(e))) => return Err(e),
+        // Pesanan akun lain: `3001` identik dengan "tidak ada", percobaannya dicatat E-05 hasil gagal (TD-1782).
+        Err(AuditedTxError::Work(Fail::Order(e))) => {
+            return reported_if_foreign(
+                Err(e),
+                ctx.pool,
+                principal,
+                ROUTE_CANCEL_PAID,
+                patient_id,
+                order_id,
+                OrderFamily::Registration,
+            )
+            .await;
+        }
         Err(AuditedTxError::Database { sqlstate }) => {
             return Err(match sqlstate.as_deref() {
                 Some("40001" | "40P01") => OrderingError::StatusConflict,

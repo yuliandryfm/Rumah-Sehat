@@ -11,7 +11,8 @@
 //! 2. [`cancel_paid`] (`POST .../cancel-paid`) dengan nominal yang dikonfirmasi pasien, satu transaksi
 //!    `audit::in_audited_tx`:
 //!    - proyeksi status pesanan konsultasi milik pemanggil dikunci (`FOR UPDATE`, urutan ADR-038 butir 3.2: pesanan
-//!      dulu; pemilik dan jenis di kueri kunci, TD-1309); pesanan pasien lain, jenis lain, atau tidak ada = `3001`;
+//!      dulu; pemilik dan jenis di kueri kunci, TD-1309); pesanan pasien lain, jenis lain, atau tidak ada = `3001`
+//!      (percobaan atas pesanan konsultasi akun lain dicatat E-05 hasil gagal sesudah transaksi, TD-1782);
 //!    - sudah "Dibatalkan pasien" = kiriman ulang tanpa efek dan tanpa event (KU-05); "Berlangsung" atau status lain
 //!      selain "Terkonfirmasi" = `3005` (AC4); sesi sudah mulai = `3231`;
 //!    - nominal dihitung ulang di bawah kunci; berbeda dari yang dikonfirmasi = `3230` tanpa efek;
@@ -30,11 +31,12 @@ use super::cancel_paid::{
     Basis, PaidTerms, PatientCancelsPaid, Pb01Source, basis, cancelled_event,
     patient_may_cancel_paid, refund_error, transition_error,
 };
-use super::consultation_domain::CONSULTATION_KIND;
+use super::consultation_domain::{CONSULTATION_KIND, ConsultationStatus};
 use super::consultation_repo as crepo;
 use super::consultation_service::{ConsultationCtx, ConsultationView, detail_of, patient_of};
 use super::domain::OrderStatus;
 use super::error::OrderingError;
+use super::foreign_order::{OrderFamily, reported_if_foreign};
 use super::repo::OrderStatusStore;
 use super::service::{audit_value, repo_err};
 use crate::modules::consultation::api as consultation;
@@ -46,17 +48,21 @@ use foundation::{Uuid, new_id};
 use sqlx::PgConnection;
 use time::OffsetDateTime;
 
-/// Pola rute (log; bukan URL berisi ID).
+/// Pola rute (log dan catatan penolakan; bukan URL berisi ID).
 const ROUTE_CANCEL_PAID: &str = "/patient/v1/consultation-bookings/{order_id}/cancel-paid";
+const ROUTE_TERMS: &str = "/patient/v1/consultation-bookings/{order_id}/cancellation-terms";
 
 fn db<E>(_: E) -> OrderingError {
     OrderingError::Database
 }
 
-/// Status pesanan konsultasi. "Berlangsung" (`in_progress`) dan status khusus konsultasi lain tidak termasuk
-/// [`OrderStatus`]; bagi pembatalan pasien semuanya "bukan Terkonfirmasi" (`None`).
-fn status_of(raw: &str) -> Option<OrderStatus> {
-    OrderStatus::parse(raw)
+/// Status pesanan konsultasi sebagai [`OrderStatus`] bagi aturan pembatalan pasien. "Berlangsung" dan "Tenaga kesehatan
+/// tidak hadir" tidak punya padanan klinik/lab: bagi pembatalan pasien keduanya "bukan Terkonfirmasi" (`Ok(None)`).
+/// Kode yang bukan status konsultasi = data rusak (`Internal`, TD-1781).
+fn status_of(raw: &str) -> Result<Option<OrderStatus>, OrderingError> {
+    ConsultationStatus::parse(raw)
+        .map(ConsultationStatus::shared)
+        .ok_or(OrderingError::Internal("order_status"))
 }
 
 /// Dasar refund sesi konsultasi `order_id` di koneksi pemanggil (PB-01 dari snapshot harga terkunci).
@@ -77,13 +83,30 @@ async fn consultation_basis(
 }
 
 /// Syarat pembatalan pesanan konsultasi `order_id` milik pemanggil (hanya membaca). Pesanan pasien lain, jenis lain,
-/// atau tidak ada = `3001`.
+/// atau tidak ada = `3001`; percobaan atas pesanan akun lain dicatat E-05 hasil gagal (TD-1782, `foreign_order`).
 pub(super) async fn terms(
     ctx: &ConsultationCtx<'_>,
     principal: &Principal,
     order_id: Uuid,
 ) -> Result<PaidTerms, OrderingError> {
     let patient_id = patient_of(ctx, principal).await?;
+    reported_if_foreign(
+        terms_of(ctx, patient_id, order_id).await,
+        ctx.pool,
+        principal,
+        ROUTE_TERMS,
+        patient_id,
+        order_id,
+        OrderFamily::Consultation,
+    )
+    .await
+}
+
+async fn terms_of(
+    ctx: &ConsultationCtx<'_>,
+    patient_id: Uuid,
+    order_id: Uuid,
+) -> Result<PaidTerms, OrderingError> {
     let mut conn = ctx.pool.acquire().await.map_err(db)?;
     let row = crepo::own_order(&mut conn, patient_id, order_id)
         .await
@@ -96,7 +119,7 @@ pub(super) async fn terms(
     let now = ctx.clock.now();
     let start = session.scheduled_start_at;
     let cancellable =
-        status_of(&row.status).is_some_and(|s| patient_may_cancel_paid(s, now, start));
+        status_of(&row.status)?.is_some_and(|s| patient_may_cancel_paid(s, now, start));
     if !cancellable {
         return Ok(PaidTerms {
             can_cancel: false,
@@ -150,7 +173,7 @@ pub(super) async fn cancel_paid(
                 .await
                 .map_err(repo_err)?
                 .ok_or(OrderingError::NotFound)?;
-            let status = match status_of(&locked.status) {
+            let status = match status_of(&locked.status)? {
                 Some(OrderStatus::CancelledByPatient) => return Err(Fail::AlreadyCancelled),
                 Some(OrderStatus::Confirmed) => OrderStatus::Confirmed,
                 _ => return Err(OrderingError::StatusConflict.into()),
@@ -232,6 +255,7 @@ pub(super) async fn cancel_paid(
                     },
                     correlation_id,
                     &context,
+                    now,
                 )
                 .await
                 .map_err(refund_error)?;
@@ -252,7 +276,19 @@ pub(super) async fn cancel_paid(
             true
         }
         Err(AuditedTxError::Work(Fail::AlreadyCancelled)) => false,
-        Err(AuditedTxError::Work(Fail::Order(e))) => return Err(e),
+        // Pesanan akun lain: `3001` identik dengan "tidak ada", percobaannya dicatat E-05 hasil gagal (TD-1782).
+        Err(AuditedTxError::Work(Fail::Order(e))) => {
+            return reported_if_foreign(
+                Err(e),
+                ctx.pool,
+                principal,
+                ROUTE_CANCEL_PAID,
+                patient_id,
+                order_id,
+                OrderFamily::Consultation,
+            )
+            .await;
+        }
         Err(AuditedTxError::Database { sqlstate }) => {
             return Err(match sqlstate.as_deref() {
                 Some("40001" | "40P01") => OrderingError::StatusConflict,
@@ -274,8 +310,11 @@ mod tests {
     fn only_confirmed_sessions_that_have_not_started_can_be_cancelled() {
         let start = datetime!(2027-01-10 09:00 UTC);
         let before = start - time::Duration::minutes(1);
-        let may =
-            |raw: &str, now| status_of(raw).is_some_and(|s| patient_may_cancel_paid(s, now, start));
+        let may = |raw: &str, now| {
+            status_of(raw)
+                .unwrap()
+                .is_some_and(|s| patient_may_cancel_paid(s, now, start))
+        };
         assert!(may("confirmed", before));
         assert!(!may("confirmed", start), "3231 sejak jam mulai");
         for raw in [
@@ -288,6 +327,13 @@ mod tests {
             "patient_no_show",
         ] {
             assert!(!may(raw, before), "{raw}");
+        }
+        // TD-1781: kode yang bukan status konsultasi = data rusak, bukan "tidak dapat dibatalkan".
+        for raw in ["checked_in", "cancelled_by_system", "bogus"] {
+            assert!(
+                matches!(status_of(raw), Err(OrderingError::Internal(_))),
+                "{raw}"
+            );
         }
     }
 }

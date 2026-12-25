@@ -14,9 +14,9 @@
 //!
 //! Detail sesi selesai berisi chat baca-saja, catatan final, dan resep (AC2) menunggu US-305, US-308, dan US-309.
 
+use super::consultation_domain::ConsultationStatus;
 use super::consultation_repo::{self as crepo, ConsultationListFilter};
 use super::consultation_service::{ConsultationCtx, patient_of};
-use super::domain::OrderStatus;
 use super::error::OrderingError;
 use super::service::{catalog_err, profile_err, repo_err};
 use crate::modules::catalog::api::{self as catalog, PartnerCard};
@@ -39,7 +39,7 @@ const MAX_PAGE_SIZE: i64 = 100;
 /// Filter riwayat dari query.
 pub(super) struct HistoryQuery {
     pub(super) care_recipient_id: Option<Uuid>,
-    pub(super) status: Option<OrderStatus>,
+    pub(super) status: Option<ConsultationStatus>,
     pub(super) after: Option<Uuid>,
     pub(super) limit: Option<i64>,
 }
@@ -58,7 +58,8 @@ pub(super) struct HistoryHealthWorker {
 pub(super) struct HistoryItem {
     pub(super) order_id: Uuid,
     pub(super) order_number: String,
-    pub(super) status: OrderStatus,
+    /// Termasuk "Berlangsung" dan "Tenaga kesehatan tidak hadir" (TD-1781).
+    pub(super) status: ConsultationStatus,
     pub(super) care_recipient_id: Option<Uuid>,
     /// Termasuk anggota keluarga yang sudah dihapus (AC3).
     pub(super) care_recipient_name: Option<String>,
@@ -115,7 +116,7 @@ pub(super) async fn list(
         &ConsultationListFilter {
             patient_id,
             care_recipient_id: q.care_recipient_id,
-            status: q.status.map(OrderStatus::as_str),
+            status: q.status.map(ConsultationStatus::as_str),
             after: q.after,
             fetch: limit.saturating_add(1),
         },
@@ -171,8 +172,8 @@ pub(super) async fn list(
     let items = rows
         .into_iter()
         .map(|r| {
-            let status =
-                OrderStatus::parse(&r.status).ok_or(OrderingError::Internal("order_status"))?;
+            let status = ConsultationStatus::parse(&r.status)
+                .ok_or(OrderingError::Internal("order_status"))?;
             let s = sessions
                 .get(&r.order_id)
                 .ok_or(OrderingError::Internal("session_missing"))?;

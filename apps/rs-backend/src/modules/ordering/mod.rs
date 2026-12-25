@@ -42,6 +42,7 @@ mod dto;
 mod error;
 mod finance_report;
 mod finance_report_repo;
+mod foreign_order;
 mod http;
 mod lab_link;
 mod order_ref;

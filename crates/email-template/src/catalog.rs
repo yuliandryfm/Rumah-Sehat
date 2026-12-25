@@ -248,6 +248,19 @@ pub fn lab_result_available(corrected: bool) -> Notification {
     }
 }
 
+/// Refund pasien dibuat (US-806 AC1 "pasien diberi tahu", matriks EP-10 baris "Pesanan dibatalkan rekanan, tenaga
+/// kesehatan tidak hadir, refund dibuat"; kejadian `refund_created`, TD-1801), misalnya sesudah pasien membatalkan
+/// pesanan terbayar. Tanpa nominal, nama layanan, rekanan, atau penerima layanan (AB-73); status dan nominal dibaca di
+/// detail pesanan. Lama proses refund tidak disebut (bergantung penyedia dan metode pembayaran, `[TIDAK DIKETAHUI]`).
+/// Teks DRAF netral `[TIDAK DIKETAHUI]` (TD-135); wajib diganti teks yang disetujui user sebelum production.
+pub fn refund_created() -> Notification {
+    Notification::from_catalog(
+        "Refund Anda sedang diproses",
+        "Refund dibuat",
+        "Refund untuk pesanan Anda sudah dibuat dan sedang diproses. Kami akan memberi tahu Anda lagi saat refund selesai. Buka aplikasi untuk melihat rinciannya di detail pesanan.",
+    )
+}
+
 /// Refund pasien berhasil atau gagal (US-808 AC1-AC2, matriks EP-10 baris "Klaim diputuskan, refund berhasil atau
 /// gagal"; kejadian `refund_succeeded` dan `refund_failed`). Refund gagal masuk antrean Keuangan dan pasien diberi tahu
 /// bahwa refund sedang ditangani (AB-32), tanpa kode galat penyedia. Tanpa nominal, nama layanan, rekanan, atau penerima

@@ -14,6 +14,7 @@
 //!    kedua DEK sesi ditulis (butir 5: pesanan ini tidak dapat dikonfirmasi lagi; dana yang tetap masuk sesudahnya
 //!    dicatat `late_unavailable` tanpa membuka DEK).
 
+use super::consultation_domain::ConsultationStatus;
 use super::consultation_repo as crepo;
 use super::consultation_service::{ConsultationCtx, ConsultationView, detail_of, patient_of};
 use super::domain::OrderStatus;
@@ -134,11 +135,12 @@ pub(super) async fn cancel_unpaid(
                 .await
                 .map_err(repo_err)?
                 .ok_or(OrderingError::NotFound)?;
-            let status = OrderStatus::parse(&locked.status)
+            // Status konsultasi (TD-1781): "Berlangsung" dan "Tenaga kesehatan tidak hadir" = `3005`, bukan galat.
+            let status = ConsultationStatus::parse(&locked.status)
                 .ok_or(OrderingError::Internal("order_status"))?;
             match status {
-                OrderStatus::AwaitingPayment => {}
-                OrderStatus::CancelledByPatient => return Err(Fail::AlreadyCancelled),
+                ConsultationStatus::AwaitingPayment => {}
+                ConsultationStatus::CancelledByPatient => return Err(Fail::AlreadyCancelled),
                 _ => return Err(OrderingError::StatusConflict.into()),
             }
             let mut events = Vec::with_capacity(2);

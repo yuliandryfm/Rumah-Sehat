@@ -49,7 +49,7 @@ const NOMOR = "IV-261206-7K3QXP";
 
 /** Nama metode seperti di daftar metode HR (nama tampilan tarif), sengaja berbeda dari turunan kode metode. */
 const NAMA_METODE: Readonly<Record<string, string>> = {
-  QRIS: "QRIS",
+  QRIS: "QRIS Contoh",
   CREDIT_CARD: "Kartu Kredit",
   VIRTUAL_ACCOUNT_BCA: "Virtual Account Bank Contoh",
   VIRTUAL_ACCOUNT_BRI: "Virtual Account Bank Uji",
@@ -63,6 +63,7 @@ const simulasi = (method_code: string, status: SimulasiBayar["attempt"]["status"
   attempt: {
     b2b_payment_attempt_id: "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a20",
     method_code,
+    method_display_name: NAMA_METODE[method_code] ?? method_code,
     invoice_amount_idr: 3_052_500,
     fee_idr: method_code === "QRIS" ? 0 : 4_000,
     amount_idr: method_code === "QRIS" ? 3_052_500 : 3_056_500,
@@ -147,7 +148,7 @@ describe("bantuan simulasi per metode", () => {
 describe("halaman bayar tiruan per metode (SIMULASI)", () => {
   test("QRIS: QR statis, merchant DEMO, nominal, batas waktu, catatan simulasi; pilihan hasil tetap ada", async () => {
     const { container } = render(<SimulasiPembayaran csrfToken="c" referensi={REF} klien={klien({ simulasi: () => ok(simulasi("QRIS")) })} />, dalamMain);
-    expect(await screen.findByRole("heading", { name: "Bayar dengan QRIS" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Bayar dengan QRIS Contoh" })).toBeTruthy();
     expect(screen.getByRole("img", { name: /Kode QR simulasi/ })).toBeTruthy();
     expect(screen.getByText(MERCHANT_SIMULASI)).toBeTruthy();
     expect(screen.getByText(/tidak dapat dibayar dengan aplikasi sungguhan/)).toBeTruthy();
@@ -236,7 +237,7 @@ describe("halaman bayar tiruan per metode (SIMULASI)", () => {
 
     const k = buatKlienTagihan("c", { fetch: fetchBff as unknown as typeof fetch, basis: "http://bff.invalid/bff" });
     const { container } = render(<SimulasiPembayaran csrfToken="c" referensi={REF} klien={k} />, dalamMain);
-    await screen.findByRole("heading", { name: "Bayar dengan kartu kredit" });
+    await screen.findByRole("heading", { name: "Bayar dengan Kartu Kredit" });
     isi("Nomor kartu", KARTU.nomor);
     isi("Nama pada kartu", KARTU.nama);
     isi("Masa berlaku (BB/TT)", KARTU.masa);

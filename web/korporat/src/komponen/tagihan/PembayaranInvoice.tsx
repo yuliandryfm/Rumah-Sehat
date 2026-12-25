@@ -252,7 +252,8 @@ export function PembayaranInvoice({ api, invoiceId, bukaHalamanBayar, buatKunci,
   const percobaan = pilihan.attempt ?? null;
   const aktif = percobaan !== null && (percobaan.status === "instruction_issued" || percobaan.status === "created");
   const bisaGanti = aktif && pilihan.payable && pilihan.methods.length > 0;
-  const namaMetode = percobaan === null ? null : (pilihan.methods.find((m) => m.method_code === percobaan.method_code)?.display_name ?? null);
+  // Nama dari percobaan itu sendiri (tarif terkunci, TD-1821), bukan dari daftar metode yang ditawarkan sekarang.
+  const namaMetode = percobaan === null ? null : percobaan.method_display_name;
 
   const mulaiGanti = (): void => {
     // Metode lain dipilih lebih dulu: HR yang mengganti biasanya ingin cara bayar yang berbeda.

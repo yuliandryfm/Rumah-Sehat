@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT patient_id, care_recipient_id FROM app.patient_order WHERE id = $1 AND order_kind = 'consultation'",
+  "query": "SELECT patient_id, care_recipient_id FROM app.patient_order WHERE id = $1 AND order_kind = ANY($2)",
   "describe": {
     "columns": [
       {
@@ -28,7 +28,8 @@
     ],
     "parameters": {
       "Left": [
-        "Uuid"
+        "Uuid",
+        "TextArray"
       ]
     },
     "nullable": [
@@ -36,5 +37,5 @@
       true
     ]
   },
-  "hash": "ff05214973f794734c43a53f4200189a79144cb1ee167c5b547caab0ce904406"
+  "hash": "7c50004a495266f9c9ba40a91953e9748938302c4a60523f5c81aa8e5607b7df"
 }
