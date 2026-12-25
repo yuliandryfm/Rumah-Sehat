@@ -189,8 +189,9 @@ pub enum IntentPurpose {
     /// migrasi 20261211500000, realm `admin` saja, hanya `delete_orphan`): hapus pengguna Keycloak undangan menurut
     /// atribut niat `create_user` asalnya, lalu akun dihapus lunak di transaksi hasil.
     AdminInvitationCancellation,
-    /// Permintaan pemilik akun pasien dari layar "Perangkat dan sesi aktif" (US-110; migrasi 20261213100000, realm
-    /// `pasien` saja): daftar sesi, akhiri satu sesi, atau akhiri semua sesi lain.
+    /// Permintaan pemilik akun dari layar "Perangkat dan sesi aktif" (US-110; migrasi 20261213100000 realm `pasien`,
+    /// migrasi 20261225430000 menambah realm `admin` untuk Back Office): daftar sesi, akhiri satu sesi, atau akhiri
+    /// semua sesi lain.
     UserRequest,
     /// Pengaktifan kembali akun nonaktif oleh admin Ruang Sehat (US-207 AC4; migrasi 20261215000000, semua realm akun,
     /// hanya `enable_user`).
@@ -288,16 +289,15 @@ pub fn valid_combination(kind: IdpJobKind, purpose: IntentPurpose, realm: IdpRea
     );
     let patient = matches!(
         purpose,
-        P::PatientSelfRegistration
-            | P::RegistrationExpiry
-            | P::EmailChange
-            | P::UserRequest
-            | P::PatientFactorReset
+        P::PatientSelfRegistration | P::RegistrationExpiry | P::EmailChange | P::PatientFactorReset
     );
+    // US-110: sesi aktif pemilik akun di aplikasi pasien dan Back Office (migrasi 20261225430000).
+    let own_sessions = purpose == P::UserRequest;
     let admin = matches!(purpose, P::AdminInvitation | P::AdminInvitationCancellation);
     let health_worker = purpose == P::HealthWorkerSelfRegistration;
     pair && (!hr || realm == IdpRealm::Korporat)
         && (!patient || realm == IdpRealm::Pasien)
+        && (!own_sessions || matches!(realm, IdpRealm::Pasien | IdpRealm::Admin))
         && (!admin || realm == IdpRealm::Admin)
         && (!health_worker || realm == IdpRealm::Nakes)
 }
@@ -1835,17 +1835,20 @@ mod tests {
         }
     }
 
-    // trace: US-110 AC1-AC3 (ADR-030 amandemen 2026-12-13): sesi aktif hanya realm pasien, tujuan user_request; akhiri
-    // semua sesi lain atas permintaan pemilik tanpa niat asal.
+    // trace: US-110 AC1-AC3 (ADR-030 amandemen 2026-12-13): sesi aktif hanya realm pasien dan (bagian Back Office)
+    // admin, tujuan user_request; akhiri semua sesi lain atas permintaan pemilik tanpa niat asal. NEGATIF: realm
+    // korporat dan nakes ditolak.
     #[test]
-    fn user_request_session_kinds_are_patient_realm_only() {
+    fn user_request_session_kinds_are_patient_and_admin_realm_only() {
         use IdpJobKind as K;
         for k in [K::ListSessions, K::EndSession, K::EndOtherSessions] {
-            assert!(
-                valid_combination(k, IntentPurpose::UserRequest, IdpRealm::Pasien),
-                "{k:?}"
-            );
-            for realm in [IdpRealm::Korporat, IdpRealm::Admin, IdpRealm::Nakes] {
+            for realm in [IdpRealm::Pasien, IdpRealm::Admin] {
+                assert!(
+                    valid_combination(k, IntentPurpose::UserRequest, realm),
+                    "{k:?} {realm:?}"
+                );
+            }
+            for realm in [IdpRealm::Korporat, IdpRealm::Nakes] {
                 assert!(
                     !valid_combination(k, IntentPurpose::UserRequest, realm),
                     "{k:?} {realm:?}"
@@ -1855,10 +1858,12 @@ mod tests {
         }
         for k in IdpJobKind::ALL {
             if !matches!(k, K::ListSessions | K::EndSession | K::EndOtherSessions) {
-                assert!(
-                    !valid_combination(k, IntentPurpose::UserRequest, IdpRealm::Pasien),
-                    "{k:?}"
-                );
+                for realm in [IdpRealm::Pasien, IdpRealm::Admin] {
+                    assert!(
+                        !valid_combination(k, IntentPurpose::UserRequest, realm),
+                        "{k:?} {realm:?}"
+                    );
+                }
             }
         }
         for p in IntentPurpose::ALL {

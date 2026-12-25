@@ -459,6 +459,13 @@ pub fn idp_event_pull_delayed(realm: &'static str, lag_seconds: u64) {
     warn!(target: SECURITY_TARGET, event_type = "idp_event_pull_delayed", realm = realm, lag_seconds = lag_seconds, "security_event");
 }
 
+/// Entri potret daftar sesi aktif (berisi alamat IP; DD A1.15) melewati ambang umur (TD-700: lebih dari 30 menit,
+/// sedangkan umur pakainya 10 menit): penyapu worker IdP tidak berjalan atau gagal terus. `age_seconds` = umur entri
+/// tertua; tanpa ID akun, ID sesi, atau alamat.
+pub fn idp_session_list_stale(age_seconds: u64) {
+    warn!(target: SECURITY_TARGET, event_type = "idp_session_list_stale", age_seconds = age_seconds, "security_event");
+}
+
 /// Proyeksi status tidak cocok dengan ledger status (ADR-008).
 pub fn status_projection_mismatch(entity: &'static str, entity_id: Uuid) {
     warn!(target: SECURITY_TARGET, event_type = "status_projection_mismatch", entity = entity, entity_id = %entity_id.hyphenated(), "security_event");

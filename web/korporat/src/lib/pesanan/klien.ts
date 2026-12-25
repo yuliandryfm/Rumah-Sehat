@@ -47,6 +47,7 @@ export type StatusKehadiran = S["CorporateAttendanceStatusDto"];
 type IsiEksporKehadiran = S["CorporateAttendanceExportDto"];
 export type DaftarRingkasanHasil = S["CorporateResultSummaryListDto"];
 export type PesertaRingkasanHasil = S["CorporateResultSummaryItemDto"];
+export type DetailRingkasanHasil = S["CorporateResultSummaryDetailDto"];
 export type KesimpulanHasil = S["CorporateResultConclusionDto"];
 type IsiEksporRingkasanHasil = S["CorporateResultSummaryExportDto"];
 
@@ -193,6 +194,11 @@ export interface KlienPesanan {
    * (AC7). Server mencatat pembukaan (E-05). `409` `3292` = pesanan belum Terjadwal atau Selesai.
    */
   ringkasanHasil(id: string, cursor?: string): Promise<Hasil<DaftarRingkasanHasil>>;
+  /**
+   * Ringkasan satu peserta (US-1914 AC2). Jawaban seragam bila tanpa persetujuan aktif atau ringkasan belum ada
+   * (`conclusion` kosong); peserta di luar pesanan perusahaan ini `404`.
+   */
+  ringkasanHasilPeserta(id: string, pesertaId: string): Promise<Hasil<DetailRingkasanHasil>>;
   /** CSV ringkasan hasil seluruh peserta (US-1914 AC5); server mencatat unduhan (E-12) sebelum isi dikirim. */
   unduhRingkasanHasil(id: string): Promise<Hasil<BerkasKehadiran>>;
 }
@@ -315,6 +321,13 @@ export function buatKlienPesanan(csrfToken: string, opsi: OpsiKlien = {}): Klien
           },
         }),
         (r) => bacaData(r.data) as DaftarRingkasanHasil,
+      ),
+    ringkasanHasilPeserta: (id, pesertaId) =>
+      kerjakan(
+        c.GET("/v1/corporate/orders/{corporate_order_id}/result-summaries/{corporate_participant_id}", {
+          params: { path: { corporate_order_id: id, corporate_participant_id: pesertaId } },
+        }),
+        (r) => bacaData(r.data) as DetailRingkasanHasil,
       ),
     unduhRingkasanHasil: async (id) => {
       const h = await kerjakan(

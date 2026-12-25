@@ -403,10 +403,14 @@ h1, h2, h3 { font-family: var(--f-heading); }
 /* Tab "Semua peserta" / "Grup" sebagai kontrol segmen pil (arah B); tab aktif berisi primary-strong (K7) + aria-current. */
 .kp-tab-bar { display: inline-flex; align-self: flex-start; gap: var(--s1); padding: var(--s1); border: 1px solid var(--c-kp-garis); border-radius: var(--r-full); background: var(--c-bg-surface); box-shadow: var(--e-kp-segmen); }
 .kp-tab { display: inline-flex; align-items: center; min-height: 40px; padding: var(--s2) 18px; border-radius: var(--r-full); color: var(--c-text-secondary); font-weight: 700; text-decoration: none; } /* K2 */
-/* Empat tab (US-1914) tidak muat di ponsel 390 px: bilah dapat digulir, label tidak terpotong. */
-.kp-tab-bar { max-width: 100%; overflow-x: auto; }
+/* Empat tab detail pesanan (US-1914, TD-1525): di ponsel (< 600 px) bilah menjadi grid 2 x 2 selebar kolom, label penuh
+   tanpa terpotong dan tanpa gulir menyamping yang menyembunyikan tab; tab dapat membungkus label bila perlu. */
 .kp-tab { white-space: nowrap; }
-@media (max-width: 599px) { .kp-tab { padding-inline: var(--s3); } }
+@media (max-width: 599px) {
+  .kp-tab { padding-inline: var(--s3); }
+  .kp-tab-bar--empat { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-self: stretch; border-radius: var(--r-xl); }
+  .kp-tab-bar--empat .kp-tab { justify-content: center; text-align: center; white-space: normal; }
+}
 .kp-tab:hover { color: var(--c-text-primary); background: var(--c-bg-neutral); }
 .kp-tab:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 .kp-tab[aria-current="page"] { background: var(--c-primary-strong); color: var(--c-on-primary); } /* K7 */

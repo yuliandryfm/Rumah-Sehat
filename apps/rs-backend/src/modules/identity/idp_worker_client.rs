@@ -577,6 +577,13 @@ fn query_escape(value: &str) -> String {
     out
 }
 
+/// Realm yang boleh dibaca dan diakhiri sesinya atas permintaan pemilik akun atau ubah email (US-110: aplikasi pasien
+/// dan Back Office; ADR-030 amandemen 2026-12-13). Realm `korporat` dan `nakes` belum punya layar sesi aktif, sehingga
+/// panggilan untuk realm itu ditolak tanpa panggilan (gagal-tertutup).
+fn session_realm(realm: IdpRealm) -> bool {
+    matches!(realm, IdpRealm::Pasien | IdpRealm::Admin)
+}
+
 fn status(reply_status: StatusCode, ok: StatusCode) -> Result<(), KeycloakError> {
     match reply_status {
         s if s == ok => Ok(()),
@@ -934,13 +941,14 @@ impl IdpAdminCalls<'_> {
     }
 
     /// `GET users/{id}/sessions` untuk daftar sesi aktif pemilik akun (US-110 AC1; ADR-030 amandemen 2026-12-13): ID,
-    /// alamat IP, waktu mulai, terakhir aktif, dan `clientId`. Hanya realm `pasien`. `None` bila pengguna tidak ada.
+    /// alamat IP, waktu mulai, terakhir aktif, dan `clientId`. Hanya realm `pasien` dan `admin` (US-110 bagian Back
+    /// Office); realm lain = [`KeycloakError::UnsafeRequest`] tanpa panggilan. `None` bila pengguna tidak ada.
     pub async fn session_details(
         &self,
         realm: IdpRealm,
         user_id: &str,
     ) -> Result<Option<Vec<KcSessionDetail>>, KeycloakError> {
-        if realm != IdpRealm::Pasien {
+        if !session_realm(realm) {
             return Err(KeycloakError::UnsafeRequest);
         }
         let path = format!("{}/sessions", IdpUserAdmin::user_path(realm, user_id)?);
@@ -1011,14 +1019,15 @@ impl IdpAdminCalls<'_> {
     }
 
     /// `DELETE /admin/realms/{realm}/sessions/{session}` (SRC-1940 `RealmAdminResource.deleteSession`, `requireManage`):
-    /// mengakhiri satu sesi lain sesudah ubah email (KEPUTUSAN-198 butir 3). Hanya realm `pasien`; ID sesi yang tidak aman
-    /// untuk path = [`KeycloakError::UnsafeRequest`] tanpa panggilan. Sesi tidak ada = [`KeycloakError::NotFound`].
+    /// mengakhiri satu sesi lain sesudah ubah email (KEPUTUSAN-198 butir 3) atau atas permintaan pemilik akun (US-110).
+    /// Hanya realm `pasien` dan `admin`; realm lain atau ID sesi yang tidak aman untuk path =
+    /// [`KeycloakError::UnsafeRequest`] tanpa panggilan. Sesi tidak ada = [`KeycloakError::NotFound`].
     pub async fn delete_session(
         &self,
         realm: IdpRealm,
         session_id: &str,
     ) -> Result<(), KeycloakError> {
-        if realm != IdpRealm::Pasien || !valid_user_id(session_id) {
+        if !session_realm(realm) || !valid_user_id(session_id) {
             return Err(KeycloakError::UnsafeRequest);
         }
         let path = format!("/admin/realms/{}/sessions/{session_id}", realm.as_str());
@@ -1109,6 +1118,15 @@ mod tests {
     use super::*;
     use foundation::new_id;
     use serde_json::json;
+
+    // trace: US-110 bagian Back Office (gagal-tertutup untuk realm tanpa layar sesi aktif)
+    #[test]
+    fn only_patient_and_admin_realms_read_or_end_sessions() {
+        assert!(session_realm(IdpRealm::Pasien));
+        assert!(session_realm(IdpRealm::Admin));
+        assert!(!session_realm(IdpRealm::Korporat));
+        assert!(!session_realm(IdpRealm::Nakes));
+    }
 
     fn snapshot() -> KcUserSnapshot {
         let rep = json!({

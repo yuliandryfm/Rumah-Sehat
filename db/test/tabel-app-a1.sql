@@ -812,6 +812,16 @@ SELECT pg_temp.uji_boleh('US-110 rs_api INSERT niat end_other_sessions (user_req
 SELECT pg_temp.uji_tolak('US-110 NEG user_request di realm korporat (23514)', 'rs_api',
   $q$INSERT INTO app.idp_provisioning_intent (id, account_id, idp_realm, operation, purpose, correlation_id) VALUES ('00000000-0000-7000-8000-0000000f1104', '00000000-0000-7000-8000-00000000a010', 'korporat', 'list_sessions', 'user_request', '00000000-0000-7000-8000-0000000f11ff')$q$,
   '23514', 'ck_idp_provisioning_intent_purpose_realm');
+SELECT pg_temp.uji_boleh('US-110 Back Office rs_api INSERT niat list_sessions (user_request, admin) (migrasi 20261225430000)', 'rs_api',
+  $q$INSERT INTO app.idp_provisioning_intent (id, account_id, idp_realm, operation, purpose, correlation_id) VALUES ('00000000-0000-7000-8000-0000000f11a1', '00000000-0000-7000-8000-00000000a001', 'admin', 'list_sessions', 'user_request', '00000000-0000-7000-8000-0000000f11ff')$q$, 1);
+SELECT pg_temp.uji_boleh('US-110 Back Office rs_api INSERT niat end_other_sessions (user_request, admin) tanpa niat asal', 'rs_api',
+  $q$INSERT INTO app.idp_provisioning_intent (id, account_id, idp_realm, operation, purpose, correlation_id) VALUES ('00000000-0000-7000-8000-0000000f11a2', '00000000-0000-7000-8000-00000000a001', 'admin', 'end_other_sessions', 'user_request', '00000000-0000-7000-8000-0000000f11ff')$q$, 1);
+SELECT pg_temp.uji_tolak('US-110 NEG user_request di realm nakes (23514)', 'rs_api',
+  $q$INSERT INTO app.idp_provisioning_intent (id, account_id, idp_realm, operation, purpose, correlation_id) VALUES ('00000000-0000-7000-8000-0000000f11a3', '00000000-0000-7000-8000-00000000a006', 'nakes', 'end_session', 'user_request', '00000000-0000-7000-8000-0000000f11ff')$q$,
+  '23514', 'ck_idp_provisioning_intent_purpose_realm');
+SELECT pg_temp.uji_tolak('US-110 NEG tujuan pasien lain tetap realm pasien saja: email_change di realm admin (23514)', 'rs_api',
+  $q$INSERT INTO app.idp_provisioning_intent (id, account_id, idp_realm, operation, purpose, correlation_id) VALUES ('00000000-0000-7000-8000-0000000f11a4', '00000000-0000-7000-8000-00000000a001', 'admin', 'update_email', 'email_change', '00000000-0000-7000-8000-0000000f11ff')$q$,
+  '23514', 'ck_idp_provisioning_intent_purpose_realm');
 SELECT pg_temp.uji_tolak('US-110 NEG end_session dengan tujuan lain (23514)', 'rs_api',
   $q$INSERT INTO app.idp_provisioning_intent (id, account_id, idp_realm, operation, purpose, correlation_id) VALUES ('00000000-0000-7000-8000-0000000f1105', '00000000-0000-7000-8000-00000000a002', 'pasien', 'end_session', 'email_change', '00000000-0000-7000-8000-0000000f11ff')$q$,
   '23514', 'ck_idp_provisioning_intent_purpose');

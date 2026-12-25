@@ -56,6 +56,7 @@ const klien: KlienPesananKorporat = {
   jadwalkan: tidakDipakai,
   kehadiran: () => Promise.resolve({ ok: true as const, data: daftar }),
   catatKehadiran: tidakDipakai,
+  catatRingkasan: tidakDipakai,
   ubahJadwal: tidakDipakai,
 };
 

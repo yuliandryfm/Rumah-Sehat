@@ -27,6 +27,10 @@ export const OPSI_ROUTES = {
   afterLogoutPath: "/",
   // US-103 AC6 (F1-T79): menu Keamanan akun membuka `/auth/login?action=update-password`.
   allowPasswordChange: true,
+  // US-110 bagian Back Office (KEPUTUSAN-195): mengakhiri sesi lain menuntut autentikasi ≤ 5 menit; API menjawab 401
+  // `2008` dan sesi BFF dipertahankan supaya browser membuka `/auth/login?reauth=1` (login ulang `max_age=0`) lalu
+  // mengirim ulang. 401 lain (sesi dicabut dari perangkat lain, US-110 AC6) tetap mengakhiri sesi BFF.
+  keepSessionOnReauthRequired: true,
 } as const;
 
 export const routes = createBffRoutes(getCore, OPSI_ROUTES);

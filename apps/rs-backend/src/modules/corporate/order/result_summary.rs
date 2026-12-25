@@ -202,7 +202,11 @@ async fn shared_rows(
     .map_err(db_error)
 }
 
-/// Satu peserta snapshot pesanan (nama dan nomor induk) untuk detail.
+/// Satu peserta snapshot pesanan (nama dan nomor induk) untuk detail. Sengaja TANPA filter `deleted_at` dan
+/// `anonymized_at`, sama dengan daftar ringkasan, ekspor, dan rekap kehadiran (`attendance::snapshot_page`): baris
+/// snapshot pesanan tetap tampil dengan isinya yang berlaku (penghapusan peserta tidak mengubah snapshot; pekerja
+/// privasi yang menimpa isinya saat anonimisasi). Yang tidak pernah terbuka untuk peserta seperti itu adalah
+/// kesimpulannya ([`shared_rows`] mensyaratkan keduanya `NULL`). TD-1901.
 async fn snapshot_of(
     conn: &mut PgConnection,
     client_id: Uuid,

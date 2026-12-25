@@ -14,7 +14,7 @@ import {
   type KlienPesanan,
   type PesertaRingkasanHasil,
 } from "../../lib/pesanan/klien.ts";
-import { TEKS_RINGKASAN_TIDAK_TERSEDIA, adaRingkasanHasil, labelKesimpulanHasil, labelStatusPesanan } from "../../lib/pesanan/model.ts";
+import { TEKS_RINGKASAN_TIDAK_TERSEDIA, adaRingkasanHasil, labelKesimpulanHasil, labelStatusPesanan, ruteDetailRingkasanHasil } from "../../lib/pesanan/model.ts";
 import { TabPesanan } from "./TabPesanan.tsx";
 
 export interface RingkasanHasilPesananProps {
@@ -227,7 +227,13 @@ export function RingkasanHasilPesanan({ csrfToken, id, klien, arahkan, simpan }:
                     return (
                       <tr key={p.participant_id}>
                         <th scope="row">
-                          <span>{p.full_name}</span>
+                          {adaKesimpulan ? (
+                            <Link href={ruteDetailRingkasanHasil(id, p.participant_id)} prefetch={false} className="kp-tautan-tabel">
+                              {p.full_name}
+                            </Link>
+                          ) : (
+                            <span>{p.full_name}</span>
+                          )}
                           <dl className="rs-ringkas-ponsel">
                             <div>
                               <dt>Nomor induk</dt>

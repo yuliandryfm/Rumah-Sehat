@@ -129,6 +129,12 @@ pub use super::rate::{
     Scope as PatientRateScope,
 };
 pub use super::session_list::{SESSION_ACTION_BUDGET, SessionLimits};
+// TD-700: pengawas umur entri potret daftar sesi (proses `worker`).
+pub use super::session_watch::{
+    STALE_ENTRY_ALERT_SECONDS as SESSION_LIST_STALE_ALERT_SECONDS, SessionListAge,
+    SessionListWatchFailed, WATCH_INTERVAL as SESSION_LIST_WATCH_INTERVAL, check_session_list_age,
+    run_session_list_watch,
+};
 // A32-T13b: dukungan pemulihan akses HR korporat (fakta akun, niat reset faktor WhatsApp).
 pub use super::recovery_support::{
     RecoveryAccount, RecoveryAccountLookupFailed, WA_RESET_JOB_TYPE, WA_RESET_OPERATION,

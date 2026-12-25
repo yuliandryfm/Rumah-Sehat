@@ -2555,6 +2555,61 @@ def cek_pasca_kunci():
 
 PEKERJA_IDP = "rs-backend-idp-worker"
 
+# Pola ID yang diterima worker untuk path (apps/rs-backend modul identity, keycloak.rs `valid_user_id`).
+POLA_ID_AMAN = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+# Pola clientId yang dibawa ke potret (idp_worker_client.rs `safe_client_id`).
+POLA_KLIEN_AMAN = re.compile(r"^[A-Za-z0-9._:-]{1,255}$")
+
+
+def cek_sesi_aktif_pekerja(realm, panggil, uid, sid):
+    """US-110 (TD-700, ADR-030 amandemen 2026-12-13): kontrak Keycloak sungguhan untuk job `idp_list_sessions` dan
+    `idp_end_session` dengan token worker IdP (manage-users saja). Worker membaca `GET users/{id}/sessions` menjadi
+    potret (idp_worker_client.rs `session_details`: `id`, `ipAddress`, `start`/`lastAccess` milidetik epoch, `clients`
+    peta ID internal -> clientId) dan mengakhiri sesi lewat `DELETE sessions/{id}` (`delete_session`: 204; sesi tidak ada
+    = 404 dianggap sudah berakhir). Nilai alamat IP tidak dicetak."""
+    periksa(sid is not None and POLA_ID_AMAN.match(sid) is not None,
+            f"[{realm}] klaim sid token pasien berbentuk ID aman untuk path worker", str(sid is not None))
+    r = panggil("GET", f"{realm}/users/{uid}/sessions")
+    sesi = r.json() if r.status == 200 else []
+    periksa(r.status == 200 and isinstance(sesi, list), f"[{realm}] worker membaca sesi pengguna (200, daftar)", f"HTTP {r.status}")
+    milik = [s for s in sesi if s.get("id") == sid]
+    if not periksa(len(milik) == 1, f"[{realm}] daftar sesi worker memuat sesi token (id = sid)", str(len(milik))):
+        return
+    s = milik[0]
+    ip = s.get("ipAddress")
+    periksa(isinstance(ip, str) and 1 <= len(ip) <= 64,
+            f"[{realm}] sesi memuat ipAddress 1..64 karakter (kolom ck_idp_session_list_entry_ip_address)")
+    sekarang_ms = int(time.time() * 1000)
+    periksa(isinstance(s.get("start"), int) and isinstance(s.get("lastAccess"), int)
+            and 0 < s["start"] <= s["lastAccess"] <= sekarang_ms + 60_000,
+            f"[{realm}] start dan lastAccess milidetik epoch (start <= lastAccess <= sekarang)",
+            f"{type(s.get('start')).__name__}/{type(s.get('lastAccess')).__name__}")
+    klien = s.get("clients")
+    periksa(isinstance(klien, dict) and KLIEN[realm]["client_id"] in klien.values()
+            and all(POLA_KLIEN_AMAN.match(v or "") for v in klien.values()),
+            f"[{realm}] clients = peta ID internal -> clientId, memuat {KLIEN[realm]['client_id']}",
+            str(sorted((klien or {}).values()) if isinstance(klien, dict) else type(klien).__name__))
+    periksa(all(x not in s for x in ("token", "access_token", "refresh_token")),
+            f"[{realm}] representasi sesi tanpa token", str(sorted(s)))
+
+    # Sesi yang tidak ada: 404 (worker menganggap sesi sudah berakhir); realm lain ditolak hak (403).
+    r = panggil("DELETE", f"{realm}/sessions/{uuid.uuid4()}")
+    periksa(r.status == 404, f"[{realm}] worker: DELETE sessions/<tidak ada> = 404", f"HTTP {r.status}")
+    for lain in ("korporat", "admin", "nakes"):
+        r = panggil("DELETE", f"{lain}/sessions/{sid}")
+        periksa(r.status == 403, f"[{realm}] worker realm {realm} tidak dapat mengakhiri sesi di realm {lain} (403)",
+                f"HTTP {r.status}")
+    periksa(len([x for x in ADMIN.get(f"{realm}/users/{uid}/sessions") if x.get("id") == sid]) == 1,
+            f"[{realm}] percobaan gagal tidak mengakhiri sesi token")
+
+    # Pengakhiran satu sesi (job idp_end_session).
+    r = panggil("DELETE", f"{realm}/sessions/{sid}")
+    periksa(r.status == 204, f"[{realm}] worker mengakhiri satu sesi lewat DELETE sessions/<sid> (204)", f"HTTP {r.status}")
+    sisa = [x for x in ADMIN.get(f"{realm}/users/{uid}/sessions") if x.get("id") == sid]
+    periksa(sisa == [], f"[{realm}] sesi yang diakhiri hilang dari daftar sesi pengguna", str(len(sisa)))
+    r = panggil("DELETE", f"{realm}/sessions/{sid}")
+    periksa(r.status == 404, f"[{realm}] mengakhiri ulang sesi yang sama = 404 (idempoten di worker)", f"HTTP {r.status}")
+
 
 def cek_pekerja_idp(realm):
     """ADR-030 langkah 4 (CR-026, F1-T50): klien worker IdP realm korporat dan pasien berhak minimum; atribut user profile
@@ -2697,6 +2752,9 @@ def cek_pekerja_idp(realm):
         jenis = sorted(x.get("type") for x in (r.json() if r.status == 200 else []))
         periksa(r.status == 200 and "password" in jenis,
                 f"[{realm}] worker melihat pengguna berkredensial (prasyarat penolakan email aktivasi/hapus yatim)", str(jenis))
+
+        if realm == "pasien" and tok is not None:
+            cek_sesi_aktif_pekerja(realm, panggil, uid, klaim(tok["access_token"]).get("sid"))
 
         r = panggil("PUT", f"{realm}/users/{uid}", {"enabled": False})
         periksa(r.status == 204 and ADMIN.get(f"{realm}/users/{uid}").get("enabled") is False,

@@ -255,6 +255,10 @@ export const ruteKehadiranPesanan = (id: string): string => `${rutePesanan(id)}/
 /** Tab Ringkasan hasil detail pesanan (US-1914). */
 export const ruteRingkasanHasilPesanan = (id: string): string => `${rutePesanan(id)}/ringkasan-hasil`;
 
+/** Detail ringkasan satu peserta (US-1914 AC2). */
+export const ruteDetailRingkasanHasil = (id: string, pesertaId: string): string =>
+  `${ruteRingkasanHasilPesanan(id)}/${encodeURIComponent(pesertaId)}`;
+
 /**
  * Teks seragam bila ringkasan tidak dibuka (US-1914 AC2): peserta belum atau tidak lagi menyetujui berbagi, dan ringkasan
  * yang belum ada, tampil sama; HR tidak dapat membedakannya.

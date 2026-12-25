@@ -8,7 +8,8 @@
 //! hidup, tanpa pencabutan dan tanpa job), daftar milik akun lain (`404`), tanpa autentikasi ulang atau autentikasi
 //! lama (`401` `2008`, tanpa efek), mengakhiri "Sesi ini" (`422`), token realm lain (`401`), token sesi yang sudah
 //! diakhiri (`401` `2001`), worker menolak `end_session` untuk sesi yang tidak ada di daftar Keycloak pengguna itu
-//! (nol `DELETE`), dan audit/log tanpa ID sesi atau alamat IP.
+//! (nol `DELETE`), dan audit/log tanpa ID sesi atau alamat IP. Pengawas umur potret (TD-700): entri lebih dari 30 menit
+//! memicu security log `idp_session_list_stale` tanpa data pribadi.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -27,6 +28,8 @@ use axum::response::{IntoResponse, Response};
 use common::{KORPORAT_AUD, KORPORAT_ISS, PASIEN_AUD, PASIEN_ISS, Resp, TestKeys, request};
 use foundation::{Clock, CorrelationId, FixedClock, Sensitive, SystemClock, Uuid, new_id};
 use observability::EnvSource;
+use observability::LogLevel;
+use observability::log::{Component, JsonLogLayer, LogSink, MemorySink, set_default_for_test};
 use platform_jobs::{
     Backoff, ClaimRequest, ClaimedJob, JobOutcome, JobType, LeaseOutcome, WorkerConfig, WorkerId,
     claim,
@@ -34,8 +37,8 @@ use platform_jobs::{
 use rs_backend::app::{AppServices, AppState};
 use rs_backend::modules::identity::api::{
     IdpJobKind, IdpRealm, IdpUserAdmin, IdpWorker, IntentActor, IntentPurpose, IntentRequest,
-    KeycloakAddress, PendingAccountRequest, RealmCredential, idp_job_types, record_intent,
-    register_pending_account,
+    KeycloakAddress, PendingAccountRequest, RealmCredential, SESSION_LIST_STALE_ALERT_SECONDS,
+    SessionListAge, check_session_list_age, idp_job_types, record_intent, register_pending_account,
 };
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -1064,4 +1067,73 @@ async fn every_session_endpoint_rejects_missing_invalid_and_inactive_callers() {
     assert_eq!(env.session_requests(&inactive).await, 0);
     assert_eq!(env.revocation_count(&p).await, 0);
     assert!(!env.revoked("sesi-tolak-lain").await);
+}
+
+// ------------------------------------------------------------------------------- pengawas umur potret (TD-700)
+
+// trace: US-110 (TD-700: peringatan umur entri tertua `idp_session_list_entry` > 30 menit)
+#[tokio::test]
+async fn stale_session_list_entries_raise_a_security_alert_without_personal_data() {
+    let _g = SERIAL.lock().await;
+    let env = start().await;
+    let owner = connect("RS_TEST_DB_OWNER_URL").await;
+    let p = env.patient(&["sesi-awas-lain"]).await;
+    let (id, _) = env.ready_list(&p).await;
+    let request_id: Uuid = id.parse().unwrap();
+
+    // Penyapu tidak berjalan: permintaan dimundurkan 31 menit (hanya pemilik skema dapat UPDATE; rs_app tidak).
+    sqlx::query(
+        "UPDATE app.idp_session_request SET created_at = now() - interval '31 minutes' WHERE id = $1",
+    )
+    .bind(request_id)
+    .execute(&owner)
+    .await
+    .unwrap();
+
+    let sec = MemorySink::default();
+    let layer = JsonLogLayer::new(Component::Worker, LogLevel::Info, Arc::new(SystemClock))
+        .with_sinks(
+            Arc::new(MemorySink::default()) as Arc<dyn LogSink>,
+            Arc::new(sec.clone()) as Arc<dyn LogSink>,
+        );
+    let guard = set_default_for_test(layer);
+    let verdict = check_session_list_age(&env.pool).await.unwrap();
+    drop(guard);
+    let SessionListAge::Stale(age) = verdict else {
+        panic!("entri 31 menit harus Stale: {verdict:?}");
+    };
+    assert!(
+        age > u64::try_from(SESSION_LIST_STALE_ALERT_SECONDS).unwrap() && age < 3_600,
+        "umur {age}"
+    );
+    let log = sec.text();
+    assert!(
+        log.contains("\"event_type\":\"idp_session_list_stale\"")
+            && log.contains("\"age_seconds\":"),
+        "{log}"
+    );
+    // Tanpa data pribadi: tidak ada alamat IP, ID sesi, ID akun, atau ID daftar di security log.
+    let account = p.account_id.hyphenated().to_string();
+    for secret in [
+        IP_MINE,
+        IP_OTHER,
+        MY_SESSION,
+        "sesi-awas-lain",
+        &account,
+        &id,
+    ] {
+        assert!(!log.contains(secret), "{secret} bocor ke log: {log}");
+    }
+
+    // Sesudah penyapu berjalan (entri dihapus), entri ini tidak lagi memicu peringatan.
+    sqlx::query("DELETE FROM app.idp_session_list_entry WHERE request_id = $1")
+        .bind(request_id)
+        .execute(&env.pool)
+        .await
+        .unwrap();
+    let verdict = check_session_list_age(&env.pool).await.unwrap();
+    assert!(
+        !matches!(verdict, SessionListAge::Stale(_)),
+        "tanpa entri lama tidak ada peringatan: {verdict:?}"
+    );
 }

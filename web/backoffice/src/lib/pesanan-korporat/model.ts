@@ -156,3 +156,17 @@ export function labelStatusKehadiran(status: string): { readonly label: string; 
 /** Pencatat kehadiran berlaku. */
 export const labelPencatatKehadiran = (pencatat: string | null | undefined): string =>
   pencatat === "partner" ? "Sistem klinik" : pencatat === "backoffice" ? "Layanan Pelanggan" : "-";
+
+/**
+ * Kesimpulan kelaikan yang dicatat Layanan Pelanggan dari laporan klinik (KEPUTUSAN-1789; teks sama dengan web korporat).
+ * Label netral: tanpa warna atau ikon yang menyiratkan penilaian kesehatan (brief KR-39). Daftar final menunggu PT-65.
+ */
+export const PILIHAN_KESIMPULAN_HASIL = [
+  { value: "fit", label: "Fit" },
+  { value: "fit_with_notes", label: "Fit dengan catatan" },
+  { value: "temporarily_unfit", label: "Tidak fit sementara" },
+] as const;
+
+export function labelKesimpulanHasil(kesimpulan: string): string {
+  return PILIHAN_KESIMPULAN_HASIL.find((p) => p.value === kesimpulan)?.label ?? "-";
+}

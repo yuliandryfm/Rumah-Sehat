@@ -508,6 +508,7 @@ describe("PesananDibuat (KR-24)", () => {
     kehadiran: tidakDipakai,
     unduhKehadiran: tidakDipakai,
     ringkasanHasil: tidakDipakai,
+    ringkasanHasilPeserta: tidakDipakai,
     unduhRingkasanHasil: tidakDipakai,
   });
 

@@ -23,6 +23,7 @@ import { formatWib } from "../../lib/verifikasi/model.ts";
 import { GrupPilihan } from "../pemulihan/GrupPilihan.tsx";
 import { KonfirmasiAksi } from "../pemulihan/KonfirmasiAksi.tsx";
 import { KehadiranPesananKorporat } from "./KehadiranPesananKorporat.tsx";
+import { RingkasanHasilPesananKorporat } from "./RingkasanHasilPesananKorporat.tsx";
 import { Halaman } from "../Halaman.tsx";
 
 export interface DetailPesananKorporatProps {
@@ -411,6 +412,7 @@ export function DetailPesananKorporat({ csrfToken, pesananId, klien }: DetailPes
         </div>
       </div>
       {o.status === "scheduled" || o.status === "completed" ? <KehadiranPesananKorporat klien={api} pesananId={o.corporate_order_id} /> : null}
+      {o.status === "scheduled" || o.status === "completed" ? <RingkasanHasilPesananKorporat klien={api} pesananId={o.corporate_order_id} /> : null}
     </Halaman>
   );
 }

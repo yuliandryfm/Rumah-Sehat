@@ -120,6 +120,7 @@ const klien = (o: Partial<KlienPesananKorporat>): KlienPesananKorporat => ({
   jadwalkan: tidakDipakai,
   kehadiran: () => ok(daftarKehadiran()),
   catatKehadiran: tidakDipakai,
+  catatRingkasan: tidakDipakai,
   ubahJadwal: tidakDipakai,
   ...o,
 });
@@ -710,5 +711,168 @@ describe("kehadiran peserta (US-1912, KEPUTUSAN-1788)", () => {
     expect(req?.method).toBe("POST");
     expect(new URL(req?.url ?? "").pathname).toBe(`/bff/backoffice/v1/corporate-orders/${ID}/attendance`);
     expect(await req?.json()).toEqual({ records: [{ participant_ref: REF_A, status: "attended" }] });
+  });
+});
+
+describe("ringkasan hasil peserta (US-1914, KEPUTUSAN-2600)", () => {
+  const terjadwal = () => detail({ status: "scheduled" });
+
+  const pilihKesimpulan = (nama: string, opsi: string): void => {
+    fireEvent.click(screen.getByRole("combobox", { name: `Kesimpulan ${nama}` }));
+    fireEvent.click(within(screen.getByRole("listbox")).getByRole("option", { name: opsi }));
+  };
+
+  // trace: US-1914 AC4, KEPUTUSAN-2600 (Back Office hanya menulis; konfirmasi sebelum simpan; label netral)
+  test("Layanan Pelanggan memilih kesimpulan, meninjau, lalu menyimpan; kesimpulan tidak dibaca atau ditampilkan", async () => {
+    const catatRingkasan = vi.fn(() => ok({ recorded_count: 2 }));
+    const { container } = render(
+      <DetailPesananKorporat csrfToken="c" pesananId={ID} klien={klien({ detail: () => ok(terjadwal()), catatRingkasan })} />,
+    );
+    expect(await screen.findByRole("heading", { name: "Ringkasan hasil peserta" })).toBeTruthy();
+    const tabel = await screen.findByRole("table", { name: "Ringkasan hasil peserta" });
+    periksaTabelRingkas(tabel, { tetap: ["Peserta", "Kesimpulan"], sembunyi: ["Nomor induk karyawan"], label: ["NIK"] });
+    expect(screen.getByText(/Kesimpulan yang sudah tercatat tidak ditampilkan di sini/)).toBeTruthy();
+    expect(await pelanggaranA11y(container)).toEqual([]);
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Tinjau ringkasan" }).disabled).toBe(true);
+    // Tiga label netral sesuai KEPUTUSAN-1789.
+    fireEvent.click(screen.getByRole("combobox", { name: "Kesimpulan Andi Pratama" }));
+    expect(within(screen.getByRole("listbox")).getAllByRole("option").map((o) => o.textContent)).toEqual([
+      "Belum dipilih",
+      "Fit",
+      "Fit dengan catatan",
+      "Tidak fit sementara",
+    ]);
+    fireEvent.click(within(screen.getByRole("listbox")).getByRole("option", { name: "Fit dengan catatan" }));
+    pilihKesimpulan("Bunga Lestari", "Tidak fit sementara");
+    fireEvent.click(screen.getByRole("button", { name: "Tinjau ringkasan (2)" }));
+    // Konfirmasi: belum ada permintaan sampai "Catat ringkasan".
+    expect(catatRingkasan).not.toHaveBeenCalled();
+    const konfirmasi = screen.getByRole("group", { name: "Catat ringkasan hasil ini?" });
+    expect(within(konfirmasi).getByText(/Kesimpulan untuk 2 peserta: Fit dengan catatan 1 · Tidak fit sementara 1/)).toBeTruthy();
+    expect(within(konfirmasi).getByText("Andi Pratama: Fit dengan catatan")).toBeTruthy();
+    expect(within(konfirmasi).getByText("Bunga Lestari: Tidak fit sementara")).toBeTruthy();
+    fireEvent.click(within(konfirmasi).getByRole("button", { name: "Catat ringkasan" }));
+    await waitFor(() => {
+      expect(catatRingkasan).toHaveBeenCalledWith(ID, [
+        { participant_ref: REF_A, conclusion: "fit_with_notes" },
+        { participant_ref: REF_B, conclusion: "temporarily_unfit" },
+      ]);
+    });
+    expect(await screen.findByText(/Ringkasan 2 peserta tersimpan/)).toBeTruthy();
+    // AC4: tidak ada kesimpulan yang tampil sesudah simpan; pilihan kembali kosong.
+    expect(screen.queryByText("Andi Pratama: Fit dengan catatan")).toBeNull();
+    expect(screen.getByRole("combobox", { name: "Kesimpulan Andi Pratama" }).textContent).toContain("Belum dipilih");
+  });
+
+  test("batal di panel konfirmasi tidak mengirim apa pun", async () => {
+    const catatRingkasan = vi.fn(() => ok({ recorded_count: 1 }));
+    render(<DetailPesananKorporat csrfToken="c" pesananId={ID} klien={klien({ detail: () => ok(terjadwal()), catatRingkasan })} />);
+    await screen.findByRole("table", { name: "Ringkasan hasil peserta" });
+    pilihKesimpulan("Andi Pratama", "Fit");
+    fireEvent.click(screen.getByRole("button", { name: "Tinjau ringkasan (1)" }));
+    fireEvent.click(within(screen.getByRole("group", { name: "Catat ringkasan hasil ini?" })).getByRole("button", { name: "Batal" }));
+    expect(screen.queryByRole("group", { name: "Catat ringkasan hasil ini?" })).toBeNull();
+    expect(catatRingkasan).not.toHaveBeenCalled();
+  });
+
+  test("negatif: sebelum hari pelaksanaan pilihan nonaktif tanpa tombol tinjau", async () => {
+    render(
+      <DetailPesananKorporat
+        csrfToken="c"
+        pesananId={ID}
+        klien={klien({ detail: () => ok(terjadwal()), kehadiran: () => ok(daftarKehadiran({ recordable: false })) })}
+      />,
+    );
+    expect(await screen.findByText("Ringkasan hasil dapat dicatat mulai hari pelaksanaan pesanan.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Tinjau ringkasan/ })).toBeNull();
+    expect(screen.getByRole("combobox", { name: "Kesimpulan Andi Pratama" }).hasAttribute("disabled")).toBe(true);
+  });
+
+  test("negatif: galat 3292, 3293, dan 3005 dari server tampil dengan teks sendiri; pilihan tetap", async () => {
+    for (const [kode, teks] of [
+      [RC.ringkasanHasilBelumTersedia, "Ringkasan hasil hanya dapat dicatat untuk pesanan Terjadwal atau Selesai."],
+      [RC.ringkasanHasilSebelumHariLayanan, "Ringkasan hasil baru dapat dicatat mulai hari pelaksanaan."],
+      [RC.konflikStatus, "Ringkasan sedang dicatat bersamaan oleh pengguna lain. Tunggu sebentar, lalu simpan lagi."],
+    ] as const) {
+      const catatRingkasan = vi.fn(() => Promise.resolve(galatPesanan(409, amplopGalat(kode), false, true)));
+      render(<DetailPesananKorporat csrfToken="c" pesananId={ID} klien={klien({ detail: () => ok(terjadwal()), catatRingkasan })} />);
+      await screen.findByRole("table", { name: "Ringkasan hasil peserta" });
+      pilihKesimpulan("Bunga Lestari", "Fit");
+      fireEvent.click(screen.getByRole("button", { name: "Tinjau ringkasan (1)" }));
+      fireEvent.click(screen.getByRole("button", { name: "Catat ringkasan" }));
+      expect(await screen.findByText(teks)).toBeTruthy();
+      expect(screen.queryByText(/Ringkasan .* peserta tersimpan/)).toBeNull();
+      // Pilihan tidak hilang: dapat dicoba lagi.
+      expect(screen.getByRole("button", { name: "Tinjau ringkasan (1)" })).toBeTruthy();
+      cleanup();
+    }
+  });
+
+  test("negatif: 3005 pada ringkasan berbeda dari 3005 pada jadwal; 403 dan 422 punya teks", () => {
+    expect(galatPesanan(409, amplopGalat(RC.konflikStatus), false, true).pesan).toMatch(/dicatat bersamaan/);
+    expect(galatPesanan(409, amplopGalat(RC.konflikStatus)).pesan).toMatch(/sudah tidak dapat dijadwalkan/);
+    expect(galatPesanan(403, null, false, true).pesan).toBe("Menu ini hanya untuk sub-peran Layanan Pelanggan.");
+    expect(galatPesanan(422, null, false, true).pesan).toMatch(/Isian tidak valid/);
+  });
+
+  test("negatif: sub-peran lain (daftar peserta 403) tidak melihat aksi pencatatan", async () => {
+    const kehadiran = vi.fn(() => Promise.resolve(galatPesanan(403, null)));
+    render(<DetailPesananKorporat csrfToken="c" pesananId={ID} klien={klien({ detail: () => ok(terjadwal()), kehadiran })} />);
+    expect(await screen.findByText("Peserta untuk ringkasan hasil gagal dimuat")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Tinjau ringkasan/ })).toBeNull();
+    expect(screen.queryByRole("combobox", { name: /Kesimpulan/ })).toBeNull();
+  });
+
+  test("pesanan belum Terjadwal tidak menampilkan panel ringkasan", async () => {
+    render(<DetailPesananKorporat csrfToken="c" pesananId={ID} klien={klien({ detail: () => ok(detail()) })} />);
+    await screen.findByText("Riwayat status");
+    expect(screen.queryByRole("heading", { name: "Ringkasan hasil peserta" })).toBeNull();
+  });
+
+  test("lebih dari 50 peserta dikirim berkelompok; kelompok yang sudah tersimpan tidak dikirim ulang saat kelompok berikutnya gagal", async () => {
+    const banyak = Array.from({ length: 51 }, (_, i) => ({
+      participant_ref: `0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f${String(1000 + i)}`,
+      full_name: `Peserta ${String(1000 + i)}`,
+      birth_date: "1990-01-01",
+      employee_number: null,
+      attendance_status: "not_recorded" as const,
+      recorded_by: null,
+      recorded_at: null,
+    }));
+    const catatRingkasan = vi
+      .fn<KlienPesananKorporat["catatRingkasan"]>()
+      .mockResolvedValueOnce({ ok: true, data: { recorded_count: 50 } })
+      .mockResolvedValueOnce(galatPesanan(409, amplopGalat(RC.konflikStatus), false, true));
+    render(
+      <DetailPesananKorporat
+        csrfToken="c"
+        pesananId={ID}
+        klien={klien({
+          detail: () => ok(terjadwal()),
+          kehadiran: () => ok(daftarKehadiran({ items: banyak, counts: { total: 51, attended: 0, absent: 0, not_recorded: 51 } })),
+          catatRingkasan,
+        })}
+      />,
+    );
+    await screen.findByRole("table", { name: "Ringkasan hasil peserta" });
+    for (const p of banyak) pilihKesimpulan(p.full_name, "Fit");
+    fireEvent.click(screen.getByRole("button", { name: "Tinjau ringkasan (51)" }));
+    fireEvent.click(screen.getByRole("button", { name: "Catat ringkasan" }));
+    expect(await screen.findByText(/Ringkasan sedang dicatat bersamaan/)).toBeTruthy();
+    expect(catatRingkasan.mock.calls[0]?.[1]).toHaveLength(50);
+    expect(catatRingkasan.mock.calls[1]?.[1]).toHaveLength(1);
+    expect(screen.getByText("50 peserta pertama sudah tersimpan; sisanya belum.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Tinjau ringkasan (1)" })).toBeTruthy();
+  });
+
+  test("klien memanggil rute ringkasan backoffice dengan badan records dan tanpa membaca kesimpulan", async () => {
+    const f = vi.fn<(r: Request) => Promise<Response>>(() => json(200, amplop({ recorded_count: 1 })));
+    const api = buatKlienPesananKorporat("csrf", { fetch: f as unknown as typeof fetch, basis: "http://bff.invalid/bff" });
+    const h = await api.catatRingkasan(ID, [{ participant_ref: REF_A, conclusion: "fit" }]);
+    expect(h).toEqual({ ok: true, data: { recorded_count: 1 } });
+    const req = f.mock.calls[0]?.[0];
+    expect(req?.method).toBe("POST");
+    expect(new URL(req?.url ?? "").pathname).toBe(`/bff/backoffice/v1/corporate-orders/${ID}/result-summaries`);
+    expect(await req?.json()).toEqual({ records: [{ participant_ref: REF_A, conclusion: "fit" }] });
   });
 });

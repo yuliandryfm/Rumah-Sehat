@@ -12,6 +12,9 @@ export type PesertaKehadiran = S["BackofficeAttendanceItemDto"];
 export type HasilCatatKehadiran = S["AttendanceRecordedDto"];
 /** Status yang dapat dicatat dari laporan klinik (KEPUTUSAN-1788). */
 export type StatusCatatKehadiran = "attended" | "absent";
+export type HasilCatatRingkasan = S["ResultSummaryRecordedDto"];
+/** Kesimpulan kelaikan yang dapat dicatat dari laporan klinik (KEPUTUSAN-1789; daftar final menunggu PT-65). */
+export type KesimpulanHasil = "fit" | "fit_with_notes" | "temporarily_unfit";
 
 export interface Gagal {
   readonly ok: false;
@@ -45,6 +48,13 @@ const PESAN_KODE_UBAH: Record<string, string> = {
   [RC.pesananBelumLunas]: "Invoice pesanan ini tidak berstatus Lunas, jadi jadwalnya tidak dapat diubah.",
 };
 
+/** Teks khusus pencatatan ringkasan hasil (US-1914): 3005 di sini berarti ringkasan sedang dicatat bersamaan. */
+const PESAN_KODE_RINGKASAN: Record<string, string> = {
+  [RC.ringkasanHasilBelumTersedia]: "Ringkasan hasil hanya dapat dicatat untuk pesanan Terjadwal atau Selesai.",
+  [RC.ringkasanHasilSebelumHariLayanan]: "Ringkasan hasil baru dapat dicatat mulai hari pelaksanaan.",
+  [RC.konflikStatus]: "Ringkasan sedang dicatat bersamaan oleh pengguna lain. Tunggu sebentar, lalu simpan lagi.",
+};
+
 const PESAN_STATUS: Record<number, string> = {
   401: "Sesi Anda berakhir. Masuk lagi untuk melanjutkan.",
   403: "Menu ini hanya untuk sub-peran Layanan Pelanggan.",
@@ -55,9 +65,10 @@ const PESAN_STATUS: Record<number, string> = {
 };
 
 /** Galat dari respons API (ADR-034). Isi galat mentah tidak pernah ditampilkan atau dicatat. */
-export function galatPesanan(status: number, badan: unknown, ubahJadwal = false): Gagal {
+export function galatPesanan(status: number, badan: unknown, ubahJadwal = false, ringkasan = false): Gagal {
   const kode = bacaGalat(badan).kode;
-  const khusus = ubahJadwal && kode !== null ? PESAN_KODE_UBAH[kode] : undefined;
+  const tabelKhusus = ringkasan ? PESAN_KODE_RINGKASAN : ubahJadwal ? PESAN_KODE_UBAH : null;
+  const khusus = tabelKhusus !== null && kode !== null ? tabelKhusus[kode] : undefined;
   const pesan = khusus ?? (kode === null ? undefined : PESAN_KODE[kode]) ?? PESAN_STATUS[status] ?? "Permintaan gagal. Coba lagi.";
   return { ok: false, status, kode, pesan, isian: status === 422 ? pesanPerIsian(bacaGalat(badan)) : {} };
 }
@@ -75,6 +86,14 @@ export interface KlienPesananKorporat {
     id: string,
     catatan: readonly { readonly participant_ref: string; readonly status: StatusCatatKehadiran }[],
   ): Promise<Hasil<HasilCatatKehadiran>>;
+  /**
+   * Mencatat ringkasan hasil (kesimpulan kelaikan) dari laporan klinik tanpa integrasi (US-1914, KEPUTUSAN-2600). Hanya
+   * menulis: respons tanpa kesimpulan (AC4). Satu catatan salah menolak seluruh permintaan.
+   */
+  catatRingkasan(
+    id: string,
+    catatan: readonly { readonly participant_ref: string; readonly conclusion: KesimpulanHasil }[],
+  ): Promise<Hasil<HasilCatatRingkasan>>;
   /**
    * Mengubah jadwal pesanan Terjadwal (KEPUTUSAN-1791); `revisi` = revisi jadwal yang sedang tampil (perlindungan
    * perubahan bersamaan). `sebab` kode tetap, tanpa teks bebas.
@@ -96,14 +115,14 @@ export function buatKlienPesananKorporat(csrfToken: string, opsi: OpsiKlien = {}
     headers: { "x-csrf-token": csrfToken },
     ...(fetchBff === undefined ? {} : { fetch: (r: Request) => fetchBff(r) }),
   });
-  const kerjakan = async <T>(p: Promise<Respons>, ambil: (r: Respons) => T, ubahJadwal = false): Promise<Hasil<T>> => {
+  const kerjakan = async <T>(p: Promise<Respons>, ambil: (r: Respons) => T, ubahJadwal = false, ringkasan = false): Promise<Hasil<T>> => {
     let r: Respons;
     try {
       r = await p;
     } catch {
       return galatPesanan(503, null);
     }
-    if (!r.response.ok) return galatPesanan(r.response.status, r.error, ubahJadwal);
+    if (!r.response.ok) return galatPesanan(r.response.status, r.error, ubahJadwal, ringkasan);
     return { ok: true, data: ambil(r) };
   };
   return {
@@ -140,6 +159,16 @@ export function buatKlienPesananKorporat(csrfToken: string, opsi: OpsiKlien = {}
           body: { records: catatan.map((x) => ({ participant_ref: x.participant_ref, status: x.status })) },
         }),
         (r) => bacaData(r.data) as HasilCatatKehadiran,
+      ),
+    catatRingkasan: (id, catatan) =>
+      kerjakan(
+        c.POST("/backoffice/v1/corporate-orders/{corporate_order_id}/result-summaries", {
+          params: { path: { corporate_order_id: id } },
+          body: { records: catatan.map((x) => ({ participant_ref: x.participant_ref, conclusion: x.conclusion })) },
+        }),
+        (r) => bacaData(r.data) as HasilCatatRingkasan,
+        false,
+        true,
       ),
     jadwalkan: (id, mulai) =>
       kerjakan(

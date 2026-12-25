@@ -2252,6 +2252,95 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/backoffice/v1/me/session-lists": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Meminta daftar sesi aktif akun admin pemanggil (US-110 AC1). Daftar dibuat di latar belakang dari server
+         *     autentikasi: jawaban `202` memuat `session_list_id` berkeadaan `pending`; tanyakan
+         *     `GET /backoffice/v1/me/session-lists/{id}` sampai `ready`. Permintaan ulang saat daftar sebelumnya masih dibuat
+         *     memakai daftar yang sama. Paling banyak 10 permintaan per akun per menit (`429` `1006`).
+         */
+        post: operations["admin_session_list_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backoffice/v1/me/session-lists/{session_list_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Keadaan dan isi daftar sesi akun admin pemanggil (US-110 AC1): aplikasi, alamat IP, waktu mulai, terakhir aktif, dan
+         *     penanda "Sesi ini". Daftar milik akun lain atau tidak ada dijawab `404` `3001` (KU-03).
+         */
+        get: operations["admin_session_list_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backoffice/v1/me/sessions/end-others": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mengakhiri semua sesi lain milik akun admin pemanggil; "Sesi ini" tetap berjalan (US-110 AC3, AC8). Menuntut
+         *     autentikasi dalam 5 menit terakhir (`401` `2008`). Sesi pada daftar sesi 10 menit terakhir langsung ditolak API;
+         *     semua sesi lain di server autentikasi (termasuk yang belum ada di daftar) diakhiri di latar belakang. Anggaran batas
+         *     laju sama dengan mengakhiri satu sesi (`429` `1006`).
+         */
+        post: operations["admin_other_sessions_end"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backoffice/v1/me/sessions/{session_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Mengakhiri satu sesi lain milik akun admin pemanggil (US-110 AC2, AC5, AC8). Menuntut autentikasi dalam 5 menit
+         *     terakhir (`401` `2008`: masuk ulang lewat `/auth/login?reauth=1` lalu kirim ulang). Sesi harus ada di daftar sesi
+         *     akun ini yang dibuat dalam 10 menit terakhir; selain itu `404` `3001` tanpa efek (sesi akun lain tidak berubah).
+         *     Diterima = setiap permintaan berikutnya dengan token sesi itu ditolak `401` `2001`, dan sesi diakhiri di server
+         *     autentikasi di latar belakang. "Sesi ini" tidak dapat diakhiri di sini (`422`); pakai keluar. Paling banyak 10
+         *     pengakhiran per akun per menit, dihitung bersama dengan mengakhiri semua sesi lain (`429` `1006`, diperiksa lebih
+         *     dulu).
+         */
+        delete: operations["admin_session_end"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/backoffice/v1/overdue-invoice-summary": {
         parameters: {
             query?: never;
@@ -3304,6 +3393,82 @@ export interface components {
          * @enum {string}
          */
         AdminProfileSubRole: "super_admin" | "verifier" | "customer_service" | "finance" | "content" | "auditor" | "privacy_officer";
+        /**
+         * @description Aplikasi pemakai sesi.
+         * @enum {string}
+         */
+        AdminSessionAppDto: "backoffice" | "other";
+        /**
+         * @description Satu sesi aktif akun admin pemanggil (US-110 AC1). Nama perangkat belum tersedia (representasi sesi Keycloak tidak
+         *     memuatnya, KEPUTUSAN-205).
+         */
+        AdminSessionDto: {
+            /** @description Aplikasi pemakai sesi. */
+            app: components["schemas"]["AdminSessionAppDto"];
+            /**
+             * @description Alamat IP seperti dicatat server autentikasi saat sesi dibuat; `null` bila tidak tercatat.
+             * @example 203.0.113.9
+             */
+            ip_address?: string | null;
+            /** @description `true` untuk sesi yang sedang dipakai ("Sesi ini"); sesi ini diakhiri lewat keluar, bukan endpoint akhiri sesi. */
+            is_current: boolean;
+            /**
+             * Format: date-time
+             * @description Waktu terakhir aktif (RFC 3339, UTC).
+             */
+            last_active_at?: string | null;
+            /**
+             * @description ID sesi; dipakai untuk mengakhiri sesi itu.
+             * @example 0b6f1a8e-3c1d-4d7e-9a55-2c8f1e0d9b11
+             */
+            session_id: string;
+            /**
+             * Format: date-time
+             * @description Waktu mulai (RFC 3339, UTC; tampilkan dalam WIB).
+             */
+            started_at?: string | null;
+        };
+        /** @description Pengakhiran sesi diterima. */
+        AdminSessionEndAcceptedDto: {
+            /**
+             * @description Jumlah sesi yang langsung ditolak API sejak jawaban ini (sesi pada daftar terakhir); sesi itu juga diakhiri di
+             *     server autentikasi di latar belakang.
+             * @example 1
+             */
+            ended_sessions: number;
+        };
+        /** @description Bentuk dokumentasi respons pengakhiran sesi admin diterima (202). */
+        AdminSessionEndAcceptedEnvelope: {
+            data: components["schemas"]["AdminSessionEndAcceptedDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /** @description Bentuk dokumentasi respons permintaan daftar sesi admin diterima (202). */
+        AdminSessionListAcceptedEnvelope: {
+            data: components["schemas"]["AdminSessionListDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /** @description Daftar sesi aktif akun admin pemanggil. */
+        AdminSessionListDto: {
+            /**
+             * @description ID daftar.
+             * @example 01a2008d-7400-7000-8000-0000000000e2
+             */
+            session_list_id: string;
+            /** @description Sesi aktif, urut terakhir aktif terbaru; kosong kecuali `ready`. */
+            sessions: components["schemas"]["AdminSessionDto"][];
+            /** @description Keadaan daftar. */
+            state: components["schemas"]["AdminSessionListStateDto"];
+        };
+        /** @description Bentuk dokumentasi respons daftar sesi admin (200). */
+        AdminSessionListEnvelope: {
+            data: components["schemas"]["AdminSessionListDto"];
+            metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /**
+         * @description Keadaan daftar sesi.
+         * @enum {string}
+         */
+        AdminSessionListStateDto: "pending" | "ready" | "expired" | "failed";
         /**
          * @description Status akun admin.
          * @enum {string}
@@ -19434,6 +19599,254 @@ export interface operations {
                 };
             };
             /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    admin_session_list_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Diterima: daftar sedang dibuat (`pending`). */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminSessionListAcceptedEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah atau dari realm lain, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Akun bukan admin Ruang Sehat atau tidak memegang sub-peran apa pun. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Lebih dari 10 permintaan per menit untuk akun ini (1006); coba lagi sebentar lagi. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia; coba lagi. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    admin_session_list_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID daftar (UUID) dari `POST /backoffice/v1/me/session-lists`. */
+                session_list_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Keadaan daftar; sesi hanya untuk `ready`. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminSessionListEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah atau dari realm lain, sesi dicabut, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Akun bukan admin Ruang Sehat atau tidak memegang sub-peran apa pun. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Daftar tidak ada atau bukan milik akun ini (3001). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    admin_other_sessions_end: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Diterima: sesi lain diakhiri. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminSessionEndAcceptedEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah atau dari realm lain, sesi dicabut, akun nonaktif, atau autentikasi terakhir lebih dari 5 menit lalu (2008: masuk ulang lalu kirim ulang). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Akun bukan admin Ruang Sehat atau tidak memegang sub-peran apa pun. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Lebih dari 10 pengakhiran sesi per menit untuk akun ini, satu sesi dan semua sesi lain dihitung bersama (1006); coba lagi sebentar lagi. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia; coba lagi. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    admin_session_end: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID sesi dari daftar sesi. */
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Diterima: sesi diakhiri. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminSessionEndAcceptedEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah atau dari realm lain, sesi dicabut, akun nonaktif, atau autentikasi terakhir lebih dari 5 menit lalu (2008: masuk ulang lalu kirim ulang). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Akun bukan admin Ruang Sehat atau tidak memegang sub-peran apa pun. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Sesi tidak ada di daftar sesi akun ini 10 menit terakhir, atau milik akun lain (3001). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Sesi yang sedang dipakai (1001, field `session_id`, kode `current_session`): pakai keluar. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Lebih dari 10 pengakhiran sesi per menit untuk akun ini, satu sesi dan semua sesi lain dihitung bersama (1006); coba lagi sebentar lagi. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia; coba lagi. */
             503: {
                 headers: {
                     [name: string]: unknown;

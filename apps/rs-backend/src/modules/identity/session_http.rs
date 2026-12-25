@@ -5,8 +5,8 @@
 use super::error::SessionError;
 use super::policy;
 use super::session_list::{
-    self as use_case, SessionAction, SessionApp, SessionDeps, SessionListState, SessionListView,
-    SessionView,
+    self as use_case, SessionAction, SessionApp, SessionChannel, SessionDeps, SessionListState,
+    SessionListView, SessionView,
 };
 use crate::app::AppState;
 use crate::http_support::{ApiFailure, ApiSuccess, ClientAddr};
@@ -119,7 +119,8 @@ impl SessionDto {
             session_id: v.session_id,
             app: match v.app {
                 SessionApp::PatientApp => SessionAppDto::PatientApp,
-                SessionApp::Other => SessionAppDto::Other,
+                // Sesi Back Office tidak mungkin ada di realm `pasien`; kontrak pasien tidak berubah.
+                SessionApp::Backoffice | SessionApp::Other => SessionAppDto::Other,
             },
             ip_address: v.ip_address,
             is_current: v.is_current,
@@ -179,6 +180,7 @@ fn fail(state: &AppState, cid: CorrelationId, e: SessionError) -> Response {
 
 fn deps<'a>(state: &'a AppState, cid: CorrelationId, addr: &ClientAddr) -> SessionDeps<'a> {
     SessionDeps {
+        channel: SessionChannel::Patient,
         pool: state.pool(),
         clock: state.clock(),
         correlation_id: cid,

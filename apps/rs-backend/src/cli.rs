@@ -1029,9 +1029,17 @@ fn run_worker(config: WorkerConfig) -> ExitCode {
                 None => std::future::pending::<()>().await,
             }
         };
+        // Pengawas umur potret daftar sesi (US-110, TD-700): perulangan terpisah dari putaran worker IdP, sehingga
+        // penyapu yang berhenti (worker IdP macet atau tidak menyala) tetap memicu `idp_session_list_stale`. Hanya
+        // membaca; aman dijalankan semua instans worker.
+        let session_watch_loop = crate::modules::identity::api::run_session_list_watch(
+            shared.clone(),
+            crate::modules::identity::api::SESSION_LIST_WATCH_INTERVAL,
+        );
         tokio::select! {
             () = run_puller(settings, client, Arc::clone(&clock), directory) => {}
             () = idp_loop => {}
+            () = session_watch_loop => {}
             () = notice_loop => {}
             () = notification_loop => {}
             () = corporate_notification_loop => {}

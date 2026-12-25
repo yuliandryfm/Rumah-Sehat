@@ -20,7 +20,9 @@
 //! Pengecualian (dicatat di KEPUTUSAN-1850):
 //! - Tanpa syarat aplikasi (`Session`): profil sesi `GET /me` (menentukan aplikasi dan menu) dan dua ringkasan Beranda
 //!   (`work-queue-summary`, `me/decision-summary`) yang menyaring sendiri antrean dan keputusan menurut aplikasi
-//!   pemanggil (modul `identity::admin_home`).
+//!   pemanggil (modul `identity::admin_home`). US-110 bagian Back Office: perangkat dan sesi aktif akun pemanggil
+//!   sendiri (`me/session-lists`, `me/sessions/*`), karena yang dikelola hanya sesi akunnya, bukan data aplikasi mana
+//!   pun.
 //! - Dua bacaan bersama (`AnyOf`): daftar jenis layanan (`GET /service-types`, dibaca layar Master jenis layanan dan
 //!   Layanan dan harga rekanan) dan detail invoice korporat (`GET /corporate-invoices/{id}`, dibaca layar Invoice
 //!   korporat dan Mutasi bank).
@@ -85,7 +87,10 @@ const BY_PREFIX: &[(&str, AdminApp)] = &[
 pub(crate) fn backoffice_app_scope(method: &str, path: &str) -> Option<AdminAppScope> {
     let rest = path.strip_prefix(PREFIX)?;
     match (method, rest) {
-        ("GET", "me" | "me/decision-summary" | "work-queue-summary") => {
+        ("GET", "me" | "me/decision-summary" | "work-queue-summary")
+        | ("POST", "me/session-lists" | "me/sessions/end-others")
+        | ("GET", "me/session-lists/{session_list_id}")
+        | ("DELETE", "me/sessions/{session_id}") => {
             return Some(AdminAppScope::Session);
         }
         ("GET", "service-types") => {
@@ -117,6 +122,18 @@ mod tests {
         assert_eq!(backoffice_app_scope("GET", "/backoffice/v1/unknown"), None);
         assert_eq!(backoffice_app_scope("GET", "/patient/v1/me"), None);
         assert_eq!(backoffice_app_scope("POST", "/backoffice/v1/me"), None);
+        // US-110: hanya metode yang benar-benar ada pada rute sesi aktif yang tanpa syarat aplikasi.
+        assert_eq!(
+            backoffice_app_scope(
+                "DELETE",
+                "/backoffice/v1/me/session-lists/{session_list_id}"
+            ),
+            None
+        );
+        assert_eq!(
+            backoffice_app_scope("GET", "/backoffice/v1/me/sessions/{session_id}"),
+            None
+        );
     }
 
     #[test]

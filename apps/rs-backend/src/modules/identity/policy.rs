@@ -14,6 +14,14 @@ pub(super) fn patient() -> Policy {
     Policy::patient()
 }
 
+/// Perangkat dan sesi aktif akun admin pemanggil sendiri (`/backoffice/v1/me/session-lists`,
+/// `/backoffice/v1/me/sessions/*`, US-110 bagian Back Office): setiap admin Ruang Sehat yang memegang minimal satu
+/// sub-peran, tanpa syarat aplikasi Back Office (yang dikelola hanya sesi akunnya sendiri; pola profil sesi
+/// `GET /backoffice/v1/me`, KEPUTUSAN-620). Token realm lain `401`, admin tanpa sub-peran `403`.
+pub(super) fn own_sessions_admin() -> Policy {
+    Policy::rs_admin(&AdminSubRole::ALL)
+}
+
 /// Kelola akun admin dan sub-peran (`/backoffice/v1/admin-accounts`, US-208): hanya Super Admin (PRD §7.5
 /// `[UP-18]`). Sub-peran lain dijawab `403`, token realm lain `401`. Use case membaca ulang hak Super Admin
 /// dari database (M-13), jadi cache yang basi tidak cukup untuk lolos.

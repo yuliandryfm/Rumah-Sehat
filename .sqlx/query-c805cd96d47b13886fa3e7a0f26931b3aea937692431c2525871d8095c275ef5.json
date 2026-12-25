@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT floor(EXTRACT(EPOCH FROM now() - min(r.created_at)))::bigint AS age FROM app.idp_session_list_entry e JOIN app.idp_session_request r ON r.id = e.request_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "age",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "c805cd96d47b13886fa3e7a0f26931b3aea937692431c2525871d8095c275ef5"
+}

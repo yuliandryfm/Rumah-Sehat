@@ -9,6 +9,7 @@ import {
   buatKlienPesanan,
   type BerkasKehadiran,
   type DaftarRingkasanHasil,
+  type DetailRingkasanHasil,
   type DetailPesanan,
   type KlienPesanan,
 } from "../../lib/pesanan/klien.ts";
@@ -16,8 +17,10 @@ import {
   TEKS_RINGKASAN_TIDAK_TERSEDIA,
   adaRingkasanHasil,
   labelKesimpulanHasil,
+  ruteDetailRingkasanHasil,
   ruteRingkasanHasilPesanan,
 } from "../../lib/pesanan/model.ts";
+import { DetailRingkasanHasilPeserta } from "./DetailRingkasanHasilPeserta.tsx";
 import { RingkasanHasilPesanan } from "./RingkasanHasilPesanan.tsx";
 
 beforeAll(() => {
@@ -53,6 +56,7 @@ const klien = (o: Partial<KlienPesanan>): KlienPesanan => ({
   kehadiran: tidakDipakai,
   unduhKehadiran: tidakDipakai,
   ringkasanHasil: tidakDipakai,
+  ringkasanHasilPeserta: tidakDipakai,
   unduhRingkasanHasil: tidakDipakai,
   ...o,
 });
@@ -248,5 +252,81 @@ describe("RingkasanHasilPesanan (US-1914)", () => {
     expect(n.ok && n.data.namaBerkas).toBe("ringkasan-hasil.csv");
     ekspor = { ...ekspor, content_type: "text/html" };
     expect(await k.unduhRingkasanHasil(ID)).toMatchObject({ ok: false, status: 502 });
+  });
+});
+
+describe("DetailRingkasanHasilPeserta (US-1914 AC2, TD-1527)", () => {
+  const rinci = (o: Partial<DetailRingkasanHasil> = {}): DetailRingkasanHasil => ({
+    participant_id: P1,
+    full_name: "Andi Wijaya",
+    employee_number: "KRY-001",
+    conclusion: "fit_with_notes",
+    ...o,
+  });
+
+  test("rute detail ter-encode; daftar menautkan hanya peserta yang kesimpulannya terbuka", async () => {
+    expect(ruteDetailRingkasanHasil("../x", "a/b")).toBe("/pesanan/..%2Fx/ringkasan-hasil/a%2Fb");
+    render(<RingkasanHasilPesanan csrfToken="c" id={ID} klien={klien({ detail: () => ok(terjadwal), ringkasanHasil: () => ok(daftar()) })} />, dalamMain);
+    const tabel = await screen.findByRole("table", { name: "Ringkasan hasil peserta" });
+    expect(within(tabel).getByRole("link", { name: "Andi Wijaya" }).getAttribute("href")).toBe(`/pesanan/${ID}/ringkasan-hasil/${P1}`);
+    // Peserta tanpa kesimpulan tidak ditautkan: tidak ada percobaan buka yang pasti ditolak.
+    expect(within(tabel).queryByRole("link", { name: "Budi Santoso" })).toBeNull();
+    expect(within(tabel).queryByRole("link", { name: "Citra Dewi" })).toBeNull();
+  });
+
+  // trace: brief KR-39 (teks netral tanpa warna/ikon penilaian), US-1914 AC3, AC7
+  test("kesimpulan tampil sebagai teks netral tanpa badge, ikon, warna penilaian, atau hasil lengkap", async () => {
+    const ringkasanHasilPeserta = vi.fn(() => ok(rinci()));
+    const { container } = render(<DetailRingkasanHasilPeserta csrfToken="c" id={ID} pesertaId={P1} klien={klien({ ringkasanHasilPeserta })} />, dalamMain);
+    expect(await screen.findByRole("heading", { level: 1, name: "Andi Wijaya" })).toBeTruthy();
+    expect(ringkasanHasilPeserta).toHaveBeenCalledWith(ID, P1);
+    expect(screen.getByText("Fit dengan catatan")).toBeTruthy();
+    expect(screen.getByText("Dibagikan atas persetujuan peserta")).toBeTruthy();
+    expect(screen.getByText("KRY-001")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Ringkasan hasil" }).getAttribute("aria-current")).toBe("page");
+    expect(screen.getByRole("link", { name: "Kembali ke ringkasan hasil" }).getAttribute("href")).toBe(`/pesanan/${ID}/ringkasan-hasil`);
+    expect(container.querySelector(".rs-badge, svg, [class*='success'], [class*='danger'], [class*='warning']")).toBeNull();
+    expect(container.textContent).not.toMatch(/PDF|diagnosis|persen|%|nilai lab|tindak lanjut/i);
+    expect(screen.queryByRole("checkbox")).toBeNull();
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(await pelanggaranA11y(container)).toEqual([]);
+  });
+
+  test.each([
+    ["tanpa persetujuan, ditarik, atau belum ada ringkasan", null as DetailRingkasanHasil["conclusion"]],
+    ["nilai tak dikenal dari server", "diabetes" as DetailRingkasanHasil["conclusion"]],
+  ])("jawaban seragam untuk %s: Ringkasan tidak tersedia, tanpa petunjuk sebab", async (_n, conclusion) => {
+    const { container } = render(
+      <DetailRingkasanHasilPeserta csrfToken="c" id={ID} pesertaId={P2} klien={klien({ ringkasanHasilPeserta: () => ok(rinci({ participant_id: P2, full_name: "Budi Santoso", employee_number: null, conclusion })) })} />,
+      dalamMain,
+    );
+    expect(await screen.findByRole("heading", { level: 1, name: "Budi Santoso" })).toBeTruthy();
+    expect(screen.getAllByText("Ringkasan tidak tersedia").length).toBeGreaterThan(0);
+    expect(screen.queryByText("Dibagikan atas persetujuan peserta")).toBeNull();
+    expect(screen.queryByText(/Fit|Tidak fit/)).toBeNull();
+    expect(container.textContent).not.toMatch(/menarik persetujuan:|ditarik oleh|belum menyetujui:/i);
+  });
+
+  test("404 = Data tidak ditemukan; 409 belum terjadwal = belum tersedia; sesi berakhir diarahkan; galat lain pesan umum", async () => {
+    const { unmount } = render(<DetailRingkasanHasilPeserta csrfToken="c" id={ID} pesertaId={P3} klien={klien({ ringkasanHasilPeserta: () => Promise.resolve(galat(404, null)) })} />, dalamMain);
+    expect(await screen.findByText("Data tidak ditemukan")).toBeTruthy();
+    unmount();
+    const b = render(
+      <DetailRingkasanHasilPeserta csrfToken="c" id={ID} pesertaId={P1} klien={klien({ ringkasanHasilPeserta: () => Promise.resolve(galat(409, amplopGalat(RC.ringkasanHasilBelumTersedia))) })} />,
+      dalamMain,
+    );
+    expect(await screen.findByText("Ringkasan hasil belum tersedia")).toBeTruthy();
+    b.unmount();
+    const arahkan = vi.fn();
+    const c = render(
+      <DetailRingkasanHasilPeserta csrfToken="c" id={ID} pesertaId={P1} arahkan={arahkan} klien={klien({ ringkasanHasilPeserta: () => Promise.resolve(galat(401, null)) })} />,
+      dalamMain,
+    );
+    await waitFor(() => {
+      expect(arahkan).toHaveBeenCalled();
+    });
+    c.unmount();
+    render(<DetailRingkasanHasilPeserta csrfToken="c" id={ID} pesertaId={P1} klien={klien({ ringkasanHasilPeserta: () => Promise.resolve(galat(503, null)) })} />, dalamMain);
+    expect(await screen.findByText("Ringkasan hasil tidak dapat dimuat")).toBeTruthy();
   });
 });

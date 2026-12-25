@@ -168,7 +168,7 @@ pub struct OpsApiDoc;
         (name = "data-subject-request", description = "Permintaan hak subjek data UU PDP oleh Petugas PDP: antrean menurut batas waktu, detail, mulai proses, dan keputusan dengan tanggapan (US-1603)"),
         (name = "audit-log", description = "Halaman Audit Log, hanya baca, untuk Auditor dan Super Admin (US-1502)"),
         (name = "admin-accounts", description = "Kelola akun admin dan sub-peran, hanya Super Admin (US-208)"),
-        (name = "session", description = "Profil sesi admin untuk menu sesuai sub-peran (TD-89)"),
+        (name = "session", description = "Profil sesi admin untuk menu sesuai sub-peran (TD-89) serta perangkat dan sesi aktif akun sendiri (US-110)"),
         (name = "staff-home", description = "Beranda staf: angka antrean kerja dan keputusan Anda 7 hari per sub-peran (CR-055)"),
         (name = "payment-fee", description = "Tarif biaya layanan pembayaran per metode untuk segmen korporat dan pasien, diatur Keuangan (US-1927, ADR-036 butir 5; TD-749(g), AB-12)"),
         (name = "payment-refund", description = "Antrean Keuangan dana pasien yang perlu dikembalikan secara manual (RF-12, RF-13, RF-14) sampai mesin refund ada (TD-1205, KEPUTUSAN-2029)"),

@@ -24,6 +24,11 @@
 //!
 //! "Sesi ini" tidak diakhiri lewat endpoint ini: `422` dan aplikasi memakai keluar (US-103 AC5, AC4). Tidak ada token,
 //! alamat IP, atau ID sesi di log; audit hanya nama field (ADR-005).
+//!
+//! Bagian Back Office (US-110, realm `admin`, [`SessionChannel::Backoffice`]): use case yang sama dipakai
+//! `/backoffice/v1/me/session-lists` dan `/backoffice/v1/me/sessions/*` (`admin_session_http`). Kanal menetapkan realm
+//! niat, jenis akun yang diterima, aktor dan sumber audit, serta klien Keycloak yang ditandai sebagai aplikasinya;
+//! principal berjenis akun lain ditolak sebelum tulisan apa pun walaupun kebijakan rute sudah menyaringnya.
 
 use super::domain::IdpRealm;
 use super::error::SessionError;
@@ -40,7 +45,7 @@ use audit::{
     Actor, AuditContext, AuditEvent, AuditedTxError, Code, EventCode, FieldChange, FieldRule,
     ObjectPolicy, ObjectRef, Outcome, Source, SourceComponent, in_audited_tx,
 };
-use authz::Principal;
+use authz::{AccountType, Principal};
 use envelope::FieldError;
 use foundation::{Clock, CorrelationId, FixedClock, Uuid, new_id};
 use sqlx::PgPool;
@@ -50,15 +55,61 @@ use time::OffsetDateTime;
 
 /// Klien Keycloak aplikasi pasien (`infra/keycloak/realms/pasien.json`).
 const PATIENT_APP_CLIENT: &str = super::email_change::PATIENT_APP_CLIENT;
+/// Klien Keycloak BFF Back Office (`infra/keycloak/realms/admin.json`).
+const BACKOFFICE_CLIENT: &str = "rs-backoffice-bff";
 const ENDED_ACTION: &str = "session_ended_from_list";
 
 /// Objek E-03: akun pemanggil; sesi yang diakhiri hanya nama field (tanpa ID sesi, ADR-005).
 static SESSION_OBJECT: ObjectPolicy =
     ObjectPolicy::non_clinical("account", &[FieldRule::name_only("idp_session")]);
 
+/// Kanal pemakai layar "Perangkat dan sesi aktif" (US-110).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SessionChannel {
+    /// Aplikasi pasien (realm `pasien`, `/patient/v1`).
+    Patient,
+    /// Back Office admin Ruang Sehat (realm `admin`, `/backoffice/v1/me`).
+    Backoffice,
+}
+
+impl SessionChannel {
+    /// Realm Keycloak niat worker.
+    pub fn realm(self) -> IdpRealm {
+        match self {
+            Self::Patient => IdpRealm::Pasien,
+            Self::Backoffice => IdpRealm::Admin,
+        }
+    }
+
+    /// Jenis akun pemanggil yang diterima kanal ini.
+    fn account_type(self) -> AccountType {
+        match self {
+            Self::Patient => AccountType::Patient,
+            Self::Backoffice => AccountType::RsAdmin,
+        }
+    }
+
+    /// Kode jenis aktor niat dan audit.
+    fn actor_type(self) -> &'static str {
+        match self {
+            Self::Patient => "patient",
+            Self::Backoffice => "rs_admin",
+        }
+    }
+
+    fn source(self) -> SourceComponent {
+        match self {
+            Self::Patient => SourceComponent::PatientApp,
+            Self::Backoffice => SourceComponent::Backoffice,
+        }
+    }
+}
+
 /// Dependensi per permintaan.
 #[derive(Clone, Copy)]
 pub struct SessionDeps<'a> {
+    /// Kanal pemanggil (realm niat, aktor, dan sumber audit).
+    pub channel: SessionChannel,
     /// Pool role aplikasi.
     pub pool: &'a PgPool,
     /// Jam server.
@@ -91,13 +142,14 @@ pub const SESSION_ACTION_BUDGET: RateBudget = RateBudget {
 /// Aksi sesi yang dibatasi.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SessionAction {
-    /// `POST /patient/v1/session-lists`.
+    /// `POST /patient/v1/session-lists` dan `POST /backoffice/v1/me/session-lists`.
     List,
-    /// `DELETE /patient/v1/sessions/{id}` dan `POST /patient/v1/sessions/end-others` (anggaran bersama).
+    /// Akhiri satu sesi dan akhiri semua sesi lain (anggaran bersama), di kedua kanal.
     End,
 }
 
-/// Pembatas laju aksi sesi pasien (TD-699), dipasang di `AppState`.
+/// Pembatas laju aksi sesi per akun (TD-699), dipasang di `AppState` dan dipakai kedua kanal (kunci ID akun; akun
+/// pasien dan akun admin selalu berbeda baris).
 #[derive(Debug)]
 pub struct SessionLimits {
     list: RateLimiter<Uuid>,
@@ -161,6 +213,8 @@ pub enum SessionListState {
 pub enum SessionApp {
     /// Aplikasi pasien (`rs-pasien-mobile`).
     PatientApp,
+    /// Back Office (`rs-backoffice-bff`).
+    Backoffice,
     /// Klien lain atau tidak tercatat.
     Other,
 }
@@ -217,18 +271,44 @@ fn current_session(principal: &Principal) -> Result<String, SessionError> {
         .ok_or_else(|| unavailable("session_id_missing"))
 }
 
-fn intent(principal: &Principal, kind: IdpJobKind, cid: CorrelationId) -> IntentRequest {
+/// Principal harus berjenis akun kanal (lapis kedua di belakang kebijakan rute): akun realm lain tidak pernah
+/// membuat niat untuk realm kanal ini.
+fn ensure_channel(deps: &SessionDeps<'_>, principal: &Principal) -> Result<(), SessionError> {
+    if principal.account_type() == deps.channel.account_type() {
+        Ok(())
+    } else {
+        Err(unavailable("channel_account_type_mismatch"))
+    }
+}
+
+fn intent(
+    channel: SessionChannel,
+    principal: &Principal,
+    kind: IdpJobKind,
+    cid: CorrelationId,
+) -> IntentRequest {
     IntentRequest {
         account_id: principal.account_id(),
-        realm: IdpRealm::Pasien,
+        realm: channel.realm(),
         kind,
         purpose: IntentPurpose::UserRequest,
         origin_intent_id: None,
         actor: IntentActor {
-            actor_type: "patient",
+            actor_type: channel.actor_type(),
             account_id: Some(principal.account_id()),
         },
         correlation_id: cid,
+    }
+}
+
+/// Aplikasi dari `clientId` sesi.
+fn app_of(client_ids: &[String]) -> SessionApp {
+    if client_ids.iter().any(|c| c == PATIENT_APP_CLIENT) {
+        SessionApp::PatientApp
+    } else if client_ids.iter().any(|c| c == BACKOFFICE_CLIENT) {
+        SessionApp::Backoffice
+    } else {
+        SessionApp::Other
     }
 }
 
@@ -237,6 +317,7 @@ pub async fn request_session_list(
     deps: &SessionDeps<'_>,
     principal: &Principal,
 ) -> Result<Uuid, SessionError> {
+    ensure_channel(deps, principal)?;
     let current = current_session(principal)?;
     let mut tx = deps
         .pool
@@ -252,7 +333,12 @@ pub async fn request_session_list(
     }
     let intent_id = record_intent(
         &mut tx,
-        &intent(principal, IdpJobKind::ListSessions, deps.correlation_id),
+        &intent(
+            deps.channel,
+            principal,
+            IdpJobKind::ListSessions,
+            deps.correlation_id,
+        ),
         deps.clock,
     )
     .await
@@ -280,6 +366,7 @@ pub async fn session_list(
     principal: &Principal,
     session_list_id: Uuid,
 ) -> Result<SessionListView, SessionError> {
+    ensure_channel(deps, principal)?;
     let row = repo::list_request(deps.pool, session_list_id, principal.account_id())
         .await
         .map_err(|_| unavailable("list_lookup"))?
@@ -299,11 +386,7 @@ pub async fn session_list(
             .map_err(|_| unavailable("entries"))?
             .into_iter()
             .map(|e| SessionView {
-                app: if e.client_ids.iter().any(|c| c == PATIENT_APP_CLIENT) {
-                    SessionApp::PatientApp
-                } else {
-                    SessionApp::Other
-                },
+                app: app_of(&e.client_ids),
                 is_current: e.idp_session_id == me,
                 session_id: e.idp_session_id,
                 ip_address: e.ip_address,
@@ -335,7 +418,25 @@ fn audit_ctx(deps: &SessionDeps<'_>) -> Result<AuditContext, SessionError> {
         .ok_or_else(|| unavailable("client_ip_missing"))?;
     Ok(AuditContext::new(
         deps.correlation_id,
-        Source::component(SourceComponent::PatientApp).ip(ip),
+        Source::component(deps.channel.source()).ip(ip),
+    ))
+}
+
+/// Aktor E-03: akun pemanggil; admin Ruang Sehat beserta sub-perannya saat aksi (PRD §7.2).
+fn actor(channel: SessionChannel, principal: &Principal) -> Result<Actor, SessionError> {
+    let code = |s: &str| Code::new(s).map_err(|_| unavailable("audit_code"));
+    let roles = match channel {
+        SessionChannel::Patient => Vec::new(),
+        SessionChannel::Backoffice => principal
+            .sub_roles()
+            .iter()
+            .map(|r| code(r.as_str()))
+            .collect::<Result<_, _>>()?,
+    };
+    Ok(Actor::account(
+        principal.account_id(),
+        code(channel.actor_type())?,
+        roles,
     ))
 }
 
@@ -346,13 +447,13 @@ enum Work {
     Stage(&'static str),
 }
 
-/// E-03 "diakhiri dari daftar sesi" (AC8): pelaku pasien, objek akunnya, hanya nama field sesi (tanpa ID sesi).
-fn ended_event(account_id: Uuid, ctx: &AuditContext) -> Result<AuditEvent, Work> {
+/// E-03 "diakhiri dari daftar sesi" (AC8): pelaku pemilik akun, objek akunnya, hanya nama field sesi (tanpa ID sesi).
+fn ended_event(actor: &Actor, account_id: Uuid, ctx: &AuditContext) -> Result<AuditEvent, Work> {
     let code = |s: &str| Code::new(s).map_err(|_| Work::Stage("audit_code"));
     Ok(AuditEvent::new(
         EventCode::E03,
         code(ENDED_ACTION)?,
-        Actor::account(account_id, code("patient")?, Vec::new()),
+        actor.clone(),
         ObjectRef::with_uuid(&SESSION_OBJECT, account_id),
     )
     .outcome(Outcome::success())
@@ -361,12 +462,16 @@ fn ended_event(account_id: Uuid, ctx: &AuditContext) -> Result<AuditEvent, Work>
 }
 
 /// E-03 hasil gagal `no_listed_session`: "akhiri semua sesi lain" tanpa sesi lain di potret.
-fn nothing_listed_event(account_id: Uuid, ctx: &AuditContext) -> Result<AuditEvent, Work> {
+fn nothing_listed_event(
+    actor: &Actor,
+    account_id: Uuid,
+    ctx: &AuditContext,
+) -> Result<AuditEvent, Work> {
     let code = |s: &str| Code::new(s).map_err(|_| Work::Stage("audit_code"));
     Ok(AuditEvent::new(
         EventCode::E03,
         code(ENDED_ACTION)?,
-        Actor::account(account_id, code("patient")?, Vec::new()),
+        actor.clone(),
         ObjectRef::with_uuid(&SESSION_OBJECT, account_id),
     )
     .outcome(Outcome::failure(code("no_listed_session")?))
@@ -397,6 +502,7 @@ pub async fn end_session(
     raw_session_id: &str,
 ) -> Result<(), SessionError> {
     // Bentuk di luar pola tidak mungkin ada di potret: sama dengan tidak ditemukan (KU-03).
+    ensure_channel(deps, principal)?;
     if !valid_user_id(raw_session_id) {
         return Err(SessionError::NotFound);
     }
@@ -413,7 +519,13 @@ pub async fn end_session(
     let ctx = audit_ctx(deps)?;
     let me = principal.account_id();
     let target = raw_session_id.to_owned();
-    let req = intent(principal, IdpJobKind::EndSession, deps.correlation_id);
+    let req = intent(
+        deps.channel,
+        principal,
+        IdpJobKind::EndSession,
+        deps.correlation_id,
+    );
+    let who = actor(deps.channel, principal)?;
     let tx_ctx = ctx.clone();
     let result = in_audited_tx(deps.pool, deps.clock, move |conn| {
         Box::pin(async move {
@@ -448,7 +560,7 @@ pub async fn end_session(
             )
             .await
             .map_err(|_| Work::Stage("request"))?;
-            Ok((vec![rec], vec![ended_event(me, &tx_ctx)?]))
+            Ok((vec![rec], vec![ended_event(&who, me, &tx_ctx)?]))
         })
     })
     .await;
@@ -469,6 +581,7 @@ pub async fn end_other_sessions(
     deps: &SessionDeps<'_>,
     principal: &Principal,
 ) -> Result<usize, SessionError> {
+    ensure_channel(deps, principal)?;
     let now = deps.clock.now();
     crate::modules::corporate::api::require_recent_authentication(principal, now)
         .map_err(|_| SessionError::ReauthRequired)?;
@@ -478,7 +591,13 @@ pub async fn end_other_sessions(
         .ok_or_else(|| unavailable("revocations_not_configured"))?;
     let ctx = audit_ctx(deps)?;
     let me = principal.account_id();
-    let req = intent(principal, IdpJobKind::EndOtherSessions, deps.correlation_id);
+    let req = intent(
+        deps.channel,
+        principal,
+        IdpJobKind::EndOtherSessions,
+        deps.correlation_id,
+    );
+    let who = actor(deps.channel, principal)?;
     let tx_ctx = ctx.clone();
     let result = in_audited_tx(deps.pool, deps.clock, move |conn| {
         Box::pin(async move {
@@ -500,7 +619,7 @@ pub async fn end_other_sessions(
                     .await
                     .map_err(|_| Work::Stage("revocation"))?,
                 );
-                events.push(ended_event(me, &tx_ctx)?);
+                events.push(ended_event(&who, me, &tx_ctx)?);
             }
             let intent_id = record_intent(conn, &req, &FixedClock::new(now))
                 .await
@@ -520,7 +639,7 @@ pub async fn end_other_sessions(
             if events.is_empty() {
                 // Tidak ada sesi lain di potret: permintaan tetap tercatat (E-03 hasil gagal, tanpa sesi yang dicabut
                 // seketika); worker mengakhiri sesi lain yang ditemukannya di Keycloak (E-10 hasil job).
-                events.push(nothing_listed_event(me, &tx_ctx)?);
+                events.push(nothing_listed_event(&who, me, &tx_ctx)?);
             }
             Ok((recs, events))
         })

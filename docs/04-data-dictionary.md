@@ -486,7 +486,7 @@ Hak: kelas O menyempit, `rs_app` S, I, D tanpa UPDATE. Perubahan terkait di migr
 
 #### A1.14 `idp_session_request` (O)
 
-Permintaan daftar atau pengakhiran sesi aktif oleh pemilik akun pasien (US-110 bagian pasien; ADR-030 amandemen 2026-12-13). Satu baris per niat `list_sessions`, `end_session`, atau `end_other_sessions` bertujuan `user_request`. Migrasi `20261213100000_identity_session_request.sql`.
+Permintaan daftar atau pengakhiran sesi aktif oleh pemilik akun pasien (US-110 bagian pasien; ADR-030 amandemen 2026-12-13) dan, sejak migrasi `20261225430000`, admin Ruang Sehat (US-110 bagian Back Office, realm `admin`). Satu baris per niat `list_sessions`, `end_session`, atau `end_other_sessions` bertujuan `user_request`. Migrasi `20261213100000_identity_session_request.sql`.
 
 | Kolom | Tipe | Null | Kunci | Sensitivitas | Keterangan |
 | --- | --- | --- | --- | --- | --- |
@@ -512,7 +512,7 @@ Potret satu sesi dari `GET users/{id}/sessions` Keycloak, ditulis worker IdP di 
 | last_access_at | timestamptz | ya | | — | `lastAccess` Keycloak |
 | client_ids | text[] | tidak | | — | `clientId` pemakai sesi, paling banyak 20 |
 
-Hak A1.14–A1.15: `rs_app` S, I, D tanpa U (pengecualian kelas O, preseden A1.10–A1.13; review DBA US-110): `created_at` hanya dipaksa jam server saat INSERT, sehingga UPDATE dapat memperpanjang bukti kepemilikan atau menahan alamat IP dari penyapu, dan entri dapat dipindah ke daftar lain lewat `request_id`. Umur pakai (pola A1.9, bukan retensi ADR-013): penyapu di putaran worker IdP menghapus entri A1.15 yang permintaannya lebih tua dari 10 menit, lalu permintaan A1.14 lebih tua dari 24 jam tanpa entri dan tanpa niat `pending`, masing-masing paling banyak 500 baris per putaran. Perubahan terkait di migrasi yang sama: CHECK `idp_provisioning_intent` menambah operasi `list_sessions` dan `end_session` dengan tujuan `user_request` (realm `pasien` saja), `end_other_sessions` boleh bertujuan `user_request` tanpa niat asal. Pencabutan dari layar sesi memakai alasan baru `user_revoke` di A1.4 (CHECK `ck_session_revocation_reason_code` diperluas di migrasi yang sama; `admin_revoke` tetap khusus admin), berumur 90 hari (≥ `ssoSessionMaxLifespan` realm `pasien`).
+Hak A1.14–A1.15: `rs_app` S, I, D tanpa U (pengecualian kelas O, preseden A1.10–A1.13; review DBA US-110): `created_at` hanya dipaksa jam server saat INSERT, sehingga UPDATE dapat memperpanjang bukti kepemilikan atau menahan alamat IP dari penyapu, dan entri dapat dipindah ke daftar lain lewat `request_id`. Umur pakai (pola A1.9, bukan retensi ADR-013): penyapu di putaran worker IdP menghapus entri A1.15 yang permintaannya lebih tua dari 10 menit, lalu permintaan A1.14 lebih tua dari 24 jam tanpa entri dan tanpa niat `pending`, masing-masing paling banyak 500 baris per putaran. Perubahan terkait di migrasi yang sama: CHECK `idp_provisioning_intent` menambah operasi `list_sessions` dan `end_session` dengan tujuan `user_request` (realm `pasien`; sejak migrasi `20261225430000` juga realm `admin` untuk US-110 bagian Back Office, realm `korporat` dan `nakes` tetap ditolak), `end_other_sessions` boleh bertujuan `user_request` tanpa niat asal. Pencabutan dari layar sesi memakai alasan baru `user_revoke` di A1.4 (CHECK `ck_session_revocation_reason_code` diperluas di migrasi yang sama; `admin_revoke` tetap khusus admin), berumur 90 hari (≥ `ssoSessionMaxLifespan` realm `pasien`).
 
 #### A1.16 `patient_factor_reset_request` (O)
 

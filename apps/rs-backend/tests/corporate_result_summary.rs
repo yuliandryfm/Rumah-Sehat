@@ -1487,3 +1487,116 @@ async fn recording_rejects_unscheduled_early_and_malformed_requests_without_effe
     assert!(w.summary_rows(later.order).await.is_empty());
     assert!(w.summary_rows(unpaid.order).await.is_empty());
 }
+
+// trace: US-1914 AC2, AC8; TD-1901; ADR-028 butir 3. Peserta yang sudah dihapus atau dianonimkan: detail menjawab
+// persis seperti daftar ringkasan dan rekap kehadiran (baris snapshot pesanan tetap tampil dengan isinya), tetapi
+// kesimpulan tidak pernah dibuka walau persetujuan terakhirnya `granted`; percobaan tercatat E-05 gagal.
+#[tokio::test]
+async fn detail_of_deleted_or_anonymized_participant_matches_list_and_attendance_and_never_discloses()
+ {
+    let w = world().await;
+    let (c, b, cs) = w.scheduled_order().await;
+    let hapus = w
+        .member(&c, b.order, "Hapus Ringkasan", Some("EMP-H1"))
+        .await;
+    let anonim = w
+        .member(&c, b.order, "Anonim Ringkasan", Some("EMP-A1"))
+        .await;
+    let aktif = w.member(&c, b.order, "Aktif Ringkasan", None).await;
+    let hapus_p = w.linked(&c, b.order, hapus).await;
+    let anonim_p = w.linked(&c, b.order, anonim).await;
+    let aktif_p = w.linked(&c, b.order, aktif).await;
+    for p in [&hapus_p, &anonim_p, &aktif_p] {
+        w.consent(p, b.order, "granted").await;
+    }
+    let r = w
+        .post(
+            "admin",
+            &cs,
+            &path_record(b.order),
+            &json!({"records": [record(hapus, "fit"), record(anonim, "fit"), record(aktif, "fit")]}),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let r = w
+        .get("korporat", &c.hr, &path_detail(b.order, aktif.participant))
+        .await;
+    assert_eq!(r.json()["data"]["conclusion"], json!("fit"), "{}", r.body);
+
+    // Peserta dihapus (US-1918) dan dianonimkan (pekerja privasi) pada snapshot pesanan.
+    sqlx::query(
+        "UPDATE app.corporate_order_participant SET deleted_at = now(), delete_reason = 'Uji hapus' WHERE id = $1",
+    )
+    .bind(hapus.reference)
+    .execute(&w.owner)
+    .await
+    .unwrap();
+    sqlx::query("UPDATE app.corporate_order_participant SET anonymized_at = now() WHERE id = $1")
+        .bind(anonim.reference)
+        .execute(&w.owner)
+        .await
+        .unwrap();
+
+    let list = w.get("korporat", &c.hr, &path_list(b.order)).await;
+    assert_eq!(list.status, 200, "{}", list.body);
+    let attendance = w
+        .get(
+            "korporat",
+            &c.hr,
+            &format!("/v1/corporate/orders/{}/attendance", b.order),
+        )
+        .await;
+    assert_eq!(attendance.status, 200, "{}", attendance.body);
+    let name_in = |r: &Resp, m: Member| -> Value {
+        r.json()["data"]["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|i| i["participant_id"] == json!(m.participant.to_string()))
+            .unwrap_or_else(|| panic!("peserta tidak ada: {}", r.body))["full_name"]
+            .clone()
+    };
+    for m in [hapus, anonim] {
+        let detail = w
+            .get("korporat", &c.hr, &path_detail(b.order, m.participant))
+            .await;
+        assert_eq!(detail.status, 200, "{}", detail.body);
+        assert_eq!(
+            detail.json()["data"]["full_name"],
+            name_in(&list, m),
+            "detail harus sama dengan daftar"
+        );
+        assert_eq!(
+            detail.json()["data"]["full_name"],
+            name_in(&attendance, m),
+            "detail harus sama dengan tab kehadiran"
+        );
+        assert!(
+            detail.json()["data"]["conclusion"].is_null(),
+            "kesimpulan peserta dihapus/dianonimkan tidak boleh dibuka: {}",
+            detail.body
+        );
+        assert!(conclusion_of(&list, m).is_null());
+        assert!(!detail.body.contains("\"fit\""), "{}", detail.body);
+    }
+    let r = w
+        .get("korporat", &c.hr, &path_detail(b.order, aktif.participant))
+        .await;
+    assert_eq!(r.json()["data"]["conclusion"], json!("fit"));
+    // Ekspor: dua baris itu tetap "Ringkasan tidak tersedia".
+    let r = w.get("korporat", &c.hr, &path_export(b.order)).await;
+    let csv = r.json()["data"]["content"].as_str().unwrap().to_string();
+    assert_eq!(csv.matches("Ringkasan tidak tersedia").count(), 2, "{csv}");
+    // Audit: percobaan detail yang ditolak tercatat gagal bersubjek peserta itu.
+    let viewed = w
+        .events_of(b.order, "corporate_result_summary_viewed")
+        .await;
+    let denied: Vec<Vec<String>> = viewed
+        .iter()
+        .filter(|e| e["outcome"] == json!("failure"))
+        .map(subjects)
+        .collect();
+    assert_eq!(denied.len(), 2, "{viewed:?}");
+    assert!(denied.contains(&vec![hapus.participant.to_string()]));
+    assert!(denied.contains(&vec![anonim.participant.to_string()]));
+}

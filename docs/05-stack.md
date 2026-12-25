@@ -494,6 +494,7 @@ Alertmanager mengirim peringatan ke email tim teknis lewat SES `[KEPUTUSAN-80]`.
 | Peringatan | Ambang | Sumber |
 | --- | --- | --- |
 | Pengambilan event Keycloak terlambat | > 5 menit | `[DOK: adr/ADR-011-target-asvs-autentikasi-sesi-mfa.md]` butir 10 |
+| Entri potret daftar sesi aktif (alamat IP, DD A1.15) tertahan karena penyapu worker IdP berhenti (security log `event_type=idp_session_list_stale`, dari perulangan pengawas terpisah di proses `worker`, `apps/rs-backend/src/modules/identity/session_watch.rs`) | Entri tertua > 30 menit (umur pakai 10 menit) | TD-700 (US-110) |
 | Integrasi rekanan berstatus Terganggu | 30 menit | NFR-INT-03 `[DOK: 03-prd.md]` |
 | Endpoint kesehatan gagal dari pemeriksa luar | Gangguan memicu peringatan | NFR-OBS-01 `[DOK: 03-prd.md]` |
 | Akses darurat (break-glass) dipakai | Setiap kejadian | `[DOK: adr/ADR-021-keamanan-klien-akses-admin-pipeline.md]` butir 3 |

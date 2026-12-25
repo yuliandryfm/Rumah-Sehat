@@ -600,6 +600,43 @@ mod tests {
         );
     }
 
+    fn admin_realm() -> serde_json::Value {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../infra/keycloak/realms/admin.json"
+        );
+        let text = std::fs::read_to_string(path).expect("infra/keycloak/realms/admin.json");
+        serde_json::from_str(&text).expect("JSON realm admin")
+    }
+
+    /// US-110 bagian Back Office: pencabutan `user_revoke` sesi admin juga wajib hidup selama sesi Keycloak realm
+    /// admin masih bisa diperbarui. Realm admin memuat peran bawaan `offline_access`, tetapi klien BFF Back Office tidak
+    /// boleh dapat meminta cakupan `offline_access` (tanpa token offline, umur sesi dibatasi `ssoSessionMaxLifespan`).
+    #[test]
+    fn user_revocation_outlives_every_backoffice_session() {
+        let realm = admin_realm();
+        let max = realm["ssoSessionMaxLifespan"]
+            .as_i64()
+            .expect("ssoSessionMaxLifespan");
+        assert!(max > 0);
+        assert!(
+            max <= USER_REVOCATION_TTL.whole_seconds(),
+            "ssoSessionMaxLifespan {max} > USER_REVOCATION_TTL"
+        );
+        let clients = realm["clients"].as_array().expect("clients");
+        let bff = clients
+            .iter()
+            .find(|c| c["clientId"] == "rs-backoffice-bff")
+            .expect("klien rs-backoffice-bff");
+        for key in ["defaultClientScopes", "optionalClientScopes"] {
+            let scopes = bff[key].as_array().cloned().unwrap_or_default();
+            assert!(
+                !scopes.iter().any(|s| s == "offline_access"),
+                "rs-backoffice-bff {key} memuat offline_access"
+            );
+        }
+    }
+
     #[test]
     fn user_revoke_is_distinct_from_admin_revoke() {
         assert_eq!(RevocationReason::UserRevoke.as_str(), "user_revoke");

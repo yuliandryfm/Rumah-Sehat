@@ -14,7 +14,7 @@ export function TabPesanan({ id, aktif }: { readonly id: string; readonly aktif:
     </Link>
   );
   return (
-    <nav className="kp-tab-bar" aria-label="Bagian pesanan">
+    <nav className="kp-tab-bar kp-tab-bar--empat" aria-label="Bagian pesanan">
       {tab("ringkasan", "Ringkasan", rutePesanan(id))}
       {tab("peserta", "Peserta", rutePesertaPesanan(id))}
       {tab("kehadiran", "Kehadiran", ruteKehadiranPesanan(id))}

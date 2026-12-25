@@ -280,3 +280,16 @@ pub(super) async fn sweep(pool: &PgPool, limit: i64) -> Result<u64, RepoError> {
     tx.commit().await.map_err(map_db)?;
     Ok(entries + requests)
 }
+
+/// Umur entri potret tertua dalam detik menurut jam database (`created_at` permintaannya); `None` bila tidak ada entri.
+/// Dasar peringatan penyapu macet (TD-700, [`super::session_watch`]). Tabel entri kecil karena disapu tiap putaran.
+pub(super) async fn oldest_entry_age_seconds(pool: &PgPool) -> Result<Option<i64>, RepoError> {
+    sqlx::query_scalar!(
+        "SELECT floor(EXTRACT(EPOCH FROM now() - min(r.created_at)))::bigint AS age \
+           FROM app.idp_session_list_entry e \
+           JOIN app.idp_session_request r ON r.id = e.request_id",
+    )
+    .fetch_one(pool)
+    .await
+    .map_err(map_db)
+}

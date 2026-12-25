@@ -735,6 +735,10 @@ mod tests {
             ("GET", "me" | "me/decision-summary" | "work-queue-summary") => {
                 return AdminAppScope::Session;
             }
+            // US-110 bagian Back Office: sesi aktif akun pemanggil sendiri, tanpa syarat aplikasi.
+            ("POST", "me/session-lists" | "me/sessions/end-others")
+            | ("GET", "me/session-lists/{session_list_id}")
+            | ("DELETE", "me/sessions/{session_id}") => return AdminAppScope::Session,
             // Bacaan bersama: daftar jenis layanan (Master jenis layanan + Layanan dan harga rekanan) dan detail
             // invoice korporat (Invoice korporat + Mutasi bank).
             ("GET", "service-types") => return AdminAppScope::any_of(&[General, PartnerPortal]),
@@ -871,7 +875,9 @@ mod tests {
         // + 3 laporan transaksi pasien (US-811 AC1, AC3: daftar, ringkasan Keuangan dan Super Admin; ekspor khusus
         //   Keuangan; aplikasi Umum)
         // + 1 catat ringkasan hasil peserta korporat khusus Layanan Pelanggan (US-1914, KEPUTUSAN-1789)
-        assert_eq!(entries.len(), 184);
+        // + 4 perangkat dan sesi aktif akun admin sendiri, setiap admin bersub-peran (US-110 bagian Back Office: minta
+        //   daftar, baca daftar, akhiri satu sesi, akhiri semua sesi lain; tanpa syarat aplikasi)
+        assert_eq!(entries.len(), 188);
         for ((method, path), policy) in entries {
             assert!(path.starts_with("/backoffice/v1/"), "{path}");
             // CR-063: setiap endpoint menyatakan aplikasi Back Office-nya (diperiksa terpisah dari sub-peran di bawah).
@@ -883,6 +889,15 @@ mod tests {
             let policy = &policy
                 .clone()
                 .with_admin_app_scope(authz::AdminAppScope::Undeclared);
+            // trace: US-110 bagian Back Office (sesi aktif akun sendiri: setiap admin bersub-peran)
+            if path.starts_with("/backoffice/v1/me/session") {
+                assert_eq!(
+                    policy,
+                    &Policy::rs_admin(&authz::AdminSubRole::ALL),
+                    "{method} {path}"
+                );
+                continue;
+            }
             if path == "/backoffice/v1/me" {
                 // TD-89(a), KEPUTUSAN-620: profil sesi untuk menu, setiap admin bersub-peran; hanya baca
                 assert_eq!(method, "GET", "{path}");

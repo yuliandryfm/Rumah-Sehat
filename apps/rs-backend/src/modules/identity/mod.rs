@@ -37,6 +37,7 @@
 //! - US-110 bagian pasien (ADR-030 amandemen 2026-12-13): perangkat dan sesi aktif (`session_list`, `session_http`,
 //!   `session_repo`): daftar sesi dibuat worker IdP sebagai potret berumur pendek; satu sesi atau semua sesi lain
 //!   diakhiri dengan pencabutan seketika di `session_revocation` lalu niat worker. Tanpa peran admin Keycloak di `api`.
+//!   `session_watch` (TD-700): pengawas umur entri potret di proses `worker`, terpisah dari putaran worker IdP.
 //!
 //! - US-207 AC1, AC4: nonaktifkan dan aktifkan kembali akun pasien oleh Super Admin atau Layanan Pelanggan
 //!   (`patient_account`, `patient_account_repo`, `patient_account_http`): status akun + E-10 + niat worker IdP
@@ -56,6 +57,7 @@ mod admin_http;
 mod admin_profile_http;
 mod admin_repo;
 mod admin_service;
+mod admin_session_http;
 pub mod api;
 mod cache;
 mod corporate_hr_domain;
@@ -100,6 +102,7 @@ mod service;
 mod session_http;
 mod session_list;
 mod session_repo;
+mod session_watch;
 
 use crate::app::AppState;
 use authz::PolicyRouter;
@@ -121,9 +124,12 @@ pub(crate) fn backoffice_router() -> PolicyRouter<AppState> {
 
 /// Rute backoffice profil sesi admin (`openapi/backoffice.json`, `GET /backoffice/v1/me`, TD-89(a),
 /// KEPUTUSAN-620): email dan sub-peran pemanggil untuk menu, dibaca ulang dari database. CR-055: Beranda staf
-/// (`/backoffice/v1/work-queue-summary`, `/backoffice/v1/me/decision-summary`).
+/// (`/backoffice/v1/work-queue-summary`, `/backoffice/v1/me/decision-summary`). US-110 bagian Back Office: perangkat
+/// dan sesi aktif akun pemanggil (`/backoffice/v1/me/session-lists`, `/backoffice/v1/me/sessions/*`).
 pub(crate) fn backoffice_profile_router() -> PolicyRouter<AppState> {
-    admin_profile_http::router().merge(admin_home_http::router())
+    admin_profile_http::router()
+        .merge(admin_home_http::router())
+        .merge(admin_session_http::router())
 }
 
 /// Rute API pasien modul ini (`openapi/pasien.json`): pendaftaran dan kirim ulang verifikasi tanpa login, ubah email,
