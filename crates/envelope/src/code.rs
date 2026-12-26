@@ -791,6 +791,13 @@ pub mod codes {
         StatusCode::CONFLICT,
         "Jadwal layanan sudah dimulai sehingga pesanan tidak dapat dibatalkan",
     );
+    /// Keuangan mencatat transfer manual atas refund "Perlu dicek" yang pernah dikirim ke payment gateway (TD-1942,
+    /// AB-35: status penyedia harus diketahui lebih dulu supaya dana tidak dikembalikan dua kali). Tanpa efek.
+    pub const REFUND_SENT_TO_PROVIDER: ResponseCode = ResponseCode::new(
+        "3232",
+        StatusCode::CONFLICT,
+        "Refund ini sudah dikirim ke payment gateway sehingga tidak dapat dicatat sebagai transfer manual. Tunggu status dari payment gateway",
+    );
     /// Gerbang status pemrosesan perubahan data pasien (US-1601 AC2, TD-708): akun berstatus "Persetujuan ditarik"
     /// mengubah data diri, alamat, identitas, atau anggota keluarga; tanpa efek.
     pub const PROFILE_CHANGE_CONSENT_WITHDRAWN: ResponseCode = ResponseCode::new(
@@ -898,7 +905,7 @@ pub mod codes {
     ];
 
     /// Semua kode modul; test registry mencocokkannya dengan §4 dokumen (dua arah).
-    pub const MODULE: [ResponseCode; 108] = [
+    pub const MODULE: [ResponseCode; 109] = [
         CSRF_REJECTED,
         REAUTHENTICATION_REQUIRED,
         PAYMENT_NOTIFICATION_REJECTED,
@@ -994,6 +1001,7 @@ pub mod codes {
         ORDER_PAYMENT_IN_PROGRESS,
         ORDER_REFUND_AMOUNT_CHANGED,
         ORDER_SCHEDULE_STARTED,
+        REFUND_SENT_TO_PROVIDER,
         PROFILE_CHANGE_CONSENT_WITHDRAWN,
         PROFILE_CHANGE_PROCESSING_RESTRICTED,
         CORPORATE_TAX_INVOICE_REF_ACTIVE,

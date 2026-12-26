@@ -269,6 +269,8 @@ pub(super) struct SnapshotRow {
     pub(super) email: Option<String>,
     pub(super) phone: Option<String>,
     pub(super) employee_number: Option<String>,
+    /// Baris sudah dihapus atau dianonimkan (`deleted_at` atau `anonymized_at` terisi; KEPUTUSAN-3106).
+    pub(super) removed: bool,
 }
 
 /// Kunci urut `lower(full_name)` baris snapshot peserta `participant_id` di pesanan `order_id` milik `client_id`.
@@ -303,7 +305,8 @@ pub(super) async fn snapshot_page(
     };
     sqlx::query_as!(
         SnapshotRow,
-        r#"SELECT corporate_participant_id, full_name, email, phone, employee_number
+        r#"SELECT corporate_participant_id, full_name, email, phone, employee_number,
+                  (deleted_at IS NOT NULL OR anonymized_at IS NOT NULL) AS "removed!"
            FROM app.corporate_order_participant
            WHERE corporate_order_id = $1 AND corporate_client_id = $2
              AND ($3::text IS NULL OR $4::uuid IS NULL OR (lower(full_name), corporate_participant_id) > ($3, $4))
@@ -355,6 +358,7 @@ pub(super) async fn snapshot_page_by_invitation_status(
                ORDER BY i.corporate_participant_id, i.created_at DESC, i.id DESC
            ), derived AS (
                SELECT p.corporate_participant_id, p.full_name, p.email, p.phone, p.employee_number,
+                      (p.deleted_at IS NOT NULL OR p.anonymized_at IS NOT NULL) AS removed,
                       CASE
                         WHEN l.status IS NULL THEN CASE WHEN p.email IS NULL THEN 'no_email' ELSE 'not_sent' END
                         WHEN l.status IN ('queued', 'sent') AND l.expires_at <= $3 THEN 'expired'
@@ -365,7 +369,7 @@ pub(super) async fn snapshot_page_by_invitation_status(
                WHERE p.corporate_order_id = $1 AND p.corporate_client_id = $2
            )
            SELECT corporate_participant_id AS "corporate_participant_id!", full_name AS "full_name!",
-                  email, phone, employee_number
+                  email, phone, employee_number, removed AS "removed!"
            FROM derived
            WHERE hr_status = ANY($4)
              AND ($5::text IS NULL OR $6::uuid IS NULL OR (lower(full_name), corporate_participant_id) > ($5, $6))

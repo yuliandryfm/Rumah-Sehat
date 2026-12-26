@@ -2,12 +2,13 @@
 
 import { Alert, Button, DataTable, Select } from "@rs/ui";
 import { useCallback, useEffect, useRef, useState } from "react";
-import type {
-  DaftarKehadiran,
-  Gagal,
-  KesimpulanHasil,
-  KlienPesananKorporat,
-  PesertaKehadiran,
+import {
+  KODE_ISIAN_TIDAK_HADIR,
+  type DaftarKehadiran,
+  type Gagal,
+  type KesimpulanHasil,
+  type KlienPesananKorporat,
+  type PesertaKehadiran,
 } from "../../lib/pesanan-korporat/klien.ts";
 import { labelKesimpulanHasil, PILIHAN_KESIMPULAN_HASIL } from "../../lib/pesanan-korporat/model.ts";
 import { KonfirmasiAksi } from "../pemulihan/KonfirmasiAksi.tsx";
@@ -21,24 +22,41 @@ const OPSI = [{ value: "", label: "Belum dipilih" }, ...PILIHAN_KESIMPULAN_HASIL
 export interface RingkasanHasilPesananKorporatProps {
   readonly klien: KlienPesananKorporat;
   readonly pesananId: string;
+  /** Naik setiap kehadiran tersimpan di panel Kehadiran: daftar dimuat ulang supaya peserta yang baru Hadir dapat dipilih. */
+  readonly versiKehadiran?: number;
 }
 
 const adalahKesimpulan = (v: string): v is KesimpulanHasil => PILIHAN_KESIMPULAN_HASIL.some((p) => p.value === v);
 
+/** KEPUTUSAN-2813: kesimpulan hanya untuk peserta yang kehadiran berlakunya Hadir. */
+const hadir = (p: PesertaKehadiran): boolean => p.attendance_status === "attended";
+
+/** Teks pengganti pilihan untuk peserta yang belum dapat diberi kesimpulan. */
+const sebabTidakDapat = (p: PesertaKehadiran): string => (p.attendance_status === "absent" ? "Tidak hadir" : "Kehadiran belum dicatat");
+
+/** Rujukan peserta di kelompok `kirim` yang ditolak server karena tidak tercatat Hadir (galat per catatan `422`). */
+function tidakHadirDari(galat: Gagal, kirim: readonly string[]): readonly string[] {
+  const kode = galat.kodeIsian ?? {};
+  return kirim.filter((_, i) => kode[`records[${String(i)}].participant_ref`] === KODE_ISIAN_TIDAK_HADIR);
+}
+
 /**
  * Pencatatan ringkasan hasil peserta dari laporan klinik pelaksana yang belum terintegrasi (US-1914, KEPUTUSAN-2600)
  * untuk Layanan Pelanggan. Hanya menulis (AC4): kesimpulan yang sudah tercatat tidak ditampilkan dan tidak dibaca dari
- * server; memilih lagi menggantikan yang berlaku. Daftar peserta memakai daftar kehadiran pesanan (`participant_ref`).
- * Sebelum disimpan, pilihan ditinjau di panel konfirmasi karena ringkasan menyangkut data kesehatan. Aturan status dan
- * hari pelaksanaan (`3292`, `3293`) tetap di server.
+ * server; memilih lagi menggantikan yang berlaku. Daftar peserta memakai daftar kehadiran pesanan (`participant_ref`);
+ * pilihan kesimpulan hanya untuk peserta yang tercatat Hadir (KEPUTUSAN-2813), peserta lain menampilkan sebabnya.
+ * Sebelum disimpan, pilihan ditinjau di panel konfirmasi karena ringkasan menyangkut data kesehatan. Aturan status, hari
+ * pelaksanaan (`3292`, `3293`), dan syarat Hadir (`422` `not_attended`) tetap di server.
  */
-export function RingkasanHasilPesananKorporat({ klien, pesananId }: RingkasanHasilPesananKorporatProps) {
+export function RingkasanHasilPesananKorporat({ klien, pesananId, versiKehadiran = 0 }: RingkasanHasilPesananKorporatProps) {
   const [daftar, setDaftar] = useState<DaftarKehadiran | null>(null);
   const [butir, setButir] = useState<readonly PesertaKehadiran[]>([]);
   const [lanjut, setLanjut] = useState<string | null>(null);
   const [draf, setDraf] = useState<Readonly<Record<string, KesimpulanHasil>>>({});
   const [galat, setGalat] = useState<Gagal | null>(null);
   const [galatSimpan, setGalatSimpan] = useState<Gagal | null>(null);
+  /** Nama peserta yang ditolak server karena tidak (lagi) tercatat Hadir. */
+  const [ditolak, setDitolak] = useState<readonly string[]>([]);
   const [info, setInfo] = useState<string | null>(null);
   const [tinjau, setTinjau] = useState(false);
   const [sibuk, setSibuk] = useState(false);
@@ -54,11 +72,14 @@ export function RingkasanHasilPesananKorporat({ klien, pesananId }: RingkasanHas
     setDaftar(h.data);
     setButir(h.data.items);
     setLanjut(h.data.has_more ? h.data.next_cursor : null);
+    // Pilihan untuk peserta yang kehadirannya tidak lagi Hadir dibuang (tidak dapat dikirim).
+    const tetap = new Set(h.data.items.filter(hadir).map((p) => p.participant_ref));
+    setDraf((d) => Object.fromEntries(Object.entries(d).filter(([r]) => tetap.has(r))));
   }, [klien, pesananId]);
 
   useEffect(() => {
     void muat();
-  }, [muat]);
+  }, [muat, versiKehadiran]);
 
   const muatLagi = async (): Promise<void> => {
     if (lanjut === null || sibuk) return;
@@ -76,6 +97,7 @@ export function RingkasanHasilPesananKorporat({ klien, pesananId }: RingkasanHas
   const pilih = (ref: string, nilai: string): void => {
     setInfo(null);
     setGalatSimpan(null);
+    setDitolak([]);
     setTinjau(false);
     setDraf((d) => {
       const lain = Object.fromEntries(Object.entries(d).filter(([r]) => r !== ref));
@@ -84,6 +106,7 @@ export function RingkasanHasilPesananKorporat({ klien, pesananId }: RingkasanHas
   };
 
   const perubahan = butir
+    .filter(hadir)
     .map((p) => ({ peserta: p, kesimpulan: draf[p.participant_ref] }))
     .filter((x): x is { peserta: PesertaKehadiran; kesimpulan: KesimpulanHasil } => x.kesimpulan !== undefined);
 
@@ -91,6 +114,7 @@ export function RingkasanHasilPesananKorporat({ klien, pesananId }: RingkasanHas
     if (perubahan.length === 0 || sibuk) return;
     setSibuk(true);
     setGalatSimpan(null);
+    setDitolak([]);
     let dicatat = 0;
     for (let i = 0; i < perubahan.length; i += MAKS_PER_KIRIM) {
       const kirim = perubahan.slice(i, i + MAKS_PER_KIRIM);
@@ -101,11 +125,23 @@ export function RingkasanHasilPesananKorporat({ klien, pesananId }: RingkasanHas
       if (!h.ok) {
         setSibuk(false);
         setTinjau(false);
-        setGalatSimpan(h);
         // Kelompok yang sudah tersimpan tidak dikirim ulang.
         const sudah = new Set(perubahan.slice(0, i).map((x) => x.peserta.participant_ref));
         setDraf((d) => Object.fromEntries(Object.entries(d).filter(([r]) => !sudah.has(r))));
         if (dicatat > 0) setInfo(`${String(dicatat)} peserta pertama sudah tersimpan; sisanya belum.`);
+        const tolak = new Set(
+          tidakHadirDari(
+            h,
+            kirim.map((x) => x.peserta.participant_ref),
+          ),
+        );
+        if (tolak.size > 0) {
+          // Kehadiran berubah sejak daftar dimuat (dikoreksi di tempat lain): tampilkan nama, muat ulang daftar.
+          setDitolak(kirim.filter((x) => tolak.has(x.peserta.participant_ref)).map((x) => x.peserta.full_name));
+          await muat();
+        } else {
+          setGalatSimpan(h);
+        }
         return;
       }
       dicatat += h.data.recorded_count;
@@ -128,6 +164,7 @@ export function RingkasanHasilPesananKorporat({ klien, pesananId }: RingkasanHas
     label: p.label,
     n: perubahan.filter((x) => x.kesimpulan === p.value).length,
   })).filter((x) => x.n > 0);
+  const tanpaHadir = butir.length > 0 && lanjut === null && !butir.some(hadir);
 
   return (
     <section className="bo-panel" aria-labelledby="judul-ringkasan-hasil-bo">
@@ -141,6 +178,9 @@ export function RingkasanHasilPesananKorporat({ klien, pesananId }: RingkasanHas
             hanya melihatnya untuk peserta yang menyetujui berbagi.
           </p>
           <p className="bo-sub">
+            Kesimpulan hanya dapat dicatat untuk peserta yang tercatat Hadir. Untuk peserta lain, catat kehadirannya lebih dulu di panel Kehadiran peserta.
+          </p>
+          <p className="bo-sub">
             Kesimpulan yang sudah tercatat tidak ditampilkan di sini. Memilih lagi untuk peserta yang sama menggantikan kesimpulan yang berlaku.
           </p>
           {daftar.recordable ? null : (
@@ -148,9 +188,19 @@ export function RingkasanHasilPesananKorporat({ klien, pesananId }: RingkasanHas
               Ringkasan hasil dapat dicatat mulai hari pelaksanaan pesanan.
             </Alert>
           )}
+          {daftar.recordable && tanpaHadir ? (
+            <Alert variant="info" title="Belum ada peserta yang tercatat Hadir">
+              Catat kehadiran peserta dari laporan klinik di panel Kehadiran peserta, lalu kembali ke sini.
+            </Alert>
+          ) : null}
           {info === null ? null : (
             <Alert variant="success" title="Ringkasan tersimpan">
               {info}
+            </Alert>
+          )}
+          {ditolak.length === 0 ? null : (
+            <Alert variant="danger" title="Ringkasan tidak tersimpan">
+              {`Peserta berikut tidak lagi tercatat Hadir, jadi kesimpulannya tidak dapat dicatat: ${ditolak.join(", ")}. Daftar sudah dimuat ulang; periksa kehadirannya, lalu tinjau lagi.`}
             </Alert>
           )}
           {galatSimpan === null ? null : (
@@ -180,15 +230,22 @@ export function RingkasanHasilPesananKorporat({ klien, pesananId }: RingkasanHas
                     </th>
                     <td className="rs-kol-lebar">{p.employee_number ?? "-"}</td>
                     <td>
-                      <Select
-                        aria-label={`Kesimpulan ${p.full_name}`}
-                        options={OPSI}
-                        value={draf[p.participant_ref] ?? ""}
-                        disabled={!daftar.recordable || sibuk}
-                        onChange={(v) => {
-                          pilih(p.participant_ref, v);
-                        }}
-                      />
+                      {hadir(p) ? (
+                        <Select
+                          aria-label={`Kesimpulan ${p.full_name}`}
+                          options={OPSI}
+                          value={draf[p.participant_ref] ?? ""}
+                          disabled={!daftar.recordable || sibuk}
+                          onChange={(v) => {
+                            pilih(p.participant_ref, v);
+                          }}
+                        />
+                      ) : (
+                        <span className="bo-sub-sel">
+                          {sebabTidakDapat(p)}
+                          <span className="rs-sr-only">: kesimpulan tidak dapat dicatat</span>
+                        </span>
+                      )}
                     </td>
                   </tr>
                 ))}
@@ -223,7 +280,7 @@ export function RingkasanHasilPesananKorporat({ klien, pesananId }: RingkasanHas
                 Tampilkan lebih banyak
               </Button>
             )}
-            {daftar.recordable ? (
+            {daftar.recordable && !tanpaHadir ? (
               <Button
                 disabled={perubahan.length === 0 || sibuk}
                 onClick={(e) => {

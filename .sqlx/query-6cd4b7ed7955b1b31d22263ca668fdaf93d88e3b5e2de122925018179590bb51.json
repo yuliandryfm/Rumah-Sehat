@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, corporate_participant_id, full_name, email, birth_date, employee_number\n           FROM app.corporate_order_participant\n           WHERE corporate_order_id = $1 AND corporate_client_id = $2\n             AND ($3::text IS NULL OR $4::uuid IS NULL OR (lower(full_name), corporate_participant_id) > ($3, $4))\n           ORDER BY lower(full_name), corporate_participant_id\n           LIMIT $5",
+  "query": "SELECT id, corporate_participant_id, full_name, email, birth_date, employee_number,\n                  (deleted_at IS NOT NULL OR anonymized_at IS NOT NULL) AS \"removed!\"\n           FROM app.corporate_order_participant\n           WHERE corporate_order_id = $1 AND corporate_client_id = $2\n             AND ($3::text IS NULL OR $4::uuid IS NULL OR (lower(full_name), corporate_participant_id) > ($3, $4))\n           ORDER BY lower(full_name), corporate_participant_id\n           LIMIT $5",
   "describe": {
     "columns": [
       {
@@ -68,6 +68,12 @@
             "name": "employee_number"
           }
         }
+      },
+      {
+        "ordinal": 6,
+        "name": "removed!",
+        "type_info": "Bool",
+        "origin": "Expression"
       }
     ],
     "parameters": {
@@ -85,8 +91,9 @@
       false,
       true,
       false,
-      true
+      true,
+      null
     ]
   },
-  "hash": "14c05299f23447c04d1729d1864c0e784a8c78e28d27dc31c7f7a4df3f3a975d"
+  "hash": "6cd4b7ed7955b1b31d22263ca668fdaf93d88e3b5e2de122925018179590bb51"
 }

@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT refund_id FROM app.refund_state WHERE refund_id = $1 FOR UPDATE",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "refund_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "refund_state",
+            "name": "refund_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "d267e87fdf96d39a5c71301d55fd760e162ab1c6195058958fc84efa6d5142dd"
+}

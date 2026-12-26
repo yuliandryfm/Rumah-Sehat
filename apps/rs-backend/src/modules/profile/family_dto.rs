@@ -51,8 +51,7 @@ impl FamilyDocumentTypeDto {
     }
 }
 
-/// Hubungan dengan pemilik akun. Daftar final menunggu owner (usulan wireframe A04: Anak, Suami/Istri, Orang tua,
-/// Lainnya).
+/// Hubungan dengan pemilik akun: Anak, Suami/Istri, Orang tua, Lainnya (daftar final KEPUTUSAN-2806).
 #[derive(Debug, Clone, Copy, Deserialize, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum RelationshipDto {
@@ -302,6 +301,11 @@ pub(super) struct FamilyMemberDto {
     pub(super) age_group: FamilyAgeGroupDto,
     /// Dokumen untuk pengajuan identitas berikutnya.
     pub(super) document_type: FamilyDocumentTypeDto,
+    /// `true` bila anggota keluarga kini dewasa (genap 17 tahun, tanggal WIB) tetapi dokumen identitas terakhir
+    /// yang diajukan adalah Kartu Keluarga: aplikasi menampilkan ajakan mengajukan KTP lewat
+    /// `POST /patient/v1/care-recipients/{care_recipient_id}/identity-submissions`. Hanya penanda: status identitas
+    /// dan pemesanan tidak berubah.
+    pub(super) ktp_required: bool,
     /// Status identitas (AB-05).
     pub(super) identity_status: IdentityStatusDto,
     /// Empat digit terakhir NIK yang terakhir diajukan.
@@ -329,6 +333,7 @@ impl FamilyMemberDto {
             sex: SexDto::parse(&v.sex).ok_or(DtoError)?,
             age_group: FamilyAgeGroupDto::parse(v.age_group)?,
             document_type: FamilyDocumentTypeDto::parse(v.document_type)?,
+            ktp_required: v.ktp_required,
             identity_status: IdentityStatusDto::parse(v.identity_status).ok_or(DtoError)?,
             nik_last4: v.nik_last4,
             created_at: v.created_at.format(&Rfc3339)?,

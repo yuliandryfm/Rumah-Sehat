@@ -84,11 +84,16 @@ pub(super) struct CorporateResultSummaryItemDto {
     /// ID peserta perusahaan.
     #[schema(example = "01890a5d-ac96-774b-bcce-b302099a8057")]
     participant_id: String,
-    #[schema(example = "Siti Rahma")]
-    full_name: String,
-    /// Nomor induk karyawan; `null` bila tidak diisi.
+    /// Nama peserta di daftar pesanan; `null` bila peserta tidak lagi terdaftar (`registered: false`).
+    #[schema(required, example = "Siti Rahma")]
+    full_name: Option<String>,
+    /// Nomor induk karyawan; `null` bila tidak diisi atau peserta tidak lagi terdaftar.
     #[schema(required, example = "EMP-0012")]
     employee_number: Option<String>,
+    /// `false` = data peserta sudah dihapus atau dianonimkan: tampilkan "Peserta tidak lagi terdaftar" tanpa nama, nomor
+    /// induk, atau tautan detail (KEPUTUSAN-3106). Kesimpulannya selalu `null`.
+    #[schema(example = true)]
+    registered: bool,
     /// Kesimpulan kelaikan; `null` = "Ringkasan tidak tersedia". Satu jawaban yang sama untuk peserta yang belum atau
     /// tidak lagi menyetujui berbagi dan untuk ringkasan yang belum ada: HR tidak dapat membedakannya.
     #[schema(required)]
@@ -99,8 +104,9 @@ impl From<ListItem> for CorporateResultSummaryItemDto {
     fn from(i: ListItem) -> Self {
         Self {
             participant_id: i.participant_id.hyphenated().to_string(),
-            full_name: i.full_name,
-            employee_number: i.employee_number,
+            registered: i.identity.registered(),
+            full_name: i.identity.full_name,
+            employee_number: i.identity.employee_number,
             conclusion: i.conclusion.map(Into::into),
         }
     }
@@ -192,11 +198,16 @@ pub(super) struct CorporateResultSummaryDetailDto {
     /// ID peserta perusahaan.
     #[schema(example = "01890a5d-ac96-774b-bcce-b302099a8057")]
     participant_id: String,
-    #[schema(example = "Siti Rahma")]
-    full_name: String,
-    /// Nomor induk karyawan; `null` bila tidak diisi.
+    /// Nama peserta di daftar pesanan; `null` bila peserta tidak lagi terdaftar (`registered: false`).
+    #[schema(required, example = "Siti Rahma")]
+    full_name: Option<String>,
+    /// Nomor induk karyawan; `null` bila tidak diisi atau peserta tidak lagi terdaftar.
     #[schema(required, example = "EMP-0012")]
     employee_number: Option<String>,
+    /// `false` = data peserta sudah dihapus atau dianonimkan: tampilkan "Peserta tidak lagi terdaftar" tanpa nama, nomor
+    /// induk, atau tautan detail (KEPUTUSAN-3106). Kesimpulannya selalu `null`.
+    #[schema(example = true)]
+    registered: bool,
     /// Kesimpulan kelaikan; `null` = "Ringkasan tidak tersedia" (jawaban seragam, lihat daftar).
     #[schema(required)]
     conclusion: Option<CorporateResultConclusionDto>,
@@ -206,8 +217,9 @@ impl From<DetailView> for CorporateResultSummaryDetailDto {
     fn from(v: DetailView) -> Self {
         Self {
             participant_id: v.participant_id.hyphenated().to_string(),
-            full_name: v.full_name,
-            employee_number: v.employee_number,
+            registered: v.identity.registered(),
+            full_name: v.identity.full_name,
+            employee_number: v.identity.employee_number,
             conclusion: v.conclusion.map(Into::into),
         }
     }
@@ -294,7 +306,8 @@ envelope_schema!(
 
 /// Unduh ringkasan hasil satu pesanan perusahaan Anda sebagai CSV (US-1914 AC5): nama, nomor induk karyawan, dan
 /// ringkasan seluruh peserta pesanan. Kesimpulan hanya untuk peserta yang persetujuannya aktif saat unduhan; lainnya
-/// "Ringkasan tidak tersedia". Sel yang dapat dibaca spreadsheet sebagai rumus diberi awalan `'`. Unduhan tercatat di
+/// "Ringkasan tidak tersedia". Peserta yang tidak lagi terdaftar ditulis "Peserta tidak lagi terdaftar" tanpa nama dan
+/// nomor induk. Sel yang dapat dibaca spreadsheet sebagai rumus diberi awalan `'`. Unduhan tercatat di
 /// audit sebelum isi dikirim; berkas tidak disimpan di server. Ringkasan yang sudah diunduh tidak ikut terhapus bila
 /// peserta menarik persetujuan kemudian.
 #[utoipa::path(
@@ -407,7 +420,8 @@ fn parse_records(
 /// (Fit, Fit dengan catatan, Tidak fit sementara), tanpa diagnosis dan tanpa nilai lab (KEPUTUSAN-1789). Mulai hari
 /// pelaksanaan; koreksi dicatat sebagai catatan baru yang menggantikan yang berlaku. Endpoint hanya menulis: tidak ada
 /// cara membaca ringkasan lewat Back Office, dan respons tidak memuat kesimpulan. Satu catatan salah menolak seluruh
-/// permintaan. Tercatat di audit tanpa nilai kesimpulan.
+/// permintaan. Hanya peserta yang tercatat Hadir di kehadiran pesanan; peserta Tidak hadir atau yang kehadirannya belum
+/// dicatat menolak seluruh permintaan dengan galat per catatan `not_attended`. Tercatat di audit tanpa nilai kesimpulan.
 #[utoipa::path(
     post,
     path = "/backoffice/v1/corporate-orders/{corporate_order_id}/result-summaries",
@@ -425,7 +439,7 @@ fn parse_records(
         (status = 409, description = "3292: pesanan belum Terjadwal atau Selesai. 3293: hari pelaksanaan belum tiba. 3005: ringkasan sedang dicatat bersamaan; coba lagi.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 413, description = "Badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).", body = ErrorEnvelope, content_type = "application/json"),
         (status = 415, description = "Badan bukan application/json.", body = ErrorEnvelope, content_type = "application/json"),
-        (status = 422, description = "Isian tidak valid: jumlah catatan, rujukan peserta tidak valid, berulang, atau bukan peserta pesanan ini, kesimpulan tidak dikenal, atau field tidak dikenal.", body = ErrorEnvelope, content_type = "application/json"),
+        (status = 422, description = "Isian tidak valid: jumlah catatan, rujukan peserta tidak valid, berulang, atau bukan peserta pesanan ini (`unknown_participant`), peserta tidak tercatat Hadir (`not_attended`), kesimpulan tidak dikenal, atau field tidak dikenal. Satu catatan salah menolak seluruh permintaan.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 500, description = "Galat internal.", body = ErrorEnvelope, content_type = "application/json"),
         (status = 503, description = "Layanan tidak tersedia.", body = ErrorEnvelope, content_type = "application/json")
     )

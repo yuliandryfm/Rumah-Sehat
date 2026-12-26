@@ -16,7 +16,7 @@ import {
   type RingkasanUndangan,
   type SaringanUndangan,
 } from "../../lib/pesanan/klien.ts";
-import { labelStatusPesanan, teksJumlahPeserta } from "../../lib/pesanan/model.ts";
+import { TEKS_PESERTA_TIDAK_TERDAFTAR, labelStatusPesanan, teksJumlahPeserta } from "../../lib/pesanan/model.ts";
 import {
   chipUndangan,
   geserRingkasan,
@@ -92,7 +92,9 @@ function SaringUndangan({ ringkasan, aktif, ganti }: SaringUndanganProps) {
  * sebelum CR-051 tidak punya daftar peserta (KEPUTUSAN-1427): tampil kosong dengan penjelasan. US-1908: status undangan
  * per peserta (terkirim, diterima, ditolak, gagal kirim, kedaluwarsa) dan aksi kirim ulang; tanpa data akun pasien (AC8).
  * TD-1360: ringkasan jumlah per status undangan seluruh pesanan sebagai chip saringan, "Perlu tindakan" (gagal kirim dan
- * kedaluwarsa) pertama, sehingga HR tidak perlu memeriksa halaman demi halaman.
+ * kedaluwarsa) pertama, sehingga HR tidak perlu memeriksa halaman demi halaman. Peserta yang datanya sudah dihapus atau
+ * dianonimkan tampil "Peserta tidak lagi terdaftar" tanpa nama, kontak, nomor induk, maupun aksi undangan; status
+ * undangannya tetap tampil supaya jumlah chip sama dengan daftar (KEPUTUSAN-3106, TD-2081).
  */
 export function PesertaPesanan({ csrfToken, id, klien, arahkan }: PesertaPesananProps) {
   const api = useMemo(() => klien ?? buatKlienPesanan(csrfToken), [klien, csrfToken]);
@@ -228,7 +230,7 @@ export function PesertaPesanan({ csrfToken, id, klien, arahkan }: PesertaPesanan
       (b ?? []).map((x) => (x.corporate_participant_id === p.corporate_participant_id ? { ...x, invitation: h.data } : x)),
     );
     setRingkasan((r) => (r === null ? r : geserRingkasan(r, p.invitation.status, h.data.status)));
-    setTerkirim({ nama: p.full_name, ulang: p.invitation.status !== "not_sent" });
+    setTerkirim({ nama: p.full_name ?? TEKS_PESERTA_TIDAK_TERDAFTAR, ulang: p.invitation.status !== "not_sent" });
   };
 
   const status = labelStatusPesanan(detail.status);
@@ -328,23 +330,29 @@ export function PesertaPesanan({ csrfToken, id, klien, arahkan }: PesertaPesanan
               <tbody>
                 {butir.map((p) => {
                   const u = labelStatusUndangan(p.invitation.status);
-                  const ket = keteranganUndangan(p.invitation, detail.status);
+                  // Peserta tidak lagi terdaftar (KEPUTUSAN-3106): server tidak mengirim nama, kontak, dan nomor induknya;
+                  // layar juga tidak menampilkan sisa nilai apa pun, keterangan, atau aksi undangan di baris itu.
+                  const terdaftar = p.registered && p.full_name !== null;
+                  const ket = terdaftar ? keteranganUndangan(p.invitation, detail.status) : null;
+                  const email = terdaftar ? (p.email_masked ?? null) : null;
+                  const hp = terdaftar ? (p.phone_masked ?? null) : null;
+                  const nomorInduk = terdaftar ? (p.employee_number ?? null) : null;
                   return (
                     <tr key={p.corporate_participant_id}>
                       <th scope="row">
-                        <span>{p.full_name}</span>
+                        {terdaftar ? <span>{p.full_name}</span> : <span className="kp-tanpa-nilai">{TEKS_PESERTA_TIDAK_TERDAFTAR}</span>}
                         <dl className="rs-ringkas-ponsel">
                           <div className="rs-ringkas-ponsel__penuh">
                             <dt>Email</dt>
-                            <dd>{p.email_masked ?? "-"}</dd>
+                            <dd>{email ?? "-"}</dd>
                           </div>
                           <div className="rs-ringkas-ponsel__penuh">
                             <dt>Nomor HP</dt>
-                            <dd>{p.phone_masked ?? "-"}</dd>
+                            <dd>{hp ?? "-"}</dd>
                           </div>
                           <div className="rs-ringkas-ponsel__penuh">
                             <dt>Nomor induk</dt>
-                            <dd>{p.employee_number ?? "-"}</dd>
+                            <dd>{nomorInduk ?? "-"}</dd>
                           </div>
                         </dl>
                       </th>
@@ -352,13 +360,13 @@ export function PesertaPesanan({ csrfToken, id, klien, arahkan }: PesertaPesanan
                         <div className="kp-undangan">
                           <Badge tone={u.tone}>{u.label}</Badge>
                           {ket === null ? null : <span className="kp-undangan__ket">{ket}</span>}
-                          {p.invitation.resend_available ? (
+                          {terdaftar && p.invitation.resend_available ? (
                             <Button
                               variant="text"
                               className="kp-undangan__aksi"
                               loading={mengirim === p.corporate_participant_id}
                               disabled={mengirim !== null && mengirim !== p.corporate_participant_id}
-                              aria-label={`${teksTombolUndangan(p.invitation)} untuk ${p.full_name}`}
+                              aria-label={`${teksTombolUndangan(p.invitation)} untuk ${p.full_name ?? ""}`}
                               onClick={() => void kirimUlang(p)}
                             >
                               {teksTombolUndangan(p.invitation)}
@@ -366,9 +374,9 @@ export function PesertaPesanan({ csrfToken, id, klien, arahkan }: PesertaPesanan
                           ) : null}
                         </div>
                       </td>
-                      <td className="rs-kol-lebar">{p.email_masked ?? <span className="kp-tanpa-nilai">-</span>}</td>
-                      <td className="rs-kol-lebar">{p.phone_masked ?? <span className="kp-tanpa-nilai">-</span>}</td>
-                      <td className="rs-kol-lebar">{p.employee_number ?? <span className="kp-tanpa-nilai">-</span>}</td>
+                      <td className="rs-kol-lebar">{email ?? <span className="kp-tanpa-nilai">-</span>}</td>
+                      <td className="rs-kol-lebar">{hp ?? <span className="kp-tanpa-nilai">-</span>}</td>
+                      <td className="rs-kol-lebar">{nomorInduk ?? <span className="kp-tanpa-nilai">-</span>}</td>
                     </tr>
                   );
                 })}

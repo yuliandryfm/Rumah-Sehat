@@ -54,6 +54,8 @@ export function DetailPesananKorporat({ csrfToken, pesananId, klien }: DetailPes
   const [galatIsian, setGalatIsian] = useState<string | null>(null);
   const [konfirmasi, setKonfirmasi] = useState<string | null>(null);
   const [galatAksi, setGalatAksi] = useState<Gagal | null>(null);
+  /** Naik setiap kehadiran tersimpan: panel ringkasan hasil memuat ulang daftar Hadir (KEPUTUSAN-2813). */
+  const [versiKehadiran, setVersiKehadiran] = useState(0);
   const [info, setInfo] = useState<string | null>(null);
   const [sibuk, setSibuk] = useState(false);
   const pemicu = useRef<HTMLButtonElement | null>(null);
@@ -411,8 +413,18 @@ export function DetailPesananKorporat({ csrfToken, pesananId, klien }: DetailPes
           </ol>
         </div>
       </div>
-      {o.status === "scheduled" || o.status === "completed" ? <KehadiranPesananKorporat klien={api} pesananId={o.corporate_order_id} /> : null}
-      {o.status === "scheduled" || o.status === "completed" ? <RingkasanHasilPesananKorporat klien={api} pesananId={o.corporate_order_id} /> : null}
+      {o.status === "scheduled" || o.status === "completed" ? (
+        <KehadiranPesananKorporat
+          klien={api}
+          pesananId={o.corporate_order_id}
+          onTersimpan={() => {
+            setVersiKehadiran((v) => v + 1);
+          }}
+        />
+      ) : null}
+      {o.status === "scheduled" || o.status === "completed" ? (
+        <RingkasanHasilPesananKorporat klien={api} pesananId={o.corporate_order_id} versiKehadiran={versiKehadiran} />
+      ) : null}
     </Halaman>
   );
 }

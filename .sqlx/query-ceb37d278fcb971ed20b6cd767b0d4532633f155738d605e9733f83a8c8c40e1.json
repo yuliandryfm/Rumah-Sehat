@@ -1,0 +1,40 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT s.status AS \"status?\", s.version AS \"version?\"\n                 FROM app.partner_obligation o\n                 LEFT JOIN app.partner_obligation_state s ON s.partner_obligation_id = o.id\n                WHERE o.id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "status?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "partner_obligation_state",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "version?",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "partner_obligation_state",
+            "name": "version"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      true,
+      true
+    ]
+  },
+  "hash": "ceb37d278fcb971ed20b6cd767b0d4532633f155738d605e9733f83a8c8c40e1"
+}

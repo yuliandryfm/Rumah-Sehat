@@ -26,12 +26,25 @@
 //! Tidak ada jumlah, persentase, atau statistik hasil di layar maupun endpoint HR (AC7), dan tidak ada hasil lengkap
 //! (AC3: tidak ada endpoint itu untuk HR).
 //!
-//! Belum dibangun (menunggu keputusan, tidak dikarang): syarat bahwa peserta tercatat hadir sebelum ringkasan boleh
-//! dicatat, nasib ringkasan lama bila versi teks persetujuan berganti (TD-746(f)), dan retensi (PT-24).
+//! **Hanya peserta Hadir `[USER]` KEPUTUSAN-2813 (TD-1522):** kesimpulan hanya boleh dicatat untuk peserta yang
+//! kehadiran berlakunya `attended` (`corporate_order_attendance`). Peserta Tidak hadir atau belum dicatat menolak SELURUH
+//! permintaan `422` `1001` dengan galat per catatan (`records[i].participant_ref`, kode `not_attended`), pola yang sama
+//! dengan peserta di luar pesanan; tanpa kode respons baru. Diperiksa sebelum DEK dibuat dan diulang di transaksi
+//! sesudah kunci proyeksi status pesanan, kunci yang juga diambil setiap penulisan kehadiran, jadi koreksi kehadiran
+//! bersamaan tidak dapat menyelip di antaranya.
+//!
+//! **Peserta tidak lagi terdaftar KEPUTUSAN-3106 (TD-1908):** baris snapshot pesanan yang `deleted_at` atau
+//! `anonymized_at`-nya terisi (penanda yang sama yang menutup kesimpulan di [`shared_rows`]; diisi pekerja privasi,
+//! TD-1840) dikirim ke HR tanpa nama dan tanpa nomor induk (`registered: false`) di daftar, detail, dan ekspor; layar
+//! menulis "Peserta tidak lagi terdaftar" tanpa tautan detail. ID peserta tetap dikirim (kunci baris dan subjek audit).
+//!
+//! Belum dibangun (menunggu keputusan, tidak dikarang): nasib ringkasan lama bila versi teks persetujuan berganti
+//! (TD-746(f)) atau bila kehadiran peserta dikoreksi menjadi Tidak hadir sesudah ringkasan dicatat, dan retensi (PT-24).
 
 use super::attendance::{
     self as att, OrderGate, PageParams, SnapshotRow, audited, client_ip, code, hr_actor,
 };
+use super::domain::ParticipantIdentity as Identity;
 use super::service::{corrupt, db_error};
 use crate::modules::corporate::error::CorporateError;
 use crate::modules::corporate::policy;
@@ -48,7 +61,7 @@ use envelope::{FieldError, Meta};
 use foundation::{Clock, CorrelationId, Uuid, new_id};
 use observability::security::{self, AccessDenial};
 use sqlx::{PgConnection, PgPool};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 /// Pola rute daftar HR (security log; bukan URL berisi ID).
@@ -118,6 +131,8 @@ impl Conclusion {
 
 /// Teks seragam bila ringkasan tidak dibuka (AC2): sama untuk "tanpa persetujuan", "ditarik", dan "belum ada".
 const UNAVAILABLE_LABEL: &str = "Ringkasan tidak tersedia";
+/// Kode galat per catatan Back Office untuk peserta yang tidak tercatat Hadir (KEPUTUSAN-2813).
+pub(super) const NOT_ATTENDED: &str = "not_attended";
 
 fn keyring_of(
     keyring: Option<Arc<dyn DataKeyring>>,
@@ -202,20 +217,19 @@ async fn shared_rows(
     .map_err(db_error)
 }
 
-/// Satu peserta snapshot pesanan (nama dan nomor induk) untuk detail. Sengaja TANPA filter `deleted_at` dan
-/// `anonymized_at`, sama dengan daftar ringkasan, ekspor, dan rekap kehadiran (`attendance::snapshot_page`): baris
-/// snapshot pesanan tetap tampil dengan isinya yang berlaku (penghapusan peserta tidak mengubah snapshot; pekerja
-/// privasi yang menimpa isinya saat anonimisasi). Yang tidak pernah terbuka untuk peserta seperti itu adalah
-/// kesimpulannya ([`shared_rows`] mensyaratkan keduanya `NULL`). TD-1901.
+/// Satu peserta snapshot pesanan untuk detail: nama, nomor induk, dan apakah baris itu sudah dihapus atau dianonimkan.
+/// Baris seperti itu tetap ditemukan (bukan `404`, KEPUTUSAN-2922), tetapi pemanggil tidak mengirim nama dan nomor
+/// induknya ke HR (KEPUTUSAN-3106); kesimpulannya juga tidak pernah terbuka ([`shared_rows`]).
 async fn snapshot_of(
     conn: &mut PgConnection,
     client_id: Uuid,
     order_id: Uuid,
     participant_id: Uuid,
-) -> Result<Option<(String, Option<String>)>, CorporateError> {
+) -> Result<Option<Identity>, CorporateError> {
     let row = sqlx::query!(
-        "SELECT full_name, employee_number FROM app.corporate_order_participant \
-         WHERE corporate_order_id = $1 AND corporate_client_id = $2 AND corporate_participant_id = $3",
+        r#"SELECT full_name, employee_number, (deleted_at IS NOT NULL OR anonymized_at IS NOT NULL) AS "removed!"
+           FROM app.corporate_order_participant
+           WHERE corporate_order_id = $1 AND corporate_client_id = $2 AND corporate_participant_id = $3"#,
         order_id,
         client_id,
         participant_id,
@@ -223,7 +237,48 @@ async fn snapshot_of(
     .fetch_optional(conn)
     .await
     .map_err(db_error)?;
-    Ok(row.map(|r| (r.full_name, r.employee_number)))
+    Ok(row.map(|r| Identity::of(r.full_name, r.employee_number, r.removed)))
+}
+
+/// ID peserta perusahaan di antara `participants` yang kehadiran berlakunya (baris tanpa pengganti) `attended`
+/// (KEPUTUSAN-2813). Tidak hadir dan belum dicatat tidak ada di himpunan.
+async fn attended_ids(
+    conn: &mut PgConnection,
+    client_id: Uuid,
+    order_id: Uuid,
+    participants: &[Uuid],
+) -> Result<HashSet<Uuid>, CorporateError> {
+    let rows = sqlx::query_scalar!(
+        r#"SELECT a.corporate_participant_id
+           FROM app.corporate_order_attendance a
+           WHERE a.corporate_order_id = $1 AND a.corporate_client_id = $2 AND a.corporate_participant_id = ANY($3)
+             AND a.status = 'attended'
+             AND NOT EXISTS (SELECT 1 FROM app.corporate_order_attendance n
+                              WHERE n.previous_id = a.id AND n.corporate_order_id = a.corporate_order_id
+                                AND n.corporate_participant_id = a.corporate_participant_id)"#,
+        order_id,
+        client_id,
+        participants,
+    )
+    .fetch_all(conn)
+    .await
+    .map_err(db_error)?;
+    Ok(rows.into_iter().collect())
+}
+
+/// Galat per catatan untuk peserta yang tidak tercatat Hadir (KEPUTUSAN-2813). `ids` urut sesuai catatan permintaan.
+fn not_attended_errors(ids: &[Uuid], attended: &HashSet<Uuid>) -> Vec<FieldError> {
+    ids.iter()
+        .enumerate()
+        .filter(|(_, p)| !attended.contains(p))
+        .map(|(i, _)| {
+            FieldError::new(
+                format!("records[{i}].participant_ref"),
+                NOT_ATTENDED,
+                "Peserta tidak tercatat Hadir",
+            )
+        })
+        .collect()
 }
 
 /// DEK baris dibuka (sebelum transaksi, KEPUTUSAN-125). `None` bila DEK sudah dimusnahkan.
@@ -327,8 +382,7 @@ fn hr_event(
 /// Satu peserta di daftar ringkasan HR.
 pub(super) struct ListItem {
     pub(super) participant_id: Uuid,
-    pub(super) full_name: String,
-    pub(super) employee_number: Option<String>,
+    pub(super) identity: Identity,
     /// `None` = "Ringkasan tidak tersedia" (tanpa persetujuan, ditarik, atau belum ada).
     pub(super) conclusion: Option<Conclusion>,
 }
@@ -376,9 +430,8 @@ pub(super) async fn list(
         .into_iter()
         .map(|r| ListItem {
             conclusion: shared.get(&r.corporate_participant_id).copied(),
+            identity: r.hr_identity(),
             participant_id: r.corporate_participant_id,
-            full_name: r.full_name,
-            employee_number: r.employee_number,
         })
         .collect();
     Ok(ListView { items, meta })
@@ -389,8 +442,7 @@ pub(super) async fn list(
 /// Ringkasan satu peserta (endpoint langsung).
 pub(super) struct DetailView {
     pub(super) participant_id: Uuid,
-    pub(super) full_name: String,
-    pub(super) employee_number: Option<String>,
+    pub(super) identity: Identity,
     pub(super) conclusion: Option<Conclusion>,
 }
 
@@ -411,7 +463,7 @@ pub(super) async fn detail(
         .await?
         .ok_or(CorporateError::NotFound)?;
     check_viewable(&gate)?;
-    let (full_name, employee_number) = snapshot_of(&mut conn, client_id, order_id, participant_id)
+    let identity = snapshot_of(&mut conn, client_id, order_id, participant_id)
         .await?
         .ok_or(CorporateError::NotFound)?;
     drop(conn);
@@ -434,8 +486,7 @@ pub(super) async fn detail(
     att::commit_event(pool, clock, event).await?;
     Ok(DetailView {
         participant_id,
-        full_name,
-        employee_number,
+        identity,
         conclusion,
     })
 }
@@ -448,16 +499,16 @@ pub(super) struct ExportFile {
     pub(super) body: String,
 }
 
-fn csv_body(rows: &[(String, Option<String>, Option<Conclusion>)]) -> String {
+fn csv_body(rows: &[(Identity, Option<Conclusion>)]) -> String {
     let mut out = String::from("\u{FEFF}");
     let header = ["Nama", "Nomor induk karyawan", "Ringkasan"];
     out.push_str(&csv_safe::line(
         &header.iter().map(|h| csv_safe::cell(h)).collect::<Vec<_>>(),
     ));
-    for (name, employee_number, conclusion) in rows {
+    for (identity, conclusion) in rows {
         out.push_str(&csv_safe::line(&[
-            csv_safe::cell(name),
-            csv_safe::cell(employee_number.as_deref().unwrap_or("")),
+            csv_safe::cell(identity.export_name()),
+            csv_safe::cell(identity.employee_number.as_deref().unwrap_or("")),
             csv_safe::cell(conclusion.map_or(UNAVAILABLE_LABEL, Conclusion::label)),
         ]));
     }
@@ -483,18 +534,17 @@ pub(super) async fn export(
     check_viewable(&gate)?;
     let rows: Vec<SnapshotRow> =
         att::snapshot_page(&mut conn, client_id, order_id, None, i64::MAX).await?;
-    drop(conn);
     if rows.len() > audit::MAX_SUBJECTS {
         return Err(CorporateError::Internal("result_summary_export_too_many"));
     }
+    drop(conn);
     let ids: Vec<Uuid> = rows.iter().map(|r| r.corporate_participant_id).collect();
     let shared = disclose(pool, keyring, client_id, order_id, &ids).await?;
     let lines: Vec<_> = rows
         .iter()
         .map(|r| {
             (
-                r.full_name.clone(),
-                r.employee_number.clone(),
+                r.hr_identity(),
                 shared.get(&r.corporate_participant_id).copied(),
             )
         })
@@ -572,7 +622,8 @@ struct Prepared {
 
 /// Mencatat ringkasan dari laporan klinik oleh Layanan Pelanggan untuk pesanan `order_id`. Mengembalikan jumlah baris
 /// baru. Tidak membaca ringkasan yang ada (AC4): koreksi selalu baris baru yang menggantikan baris berlaku. Peserta di
-/// luar snapshot pesanan ini = `422` per field. Satu transaksi beraudit E-09 tanpa nilai kesimpulan.
+/// luar snapshot pesanan ini, lalu peserta yang tidak tercatat Hadir (KEPUTUSAN-2813), = `422` per field untuk seluruh
+/// permintaan. Satu transaksi beraudit E-09 tanpa nilai kesimpulan.
 pub(super) async fn backoffice_record(
     pool: &PgPool,
     clock: &dyn Clock,
@@ -605,7 +656,6 @@ pub(super) async fn backoffice_record(
     .fetch_all(&mut *conn)
     .await
     .map_err(db_error)?;
-    drop(conn);
     let by_ref: HashMap<Uuid, Uuid> = known
         .into_iter()
         .map(|r| (r.id, r.corporate_participant_id))
@@ -624,6 +674,17 @@ pub(super) async fn backoffice_record(
         .collect();
     if !unknown.is_empty() {
         return Err(CorporateError::Validation(unknown));
+    }
+    // KEPUTUSAN-2813: hanya peserta yang tercatat Hadir; sebelum DEK dibuat supaya penolakan tanpa efek apa pun.
+    let participant_ids: Vec<Uuid> = records
+        .iter()
+        .filter_map(|r| by_ref.get(&r.participant_ref).copied())
+        .collect();
+    let attended = attended_ids(&mut conn, client_id, order_id, &participant_ids).await?;
+    drop(conn);
+    let absent = not_attended_errors(&participant_ids, &attended);
+    if !absent.is_empty() {
+        return Err(CorporateError::Validation(absent));
     }
 
     let keyring = keyring_of(keyring)?;
@@ -669,6 +730,14 @@ pub(super) async fn backoffice_record(
                 .await?
                 .ok_or(CorporateError::NotFound)?;
             check_recordable(&gate)?;
+            // Ulang di bawah kunci proyeksi status: penulisan kehadiran mengambil kunci yang sama lebih dulu, jadi
+            // koreksi menjadi Tidak hadir yang lolos sesudah pemeriksaan awal ditolak di sini (KEPUTUSAN-2813).
+            let ids: Vec<Uuid> = prepared.iter().map(|p| p.participant_id).collect();
+            let attended = attended_ids(&mut *conn, client_id, order_id, &ids).await?;
+            let absent = not_attended_errors(&ids, &attended);
+            if !absent.is_empty() {
+                return Err(CorporateError::Validation(absent));
+            }
             let current = current_ids(&mut *conn, client_id, order_id).await?;
             let mut participants = Vec::with_capacity(prepared.len());
             for p in &prepared {
@@ -847,11 +916,14 @@ mod tests {
     fn the_csv_uses_the_uniform_text_neutralises_formulas_and_has_no_totals() {
         let body = csv_body(&[
             (
-                "=HYPERLINK(\"x\")".into(),
-                Some("+62".into()),
+                Identity::of("=HYPERLINK(\"x\")".into(), Some("+62".into()), false),
                 Some(Conclusion::Fit),
             ),
-            ("Budi".into(), None, None),
+            (Identity::of("Budi".into(), None, false), None),
+            (
+                Identity::of("Rahasia".into(), Some("EMP-9".into()), true),
+                None,
+            ),
         ]);
         assert!(body.starts_with('\u{FEFF}'));
         let mut lines = body.trim_start_matches('\u{FEFF}').split("\r\n");
@@ -867,6 +939,12 @@ mod tests {
             lines.next(),
             Some("\"Budi\",\"\",\"Ringkasan tidak tersedia\"")
         );
+        // KEPUTUSAN-3106: peserta tidak lagi terdaftar tanpa nama dan nomor induk.
+        assert_eq!(
+            lines.next(),
+            Some("\"Peserta tidak lagi terdaftar\",\"\",\"Ringkasan tidak tersedia\"")
+        );
+        assert!(!body.contains("Rahasia") && !body.contains("EMP-9"));
         let lower = body.to_lowercase();
         for banned in ["jumlah", "total", "persen", "%", "diagnosis", "pdf"] {
             assert!(!lower.contains(banned), "{banned}");
@@ -884,6 +962,31 @@ mod tests {
         ] {
             assert!(audit::Code::new(a).is_ok(), "{a}");
         }
+    }
+
+    // trace: KEPUTUSAN-2813 (hanya peserta Hadir), KEPUTUSAN-3106 (tanpa nama peserta tidak lagi terdaftar)
+    #[test]
+    fn only_attended_participants_pass_and_removed_identities_carry_no_name() {
+        let (a, b, c) = (new_id(), new_id(), new_id());
+        let attended: HashSet<Uuid> = [b].into_iter().collect();
+        let errors = not_attended_errors(&[a, b, c], &attended);
+        let fields: Vec<_> = errors.iter().map(|e| e.field.as_str()).collect();
+        assert_eq!(
+            fields,
+            ["records[0].participant_ref", "records[2].participant_ref"]
+        );
+        assert!(errors.iter().all(|e| e.code == NOT_ATTENDED));
+        assert!(not_attended_errors(&[b], &attended).is_empty());
+
+        let gone = Identity::of("Rahasia".into(), Some("EMP-9".into()), true);
+        assert_eq!(
+            (gone.full_name.as_deref(), gone.employee_number.as_deref()),
+            (None, None)
+        );
+        assert!(!gone.registered());
+        let kept = Identity::of("Ani".into(), Some("EMP-1".into()), false);
+        assert!(kept.registered());
+        assert_eq!(kept.employee_number.as_deref(), Some("EMP-1"));
     }
 
     // trace: ADR-014 butir 4 (validasi seluruh permintaan)

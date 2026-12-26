@@ -15,6 +15,13 @@ pub(super) fn refund_queue() -> Policy {
     Policy::rs_admin(&[AdminSubRole::Finance])
 }
 
+/// Tindak lanjut refund pasien dan kewajiban rekanan (TD-1942; US-808 "Sebagai Keuangan", AC2 proses ulang, AC5 tandai
+/// kewajiban Selesai; transfer manual KEPUTUSAN-2029): hanya Keuangan, sama dengan aksi tulis laporan transaksi
+/// (ekspor, KEPUTUSAN-2701). Sub-peran lain `403` (tercatat middleware), realm lain `401`.
+pub(super) fn refund_finance() -> Policy {
+    Policy::rs_admin(&[AdminSubRole::Finance])
+}
+
 /// Laporan transaksi pasien dan ringkasannya (US-811 AC1; test-plan TC-US-811-2): Keuangan dan Super Admin membaca.
 /// Sub-peran lain `403` (tercatat middleware), realm lain `401`. Layanan Pelanggan (hanya pesanan terkait klaim atau
 /// tiket miliknya) menunggu modul klaim (US-807), jadi belum diberi akses.

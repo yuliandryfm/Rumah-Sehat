@@ -794,6 +794,8 @@ mod tests {
             | "corporate-payment-method-fees"
             | "patient-payment-method-fees"
             | "patient-refund-queue"
+            | "refunds"
+            | "partner-obligations"
             | "patient-transactions"
             | "tax-settings"
             | "tax-rates"
@@ -877,7 +879,9 @@ mod tests {
         // + 1 catat ringkasan hasil peserta korporat khusus Layanan Pelanggan (US-1914, KEPUTUSAN-1789)
         // + 4 perangkat dan sesi aktif akun admin sendiri, setiap admin bersub-peran (US-110 bagian Back Office: minta
         //   daftar, baca daftar, akhiri satu sesi, akhiri semua sesi lain; tanpa syarat aplikasi)
-        assert_eq!(entries.len(), 188);
+        // + 5 tindak lanjut refund pasien dan kewajiban rekanan khusus Keuangan (TD-1942, US-808 AC2, AC5: antrean,
+        //   proses ulang, transfer manual; daftar kewajiban, tandai Selesai; aplikasi Umum)
+        assert_eq!(entries.len(), 193);
         for ((method, path), policy) in entries {
             assert!(path.starts_with("/backoffice/v1/"), "{path}");
             // CR-063: setiap endpoint menyatakan aplikasi Back Office-nya (diperiksa terpisah dari sub-peran di bawah).
@@ -1023,7 +1027,14 @@ mod tests {
                     // TD-749(g) (AB-12, ADR-015 butir 8): tarif segmen pasien diatur Keuangan.
                     || path == "/backoffice/v1/patient-payment-method-fees"
                     // TD-1205 (KEPUTUSAN-2029): antrean refund manual dana pasien hanya Keuangan; Super Admin ditolak.
-                    || path == "/backoffice/v1/patient-refund-queue";
+                    || path == "/backoffice/v1/patient-refund-queue"
+                    // TD-1942 (US-808 AC2, AC5): tindak lanjut refund dan kewajiban rekanan hanya Keuangan.
+                    || path == "/backoffice/v1/refunds"
+                    || path == "/backoffice/v1/refunds/{refund_id}/requeue"
+                    || path == "/backoffice/v1/refunds/{refund_id}/manual-transfer"
+                    || path == "/backoffice/v1/partner-obligations"
+                    || path
+                        == "/backoffice/v1/partner-obligations/{partner_obligation_id}/settlement";
                 let expected = if read {
                     Some(Policy::rs_admin(&[Finance, Verifier]))
                 } else if decide {

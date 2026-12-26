@@ -12,7 +12,10 @@
 //! Negatif: tanpa persetujuan, persetujuan ditarik, dan ringkasan belum ada dijawab SAMA (AC2); percobaan detail yang
 //! ditolak tercatat E-05 gagal; hasil lengkap tidak ada (AC3); admin sub-peran apa pun tidak dapat membaca (AC4);
 //! tanpa agregat (AC7); perusahaan lain dan peserta pesanan lain `404 3001`; pesanan belum Terjadwal `409 3292`;
-//! sebelum hari pelaksanaan `409 3293`; bukan Layanan Pelanggan `403`; realm salah `401`; isian rusak `422`.
+//! sebelum hari pelaksanaan `409 3293`; bukan Layanan Pelanggan `403`; realm salah `401`; isian rusak `422`; peserta
+//! Tidak hadir, belum dicatat, atau dikoreksi menjadi Tidak hadir `422` `not_attended` untuk seluruh permintaan
+//! (KEPUTUSAN-2813); peserta yang dihapus atau dianonimkan tanpa nama dan nomor induk di daftar, detail, dan ekspor
+//! (KEPUTUSAN-3106). Kehadiran dicatat lewat endpoint Back Office sungguhan (pola `corporate_attendance.rs`).
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -755,6 +758,10 @@ fn record(m: Member, conclusion: &str) -> Value {
     json!({"participant_ref": m.reference.hyphenated().to_string(), "conclusion": conclusion})
 }
 
+fn path_attendance(order: Uuid) -> String {
+    format!("/backoffice/v1/corporate-orders/{order}/attendance")
+}
+
 impl World {
     async fn account(&self, kind: &str, realm: &str, sub: &str) -> Uuid {
         let id = new_id();
@@ -892,6 +899,23 @@ impl World {
         assert_eq!(r.status, 200, "{}", r.body);
     }
 
+    /// Layanan Pelanggan `cs` mencatat kehadiran (`attended` atau `absent`) lewat endpoint Back Office sungguhan.
+    async fn attend(&self, cs: &str, order: Uuid, rows: &[(Member, &str)]) {
+        let records: Vec<Value> = rows
+            .iter()
+            .map(|(m, st)| json!({"participant_ref": m.reference.hyphenated().to_string(), "status": st}))
+            .collect();
+        let r = self
+            .post(
+                "admin",
+                cs,
+                &path_attendance(order),
+                &json!({ "records": records }),
+            )
+            .await;
+        assert_eq!(r.status, 200, "kehadiran: {}", r.body);
+    }
+
     async fn summary_rows(&self, order: Uuid) -> Vec<(Uuid, Vec<u8>, Option<Uuid>)> {
         sqlx::query_as(
             "SELECT corporate_participant_id, summary_enc, previous_id FROM app.corporate_result_summary \
@@ -947,6 +971,18 @@ async fn hr_sees_conclusions_only_for_participants_with_active_consent() {
     w.consent(&ani_p, b.order, "granted").await;
     w.consent(&dewi_p, b.order, "granted").await;
     w.consent(&dewi_p, b.order, "withdrawn").await; // ditarik sebelum HR membuka apa pun
+    // KEPUTUSAN-2813: kesimpulan hanya untuk peserta Hadir.
+    w.attend(
+        &cs,
+        b.order,
+        &[
+            (ani, "attended"),
+            (bayu, "attended"),
+            (citra, "attended"),
+            (dewi, "attended"),
+        ],
+    )
+    .await;
 
     // Layanan Pelanggan mencatat dari laporan klinik: ada untuk Ani, Bayu, Citra, Dewi; tidak untuk Eka.
     let r = w
@@ -1014,9 +1050,11 @@ async fn hr_sees_conclusions_only_for_participants_with_active_consent() {
                 "conclusion",
                 "employee_number",
                 "full_name",
-                "participant_id"
+                "participant_id",
+                "registered"
             ]
         );
+        assert_eq!(i["registered"], json!(true));
     }
     let text = r.body.to_lowercase();
     for banned in [
@@ -1231,6 +1269,7 @@ async fn summaries_are_closed_to_other_tenants_admins_and_full_results() {
     let ani = w.member(&c, b.order, "Ani Tertutup", None).await;
     let ani_p = w.linked(&c, b.order, ani).await;
     w.consent(&ani_p, b.order, "granted").await;
+    w.attend(&cs, b.order, &[(ani, "attended")]).await;
     let r = w
         .post(
             "admin",
@@ -1488,12 +1527,12 @@ async fn recording_rejects_unscheduled_early_and_malformed_requests_without_effe
     assert!(w.summary_rows(unpaid.order).await.is_empty());
 }
 
-// trace: US-1914 AC2, AC8; TD-1901; ADR-028 butir 3. Peserta yang sudah dihapus atau dianonimkan: detail menjawab
-// persis seperti daftar ringkasan dan rekap kehadiran (baris snapshot pesanan tetap tampil dengan isinya), tetapi
-// kesimpulan tidak pernah dibuka walau persetujuan terakhirnya `granted`; percobaan tercatat E-05 gagal.
+// trace: US-1914 AC2, AC8; TD-1901, TD-1908; KEPUTUSAN-2922, KEPUTUSAN-3106; ADR-028 butir 3. Peserta yang sudah dihapus
+// atau dianonimkan (penanda pada baris snapshot pesanan): daftar, detail, dan ekspor tetap memuat barisnya (bukan 404)
+// tetapi TANPA nama dan nomor induk (`registered: false`, CSV "Peserta tidak lagi terdaftar"); kesimpulan tidak pernah
+// dibuka walau persetujuan terakhirnya `granted`; percobaan detail tercatat E-05 gagal. HR perusahaan lain tetap 404.
 #[tokio::test]
-async fn detail_of_deleted_or_anonymized_participant_matches_list_and_attendance_and_never_discloses()
- {
+async fn deleted_or_anonymized_participants_show_no_name_and_never_disclose() {
     let w = world().await;
     let (c, b, cs) = w.scheduled_order().await;
     let hapus = w
@@ -1502,13 +1541,25 @@ async fn detail_of_deleted_or_anonymized_participant_matches_list_and_attendance
     let anonim = w
         .member(&c, b.order, "Anonim Ringkasan", Some("EMP-A1"))
         .await;
-    let aktif = w.member(&c, b.order, "Aktif Ringkasan", None).await;
+    let aktif = w
+        .member(&c, b.order, "Aktif Ringkasan", Some("EMP-K1"))
+        .await;
     let hapus_p = w.linked(&c, b.order, hapus).await;
     let anonim_p = w.linked(&c, b.order, anonim).await;
     let aktif_p = w.linked(&c, b.order, aktif).await;
     for p in [&hapus_p, &anonim_p, &aktif_p] {
         w.consent(p, b.order, "granted").await;
     }
+    w.attend(
+        &cs,
+        b.order,
+        &[
+            (hapus, "attended"),
+            (anonim, "attended"),
+            (aktif, "attended"),
+        ],
+    )
+    .await;
     let r = w
         .post(
             "admin",
@@ -1523,7 +1574,8 @@ async fn detail_of_deleted_or_anonymized_participant_matches_list_and_attendance
         .await;
     assert_eq!(r.json()["data"]["conclusion"], json!("fit"), "{}", r.body);
 
-    // Peserta dihapus (US-1918) dan dianonimkan (pekerja privasi) pada snapshot pesanan.
+    // Peserta dihapus dan dianonimkan pada snapshot pesanan (penanda yang diisi pekerja privasi, TD-1840). Nama snapshot
+    // sengaja dibiarkan apa adanya: server sendiri yang wajib tidak mengirimnya.
     sqlx::query(
         "UPDATE app.corporate_order_participant SET deleted_at = now(), delete_reason = 'Uji hapus' WHERE id = $1",
     )
@@ -1539,54 +1591,83 @@ async fn detail_of_deleted_or_anonymized_participant_matches_list_and_attendance
 
     let list = w.get("korporat", &c.hr, &path_list(b.order)).await;
     assert_eq!(list.status, 200, "{}", list.body);
-    let attendance = w
-        .get(
-            "korporat",
-            &c.hr,
-            &format!("/v1/corporate/orders/{}/attendance", b.order),
-        )
-        .await;
-    assert_eq!(attendance.status, 200, "{}", attendance.body);
-    let name_in = |r: &Resp, m: Member| -> Value {
+    let item_of = |r: &Resp, m: Member| -> Value {
         r.json()["data"]["items"]
             .as_array()
             .unwrap()
             .iter()
             .find(|i| i["participant_id"] == json!(m.participant.to_string()))
-            .unwrap_or_else(|| panic!("peserta tidak ada: {}", r.body))["full_name"]
+            .unwrap_or_else(|| panic!("peserta tidak ada: {}", r.body))
             .clone()
     };
+    let secrets = ["Hapus Ringkasan", "EMP-H1", "Anonim Ringkasan", "EMP-A1"];
+    for needle in secrets {
+        assert!(
+            !list.body.contains(needle),
+            "daftar memuat {needle}: {}",
+            list.body
+        );
+    }
     for m in [hapus, anonim] {
+        let item = item_of(&list, m);
+        assert_eq!(
+            (
+                &item["registered"],
+                &item["full_name"],
+                &item["employee_number"],
+                &item["conclusion"]
+            ),
+            (&json!(false), &Value::Null, &Value::Null, &Value::Null),
+            "{item}"
+        );
         let detail = w
             .get("korporat", &c.hr, &path_detail(b.order, m.participant))
             .await;
         assert_eq!(detail.status, 200, "{}", detail.body);
         assert_eq!(
-            detail.json()["data"]["full_name"],
-            name_in(&list, m),
+            detail.json()["data"],
+            item,
             "detail harus sama dengan daftar"
         );
-        assert_eq!(
-            detail.json()["data"]["full_name"],
-            name_in(&attendance, m),
-            "detail harus sama dengan tab kehadiran"
-        );
-        assert!(
-            detail.json()["data"]["conclusion"].is_null(),
-            "kesimpulan peserta dihapus/dianonimkan tidak boleh dibuka: {}",
-            detail.body
-        );
-        assert!(conclusion_of(&list, m).is_null());
+        for needle in secrets {
+            assert!(
+                !detail.body.contains(needle),
+                "detail memuat {needle}: {}",
+                detail.body
+            );
+        }
         assert!(!detail.body.contains("\"fit\""), "{}", detail.body);
     }
+    let kept = item_of(&list, aktif);
+    assert_eq!(
+        (
+            &kept["registered"],
+            &kept["full_name"],
+            &kept["employee_number"]
+        ),
+        (&json!(true), &json!("Aktif Ringkasan"), &json!("EMP-K1"))
+    );
     let r = w
         .get("korporat", &c.hr, &path_detail(b.order, aktif.participant))
         .await;
     assert_eq!(r.json()["data"]["conclusion"], json!("fit"));
-    // Ekspor: dua baris itu tetap "Ringkasan tidak tersedia".
+    assert_eq!(r.json()["data"]["registered"], json!(true));
+    // Ekspor: dua baris itu "Peserta tidak lagi terdaftar" tanpa nomor induk dan "Ringkasan tidak tersedia".
     let r = w.get("korporat", &c.hr, &path_export(b.order)).await;
     let csv = r.json()["data"]["content"].as_str().unwrap().to_string();
-    assert_eq!(csv.matches("Ringkasan tidak tersedia").count(), 2, "{csv}");
+    assert_eq!(
+        csv.matches("\"Peserta tidak lagi terdaftar\",\"\",\"Ringkasan tidak tersedia\"")
+            .count(),
+        2,
+        "{csv}"
+    );
+    assert!(
+        csv.contains("\"Aktif Ringkasan\",\"EMP-K1\",\"Fit\""),
+        "{csv}"
+    );
+    for needle in secrets {
+        assert!(!csv.contains(needle), "ekspor memuat {needle}: {csv}");
+    }
     // Audit: percobaan detail yang ditolak tercatat gagal bersubjek peserta itu.
     let viewed = w
         .events_of(b.order, "corporate_result_summary_viewed")
@@ -1599,4 +1680,145 @@ async fn detail_of_deleted_or_anonymized_participant_matches_list_and_attendance
     assert_eq!(denied.len(), 2, "{viewed:?}");
     assert!(denied.contains(&vec![hapus.participant.to_string()]));
     assert!(denied.contains(&vec![anonim.participant.to_string()]));
+    // Lintas tenant: HR perusahaan lain tetap 404 untuk ketiga kanal, termasuk detail peserta yang tidak lagi terdaftar.
+    let other = w.company().await;
+    for path in [
+        path_list(b.order),
+        path_export(b.order),
+        path_detail(b.order, hapus.participant),
+    ] {
+        let r = w.get("korporat", &other.hr, &path).await;
+        assert_eq!(
+            (r.status, rc(&r)),
+            (404, "3001".into()),
+            "{path} {}",
+            r.body
+        );
+    }
+}
+
+// trace: KEPUTUSAN-2813 (kesimpulan hanya untuk peserta Hadir), TD-1522; ADR-014 butir 4 (satu catatan salah menolak
+// seluruh permintaan); ADR-004 (penolakan tanpa efek: tanpa baris atau E-09)
+#[tokio::test]
+async fn recording_accepts_only_participants_currently_attended() {
+    let w = world().await;
+    let (c, b, cs) = w.scheduled_order().await;
+    let hadir = w.member(&c, b.order, "Hadir Kehadiran", None).await;
+    let absen = w.member(&c, b.order, "Absen Kehadiran", None).await;
+    let belum = w.member(&c, b.order, "Belum Kehadiran", None).await;
+    let koreksi = w.member(&c, b.order, "Koreksi Kehadiran", None).await;
+    w.attend(
+        &cs,
+        b.order,
+        &[
+            (hadir, "attended"),
+            (absen, "absent"),
+            (koreksi, "attended"),
+        ],
+    )
+    .await;
+    // Hadir lalu dikoreksi menjadi Tidak hadir: yang berlaku baris terakhir.
+    w.attend(&cs, b.order, &[(koreksi, "absent")]).await;
+
+    // Campuran: Hadir di posisi 0, lainnya ditolak per catatan; seluruh permintaan ditolak.
+    let r = w
+        .post(
+            "admin",
+            &cs,
+            &path_record(b.order),
+            &json!({"records": [
+                record(hadir, "fit"), record(absen, "fit"),
+                record(belum, "fit_with_notes"), record(koreksi, "temporarily_unfit")]}),
+        )
+        .await;
+    assert_eq!((r.status, rc(&r)), (422, "1001".into()), "{}", r.body);
+    let errors = r.json()["metadata"]["errors"].clone();
+    let mut fields: Vec<(String, String)> = errors
+        .as_array()
+        .unwrap_or_else(|| panic!("tanpa galat per catatan: {}", r.body))
+        .iter()
+        .map(|e| {
+            (
+                e["field"].as_str().unwrap_or_default().to_string(),
+                e["code"].as_str().unwrap_or_default().to_string(),
+            )
+        })
+        .collect();
+    fields.sort();
+    assert_eq!(
+        fields,
+        [
+            (
+                "records[1].participant_ref".to_string(),
+                "not_attended".to_string()
+            ),
+            (
+                "records[2].participant_ref".to_string(),
+                "not_attended".to_string()
+            ),
+            (
+                "records[3].participant_ref".to_string(),
+                "not_attended".to_string()
+            ),
+        ],
+        "{}",
+        r.body
+    );
+    // Tanpa efek: tanpa baris ringkasan atau E-09; respons tanpa nama peserta atau nilai.
+    for needle in ["Absen", "Belum", "Koreksi", "fit"] {
+        assert!(!r.body.contains(needle), "{needle}: {}", r.body);
+    }
+    assert!(w.summary_rows(b.order).await.is_empty());
+    assert!(
+        w.events_of(b.order, "corporate_result_summary_recorded")
+            .await
+            .is_empty()
+    );
+    // Satu peserta saja yang belum dicatat juga ditolak.
+    let r = w
+        .post(
+            "admin",
+            &cs,
+            &path_record(b.order),
+            &json!({"records": [record(belum, "fit")]}),
+        )
+        .await;
+    assert_eq!((r.status, rc(&r)), (422, "1001".into()), "{}", r.body);
+    assert_eq!(
+        r.json()["metadata"]["errors"][0]["code"],
+        json!("not_attended")
+    );
+
+    // Hanya Hadir: diterima. Koreksi kehadiran kembali menjadi Hadir membuka pencatatan lagi.
+    let r = w
+        .post(
+            "admin",
+            &cs,
+            &path_record(b.order),
+            &json!({"records": [record(hadir, "fit")]}),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    w.attend(&cs, b.order, &[(koreksi, "attended")]).await;
+    let r = w
+        .post(
+            "admin",
+            &cs,
+            &path_record(b.order),
+            &json!({"records": [record(koreksi, "fit_with_notes")]}),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let rows = w.summary_rows(b.order).await;
+    let mut who: Vec<Uuid> = rows.iter().map(|r| r.0).collect();
+    who.sort_unstable();
+    let mut want = vec![hadir.participant, koreksi.participant];
+    want.sort_unstable();
+    assert_eq!(who, want);
+    assert_eq!(
+        w.events_of(b.order, "corporate_result_summary_recorded")
+            .await
+            .len(),
+        2
+    );
 }

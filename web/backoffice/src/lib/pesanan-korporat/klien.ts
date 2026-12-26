@@ -15,6 +15,8 @@ export type StatusCatatKehadiran = "attended" | "absent";
 export type HasilCatatRingkasan = S["ResultSummaryRecordedDto"];
 /** Kesimpulan kelaikan yang dapat dicatat dari laporan klinik (KEPUTUSAN-1789; daftar final menunggu PT-65). */
 export type KesimpulanHasil = "fit" | "fit_with_notes" | "temporarily_unfit";
+/** Kode galat per catatan ringkasan untuk peserta yang tidak tercatat Hadir (KEPUTUSAN-2813). */
+export const KODE_ISIAN_TIDAK_HADIR = "not_attended";
 
 export interface Gagal {
   readonly ok: false;
@@ -23,6 +25,8 @@ export interface Gagal {
   readonly pesan: string;
   /** Pesan per isian dari `metadata.errors` (mis. `starts_at`). */
   readonly isian: Readonly<Record<string, string>>;
+  /** Kode per isian dari `metadata.errors` (mis. `records[1].participant_ref` = `not_attended`); hanya untuk `422`. */
+  readonly kodeIsian?: Readonly<Record<string, string>>;
 }
 export type Hasil<T> = { readonly ok: true; readonly data: T } | Gagal;
 
@@ -70,7 +74,11 @@ export function galatPesanan(status: number, badan: unknown, ubahJadwal = false,
   const tabelKhusus = ringkasan ? PESAN_KODE_RINGKASAN : ubahJadwal ? PESAN_KODE_UBAH : null;
   const khusus = tabelKhusus !== null && kode !== null ? tabelKhusus[kode] : undefined;
   const pesan = khusus ?? (kode === null ? undefined : PESAN_KODE[kode]) ?? PESAN_STATUS[status] ?? "Permintaan gagal. Coba lagi.";
-  return { ok: false, status, kode, pesan, isian: status === 422 ? pesanPerIsian(bacaGalat(badan)) : {} };
+  if (status !== 422) return { ok: false, status, kode, pesan, isian: {} };
+  const galat = bacaGalat(badan);
+  const kodeIsian: Record<string, string> = {};
+  for (const e of galat.errors) if (!(e.field in kodeIsian)) kodeIsian[e.field] = e.code;
+  return { ok: false, status, kode, pesan, isian: pesanPerIsian(galat), kodeIsian };
 }
 
 export interface KlienPesananKorporat {

@@ -1,0 +1,206 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT r.id AS refund_id, r.created_at, r.refund_case, r.amount_idr, r.patient_order_id,\n                  s.status, s.updated_at AS status_changed_at, e.reason_code,\n                  a.gateway_provider, a.gateway_order_ref, a.payment_method_code, p.gateway_transaction_ref,\n                  EXISTS (SELECT 1 FROM app.refund_execution_attempt x\n                           WHERE x.refund_id = r.id AND x.phase = 'dispatch') AS \"dispatched!\",\n                  o.id AS \"obligation_id?\", o.amount_idr AS \"obligation_amount_idr?\",\n                  os.status AS \"obligation_status?\"\n             FROM app.refund_state s\n             JOIN app.refund r ON r.id = s.refund_id\n             JOIN app.refund_status_event e ON e.refund_id = s.refund_id AND e.version = s.version\n             JOIN app.payment_attempt a ON a.id = r.payment_attempt_id\n             JOIN app.payment_receipt p ON p.id = r.payment_receipt_id\n             LEFT JOIN app.partner_obligation o\n               ON o.refund_id = r.id AND o.reverses_partner_obligation_id IS NULL\n             LEFT JOIN app.partner_obligation_state os ON os.partner_obligation_id = o.id\n            WHERE s.status IN ('failed', 'needs_review')\n              AND ($1::text IS NULL OR s.status = $1)\n              AND ($2::timestamptz IS NULL OR (r.created_at, r.id) > ($2, $3::uuid))\n            ORDER BY r.created_at, r.id\n            LIMIT $4",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "refund_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "refund",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "refund",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "refund_case",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "refund",
+            "name": "refund_case"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "amount_idr",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "refund",
+            "name": "amount_idr"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "patient_order_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "refund",
+            "name": "patient_order_id"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "refund_state",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "status_changed_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "refund_state",
+            "name": "updated_at"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "reason_code",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "refund_status_event",
+            "name": "reason_code"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "gateway_provider",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "payment_attempt",
+            "name": "gateway_provider"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "gateway_order_ref",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "payment_attempt",
+            "name": "gateway_order_ref"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "payment_method_code",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "payment_attempt",
+            "name": "payment_method_code"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "gateway_transaction_ref",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "payment_receipt",
+            "name": "gateway_transaction_ref"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "dispatched!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 13,
+        "name": "obligation_id?",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "partner_obligation",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 14,
+        "name": "obligation_amount_idr?",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "partner_obligation",
+            "name": "amount_idr"
+          }
+        }
+      },
+      {
+        "ordinal": 15,
+        "name": "obligation_status?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "partner_obligation_state",
+            "name": "status"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Timestamptz",
+        "Uuid",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      true,
+      null,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "4a22c2bac735687ed857e934bed14735d308adb2da1197909dd2250380edb3fa"
+}

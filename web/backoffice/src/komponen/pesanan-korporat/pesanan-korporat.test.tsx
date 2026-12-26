@@ -716,6 +716,12 @@ describe("kehadiran peserta (US-1912, KEPUTUSAN-1788)", () => {
 
 describe("ringkasan hasil peserta (US-1914, KEPUTUSAN-2600)", () => {
   const terjadwal = () => detail({ status: "scheduled" });
+  /** Kedua peserta tercatat Hadir (KEPUTUSAN-2813: hanya peserta Hadir yang dapat diberi kesimpulan). */
+  const semuaHadir = (): DaftarKehadiran => {
+    const d = daftarKehadiran();
+    return { ...d, counts: { total: 2, attended: 2, absent: 0, not_recorded: 0 }, items: d.items.map((p) => ({ ...p, attendance_status: "attended" as const })) };
+  };
+  const kehadiranHadir = () => ok(semuaHadir());
 
   const pilihKesimpulan = (nama: string, opsi: string): void => {
     fireEvent.click(screen.getByRole("combobox", { name: `Kesimpulan ${nama}` }));
@@ -726,7 +732,7 @@ describe("ringkasan hasil peserta (US-1914, KEPUTUSAN-2600)", () => {
   test("Layanan Pelanggan memilih kesimpulan, meninjau, lalu menyimpan; kesimpulan tidak dibaca atau ditampilkan", async () => {
     const catatRingkasan = vi.fn(() => ok({ recorded_count: 2 }));
     const { container } = render(
-      <DetailPesananKorporat csrfToken="c" pesananId={ID} klien={klien({ detail: () => ok(terjadwal()), catatRingkasan })} />,
+      <DetailPesananKorporat csrfToken="c" pesananId={ID} klien={klien({ detail: () => ok(terjadwal()), kehadiran: kehadiranHadir, catatRingkasan })} />,
     );
     expect(await screen.findByRole("heading", { name: "Ringkasan hasil peserta" })).toBeTruthy();
     const tabel = await screen.findByRole("table", { name: "Ringkasan hasil peserta" });
@@ -795,7 +801,7 @@ describe("ringkasan hasil peserta (US-1914, KEPUTUSAN-2600)", () => {
       [RC.konflikStatus, "Ringkasan sedang dicatat bersamaan oleh pengguna lain. Tunggu sebentar, lalu simpan lagi."],
     ] as const) {
       const catatRingkasan = vi.fn(() => Promise.resolve(galatPesanan(409, amplopGalat(kode), false, true)));
-      render(<DetailPesananKorporat csrfToken="c" pesananId={ID} klien={klien({ detail: () => ok(terjadwal()), catatRingkasan })} />);
+      render(<DetailPesananKorporat csrfToken="c" pesananId={ID} klien={klien({ detail: () => ok(terjadwal()), kehadiran: kehadiranHadir, catatRingkasan })} />);
       await screen.findByRole("table", { name: "Ringkasan hasil peserta" });
       pilihKesimpulan("Bunga Lestari", "Fit");
       fireEvent.click(screen.getByRole("button", { name: "Tinjau ringkasan (1)" }));
@@ -835,9 +841,9 @@ describe("ringkasan hasil peserta (US-1914, KEPUTUSAN-2600)", () => {
       full_name: `Peserta ${String(1000 + i)}`,
       birth_date: "1990-01-01",
       employee_number: null,
-      attendance_status: "not_recorded" as const,
-      recorded_by: null,
-      recorded_at: null,
+      attendance_status: "attended" as const,
+      recorded_by: "backoffice" as const,
+      recorded_at: "2027-01-20T02:15:00Z",
     }));
     const catatRingkasan = vi
       .fn<KlienPesananKorporat["catatRingkasan"]>()
@@ -849,7 +855,7 @@ describe("ringkasan hasil peserta (US-1914, KEPUTUSAN-2600)", () => {
         pesananId={ID}
         klien={klien({
           detail: () => ok(terjadwal()),
-          kehadiran: () => ok(daftarKehadiran({ items: banyak, counts: { total: 51, attended: 0, absent: 0, not_recorded: 51 } })),
+          kehadiran: () => ok(daftarKehadiran({ items: banyak, counts: { total: 51, attended: 51, absent: 0, not_recorded: 0 } })),
           catatRingkasan,
         })}
       />,
@@ -863,6 +869,101 @@ describe("ringkasan hasil peserta (US-1914, KEPUTUSAN-2600)", () => {
     expect(catatRingkasan.mock.calls[1]?.[1]).toHaveLength(1);
     expect(screen.getByText("50 peserta pertama sudah tersimpan; sisanya belum.")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Tinjau ringkasan (1)" })).toBeTruthy();
+  });
+
+  // trace: KEPUTUSAN-2813, TD-1522 (hanya peserta Hadir yang ditawarkan)
+  test("negatif: peserta Tidak hadir dan belum dicatat tidak mendapat pilihan kesimpulan; sebabnya tertulis", async () => {
+    const absen = {
+      participant_ref: "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a33",
+      full_name: "Citra Absen",
+      birth_date: "1991-02-03",
+      employee_number: null,
+      attendance_status: "absent" as const,
+      recorded_by: "backoffice" as const,
+      recorded_at: "2027-01-20T02:15:00Z",
+    };
+    const d = daftarKehadiran();
+    const catatRingkasan = vi.fn(() => ok({ recorded_count: 1 }));
+    const { container } = render(
+      <DetailPesananKorporat
+        csrfToken="c"
+        pesananId={ID}
+        klien={klien({ detail: () => ok(terjadwal()), kehadiran: () => ok({ ...d, items: [...d.items, absen] }), catatRingkasan })}
+      />,
+    );
+    const tabel = await screen.findByRole("table", { name: "Ringkasan hasil peserta" });
+    expect(screen.getByText(/Kesimpulan hanya dapat dicatat untuk peserta yang tercatat Hadir/)).toBeTruthy();
+    expect(screen.getByRole("combobox", { name: "Kesimpulan Andi Pratama" })).toBeTruthy();
+    expect(screen.queryByRole("combobox", { name: "Kesimpulan Bunga Lestari" })).toBeNull();
+    expect(screen.queryByRole("combobox", { name: "Kesimpulan Citra Absen" })).toBeNull();
+    const baris = (nama: string) => within(tabel).getByRole("row", { name: new RegExp(nama) });
+    expect(sel(baris("Bunga Lestari"), "Kesimpulan").textContent).toBe("Kehadiran belum dicatat: kesimpulan tidak dapat dicatat");
+    expect(sel(baris("Citra Absen"), "Kesimpulan").textContent).toBe("Tidak hadir: kesimpulan tidak dapat dicatat");
+    expect(await pelanggaranA11y(container)).toEqual([]);
+    pilihKesimpulan("Andi Pratama", "Fit");
+    fireEvent.click(screen.getByRole("button", { name: "Tinjau ringkasan (1)" }));
+    fireEvent.click(screen.getByRole("button", { name: "Catat ringkasan" }));
+    await waitFor(() => {
+      expect(catatRingkasan).toHaveBeenCalledWith(ID, [{ participant_ref: REF_A, conclusion: "fit" }]);
+    });
+  });
+
+  test("negatif: tanpa peserta Hadir tampil petunjuk mencatat kehadiran, tanpa tombol tinjau", async () => {
+    const d = daftarKehadiran();
+    const belum = { ...d, items: d.items.map((p) => ({ ...p, attendance_status: "not_recorded" as const, recorded_by: null, recorded_at: null })) };
+    render(<DetailPesananKorporat csrfToken="c" pesananId={ID} klien={klien({ detail: () => ok(terjadwal()), kehadiran: () => ok(belum) })} />);
+    expect(await screen.findByText("Belum ada peserta yang tercatat Hadir")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Tinjau ringkasan/ })).toBeNull();
+    expect(screen.queryByRole("combobox", { name: /^Kesimpulan / })).toBeNull();
+  });
+
+  // trace: KEPUTUSAN-2813 (server menolak seluruh permintaan bila kehadiran berubah sesudah daftar dimuat)
+  test("negatif: 422 not_attended menyebut nama peserta, memuat ulang daftar, dan membuang pilihan yang tidak lagi sah", async () => {
+    // Kehadiran Bunga dikoreksi di tempat lain sesudah daftar dimuat: sebelum simpan Hadir, sesudahnya belum dicatat.
+    let dikoreksi = false;
+    const kehadiran = vi.fn(() => ok(dikoreksi ? daftarKehadiran() : semuaHadir()));
+    const galat = galatPesanan(
+      422,
+      {
+        metadata: { errors: [{ field: "records[1].participant_ref", code: "not_attended", message: "Peserta tidak tercatat Hadir" }] },
+      },
+      false,
+      true,
+    );
+    expect(galat.kodeIsian).toEqual({ "records[1].participant_ref": "not_attended" });
+    const catatRingkasan = vi.fn(() => {
+      dikoreksi = true;
+      return Promise.resolve(galat);
+    });
+    render(<DetailPesananKorporat csrfToken="c" pesananId={ID} klien={klien({ detail: () => ok(terjadwal()), kehadiran, catatRingkasan })} />);
+    await screen.findByRole("combobox", { name: "Kesimpulan Bunga Lestari" });
+    pilihKesimpulan("Andi Pratama", "Fit");
+    pilihKesimpulan("Bunga Lestari", "Fit dengan catatan");
+    fireEvent.click(screen.getByRole("button", { name: "Tinjau ringkasan (2)" }));
+    fireEvent.click(screen.getByRole("button", { name: "Catat ringkasan" }));
+    expect(await screen.findByText(/Peserta berikut tidak lagi tercatat Hadir, jadi kesimpulannya tidak dapat dicatat: Bunga Lestari\./)).toBeTruthy();
+    expect(screen.queryByText(/Ringkasan .* peserta tersimpan/)).toBeNull();
+    // Daftar dimuat ulang: Bunga tidak lagi dapat dipilih; pilihan Andi tetap.
+    await waitFor(() => {
+      expect(screen.queryByRole("combobox", { name: "Kesimpulan Bunga Lestari" })).toBeNull();
+    });
+    expect(screen.getByRole("button", { name: "Tinjau ringkasan (1)" })).toBeTruthy();
+  });
+
+  test("kehadiran yang baru disimpan memuat ulang panel ringkasan sehingga peserta yang kini Hadir dapat dipilih", async () => {
+    let tersimpan = false;
+    const kehadiran = vi.fn(() => ok(tersimpan ? semuaHadir() : daftarKehadiran()));
+    const catatKehadiran = vi.fn(() => {
+      tersimpan = true;
+      return ok({ recorded_count: 1, unchanged_count: 0 });
+    });
+    render(<DetailPesananKorporat csrfToken="c" pesananId={ID} klien={klien({ detail: () => ok(terjadwal()), kehadiran, catatKehadiran })} />);
+    await screen.findByRole("combobox", { name: "Kesimpulan Andi Pratama" });
+    expect(screen.queryByRole("combobox", { name: "Kesimpulan Bunga Lestari" })).toBeNull();
+    fireEvent.click(screen.getByRole("combobox", { name: "Kehadiran Bunga Lestari" }));
+    fireEvent.click(within(screen.getByRole("listbox")).getByRole("option", { name: "Hadir" }));
+    fireEvent.click(screen.getByRole("button", { name: "Simpan kehadiran (1)" }));
+    expect(await screen.findByRole("combobox", { name: "Kesimpulan Bunga Lestari" })).toBeTruthy();
   });
 
   test("klien memanggil rute ringkasan backoffice dengan badan records dan tanpa membaca kesimpulan", async () => {

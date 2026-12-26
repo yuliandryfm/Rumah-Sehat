@@ -504,8 +504,8 @@ describe("Detail pesanan: tab Ringkasan dan Peserta", () => {
       ok({
         items: [
           cursor === undefined
-            ? { corporate_participant_id: "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1b01", full_name: "Budi Santoso", email_masked: "b***@contoh.co.id", phone_masked: null, employee_number: "KRY-001", invitation: { status: "sent" as const, invited_at: "2026-12-07T03:00:00Z", expires_at: "2026-12-10T03:00:00Z", resend_available: true } }
-            : { corporate_participant_id: "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1b02", full_name: "Dewi Lestari", email_masked: null, phone_masked: "****2051", employee_number: null, invitation: { status: "accepted" as const, invited_at: "2026-12-07T03:00:00Z", expires_at: "2026-12-10T03:00:00Z", resend_available: false } },
+            ? { corporate_participant_id: "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1b01", full_name: "Budi Santoso", email_masked: "b***@contoh.co.id", phone_masked: null, employee_number: "KRY-001", registered: true, invitation: { status: "sent" as const, invited_at: "2026-12-07T03:00:00Z", expires_at: "2026-12-10T03:00:00Z", resend_available: true } }
+            : { corporate_participant_id: "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1b02", full_name: "Dewi Lestari", email_masked: null, phone_masked: "****2051", employee_number: null, registered: true, invitation: { status: "accepted" as const, invited_at: "2026-12-07T03:00:00Z", expires_at: "2026-12-10T03:00:00Z", resend_available: false } },
         ],
         hasMore: cursor === undefined,
         nextCursor: cursor === undefined ? "k1" : null,
@@ -546,9 +546,9 @@ describe("Tab Peserta: status undangan dan kirim ulang (US-1908)", () => {
   const P2 = "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1c02";
   const P3 = "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1c03";
   const items = [
-    { corporate_participant_id: P1, full_name: "Andi Wijaya", email_masked: "a***@contoh.co.id", phone_masked: null, employee_number: null, invitation: { status: "send_failed" as const, invited_at: "2026-12-07T03:00:00Z", expires_at: "2026-12-10T03:00:00Z", resend_available: true } },
-    { corporate_participant_id: P2, full_name: "Budi Santoso", email_masked: "b***@contoh.co.id", phone_masked: null, employee_number: null, invitation: { status: "accepted" as const, invited_at: "2026-12-07T03:00:00Z", expires_at: "2026-12-10T03:00:00Z", resend_available: false } },
-    { corporate_participant_id: P3, full_name: "Citra Dewi", email_masked: null, phone_masked: "****2051", employee_number: null, invitation: { status: "no_email" as const, invited_at: null, expires_at: null, resend_available: false } },
+    { corporate_participant_id: P1, full_name: "Andi Wijaya", email_masked: "a***@contoh.co.id", phone_masked: null, employee_number: null, registered: true, invitation: { status: "send_failed" as const, invited_at: "2026-12-07T03:00:00Z", expires_at: "2026-12-10T03:00:00Z", resend_available: true } },
+    { corporate_participant_id: P2, full_name: "Budi Santoso", email_masked: "b***@contoh.co.id", phone_masked: null, employee_number: null, registered: true, invitation: { status: "accepted" as const, invited_at: "2026-12-07T03:00:00Z", expires_at: "2026-12-10T03:00:00Z", resend_available: false } },
+    { corporate_participant_id: P3, full_name: "Citra Dewi", email_masked: null, phone_masked: "****2051", employee_number: null, registered: true, invitation: { status: "no_email" as const, invited_at: null, expires_at: null, resend_available: false } },
   ];
   const lunas = () => detail({ status: "paid_awaiting_schedule" });
   const halamanPeserta = () => ok({ items, hasMore: false, nextCursor: null });

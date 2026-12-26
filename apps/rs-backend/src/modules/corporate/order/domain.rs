@@ -197,6 +197,55 @@ pub(in crate::modules::corporate) fn order_number(date_wib: time::Date, random: 
     s
 }
 
+/// Teks pengganti nama peserta snapshot pesanan yang sudah dihapus atau dianonimkan, di layar dan berkas ekspor HR
+/// (KEPUTUSAN-3106; sama dengan `web/korporat` `TEKS_PESERTA_TIDAK_TERDAFTAR`).
+pub(in crate::modules::corporate) const REMOVED_PARTICIPANT_LABEL: &str =
+    "Peserta tidak lagi terdaftar";
+
+/// Identitas peserta snapshot pesanan yang boleh dikirim ke HR. Baris snapshot yang dihapus atau dianonimkan
+/// (`deleted_at` atau `anonymized_at` terisi) tidak membawa nama dan nomor induk (KEPUTUSAN-3106, TD-1908, TD-2081):
+/// keduanya dibuang di sini, sebelum DTO, jadi tidak ada jalur HR (rekap kehadiran, tab Peserta, ringkasan hasil, dan
+/// ekspornya) yang dapat mengirimnya. Daftar Back Office tidak memakai tipe ini.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(in crate::modules::corporate) struct ParticipantIdentity {
+    /// `None` = peserta tidak lagi terdaftar.
+    pub(in crate::modules::corporate) full_name: Option<String>,
+    pub(in crate::modules::corporate) employee_number: Option<String>,
+}
+
+impl ParticipantIdentity {
+    /// Identitas dari baris snapshot; `removed` = baris sudah dihapus atau dianonimkan.
+    pub(in crate::modules::corporate) fn of(
+        full_name: String,
+        employee_number: Option<String>,
+        removed: bool,
+    ) -> Self {
+        if removed {
+            Self {
+                full_name: None,
+                employee_number: None,
+            }
+        } else {
+            Self {
+                full_name: Some(full_name),
+                employee_number,
+            }
+        }
+    }
+
+    /// Masih terdaftar (baris snapshot belum dihapus atau dianonimkan).
+    pub(in crate::modules::corporate) const fn registered(&self) -> bool {
+        self.full_name.is_some()
+    }
+
+    /// Nama untuk sel berkas ekspor: nama snapshot, atau [`REMOVED_PARTICIPANT_LABEL`].
+    pub(in crate::modules::corporate) fn export_name(&self) -> &str {
+        self.full_name
+            .as_deref()
+            .unwrap_or(REMOVED_PARTICIPANT_LABEL)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

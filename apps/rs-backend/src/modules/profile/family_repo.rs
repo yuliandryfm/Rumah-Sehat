@@ -104,6 +104,8 @@ pub(super) struct FamilyRow {
     pub(super) nik_last4: Option<String>,
     /// Status permintaan efektif (`None` = "Belum diunggah").
     pub(super) identity_status: Option<String>,
+    /// Jenis dokumen (`ktp` | `kk`) permintaan efektif; `None` = belum pernah mengajukan (KEPUTUSAN-2808).
+    pub(super) submitted_document_type: Option<String>,
     pub(super) created_at: OffsetDateTime,
 }
 
@@ -115,11 +117,13 @@ pub(super) async fn list_family_members(
     sqlx::query_as!(
         FamilyRow,
         r#"SELECT cr.id, cr.relationship, cr.full_name, cr.birth_date, cr.sex, cr.nik_last4::text AS nik_last4,
-                  s.status AS "identity_status?", cr.created_at
+                  s.status AS "identity_status?", d.document_type AS "submitted_document_type?", cr.created_at
            FROM app.patient p
            JOIN app.care_recipient cr ON cr.patient_id = p.id AND NOT cr.is_account_owner
            LEFT JOIN app.identity_verification_request_state s
                   ON s.identity_verification_request_id = cr.latest_verification_request_id
+           LEFT JOIN app.identity_verification_request r ON r.id = cr.latest_verification_request_id
+           LEFT JOIN app.identity_document d ON d.id = r.identity_document_id
            WHERE p.account_id = $1 AND p.deleted_at IS NULL AND cr.deleted_at IS NULL
            ORDER BY cr.created_at, cr.id"#,
         account_id,
@@ -138,10 +142,12 @@ pub(super) async fn family_member(
     sqlx::query_as!(
         FamilyRow,
         r#"SELECT cr.id, cr.relationship, cr.full_name, cr.birth_date, cr.sex, cr.nik_last4::text AS nik_last4,
-                  s.status AS "identity_status?", cr.created_at
+                  s.status AS "identity_status?", d.document_type AS "submitted_document_type?", cr.created_at
            FROM app.care_recipient cr
            LEFT JOIN app.identity_verification_request_state s
                   ON s.identity_verification_request_id = cr.latest_verification_request_id
+           LEFT JOIN app.identity_verification_request r ON r.id = cr.latest_verification_request_id
+           LEFT JOIN app.identity_document d ON d.id = r.identity_document_id
            WHERE cr.id = $1 AND NOT cr.is_account_owner AND cr.deleted_at IS NULL"#,
         care_recipient_id,
     )

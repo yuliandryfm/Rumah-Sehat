@@ -2999,7 +2999,7 @@
         "tags": [
           "corporate-orders"
         ],
-        "summary": "Rekap kehadiran peserta satu pesanan perusahaan Anda yang Terjadwal atau Selesai (US-1912 AC1, AC2): jumlah hadir,\ntidak hadir, dan belum dicatat untuk seluruh pesanan, lalu peserta urut nama dengan status undangan dan status\nkehadiran. Kehadiran dicatat klinik pelaksana (lewat integrasi) atau Layanan Pelanggan dari laporan klinik. Tanpa\nnilai hasil, berkas hasil, catatan pemeriksa, atau penanda turunan hasil. Pembukaan tercatat di audit. Pesanan\nperusahaan lain dijawab sama dengan pesanan yang tidak ada (KU-03).",
+        "summary": "Rekap kehadiran peserta satu pesanan perusahaan Anda yang Terjadwal atau Selesai (US-1912 AC1, AC2): jumlah hadir,\ntidak hadir, dan belum dicatat untuk seluruh pesanan, lalu peserta urut nama dengan status undangan dan status\nkehadiran. Kehadiran dicatat klinik pelaksana (lewat integrasi) atau Layanan Pelanggan dari laporan klinik. Tanpa\nnilai hasil, berkas hasil, catatan pemeriksa, atau penanda turunan hasil. Peserta yang datanya sudah dihapus atau\ndianonimkan dikirim tanpa nama dan nomor induk (`registered: false`). Pembukaan tercatat di audit. Pesanan\nperusahaan lain dijawab sama dengan pesanan yang tidak ada (KU-03).",
         "operationId": "corporate_order_attendance_recap",
         "parameters": [
           {
@@ -3127,7 +3127,7 @@
         "tags": [
           "corporate-orders"
         ],
-        "summary": "Unduh rekap kehadiran satu pesanan perusahaan Anda sebagai CSV (US-1912 AC3): nama, nomor induk karyawan, status\nundangan, dan status kehadiran seluruh peserta pesanan, hanya peserta perusahaan Anda. Sel yang dapat dibaca\nspreadsheet sebagai rumus diberi awalan `'`. Unduhan tercatat di audit sebelum isi dikirim; berkas tidak disimpan\ndi server.",
+        "summary": "Unduh rekap kehadiran satu pesanan perusahaan Anda sebagai CSV (US-1912 AC3): nama, nomor induk karyawan, status\nundangan, dan status kehadiran seluruh peserta pesanan, hanya peserta perusahaan Anda. Peserta yang tidak lagi\nterdaftar ditulis \"Peserta tidak lagi terdaftar\" tanpa nama dan nomor induk. Sel yang dapat dibaca spreadsheet\nsebagai rumus diberi awalan `'`. Unduhan tercatat di audit sebelum isi dikirim; berkas tidak disimpan\ndi server.",
         "operationId": "corporate_order_attendance_export",
         "parameters": [
           {
@@ -3311,7 +3311,7 @@
         "tags": [
           "corporate-orders"
         ],
-        "summary": "Peserta beku satu pesanan perusahaan Anda (US-1906 AC2, tab Peserta detail pesanan), urut nama. Kontak tersamar.\nSetiap peserta membawa status undangannya (US-1908 AC6-AC8) tanpa data akun pasien. `invitation_counts` = jumlah\npeserta seluruh pesanan per status undangan, tidak dipengaruhi saringan dan halaman; `invitation_status` menyaring\ndaftar menurut status undangan, `needs_action` = gagal kirim dan kedaluwarsa (TD-1360).\nPesanan perusahaan lain dijawab sama dengan pesanan yang tidak ada (KU-03). Pesanan tanpa snapshot = daftar kosong.",
+        "summary": "Peserta beku satu pesanan perusahaan Anda (US-1906 AC2, tab Peserta detail pesanan), urut nama. Kontak tersamar.\nSetiap peserta membawa status undangannya (US-1908 AC6-AC8) tanpa data akun pasien. `invitation_counts` = jumlah\npeserta seluruh pesanan per status undangan, tidak dipengaruhi saringan dan halaman; `invitation_status` menyaring\ndaftar menurut status undangan, `needs_action` = gagal kirim dan kedaluwarsa (TD-1360).\nPeserta yang datanya sudah dihapus atau dianonimkan dikirim tanpa nama, kontak, dan nomor induk, tanpa kirim ulang\nundangan (`registered: false`).\nPesanan perusahaan lain dijawab sama dengan pesanan yang tidak ada (KU-03). Pesanan tanpa snapshot = daftar kosong.",
         "operationId": "corporate_order_participant_list",
         "parameters": [
           {
@@ -3781,7 +3781,7 @@
         "tags": [
           "corporate-orders"
         ],
-        "summary": "Unduh ringkasan hasil satu pesanan perusahaan Anda sebagai CSV (US-1914 AC5): nama, nomor induk karyawan, dan\nringkasan seluruh peserta pesanan. Kesimpulan hanya untuk peserta yang persetujuannya aktif saat unduhan; lainnya\n\"Ringkasan tidak tersedia\". Sel yang dapat dibaca spreadsheet sebagai rumus diberi awalan `'`. Unduhan tercatat di\naudit sebelum isi dikirim; berkas tidak disimpan di server. Ringkasan yang sudah diunduh tidak ikut terhapus bila\npeserta menarik persetujuan kemudian.",
+        "summary": "Unduh ringkasan hasil satu pesanan perusahaan Anda sebagai CSV (US-1914 AC5): nama, nomor induk karyawan, dan\nringkasan seluruh peserta pesanan. Kesimpulan hanya untuk peserta yang persetujuannya aktif saat unduhan; lainnya\n\"Ringkasan tidak tersedia\". Peserta yang tidak lagi terdaftar ditulis \"Peserta tidak lagi terdaftar\" tanpa nama dan\nnomor induk. Sel yang dapat dibaca spreadsheet sebagai rumus diberi awalan `'`. Unduhan tercatat di\naudit sebelum isi dikirim; berkas tidak disimpan di server. Ringkasan yang sudah diunduh tidak ikut terhapus bila\npeserta menarik persetujuan kemudian.",
         "operationId": "corporate_order_result_summary_export",
         "parameters": [
           {
@@ -6307,6 +6307,7 @@
           "participant_id",
           "full_name",
           "employee_number",
+          "registered",
           "invitation",
           "attendance_status",
           "attendance_recorded_at"
@@ -6329,11 +6330,15 @@
               "string",
               "null"
             ],
-            "description": "Nomor induk karyawan; `null` bila tidak diisi.",
+            "description": "Nomor induk karyawan; `null` bila tidak diisi atau peserta tidak lagi terdaftar.",
             "example": "EMP-0012"
           },
           "full_name": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Nama peserta di daftar pesanan; `null` bila peserta tidak lagi terdaftar (`registered: false`).",
             "example": "Siti Rahma"
           },
           "invitation": {
@@ -6343,6 +6348,11 @@
             "type": "string",
             "description": "ID peserta perusahaan.",
             "example": "01890a5d-ac96-774b-bcce-b302099a8057"
+          },
+          "registered": {
+            "type": "boolean",
+            "description": "`false` = data peserta sudah dihapus atau dianonimkan: tampilkan \"Peserta tidak lagi terdaftar\" tanpa nama dan\nnomor induk (KEPUTUSAN-3106). Status undangan dan kehadiran tetap dikirim.",
+            "example": true
           }
         }
       },
@@ -8353,6 +8363,7 @@
         "required": [
           "corporate_participant_id",
           "full_name",
+          "registered",
           "invitation"
         ],
         "properties": {
@@ -8375,7 +8386,11 @@
             "example": "KRY-001"
           },
           "full_name": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Nama peserta saat konfirmasi; `null` bila peserta tidak lagi terdaftar (`registered: false`).",
             "example": "Budi Santoso"
           },
           "invitation": {
@@ -8388,6 +8403,11 @@
               "null"
             ],
             "example": "****7788"
+          },
+          "registered": {
+            "type": "boolean",
+            "description": "`false` = data peserta sudah dihapus atau dianonimkan: tampilkan \"Peserta tidak lagi terdaftar\" tanpa nama,\nkontak, nomor induk, maupun aksi undangan (KEPUTUSAN-3106). Nama, kontak tersamar, dan nomor induk `null`;\n`invitation.resend_available` selalu `false`.",
+            "example": true
           }
         }
       },
@@ -10373,6 +10393,7 @@
           "participant_id",
           "full_name",
           "employee_number",
+          "registered",
           "conclusion"
         ],
         "properties": {
@@ -10392,17 +10413,26 @@
               "string",
               "null"
             ],
-            "description": "Nomor induk karyawan; `null` bila tidak diisi.",
+            "description": "Nomor induk karyawan; `null` bila tidak diisi atau peserta tidak lagi terdaftar.",
             "example": "EMP-0012"
           },
           "full_name": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Nama peserta di daftar pesanan; `null` bila peserta tidak lagi terdaftar (`registered: false`).",
             "example": "Siti Rahma"
           },
           "participant_id": {
             "type": "string",
             "description": "ID peserta perusahaan.",
             "example": "01890a5d-ac96-774b-bcce-b302099a8057"
+          },
+          "registered": {
+            "type": "boolean",
+            "description": "`false` = data peserta sudah dihapus atau dianonimkan: tampilkan \"Peserta tidak lagi terdaftar\" tanpa nama, nomor\ninduk, atau tautan detail (KEPUTUSAN-3106). Kesimpulannya selalu `null`.",
+            "example": true
           }
         }
       },
@@ -10470,6 +10500,7 @@
           "participant_id",
           "full_name",
           "employee_number",
+          "registered",
           "conclusion"
         ],
         "properties": {
@@ -10489,17 +10520,26 @@
               "string",
               "null"
             ],
-            "description": "Nomor induk karyawan; `null` bila tidak diisi.",
+            "description": "Nomor induk karyawan; `null` bila tidak diisi atau peserta tidak lagi terdaftar.",
             "example": "EMP-0012"
           },
           "full_name": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Nama peserta di daftar pesanan; `null` bila peserta tidak lagi terdaftar (`registered: false`).",
             "example": "Siti Rahma"
           },
           "participant_id": {
             "type": "string",
             "description": "ID peserta perusahaan.",
             "example": "01890a5d-ac96-774b-bcce-b302099a8057"
+          },
+          "registered": {
+            "type": "boolean",
+            "description": "`false` = data peserta sudah dihapus atau dianonimkan: tampilkan \"Peserta tidak lagi terdaftar\" tanpa nama, nomor\ninduk, atau tautan detail (KEPUTUSAN-3106). Kesimpulannya selalu `null`.",
+            "example": true
           }
         }
       },

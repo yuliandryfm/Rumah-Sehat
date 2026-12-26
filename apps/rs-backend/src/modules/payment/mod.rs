@@ -27,6 +27,10 @@
 //! TD-1205 (TD-749(c) bagian manual, KEPUTUSAN-2029): antrean Keuangan dana pasien yang perlu dikembalikan secara manual
 //! (`refund_queue*`, RF-12/RF-13/RF-14), hanya membaca, sampai mesin refund ada.
 //!
+//! TD-1942 (sisa TD-1602, TD-1400): tindak lanjut Keuangan di Back Office (`refund_finance*`): antrean refund Gagal
+//! dan Perlu dicek, proses ulang, pencatatan transfer manual dengan rujukan bukti, dan penandaan kewajiban rekanan
+//! Selesai (US-808 AC2, AC4, AC5).
+//!
 //! US-811 AC1 dan AC3 (bagian pasien): laporan transaksi pasien Keuangan, ringkasan, dan ekspor CSV beraudit E-12
 //! (`transaction_report*`); hanya membaca, memakai `ordering::api` untuk pesanan dan harga terkunci.
 
@@ -58,6 +62,9 @@ mod policy;
 mod reference;
 mod refund;
 mod refund_domain;
+mod refund_finance;
+mod refund_finance_http;
+mod refund_finance_repo;
 mod refund_gateway;
 mod refund_notification;
 mod refund_queue;
@@ -80,6 +87,7 @@ pub(crate) fn webhook_router() -> PolicyRouter<AppState> {
 pub(crate) fn backoffice_router() -> PolicyRouter<AppState> {
     fee_http::router()
         .merge(refund_queue_http::router())
+        .merge(refund_finance_http::router())
         .merge(transaction_report_http::router())
 }
 

@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT a.corporate_participant_id\n           FROM app.corporate_order_attendance a\n           WHERE a.corporate_order_id = $1 AND a.corporate_client_id = $2 AND a.corporate_participant_id = ANY($3)\n             AND a.status = 'attended'\n             AND NOT EXISTS (SELECT 1 FROM app.corporate_order_attendance n\n                              WHERE n.previous_id = a.id AND n.corporate_order_id = a.corporate_order_id\n                                AND n.corporate_participant_id = a.corporate_participant_id)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "corporate_participant_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "corporate_order_attendance",
+            "name": "corporate_participant_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "987be7e664e3c826daa6cebee992cabc121a38c3717d0f340e372b19984df816"
+}

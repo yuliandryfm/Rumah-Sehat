@@ -23,6 +23,9 @@
 //!   hasil gagal (data anak termasuk data sensitif, KEPUTUSAN-07).
 //! - Audit (PRD §7): E-15 tambah/ubah/hapus anggota keluarga, E-13 per butir persetujuan, E-10 pengajuan dan
 //!   verifikasi ulang identitas, E-16 soft delete. Nilai data pribadi tidak disalin ke audit trail (nama field saja).
+//! - Penanda "perlu KTP" (KEPUTUSAN-2808): anak yang didaftarkan dengan Kartu Keluarga lalu genap 17 tahun (WIB, jam
+//!   `Clock`) tetap berfungsi; daftar dan detail memberi `ktp_required` = `true` sampai KTP diajukan lewat
+//!   `identity-submissions`. Status identitas dan gerbang pemesanan tidak berubah.
 //! - Status pemrosesan (US-1601 AC2, US-1603 AC6; TD-708): akun "Persetujuan ditarik" atau "Pemrosesan dibatasi"
 //!   tidak dapat menambah atau mengubah anggota keluarga (`3228`/`3229`, tanpa efek); hapus tetap boleh.
 
@@ -38,8 +41,8 @@ use super::domain::{
 use super::error::ProfileError;
 use super::family_repo::{self, FamilyRow, FamilyUpdate, NewFamilyMember};
 use super::family_rules::{
-    AgeGroup, FAMILY_DELETE_REASON, MAX_FAMILY_MEMBERS, age_group, parse_family_birth_date,
-    parse_relationship,
+    AgeGroup, FAMILY_DELETE_REASON, MAX_FAMILY_MEMBERS, age_group, ktp_required,
+    parse_family_birth_date, parse_relationship,
 };
 use super::profile_rules::{Errors, normalize_name, parse_sex, requires_reverification};
 use super::repo::{self, EventDetails, IvrStatusStore, NewIdentityDocument, RecipientNik};
@@ -132,6 +135,11 @@ fn identity_status(code: Option<&str>) -> Result<IdentityStatus, ProfileError> {
 
 fn view(row: FamilyRow, today: Date) -> Result<FamilyMemberView, ProfileError> {
     let group = age_group(row.birth_date, today);
+    let submitted = row
+        .submitted_document_type
+        .as_deref()
+        .map(|c| DocumentType::parse(c).ok_or(ProfileError::Internal("corrupt_row")))
+        .transpose()?;
     Ok(FamilyMemberView {
         identity_status: identity_status(row.identity_status.as_deref())?.as_str(),
         care_recipient_id: row.id,
@@ -143,6 +151,7 @@ fn view(row: FamilyRow, today: Date) -> Result<FamilyMemberView, ProfileError> {
         sex: row.sex,
         age_group: group.as_str(),
         document_type: group.document_type().as_str(),
+        ktp_required: ktp_required(group, submitted),
         nik_last4: row.nik_last4,
         created_at: row.created_at,
     })

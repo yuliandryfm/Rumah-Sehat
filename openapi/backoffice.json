@@ -9013,7 +9013,7 @@
         "tags": [
           "corporate-order-schedule"
         ],
-        "summary": "Catat ringkasan hasil peserta dari laporan klinik pelaksana: kesimpulan kelaikan yang ditetapkan dokter pemeriksa\n(Fit, Fit dengan catatan, Tidak fit sementara), tanpa diagnosis dan tanpa nilai lab (KEPUTUSAN-1789). Mulai hari\npelaksanaan; koreksi dicatat sebagai catatan baru yang menggantikan yang berlaku. Endpoint hanya menulis: tidak ada\ncara membaca ringkasan lewat Back Office, dan respons tidak memuat kesimpulan. Satu catatan salah menolak seluruh\npermintaan. Tercatat di audit tanpa nilai kesimpulan.",
+        "summary": "Catat ringkasan hasil peserta dari laporan klinik pelaksana: kesimpulan kelaikan yang ditetapkan dokter pemeriksa\n(Fit, Fit dengan catatan, Tidak fit sementara), tanpa diagnosis dan tanpa nilai lab (KEPUTUSAN-1789). Mulai hari\npelaksanaan; koreksi dicatat sebagai catatan baru yang menggantikan yang berlaku. Endpoint hanya menulis: tidak ada\ncara membaca ringkasan lewat Back Office, dan respons tidak memuat kesimpulan. Satu catatan salah menolak seluruh\npermintaan. Hanya peserta yang tercatat Hadir di kehadiran pesanan; peserta Tidak hadir atau yang kehadirannya belum\ndicatat menolak seluruh permintaan dengan galat per catatan `not_attended`. Tercatat di audit tanpa nilai kesimpulan.",
         "operationId": "corporate_order_result_summary_record",
         "parameters": [
           {
@@ -9118,7 +9118,7 @@
             }
           },
           "422": {
-            "description": "Isian tidak valid: jumlah catatan, rujukan peserta tidak valid, berulang, atau bukan peserta pesanan ini, kesimpulan tidak dikenal, atau field tidak dikenal.",
+            "description": "Isian tidak valid: jumlah catatan, rujukan peserta tidak valid, berulang, atau bukan peserta pesanan ini (`unknown_participant`), peserta tidak tercatat Hadir (`not_attended`), kesimpulan tidak dikenal, atau field tidak dikenal. Satu catatan salah menolak seluruh permintaan.",
             "content": {
               "application/json": {
                 "schema": {
@@ -14695,6 +14695,244 @@
         ]
       }
     },
+    "/backoffice/v1/partner-obligations": {
+      "get": {
+        "tags": [
+          "payment-refund"
+        ],
+        "summary": "Kewajiban pengembalian rekanan (AB-34) berstatus \"Terbuka\" (bawaan) atau \"Selesai\", paling lama dulu, berpaginasi\ncursor (US-808 AC3, AC5).",
+        "operationId": "partner_obligation_list",
+        "parameters": [
+          {
+            "name": "status",
+            "in": "query",
+            "description": "`open` (Terbuka, bawaan) atau `settled` (Selesai).",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 16
+            },
+            "example": "open"
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Cursor dari `data.next_cursor` halaman sebelumnya (opaque).",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 80
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Jumlah item (1-100, bawaan 20).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "maximum": 100,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Satu halaman kewajiban rekanan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PartnerObligationPageEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan Keuangan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "1001: parameter tidak valid (status, cursor, atau jumlah item).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/backoffice/v1/partner-obligations/{partner_obligation_id}/settlement": {
+      "post": {
+        "tags": [
+          "payment-refund"
+        ],
+        "summary": "Menandai kewajiban rekanan \"Selesai\" dengan rujukan bukti pelunasan (US-808 AC5, AB-35); E-08. Tanpa rujukan\nditolak. Kiriman ulang dengan rujukan sama = tanpa efek (`replayed`).",
+        "operationId": "partner_obligation_settle",
+        "parameters": [
+          {
+            "name": "partner_obligation_id",
+            "in": "path",
+            "description": "ID kewajiban rekanan (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PartnerObligationSettlementRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Kewajiban Selesai (atau sudah ditandai sebelumnya dengan rujukan yang sama).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PartnerObligationResultEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan Keuangan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Kewajiban tidak ditemukan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "3005: kewajiban sudah Selesai dengan rujukan lain atau sudah dibalik.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Badan permintaan melebihi batas.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Badan bukan application/json.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "1001: rujukan bukti kosong, tidak valid, atau menyerupai nomor rekening.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/backoffice/v1/partner-onboarding": {
       "get": {
         "tags": [
@@ -18524,6 +18762,331 @@
           },
           "422": {
             "description": "Isian tidak valid (NPWP, tanggal lampau).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/backoffice/v1/refunds": {
+      "get": {
+        "tags": [
+          "payment-refund"
+        ],
+        "summary": "Refund pasien yang butuh tindakan Keuangan: \"Gagal\" (AB-32, dapat diproses ulang) dan \"Perlu dicek\" (AB-35, PB-19\nhabis tanpa konfirmasi penyedia), paling lama dibuat dulu, berpaginasi cursor (TD-1942, US-808 AC2/AC4).",
+        "operationId": "refund_action_list",
+        "parameters": [
+          {
+            "name": "status",
+            "in": "query",
+            "description": "`failed` (Gagal) atau `needs_review` (Perlu dicek). Kosong = keduanya (antrean butuh tindakan).",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 16
+            },
+            "example": "needs_review"
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Cursor dari `data.next_cursor` halaman sebelumnya (opaque).",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 80
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Jumlah item (1-100, bawaan 20).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "maximum": 100,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Satu halaman antrean.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefundActionPageEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan Keuangan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "1001: parameter tidak valid (status, cursor, atau jumlah item).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/backoffice/v1/refunds/{refund_id}/manual-transfer": {
+      "post": {
+        "tags": [
+          "payment-refund"
+        ],
+        "summary": "Mencatat refund \"Perlu dicek\" yang sudah ditransfer manual oleh Keuangan: status menjadi \"Berhasil\" dengan rujukan\nbukti transfer, pasien diberi tahu, E-08 (TD-1942, KEPUTUSAN-2029). Hanya refund yang belum pernah dikirim ke\npayment gateway (AB-35). Kiriman ulang dengan rujukan sama = tanpa efek (`replayed`).",
+        "operationId": "refund_manual_transfer_record",
+        "parameters": [
+          {
+            "name": "refund_id",
+            "in": "path",
+            "description": "ID refund (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RefundManualTransferRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Refund Berhasil (atau sudah dicatat sebelumnya dengan rujukan yang sama).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefundFinanceResultEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan Keuangan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Refund tidak ditemukan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "3005: refund tidak berstatus Perlu dicek. 3232: refund sudah pernah dikirim ke payment gateway.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Badan permintaan melebihi batas.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Badan bukan application/json.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "1001: rujukan bukti tidak valid atau menyerupai nomor rekening, atau nominal transfer berbeda dari nominal refund.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/backoffice/v1/refunds/{refund_id}/requeue": {
+      "post": {
+        "tags": [
+          "payment-refund"
+        ],
+        "summary": "Memproses ulang refund \"Gagal\" (AB-32, US-808 AC2): status kembali \"Diproses\" dan pekerja refund mengirimnya lagi\ndengan kunci idempotensi yang sama (ADR-015 butir 6); E-08. Kiriman ulang sesudah berhasil = jawaban sama tanpa\nefek (`replayed`). Tanpa badan permintaan.",
+        "operationId": "refund_requeue",
+        "parameters": [
+          {
+            "name": "refund_id",
+            "in": "path",
+            "description": "ID refund (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Refund kembali Diproses (atau sudah diproses ulang sebelumnya).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefundFinanceResultEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan Keuangan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Refund tidak ditemukan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "3005: refund tidak berstatus Gagal (termasuk Perlu dicek, AB-35).",
             "content": {
               "application/json": {
                 "schema": {
@@ -28641,6 +29204,175 @@
           }
         }
       },
+      "PartnerObligationItemDto": {
+        "type": "object",
+        "description": "Satu kewajiban pengembalian rekanan (AB-34).",
+        "required": [
+          "partner_obligation_id",
+          "refund_id",
+          "refund_status",
+          "partner_id",
+          "liability_group",
+          "amount_idr",
+          "status",
+          "created_at",
+          "status_changed_at",
+          "order"
+        ],
+        "properties": {
+          "amount_idr": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Nominal yang wajib dikembalikan rekanan (Rupiah)."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "evidence_reference": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Rujukan bukti pelunasan; hanya ada bila Selesai."
+          },
+          "liability_group": {
+            "type": "string",
+            "description": "Kelompok penanggung (AB-34), misalnya `patient_cancellation`.",
+            "example": "patient_cancellation"
+          },
+          "order": {
+            "$ref": "#/components/schemas/RefundFinanceOrderDto"
+          },
+          "partner_id": {
+            "type": "string"
+          },
+          "partner_obligation_id": {
+            "type": "string"
+          },
+          "refund_id": {
+            "type": "string"
+          },
+          "refund_status": {
+            "type": "string",
+            "description": "Status refund kini: `processing`, `succeeded`, `failed`, atau `needs_review`.",
+            "example": "succeeded"
+          },
+          "status": {
+            "type": "string",
+            "description": "`open` (Terbuka) atau `settled` (Selesai).",
+            "example": "open"
+          },
+          "status_changed_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "PartnerObligationPageData": {
+        "type": "object",
+        "description": "`data` daftar berpaginasi kursor, sama dengan `envelope::ItemPage`.",
+        "required": [
+          "items",
+          "next_cursor",
+          "has_more"
+        ],
+        "properties": {
+          "has_more": {
+            "type": "boolean",
+            "description": "Apakah masih ada data setelah halaman ini."
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PartnerObligationItemDto"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Cursor halaman berikutnya; `null` bila tidak ada."
+          }
+        }
+      },
+      "PartnerObligationPageEnvelope": {
+        "type": "object",
+        "description": "Respons satu halaman kewajiban rekanan.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/PartnerObligationPageData"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "PartnerObligationResultDto": {
+        "type": "object",
+        "description": "Status kewajiban sesudah penandaan.",
+        "required": [
+          "partner_obligation_id",
+          "status",
+          "status_changed_at",
+          "replayed"
+        ],
+        "properties": {
+          "partner_obligation_id": {
+            "type": "string"
+          },
+          "replayed": {
+            "type": "boolean",
+            "description": "`true` bila permintaan ini kiriman ulang atas penandaan yang sudah berlaku (tanpa efek)."
+          },
+          "status": {
+            "type": "string",
+            "description": "`settled` (Selesai).",
+            "example": "settled"
+          },
+          "status_changed_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "PartnerObligationResultEnvelope": {
+        "type": "object",
+        "description": "Respons status kewajiban rekanan sesudah penandaan.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/PartnerObligationResultDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "PartnerObligationSettlementRequest": {
+        "type": "object",
+        "description": "Penandaan kewajiban rekanan \"Selesai\".",
+        "required": [
+          "evidence_reference"
+        ],
+        "properties": {
+          "evidence_reference": {
+            "type": "string",
+            "description": "Rujukan bukti pelunasan oleh rekanan: kode tanpa spasi, 1-128 karakter, tanpa 10 angka atau lebih berturut-turut.\nBukan nomor rekening.",
+            "example": "PLN-270310-0007",
+            "maxLength": 128
+          }
+        },
+        "additionalProperties": false
+      },
       "PartnerOnboardingDetailDto": {
         "type": "object",
         "description": "Detail pendaftaran satu rekanan.",
@@ -31170,6 +31902,153 @@
           "closed_abuse"
         ]
       },
+      "RefundActionItemDto": {
+        "type": "object",
+        "description": "Satu refund yang butuh tindakan Keuangan.",
+        "required": [
+          "refund_id",
+          "refund_case",
+          "status",
+          "amount_idr",
+          "created_at",
+          "status_changed_at",
+          "sent_to_provider",
+          "requeue_allowed",
+          "manual_transfer_allowed",
+          "gateway_provider",
+          "gateway_order_ref",
+          "payment_method_code",
+          "order"
+        ],
+        "properties": {
+          "amount_idr": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Nominal yang dikembalikan ke pasien (Rupiah)."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "gateway_order_ref": {
+            "type": "string",
+            "description": "Referensi pembayaran asal di dasbor payment gateway (`PP-YYMMDD-XXXXXX`).",
+            "example": "PP-270301-4H8T2W"
+          },
+          "gateway_provider": {
+            "type": "string",
+            "description": "Penyedia: `doku` atau `doku_simulation` (bukan dana sungguhan).",
+            "example": "doku"
+          },
+          "gateway_transaction_ref": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "ID transaksi penyedia pembayaran asal bila ada."
+          },
+          "manual_transfer_allowed": {
+            "type": "boolean",
+            "description": "Boleh dicatat sebagai transfer manual (`POST .../manual-transfer`): hanya Perlu dicek yang belum pernah dikirim\nke payment gateway."
+          },
+          "order": {
+            "$ref": "#/components/schemas/RefundFinanceOrderDto"
+          },
+          "partner_obligation": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RefundObligationBriefDto",
+                "description": "Kewajiban rekanan refund ini; kosong bila tidak ada."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "payment_method_code": {
+            "type": "string",
+            "description": "Kode metode pembayaran asal, misalnya `QRIS`.",
+            "example": "QRIS"
+          },
+          "reason_code": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Alasan perubahan status terakhir, misalnya `pb_19_elapsed` atau kode galat penyedia."
+          },
+          "refund_case": {
+            "type": "string",
+            "description": "Kejadian refund (PRD §3.5), misalnya `rf_01` pembatalan pasien.",
+            "example": "rf_01"
+          },
+          "refund_id": {
+            "type": "string"
+          },
+          "requeue_allowed": {
+            "type": "boolean",
+            "description": "Boleh diproses ulang (`POST .../requeue`): hanya Gagal."
+          },
+          "sent_to_provider": {
+            "type": "boolean",
+            "description": "Refund pernah dikirim ke payment gateway."
+          },
+          "status": {
+            "type": "string",
+            "description": "`failed` (Gagal, AB-32) atau `needs_review` (Perlu dicek, AB-35).",
+            "example": "needs_review"
+          },
+          "status_changed_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Waktu status terakhir berubah."
+          }
+        }
+      },
+      "RefundActionPageData": {
+        "type": "object",
+        "description": "`data` daftar berpaginasi kursor, sama dengan `envelope::ItemPage`.",
+        "required": [
+          "items",
+          "next_cursor",
+          "has_more"
+        ],
+        "properties": {
+          "has_more": {
+            "type": "boolean",
+            "description": "Apakah masih ada data setelah halaman ini."
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RefundActionItemDto"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Cursor halaman berikutnya; `null` bila tidak ada."
+          }
+        }
+      },
+      "RefundActionPageEnvelope": {
+        "type": "object",
+        "description": "Respons satu halaman refund yang butuh tindakan Keuangan.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/RefundActionPageData"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
       "RefundCaseDto": {
         "type": "string",
         "description": "Kasus refund (PRD §3.5): `rf_12` pembayaran ganda, `rf_13` dana sesudah pesanan kedaluwarsa tanpa slot/stok,\n`rf_14` nominal berbeda dari total pesanan.",
@@ -31178,6 +32057,132 @@
           "rf_13",
           "rf_14"
         ]
+      },
+      "RefundFinanceOrderDto": {
+        "type": "object",
+        "description": "Pesanan asal refund atau kewajiban (tanpa data pasien atau penerima layanan).",
+        "required": [
+          "order_id",
+          "order_number",
+          "order_kind",
+          "status",
+          "partner_name"
+        ],
+        "properties": {
+          "order_id": {
+            "type": "string"
+          },
+          "order_kind": {
+            "type": "string",
+            "description": "Jenis pesanan (`consultation`, `clinic_registration`, `lab_registration`, `home_visit`, `product`).",
+            "example": "clinic_registration"
+          },
+          "order_number": {
+            "type": "string",
+            "description": "Nomor pesanan `RS-YYMMDD-XXXXXX`.",
+            "example": "RS-270301-7K2M9Q"
+          },
+          "partner_name": {
+            "type": "string",
+            "description": "Nama tampilan rekanan pelaksana."
+          },
+          "status": {
+            "type": "string",
+            "description": "Status pesanan kini (kode PRD §3.6).",
+            "example": "cancelled_by_patient"
+          }
+        }
+      },
+      "RefundFinanceResultDto": {
+        "type": "object",
+        "description": "Status refund sesudah aksi Keuangan.",
+        "required": [
+          "refund_id",
+          "status",
+          "status_changed_at",
+          "replayed"
+        ],
+        "properties": {
+          "refund_id": {
+            "type": "string"
+          },
+          "replayed": {
+            "type": "boolean",
+            "description": "`true` bila permintaan ini kiriman ulang atas aksi yang sudah berlaku (tanpa efek)."
+          },
+          "status": {
+            "type": "string",
+            "description": "`processing` (Diproses) sesudah proses ulang; `succeeded` (Berhasil) sesudah transfer manual.",
+            "example": "processing"
+          },
+          "status_changed_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "RefundFinanceResultEnvelope": {
+        "type": "object",
+        "description": "Respons status refund sesudah aksi Keuangan.",
+        "required": [
+          "metadata",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/RefundFinanceResultDto"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/SuccessMetadata"
+          }
+        }
+      },
+      "RefundManualTransferRequest": {
+        "type": "object",
+        "description": "Pencatatan refund \"Perlu dicek\" yang sudah ditransfer manual oleh Keuangan.",
+        "required": [
+          "evidence_reference",
+          "transferred_amount_idr"
+        ],
+        "properties": {
+          "evidence_reference": {
+            "type": "string",
+            "description": "Nomor referensi transfer dari bank atau dasbor pembayaran: kode tanpa spasi, 1-128 karakter, tanpa 10 angka\natau lebih berturut-turut. Bukan nomor rekening.",
+            "example": "TRF-270305-0042",
+            "maxLength": 128
+          },
+          "transferred_amount_idr": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Nominal yang ditransfer (Rupiah); harus sama dengan nominal refund.",
+            "maximum": 999999999999,
+            "minimum": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "RefundObligationBriefDto": {
+        "type": "object",
+        "description": "Kewajiban rekanan yang melekat pada refund (AB-34).",
+        "required": [
+          "partner_obligation_id",
+          "amount_idr",
+          "status"
+        ],
+        "properties": {
+          "amount_idr": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "partner_obligation_id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "description": "`open` (Terbuka) atau `settled` (Selesai).",
+            "example": "open"
+          }
+        }
       },
       "RefundQueueData": {
         "type": "object",
@@ -33719,7 +34724,7 @@
     },
     {
       "name": "payment-refund",
-      "description": "Antrean Keuangan dana pasien yang perlu dikembalikan secara manual (RF-12, RF-13, RF-14) sampai mesin refund ada (TD-1205, KEPUTUSAN-2029)"
+      "description": "Refund pasien untuk Keuangan: antrean dana yang perlu dikembalikan secara manual (RF-12, RF-13, RF-14; TD-1205, KEPUTUSAN-2029), refund Gagal dan Perlu dicek, proses ulang, pencatatan transfer manual, dan kewajiban rekanan (TD-1942, US-808)"
     },
     {
       "name": "payment-report",

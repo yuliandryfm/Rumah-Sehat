@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT full_name, employee_number FROM app.corporate_order_participant WHERE corporate_order_id = $1 AND corporate_client_id = $2 AND corporate_participant_id = $3",
+  "query": "SELECT full_name, employee_number, (deleted_at IS NOT NULL OR anonymized_at IS NOT NULL) AS \"removed!\"\n           FROM app.corporate_order_participant\n           WHERE corporate_order_id = $1 AND corporate_client_id = $2 AND corporate_participant_id = $3",
   "describe": {
     "columns": [
       {
@@ -24,6 +24,12 @@
             "name": "employee_number"
           }
         }
+      },
+      {
+        "ordinal": 2,
+        "name": "removed!",
+        "type_info": "Bool",
+        "origin": "Expression"
       }
     ],
     "parameters": {
@@ -35,8 +41,9 @@
     },
     "nullable": [
       false,
-      true
+      true,
+      null
     ]
   },
-  "hash": "e31a8afb7faac027e526c8b290f8fb14b26852098e3393004f6c247a9d4e0b8e"
+  "hash": "c0201680eed7f6dc52ba8456532ec1051d60eee1b1df0513b0e5951d9bd93fd1"
 }

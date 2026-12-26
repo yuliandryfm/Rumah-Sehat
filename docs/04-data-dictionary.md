@@ -583,9 +583,9 @@ Penerima layanan: pemilik akun atau anggota keluarga. Sumber: BR-002, BR-008, US
 | *STD-M* | | | | | Hapus anggota keluarga = soft delete (US-109 AC3) |
 | patient_id | uuid | tidak | FK→patient | — | Pemilik akun yang mengelola |
 | is_account_owner | boolean | tidak | | — | |
-| relationship | text | ya | | PII | Hubungan dengan pemilik akun; `NULL` untuk pemilik akun (CHECK `is_account_owner = (relationship IS NULL)`). Daftar nilai `[TIDAK DIKETAHUI]` (US-108 AC1 tidak merinci; ditetapkan Tahap 6) |
+| relationship | text | ya | | PII | Hubungan dengan pemilik akun; `NULL` untuk pemilik akun (CHECK `is_account_owner = (relationship IS NULL)`). CHECK (`child`, `spouse`, `parent`, `other`) = Anak, Suami/Istri, Orang tua, Lainnya `[USER] KEPUTUSAN-2806` |
 | full_name | text | tidak | | PII, Spesifik* | Anonimkan |
-| birth_date | date | tidak | | PII, Spesifik* | Menentukan alur dewasa (KTP) atau anak (KK); batas usia `[TIDAK DIKETAHUI]` (L-08, US-108 AC6). Anonimkan |
+| birth_date | date | tidak | | PII, Spesifik* | Menentukan alur dewasa (KTP) atau anak (KK); dewasa mulai genap 17 tahun `[USER] KEPUTUSAN-2804` (US-108 AC6; konfirmasi legal L-08). Anonimkan |
 | sex | text | tidak | | PII | CHECK (`male`, `female`). Anonimkan |
 | nik_bidx | bytea | ya | | PII | Blind index NIK yang terakhir diajukan, untuk keunikan dalam satu akun. Anonimkan |
 | nik_bidx_key_version | smallint | ya | | — | Versi kunci blind index (rotasi, ADR-013 §8) |
@@ -597,6 +597,7 @@ Index dan constraint:
 - `UQp (patient_id) WHERE is_account_owner AND deleted_at IS NULL` (satu baris pemilik akun).
 - `UQp (patient_id, nik_bidx) WHERE deleted_at IS NULL AND nik_bidx IS NOT NULL`: menolak NIK anggota keluarga yang sama dengan NIK pemilik akun (US-108 AC4) dan duplikat di akun yang sama (US-108 AC5). Anggota keluarga yang dihapus lalu ditambah kembali menjadi baris baru (US-109 AC4).
 - `ix (patient_id) WHERE deleted_at IS NULL`.
+- CHECK `ck_care_recipient_relationship_code`: `relationship` hanya kode di atas (`NULL` untuk pemilik akun) `[USER] KEPUTUSAN-2806`.
 
 #### A2.3 `address` (M)
 
@@ -1995,7 +1996,7 @@ Index dan constraint:
 
 #### A14.2 `refund_status_event` (R)
 
-*STD-R* dengan `refund_id`. `to_status` CHECK (`processing`, `succeeded`, `failed`, `needs_review`). Transisi §3.6 (termasuk `failed → processing` oleh Keuangan, AB-32) ditegakkan pustaka transisi. **Realisasi (KEPUTUSAN-2680)**: tanpa `note_enc`/`note_data_key_id`/`actor_partner_id` (hasil hanya kode alasan; pola KEPUTUSAN-305), `actor_type` CHECK (`patient`, `rs_admin`, `payment_gateway`, `system`) (`payment_gateway` ditambah migrasi `20261225400000`, TD-1613, untuk transisi dari notifikasi penyedia; tanpa akun); tabel transisi juga ditegakkan trigger rantai versi `fn_refund_status_chain`: `processing → succeeded | failed | needs_review`, `failed → processing`, `needs_review → succeeded | failed` (tidak langsung ke `processing`, AB-35).
+*STD-R* dengan `refund_id`. `to_status` CHECK (`processing`, `succeeded`, `failed`, `needs_review`). Transisi §3.6 (termasuk `failed → processing` oleh Keuangan, AB-32) ditegakkan pustaka transisi. **Realisasi (KEPUTUSAN-2680)**: tanpa `note_enc`/`note_data_key_id`/`actor_partner_id` (hasil hanya kode alasan; pola KEPUTUSAN-305), `actor_type` CHECK (`patient`, `rs_admin`, `payment_gateway`, `system`) (`payment_gateway` ditambah migrasi `20261225400000`, TD-1613, untuk transisi dari notifikasi penyedia; tanpa akun); tabel transisi juga ditegakkan trigger rantai versi `fn_refund_status_chain`: `processing → succeeded | failed | needs_review`, `failed → processing`, `needs_review → succeeded | failed` (tidak langsung ke `processing`, AB-35). **Realisasi (migrasi `20261225800000_refund_manual_transfer.sql`, TD-1942, KEPUTUSAN-3141/3142)**: kolom `evidence_reference` (text NULL, rujukan bukti transfer manual Keuangan; sensitivitas: data finansial, tidak pernah masuk log maupun audit dalam bentuk nilai, audit hanya nama field) dengan CHECK format ASCII 1–128 karakter, CHECK wajib-isi tepat bila alasan `finance_manual_transfer`, dan CHECK bentuk transisi (`rs_admin`, `needs_review → succeeded`); `fn_refund_status_chain` menolak transfer manual bila sudah ada attempt `dispatch` (`ck_refund_status_event_manual_transfer_undispatched`). Larangan deretan ≥10 digit (nomor rekening) saat ini hanya di aplikasi (TD-2065).
 
 #### A14.3 `refund_state` (P)
 

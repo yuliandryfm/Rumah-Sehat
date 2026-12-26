@@ -14,6 +14,7 @@ import {
   type KlienPesanan,
 } from "../../lib/pesanan/klien.ts";
 import {
+  TEKS_PESERTA_TIDAK_TERDAFTAR,
   TEKS_RINGKASAN_TIDAK_TERSEDIA,
   adaRingkasanHasil,
   labelKesimpulanHasil,
@@ -41,6 +42,7 @@ const ID = "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b";
 const P1 = "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1c01";
 const P2 = "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1c02";
 const P3 = "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1c03";
+const P4 = "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1c04";
 
 const ok = <T,>(data: T) => Promise.resolve({ ok: true as const, data });
 const tidakDipakai = () => Promise.reject(new Error("tidak dipanggil"));
@@ -81,9 +83,9 @@ const terjadwal = detail("scheduled");
 
 const daftar = (o: Partial<DaftarRingkasanHasil> = {}): DaftarRingkasanHasil => ({
   items: [
-    { participant_id: P1, full_name: "Andi Wijaya", employee_number: "KRY-001", conclusion: "fit_with_notes" },
-    { participant_id: P2, full_name: "Budi Santoso", employee_number: null, conclusion: null },
-    { participant_id: P3, full_name: "Citra Dewi", employee_number: "KRY-003", conclusion: null },
+    { participant_id: P1, full_name: "Andi Wijaya", employee_number: "KRY-001", conclusion: "fit_with_notes", registered: true },
+    { participant_id: P2, full_name: "Budi Santoso", employee_number: null, conclusion: null, registered: true },
+    { participant_id: P3, full_name: "Citra Dewi", employee_number: "KRY-003", conclusion: null, registered: true },
   ],
   next_cursor: null,
   has_more: false,
@@ -221,6 +223,27 @@ describe("RingkasanHasilPesanan (US-1914)", () => {
   });
 
   // trace: US-1914 (isolasi tenant: pesanan perusahaan lain = tidak ditemukan)
+  // trace: KEPUTUSAN-3106, TD-1908 (peserta dihapus/dianonimkan: tanpa nama, nomor induk, dan tautan detail)
+  test("negatif: peserta yang tidak lagi terdaftar tampil tanpa nama, nomor induk, atau tautan detail", async () => {
+    const d = daftar();
+    const isi = {
+      ...d,
+      items: [...d.items, { participant_id: P4, full_name: null, employee_number: null, conclusion: null, registered: false }],
+    };
+    const { container } = render(<RingkasanHasilPesanan csrfToken="c" id={ID} klien={klien({ detail: () => ok(terjadwal), ringkasanHasil: () => ok(isi) })} />, dalamMain);
+    const tabel = await screen.findByRole("table", { name: "Ringkasan hasil peserta" });
+    expect(TEKS_PESERTA_TIDAK_TERDAFTAR).toBe("Peserta tidak lagi terdaftar");
+    const baris = within(tabel).getByRole("row", { name: /Peserta tidak lagi terdaftar/ });
+    expect(within(baris).queryByRole("link")).toBeNull();
+    const sel = [...baris.querySelectorAll("td")].map((t) => t.textContent);
+    expect(sel).toEqual(["-", TEKS_RINGKASAN_TIDAK_TERSEDIA]);
+    expect(baris.querySelector(".rs-ringkas-ponsel dd")?.textContent).toBe("-");
+    // Hanya satu baris pengganti; peserta lain tetap bernama dan Andi tetap bertaut.
+    expect(within(tabel).getAllByText(TEKS_PESERTA_TIDAK_TERDAFTAR)).toHaveLength(1);
+    expect(within(tabel).getByRole("link", { name: "Andi Wijaya" })).toBeTruthy();
+    expect(await pelanggaranA11y(container)).toEqual([]);
+  });
+
   test("negatif: pesanan perusahaan lain tampil sebagai data tidak ditemukan", async () => {
     render(
       <RingkasanHasilPesanan csrfToken="c" id={ID} klien={klien({ detail: () => Promise.resolve(galat(404, amplopGalat(RC.tidakDitemukan))) })} />,
@@ -261,6 +284,7 @@ describe("DetailRingkasanHasilPeserta (US-1914 AC2, TD-1527)", () => {
     full_name: "Andi Wijaya",
     employee_number: "KRY-001",
     conclusion: "fit_with_notes",
+    registered: true,
     ...o,
   });
 
@@ -305,6 +329,25 @@ describe("DetailRingkasanHasilPeserta (US-1914 AC2, TD-1527)", () => {
     expect(screen.queryByText("Dibagikan atas persetujuan peserta")).toBeNull();
     expect(screen.queryByText(/Fit|Tidak fit/)).toBeNull();
     expect(container.textContent).not.toMatch(/menarik persetujuan:|ditarik oleh|belum menyetujui:/i);
+  });
+
+  // trace: KEPUTUSAN-3106, TD-1908 (URL detail lama peserta yang dihapus/dianonimkan)
+  test("negatif: detail peserta yang tidak lagi terdaftar tanpa nama dan nomor induk, dengan jalan kembali", async () => {
+    const { container } = render(
+      <DetailRingkasanHasilPeserta
+        csrfToken="c"
+        id={ID}
+        pesertaId={P4}
+        klien={klien({ ringkasanHasilPeserta: () => ok(rinci({ participant_id: P4, full_name: null, employee_number: null, conclusion: null, registered: false })) })}
+      />,
+      dalamMain,
+    );
+    expect(await screen.findByRole("heading", { level: 1, name: "Peserta tidak lagi terdaftar" })).toBeTruthy();
+    expect(screen.getByText(TEKS_RINGKASAN_TIDAK_TERSEDIA)).toBeTruthy();
+    expect(screen.queryByText("Nomor induk karyawan")).toBeNull();
+    expect(screen.queryByText("Dibagikan atas persetujuan peserta")).toBeNull();
+    expect(screen.getByRole("link", { name: "Kembali ke ringkasan hasil" }).getAttribute("href")).toBe(`/pesanan/${ID}/ringkasan-hasil`);
+    expect(await pelanggaranA11y(container)).toEqual([]);
   });
 
   test("404 = Data tidak ditemukan; 409 belum terjadwal = belum tersedia; sesi berakhir diarahkan; galat lain pesan umum", async () => {

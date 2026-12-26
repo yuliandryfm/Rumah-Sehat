@@ -24,7 +24,7 @@ mod valkey_support;
 
 use authz::DenialSink;
 use common::{ADMIN_AUD, ADMIN_ISS, PASIEN_AUD, PASIEN_ISS, Resp, TestKeys, request, request_json};
-use foundation::{SystemClock, Uuid, new_id};
+use foundation::{Clock, FixedClock, SystemClock, Uuid, new_id};
 use identity_support::{
     Env, Patient, audit_events, new_family_member, new_patient, new_unconfirmed_patient,
     synthetic_nik,
@@ -43,7 +43,7 @@ use tokio::net::TcpListener;
 
 const MEMBERS: &str = "/patient/v1/family-members";
 const REQUIREMENTS: &str = "/patient/v1/family-member-requirements";
-/// Tanggal lahir dewasa dan anak (nilai uji batas usia 17 tahun, `[TIDAK DIKETAHUI]` L-08).
+/// Tanggal lahir dewasa dan anak (batas usia dewasa 17 tahun, `[USER]` KEPUTUSAN-2804).
 const ADULT_BIRTH: &str = "1991-02-02";
 const CHILD_BIRTH: &str = "2018-05-20";
 
@@ -76,7 +76,20 @@ impl Fixture {
     }
 
     async fn with_drafts(reject: bool) -> Self {
-        let env = Env::start().await;
+        Self::build(reject, false).await
+    }
+
+    /// Jam server dibekukan di saat ini: tanggal WIB "hari ini" server dan test pasti sama (tanpa balapan tengah
+    /// malam) untuk test batas ulang tahun (KEPUTUSAN-2808).
+    async fn frozen() -> Self {
+        Self::build(false, true).await
+    }
+
+    async fn build(reject: bool, frozen: bool) -> Self {
+        let mut env = Env::start().await;
+        if frozen {
+            env.clock = Arc::new(FixedClock::new(SystemClock.now()));
+        }
         let keys = TestKeys::generate();
         let mut state = AppState::new(
             common::TYPE_BASE,
@@ -349,6 +362,14 @@ async fn adult_member_is_added_pending_with_statement_and_audit() {
     assert_eq!(d["consent"]["consent_type"], "family_adult_statement");
     assert_eq!(d["consent"]["items"][0]["is_required"], true);
     assert!(d["consent"]["draft_notice"].is_string());
+    // KEPUTUSAN-2805 (TD-1903): teks berlaku = DRAF 0.2 (migrasi 20261225610000), tetap bertanda draf.
+    assert_eq!(d["consent"]["version_label"], "0.2-draf");
+    assert!(
+        d["consent"]["items"][0]["label"]
+            .as_str()
+            .unwrap()
+            .starts_with("[DRAF]")
+    );
     common::assert_sukses("GET", "/patient/v1/family-member-requirements");
 
     let nik = synthetic_nik();
@@ -448,6 +469,8 @@ async fn child_member_uses_family_card_and_guardian_consent() {
     assert_eq!(d["age_group"], "child", "{}", r.body);
     assert_eq!(d["document_type"], "kk");
     assert_eq!(d["consent"]["consent_type"], "guardian_consent");
+    assert_eq!(d["consent"]["version_label"], "0.2-draf");
+    assert!(d["consent"]["draft_notice"].is_string());
 
     let member = f.add_ok(&p, CHILD_BIRTH, &synthetic_nik()).await;
     let r = f.send("GET", &member_path(member), &t, None).await;
@@ -460,6 +483,200 @@ async fn child_member_uses_family_card_and_guardian_consent() {
     let records = consent_records(f.pool(), member).await;
     assert_eq!(records.len(), 1);
     assert_eq!(records[0].1, "guardian_consent");
+}
+
+/// Tanggal WIB jam server fixture (beku pada `Fixture::frozen`).
+fn today_wib(f: &Fixture) -> time::Date {
+    f.env
+        .clock
+        .now()
+        .to_offset(time::UtcOffset::from_hms(7, 0, 0).unwrap())
+        .date()
+}
+
+/// Tanggal `years` tahun sebelum `d`; 29 Februari di tahun bukan kabisat mundur ke 28 Februari (aturan usia
+/// `profile_rules::years_before`).
+fn years_before(d: time::Date, years: i32) -> time::Date {
+    time::Date::from_calendar_date(d.year() - years, d.month(), d.day()).unwrap_or_else(|_| {
+        time::Date::from_calendar_date(d.year() - years, time::Month::February, 28).unwrap()
+    })
+}
+
+/// Mengganti tanggal lahir langsung di database: mensimulasikan anak yang didaftarkan dengan Kartu Keluarga lalu
+/// bertambah umur (tanpa lewat API ubah yang menolak perpindahan kelompok usia `3217`).
+async fn set_birth_date(pool: &PgPool, member: Uuid, birth: time::Date) {
+    let n = sqlx::query!(
+        "UPDATE app.care_recipient SET birth_date = $2, updated_at = now() WHERE id = $1",
+        member,
+        birth
+    )
+    .execute(pool)
+    .await
+    .unwrap()
+    .rows_affected();
+    assert_eq!(n, 1);
+}
+
+// trace: KEPUTUSAN-2808, TD-1906 (anak terdaftar dengan Kartu Keluarga yang genap 17 tahun tetap berfungsi: penanda
+// `ktp_required` tepat di hari ulang tahun ke-17 menurut tanggal WIB jam `Clock`, belum sehari sebelumnya; dewasa
+// yang sudah KTP tidak ditandai; pemesanan tidak diblokir; anak terhapus tidak tampil; akun lain tidak dapat
+// membaca penanda anggota orang lain, KU-03 + E-05), KEPUTUSAN-2804 (batas 17 tahun)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn child_turning_seventeen_keeps_booking_and_is_flagged_ktp_required() {
+    let _g = SERIAL.lock().await;
+    let f = Fixture::frozen().await;
+    let p = new_patient(f.pool()).await;
+    let other = new_patient(f.pool()).await;
+    let t = f.token(&p);
+    let today = today_wib(&f);
+    let seventeenth = years_before(today, 17);
+
+    // Dua anak didaftarkan dengan Kartu Keluarga dan disetujui, lalu bertambah umur: satu berulang tahun ke-17 hari
+    // ini, satu besok (hari ini = sehari sebelum ulang tahun ke-17).
+    let turning = f.add_ok(&p, CHILD_BIRTH, &synthetic_nik()).await;
+    let almost = f.add_ok(&p, CHILD_BIRTH, &synthetic_nik()).await;
+    let adult = f.add_ok(&p, ADULT_BIRTH, &synthetic_nik()).await;
+    for m in [turning, almost, adult] {
+        approve_member(f.pool(), m).await;
+    }
+    set_birth_date(f.pool(), turning, seventeenth).await;
+    set_birth_date(f.pool(), almost, seventeenth.next_day().unwrap()).await;
+
+    let r = f.send("GET", &member_path(turning), &t, None).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let d = &r.json()["data"];
+    assert_eq!(
+        (
+            d["age_group"].as_str(),
+            d["document_type"].as_str(),
+            d["ktp_required"].as_bool(),
+            d["identity_status"].as_str()
+        ),
+        (Some("adult"), Some("ktp"), Some(true), Some("approved")),
+        "tepat ulang tahun ke-17: perlu KTP, status tetap Disetujui"
+    );
+    let r = f.send("GET", &member_path(almost), &t, None).await;
+    let d = &r.json()["data"];
+    assert_eq!(
+        (
+            d["age_group"].as_str(),
+            d["document_type"].as_str(),
+            d["ktp_required"].as_bool()
+        ),
+        (Some("child"), Some("kk"), Some(false)),
+        "sehari sebelum ulang tahun ke-17: masih anak"
+    );
+    let r = f.send("GET", &member_path(adult), &t, None).await;
+    assert_eq!(
+        r.json()["data"]["ktp_required"],
+        json!(false),
+        "dewasa yang sudah KTP"
+    );
+    let r = f.send("GET", MEMBERS, &t, None).await;
+    let flags: Vec<(String, bool)> = r.json()["data"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| {
+            (
+                i["care_recipient_id"].as_str().unwrap().to_string(),
+                i["ktp_required"].as_bool().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        flags,
+        vec![
+            (turning.hyphenated().to_string(), true),
+            (almost.hyphenated().to_string(), false),
+            (adult.hyphenated().to_string(), false),
+        ]
+    );
+
+    // Pemesanan tidak diblokir: gerbang layanan berverifikasi tetap mengizinkan (AB-01).
+    let r = f
+        .send(
+            "GET",
+            &format!("/patient/v1/care-recipients/{turning}/service-eligibility"),
+            &t,
+            None,
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(r.json()["data"]["can_book"], json!(true));
+    assert_eq!(r.json()["data"]["next_step"], "choose_schedule");
+
+    // Negatif (KU-03): akun lain tidak dapat membaca penanda anggota keluarga ini; 404 identik dengan ID tak dikenal,
+    // tanpa data, dan tercatat E-05 hasil gagal.
+    let to = f.token(&other);
+    let reference = f.send("GET", &member_path(new_id()), &to, None).await;
+    let r = f.send("GET", &member_path(turning), &to, None).await;
+    assert_eq!((r.status, code(&r).as_str()), (404, "3001"), "{}", r.body);
+    assert_eq!(
+        r.json()["metadata"]["message"],
+        reference.json()["metadata"]["message"]
+    );
+    assert_eq!(r.json()["data"], json!({}), "{}", r.body);
+    assert_eq!(r.json()["data"], reference.json()["data"]);
+    assert!(!r.body.contains("ktp_required"));
+    let r = f.send("GET", MEMBERS, &to, None).await;
+    assert_eq!(r.json()["data"]["items"], json!([]));
+    assert!(e05_failures(&f.relay, turning).await >= 1);
+
+    // KTP diajukan: penanda hilang (dokumen terakhir KTP), status kembali Menunggu verifikasi seperti pengajuan biasa.
+    let slot = f.env.uploaded_slot(p.account_id).await;
+    let r = f
+        .send(
+            "POST",
+            &format!("/patient/v1/care-recipients/{almost}/identity-submissions"),
+            &t,
+            Some(
+                &json!({ "nik": synthetic_nik(), "upload_slot_id": slot.hyphenated().to_string() }),
+            ),
+        )
+        .await;
+    assert_eq!(r.status, 201, "{}", r.body);
+    assert_eq!(
+        effective_document(f.pool(), almost).await.0,
+        "kk",
+        "anak masih mengajukan Kartu Keluarga"
+    );
+    let slot = f.env.uploaded_slot(p.account_id).await;
+    let r = f
+        .send(
+            "POST",
+            &format!("/patient/v1/care-recipients/{turning}/identity-submissions"),
+            &t,
+            Some(
+                &json!({ "nik": synthetic_nik(), "upload_slot_id": slot.hyphenated().to_string() }),
+            ),
+        )
+        .await;
+    assert_eq!(r.status, 201, "{}", r.body);
+    assert_eq!(effective_document(f.pool(), turning).await.0, "ktp");
+    let r = f.send("GET", &member_path(turning), &t, None).await;
+    assert_eq!(r.json()["data"]["ktp_required"], json!(false));
+    assert_eq!(r.json()["data"]["identity_status"], "pending");
+
+    // Anak terhapus: tidak tampil di daftar dan detailnya 404 (penanda tidak lagi disajikan).
+    let r = f.send("DELETE", &member_path(almost), &t, None).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let r = f.send("GET", &member_path(almost), &t, None).await;
+    assert_eq!((r.status, code(&r).as_str()), (404, "3001"), "{}", r.body);
+    let r = f.send("GET", MEMBERS, &t, None).await;
+    let ids: Vec<String> = r.json()["data"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["care_recipient_id"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(
+        ids,
+        vec![
+            turning.hyphenated().to_string(),
+            adult.hyphenated().to_string()
+        ]
+    );
 }
 
 // trace: TC-US-108-3 (US-108 AC3: tanpa pernyataan/persetujuan ditolak tanpa efek), US-104 AC3 pola versi basi

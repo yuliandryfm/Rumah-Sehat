@@ -11,7 +11,7 @@ import {
   type Gagal,
   type KlienPesanan,
 } from "../../lib/pesanan/klien.ts";
-import { TEKS_RINGKASAN_TIDAK_TERSEDIA, labelKesimpulanHasil, ruteRingkasanHasilPesanan } from "../../lib/pesanan/model.ts";
+import { TEKS_PESERTA_TIDAK_TERDAFTAR, TEKS_RINGKASAN_TIDAK_TERSEDIA, labelKesimpulanHasil, ruteRingkasanHasilPesanan } from "../../lib/pesanan/model.ts";
 import { TabPesanan } from "./TabPesanan.tsx";
 
 export interface DetailRingkasanHasilPesertaProps {
@@ -29,7 +29,8 @@ export interface DetailRingkasanHasilPesertaProps {
  * ikon yang menyiratkan penilaian kesehatan. Persetujuan dicek server pada setiap pembukaan; tanpa persetujuan aktif,
  * setelah ditarik, atau bila ringkasan belum ada, jawabannya sama ("Ringkasan tidak tersedia") sehingga HR tidak dapat
  * membedakan sebabnya. Tidak ada hasil lengkap, diagnosis, atau kontrol persetujuan (milik peserta). Data hanya di state
- * halaman: muat ulang selalu bertanya ke server (AC8).
+ * halaman: muat ulang selalu bertanya ke server (AC8). Peserta yang datanya sudah dihapus atau dianonimkan (URL lama)
+ * tampil "Peserta tidak lagi terdaftar" tanpa nama dan nomor induk (KEPUTUSAN-3106; server tidak mengirim keduanya).
  */
 export function DetailRingkasanHasilPeserta({ csrfToken, id, pesertaId, klien, arahkan }: DetailRingkasanHasilPesertaProps) {
   const api = useMemo(() => klien ?? buatKlienPesanan(csrfToken), [klien, csrfToken]);
@@ -94,6 +95,31 @@ export function DetailRingkasanHasilPeserta({ csrfToken, id, pesertaId, klien, a
       <section aria-labelledby="judul-detail-ringkasan" className="kp-halaman">
         <PageHeader title="Ringkasan hasil peserta" titleId="judul-detail-ringkasan" />
         {galat === null ? <Skeleton lines={4} /> : <Alert variant="danger" title="Ringkasan hasil tidak dapat dimuat">{galat.pesan}</Alert>}
+        {kembali}
+      </section>
+    );
+  }
+
+  if (!data.registered || data.full_name === null) {
+    return (
+      <section aria-labelledby="judul-detail-ringkasan" className="kp-halaman">
+        <PageHeader
+          title={TEKS_PESERTA_TIDAK_TERDAFTAR}
+          titleId="judul-detail-ringkasan"
+          description="Data peserta ini sudah dihapus, sehingga nama dan ringkasan hasilnya tidak lagi ditampilkan."
+        />
+        <TabPesanan id={id} aktif="hasil" />
+        <section aria-labelledby="judul-kesimpulan" className="kp-panel">
+          <h2 id="judul-kesimpulan" className="rs-sr-only">
+            Kesimpulan pemeriksaan
+          </h2>
+          <EmptyState
+            title={TEKS_RINGKASAN_TIDAK_TERSEDIA}
+            headingLevel={3}
+            icon="group"
+            description="Peserta tetap tercatat di pesanan ini, tetapi datanya tidak lagi dapat ditampilkan kepada perusahaan."
+          />
+        </section>
         {kembali}
       </section>
     );

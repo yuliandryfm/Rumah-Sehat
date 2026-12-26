@@ -15,7 +15,7 @@ import {
   type PesertaKehadiran,
   type RekapKehadiran,
 } from "../../lib/pesanan/klien.ts";
-import { adaRekapKehadiran, labelStatusKehadiran, labelStatusPesanan } from "../../lib/pesanan/model.ts";
+import { TEKS_PESERTA_TIDAK_TERDAFTAR, adaRekapKehadiran, labelStatusKehadiran, labelStatusPesanan } from "../../lib/pesanan/model.ts";
 import { labelStatusUndangan } from "../../lib/pesanan/undangan.ts";
 import { TabPesanan } from "./TabPesanan.tsx";
 
@@ -71,7 +71,9 @@ function Ubin({ ikon, nada, label, nilai, total }: UbinProps) {
  * Tab Kehadiran detail pesanan (US-1912): jumlah hadir, tidak hadir, dan belum dicatat untuk seluruh pesanan, daftar
  * peserta dengan status undangan dan status kehadiran, serta unduhan CSV. Kehadiran dicatat klinik pelaksana atau tim
  * Ruang Sehat dari laporan klinik (KEPUTUSAN-1788). Tanpa nilai hasil, berkas hasil, atau catatan pemeriksa (AC2, AC5).
- * Hanya untuk pesanan Terjadwal atau Selesai; pesanan lain menampilkan penjelasan tanpa memanggil rekap.
+ * Hanya untuk pesanan Terjadwal atau Selesai; pesanan lain menampilkan penjelasan tanpa memanggil rekap. Peserta yang
+ * datanya sudah dihapus atau dianonimkan tampil "Peserta tidak lagi terdaftar" tanpa nama dan nomor induk; status undangan
+ * dan kehadirannya tetap terhitung (KEPUTUSAN-3106, TD-2081). Server sendiri tidak mengirim nama dan nomor induknya.
  */
 export function KehadiranPesanan({ csrfToken, id, klien, arahkan, simpan }: KehadiranPesananProps) {
   const api = useMemo(() => klien ?? buatKlienPesanan(csrfToken), [klien, csrfToken]);
@@ -255,14 +257,16 @@ export function KehadiranPesanan({ csrfToken, id, klien, arahkan, simpan }: Keha
                       {butir.map((p) => {
                         const u = labelStatusUndangan(p.invitation.status);
                         const k = labelStatusKehadiran(p.attendance_status);
+                        const terdaftar = p.registered && p.full_name !== null;
+                        const nomorInduk = terdaftar ? p.employee_number : null;
                         return (
                           <tr key={p.participant_id}>
                             <th scope="row">
-                              <span>{p.full_name}</span>
+                              {terdaftar ? <span>{p.full_name}</span> : <span className="kp-tanpa-nilai">{TEKS_PESERTA_TIDAK_TERDAFTAR}</span>}
                               <dl className="rs-ringkas-ponsel">
                                 <div>
                                   <dt>Nomor induk</dt>
-                                  <dd>{p.employee_number ?? "-"}</dd>
+                                  <dd>{nomorInduk ?? "-"}</dd>
                                 </div>
                                 <div>
                                   <dt>Undangan</dt>
@@ -272,7 +276,7 @@ export function KehadiranPesanan({ csrfToken, id, klien, arahkan, simpan }: Keha
                                 </div>
                               </dl>
                             </th>
-                            <td className="rs-kol-lebar">{p.employee_number ?? <span className="kp-tanpa-nilai">-</span>}</td>
+                            <td className="rs-kol-lebar">{nomorInduk ?? <span className="kp-tanpa-nilai">-</span>}</td>
                             <td className="rs-kol-lebar">
                               <Badge tone={u.tone}>{u.label}</Badge>
                             </td>

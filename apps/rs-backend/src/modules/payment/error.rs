@@ -148,6 +148,81 @@ impl From<sqlx::Error> for RefundQueueError {
     }
 }
 
+/// Galat tindak lanjut Keuangan atas refund dan kewajiban rekanan (TD-1942, US-808 AC2/AC4/AC5).
+#[derive(Debug)]
+pub enum RefundFinanceError {
+    /// Badan permintaan tidak dapat dibaca (400 `1003`).
+    BadRequest,
+    /// Badan bukan `application/json` (415 `1004`).
+    UnsupportedMediaType,
+    /// Badan melebihi batas (413 `1005`).
+    PayloadTooLarge,
+    /// Bukan Keuangan walau lolos middleware (403 `2003`; pertahanan berlapis).
+    Forbidden,
+    /// Refund atau kewajiban tidak ada (404 `3001`).
+    NotFound,
+    /// Isian atau parameter tidak valid (422 `1001`).
+    Validation(Vec<FieldError>),
+    /// Status saat ini tidak mengizinkan aksi (409 `3005`).
+    StatusConflict,
+    /// Refund pernah dikirim ke payment gateway sehingga tidak dapat dicatat sebagai transfer manual (409 `3232`).
+    SentToProvider,
+    /// PostgreSQL tidak tersedia (503 `9003`).
+    Database,
+    /// Galat tak terduga (500 `9001`); sumbernya hanya untuk log.
+    Internal(&'static str),
+}
+
+impl fmt::Display for RefundFinanceError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::BadRequest => f.write_str("permintaan tidak dapat dibaca"),
+            Self::UnsupportedMediaType => f.write_str("jenis isi tidak didukung"),
+            Self::PayloadTooLarge => f.write_str("permintaan terlalu besar"),
+            Self::Forbidden => f.write_str("tidak diizinkan"),
+            Self::NotFound => f.write_str("tidak ditemukan"),
+            Self::Validation(_) => f.write_str("data tidak valid"),
+            Self::StatusConflict => f.write_str("konflik status"),
+            Self::SentToProvider => f.write_str("refund sudah dikirim ke penyedia"),
+            Self::Database => f.write_str("database tidak tersedia"),
+            Self::Internal(what) => write!(f, "galat internal: {what}"),
+        }
+    }
+}
+
+impl std::error::Error for RefundFinanceError {}
+
+impl ApiError for RefundFinanceError {
+    fn response_code(&self) -> ResponseCode {
+        match self {
+            Self::BadRequest => codes::BAD_REQUEST,
+            Self::UnsupportedMediaType => codes::UNSUPPORTED_MEDIA_TYPE,
+            Self::PayloadTooLarge => codes::PAYLOAD_TOO_LARGE,
+            Self::Forbidden => codes::FORBIDDEN,
+            Self::NotFound => codes::NOT_FOUND,
+            Self::Validation(_) => codes::INVALID,
+            Self::StatusConflict => codes::STATUS_CONFLICT,
+            Self::SentToProvider => codes::REFUND_SENT_TO_PROVIDER,
+            Self::Database => codes::UNAVAILABLE,
+            Self::Internal(_) => codes::INTERNAL,
+        }
+    }
+
+    fn field_errors(&self) -> &[FieldError] {
+        match self {
+            Self::Validation(e) => e,
+            _ => &[],
+        }
+    }
+}
+
+impl From<sqlx::Error> for RefundFinanceError {
+    fn from(_: sqlx::Error) -> Self {
+        // Teks galat sqlx dapat memuat nilai parameter; tidak diteruskan.
+        Self::Database
+    }
+}
+
 /// Galat laporan transaksi pasien Keuangan (US-811). Tidak ada kode baru: validasi dan hasil terlalu besar `1001`.
 #[derive(Debug)]
 pub enum TransactionReportError {
@@ -324,6 +399,27 @@ impl From<sqlx::Error> for FeeSettingError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // trace: TD-1942 (kode umum + 3232 transfer manual atas refund yang sudah dikirim ke penyedia)
+    #[test]
+    fn refund_finance_errors_map_to_registered_codes() {
+        let cases = [
+            (RefundFinanceError::BadRequest, "1003", 400),
+            (RefundFinanceError::UnsupportedMediaType, "1004", 415),
+            (RefundFinanceError::PayloadTooLarge, "1005", 413),
+            (RefundFinanceError::Forbidden, "2003", 403),
+            (RefundFinanceError::NotFound, "3001", 404),
+            (RefundFinanceError::Validation(vec![]), "1001", 422),
+            (RefundFinanceError::StatusConflict, "3005", 409),
+            (RefundFinanceError::SentToProvider, "3232", 409),
+            (RefundFinanceError::Database, "9003", 503),
+            (RefundFinanceError::Internal("x"), "9001", 500),
+        ];
+        for (e, code, status) in cases {
+            assert_eq!(e.response_code().as_str(), code);
+            assert_eq!(e.http_status().as_u16(), status);
+        }
+    }
 
     #[test]
     fn fee_setting_errors_map_to_registered_codes() {

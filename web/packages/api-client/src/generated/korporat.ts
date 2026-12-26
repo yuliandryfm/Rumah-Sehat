@@ -598,7 +598,8 @@ export interface paths {
          * Rekap kehadiran peserta satu pesanan perusahaan Anda yang Terjadwal atau Selesai (US-1912 AC1, AC2): jumlah hadir,
          *     tidak hadir, dan belum dicatat untuk seluruh pesanan, lalu peserta urut nama dengan status undangan dan status
          *     kehadiran. Kehadiran dicatat klinik pelaksana (lewat integrasi) atau Layanan Pelanggan dari laporan klinik. Tanpa
-         *     nilai hasil, berkas hasil, catatan pemeriksa, atau penanda turunan hasil. Pembukaan tercatat di audit. Pesanan
+         *     nilai hasil, berkas hasil, catatan pemeriksa, atau penanda turunan hasil. Peserta yang datanya sudah dihapus atau
+         *     dianonimkan dikirim tanpa nama dan nomor induk (`registered: false`). Pembukaan tercatat di audit. Pesanan
          *     perusahaan lain dijawab sama dengan pesanan yang tidak ada (KU-03).
          */
         get: operations["corporate_order_attendance_recap"];
@@ -619,8 +620,9 @@ export interface paths {
         };
         /**
          * Unduh rekap kehadiran satu pesanan perusahaan Anda sebagai CSV (US-1912 AC3): nama, nomor induk karyawan, status
-         *     undangan, dan status kehadiran seluruh peserta pesanan, hanya peserta perusahaan Anda. Sel yang dapat dibaca
-         *     spreadsheet sebagai rumus diberi awalan `'`. Unduhan tercatat di audit sebelum isi dikirim; berkas tidak disimpan
+         *     undangan, dan status kehadiran seluruh peserta pesanan, hanya peserta perusahaan Anda. Peserta yang tidak lagi
+         *     terdaftar ditulis "Peserta tidak lagi terdaftar" tanpa nama dan nomor induk. Sel yang dapat dibaca spreadsheet
+         *     sebagai rumus diberi awalan `'`. Unduhan tercatat di audit sebelum isi dikirim; berkas tidak disimpan
          *     di server.
          */
         get: operations["corporate_order_attendance_export"];
@@ -666,6 +668,8 @@ export interface paths {
          *     Setiap peserta membawa status undangannya (US-1908 AC6-AC8) tanpa data akun pasien. `invitation_counts` = jumlah
          *     peserta seluruh pesanan per status undangan, tidak dipengaruhi saringan dan halaman; `invitation_status` menyaring
          *     daftar menurut status undangan, `needs_action` = gagal kirim dan kedaluwarsa (TD-1360).
+         *     Peserta yang datanya sudah dihapus atau dianonimkan dikirim tanpa nama, kontak, dan nomor induk, tanpa kirim ulang
+         *     undangan (`registered: false`).
          *     Pesanan perusahaan lain dijawab sama dengan pesanan yang tidak ada (KU-03). Pesanan tanpa snapshot = daftar kosong.
          */
         get: operations["corporate_order_participant_list"];
@@ -751,7 +755,8 @@ export interface paths {
         /**
          * Unduh ringkasan hasil satu pesanan perusahaan Anda sebagai CSV (US-1914 AC5): nama, nomor induk karyawan, dan
          *     ringkasan seluruh peserta pesanan. Kesimpulan hanya untuk peserta yang persetujuannya aktif saat unduhan; lainnya
-         *     "Ringkasan tidak tersedia". Sel yang dapat dibaca spreadsheet sebagai rumus diberi awalan `'`. Unduhan tercatat di
+         *     "Ringkasan tidak tersedia". Peserta yang tidak lagi terdaftar ditulis "Peserta tidak lagi terdaftar" tanpa nama dan
+         *     nomor induk. Sel yang dapat dibaca spreadsheet sebagai rumus diberi awalan `'`. Unduhan tercatat di
          *     audit sebelum isi dikirim; berkas tidak disimpan di server. Ringkasan yang sudah diunduh tidak ikut terhapus bila
          *     peserta menarik persetujuan kemudian.
          */
@@ -1191,18 +1196,27 @@ export interface components {
             attendance_recorded_at: string | null;
             attendance_status: components["schemas"]["CorporateAttendanceStatusDto"];
             /**
-             * @description Nomor induk karyawan; `null` bila tidak diisi.
+             * @description Nomor induk karyawan; `null` bila tidak diisi atau peserta tidak lagi terdaftar.
              * @example EMP-0012
              */
             employee_number: string | null;
-            /** @example Siti Rahma */
-            full_name: string;
+            /**
+             * @description Nama peserta di daftar pesanan; `null` bila peserta tidak lagi terdaftar (`registered: false`).
+             * @example Siti Rahma
+             */
+            full_name: string | null;
             invitation: components["schemas"]["CorporateInvitationDto"];
             /**
              * @description ID peserta perusahaan.
              * @example 01890a5d-ac96-774b-bcce-b302099a8057
              */
             participant_id: string;
+            /**
+             * @description `false` = data peserta sudah dihapus atau dianonimkan: tampilkan "Peserta tidak lagi terdaftar" tanpa nama dan
+             *     nomor induk (KEPUTUSAN-3106). Status undangan dan kehadiran tetap dikirim.
+             * @example true
+             */
+            registered: boolean;
         };
         /** @description Rekap kehadiran satu pesanan: jumlah seluruh pesanan dan satu halaman peserta urut nama. */
         CorporateAttendanceRecapDto: {
@@ -2215,12 +2229,22 @@ export interface components {
             email_masked?: string | null;
             /** @example KRY-001 */
             employee_number?: string | null;
-            /** @example Budi Santoso */
-            full_name: string;
+            /**
+             * @description Nama peserta saat konfirmasi; `null` bila peserta tidak lagi terdaftar (`registered: false`).
+             * @example Budi Santoso
+             */
+            full_name: string | null;
             /** @description Status undangan peserta (US-1908). Tanpa data akun pasien. */
             invitation: components["schemas"]["CorporateInvitationDto"];
             /** @example ****7788 */
             phone_masked?: string | null;
+            /**
+             * @description `false` = data peserta sudah dihapus atau dianonimkan: tampilkan "Peserta tidak lagi terdaftar" tanpa nama,
+             *     kontak, nomor induk, maupun aksi undangan (KEPUTUSAN-3106). Nama, kontak tersamar, dan nomor induk `null`;
+             *     `invitation.resend_available` selalu `false`.
+             * @example true
+             */
+            registered: boolean;
         };
         /** @description Bentuk dokumentasi respons daftar peserta beku pesanan korporat dengan ringkasan status undangan (TD-1360). */
         CorporateOrderParticipantListEnvelope: {
@@ -3196,17 +3220,26 @@ export interface components {
         CorporateResultSummaryDetailDto: {
             conclusion: components["schemas"]["CorporateResultConclusionDto"] | null;
             /**
-             * @description Nomor induk karyawan; `null` bila tidak diisi.
+             * @description Nomor induk karyawan; `null` bila tidak diisi atau peserta tidak lagi terdaftar.
              * @example EMP-0012
              */
             employee_number: string | null;
-            /** @example Siti Rahma */
-            full_name: string;
+            /**
+             * @description Nama peserta di daftar pesanan; `null` bila peserta tidak lagi terdaftar (`registered: false`).
+             * @example Siti Rahma
+             */
+            full_name: string | null;
             /**
              * @description ID peserta perusahaan.
              * @example 01890a5d-ac96-774b-bcce-b302099a8057
              */
             participant_id: string;
+            /**
+             * @description `false` = data peserta sudah dihapus atau dianonimkan: tampilkan "Peserta tidak lagi terdaftar" tanpa nama, nomor
+             *     induk, atau tautan detail (KEPUTUSAN-3106). Kesimpulannya selalu `null`.
+             * @example true
+             */
+            registered: boolean;
         };
         /** @description Ringkasan hasil satu peserta. */
         CorporateResultSummaryDetailEnvelope: {
@@ -3240,17 +3273,26 @@ export interface components {
         CorporateResultSummaryItemDto: {
             conclusion: components["schemas"]["CorporateResultConclusionDto"] | null;
             /**
-             * @description Nomor induk karyawan; `null` bila tidak diisi.
+             * @description Nomor induk karyawan; `null` bila tidak diisi atau peserta tidak lagi terdaftar.
              * @example EMP-0012
              */
             employee_number: string | null;
-            /** @example Siti Rahma */
-            full_name: string;
+            /**
+             * @description Nama peserta di daftar pesanan; `null` bila peserta tidak lagi terdaftar (`registered: false`).
+             * @example Siti Rahma
+             */
+            full_name: string | null;
             /**
              * @description ID peserta perusahaan.
              * @example 01890a5d-ac96-774b-bcce-b302099a8057
              */
             participant_id: string;
+            /**
+             * @description `false` = data peserta sudah dihapus atau dianonimkan: tampilkan "Peserta tidak lagi terdaftar" tanpa nama, nomor
+             *     induk, atau tautan detail (KEPUTUSAN-3106). Kesimpulannya selalu `null`.
+             * @example true
+             */
+            registered: boolean;
         };
         /** @description Daftar ringkasan satu halaman, urut nama. Tanpa jumlah, persentase, atau statistik (US-1914 AC7). */
         CorporateResultSummaryListDto: {

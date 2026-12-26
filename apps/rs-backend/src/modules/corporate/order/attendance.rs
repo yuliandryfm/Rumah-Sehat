@@ -22,12 +22,15 @@
 //! induk karyawan, status undangan, status kehadiran) tanpa nilai hasil, PDF, catatan pemeriksa, atau penanda turunan
 //! hasil (AC2, AC5). Membuka rekap mencatat E-05 (klasifikasi kehadiran menunggu L-18), ekspor CSV mencatat E-12 dengan
 //! sel rumus dinetralkan (AC3); keduanya hanya untuk peserta perusahaan pemanggil, pesanan perusahaan lain `404` (AC4),
-//! respons `no-store` dan berkas tidak disimpan di server (AC6). Ringkasan hasil (US-1914, PT-65) belum ada: tidak
-//! ditampilkan.
+//! respons `no-store` dan berkas tidak disimpan di server (AC6). Ringkasan hasil (US-1914, PT-65) tidak ditampilkan di
+//! rekap. Peserta yang baris snapshot-nya dihapus atau dianonimkan dikirim ke HR tanpa nama dan nomor induk
+//! (`registered: false`) di rekap dan ekspor, ditulis "Peserta tidak lagi terdaftar" (KEPUTUSAN-3106, TD-2081); daftar
+//! Back Office tidak berubah (DTO terpisah, data pencocokan laporan klinik).
 //!
 //! Belum dibangun (menunggu keputusan, tidak dikarang): batas akhir pencatatan atau koreksi setelah pesanan Selesai,
 //! konfirmasi identitas di lokasi untuk rilis hasil (US-1915 AC4, PT-66), dan penutupan pesanan menjadi Selesai.
 
+use super::domain::ParticipantIdentity;
 use super::participant_repo as snapshot_repo;
 use super::repo as order_repo;
 use super::service::{corrupt, db_error, page_size, require_active};
@@ -282,6 +285,20 @@ pub(super) struct SnapshotRow {
     pub(super) email: Option<String>,
     pub(super) birth_date: time::Date,
     pub(super) employee_number: Option<String>,
+    /// Baris sudah dihapus atau dianonimkan (`deleted_at` atau `anonymized_at` terisi; KEPUTUSAN-3106).
+    pub(super) removed: bool,
+}
+
+impl SnapshotRow {
+    /// Identitas yang boleh dikirim ke HR: tanpa nama dan nomor induk bila baris sudah dihapus atau dianonimkan
+    /// (KEPUTUSAN-3106, TD-2081). Daftar Back Office membaca `full_name` langsung (data pencocokan laporan klinik).
+    pub(super) fn hr_identity(&self) -> ParticipantIdentity {
+        ParticipantIdentity::of(
+            self.full_name.clone(),
+            self.employee_number.clone(),
+            self.removed,
+        )
+    }
 }
 
 /// Satu halaman snapshot peserta pesanan, urut nama lalu ID peserta sesudah kursor (ID peserta perusahaan).
@@ -298,7 +315,8 @@ pub(super) async fn snapshot_page(
     };
     sqlx::query_as!(
         SnapshotRow,
-        r#"SELECT id, corporate_participant_id, full_name, email, birth_date, employee_number
+        r#"SELECT id, corporate_participant_id, full_name, email, birth_date, employee_number,
+                  (deleted_at IS NOT NULL OR anonymized_at IS NOT NULL) AS "removed!"
            FROM app.corporate_order_participant
            WHERE corporate_order_id = $1 AND corporate_client_id = $2
              AND ($3::text IS NULL OR $4::uuid IS NULL OR (lower(full_name), corporate_participant_id) > ($3, $4))
@@ -680,8 +698,8 @@ fn counts_of(total: i64, current: &HashMap<Uuid, Current>) -> RecapCounts {
 /// Satu peserta di rekap HR: tanpa kontak, tanpa data akun pasien, tanpa data hasil (AC2).
 pub(super) struct RecapItem {
     pub(super) participant_id: Uuid,
-    pub(super) full_name: String,
-    pub(super) employee_number: Option<String>,
+    /// Tanpa nama dan nomor induk bila peserta tidak lagi terdaftar (KEPUTUSAN-3106).
+    pub(super) identity: ParticipantIdentity,
     pub(super) invitation: HrInvitationView,
     pub(super) attendance: AttendanceState,
     pub(super) recorded_at: Option<OffsetDateTime>,
@@ -851,9 +869,8 @@ pub(super) async fn recap(
                 .ok_or(CorporateError::Internal("participant_invitation_missing"))?;
             let c = current.get(&r.corporate_participant_id);
             Ok(RecapItem {
+                identity: r.hr_identity(),
                 participant_id: r.corporate_participant_id,
-                full_name: r.full_name,
-                employee_number: r.employee_number,
                 invitation,
                 attendance: c.map(|c| c.status).into(),
                 recorded_at: c.map(|c| c.recorded_at),
@@ -940,7 +957,7 @@ fn attendance_label(s: AttendanceState) -> &'static str {
 
 /// Isi CSV rekap: BOM UTF-8 (Excel), judul kolom, satu baris per peserta; setiap sel lewat `csv_safe::cell`
 /// (penetralan rumus dan kutip RFC 4180, AC3).
-fn csv_body(rows: &[(String, Option<String>, HrInvitationStatus, AttendanceState)]) -> String {
+fn csv_body(rows: &[(ParticipantIdentity, HrInvitationStatus, AttendanceState)]) -> String {
     let mut out = String::from("\u{FEFF}");
     let header = [
         "Nama",
@@ -951,10 +968,10 @@ fn csv_body(rows: &[(String, Option<String>, HrInvitationStatus, AttendanceState
     out.push_str(&csv_safe::line(
         &header.iter().map(|h| csv_safe::cell(h)).collect::<Vec<_>>(),
     ));
-    for (name, employee_number, invitation, attendance) in rows {
+    for (identity, invitation, attendance) in rows {
         out.push_str(&csv_safe::line(&[
-            csv_safe::cell(name),
-            csv_safe::cell(employee_number.as_deref().unwrap_or("")),
+            csv_safe::cell(identity.export_name()),
+            csv_safe::cell(identity.employee_number.as_deref().unwrap_or("")),
             csv_safe::cell(invitation_label(*invitation)),
             csv_safe::cell(attendance_label(*attendance)),
         ]));
@@ -1002,12 +1019,7 @@ pub(super) async fn export(
                 .get(&r.corporate_participant_id)
                 .map(|c| c.status)
                 .into();
-            Ok((
-                r.full_name.clone(),
-                r.employee_number.clone(),
-                invitation,
-                attendance,
-            ))
+            Ok((r.hr_identity(), invitation, attendance))
         })
         .collect::<Result<Vec<_>, CorporateError>>()?;
     let body = csv_body(&lines);
@@ -1337,15 +1349,21 @@ mod tests {
         assert_eq!(counts_of(0, &HashMap::new()).not_recorded, 0);
     }
 
-    // trace: US-1912 AC3 (sel rumus dinetralkan), AC2 (tanpa data hasil)
+    // trace: US-1912 AC3 (sel rumus dinetralkan), AC2 (tanpa data hasil), KEPUTUSAN-3106 (peserta tidak lagi terdaftar)
     #[test]
     fn the_csv_neutralises_formulas_and_has_no_result_columns() {
-        let body = csv_body(&[(
-            "=HYPERLINK(\"x\")".into(),
-            Some("+62".into()),
-            HrInvitationStatus::Accepted,
-            AttendanceState::Attended,
-        )]);
+        let body = csv_body(&[
+            (
+                ParticipantIdentity::of("=HYPERLINK(\"x\")".into(), Some("+62".into()), false),
+                HrInvitationStatus::Accepted,
+                AttendanceState::Attended,
+            ),
+            (
+                ParticipantIdentity::of("Rahasia".into(), Some("EMP-9".into()), true),
+                HrInvitationStatus::Sent,
+                AttendanceState::Absent,
+            ),
+        ]);
         let text = body;
         assert!(text.starts_with('\u{FEFF}'));
         let mut lines = text.trim_start_matches('\u{FEFF}').split("\r\n");
@@ -1357,6 +1375,12 @@ mod tests {
             lines.next(),
             Some("\"'=HYPERLINK(\"\"x\"\")\",\"'+62\",\"Diterima\",\"Hadir\"")
         );
+        // KEPUTUSAN-3106: tanpa nama dan nomor induk; status undangan dan kehadiran tetap.
+        assert_eq!(
+            lines.next(),
+            Some("\"Peserta tidak lagi terdaftar\",\"\",\"Terkirim\",\"Tidak hadir\"")
+        );
+        assert!(!text.contains("Rahasia") && !text.contains("EMP-9"));
         let lower = text.to_lowercase();
         for banned in ["hasil", "result", "ringkasan", "tindak lanjut", "pdf"] {
             assert!(!lower.contains(banned), "{banned}");

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT cr.id, cr.relationship, cr.full_name, cr.birth_date, cr.sex, cr.nik_last4::text AS nik_last4,\n                  s.status AS \"identity_status?\", cr.created_at\n           FROM app.patient p\n           JOIN app.care_recipient cr ON cr.patient_id = p.id AND NOT cr.is_account_owner\n           LEFT JOIN app.identity_verification_request_state s\n                  ON s.identity_verification_request_id = cr.latest_verification_request_id\n           WHERE p.account_id = $1 AND p.deleted_at IS NULL AND cr.deleted_at IS NULL\n           ORDER BY cr.created_at, cr.id",
+  "query": "SELECT cr.id, cr.relationship, cr.full_name, cr.birth_date, cr.sex, cr.nik_last4::text AS nik_last4,\n                  s.status AS \"identity_status?\", d.document_type AS \"submitted_document_type?\", cr.created_at\n           FROM app.care_recipient cr\n           LEFT JOIN app.identity_verification_request_state s\n                  ON s.identity_verification_request_id = cr.latest_verification_request_id\n           LEFT JOIN app.identity_verification_request r ON r.id = cr.latest_verification_request_id\n           LEFT JOIN app.identity_document d ON d.id = r.identity_document_id\n           WHERE cr.id = $1 AND NOT cr.is_account_owner AND cr.deleted_at IS NULL",
   "describe": {
     "columns": [
       {
@@ -77,6 +77,17 @@
       },
       {
         "ordinal": 7,
+        "name": "submitted_document_type?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "identity_document",
+            "name": "document_type"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
         "name": "created_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -99,9 +110,10 @@
       false,
       false,
       null,
-      false,
+      true,
+      true,
       false
     ]
   },
-  "hash": "0178a28891f17a42930ef7c19f923019f823c9b53dc0becba0126a46f3217d82"
+  "hash": "1c38694131b047eafcfd5ee1bb198883a415f6dcc660393c5b42648e40874bad"
 }

@@ -1064,7 +1064,8 @@ export interface paths {
         /**
          * Dokumen dan teks persetujuan yang diminta untuk anggota keluarga bertanggal lahir tertentu (US-108 AC6): alur
          *     dewasa (foto KTP + pernyataan pemilik akun) atau anak (foto Kartu Keluarga + persetujuan orang tua/wali)
-         *     ditentukan sistem, bukan dipilih pasien. Tampilkan teks ini dan kirim versi serta butir yang dipilih saat menambah.
+         *     ditentukan sistem, bukan dipilih pasien: dewasa mulai genap 17 tahun menurut tanggal WIB (KEPUTUSAN-2804). Tampilkan
+         *     teks ini dan kirim versi serta butir yang dipilih saat menambah.
          */
         get: operations["family_member_requirements_get"];
         put?: never;
@@ -1084,7 +1085,8 @@ export interface paths {
         };
         /**
          * Daftar anggota keluarga aktif akun pemanggil beserta status identitasnya (AB-05). Anggota yang dihapus tidak
-         *     tampil (US-109 AC3).
+         *     tampil (US-109 AC3). `ktp_required` menandai anak terdaftar dengan Kartu Keluarga yang kini genap 17 tahun
+         *     (KEPUTUSAN-2808); pemesanan untuknya tetap berjalan.
          */
         get: operations["family_member_list"];
         put?: never;
@@ -2852,6 +2854,13 @@ export interface components {
             /** @description Status identitas (AB-05). */
             identity_status: components["schemas"]["IdentityStatusDto"];
             /**
+             * @description `true` bila anggota keluarga kini dewasa (genap 17 tahun, tanggal WIB) tetapi dokumen identitas terakhir
+             *     yang diajukan adalah Kartu Keluarga: aplikasi menampilkan ajakan mengajukan KTP lewat
+             *     `POST /patient/v1/care-recipients/{care_recipient_id}/identity-submissions`. Hanya penanda: status identitas
+             *     dan pemesanan tidak berubah.
+             */
+            ktp_required: boolean;
+            /**
              * @description Empat digit terakhir NIK yang terakhir diajukan.
              * @example 0002
              */
@@ -4203,8 +4212,7 @@ export interface components {
             order_number: string;
         };
         /**
-         * @description Hubungan dengan pemilik akun. Daftar final menunggu owner (usulan wireframe A04: Anak, Suami/Istri, Orang tua,
-         *     Lainnya).
+         * @description Hubungan dengan pemilik akun: Anak, Suami/Istri, Orang tua, Lainnya (daftar final KEPUTUSAN-2806).
          * @enum {string}
          */
         RelationshipDto: "child" | "spouse" | "parent" | "other";

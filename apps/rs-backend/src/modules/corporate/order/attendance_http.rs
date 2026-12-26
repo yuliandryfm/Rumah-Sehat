@@ -137,11 +137,16 @@ pub(super) struct CorporateAttendanceItemDto {
     /// ID peserta perusahaan.
     #[schema(example = "01890a5d-ac96-774b-bcce-b302099a8057")]
     participant_id: String,
-    #[schema(example = "Siti Rahma")]
-    full_name: String,
-    /// Nomor induk karyawan; `null` bila tidak diisi.
+    /// Nama peserta di daftar pesanan; `null` bila peserta tidak lagi terdaftar (`registered: false`).
+    #[schema(required, example = "Siti Rahma")]
+    full_name: Option<String>,
+    /// Nomor induk karyawan; `null` bila tidak diisi atau peserta tidak lagi terdaftar.
     #[schema(required, example = "EMP-0012")]
     employee_number: Option<String>,
+    /// `false` = data peserta sudah dihapus atau dianonimkan: tampilkan "Peserta tidak lagi terdaftar" tanpa nama dan
+    /// nomor induk (KEPUTUSAN-3106). Status undangan dan kehadiran tetap dikirim.
+    #[schema(example = true)]
+    registered: bool,
     invitation: CorporateInvitationDto,
     attendance_status: CorporateAttendanceStatusDto,
     /// Waktu kehadiran terakhir dicatat (RFC 3339); `null` bila belum dicatat.
@@ -153,8 +158,9 @@ impl CorporateAttendanceItemDto {
     fn from_item(i: RecapItem) -> Result<Self, CorporateError> {
         Ok(Self {
             participant_id: i.participant_id.hyphenated().to_string(),
-            full_name: i.full_name,
-            employee_number: i.employee_number,
+            registered: i.identity.registered(),
+            full_name: i.identity.full_name,
+            employee_number: i.identity.employee_number,
             invitation: CorporateInvitationDto::from_view(i.invitation)?,
             attendance_status: i.attendance.into(),
             attendance_recorded_at: i.recorded_at.map(ts).transpose()?,
@@ -199,7 +205,8 @@ envelope_schema!(
 /// Rekap kehadiran peserta satu pesanan perusahaan Anda yang Terjadwal atau Selesai (US-1912 AC1, AC2): jumlah hadir,
 /// tidak hadir, dan belum dicatat untuk seluruh pesanan, lalu peserta urut nama dengan status undangan dan status
 /// kehadiran. Kehadiran dicatat klinik pelaksana (lewat integrasi) atau Layanan Pelanggan dari laporan klinik. Tanpa
-/// nilai hasil, berkas hasil, catatan pemeriksa, atau penanda turunan hasil. Pembukaan tercatat di audit. Pesanan
+/// nilai hasil, berkas hasil, catatan pemeriksa, atau penanda turunan hasil. Peserta yang datanya sudah dihapus atau
+/// dianonimkan dikirim tanpa nama dan nomor induk (`registered: false`). Pembukaan tercatat di audit. Pesanan
 /// perusahaan lain dijawab sama dengan pesanan yang tidak ada (KU-03).
 #[utoipa::path(
     get,
@@ -271,8 +278,9 @@ envelope_schema!(
 );
 
 /// Unduh rekap kehadiran satu pesanan perusahaan Anda sebagai CSV (US-1912 AC3): nama, nomor induk karyawan, status
-/// undangan, dan status kehadiran seluruh peserta pesanan, hanya peserta perusahaan Anda. Sel yang dapat dibaca
-/// spreadsheet sebagai rumus diberi awalan `'`. Unduhan tercatat di audit sebelum isi dikirim; berkas tidak disimpan
+/// undangan, dan status kehadiran seluruh peserta pesanan, hanya peserta perusahaan Anda. Peserta yang tidak lagi
+/// terdaftar ditulis "Peserta tidak lagi terdaftar" tanpa nama dan nomor induk. Sel yang dapat dibaca spreadsheet
+/// sebagai rumus diberi awalan `'`. Unduhan tercatat di audit sebelum isi dikirim; berkas tidak disimpan
 /// di server.
 #[utoipa::path(
     get,

@@ -903,14 +903,20 @@ pub(super) struct CorporateOrderParticipantPreviewDto {
 pub(super) struct CorporateOrderParticipantDto {
     #[schema(example = "01890a5d-ac96-774b-bcce-b302099a8057")]
     corporate_participant_id: String,
-    #[schema(example = "Budi Santoso")]
-    full_name: String,
+    /// Nama peserta saat konfirmasi; `null` bila peserta tidak lagi terdaftar (`registered: false`).
+    #[schema(required, example = "Budi Santoso")]
+    full_name: Option<String>,
     #[schema(example = "b***@contoh.co.id")]
     email_masked: Option<String>,
     #[schema(example = "****7788")]
     phone_masked: Option<String>,
     #[schema(example = "KRY-001")]
     employee_number: Option<String>,
+    /// `false` = data peserta sudah dihapus atau dianonimkan: tampilkan "Peserta tidak lagi terdaftar" tanpa nama,
+    /// kontak, nomor induk, maupun aksi undangan (KEPUTUSAN-3106). Nama, kontak tersamar, dan nomor induk `null`;
+    /// `invitation.resend_available` selalu `false`.
+    #[schema(example = true)]
+    registered: bool,
     /// Status undangan peserta (US-1908). Tanpa data akun pasien.
     invitation: CorporateInvitationDto,
 }
@@ -1354,10 +1360,11 @@ impl CorporateOrderParticipantDto {
     fn from_item(i: OrderParticipantItem) -> Result<Self, CorporateError> {
         Ok(Self {
             corporate_participant_id: i.participant_id.hyphenated().to_string(),
-            full_name: i.full_name,
+            registered: i.identity.registered(),
+            full_name: i.identity.full_name,
             email_masked: i.email_masked,
             phone_masked: i.phone_masked,
-            employee_number: i.employee_number,
+            employee_number: i.identity.employee_number,
             invitation: CorporateInvitationDto::from_view(i.invitation)?,
         })
     }

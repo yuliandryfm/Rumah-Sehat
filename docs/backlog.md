@@ -1793,7 +1793,7 @@ Keputusan: **Diterima** `[USER]` Telegram 2026-12-07 (disetujui user, diteruskan
 | TD-1721 | US-902: terapkan KEPUTUSAN-2801 — daftar hasil lab dan URL unduh menyertakan anggota keluarga yang sudah dihapus (baca-saja, audit unduhan tetap); milik akun lain tetap 404 3001 | BE mobile (owner 2026-12-24) | Selesai 2026-12-24: daftar lewat `care_recipient_names`, unduh lewat `care_recipient_owner_for_history` |
 | TD-1520 | US-1914: pesan masuk ringkasan hasil lewat Partner API (TD-740b) | Tahap 8 Web Korporat/US-1914 | Terbuka |
 | TD-1521 | US-1914: UI Back Office untuk mencatat ringkasan hasil | Tahap 8 Web Korporat/US-1914 | Selesai 2026-12-25: panel Layanan Pelanggan di detail pesanan korporat, E2E PL-8b (KEPUTUSAN-2940–2942); sisa TD-1860–1862 |
-| TD-1522 | US-1914: terapkan KEPUTUSAN-2813 — POST ringkasan hasil menolak peserta yang tidak tercatat Hadir (kode respons baru atau 422 per peserta), test negatif, teks panel Back Office | Tahap 8 Web Korporat/US-1914 | Terbuka |
+| TD-1522 | US-1914: terapkan KEPUTUSAN-2813 — POST ringkasan hasil menolak peserta yang tidak tercatat Hadir (kode respons baru atau 422 per peserta), test negatif, teks panel Back Office | Tahap 8 Web Korporat/US-1914 | Selesai |
 | TD-1523 | US-1914: ekspor membuka DEK per baris berurutan (≤500); jadikan batch | Tahap 8 Web Korporat/US-1914 | Terbuka |
 | TD-1524 | US-1914: test DEK dimusnahkan butuh role pekerja privasi di DB uji | Tahap 8 Web Korporat/US-1914 | Terbuka |
 | TD-1525 | US-1914: label tab aktif terpotong di ponsel | Tahap 8 Web Korporat/US-1914 | Selesai 2026-12-25: grid 2x2 di ponsel (KEPUTUSAN-2920) |
@@ -1810,12 +1810,12 @@ Keputusan: **Diterima** `[USER]` Telegram 2026-12-07 (disetujui user, diteruskan
 | TD-1742 | Tombol utama "Kembali ke invoice" sesudah pembayaran diterima | Tahap 8 Web Korporat/US-1921 | Selesai 2026-12-24: tombol utama sesudah hasil final (KEPUTUSAN-2901) |
 | TD-1900 | TD-1100: JSON nilai hasil lab plaintext (`Vec<u8>`) di `lab_result/receive.rs` tidak di-zeroize sesudah enkripsi; ikuti pola pembungkus `DataKey::open` | Tahap 8 review p14 | Terbuka |
 | TD-1901 | US-1914: detail ringkasan per peserta (`result_summary.rs` `snapshot_of`) mengembalikan nama snapshot peserta yang dianonimkan/dihapus; samakan perilaku dengan tab kehadiran | Tahap 8 review p14 | Selesai 2026-12-25: detail sudah sama dengan kehadiran/daftar/ekspor, test negatif T1 (KEPUTUSAN-2922); tampilan peserta terhapus/dianonimkan menunggu owner, penimpa snapshot TD-1840 |
-| TD-1902 | US-108 AC6: terapkan KEPUTUSAN-2804 (dewasa mulai 17 tahun) — perbarui teks `[TIDAK DIKETAHUI]` di PRD US-108 AC6 dan komentar `profile/family_rules.rs` (bukan lagi nilai uji); legal L-08 tetap dikonfirmasi | Tahap 8 owner 2026-12-24 | Terbuka |
-| TD-1903 | US-108: susun DRAF teks pernyataan persetujuan anggota keluarga dewasa dan pernyataan orang tua/wali (KEPUTUSAN-2805), ditandai DRAF sampai disetujui legal/owner (L-08) | Tahap 8 owner 2026-12-24 | Terbuka |
-| TD-1904 | US-108: terapkan KEPUTUSAN-2806 — DD A2.2 dan komentar `profile/family_rules.rs` `Relationship` tidak lagi `[TIDAK DIKETAHUI]`/usulan; pertimbangkan CHECK database untuk 4 kode hubungan | Tahap 8 owner 2026-12-24 | Terbuka |
-| TD-1760 | Back Office: daftar `bo-dl` di panel sempit memecah lencana/nilai panjang di 390 px (lencana "Lunas, menunggu jadwal" terbelah) | Tahap 8 Back Office/TD-1700 | Terbuka |
-| TD-1761 | Back Office: kaki sticky `bo-kaki-alokasi` di ponsel menyusun Batal/Simpan tidak rapi | Tahap 8 Back Office/TD-1700 | Terbuka |
-| TD-1762 | Back Office: E2E riwayat keluhan dan temuan rekonsiliasi di 390 px butuh fixture (tiket tanpa login pasien, percobaan pembayaran) | Tahap 8 Back Office/TD-1700 | Terbuka |
+| TD-1902 | US-108 AC6: terapkan KEPUTUSAN-2804 (dewasa mulai 17 tahun) — perbarui teks `[TIDAK DIKETAHUI]` di PRD US-108 AC6 dan komentar `profile/family_rules.rs` (bukan lagi nilai uji); legal L-08 tetap dikonfirmasi | Tahap 8 owner 2026-12-24 | Selesai |
+| TD-1903 | US-108: susun DRAF teks pernyataan persetujuan anggota keluarga dewasa dan pernyataan orang tua/wali (KEPUTUSAN-2805), ditandai DRAF sampai disetujui legal/owner (L-08) | Tahap 8 owner 2026-12-24 | Selesai |
+| TD-1904 | US-108: terapkan KEPUTUSAN-2806 — DD A2.2 dan komentar `profile/family_rules.rs` `Relationship` tidak lagi `[TIDAK DIKETAHUI]`/usulan; pertimbangkan CHECK database untuk 4 kode hubungan | Tahap 8 owner 2026-12-24 | Selesai |
+| TD-1760 | Back Office: daftar `bo-dl` di panel sempit memecah lencana/nilai panjang di 390 px (lencana "Lunas, menunggu jadwal" terbelah) | Tahap 8 Back Office/TD-1700 | Selesai |
+| TD-1761 | Back Office: kaki sticky `bo-kaki-alokasi` di ponsel menyusun Batal/Simpan tidak rapi | Tahap 8 Back Office/TD-1700 | Selesai |
+| TD-1762 | Back Office: E2E riwayat keluhan dan temuan rekonsiliasi di 390 px butuh fixture (tiket tanpa login pasien, percobaan pembayaran) | Tahap 8 Back Office/TD-1700 | Selesai |
 | TD-1780 | Notifikasi pembatalan konsultasi ke tenaga kesehatan (kejadian dan templat baru), menunggu story nakes dibuka owner | Tahap 8 BE mobile/TD-1604 | Terbuka |
 | TD-1781 | `GET /patient/v1/consultation-bookings/{order_id}` berstatus `in_progress`/`health_worker_no_show` menjawab 500 (`detail_of` mem-parse dengan `OrderStatus` klinik/lab); perlu enum status konsultasi | Tahap 8 BE mobile/TD-1604 | Selesai 2026-12-25: enum `ConsultationStatus` di semua jalur (KEPUTUSAN-3000) |
 | TD-1782 | `cancellation-terms` dan `cancel-paid` (klinik/lab dan konsultasi) untuk pesanan akun lain belum mencatat E-05 gagal | Tahap 8 BE mobile/TD-1604 | Selesai 2026-12-25: `foreign_order` di syarat/pembatalan klinik-lab dan konsultasi (KEPUTUSAN-3001) |
@@ -1828,8 +1828,8 @@ Keputusan: **Diterima** `[USER]` Telegram 2026-12-07 (disetujui user, diteruskan
 | TD-1880 | Test balapan arah "konfirmasi lebih dulu, penonaktifan menunggu" lewat layanan penonaktifan sungguhan, dan test balapan cabang konsultasi (prioritas rendah) | Tahap 8 BE mobile/TD-1584 | Selesai 2026-12-25: dua test balapan bayar vs penonaktifan (arah konfirmasi lebih dulu dan cabang konsultasi) |
 | TD-1905 | Refund: kegagalan menulis notifikasi (`notify_outcome` di `record_answer`/`confirm_with_provider`) me-rollback transisi dan catatan `result`; bila permanen, refund final di penyedia tidak pernah tercatat. Pertimbangkan notifikasi tidak menggagalkan transisi (log lalu lanjut, atau outbox) | Tahap 8 review p15 | Selesai 2026-12-25: savepoint + job pengiriman ulang + jejak audit (KEPUTUSAN-3080–3082) |
 | TD-1840 | Pekerja privasi yang menimpa nama, email, dan telepon pada `corporate_order_participant` saat anonimisasi belum ada; teks pengganti nama `[TIDAK DIKETAHUI]` | Tahap 8 Web Korporat/TD-1901 | Terbuka |
-| TD-1841 | `TabPeserta` (menu Peserta) masih memakai `kp-tab-bar` bergulir; aman untuk 2 tab, periksa bila tab bertambah (prioritas rendah) | Tahap 8 Web Korporat/TD-1525 | Terbuka |
-| TD-1860 | Tabel "Kehadiran peserta" Back Office terpotong di 390 px dan belum memakai pola `rs-tabel-ringkas` | Tahap 8 Back Office/TD-1521 | Terbuka |
+| TD-1841 | `TabPeserta` (menu Peserta) masih memakai `kp-tab-bar` bergulir; aman untuk 2 tab, periksa bila tab bertambah (prioritas rendah) | Tahap 8 Web Korporat/TD-1525 | Selesai |
+| TD-1860 | Tabel "Kehadiran peserta" Back Office terpotong di 390 px dan belum memakai pola `rs-tabel-ringkas` | Tahap 8 Back Office/TD-1521 | Selesai |
 | TD-1861 | Panel Kehadiran dan Ringkasan hasil Back Office sama-sama memuat endpoint kehadiran (dua kali memuat, dua E-05); pertimbangkan berbagi data | Tahap 8 Back Office/TD-1521 | Terbuka |
 | TD-1862 | Teks kesimpulan ringkasan hasil menunggu konfirmasi konsultan medis (PT-65); bila berubah, ubah `PILIHAN_KESIMPULAN_HASIL` dan enum backend sekaligus | Tahap 8 Back Office/TD-1521 | Terbuka |
 | TD-1920 | Job Rust `idp_list_sessions`/`idp_end_session` dijalankan ujung-ke-ujung terhadap Keycloak efemeral (keycloak-check mengekspor URL dan secret worker, test Rust bergerbang env var) | Tahap 8 BE mobile/TD-700 | Terbuka |
@@ -1840,17 +1840,34 @@ Keputusan: **Diterima** `[USER]` Telegram 2026-12-07 (disetujui user, diteruskan
 | TD-1963 | ADR-030 amandemen 2026-12-13 perlu catatan bahwa cakupannya juga realm admin (DD sudah diperbarui) | Tahap 8 BE mobile/US-110 | Selesai 2026-12-25: amandemen ADR-030 2026-12-25 |
 | TD-1964 | US-110 Back Office: pastikan worker IdP versi lama menolak niat sesi realm `admin` secara terminal (atau urutan deploy worker lebih dulu dari api, dicatat di runbook deploy); perluas test `user_revocation_outlives_*` dan uji kontrak Keycloak ke realm `admin` | Tahap 8 review DBA p16 | Terbuka |
 | TD-1965 | US-110 Back Office: sesi klien `rs-portal-bff` (portal rekanan, realm admin yang sama) tampil sebagai `other` dan ikut diakhiri "akhiri semua sesi lain"; tambahkan nilai `partner_portal` atau jelaskan di layar (TD-1960) | Tahap 8 review p16 | Terbuka |
-| TD-1906 | US-108: terapkan KEPUTUSAN-2808 — anak yang genap 17 tahun: penanda "perlu KTP" di profil anggota keluarga (API pasien), pemesanan tetap jalan sampai KTP diverifikasi | Tahap 8 owner 2026-12-25 | Terbuka |
+| TD-1906 | US-108: terapkan KEPUTUSAN-2808 — anak yang genap 17 tahun: penanda "perlu KTP" di profil anggota keluarga (API pasien), pemesanan tetap jalan sampai KTP diverifikasi | Tahap 8 owner 2026-12-25 | Selesai |
 | TD-1907 | US-310: terapkan KEPUTUSAN-2810 — `GET /patient/v1/consultation-bookings` tanpa saringan status menyembunyikan pesanan kedaluwarsa/dibatalkan sebelum bayar; saringan status tetap dapat menampilkannya; layar repo mobile mengikuti | Tahap 8 owner 2026-12-25 | Terbuka |
-| TD-1908 | US-1914: terapkan KEPUTUSAN-3106 — baris peserta terhapus/dianonimkan di layar HR (daftar, detail, ekspor) tampil "Peserta tidak lagi terdaftar" tanpa nama dan tanpa tautan detail | Tahap 8 owner/orkestrator 2026-12-25 | Terbuka |
+| TD-1908 | US-1914: terapkan KEPUTUSAN-3106 — baris peserta terhapus/dianonimkan di layar HR (daftar, detail, ekspor) tampil "Peserta tidak lagi terdaftar" tanpa nama dan tanpa tautan detail | Tahap 8 owner/orkestrator 2026-12-25 | Selesai |
 | TD-1940 | `cancel_paid` klinik/lab (`prepo::lock_for_payment` lalu disaring per pasien) mengunci baris pesanan akun lain sebelum menjawab 404; kunci dengan syarat pemilik di query seperti `lock_own_consultation` | Tahap 8 BE mobile/TD-1782 | Terbuka |
 | TD-1941 | Detail dan riwayat pendaftaran klinik/lab untuk pesanan akun lain belum mencatat E-05 gagal; pakai `foreign_order` kelompok klinik/lab | Tahap 8 BE mobile/TD-1782 | Terbuka |
-| TD-1942 | Sisa TD-1602: endpoint Back Office refund untuk Keuangan (antrean Gagal/Perlu dicek, proses ulang, catatan refund manual, kewajiban rekanan Selesai dengan bukti), audit E-08 | Tahap 8 BE mobile/TD-1602 | Terbuka |
-| TD-1943 | Dana masuk saat konsultasi `in_progress`, `health_worker_no_show`, atau status akhir di `patient_payment_sink` belum diuji | Tahap 8 BE mobile/TD-1781 | Terbuka |
+| TD-1942 | Sisa TD-1602: endpoint Back Office refund untuk Keuangan (antrean Gagal/Perlu dicek, proses ulang, catatan refund manual, kewajiban rekanan Selesai dengan bukti), audit E-08 | Tahap 8 BE mobile/TD-1602 | Sebagian (backend p18; layar TD-2060) |
+| TD-1943 | Dana masuk saat konsultasi `in_progress`, `health_worker_no_show`, atau status akhir di `patient_payment_sink` belum diuji | Tahap 8 BE mobile/TD-1781 | Selesai |
 | TD-1980 | `AttemptView::view` menerima nama metode sebagai parameter; bila jalur percobaan bertambah, pertimbangkan satu query JOIN | Tahap 8 Web Korporat/TD-1821 | Terbuka |
 | TD-2020 | Alarm untuk job `refund_outcome_notification` berstatus `failed` dan log `refund_notification_undelivered`, plus kirim ulang manual dari Back Office | Tahap 8 BE mobile/TD-1905 | Terbuka |
 | TD-2021 | Bangun pemeriksa liveness `worker` (TD-1921) sesudah jawaban owner | Tahap 8 BE mobile/TD-1921 | Terbuka |
 | TD-2022 | Hasil lab mitra: kiriman identik bersamaan kadang menjawab 422 `unknown_upload_slot` (bukan 200/503) — balapan klaim slot unggah di jalur TD-1483; teramati di verify commit p17 (`lab_result_http::a_slot_in_use_by_another_request_is_retryable_not_unknown` putaran 1), tidak terkait perubahan p17 | Tahap 8 verify p17 | Terbuka |
+| TD-2000 | Fixture E2E rekonsiliasi memakai `trigger_kind='manual'`; putaran terjadwal belum diuji di E2E ponsel | Tahap 8 Back Office/TD-1762 | Terbuka |
+| TD-2040 | Legal/PDP/owner meninjau teks persetujuan profil keluarga DRAF 0.2; versi final tanpa `draft_notice` sebelum go-live | Tahap 8 BE mobile/TD-1903 | Terbuka |
+| TD-2041 | Repo mobile: ajakan Ajukan KTP bila `ktp_required` di profil anggota keluarga | Tahap 8 BE mobile/TD-1906 | Terbuka |
+| TD-2042 | Komentar kunci NOT VALID+VALIDATE di migrasi 20261225610000 dan 20261209510000 tidak akurat (sqlx satu transaksi per migrasi); luruskan di coding standards §11.3, VALIDATE di file terpisah bila tabel besar | Tahap 8 review DBA m1s | Terbuka |
+| TD-2043 | Kode hubungan dijaga di CHECK DB dan enum Rust; tambah uji yang mencocokkan keduanya | Tahap 8 review DBA m1s | Terbuka |
+| TD-2060 | Layar Back Office tindak lanjut refund dan kewajiban rekanan, plus E2E | Tahap 8 BE mobile/TD-1942 | Terbuka |
+| TD-2061 | Refund Gagal belum bisa diselesaikan lewat transfer manual (menunggu owner) | Tahap 8 BE mobile/TD-1942 | Terbuka |
+| TD-2062 | Laporan kewajiban rekanan untuk Keuangan (US-1201) | Tahap 8 BE mobile/TD-1942 | Terbuka |
+| TD-2063 | Posting jurnal untuk transfer manual refund dan pelunasan kewajiban rekanan | Tahap 8 BE mobile/TD-1942, TD-131 | Terbuka |
+| TD-2064 | Persetujuan dua orang untuk transfer manual refund (menunggu owner) | Tahap 8 BE mobile/TD-1942 | Terbuka |
+| TD-2080 | Ringkasan hasil tercatat lalu kehadiran dikoreksi Tidak hadir: tetap tampil, disembunyikan, atau dikoreksi CS (menunggu owner) | Tahap 8 Web Korporat/TD-1522 | Terbuka |
+| TD-2081 | Rekap kehadiran HR dan tab Peserta pesanan memakai nama snapshot peserta terhapus; seragamkan (KEPUTUSAN-3166) | Tahap 8 Web Korporat/TD-1908 | Selesai |
+| TD-2082 | Opsional: penjaga DB untuk syarat Hadir ringkasan hasil (migrasi T1) | Tahap 8 Web Korporat/TD-1522 | Terbuka |
+| TD-2120 | Kirim ulang undangan masih menerima peserta yang snapshot-nya terhapus/dianonimkan; server harus menjawab 404 | Tahap 8 Web Korporat/TD-2081 | Terbuka |
+| TD-2121 | Nilai apakah Back Office masih boleh melihat nama peserta terhapus/dianonimkan (kehadiran, ringkasan) | Tahap 8 Web Korporat/TD-2081 | Terbuka |
+| TD-2122 | Urutan baris peserta tidak lagi terdaftar mengikuti nama snapshot (mengisyaratkan huruf awal); urutkan di akhir dengan kunci non-nama | Tahap 8 Web Korporat/TD-2081 | Terbuka |
+| TD-2065 | Perkuat CHECK `evidence_reference` di `refund_status_event` dan `partner_obligation_status_event` agar menolak deretan ≥10 digit (`!~ '[0-9]{10}'`) seragam dengan aplikasi (ADR-005, lapisan DB); perbarui `db/test/tabel-app-a14-refund.sql` | Tahap 8 review DBA m2o | Terbuka |
 
 _Belum ada._
 

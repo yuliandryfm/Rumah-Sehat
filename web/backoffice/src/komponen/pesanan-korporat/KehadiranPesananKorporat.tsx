@@ -25,6 +25,8 @@ const PILIHAN = [
 export interface KehadiranPesananKorporatProps {
   readonly klien: KlienPesananKorporat;
   readonly pesananId: string;
+  /** Dipanggil sesudah kehadiran tersimpan (panel ringkasan hasil hanya menawarkan peserta Hadir, KEPUTUSAN-2813). */
+  readonly onTersimpan?: () => void;
 }
 
 /** Tanggal lahir `YYYY-MM-DD` sebagai `DD/MM/YYYY` (data pencocokan laporan klinik). */
@@ -38,7 +40,7 @@ const tanggalLahir = (iso: string): string => {
  * Layanan Pelanggan. Hanya perubahan yang dikirim; status sama tidak ditulis ulang, koreksi menjadi catatan baru di
  * server. Kehadiran yang dikirim sistem klinik tampil dengan pencatatnya. Mulai hari pelaksanaan saja (server `3291`).
  */
-export function KehadiranPesananKorporat({ klien, pesananId }: KehadiranPesananKorporatProps) {
+export function KehadiranPesananKorporat({ klien, pesananId, onTersimpan }: KehadiranPesananKorporatProps) {
   const [daftar, setDaftar] = useState<DaftarKehadiran | null>(null);
   const [butir, setButir] = useState<readonly PesertaKehadiran[]>([]);
   const [lanjut, setLanjut] = useState<string | null>(null);
@@ -102,6 +104,8 @@ export function KehadiranPesananKorporat({ klien, pesananId }: KehadiranPesananK
         setSibuk(false);
         setGalatSimpan(h);
         await muat();
+        // Kelompok sebelumnya mungkin sudah tersimpan.
+        if (dicatat > 0) onTersimpan?.();
         return;
       }
       dicatat += h.data.recorded_count;
@@ -110,6 +114,7 @@ export function KehadiranPesananKorporat({ klien, pesananId }: KehadiranPesananK
     setDraf({});
     setInfo(`Kehadiran ${String(dicatat)} peserta tersimpan. HR melihat rekap terbaru di Web Korporat.`);
     await muat();
+    onTersimpan?.();
   };
 
   if (galat !== null && daftar === null) {

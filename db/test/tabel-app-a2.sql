@@ -283,6 +283,16 @@ SELECT pg_temp.uji_tolak('A2.2 NEG pemilik akun dengan relationship', 'rs_api',
 SELECT pg_temp.uji_tolak('A2.2 NEG anggota keluarga tanpa relationship', 'rs_api',
   'INSERT INTO app.care_recipient (id, patient_id, is_account_owner, full_name, birth_date, sex) VALUES (''00000000-0000-7000-8000-0000000a2206'', ''00000000-0000-7000-8000-0000000a2102'', false, ''x'', ''1990-01-01'', ''male'')',
   '23514', 'ck_care_recipient_relationship');
+-- KEPUTUSAN-2806 (TD-1904, migrasi 20261225610000): daftar hubungan final child, spouse, parent, other.
+SELECT pg_temp.uji_tolak('A2.2 NEG hubungan di luar daftar final (KEPUTUSAN-2806)', 'rs_api',
+  'INSERT INTO app.care_recipient (id, patient_id, is_account_owner, relationship, full_name, birth_date, sex) VALUES (''00000000-0000-7000-8000-0000000a2206'', ''00000000-0000-7000-8000-0000000a2102'', false, ''sibling'', ''x'', ''1990-01-01'', ''male'')',
+  '23514', 'ck_care_recipient_relationship_code');
+SELECT pg_temp.uji_tolak('A2.2 NEG hubungan huruf besar bukan kode (KEPUTUSAN-2806)', 'rs_api',
+  'UPDATE app.care_recipient SET relationship = ''Child'' WHERE id = ''00000000-0000-7000-8000-0000000a2202''',
+  '23514', 'ck_care_recipient_relationship_code');
+SELECT pg_temp.uji_boleh(format('A2.2 kode hubungan final %s diterima (KEPUTUSAN-2806)', k.r), 'rs_api',
+  format('UPDATE app.care_recipient SET relationship = %L WHERE id = ''00000000-0000-7000-8000-0000000a2202''', k.r), 1)
+  FROM unnest(ARRAY['spouse', 'parent', 'other', 'child']) WITH ORDINALITY AS k(r, n) ORDER BY k.n;
 SELECT pg_temp.uji_tolak('A2.2 NEG sex di luar daftar', 'rs_api',
   'UPDATE app.care_recipient SET sex = ''x'' WHERE id = ''00000000-0000-7000-8000-0000000a2201''', '23514', 'ck_care_recipient_sex');
 SELECT pg_temp.uji_tolak('A2.2 NEG blind index NIK bukan 32 byte (T-20)', 'rs_api',

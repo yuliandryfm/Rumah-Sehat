@@ -520,6 +520,35 @@ pub async fn confirm_consultation_paid_in_tx(
 mod tests {
     use super::*;
 
+    // trace: TD-1943 (semua status pesanan konsultasi PRD §3.6 dikenal penerima pembayaran; kode asing = rusak)
+    #[test]
+    fn every_consultation_status_is_known_to_the_receipt_lock() {
+        for raw in [
+            "awaiting_payment",
+            "confirmed",
+            "expired",
+            "cancelled_by_patient",
+            "cancelled_by_partner",
+            "in_progress",
+            "health_worker_no_show",
+            "patient_no_show",
+            "completed",
+        ] {
+            assert_eq!(
+                ConsultationStatus::parse(raw).map(ConsultationStatus::as_str),
+                Some(raw),
+                "{raw}"
+            );
+        }
+        for raw in ["", "IN_PROGRESS", "assigned", "in_progress "] {
+            assert_eq!(
+                ConsultationStatus::parse(raw).map(ConsultationStatus::as_str),
+                None,
+                "{raw}"
+            );
+        }
+    }
+
     // trace: ADR-038 butir 3.4 langkah 7 (alasan kedaluwarsa karena tidak dapat dilayani)
     #[test]
     fn unavailability_maps_to_expiry_reasons() {

@@ -1,0 +1,95 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT s.status, s.updated_at, e.reason_code, e.evidence_reference, r.amount_idr,\n                  r.patient_order_id,\n                  EXISTS (SELECT 1 FROM app.refund_execution_attempt x\n                           WHERE x.refund_id = r.id AND x.phase = 'dispatch') AS \"dispatched!\"\n             FROM app.refund_state s\n             JOIN app.refund r ON r.id = s.refund_id\n             JOIN app.refund_status_event e ON e.refund_id = s.refund_id AND e.version = s.version\n            WHERE s.refund_id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "refund_state",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "updated_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "refund_state",
+            "name": "updated_at"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "reason_code",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "refund_status_event",
+            "name": "reason_code"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "evidence_reference",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "refund_status_event",
+            "name": "evidence_reference"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "amount_idr",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "refund",
+            "name": "amount_idr"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "patient_order_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "refund",
+            "name": "patient_order_id"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "dispatched!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      true,
+      false,
+      false,
+      null
+    ]
+  },
+  "hash": "56a4bfff2fccf3c66b155e95476fad963a910fddde9637fa3e55dac16896e29b"
+}

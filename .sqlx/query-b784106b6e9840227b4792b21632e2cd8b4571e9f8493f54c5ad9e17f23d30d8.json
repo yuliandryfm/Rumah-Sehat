@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT s.partner_obligation_id FROM app.partner_obligation_state s JOIN app.partner_obligation o ON o.id = s.partner_obligation_id WHERE s.partner_obligation_id = $1 AND o.reverses_partner_obligation_id IS NULL FOR UPDATE OF s",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "partner_obligation_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "partner_obligation_state",
+            "name": "partner_obligation_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "b784106b6e9840227b4792b21632e2cd8b4571e9f8493f54c5ad9e17f23d30d8"
+}

@@ -14,7 +14,14 @@ import {
   type KlienPesanan,
   type PesertaRingkasanHasil,
 } from "../../lib/pesanan/klien.ts";
-import { TEKS_RINGKASAN_TIDAK_TERSEDIA, adaRingkasanHasil, labelKesimpulanHasil, labelStatusPesanan, ruteDetailRingkasanHasil } from "../../lib/pesanan/model.ts";
+import {
+  TEKS_PESERTA_TIDAK_TERDAFTAR,
+  TEKS_RINGKASAN_TIDAK_TERSEDIA,
+  adaRingkasanHasil,
+  labelKesimpulanHasil,
+  labelStatusPesanan,
+  ruteDetailRingkasanHasil,
+} from "../../lib/pesanan/model.ts";
 import { TabPesanan } from "./TabPesanan.tsx";
 
 export interface RingkasanHasilPesananProps {
@@ -48,6 +55,8 @@ function simpanBawaan(berkas: BerkasKehadiran): void {
  * yang belum atau tidak lagi menyetujui, dan ringkasan yang belum ada, tampil sama: "Ringkasan tidak tersedia" (AC2).
  * Tanpa kontrol persetujuan (milik peserta), hasil lengkap, jumlah, persentase, grafik, atau warna penilaian kesehatan
  * (AC3, AC7). Data tidak disimpan di luar state halaman: muat ulang atau URL lama selalu bertanya ke server (AC8).
+ * Peserta yang datanya sudah dihapus atau dianonimkan tampil "Peserta tidak lagi terdaftar" tanpa nama, nomor induk, atau
+ * tautan detail (KEPUTUSAN-3106); server sendiri tidak mengirim nama dan nomor induknya.
  */
 export function RingkasanHasilPesanan({ csrfToken, id, klien, arahkan, simpan }: RingkasanHasilPesananProps) {
   const api = useMemo(() => klien ?? buatKlienPesanan(csrfToken), [klien, csrfToken]);
@@ -223,11 +232,14 @@ export function RingkasanHasilPesanan({ csrfToken, id, klien, arahkan, simpan }:
                 </thead>
                 <tbody>
                   {butir.map((p) => {
-                    const adaKesimpulan = p.conclusion !== null;
+                    const terdaftar = p.registered && p.full_name !== null;
+                    const adaKesimpulan = terdaftar && p.conclusion !== null;
                     return (
                       <tr key={p.participant_id}>
                         <th scope="row">
-                          {adaKesimpulan ? (
+                          {!terdaftar ? (
+                            <span className="kp-tanpa-nilai">{TEKS_PESERTA_TIDAK_TERDAFTAR}</span>
+                          ) : adaKesimpulan ? (
                             <Link href={ruteDetailRingkasanHasil(id, p.participant_id)} prefetch={false} className="kp-tautan-tabel">
                               {p.full_name}
                             </Link>
@@ -237,11 +249,11 @@ export function RingkasanHasilPesanan({ csrfToken, id, klien, arahkan, simpan }:
                           <dl className="rs-ringkas-ponsel">
                             <div>
                               <dt>Nomor induk</dt>
-                              <dd>{p.employee_number ?? "-"}</dd>
+                              <dd>{terdaftar ? (p.employee_number ?? "-") : "-"}</dd>
                             </div>
                           </dl>
                         </th>
-                        <td className="rs-kol-lebar">{p.employee_number ?? <span className="kp-tanpa-nilai">-</span>}</td>
+                        <td className="rs-kol-lebar">{terdaftar && p.employee_number !== null ? p.employee_number : <span className="kp-tanpa-nilai">-</span>}</td>
                         <td>
                           {adaKesimpulan ? (
                             <>

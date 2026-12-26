@@ -265,6 +265,12 @@ export const ruteDetailRingkasanHasil = (id: string, pesertaId: string): string 
  */
 export const TEKS_RINGKASAN_TIDAK_TERSEDIA = "Ringkasan tidak tersedia";
 
+/**
+ * Pengganti nama peserta yang datanya sudah dihapus atau dianonimkan (KEPUTUSAN-3106): server tidak mengirim nama dan
+ * nomor induknya (`registered: false`), dan baris itu tidak bertaut ke detail.
+ */
+export const TEKS_PESERTA_TIDAK_TERDAFTAR = "Peserta tidak lagi terdaftar";
+
 /** Kesimpulan kelaikan dari dokter pemeriksa (KEPUTUSAN-1789). Daftar final menunggu konfirmasi konsultan medis (PT-65). */
 export const LABEL_KESIMPULAN_HASIL: Readonly<Record<string, string>> = {
   fit: "Fit",

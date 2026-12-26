@@ -2,12 +2,14 @@
 //! §1.2, §5.7): tanggal "hari ini" (WIB) selalu diberikan pemanggil.
 //!
 //! - Alur dewasa (NIK + foto KTP + pernyataan pemilik akun) atau anak (NIK + foto Kartu Keluarga + persetujuan
-//!   orang tua/wali) ditentukan sistem dari tanggal lahir, bukan dipilih pasien (US-108 AC6). Batas usianya
-//!   `[TIDAK DIKETAHUI]` (L-08) dan wajib menjadi parameter sebelum go-live; sampai itu dipakai NILAI UJI
-//!   [`FAMILY_ADULT_MIN_AGE_YEARS`] (pola PB-22 `OWNER_MIN_AGE_YEARS`), BUKAN keputusan bisnis.
-//! - Daftar hubungan `[TIDAK DIKETAHUI]` (DD A2.2 "ditetapkan Tahap 6"); wireframe A04 layar 2 memuat usulan
-//!   "Anak, Suami/Istri, Orang tua, Lainnya" yang ditandai "usulan saja". Kode di [`Relationship`] mengikuti usulan
-//!   itu dan sengaja tidak dikunci CHECK database, supaya daftar final cukup diganti di sini.
+//!   orang tua/wali) ditentukan sistem dari tanggal lahir, bukan dipilih pasien (US-108 AC6). Batas usia
+//!   [`FAMILY_ADULT_MIN_AGE_YEARS`] = 17 tahun penuh adalah keputusan owner `[USER]` KEPUTUSAN-2804; konfirmasi legal
+//!   L-08 tetap diminta sebelum go-live.
+//! - Daftar hubungan [`Relationship`] final = Anak, Suami/Istri, Orang tua, Lainnya `[USER]` KEPUTUSAN-2806 (usulan
+//!   wireframe A04 dikukuhkan). Nilai yang sama dikunci CHECK `ck_care_recipient_relationship_code` (migrasi
+//!   20261225610000); kode baru wajib lewat migrasi dan perubahan di sini bersama-sama.
+//! - Anak yang didaftarkan dengan Kartu Keluarga lalu genap 17 tahun tetap berfungsi (status identitas dan
+//!   pemesanan tidak berubah); profilnya memberi penanda "perlu KTP" ([`ktp_required`], KEPUTUSAN-2808).
 
 use super::domain::DocumentType;
 use super::profile_rules::{MAX_AGE_YEARS, years_before};
@@ -15,9 +17,9 @@ use crate::modules::privacy::api::ConsentType;
 use envelope::FieldError;
 use time::Date;
 
-/// Usia (tahun penuh) mulai anggota keluarga diperlakukan dewasa (alur KTP). `[TIDAK DIKETAHUI]` L-08 (US-108
-/// AC6, PRD C3-N01 d). NILAI UJI Fase 1, disamakan dengan nilai uji PB-22 (17); diganti parameter bisnis saat
-/// batas usia ditetapkan legal.
+/// Usia (tahun penuh) mulai anggota keluarga diperlakukan dewasa (alur KTP; US-108 AC6). `[USER]` KEPUTUSAN-2804
+/// (owner 2026-12-24): 17 tahun; di bawahnya alur anak (Kartu Keluarga). Konfirmasi legal L-08 tetap diminta
+/// sebelum go-live.
 pub(super) const FAMILY_ADULT_MIN_AGE_YEARS: i32 = 17;
 
 /// Jumlah anggota keluarga aktif maksimum per akun. `[ASUMSI]` batas teknis pencegah penyalahgunaan (pola batas
@@ -72,8 +74,8 @@ pub(super) fn age_group(birth_date: Date, today_wib: Date) -> AgeGroup {
     }
 }
 
-/// Hubungan anggota keluarga dengan pemilik akun (`care_recipient.relationship`). Usulan wireframe A04; daftar
-/// final `[TIDAK DIKETAHUI]`.
+/// Hubungan anggota keluarga dengan pemilik akun (`care_recipient.relationship`). Daftar final `[USER]`
+/// KEPUTUSAN-2806 (DD A2.2, wireframe A04), dikunci CHECK `ck_care_recipient_relationship_code`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Relationship {
     /// Anak.
@@ -104,6 +106,14 @@ impl Relationship {
     pub(super) fn parse(code: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|r| r.as_str() == code)
     }
+}
+
+/// Penanda "perlu KTP" (KEPUTUSAN-2808): anggota keluarga yang kini dewasa menurut tanggal lahir (`group`) tetapi
+/// dokumen identitas terakhir yang diajukan (`submitted`) adalah Kartu Keluarga, yaitu anak yang genap 17 tahun
+/// sesudah didaftarkan. Hanya penanda: status identitas dan pemesanan tidak berubah. Belum pernah mengajukan
+/// dokumen (`None`) = `false` (dokumen berikutnya sudah KTP lewat `document_type`).
+pub(super) fn ktp_required(group: AgeGroup, submitted: Option<DocumentType>) -> bool {
+    group == AgeGroup::Adult && submitted == Some(DocumentType::Kk)
 }
 
 /// Hubungan dari isian API (galat per field `relationship`).
@@ -187,6 +197,21 @@ mod tests {
         let born = date!(2008 - 02 - 29);
         assert_eq!(age_group(born, date!(2025 - 02 - 28)), AgeGroup::Child);
         assert_eq!(age_group(born, date!(2025 - 03 - 01)), AgeGroup::Adult);
+    }
+
+    // trace: KEPUTUSAN-2808 (anak ber-KK yang genap 17 tahun: penanda perlu KTP tepat di hari ulang tahun, belum
+    // sehari sebelumnya; dewasa yang sudah KTP tidak ditandai)
+    #[test]
+    fn ktp_required_only_for_adult_registered_with_family_card() {
+        let seventeenth = years_before(TODAY, FAMILY_ADULT_MIN_AGE_YEARS);
+        let on_birthday = age_group(seventeenth, TODAY);
+        let day_before = age_group(seventeenth, TODAY.previous_day().unwrap());
+        assert!(ktp_required(on_birthday, Some(DocumentType::Kk)));
+        assert!(!ktp_required(day_before, Some(DocumentType::Kk)));
+        assert!(!ktp_required(AgeGroup::Adult, Some(DocumentType::Ktp)));
+        assert!(!ktp_required(AgeGroup::Child, Some(DocumentType::Kk)));
+        assert!(!ktp_required(AgeGroup::Adult, None));
+        assert!(!ktp_required(AgeGroup::Child, None));
     }
 
     #[test]

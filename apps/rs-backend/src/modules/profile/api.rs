@@ -396,7 +396,7 @@ pub struct FamilyRequirementsView {
 pub struct FamilyMemberView {
     /// `care_recipient.id` (dipakai juga untuk pengajuan identitas dan gerbang layanan).
     pub care_recipient_id: Uuid,
-    /// `child` | `spouse` | `parent` | `other` (daftar final menunggu owner).
+    /// `child` | `spouse` | `parent` | `other` (daftar final KEPUTUSAN-2806).
     pub relationship: String,
     /// Nama lengkap.
     pub full_name: String,
@@ -408,6 +408,9 @@ pub struct FamilyMemberView {
     pub age_group: &'static str,
     /// Dokumen untuk pengajuan berikutnya: `ktp` | `kk`.
     pub document_type: &'static str,
+    /// Perlu KTP: kini dewasa tetapi dokumen terakhir yang diajukan Kartu Keluarga (KEPUTUSAN-2808). Tidak memblokir
+    /// pemesanan.
+    pub ktp_required: bool,
     /// `not_uploaded` | `pending` | `approved` | `rejected`.
     pub identity_status: &'static str,
     /// Empat digit terakhir NIK terakhir yang diajukan.

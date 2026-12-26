@@ -2829,3 +2829,83 @@ async fn another_accounts_consultation_cancellation_is_not_found_and_recorded_as
     assert_eq!(w.booked_by(slot).await, Some(order));
     assert!(w.refunds(order).await.is_empty());
 }
+
+// trace: TD-1943, US-802 AC6 (dana untuk pembayaran lain atas pesanan yang sudah dibayar = pembayaran ganda RF-12,
+// tercatat untuk antrean Keuangan), ADR-038 butir 3.4 (penerima menilai pesanan konsultasi menurut statusnya), PRD §3.6
+// ("Berlangsung", "Tenaga kesehatan tidak hadir", status akhir). Sebelum TD-1943 dana ini ditolak permanen sebagai
+// `order_corrupt` dan tidak pernah tercatat.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn funds_during_or_after_a_paid_session_are_recorded_as_duplicate_payments() {
+    let w = world(Some(LIMITS)).await;
+    let p = w.patient().await;
+    let f = w.health_worker("doctor", 365).await;
+    let paths: [&[(&str, &str)]; 4] = [
+        &[("confirmed", "in_progress")],
+        &[("confirmed", "health_worker_no_show")],
+        &[
+            ("confirmed", "in_progress"),
+            ("in_progress", "health_worker_no_show"),
+        ],
+        &[("confirmed", "in_progress"), ("in_progress", "completed")],
+    ];
+    for (i, path) in paths.iter().enumerate() {
+        let minutes = 600 + 60 * i32::try_from(i).unwrap();
+        let slot = w.slot(f.health_worker_id, minutes).await;
+        let order = order_of(&w.book(&p, f.health_worker_id, slot).await);
+        // Instruksi pertama digantikan instruksi kedua (US-802 AC4), lalu instruksi kedua dibayar.
+        let first = w.pay_qris(&p, order).await;
+        let second = w.pay_qris(&p, order).await;
+        assert_ne!(first, second);
+        w.notify(&second, PRICE).await;
+        assert_eq!(w.status(order).await.0, "confirmed");
+        let v = w.version_of(order).await;
+        for (n, (from, to)) in path.iter().enumerate() {
+            w.advance(order, v + 1 + i32::try_from(n).unwrap(), from, to)
+                .await;
+        }
+        let target = path.last().unwrap().1;
+        let inbox_before = w.practitioner_inbox(order).await.len();
+
+        // Dana untuk instruksi pertama tiba saat sesi berjalan, tenaga kesehatan tidak hadir, atau sesudah selesai.
+        match w.notify(&first, PRICE).await {
+            ProcessOutcome::Delivered {
+                channel: "patient",
+                outcome: SinkOutcome::Applied,
+            } => {}
+            other => panic!("{target}: {other:?}"),
+        }
+        let (attempt, outcome): (Uuid, String) = sqlx::query_as(
+            "SELECT t.id, r.outcome FROM app.payment_receipt r \
+               JOIN app.payment_attempt t ON t.id = r.payment_attempt_id WHERE t.gateway_order_ref = $1",
+        )
+        .bind(&first)
+        .fetch_one(&w.app)
+        .await
+        .unwrap();
+        assert_eq!(outcome, "duplicate", "{target}");
+        // Status dan tangkapan dana tidak berubah; tanpa pemberitahuan baru ke tenaga kesehatan.
+        assert_eq!(w.status(order).await.0, target);
+        assert_eq!(w.captures(order).await, 1, "{target}");
+        assert_eq!(
+            w.practitioner_inbox(order).await.len(),
+            inbox_before,
+            "{target}"
+        );
+        let events = w.events_of(attempt).await;
+        assert!(
+            events
+                .iter()
+                .any(|e| e["action_name"] == "payment_receipt_recorded"),
+            "{target}: {events:?}"
+        );
+        audit_support::assert_events_complete(&events, &["e_08", "e_09"]);
+        // Kiriman ulang dana yang sama: tanpa penerimaan kedua.
+        match w.notify(&first, PRICE).await {
+            ProcessOutcome::Delivered {
+                outcome: SinkOutcome::AlreadyApplied,
+                ..
+            } => {}
+            other => panic!("{target} ulang: {other:?}"),
+        }
+    }
+}

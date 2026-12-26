@@ -737,8 +737,8 @@ describe("KehadiranPesanan (US-1912)", () => {
   const rekap = (o: Partial<RekapKehadiran> = {}): RekapKehadiran => ({
     counts: { total: 25, attended: 18, absent: 2, not_recorded: 5 },
     items: [
-      { participant_id: P1, full_name: "Andi Wijaya", employee_number: "KRY-001", invitation: undangan, attendance_status: "attended", attendance_recorded_at: "2027-01-20T02:15:00Z" },
-      { participant_id: P2, full_name: "Budi Santoso", employee_number: null, invitation: undangan, attendance_status: "not_recorded", attendance_recorded_at: null },
+      { participant_id: P1, full_name: "Andi Wijaya", employee_number: "KRY-001", registered: true, invitation: undangan, attendance_status: "attended", attendance_recorded_at: "2027-01-20T02:15:00Z" },
+      { participant_id: P2, full_name: "Budi Santoso", employee_number: null, registered: true, invitation: undangan, attendance_status: "not_recorded", attendance_recorded_at: null },
     ],
     next_cursor: null,
     has_more: false,
@@ -798,6 +798,41 @@ describe("KehadiranPesanan (US-1912)", () => {
     expect(ringkas(/Andi Wijaya/)).toEqual(["Nomor induk=KRY-001", "Undangan=✓Diterima"]);
     expect(ringkas(/Budi Santoso/)).toEqual(["Nomor induk=-", "Undangan=✓Diterima"]);
     expect(await pelanggaranA11y(container)).toEqual([]);
+  });
+
+  // trace: KEPUTUSAN-3106, TD-2081 (peserta dihapus/dianonimkan: tanpa nama dan nomor induk, status tetap)
+  test("negatif: peserta yang tidak lagi terdaftar tampil tanpa nama dan nomor induk; status kehadiran tetap", async () => {
+    const P3 = "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1c03";
+    const r = rekap();
+    const isi: RekapKehadiran = {
+      ...r,
+      items: [
+        ...r.items,
+        { participant_id: P3, full_name: null, employee_number: null, registered: false, invitation: undangan, attendance_status: "absent", attendance_recorded_at: "2027-01-20T02:15:00Z" },
+      ],
+    };
+    const { container } = render(<KehadiranPesanan csrfToken="c" id={ID} klien={klien({ detail: () => ok(terjadwal), kehadiran: () => ok(isi) })} />, dalamMain);
+    const tabel = await screen.findByRole("table", { name: "Kehadiran peserta" });
+    const baris = within(tabel).getByRole("row", { name: /Peserta tidak lagi terdaftar/ });
+    expect(within(baris).queryByRole("link")).toBeNull();
+    const sel = [...baris.querySelectorAll("td")].map((t) => t.textContent);
+    expect(sel).toHaveLength(3);
+    expect(sel[0]).toBe("-");
+    expect(sel[1]).toContain("Diterima");
+    expect(sel[2]).toContain("Tidak hadir");
+    expect(baris.querySelector(".rs-ringkas-ponsel dd")?.textContent).toBe("-");
+    expect(within(tabel).getAllByText("Peserta tidak lagi terdaftar")).toHaveLength(1);
+    expect(within(tabel).getByRole("row", { name: /Andi Wijaya/ })).toBeTruthy();
+    expect(await pelanggaranA11y(container)).toEqual([]);
+    // Data tak terduga dari server (registered false tetapi nama terisi) tetap tidak ditampilkan.
+    cleanup();
+    const bocor: RekapKehadiran = {
+      ...r,
+      items: [{ participant_id: P3, full_name: "Rahasia Lama", employee_number: "EMP-9", registered: false, invitation: undangan, attendance_status: "absent", attendance_recorded_at: null }],
+    };
+    render(<KehadiranPesanan csrfToken="c" id={ID} klien={klien({ detail: () => ok(terjadwal), kehadiran: () => ok(bocor) })} />, dalamMain);
+    await screen.findByRole("table", { name: "Kehadiran peserta" });
+    expect(screen.queryByText(/Rahasia Lama|EMP-9/)).toBeNull();
   });
 
   test("pesanan belum Terjadwal: penjelasan tanpa memanggil rekap; 409 3290 dari server diperlakukan sama", async () => {

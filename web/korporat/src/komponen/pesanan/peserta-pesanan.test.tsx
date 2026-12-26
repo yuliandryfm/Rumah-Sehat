@@ -59,6 +59,7 @@ const peserta = (id: string, nama: string, status: Peserta["invitation"]["status
   email_masked: "a***@contoh.co.id",
   phone_masked: null,
   employee_number: null,
+  registered: true,
   invitation: { status, invited_at: "2026-12-07T03:00:00Z", expires_at: "2026-12-10T03:00:00Z", resend_available: kirimUlang },
 });
 
@@ -297,5 +298,36 @@ describe("Tab Peserta: ringkasan dan saringan status undangan (TD-1360)", () => 
     expect(await screen.findByRole("heading", { level: 1, name: "Data tidak ditemukan" })).toBeTruthy();
     expect(screen.queryByText("Andi Wijaya")).toBeNull();
     expect(screen.queryByRole("group", { name: "Saring peserta menurut status undangan" })).toBeNull();
+  });
+});
+
+// trace: KEPUTUSAN-3106, TD-2081 (peserta dihapus/dianonimkan di tab Peserta pesanan)
+describe("Tab Peserta: peserta yang tidak lagi terdaftar (KEPUTUSAN-3106)", () => {
+  test("negatif: tanpa nama, kontak, nomor induk, keterangan, dan aksi undangan; status undangan tetap", async () => {
+    const P4 = "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1d04";
+    // Server mengirim null; isi "bocor" di sini memastikan layar juga tidak menampilkan sisa nilai bila registered false.
+    const hilang: Peserta = {
+      ...peserta(P4, "Rahasia Lama", "send_failed", true),
+      full_name: null,
+      email_masked: "r***@contoh.co.id",
+      phone_masked: "****7788",
+      employee_number: "EMP-9",
+      registered: false,
+    };
+    const api = vi.fn(() => ok({ items: [ANDI, hilang], hasMore: false, nextCursor: null, ringkasan: RINGKASAN }));
+    const { container } = render(<PesertaPesanan csrfToken="c" id={PESANAN} klien={pesanan({ peserta: api })} />, dalamMain);
+    const tabel = await screen.findByRole("table", { name: "Peserta pesanan" });
+    const baris = within(tabel).getByRole("row", { name: /Peserta tidak lagi terdaftar/ });
+    expect(within(baris).queryByRole("button")).toBeNull();
+    expect(within(baris).queryByRole("link")).toBeNull();
+    expect(baris.textContent).toContain("Gagal kirim");
+    expect(baris.textContent).not.toMatch(/Rahasia|r\*\*\*@|7788|EMP-9/);
+    const sel = [...baris.querySelectorAll("td.rs-kol-lebar")].map((t) => t.textContent);
+    expect(sel).toEqual(["-", "-", "-"]);
+    expect([...baris.querySelectorAll(".rs-ringkas-ponsel dd")].map((d) => d.textContent)).toEqual(["-", "-", "-"]);
+    // Baris lain tetap lengkap dengan aksinya.
+    const andi = within(tabel).getByRole("row", { name: /Andi Wijaya/ });
+    expect(within(andi).getByRole("button", { name: /untuk Andi Wijaya/ })).toBeTruthy();
+    expect(await pelanggaranA11y(container)).toEqual([]);
   });
 });

@@ -1,4 +1,6 @@
-// US-1914 (ringkasan hasil untuk HR dengan persetujuan, PL-8..PL-10) memakai pesanan dan peserta yang sama di akhir berkas.
+// US-1914 (ringkasan hasil untuk HR dengan persetujuan, PL-8..PL-10) memakai pesanan dan peserta yang sama di akhir berkas:
+// kesimpulan hanya untuk peserta Hadir (KEPUTUSAN-2813), peserta yang dihapus tanpa nama di semua layar HR: ringkasan
+// hasil (PL-11), rekap kehadiran dan tab Peserta pesanan beserta ekspor CSV (PL-12, TD-2081) (KEPUTUSAN-3106).
 // US-1911 (penjadwalan setelah lunas) dan US-1912 (rekap kehadiran HR) ujung ke ujung di peramban sungguhan: invoice
 // pesanan perusahaan A dilunasi lewat jalur transfer Keuangan (US-1910, dua orang), Layanan Pelanggan menetapkan lalu
 // mengubah jadwal lewat Back Office (KEPUTUSAN-1778, KEPUTUSAN-1799), HR melihat jadwal di zona lokasi (AB-40) di detail
@@ -270,7 +272,7 @@ test("PL-4: kehadiran dicatat Layanan Pelanggan; HR melihat jumlah dan status pe
   const butir = (JSON.parse(api.teks) as { data: { items: Record<string, unknown>[] } }).data.items;
   expect(butir).toHaveLength(NAMA.length);
   for (const b of butir) {
-    expect(Object.keys(b).sort()).toEqual(["attendance_recorded_at", "attendance_status", "employee_number", "full_name", "invitation", "participant_id"]);
+    expect(Object.keys(b).sort()).toEqual(["attendance_recorded_at", "attendance_status", "employee_number", "full_name", "invitation", "participant_id", "registered"]);
   }
   // Kunci di semua kedalaman (bukan teks utuh: pesan amplop "Berhasil" memuat "hasil").
   const kunci: string[] = [];
@@ -423,16 +425,34 @@ test("PL-8: Layanan Pelanggan mencatat kesimpulan; HR hanya melihat kesimpulan p
   }
   await putuskan(0, "granted");
 
-  // Layanan Pelanggan mencatat kesimpulan dokter pemeriksa dari laporan klinik untuk ketiganya (hari layanan sudah tiba).
-  const catat = await bff(cs, "POST", `/backoffice/v1/corporate-orders/${idPesanan}/result-summaries`, {
+  // KEPUTUSAN-2813 (negatif): Bayu Tidak hadir dan Citra belum dicatat (PL-4) menolak SELURUH permintaan, 422 per catatan.
+  const jalurCatat = `/backoffice/v1/corporate-orders/${idPesanan}/result-summaries`;
+  const tolak = await bff(cs, "POST", jalurCatat, {
     records: [
       { participant_ref: rujukan[0], conclusion: "fit_with_notes" },
       { participant_ref: rujukan[1], conclusion: "temporarily_unfit" },
       { participant_ref: rujukan[2], conclusion: "fit" },
     ],
   });
+  expect(tolak.status, tolak.teks).toBe(422);
+  expect(rc(tolak.teks)).toBe(RC.dataTidakValid);
+  const galatIsian = (JSON.parse(tolak.teks) as { metadata: { errors: { field: string; code: string }[] } }).metadata.errors;
+  expect(galatIsian.map((e) => `${e.field}:${e.code}`).sort()).toEqual(["records[1].participant_ref:not_attended", "records[2].participant_ref:not_attended"]);
+  expect(sql(E2E.dbSuperuser(), "SELECT count(*) FROM app.corporate_result_summary WHERE corporate_order_id = :'pesanan'", { pesanan: idPesanan })).toBe("0");
+
+  // Citra dinyatakan Hadir dari laporan klinik; Layanan Pelanggan mencatat kesimpulan Ani dan Citra (hari layanan sudah tiba).
+  const hadirCitra = await bff(cs, "POST", `/backoffice/v1/corporate-orders/${idPesanan}/attendance`, {
+    records: [{ participant_ref: rujukan[2], status: "attended" }],
+  });
+  expect(hadirCitra.status, hadirCitra.teks).toBe(200);
+  const catat = await bff(cs, "POST", jalurCatat, {
+    records: [
+      { participant_ref: rujukan[0], conclusion: "fit_with_notes" },
+      { participant_ref: rujukan[2], conclusion: "fit" },
+    ],
+  });
   expect(catat.status, catat.teks).toBe(200);
-  expect(JSON.parse(catat.teks)).toMatchObject({ data: { recorded_count: 3 } });
+  expect(JSON.parse(catat.teks)).toMatchObject({ data: { recorded_count: 2 } });
   // AC4: Back Office hanya menulis; respons tanpa nilai dan tidak ada jalur baca.
   expect(catat.teks).not.toMatch(/fit|unfit/);
   const baca = await bff(cs, "GET", `/backoffice/v1/corporate-orders/${idPesanan}/result-summaries`);
@@ -445,7 +465,7 @@ test("PL-8: Layanan Pelanggan mencatat kesimpulan; HR hanya melihat kesimpulan p
   await expect(halamanA.getByRole("table", { name: "Ringkasan hasil peserta" })).toBeVisible();
   await expect(barisHasil(0)).toContainText("Fit dengan catatan");
   await expect(barisHasil(0)).toContainText("Dibagikan atas persetujuan peserta");
-  // AC2: Bayu (kesimpulan ada, tanpa persetujuan) dan Citra (tanpa akun) tampil persis sama.
+  // AC2: Bayu (tertaut, tanpa kesimpulan karena Tidak hadir) dan Citra (kesimpulan ada, tanpa akun) tampil persis sama.
   for (const i of [1, 2]) {
     await expect(barisHasil(i)).toContainText("Ringkasan tidak tersedia");
     await expect(barisHasil(i)).not.toContainText(/Fit|Tidak fit/);
@@ -480,30 +500,33 @@ test("PL-8: Layanan Pelanggan mencatat kesimpulan; HR hanya melihat kesimpulan p
   const data = (JSON.parse(api.teks) as { data: { items: Record<string, unknown>[] } }).data;
   expect(Object.keys(data).sort()).toEqual(["has_more", "items", "next_cursor"]);
   expect(data.items).toHaveLength(NAMA.length);
-  for (const b of data.items) expect(Object.keys(b).sort()).toEqual(["conclusion", "employee_number", "full_name", "participant_id"]);
+  for (const b of data.items) expect(Object.keys(b).sort()).toEqual(["conclusion", "employee_number", "full_name", "participant_id", "registered"]);
   expect(data.items.filter((b) => b["conclusion"] !== null)).toHaveLength(1);
 });
 
-test("PL-8b: Layanan Pelanggan mencatat ringkasan lewat layar Back Office: pilih kesimpulan, tinjau, catat; kesimpulan tidak tampil lagi dan HR tetap hanya melihat yang menyetujui (TD-1521; US-1914 AC1, AC2, AC4)", async () => {
+test("PL-8b: Layanan Pelanggan mencatat ringkasan lewat layar Back Office: hanya peserta Hadir yang dapat dipilih, tinjau, catat; kesimpulan tidak tampil lagi dan HR tetap hanya melihat yang menyetujui (TD-1521, TD-1522; US-1914 AC1, AC2, AC4; KEPUTUSAN-2813)", async () => {
   await cs.goto(`${E2E.backoffice()}/pesanan-korporat/${idPesanan}`);
   const panel = cs.getByRole("region", { name: "Ringkasan hasil peserta" });
   await expect(panel.getByRole("table", { name: "Ringkasan hasil peserta" })).toBeVisible();
+  // KEPUTUSAN-2813: Bayu (Tidak hadir) tidak mendapat pilihan; sebabnya tertulis di barisnya.
+  await expect(panel.getByRole("combobox", { name: `Kesimpulan ${NAMA[1]}` })).toHaveCount(0);
+  await expect(panel.getByRole("row").filter({ hasText: NAMA[1] })).toContainText("Tidak hadir");
+  await expect(panel.getByText(/Kesimpulan hanya dapat dicatat untuk peserta yang tercatat Hadir/)).toBeVisible();
   // Nilai yang sama dengan PL-8 (API), jadi PL-9 dan PL-10 tidak berubah; pencatatan ulang menggantikan yang berlaku.
   const pilihan = [
     ["Fit dengan catatan", 0],
-    ["Tidak fit sementara", 1],
     ["Fit", 2],
   ] as const;
   for (const [opsi, i] of pilihan) {
     await panel.getByRole("combobox", { name: `Kesimpulan ${NAMA[i]}` }).click();
     await cs.getByRole("option", { name: opsi, exact: true }).click();
   }
-  await panel.getByRole("button", { name: "Tinjau ringkasan (3)" }).click();
+  await panel.getByRole("button", { name: "Tinjau ringkasan (2)" }).click();
   const konfirmasi = panel.getByRole("group", { name: "Catat ringkasan hasil ini?" });
-  await expect(konfirmasi).toContainText("Kesimpulan untuk 3 peserta: Fit 1 · Fit dengan catatan 1 · Tidak fit sementara 1");
+  await expect(konfirmasi).toContainText("Kesimpulan untuk 2 peserta: Fit 1 · Fit dengan catatan 1");
   await cuplik(cs, "pl-08b-ringkasan-hasil-backoffice-tinjau");
   await konfirmasi.getByRole("button", { name: "Catat ringkasan" }).click();
-  await expect(panel.getByText("Ringkasan 3 peserta tersimpan.")).toBeVisible();
+  await expect(panel.getByText("Ringkasan 2 peserta tersimpan.")).toBeVisible();
   // AC4: sesudah simpan tidak ada kesimpulan yang tampil di Back Office; semua pilihan kembali kosong.
   await expect(panel.getByRole("group", { name: "Catat ringkasan hasil ini?" })).toHaveCount(0);
   for (const [, i] of pilihan) await expect(panel.getByRole("combobox", { name: `Kesimpulan ${NAMA[i]}` })).toContainText("Belum dipilih");
@@ -605,4 +628,111 @@ test("PL-10: peserta menarik persetujuan; muat ulang dan endpoint langsung tidak
   await halamanB.goto(`${E2E.korporat()}/pesanan/${idPesanan}/ringkasan-hasil/${idPeserta}`);
   await expect(halamanB.getByRole("heading", { level: 1, name: "Data tidak ditemukan" })).toBeVisible();
   await expect(halamanB.getByText(NAMA[0])).toHaveCount(0);
+});
+
+test("PL-11: peserta yang datanya dihapus tampil 'Peserta tidak lagi terdaftar' tanpa nama, nomor induk, atau tautan di daftar, detail, dan CSV; HR perusahaan lain tetap 404 (TD-1908, KEPUTUSAN-3106)", async () => {
+  // Penanda hapus pada baris snapshot pesanan Citra (yang diisi pekerja privasi, TD-1840; di sini lewat fixture SQL superuser).
+  sql(
+    E2E.dbSuperuser(),
+    "UPDATE app.corporate_order_participant SET deleted_at = now(), delete_reason = 'Uji E2E peserta dihapus' WHERE id = :'ref'::uuid",
+    { ref: rujukan[2] ?? "" },
+  );
+  const idCitra = grup.peserta[2] ?? "";
+  await halamanA.goto(`${E2E.korporat()}/pesanan/${idPesanan}/ringkasan-hasil`);
+  const tabel = halamanA.getByRole("table", { name: "Ringkasan hasil peserta" });
+  await expect(tabel).toBeVisible();
+  const baris = tabel.getByRole("row").filter({ hasText: "Peserta tidak lagi terdaftar" });
+  await expect(baris).toHaveCount(1);
+  await expect(baris).toContainText("Ringkasan tidak tersedia");
+  await expect(baris.getByRole("link")).toHaveCount(0);
+  await expect(tabel.getByText(NAMA[2])).toHaveCount(0);
+  await expect(barisHasil(0)).toBeVisible();
+  await cuplik(halamanA, "rh-04-peserta-tidak-terdaftar");
+
+  // API dan detail: tanpa nama dan nomor induk.
+  const daftar = await bff(halamanA, "GET", `/v1/corporate/orders/${idPesanan}/result-summaries`);
+  expect(daftar.status, daftar.teks).toBe(200);
+  expect(daftar.teks).not.toContain(NAMA[2]);
+  const butir = (JSON.parse(daftar.teks) as { data: { items: Record<string, unknown>[] } }).data.items.find((b) => b["participant_id"] === idCitra);
+  expect(butir).toEqual({ participant_id: idCitra, full_name: null, employee_number: null, conclusion: null, registered: false });
+  await halamanA.goto(`${E2E.korporat()}/pesanan/${idPesanan}/ringkasan-hasil/${idCitra}`);
+  await expect(halamanA.getByRole("heading", { level: 1, name: "Peserta tidak lagi terdaftar" })).toBeVisible();
+  await expect(halamanA.getByText(NAMA[2])).toHaveCount(0);
+  await cuplik(halamanA, "rh-05-detail-tidak-terdaftar");
+
+  // CSV: baris pengganti tanpa nama dan nomor induk.
+  const ekspor = await bff(halamanA, "GET", `/v1/corporate/orders/${idPesanan}/result-summary-export`);
+  expect(ekspor.status, ekspor.teks).toBe(200);
+  const isi = (JSON.parse(ekspor.teks) as { data: { content: string } }).data.content;
+  expect(isi).toContain('"Peserta tidak lagi terdaftar","","Ringkasan tidak tersedia"');
+  expect(isi).not.toContain(NAMA[2]);
+
+  // Lintas tenant: HR perusahaan B tetap 404 untuk detail peserta itu.
+  const b = await bff(halamanB, "GET", `/v1/corporate/orders/${idPesanan}/result-summaries/${idCitra}`);
+  expect(b.status, b.teks).toBe(404);
+
+  // TD-1841 (tinjauan visual saja): tab menu Peserta memakai pola grid tab ponsel detail pesanan (KEPUTUSAN-2920).
+  await halamanA.goto(`${E2E.korporat()}/peserta`);
+  await expect(halamanA.getByRole("navigation", { name: "Bagian Peserta" })).toBeVisible();
+  await cuplik(halamanA, "rh-06-tab-peserta");
+});
+
+test("PL-12: peserta yang datanya dihapus tampil 'Peserta tidak lagi terdaftar' di rekap kehadiran, CSV kehadiran, dan tab Peserta pesanan tanpa nama, nomor induk, kontak, atau aksi; HR perusahaan lain tetap 404 (TD-2081, KEPUTUSAN-3106)", async () => {
+  // Baris snapshot Citra sudah ditandai hapus di PL-11; kehadirannya dicatat Hadir di PL-8 (syarat ringkasan hasil).
+  const idCitra = grup.peserta[2] ?? "";
+  await halamanA.goto(`${E2E.korporat()}/pesanan/${idPesanan}/kehadiran`);
+  const tabel = halamanA.getByRole("table", { name: "Kehadiran peserta" });
+  await expect(tabel).toBeVisible();
+  const baris = tabel.getByRole("row").filter({ hasText: "Peserta tidak lagi terdaftar" });
+  await expect(baris).toHaveCount(1);
+  await expect(baris).toContainText("Hadir");
+  await expect(baris).not.toContainText("Tidak hadir");
+  await expect(baris.getByRole("link")).toHaveCount(0);
+  await expect(tabel.getByText(NAMA[2])).toHaveCount(0);
+  // Jumlah seluruh pesanan tidak berubah: peserta itu tetap terhitung (Ani dan Citra Hadir, Bayu Tidak hadir).
+  const ubin = halamanA.getByRole("list", { name: "Jumlah peserta per status kehadiran" });
+  await expect(ubin.getByRole("listitem").filter({ hasText: /^Hadir/ })).toContainText(`2dari ${String(NAMA.length)} peserta`);
+  await cuplik(halamanA, "pl-12-kehadiran-tidak-terdaftar");
+
+  const rekap = await bff(halamanA, "GET", `/v1/corporate/orders/${idPesanan}/attendance`);
+  expect(rekap.status, rekap.teks).toBe(200);
+  expect(rekap.teks).not.toContain(NAMA[2]);
+  const butir = (JSON.parse(rekap.teks) as { data: { items: Record<string, unknown>[] } }).data.items.find((b) => b["participant_id"] === idCitra);
+  expect(butir).toMatchObject({ full_name: null, employee_number: null, registered: false, attendance_status: "attended" });
+
+  // CSV kehadiran: baris pengganti tanpa nama dan nomor induk, status tetap.
+  const ekspor = await bff(halamanA, "GET", `/v1/corporate/orders/${idPesanan}/attendance-export`);
+  expect(ekspor.status, ekspor.teks).toBe(200);
+  const isi = (JSON.parse(ekspor.teks) as { data: { content: string } }).data.content;
+  expect(isi).toMatch(/"Peserta tidak lagi terdaftar","","[^"]+","Hadir"/);
+  expect(isi).not.toContain(NAMA[2]);
+  expect(isi).toContain(`"${NAMA[0]}","PLK-001"`);
+
+  // Tab Peserta pesanan: tanpa nama, kontak tersamar, nomor induk, dan tombol kirim ulang.
+  await halamanA.goto(`${E2E.korporat()}/pesanan/${idPesanan}/peserta`);
+  const daftar = halamanA.getByRole("table", { name: "Peserta pesanan" });
+  await expect(daftar).toBeVisible();
+  const barisPeserta = daftar.getByRole("row").filter({ hasText: "Peserta tidak lagi terdaftar" });
+  await expect(barisPeserta).toHaveCount(1);
+  await expect(barisPeserta.getByRole("button")).toHaveCount(0);
+  await expect(barisPeserta.getByRole("link")).toHaveCount(0);
+  await expect(barisPeserta).not.toContainText("@");
+  await expect(daftar.getByText(NAMA[2])).toHaveCount(0);
+  await cuplik(halamanA, "pl-12-peserta-tidak-terdaftar");
+  const peserta = await bff(halamanA, "GET", `/v1/corporate/orders/${idPesanan}/participants`);
+  expect(peserta.status, peserta.teks).toBe(200);
+  expect(peserta.teks).not.toContain(NAMA[2]);
+  const p = (JSON.parse(peserta.teks) as { data: { items: Record<string, unknown>[] } }).data.items.find((b) => b["corporate_participant_id"] === idCitra);
+  expect(p).toMatchObject({ full_name: null, employee_number: null, email_masked: null, phone_masked: null, registered: false, invitation: { resend_available: false } });
+
+  // Lintas tenant: HR perusahaan B tetap 404 untuk ketiga kanal.
+  for (const jalur of [
+    `/v1/corporate/orders/${idPesanan}/attendance`,
+    `/v1/corporate/orders/${idPesanan}/attendance-export`,
+    `/v1/corporate/orders/${idPesanan}/participants`,
+  ]) {
+    const b = await bff(halamanB, "GET", jalur);
+    expect(b.status, jalur).toBe(404);
+    expect(b.teks).not.toContain(NAMA[0]);
+  }
 });

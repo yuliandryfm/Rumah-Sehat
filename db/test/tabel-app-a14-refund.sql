@@ -9,7 +9,8 @@
 -- PRD §3.5 (RF-01, AB-32, AB-34, AB-35, AB-36), US-806, US-808; ADR-004, ADR-015 butir 6; KEPUTUSAN-67, KEPUTUSAN-95.
 -- Pengerasan migrasi 20261225400000 (TD-1610..TD-1613): putaran eksekusi `round_version`, tanpa
 -- `partner_obligation.journal_entry_id`, batas harga rekanan dan entri pembalik kewajiban, pola `evidence_reference`,
--- `actor_type` `payment_gateway`.
+-- `actor_type` `payment_gateway`. Migrasi 20261225800000 (TD-1942): rujukan bukti transfer manual Keuangan di
+-- `refund_status_event.evidence_reference` dan penjaganya.
 
 -- 1. Struktur.
 SELECT pg_temp.uji_nol('A14 komentar kelas: refund dan kewajiban T, riwayat R, proyeksi P, catatan eksekusi T, modul pembayaran',
@@ -80,7 +81,10 @@ SELECT pg_temp.uji_nol('A14 CHECK kunci (DD A14.1, A14.2, A14.4, A14.11, A14.12)
       ('app.refund_execution_attempt', 'ck_refund_execution_attempt_round_version', 'CHECK ((round_version >= 1))'),
       ('app.refund_status_event', 'ck_refund_status_event_actor_type', 'CHECK ((actor_type = ANY (ARRAY[''patient''::text, ''rs_admin''::text, ''payment_gateway''::text, ''system''::text])))'),
       ('app.partner_obligation_status_event', 'ck_partner_obligation_status_event_evidence', 'CHECK (((to_status <> ''settled''::text) OR (evidence_reference IS NOT NULL)))'),
-      ('app.partner_obligation_status_event', 'ck_partner_obligation_status_event_evidence_reference', 'CHECK (((evidence_reference IS NULL) OR (evidence_reference ~ ''^[!-~]{1,128}$''::text)))')) v(t, n, def),
+      ('app.partner_obligation_status_event', 'ck_partner_obligation_status_event_evidence_reference', 'CHECK (((evidence_reference IS NULL) OR (evidence_reference ~ ''^[!-~]{1,128}$''::text)))'),
+      ('app.refund_status_event', 'ck_refund_status_event_evidence_reference', 'CHECK (((evidence_reference IS NULL) OR (evidence_reference ~ ''^[!-~]{1,128}$''::text)))'),
+      ('app.refund_status_event', 'ck_refund_status_event_manual_transfer_evidence', 'CHECK (((NOT (reason_code IS DISTINCT FROM ''finance_manual_transfer''::text)) = (evidence_reference IS NOT NULL)))'),
+      ('app.refund_status_event', 'ck_refund_status_event_manual_transfer_shape', 'CHECK (((reason_code IS DISTINCT FROM ''finance_manual_transfer''::text) OR ((actor_type = ''rs_admin''::text) AND (from_status = ''needs_review''::text) AND (to_status = ''succeeded''::text))))')) v(t, n, def),
         LATERAL (SELECT format('%s: %s', v.n, coalesce(pg_get_constraintdef(k.oid), '<tidak ada>')) AS x
                    FROM (SELECT 1) d LEFT JOIN pg_constraint k ON k.conname = v.n AND k.conrelid = v.t::regclass) z
          WHERE x IS DISTINCT FROM format('%s: %s', v.n, v.def)));

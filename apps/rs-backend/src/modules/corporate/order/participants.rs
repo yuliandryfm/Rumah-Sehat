@@ -8,12 +8,15 @@
 //!   paket, dan sidik himpunan (`participant_set_version`). Tidak menulis apa pun; tanpa E-05 karena kontak tersamar
 //!   (sama dengan daftar peserta, KEPUTUSAN-1422). Respons `no-store`.
 //! - [`order_participants`]: daftar snapshot peserta pesanan (tab Peserta detail pesanan), kontak tersamar, dengan
-//!   saringan status undangan dan ringkasan jumlah per status untuk seluruh pesanan (TD-1360).
+//!   saringan status undangan dan ringkasan jumlah per status untuk seluruh pesanan (TD-1360). Peserta yang baris
+//!   snapshot-nya dihapus atau dianonimkan dikirim tanpa nama, nomor induk, dan kontak, tanpa kirim ulang
+//!   (KEPUTUSAN-3106, TD-2081).
 //!
 //! Ringkasan dan konfirmasi (`confirm.rs`) memakai [`resolve`] yang sama; konfirmasi menghitungnya di transaksi
 //! konfirmasi lalu menulis snapshot ([`write_snapshot`]).
 
 use super::confirm::quote_error;
+use super::domain::ParticipantIdentity;
 use super::participant_repo::{self as repo, SelectedGroup};
 use super::selection::{self, CountStatus, Member, Selection};
 use super::service::{db_error, require_active};
@@ -357,12 +360,35 @@ pub(super) async fn preview(
 /// Satu peserta snapshot pesanan untuk HR: kontak tersamar (KEPUTUSAN-1422).
 pub(super) struct OrderParticipantItem {
     pub(super) participant_id: Uuid,
-    pub(super) full_name: String,
+    /// Tanpa nama dan nomor induk bila peserta tidak lagi terdaftar (KEPUTUSAN-3106).
+    pub(super) identity: ParticipantIdentity,
+    /// `None` juga bila peserta tidak lagi terdaftar.
     pub(super) email_masked: Option<String>,
+    /// `None` juga bila peserta tidak lagi terdaftar.
     pub(super) phone_masked: Option<String>,
-    pub(super) employee_number: Option<String>,
-    /// Status undangan peserta (US-1908 AC6-AC8), tanpa data akun pasien.
+    /// Status undangan peserta (US-1908 AC6-AC8), tanpa data akun pasien. Kirim ulang tidak ditawarkan untuk peserta
+    /// yang tidak lagi terdaftar.
     pub(super) invitation: HrInvitationView,
+}
+
+impl OrderParticipantItem {
+    /// Butir untuk HR dari baris snapshot. Baris yang dihapus atau dianonimkan (KEPUTUSAN-3106, TD-2081) tidak membawa
+    /// nama, nomor induk, maupun kontak tersamar, dan tidak menawarkan kirim ulang undangan (tanpa aksi di baris itu);
+    /// status undangan tetap dikirim supaya ringkasan jumlah per status tetap sama dengan daftar.
+    fn from_row(r: repo::SnapshotRow, mut invitation: HrInvitationView) -> Self {
+        let identity = ParticipantIdentity::of(r.full_name, r.employee_number, r.removed);
+        let registered = identity.registered();
+        if !registered {
+            invitation.resend_available = false;
+        }
+        Self {
+            participant_id: r.corporate_participant_id,
+            email_masked: r.email.as_deref().filter(|_| registered).map(mask_email),
+            phone_masked: r.phone.as_deref().filter(|_| registered).map(mask_phone),
+            identity,
+            invitation,
+        }
+    }
 }
 
 /// Parameter daftar peserta pesanan yang sudah lolos bentuk query.
@@ -513,14 +539,7 @@ pub(super) async fn order_participants(
             let invitation = views
                 .remove(&r.corporate_participant_id)
                 .ok_or(CorporateError::Internal("participant_invitation_missing"))?;
-            Ok(OrderParticipantItem {
-                participant_id: r.corporate_participant_id,
-                email_masked: r.email.as_deref().map(mask_email),
-                phone_masked: r.phone.as_deref().map(mask_phone),
-                full_name: r.full_name,
-                employee_number: r.employee_number,
-                invitation,
-            })
+            Ok(OrderParticipantItem::from_row(r, invitation))
         })
         .collect::<Result<Vec<_>, CorporateError>>()?;
     Ok(OrderParticipantPage {

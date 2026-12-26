@@ -875,6 +875,15 @@ tests = [
 ]
 
 [[emitter]]
+file = "apps/rs-backend/src/modules/payment/refund_finance.rs"
+codes = ["E08"]
+tests = [
+  "apps/rs-backend/tests/payment_refund_finance.rs::finance_sees_the_action_queue_and_requeues_a_failed_refund_once",
+  "apps/rs-backend/tests/payment_refund_finance.rs::finance_records_a_manual_transfer_only_for_needs_review_refunds_never_sent_to_the_provider",
+  "apps/rs-backend/tests/payment_refund_finance.rs::finance_settles_a_partner_obligation_with_evidence",
+]
+
+[[emitter]]
 file = "apps/rs-backend/src/modules/ordering/attendance.rs"
 codes = ["E09"]
 tests = [

@@ -46,4 +46,21 @@
   /* Temuan rekonsiliasi: kolom Tingkat sempit, lencana membungkus bila perlu. */
   .bo-tabel-temuan .rs-sel-tingkat { width: 1%; }
   .bo-tabel-temuan .rs-sel-tingkat .rs-badge { white-space: normal; }
+
+  /* TD-1760: daftar istilah-nilai (`.bo-dl`) di panel sempit: label di atas nilai satu kolom penuh, sehingga lencana dan
+     nilai panjang (mis. "Lunas, menunggu jadwal") tidak terbelah di kolom nilai yang menyempit. Pola yang sama dengan
+     `.bo-dl-integrasi` (US-1405); `.bo-keputusan .bo-dl` ikut karena lebar label tetapnya juga menyempitkan nilai. */
+  .bo-dl, .bo-keputusan .bo-dl { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  .bo-dl dd + dt { margin-top: var(--s2); }
+  .bo-dl dd { min-width: 0; }
+
+  /* TD-1761: kaki sticky alokasi: tiga angka ringkasan sebagai baris label-nilai (nilai rata kanan, tidak berdesakan),
+     lalu Batal dan Simpan sebaris penuh; Simpan mengisi sisa lebar dan boleh membungkus teks, keduanya setinggi 44 px. */
+  .bo-kaki-alokasi { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--s2) var(--s3); padding: var(--s3); align-items: stretch; }
+  .bo-kaki-alokasi dl { display: grid; grid-column: 1 / -1; gap: 2px; }
+  .bo-kaki-alokasi dl > div { display: flex; justify-content: space-between; align-items: baseline; gap: var(--s3); }
+  .bo-kaki-alokasi dd { text-align: right; overflow-wrap: anywhere; }
+  .bo-kaki-alokasi .bo-grow { display: none; }
+  .bo-kaki-alokasi .rs-btn { min-height: 44px; }
+  .bo-kaki-alokasi button.rs-btn { white-space: normal; line-height: 18px; }
 }

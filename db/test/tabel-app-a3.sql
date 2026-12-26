@@ -386,16 +386,19 @@ ROLLBACK;
 DO $$
 BEGIN
   -- Seed versi draf migrasi 20261126200000 (F1-T49, pasien), 20261126310000 (F1-T101, HR; KEPUTUSAN-289), dan
-  -- 20261216410000 (US-108, pernyataan dewasa dan persetujuan orang tua/wali), dan 20261217600000 (US-1913, persetujuan
-  -- berbagi ringkasan hasil peserta korporat) adalah data rujukan, bukan data uji.
+  -- 20261216410000 (US-108, pernyataan dewasa dan persetujuan orang tua/wali), 20261217600000 (US-1913, persetujuan
+  -- berbagi ringkasan hasil peserta korporat), dan 20261225610000 (US-108 DRAF 0.2, KEPUTUSAN-2805) adalah data
+  -- rujukan, bukan data uji.
   IF EXISTS (SELECT 1 FROM app.consent_record)
      OR EXISTS (SELECT 1 FROM app.consent_item WHERE id NOT IN ('01a2008d-7400-7000-8000-000000000a4a', '01a2008d-7400-7000-8000-000000000b02',
                                                               '01a2008d-7400-7000-8000-000000000c02', '01a2008d-7400-7000-8000-000000000c04',
-                                                              '01a2008d-7400-7000-8000-000000000d02'))
+                                                              '01a2008d-7400-7000-8000-000000000d02',
+                                                              '01a2008d-7400-7000-8000-000000000c06', '01a2008d-7400-7000-8000-000000000c08'))
      OR EXISTS (SELECT 1 FROM app.consent_text_version WHERE id NOT IN ('01a2008d-7400-7000-8000-000000000a49', '01a2008d-7400-7000-8000-000000000b01',
                                                                       '01a2008d-7400-7000-8000-000000000c01', '01a2008d-7400-7000-8000-000000000c03',
-                                                                      '01a2008d-7400-7000-8000-000000000d01'))
-     OR (SELECT count(*) FROM app.consent_text_version) <> 5 OR (SELECT count(*) FROM app.consent_item) <> 5
+                                                                      '01a2008d-7400-7000-8000-000000000d01',
+                                                                      '01a2008d-7400-7000-8000-000000000c05', '01a2008d-7400-7000-8000-000000000c07'))
+     OR (SELECT count(*) FROM app.consent_text_version) <> 7 OR (SELECT count(*) FROM app.consent_item) <> 7
      OR EXISTS (SELECT 1 FROM app.patient)
      OR EXISTS (SELECT 1 FROM app.care_recipient) OR EXISTS (SELECT 1 FROM app.account)
      OR to_regclass('app.retention_policy') IS NOT NULL THEN

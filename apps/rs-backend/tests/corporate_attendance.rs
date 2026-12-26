@@ -1236,3 +1236,192 @@ async fn attendance_rejects_other_tenants_other_partners_wrong_roles_and_early_o
     assert_eq!((r.status, rc(&r)), (409, "3291".into()), "{}", r.body);
     assert!(w.attendance_rows(later.order).await.is_empty());
 }
+
+fn item_of(r: &Resp, key: &str, m: Member) -> Value {
+    r.json()["data"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i[key] == json!(m.participant.to_string()))
+        .unwrap_or_else(|| panic!("peserta tidak ada: {}", r.body))
+        .clone()
+}
+
+// trace: US-1912 AC2, AC3, AC4; US-1906 AC2 (tab Peserta); TD-2081; KEPUTUSAN-3106; ADR-028 butir 3. Peserta yang baris
+// snapshot pesanannya dihapus atau dianonimkan: rekap kehadiran, ekspor CSV, dan tab Peserta (dengan dan tanpa saringan)
+// tetap memuat barisnya (jumlah dan status tidak berubah) tetapi TANPA nama, nomor induk, kontak, dan kirim ulang
+// undangan (`registered: false`, CSV "Peserta tidak lagi terdaftar"). Daftar Back Office tidak berubah (DTO terpisah).
+// HR perusahaan lain tetap 404.
+#[tokio::test]
+async fn deleted_or_anonymized_participants_appear_without_name_in_every_hr_view() {
+    let w = world().await;
+    let (c, b, _partner, cs) = w.scheduled_order().await;
+    let hapus = w.member(&c, b.order, "Hapus Hadir", Some("EMP-H2")).await;
+    let anonim = w.member(&c, b.order, "Anonim Hadir", Some("EMP-A2")).await;
+    let aktif = w.member(&c, b.order, "Aktif Hadir", Some("EMP-K2")).await;
+    let r = w
+        .post(
+            "admin",
+            &cs,
+            &backoffice_path(b.order),
+            &json!({"records": [record(hapus, "attended"), record(anonim, "absent"), record(aktif, "attended")]}),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+
+    // Penanda yang diisi pekerja privasi (TD-1840). Nama, email, dan nomor induk snapshot sengaja dibiarkan: server
+    // sendiri yang wajib tidak mengirimnya.
+    sqlx::query(
+        "UPDATE app.corporate_order_participant SET deleted_at = now(), delete_reason = 'Uji hapus' WHERE id = $1",
+    )
+    .bind(hapus.reference)
+    .execute(&w.owner)
+    .await
+    .unwrap();
+    sqlx::query("UPDATE app.corporate_order_participant SET anonymized_at = now() WHERE id = $1")
+        .bind(anonim.reference)
+        .execute(&w.owner)
+        .await
+        .unwrap();
+    // Nama, nomor induk, dan email lengkap (helper `member`) peserta yang tidak lagi terdaftar.
+    let secrets = [
+        "Hapus Hadir".to_string(),
+        "EMP-H2".to_string(),
+        "Anonim Hadir".to_string(),
+        "EMP-A2".to_string(),
+        format!("peserta-{}@example.com", hapus.participant.simple()),
+        format!("peserta-{}@example.com", anonim.participant.simple()),
+    ];
+    let leaks = |body: &str| -> Vec<String> {
+        secrets
+            .iter()
+            .filter(|s| body.contains(s.as_str()))
+            .cloned()
+            .collect()
+    };
+
+    // Rekap kehadiran: baris dan jumlah tetap, nama dan nomor induk tidak dikirim.
+    let recap = w.get("korporat", &c.hr, &recap_path(b.order)).await;
+    assert_eq!(recap.status, 200, "{}", recap.body);
+    assert_eq!(
+        recap.json()["data"]["counts"],
+        json!({"total": 3, "attended": 2, "absent": 1, "not_recorded": 0})
+    );
+    assert!(leaks(&recap.body).is_empty(), "rekap: {}", recap.body);
+    for (m, status) in [(hapus, "attended"), (anonim, "absent")] {
+        let i = item_of(&recap, "participant_id", m);
+        assert_eq!(
+            (
+                &i["registered"],
+                &i["full_name"],
+                &i["employee_number"],
+                &i["attendance_status"]
+            ),
+            (&json!(false), &Value::Null, &Value::Null, &json!(status)),
+            "{i}"
+        );
+    }
+    let kept = item_of(&recap, "participant_id", aktif);
+    assert_eq!(
+        (
+            &kept["registered"],
+            &kept["full_name"],
+            &kept["employee_number"]
+        ),
+        (&json!(true), &json!("Aktif Hadir"), &json!("EMP-K2"))
+    );
+
+    // Ekspor CSV: "Peserta tidak lagi terdaftar" tanpa nomor induk; status kehadiran tetap.
+    let r = w.get("korporat", &c.hr, &export_path(b.order)).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let csv = r.json()["data"]["content"].as_str().unwrap().to_string();
+    let gone: Vec<&str> = csv
+        .split("\r\n")
+        .filter(|l| l.starts_with("\"Peserta tidak lagi terdaftar\",\"\","))
+        .collect();
+    assert_eq!(gone.len(), 2, "{csv}");
+    assert!(gone.iter().any(|l| l.ends_with(",\"Hadir\"")), "{csv}");
+    assert!(
+        gone.iter().any(|l| l.ends_with(",\"Tidak hadir\"")),
+        "{csv}"
+    );
+    assert!(csv.contains("\"Aktif Hadir\",\"EMP-K2\","), "{csv}");
+    assert!(leaks(&csv).is_empty(), "ekspor: {csv}");
+
+    // Tab Peserta pesanan: tanpa nama, kontak tersamar, nomor induk, dan kirim ulang; status undangan tetap.
+    let path = format!("/v1/corporate/orders/{}/participants", b.order);
+    let list = w.get("korporat", &c.hr, &path).await;
+    assert_eq!(list.status, 200, "{}", list.body);
+    assert_eq!(list.json()["data"]["invitation_counts"]["total"], json!(3));
+    assert!(leaks(&list.body).is_empty(), "tab Peserta: {}", list.body);
+    for m in [hapus, anonim] {
+        let i = item_of(&list, "corporate_participant_id", m);
+        assert_eq!(
+            (
+                &i["registered"],
+                &i["full_name"],
+                &i["employee_number"],
+                &i["email_masked"],
+                &i["phone_masked"],
+                &i["invitation"]["resend_available"],
+            ),
+            (
+                &json!(false),
+                &Value::Null,
+                &Value::Null,
+                &Value::Null,
+                &Value::Null,
+                &json!(false)
+            ),
+            "{i}"
+        );
+        assert!(i["invitation"]["status"].is_string(), "{i}");
+    }
+    let kept = item_of(&list, "corporate_participant_id", aktif);
+    assert_eq!(
+        (
+            &kept["registered"],
+            &kept["full_name"],
+            &kept["employee_number"]
+        ),
+        (&json!(true), &json!("Aktif Hadir"), &json!("EMP-K2"))
+    );
+    assert!(kept["email_masked"].is_string(), "{kept}");
+    // Saringan status undangan memakai query lain (CTE): penanda yang sama berlaku.
+    let status = item_of(&list, "corporate_participant_id", hapus)["invitation"]["status"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let r = w
+        .get(
+            "korporat",
+            &c.hr,
+            &format!("{path}?invitation_status={status}"),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let i = item_of(&r, "corporate_participant_id", hapus);
+    assert_eq!(
+        (&i["registered"], &i["full_name"], &i["email_masked"]),
+        (&json!(false), &Value::Null, &Value::Null),
+        "{i}"
+    );
+    assert!(leaks(&r.body).is_empty(), "saringan: {}", r.body);
+
+    // Back Office tidak berubah: data pencocokan laporan klinik tetap memuat nama snapshot (DTO terpisah).
+    let r = w.get("admin", &cs, &backoffice_path(b.order)).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert!(
+        r.body.contains("Hapus Hadir") && r.body.contains("Anonim Hadir"),
+        "{}",
+        r.body
+    );
+
+    // Lintas tenant: tetap 404 untuk ketiga kanal HR, tanpa data apa pun.
+    let other = w.company().await;
+    for p in [recap_path(b.order), export_path(b.order), path.clone()] {
+        let r = w.get("korporat", &other.hr, &p).await;
+        assert_eq!((r.status, rc(&r)), (404, "3001".into()), "{p} {}", r.body);
+        assert!(leaks(&r.body).is_empty(), "{p}: {}", r.body);
+    }
+}

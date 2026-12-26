@@ -662,7 +662,7 @@ Rujukan: BR-002, BR-008, BR-104, AB-03, AB-04 · Audit: E-15
 - AC3. Given pernyataan atau persetujuan tidak dipilih, When dikirim, Then penambahan ditolak.
 - AC4. Given NIK anggota keluarga sama dengan NIK pemilik akun, When dikirim, Then ditolak.
 - AC5. Given NIK yang sama sudah tercatat sebagai anggota keluarga di akun yang sama, When dikirim, Then ditolak sebagai duplikat (KU-05).
-- AC6. Given pasien mengisi tanggal lahir anggota keluarga, When formulir tampil, Then alur dewasa (KTP) atau anak (KK) ditentukan sistem dari tanggal lahir, bukan dipilih pasien. Batas usianya `[TIDAK DIKETAHUI]` (L-08) dan diatur sebagai parameter sebelum go-live.
+- AC6. Given pasien mengisi tanggal lahir anggota keluarga, When formulir tampil, Then alur dewasa (KTP) atau anak (KK) ditentukan sistem dari tanggal lahir, bukan dipilih pasien. Dewasa mulai genap 17 tahun; di bawahnya alur anak `[USER] KEPUTUSAN-2804`. Konfirmasi legal (L-08) tetap diminta sebelum go-live.
 
 #### US-109 Ubah dan hapus anggota keluarga
 

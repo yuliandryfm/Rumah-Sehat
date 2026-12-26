@@ -1,0 +1,22 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.refund_status_event (id, refund_id, version, from_status, to_status, reason_code, evidence_reference, actor_type, actor_account_id, correlation_id) VALUES ($1, $2, $3, $4, $5, $6, $7, 'rs_admin', $8, $9) ON CONFLICT ON CONSTRAINT uq_refund_status_event_refund_id_version DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Int4",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "6ba3bdff4d009c05a3739b93b8362cb97bebfedec9246079c2ed1cdd7a7c77f2"
+}

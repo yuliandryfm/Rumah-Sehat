@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.partner_obligation_status_event (id, partner_obligation_id, version, from_status, to_status, evidence_reference, actor_type, actor_account_id, correlation_id) VALUES ($1, $2, $3, $4, $5, $6, 'rs_admin', $7, $8) ON CONFLICT ON CONSTRAINT uq_partner_obligation_status_event_obligation_version DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Int4",
+        "Text",
+        "Text",
+        "Text",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "9e0cdcebb0a1bacac84183790a03ea176097f3736943edfcaab18c6992feb858"
+}

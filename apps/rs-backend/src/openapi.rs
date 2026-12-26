@@ -171,7 +171,7 @@ pub struct OpsApiDoc;
         (name = "session", description = "Profil sesi admin untuk menu sesuai sub-peran (TD-89) serta perangkat dan sesi aktif akun sendiri (US-110)"),
         (name = "staff-home", description = "Beranda staf: angka antrean kerja dan keputusan Anda 7 hari per sub-peran (CR-055)"),
         (name = "payment-fee", description = "Tarif biaya layanan pembayaran per metode untuk segmen korporat dan pasien, diatur Keuangan (US-1927, ADR-036 butir 5; TD-749(g), AB-12)"),
-        (name = "payment-refund", description = "Antrean Keuangan dana pasien yang perlu dikembalikan secara manual (RF-12, RF-13, RF-14) sampai mesin refund ada (TD-1205, KEPUTUSAN-2029)"),
+        (name = "payment-refund", description = "Refund pasien untuk Keuangan: antrean dana yang perlu dikembalikan secara manual (RF-12, RF-13, RF-14; TD-1205, KEPUTUSAN-2029), refund Gagal dan Perlu dicek, proses ulang, pencatatan transfer manual, dan kewajiban rekanan (TD-1942, US-808)"),
         (name = "payment-report", description = "Laporan transaksi pasien untuk Keuangan: daftar, ringkasan, dan ekspor CSV beraudit E-12 (US-811 AC1, AC3)"),
         (name = "business-parameter", description = "Parameter bisnis PB-01-PB-10 dan PB-15-PB-20 berlaku-mulai, diatur Super Admin (US-812)"),
         (name = "partner-integrations", description = "Pemantauan dan status integrasi per rekanan oleh Super Admin dan Verifikator (US-1405)")

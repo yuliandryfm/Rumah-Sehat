@@ -354,6 +354,8 @@ async fn preview_participants(
 /// Setiap peserta membawa status undangannya (US-1908 AC6-AC8) tanpa data akun pasien. `invitation_counts` = jumlah
 /// peserta seluruh pesanan per status undangan, tidak dipengaruhi saringan dan halaman; `invitation_status` menyaring
 /// daftar menurut status undangan, `needs_action` = gagal kirim dan kedaluwarsa (TD-1360).
+/// Peserta yang datanya sudah dihapus atau dianonimkan dikirim tanpa nama, kontak, dan nomor induk, tanpa kirim ulang
+/// undangan (`registered: false`).
 /// Pesanan perusahaan lain dijawab sama dengan pesanan yang tidak ada (KU-03). Pesanan tanpa snapshot = daftar kosong.
 #[utoipa::path(
     get,

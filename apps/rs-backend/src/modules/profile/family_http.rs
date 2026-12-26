@@ -82,7 +82,8 @@ fn uuid_field(raw: &str, field: &str, message: &str) -> Result<Uuid, FieldError>
 
 /// Dokumen dan teks persetujuan yang diminta untuk anggota keluarga bertanggal lahir tertentu (US-108 AC6): alur
 /// dewasa (foto KTP + pernyataan pemilik akun) atau anak (foto Kartu Keluarga + persetujuan orang tua/wali)
-/// ditentukan sistem, bukan dipilih pasien. Tampilkan teks ini dan kirim versi serta butir yang dipilih saat menambah.
+/// ditentukan sistem, bukan dipilih pasien: dewasa mulai genap 17 tahun menurut tanggal WIB (KEPUTUSAN-2804). Tampilkan
+/// teks ini dan kirim versi serta butir yang dipilih saat menambah.
 #[utoipa::path(
     get,
     path = "/patient/v1/family-member-requirements",
@@ -133,7 +134,8 @@ async fn family_requirements(
 }
 
 /// Daftar anggota keluarga aktif akun pemanggil beserta status identitasnya (AB-05). Anggota yang dihapus tidak
-/// tampil (US-109 AC3).
+/// tampil (US-109 AC3). `ktp_required` menandai anak terdaftar dengan Kartu Keluarga yang kini genap 17 tahun
+/// (KEPUTUSAN-2808); pemesanan untuknya tetap berjalan.
 #[utoipa::path(
     get,
     path = "/patient/v1/family-members",

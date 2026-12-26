@@ -408,8 +408,9 @@ h1, h2, h3 { font-family: var(--f-heading); }
 .kp-tab { white-space: nowrap; }
 @media (max-width: 599px) {
   .kp-tab { padding-inline: var(--s3); }
-  .kp-tab-bar--empat { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-self: stretch; border-radius: var(--r-xl); }
-  .kp-tab-bar--empat .kp-tab { justify-content: center; text-align: center; white-space: normal; }
+  /* Dua tab menu Peserta (TD-1841) memakai pola yang sama: satu baris dua kolom selebar layar. */
+  .kp-tab-bar--empat, .kp-tab-bar--dua { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-self: stretch; border-radius: var(--r-xl); }
+  .kp-tab-bar--empat .kp-tab, .kp-tab-bar--dua .kp-tab { justify-content: center; text-align: center; white-space: normal; }
 }
 .kp-tab:hover { color: var(--c-text-primary); background: var(--c-bg-neutral); }
 .kp-tab:focus-visible { outline: none; box-shadow: var(--focus-ring); }

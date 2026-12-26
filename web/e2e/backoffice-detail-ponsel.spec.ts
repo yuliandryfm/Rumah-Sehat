@@ -13,7 +13,7 @@
 // hanya bila E2E_CUPLIKAN_TD1700=<direktori lokal> diisi (1440 dan 390 px per tabel).
 
 import { randomBytes } from "node:crypto";
-import { expect, test, type Browser, type BrowserContext, type Locator, type Page } from "@playwright/test";
+import { expect, test, type Browser, type BrowserContext, type Page } from "@playwright/test";
 import { RC } from "../packages/api-client/src/amplop.ts";
 import { jeda, masuk, pngSintetis } from "./lib/alur.ts";
 import { buatAdmin, sql, uuidv7 } from "./lib/fixture.ts";
@@ -21,13 +21,12 @@ import { buatPaket, pasangTarifPpn, type PaketUji } from "./lib/katalog.ts";
 import { E2E } from "./lib/lingkungan.ts";
 import { perusahaanAktifSql, type PerusahaanUji } from "./lib/mutasi.ts";
 import { buatGrupPeserta, pesananBerisiPeserta } from "./lib/peserta-pesanan.ts";
+import { buatPemeriksa, DESKTOP } from "./lib/tabel-ponsel.ts";
 import { invoiceLewatJatuhTempo, type InvoiceLama } from "./lib/tagihan.ts";
 
 test.describe.configure({ mode: "serial" });
 
 const DIR = process.env["E2E_CUPLIKAN_TD1700"] ?? "";
-const PONSEL = { width: 390, height: 844 } as const;
-const DESKTOP = { width: 1440, height: 900 } as const;
 const konteks: BrowserContext[] = [];
 let keuangan: Page;
 let keuangan2: Page;
@@ -52,73 +51,55 @@ async function sebagai(browser: Browser, awalan: string, peran: Parameters<typeo
   return p;
 }
 
-async function foto(p: Page, nama: string): Promise<void> {
-  if (DIR === "") return;
-  await p.addStyleTag({ content: ':root{--f-sans:"Liberation Sans",Arial,sans-serif !important}' });
-  await p.evaluate(() => document.fonts.ready);
-  await jeda(300);
-  // Viewport setinggi halaman (pola lib/mutasi.ts `tangkap`): kaki alokasi `position: sticky` tidak menutupi tabel.
-  const awal = p.viewportSize();
-  const tinggi = await p.evaluate(() => document.documentElement.scrollHeight);
-  if (awal !== null) await p.setViewportSize({ width: awal.width, height: Math.max(awal.height, tinggi) });
-  await p.screenshot({ path: `${DIR}/${nama}.png` });
-  if (awal !== null) await p.setViewportSize(awal);
-}
+const { foto, periksaDesktop, periksaPonsel, periksaIsianPonsel } = buatPemeriksa(DIR);
 
-interface Harapan {
-  readonly nama: string;
-  /** Judul kolom sekunder: tampil di desktop, tersembunyi di ponsel. */
-  readonly sembunyi: readonly string[];
-  /** Judul kolom yang tampil di desktop (kolom kunci). */
-  readonly kunci: readonly string[];
-}
-
-/** Desktop 1440: semua judul kolom tampil, ringkasan dan label isian ponsel tersembunyi. */
-async function periksaDesktop(p: Page, tabel: Locator, h: Harapan): Promise<void> {
-  await p.setViewportSize(DESKTOP);
-  await expect(tabel.locator("tbody tr").first()).toBeVisible();
-  for (const j of [...h.sembunyi, ...h.kunci]) await expect(tabel.getByRole("columnheader", { name: j, exact: true })).toBeVisible();
-  await expect(tabel.locator(".rs-ringkas-ponsel").first()).toBeHidden();
-  for (const l of await tabel.locator(".bo-label-ponsel").all()) await expect(l).toBeHidden();
-  await foto(p, `${h.nama}-desktop`);
-}
-
-/** Ponsel 390: tanpa gulir samping, kolom sekunder tersembunyi, ringkasan tampil, semua sel yang tampil di dalam layar. */
-async function periksaPonsel(p: Page, tabel: Locator, h: Harapan): Promise<void> {
-  await p.setViewportSize(PONSEL);
-  await expect(tabel.locator("tbody tr").first()).toBeVisible();
+/**
+ * TD-1761: kaki sticky alokasi di 390 px: menempel di dasar layar, tiga angka ringkasan sebagai baris label-nilai, Batal dan
+ * Simpan sebaris, keduanya setinggi sentuh dan di dalam layar.
+ */
+async function periksaKakiAlokasiPonsel(p: Page): Promise<void> {
+  await p.setViewportSize({ width: 390, height: 844 });
   await jeda(200);
-  expect(await p.evaluate(() => document.documentElement.scrollWidth), `${h.nama}: halaman melebar`).toBe(390);
-  const gulir = await tabel.evaluate((t) => {
-    const w = t.closest(".bo-tabel-bungkus, .rs-dt-wrap");
-    return w === null ? 0 : w.scrollWidth - w.clientWidth;
-  });
-  expect(gulir, `${h.nama}: wadah tabel bergulir ${String(gulir)} px`).toBeLessThanOrEqual(0);
-  for (const j of h.sembunyi) await expect(tabel.getByRole("columnheader", { name: j, exact: true })).toBeHidden();
-  await expect(tabel.locator(".rs-ringkas-ponsel").first()).toBeVisible();
-  for (const baris of await tabel.locator("tbody tr").all()) {
-    const kotak = await baris
-      .locator(":scope > th, :scope > td")
-      .evaluateAll((els) => els.filter((e) => getComputedStyle(e).display !== "none").map((e) => e.getBoundingClientRect().toJSON() as { x: number; width: number }));
-    expect(kotak.length).toBeGreaterThan(0);
-    for (const k of kotak) {
-      expect(k.x, `${h.nama}: sel keluar tepi kiri`).toBeGreaterThanOrEqual(0);
-      expect(k.x + k.width, `${h.nama}: sel keluar tepi kanan`).toBeLessThanOrEqual(390.5);
-    }
+  const kaki = p.locator(".bo-kaki-alokasi");
+  await kaki.scrollIntoViewIfNeeded();
+  const kotak = await kaki.boundingBox();
+  expect(kotak).not.toBeNull();
+  expect((kotak?.x ?? -1) >= 0 && (kotak?.x ?? 0) + (kotak?.width ?? 999) <= 390.5, "kaki alokasi di dalam layar").toBe(true);
+  // Menempel di dasar hanya bermakna bila halaman lebih tinggi dari layar (kalau tidak, kaki ikut alur biasa).
+  if ((await p.evaluate(() => document.documentElement.scrollHeight)) > 844) {
+    expect(Math.abs((kotak?.y ?? 0) + (kotak?.height ?? 0) - 844), "kaki menempel di dasar layar").toBeLessThanOrEqual(1);
   }
-  const tinggi = (await tabel.locator("tbody tr").first().boundingBox())?.height ?? 0;
-  test.info().annotations.push({ type: "baris", description: `${h.nama}: tinggi baris pertama ${String(Math.round(tinggi))} px di 390 px` });
-  await foto(p, `${h.nama}-ponsel`);
+  expect(kotak?.height ?? 999, "kaki tidak menutup lebih dari seperempat layar").toBeLessThanOrEqual(211);
+  const batal = await kaki.getByRole("link", { name: "Batal" }).boundingBox();
+  const simpan = await kaki.getByRole("button", { name: "Simpan dan kirim untuk persetujuan" }).boundingBox();
+  expect(Math.abs((batal?.y ?? 0) - (simpan?.y ?? 999)), "Batal dan Simpan sebaris").toBeLessThanOrEqual(1);
+  expect(batal?.height ?? 0).toBeGreaterThanOrEqual(44);
+  expect(simpan?.height ?? 0).toBeGreaterThanOrEqual(44);
+  expect((batal?.x ?? 999) + (batal?.width ?? 0), "Batal di kiri Simpan").toBeLessThanOrEqual(simpan?.x ?? 0);
+  expect((simpan?.x ?? 0) + (simpan?.width ?? 999)).toBeLessThanOrEqual(390.5);
+  expect(simpan?.width ?? 0, "Simpan mengisi sisa lebar").toBeGreaterThanOrEqual(200);
+  // Angka ringkasan: label di kiri, nilai rata kanan di tepi dalam kaki, tiap baris satu garis.
+  const baris = await kaki.locator("dl > div").evaluateAll((els) => els.map((e) => e.getBoundingClientRect().toJSON() as { y: number; height: number }));
+  expect(baris).toHaveLength(3);
+  for (const b of baris) expect(b.height, "baris angka ringkasan satu garis").toBeLessThanOrEqual(24);
+  await foto(p, "kaki-alokasi-ponsel");
 }
 
-/** Isian di ponsel: label tampak di atasnya, kotak isian di dalam layar dan cukup lebar untuk disentuh. */
-async function periksaIsianPonsel(baris: Locator, isian: Locator, label: string): Promise<void> {
-  await expect(baris.locator(".bo-label-ponsel", { hasText: label })).toBeVisible();
-  const k = await isian.boundingBox();
-  expect(k).not.toBeNull();
-  expect((k?.x ?? -1) >= 0 && (k?.x ?? 0) + (k?.width ?? 999) <= 390.5).toBe(true);
-  expect(k?.height ?? 0).toBeGreaterThanOrEqual(40);
-  expect(k?.width ?? 0).toBeGreaterThanOrEqual(200);
+/** TD-1760: daftar istilah-nilai di panel: label di atas nilai, nilai selebar panel, lencana tidak terbelah. */
+async function periksaDaftarIstilahPonsel(p: Page): Promise<void> {
+  await p.setViewportSize({ width: 390, height: 844 });
+  await jeda(200);
+  const dd = p.locator(".bo-dl dd", { has: p.locator(".rs-badge") }).first();
+  await expect(dd).toBeVisible();
+  const dt = dd.locator("xpath=preceding-sibling::dt[1]");
+  const kd = await dd.boundingBox();
+  const kt = await dt.boundingBox();
+  expect((kt?.y ?? 999) + (kt?.height ?? 0), "label di atas nilai").toBeLessThanOrEqual((kd?.y ?? 0) + 1);
+  expect(kd?.width ?? 0, "nilai selebar panel").toBeGreaterThanOrEqual(250);
+  const lencana = await dd.locator(".rs-badge").first().boundingBox();
+  expect(lencana?.height ?? 999, "lencana satu garis").toBeLessThanOrEqual(32);
+  expect((lencana?.x ?? 999) + (lencana?.width ?? 0)).toBeLessThanOrEqual(390.5);
+  expect(await p.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
 }
 
 function buatRekananIntegrasi(nama: string): string {
@@ -191,6 +172,7 @@ test("DP-1: isian alokasi: centang di kiri, rincian invoice berlabel, nominal be
   await isian.fill(String(inv.total));
   await expect(baris.getByText("Pas. Invoice Lunas setelah disetujui.")).toBeVisible();
   await foto(keuangan, "isian-alokasi-terisi-ponsel");
+  await periksaKakiAlokasiPonsel(keuangan);
   await keuangan.getByRole("button", { name: "Simpan dan kirim untuk persetujuan" }).click();
   await keuangan.waitForURL((u) => u.pathname === `/mutasi-bank/${idMutasi}`);
   await keuangan.setViewportSize(DESKTOP);
@@ -224,6 +206,7 @@ test("DP-3: pembayaran di detail invoice: referensi dan status tetap, nominal be
   await periksaDesktop(keuangan, tabel, h);
   await periksaPonsel(keuangan, tabel, h);
   await expect(tabel.locator(".rs-ringkas-ponsel").first()).toContainText("Nominal");
+  await periksaDaftarIstilahPonsel(keuangan);
   await keuangan.setViewportSize(DESKTOP);
 });
 
