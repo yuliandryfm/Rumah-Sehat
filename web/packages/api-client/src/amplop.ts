@@ -76,6 +76,7 @@ export const RC = {
   pesananBelumLunas: "3175",
   nominalRefundBerubah: "3230",
   jadwalSudahDimulai: "3231",
+  refundSudahDikirimPenyedia: "3232",
   fakturPajakMasihBerlaku: "3260",
   kehadiranBelumTersedia: "3290",
   kehadiranSebelumHariLayanan: "3291",

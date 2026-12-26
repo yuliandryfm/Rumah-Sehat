@@ -17,6 +17,8 @@ pub(super) struct ServiceTypeRow {
     pub(super) package_kind: Option<String>,
     /// Tanda PPN (`taxable`/`exempt`); NULL = belum ditandai Keuangan (KEPUTUSAN-1140).
     pub(super) tax_treatment: Option<String>,
+    /// Gambar paket yang sedang dipakai (`stored_file`, bucket `public_catalog`); NULL = belum ada (KEPUTUSAN-1471).
+    pub(super) image_file_id: Option<Uuid>,
     pub(super) created_at: OffsetDateTime,
     pub(super) updated_at: OffsetDateTime,
 }
@@ -72,6 +74,8 @@ pub(super) struct CatalogRow {
     pub(super) partner_price_idr: i64,
     pub(super) min_participants: i32,
     pub(super) max_participants: i32,
+    /// Gambar paket jenis layanan (KEPUTUSAN-1471); NULL = kartu memakai ilustrasi bawaan.
+    pub(super) image_file_id: Option<Uuid>,
     /// `margin_rule` berlaku rekanan (semua `None` bila tidak ada).
     pub(super) margin_rule_id: Option<Uuid>,
     pub(super) margin_type: Option<String>,
@@ -87,7 +91,7 @@ pub(super) struct CatalogRow {
 pub(super) async fn list_service_types(pool: &PgPool) -> Result<Vec<ServiceTypeRow>, sqlx::Error> {
     sqlx::query_as!(
         ServiceTypeRow,
-        "SELECT id, code, name, description, package_kind, tax_treatment, created_at, updated_at \
+        "SELECT id, code, name, description, package_kind, tax_treatment, image_file_id, created_at, updated_at \
          FROM app.service_type WHERE deleted_at IS NULL ORDER BY name, id",
     )
     .fetch_all(pool)
@@ -100,7 +104,7 @@ pub(super) async fn find_service_type(
 ) -> Result<Option<ServiceTypeRow>, sqlx::Error> {
     sqlx::query_as!(
         ServiceTypeRow,
-        "SELECT id, code, name, description, package_kind, tax_treatment, created_at, updated_at \
+        "SELECT id, code, name, description, package_kind, tax_treatment, image_file_id, created_at, updated_at \
          FROM app.service_type WHERE id = $1 AND deleted_at IS NULL",
         id,
     )
@@ -115,7 +119,7 @@ pub(super) async fn lock_service_type(
 ) -> Result<Option<ServiceTypeRow>, sqlx::Error> {
     sqlx::query_as!(
         ServiceTypeRow,
-        "SELECT id, code, name, description, package_kind, tax_treatment, created_at, updated_at \
+        "SELECT id, code, name, description, package_kind, tax_treatment, image_file_id, created_at, updated_at \
          FROM app.service_type WHERE id = $1 AND deleted_at IS NULL FOR UPDATE",
         id,
     )
@@ -210,6 +214,46 @@ pub(super) async fn soft_delete_service_type(
         reason,
     )
     .fetch_optional(&mut *conn)
+    .await
+}
+
+/// Memasang (`Some`) atau melepas (`None`) gambar paket jenis layanan (KEPUTUSAN-1471). Dipanggil setelah
+/// `lock_service_type`.
+pub(super) async fn set_service_type_image(
+    conn: &mut PgConnection,
+    id: Uuid,
+    actor: Uuid,
+    image_file_id: Option<Uuid>,
+) -> Result<bool, sqlx::Error> {
+    let r = sqlx::query!(
+        "UPDATE app.service_type SET image_file_id = $3, updated_at = now(), updated_by = $2 \
+         WHERE id = $1 AND deleted_at IS NULL",
+        id,
+        actor,
+        image_file_id,
+    )
+    .execute(&mut *conn)
+    .await?;
+    Ok(r.rows_affected() == 1)
+}
+
+/// Apakah berkas adalah gambar yang sedang dipakai jenis layanan yang belum terhapus; `corporate_only` = jenis layanan
+/// itu juga paket korporat (syarat sajian ke HR, sama dengan syarat jenis tampil di katalog korporat). Gambar lama yang
+/// sudah diganti, jenis terhapus, atau ID tebakan = `false`.
+pub(super) async fn service_type_image_in_use(
+    pool: &PgPool,
+    image_file_id: Uuid,
+    corporate_only: bool,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar!(
+        r#"SELECT EXISTS (
+             SELECT 1 FROM app.service_type
+              WHERE image_file_id = $1 AND deleted_at IS NULL
+                AND (NOT $2 OR package_kind IS NOT NULL)) AS "in_use!""#,
+        image_file_id,
+        corporate_only,
+    )
+    .fetch_one(pool)
     .await
 }
 
@@ -480,6 +524,7 @@ pub(super) async fn catalog_rows(pool: &PgPool) -> Result<Vec<CatalogRow>, sqlx:
                   pr.price_idr AS "partner_price_idr!",
                   pr.min_participants AS "min_participants!",
                   pr.max_participants AS "max_participants!",
+                  st.image_file_id,
                   mr.id AS "margin_rule_id?",
                   mr.margin_type AS "margin_type?",
                   mr.percent_bp AS "margin_percent_bp?",

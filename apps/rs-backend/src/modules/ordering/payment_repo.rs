@@ -83,6 +83,33 @@ pub(super) async fn lock_for_payment(
     .map_err(map_db)
 }
 
+/// Seperti [`lock_for_payment`], tetapi hanya pesanan milik pasien `patient_id`: pemilik ada di kueri kunci, sehingga
+/// pesanan akun lain tidak pernah dikunci (`None` sama dengan "tidak ada"; TD-1940, pola `lock_own_consultation`
+/// TD-1309).
+pub(super) async fn lock_own_for_payment(
+    conn: &mut PgConnection,
+    patient_id: Uuid,
+    order_id: Uuid,
+) -> Result<Option<LockedRow>, RepoError> {
+    sqlx::query_as!(
+        LockedRow,
+        r#"SELECT o.patient_id, o.order_kind, o.partner_id, o.care_recipient_id, s.status, a.scheduled_start_at,
+                  h.expires_at AS "hold_expires_at?"
+             FROM app.order_state s
+             JOIN app.patient_order o ON o.id = s.patient_order_id
+             JOIN app.appointment a ON a.patient_order_id = o.id
+             LEFT JOIN app.inventory_hold h ON h.patient_order_id = o.id
+            WHERE s.patient_order_id = $1 AND o.patient_id = $2
+              AND o.order_kind IN ('clinic_registration', 'lab_registration')
+              FOR UPDATE OF s"#,
+        order_id,
+        patient_id,
+    )
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(map_db)
+}
+
 /// Baris baru `order_price_lock` (DD A8.6) untuk satu percobaan pembayaran.
 pub(super) struct NewPriceLock<'a> {
     pub(super) id: Uuid,

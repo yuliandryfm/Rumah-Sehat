@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, code, name, description, package_kind, tax_treatment, created_at, updated_at FROM app.service_type WHERE id = $1 AND deleted_at IS NULL",
+  "query": "SELECT id, code, name, description, package_kind, tax_treatment, image_file_id, created_at, updated_at FROM app.service_type WHERE id = $1 AND deleted_at IS NULL",
   "describe": {
     "columns": [
       {
@@ -71,6 +71,17 @@
       },
       {
         "ordinal": 6,
+        "name": "image_file_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "service_type",
+            "name": "image_file_id"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
         "name": "created_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -81,7 +92,7 @@
         }
       },
       {
-        "ordinal": 7,
+        "ordinal": 8,
         "name": "updated_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -104,9 +115,10 @@
       true,
       true,
       true,
+      true,
       false,
       false
     ]
   },
-  "hash": "90f9d5f9119d7cc30a94a19f2468bd43c9d56d3e6fbc101cbb9978c9d887c49b"
+  "hash": "cde2fe670346ea16a00a6a1cdc47e48a7f120a9fb9824c33280a04a117e64f6e"
 }

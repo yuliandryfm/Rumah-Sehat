@@ -86,6 +86,10 @@ pub(super) struct ServiceTypeDto {
     pub(super) package_kind: Option<PackageKind>,
     /// Tanda PPN yang diatur Keuangan; kosong = belum ditandai, layanan tidak dapat dipesan (KEPUTUSAN-674).
     pub(super) tax_treatment: Option<TaxTreatment>,
+    /// ID gambar paket yang sedang dipakai (KEPUTUSAN-1471); kosong = belum ada gambar. Isi gambar dibaca lewat
+    /// `GET /backoffice/v1/service-types/{service_type_id}/image`; ID berubah setiap gambar diganti.
+    #[schema(example = "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2c")]
+    pub(super) image_id: Option<String>,
     #[schema(format = DateTime)]
     pub(super) created_at: String,
     #[schema(format = DateTime)]
@@ -101,10 +105,32 @@ impl ServiceTypeDto {
             description: r.description,
             package_kind: kind(r.package_kind.as_deref()),
             tax_treatment: r.tax_treatment.as_deref().and_then(TaxTreatment::parse),
+            image_id: r.image_file_id.map(|id| id.hyphenated().to_string()),
             created_at: ts(r.created_at)?,
             updated_at: ts(r.updated_at)?,
         })
     }
+}
+
+/// Slot unggah gambar paket satu jenis layanan (KEPUTUSAN-1471).
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ServiceTypeImageSlotRequest {
+    /// `image/jpeg` atau `image/png` (isi diperiksa saat gambar dipasang).
+    #[schema(example = "image/jpeg")]
+    pub(super) content_type: String,
+    /// Ukuran berkas (byte), maksimal 5.242.880 (NFR-SEC-08).
+    #[schema(example = 204800, minimum = 1, maximum = 5242880)]
+    pub(super) size_bytes: u64,
+}
+
+/// Memasang gambar yang sudah diunggah lewat slot.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ServiceTypeImageRequest {
+    /// ID slot unggah dari `POST .../image-upload-slots` yang berkasnya sudah diunggah.
+    #[schema(example = "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2d")]
+    pub(super) upload_slot_id: String,
 }
 
 // ---------------------------------------------------------------- rekanan memilih layanan
@@ -219,6 +245,18 @@ pub(super) struct CatalogItemDto {
     pub(super) min_participants: i32,
     /// Peserta maksimum per paket.
     pub(super) max_participants: i32,
+    /// Path gambar paket jenis layanan yang diunggah Super Admin (KEPUTUSAN-1471), dibaca lewat sesi HR yang sama;
+    /// kosong = belum ada gambar (kartu memakai ilustrasi bawaan). Gambar dekoratif.
+    #[schema(example = "/v1/corporate/service-type-images/0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b")]
+    pub(super) image_url: Option<String>,
+}
+
+/// Path gambar paket untuk HR (`GET /v1/corporate/service-type-images/{image_id}`).
+pub(super) fn corporate_image_url(image_file_id: foundation::Uuid) -> String {
+    format!(
+        "/v1/corporate/service-type-images/{}",
+        image_file_id.hyphenated()
+    )
 }
 
 impl From<CatalogItem> for CatalogItemDto {
@@ -235,6 +273,7 @@ impl From<CatalogItem> for CatalogItemDto {
             unit_price_idr: i.unit_price_idr,
             min_participants: i.min_participants,
             max_participants: i.max_participants,
+            image_url: i.image_file_id.map(corporate_image_url),
         }
     }
 }

@@ -24,14 +24,16 @@
 //! sel rumus dinetralkan (AC3); keduanya hanya untuk peserta perusahaan pemanggil, pesanan perusahaan lain `404` (AC4),
 //! respons `no-store` dan berkas tidak disimpan di server (AC6). Ringkasan hasil (US-1914, PT-65) tidak ditampilkan di
 //! rekap. Peserta yang baris snapshot-nya dihapus atau dianonimkan dikirim ke HR tanpa nama dan nomor induk
-//! (`registered: false`) di rekap dan ekspor, ditulis "Peserta tidak lagi terdaftar" (KEPUTUSAN-3106, TD-2081); daftar
-//! Back Office tidak berubah (DTO terpisah, data pencocokan laporan klinik).
+//! (`registered: false`) di rekap dan ekspor, ditulis "Peserta tidak lagi terdaftar" (KEPUTUSAN-3106, TD-2081), dan
+//! diurutkan sesudah peserta terdaftar menurut ID peserta, bukan nama, supaya posisinya tidak membocorkan huruf awal nama
+//! (TD-2122, `SnapshotOrder::Hr`). Daftar Back Office tidak berubah (DTO terpisah, data pencocokan laporan klinik, urut
+//! nama untuk semua baris; KEPUTUSAN-3202).
 //!
 //! Belum dibangun (menunggu keputusan, tidak dikarang): batas akhir pencatatan atau koreksi setelah pesanan Selesai,
 //! konfirmasi identitas di lokasi untuk rilis hasil (US-1915 AC4, PT-66), dan penutupan pesanan menjadi Selesai.
 
 use super::domain::ParticipantIdentity;
-use super::participant_repo as snapshot_repo;
+use super::participant_repo::{self as snapshot_repo, SnapshotCursor, SnapshotOrder};
 use super::repo as order_repo;
 use super::service::{corrupt, db_error, page_size, require_active};
 use crate::modules::corporate::error::CorporateError;
@@ -301,29 +303,35 @@ impl SnapshotRow {
     }
 }
 
-/// Satu halaman snapshot peserta pesanan, urut nama lalu ID peserta sesudah kursor (ID peserta perusahaan).
+/// Satu halaman snapshot peserta pesanan menurut urutan `order` sesudah kursor (TD-2122): HR = peserta terdaftar urut
+/// nama lalu ID peserta, lalu yang tidak lagi terdaftar urut ID peserta; Back Office = urut nama lalu ID peserta.
 pub(super) async fn snapshot_page(
     conn: &mut PgConnection,
     client_id: Uuid,
     order_id: Uuid,
-    after: Option<(String, Uuid)>,
+    order: SnapshotOrder,
+    after: Option<&SnapshotCursor>,
     limit: i64,
 ) -> Result<Vec<SnapshotRow>, CorporateError> {
-    let (after_key, after_id) = match &after {
-        Some((k, i)) => (Some(k.as_str()), Some(*i)),
-        None => (None, None),
-    };
+    let (after_removed, after_key, after_id) = SnapshotCursor::binds(after);
     sqlx::query_as!(
         SnapshotRow,
-        r#"SELECT id, corporate_participant_id, full_name, email, birth_date, employee_number,
-                  (deleted_at IS NOT NULL OR anonymized_at IS NOT NULL) AS "removed!"
-           FROM app.corporate_order_participant
-           WHERE corporate_order_id = $1 AND corporate_client_id = $2
-             AND ($3::text IS NULL OR $4::uuid IS NULL OR (lower(full_name), corporate_participant_id) > ($3, $4))
-           ORDER BY lower(full_name), corporate_participant_id
-           LIMIT $5"#,
+        r#"SELECT p.id, p.corporate_participant_id, p.full_name, p.email, p.birth_date, p.employee_number,
+                  (p.deleted_at IS NOT NULL OR p.anonymized_at IS NOT NULL) AS "removed!"
+           FROM app.corporate_order_participant p
+           CROSS JOIN LATERAL (
+             SELECT ($3::bool AND (p.deleted_at IS NOT NULL OR p.anonymized_at IS NOT NULL)) AS gone
+           ) g
+           WHERE p.corporate_order_id = $1 AND p.corporate_client_id = $2
+             AND ($4::bool IS NULL OR $5::text IS NULL OR $6::uuid IS NULL
+                  OR (g.gone, CASE WHEN g.gone THEN '' ELSE lower(p.full_name) END, p.corporate_participant_id)
+                     > ($4, $5, $6))
+           ORDER BY g.gone, CASE WHEN g.gone THEN '' ELSE lower(p.full_name) END, p.corporate_participant_id
+           LIMIT $7"#,
         order_id,
         client_id,
+        order.removed_last(),
+        after_removed,
         after_key,
         after_id,
         limit,
@@ -755,14 +763,15 @@ pub(super) async fn owned_order(
     corporate_object(scope, route, owner, |c| *c).map_err(|_| CorporateError::NotFound)
 }
 
-/// Kunci halaman (nama huruf kecil) peserta `participant_id` di pesanan; `None` = kursor tidak dikenal.
-async fn sort_key(
+/// Kursor halaman peserta `participant_id` di pesanan menurut urutan `order`; `None` = kursor tidak dikenal.
+async fn cursor_of(
     pool: &PgPool,
     client_id: Uuid,
     order_id: Uuid,
     participant_id: Uuid,
-) -> Result<Option<String>, CorporateError> {
-    snapshot_repo::snapshot_sort_key(pool, client_id, order_id, participant_id)
+    order: SnapshotOrder,
+) -> Result<Option<SnapshotCursor>, CorporateError> {
+    snapshot_repo::snapshot_cursor(pool, client_id, order_id, participant_id, order)
         .await
         .map_err(db_error)
 }
@@ -775,30 +784,32 @@ fn parse_cursor(raw: Option<&str>) -> Result<Option<Uuid>, CorporateError> {
 /// Parameter halaman yang sudah dibaca handler: `(cursor, limit)` atau galat query.
 pub(super) type PageParams<'a> = Result<(Option<&'a str>, Option<i64>), CorporateError>;
 
-/// Halaman snapshot berikutnya beserta penanda halaman.
+/// Halaman snapshot berikutnya menurut urutan `order` beserta penanda halaman. Kursor = ID peserta terakhir halaman
+/// sebelumnya; kunci urutnya dibaca ulang dengan urutan yang sama.
 pub(super) async fn page(
     pool: &PgPool,
     client_id: Uuid,
     order_id: Uuid,
+    order: SnapshotOrder,
     params: PageParams<'_>,
 ) -> Result<(Vec<SnapshotRow>, Meta), CorporateError> {
     let (cursor, limit) = params?;
     let limit = page_size(limit)?;
     let after = match parse_cursor(cursor)? {
         None => None,
-        Some(id) => Some((
-            sort_key(pool, client_id, order_id, id)
+        Some(id) => Some(
+            cursor_of(pool, client_id, order_id, id, order)
                 .await?
                 .ok_or_else(cursor_error)?,
-            id,
-        )),
+        ),
     };
     let mut conn = pool.acquire().await.map_err(db_error)?;
     let mut rows = snapshot_page(
         &mut conn,
         client_id,
         order_id,
-        after,
+        order,
+        after.as_ref(),
         limit.saturating_add(1),
     )
     .await?;
@@ -841,7 +852,7 @@ pub(super) async fn recap(
         .map_err(db_error)?;
     let current = current_rows(&mut conn, client_id, order_id).await?;
     drop(conn);
-    let (rows, meta) = page(pool, client_id, order_id, params).await?;
+    let (rows, meta) = page(pool, client_id, order_id, SnapshotOrder::Hr, params).await?;
     let keys: Vec<(Uuid, bool)> = rows
         .iter()
         .map(|r| (r.corporate_participant_id, r.email.is_some()))
@@ -997,7 +1008,15 @@ pub(super) async fn export(
     check_viewable(&gate)?;
     let current = current_rows(&mut conn, client_id, order_id).await?;
     // Seluruh snapshot (jumlah peserta pesanan dibatasi maksimal paket, jauh di bawah batas subjek audit).
-    let rows = snapshot_page(&mut conn, client_id, order_id, None, i64::MAX).await?;
+    let rows = snapshot_page(
+        &mut conn,
+        client_id,
+        order_id,
+        SnapshotOrder::Hr,
+        None,
+        i64::MAX,
+    )
+    .await?;
     drop(conn);
     if rows.len() > audit::MAX_SUBJECTS {
         return Err(CorporateError::Internal("attendance_export_too_many"));
@@ -1112,7 +1131,7 @@ pub(super) async fn backoffice_list(
         .map_err(db_error)?;
     let current = current_rows(&mut conn, client_id, order_id).await?;
     drop(conn);
-    let (rows, meta) = page(pool, client_id, order_id, params).await?;
+    let (rows, meta) = page(pool, client_id, order_id, SnapshotOrder::Backoffice, params).await?;
     if !rows.is_empty() {
         let context = admin_context(principal)?;
         let mut e = AuditEvent::new(

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT i.id AS invitation_id, i.corporate_client_id, i.corporate_order_id, i.corporate_participant_id,\n                  s.status, i.expires_at, p.email, o.status AS order_status, c.legal_name AS company_name,\n                  l.service_name AS \"service_name?\"\n           FROM app.corporate_invitation_token t\n           JOIN app.corporate_invitation i\n             ON i.id = t.corporate_invitation_id AND i.corporate_client_id = t.corporate_client_id\n           JOIN app.corporate_invitation_state s\n             ON s.corporate_invitation_id = i.id AND s.corporate_client_id = i.corporate_client_id\n           JOIN app.corporate_order_participant p\n             ON p.corporate_order_id = i.corporate_order_id AND p.corporate_participant_id = i.corporate_participant_id\n            AND p.corporate_client_id = i.corporate_client_id\n           JOIN app.corporate_order_state o\n             ON o.corporate_order_id = i.corporate_order_id AND o.corporate_client_id = i.corporate_client_id\n           JOIN app.corporate_client c ON c.id = i.corporate_client_id\n           LEFT JOIN app.corporate_order_price_lock l ON l.corporate_order_id = i.corporate_order_id\n           WHERE t.token_hash = $1",
+  "query": "SELECT i.id AS invitation_id, i.corporate_client_id, i.corporate_order_id, i.corporate_participant_id,\n                  s.status, i.expires_at, p.email,\n                  (p.deleted_at IS NOT NULL OR p.anonymized_at IS NOT NULL) AS \"participant_removed!\",\n                  o.status AS order_status, c.legal_name AS company_name,\n                  l.service_name AS \"service_name?\"\n           FROM app.corporate_invitation_token t\n           JOIN app.corporate_invitation i\n             ON i.id = t.corporate_invitation_id AND i.corporate_client_id = t.corporate_client_id\n           JOIN app.corporate_invitation_state s\n             ON s.corporate_invitation_id = i.id AND s.corporate_client_id = i.corporate_client_id\n           JOIN app.corporate_order_participant p\n             ON p.corporate_order_id = i.corporate_order_id AND p.corporate_participant_id = i.corporate_participant_id\n            AND p.corporate_client_id = i.corporate_client_id\n           JOIN app.corporate_order_state o\n             ON o.corporate_order_id = i.corporate_order_id AND o.corporate_client_id = i.corporate_client_id\n           JOIN app.corporate_client c ON c.id = i.corporate_client_id\n           LEFT JOIN app.corporate_order_price_lock l ON l.corporate_order_id = i.corporate_order_id\n           WHERE t.token_hash = $1",
   "describe": {
     "columns": [
       {
@@ -82,6 +82,12 @@
       },
       {
         "ordinal": 7,
+        "name": "participant_removed!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 8,
         "name": "order_status",
         "type_info": "Text",
         "origin": {
@@ -92,7 +98,7 @@
         }
       },
       {
-        "ordinal": 8,
+        "ordinal": 9,
         "name": "company_name",
         "type_info": "Text",
         "origin": {
@@ -103,7 +109,7 @@
         }
       },
       {
-        "ordinal": 9,
+        "ordinal": 10,
         "name": "service_name?",
         "type_info": "Text",
         "origin": {
@@ -127,10 +133,11 @@
       false,
       false,
       true,
+      null,
       false,
       false,
       true
     ]
   },
-  "hash": "f1b5bc15b38b2293b24d431dd82dbb340daa0377ca71d15e0c2f2741747a2ba7"
+  "hash": "1af212900332d28f0bdd8df48fcdffaf53ea3762871dedaab988b0aa59fbbc81"
 }

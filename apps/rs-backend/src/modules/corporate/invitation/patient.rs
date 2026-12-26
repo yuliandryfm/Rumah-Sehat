@@ -2,8 +2,9 @@
 //! hanya ditukar SESUDAH login (AC2): token dikirim di badan permintaan, tidak pernah di URL atau log.
 //!
 //! Urutan pemeriksaan (gagal-tertutup):
-//! 1. bentuk token salah, hash tidak dikenal, undangan final (`accepted`, `declined`, `cancelled`), lewat batas berlaku,
-//!    atau pesanan tidak lagi memenuhi syarat = `409` `3136` yang sama, tanpa nama perusahaan atau pesanan (AC5);
+//! 1. bentuk token salah, hash tidak dikenal, peserta tidak lagi terdaftar di pesanan (baris snapshot dihapus atau
+//!    dianonimkan, TD-2182), undangan final (`accepted`, `declined`, `cancelled`), lewat batas berlaku, atau pesanan
+//!    tidak lagi memenuhi syarat = `409` `3136` yang sama, tanpa nama perusahaan atau pesanan (AC5);
 //! 2. email akun pasien (salinan terverifikasi di `app.account`, KEPUTUSAN-46) berbeda dari email undangan di snapshot
 //!    pesanan, atau akun tanpa email = `409` `3137`, E-13 gagal, security log (AC4). Tanpa penautan;
 //! 3. lolos: pratinjau menampilkan nama perusahaan dan layanan (AC2); menerima menautkan akun (jawaban `accepted` +
@@ -143,6 +144,12 @@ fn usable(
         CorporateError::InvitationInvalid
     };
     let f = facts.ok_or_else(|| refuse("unknown_token"))?;
+    // Peserta tidak lagi terdaftar di pesanan (baris snapshot dihapus atau dianonimkan; TD-2182, KEPUTUSAN-3263):
+    // tautan yang sudah terkirim tidak berlaku. Diperiksa sebelum status dan email, sehingga tidak ada E-13 gagal,
+    // security log email, atau `3137` (email snapshot yang dianonimkan tidak boleh membedakan jawaban).
+    if f.participant_removed {
+        return Err(refuse("participant_removed"));
+    }
     let status =
         InvitationStatus::parse(&f.status).ok_or_else(|| repo_error(RepoError::Corrupt))?;
     if !status.is_open() {

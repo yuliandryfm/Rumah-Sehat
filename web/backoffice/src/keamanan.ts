@@ -51,7 +51,9 @@ export function buatCsp(
     `script-src 'self'${nonceSumber}${nonce === null ? "" : " 'strict-dynamic'"}${dev ? " 'unsafe-eval'" : ""}`,
     `style-src 'self'${nonceSumber}`,
     // Foto dokumen identitas (F1-T64, ADR-018): satu origin object storage, hanya untuk URL unduh bertanda tangan.
-    `img-src 'self'${originFotoDokumen === null ? "" : ` ${originFotoDokumen}`}`,
+    // `blob:`: pratinjau gambar paket jenis layanan (KEPUTUSAN-1471) yang dibaca lewat BFF bertoken CSRF lalu
+    // ditampilkan sebagai URL objek; URL `blob:` hanya dapat dibuat skrip asal sendiri (script-src bernonce).
+    `img-src 'self' blob:${originFotoDokumen === null ? "" : ` ${originFotoDokumen}`}`,
     "font-src 'self'",
     `connect-src 'self'${originUnggah === null ? "" : ` ${originUnggah}`}`,
     "object-src 'none'",

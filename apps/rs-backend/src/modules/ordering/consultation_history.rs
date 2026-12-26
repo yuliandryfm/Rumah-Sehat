@@ -9,6 +9,8 @@
 //!   `profile::care_recipient_owner_for_history`. Penerima layanan akun lain dijawab `404` `3001` yang sama dengan
 //!   "tidak ada", dan percobaannya dicatat E-05 hasil gagal (riwayat konsultasi termasuk data kesehatan, AB-70; KU-03).
 //! - Tanpa filter: semua sesi pasien, termasuk untuk anggota keluarga yang sudah dihapus (baris pesanan tidak terhapus).
+//! - Tanpa saringan `status`, pesanan yang tidak jadi dibayar disembunyikan: "Kedaluwarsa" dan "Dibatalkan pasien"
+//!   sebelum bayar ([USER] KEPUTUSAN-2810, TD-1907). Dengan saringan `status`, status itu tetap dapat diminta.
 //! - Nama dan profesi tenaga kesehatan dibaca juga untuk profil yang sudah dihapus (riwayat tetap menyebut siapa yang
 //!   melayani). Klinik penaung dari `catalog::partner_cards`; `null` bila tidak lagi tersedia.
 //!
@@ -117,6 +119,7 @@ pub(super) async fn list(
             patient_id,
             care_recipient_id: q.care_recipient_id,
             status: q.status.map(ConsultationStatus::as_str),
+            hide_unpaid: q.status.is_none(),
             after: q.after,
             fetch: limit.saturating_add(1),
         },

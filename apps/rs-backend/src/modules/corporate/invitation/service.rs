@@ -5,7 +5,9 @@
 //! - Kirim ulang (`POST .../participants/{id}/invitation-resends`), SATU transaksi `in_audited_tx`: pesanan milik
 //!   perusahaan lain = `404` (KU-03, dicatat security log); pengaturan tidak lengkap = `503`; pesanan tidak memenuhi
 //!   syarat kirim (PT-63), peserta tanpa email, undangan sudah diterima, atau masih antre = `409` `3139`; batas laju per
-//!   peserta pesanan dan per perusahaan per 24 jam (kunci advisory 1902) = `429` `3138`. Lolos: undangan terbuka
+//!   peserta pesanan dan per perusahaan per 24 jam (kunci advisory 1902) = `429` `3138`. Peserta yang baris snapshot-nya
+//!   sudah dihapus atau dianonimkan = `404` `3001` yang sama dengan peserta di luar snapshot, tanpa undangan, job, atau
+//!   audit (TD-2120, KEPUTUSAN-3106). Lolos: undangan terbuka
 //!   dibatalkan (alasan `superseded_by_resend`), undangan baru `queued` dengan `created_by` HR, job kirim, dan E-18.
 //!   Token lama tidak berlaku lagi karena undangannya `cancelled` (AC5).
 
@@ -44,6 +46,8 @@ pub(super) const REASON_SUPERSEDED: &str = "superseded_by_resend";
 pub(super) const REASON_ORDER_NOT_ELIGIBLE: &str = "order_not_eligible";
 pub(super) const REASON_EXPIRED_BEFORE_SEND: &str = "expired_before_send";
 pub(super) const REASON_DELIVERY_FAILED: &str = "delivery_failed";
+/// Baris snapshot peserta dihapus atau dianonimkan sebelum undangan terkirim (TD-2120).
+pub(super) const REASON_PARTICIPANT_REMOVED: &str = "participant_removed";
 
 pub(super) fn repo_error(e: RepoError) -> CorporateError {
     match e {
@@ -300,7 +304,8 @@ pub(in crate::modules::corporate) async fn resend(
                 .await
                 .map_err(repo_error)?
                 .ok_or(CorporateError::NotFound)?;
-            // Peserta di luar snapshot pesanan = tidak ada (KU-03), bukan 3139.
+            // Peserta di luar snapshot pesanan, atau yang barisnya sudah dihapus atau dianonimkan (TD-2120) = tidak ada
+            // (KU-03), bukan 3139: jawaban sama persis, tanpa petunjuk keberadaan.
             let email = repo::snapshot_email(&mut *conn, client_id, order_id, participant_id)
                 .await
                 .map_err(repo_error)?

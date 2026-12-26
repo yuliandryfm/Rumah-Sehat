@@ -262,6 +262,7 @@ async fn list(
 }
 
 /// Detail pendaftaran milik pemanggil (dasar US-403 dan US-406). Kode check-in hanya ada saat "Terkonfirmasi".
+/// Pesanan akun lain dijawab `3001` yang sama dengan "tidak ada" dan percobaannya dicatat E-05 hasil gagal (KU-03).
 #[utoipa::path(
     get,
     path = "/patient/v1/clinic-lab-registrations/{order_id}",

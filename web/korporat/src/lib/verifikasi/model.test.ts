@@ -81,7 +81,7 @@ describe("CSP unggah dokumen (F1-T103, ADR-018)", () => {
   test("satu origin object storage masuk connect-src; tanpa konfigurasi tetap 'self' saja", () => {
     expect(buatCsp("n", false, "https://unggah.contoh.test")).toContain("connect-src 'self' https://unggah.contoh.test;");
     expect(buatCsp("n")).toContain("connect-src 'self';");
-    expect(buatCsp("n", false, "https://unggah.contoh.test")).toContain("img-src 'self';");
+    expect(buatCsp("n", false, "https://unggah.contoh.test")).toContain("img-src 'self' blob:;");
   });
 
   test("negatif: env bukan origin https murni diabaikan (gagal tertutup)", () => {

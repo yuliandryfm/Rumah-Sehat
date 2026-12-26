@@ -1822,3 +1822,80 @@ async fn recording_accepts_only_participants_currently_attended() {
         2
     );
 }
+
+// trace: TD-2122, KEPUTUSAN-3106, US-1914 AC1, AC2. Daftar ringkasan dan ekspornya: peserta terdaftar urut nama, lalu
+// peserta yang tidak lagi terdaftar urut ID peserta (bukan nama); cursor `limit=1` melintasi batas tanpa baris hilang
+// atau berulang.
+#[tokio::test]
+async fn removed_participants_sort_after_registered_ones_in_result_summaries() {
+    let w = world().await;
+    let (c, b, _cs) = w.scheduled_order().await;
+    // ID UUIDv7 naik menurut waktu pembuatan (jeda 2 md): "Zaki" (dianonimkan) ber-ID lebih kecil daripada "Aaron"
+    // (dihapus) walau namanya di belakang.
+    let mut made = Vec::new();
+    for (name, emp) in [
+        ("Zaki Ringkas", "EMP-R4"),
+        ("Dewi Ringkas", "EMP-R3"),
+        ("Budi Ringkas", "EMP-R2"),
+        ("Aaron Ringkas", "EMP-R1"),
+    ] {
+        made.push(w.member(&c, b.order, name, Some(emp)).await);
+        tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+    }
+    let (zaki, dewi, budi, aaron) = (made[0], made[1], made[2], made[3]);
+    assert!(zaki.participant < aaron.participant);
+    sqlx::query("UPDATE app.corporate_order_participant SET anonymized_at = now() WHERE id = $1")
+        .bind(zaki.reference)
+        .execute(&w.owner)
+        .await
+        .unwrap();
+    sqlx::query(
+        "UPDATE app.corporate_order_participant SET deleted_at = now(), delete_reason = 'Uji hapus' WHERE id = $1",
+    )
+    .bind(aaron.reference)
+    .execute(&w.owner)
+    .await
+    .unwrap();
+    let id = |m: Member| m.participant.to_string();
+    let expected = vec![id(budi), id(dewi), id(zaki), id(aaron)];
+
+    let mut seen = Vec::new();
+    let mut cursor: Option<String> = None;
+    for _ in 0..10 {
+        let url = match &cursor {
+            None => format!("{}?limit=1", path_list(b.order)),
+            Some(k) => format!("{}?limit=1&cursor={k}", path_list(b.order)),
+        };
+        let r = w.get("korporat", &c.hr, &url).await;
+        assert_eq!(r.status, 200, "{url} {}", r.body);
+        let d = r.json()["data"].clone();
+        let items = d["items"].as_array().unwrap();
+        assert_eq!(items.len(), 1, "{url} {}", r.body);
+        seen.push(items[0]["participant_id"].as_str().unwrap().to_string());
+        if d["has_more"] == json!(false) {
+            assert_eq!(d["next_cursor"], Value::Null);
+            break;
+        }
+        cursor = Some(d["next_cursor"].as_str().unwrap().to_string());
+    }
+    assert_eq!(seen, expected);
+
+    let r = w.get("korporat", &c.hr, &path_export(b.order)).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let csv = r.json()["data"]["content"].as_str().unwrap().to_string();
+    let lines: Vec<&str> = csv
+        .trim_start_matches('\u{FEFF}')
+        .split("\r\n")
+        .filter(|l| !l.is_empty())
+        .skip(1)
+        .collect();
+    assert_eq!(lines.len(), 4, "{csv}");
+    assert!(lines[0].starts_with("\"Budi Ringkas\","), "{csv}");
+    assert!(lines[1].starts_with("\"Dewi Ringkas\","), "{csv}");
+    for l in &lines[2..] {
+        assert!(
+            l.starts_with("\"Peserta tidak lagi terdaftar\",\"\","),
+            "{csv}"
+        );
+    }
+}

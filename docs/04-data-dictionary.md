@@ -1469,6 +1469,20 @@ Tabel transisi status pesanan per jenis dari PRD §3.6, diisi lewat migrasi data
 
 Constraint: `UQ (order_kind, from_status, to_status)` penuh (bukan partial index), karena sasaran FK dirancang berupa constraint unik (persyaratan ini diverifikasi di Tahap 5 bersama butir §D.4 e); baris yang dirujuk event tidak di-soft delete, dan transisi yang dicabut ditandai soft delete sehingga pustaka transisi menolak transisi baru. Hak role aplikasi: S saja (pengecualian dari kelas Master, karena isinya aturan PRD).
 
+#### A8.14 `order_sweep_cursor` (O)
+
+Posisi kursor job penyapu pesanan: semua pesanan yang dipindai job sampai posisi `(position_updated_at, position_order_id)` (kunci urut `order_state (updated_at, patient_order_id)`, index `ix (status, updated_at)` A8.3) sudah selesai diproses dan tidak dibaca lagi. Kursor pertama: job acuan retensi `consultation_unpaid` untuk pesanan konsultasi "Kedaluwarsa" (ADR-038 butir 5), yang sebelumnya membaca semua pesanan konsultasi kedaluwarsa tiap putaran. Sumber: TD-1380; pola kursor sinkronisasi kelas O ADR-008 (sama dengan A1 `idp_event_cursor`). Dibangun task TD-1380 (migrasi `20261225810000_ordering_sweep_cursor.sql`, KEPUTUSAN-3281/3282); review DBA 2026-12-26 LULUS.
+
+| Kolom | Tipe | Null | Kunci | Sensitivitas | Keterangan |
+| --- | --- | --- | --- | --- | --- |
+| *STD-O* (`id`, `created_at` DEFAULT `now()`) | | | | | |
+| sweep_name | text | tidak | UQ | — | CHECK (`consultation_unpaid_anchor`); kursor baru = migrasi baru |
+| position_updated_at | timestamptz | tidak | | — | `order_state.updated_at` pesanan terakhir yang sudah selesai |
+| position_order_id | uuid | tidak | | — | `order_state.patient_order_id` pesanan itu; sengaja tanpa FK (hanya posisi urut, bukan rujukan) |
+| updated_at | timestamptz | tidak | | — | DEFAULT `now()`; waktu kursor terakhir maju |
+
+Hak role: `rs_app` S, I, U, D; tanpa trigger kelas; tanpa data pribadi. Kursor dimajukan dengan `INSERT … ON CONFLICT (sweep_name) DO UPDATE … WHERE (posisi lama) < (posisi baru)` sehingga tidak pernah mundur (aman untuk beberapa instans worker). Job acuan `consultation_unpaid` hanya memajukan kursor melewati awalan pesanan yang selesai (sesi berakhir dan kedua DEK sesi beracuan) dan sudah mengendap (`updated_at` lebih lama dari jeda teknis 1 jam, jam database), karena `order_state.updated_at` = `now()` awal transaksi kedaluwarsa yang mungkin baru selesai sesudah pindaian.
+
 ### A9. Konsultasi
 
 #### A9.1 `consultation_session` (T)

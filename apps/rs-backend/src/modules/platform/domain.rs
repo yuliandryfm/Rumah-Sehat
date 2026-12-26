@@ -200,6 +200,11 @@ pub enum UploadPurpose {
     /// pemeriksaan konten aktif (ADR-018 butir 6). Satu-satunya tujuan unggahan rekanan ([`Self::partner_upload`]):
     /// slot milik rekanan (`upload_slot.owner_partner_id`, DD A19.5), bukan milik akun.
     LabResultPdf,
+    /// Gambar paket per jenis layanan yang diunggah Super Admin di Master jenis layanan (KEPUTUSAN-1471, TD-580; kolom
+    /// `service_type.image_file_id`). Bucket `public_catalog` (ADR-018 butir 1: foto layanan katalog, tanpa data
+    /// pribadi; bucket tetap privat, disajikan backend), kategori `service_type_image`. Hanya foto JPG/PNG, dikode ulang
+    /// tanpa metadata.
+    ServiceTypeImage,
 }
 
 impl UploadPurpose {
@@ -222,6 +227,7 @@ impl UploadPurpose {
             Self::ComplaintPhoto => LogicalBucket::ClaimEvidence,
             Self::DataExport | Self::DataSubjectRequestEvidence => LogicalBucket::Export,
             Self::LabResultPdf => LogicalBucket::Clinical,
+            Self::ServiceTypeImage => LogicalBucket::PublicCatalog,
         }
     }
 
@@ -240,6 +246,7 @@ impl UploadPurpose {
             Self::DataExport => "data_export",
             Self::DataSubjectRequestEvidence => "data_subject_request_evidence",
             Self::LabResultPdf => "lab_result_pdf",
+            Self::ServiceTypeImage => "service_type_image",
         }
     }
 
@@ -252,7 +259,11 @@ impl UploadPurpose {
     /// perusahaan (F1-T102).
     pub fn allows(self, format: FileFormat) -> bool {
         match self {
-            Self::KtpPhoto | Self::KkPhoto | Self::ContentImage | Self::ComplaintPhoto => {
+            Self::KtpPhoto
+            | Self::KkPhoto
+            | Self::ContentImage
+            | Self::ComplaintPhoto
+            | Self::ServiceTypeImage => {
                 matches!(format, FileFormat::Jpeg | FileFormat::Png)
             }
             Self::CorporateDocument
@@ -631,6 +642,19 @@ mod tests {
         for f in [FileFormat::Jpeg, FileFormat::Png, FileFormat::Pdf] {
             assert!(UploadPurpose::HealthWorkerLicenseDocument.allows(f));
         }
+        // trace: KEPUTUSAN-1471 (gambar paket per jenis layanan: bucket katalog publik, hanya foto, slot milik akun).
+        assert_eq!(
+            UploadPurpose::ServiceTypeImage.bucket(),
+            LogicalBucket::PublicCatalog
+        );
+        assert_eq!(
+            UploadPurpose::ServiceTypeImage.category(),
+            "service_type_image"
+        );
+        assert!(UploadPurpose::ServiceTypeImage.allows(FileFormat::Jpeg));
+        assert!(UploadPurpose::ServiceTypeImage.allows(FileFormat::Png));
+        assert!(!UploadPurpose::ServiceTypeImage.allows(FileFormat::Pdf));
+        assert!(!UploadPurpose::ServiceTypeImage.partner_upload());
         // trace: US-1103 AC1 (foto lampiran keluhan: bucket bukti klaim, kategori sendiri, hanya foto).
         assert_eq!(
             UploadPurpose::ComplaintPhoto.bucket(),

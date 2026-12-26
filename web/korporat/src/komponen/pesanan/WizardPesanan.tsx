@@ -24,6 +24,7 @@ import { KartuPaket } from "../katalog/KartuPaket.tsx";
 import { useSemuaGrup } from "../peserta/useSemuaGrup.ts";
 import { buatKlienGrup, type Grup, type KlienGrup } from "../../lib/grup/klien.ts";
 import { RUTE_DAFTAR_GRUP } from "../../lib/grup/model.ts";
+import { gambarButir, useGambarKatalog } from "../../lib/katalog/gambar.ts";
 import { buatKlienKatalog, type ButirKatalog, type Gagal, type KlienKatalog } from "../../lib/katalog/klien.ts";
 import { SARINGAN_KOSONG, formatRupiah, kelompokkan, saring, teksKapasitas, type SaringanLayanan } from "../../lib/katalog/model.ts";
 import {
@@ -138,6 +139,7 @@ export function WizardPesanan({
   const semuaGrup = useSemuaGrup(apiGrup);
 
   const [daftarPaket, setDaftarPaket] = useState<readonly ButirKatalog[] | null>(null);
+  const petaGambar = useGambarKatalog(katalog, daftarPaket);
   const [galatMuat, setGalatMuat] = useState<Gagal | null>(null);
   const [paketTautanHilang, setPaketTautanHilang] = useState(false);
   const [langkah, setLangkah] = useState(0);
@@ -479,6 +481,7 @@ export function WizardPesanan({
               tautanHilang={paketTautanHilang}
               galat={isianGalat["paket"]}
               pilih={pilihPaket}
+              gambar={petaGambar}
             />
           ) : null}
           {langkah === 1 && paket !== null ? (
@@ -586,6 +589,7 @@ function LangkahPaket({
   tautanHilang,
   galat,
   pilih,
+  gambar,
 }: {
   readonly daftar: readonly ButirKatalog[] | null;
   readonly galatMuat: Gagal | null;
@@ -593,6 +597,8 @@ function LangkahPaket({
   readonly tautanHilang: boolean;
   readonly galat: string | undefined;
   readonly pilih: (b: ButirKatalog) => void;
+  /** URL objek gambar paket per `image_url` (KEPUTUSAN-1471). */
+  readonly gambar: ReadonlyMap<string, string>;
 }) {
   const [saringan, setSaringan] = useState<SaringanLayanan>(SARINGAN_KOSONG);
   if (galatMuat !== null) return <Alert variant="danger" title="Layanan tidak dapat dimuat">{galatMuat.pesan}</Alert>;
@@ -662,6 +668,7 @@ function LangkahPaket({
                     <KartuPaket
                       butir={b}
                       headingLevel={4}
+                      imageUrl={gambarButir(gambar, b)}
                       pengganti={<SeniLayanan jenis={b.package_kind} />}
                       aksi={
                         <Button

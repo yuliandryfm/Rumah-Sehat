@@ -1,0 +1,50 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT s.patient_order_id AS order_id, s.updated_at,\n                  (s.updated_at <= now() - make_interval(secs => $4::double precision)) AS \"settled!\"\n             FROM app.order_state s\n             JOIN app.patient_order o ON o.id = s.patient_order_id\n            WHERE s.status = 'expired' AND o.order_kind = 'consultation'\n              AND ($1::timestamptz IS NULL OR (s.updated_at, s.patient_order_id) > ($1::timestamptz, $2::uuid))\n            ORDER BY s.updated_at, s.patient_order_id\n            LIMIT $3",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "order_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "order_state",
+            "name": "patient_order_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "updated_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "order_state",
+            "name": "updated_at"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "settled!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Timestamptz",
+        "Uuid",
+        "Int8",
+        "Float8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      null
+    ]
+  },
+  "hash": "75b07dd9c3b3569ca9bf5a6b7d794ce8164ab29879ffef30bddd0e821478e2c2"
+}

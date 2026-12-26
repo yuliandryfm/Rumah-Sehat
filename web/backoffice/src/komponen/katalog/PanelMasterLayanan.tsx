@@ -19,6 +19,7 @@ import {
   type PerlakuanPpn,
 } from "../../lib/katalog/model.ts";
 import { DialogAlasan } from "../cms/DialogAlasan.tsx";
+import { DialogGambarPaket, GambarMini, useGambarJenis } from "./GambarPaket.tsx";
 import { Halaman } from "../Halaman.tsx";
 
 export interface PanelMasterLayananProps {
@@ -68,6 +69,7 @@ export function PanelMasterLayanan({ csrfToken, superAdmin, keuangan, klien }: P
   const [pilihanPpn, setPilihanPpn] = useState<PerlakuanPpn | null>(null);
   const [galatPpn, setGalatPpn] = useState<string | null>(null);
   const [belumPilih, setBelumPilih] = useState(false);
+  const [gambar, setGambar] = useState<JenisLayanan | null>(null);
 
   const muat = useCallback(async () => {
     const h = await api.daftarJenis();
@@ -82,6 +84,10 @@ export function PanelMasterLayanan({ csrfToken, superAdmin, keuangan, klien }: P
   useEffect(() => {
     void muat();
   }, [muat]);
+
+  const petaGambar = useGambarJenis(api, daftar);
+  const urlGambar = (j: JenisLayanan): string | undefined =>
+    typeof j.image_id === "string" ? petaGambar.get(j.image_id) : undefined;
 
   const mulaiUbah = (j: JenisLayanan) => {
     setUbahId(j.service_type_id);
@@ -178,8 +184,8 @@ export function PanelMasterLayanan({ csrfToken, superAdmin, keuangan, klien }: P
       bantu={
         <>
           Daftar jenis layanan milik Ruang Sehat. Rekanan memilih dari daftar ini; jenis yang ditandai paket korporat
-          tampil di katalog HR perusahaan. Tanda PPN (kena atau bebas) diatur Keuangan; jenis layanan yang belum ditandai
-          tidak tampil di katalog HR dan belum dapat dipesan.
+          tampil di katalog HR perusahaan, dengan gambar paket yang diunggah Super Admin bila ada. Tanda PPN (kena atau
+          bebas) diatur Keuangan; jenis layanan yang belum ditandai tidak tampil di katalog HR dan belum dapat dipesan.
         </>
       }
     >
@@ -278,6 +284,9 @@ export function PanelMasterLayanan({ csrfToken, superAdmin, keuangan, klien }: P
                 <th scope="col" className="bo-dp-opsional">
                   Kode
                 </th>
+                <th scope="col" className="bo-dp-opsional">
+                  Gambar
+                </th>
                 <th scope="col">Nama</th>
                 <th scope="col" className="bo-dp-opsional">
                   Jenis paket korporat
@@ -290,6 +299,9 @@ export function PanelMasterLayanan({ csrfToken, superAdmin, keuangan, klien }: P
               {daftar.map((j) => (
                 <tr key={j.service_type_id}>
                   <td className="bo-dp-opsional">{j.code}</td>
+                  <td className="bo-dp-opsional">
+                    <GambarMini url={urlGambar(j)} />
+                  </td>
                   <td>
                     {j.name}
                     {/* Ponsel (TD-341): kolom Kode dan Jenis paket disembunyikan supaya PPN dan Aksi tetap terlihat. */}
@@ -331,6 +343,17 @@ export function PanelMasterLayanan({ csrfToken, superAdmin, keuangan, klien }: P
                         }}
                       >
                         Ubah
+                      </Button>
+                      <Button
+                        variant="secondary"
+                        aria-label={`Gambar paket ${j.name}`}
+                        onClick={() => {
+                          setGalatAksi(null);
+                          setInfo(null);
+                          setGambar(j);
+                        }}
+                      >
+                        Gambar
                       </Button>
                       <Button
                         variant="secondary"
@@ -400,6 +423,22 @@ export function PanelMasterLayanan({ csrfToken, superAdmin, keuangan, klien }: P
             </Alert>
           )}
         </Dialog>
+      )}
+
+      {gambar === null ? null : (
+        <DialogGambarPaket
+          jenis={gambar}
+          urlSekarang={urlGambar(gambar)}
+          api={api}
+          onTutup={() => {
+            setGambar(null);
+          }}
+          onSelesai={(pesan) => {
+            setGambar(null);
+            setInfo(pesan);
+            void muat();
+          }}
+        />
       )}
 
       {hapus === null ? null : (

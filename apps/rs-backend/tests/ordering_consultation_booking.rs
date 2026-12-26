@@ -1528,6 +1528,44 @@ async fn anchors_of(w: &World, order: Uuid) -> Vec<(String, time::OffsetDateTime
     .unwrap()
 }
 
+/// Kunci kursor job acuan `consultation_unpaid` untuk pesanan `order`: `(order_state.updated_at, patient_order_id)`.
+async fn sweep_key(w: &World, order: Uuid) -> (time::OffsetDateTime, Uuid) {
+    let at: time::OffsetDateTime =
+        sqlx::query_scalar("SELECT updated_at FROM app.order_state WHERE patient_order_id = $1")
+            .bind(order)
+            .fetch_one(&w.owner)
+            .await
+            .unwrap();
+    (at, order)
+}
+
+/// Posisi kursor job acuan `consultation_unpaid` (TD-1380).
+async fn unpaid_anchor_cursor(w: &World) -> Option<(time::OffsetDateTime, Uuid)> {
+    sqlx::query_as(
+        "SELECT position_updated_at, position_order_id FROM app.order_sweep_cursor \
+          WHERE sweep_name = 'consultation_unpaid_anchor'",
+    )
+    .fetch_optional(&w.owner)
+    .await
+    .unwrap()
+}
+
+/// Meletakkan kursor job acuan `consultation_unpaid` di `position` tanpa syarat (hanya test; boleh mundur).
+async fn put_unpaid_anchor_cursor(w: &World, position: (time::OffsetDateTime, Uuid)) {
+    sqlx::query(
+        "INSERT INTO app.order_sweep_cursor (id, sweep_name, position_updated_at, position_order_id) \
+         VALUES ($1, 'consultation_unpaid_anchor', $2, $3) \
+         ON CONFLICT (sweep_name) DO UPDATE \
+            SET position_updated_at = EXCLUDED.position_updated_at, position_order_id = EXCLUDED.position_order_id",
+    )
+    .bind(new_id())
+    .bind(position.0)
+    .bind(position.1)
+    .execute(&w.owner)
+    .await
+    .unwrap();
+}
+
 /// Kunci proyeksi status pesanan `order` dipegang transaksi pemilik skema sampai transaksi itu di-rollback.
 async fn hold_order_lock(w: &World, order: Uuid) -> sqlx::Transaction<'static, sqlx::Postgres> {
     let mut tx = w.owner.begin().await.unwrap();
@@ -1637,8 +1675,9 @@ async fn booking_reads_the_clock_again_after_locking_the_slot() {
     assert_eq!(expires_at - created_at, time::Duration::minutes(30));
 }
 
-// trace: TD-1301, TD-1315, ADR-038 butir 5 (KEPUTUSAN-2286): acuan consultation_unpaid untuk pesanan "Kedaluwarsa" tanpa
-// bayar hanya sesudah scheduled_end_at; pesanan yang dikunci dilewati; ditulis sekali (putaran ulang tanpa efek), dengan
+// trace: TD-1301, TD-1315, ADR-038 butir 5 (KEPUTUSAN-2286), TD-1380 (kursor: pesanan di belakang kursor tidak
+// dibaca lagi, kursor maju melewati pesanan yang selesai dan tidak mundur): acuan consultation_unpaid untuk pesanan
+// "Kedaluwarsa" tanpa bayar hanya sesudah scheduled_end_at; pesanan yang dikunci dilewati; ditulis sekali (putaran ulang tanpa efek), dengan
 // waktu event "Kedaluwarsa"; pesanan Terkonfirmasi tidak pernah diberi acuan; acuan pembatalan tidak disentuh; dana yang
 // masuk sesudah acuan = late_unavailable tanpa tangkapan (US-802 AC5 hanya sebelum batas konfirmasi B <= akhir sesi)
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1675,7 +1714,7 @@ async fn expired_unpaid_sessions_are_anchored_only_after_they_end() {
     .unwrap();
 
     // Sesi belum berakhir: tanpa acuan (konfirmasi terlambat masih mungkin sampai B).
-    let r = sweep_consultation_unpaid_anchors(&w.app, &SystemClock, 50)
+    let r = sweep_consultation_unpaid_anchors(&w.app, &SystemClock, 50, Duration::ZERO)
         .await
         .unwrap();
     assert_eq!(r.failed, 0, "{r:?}");
@@ -1685,7 +1724,7 @@ async fn expired_unpaid_sessions_are_anchored_only_after_they_end() {
     let lock = hold_order_lock(&w, order_a).await;
     let r = tokio::time::timeout(
         Duration::from_secs(10),
-        sweep_consultation_unpaid_anchors(&w.app, &after_end(), 50),
+        sweep_consultation_unpaid_anchors(&w.app, &after_end(), 50, Duration::ZERO),
     )
     .await
     .expect("job menunggu kunci pesanan (harus SKIP LOCKED)")
@@ -1694,19 +1733,34 @@ async fn expired_unpaid_sessions_are_anchored_only_after_they_end() {
     assert!(anchors_of(&w, order_a).await.is_empty());
     lock.rollback().await.unwrap();
 
+    // TD-1380: pesanan di belakang kursor tidak dibaca lagi. Kursor diletakkan tepat di A (seolah A sudah selesai): putaran
+    // tidak menyentuh A walau sesinya berakhir dan DEK-nya belum beracuan, dan kursor tidak mundur.
+    let a_key = sweep_key(&w, order_a).await;
+    put_unpaid_anchor_cursor(&w, a_key).await;
+    let r = sweep_consultation_unpaid_anchors(&w.app, &after_end(), 50, Duration::ZERO)
+        .await
+        .unwrap();
+    assert_eq!(r.failed, 0, "{r:?}");
+    assert!(anchors_of(&w, order_a).await.is_empty());
+    assert!(unpaid_anchor_cursor(&w).await.unwrap() >= a_key);
+    // Kursor dipindah tepat sebelum A (hanya test; aplikasi tidak pernah memundurkan kursor).
+    put_unpaid_anchor_cursor(&w, (a_key.0 - time::Duration::microseconds(1), a_key.1)).await;
+
     // Sesudah kunci lepas: kedua DEK beracuan consultation_unpaid pada waktu event "Kedaluwarsa"; halaman kecil (1)
     // menguji pemindaian berhalaman.
-    let r = sweep_consultation_unpaid_anchors(&w.app, &after_end(), 1)
+    let r = sweep_consultation_unpaid_anchors(&w.app, &after_end(), 1, Duration::ZERO)
         .await
         .unwrap();
     assert!(r.anchored >= 1 && r.failed == 0, "{r:?}");
+    // A selesai dan mengendap (jeda 0): kursor maju melewatinya, sehingga putaran berikutnya mulai sesudah A.
+    assert!(unpaid_anchor_cursor(&w).await.unwrap() >= a_key);
     let expected = vec![
         ("consultation_unpaid".to_string(), expired_at),
         ("consultation_unpaid".to_string(), expired_at),
     ];
     assert_eq!(anchors_of(&w, order_a).await, expected);
     // Putaran ulang tanpa efek dan tanpa galat (acuan sekali-isi tidak ditulis dua kali).
-    let r = sweep_consultation_unpaid_anchors(&w.app, &after_end(), 50)
+    let r = sweep_consultation_unpaid_anchors(&w.app, &after_end(), 50, Duration::ZERO)
         .await
         .unwrap();
     assert_eq!(r.failed, 0, "{r:?}");
@@ -1766,7 +1820,7 @@ async fn expired_unpaid_sessions_are_anchored_only_after_they_end() {
     let cancelled = anchors_of(&w, order_c).await;
     assert_eq!(cancelled.len(), 2);
 
-    let r = sweep_consultation_unpaid_anchors(&w.app, &after_end(), 50)
+    let r = sweep_consultation_unpaid_anchors(&w.app, &after_end(), 50, Duration::ZERO)
         .await
         .unwrap();
     assert_eq!(r.failed, 0, "{r:?}");
@@ -1996,6 +2050,105 @@ async fn patient_sees_consultation_history_for_self_and_family_but_never_for_ano
     // Anggota keluarga yang dihapus tetap milik akun lain bagi q: 3001.
     let r = w.history(&q, &format!("care_recipient_id={child}")).await;
     assert_eq!((r.status, rc(&r).as_str()), (404, "3001"));
+}
+
+// trace: TD-1907, KEPUTUSAN-2810 [USER] (US-310 AC1): tanpa saringan status, riwayat menyembunyikan pesanan yang tidak
+// jadi dibayar (Kedaluwarsa; Dibatalkan pasien sebelum bayar); batal sesudah bayar tetap tampil; saringan status
+// eksplisit tetap menampilkan keduanya; cursor tetap benar melewati pesanan tersembunyi (juga cursor yang menunjuk
+// pesanan tersembunyi)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn history_hides_orders_that_were_never_paid_unless_their_status_is_asked_for() {
+    let w = world(Some(LIMITS)).await;
+    let p = w.patient().await;
+    let mut hw = Vec::new();
+    for _ in 0..5 {
+        hw.push(w.health_worker("doctor", 365).await);
+    }
+    // Urutan dibuat (lama ke baru): terkonfirmasi, kedaluwarsa, batal sesudah bayar, batal sebelum bayar, menunggu bayar.
+    let (confirmed, _) = w.confirmed(&p, &hw[0], 3 * 24 * 60).await;
+    let slot = w.slot(hw[1].health_worker_id, 120).await;
+    let expired = order_of(&w.book(&p, hw[1].health_worker_id, slot).await);
+    w.elapse_hold(expired).await;
+    match expire_unpaid_registration(&w.app, &SystemClock, expired)
+        .await
+        .unwrap()
+    {
+        UnpaidExpiry::Expired { .. } => {}
+        other => panic!("kedaluwarsa: {other:?}"),
+    }
+    assert_eq!(w.status(expired).await.0, "expired");
+    let (paid_cancel, _) = w.confirmed(&p, &hw[2], 3 * 24 * 60).await;
+    let r = w.cancel_paid(&p, paid_cancel, json!(PRICE)).await;
+    assert_eq!((r.status, rc(&r).as_str()), (200, "0000"), "{}", r.body);
+    let slot = w.slot(hw[3].health_worker_id, 120).await;
+    let unpaid_cancel = order_of(&w.book(&p, hw[3].health_worker_id, slot).await);
+    let r = w
+        .post(
+            &p,
+            &format!("{BOOK}/{unpaid_cancel}/cancel"),
+            None,
+            &json!({}),
+        )
+        .await;
+    assert_eq!((r.status, rc(&r).as_str()), (200, "0000"), "{}", r.body);
+    for o in [paid_cancel, unpaid_cancel] {
+        assert_eq!(w.status(o).await.0, "cancelled_by_patient");
+    }
+    let slot = w.slot(hw[4].health_worker_id, 120).await;
+    let awaiting = order_of(&w.book(&p, hw[4].health_worker_id, slot).await);
+    let ids = |v: &[Uuid]| v.iter().map(|o| o.to_string()).collect::<Vec<_>>();
+
+    // Bawaan: tanpa pesanan yang tidak jadi dibayar.
+    let r = w.history(&p, "").await;
+    assert_eq!((r.status, rc(&r).as_str()), (200, "0000"), "{}", r.body);
+    assert_eq!(history_orders(&r), ids(&[awaiting, paid_cancel, confirmed]));
+    assert_eq!(r.json()["data"]["has_more"], false);
+
+    // Saringan eksplisit tetap menampilkannya; "Dibatalkan pasien" memuat batal sebelum dan sesudah bayar.
+    let r = w.history(&p, "status=expired").await;
+    assert_eq!(history_orders(&r), ids(&[expired]));
+    let r = w.history(&p, "status=cancelled_by_patient").await;
+    assert_eq!(history_orders(&r), ids(&[unpaid_cancel, paid_cancel]));
+    let r = w.history(&p, "status=awaiting_payment").await;
+    assert_eq!(history_orders(&r), ids(&[awaiting]));
+
+    // Cursor: limit 1 melangkah melewati pesanan tersembunyi tanpa halaman kosong atau item yang hilang.
+    let mut seen = Vec::new();
+    let mut query = "limit=1".to_string();
+    loop {
+        let r = w.history(&p, &query).await;
+        assert_eq!((r.status, rc(&r).as_str()), (200, "0000"), "{}", r.body);
+        let page = history_orders(&r);
+        assert_eq!(page.len(), 1, "{}", r.body);
+        seen.extend(page);
+        if r.json()["data"]["has_more"] == false {
+            assert!(r.json()["data"]["next_cursor"].is_null(), "{}", r.body);
+            break;
+        }
+        let cursor = r.json()["data"]["next_cursor"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        query = format!("limit=1&cursor={cursor}");
+    }
+    assert_eq!(seen, ids(&[awaiting, paid_cancel, confirmed]));
+    let r = w.history(&p, "limit=2").await;
+    assert_eq!(history_orders(&r), ids(&[awaiting, paid_cancel]));
+    assert_eq!(r.json()["data"]["has_more"], true);
+    // Cursor yang menunjuk pesanan tersembunyi tetap sah: lanjut dari posisinya.
+    let r = w.history(&p, &format!("cursor={unpaid_cancel}")).await;
+    assert_eq!(history_orders(&r), ids(&[paid_cancel, confirmed]));
+    let r = w.history(&p, &format!("cursor={expired}")).await;
+    assert_eq!(history_orders(&r), ids(&[confirmed]));
+    // Saringan eksplisit dengan cursor.
+    let r = w
+        .history(
+            &p,
+            &format!("status=cancelled_by_patient&limit=1&cursor={unpaid_cancel}"),
+        )
+        .await;
+    assert_eq!(history_orders(&r), ids(&[paid_cancel]));
+    assert_eq!(r.json()["data"]["has_more"], false);
 }
 
 // --- TD-1604 (pembatalan sesudah bayar), TD-1581 (3207, 3219), TD-1642 (E-05 detail akun lain) ---

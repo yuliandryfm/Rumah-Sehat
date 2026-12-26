@@ -202,6 +202,11 @@ struct Env {
     worker: IdpWorker,
     addr: SocketAddr,
     keys: TestKeys,
+    /// Jam DB (`now()::text`) sesudah pembersihan job di `start`: batas bawah `created_at` baris outbox dan job
+    /// milik test ini. DB efemeral dipakai bersama semua suite (dan run ulang), jadi pemeriksaan outbox dan
+    /// hitungan job tidak boleh global (TD-2161). Semua transaksi test dimulai sesudah titik ini, dan
+    /// `created_at` keduanya `DEFAULT now()` (awal transaksi), jadi setiap baris yang dibuat test ini tercakup.
+    since: String,
 }
 
 struct Admin {
@@ -229,6 +234,10 @@ async fn start() -> Env {
     .execute(&pool)
     .await
     .unwrap();
+    let since: String = sqlx::query_scalar("SELECT now()::text")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
     let kc: S = Arc::new(Kc::default());
     let router = Router::new().fallback(any).with_state(kc.clone());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -282,7 +291,15 @@ async fn start() -> Env {
         worker,
         addr,
         keys,
+        since,
     }
+}
+
+/// ID sesi Keycloak tiruan yang unik per run. Pencabutan (`app.session_revocation`) dikunci per ID sesi saja,
+/// seperti ID sesi Keycloak sungguhan yang unik global; literal tetap membuat run ulang di DB yang sama melihat
+/// pencabutan run sebelumnya (sesi hilang dari daftar, `revoked` benar tanpa aksi) (TD-2161).
+fn unique_sid(tag: &str) -> String {
+    format!("{tag}-{}", random_hex(8))
 }
 
 fn rc(r: &Resp) -> String {
@@ -384,12 +401,17 @@ impl Env {
         );
     }
 
+    /// Job antre jenis `kind` yang dibuat sejak `start` test ini (semua akun test ini, bukan suite lain).
     async fn queued(&self, kind: IdpJobKind) -> i64 {
-        sqlx::query_scalar("SELECT count(*) FROM app.job WHERE job_type = $1 AND status = 'queued'")
-            .bind(kind.job_type())
-            .fetch_one(&self.pool)
-            .await
-            .unwrap()
+        sqlx::query_scalar(
+            "SELECT count(*) FROM app.job WHERE job_type = $1 AND status = 'queued' \
+             AND created_at >= $2::timestamptz",
+        )
+        .bind(kind.job_type())
+        .bind(&self.since)
+        .fetch_one(&self.pool)
+        .await
+        .unwrap()
     }
 
     async fn cleanup_jobs(&self, kind: &str) {
@@ -446,11 +468,17 @@ impl Env {
             .unwrap()
     }
 
+    /// Semua payload outbox yang dibuat sejak `start` test ini, apa pun akunnya: pemeriksaan ketiadaan rahasia
+    /// mencakup setiap baris yang dihasilkan test ini, tanpa baris suite lain atau run sebelumnya (TD-2161).
     async fn outbox(&self) -> Vec<Value> {
-        sqlx::query_scalar("SELECT payload FROM app.audit_outbox ORDER BY occurred_at, id")
-            .fetch_all(&self.relay)
-            .await
-            .unwrap()
+        sqlx::query_scalar(
+            "SELECT payload FROM app.audit_outbox WHERE created_at >= $1::timestamptz \
+             ORDER BY occurred_at, id",
+        )
+        .bind(&self.since)
+        .fetch_all(&self.relay)
+        .await
+        .unwrap()
     }
 }
 
@@ -463,8 +491,13 @@ fn end_path(sid: &str) -> String {
 async fn admin_lists_and_ends_own_sessions() {
     let _g = SERIAL.lock().await;
     let env = start().await;
+    let (sb, sc, sd) = (
+        unique_sid("sesi-adm-b"),
+        unique_sid("sesi-adm-c"),
+        unique_sid("sesi-adm-d"),
+    );
     let a = env
-        .admin(&["verifier", "finance"], &["sesi-adm-b", "sesi-adm-c"])
+        .admin(&["verifier", "finance"], &[sb.as_str(), sc.as_str()])
         .await;
     let me = env.token(&a, None);
 
@@ -522,12 +555,12 @@ async fn admin_lists_and_ends_own_sessions() {
     }
 
     // Sebelum diakhiri, token sesi-adm-b berlaku untuk Back Office.
-    let b_token = env.token_sid(&a, "sesi-adm-b", None);
+    let b_token = env.token_sid(&a, &sb, None);
     assert_eq!(env.call("GET", ME, &b_token).await.status, 200);
 
     // AC2: akhiri sesi-adm-b dengan autentikasi ulang baru.
     let fresh = env.token(&a, Some(30));
-    let r = env.call("DELETE", &end_path("sesi-adm-b"), &fresh).await;
+    let r = env.call("DELETE", &end_path(&sb), &fresh).await;
     common::assert_envelope("DELETE", END_ONE, &r);
     assert_eq!(r.status, 202, "{}", r.body);
     common::assert_sukses("DELETE", "/backoffice/v1/me/sessions/{session_id}");
@@ -535,31 +568,27 @@ async fn admin_lists_and_ends_own_sessions() {
     // Seketika: permintaan berikutnya dengan token sesi itu ditolak 401 2001 (BFF lalu mengakhiri sesi web, AC6).
     let r = env.call("GET", ME, &b_token).await;
     assert_eq!((r.status, rc(&r).as_str()), (401, "2001"), "{}", r.body);
-    assert!(env.revoked("sesi-adm-b").await);
+    assert!(env.revoked(&sb).await);
     let ids: Vec<String> = env.call("GET", &path, &me).await.json()["data"]["sessions"]
         .as_array()
         .unwrap()
         .iter()
         .map(|s| s["session_id"].as_str().unwrap().to_string())
         .collect();
-    assert!(!ids.contains(&"sesi-adm-b".to_string()), "{ids:?}");
+    assert!(!ids.contains(&sb), "{ids:?}");
     // Worker: periksa kepemilikan di Keycloak realm admin lalu DELETE.
     env.run(IdpJobKind::EndSession).await;
-    assert_eq!(env.kc.count("DELETE", &format!("{SESSIONS}sesi-adm-b")), 1);
-    assert!(
-        !env.kc
-            .sessions(&a.subject)
-            .contains(&"sesi-adm-b".to_string())
-    );
+    assert_eq!(env.kc.count("DELETE", &format!("{SESSIONS}{sb}")), 1);
+    assert!(!env.kc.sessions(&a.subject).contains(&sb));
 
     // AC3: akhiri semua sesi lain; sesi-adm-d muncul sesudah daftar dibuat (tetap diakhiri worker).
-    env.kc.add_session(&a.subject, "sesi-adm-d", IP_OTHER);
+    env.kc.add_session(&a.subject, &sd, IP_OTHER);
     let r = env.call("POST", END_OTHERS, &fresh).await;
     common::assert_envelope("POST", END_OTHERS, &r);
     assert_eq!(r.status, 202, "{}", r.body);
     common::assert_sukses("POST", "/backoffice/v1/me/sessions/end-others");
     assert_eq!(r.json()["data"]["ended_sessions"], 1);
-    let c_token = env.token_sid(&a, "sesi-adm-c", None);
+    let c_token = env.token_sid(&a, &sc, None);
     let r = env.call("GET", ME, &c_token).await;
     assert_eq!((r.status, rc(&r).as_str()), (401, "2001"));
     assert_eq!(
@@ -570,8 +599,8 @@ async fn admin_lists_and_ends_own_sessions() {
     env.run(IdpJobKind::EndOtherSessions).await;
     assert_eq!(env.kc.sessions(&a.subject), vec![MY_SESSION.to_string()]);
     assert_eq!(env.kc.count("DELETE", MY_SESSION), 0);
-    assert!(env.revoked("sesi-adm-d").await);
-    let d_token = env.token_sid(&a, "sesi-adm-d", None);
+    assert!(env.revoked(&sd).await);
+    let d_token = env.token_sid(&a, &sd, None);
     let r = env.call("GET", ME, &d_token).await;
     assert_eq!((r.status, rc(&r).as_str()), (401, "2001"));
     assert_eq!(env.call("GET", ME, &me).await.status, 200);
@@ -608,7 +637,15 @@ async fn admin_lists_and_ends_own_sessions() {
         .map(Value::to_string)
         .collect::<Vec<_>>()
         .join("\n");
+    // ID sesi lengkap run ini dan awalannya: awalan tetap menangkap ID sesi yang terpotong.
+    assert!(
+        !stored.is_empty(),
+        "outbox test ini kosong: pemeriksaan rahasia tidak bermakna"
+    );
     for secret in [
+        sb.as_str(),
+        sc.as_str(),
+        sd.as_str(),
         "sesi-adm-b",
         "sesi-adm-c",
         "sesi-adm-d",
@@ -754,7 +791,8 @@ async fn admin_session_actions_are_rate_limited_per_account() {
     let env = start().await;
     let budget = rs_backend::modules::identity::api::SESSION_ACTION_BUDGET.per_source;
     let a = env.admin(&["content"], &["sesi-laju-adm"]).await;
-    let b = env.admin(&["auditor"], &["sesi-laju-adm-b"]).await;
+    let b_sid = unique_sid("sesi-laju-adm-b");
+    let b = env.admin(&["auditor"], &[b_sid.as_str()]).await;
     let me = env.token(&a, None);
 
     let mut list_id = String::new();
@@ -806,13 +844,9 @@ async fn admin_session_actions_are_rate_limited_per_account() {
     env.run(IdpJobKind::ListSessions).await;
     env.run(IdpJobKind::ListSessions).await;
     let r = env
-        .call(
-            "DELETE",
-            &end_path("sesi-laju-adm-b"),
-            &env.token(&b, Some(30)),
-        )
+        .call("DELETE", &end_path(&b_sid), &env.token(&b, Some(30)))
         .await;
     assert_eq!(r.status, 202, "{}", r.body);
-    assert!(env.revoked("sesi-laju-adm-b").await);
+    assert!(env.revoked(&b_sid).await);
     env.cleanup_jobs(IdpJobKind::EndSession.job_type()).await;
 }

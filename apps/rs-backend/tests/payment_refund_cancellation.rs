@@ -2358,3 +2358,272 @@ async fn another_accounts_cancellation_attempts_are_not_found_and_recorded_as_fa
     assert_eq!((w.holds(o.id).await, w.refund_count(o.id).await), (1, 0));
     assert_eq!(w.notices(o.id).await, (vec![], vec![]));
 }
+
+/// Kunci proyeksi status pesanan `order` dipegang transaksi pemilik skema sampai transaksi itu di-rollback; mengembalikan
+/// transaksi dan PID backend pemegang kunci.
+async fn hold_order_lock(
+    w: &World,
+    order: Uuid,
+) -> (sqlx::Transaction<'static, sqlx::Postgres>, i32) {
+    let mut tx = w.owner.begin().await.unwrap();
+    let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+    sqlx::query("SELECT 1 FROM app.order_state WHERE patient_order_id = $1 FOR UPDATE")
+        .bind(order)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    (tx, pid)
+}
+
+/// Jumlah backend yang sedang menunggu kunci milik `holder` (`pg_blocking_pids`).
+async fn blocked_by(w: &World, holder: i32) -> i64 {
+    sqlx::query_scalar(
+        "SELECT count(*) FROM pg_stat_activity a WHERE $1 = ANY (pg_blocking_pids(a.pid))",
+    )
+    .bind(holder)
+    .fetch_one(&w.owner)
+    .await
+    .unwrap()
+}
+
+// trace: TD-1940 (pembatalan sesudah bayar), TD-2100 (pembatalan sebelum bayar); pola TD-1309: pemilik ada di kueri kunci,
+// sehingga akun lain mendapat 404 3001 seketika walau pesanan pemiliknya sedang dikunci transaksi lain, tidak pernah
+// menunggu kunci itu (pg_blocking_pids), dan pesanan pemilik tidak berubah; pemilik tetap dapat membatalkan
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn another_accounts_cancellations_never_lock_the_owners_order() {
+    let _serial = SERIAL.lock().await;
+    let w = world().await;
+    let paid = w.order(now() + Duration::hours(72), Fate::Confirmed).await;
+    let unpaid = w
+        .order(now() + Duration::hours(72), Fate::AwaitingPayment)
+        .await;
+    let stranger = w.order(now() + Duration::hours(72), Fate::Confirmed).await;
+
+    let auth = World::bearer(&stranger);
+    let headers = [auth.as_str()];
+    for (o, path, body) in [
+        (
+            &paid,
+            format!("{BOOK}/{}/cancel-paid", paid.id),
+            json!({"accepted_refund_idr": SERVICE_IDR}),
+        ),
+        (&unpaid, format!("{BOOK}/{}/cancel", unpaid.id), json!({})),
+    ] {
+        let before = w.status(o.id).await;
+        let (lock, holder) = hold_order_lock(&w, o.id).await;
+        let watch = async {
+            // Selama permintaan akun lain berjalan, tidak ada backend yang menunggu kunci pesanan pemilik.
+            let mut waited = 0_i64;
+            for _ in 0..20 {
+                waited = waited.max(blocked_by(&w, holder).await);
+                tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+            }
+            waited
+        };
+        let request = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            common::request_json(w.addr, "POST", &path, &headers, &body),
+        );
+        let (r, waited) = tokio::join!(request, watch);
+        let r = r.unwrap_or_else(|_| panic!("{path}: akun lain menunggu kunci pesanan pemiliknya"));
+        assert_eq!(
+            (r.status, rc(&r).as_str()),
+            (404, "3001"),
+            "{path}: {}",
+            r.body
+        );
+        assert_eq!(
+            waited, 0,
+            "{path}: akun lain menunggu kunci pesanan pemiliknya"
+        );
+        lock.rollback().await.unwrap();
+        assert_eq!(w.status(o.id).await, before, "{path}");
+    }
+    assert_eq!(w.refund_count(paid.id).await, 0);
+    assert_eq!(w.holds(unpaid.id).await, 1);
+
+    // Pemilik tetap dapat membatalkan keduanya.
+    let r = w.cancel_paid(&paid, SERVICE_IDR).await;
+    assert_eq!((r.status, rc(&r).as_str()), (200, "0000"), "{}", r.body);
+    let r = common::request_json(
+        w.addr,
+        "POST",
+        &format!("{BOOK}/{}/cancel", unpaid.id),
+        &[&World::bearer(&unpaid)],
+        &json!({}),
+    )
+    .await;
+    assert_eq!((r.status, rc(&r).as_str()), (200, "0000"), "{}", r.body);
+    assert_eq!(r.json()["data"]["status"], "cancelled_by_patient");
+}
+
+// trace: TD-1941; KU-03 (detail pendaftaran akun lain = 404 3001 identik dengan ID yang tidak ada), E-05 hasil gagal
+// atas pesanan itu (objek `patient_order`, subjek penerima layanannya, pelaku akun pemanggil; pola KEPUTUSAN-2862);
+// ID yang tidak ada, ID bukan UUID, dan detail milik sendiri tidak mencatat E-05 hasil gagal
+#[tokio::test]
+async fn another_accounts_registration_detail_is_not_found_and_recorded_as_failed_e05() {
+    let _serial = SERIAL.lock().await;
+    let w = world().await;
+    let o = w.order(now() + Duration::hours(72), Fate::Confirmed).await;
+    let stranger = w.order(now() + Duration::hours(72), Fate::Confirmed).await;
+    let missing = new_id();
+    let strip = |r: &Resp| {
+        let mut v = r.json();
+        v["metadata"]["correlation_id"] = Value::Null;
+        v
+    };
+
+    // Pemilik membuka detailnya sendiri.
+    assert_eq!(w.detail(&o).await["status"], "confirmed");
+
+    let foreign = w
+        .get(Some(&stranger.token), &format!("{BOOK}/{}", o.id))
+        .await;
+    let none = w
+        .get(Some(&stranger.token), &format!("{BOOK}/{missing}"))
+        .await;
+    let malformed = w
+        .get(Some(&stranger.token), &format!("{BOOK}/bukan-uuid"))
+        .await;
+    for r in [&foreign, &none, &malformed] {
+        assert_eq!((r.status, rc(r).as_str()), (404, "3001"), "{}", r.body);
+        assert_eq!(r.header("cache-control"), foreign.header("cache-control"));
+    }
+    assert_eq!(strip(&foreign), strip(&none));
+    assert!(!foreign.body.contains(&o.id.to_string()));
+
+    let failures = |events: Vec<Value>| -> Vec<Value> {
+        events
+            .into_iter()
+            .filter(|e| e["outcome"] == "failure")
+            .collect()
+    };
+    let mut events = Vec::new();
+    for _ in 0..100 {
+        events = failures(w.e05_of_object(o.id).await);
+        if !events.is_empty() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert_eq!(events.len(), 1, "{events:?}");
+    let e = &events[0];
+    audit_support::assert_event_complete(e, "e_05");
+    assert_eq!(e["outcome_reason_code"], "access_denied", "{e}");
+    assert_eq!(e["object_type"], "patient_order", "{e}");
+    assert_eq!(
+        e["actor_account_id"],
+        stranger.account.hyphenated().to_string()
+    );
+    assert_eq!(
+        e["subjects"][0]["subject_id"],
+        w.recipient_of(o.id).await.hyphenated().to_string()
+    );
+    // ID yang tidak ada tidak dicatat; tetap satu catatan gagal; pesanan pemilik tidak berubah.
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    assert!(w.e05_of_object(missing).await.is_empty());
+    assert_eq!(failures(w.e05_of_object(o.id).await).len(), 1);
+    assert!(failures(w.e05_of_object(stranger.id).await).is_empty());
+    assert_eq!(w.status(o.id).await.0, "confirmed");
+}
+
+// trace: TD-2101; KU-03 (pembatalan sebelum bayar atas pesanan akun lain = 404 3001 identik dengan ID yang tidak ada),
+// E-05 hasil gagal atas pesanan itu (objek `patient_order`, subjek penerima layanannya, pelaku akun pemanggil; pola
+// KEPUTUSAN-2862); ID yang tidak ada dan pembatalan oleh pemiliknya sendiri tidak mencatat E-05 hasil gagal
+#[tokio::test]
+async fn another_accounts_unpaid_cancellation_is_not_found_and_recorded_as_failed_e05() {
+    let _serial = SERIAL.lock().await;
+    let w = world().await;
+    let o = w
+        .order(now() + Duration::hours(72), Fate::AwaitingPayment)
+        .await;
+    let stranger = w.order(now() + Duration::hours(72), Fate::Confirmed).await;
+    let missing = new_id();
+    let strip = |r: &Resp| {
+        let mut v = r.json();
+        v["metadata"]["correlation_id"] = Value::Null;
+        v
+    };
+    let failures = |events: Vec<Value>| -> Vec<Value> {
+        events
+            .into_iter()
+            .filter(|e| e["outcome"] == "failure")
+            .collect()
+    };
+    let auth = World::bearer(&stranger);
+    let before = w.status(o.id).await;
+
+    let foreign = common::request_json(
+        w.addr,
+        "POST",
+        &format!("{BOOK}/{}/cancel", o.id),
+        &[auth.as_str()],
+        &json!({}),
+    )
+    .await;
+    let none = common::request_json(
+        w.addr,
+        "POST",
+        &format!("{BOOK}/{missing}/cancel"),
+        &[auth.as_str()],
+        &json!({}),
+    )
+    .await;
+    for r in [&foreign, &none] {
+        assert_eq!((r.status, rc(r).as_str()), (404, "3001"), "{}", r.body);
+        assert_eq!(r.header("cache-control"), foreign.header("cache-control"));
+    }
+    assert_eq!(strip(&foreign), strip(&none));
+    assert!(!foreign.body.contains(&o.id.to_string()));
+
+    let mut events = Vec::new();
+    for _ in 0..100 {
+        events = failures(w.e05_of_object(o.id).await);
+        if !events.is_empty() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert_eq!(events.len(), 1, "{events:?}");
+    let e = &events[0];
+    audit_support::assert_event_complete(e, "e_05");
+    assert_eq!(e["outcome_reason_code"], "access_denied", "{e}");
+    assert_eq!(e["object_type"], "patient_order", "{e}");
+    assert_eq!(
+        e["actor_account_id"],
+        stranger.account.hyphenated().to_string()
+    );
+    assert_eq!(
+        e["subjects"][0]["subject_id"],
+        w.recipient_of(o.id).await.hyphenated().to_string()
+    );
+    // Pesanan pemilik tidak berubah dan penahanannya tetap ada.
+    assert_eq!(w.status(o.id).await, before);
+    assert_eq!(w.holds(o.id).await, 1);
+
+    // Pemilik membatalkan pesanannya sendiri: berhasil, tanpa E-05 hasil gagal tambahan.
+    let own = common::request_json(
+        w.addr,
+        "POST",
+        &format!("{BOOK}/{}/cancel", o.id),
+        &[&World::bearer(&o)],
+        &json!({}),
+    )
+    .await;
+    assert_eq!(
+        (own.status, rc(&own).as_str()),
+        (200, "0000"),
+        "{}",
+        own.body
+    );
+    assert_eq!(own.json()["data"]["status"], "cancelled_by_patient");
+
+    // ID yang tidak ada tidak dicatat; tetap satu catatan gagal atas pesanan itu.
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    assert!(w.e05_of_object(missing).await.is_empty());
+    assert_eq!(failures(w.e05_of_object(o.id).await).len(), 1);
+    assert!(failures(w.e05_of_object(stranger.id).await).is_empty());
+}

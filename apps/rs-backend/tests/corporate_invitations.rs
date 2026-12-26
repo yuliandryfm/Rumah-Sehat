@@ -8,7 +8,10 @@
 //! kedaluwarsa, sudah dipakai, atau dibatalkan kirim ulang `3136` tanpa nama perusahaan (AC5); email akun berbeda `3137`,
 //! E-13 gagal, tanpa penautan (AC4); HR perusahaan lain `404` (KU-03); respons HR tanpa data akun pasien (AC8); kirim
 //! ulang saat masih antre, pesanan belum lunas, atau sudah diterima `3139`; batas laju per peserta `3138`; pengaturan
-//! tidak lengkap `503`; gagal kirim permanen = `send_failed` (AC7).
+//! tidak lengkap `503`; gagal kirim permanen = `send_failed` (AC7); kirim ulang ke peserta yang baris snapshot-nya
+//! dihapus atau dianonimkan `404` `3001` seragam tanpa efek, dispatcher melewatinya, dan undangan antre dibatalkan tanpa
+//! email (TD-2120); tautan undangan yang sudah terkirim ke peserta yang baris snapshot-nya kemudian dihapus atau
+//! dianonimkan = `409` `3136` seragam dengan token tidak dikenal, tanpa penautan, status, maupun audit (TD-2182).
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -985,5 +988,241 @@ async fn delivery_failures_are_retried_then_marked_send_failed() {
         &["e_18"],
         Some(&c.client.to_string()),
         &[&q.email, &c.legal_name],
+    );
+}
+
+/// Jawaban tanpa nilai yang berbeda per permintaan (ID korelasi, waktu).
+fn uniform(r: &Resp) -> (u16, Value) {
+    let mut v = r.json();
+    v["metadata"]["correlation_id"] = Value::Null;
+    v["metadata"]["timestamp"] = Value::Null;
+    if let Some(o) = v.as_object_mut() {
+        o.remove("correlation_id");
+    }
+    (r.status, v)
+}
+
+/// Menandai baris snapshot peserta `p` di pesanan `order` dihapus (`deleted`) atau dianonimkan, seperti pekerja privasi
+/// (TD-1840). Email dan nama snapshot sengaja dibiarkan: server sendiri yang wajib tidak memakainya.
+async fn remove_snapshot(owner: &PgPool, order: Uuid, p: Uuid, deleted: bool) {
+    let sql = if deleted {
+        "UPDATE app.corporate_order_participant SET deleted_at = now(), delete_reason = 'Uji hapus' \
+         WHERE corporate_order_id = $1 AND corporate_participant_id = $2"
+    } else {
+        "UPDATE app.corporate_order_participant SET anonymized_at = now() \
+         WHERE corporate_order_id = $1 AND corporate_participant_id = $2"
+    };
+    let n = sqlx::query(sql)
+        .bind(order)
+        .bind(p)
+        .execute(owner)
+        .await
+        .unwrap()
+        .rows_affected();
+    assert_eq!(n, 1);
+}
+
+/// Jumlah undangan yang dibuat HR (kirim ulang) untuk pesanan `order`.
+async fn hr_created(app: &PgPool, order: Uuid) -> i64 {
+    sqlx::query_scalar(
+        "SELECT count(*) FROM app.corporate_invitation WHERE corporate_order_id = $1 AND created_by IS NOT NULL",
+    )
+    .bind(order)
+    .fetch_one(app)
+    .await
+    .unwrap()
+}
+
+// trace: TD-2120, KEPUTUSAN-3106, US-1908 AC1b, KU-03, ADR-028 butir 1. Kirim ulang undangan ke peserta yang baris
+// snapshot pesanannya dihapus atau dianonimkan = `404` `3001` dengan isi jawaban sama persis dengan peserta yang tidak
+// ada (tanpa petunjuk keberadaan), tanpa undangan baru, job, audit kirim ulang, maupun email. HR perusahaan lain tetap
+// `404` `3001`. Dispatcher tidak pernah membuat undangan untuk baris itu, dan undangan yang sudah antre sebelum baris
+// dihapus dibatalkan pengirim (`participant_removed`) tanpa email.
+#[tokio::test]
+async fn resend_to_deleted_or_anonymized_participants_is_not_found_and_sends_nothing() {
+    let w = world().await;
+    let owner = pool("RS_TEST_DB_OWNER_URL").await;
+    let c = w.company().await;
+    let other = w.company().await;
+    let (order, people, _) = w.order(&c, 4).await;
+    w.mark_paid(order).await;
+    w.round().await;
+    let (hapus, anonim, aktif, antre) = (&people[0], &people[1], &people[2], &people[3]);
+    for p in &people {
+        assert_eq!(w.sender.count_to(&p.email), 1);
+    }
+    remove_snapshot(&owner, order, hapus.id, true).await;
+    remove_snapshot(&owner, order, anonim.id, false).await;
+
+    // Peserta yang tidak ada di pesanan ini: pembanding jawaban seragam.
+    let missing = w.resend(&c.hr, order, new_id()).await;
+    assert_eq!((missing.status, rc(&missing)), (404, "3001".to_string()));
+    for p in [hapus, anonim] {
+        let before = w.invitations_of(order, p.id).await;
+        let r = w.resend(&c.hr, order, p.id).await;
+        assert_eq!((r.status, rc(&r)), (404, "3001".to_string()), "{}", r.body);
+        assert_eq!(uniform(&r), uniform(&missing));
+        assert!(!r.body.contains(&p.email));
+        // HR perusahaan lain juga 404 yang sama.
+        let r = w.resend(&other.hr, order, p.id).await;
+        assert_eq!((r.status, rc(&r)), (404, "3001".to_string()), "{}", r.body);
+        assert_eq!(w.invitations_of(order, p.id).await, before);
+        // Undangan lama tidak dibatalkan dan tidak ada audit kirim ulang.
+        assert_eq!(
+            actions(&w.events_of(before[0].0).await),
+            ["corporate_invitation_queued", "corporate_invitation_sent"]
+        );
+    }
+    let r = w.resend(&other.hr, order, aktif.id).await;
+    assert_eq!((r.status, rc(&r)), (404, "3001".to_string()), "{}", r.body);
+    assert_eq!(hr_created(&w.app, order).await, 0);
+    w.round().await;
+    assert_eq!(w.sender.count_to(&hapus.email), 1);
+    assert_eq!(w.sender.count_to(&anonim.email), 1);
+    // Peserta yang masih terdaftar tetap dapat dikirim ulang.
+    let r = w.resend(&c.hr, order, aktif.id).await;
+    assert_eq!(r.status, 201, "{}", r.body);
+
+    // Undangan antre lalu baris snapshot dihapus sebelum terkirim: pengirim membatalkannya tanpa email.
+    let r = w.resend(&c.hr, order, antre.id).await;
+    assert_eq!(r.status, 201, "{}", r.body);
+    remove_snapshot(&owner, order, antre.id, true).await;
+    w.round().await;
+    assert_eq!(w.sender.count_to(&antre.email), 1);
+    assert_eq!(w.sender.count_to(&aktif.email), 2);
+    let invs = w.invitations_of(order, antre.id).await;
+    assert_eq!(invs.len(), 2);
+    assert_eq!(invs[1].1, "cancelled");
+    let events = w.events_of(invs[1].0).await;
+    assert_eq!(
+        actions(&events),
+        [
+            "corporate_invitation_resent",
+            "corporate_invitation_cancelled"
+        ]
+    );
+    audit_support::assert_corporate_events_clean(
+        &events,
+        &["e_18"],
+        Some(&c.client.to_string()),
+        &[&antre.email, &c.legal_name],
+    );
+    let reason: Option<String> = sqlx::query_scalar(
+        "SELECT reason_code FROM app.corporate_invitation_status_event \
+         WHERE corporate_invitation_id = $1 AND to_status = 'cancelled'",
+    )
+    .bind(invs[1].0)
+    .fetch_one(&w.app)
+    .await
+    .unwrap();
+    assert_eq!(reason.as_deref(), Some("participant_removed"));
+
+    // Dispatcher: peserta yang dihapus atau dianonimkan sebelum pengiriman awal tidak pernah diundang.
+    let (order2, people2, _) = w.order(&c, 3).await;
+    remove_snapshot(&owner, order2, people2[0].id, true).await;
+    remove_snapshot(&owner, order2, people2[1].id, false).await;
+    w.mark_paid(order2).await;
+    w.round().await;
+    for p in &people2[..2] {
+        assert!(w.invitations_of(order2, p.id).await.is_empty());
+        assert_eq!(w.sender.count_to(&p.email), 0);
+    }
+    assert_eq!(w.sender.count_to(&people2[2].email), 1);
+}
+
+// trace: TD-2182, KEPUTUSAN-3263, US-1908 AC2, AC3, AC4, AC5, ADR-028 butir 1. Tautan undangan yang sudah terkirim tidak
+// berlaku lagi begitu baris snapshot peserta dihapus atau dianonimkan: pratinjau, terima, dan tolak = `409` `3136` dengan
+// isi jawaban sama persis dengan token tidak dikenal (tanpa nama perusahaan), tanpa penautan, jawaban, perubahan status,
+// maupun audit (juga bukan E-13 gagal email: akun lain mendapat `3136`, bukan `3137`). Kontrol: peserta yang masih
+// terdaftar di pesanan yang sama tetap dapat menerima.
+#[tokio::test]
+async fn invitation_links_of_deleted_or_anonymized_participants_are_invalid() {
+    let w = world().await;
+    let owner = pool("RS_TEST_DB_OWNER_URL").await;
+    let c = w.company().await;
+    let (order, people, _) = w.order(&c, 3).await;
+    w.mark_paid(order).await;
+    w.round().await;
+    let (hapus, anonim, aktif) = (&people[0], &people[1], &people[2]);
+    let tokens: Vec<String> = [hapus, anonim, aktif]
+        .iter()
+        .map(|p| w.sender.token_for(&p.email))
+        .collect();
+    // Akun pasien beremail sama dibuat sebelum baris dihapus: tanpa TD-2182 mereka akan lolos pemeriksaan email.
+    let (pt_hapus, pt_anonim, pt_aktif) = (
+        w.patient(&hapus.email).await,
+        w.patient(&anonim.email).await,
+        w.patient(&aktif.email).await,
+    );
+    remove_snapshot(&owner, order, hapus.id, true).await;
+    remove_snapshot(&owner, order, anonim.id, false).await;
+
+    // Pembanding: token berbentuk sah yang tidak dikenal, oleh akun lain (anggaran batas laju terpisah).
+    let unknown_raw = format!("{}x", random_hex(21));
+    let unknown = &unknown_raw[..43];
+    let pembanding = w
+        .patient(&format!("pembanding-{}@contoh.co.id", random_hex(4)))
+        .await;
+    let mut baseline = Vec::new();
+    for path in [PREVIEWS, ACCEPTANCES, DECLINES] {
+        let r = w.patient_post(&pembanding.sub, path, unknown).await;
+        assert_eq!((r.status, rc(&r)), (409, "3136".to_string()), "{path}");
+        baseline.push(uniform(&r));
+    }
+
+    let stranger = w
+        .patient(&format!("lain-{}@contoh.co.id", random_hex(4)))
+        .await;
+    for (p, pt, t) in [
+        (hapus, &pt_hapus, &tokens[0]),
+        (anonim, &pt_anonim, &tokens[1]),
+    ] {
+        let invs = w.invitations_of(order, p.id).await;
+        assert_eq!(invs.len(), 1);
+        assert_eq!(invs[0].1, "sent");
+        for (i, path) in [PREVIEWS, ACCEPTANCES, DECLINES].into_iter().enumerate() {
+            let r = w.patient_post(&pt.sub, path, t).await;
+            assert_eq!(
+                (r.status, rc(&r)),
+                (409, "3136".to_string()),
+                "{path}: {}",
+                r.body
+            );
+            assert_eq!(uniform(&r), baseline[i], "{path}");
+            assert!(!r.body.contains(&c.legal_name));
+            assert!(!r.body.contains(&p.email));
+        }
+        // Akun lain dengan tautan yang sama: tetap 3136 seragam, bukan 3137 + E-13 gagal.
+        let r = w.patient_post(&stranger.sub, ACCEPTANCES, t).await;
+        assert_eq!(uniform(&r), baseline[1]);
+        // Tanpa penautan, jawaban, perubahan status, maupun audit baru.
+        assert!(w.responses(invs[0].0).await.is_empty());
+        assert_eq!(w.invitations_of(order, p.id).await, invs);
+        assert_eq!(
+            actions(&w.events_of(invs[0].0).await),
+            ["corporate_invitation_queued", "corporate_invitation_sent"]
+        );
+    }
+    for pt in [&pt_hapus, &pt_anonim, &stranger] {
+        let linked: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM app.corporate_invitation_response WHERE account_id = $1",
+        )
+        .bind(pt.account)
+        .fetch_one(&w.app)
+        .await
+        .unwrap();
+        assert_eq!(linked, 0);
+    }
+
+    // Kontrol: peserta yang masih terdaftar tetap dapat melihat pratinjau dan menerima.
+    let r = w.patient_post(&pt_aktif.sub, PREVIEWS, &tokens[2]).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(r.json()["data"]["company_name"], json!(c.legal_name));
+    let r = w.patient_post(&pt_aktif.sub, ACCEPTANCES, &tokens[2]).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let inv = w.invitations_of(order, aktif.id).await[0].0;
+    assert_eq!(
+        w.responses(inv).await,
+        vec![("accepted".to_string(), Some(pt_aktif.care_recipient))]
     );
 }

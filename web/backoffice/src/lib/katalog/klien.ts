@@ -1,8 +1,10 @@
-import { createBackofficeClient, RC, bacaData, bacaItems } from "@rs/api-client";
+import { createBackofficeClient, RC, bacaData, bacaItems, type BackofficeComponents } from "@rs/api-client";
 import { galat, BASIS_BFF, type Gagal, type Hasil, type OpsiKlien } from "../verifikasi/klien.ts";
 import type { JenisLayanan, JenisPaket, LayananRekanan, PerlakuanPpn, RekananPilihan } from "./model.ts";
 
 export type { Gagal, Hasil };
+
+type S = BackofficeComponents["schemas"];
 
 /** Kode 403 BFF untuk penolakan CSRF/Origin (`web/packages/bff-auth/src/http.ts`): bukan soal sub-peran. */
 export const KODE_CSRF_DITOLAK = RC.csrfDitolak;
@@ -49,6 +51,26 @@ export interface IsianJenisLayanan {
   readonly package_kind: JenisPaket | null;
 }
 
+/** Jenis gambar paket yang diterima (KEPUTUSAN-1471): JPG/PNG paling besar 5 MiB (NFR-SEC-08), diperiksa ulang server. */
+export const JENIS_GAMBAR = ["image/jpeg", "image/png"] as const;
+export const BATAS_GAMBAR = 5 * 1024 * 1024;
+
+/** Pemeriksaan awal di peramban supaya Super Admin langsung tahu; server tetap memeriksa isi berkas. */
+export function periksaGambar(berkas: { readonly type: string; readonly size: number }): string | null {
+  if (!(JENIS_GAMBAR as readonly string[]).includes(berkas.type)) return "Pilih gambar JPG atau PNG.";
+  if (berkas.size > BATAS_GAMBAR) return "Gambar paling besar 5 MB. Perkecil gambar lalu pilih lagi.";
+  if (berkas.size === 0) return "Berkas kosong. Pilih gambar lain.";
+  return null;
+}
+
+const PESAN_GAMBAR: Record<number, string> = {
+  403: "Hanya Super Admin yang dapat mengunggah atau melepas gambar paket.",
+  404: "Jenis layanan tidak ditemukan atau sudah dihapus, atau unggahan kedaluwarsa. Muat ulang lalu ulangi.",
+  413: "Gambar paling besar 5 MB. Perkecil gambar lalu pilih lagi.",
+  415: "Berkas bukan gambar JPG atau PNG yang sah. Pilih gambar lain.",
+  429: "Terlalu banyak unggahan dalam satu jam. Coba lagi nanti.",
+};
+
 export interface KlienKatalog {
   daftarJenis(): Promise<Hasil<readonly JenisLayanan[]>>;
   buatJenis(kode: string, isian: IsianJenisLayanan): Promise<Hasil<JenisLayanan>>;
@@ -68,6 +90,17 @@ export interface KlienKatalog {
     onsite: boolean,
   ): Promise<Hasil<LayananRekanan>>;
   cabutLayanan(partnerId: string, jenisId: string, alasan: string): Promise<Hasil<{ removed: boolean }>>;
+  /** Mengunggah gambar paket jenis layanan (slot bertanda tangan, unggah langsung ke object storage, pasang; KEPUTUSAN-1471). */
+  unggahGambar(id: string, berkas: File): Promise<Hasil<JenisLayanan>>;
+  /** Melepas gambar paket: kartu katalog kembali memakai ilustrasi bawaan. */
+  lepasGambar(id: string): Promise<Hasil<JenisLayanan>>;
+  /** Isi gambar paket yang sedang dipakai (untuk pratinjau). */
+  bacaGambar(id: string): Promise<Hasil<Blob>>;
+}
+
+export interface OpsiKlienKatalog extends OpsiKlien {
+  /** Hanya untuk test: unggah ke URL bertanda tangan object storage. */
+  readonly fetchUnggah?: typeof fetch;
 }
 
 interface Respons {
@@ -77,10 +110,12 @@ interface Respons {
 }
 
 /** Klien dari browser lewat BFF; token CSRF sesi di `X-CSRF-Token` (token OIDC tidak ada di browser). */
-export function buatKlienKatalog(csrfToken: string, opsi: OpsiKlien = {}): KlienKatalog {
+export function buatKlienKatalog(csrfToken: string, opsi: OpsiKlienKatalog = {}): KlienKatalog {
   const fetchBff = opsi.fetch;
+  const fetchUnggah: typeof fetch = opsi.fetchUnggah ?? ((...a) => fetch(...a));
+  const basis = opsi.basis ?? BASIS_BFF;
   const c = createBackofficeClient({
-    baseUrl: opsi.basis ?? BASIS_BFF,
+    baseUrl: basis,
     headers: { "x-csrf-token": csrfToken },
     ...(fetchBff === undefined ? {} : { fetch: (r: Request) => fetchBff(r) }),
   });
@@ -155,5 +190,68 @@ export function buatKlienKatalog(csrfToken: string, opsi: OpsiKlien = {}): Klien
         }),
         (d) => d as { removed: boolean },
       ),
+    unggahGambar: async (id, berkas) => {
+      const gagalGambar = (h: Gagal): Gagal =>
+        h.kode === KODE_CSRF_DITOLAK ? h : { ...h, pesan: PESAN_GAMBAR[h.status] ?? h.pesan };
+      const slot = await kerjakan(
+        c.POST("/backoffice/v1/service-types/{service_type_id}/image-upload-slots", {
+          params: { path: { service_type_id: id } },
+          body: { content_type: berkas.type, size_bytes: berkas.size },
+        }),
+        (d) => d as S["PartnerUploadSlotDto"],
+      );
+      if (!slot.ok) return gagalGambar(slot);
+      try {
+        // URL bertanda tangan ke object storage (ADR-018): tanpa cookie dan tanpa CSRF. Isi diperiksa backend saat dipasang.
+        const s = slot.data;
+        let res: Response;
+        if (s.method === "post") {
+          const f = new FormData();
+          for (const p of s.fields) f.append(p.name, p.value);
+          f.append("file", berkas);
+          res = await fetchUnggah(s.url, { method: "POST", body: f, credentials: "omit", referrerPolicy: "no-referrer" });
+        } else {
+          const h = new Headers();
+          for (const p of s.headers) h.set(p.name, p.value);
+          res = await fetchUnggah(s.url, { method: "PUT", body: berkas, headers: h, credentials: "omit", referrerPolicy: "no-referrer" });
+        }
+        if (!res.ok) return galatKatalog(503, null);
+      } catch {
+        return galatKatalog(503, null);
+      }
+      const h = await kerjakan(
+        c.PUT("/backoffice/v1/service-types/{service_type_id}/image", {
+          params: { path: { service_type_id: id } },
+          body: { upload_slot_id: slot.data.upload_slot_id },
+        }),
+        (d) => d as JenisLayanan,
+      );
+      return h.ok ? h : gagalGambar(h);
+    },
+    lepasGambar: async (id) => {
+      const h = await kerjakan(
+        c.DELETE("/backoffice/v1/service-types/{service_type_id}/image", { params: { path: { service_type_id: id } } }),
+        (d) => d as JenisLayanan,
+      );
+      if (h.ok || h.kode === KODE_CSRF_DITOLAK) return h;
+      return { ...h, pesan: PESAN_GAMBAR[h.status] ?? h.pesan };
+    },
+    bacaGambar: async (id) => {
+      const f = fetchBff ?? fetch;
+      let r: Response;
+      try {
+        r = await f(
+          new Request(new URL(`${basis}/backoffice/v1/service-types/${encodeURIComponent(id)}/image`, location.origin), {
+            headers: { "x-csrf-token": csrfToken, accept: "image/png, image/jpeg" },
+          }),
+        );
+      } catch {
+        return galatKatalog(503, null);
+      }
+      if (!r.ok) return galatKatalog(r.status, await r.json().catch(() => null));
+      const jenis = r.headers.get("content-type") ?? "";
+      if (!(JENIS_GAMBAR as readonly string[]).some((j) => jenis.startsWith(j))) return galatKatalog(502, null);
+      return { ok: true, data: await r.blob() };
+    },
   };
 }

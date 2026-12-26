@@ -168,7 +168,8 @@ impl CorporateAttendanceItemDto {
     }
 }
 
-/// Rekap kehadiran satu pesanan: jumlah seluruh pesanan dan satu halaman peserta urut nama.
+/// Rekap kehadiran satu pesanan: jumlah seluruh pesanan dan satu halaman peserta urut nama (peserta yang tidak lagi
+/// terdaftar di akhir, urut ID peserta).
 #[derive(Debug, Serialize, ToSchema)]
 pub(super) struct CorporateAttendanceRecapDto {
     counts: CorporateAttendanceCountsDto,
@@ -203,8 +204,8 @@ envelope_schema!(
 );
 
 /// Rekap kehadiran peserta satu pesanan perusahaan Anda yang Terjadwal atau Selesai (US-1912 AC1, AC2): jumlah hadir,
-/// tidak hadir, dan belum dicatat untuk seluruh pesanan, lalu peserta urut nama dengan status undangan dan status
-/// kehadiran. Kehadiran dicatat klinik pelaksana (lewat integrasi) atau Layanan Pelanggan dari laporan klinik. Tanpa
+/// tidak hadir, dan belum dicatat untuk seluruh pesanan, lalu peserta urut nama (yang tidak lagi terdaftar di akhir,
+/// urut ID peserta) dengan status undangan dan status kehadiran. Kehadiran dicatat klinik pelaksana (lewat integrasi) atau Layanan Pelanggan dari laporan klinik. Tanpa
 /// nilai hasil, berkas hasil, catatan pemeriksa, atau penanda turunan hasil. Peserta yang datanya sudah dihapus atau
 /// dianonimkan dikirim tanpa nama dan nomor induk (`registered: false`). Pembukaan tercatat di audit. Pesanan
 /// perusahaan lain dijawab sama dengan pesanan yang tidak ada (KU-03).

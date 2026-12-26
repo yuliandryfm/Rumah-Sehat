@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT image_file_id FROM app.service_type WHERE id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "image_file_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "service_type",
+            "name": "image_file_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "f54d7fb8c16f99b6192d542b9e698aad02047ff36efafdd3160ca7b6ae4d6cb4"
+}

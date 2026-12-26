@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { GalatAkses, adalahGalatAkses } from "../hr/GalatAkses.tsx";
 import { buatKlienKatalog, type ButirKatalog, type Gagal, type KlienKatalog } from "../../lib/katalog/klien.ts";
+import { gambarButir, useGambarKatalog } from "../../lib/katalog/gambar.ts";
 import { kelompokkan } from "../../lib/katalog/model.ts";
 import { ruteBuatPesanan } from "../../lib/pesanan/model.ts";
 import { KartuPaket } from "./KartuPaket.tsx";
@@ -38,6 +39,8 @@ export function KatalogKorporat({ csrfToken, klien, arahkan }: KatalogKorporatPr
     })();
   }, [api]);
 
+  const petaGambar = useGambarKatalog(api, butir);
+
   if (adalahGalatAkses(galat)) return <GalatAkses galat={galat} {...(arahkan === undefined ? {} : { arahkan })} />;
 
   const kelompok = butir === null ? [] : kelompokkan(butir);
@@ -69,6 +72,7 @@ export function KatalogKorporat({ csrfToken, klien, arahkan }: KatalogKorporatPr
               <li key={b.catalog_item_id}>
                 <KartuPaket
                   butir={b}
+                  imageUrl={gambarButir(petaGambar, b)}
                   aksi={
                     <Link
                       className="rs-btn rs-btn--primary kp-kartu-paket__aksi"

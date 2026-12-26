@@ -85,6 +85,20 @@ fn not_uploaded() -> FileError {
     )])
 }
 
+/// Berkas mentah tidak ditemukan sebelum slot diklaim. Slot dibaca ulang (TD-2022): bila sejak dibaca slot sudah
+/// diklaim atau dipakai, validasi bersamaan atas slot yang sama sudah menang dan menghapus berkas mentahnya, jadi
+/// jawabannya sama dengan klaim yang kalah ([`FileError::NotFound`]), bukan "belum diunggah" yang menyuruh klien
+/// mengunggah ulang. Slot yang masih kosong = memang belum diunggah.
+async fn missing_original(pool: &PgPool, slot_id: Uuid) -> FileError {
+    match repo::find_slot(pool, slot_id).await {
+        Ok(Some(s)) if s.consumed_at.is_none() && s.sanitized_object_key.is_none() => {
+            not_uploaded()
+        }
+        Ok(_) => FileError::NotFound,
+        Err(e) => db_error(e),
+    }
+}
+
 fn grace() -> Result<time::Duration, FileError> {
     time::Duration::try_from(UPLOAD_SLOT_TOMBSTONE_GRACE).map_err(|_| FileError::Internal("grace"))
 }
@@ -383,7 +397,7 @@ pub(super) async fn validate_upload(
         .await
         .map_err(storage_error)?
     {
-        None => return Err(not_uploaded()),
+        None => return Err(missing_original(pool, slot.id).await),
         Some(size) if size > max => {
             return Err(reject(
                 pool,
@@ -409,7 +423,7 @@ pub(super) async fn validate_upload(
         .await
         .map_err(storage_error)?
     {
-        GetOutcome::NotFound => return Err(not_uploaded()),
+        GetOutcome::NotFound => return Err(missing_original(pool, slot.id).await),
         GetOutcome::TooLarge => {
             drop(permit);
             return Err(reject(
@@ -1383,7 +1397,48 @@ pub(super) async fn read_public_content_file(
     storage: &FileStorage,
     stored_file_id: Uuid,
 ) -> Result<Option<PublicFile>, FileError> {
-    let Some(row) = repo::find_public_content_file(pool, stored_file_id)
+    read_public_file(
+        pool,
+        clock,
+        storage,
+        LogicalBucket::PublicContent,
+        stored_file_id,
+    )
+    .await
+}
+
+pub(super) async fn read_public_catalog_file(
+    pool: &PgPool,
+    clock: &dyn Clock,
+    storage: &FileStorage,
+    stored_file_id: Uuid,
+) -> Result<Option<PublicFile>, FileError> {
+    read_public_file(
+        pool,
+        clock,
+        storage,
+        LogicalBucket::PublicCatalog,
+        stored_file_id,
+    )
+    .await
+}
+
+/// Berkas tervalidasi di bucket tanpa data pribadi (`public_content`, `public_catalog`; ADR-018 butir 1) untuk
+/// disajikan backend. Bucket lain bukan masukan sah (galat internal, bukan pembacaan).
+async fn read_public_file(
+    pool: &PgPool,
+    clock: &dyn Clock,
+    storage: &FileStorage,
+    bucket: LogicalBucket,
+    stored_file_id: Uuid,
+) -> Result<Option<PublicFile>, FileError> {
+    if !matches!(
+        bucket,
+        LogicalBucket::PublicContent | LogicalBucket::PublicCatalog
+    ) {
+        return Err(FileError::Internal("public_bucket"));
+    }
+    let Some(row) = repo::find_public_file(pool, bucket.as_str(), stored_file_id)
         .await
         .map_err(db_error)?
     else {
@@ -1398,7 +1453,7 @@ pub(super) async fn read_public_content_file(
         .zip(usize::try_from(MAX_PHOTO_BYTES.saturating_mul(2)).ok())
         .map(|(size, cap)| size.min(cap))
         .ok_or(FileError::Internal("size_bytes"))?;
-    let physical = storage.bucket_name(LogicalBucket::PublicContent);
+    let physical = storage.bucket_name(bucket);
     match storage
         .store
         .get_object(&physical, &row.object_key, max, clock.now())
@@ -1410,10 +1465,10 @@ pub(super) async fn read_public_content_file(
             bytes,
         })),
         GetOutcome::NotFound => {
-            tracing::error!(stored_file_id = %stored_file_id, "public_content_object_missing");
+            tracing::error!(stored_file_id = %stored_file_id, bucket = bucket.as_str(), "public_file_object_missing");
             Ok(None)
         }
-        GetOutcome::TooLarge => Err(FileError::Internal("public_content_size")),
+        GetOutcome::TooLarge => Err(FileError::Internal("public_file_size")),
     }
 }
 

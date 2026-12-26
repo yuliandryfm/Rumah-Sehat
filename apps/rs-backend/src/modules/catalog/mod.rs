@@ -17,7 +17,8 @@
 //! daftar klinik penaung aktif untuk pendaftaran tenaga kesehatan (`clinic_directory`). US-1402: slot dan kuota dari
 //! sistem rekanan (`partner_slot`, A7.4), ditulis modul `integration_gateway` lewat `api` dengan `authz::PartnerScope`.
 //! US-402: pilihan layanan, harga satu orang, slot, dan kartu rekanan untuk pemesanan pendaftaran klinik/lab oleh modul
-//! `ordering` (`patient_booking`). Submodul privat; hanya `api` yang terlihat dari luar.
+//! `ordering` (`patient_booking`). KEPUTUSAN-1471 (TD-580): gambar paket per jenis layanan diunggah Super Admin dan disajikan
+//! ke kartu katalog HR (`service_type_image`). Submodul privat; hanya `api` yang terlihat dari luar.
 
 pub mod api;
 mod clinic_directory;
@@ -52,6 +53,8 @@ mod policy;
 mod pricing;
 mod repo;
 mod service;
+mod service_type_image;
+mod service_type_image_http;
 
 use crate::app::AppState;
 use authz::PolicyRouter;
@@ -62,6 +65,7 @@ pub(crate) fn backoffice_router() -> PolicyRouter<AppState> {
         .merge(http::backoffice_router())
         .merge(finance_http::router())
         .merge(onboarding_http::router())
+        .merge(service_type_image_http::backoffice_router())
 }
 
 /// Rute pencarian klinik dan lab untuk aplikasi pasien (`/patient/v1/partners`, `openapi/pasien.json`, US-401), jadwal
@@ -71,9 +75,12 @@ pub(crate) fn patient_router() -> PolicyRouter<AppState> {
     patient_http::router()
 }
 
-/// Rute katalog paket korporat untuk HR (`/v1/corporate/catalog`, `openapi/korporat.json`).
+/// Rute katalog paket korporat untuk HR (`/v1/corporate/catalog`, `openapi/korporat.json`) dan gambar paket per jenis
+/// layanan (`/v1/corporate/service-type-images/{image_id}`, KEPUTUSAN-1471).
 pub(crate) fn corporate_router() -> PolicyRouter<AppState> {
-    http::corporate_router()
+    PolicyRouter::new()
+        .merge(http::corporate_router())
+        .merge(service_type_image_http::corporate_router())
 }
 
 /// Rute daftar klinik penaung untuk pendaftaran tenaga kesehatan (`/practitioner/v1/clinics`, `openapi/nakes.json`,

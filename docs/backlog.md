@@ -1411,7 +1411,7 @@ Keputusan: **Diterima** `[USER]` Telegram 2026-12-07 (disetujui user, diteruskan
 | TD-577 | Kode object storage memakai satu endpoint untuk panggilan server dan host presigned, dan mode lokal hanya http:// sehingga URL presigned demo ber-skema http; pisahkan endpoint presign publik (https) dari endpoint internal | Demo SeaweedFS 2026-12-07 | Terbuka |
 | TD-578 | Application ID / bundle ID aplikasi pasien FINAL = `id.ruangsehat.patient` (`[USER]` Telegram 2026-12-08 04:33 UTC "patient sudah final"); demo sudah memakai redirect `id.ruangsehat.patient://callback` (KEPUTUSAN-1566). Sisa: seragamkan nilai lokal/test repo (`.env.example`, `scripts/e2e-korporat.sh`, `scripts/keycloak-check.sh`, `web/packages/bff-auth/src/testing/keycloak.ts`, README Keycloak tabel redirect) dan nilai rilis TD-481 (`id.ruangsehat.pasien:/oauth2redirect` → berbasis `id.ruangsehat.patient`); bentuk redirect flavor dev vs rilis `[TIDAK DIKETAHUI]`, tanyakan ke mobile developer. TD-480 (domain ruangsehat.id belum dimiliki) tetap berlaku | Permintaan mobile developer 2026-12-08 | Terbuka |
 | TD-579 | Enkripsi ulang NIK di snapshot `corporate_order_participant` (DEK wadah `corporate_participant_identity` peserta, AAD per baris, musnah bersama DEK peserta) saat K-2 diaktifkan (TD-511/PT-66); wajib review keamanan tersendiri | CR-051 P4 §6 | Terbuka |
-| TD-580 | Gambar paket asli per jenis layanan diunggah Super Admin di backoffice (Q-IMG, KEPUTUSAN-1471) butuh object storage; kini ilustrasi `SeniLayanan` | CR-051 P4 | Terbuka |
+| TD-580 | Gambar paket asli per jenis layanan diunggah Super Admin di backoffice (Q-IMG, KEPUTUSAN-1471) butuh object storage; kini ilustrasi `SeniLayanan` | CR-051 P4 | Selesai (p19: gambar paket Back Office + kartu katalog HR) |
 | TD-581 | Pencarian nama peserta di pratinjau wizard (ada di mockup) belum dibuat; metadata kartu grup (lokasi, terakhir diubah) belum ditampilkan | CR-051 P4 | Terbuka |
 | TD-582 | Pekerja privasi: anonimisasi/penghapusan seorang `corporate_participant` wajib ikut menganonimkan semua baris `corporate_order_participant` dengan `corporate_participant_id` yang sama (index `ix_co_participant_corporate_participant_id` tersedia); retensi snapshot `[TIDAK DIKETAHUI]` (PT-24, CR-051 §6.5); bagian dari celah TD-75/EN-23. Sebelum production | Review DBA catatan 1 + security N1 P4 | Terbuka |
 | TD-583 | Pratinjau/quote dengan `all_participants` memuat seluruh himpunan peserta perusahaan (sampai 100.000) per permintaan; tanpa rate limit per akun. Pertimbangkan rate limit atau count/sidik di SQL | Review security N2 P4 | Terbuka |
@@ -1741,7 +1741,7 @@ Keputusan: **Diterima** `[USER]` Telegram 2026-12-07 (disetujui user, diteruskan
 | TD-1461 | Empat teks email DRAF tenaga kesehatan menunggu persetujuan owner | Back Office TD-1003 | Terbuka |
 | TD-1462 | Event US-1003 AC1/AC2 lain (pembatalan, home visit, pengingat PB-08), pemantauan SIP US-204, dan panggilan US-304 di payment/patient_payment_sink.rs | Back Office TD-1003 | Terbuka |
 | TD-1220 | `.rs-page-header__aksi { flex: none }` di @rs/ui dapat melebarkan halaman ponsel di aplikasi lain (Back Office) bila tombol aksi banyak; evaluasi pindahkan perbaikan ke @rs/ui | Tahap 8 Web | Selesai 2026-12-23 (KEPUTUSAN-2580; E2E korporat-grup/peserta/cuplikan 25 lulus) |
-| TD-1380 | Job acuan retensi konsultasi membaca semua pesanan konsultasi kedaluwarsa tiap putaran; perlu indeks atau penanda saat volume naik (uji beban) | BE mobile US-304 | Terbuka |
+| TD-1380 | Job acuan retensi konsultasi membaca semua pesanan konsultasi kedaluwarsa tiap putaran; perlu indeks atau penanda saat volume naik (uji beban) | BE mobile US-304 | Selesai (p19, KEPUTUSAN-3281) |
 | TD-1440 | CTE turunan status undangan ada dua kali di `participant_repo.rs` plus salinan logika di `hr_views` (paritas dijaga test); satukan, misalnya lewat view SQL | Web Korporat TD-1360 | Terbuka |
 | TD-1441 | Indeks/EXPLAIN untuk saringan per status undangan pada pesanan besar (sampai 100.000 peserta) | Web Korporat TD-1360 | Terbuka |
 | TD-1500 | Sapuan 390 px halaman Back Office untuk Super Admin dan Keuangan (`backoffice-ponsel-lebar.spec.ts`); baris tab Keuangan di Umum melebar ke 395 px karena tombol "Lainnya" | Tahap 8 Back Office | Selesai 2026-12-23 (KEPUTUSAN-2581; E2E PL-1, PL-2 lulus) |
@@ -1836,27 +1836,27 @@ Keputusan: **Diterima** `[USER]` Telegram 2026-12-07 (disetujui user, diteruskan
 | TD-1921 | Matinya seluruh proses `worker` tidak terdeteksi peringatan dari dalam proses; perlu pemeriksa liveness dari luar (NFR-OBS-01) | Tahap 8 BE mobile/TD-700 | Terbuka: menunggu owner (A detak DB + /health/worker, B metrik Prometheus, C keduanya); pelaksanaan TD-2021 |
 | TD-1960 | Layar Back Office "Perangkat dan sesi aktif" beserta alur `?reauth=1`, E2E, dan demo (menunggu jawaban owner letak menu) | Tahap 8 BE mobile/US-110 | Terbuka |
 | TD-1961 | `cek_sesi_aktif_pekerja` di `infra/keycloak/test/keycloak_check.py` untuk realm admin | Tahap 8 BE mobile/US-110 | Terbuka |
-| TD-1962 | Nama log bernuansa pasien/ubah email (`patient_session_failed`, `idp_email_change_revocation_publish_deferred`) dipakai juga Back Office; ganti ke nama netral | Tahap 8 BE mobile/US-110 | Terbuka |
+| TD-1962 | Nama log bernuansa pasien/ubah email (`patient_session_failed`, `idp_email_change_revocation_publish_deferred`) dipakai juga Back Office; ganti ke nama netral | Tahap 8 BE mobile/US-110 | Selesai (p19) |
 | TD-1963 | ADR-030 amandemen 2026-12-13 perlu catatan bahwa cakupannya juga realm admin (DD sudah diperbarui) | Tahap 8 BE mobile/US-110 | Selesai 2026-12-25: amandemen ADR-030 2026-12-25 |
 | TD-1964 | US-110 Back Office: pastikan worker IdP versi lama menolak niat sesi realm `admin` secara terminal (atau urutan deploy worker lebih dulu dari api, dicatat di runbook deploy); perluas test `user_revocation_outlives_*` dan uji kontrak Keycloak ke realm `admin` | Tahap 8 review DBA p16 | Terbuka |
 | TD-1965 | US-110 Back Office: sesi klien `rs-portal-bff` (portal rekanan, realm admin yang sama) tampil sebagai `other` dan ikut diakhiri "akhiri semua sesi lain"; tambahkan nilai `partner_portal` atau jelaskan di layar (TD-1960) | Tahap 8 review p16 | Terbuka |
 | TD-1906 | US-108: terapkan KEPUTUSAN-2808 — anak yang genap 17 tahun: penanda "perlu KTP" di profil anggota keluarga (API pasien), pemesanan tetap jalan sampai KTP diverifikasi | Tahap 8 owner 2026-12-25 | Selesai |
-| TD-1907 | US-310: terapkan KEPUTUSAN-2810 — `GET /patient/v1/consultation-bookings` tanpa saringan status menyembunyikan pesanan kedaluwarsa/dibatalkan sebelum bayar; saringan status tetap dapat menampilkannya; layar repo mobile mengikuti | Tahap 8 owner 2026-12-25 | Terbuka |
+| TD-1907 | US-310: terapkan KEPUTUSAN-2810 — `GET /patient/v1/consultation-bookings` tanpa saringan status menyembunyikan pesanan kedaluwarsa/dibatalkan sebelum bayar; saringan status tetap dapat menampilkannya; layar repo mobile mengikuti | Tahap 8 owner 2026-12-25 | Selesai (p19) |
 | TD-1908 | US-1914: terapkan KEPUTUSAN-3106 — baris peserta terhapus/dianonimkan di layar HR (daftar, detail, ekspor) tampil "Peserta tidak lagi terdaftar" tanpa nama dan tanpa tautan detail | Tahap 8 owner/orkestrator 2026-12-25 | Selesai |
-| TD-1940 | `cancel_paid` klinik/lab (`prepo::lock_for_payment` lalu disaring per pasien) mengunci baris pesanan akun lain sebelum menjawab 404; kunci dengan syarat pemilik di query seperti `lock_own_consultation` | Tahap 8 BE mobile/TD-1782 | Terbuka |
-| TD-1941 | Detail dan riwayat pendaftaran klinik/lab untuk pesanan akun lain belum mencatat E-05 gagal; pakai `foreign_order` kelompok klinik/lab | Tahap 8 BE mobile/TD-1782 | Terbuka |
-| TD-1942 | Sisa TD-1602: endpoint Back Office refund untuk Keuangan (antrean Gagal/Perlu dicek, proses ulang, catatan refund manual, kewajiban rekanan Selesai dengan bukti), audit E-08 | Tahap 8 BE mobile/TD-1602 | Sebagian (backend p18; layar TD-2060) |
+| TD-1940 | `cancel_paid` klinik/lab (`prepo::lock_for_payment` lalu disaring per pasien) mengunci baris pesanan akun lain sebelum menjawab 404; kunci dengan syarat pemilik di query seperti `lock_own_consultation` | Tahap 8 BE mobile/TD-1782 | Selesai (p19) |
+| TD-1941 | Detail dan riwayat pendaftaran klinik/lab untuk pesanan akun lain belum mencatat E-05 gagal; pakai `foreign_order` kelompok klinik/lab | Tahap 8 BE mobile/TD-1782 | Selesai (p19) |
+| TD-1942 | Sisa TD-1602: endpoint Back Office refund untuk Keuangan (antrean Gagal/Perlu dicek, proses ulang, catatan refund manual, kewajiban rekanan Selesai dengan bukti), audit E-08 | Tahap 8 BE mobile/TD-1602 | Selesai (backend p18, layar p19) |
 | TD-1943 | Dana masuk saat konsultasi `in_progress`, `health_worker_no_show`, atau status akhir di `patient_payment_sink` belum diuji | Tahap 8 BE mobile/TD-1781 | Selesai |
 | TD-1980 | `AttemptView::view` menerima nama metode sebagai parameter; bila jalur percobaan bertambah, pertimbangkan satu query JOIN | Tahap 8 Web Korporat/TD-1821 | Terbuka |
 | TD-2020 | Alarm untuk job `refund_outcome_notification` berstatus `failed` dan log `refund_notification_undelivered`, plus kirim ulang manual dari Back Office | Tahap 8 BE mobile/TD-1905 | Terbuka |
 | TD-2021 | Bangun pemeriksa liveness `worker` (TD-1921) sesudah jawaban owner | Tahap 8 BE mobile/TD-1921 | Terbuka |
-| TD-2022 | Hasil lab mitra: kiriman identik bersamaan kadang menjawab 422 `unknown_upload_slot` (bukan 200/503) — balapan klaim slot unggah di jalur TD-1483; teramati di verify commit p17 (`lab_result_http::a_slot_in_use_by_another_request_is_retryable_not_unknown` putaran 1), tidak terkait perubahan p17 | Tahap 8 verify p17 | Terbuka |
+| TD-2022 | Hasil lab mitra: kiriman identik bersamaan kadang menjawab 422 `unknown_upload_slot` (bukan 200/503) — balapan klaim slot unggah di jalur TD-1483; teramati di verify commit p17 (`lab_result_http::a_slot_in_use_by_another_request_is_retryable_not_unknown` putaran 1), tidak terkait perubahan p17 | Tahap 8 verify p17 | Selesai (p19) |
 | TD-2000 | Fixture E2E rekonsiliasi memakai `trigger_kind='manual'`; putaran terjadwal belum diuji di E2E ponsel | Tahap 8 Back Office/TD-1762 | Terbuka |
 | TD-2040 | Legal/PDP/owner meninjau teks persetujuan profil keluarga DRAF 0.2; versi final tanpa `draft_notice` sebelum go-live | Tahap 8 BE mobile/TD-1903 | Terbuka |
 | TD-2041 | Repo mobile: ajakan Ajukan KTP bila `ktp_required` di profil anggota keluarga | Tahap 8 BE mobile/TD-1906 | Terbuka |
 | TD-2042 | Komentar kunci NOT VALID+VALIDATE di migrasi 20261225610000 dan 20261209510000 tidak akurat (sqlx satu transaksi per migrasi); luruskan di coding standards §11.3, VALIDATE di file terpisah bila tabel besar | Tahap 8 review DBA m1s | Terbuka |
 | TD-2043 | Kode hubungan dijaga di CHECK DB dan enum Rust; tambah uji yang mencocokkan keduanya | Tahap 8 review DBA m1s | Terbuka |
-| TD-2060 | Layar Back Office tindak lanjut refund dan kewajiban rekanan, plus E2E | Tahap 8 BE mobile/TD-1942 | Terbuka |
+| TD-2060 | Layar Back Office tindak lanjut refund dan kewajiban rekanan, plus E2E | Tahap 8 BE mobile/TD-1942 | Selesai (p19) |
 | TD-2061 | Refund Gagal belum bisa diselesaikan lewat transfer manual (menunggu owner) | Tahap 8 BE mobile/TD-1942 | Terbuka |
 | TD-2062 | Laporan kewajiban rekanan untuk Keuangan (US-1201) | Tahap 8 BE mobile/TD-1942 | Terbuka |
 | TD-2063 | Posting jurnal untuk transfer manual refund dan pelunasan kewajiban rekanan | Tahap 8 BE mobile/TD-1942, TD-131 | Terbuka |
@@ -1864,10 +1864,32 @@ Keputusan: **Diterima** `[USER]` Telegram 2026-12-07 (disetujui user, diteruskan
 | TD-2080 | Ringkasan hasil tercatat lalu kehadiran dikoreksi Tidak hadir: tetap tampil, disembunyikan, atau dikoreksi CS (menunggu owner) | Tahap 8 Web Korporat/TD-1522 | Terbuka |
 | TD-2081 | Rekap kehadiran HR dan tab Peserta pesanan memakai nama snapshot peserta terhapus; seragamkan (KEPUTUSAN-3166) | Tahap 8 Web Korporat/TD-1908 | Selesai |
 | TD-2082 | Opsional: penjaga DB untuk syarat Hadir ringkasan hasil (migrasi T1) | Tahap 8 Web Korporat/TD-1522 | Terbuka |
-| TD-2120 | Kirim ulang undangan masih menerima peserta yang snapshot-nya terhapus/dianonimkan; server harus menjawab 404 | Tahap 8 Web Korporat/TD-2081 | Terbuka |
+| TD-2120 | Kirim ulang undangan masih menerima peserta yang snapshot-nya terhapus/dianonimkan; server harus menjawab 404 | Tahap 8 Web Korporat/TD-2081 | Selesai (p19) |
 | TD-2121 | Nilai apakah Back Office masih boleh melihat nama peserta terhapus/dianonimkan (kehadiran, ringkasan) | Tahap 8 Web Korporat/TD-2081 | Terbuka |
-| TD-2122 | Urutan baris peserta tidak lagi terdaftar mengikuti nama snapshot (mengisyaratkan huruf awal); urutkan di akhir dengan kunci non-nama | Tahap 8 Web Korporat/TD-2081 | Terbuka |
+| TD-2122 | Urutan baris peserta tidak lagi terdaftar mengikuti nama snapshot (mengisyaratkan huruf awal); urutkan di akhir dengan kunci non-nama | Tahap 8 Web Korporat/TD-2081 | Selesai (p19) |
 | TD-2065 | Perkuat CHECK `evidence_reference` di `refund_status_event` dan `partner_obligation_status_event` agar menolak deretan ≥10 digit (`!~ '[0-9]{10}'`) seragam dengan aplikasi (ADR-005, lapisan DB); perbarui `db/test/tabel-app-a14-refund.sql` | Tahap 8 review DBA m2o | Terbuka |
+| TD-1340 | DD A7.8 dan `05-physical-schema` belum memuat `service_type.image_file_id` (gambar paket) | Back Office TD-580 | Terbuka |
+| TD-1341 | Aplikasi pasien belum memakai gambar paket jenis layanan | Back Office TD-580 | Terbuka |
+| TD-1342 | Berkas gambar paket yang dihapus lunak bergantung pada pembersihan storage; aturan retensinya belum ditetapkan | Back Office TD-580 | Terbuka |
+| TD-2100 | Aksi pasien klinik/lab (batal terbayar) mengunci pesanan tanpa syarat pemilik; diganti `lock_own_for_payment` (KEPUTUSAN-3181) | BE mobile M1t | Selesai |
+| TD-2101 | Batal sebelum bayar atas pesanan klinik/lab akun lain belum mencatat E-05 gagal | BE mobile M1t | Selesai |
+| TD-2140 | Label "Catat transfer manual" terbungkus dua baris di kolom Aksi desktop 1440 dan nomor pesanan panjang terbungkus di ponsel; usul `white-space: nowrap` di `.rs-sel-aksi` | Back Office bo21 | Terbuka |
+| TD-2141 | `web/e2e/backoffice-navigasi-tab.spec.ts` (`MENU_VERIFIKATOR_KEUANGAN`) tertinggal (Refund, Laporan transaksi, dua menu baru TD-2060); selaraskan dan jalankan | Back Office bo21 | Terbuka |
+| TD-2142 | `reason_code` penyedia selain `pb_19_elapsed` tampil "Kode alasan: <kode>"; isi kamus setelah adaptor refund DOKU ada | Back Office bo21 | Terbuka |
+| TD-2160 | Test balapan slot hasil lab masih bergantung pada pengulangan; perlu kait test deterministik (usul ADR) | BE mobile M2p | Terbuka |
+| TD-2161 | `identity_session_list` dan `identity_admin_session_list` gagal bila diulang di DB yang sama (ID sesi literal tetap, pencabutan dikunci per ID sesi) | BE mobile M2p | Selesai |
+| TD-2162 | Empat nama log baru TD-1962 belum masuk kontrak aturan peringatan TD-240 (file kontrak belum ada, lihat TD-2220) | BE mobile M2p | Terbuka |
+| TD-2180 | Indeks ekspresi untuk urutan daftar peserta HR (removed, lower(nama), id) belum ada (T1, butuh review DBA) | Web Korporat k19 | Terbuka |
+| TD-2181 | Kursor daftar peserta melewati baris bila baris kursor dihapus di tengah penelusuran; perbaikan di TD-2240 | Web Korporat k19 | Terbuka |
+| TD-2182 | Token undangan peserta yang dihapus/dianonimkan masih bisa dipakai (KEPUTUSAN-3263) | Web Korporat k19 | Selesai |
+| TD-2200 | Pesanan konsultasi Kedaluwarsa yang tidak bisa selesai menahan kursor `order_sweep_cursor` tanpa peringatan; perlu metrik/peringatan kursor tertahan lebih dari N hari | BE mobile M1u | Terbuka |
+| TD-2201 | DD A8.14 dan migrasi 20261225810000 perlu review DBA; versi header DD belum dinaikkan | BE mobile M1u | Selesai (review DBA p19 LULUS, DD A8.14 diperbarui) |
+| TD-2220 | Kontrak aturan peringatan (TD-240) tersebar di TD-240, TD-253, TD-279 butir 2, TD-2162; perlu satu sumber tunggal (mis. bagian observability `docs/05-stack.md`) sebelum flag pemulihan/produksi dinyalakan. Nama log baru: `account_session_failed`, `account_session_revocation_publish_deferred`, `idp_session_revocation_publish_deferred`, `idp_session_revocation_not_published` | BE mobile M2q | Terbuka |
+| TD-2221 | `identity_keycloak_events.rs` menjalankan `DELETE FROM app.audit_outbox` di DB efemeral bersama; ganti dengan penanda `created_at` (KEPUTUSAN-3300) | BE mobile M2q | Terbuka |
+| TD-2240 | Kursor daftar snapshot peserta (Peserta, kehadiran, ringkasan hasil, Back Office) dijadikan opaque membawa bagian dan kunci urut tervalidasi, agar penghapusan baris kursor di tengah paging tidak melewatkan baris (TD-2181); wajib sebelum atau bersama TD-1840 | Web Korporat k20 | Terbuka |
+| TD-2260 | Menghapus lunak jenis layanan yang punya gambar tidak melepas `image_file_id` maupun berkas `stored_file`-nya; berkas yatim menunggu job pembersih (lihat TD-1342) | Code review p19 | Terbuka |
+| TD-2261 | Gambar paket disajikan `no-store` sehingga kartu katalog mengunduh ulang tiap kunjungan; pertimbangkan `private, max-age` per `image_id` yang tidak berubah | Code review p19 | Terbuka |
+| TD-2262 | Migrasi berikutnya yang menambah kolom + FK: gabungkan ADD COLUMN dan ADD CONSTRAINT dalam satu ALTER agar ACCESS EXCLUSIVE tidak dipegang selama menunggu kunci tabel rujukan; DD A7.8 untuk `image_file_id` merujuk KEPUTUSAN-2420 (bersama TD-1340) | DBA review p19 | Terbuka |
 
 _Belum ada._
 

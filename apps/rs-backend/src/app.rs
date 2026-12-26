@@ -881,7 +881,9 @@ mod tests {
         //   daftar, baca daftar, akhiri satu sesi, akhiri semua sesi lain; tanpa syarat aplikasi)
         // + 5 tindak lanjut refund pasien dan kewajiban rekanan khusus Keuangan (TD-1942, US-808 AC2, AC5: antrean,
         //   proses ulang, transfer manual; daftar kewajiban, tandai Selesai; aplikasi Umum)
-        assert_eq!(entries.len(), 193);
+        // + 4 gambar paket jenis layanan (KEPUTUSAN-1471, TD-580: slot unggah, pasang, lepas khusus Super Admin; pratinjau
+        //   dibaca admin bersub-peran apa pun; aplikasi Umum)
+        assert_eq!(entries.len(), 197);
         for ((method, path), policy) in entries {
             assert!(path.starts_with("/backoffice/v1/"), "{path}");
             // CR-063: setiap endpoint menyatakan aplikasi Back Office-nya (diperiksa terpisah dari sub-peran di bawah).
@@ -1517,8 +1519,9 @@ mod tests {
         // Bagian B, Super Admin HR), + kirim ulang undangan peserta pesanan (US-1908), + 3 pembayaran invoice lewat
         // payment gateway (CR-057 Paket 3, US-1921: pilihan, buat, lanjutkan) dan 2 halaman bayar tiruan (KEPUTUSAN-1773;
         // 404 di luar mode simulasi), + rekap dan ekspor CSV kehadiran peserta pesanan (US-1912), + 3 ringkasan hasil peserta:
-        // daftar, detail, ekspor CSV (US-1914)
-        assert_eq!(entries.len(), 56);
+        // daftar, detail, ekspor CSV (US-1914), + gambar paket jenis
+        // layanan di kartu katalog (KEPUTUSAN-1471)
+        assert_eq!(entries.len(), 57);
         for ((_method, path), policy) in entries {
             assert!(is_corporate_path(path), "{path}");
             assert!(
@@ -1526,7 +1529,7 @@ mod tests {
                 "{path}"
             );
         }
-        assert_eq!(corporate_endpoints().len(), 56);
+        assert_eq!(corporate_endpoints().len(), 57);
     }
 
     #[test]

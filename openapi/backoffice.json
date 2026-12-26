@@ -19547,6 +19547,427 @@
         ]
       }
     },
+    "/backoffice/v1/service-types/{service_type_id}/image": {
+      "get": {
+        "tags": [
+          "service-catalog"
+        ],
+        "summary": "Isi gambar yang sedang dipakai satu jenis layanan, untuk pratinjau di Master jenis layanan.",
+        "operationId": "service_type_image_get",
+        "parameters": [
+          {
+            "name": "service_type_id",
+            "in": "path",
+            "description": "ID jenis layanan (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Isi gambar (JPG/PNG hasil kode ulang tanpa metadata).",
+            "content": {
+              "image/png": {},
+              "image/jpeg": {}
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Akun admin tanpa sub-peran atau tanpa akses aplikasi Umum.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Jenis layanan tidak ada, terhapus, atau belum punya gambar.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Galat tak terduga.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Object storage tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "service-catalog"
+        ],
+        "summary": "Memasang gambar yang sudah diunggah ke jenis layanan, mengganti gambar lama (dihapus lunak). Berlaku untuk semua\nrekanan yang menyediakan layanan itu (KEPUTUSAN-1471). Dicatat E-14.",
+        "operationId": "service_type_image_set",
+        "parameters": [
+          {
+            "name": "service_type_id",
+            "in": "path",
+            "description": "ID jenis layanan (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ServiceTypeImageRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Gambar dipasang.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceTypeEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan Super Admin (hanya Super Admin yang mengelola master, KEPUTUSAN-577).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Jenis layanan tidak ada atau sudah dihapus, atau slot tidak ada, kedaluwarsa, sudah dipakai, atau milik akun lain.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Berkas melebihi 5 MiB, atau badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Isi berkas bukan JPG/PNG yang sah, atau badan bukan JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Isian tidak valid atau berkas belum diunggah.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "service-catalog"
+        ],
+        "summary": "Melepas gambar jenis layanan: kartu katalog kembali memakai ilustrasi bawaan. Jenis tanpa gambar = 200 tanpa\nperubahan. Perubahan dicatat E-14.",
+        "operationId": "service_type_image_remove",
+        "parameters": [
+          {
+            "name": "service_type_id",
+            "in": "path",
+            "description": "ID jenis layanan (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Gambar dilepas (atau memang belum ada).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceTypeEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan Super Admin (hanya Super Admin yang mengelola master, KEPUTUSAN-577).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Jenis layanan tidak ada atau sudah dihapus.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/backoffice/v1/service-types/{service_type_id}/image-upload-slots": {
+      "post": {
+        "tags": [
+          "service-catalog"
+        ],
+        "summary": "Slot unggah gambar paket satu jenis layanan: URL bertanda tangan berumur pendek ke object storage (ADR-018). Berkas\nbaru dipakai setelah dipasang (validasi isi JPG/PNG, ukuran, metadata dibuang).",
+        "operationId": "service_type_image_upload_slot",
+        "parameters": [
+          {
+            "name": "service_type_id",
+            "in": "path",
+            "description": "ID jenis layanan (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ServiceTypeImageSlotRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Slot unggah diterbitkan.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PartnerUploadSlotEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Badan permintaan tidak dapat dibaca.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, atau akun nonaktif.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Bukan Super Admin (hanya Super Admin yang mengelola master, KEPUTUSAN-577).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Jenis layanan tidak ada atau sudah dihapus.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Ukuran melebihi 5 MiB, atau badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Jenis bukan image/jpeg atau image/png, atau badan bukan JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Isian tidak valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Terlalu banyak slot unggah dalam satu jam.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Layanan tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/backoffice/v1/service-types/{service_type_id}/tax-treatment": {
       "put": {
         "tags": [
@@ -32650,6 +33071,14 @@
               "null"
             ]
           },
+          "image_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "ID gambar paket yang sedang dipakai (KEPUTUSAN-1471); kosong = belum ada gambar. Isi gambar dibaca lewat\n`GET /backoffice/v1/service-types/{service_type_id}/image`; ID berubah setiap gambar diganti.",
+            "example": "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2c"
+          },
           "name": {
             "type": "string"
           },
@@ -32700,6 +33129,45 @@
             "$ref": "#/components/schemas/SuccessMetadata"
           }
         }
+      },
+      "ServiceTypeImageRequest": {
+        "type": "object",
+        "description": "Memasang gambar yang sudah diunggah lewat slot.",
+        "required": [
+          "upload_slot_id"
+        ],
+        "properties": {
+          "upload_slot_id": {
+            "type": "string",
+            "description": "ID slot unggah dari `POST .../image-upload-slots` yang berkasnya sudah diunggah.",
+            "example": "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2d"
+          }
+        },
+        "additionalProperties": false
+      },
+      "ServiceTypeImageSlotRequest": {
+        "type": "object",
+        "description": "Slot unggah gambar paket satu jenis layanan (KEPUTUSAN-1471).",
+        "required": [
+          "content_type",
+          "size_bytes"
+        ],
+        "properties": {
+          "content_type": {
+            "type": "string",
+            "description": "`image/jpeg` atau `image/png` (isi diperiksa saat gambar dipasang).",
+            "example": "image/jpeg"
+          },
+          "size_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Ukuran berkas (byte), maksimal 5.242.880 (NFR-SEC-08).",
+            "example": 204800,
+            "maximum": 5242880,
+            "minimum": 1
+          }
+        },
+        "additionalProperties": false
       },
       "ServiceTypeListData": {
         "type": "object",

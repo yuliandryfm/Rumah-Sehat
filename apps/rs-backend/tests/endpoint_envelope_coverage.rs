@@ -333,6 +333,10 @@ fn only_file_endpoints_are_exempt_from_the_success_envelope() {
             // unduh invoice PDF dikecualikan dari amplop JSON" (diteruskan orkestrator), KEPUTUSAN-1376.
             "GET /v1/corporate/invoices/{b2b_invoice_id}/document".to_string(),
             "GET /v1/public/content/images/{image_id}".to_string(),
+            // TD-580 (KEPUTUSAN-1471): isi gambar paket jenis layanan (JPG/PNG). Persetujuan [USER] terminal 2026-12-26
+            // "boleh" atas pertanyaan menambah dua endpoint gambar paket ke daftar ini, KEPUTUSAN-3340.
+            "GET /backoffice/v1/service-types/{service_type_id}/image".to_string(),
+            "GET /v1/corporate/service-type-images/{image_id}".to_string(),
         ])
     );
     let without_failure: Vec<_> = specs

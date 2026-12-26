@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT i.corporate_client_id, i.corporate_participant_id, s.status, i.expires_at, p.email,\n                  o.status AS order_status\n           FROM app.corporate_invitation i\n           JOIN app.corporate_invitation_state s\n             ON s.corporate_invitation_id = i.id AND s.corporate_client_id = i.corporate_client_id\n           JOIN app.corporate_order_participant p\n             ON p.corporate_order_id = i.corporate_order_id AND p.corporate_participant_id = i.corporate_participant_id\n            AND p.corporate_client_id = i.corporate_client_id\n           JOIN app.corporate_order_state o\n             ON o.corporate_order_id = i.corporate_order_id AND o.corporate_client_id = i.corporate_client_id\n           WHERE i.id = $1",
+  "query": "SELECT i.corporate_client_id, i.corporate_participant_id, s.status, i.expires_at, p.email,\n                  (p.deleted_at IS NOT NULL OR p.anonymized_at IS NOT NULL) AS \"participant_removed!\",\n                  o.status AS order_status\n           FROM app.corporate_invitation i\n           JOIN app.corporate_invitation_state s\n             ON s.corporate_invitation_id = i.id AND s.corporate_client_id = i.corporate_client_id\n           JOIN app.corporate_order_participant p\n             ON p.corporate_order_id = i.corporate_order_id AND p.corporate_participant_id = i.corporate_participant_id\n            AND p.corporate_client_id = i.corporate_client_id\n           JOIN app.corporate_order_state o\n             ON o.corporate_order_id = i.corporate_order_id AND o.corporate_client_id = i.corporate_client_id\n           WHERE i.id = $1",
   "describe": {
     "columns": [
       {
@@ -60,6 +60,12 @@
       },
       {
         "ordinal": 5,
+        "name": "participant_removed!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 6,
         "name": "order_status",
         "type_info": "Text",
         "origin": {
@@ -81,8 +87,9 @@
       false,
       false,
       true,
+      null,
       false
     ]
   },
-  "hash": "e121a3cc48a22c0721d6ab877cbf678bac1eb93ad7fc95f6dd4021a0d2aa5f86"
+  "hash": "a8e1306ff65f924cbe702496ca3b46bfd7f325ad9d9aab8c29055928041a437a"
 }

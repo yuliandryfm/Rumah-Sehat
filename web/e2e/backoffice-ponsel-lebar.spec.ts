@@ -47,6 +47,8 @@ const MENU_KEUANGAN = [
   "/persetujuan-keuangan",
   "/rekonsiliasi-pembayaran",
   "/refund-pasien",
+  "/refund-tindak-lanjut",
+  "/kewajiban-rekanan",
   "/rekanan-keuangan",
   "/pengaturan-pajak",
   "/biaya-pembayaran",

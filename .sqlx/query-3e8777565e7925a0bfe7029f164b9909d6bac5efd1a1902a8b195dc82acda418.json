@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT o.id AS order_id, o.order_number, s.status, o.care_recipient_id, o.partner_id, o.created_at,\n                  q.unit_price_idr, h.expires_at AS \"hold_expires_at?\"\n             FROM app.patient_order o\n             JOIN app.order_state s ON s.patient_order_id = o.id\n             JOIN app.order_price_quote q ON q.patient_order_id = o.id\n             LEFT JOIN app.inventory_hold h ON h.patient_order_id = o.id\n            WHERE o.patient_id = $1 AND o.order_kind = 'consultation'\n              AND ($2::uuid IS NULL OR o.care_recipient_id = $2)\n              AND ($3::text IS NULL OR s.status = $3)\n              AND ($4::uuid IS NULL\n                   OR (o.created_at, o.id) < (SELECT c.created_at, c.id FROM app.patient_order c\n                                               WHERE c.id = $4 AND c.patient_id = $1 AND c.order_kind = 'consultation'))\n            ORDER BY o.created_at DESC, o.id DESC\n            LIMIT $5",
+  "query": "SELECT o.id AS order_id, o.order_number, s.status, o.care_recipient_id, o.partner_id, o.created_at,\n                  q.unit_price_idr, h.expires_at AS \"hold_expires_at?\"\n             FROM app.patient_order o\n             JOIN app.order_state s ON s.patient_order_id = o.id\n             JOIN app.order_price_quote q ON q.patient_order_id = o.id\n             LEFT JOIN app.inventory_hold h ON h.patient_order_id = o.id\n            WHERE o.patient_id = $1 AND o.order_kind = 'consultation'\n              AND ($2::uuid IS NULL OR o.care_recipient_id = $2)\n              AND ($3::text IS NULL OR s.status = $3)\n              AND (NOT $6::bool\n                   OR NOT (s.status = 'expired'\n                           OR (s.status = 'cancelled_by_patient'\n                               AND EXISTS (SELECT 1 FROM app.order_status_event e\n                                            WHERE e.patient_order_id = o.id AND e.version = s.version\n                                              AND e.from_status = 'awaiting_payment'))))\n              AND ($4::uuid IS NULL\n                   OR (o.created_at, o.id) < (SELECT c.created_at, c.id FROM app.patient_order c\n                                               WHERE c.id = $4 AND c.patient_id = $1 AND c.order_kind = 'consultation'))\n            ORDER BY o.created_at DESC, o.id DESC\n            LIMIT $5",
   "describe": {
     "columns": [
       {
@@ -98,7 +98,8 @@
         "Uuid",
         "Text",
         "Uuid",
-        "Int8"
+        "Int8",
+        "Bool"
       ]
     },
     "nullable": [
@@ -112,5 +113,5 @@
       false
     ]
   },
-  "hash": "236676531824de5bd2a7a686d2ffef2be3e0c8906849b4fa7dd4ce150d8cf620"
+  "hash": "3e8777565e7925a0bfe7029f164b9909d6bac5efd1a1902a8b195dc82acda418"
 }

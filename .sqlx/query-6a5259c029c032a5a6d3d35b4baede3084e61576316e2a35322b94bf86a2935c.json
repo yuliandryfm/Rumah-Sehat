@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO app.order_sweep_cursor (id, sweep_name, position_updated_at, position_order_id) VALUES ($1, $2, $3, $4) ON CONFLICT (sweep_name) DO UPDATE SET position_updated_at = EXCLUDED.position_updated_at, position_order_id = EXCLUDED.position_order_id, updated_at = now() WHERE (order_sweep_cursor.position_updated_at, order_sweep_cursor.position_order_id) < (EXCLUDED.position_updated_at, EXCLUDED.position_order_id)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Timestamptz",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "6a5259c029c032a5a6d3d35b4baede3084e61576316e2a35322b94bf86a2935c"
+}

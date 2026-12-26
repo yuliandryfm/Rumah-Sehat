@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT p.corporate_order_id, p.corporate_client_id, p.corporate_participant_id FROM app.corporate_order_state o JOIN app.corporate_order_participant p ON p.corporate_order_id = o.corporate_order_id AND p.corporate_client_id = o.corporate_client_id WHERE o.status = ANY($1) AND p.email IS NOT NULL AND NOT EXISTS ( SELECT 1 FROM app.corporate_invitation_state s WHERE s.corporate_order_id = p.corporate_order_id AND s.corporate_participant_id = p.corporate_participant_id AND s.corporate_client_id = p.corporate_client_id AND s.status <> 'cancelled') ORDER BY p.corporate_order_id, p.corporate_participant_id LIMIT $2",
+  "query": "SELECT p.corporate_order_id, p.corporate_client_id, p.corporate_participant_id FROM app.corporate_order_state o JOIN app.corporate_order_participant p ON p.corporate_order_id = o.corporate_order_id AND p.corporate_client_id = o.corporate_client_id WHERE o.status = ANY($1) AND p.email IS NOT NULL AND p.deleted_at IS NULL AND p.anonymized_at IS NULL AND NOT EXISTS ( SELECT 1 FROM app.corporate_invitation_state s WHERE s.corporate_order_id = p.corporate_order_id AND s.corporate_participant_id = p.corporate_participant_id AND s.corporate_client_id = p.corporate_client_id AND s.status <> 'cancelled') ORDER BY p.corporate_order_id, p.corporate_participant_id LIMIT $2",
   "describe": {
     "columns": [
       {
@@ -49,5 +49,5 @@
       false
     ]
   },
-  "hash": "5a60e78874b820b78e9397966de09e9dd235a7c9986a5045de1f1a8983b13725"
+  "hash": "6f6d01c5a95f7191f8ca56771ace7f842b6c04701f8400bb56611db3a63e5a32"
 }

@@ -622,6 +622,18 @@ pub async fn read_public_content_file(
     service::read_public_content_file(pool, clock, storage, stored_file_id).await
 }
 
+/// Membaca berkas tervalidasi di bucket `public_catalog` (gambar paket per jenis layanan, KEPUTUSAN-1471). Seperti
+/// [`read_public_content_file`]: pemanggil wajib lebih dulu memastikan berkas memang boleh disajikan (dipakai jenis
+/// layanan yang belum terhapus). `None` bila tidak ada.
+pub async fn read_public_catalog_file(
+    pool: &PgPool,
+    clock: &dyn Clock,
+    storage: &FileStorage,
+    stored_file_id: Uuid,
+) -> Result<Option<PublicFile>, FileError> {
+    service::read_public_catalog_file(pool, clock, storage, stored_file_id).await
+}
+
 /// Satu kode alasan aktif (A6.7 `reason_code`): data rujukan lintas modul milik `platform`, diisi lewat
 /// migrasi data (misalnya daftar alasan penolakan identitas US-201 AC3, F1-T62).
 #[derive(Debug, Clone, PartialEq, Eq)]

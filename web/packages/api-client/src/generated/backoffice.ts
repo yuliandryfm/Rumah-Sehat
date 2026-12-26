@@ -3217,6 +3217,51 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/backoffice/v1/service-types/{service_type_id}/image": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Isi gambar yang sedang dipakai satu jenis layanan, untuk pratinjau di Master jenis layanan. */
+        get: operations["service_type_image_get"];
+        /**
+         * Memasang gambar yang sudah diunggah ke jenis layanan, mengganti gambar lama (dihapus lunak). Berlaku untuk semua
+         *     rekanan yang menyediakan layanan itu (KEPUTUSAN-1471). Dicatat E-14.
+         */
+        put: operations["service_type_image_set"];
+        post?: never;
+        /**
+         * Melepas gambar jenis layanan: kartu katalog kembali memakai ilustrasi bawaan. Jenis tanpa gambar = 200 tanpa
+         *     perubahan. Perubahan dicatat E-14.
+         */
+        delete: operations["service_type_image_remove"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backoffice/v1/service-types/{service_type_id}/image-upload-slots": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Slot unggah gambar paket satu jenis layanan: URL bertanda tangan berumur pendek ke object storage (ADR-018). Berkas
+         *     baru dipakai setelah dipasang (validasi isi JPG/PNG, ukuran, metadata dibuang).
+         */
+        post: operations["service_type_image_upload_slot"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/backoffice/v1/service-types/{service_type_id}/tax-treatment": {
         parameters: {
             query?: never;
@@ -8642,6 +8687,12 @@ export interface components {
             /** Format: date-time */
             created_at: string;
             description?: string | null;
+            /**
+             * @description ID gambar paket yang sedang dipakai (KEPUTUSAN-1471); kosong = belum ada gambar. Isi gambar dibaca lewat
+             *     `GET /backoffice/v1/service-types/{service_type_id}/image`; ID berubah setiap gambar diganti.
+             * @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2c
+             */
+            image_id?: string | null;
             name: string;
             package_kind?: components["schemas"]["PackageKind"] | null;
             /** @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b */
@@ -8654,6 +8705,28 @@ export interface components {
         ServiceTypeEnvelope: {
             data: components["schemas"]["ServiceTypeDto"];
             metadata: components["schemas"]["SuccessMetadata"];
+        };
+        /** @description Memasang gambar yang sudah diunggah lewat slot. */
+        ServiceTypeImageRequest: {
+            /**
+             * @description ID slot unggah dari `POST .../image-upload-slots` yang berkasnya sudah diunggah.
+             * @example 0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2d
+             */
+            upload_slot_id: string;
+        };
+        /** @description Slot unggah gambar paket satu jenis layanan (KEPUTUSAN-1471). */
+        ServiceTypeImageSlotRequest: {
+            /**
+             * @description `image/jpeg` atau `image/png` (isi diperiksa saat gambar dipasang).
+             * @example image/jpeg
+             */
+            content_type: string;
+            /**
+             * Format: int64
+             * @description Ukuran berkas (byte), maksimal 5.242.880 (NFR-SEC-08).
+             * @example 204800
+             */
+            size_bytes: number;
         };
         /** @description `data` daftar tanpa paginasi, sama dengan `envelope::ItemList`. */
         ServiceTypeListData: {
@@ -24421,6 +24494,341 @@ export interface operations {
             };
             /** @description Alasan tidak valid. */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    service_type_image_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID jenis layanan (UUID). */
+                service_type_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Isi gambar (JPG/PNG hasil kode ulang tanpa metadata). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/png": unknown;
+                    "image/jpeg": unknown;
+                };
+            };
+            /** @description Belum login, token tidak sah, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Akun admin tanpa sub-peran atau tanpa akses aplikasi Umum. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Jenis layanan tidak ada, terhapus, atau belum punya gambar. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Galat tak terduga. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Object storage tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    service_type_image_set: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID jenis layanan (UUID). */
+                service_type_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ServiceTypeImageRequest"];
+            };
+        };
+        responses: {
+            /** @description Gambar dipasang. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceTypeEnvelope"];
+                };
+            };
+            /** @description Badan permintaan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan Super Admin (hanya Super Admin yang mengelola master, KEPUTUSAN-577). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Jenis layanan tidak ada atau sudah dihapus, atau slot tidak ada, kedaluwarsa, sudah dipakai, atau milik akun lain. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Berkas melebihi 5 MiB, atau badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789). */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Isi berkas bukan JPG/PNG yang sah, atau badan bukan JSON. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Isian tidak valid atau berkas belum diunggah. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    service_type_image_remove: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID jenis layanan (UUID). */
+                service_type_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Gambar dilepas (atau memang belum ada). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceTypeEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan Super Admin (hanya Super Admin yang mengelola master, KEPUTUSAN-577). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Jenis layanan tidak ada atau sudah dihapus. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Layanan tidak tersedia. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    service_type_image_upload_slot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID jenis layanan (UUID). */
+                service_type_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ServiceTypeImageSlotRequest"];
+            };
+        };
+        responses: {
+            /** @description Slot unggah diterbitkan. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PartnerUploadSlotEnvelope"];
+                };
+            };
+            /** @description Badan permintaan tidak dapat dibaca. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Belum login, token tidak sah, atau akun nonaktif. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Bukan Super Admin (hanya Super Admin yang mengelola master, KEPUTUSAN-577). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Jenis layanan tidak ada atau sudah dihapus. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Ukuran melebihi 5 MiB, atau badan permintaan melebihi 2.097.152 byte (KEPUTUSAN-789). */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Jenis bukan image/jpeg atau image/png, atau badan bukan JSON. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Isian tidak valid. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Terlalu banyak slot unggah dalam satu jam. */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };

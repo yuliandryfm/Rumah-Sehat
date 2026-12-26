@@ -159,7 +159,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Detail pendaftaran milik pemanggil (dasar US-403 dan US-406). Kode check-in hanya ada saat "Terkonfirmasi". */
+        /**
+         * Detail pendaftaran milik pemanggil (dasar US-403 dan US-406). Kode check-in hanya ada saat "Terkonfirmasi".
+         *     Pesanan akun lain dijawab `3001` yang sama dengan "tidak ada" dan percobaannya dicatat E-05 hasil gagal (KU-03).
+         */
         get: operations["clinic_lab_registration_get"];
         put?: never;
         post?: never;
@@ -545,7 +548,8 @@ export interface paths {
         /**
          * Riwayat konsultasi milik pemanggil, pesanan terbaru dulu (US-310 AC1, AC3): tanggal, tenaga kesehatan, jenis, dan
          *     status per sesi, untuk pemilik akun dan anggota keluarganya (termasuk yang sudah dihapus). Daftar ringkas tanpa isi
-         *     klinis. Penerima layanan akun lain = `3001` dan percobaannya dicatat E-05 hasil gagal (KU-03).
+         *     klinis. Tanpa saringan `status`, pesanan yang tidak jadi dibayar (kedaluwarsa, dibatalkan sebelum bayar) tidak
+         *     ditampilkan (KEPUTUSAN-2810). Penerima layanan akun lain = `3001` dan percobaannya dicatat E-05 hasil gagal (KU-03).
          */
         get: operations["consultation_booking_list"];
         put?: never;
@@ -6808,7 +6812,11 @@ export interface operations {
                  *     sudah dihapus (US-310 AC3). Penerima layanan akun lain atau yang tidak ada = `3001`.
                  */
                 care_recipient_id?: string;
-                /** @description Hanya pesanan berstatus ini. */
+                /**
+                 * @description Hanya pesanan berstatus ini. Tanpa parameter ini, pesanan yang tidak jadi dibayar disembunyikan: `expired` dan
+                 *     `cancelled_by_patient` yang dibatalkan sebelum bayar (KEPUTUSAN-2810). Keduanya tetap dapat diminta lewat
+                 *     parameter ini; `cancelled_by_patient` lalu memuat pembatalan sebelum dan sesudah bayar.
+                 */
                 status?: components["schemas"]["ConsultationStatusDto"];
                 /** @description Cursor dari `data.next_cursor` halaman sebelumnya (UUID). */
                 cursor?: string;

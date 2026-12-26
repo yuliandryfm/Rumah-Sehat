@@ -93,6 +93,9 @@ export const ITEM_NAV: readonly ItemNav[] = [
   { href: "/rekonsiliasi-pembayaran", label: "Rekonsiliasi pembayaran", labelPendek: "Rekonsiliasi", untuk: ["Keuangan"], aplikasi: "general" },
   // TD-1205 (KEPUTUSAN-2029): dana pasien yang perlu dikembalikan manual sampai mesin refund ada.
   { href: "/refund-pasien", label: "Refund pasien manual", labelPendek: "Refund", untuk: ["Keuangan"], aplikasi: "general" },
+  // TD-2060 (US-808 AC2-AC5; AB-32, AB-35): tindak lanjut refund Gagal/Perlu dicek dan kewajiban rekanan, hanya Keuangan.
+  { href: "/refund-tindak-lanjut", label: "Tindak lanjut refund", labelPendek: "Tindak lanjut", untuk: ["Keuangan"], aplikasi: "general" },
+  { href: "/kewajiban-rekanan", label: "Kewajiban rekanan", labelPendek: "Kewajiban", untuk: ["Keuangan"], aplikasi: "general" },
   // US-811 AC1, AC3 (bagian pasien): laporan transaksi pasien; Super Admin membaca, hanya Keuangan mengekspor.
   { href: "/laporan-transaksi", label: "Laporan transaksi pasien", labelPendek: "Transaksi", untuk: ["Keuangan", "Super Admin"], aplikasi: "general" },
   { href: "/pendaftaran-rekanan", label: "Pendaftaran rekanan", labelPendek: "Pendaftaran", untuk: ["Verifikator"], aplikasi: "partner_portal" },

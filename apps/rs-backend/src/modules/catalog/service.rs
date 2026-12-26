@@ -28,7 +28,7 @@ use time::OffsetDateTime;
 
 /// Daftar izin before/after objek `service_type` di audit (ADR-009 butir 7): nama dan deskripsi hanya nama
 /// field (teks bebas admin tidak masuk audit).
-static SERVICE_TYPE_OBJECT: ObjectPolicy = ObjectPolicy::non_clinical(
+pub(super) static SERVICE_TYPE_OBJECT: ObjectPolicy = ObjectPolicy::non_clinical(
     "service_type",
     &[
         FieldRule::value("code"),
@@ -36,6 +36,8 @@ static SERVICE_TYPE_OBJECT: ObjectPolicy = ObjectPolicy::non_clinical(
         FieldRule::name_only("description"),
         FieldRule::value("package_kind"),
         FieldRule::value("tax_treatment"),
+        // KEPUTUSAN-1471: rujukan berkas gambar paket (UUID `stored_file`, bukan isi atau kunci objek).
+        FieldRule::value("image_file_id"),
         FieldRule::value("deleted_at"),
         FieldRule::name_only("delete_reason"),
     ],
@@ -117,9 +119,11 @@ pub(super) struct CatalogItem {
     pub(super) unit_price_idr: i64,
     pub(super) min_participants: i32,
     pub(super) max_participants: i32,
+    /// Gambar paket jenis layanan (KEPUTUSAN-1471); `None` = kartu memakai ilustrasi bawaan.
+    pub(super) image_file_id: Option<Uuid>,
 }
 
-fn audited<T>(r: Result<T, AuditedTxError<CatalogError>>) -> Result<T, CatalogError> {
+pub(super) fn audited<T>(r: Result<T, AuditedTxError<CatalogError>>) -> Result<T, CatalogError> {
     r.map_err(|e| match e {
         AuditedTxError::Work(w) => w,
         AuditedTxError::Audit(_) => CatalogError::Internal("audit"),
@@ -147,7 +151,7 @@ fn super_admin_gate(held: impl Fn(AdminSubRole) -> bool) -> Result<(), CatalogEr
     }
 }
 
-fn require_super_admin(principal: &Principal) -> Result<(), CatalogError> {
+pub(super) fn require_super_admin(principal: &Principal) -> Result<(), CatalogError> {
     super_admin_gate(|r| principal.has_sub_role(r)).inspect_err(|_| {
         observability::security::access_denied(
             Some(principal.account_id()),
@@ -158,14 +162,14 @@ fn require_super_admin(principal: &Principal) -> Result<(), CatalogError> {
 }
 
 /// IP klien wajib (gagal-tertutup): tanpa IP event audit aksi pengguna tidak dapat ditulis (PRD §7.2).
-fn client_ip(principal: &Principal) -> Result<IpAddr, CatalogError> {
+pub(super) fn client_ip(principal: &Principal) -> Result<IpAddr, CatalogError> {
     principal.client_ip().ok_or_else(|| {
         tracing::error!("client_ip_missing");
         CatalogError::Internal("client_ip_missing")
     })
 }
 
-fn audit_context(principal: &Principal, ip: IpAddr) -> AuditContext {
+pub(super) fn audit_context(principal: &Principal, ip: IpAddr) -> AuditContext {
     AuditContext::new(
         principal.correlation_id(),
         Source::component(SourceComponent::Backoffice).ip(ip),
@@ -199,7 +203,7 @@ fn idr(v: i64) -> Value {
     Value::Idr(Idr::new(v))
 }
 
-fn event(
+pub(super) fn event(
     code: EventCode,
     name: &str,
     principal: &Principal,
@@ -654,6 +658,7 @@ fn to_item(row: CatalogRow) -> Option<CatalogItem> {
         unit_price_idr,
         min_participants: row.min_participants,
         max_participants: row.max_participants,
+        image_file_id: row.image_file_id,
     })
 }
 

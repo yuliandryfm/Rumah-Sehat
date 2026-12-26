@@ -4,7 +4,8 @@
 -- - penjaga sumber harga di order_price_lock tanpa session_replication_role = replica (butir 4);
 -- - percobaan bayar konsultasi DENGAN penahanan diterima penjaga fn_payment_attempt_order_guard (butir 3.5);
 -- - snapshot parameter terikat ke baris business_parameter yang sama persis (kode, lingkup, nilai, satuan; TD-1312,
---   migrasi 20261224820000).
+--   migrasi 20261224820000);
+-- - kursor job acuan consultation_unpaid order_sweep_cursor (TD-1380, DD A8.14, migrasi 20261225810000).
 -- Didahului db/test/lib.sql; dijalankan superuser setelah migrasi. Satu transaksi yang di-ROLLBACK. Data sintetis.
 
 -- 1. Struktur: FK komposit snapshot -> parameter (TD-1312).
@@ -121,4 +122,47 @@ SELECT pg_temp.uji_tolak('A9 NEG TD-1312: kode snapshot berbeda dari baris param
   '23503', 'fk_order_parameter_snapshot_business_parameter_value');
 SELECT pg_temp.uji_boleh('A9 TD-1312: snapshot PB-01 konsultasi = salinan baris parameter', 'rs_api',
   'INSERT INTO app.order_parameter_snapshot (id, order_price_lock_id, business_parameter_id, param_code, scope_key, value_number, unit) SELECT gen_random_uuid(), ''00000000-0000-7000-8000-000000a9b092'', b.id, b.param_code, b.scope_key, b.value_number, b.unit FROM app.business_parameter b WHERE b.param_code = ''pb_01'' AND b.scope_key = ''consultation'' AND b.deleted_at IS NULL ORDER BY b.effective_from DESC LIMIT 1', 1);
+-- 3. Kursor job acuan consultation_unpaid (TD-1380, DD A8.14, migrasi 20261225810000): kelas O, rs_app S/I/U/D, satu
+-- baris per sweep_name, UPSERT tidak pernah mundur, tanpa data pribadi.
+SELECT pg_temp.uji_nol('A8.14 order_sweep_cursor: komentar kelas O modul pemesanan',
+  ARRAY(SELECT coalesce(obj_description('app.order_sweep_cursor'::regclass, 'pg_class'), '<tidak ada>')
+         WHERE obj_description('app.order_sweep_cursor'::regclass, 'pg_class') IS DISTINCT FROM 'class:O module:pemesanan'));
+SELECT pg_temp.uji_nol('A8.14 order_sweep_cursor: hak tabel persis (O: rs_app S,I,U,D; tanpa hak per kolom)',
+  ARRAY(SELECT coalesce(a.k, '<kosong>')
+          FROM (SELECT string_agg(g, ',' ORDER BY g) AS k
+                  FROM (SELECT CASE WHEN x.grantee = 0 THEN 'PUBLIC' ELSE pg_get_userbyid(x.grantee) END || ':' || x.privilege_type AS g
+                          FROM pg_class c, aclexplode(c.relacl) x
+                         WHERE c.oid = 'app.order_sweep_cursor'::regclass AND x.grantee <> c.relowner) h) a
+         WHERE a.k IS DISTINCT FROM 'rs_app:DELETE,rs_app:INSERT,rs_app:SELECT,rs_app:UPDATE'
+        UNION ALL
+        SELECT format('hak per kolom %s', att.attname) FROM pg_attribute att
+         WHERE att.attrelid = 'app.order_sweep_cursor'::regclass AND att.attnum > 0 AND att.attacl IS NOT NULL
+        UNION ALL
+        SELECT format('trigger %s', tgname) FROM pg_trigger
+         WHERE tgrelid = 'app.order_sweep_cursor'::regclass AND NOT tgisinternal));
+SELECT pg_temp.uji_nol('A8.14 order_sweep_cursor: index persis pk, uq sweep_name (satu posisi per kursor)',
+  ARRAY(SELECT pg_temp.uji_indeks('app.order_sweep_cursor', ARRAY[
+    'CREATE UNIQUE INDEX pk_order_sweep_cursor ON app.order_sweep_cursor USING btree (id)',
+    'CREATE UNIQUE INDEX uq_order_sweep_cursor_sweep_name ON app.order_sweep_cursor USING btree (sweep_name)'])));
+SELECT pg_temp.uji_boleh('A8.14 rs_worker mencatat posisi kursor pertama', 'rs_worker',
+  'INSERT INTO app.order_sweep_cursor (id, sweep_name, position_updated_at, position_order_id) VALUES (''00000000-0000-7000-8000-000000a9bc01'', ''consultation_unpaid_anchor'', TIMESTAMPTZ ''2027-03-01 08:00+07'', ''00000000-0000-7000-8000-000000a9bc11'')', 1);
+SELECT pg_temp.uji_boleh('A8.14 rs_worker memajukan kursor (ON CONFLICT DO UPDATE bila posisi baru lebih jauh)', 'rs_worker',
+  'INSERT INTO app.order_sweep_cursor (id, sweep_name, position_updated_at, position_order_id) VALUES (''00000000-0000-7000-8000-000000a9bc02'', ''consultation_unpaid_anchor'', TIMESTAMPTZ ''2027-03-01 09:00+07'', ''00000000-0000-7000-8000-000000a9bc12'') ON CONFLICT (sweep_name) DO UPDATE SET position_updated_at = EXCLUDED.position_updated_at, position_order_id = EXCLUDED.position_order_id, updated_at = now() WHERE (order_sweep_cursor.position_updated_at, order_sweep_cursor.position_order_id) < (EXCLUDED.position_updated_at, EXCLUDED.position_order_id)', 1);
+SELECT pg_temp.uji_boleh('A8.14 posisi yang lebih awal tidak memundurkan kursor (0 baris)', 'rs_worker',
+  'INSERT INTO app.order_sweep_cursor (id, sweep_name, position_updated_at, position_order_id) VALUES (''00000000-0000-7000-8000-000000a9bc03'', ''consultation_unpaid_anchor'', TIMESTAMPTZ ''2027-03-01 08:30+07'', ''00000000-0000-7000-8000-000000a9bc13'') ON CONFLICT (sweep_name) DO UPDATE SET position_updated_at = EXCLUDED.position_updated_at, position_order_id = EXCLUDED.position_order_id, updated_at = now() WHERE (order_sweep_cursor.position_updated_at, order_sweep_cursor.position_order_id) < (EXCLUDED.position_updated_at, EXCLUDED.position_order_id)', 0);
+SELECT pg_temp.uji_nol('A8.14 kursor tetap di posisi terjauh',
+  ARRAY(SELECT format('posisi %s %s', position_updated_at, position_order_id) FROM app.order_sweep_cursor
+         WHERE sweep_name = 'consultation_unpaid_anchor'
+           AND (position_updated_at, position_order_id)
+               IS DISTINCT FROM (TIMESTAMPTZ '2027-03-01 09:00+07', '00000000-0000-7000-8000-000000a9bc12'::uuid)));
+SELECT pg_temp.uji_tolak('A8.14 NEG posisi kedua untuk kursor yang sama', 'rs_worker',
+  'INSERT INTO app.order_sweep_cursor (id, sweep_name, position_updated_at, position_order_id) VALUES (''00000000-0000-7000-8000-000000a9bc04'', ''consultation_unpaid_anchor'', now(), ''00000000-0000-7000-8000-000000a9bc14'')',
+  '23505', 'uq_order_sweep_cursor_sweep_name');
+SELECT pg_temp.uji_tolak('A8.14 NEG nama kursor di luar daftar', 'rs_worker',
+  'INSERT INTO app.order_sweep_cursor (id, sweep_name, position_updated_at, position_order_id) VALUES (''00000000-0000-7000-8000-000000a9bc05'', ''registration_attendance'', now(), ''00000000-0000-7000-8000-000000a9bc15'')',
+  '23514', 'ck_order_sweep_cursor_sweep_name');
+SELECT pg_temp.uji_tolak('A8.14 NEG pekerja privasi membaca kursor', 'rs_privacy_worker_login',
+  'SELECT * FROM app.order_sweep_cursor', '42501', 'permission denied for table order_sweep_cursor');
+SELECT pg_temp.uji_tolak('A8.14 NEG rs_api TRUNCATE kursor', 'rs_api',
+  'TRUNCATE app.order_sweep_cursor', '42501', 'permission denied for table order_sweep_cursor');
 ROLLBACK;

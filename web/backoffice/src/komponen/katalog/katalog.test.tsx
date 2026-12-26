@@ -9,7 +9,9 @@ import {
   PESAN_MASTER_HANYA_SUPER_ADMIN,
   PESAN_PPN_HANYA_KEUANGAN,
   PESAN_PPN_TIDAK_ADA,
+  BATAS_GAMBAR,
   buatKlienKatalog,
+  periksaGambar,
   galatKatalog,
   type KlienKatalog,
 } from "../../lib/katalog/klien.ts";
@@ -35,6 +37,7 @@ afterEach(cleanup);
 const ID_J = "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b";
 const ID_P = "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2c";
 const ID_O = "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2d";
+const ID_GAMBAR = "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2e";
 
 const jenis = (o: Partial<JenisLayanan> = {}): JenisLayanan => ({
   service_type_id: ID_J,
@@ -84,6 +87,9 @@ function klien(o: Partial<KlienKatalog> = {}): KlienKatalog {
     layananRekanan: () => ok([layanan()]),
     isiLayanan: () => ok(layanan()),
     cabutLayanan: () => ok({ removed: true }),
+    unggahGambar: () => ok(jenis({ image_id: ID_GAMBAR })),
+    lepasGambar: () => ok(jenis({ image_id: null })),
+    bacaGambar: () => ok(new Blob([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], { type: "image/png" })),
     ...o,
   };
 }
@@ -421,5 +427,120 @@ describe("PanelLayananRekanan", () => {
     unmount();
     render(<PanelLayananRekanan csrfToken="c" klien={klien({ daftarRekanan: () => ok([]) })} />);
     expect(await screen.findByText("Belum ada rekanan")).toBeTruthy();
+  });
+});
+
+describe("gambar paket per jenis layanan (KEPUTUSAN-1471)", () => {
+  const png = (ukuran = 4) => new File([new Uint8Array(ukuran)], "paket.png", { type: "image/png" });
+  test("pemeriksaan awal: hanya JPG/PNG, 1 byte sampai 5 MiB", () => {
+    expect(periksaGambar({ type: "image/png", size: 10 })).toBeNull();
+    expect(periksaGambar({ type: "image/jpeg", size: BATAS_GAMBAR })).toBeNull();
+    expect(periksaGambar({ type: "image/gif", size: 10 })).toContain("JPG atau PNG");
+    expect(periksaGambar({ type: "image/svg+xml", size: 10 })).toContain("JPG atau PNG");
+    expect(periksaGambar({ type: "image/png", size: BATAS_GAMBAR + 1 })).toContain("5 MB");
+    expect(periksaGambar({ type: "image/png", size: 0 })).toContain("kosong");
+  });
+  test("klien: slot, unggah tanpa cookie ke URL bertanda tangan, lalu pasang; urutan dan CSRF benar", async () => {
+    const bff: { metode: string; jalur: string; csrf: string | null; badan: string }[] = [];
+    const fetchBff = vi.fn(async (r: Request) => {
+      const jalur = new URL(r.url).pathname;
+      bff.push({ metode: r.method, jalur, csrf: r.headers.get("x-csrf-token"), badan: await r.text() });
+      const data = jalur.endsWith("image-upload-slots")
+        ? { upload_slot_id: "slot-1", method: "put", url: "https://unggah.invalid/x", fields: [], headers: [{ name: "content-type", value: "image/png" }], expires_at: "2030-03-01T01:00:00Z" }
+        : jenis({ image_id: ID_GAMBAR });
+      return new Response(JSON.stringify(amplop(data)), { status: jalur.endsWith("image-upload-slots") ? 201 : 200, headers: { "content-type": "application/json" } });
+    });
+    const unggah = vi.fn((_u: string | URL | Request, init?: RequestInit) => {
+      expect(init?.credentials).toBe("omit");
+      expect(init?.method).toBe("PUT");
+      return Promise.resolve(new Response(null, { status: 200 }));
+    });
+    const k = buatKlienKatalog("csrf-uji", { fetch: fetchBff as unknown as typeof fetch, fetchUnggah: unggah as unknown as typeof fetch, basis: "http://bff.invalid/bff" });
+    const h = await k.unggahGambar(ID_J, png());
+    expect(h.ok && h.data.image_id).toBe(ID_GAMBAR);
+    expect(bff.map((x) => `${x.metode} ${x.jalur}`)).toEqual([
+      `POST /bff/backoffice/v1/service-types/${ID_J}/image-upload-slots`,
+      `PUT /bff/backoffice/v1/service-types/${ID_J}/image`,
+    ]);
+    expect(bff.every((x) => x.csrf === "csrf-uji")).toBe(true);
+    expect(JSON.parse(bff[0]?.badan ?? "{}")).toEqual({ content_type: "image/png", size_bytes: 4 });
+    expect(JSON.parse(bff[1]?.badan ?? "{}")).toEqual({ upload_slot_id: "slot-1" });
+    expect(unggah).toHaveBeenCalledTimes(1);
+  });
+  test("negatif klien: unggah ke storage gagal tidak memasang; 415 dan 403 server menjadi pesan yang jelas", async () => {
+    const jawabSlot = () =>
+      new Response(JSON.stringify(amplop({ upload_slot_id: "s", method: "put", url: "https://unggah.invalid/x", fields: [], headers: [], expires_at: "2030-03-01T01:00:00Z" })), { status: 201, headers: { "content-type": "application/json" } });
+    const dipanggil: string[] = [];
+    const fetchBff = vi.fn((r: Request) => {
+      dipanggil.push(r.method);
+      return Promise.resolve(jawabSlot());
+    });
+    const k = buatKlienKatalog("c", { fetch: fetchBff as unknown as typeof fetch, fetchUnggah: () => Promise.resolve(new Response(null, { status: 403 })), basis: "http://bff.invalid/bff" });
+    expect(await k.unggahGambar(ID_J, png())).toMatchObject({ ok: false, status: 503 });
+    expect(dipanggil).toEqual(["POST"]);
+    const tolak = (status: number) => () => Promise.resolve(new Response(JSON.stringify(amplopGalat(RC.tidakDiizinkan)), { status, headers: { "content-type": "application/json" } }));
+    const k415 = buatKlienKatalog("c", { fetch: vi.fn((r: Request) => Promise.resolve(r.method === "POST" ? jawabSlot() : tolak(415)())) as unknown as typeof fetch, fetchUnggah: () => Promise.resolve(new Response(null, { status: 200 })), basis: "http://bff.invalid/bff" });
+    const h415 = await k415.unggahGambar(ID_J, png());
+    expect(!h415.ok && h415.pesan).toContain("bukan gambar JPG atau PNG");
+    const k403 = buatKlienKatalog("c", { fetch: tolak(403) as unknown as typeof fetch, basis: "http://bff.invalid/bff" });
+    const h403 = await k403.lepasGambar(ID_J);
+    expect(!h403.ok && h403.pesan).toContain("Super Admin");
+  });
+  test("klien bacaGambar: hanya content-type gambar yang diterima", async () => {
+    const jawab = (jenisIsi: string) => () => Promise.resolve(new Response(new Uint8Array([1, 2]), { status: 200, headers: { "content-type": jenisIsi } }));
+    const ok1 = await buatKlienKatalog("c", { fetch: jawab("image/png") as unknown as typeof fetch, basis: "http://bff.invalid/bff" }).bacaGambar(ID_J);
+    expect(ok1.ok).toBe(true);
+    const html = await buatKlienKatalog("c", { fetch: jawab("text/html") as unknown as typeof fetch, basis: "http://bff.invalid/bff" }).bacaGambar(ID_J);
+    expect(html.ok).toBe(false);
+  });
+  test("Super Admin: kolom Gambar dan tombol Gambar; berkas salah ditolak di layar tanpa memanggil API; simpan lalu muat ulang", async () => {
+    globalThis.URL.createObjectURL = vi.fn(() => "blob:uji");
+    globalThis.URL.revokeObjectURL = vi.fn();
+    let muatan = [jenis({ image_id: null })];
+    const unggah = vi.fn(() => {
+      muatan = [jenis({ image_id: ID_GAMBAR })];
+      return ok(jenis({ image_id: ID_GAMBAR }));
+    });
+    render(<PanelMasterLayanan csrfToken="c" superAdmin keuangan={false} klien={klien({ daftarJenis: () => ok(muatan), unggahGambar: unggah })} />);
+    const tabel = await screen.findByRole("table", { name: "Jenis layanan di master" });
+    expect(within(tabel).getByRole("columnheader", { name: "Gambar" })).toBeTruthy();
+    expect(within(tabel).getByText("Belum ada")).toBeTruthy();
+    fireEvent.click(within(tabel).getByRole("button", { name: "Gambar paket Paket MCU dasar" }));
+    const dialog = await screen.findByRole("dialog", { name: "Gambar paket Paket MCU dasar" });
+    expect(within(dialog).queryByRole("button", { name: "Lepas gambar" })).toBeNull();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Simpan gambar" }));
+    expect(await within(dialog).findByText("Pilih gambar JPG atau PNG lebih dulu.")).toBeTruthy();
+    const input = within(dialog).getByLabelText("Pilih gambar");
+    fireEvent.change(input, { target: { files: [new File(["x"], "a.gif", { type: "image/gif" })] } });
+    expect(await within(dialog).findByText("Pilih gambar JPG atau PNG.")).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Simpan gambar" }));
+    expect(unggah).not.toHaveBeenCalled();
+    fireEvent.change(input, { target: { files: [png()] } });
+    expect(await within(dialog).findByText("Gambar baru (belum disimpan)")).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Simpan gambar" }));
+    expect(await screen.findByText(/Gambar paket Paket MCU dasar disimpan/)).toBeTruthy();
+    expect(unggah).toHaveBeenCalledTimes(1);
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+    await waitFor(() => {
+      expect(within(screen.getByRole("table", { name: "Jenis layanan di master" })).queryByText("Belum ada")).toBeNull();
+    });
+  });
+  test("jenis bergambar: Lepas gambar memanggil API; gagal menampilkan pesan di dialog", async () => {
+    globalThis.URL.createObjectURL = vi.fn(() => "blob:uji");
+    globalThis.URL.revokeObjectURL = vi.fn();
+    const lepas = vi.fn(() => gagal(403, RC.tidakDiizinkan));
+    render(<PanelMasterLayanan csrfToken="c" superAdmin keuangan={false} klien={klien({ daftarJenis: () => ok([jenis({ image_id: ID_GAMBAR })]), lepasGambar: lepas })} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Gambar paket Paket MCU dasar" }));
+    const dialog = await screen.findByRole("dialog", { name: "Gambar paket Paket MCU dasar" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Lepas gambar" }));
+    expect(await within(dialog).findByText("Gambar belum tersimpan")).toBeTruthy();
+    expect(lepas).toHaveBeenCalledWith(ID_J);
+  });
+  test("peran selain Super Admin tidak melihat tombol Gambar", async () => {
+    render(<PanelMasterLayanan csrfToken="c" superAdmin={false} keuangan={false} klien={klien({ daftarJenis: () => ok([jenis()]) })} />);
+    const tabel = await screen.findByRole("table", { name: "Jenis layanan di master" });
+    expect(within(tabel).queryByRole("button", { name: /Gambar paket/ })).toBeNull();
   });
 });

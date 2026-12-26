@@ -7,7 +7,9 @@
 //!   kirim = interval putaran. Dua instans serentak dijaga indeks unik undangan hidup per peserta pesanan
 //!   (`uqp_corp_inv_state_live`): yang kalah membatalkan transaksinya dan pesanan itu diambil lagi putaran berikutnya.
 //! - **Pengirim** (job `corporate_invitation_send`, satu per undangan): undangan bukan `queued` = selesai tanpa kirim;
-//!   pesanan tidak lagi memenuhi syarat = `cancelled` (`order_not_eligible`); lewat batas berlaku sebelum terkirim =
+//!   pesanan tidak lagi memenuhi syarat = `cancelled` (`order_not_eligible`); baris snapshot peserta sudah dihapus atau
+//!   dianonimkan = `cancelled` (`participant_removed`, TD-2120; dispatcher juga melewati baris itu); lewat batas berlaku
+//!   sebelum terkirim =
 //!   `send_failed` (`expired_before_send`). Selain itu token baru (32 byte acak, hanya hash SHA-256 yang disimpan)
 //!   dicatat di transaksinya sendiri, email dikirim ke email snapshot, lalu `sent` + E-18. Gagal sementara = dicoba
 //!   ulang dengan backoff sampai percobaan habis, lalu `send_failed` + E-18 (AC7). Ditolak permanen = langsung
@@ -24,7 +26,8 @@ use super::domain::{
 use super::repo::{self, NewInvitation};
 use super::service::{
     FlowError, REASON_DELIVERY_FAILED, REASON_EXPIRED_BEFORE_SEND, REASON_ORDER_NOT_ELIGIBLE,
-    SEND_JOB_KEY, SEND_JOB_TYPE, create_queued, enqueue_send, repo_error, transition,
+    REASON_PARTICIPANT_REMOVED, SEND_JOB_KEY, SEND_JOB_TYPE, create_queued, enqueue_send,
+    repo_error, transition,
 };
 use crate::modules::corporate::error::CorporateError;
 use crate::modules::identity::api::{NoticeError, NoticeSender};
@@ -366,6 +369,21 @@ async fn send_job(
             InvitationStatus::Cancelled,
             inv_audit::ACTION_CANCELLED,
             Some(REASON_ORDER_NOT_ELIGIBLE),
+        )
+        .await;
+        return finish(r);
+    }
+    if facts.participant_removed {
+        // TD-2120: undangan yang antre sebelum baris snapshot dihapus atau dianonimkan tidak pernah dikirim.
+        let r = system_transition(
+            pool,
+            clock,
+            invitation_id,
+            client_id,
+            participant_id,
+            InvitationStatus::Cancelled,
+            inv_audit::ACTION_CANCELLED,
+            Some(REASON_PARTICIPANT_REMOVED),
         )
         .await;
         return finish(r);

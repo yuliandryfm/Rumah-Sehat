@@ -370,12 +370,11 @@ pub(super) async fn cancel_paid(
     let principal_c = principal.clone();
     let result = in_audited_tx(ctx.pool, ctx.clock, move |conn| {
         Box::pin(async move {
-            // Pesanan pasien lain diperlakukan sama dengan pesanan yang tidak ada (KU-03); kunci yang terlanjur diambil
-            // dilepas saat transaksi dibatalkan.
-            let locked = prepo::lock_for_payment(&mut *conn, order_id)
+            // Pesanan pasien lain diperlakukan sama dengan pesanan yang tidak ada (KU-03). Pemilik ada di kueri kunci,
+            // sehingga baris pesanan akun lain tidak pernah dikunci (TD-1940, pola TD-1309).
+            let locked = prepo::lock_own_for_payment(&mut *conn, patient_id, order_id)
                 .await
                 .map_err(repo_err)?
-                .filter(|l| l.patient_id == patient_id)
                 .ok_or(OrderingError::NotFound)?;
             let status = OrderStatus::parse(&locked.status)
                 .ok_or(OrderingError::Internal("order_status"))?;

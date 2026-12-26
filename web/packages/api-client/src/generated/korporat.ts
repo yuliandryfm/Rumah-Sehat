@@ -596,8 +596,8 @@ export interface paths {
         };
         /**
          * Rekap kehadiran peserta satu pesanan perusahaan Anda yang Terjadwal atau Selesai (US-1912 AC1, AC2): jumlah hadir,
-         *     tidak hadir, dan belum dicatat untuk seluruh pesanan, lalu peserta urut nama dengan status undangan dan status
-         *     kehadiran. Kehadiran dicatat klinik pelaksana (lewat integrasi) atau Layanan Pelanggan dari laporan klinik. Tanpa
+         *     tidak hadir, dan belum dicatat untuk seluruh pesanan, lalu peserta urut nama (yang tidak lagi terdaftar di akhir,
+         *     urut ID peserta) dengan status undangan dan status kehadiran. Kehadiran dicatat klinik pelaksana (lewat integrasi) atau Layanan Pelanggan dari laporan klinik. Tanpa
          *     nilai hasil, berkas hasil, catatan pemeriksa, atau penanda turunan hasil. Peserta yang datanya sudah dihapus atau
          *     dianonimkan dikirim tanpa nama dan nomor induk (`registered: false`). Pembukaan tercatat di audit. Pesanan
          *     perusahaan lain dijawab sama dengan pesanan yang tidak ada (KU-03).
@@ -664,7 +664,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Peserta beku satu pesanan perusahaan Anda (US-1906 AC2, tab Peserta detail pesanan), urut nama. Kontak tersamar.
+         * Peserta beku satu pesanan perusahaan Anda (US-1906 AC2, tab Peserta detail pesanan), urut nama; peserta yang tidak
+         *     lagi terdaftar di akhir, urut ID peserta. Kontak tersamar.
          *     Setiap peserta membawa status undangannya (US-1908 AC6-AC8) tanpa data akun pasien. `invitation_counts` = jumlah
          *     peserta seluruh pesanan per status undangan, tidak dipengaruhi saringan dan halaman; `invitation_status` menyaring
          *     daftar menurut status undangan, `needs_action` = gagal kirim dan kedaluwarsa (TD-1360).
@@ -711,8 +712,8 @@ export interface paths {
         };
         /**
          * Ringkasan hasil peserta perusahaan Anda yang memberi persetujuan berbagi (US-1914 AC1, AC2): satu halaman peserta
-         *     pesanan Terjadwal atau Selesai, urut nama. Kesimpulan hanya untuk peserta yang persetujuannya aktif saat permintaan;
-         *     lainnya `conclusion` kosong (teks seragam "Ringkasan tidak tersedia"). Tanpa hasil lengkap, jumlah, atau statistik.
+         *     pesanan Terjadwal atau Selesai, urut nama (peserta yang tidak lagi terdaftar di akhir, urut ID peserta, bukan nama).
+         *     Kesimpulan hanya untuk peserta yang persetujuannya aktif saat permintaan; lainnya `conclusion` kosong (teks seragam "Ringkasan tidak tersedia"). Tanpa hasil lengkap, jumlah, atau statistik.
          *     Pembukaan tercatat di audit. Pesanan perusahaan lain dijawab sama dengan pesanan yang tidak ada (KU-03).
          */
         get: operations["corporate_order_result_summaries"];
@@ -1009,6 +1010,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/corporate/service-type-images/{image_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Isi gambar paket untuk kartu katalog HR (KEPUTUSAN-1471). Hanya gambar yang sedang dipakai jenis paket korporat yang
+         *     belum terhapus; gambar lama, jenis terhapus, atau ID tebakan = 404 yang sama.
+         */
+        get: operations["corporate_service_type_image"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/corporate/verification-resubmissions": {
         parameters: {
             query?: never;
@@ -1050,6 +1071,12 @@ export interface components {
         CatalogItemDto: {
             /** @description ID butir katalog (dipakai saat memesan, US-1906). */
             catalog_item_id: string;
+            /**
+             * @description Path gambar paket jenis layanan yang diunggah Super Admin (KEPUTUSAN-1471), dibaca lewat sesi HR yang sama;
+             *     kosong = belum ada gambar (kartu memakai ilustrasi bawaan). Gambar dekoratif.
+             * @example /v1/corporate/service-type-images/0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b
+             */
+            image_url?: string | null;
             /**
              * Format: int32
              * @description Peserta maksimum per paket.
@@ -1218,7 +1245,10 @@ export interface components {
              */
             registered: boolean;
         };
-        /** @description Rekap kehadiran satu pesanan: jumlah seluruh pesanan dan satu halaman peserta urut nama. */
+        /**
+         * @description Rekap kehadiran satu pesanan: jumlah seluruh pesanan dan satu halaman peserta urut nama (peserta yang tidak lagi
+         *     terdaftar di akhir, urut ID peserta).
+         */
         CorporateAttendanceRecapDto: {
             counts: components["schemas"]["CorporateAttendanceCountsDto"];
             /** @description Apakah masih ada peserta setelah halaman ini. */
@@ -3294,7 +3324,10 @@ export interface components {
              */
             registered: boolean;
         };
-        /** @description Daftar ringkasan satu halaman, urut nama. Tanpa jumlah, persentase, atau statistik (US-1914 AC7). */
+        /**
+         * @description Daftar ringkasan satu halaman, urut nama; peserta yang tidak lagi terdaftar di akhir, urut ID peserta. Tanpa
+         *     jumlah, persentase, atau statistik (US-1914 AC7).
+         */
         CorporateResultSummaryListDto: {
             /** @description Apakah masih ada peserta setelah halaman ini. */
             has_more: boolean;
@@ -8308,6 +8341,75 @@ export interface operations {
             };
             /** @description 4001: cek status payment gateway melewati batas waktu. */
             504: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    corporate_service_type_image: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID gambar (UUID) dari `image_url` butir katalog. */
+                image_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Isi gambar (JPG/PNG hasil kode ulang tanpa metadata). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/png": unknown;
+                    "image/jpeg": unknown;
+                };
+            };
+            /** @description Belum login, token tidak sah, sesi dicabut, akun atau perusahaan nonaktif (`2004`), aktivasi akun belum selesai (`2007`), atau keanggotaan dicabut. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Perusahaan belum Aktif (menunggu verifikasi atau ditolak). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Gambar tidak ada atau tidak dipakai jenis paket korporat. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Galat tak terduga. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Object storage tidak tersedia. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

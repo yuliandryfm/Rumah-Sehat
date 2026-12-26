@@ -112,7 +112,8 @@ impl From<ListItem> for CorporateResultSummaryItemDto {
     }
 }
 
-/// Daftar ringkasan satu halaman, urut nama. Tanpa jumlah, persentase, atau statistik (US-1914 AC7).
+/// Daftar ringkasan satu halaman, urut nama; peserta yang tidak lagi terdaftar di akhir, urut ID peserta. Tanpa
+/// jumlah, persentase, atau statistik (US-1914 AC7).
 #[derive(Debug, Serialize, ToSchema)]
 pub(super) struct CorporateResultSummaryListDto {
     items: Vec<CorporateResultSummaryItemDto>,
@@ -141,8 +142,8 @@ envelope_schema!(
 );
 
 /// Ringkasan hasil peserta perusahaan Anda yang memberi persetujuan berbagi (US-1914 AC1, AC2): satu halaman peserta
-/// pesanan Terjadwal atau Selesai, urut nama. Kesimpulan hanya untuk peserta yang persetujuannya aktif saat permintaan;
-/// lainnya `conclusion` kosong (teks seragam "Ringkasan tidak tersedia"). Tanpa hasil lengkap, jumlah, atau statistik.
+/// pesanan Terjadwal atau Selesai, urut nama (peserta yang tidak lagi terdaftar di akhir, urut ID peserta, bukan nama).
+/// Kesimpulan hanya untuk peserta yang persetujuannya aktif saat permintaan; lainnya `conclusion` kosong (teks seragam "Ringkasan tidak tersedia"). Tanpa hasil lengkap, jumlah, atau statistik.
 /// Pembukaan tercatat di audit. Pesanan perusahaan lain dijawab sama dengan pesanan yang tidak ada (KU-03).
 #[utoipa::path(
     get,

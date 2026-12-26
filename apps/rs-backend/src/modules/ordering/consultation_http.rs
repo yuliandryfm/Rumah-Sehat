@@ -405,7 +405,9 @@ pub(super) struct ConsultationHistoryParams {
         pattern = "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
     )]
     care_recipient_id: Option<String>,
-    /// Hanya pesanan berstatus ini.
+    /// Hanya pesanan berstatus ini. Tanpa parameter ini, pesanan yang tidak jadi dibayar disembunyikan: `expired` dan
+    /// `cancelled_by_patient` yang dibatalkan sebelum bayar (KEPUTUSAN-2810). Keduanya tetap dapat diminta lewat
+    /// parameter ini; `cancelled_by_patient` lalu memuat pembatalan sebelum dan sesudah bayar.
     status: Option<ConsultationStatusDto>,
     /// Cursor dari `data.next_cursor` halaman sebelumnya (UUID).
     #[param(
@@ -545,7 +547,8 @@ envelope_schema!(
 
 /// Riwayat konsultasi milik pemanggil, pesanan terbaru dulu (US-310 AC1, AC3): tanggal, tenaga kesehatan, jenis, dan
 /// status per sesi, untuk pemilik akun dan anggota keluarganya (termasuk yang sudah dihapus). Daftar ringkas tanpa isi
-/// klinis. Penerima layanan akun lain = `3001` dan percobaannya dicatat E-05 hasil gagal (KU-03).
+/// klinis. Tanpa saringan `status`, pesanan yang tidak jadi dibayar (kedaluwarsa, dibatalkan sebelum bayar) tidak
+/// ditampilkan (KEPUTUSAN-2810). Penerima layanan akun lain = `3001` dan percobaannya dicatat E-05 hasil gagal (KU-03).
 #[utoipa::path(
     get,
     path = "/patient/v1/consultation-bookings",

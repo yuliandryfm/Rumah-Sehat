@@ -1,0 +1,40 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT position_updated_at, position_order_id FROM app.order_sweep_cursor WHERE sweep_name = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "position_updated_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "order_sweep_cursor",
+            "name": "position_updated_at"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "position_order_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "order_sweep_cursor",
+            "name": "position_order_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "6aef38ed7720110c90159cabe7af2f880b46121771fe594c2045d87de22d84a1"
+}

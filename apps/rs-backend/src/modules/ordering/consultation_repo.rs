@@ -92,6 +92,9 @@ pub(super) struct ConsultationListFilter<'a> {
     pub(super) patient_id: Uuid,
     pub(super) care_recipient_id: Option<Uuid>,
     pub(super) status: Option<&'a str>,
+    /// Sembunyikan pesanan yang tidak jadi dibayar: "Kedaluwarsa", dan "Dibatalkan pasien" langsung dari "Menunggu
+    /// pembayaran" (KEPUTUSAN-2810, TD-1907). Dipakai saat `status` kosong.
+    pub(super) hide_unpaid: bool,
     /// Pesanan terakhir halaman sebelumnya (milik pasien yang sama); urutan `(created_at, id)` menurun.
     pub(super) after: Option<Uuid>,
     pub(super) fetch: i64,
@@ -99,6 +102,11 @@ pub(super) struct ConsultationListFilter<'a> {
 
 /// Riwayat pesanan konsultasi pasien, terbaru dulu (US-310 AC1), termasuk pesanan untuk anggota keluarga yang sudah
 /// dihapus (AC3: baris pesanan tidak ikut terhapus). Cursor yang bukan pesanan konsultasi pasien ini = halaman kosong.
+/// `hide_unpaid` membuang pesanan yang tidak jadi dibayar (KEPUTUSAN-2810): status "Kedaluwarsa" (pembayaran terlambat
+/// yang diterima memindahkannya ke "Terkonfirmasi"), dan "Dibatalkan pasien" yang event terakhirnya (versi proyeksi,
+/// `uq_order_status_event_patient_order_id_version`) berasal dari "Menunggu pembayaran". Batal sesudah bayar tetap tampil.
+/// Saringan ada di kueri, sehingga ukuran halaman dan cursor tetap benar; cursor yang menunjuk pesanan tersembunyi
+/// tetap sah karena posisinya dibaca dari `patient_order`.
 pub(super) async fn list_own(
     pool: &PgPool,
     f: &ConsultationListFilter<'_>,
@@ -114,6 +122,12 @@ pub(super) async fn list_own(
             WHERE o.patient_id = $1 AND o.order_kind = 'consultation'
               AND ($2::uuid IS NULL OR o.care_recipient_id = $2)
               AND ($3::text IS NULL OR s.status = $3)
+              AND (NOT $6::bool
+                   OR NOT (s.status = 'expired'
+                           OR (s.status = 'cancelled_by_patient'
+                               AND EXISTS (SELECT 1 FROM app.order_status_event e
+                                            WHERE e.patient_order_id = o.id AND e.version = s.version
+                                              AND e.from_status = 'awaiting_payment'))))
               AND ($4::uuid IS NULL
                    OR (o.created_at, o.id) < (SELECT c.created_at, c.id FROM app.patient_order c
                                                WHERE c.id = $4 AND c.patient_id = $1 AND c.order_kind = 'consultation'))
@@ -124,6 +138,7 @@ pub(super) async fn list_own(
         f.status,
         f.after,
         f.fetch,
+        f.hide_unpaid,
     )
     .fetch_all(pool)
     .await
@@ -421,19 +436,25 @@ pub(super) async fn snapshot_of_lock(
 pub(super) struct ExpiredConsultationRow {
     pub(super) order_id: Uuid,
     pub(super) updated_at: OffsetDateTime,
+    /// `updated_at` sudah lebih lama dari jeda mengendap (jam database): transaksi yang menulis status sebelumnya sudah
+    /// pasti selesai, sehingga kursor boleh melewatinya (TD-1380).
+    pub(super) settled: bool,
 }
 
 /// Pesanan konsultasi berstatus "Kedaluwarsa" sesudah kunci halaman `after` (`(order_state.updated_at,
-/// patient_order_id)`), paling banyak `limit`, urut kunci halaman (`ix_order_state_status_updated_at`).
+/// patient_order_id)`), paling banyak `limit`, urut kunci halaman (`ix_order_state_status_updated_at`). `settle_secs` =
+/// jeda mengendap untuk penanda [`ExpiredConsultationRow::settled`].
 pub(super) async fn expired_consultation_orders(
     pool: &PgPool,
     after: Option<(OffsetDateTime, Uuid)>,
     limit: i64,
+    settle_secs: f64,
 ) -> Result<Vec<ExpiredConsultationRow>, RepoError> {
     let (after_at, after_id) = after.unzip();
     sqlx::query_as!(
         ExpiredConsultationRow,
-        r#"SELECT s.patient_order_id AS order_id, s.updated_at
+        r#"SELECT s.patient_order_id AS order_id, s.updated_at,
+                  (s.updated_at <= now() - make_interval(secs => $4::double precision)) AS "settled!"
              FROM app.order_state s
              JOIN app.patient_order o ON o.id = s.patient_order_id
             WHERE s.status = 'expired' AND o.order_kind = 'consultation'
@@ -443,10 +464,56 @@ pub(super) async fn expired_consultation_orders(
         after_at,
         after_id,
         limit,
+        settle_secs,
     )
     .fetch_all(pool)
     .await
     .map_err(map_db)
+}
+
+/// Nama kursor job acuan `consultation_unpaid` di `order_sweep_cursor` (TD-1380).
+const UNPAID_ANCHOR_SWEEP: &str = "consultation_unpaid_anchor";
+
+/// Posisi kursor job acuan `consultation_unpaid` (`(order_state.updated_at, patient_order_id)`): semua pesanan konsultasi
+/// "Kedaluwarsa" sampai posisi ini sudah selesai (kedua DEK sesi beracuan). `None` = belum pernah maju.
+pub(super) async fn unpaid_anchor_cursor(
+    pool: &PgPool,
+) -> Result<Option<(OffsetDateTime, Uuid)>, RepoError> {
+    let row = sqlx::query!(
+        "SELECT position_updated_at, position_order_id FROM app.order_sweep_cursor WHERE sweep_name = $1",
+        UNPAID_ANCHOR_SWEEP,
+    )
+    .fetch_optional(pool)
+    .await
+    .map_err(map_db)?;
+    Ok(row.map(|r| (r.position_updated_at, r.position_order_id)))
+}
+
+/// Memajukan kursor job acuan `consultation_unpaid` ke `position`; tidak pernah mundur (instans worker lain yang sudah
+/// lebih jauh tidak ditimpa). Baris pertama dibuat dengan ID `id`.
+pub(super) async fn advance_unpaid_anchor_cursor(
+    pool: &PgPool,
+    id: Uuid,
+    position: (OffsetDateTime, Uuid),
+) -> Result<(), RepoError> {
+    sqlx::query!(
+        "INSERT INTO app.order_sweep_cursor (id, sweep_name, position_updated_at, position_order_id) \
+         VALUES ($1, $2, $3, $4) \
+         ON CONFLICT (sweep_name) DO UPDATE \
+            SET position_updated_at = EXCLUDED.position_updated_at, \
+                position_order_id = EXCLUDED.position_order_id, \
+                updated_at = now() \
+          WHERE (order_sweep_cursor.position_updated_at, order_sweep_cursor.position_order_id) \
+              < (EXCLUDED.position_updated_at, EXCLUDED.position_order_id)",
+        id,
+        UNPAID_ANCHOR_SWEEP,
+        position.0,
+        position.1,
+    )
+    .execute(pool)
+    .await
+    .map_err(map_db)?;
+    Ok(())
 }
 
 /// Mengunci proyeksi status pesanan konsultasi `order_id` bila masih "Kedaluwarsa" (`FOR UPDATE SKIP LOCKED`, urutan

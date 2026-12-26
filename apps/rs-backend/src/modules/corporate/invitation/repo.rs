@@ -179,7 +179,9 @@ pub(super) async fn count_resends(
     Ok((row.participant, row.company))
 }
 
-/// Peserta beku pesanan: `Some(email)` bila baris snapshot ada (email `None` = tanpa email).
+/// Peserta beku pesanan: `Some(email)` bila baris snapshot ada dan masih terdaftar (email `None` = tanpa email).
+/// Baris yang sudah dihapus atau dianonimkan (`deleted_at` atau `anonymized_at` terisi) = `None`, sama dengan baris yang
+/// tidak ada (TD-2120, KEPUTUSAN-3106): kirim ulang ke peserta itu tidak pernah dibuat.
 pub(super) async fn snapshot_email(
     conn: &mut PgConnection,
     client_id: Uuid,
@@ -188,7 +190,8 @@ pub(super) async fn snapshot_email(
 ) -> Result<Option<Option<String>>, RepoError> {
     sqlx::query_scalar!(
         "SELECT email FROM app.corporate_order_participant \
-         WHERE corporate_order_id = $1 AND corporate_client_id = $2 AND corporate_participant_id = $3",
+         WHERE corporate_order_id = $1 AND corporate_client_id = $2 AND corporate_participant_id = $3 \
+           AND deleted_at IS NULL AND anonymized_at IS NULL",
         order_id,
         client_id,
         participant_id,
@@ -392,8 +395,9 @@ pub(super) struct DispatchRow {
     pub(super) corporate_participant_id: Uuid,
 }
 
-/// Paling banyak `limit` peserta beku pesanan berstatus `statuses` yang beremail dan belum punya undangan selain yang
-/// dibatalkan (dispatcher; lintas perusahaan, tanpa sesi HR).
+/// Paling banyak `limit` peserta beku pesanan berstatus `statuses` yang beremail, masih terdaftar (baris snapshot belum
+/// dihapus atau dianonimkan, TD-2120), dan belum punya undangan selain yang dibatalkan (dispatcher; lintas perusahaan,
+/// tanpa sesi HR).
 pub(super) async fn dispatch_candidates(
     pool: &PgPool,
     statuses: &[String],
@@ -406,6 +410,7 @@ pub(super) async fn dispatch_candidates(
          JOIN app.corporate_order_participant p \
            ON p.corporate_order_id = o.corporate_order_id AND p.corporate_client_id = o.corporate_client_id \
          WHERE o.status = ANY($1) AND p.email IS NOT NULL \
+           AND p.deleted_at IS NULL AND p.anonymized_at IS NULL \
            AND NOT EXISTS ( \
              SELECT 1 FROM app.corporate_invitation_state s \
               WHERE s.corporate_order_id = p.corporate_order_id \
@@ -431,6 +436,8 @@ pub(super) struct SendFacts {
     pub(super) status: String,
     pub(super) expires_at: OffsetDateTime,
     pub(super) email: Option<String>,
+    /// Baris snapshot peserta sudah dihapus atau dianonimkan (TD-2120): tidak dikirim.
+    pub(super) participant_removed: bool,
     pub(super) order_status: String,
 }
 
@@ -441,6 +448,7 @@ pub(super) async fn send_facts(
     sqlx::query_as!(
         SendFacts,
         r#"SELECT i.corporate_client_id, i.corporate_participant_id, s.status, i.expires_at, p.email,
+                  (p.deleted_at IS NOT NULL OR p.anonymized_at IS NOT NULL) AS "participant_removed!",
                   o.status AS order_status
            FROM app.corporate_invitation i
            JOIN app.corporate_invitation_state s
@@ -485,7 +493,9 @@ pub(super) async fn insert_token(
 // ------------------------------------------------------------------ peserta (realm pasien)
 
 /// Fakta undangan dari hash token, untuk pratinjau dan jawaban peserta. Nama perusahaan dan layanan hanya dipakai
-/// setelah semua syarat lolos (AC5).
+/// setelah semua syarat lolos (AC5). Baris snapshot peserta yang dihapus atau dianonimkan tetap dibaca (penanda
+/// `participant_removed`) supaya penolakannya tercatat dengan alasan sendiri di log, tetapi jawabannya `3136` yang sama
+/// dengan token tidak dikenal (TD-2182).
 pub(super) struct TokenFacts {
     pub(super) invitation_id: Uuid,
     pub(super) corporate_client_id: Uuid,
@@ -494,6 +504,8 @@ pub(super) struct TokenFacts {
     pub(super) status: String,
     pub(super) expires_at: OffsetDateTime,
     pub(super) email: Option<String>,
+    /// Baris snapshot peserta sudah dihapus atau dianonimkan (TD-2182, KEPUTUSAN-3263): tautan tidak berlaku lagi.
+    pub(super) participant_removed: bool,
     pub(super) order_status: String,
     pub(super) company_name: String,
     pub(super) service_name: Option<String>,
@@ -506,7 +518,9 @@ pub(super) async fn token_facts(
     sqlx::query_as!(
         TokenFacts,
         r#"SELECT i.id AS invitation_id, i.corporate_client_id, i.corporate_order_id, i.corporate_participant_id,
-                  s.status, i.expires_at, p.email, o.status AS order_status, c.legal_name AS company_name,
+                  s.status, i.expires_at, p.email,
+                  (p.deleted_at IS NOT NULL OR p.anonymized_at IS NOT NULL) AS "participant_removed!",
+                  o.status AS order_status, c.legal_name AS company_name,
                   l.service_name AS "service_name?"
            FROM app.corporate_invitation_token t
            JOIN app.corporate_invitation i

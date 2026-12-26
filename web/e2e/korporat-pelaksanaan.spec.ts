@@ -724,6 +724,35 @@ test("PL-12: peserta yang datanya dihapus tampil 'Peserta tidak lagi terdaftar' 
   expect(peserta.teks).not.toContain(NAMA[2]);
   const p = (JSON.parse(peserta.teks) as { data: { items: Record<string, unknown>[] } }).data.items.find((b) => b["corporate_participant_id"] === idCitra);
   expect(p).toMatchObject({ full_name: null, employee_number: null, email_masked: null, phone_masked: null, registered: false, invitation: { resend_available: false } });
+  // TD-2122: peserta yang tidak lagi terdaftar diurutkan sesudah peserta terdaftar (bukan menurut namanya) di rekap,
+  // tab Peserta, dan ringkasan hasil.
+  for (const [jalur, kunci] of [
+    [`/v1/corporate/orders/${idPesanan}/attendance`, "participant_id"],
+    [`/v1/corporate/orders/${idPesanan}/participants`, "corporate_participant_id"],
+    [`/v1/corporate/orders/${idPesanan}/result-summaries`, "participant_id"],
+  ] as const) {
+    const r = await bff(halamanA, "GET", jalur);
+    expect(r.status, r.teks).toBe(200);
+    const butirJalur = (JSON.parse(r.teks) as { data: { items: Record<string, unknown>[] } }).data.items;
+    expect(butirJalur.at(-1)?.[kunci], jalur).toBe(idCitra);
+    expect(butirJalur.at(-1)?.["registered"], jalur).toBe(false);
+  }
+  await expect(daftar.getByRole("row").last()).toContainText("Peserta tidak lagi terdaftar");
+  // TD-2120: kirim ulang undangan ke peserta yang tidak lagi terdaftar = 404 yang sama dengan peserta yang tidak ada,
+  // tanpa undangan baru.
+  const undanganSebelum = sql(
+    E2E.dbSuperuser(),
+    "SELECT count(*) FROM app.corporate_invitation WHERE corporate_participant_id = :'p'::uuid",
+    { p: idCitra },
+  );
+  const kirimUlang = await bff(halamanA, "POST", `/v1/corporate/orders/${idPesanan}/participants/${idCitra}/invitation-resends`);
+  const kirimTidakAda = await bff(halamanA, "POST", `/v1/corporate/orders/${idPesanan}/participants/00000000-0000-7000-8000-000000000000/invitation-resends`);
+  expect(kirimUlang.status, kirimUlang.teks).toBe(404);
+  expect(kirimTidakAda.status, kirimTidakAda.teks).toBe(404);
+  expect(rc(kirimUlang.teks)).toBe(rc(kirimTidakAda.teks));
+  expect(
+    sql(E2E.dbSuperuser(), "SELECT count(*) FROM app.corporate_invitation WHERE corporate_participant_id = :'p'::uuid", { p: idCitra }),
+  ).toBe(undanganSebelum);
 
   // Lintas tenant: HR perusahaan B tetap 404 untuk ketiga kanal.
   for (const jalur of [

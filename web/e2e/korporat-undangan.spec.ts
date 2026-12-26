@@ -385,3 +385,47 @@ test("UN-6: audit bertenant perusahaan A: E-18 kirim oleh HR, E-13 terima, tolak
   );
   for (const s of [ani.akun.email, bayu.akun.email, ...NAMA]) expect(isiAudit.includes(s), `${s} muncul di audit`).toBe(false);
 });
+
+test("UN-7: tautan yang sudah terkirim tidak berlaku lagi sesudah baris snapshot peserta dihapus: 3136 seragam dengan token tidak dikenal, tanpa penautan dan tanpa audit (TD-2182, KEPUTUSAN-3263)", async () => {
+  // Baris snapshot Citra dihapus (diperankan fixture superuser seperti pekerja privasi; rs_app tanpa UPDATE). Email
+  // snapshot sengaja dibiarkan: server sendiri yang wajib tidak memakainya.
+  sql(
+    E2E.dbSuperuser(),
+    `UPDATE app.corporate_order_participant SET deleted_at = now(), delete_reason = 'Uji E2E hapus'
+      WHERE corporate_order_id = :'pesanan'::uuid AND corporate_participant_id = :'peserta'::uuid`,
+    { pesanan: idPesanan, peserta: grup.peserta[CITRA] ?? "" },
+  );
+  const invCitra = undanganTerbaru(CITRA);
+  for (const jalur of [
+    "/patient/v1/corporate-invitation-previews",
+    "/patient/v1/corporate-invitation-acceptances",
+    "/patient/v1/corporate-invitation-declines",
+  ]) {
+    const acak = await apiPasien("POST", jalur, bayu.token.access, { token: randomBytes(32).toString("base64url") });
+    // Akun Ani (sebelumnya 3137 email berbeda di UN-4) kini mendapat 3136 yang sama persis dengan token tidak dikenal.
+    const r = await apiPasien("POST", jalur, ani.token.access, { token: token.get(CITRA) });
+    expect(r.status, jalur).toBe(409);
+    expect(rc(r.teks), jalur).toBe(RC_TIDAK_BERLAKU);
+    expect(tanpaKorelasi(r.teks), jalur).toBe(tanpaKorelasi(acak.teks));
+    expect(r.teks).not.toContain(perusahaanA.namaBadan);
+    expect(r.teks).not.toContain(paket.namaLayanan);
+  }
+  // Tanpa jawaban, penautan, atau perubahan status undangan Citra.
+  expect(
+    sql(
+      E2E.dbSuperuser(),
+      `SELECT (SELECT status FROM app.corporate_invitation_state WHERE corporate_invitation_id = :'inv'::uuid) || ':' ||
+              (SELECT count(*) FROM app.corporate_invitation_response WHERE corporate_invitation_id = :'inv'::uuid)`,
+      { inv: invCitra },
+    ),
+  ).toBe("sent:0");
+  await tungguRelayAudit();
+  // Tetap dua penolakan email berbeda dari UN-4: tautan peserta yang dihapus tidak menghasilkan E-13 gagal.
+  expect(
+    sqlAudit(
+      `SELECT count(*) FROM audit.audit_event
+        WHERE event_code = 'e_13' AND action_name = 'corporate_invitation_answer_refused' AND tenant_id = :'tenant'`,
+      { tenant: idKlienA },
+    ),
+  ).toBe("2");
+});

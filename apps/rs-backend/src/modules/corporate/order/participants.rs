@@ -10,7 +10,7 @@
 //! - [`order_participants`]: daftar snapshot peserta pesanan (tab Peserta detail pesanan), kontak tersamar, dengan
 //!   saringan status undangan dan ringkasan jumlah per status untuk seluruh pesanan (TD-1360). Peserta yang baris
 //!   snapshot-nya dihapus atau dianonimkan dikirim tanpa nama, nomor induk, dan kontak, tanpa kirim ulang
-//!   (KEPUTUSAN-3106, TD-2081).
+//!   (KEPUTUSAN-3106, TD-2081), diurutkan sesudah peserta terdaftar menurut ID peserta, bukan nama (TD-2122).
 //!
 //! Ringkasan dan konfirmasi (`confirm.rs`) memakai [`resolve`] yang sama; konfirmasi menghitungnya di transaksi
 //! konfirmasi lalu menulis snapshot ([`write_snapshot`]).
@@ -483,13 +483,12 @@ pub(super) async fn order_participants(
     let now = clock.now();
     let after = match cursor {
         None => None,
-        Some(id) => {
-            let key = repo::snapshot_sort_key(pool, client_id, order_id, id)
+        Some(id) => Some(
+            repo::snapshot_cursor(pool, client_id, order_id, id, repo::SnapshotOrder::Hr)
                 .await
                 .map_err(db_error)?
-                .ok_or_else(cursor_invalid)?;
-            Some((key, id))
-        }
+                .ok_or_else(cursor_invalid)?,
+        ),
     };
     let counts = InvitationCounts::from_rows(
         repo::invitation_status_counts(pool, client_id, order_id, now)
@@ -497,9 +496,15 @@ pub(super) async fn order_participants(
             .map_err(db_error)?,
     )?;
     let mut rows = match q.filter {
-        None => repo::snapshot_page(pool, client_id, order_id, after, limit.saturating_add(1))
-            .await
-            .map_err(db_error)?,
+        None => repo::snapshot_page(
+            pool,
+            client_id,
+            order_id,
+            after.as_ref(),
+            limit.saturating_add(1),
+        )
+        .await
+        .map_err(db_error)?,
         Some(f) => {
             let statuses: Vec<String> = f
                 .statuses()
@@ -512,7 +517,7 @@ pub(super) async fn order_participants(
                 order_id,
                 now,
                 &statuses,
-                after,
+                after.as_ref(),
                 limit.saturating_add(1),
             )
             .await

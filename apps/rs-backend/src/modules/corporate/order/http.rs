@@ -350,7 +350,8 @@ async fn preview_participants(
     }
 }
 
-/// Peserta beku satu pesanan perusahaan Anda (US-1906 AC2, tab Peserta detail pesanan), urut nama. Kontak tersamar.
+/// Peserta beku satu pesanan perusahaan Anda (US-1906 AC2, tab Peserta detail pesanan), urut nama; peserta yang tidak
+/// lagi terdaftar di akhir, urut ID peserta. Kontak tersamar.
 /// Setiap peserta membawa status undangannya (US-1908 AC6-AC8) tanpa data akun pasien. `invitation_counts` = jumlah
 /// peserta seluruh pesanan per status undangan, tidak dipengaruhi saringan dan halaman; `invitation_status` menyaring
 /// daftar menurut status undangan, `needs_action` = gagal kirim dan kedaluwarsa (TD-1360).

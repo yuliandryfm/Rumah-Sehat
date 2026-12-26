@@ -26,7 +26,10 @@ const butir = (o: Partial<ButirKatalog> = {}): ButirKatalog => ({
 });
 
 const ok = <T,>(data: T) => Promise.resolve({ ok: true as const, data });
-const klien = (daftar: KlienKatalog["daftar"]): KlienKatalog => ({ daftar });
+const klien = (daftar: KlienKatalog["daftar"], gambar: KlienKatalog["gambar"] = () => Promise.resolve(galat(404, null))): KlienKatalog => ({
+  daftar,
+  gambar,
+});
 
 describe("model katalog", () => {
   test("butir dikelompokkan per jenis paket dengan urutan tetap dan kelompok kosong disembunyikan", () => {
@@ -166,5 +169,53 @@ describe("KartuPaket", () => {
   test("setiap jenis paket punya ikon pengganti", () => {
     expect(Object.keys(IKON_JENIS_PAKET).sort()).toEqual(["mass_lab", "mass_mcu", "mass_vaccination"]);
     expect(Object.keys(LABEL_CHIP_JENIS).sort()).toEqual(["mass_lab", "mass_mcu", "mass_vaccination"]);
+  });
+});
+
+describe("gambar paket di katalog (KEPUTUSAN-1471)", () => {
+  const JALUR = "/v1/corporate/service-type-images/0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2e";
+  test("klien gambar: hanya path gambar paket yang sah diminta, dengan token CSRF; selain gambar ditolak", async () => {
+    const dipanggil: { jalur: string; csrf: string | null }[] = [];
+    const f = vi.fn((r: Request) => {
+      dipanggil.push({ jalur: new URL(r.url).pathname, csrf: r.headers.get("x-csrf-token") });
+      return Promise.resolve(new Response(new Uint8Array([0x89, 0x50]), { status: 200, headers: { "content-type": "image/png" } }));
+    });
+    const k = buatKlienKatalog("c", { fetch: f as unknown as typeof fetch, basis: "http://bff.invalid/bff" });
+    expect((await k.gambar(JALUR)).ok).toBe(true);
+    expect(dipanggil).toEqual([{ jalur: `/bff${JALUR}`, csrf: "c" }]);
+    for (const salah of ["https://jahat.invalid/x.png", "/v1/corporate/catalog", `${JALUR}/../x`, "/v1/corporate/service-type-images/bukan-uuid"]) {
+      expect(await k.gambar(salah)).toMatchObject({ ok: false, status: 404 });
+    }
+    expect(dipanggil).toHaveLength(1);
+    const html = () => Promise.resolve(new Response("<b>x</b>", { status: 200, headers: { "content-type": "text/html" } }));
+    expect((await buatKlienKatalog("c", { fetch: html, basis: "http://bff.invalid/bff" }).gambar(JALUR)).ok).toBe(false);
+  });
+  test("butir dengan image_url menampilkan foto dari URL objek; gambar gagal dibaca tetap memakai ilustrasi bawaan", async () => {
+    globalThis.URL.createObjectURL = vi.fn(() => "blob:gambar-uji");
+    globalThis.URL.revokeObjectURL = vi.fn();
+    const baca = vi.fn((jalur: string) =>
+      jalur === JALUR ? ok(new Blob([new Uint8Array([1])], { type: "image/png" })) : Promise.resolve(galat(404, null)),
+    );
+    const { container } = render(
+      <KatalogKorporat
+        csrfToken="c"
+        klien={klien(
+          () =>
+            ok([
+              butir({ image_url: JALUR }),
+              butir({ catalog_item_id: "b", service_name: "Paket kedua", image_url: JALUR }),
+              butir({ catalog_item_id: "c", service_name: "Paket ketiga", image_url: "/v1/corporate/service-type-images/0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2f" }),
+            ]),
+          baca,
+        )}
+      />,
+    );
+    await waitFor(() => {
+      expect(container.querySelectorAll('.kp-kartu-paket__media[data-gambar="ada"]')).toHaveLength(2);
+    });
+    expect(container.querySelectorAll('.kp-kartu-paket__media[data-gambar="pengganti"]')).toHaveLength(1);
+    expect(container.querySelector(".kp-kartu-paket__media img")?.getAttribute("src")).toBe("blob:gambar-uji");
+    // Satu gambar per jenis layanan dibaca sekali walau dipakai dua kartu.
+    expect(baca.mock.calls.filter(([j]) => j === JALUR)).toHaveLength(1);
   });
 });

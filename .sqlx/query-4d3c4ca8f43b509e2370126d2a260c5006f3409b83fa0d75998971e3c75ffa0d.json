@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, corporate_participant_id, full_name, email, birth_date, employee_number,\n                  (deleted_at IS NOT NULL OR anonymized_at IS NOT NULL) AS \"removed!\"\n           FROM app.corporate_order_participant\n           WHERE corporate_order_id = $1 AND corporate_client_id = $2\n             AND ($3::text IS NULL OR $4::uuid IS NULL OR (lower(full_name), corporate_participant_id) > ($3, $4))\n           ORDER BY lower(full_name), corporate_participant_id\n           LIMIT $5",
+  "query": "SELECT p.id, p.corporate_participant_id, p.full_name, p.email, p.birth_date, p.employee_number,\n                  (p.deleted_at IS NOT NULL OR p.anonymized_at IS NOT NULL) AS \"removed!\"\n           FROM app.corporate_order_participant p\n           CROSS JOIN LATERAL (\n             SELECT ($3::bool AND (p.deleted_at IS NOT NULL OR p.anonymized_at IS NOT NULL)) AS gone\n           ) g\n           WHERE p.corporate_order_id = $1 AND p.corporate_client_id = $2\n             AND ($4::bool IS NULL OR $5::text IS NULL OR $6::uuid IS NULL\n                  OR (g.gone, CASE WHEN g.gone THEN '' ELSE lower(p.full_name) END, p.corporate_participant_id)\n                     > ($4, $5, $6))\n           ORDER BY g.gone, CASE WHEN g.gone THEN '' ELSE lower(p.full_name) END, p.corporate_participant_id\n           LIMIT $7",
   "describe": {
     "columns": [
       {
@@ -80,6 +80,8 @@
       "Left": [
         "Uuid",
         "Uuid",
+        "Bool",
+        "Bool",
         "Text",
         "Uuid",
         "Int8"
@@ -95,5 +97,5 @@
       null
     ]
   },
-  "hash": "6cd4b7ed7955b1b31d22263ca668fdaf93d88e3b5e2de122925018179590bb51"
+  "hash": "4d3c4ca8f43b509e2370126d2a260c5006f3409b83fa0d75998971e3c75ffa0d"
 }

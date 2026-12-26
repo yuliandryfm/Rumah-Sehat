@@ -27,6 +27,7 @@ use super::domain::{
     self, NUMBER_ATTEMPTS, OrderStatus, PatientCreates, RegistrationKind, RegistrationRequest,
 };
 use super::error::OrderingError;
+use super::foreign_order::{OrderFamily, reported_if_foreign};
 use super::repo::{self, ListFilter, NewAppointment, NewHold, NewOrder, NewQuote, RepoError};
 use crate::modules::catalog::api::{
     self as catalog, BookingPartnerType, CatalogError, MarginSource, MarginTerms, OfferUnitPrice,
@@ -787,14 +788,27 @@ pub(super) async fn own_order(
     Ok(v)
 }
 
-/// US-403/US-406: detail pendaftaran milik pemanggil. Pesanan pasien lain = `3001` (KU-03).
+/// Pola rute detail pendaftaran (catatan penolakan; bukan URL berisi ID).
+const ROUTE_DETAIL: &str = "/patient/v1/clinic-lab-registrations/{order_id}";
+
+/// US-403/US-406: detail pendaftaran milik pemanggil. Pesanan pasien lain = `3001` identik dengan "tidak ada" dan
+/// percobaannya dicatat E-05 hasil gagal (KU-03, TD-1941, pola `foreign_order` KEPUTUSAN-2862).
 pub(super) async fn detail(
     ctx: &Ctx<'_>,
     principal: &Principal,
     order_id: Uuid,
 ) -> Result<OrderView, OrderingError> {
     let patient_id = patient_id(ctx, principal).await?;
-    own_order(ctx, patient_id, order_id).await
+    reported_if_foreign(
+        own_order(ctx, patient_id, order_id).await,
+        ctx.pool,
+        principal,
+        ROUTE_DETAIL,
+        patient_id,
+        order_id,
+        OrderFamily::Registration,
+    )
+    .await
 }
 
 /// Filter daftar dari query.

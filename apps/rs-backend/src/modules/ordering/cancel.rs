@@ -6,7 +6,8 @@
 //! Satu transaksi `audit::in_audited_tx`:
 //! 1. proyeksi status pesanan dikunci (`FOR UPDATE`, urutan kunci sama dengan pembuatan percobaan pembayaran, penerima
 //!    notifikasi pembayaran, dan job kedaluwarsa PB-07: pesanan dulu); pesanan pasien lain atau tidak ada = `3001`
-//!    (KU-03), tanpa efek;
+//!    (KU-03), tanpa efek; percobaan atas pesanan akun lain dicatat E-05 hasil gagal sesudah transaksi
+//!    (`foreign_order`, TD-2101);
 //! 2. sudah "Dibatalkan pasien" = kiriman ulang: tanpa efek dan tanpa event, dijawab pesanan yang sama (KU-05);
 //!    status lain selain "Menunggu pembayaran" = `3005` tanpa efek;
 //! 3. instruksi pembayaran (`payment::api`): masih berlaku = `3227` tanpa efek (dana masih dapat masuk; pola US-1920
@@ -20,6 +21,7 @@
 
 use super::domain::{OrderStatus, RegistrationKind};
 use super::error::OrderingError;
+use super::foreign_order::{OrderFamily, reported_if_foreign};
 use super::payment_repo as prepo;
 use super::repo::{OrderStatusStore, RepoError};
 use super::service::{
@@ -141,12 +143,11 @@ pub(super) async fn cancel_unpaid(
     let principal_c = principal.clone();
     let result = in_audited_tx(ctx.pool, ctx.clock, move |conn| {
         Box::pin(async move {
-            // Pesanan pasien lain diperlakukan sama dengan pesanan yang tidak ada (KU-03); kunci yang terlanjur diambil
-            // dilepas saat transaksi dibatalkan.
-            let locked = prepo::lock_for_payment(&mut *conn, order_id)
+            // Pesanan pasien lain diperlakukan sama dengan pesanan yang tidak ada (KU-03). Pemilik ada di kueri kunci,
+            // sehingga baris pesanan akun lain tidak pernah dikunci (TD-2100, pola TD-1309).
+            let locked = prepo::lock_own_for_payment(&mut *conn, patient_id, order_id)
                 .await
                 .map_err(repo_err)?
-                .filter(|l| l.patient_id == patient_id)
                 .ok_or(OrderingError::NotFound)?;
             let status = OrderStatus::parse(&locked.status)
                 .ok_or(OrderingError::Internal("order_status"))?;
@@ -219,7 +220,20 @@ pub(super) async fn cancel_unpaid(
             true
         }
         Err(AuditedTxError::Work(Fail::AlreadyCancelled)) => false,
-        Err(AuditedTxError::Work(Fail::Order(e))) => return Err(e),
+        // Pesanan akun lain: `3001` identik dengan "tidak ada", percobaannya dicatat E-05 hasil gagal (TD-2101, pola
+        // `foreign_order` KEPUTUSAN-2862). Pemilik dibaca hanya di jalur "tidak ditemukan".
+        Err(AuditedTxError::Work(Fail::Order(e))) => {
+            return reported_if_foreign(
+                Err(e),
+                ctx.pool,
+                principal,
+                ROUTE_CANCEL,
+                patient_id,
+                order_id,
+                OrderFamily::Registration,
+            )
+            .await;
+        }
         Err(AuditedTxError::Database { sqlstate }) => {
             return Err(match sqlstate.as_deref() {
                 Some("40001" | "40P01") => OrderingError::StatusConflict,

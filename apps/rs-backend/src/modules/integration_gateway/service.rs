@@ -630,11 +630,16 @@ async fn release_upload(
     }
 }
 
-/// Slot tidak dapat divalidasi (`404` dari platform). Kunci diperiksa lagi lebih dulu (TD-1108: pesan identik
-/// bersamaan): pesan pertama sudah tersimpan = jawaban tersimpan. Bila belum dan slot milik rekanan ini masih terbuka
-/// (sedang divalidasi atau dicatat permintaan lain, atau klaimnya baru dilepas) = `503` (kirim ulang dengan kunci dan
-/// slot yang sama), bukan `422` yang menyuruh rekanan meminta slot baru. Slot dipakai, ditolak, kedaluwarsa, tidak ada,
-/// atau milik pihak lain = `422` seperti sebelumnya.
+/// Slot tidak dapat divalidasi (`404` dari platform). Slot milik rekanan ini yang masih terbuka (sedang divalidasi atau
+/// dicatat permintaan lain, atau klaimnya baru dilepas) = `503` (kirim ulang dengan kunci dan slot yang sama), bukan
+/// `422` yang menyuruh rekanan meminta slot baru (TD-1108). Slot yang sudah tertutup diperiksa kuncinya: pesan identik
+/// bersamaan yang menang sudah tersimpan = jawaban tersimpan; selain itu (slot dipakai pesan lain, ditolak,
+/// kedaluwarsa, tidak ada, atau milik pihak lain) = `422` seperti sebelumnya.
+///
+/// Urutan "slot dulu, kunci sesudahnya" wajib (TD-2022): pemakaian slot (`consumed_at`) dan kunci idempotensi ditulis
+/// di transaksi yang sama, jadi bila slot sudah terlihat tertutup karena pesan yang sama, kuncinya pasti terlihat di
+/// pembacaan sesudahnya. Urutan sebaliknya berbalapan: kunci dibaca (belum ada), transaksi pemenang commit, lalu slot
+/// dibaca (sudah dipakai) = `422 unknown_upload_slot` untuk pesan yang sebenarnya sudah tersimpan.
 async fn slot_unavailable(
     pool: &PgPool,
     clock: &dyn Clock,
@@ -642,14 +647,14 @@ async fn slot_unavailable(
     idem: &Idempotency<'_>,
     upload_slot_id: Uuid,
 ) -> Result<Value, GatewayError> {
-    if let Some(stored) = peek_key(pool, client, idem, clock.now()).await? {
-        return Ok(stored);
-    }
     if platform::partner_upload_in_validation(pool, clock, client.partner_id(), upload_slot_id)
         .await
         .map_err(lab_file_error)?
     {
         return Err(GatewayError::Unavailable);
+    }
+    if let Some(stored) = peek_key(pool, client, idem, clock.now()).await? {
+        return Ok(stored);
     }
     Err(unknown_upload_slot())
 }

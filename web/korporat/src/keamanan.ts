@@ -52,7 +52,9 @@ export function buatCsp(nonce: string | null, dev = false, originUnggah: string 
     "default-src 'self'",
     `script-src 'self'${nonceSumber}${nonce === null ? "" : " 'strict-dynamic'"}${dev ? " 'unsafe-eval'" : ""}`,
     `style-src 'self'${nonceSumber}`,
-    "img-src 'self'",
+    // `blob:`: gambar paket jenis layanan di kartu katalog (KEPUTUSAN-1471) dibaca lewat BFF bertoken CSRF lalu
+    // ditampilkan sebagai URL objek; URL `blob:` hanya dapat dibuat skrip asal sendiri (script-src bernonce).
+    "img-src 'self' blob:",
     "font-src 'self'",
     `connect-src 'self'${originUnggah === null ? "" : ` ${originUnggah}`}`,
     "object-src 'none'",

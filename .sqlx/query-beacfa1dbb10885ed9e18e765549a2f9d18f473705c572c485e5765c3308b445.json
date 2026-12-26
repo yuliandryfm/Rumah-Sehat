@@ -1,0 +1,33 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT g.gone AS \"removed!\", CASE WHEN g.gone THEN '' ELSE lower(p.full_name) END AS \"name_key!\"\n           FROM app.corporate_order_participant p\n           CROSS JOIN LATERAL (\n             SELECT ($4::bool AND (p.deleted_at IS NOT NULL OR p.anonymized_at IS NOT NULL)) AS gone\n           ) g\n           WHERE p.corporate_order_id = $1 AND p.corporate_client_id = $2 AND p.corporate_participant_id = $3",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "removed!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "name_key!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Bool"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "beacfa1dbb10885ed9e18e765549a2f9d18f473705c572c485e5765c3308b445"
+}

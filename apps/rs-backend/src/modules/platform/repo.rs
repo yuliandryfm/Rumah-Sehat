@@ -335,22 +335,25 @@ pub(super) async fn find_file_for_download(
     .await
 }
 
-/// Berkas konten publik tervalidasi (bucket `public_content`, tidak terhapus, belum dimusnahkan).
+/// Berkas tervalidasi di bucket tanpa data pribadi (`public_content` atau `public_catalog`), tidak terhapus, belum
+/// dimusnahkan.
 pub(super) struct PublicFileRow {
     pub(super) object_key: String,
     pub(super) mime_type: String,
     pub(super) size_bytes: i32,
 }
 
-pub(super) async fn find_public_content_file(
+pub(super) async fn find_public_file(
     pool: &PgPool,
+    bucket: &str,
     id: Uuid,
 ) -> Result<Option<PublicFileRow>, sqlx::Error> {
     sqlx::query_as!(
         PublicFileRow,
         "SELECT object_key, mime_type, size_bytes FROM app.stored_file \
-         WHERE id = $1 AND bucket = 'public_content' AND deleted_at IS NULL AND purged_at IS NULL",
+         WHERE id = $1 AND bucket = $2 AND deleted_at IS NULL AND purged_at IS NULL",
         id,
+        bucket,
     )
     .fetch_optional(pool)
     .await

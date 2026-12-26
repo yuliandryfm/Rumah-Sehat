@@ -1726,11 +1726,11 @@ impl IdpWorker {
             match self.revocations.as_deref() {
                 Some(d) => {
                     if d.publish_revocation(rec).await.is_err() {
-                        tracing::warn!(intent_id = %i.id, "idp_email_change_revocation_publish_deferred");
+                        tracing::warn!(intent_id = %i.id, "idp_session_revocation_publish_deferred");
                     }
                 }
                 None => {
-                    tracing::warn!(intent_id = %i.id, "idp_email_change_revocation_not_published")
+                    tracing::warn!(intent_id = %i.id, "idp_session_revocation_not_published")
                 }
             }
         }

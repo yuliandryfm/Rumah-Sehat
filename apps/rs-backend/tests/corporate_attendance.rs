@@ -1425,3 +1425,157 @@ async fn deleted_or_anonymized_participants_appear_without_name_in_every_hr_view
         assert!(leaks(&r.body).is_empty(), "{p}: {}", r.body);
     }
 }
+
+/// Menelusuri daftar `path` dengan `limit=1` sampai habis: nilai `key` setiap butir, urut halaman. Setiap halaman
+/// berisi tepat satu butir; halaman terakhir tanpa cursor.
+async fn walk(w: &World, realm: &str, sub: &str, path: &str, key: &str) -> Vec<String> {
+    let sep = if path.contains('?') { '&' } else { '?' };
+    let mut seen = Vec::new();
+    let mut cursor: Option<String> = None;
+    for _ in 0..20 {
+        let url = match &cursor {
+            None => format!("{path}{sep}limit=1"),
+            Some(c) => format!("{path}{sep}limit=1&cursor={c}"),
+        };
+        let r = w.get(realm, sub, &url).await;
+        assert_eq!(r.status, 200, "{url} {}", r.body);
+        let d = r.json()["data"].clone();
+        let items = d["items"].as_array().unwrap();
+        assert_eq!(items.len(), 1, "{url} {}", r.body);
+        seen.push(items[0][key].as_str().unwrap().to_string());
+        if d["has_more"] == json!(false) {
+            assert_eq!(d["next_cursor"], Value::Null, "{url}");
+            return seen;
+        }
+        cursor = Some(d["next_cursor"].as_str().unwrap().to_string());
+    }
+    panic!("daftar {path} tidak selesai dalam 20 halaman");
+}
+
+// trace: TD-2122, KEPUTUSAN-3106, KEPUTUSAN-3202, US-1912 AC1, AC3; US-1906 AC2 (tab Peserta). Di setiap daftar HR
+// (rekap kehadiran, tab Peserta dengan dan tanpa saringan, ekspor CSV) peserta terdaftar urut nama, lalu peserta yang
+// tidak lagi terdaftar urut ID peserta, bukan nama: posisi barisnya tidak membocorkan huruf awal nama. Cursor `limit=1`
+// tetap benar saat melintasi batas terdaftar -> tidak lagi terdaftar (tanpa baris hilang atau berulang). Daftar Back
+// Office tetap urut nama untuk semua baris.
+#[tokio::test]
+async fn removed_participants_sort_after_registered_ones_by_id_not_name() {
+    let w = world().await;
+    let (c, b, _partner, cs) = w.scheduled_order().await;
+    // Urutan pembuatan sengaja berbeda dari urutan nama: ID UUIDv7 naik menurut waktu pembuatan (jeda 2 md), jadi
+    // "Zaki" (dianonimkan) ber-ID lebih kecil daripada "Aaron" (dihapus) walau namanya di belakang.
+    let mut made = Vec::new();
+    for (name, emp) in [
+        ("Zaki Urut", "EMP-U4"),
+        ("Dewi Urut", "EMP-U3"),
+        ("Budi Urut", "EMP-U2"),
+        ("Aaron Urut", "EMP-U1"),
+    ] {
+        made.push(w.member(&c, b.order, name, Some(emp)).await);
+        tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+    }
+    let (zaki, dewi, budi, aaron) = (made[0], made[1], made[2], made[3]);
+    assert!(zaki.participant < aaron.participant);
+    let r = w
+        .post(
+            "admin",
+            &cs,
+            &backoffice_path(b.order),
+            &json!({"records": [record(zaki, "attended"), record(aaron, "absent"), record(budi, "attended")]}),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    sqlx::query("UPDATE app.corporate_order_participant SET anonymized_at = now() WHERE id = $1")
+        .bind(zaki.reference)
+        .execute(&w.owner)
+        .await
+        .unwrap();
+    sqlx::query(
+        "UPDATE app.corporate_order_participant SET deleted_at = now(), delete_reason = 'Uji hapus' WHERE id = $1",
+    )
+    .bind(aaron.reference)
+    .execute(&w.owner)
+    .await
+    .unwrap();
+    let id = |m: Member| m.participant.to_string();
+    // Terdaftar urut nama (Budi, Dewi), lalu tidak lagi terdaftar urut ID (Zaki, Aaron) — bukan urut nama (Aaron, Zaki).
+    let expected = vec![id(budi), id(dewi), id(zaki), id(aaron)];
+
+    let recap = walk(
+        &w,
+        "korporat",
+        &c.hr,
+        &recap_path(b.order),
+        "participant_id",
+    )
+    .await;
+    assert_eq!(recap, expected, "rekap kehadiran");
+    let tab = format!("/v1/corporate/orders/{}/participants", b.order);
+    let peserta = walk(&w, "korporat", &c.hr, &tab, "corporate_participant_id").await;
+    assert_eq!(peserta, expected, "tab Peserta");
+    // Saringan status undangan (query CTE): semua peserta beremail tanpa undangan = belum dikirim.
+    let filtered = walk(
+        &w,
+        "korporat",
+        &c.hr,
+        &format!("{tab}?invitation_status=not_sent"),
+        "corporate_participant_id",
+    )
+    .await;
+    assert_eq!(filtered, expected, "tab Peserta tersaring");
+    // Cursor peserta yang tidak lagi terdaftar membuka halaman berikutnya dengan kunci ID (bukan nama).
+    let r = w
+        .get(
+            "korporat",
+            &c.hr,
+            &format!("{}?limit=5&cursor={}", recap_path(b.order), id(zaki)),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let rest: Vec<Value> = r.json()["data"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["participant_id"].clone())
+        .collect();
+    assert_eq!(rest, vec![json!(id(aaron))]);
+
+    // Ekspor CSV: urutan sama; baris tidak lagi terdaftar dikenali dari status kehadirannya saja.
+    let r = w.get("korporat", &c.hr, &export_path(b.order)).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let csv = r.json()["data"]["content"].as_str().unwrap().to_string();
+    let lines: Vec<&str> = csv
+        .trim_start_matches('\u{FEFF}')
+        .split("\r\n")
+        .filter(|l| !l.is_empty())
+        .skip(1)
+        .collect();
+    assert_eq!(lines.len(), 4, "{csv}");
+    assert!(lines[0].starts_with("\"Budi Urut\",\"EMP-U2\","), "{csv}");
+    assert!(lines[1].starts_with("\"Dewi Urut\",\"EMP-U3\","), "{csv}");
+    assert!(
+        lines[2].starts_with("\"Peserta tidak lagi terdaftar\",\"\",")
+            && lines[2].ends_with(",\"Hadir\""),
+        "{csv}"
+    );
+    assert!(
+        lines[3].starts_with("\"Peserta tidak lagi terdaftar\",\"\",")
+            && lines[3].ends_with(",\"Tidak hadir\""),
+        "{csv}"
+    );
+
+    // Back Office tidak berubah (KEPUTUSAN-3202): urut nama untuk semua baris, cursor tetap benar.
+    let refs = walk(
+        &w,
+        "admin",
+        &cs,
+        &backoffice_path(b.order),
+        "participant_ref",
+    )
+    .await;
+    let r = |m: Member| m.reference.to_string();
+    assert_eq!(
+        refs,
+        vec![r(aaron), r(budi), r(dewi), r(zaki)],
+        "Back Office"
+    );
+}

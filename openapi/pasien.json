@@ -998,7 +998,7 @@
         "tags": [
           "clinic-lab-registration"
         ],
-        "summary": "Detail pendaftaran milik pemanggil (dasar US-403 dan US-406). Kode check-in hanya ada saat \"Terkonfirmasi\".",
+        "summary": "Detail pendaftaran milik pemanggil (dasar US-403 dan US-406). Kode check-in hanya ada saat \"Terkonfirmasi\".\nPesanan akun lain dijawab `3001` yang sama dengan \"tidak ada\" dan percobaannya dicatat E-05 hasil gagal (KU-03).",
         "operationId": "clinic_lab_registration_get",
         "parameters": [
           {
@@ -2811,7 +2811,7 @@
         "tags": [
           "consultation-booking"
         ],
-        "summary": "Riwayat konsultasi milik pemanggil, pesanan terbaru dulu (US-310 AC1, AC3): tanggal, tenaga kesehatan, jenis, dan\nstatus per sesi, untuk pemilik akun dan anggota keluarganya (termasuk yang sudah dihapus). Daftar ringkas tanpa isi\nklinis. Penerima layanan akun lain = `3001` dan percobaannya dicatat E-05 hasil gagal (KU-03).",
+        "summary": "Riwayat konsultasi milik pemanggil, pesanan terbaru dulu (US-310 AC1, AC3): tanggal, tenaga kesehatan, jenis, dan\nstatus per sesi, untuk pemilik akun dan anggota keluarganya (termasuk yang sudah dihapus). Daftar ringkas tanpa isi\nklinis. Tanpa saringan `status`, pesanan yang tidak jadi dibayar (kedaluwarsa, dibatalkan sebelum bayar) tidak\nditampilkan (KEPUTUSAN-2810). Penerima layanan akun lain = `3001` dan percobaannya dicatat E-05 hasil gagal (KU-03).",
         "operationId": "consultation_booking_list",
         "parameters": [
           {
@@ -2827,7 +2827,7 @@
           {
             "name": "status",
             "in": "query",
-            "description": "Hanya pesanan berstatus ini.",
+            "description": "Hanya pesanan berstatus ini. Tanpa parameter ini, pesanan yang tidak jadi dibayar disembunyikan: `expired` dan\n`cancelled_by_patient` yang dibatalkan sebelum bayar (KEPUTUSAN-2810). Keduanya tetap dapat diminta lewat\nparameter ini; `cancelled_by_patient` lalu memuat pembatalan sebelum dan sesudah bayar.",
             "required": false,
             "schema": {
               "$ref": "#/components/schemas/ConsultationStatusDto"

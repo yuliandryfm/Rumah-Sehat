@@ -257,7 +257,7 @@ pub struct SessionListView {
 }
 
 fn unavailable(stage: &'static str) -> SessionError {
-    tracing::error!(stage, "patient_session_failed");
+    tracing::error!(stage, "account_session_failed");
     SessionError::Unavailable
 }
 
@@ -489,7 +489,7 @@ async fn publish(
         if directory.publish_revocation(rec).await.is_err() {
             tracing::warn!(
                 correlation_id = %deps.correlation_id,
-                "patient_session_revocation_publish_deferred"
+                "account_session_revocation_publish_deferred"
             );
         }
     }

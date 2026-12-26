@@ -258,6 +258,8 @@ tables = [
   "order_price_lock",
   # US-304 (ADR-038 butir 4): nilai PB-01/PB-02/PB-03 per harga terkunci (DD A8.8).
   "order_parameter_snapshot",
+  # TD-1380: kursor job acuan retensi consultation_unpaid (DD A8.14).
+  "order_sweep_cursor",
 ]
 
 # Konsultasi (kode modul 07; US-304, ADR-038): detail sesi konsultasi per pesanan (DD A9.1). Pesanan, status, dan

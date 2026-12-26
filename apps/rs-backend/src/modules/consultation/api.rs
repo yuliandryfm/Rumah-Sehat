@@ -328,14 +328,24 @@ pub async fn write_missing_unpaid_retention_anchors_in_tx(
     Ok(missing.len())
 }
 
-/// Dari pesanan konsultasi `order_ids`, yang sesinya sudah berakhir pada `now` (`scheduled_end_at <= now`) dan masih
-/// punya DEK sesi tanpa acuan retensi: calon job acuan `consultation_unpaid` (ADR-038 butir 5). Status pesanan dan
-/// tangkapan dana diperiksa pemanggil di bawah kunci. Urutan menurut ID pesanan.
-pub async fn unpaid_anchor_due(
+/// Pesanan konsultasi yang sesinya sudah berakhir, untuk job acuan `consultation_unpaid` (ADR-038 butir 5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EndedUnpaidCandidate {
+    /// ID pesanan.
+    pub patient_order_id: Uuid,
+    /// Masih ada DEK sesi tanpa acuan retensi (perlu acuan); `false` = kedua DEK sudah beracuan (selesai).
+    pub needs_anchor: bool,
+}
+
+/// Dari pesanan konsultasi `order_ids`, yang sesinya sudah berakhir pada `now` (`scheduled_end_at <= now`), masing-masing
+/// dengan penanda masih punya DEK sesi tanpa acuan retensi (calon job acuan `consultation_unpaid`, ADR-038 butir 5) atau
+/// sudah selesai. Pesanan yang sesinya belum berakhir tidak dikembalikan. Status pesanan dan tangkapan dana diperiksa
+/// pemanggil di bawah kunci. Urutan menurut ID pesanan.
+pub async fn unpaid_anchor_candidates(
     conn: &mut PgConnection,
     order_ids: &[Uuid],
     now: OffsetDateTime,
-) -> Result<Vec<Uuid>, ConsultationError> {
+) -> Result<Vec<EndedUnpaidCandidate>, ConsultationError> {
     if order_ids.is_empty() {
         return Ok(Vec::new());
     }
@@ -351,8 +361,11 @@ pub async fn unpaid_anchor_due(
         .map_err(|_| ConsultationError::Database)?;
     Ok(ended
         .into_iter()
-        .filter(|e| open.contains(&e.chat_data_key_id) || open.contains(&e.clinical_data_key_id))
-        .map(|e| e.patient_order_id)
+        .map(|e| EndedUnpaidCandidate {
+            patient_order_id: e.patient_order_id,
+            needs_anchor: open.contains(&e.chat_data_key_id)
+                || open.contains(&e.clinical_data_key_id),
+        })
         .collect())
 }
 

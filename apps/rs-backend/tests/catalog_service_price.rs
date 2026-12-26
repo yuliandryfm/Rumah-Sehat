@@ -1609,6 +1609,7 @@ async fn active_company_sees_server_priced_catalogue_without_margin_or_partner_p
         keys,
         [
             "catalog_item_id",
+            "image_url",
             "max_participants",
             "min_participants",
             "onsite_available",

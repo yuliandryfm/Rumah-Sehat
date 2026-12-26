@@ -1,0 +1,10 @@
+/* Gambar paket per jenis layanan (KEPUTUSAN-1471) di Master jenis layanan. Pratinjau meniru area gambar kartu katalog HR
+   (`.kp-kartu-paket__media` web korporat: tinggi 160px, `object-fit: cover`), sehingga Super Admin melihat potongan yang
+   sama dengan yang dilihat HR. Warna dari token design system. */
+.bo-gambar-mini { display: block; width: 72px; height: 40px; border-radius: var(--r-sm); overflow: hidden; background: var(--c-bg-neutral); box-shadow: 0 0 0 1px var(--c-border-divider); }
+.bo-gambar-mini img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.bo-gambar-kosong { color: var(--c-text-secondary); font-size: 13px; line-height: 18px; }
+.bo-gambar-pratinjau { position: relative; width: 100%; max-width: 360px; height: 160px; margin: 0 0 var(--s3); border-radius: var(--r-md); overflow: hidden; background: var(--c-bg-neutral); box-shadow: 0 0 0 1px var(--c-border-divider); display: grid; place-items: center; }
+.bo-gambar-pratinjau img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
+.bo-gambar-pratinjau__kosong { margin: 0; padding: var(--s4); max-width: 260px; text-align: center; color: var(--c-text-secondary); font-size: 14px; line-height: 20px; }
+.bo-gambar-pratinjau__label { position: absolute; left: var(--s2); top: var(--s2); padding: 2px var(--s2); border-radius: 999px; background: var(--c-bg-surface); color: var(--c-text-primary); font-size: 12px; line-height: 16px; font-weight: 600; box-shadow: 0 0 0 1px var(--c-border-divider); }

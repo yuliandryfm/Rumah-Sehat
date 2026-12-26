@@ -2999,7 +2999,7 @@
         "tags": [
           "corporate-orders"
         ],
-        "summary": "Rekap kehadiran peserta satu pesanan perusahaan Anda yang Terjadwal atau Selesai (US-1912 AC1, AC2): jumlah hadir,\ntidak hadir, dan belum dicatat untuk seluruh pesanan, lalu peserta urut nama dengan status undangan dan status\nkehadiran. Kehadiran dicatat klinik pelaksana (lewat integrasi) atau Layanan Pelanggan dari laporan klinik. Tanpa\nnilai hasil, berkas hasil, catatan pemeriksa, atau penanda turunan hasil. Peserta yang datanya sudah dihapus atau\ndianonimkan dikirim tanpa nama dan nomor induk (`registered: false`). Pembukaan tercatat di audit. Pesanan\nperusahaan lain dijawab sama dengan pesanan yang tidak ada (KU-03).",
+        "summary": "Rekap kehadiran peserta satu pesanan perusahaan Anda yang Terjadwal atau Selesai (US-1912 AC1, AC2): jumlah hadir,\ntidak hadir, dan belum dicatat untuk seluruh pesanan, lalu peserta urut nama (yang tidak lagi terdaftar di akhir,\nurut ID peserta) dengan status undangan dan status kehadiran. Kehadiran dicatat klinik pelaksana (lewat integrasi) atau Layanan Pelanggan dari laporan klinik. Tanpa\nnilai hasil, berkas hasil, catatan pemeriksa, atau penanda turunan hasil. Peserta yang datanya sudah dihapus atau\ndianonimkan dikirim tanpa nama dan nomor induk (`registered: false`). Pembukaan tercatat di audit. Pesanan\nperusahaan lain dijawab sama dengan pesanan yang tidak ada (KU-03).",
         "operationId": "corporate_order_attendance_recap",
         "parameters": [
           {
@@ -3311,7 +3311,7 @@
         "tags": [
           "corporate-orders"
         ],
-        "summary": "Peserta beku satu pesanan perusahaan Anda (US-1906 AC2, tab Peserta detail pesanan), urut nama. Kontak tersamar.\nSetiap peserta membawa status undangannya (US-1908 AC6-AC8) tanpa data akun pasien. `invitation_counts` = jumlah\npeserta seluruh pesanan per status undangan, tidak dipengaruhi saringan dan halaman; `invitation_status` menyaring\ndaftar menurut status undangan, `needs_action` = gagal kirim dan kedaluwarsa (TD-1360).\nPeserta yang datanya sudah dihapus atau dianonimkan dikirim tanpa nama, kontak, dan nomor induk, tanpa kirim ulang\nundangan (`registered: false`).\nPesanan perusahaan lain dijawab sama dengan pesanan yang tidak ada (KU-03). Pesanan tanpa snapshot = daftar kosong.",
+        "summary": "Peserta beku satu pesanan perusahaan Anda (US-1906 AC2, tab Peserta detail pesanan), urut nama; peserta yang tidak\nlagi terdaftar di akhir, urut ID peserta. Kontak tersamar.\nSetiap peserta membawa status undangannya (US-1908 AC6-AC8) tanpa data akun pasien. `invitation_counts` = jumlah\npeserta seluruh pesanan per status undangan, tidak dipengaruhi saringan dan halaman; `invitation_status` menyaring\ndaftar menurut status undangan, `needs_action` = gagal kirim dan kedaluwarsa (TD-1360).\nPeserta yang datanya sudah dihapus atau dianonimkan dikirim tanpa nama, kontak, dan nomor induk, tanpa kirim ulang\nundangan (`registered: false`).\nPesanan perusahaan lain dijawab sama dengan pesanan yang tidak ada (KU-03). Pesanan tanpa snapshot = daftar kosong.",
         "operationId": "corporate_order_participant_list",
         "parameters": [
           {
@@ -3547,7 +3547,7 @@
         "tags": [
           "corporate-orders"
         ],
-        "summary": "Ringkasan hasil peserta perusahaan Anda yang memberi persetujuan berbagi (US-1914 AC1, AC2): satu halaman peserta\npesanan Terjadwal atau Selesai, urut nama. Kesimpulan hanya untuk peserta yang persetujuannya aktif saat permintaan;\nlainnya `conclusion` kosong (teks seragam \"Ringkasan tidak tersedia\"). Tanpa hasil lengkap, jumlah, atau statistik.\nPembukaan tercatat di audit. Pesanan perusahaan lain dijawab sama dengan pesanan yang tidak ada (KU-03).",
+        "summary": "Ringkasan hasil peserta perusahaan Anda yang memberi persetujuan berbagi (US-1914 AC1, AC2): satu halaman peserta\npesanan Terjadwal atau Selesai, urut nama (peserta yang tidak lagi terdaftar di akhir, urut ID peserta, bukan nama).\nKesimpulan hanya untuk peserta yang persetujuannya aktif saat permintaan; lainnya `conclusion` kosong (teks seragam \"Ringkasan tidak tersedia\"). Tanpa hasil lengkap, jumlah, atau statistik.\nPembukaan tercatat di audit. Pesanan perusahaan lain dijawab sama dengan pesanan yang tidak ada (KU-03).",
         "operationId": "corporate_order_result_summaries",
         "parameters": [
           {
@@ -5948,6 +5948,90 @@
         ]
       }
     },
+    "/v1/corporate/service-type-images/{image_id}": {
+      "get": {
+        "tags": [
+          "corporate-catalog"
+        ],
+        "summary": "Isi gambar paket untuk kartu katalog HR (KEPUTUSAN-1471). Hanya gambar yang sedang dipakai jenis paket korporat yang\nbelum terhapus; gambar lama, jenis terhapus, atau ID tebakan = 404 yang sama.",
+        "operationId": "corporate_service_type_image",
+        "parameters": [
+          {
+            "name": "image_id",
+            "in": "path",
+            "description": "ID gambar (UUID) dari `image_url` butir katalog.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Isi gambar (JPG/PNG hasil kode ulang tanpa metadata).",
+            "content": {
+              "image/png": {},
+              "image/jpeg": {}
+            }
+          },
+          "401": {
+            "description": "Belum login, token tidak sah, sesi dicabut, akun atau perusahaan nonaktif (`2004`), aktivasi akun belum selesai (`2007`), atau keanggotaan dicabut.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Perusahaan belum Aktif (menunggu verifikasi atau ditolak).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Gambar tidak ada atau tidak dipakai jenis paket korporat.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Galat tak terduga.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Object storage tidak tersedia.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/v1/corporate/verification-resubmissions": {
       "post": {
         "tags": [
@@ -6077,6 +6161,14 @@
           "catalog_item_id": {
             "type": "string",
             "description": "ID butir katalog (dipakai saat memesan, US-1906)."
+          },
+          "image_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Path gambar paket jenis layanan yang diunggah Super Admin (KEPUTUSAN-1471), dibaca lewat sesi HR yang sama;\nkosong = belum ada gambar (kartu memakai ilustrasi bawaan). Gambar dekoratif.",
+            "example": "/v1/corporate/service-type-images/0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b"
           },
           "max_participants": {
             "type": "integer",
@@ -6358,7 +6450,7 @@
       },
       "CorporateAttendanceRecapDto": {
         "type": "object",
-        "description": "Rekap kehadiran satu pesanan: jumlah seluruh pesanan dan satu halaman peserta urut nama.",
+        "description": "Rekap kehadiran satu pesanan: jumlah seluruh pesanan dan satu halaman peserta urut nama (peserta yang tidak lagi\nterdaftar di akhir, urut ID peserta).",
         "required": [
           "counts",
           "items",
@@ -10545,7 +10637,7 @@
       },
       "CorporateResultSummaryListDto": {
         "type": "object",
-        "description": "Daftar ringkasan satu halaman, urut nama. Tanpa jumlah, persentase, atau statistik (US-1914 AC7).",
+        "description": "Daftar ringkasan satu halaman, urut nama; peserta yang tidak lagi terdaftar di akhir, urut ID peserta. Tanpa\njumlah, persentase, atau statistik (US-1914 AC7).",
         "required": [
           "items",
           "next_cursor",

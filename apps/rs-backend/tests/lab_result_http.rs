@@ -1371,9 +1371,10 @@ async fn a_slot_in_use_by_another_request_is_retryable_not_unknown() {
     assert_eq!(r.json()["metadata"]["errors"][0]["field"], "upload_slot_id");
 
     // Kiriman identik bersamaan (TD-1483: termasuk yang kalah sesudah pemeriksaan kunci awal tetapi sebelum pemeriksaan
-    // versi): satu versi saja; masing-masing 200 (sama) atau 503 yang lalu berhasil dikirim ulang, tidak pernah 422.
-    // Beberapa putaran supaya urutan yang kalah ikut teruji.
-    for round in 0..6 {
+    // versi; TD-2022: termasuk yang kalah saat validasi slot ketika pemenang commit di antara pemeriksaan slot dan kunci):
+    // satu versi saja; masing-masing 200 (sama) atau 503 yang lalu berhasil dikirim ulang, tidak pernah 422. Beberapa
+    // putaran supaya urutan yang kalah ikut teruji (jendela TD-2022 sempit: dua kueri berurutan).
+    for round in 0..12 {
         let slot = w.uploaded(&lab, &pdf(&format!("bersamaan-{round}"))).await;
         let k = key();
         let ext = format!("HSL-C2-{round}");

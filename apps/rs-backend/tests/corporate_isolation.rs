@@ -78,7 +78,16 @@ enum Probe {
     /// Endpoint HR: dijalankan mesin harness. `body` = isi JSON sah untuk tenant pemanggil (endpoint
     /// `POST`/`PUT`/`PATCH`); harness menyelipkan ID perusahaan korban ke dalamnya.
     Hr { body: Option<BodyFn> },
+    /// Endpoint HR baca atas data bersama Ruang Sehat yang sama untuk semua perusahaan Aktif dan tidak memuat data
+    /// perusahaan mana pun (misalnya gambar paket katalog, KEPUTUSAN-1471). Parameter path diisi ID objek bersama
+    /// [`SHARED_PATH_ID`] (bukan objek perusahaan), sehingga harness hanya membuktikan: realm lain `401`, HR kedua
+    /// perusahaan dijawab sama, tanpa galat server, tanpa data perusahaan lain, dan data perusahaan korban tidak berubah.
+    /// Alasan wajib supaya pengecualian terlihat di review.
+    Shared { reason: &'static str },
 }
+
+/// ID objek bersama untuk parameter path kasus [`Probe::Shared`] (UUID tetap yang tidak dipakai objek mana pun).
+const SHARED_PATH_ID: &str = "0193a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b";
 
 /// Satu kasus harness: metode, pola path (sama persis dengan registri router), dan cara uji.
 #[derive(Clone, Copy)]
@@ -219,6 +228,16 @@ const PRODUCTION_CASES: &[Case] = &[
         method: "GET",
         path: "/v1/corporate/catalog",
         probe: Probe::Hr { body: None },
+    },
+    // KEPUTUSAN-1471 (TD-580): gambar paket per jenis layanan untuk kartu katalog. Data bersama Ruang Sehat (sama untuk
+    // semua perusahaan Aktif, tanpa data perusahaan); skenario gambar terpasang, lama, terhapus, dan perusahaan tidak
+    // Aktif ada di `catalog_service_type_image.rs`.
+    Case {
+        method: "GET",
+        path: "/v1/corporate/service-type-images/{image_id}",
+        probe: Probe::Shared {
+            reason: "gambar paket jenis layanan milik Ruang Sehat, sama untuk semua perusahaan Aktif (KEPUTUSAN-1471)",
+        },
     },
     // CR-036: koreksi data perusahaan saat Ditolak sekaligus pengajuan ulang. Tanpa parameter path; ID perusahaan
     // yang diselipkan harness di isi ditolak (`deny_unknown_fields`, 422). Fixture Aktif (`3112`) atau Menunggu
@@ -680,6 +699,8 @@ fn coverage_violations(registered: &[(EndpointKey, Policy)], cases: &[Case]) -> 
             Some((_, policy)) => match (c.probe, policy) {
                 (Probe::Public { reason }, Policy::Public(_)) if !reason.trim().is_empty() => {}
                 (Probe::Hr { .. }, Policy::Require(r)) if r.is_corporate() => {}
+                (Probe::Shared { reason }, Policy::Require(r))
+                    if r.is_corporate() && !reason.trim().is_empty() => {}
                 _ => out.push(format!(
                     "jenis kasus {} {} tidak cocok dengan kebijakannya {policy:?}",
                     c.method, c.path
@@ -1382,6 +1403,22 @@ fn fill_path(path: &str, tenant: &Tenant) -> Result<(String, bool), String> {
     Ok((out, has_params))
 }
 
+/// Mengisi setiap parameter path kasus [`Probe::Shared`] dengan [`SHARED_PATH_ID`].
+fn fill_shared(path: &str) -> String {
+    let mut out = String::new();
+    let mut rest = path;
+    while let Some(start) = rest.find('{') {
+        let Some(end) = rest[start..].find('}').map(|e| start + e) else {
+            break;
+        };
+        out.push_str(&rest[..start]);
+        out.push_str(SHARED_PATH_ID);
+        rest = &rest[end + 1..];
+    }
+    out.push_str(rest);
+    out
+}
+
 fn injected_query(path: &str, victim: &Tenant) -> String {
     format!(
         "{path}?corporate_client_id={}&corporate_member_id={}",
@@ -1504,8 +1541,12 @@ async fn run_harness(h: &Harness<'_>, cases: &[Case]) -> Vec<String> {
         .iter()
         .filter_map(|c| match c.probe {
             Probe::Hr { body } => Some((c, body)),
-            Probe::Public { .. } => None,
+            Probe::Public { .. } | Probe::Shared { .. } => None,
         })
+        .collect();
+    let shared_cases: Vec<&Case> = cases
+        .iter()
+        .filter(|c| matches!(c.probe, Probe::Shared { .. }))
         .collect();
 
     for (c, body) in &hr_cases {
@@ -1566,6 +1607,45 @@ async fn run_harness(h: &Harness<'_>, cases: &[Case]) -> Vec<String> {
             v.push(format!(
                 "{id}: respons ke perusahaan A memuat data perusahaan B {l:?}"
             ));
+        }
+    }
+
+    // Data bersama (Probe::Shared): realm lain 401; HR A (dengan ID B diselipkan di query) dan HR B dijawab sama, tanpa
+    // galat server dan tanpa data perusahaan lain.
+    for c in &shared_cases {
+        let id = format!("{} {}", c.method, c.path);
+        let path = fill_shared(c.path);
+        for (realm, t) in [("pasien", &patient), ("admin", &admin)] {
+            let r = send(h.addr, c.method, &path, &bearer(t), None).await;
+            if r.status != 401 {
+                v.push(format!(
+                    "{id}: token realm {realm} dijawab {} (harus 401)",
+                    r.status
+                ));
+            }
+        }
+        let ra = send(
+            h.addr,
+            c.method,
+            &injected_query(&path, b),
+            &bearer(&a_token),
+            None,
+        )
+        .await;
+        let rb = send(h.addr, c.method, &path, &bearer(&b_token), None).await;
+        if ra.status >= 500 || ra.status != rb.status {
+            v.push(format!(
+                "{id}: data bersama dijawab {} untuk perusahaan A dan {} untuk perusahaan B (harus sama, bukan 5xx)",
+                ra.status, rb.status
+            ));
+        }
+        for (r, other, who) in [(&ra, b, "A"), (&rb, a, "B")] {
+            let l = leaked(r, other);
+            if !l.is_empty() {
+                v.push(format!(
+                    "{id}: respons ke perusahaan {who} memuat data perusahaan lain {l:?}"
+                ));
+            }
         }
     }
 

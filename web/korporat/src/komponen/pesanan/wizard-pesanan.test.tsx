@@ -5,6 +5,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import axe from "axe-core";
 import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 import type { Grup, KlienGrup } from "../../lib/grup/klien.ts";
+import { galat } from "../../lib/hr/klien.ts";
 import type { ButirKatalog, KlienKatalog } from "../../lib/katalog/klien.ts";
 import {
   buatKlienPesanan,
@@ -150,7 +151,10 @@ const ok = <T,>(data: T) => Promise.resolve({ ok: true as const, data });
 const gagal = (status: number, kode: string | null, pesan: string, isian: Record<string, string> = {}): Promise<GagalPesanan> =>
   Promise.resolve({ ok: false, status, kode, pesan, isian });
 const tidakDipakai = () => Promise.reject(new Error("tidak dipanggil"));
-const katalog = (items: readonly ButirKatalog[] = [butir()]): KlienKatalog => ({ daftar: () => ok(items) });
+const katalog = (items: readonly ButirKatalog[] = [butir()]): KlienKatalog => ({
+  daftar: () => ok(items),
+  gambar: () => Promise.resolve(galat(404, null)),
+});
 const klienGrup = (items: readonly Grup[] = [grup(GRUP_A, "Keuangan", 8), grup(GRUP_KOSONG, "Magang", 0)]): KlienGrup => ({
   daftar: () => ok({ items, hasMore: false, nextCursor: null }),
   detail: tidakDipakai,

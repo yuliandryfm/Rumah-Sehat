@@ -22,10 +22,11 @@ export interface KartuPaketProps {
   /** Aksi utama di kaki kartu (katalog: tautan "Pilih paket"; wizard kelak: pilihan langkah 1). */
   readonly aksi: ReactNode;
   /**
-   * Gambar paket (tinggi 160px, `object-fit: cover`). Belum ada di data API (keputusan terpisah); tanpa nilai tampil panel bernuansa merek
+   * Gambar paket (tinggi 160px, `object-fit: cover`). URL objek gambar paket per jenis layanan dari Super Admin (KEPUTUSAN-1471,
+   * `image_url` katalog); tanpa nilai tampil panel bernuansa merek
    * dengan ikon jenis paket. Gambar dekoratif (`alt=""`): nama paket selalu tampil sebagai teks.
    */
-  readonly imageUrl?: string;
+  readonly imageUrl?: string | undefined;
   /**
    * Pengganti gambar selain ikon jenis paket (langkah 1 wizard: seni layanan per jenis, KEPUTUSAN-1471, sampai gambar
    * dari Super Admin tersedia). Dekoratif; dipakai hanya bila `imageUrl` kosong.

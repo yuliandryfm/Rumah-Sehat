@@ -423,10 +423,10 @@ describe("model, navigasi, halaman, CSP", () => {
 
   test("CSP: origin foto dokumen hanya di img-src, tidak melonggarkan sisanya", () => {
     const csp = buatCsp("n", false, null, "https://neo.example.test");
-    expect(csp).toContain("img-src 'self' https://neo.example.test;");
+    expect(csp).toContain("img-src 'self' blob: https://neo.example.test;");
     expect(csp).toContain("connect-src 'self';");
     expect(csp).not.toMatch(/unsafe-/);
-    expect(buatCsp("n")).toContain("img-src 'self';");
+    expect(buatCsp("n")).toContain("img-src 'self' blob:;");
     expect(originUnggahDariEnv("http://neo.example.test", false)).toBeNull();
   });
 });

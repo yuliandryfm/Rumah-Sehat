@@ -262,6 +262,15 @@ tests = [
   "apps/rs-backend/tests/catalog_corporate_quote.rs::finance_marks_a_service_taxable_or_exempt_with_audit_and_idempotence",
 ]
 
+# KEPUTUSAN-1471 (TD-580): E-14 gambar paket jenis layanan dipasang, diganti, dan dilepas Super Admin (`image_file_id`
+# lama dan baru sebagai UUID, tanpa kunci objek).
+[[emitter]]
+file = "apps/rs-backend/src/modules/catalog/service_type_image.rs"
+codes = ["E14"]
+tests = [
+  "apps/rs-backend/tests/catalog_service_type_image.rs::super_admin_sets_replaces_and_removes_the_image_hr_sees_it_and_every_change_is_audited",
+]
+
 # CR-057 Paket 1: E-10 rekening settlement klinik (dimasukkan Keuangan, disetujui/ditolak Verifikator, digantikan) tanpa
 # nomor lengkap; E-14 penanda perjanjian korporat, profil pajak klinik/Ruang Sehat (NPWP 4 digit), perlakuan PPN biaya.
 # US-810 AC1: E-14 biaya rekanan klinik dan lab dengan nilai lama dan baru.

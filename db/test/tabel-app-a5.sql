@@ -78,6 +78,19 @@ SELECT pg_temp.uji_nol('CR-047 P1 service_type.tax_treatment: text NULL tanpa ni
         LATERAL (SELECT format('%s <> %s', coalesce(v.dapat, '<tidak ada>'), v.harap) AS x) z
          WHERE v.dapat IS DISTINCT FROM v.harap));
 
+SELECT pg_temp.uji_nol('KEPUTUSAN-1471 service_type.image_file_id: uuid NULL tanpa bawaan, FK ke stored_file, unik parsial',
+  ARRAY(SELECT x FROM (VALUES
+      ((SELECT format('%s null=%s default=%s', format_type(atttypid, atttypmod), NOT attnotnull, atthasdef)
+          FROM pg_attribute WHERE attrelid = 'app.service_type'::regclass AND attname = 'image_file_id' AND NOT attisdropped),
+       'uuid null=t default=f'),
+      ((SELECT pg_get_constraintdef(oid) FROM pg_constraint
+         WHERE conrelid = 'app.service_type'::regclass AND conname = 'fk_service_type_image_file_id'),
+       'FOREIGN KEY (image_file_id) REFERENCES app.stored_file(id)'),
+      ((SELECT pg_get_indexdef(to_regclass('app.uqp_service_type_image_file_id'))),
+       'CREATE UNIQUE INDEX uqp_service_type_image_file_id ON app.service_type USING btree (image_file_id) WHERE (image_file_id IS NOT NULL)')) v(dapat, harap),
+        LATERAL (SELECT format('%s <> %s', coalesce(v.dapat, '<tidak ada>'), v.harap) AS x) z
+         WHERE v.dapat IS DISTINCT FROM v.harap));
+
 -- 2. Negatif atas pemeriksa kelas, lalu perilaku. Semua di-ROLLBACK.
 BEGIN;
 DO $$
@@ -212,6 +225,18 @@ SELECT pg_temp.uji_tolak('C8 NEG relay audit membaca harga rekanan', 'rs_audit_r
   'SELECT id FROM app.partner_service_price', '42501', 'permission denied for table partner_service_price');
 SELECT pg_temp.uji_tolak('C8 NEG rotasi kunci membaca rekanan', 'rs_key_rotation',
   'SELECT id FROM app.partner', '42501', 'permission denied for table partner');
+-- Gambar paket per jenis layanan (KEPUTUSAN-1471): satu berkas hanya untuk satu jenis layanan; berkas harus ada.
+INSERT INTO app.stored_file (id, bucket, object_key, category, mime_type, size_bytes, sha256, validated_at)
+  VALUES ('00000000-0000-7000-8000-0000000a5051', 'public_catalog', 'a5-gambar-1', 'service_type_image', 'image/png', 10,
+          decode(repeat('cd', 32), 'hex'), now());
+SELECT pg_temp.uji_boleh('KEPUTUSAN-1471 rs_api memasang gambar paket jenis layanan', 'rs_api',
+  'UPDATE app.service_type SET image_file_id = ''00000000-0000-7000-8000-0000000a5051'' WHERE id = ''00000000-0000-7000-8000-0000000a5021''', 1);
+SELECT pg_temp.uji_tolak('KEPUTUSAN-1471 NEG satu berkas gambar untuk dua jenis layanan', 'rs_api',
+  'INSERT INTO app.service_type (id, code, name, image_file_id) VALUES (''00000000-0000-7000-8000-0000000a5024'', ''gambar_uji'', ''x'', ''00000000-0000-7000-8000-0000000a5051'')',
+  '23505', 'uqp_service_type_image_file_id');
+SELECT pg_temp.uji_tolak('KEPUTUSAN-1471 NEG gambar paket menunjuk berkas yang tidak ada', 'rs_api',
+  'UPDATE app.service_type SET image_file_id = ''00000000-0000-7000-8000-0000000a5059'' WHERE id = ''00000000-0000-7000-8000-0000000a5021''',
+  '23503', 'fk_service_type_image_file_id');
 ROLLBACK;
 
 DO $$

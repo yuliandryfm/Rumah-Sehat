@@ -45,6 +45,7 @@ use super::attendance::{
     self as att, OrderGate, PageParams, SnapshotRow, audited, client_ip, code, hr_actor,
 };
 use super::domain::ParticipantIdentity as Identity;
+use super::participant_repo::SnapshotOrder;
 use super::service::{corrupt, db_error};
 use crate::modules::corporate::error::CorporateError;
 use crate::modules::corporate::policy;
@@ -393,7 +394,8 @@ pub(super) struct ListView {
     pub(super) meta: Meta,
 }
 
-/// Daftar ringkasan peserta pesanan `order_id` perusahaan pemanggil, urut nama. Pesanan perusahaan lain `404` lebih dulu.
+/// Daftar ringkasan peserta pesanan `order_id` perusahaan pemanggil, urutan [`SnapshotOrder::Hr`] (TD-2122). Pesanan
+/// perusahaan lain `404` lebih dulu.
 pub(super) async fn list(
     pool: &PgPool,
     clock: &dyn Clock,
@@ -410,7 +412,7 @@ pub(super) async fn list(
         .ok_or(CorporateError::NotFound)?;
     check_viewable(&gate)?;
     drop(conn);
-    let (rows, meta) = att::page(pool, client_id, order_id, params).await?;
+    let (rows, meta) = att::page(pool, client_id, order_id, SnapshotOrder::Hr, params).await?;
     let ids: Vec<Uuid> = rows.iter().map(|r| r.corporate_participant_id).collect();
     let shared = disclose(pool, keyring, client_id, order_id, &ids).await?;
     if !shared.is_empty() {
@@ -532,8 +534,15 @@ pub(super) async fn export(
         .await?
         .ok_or(CorporateError::NotFound)?;
     check_viewable(&gate)?;
-    let rows: Vec<SnapshotRow> =
-        att::snapshot_page(&mut conn, client_id, order_id, None, i64::MAX).await?;
+    let rows: Vec<SnapshotRow> = att::snapshot_page(
+        &mut conn,
+        client_id,
+        order_id,
+        SnapshotOrder::Hr,
+        None,
+        i64::MAX,
+    )
+    .await?;
     if rows.len() > audit::MAX_SUBJECTS {
         return Err(CorporateError::Internal("result_summary_export_too_many"));
     }
